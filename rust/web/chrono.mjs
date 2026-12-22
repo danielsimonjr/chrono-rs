@@ -7318,8 +7318,9 @@ function shaftApi(wasm, coupled) {
     const motorModes = ["speed", "position", "torque"];
     function driveLaw(law) {
         if (Number.isFinite(law)) return [0, law, 0, 0, 0];
-        check(law?.kind === "ramp" || law?.kind === "sine");
-        const values = law.kind === "ramp" ? [1, law.intercept, law.slope, 0, 0] :
+        check(["ramp", "sine", "setpoint"].includes(law?.kind));
+        const values = law.kind === "setpoint" ? [3, law.value ?? 0, law.last ?? 0, law.step ?? 0, 0] :
+            law.kind === "ramp" ? [1, law.intercept, law.slope, 0, 0] :
             [2, law.amplitude, law.frequency, law.phase === undefined ? 0 : law.phase, law.shift === undefined ? 0 : law.shift];
         check(values.every(Number.isFinite));
         return values;
@@ -7402,6 +7403,11 @@ function shaftApi(wasm, coupled) {
         setMotorFunction(id, law) {
             check(wasm.shaft_drive_function(index(id, counts.links), ...driveLaw(law)));
         },
+        // Command a motor with the law { kind: "setpoint" } for the next step. Its rate is the backward difference over the
+        // last step, as in ChFunctionSetpoint.
+        setMotorSetpoint(id, value) {
+            check(Number.isFinite(value) && wasm.shaft_drive_setpoint(index(id, counts.links), value));
+        },
         setMotorOffset(id, offset) {
             check(Number.isFinite(offset) && wasm.shaft_drive_offset(index(id, counts.links), offset));
         },
@@ -7427,6 +7433,7 @@ function shaftApi(wasm, coupled) {
             const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
                 tracked, acceleration, turns, wrapped, load, reactionA, reactionB, violation] = geometryResult(wasm, size);
             const law = kind === 0 ? x : kind === 1 ? { kind: "ramp", intercept: x, slope: y } :
+                kind === 3 ? { kind: "setpoint", value: x, last: y, step: z } :
                 { kind: "sine", amplitude: x, frequency: y, phase: z, shift: w };
             return {
                 shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,
@@ -8146,6 +8153,27 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     return {
         world, train,
         get time() { return world.time; },
+        // ChPitmanArmShafts: a motor turns shaft C1 against the fixed shaft C, the column joins C1 to A1, a reduction gear
+        // joins A1 to A, and A turns with the arm. A null stiffness is a rigid column, else N m/rad. Shaft C is fixed in the
+        // world, so the column holds the absolute angle of the arm. The defaults are those of the HMMWV and the mrole.
+        addPitmanColumn(chassis, json, { ratio = 26, inertia = 0.05, stiffness = null } = {},
+            location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
+            check([ratio, inertia, stiffness ?? 0].every(Number.isFinite));
+            const place = [index(chassis, counts.bodies), ...vector(location), ...vehicleRotation(rotation)];
+            writeText(wasm, json);
+            const data = Array.from(geometryResult(wasm,
+                wasm.pitman_column_add(...place, ratio, inertia, stiffness ?? 0, stiffness === null)));
+            counts.bodies = data[0];
+            refreshTrain();
+            const [link, arm, hinge, universal, idler] = data.slice(1);
+            const [motor, gear, column, coupling, fullLock] = data.slice(10);
+            return { link, arm, hinge, universal, idler, shafts: data.slice(6, 10), motor, gear, column, coupling, fullLock };
+        },
+        // Steering input in [-1, 1] for the next step of an installed column.
+        setColumnSteering({ motor, fullLock }, input) {
+            check(Number.isFinite(input) && input >= -1 && input <= 1);
+            train.setMotorSetpoint(motor, fullLock * input);
+        },
         coupleRotation: (shaft, body, axis) => couple(0, shaft, body, axis, [0, 0, 0]),
         coupleTranslation: (shaft, body, axis, point) => couple(1, shaft, body, axis, point),
         // Edit a single-shaft coupling in body coordinates without moving the
@@ -8267,6 +8295,36 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addSimpleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "simple");
+        },
+        // A WheeledTrailer on the rear connector of `parent`, a chassis record of this system. The manifest names its
+        // chassis, connector and axle files, which `parts` supplies by exact key. Spins are the initial rates of the
+        // left and right wheels in rad/s. Returns the rear chassis, the connector joint and actuator, and per axle
+        // the suspension, the inner wheels, the hub brakes (null without a brake) and the anti-roll bar.
+        addTrailer(parent, manifestJson, parts, options = {}) {
+            check(Number.isInteger(parent?.body) && parent.body >= 0);
+            const { spin = [0, 0], ...rest } = options;
+            check(Array.isArray(spin) && spin.length === 2 && spin.every(Number.isFinite));
+            writePartCatalog(wasm, manifestJson, parts, rest);
+            const size = wasm.trailer_add(parent.body, ...vector(parent.reference?.position),
+                ...vehicleRotation(parent.reference.rotation), ...vector(parent.rear), ...spin);
+            check(size > 0);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            const count = data[1];
+            const chassis = chassisHandles(data.slice(2, 25));
+            const [joint, actuator] = data.slice(25, 27);
+            let offset = 27;
+            const take = n => data.slice(offset, offset += n);
+            const axles = [];
+            for (let i = 0; i < count; i++) {
+                const axle = axleHandles(take(take(1)[0]));
+                const wheels = take(2);
+                const brakes = [take(3), take(3)].map(([hub]) => hub < 0 ? null : hub);
+                const bar = antirollHandles(take(6));
+                axles.push({ axle, wheels, brakes, bar });
+            }
+            check(offset === data.length);
+            return { chassis, joint, actuator: actuator < 0 ? null : actuator, axles };
         },
         // Commands below 20 Nm in magnitude leave all four previous shaft loads in place.
         applySimpleTorque(line, torque) {

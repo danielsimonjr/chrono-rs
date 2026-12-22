@@ -3119,6 +3119,30 @@ Run `node three-link.mjs chrono_rs.wasm three-link.bin > three-link.csv` in the 
 
 Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]`. The browser replay compares body and spring states only, because the browser API does not report joints. Chrono caches the force of a `ChLoadBodyForce` until the next `Update`, so the generator calls `Update` after it sets the force. The family `unsolved` holds two data files. `HMMWV_DoubleWishboneFront_bushings.json` has stiff bushings, which Chrono integrates implicitly: the step solves `(M + dt R + dt² K) v = M v0 + dt f`, with `R` and `K` from forward differences of the bushing force. Rust solves the same unsymmetric system (`joints/implicit.rs`) and agrees with Chrono over all 160 steps, within 1.6e-8 m, 8e-6 m/s and 7e-3 N. `van_SemiTrailingArm.json` has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm. Both codes diverge there after step 3, so only the first steps are comparable and a test checks that the speeds grow in Rust as in Chrono.
 
+### Steering replays against chrono_vehicle
+
+`steering-assembly.sh` builds ChRackPinion, ChPitmanArm and ChRotaryArm from their data files with `ReadSteeringJSON`, and HMMWV_PitmanArmShafts, mounts each on a fixed chassis with a tilted pose at a rotated steering frame and writes one table per family. `steering_replay.rs` and `steering_replay.mjs` read the same files with `RackSpec`, `PitmanSpec` and `RotarySpec`, install them and compare:
+
+- Assembly: body count, total mass, each body's center, rotation and inertia tensor, and each joint's type, anchor and axis. The Pitman and rotary hinge is a rotation motor in Chrono; the linear actuator of the rack is the drive of the Rust rack.
+- 160 steps of 1 ms: the steering input ramps to 0.5, holds, ramps to full lock and returns, while 0, 400, −250 and 600 N act at a body point of the steering link. The tables hold the position, rotation, velocity and angular velocity of the link and of the Pitman arm at steps 1, 10 and 40 of each phase.
+
+The rack, the Pitman arms and the rotary arms follow Chrono to 5e-13 m, 5e-13 rad, 2e-10 m/s and 5e-10 rad/s. The position rows of an arm hinge turn with the arm, as in ChLinkMotorRotationAngle.
+
+A Pitman or rotary steering follows a `ChFunctionSetpoint`: in each step the arm holds the setpoint of the step plus the backward difference of the setpoint times the step, and the residual is removed at no more than 0.6 per second (`ChLinkMotorRotationAngle`). A rack follows a constant displacement, so its target is the position at the end of the step, and the correction is clamped by `set_rack_speed_limit(…, Some(0.6))`. Run the generator with `bash ref.sh src/tests/rust/steering-assembly.sh OUT [family]`.
+
+`ColumnSpec::install` (`addPitmanColumn` in the browser) replaces the motor of a Pitman arm by the shafts of ChPitmanArmShafts: a position motor turns shaft C1 against the fixed shaft C, a rigid gear or a torsion spring joins C1 to A1, a reduction gear joins A1 to A, and A turns with the arm. `hmmwv::pitman_arm_shafts` holds the numbers of HMMWV_PitmanArmShafts and mrole_PitmanArmShafts. `PitmanColumn::set_steering` (`setColumnSteering`) sets the input of the next step. The replay follows Chrono to 6e-13 m, 5e-12 rad, 4e-11 m/s and 2e-10 rad/s, and the shafts to 2e-13 rad and 8e-11 rad/s.
+
+Two rules of the C++ class limit its use:
+
+- Chrono gives the coupling of shaft A the arm axis in world coordinates, but ChShaftBodyRotation reads it in the axes of the arm. The arm then turns too far when the chassis has a roll or a pitch angle. Rust uses the axes of the arm. The replay sets the axis of Chrono to compare the two.
+- Shaft C is fixed in the world, so the column holds the absolute angle of the arm. A chassis that turns about the arm axis leaves the arm behind. Rust has the same rule. Use `PitmanSpec::install` on a vehicle that turns.
+
+### Trailer replays against chrono_vehicle
+
+`trailer-assembly.sh` builds a `WheeledTrailer` from its data file (`ultra_tow/UT_Trailer.json` and `utv_trailer/UTV_Trailer.json`), attaches it to a fixed, tilted `HMMWV_Chassis` and compares the assembled bodies, joints and spring-dampers, then 160 steps of 1 ms with 0, 2000, -1000 and 3500 N at each spindle of the first axle. A second table replaces the hitch connector by a fifth wheel. `TrailerSpec` in `rust/src/wheeled/trailer.rs` reads the manifest from text and a map of part texts, mounts the rear chassis at the connector of the front chassis and assembles the axles; `addTrailer` exposes it through Wasm. The replays run in `axle_replay.rs` and `axle_replay.mjs`.
+
+The assembly agrees to 1e-15. Under load the hitch trailer differs from Chrono by 6.8e-9 m at the spindle, 1.2e-9 m and 5.0e-9 rad at the trailer chassis and 4.7e-7 m/s in velocity; the fifth wheel agrees to 6.2e-10 m and 6.7e-10 rad. A hub brake is a torque element in Rust and a link in Chrono, so the comparison counts it and skips its anchor. A rear chassis whose reference frame is rotated away from the front chassis is rejected.
+
 ### Rack-and-pinion steering
 
 Mount a Chrono `RackPinion` steering link before attaching a reduced front suspension. The example uses the front suspension origin as the chassis origin. Both the rack position and its optional scalar-first quaternion are chassis-local.

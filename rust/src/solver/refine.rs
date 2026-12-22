@@ -35,8 +35,10 @@ pub(crate) fn refine(
         .count();
 
     // A sliding brake can stick, or a sticking clutch can start sliding.
-    // Cap the number of factorizations even for degenerate, cycling sets.
-    for _ in 0..(2 * bounded + 2).min(32) {
+    // Cap the number of active sets even for degenerate, cycling sets.
+    let mut sets = 1..(2 * bounded + 2).min(32);
+    let mut error = f64::INFINITY;
+    loop {
         let unknown: Vec<_> = initial
             .rows
             .iter()
@@ -86,6 +88,8 @@ pub(crate) fn refine(
                 c.increment(&mut velocity, inverse, lambda).ok()?;
             }
             if hit.is_some() {
+                sets.next()?;
+                error = f64::INFINITY;
                 continue;
             }
         }
@@ -94,28 +98,35 @@ pub(crate) fn refine(
         // Check every row in original units before committing any impulses.
         let mut release = None;
         let mut worst = tolerance;
-        let mut accurate = true;
+        let mut largest = 0_f64;
         for (i, c) in constraints.iter().enumerate() {
             let lambda = impulse[i];
             let residual = c.residual(&velocity, lambda).ok()?;
             let violation = c.violation(residual, initial.rows[i].0, lambda);
-            if violation > tolerance {
-                accurate = false;
-                if active[i] && violation > worst {
-                    worst = violation;
-                    release = Some(i);
-                }
+            largest = largest.max(violation);
+            if active[i] && violation > worst {
+                worst = violation;
+                release = Some(i);
             }
         }
-        if accurate {
+        if largest <= tolerance {
             for (c, lambda) in constraints.iter_mut().zip(impulse) {
                 c.lambda = lambda;
             }
             return Some(velocity);
         }
-        active[release?] = false;
+        if let Some(id) = release {
+            active[id] = false;
+            sets.next()?;
+            error = f64::INFINITY;
+        } else if largest < 0.5 * error {
+            // No bound changes. The linear solution meets a target relative to its right side, so a poor start leaves rows
+            // above the absolute tolerance. Solve again for the rest. Rows that contradict each other do not improve.
+            error = largest;
+        } else {
+            return None;
+        }
     }
-    None
 }
 
 fn free_step(
@@ -193,9 +204,11 @@ fn correction(matrix: &[f64], rhs: &[f64], scaled_tolerance: f64) -> Option<Vec<
             // null space. A relative target can fall below that floor as
             // the projected solve approaches the solution. Retry with more
             // iterations and an absolute target in scaled coordinates.
-            // Every original row is still checked in unscaled units above.
+            // A large residual stalls near a relative 1e-9 on a singular
+            // matrix. The caller repeats the correction for what is left
+            // and checks every original row in unscaled units above.
             let norm = rhs.iter().fold(0_f64, |r, &v| r.hypot(v));
-            let relative = (scaled_tolerance / norm).clamp(1e-9, 1.);
+            let relative = (scaled_tolerance / norm).clamp(1e-6, 1.);
             system.solve_minres(rhs, relative, n * 4)
         })
         .ok()
@@ -310,6 +323,27 @@ mod tests {
         let v = refine(&[1.], &[0.], &mut rows, 1e-10).unwrap();
         assert!((v[0] - (1e-6 - 5e-13)).abs() < 1e-15);
         assert!((rows[0].lambda - rows[1].lambda).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_closed_loop_meets_the_absolute_tolerance_from_a_poor_start() {
+        // Masses in a ring, each held to the next: the last row is redundant. The first linear solution stops at a relative
+        // 1e-9, which leaves up to 1e-8 m/s of the speeds of 100 m/s. All masses end at the speed of the total momentum.
+        for n in 3..80 {
+            let mass = |i: usize| 1. + (i * i % 11) as f64;
+            let inverse: Vec<f64> = (0..n).map(|i| 1. / mass(i)).collect();
+            let free: Vec<f64> = (0..n).map(|i| 100. * (3. * i as f64).sin()).collect();
+            let mut rows: Vec<_> = (0..n)
+                .map(|i| Constraint::bilateral(vec![(i, 1.), ((i + 1) % n, -1.)], 0.))
+                .collect();
+            let v = refine(&inverse, &free, &mut rows, 1e-10)
+                .unwrap_or_else(|| panic!("ring of {n} masses"));
+            let momentum: f64 = (0..n).map(|i| mass(i) * free[i]).sum();
+            let common = momentum / (0..n).map(mass).sum::<f64>();
+            for speed in v {
+                assert!((speed - common).abs() < 1e-8, "{n}: {speed} and {common}");
+            }
+        }
     }
 
     #[test]

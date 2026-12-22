@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const read = path => readFile(process.argv[4] ? join(process.argv[4], path)
@@ -66,13 +67,14 @@ function springForces(axle, offset) {
 }
 
 const degrees = 180 / Math.PI;
+const law = steeringLaw(-22.7 / degrees, 0.0002);
 let replay;
 console.log("time_s,input,arm_deg,drive_Nm,drive_rad_s,ml_load_N,twist_deg,left_pitch_deg,right_pitch_deg," +
     "ml_spring_N,mr_spring_N,rl_spring_N,rr_spring_N");
 for (let i = 0; i <= 120; i++) {
     const input = 0.02 * (1 - Math.cos(Math.PI * Math.min(i, 24) / 24));
     const load = i > 24 && i <= 72 ? 50000 : 0;
-    if (i) advance(sim, input, load);
+    if (i) advance(sim, input, load), law.step(input);
     if (replay) advance(replay, input, load);
     if (i === 48) {
         const saved = sim.checkpoint();
@@ -82,7 +84,7 @@ for (let i = 0; i <= 120; i++) {
     }
     if (i % 3 !== 0) continue;
     const arm = world.steeringState(actuator).displacement * degrees;
-    near(arm, -22.7 * input, 1e-4);
+    near(arm, law.angle * degrees, 1e-7);
     const twist = world.torsionState(connector.torsion).angle;
     const [left, right] = balancer.beams.map(pitch);
     assert.ok(Math.max(Math.abs(left), Math.abs(right)) < 0.14);
