@@ -1,128 +1,29 @@
 //! Headless VSG LookAt, Perspective, RGBA8 and D32 readback from vsg-offscreen.sh.
+#[path = "common/vsg_models.rs"]
+mod vsg_models;
+use vsg_models::{append, camera, fixture};
+
 use chrono_rs::{
     assets::{
         vsg::{Perspective, Scene},
-        Material, VisualModel,
+        VisualModel,
     },
     color::Color,
     math::{Frame, Quat, Vec3},
-    surface::TriangleMesh,
 };
-
-fn camera() -> Perspective {
-    Perspective {
-        eye: Vec3::ZERO,
-        target: Vec3::Z * (-3.),
-        up: Vec3::Y,
-        fov_y_deg: 90.,
-        near: 1.,
-        far: 9.,
-    }
-}
-fn append(m: &mut VisualModel, points: &[[f64; 3]], color: Color, colors: Vec<Color>) -> usize {
-    let mat = m
-        .add_material(Material {
-            diffuse: color,
-            opacity: 1.,
-        })
-        .unwrap();
-    let faces = if points.len() == 3 {
-        vec![[0, 1, 2]]
-    } else {
-        vec![[0, 1, 2], [2, 1, 3]]
-    };
-    let mesh = TriangleMesh::new(
-        points.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
-        faces,
-    )
-    .unwrap();
-    m.add_colored_mesh(mesh, mat, colors).unwrap()
-}
-
-fn fixture(reverse: bool, shift: f64) -> Scene {
-    let mut m = VisualModel::default();
-    append(
-        &mut m,
-        &[[-2., -1., -2.], [4., -2., -4.], [0., 3., -4.]],
-        Color::WHITE,
-        vec![
-            Color::new(1., 0., 0.),
-            Color::new(0., 1., 0.),
-            Color::new(0., 0., 1.),
-        ],
-    );
-    append(
-        &mut m,
-        &[
-            [-3., -1.5, 0.],
-            [3., -1.5, 0.],
-            [-3., 1.5, 0.],
-            [3., 1.5, 0.],
-        ],
-        Color::new(1., 0.5, 0.),
-        vec![],
-    );
-    append(
-        &mut m,
-        &[[-3., -1.25, -2.], [2., -1.25, -2.], [0.375, 1., 0.25]],
-        Color::new(0., 1., 1.),
-        vec![],
-    );
-    append(
-        &mut m,
-        &[[-12., 0.5, -4.], [14., 0.5, -3.], [0., 11., -12.]],
-        Color::new(1., 0., 1.),
-        vec![],
-    );
-    let ids = if reverse { [3, 2, 1, 0] } else { [0, 1, 2, 3] };
-    for i in ids {
-        let z = if i == 1 { -3.25 } else { 0. };
-        m.add_instance(
-            i,
-            Frame::new(Vec3::Z * z + Vec3::X * shift, Quat::IDENTITY),
-            false,
-        )
-        .unwrap();
-    }
-    Scene::bind(&m, &ids.map(|i| (i as i32, false))).unwrap()
-}
 
 #[test]
 fn perspective_matches_color_and_depth() {
-    let mut scene = fixture(false, 0.);
-    let mut reversed = fixture(true, 0.);
-    let shift = 1_000_000_001.;
-    let mut distant = fixture(false, shift);
     let mut frames = vec![];
     for (i, line) in include_str!("vsg-perspective.csv").lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
         assert_eq!(row.len(), 1029);
         assert_eq!(row[0], i as f64);
-        let target = if i == 8 {
-            &mut distant
-        } else if i == 3 {
-            &mut reversed
-        } else {
-            &mut scene
-        };
+        let (mut target, view) = vsg_models::perspective(i);
         for j in 0..4 {
-            target.set_visible(target.draws()[j].tag, row[1 + j] != 0.);
+            let tag = target.draws()[j].tag;
+            target.set_visible(tag, row[1 + j] != 0.);
         }
-        let view = if i == 8 {
-            Perspective {
-                eye: Vec3::X * shift,
-                target: camera().target + Vec3::X * shift,
-                ..camera()
-            }
-        } else if i == 7 {
-            Perspective {
-                eye: Vec3::new(0.5, 1., 0.75),
-                fov_y_deg: 72.,
-                ..camera()
-            }
-        } else {
-            camera()
-        };
         let image = target.render_perspective(32, 16, view).unwrap();
         assert_eq!(image.rgba.len(), 2048);
         assert_eq!(image.depth.len(), 512);

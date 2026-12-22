@@ -223,7 +223,10 @@ impl<C: Communicator> SynChronoManager<C> {
         } else {
             encode_buffer(outgoing).ok_or(ManagerError::Encode)?
         };
-        let communicator = self.communicator.as_mut().ok_or(ManagerError::NoCommunicator)?;
+        let communicator = self
+            .communicator
+            .as_mut()
+            .ok_or(ManagerError::NoCommunicator)?;
         let mut incoming = Vec::new();
         for data in communicator.synchronize(&packet)? {
             if !data.is_empty() {

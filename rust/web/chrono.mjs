@@ -582,6 +582,12 @@ async function instantiate(source) {
 const check = (ok) => {
     if (!ok) throw new RangeError("Invalid Chrono input or failed simulation step");
 };
+// Report the result of a rigid step. A failed step leaves the state unchanged, and the message names its cause.
+const checkStep = (wasm, ok) => {
+    const size = ok ? 0 : wasm.step_failure_text?.() ?? 0;
+    if (size > 0) throw new RangeError(`Failed simulation step: ${matrixText(wasm, size)}`);
+    check(ok);
+};
 const vector = (v) => {
     check(v?.length === 3);
     const values = Array.from(v);
@@ -905,6 +911,115 @@ function smcCoefficients(material) {
     return values;
 }
 
+// The part of the ray tracer in the Wasm module: the contents of the buffers
+// and the update of a sensor from an image.
+function rayHost(wasm) {
+    function parts(count, names, head) {
+        if (count < 0) throw new RangeError(new TextDecoder().decode(readBytes(wasm, -count)));
+        const sizes = geometryResult(wasm, count);
+        const result = Object.fromEntries(head.map((name, i) => [name, sizes[i]]));
+        const bytes = readBytes(wasm, sizes.subarray(head.length).reduce((a, b) => a + b, 0));
+        let start = 0;
+        for (const [i, name] of names.entries()) {
+            result[name] = bytes.subarray(start, start += sizes[head.length + i]);
+        }
+        return result;
+    }
+    return {
+        setup: () => parts(wasm.rays_setup(), ["nodes", "triangles", "corners", "materials", "texels"], ["objects"]),
+        job: count => parts(count, ["parameters", "nodes", "objects", "table"], ["rays", "stride", "chunk"]),
+        finish(image) {
+            writeBytes(wasm, image);
+            const size = wasm.rays_finish();
+            if (size < 0) throw new RangeError(new TextDecoder().decode(readBytes(wasm, -size)));
+            return geometryResult(wasm, size);
+        },
+    };
+}
+
+const rayTextures = ["diffuse", "specular", "normal", "metallic", "roughness", "opacity", "weight"];
+const rayReflectances = ["principled", "diffuse", "specular", "hapke"];
+
+// The values of one material for `rays_create`. Textures are indices of `images`.
+function rayMaterial(material) {
+    check(material && typeof material === "object" && !Array.isArray(material));
+    const { lidarIntensity = 1, radarBackscatter = 1, label = [0, 0], color = [1, 1, 1], specular = [0.2, 0.2, 0.2],
+        emissive = [0, 0, 0], emissivePower = 0, opacity = 1, roughness = 0, metallic = 0, specularWorkflow = true,
+        reflectance = "principled", hapke = {}, textureScale = [1, 1], textures = {}, ...unknown } = material;
+    const { albedo = 0, shape = 0, weight = 0, opposition = 0, oppositionWidth = 1, filling = 0.5, slope = 0, ...other } = hapke;
+    const kind = rayReflectances.indexOf(reflectance);
+    check(Object.keys(unknown).length === 0 && Object.keys(other).length === 0 && label?.length === 2);
+    check(kind >= 0 && textureScale?.length === 2 && Object.keys(textures).every(name => rayTextures.includes(name)));
+    const values = [lidarIntensity, radarBackscatter, index(label[0], 65536), index(label[1], 65536),
+        ...vector(color), ...vector(specular), ...vector(emissive), emissivePower, opacity, roughness, metallic,
+        Number(specularWorkflow), kind, ...textureScale, albedo, shape, weight, opposition, oppositionWidth, filling, slope,
+        ...rayTextures.map(name => textures[name] === undefined ? -1 : index(textures[name], 2 ** 24))];
+    check(values.length === 35 && values.every(Number.isFinite));
+    return values;
+}
+
+function rayLight({ type, position = [0, 0, 0], color = [1, 1, 1], range = 0, constant = false, direction = [0, 0, -1],
+    falloffStart, width = Math.PI / 2, elevation = Math.PI / 2, azimuth = 0, edges = [[1, 0, 0], [0, 1, 0]],
+    radius = 1, map, scale = 1, ...unknown }) {
+    const kind = ["point", "spot", "directional", "rectangle", "disk", "environment"].indexOf(type);
+    check(kind >= 0 && Object.keys(unknown).length === 0 && edges?.length === 2);
+    const own = [
+        () => [], () => [...vector(direction), falloffStart ?? width, width], () => [elevation, azimuth],
+        () => [...vector(edges[0]), ...vector(edges[1])], () => [...vector(direction), radius],
+        () => [index(map, 2 ** 24), scale],
+    ][kind]();
+    const row = [kind, Number(constant), ...vector(position), ...vector(color), range, ...own];
+    while (row.length < 16) row.push(0);
+    check(row.every(Number.isFinite));
+    return row;
+}
+
+// A background is a color, { zenith, horizon } or { map }.
+function rayLighting({ lights = [], ambient = [0.2, 0.2, 0.2], background = [0, 0, 0], fogColor = [1, 1, 1],
+    fogScattering = 0, epsilon = 1e-3, cutoff = 0.01, maxDepth = 9 }) {
+    check(Array.isArray(lights) && Number.isInteger(maxDepth) && maxDepth >= 2 && maxDepth <= 9);
+    const { zenith = [0, 0, 0], horizon = [0, 0, 0], map } = Array.isArray(background) ? { zenith: background } : background;
+    const kind = Array.isArray(background) ? 0 : map === undefined ? 1 : 2;
+    const row = [kind, ...vector(zenith), ...vector(horizon), map === undefined ? -1 : index(map, 2 ** 24),
+        ...vector(ambient), ...vector(fogColor), fogScattering, epsilon, cutoff, maxDepth];
+    check(row.every(Number.isFinite));
+    return [row, ...lights.map(rayLight)];
+}
+
+// Rows of ten values: linear or encoded color, distance, material color and view-space normal.
+function colorFrame(data, width, height) {
+    const values = (first, size) => (column, row = 0) => {
+        const k = 10 * (index(row, height) * width + index(column, width)) + first;
+        return size === 1 ? data[k] : [data[k], data[k + 1], data[k + 2]];
+    };
+    return {
+        width, height, data, color: values(0, 3), distance: values(3, 1), albedo: values(4, 3), normal: values(7, 3),
+        // Opaque bytes in the same bottom-up order.
+        rgba() {
+            const bytes = new Uint8Array(4 * width * height).fill(255);
+            for (let i = 0; i < width * height; i++) {
+                for (let k = 0; k < 3; k++) bytes[4 * i + k] = Math.floor(255 * Math.min(Math.max(data[10 * i + k], 0), 1));
+            }
+            return bytes;
+        },
+    };
+}
+
+function radarFrame(wasm, data, width, height) {
+    return {
+        width, height, data,
+        process: options => processRadar(wasm, data, options),
+        hit(column, row = 0) {
+            const k = 9 * (index(row, height) * width + index(column, width));
+            return data[k + 7] < 0 ? null : {
+                range: data[k], azimuth: data[k + 1], elevation: data[k + 2],
+                velocity: [data[k + 3], data[k + 4], data[k + 5]],
+                rcs: data[k + 6], body: data[k + 7], radialSpeed: data[k + 8],
+            };
+        },
+    };
+}
+
 function lidarFrame(wasm, data, geometry, returnsPerBeam, columnTimes) {
     const [width, height] = geometry;
     return {
@@ -935,14 +1050,15 @@ function lidarFrame(wasm, data, geometry, returnsPerBeam, columnTimes) {
 // Compact a saved scan into sensor-local points, preserving each echo's index.
 function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options));
-    const { threshold = 0, noise = {}, seed = 1 } = options;
+    const { threshold = 0, noise = {}, seed = 1, formulas = "cpu" } = options;
+    check(formulas === "cpu" || formulas === "cuda");
     check(noise && typeof noise === "object" && !Array.isArray(noise));
     const { range = 0, horizontal = 0, vertical = 0, intensity = 0 } = noise;
     const params = [threshold, range, horizontal, vertical, intensity];
     check(params.every(x => Number.isFinite(x) && x >= 0));
     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
     writeVectors(wasm, wasm.mesh_values, rays);
-    const result = geometryResult(wasm, wasm.lidar_cloud(...params, seed));
+    const result = geometryResult(wasm, wasm.lidar_cloud(...params, seed, Number(formulas === "cuda")));
     const data = result.subarray(1);
     check(data.length % 5 === 0);
     const count = data.length / 5;
@@ -1156,16 +1272,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         if (beam !== undefined) {
             check(beam && typeof beam === "object" && !Array.isArray(beam));
             const { sampleRadius = 1, horizontal = 0.003, vertical = 0.003,
-                shape = "rectangular", mode = "mean" } = beam;
+                shape = "rectangular", mode = "mean", formulas = "cpu" } = beam;
             const shapeCode = ["rectangular", "elliptical"].indexOf(shape);
             const modeCode = ["mean", "first", "last", "strongest", "dual"].indexOf(mode);
-            check(shapeCode >= 0 && modeCode >= 0);
+            const formulaCode = ["cpu", "cuda"].indexOf(formulas);
+            check(shapeCode >= 0 && modeCode >= 0 && formulaCode >= 0);
             check([horizontal, vertical].every(x => Number.isFinite(x) && x >= 0 && x <= Math.PI));
             check(Number.isSafeInteger(sampleRadius) && sampleRadius > 0);
             check((2 * sampleRadius - 1) ** 2 * width * height <= 2 ** 21);
             returnsPerBeam = mode === "dual" ? 2 : 1;
             check(returnsPerBeam * width * height <= 2 ** 21);
-            args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode);
+            args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode + 5 * formulaCode);
         }
         return { args, geometry: args.slice(0, 5), returnsPerBeam,
             multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };
@@ -1195,7 +1312,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         const size = capture(...args);
         check(size === width * height * stride);
-        const data = geometryResult(wasm, size);
+        return cameraFrame(geometryResult(wasm, size), width, height, { stride, depth, normal, label });
+    }
+    function cameraFrame(data, width, height, { stride, depth, normal, label }) {
         const pixel = (column, row) => stride * (index(row, height) * width + index(column, width));
         const frame = { width, height, data };
         if (depth !== undefined) frame.depth = (column, row = 0) => data[pixel(column, row) + depth];
@@ -1439,7 +1558,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 }
             }
             writeVectors(wasm, wasm.mesh_values, rows, mask, changes);
-            check(wasm.step_filtered(dt, time, hits.length));
+            checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
             return;
         }
         const size=wasm.contact_geometry();
@@ -1456,7 +1575,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return Number(decisions.get(key) && (!narrowphase || accept(narrowphase(hit))));
         });
         writeVectors(wasm, wasm.mesh_values, rows, mask);
-        check(wasm.step_filtered(dt, time, hits.length));
+        checkStep(wasm, wasm.step_filtered(dt, time, hits.length));
     }
     const reset = (g = [0, 0, 0]) => {
         check(wasm.reset(...vector(g)));
@@ -1476,7 +1595,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                         narrowphase: registeredPoint ?? undefined,
                     }, true);
                 } else {
-                    check(Number.isFinite(dt) && wasm.step(dt));
+                    check(Number.isFinite(dt));
+                    checkStep(wasm, wasm.step(dt));
                 }
             },
         }),
@@ -2429,6 +2549,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
+        // Sphere collider around the center of mass, in metres. Zero removes it.
+        // A body with another collider rejects a radius.
+        setCollisionRadius(body, radius) {
+            check(Number.isFinite(radius) && wasm.set_collision_radius?.(id(body), radius));
+        },
         // Extra contact detection distance in metres, active only in NSC mode.
         setCollisionEnvelope(body, length) {
             check(Number.isFinite(length) && wasm.set_collision_envelope?.(id(body), length));
@@ -2886,6 +3011,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...modulationArguments(law), offset));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockClearance: a pin of A in a hole of B. Each frame is a world pose {position, rotation}
+        // with Z along the axis. clearance is the difference of the radii (C++ default 0.1 m).
+        // linkMultipliers returns the two axis moments and the normal force of the wall.
+        addClearance(a, b, pin, hole, clearance = 0.1) {
+            check(pin?.rotation?.length === 4 && hole?.rotation?.length === 4 && Number.isFinite(clearance));
+            check(wasm.clearance_joint(id(a), id(b), ...vector(pin.position), ...pin.rotation,
+                ...vector(hole.position), ...hole.rotation, clearance));
+            return wasm.joint_count() - 1;
+        },
         // ChLinkLockTrajectory. localA is marker 1 in A's axes. The line runs between two
         // points in B's axes, parameter s(t) = law(t), reduced modulo one when modulo is true.
         addTrajectory(a, b, localA, line, law, modulo = false) {
@@ -3222,6 +3356,112 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 },
             };
         },
+        // Ray-traced sensors of a snapshot of this world, on the CPU or with WebGPU.
+        // Give one material for all bodies or one for each. One world has one set
+        // of ray sensors at a time. A new body needs a new set.
+        async raySensors({ materials = [], images = [], backend = "wasm", device } = {}) {
+            check(!vehicleMounted && typeof wasm.rays_create === "function");
+            check(["wasm", "webgpu"].includes(backend) && Array.isArray(materials));
+            const generation = counts.rayGeneration = {};
+            check(Array.isArray(images) && images.every(({ width, height, data }) =>
+                Number.isInteger(width) && Number.isInteger(height) && data?.length === 4 * width * height));
+            if (images.length) {
+                const bytes = new Uint8Array(images.reduce((sum, { data }) => sum + data.length, 0));
+                let start = 0;
+                for (const { data } of images) {
+                    bytes.set(data, start);
+                    start += data.length;
+                }
+                writeBytes(wasm, bytes);
+            }
+            writeVectors(wasm, wasm.mesh_values, [images.length, ...images.flatMap(({ width, height }) => [width, height])],
+                ...materials.map(rayMaterial));
+            check(wasm.rays_create());
+            const host = rayHost(wasm);
+            const tracer = backend === "webgpu"
+                ? await (await import("./ray-tracer.mjs")).rayTracer(host, device) : null;
+            let queue = Promise.resolve();
+            // The Wasm module holds one job at a time.
+            function image(entry, call) {
+                const work = queue.then(async () => {
+                    check(generation === counts.rayGeneration);
+                    if (!tracer) return geometryResult(wasm, call(false));
+                    return host.finish(await tracer.run(entry, host.job(call(true))));
+                });
+                queue = work.catch(() => {});
+                return work;
+            }
+            // `from` is the pose of a free sensor at the start of an exposure.
+            function place({ position = [0, 0, 0], rotation = [1, 0, 0, 0], mount, from }) {
+                const pose = sensorPose(1, 1, position, rotation, mount);
+                check(from === undefined || mount === undefined);
+                const start = from ? sensorPose(1, 1, from.position ?? position, from.rotation ?? rotation).slice(0, 7) : [];
+                writeVectors(wasm, wasm.mesh_values, start);
+                check(wasm.rays_pose(...pose));
+            }
+            return {
+                backend,
+                // Call this after the world has moved. With `exposure`, the last poses
+                // are the start of the next images and the present ones their end.
+                advance({ exposure = false } = {}) {
+                    check(typeof exposure === "boolean" && generation === counts.rayGeneration);
+                    check(wasm.rays_advance(exposure));
+                },
+                // The options and the frame of `scan`, with `from`.
+                lidar(options = {}) {
+                    const { args, geometry, returnsPerBeam, count, multi } = lidarArgs(options);
+                    const beam = multi ? args.slice(15) : [1, 0, 0, 0, 0];
+                    return image("lidar", gpu => {
+                        place(options);
+                        return wasm.rays_lidar(...args.slice(0, 7), ...beam, gpu);
+                    }).then(data => {
+                        check(data.length === count);
+                        return lidarFrame(wasm, data, geometry, returnsPerBeam);
+                    });
+                },
+                // The options and the frame of `radar`, with `from`. The materials hold the backscatter.
+                radar(options = {}) {
+                    const { width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100, velocity, backscatter } = options;
+                    check([fov, verticalFov, near, far].every(Number.isFinite) && backscatter === undefined);
+                    check(velocity === undefined || options.mount === undefined);
+                    const speed = velocity === undefined ? [0, 0, 0] : vector(velocity);
+                    return image("surfaces", gpu => {
+                        place(options);
+                        return wasm.rays_radar(width, height, fov, verticalFov, near, far, ...speed, gpu);
+                    }).then(data => radarFrame(wasm, data, width, height));
+                },
+                // The options and the frame of `surfaceCamera`, with `from`. The materials hold the
+                // labels. `seed` selects the time of each pixel in an exposure.
+                surfaceCamera(options = {}) {
+                    const { labels, seed = 0 } = options;
+                    check(labels === undefined && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+                    const args = cameraArgs(options).slice(0, 9);
+                    return image("surfaces", gpu => {
+                        place(options);
+                        return wasm.rays_camera(...args, seed, gpu);
+                    }).then(data => cameraFrame(data, args[0], args[1], { stride: 6, depth: 0, normal: 1, label: 4 }));
+                },
+                // The color camera of OptiX. `factor` squared samples make a pixel, and `gamma`
+                // encodes the color. A light has one of the types point, spot, directional,
+                // rectangle, disk and environment.
+                colorCamera(options = {}) {
+                    const { factor = 1, gamma = 1, integrator = "legacy", indirect = false, fog = false, seed = 0 } = options;
+                    check(["legacy", "path"].includes(integrator) && Number.isInteger(factor) && factor > 0 && Number.isFinite(gamma));
+                    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+                    const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog);
+                    const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
+                    const lighting = rayLighting(options);
+                    return image("camera", gpu => {
+                        place(options);
+                        writeVectors(wasm, wasm.mesh_values, ...lighting);
+                        return wasm.rays_color(width, height, fov, ...lens, factor, gamma, flags, seed, gpu);
+                    }).then(data => colorFrame(data, width, height));
+                },
+                dispose() {
+                    tracer?.dispose();
+                },
+            };
+        },
         // Input velocity is world-space. Returns are sensor-relative, positive for recession.
         radar({ width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100,
                 position, rotation, mount, velocity, backscatter } = {}) {
@@ -3236,19 +3476,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeVectors(wasm, wasm.mesh_values, backscatter ?? []);
             const size = wasm.radar(width, height, fov, verticalFov, near, far, ...pose, ...speed);
             check(size === width * height * 9);
-            const data = geometryResult(wasm, size);
-            return {
-                width, height, data,
-                process: options => processRadar(wasm, data, options),
-                hit(column, row = 0) {
-                    const k = 9 * (index(row, height) * width + index(column, width));
-                    return data[k + 7] < 0 ? null : {
-                        range: data[k], azimuth: data[k + 1], elevation: data[k + 2],
-                        velocity: [data[k + 3], data[k + 4], data[k + 5]],
-                        rcs: data[k + 6], body: data[k + 7], radialSpeed: data[k + 8],
-                    };
-                },
-            };
+            return radarFrame(wasm, geometryResult(wasm, size), width, height);
         },
         // Bottom-up rows. A miss gives maxDepth metres, a zero world normal and IDs [0, 0].
         depthCamera: options => camera(wasm.depth_camera, { stride: 1, depth: 0 }, options),
@@ -7464,8 +7692,9 @@ function shaftApi(wasm, coupled) {
     const motorModes = ["speed", "position", "torque"];
     function driveLaw(law) {
         if (Number.isFinite(law)) return [0, law, 0, 0, 0];
-        check(law?.kind === "ramp" || law?.kind === "sine");
-        const values = law.kind === "ramp" ? [1, law.intercept, law.slope, 0, 0] :
+        check(["ramp", "sine", "setpoint"].includes(law?.kind));
+        const values = law.kind === "setpoint" ? [3, law.value ?? 0, law.last ?? 0, law.step ?? 0, 0] :
+            law.kind === "ramp" ? [1, law.intercept, law.slope, 0, 0] :
             [2, law.amplitude, law.frequency, law.phase === undefined ? 0 : law.phase, law.shift === undefined ? 0 : law.shift];
         check(values.every(Number.isFinite));
         return values;
@@ -7548,6 +7777,11 @@ function shaftApi(wasm, coupled) {
         setMotorFunction(id, law) {
             check(wasm.shaft_drive_function(index(id, counts.links), ...driveLaw(law)));
         },
+        // Command a motor with the law { kind: "setpoint" } for the next step. Its rate is the backward difference over the
+        // last step, as in ChFunctionSetpoint.
+        setMotorSetpoint(id, value) {
+            check(Number.isFinite(value) && wasm.shaft_drive_setpoint(index(id, counts.links), value));
+        },
         setMotorOffset(id, offset) {
             check(Number.isFinite(offset) && wasm.shaft_drive_offset(index(id, counts.links), offset));
         },
@@ -7573,6 +7807,7 @@ function shaftApi(wasm, coupled) {
             const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
                 tracked, acceleration, turns, wrapped, load, reactionA, reactionB, violation] = geometryResult(wasm, size);
             const law = kind === 0 ? x : kind === 1 ? { kind: "ramp", intercept: x, slope: y } :
+                kind === 3 ? { kind: "setpoint", value: x, last: y, step: z } :
                 { kind: "sine", amplitude: x, frequency: y, phase: z, shift: w };
             return {
                 shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,
@@ -7925,6 +8160,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         const ids = Array.from({ length: n }, (_, i) => index(axles[i], counts.shafts));
         check(new Set(ids).size === n);
         return ids;
+    }
+    function drivelineMotor(linear, a, b, frameA, frameB, hold, direction, inertia) {
+        check(hold >= 0 && frameA?.rotation?.length === 4 && frameB?.rotation?.length === 4);
+        const first = counts.shafts, n = 2 + linear;
+        const coupling = wasm.driveline_motor(linear, index(a, counts.bodies), index(b, counts.bodies),
+            ...vector(frameA.position), ...frameA.rotation, ...vector(frameB.position), ...frameB.rotation,
+            hold, ...vector(direction), ...vector(inertia));
+        check(coupling >= 0);
+        refreshTrain();
+        const range = start => Array.from({ length: n }, (_, i) => start + i);
+        return { joint: wasm.joint_count() - 1, shafts: range(first), couplings: range(coupling) };
     }
     function refreshTrain() {
         counts.shafts = wasm.shaft_count();
@@ -8281,6 +8527,27 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     return {
         world, train,
         get time() { return world.time; },
+        // ChPitmanArmShafts: a motor turns shaft C1 against the fixed shaft C, the column joins C1 to A1, a reduction gear
+        // joins A1 to A, and A turns with the arm. A null stiffness is a rigid column, else N m/rad. Shaft C is fixed in the
+        // world, so the column holds the absolute angle of the arm. The defaults are those of the HMMWV and the mrole.
+        addPitmanColumn(chassis, json, { ratio = 26, inertia = 0.05, stiffness = null } = {},
+            location = [0, 0, 0], rotation = [1, 0, 0, 0]) {
+            check([ratio, inertia, stiffness ?? 0].every(Number.isFinite));
+            const place = [index(chassis, counts.bodies), ...vector(location), ...vehicleRotation(rotation)];
+            writeText(wasm, json);
+            const data = Array.from(geometryResult(wasm,
+                wasm.pitman_column_add(...place, ratio, inertia, stiffness ?? 0, stiffness === null)));
+            counts.bodies = data[0];
+            refreshTrain();
+            const [link, arm, hinge, universal, idler] = data.slice(1);
+            const [motor, gear, column, coupling, fullLock] = data.slice(10);
+            return { link, arm, hinge, universal, idler, shafts: data.slice(6, 10), motor, gear, column, coupling, fullLock };
+        },
+        // Steering input in [-1, 1] for the next step of an installed column.
+        setColumnSteering({ motor, fullLock }, input) {
+            check(Number.isFinite(input) && input >= -1 && input <= 1);
+            train.setMotorSetpoint(motor, fullLock * input);
+        },
         coupleRotation: (shaft, body, axis) => couple(0, shaft, body, axis, [0, 0, 0]),
         coupleTranslation: (shaft, body, axis, point) => couple(1, shaft, body, axis, point),
         // Edit a single-shaft coupling in body coordinates without moving the
@@ -8402,6 +8669,36 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addSimpleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "simple");
+        },
+        // A WheeledTrailer on the rear connector of `parent`, a chassis record of this system. The manifest names its
+        // chassis, connector and axle files, which `parts` supplies by exact key. Spins are the initial rates of the
+        // left and right wheels in rad/s. Returns the rear chassis, the connector joint and actuator, and per axle
+        // the suspension, the inner wheels, the hub brakes (null without a brake) and the anti-roll bar.
+        addTrailer(parent, manifestJson, parts, options = {}) {
+            check(Number.isInteger(parent?.body) && parent.body >= 0);
+            const { spin = [0, 0], ...rest } = options;
+            check(Array.isArray(spin) && spin.length === 2 && spin.every(Number.isFinite));
+            writePartCatalog(wasm, manifestJson, parts, rest);
+            const size = wasm.trailer_add(parent.body, ...vector(parent.reference?.position),
+                ...vehicleRotation(parent.reference.rotation), ...vector(parent.rear), ...spin);
+            check(size > 0);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            const count = data[1];
+            const chassis = chassisHandles(data.slice(2, 25));
+            const [joint, actuator] = data.slice(25, 27);
+            let offset = 27;
+            const take = n => data.slice(offset, offset += n);
+            const axles = [];
+            for (let i = 0; i < count; i++) {
+                const axle = axleHandles(take(take(1)[0]));
+                const wheels = take(2);
+                const brakes = [take(3), take(3)].map(([hub]) => hub < 0 ? null : hub);
+                const bar = antirollHandles(take(6));
+                axles.push({ axle, wheels, brakes, bar });
+            }
+            check(offset === data.length);
+            return { chassis, joint, actuator: actuator < 0 ? null : actuator, axles };
         },
         // Commands below 20 Nm in magnitude leave all four previous shaft loads in place.
         applySimpleTorque(line, torque) {
@@ -8527,6 +8824,23 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             }
             return torques;
         },
+        // ChLinkMotorRotationDriveline: the motor effort comes from the shafts that you connect to the two
+        // inner shafts (shaft 1 on A, shaft 2 on B). Each frame is a world pose {position, rotation}. The motor
+        // turns A about Z of frameB. spindle: "free", "revolute", "cylindrical" or "oldham".
+        // Returns {joint, shafts, couplings}. reaction(couplings[0]) is the torque on shaft 1.
+        addRotationDriveline(a, b, frameA, frameB, { spindle = "revolute", inertia = [1, 1], ...other } = {}) {
+            const hold = ["free", "revolute", "cylindrical", "oldham"].indexOf(spindle);
+            check(inertia?.length === 2 && Object.keys(other).length === 0);
+            return drivelineMotor(0, a, b, frameA, frameB, hold, [0, 0, 1], [...inertia, 1]);
+        },
+        // ChLinkMotorLinearDriveline: the motor moves A along Z of frameB. The three inner shafts are the linear
+        // shaft 1 on A, the linear shaft 2 on B (kg, m), and the rotational shaft 2 on B about direction in
+        // frameB (kg m^2). guide: "free", "prismatic" or "spherical". Returns {joint, shafts, couplings}.
+        addLinearDriveline(a, b, frameA, frameB, { guide = "prismatic", direction = [0, 0, 1], inertia = [1, 1, 1], ...other } = {}) {
+            const hold = ["free", "prismatic", "spherical"].indexOf(guide);
+            check(inertia?.length === 3 && Object.keys(other).length === 0);
+            return drivelineMotor(1, a, b, frameA, frameB, hold, direction, inertia);
+        },
         reaction(id) {
             const value = wasm.coupling_read(index(id, 2 ** 31));
             check(Number.isFinite(value));
@@ -8538,7 +8852,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             check(Number.isFinite(dt) && Object.prototype.toString.call(options) === "[object Object]");
             const { warmStart = false, ...other } = options;
             check(typeof warmStart === "boolean" && Object.keys(other).length === 0);
-            check(warmStart ? wasm.shaft_coupled_step_warm(dt) : wasm.shaft_coupled_step(dt));
+            checkStep(wasm, warmStart ? wasm.shaft_coupled_step_warm(dt) : wasm.shaft_coupled_step(dt));
         },
         checkpoint: () => saveCheckpoint(wasm, 4),
         restore(bytes) {
@@ -17953,6 +18267,39 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
             return parsePath(source, await read(name), closed);
         },
         async loadObj(name) { return parseObj(source, await read(name)); },
+    };
+}
+
+// Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
+// tires, engines, transmissions, chassis, wheels and simple brakes), read from
+// the compiled C++ classes, in the JSON schema of their template. classes()
+// lists { vehicle, name }; json(name) returns the text for addChassis, addWheel,
+// fitTMeasy, addHandlingWheel, addRigidWheel or createPowertrain; tir(file)
+// returns the TIR file that a Pac02 description names. Unknown names throw a
+// RangeError.
+export async function createVehicleModels(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.vehicle_model_get === "function");
+    const encoder = new TextEncoder();
+    function get(kind, name = "") {
+        check(typeof name === "string" && name.length <= 1024);
+        if (kind > 0) {
+            if (name === "") throw new RangeError("empty vehicle model name");
+            writeBytes(wasm, encoder.encode(name));
+        }
+        const n = wasm.vehicle_model_get(kind);
+        if (n < 0) throw new RangeError(`unknown vehicle model entry: ${name}`);
+        return pathString(wasm, n);
+    }
+    return {
+        classes() {
+            return get(0).trim().split("\n").map(line => {
+                const [vehicle, name] = line.split("\t");
+                return { vehicle, name };
+            });
+        },
+        json(name) { return get(1, name); },
+        tir(file) { return get(2, file); },
     };
 }
 

@@ -3,7 +3,7 @@ use super::{Return, ReturnMode, Vec3};
 
 const WIDTH: f64 = 0.05;
 
-pub(super) fn reduce(samples: &[Return], mode: ReturnMode, axis: Vec3) -> Option<[Return; 2]> {
+pub(crate) fn reduce(samples: &[Return], mode: ReturnMode, axis: Vec3) -> Option<[Return; 2]> {
     let miss = Return::default();
     let mut out = [miss; 2];
     let hits = || samples.iter().filter(|s| s.intensity > 0.);

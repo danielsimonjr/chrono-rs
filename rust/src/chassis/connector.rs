@@ -106,12 +106,16 @@ impl ChassisSpec {
                     .ok()?;
                 Joint::revolute(a, b, point, x, trial.bodies())?
             }
-            ConnectorSpec::Articulated { .. } => Joint::revolute(a, b, point, z, trial.bodies())?,
+            // The motor of ChChassisConnectorArticulated has the rear chassis as body 1 and the front chassis as body 2, whose
+            // axes carry the position rows.
+            ConnectorSpec::Articulated { .. } => {
+                Joint::lock_revolute(b, a, Frame::new(point, rotation), trial.bodies())?
+            }
         };
         trial.joints.push(constraint);
         if let ConnectorSpec::Articulated { max_angle } = connector {
             // Positive steering rotates the rear clockwise relative to the front.
-            let motor = Drive::angular_steering(a, b, z, -max_angle, trial.bodies())?;
+            let motor = Drive::angular_constant(a, b, z, -max_angle, trial.bodies())?;
             actuator = Some(trial.joints.len());
             trial.joints.push(Joint::Drive(motor));
         }

@@ -313,6 +313,7 @@ impl System {
         dt: f64,
         markers: &HydraulicMarkers,
     ) -> Result<(), Error> {
+        self.step_failure = None;
         markers.check(self).ok_or(Error::ConstraintFailure)?;
         self.linearized_hydraulic_step(dt, true, Some(markers), None)
     }
@@ -328,6 +329,7 @@ impl System {
         markers: &HydraulicMarkers,
         inputs: &[&dyn crate::functions::ScalarFunction],
     ) -> Result<(), Error> {
+        self.step_failure = None;
         if inputs.len() != self.hydraulics.len()
             || inputs.len() > crate::linear::ORDERED_QR_LIMIT / 3
         {
@@ -349,6 +351,7 @@ impl System {
         markers: &HydraulicMarkers,
         commands: &[f64],
     ) -> Result<(), Error> {
+        self.step_failure = None;
         if commands.len() != self.hydraulics.len() || commands.iter().any(|v| !v.is_finite()) {
             return Err(Error::InvalidHydraulic);
         }
@@ -363,6 +366,7 @@ impl System {
         markers: Option<&HydraulicMarkers>,
         commands: Option<&[f64]>,
     ) -> Result<(), Error> {
+        self.step_failure = None;
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);

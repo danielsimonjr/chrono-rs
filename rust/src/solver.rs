@@ -40,6 +40,17 @@ pub struct Constraint {
     pub compliance: f64,
     /// Solved impulse, also used as an initial guess when warm starting.
     pub lambda: f64,
+    // Replaces the diagonal inverse mass of the solver for this row.
+    response: Option<Box<Response>>,
+}
+
+/// Velocity change per unit impulse of a row, `H⁻¹ Jᵀ`, for a system matrix `H` that is not diagonal. ChConstraint stores the
+/// same column as `Eq`. `H` can be unsymmetric: the residual of a row uses `J` and the update uses this column.
+#[derive(Clone, Debug)]
+struct Response {
+    column: Vec<(usize, f64)>,
+    /// `J H⁻¹ Jᵀ`, without the compliance of the row.
+    diagonal: f64,
 }
 
 impl Constraint {
@@ -48,8 +59,57 @@ impl Constraint {
         &self.jacobian
     }
 
-    pub(crate) fn set_jacobian(&mut self, jacobian: Vec<(usize, f64)>) {
-        self.jacobian = jacobian;
+    /// A scalar row without limits on its impulse.
+    pub(crate) fn is_bilateral(&self) -> bool {
+        !self.unilateral && self.lower == f64::NEG_INFINITY && self.upper == f64::INFINITY
+    }
+
+    /// Give the row its own column `H⁻¹ Jᵀ` with the Schur diagonal `J H⁻¹ Jᵀ`. The solvers then ignore the diagonal inverse
+    /// mass for this row.
+    pub(crate) fn set_response(&mut self, column: Vec<(usize, f64)>, diagonal: f64) {
+        self.response = Some(Box::new(Response { column, diagonal }));
+    }
+
+    /// Velocity change per unit impulse, as (degree of freedom, value).
+    pub(crate) fn column(&self, inverse_mass: &[f64]) -> Vec<(usize, f64)> {
+        match &self.response {
+            Some(response) => response.column.clone(),
+            None => {
+                let mass = |&(i, j): &(usize, f64)| (i, inverse_mass[i] * j);
+                self.jacobian.iter().map(mass).collect()
+            }
+        }
+    }
+
+    /// This row when other rows hold its direction, so that no impulse changes its `residual`: an equal row without a
+    /// Jacobian. A row with two finite bounds gets the impulse of the bound that it reaches. `diagonal` is a positive step
+    /// size for the solvers. Returns None when a one-sided row is violated by more than `tolerance`.
+    pub(crate) fn held(&self, residual: f64, diagonal: f64, tolerance: f64) -> Option<Self> {
+        let bias = if residual.abs() <= tolerance {
+            0.
+        } else {
+            residual
+        };
+        let mut row = Self {
+            jacobian: Vec::new(),
+            bias,
+            ..self.clone()
+        };
+        match (self.lower.is_finite(), self.upper.is_finite()) {
+            (true, true) => {
+                let impulse = match bias {
+                    0. => self.project(0.),
+                    _ if bias > 0. => self.lower,
+                    _ => self.upper,
+                };
+                (row.lower, row.upper) = (impulse, impulse);
+            }
+            (true, false) if bias < 0. => return None,
+            (false, true) if bias > 0. => return None,
+            _ => {}
+        }
+        row.set_response(Vec::new(), diagonal);
+        Some(row)
     }
 
     pub(crate) fn shifted(&self, offset: usize) -> Self {
@@ -70,6 +130,7 @@ impl Constraint {
             bias,
             compliance: 0.0,
             lambda: 0.0,
+            response: None,
         }
     }
 
@@ -114,7 +175,7 @@ impl Constraint {
         Ok(())
     }
 
-    fn project(&self, lambda: f64) -> f64 {
+    pub(crate) fn project(&self, lambda: f64) -> f64 {
         lambda.clamp(self.lower, self.upper)
     }
 
@@ -127,21 +188,35 @@ impl Constraint {
             .abs()
     }
 
-    fn residual(&self, velocity: &[f64], lambda: f64) -> Result<f64, SolveError> {
+    pub(crate) fn residual(&self, velocity: &[f64], lambda: f64) -> Result<f64, SolveError> {
         let jv: f64 = self.jacobian.iter().map(|&(i, j)| j * velocity[i]).sum();
         finite(jv + self.bias + self.compliance * lambda)
     }
 
-    fn increment(
+    pub(crate) fn increment(
         &self,
         velocity: &mut [f64],
         inverse_mass: &[f64],
         delta: f64,
     ) -> Result<(), SolveError> {
+        if let Some(response) = &self.response {
+            for &(i, x) in &response.column {
+                velocity[i] = finite(velocity[i] + x * delta)?;
+            }
+            return Ok(());
+        }
         for &(i, j) in &self.jacobian {
             velocity[i] = finite(velocity[i] + inverse_mass[i] * j * delta)?;
         }
         Ok(())
+    }
+
+    /// Set to zero every entry that [Self::increment] can change.
+    fn clear_increment(&self, velocity: &mut [f64]) {
+        match &self.response {
+            Some(response) => response.column.iter().for_each(|&(i, _)| velocity[i] = 0.),
+            None => self.jacobian.iter().for_each(|&(i, _)| velocity[i] = 0.),
+        }
     }
 }
 
@@ -253,7 +328,7 @@ fn average_contact_diagonals(rows: &mut [(f64, f64)], joint_rows: usize) -> Resu
     {
         let start = joint_rows + 3 * group;
         let average = finite((block[0].0 + block[1].0 + block[2].0) * (1. / 3.))?;
-        if average == 0. {
+        if average <= 0. {
             return Err(SolveError::SingularConstraint(start));
         }
         for (diagonal, _) in block {
@@ -320,17 +395,22 @@ fn assemble_rows<const LUMPED: bool>(
         c.validate(k, &mut seen, warm_start)?;
         // Schur diagonal J M^-1 J^T + compliance.
         let mut diagonal = c.compliance;
-        for &(i, j) in &c.jacobian {
-            // ChSolverLumpedPSOR squares each sparse entry before scaling.
-            let term = if LUMPED {
-                j * j * inverse_mass[i]
-            } else {
-                j * inverse_mass[i] * j
-            };
-            diagonal = finite(diagonal + term)?;
+        if let Some(response) = &c.response {
+            diagonal = finite(diagonal + response.diagonal)?;
+        } else {
+            for &(i, j) in &c.jacobian {
+                // ChSolverLumpedPSOR squares each sparse entry before scaling.
+                let term = if LUMPED {
+                    j * j * inverse_mass[i]
+                } else {
+                    j * inverse_mass[i] * j
+                };
+                diagonal = finite(diagonal + term)?;
+            }
         }
-        // Grouped Jacobi contacts check the averaged diagonal instead.
-        if k < scalar_rows && diagonal == 0.0 {
+        // Grouped Jacobi contacts check the averaged diagonal instead. A response
+        // column of an indefinite system matrix can give a negative one.
+        if k < scalar_rows && diagonal <= 0.0 {
             return Err(SolveError::SingularConstraint(k));
         }
         let lambda = if warm_start { c.lambda } else { 0.0 };

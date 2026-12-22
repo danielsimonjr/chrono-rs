@@ -141,7 +141,8 @@ impl Bushing {
         for value in self.preload {
             w.f64(value)?;
         }
-        w.bool(self.yield_force.is_some())?;
+        // Bit 0: yield limits follow. Bit 1: the damping acts once.
+        w.u8(u8::from(self.yield_force.is_some()) | (u8::from(self.consistent_damping) << 1))?;
         if let Some(yield_force) = self.yield_force {
             w.vec3(yield_force)?;
         }
@@ -160,11 +161,17 @@ impl Bushing {
             preload: [0.0; 6],
             yield_force: None,
             plastic: crate::math::Vec3::ZERO,
+            consistent_damping: false,
         };
         for value in &mut mount.preload {
             *value = r.f64()?;
         }
-        if r.bool()? {
+        let flags = r.u8()?;
+        if flags > 3 {
+            return None;
+        }
+        mount.consistent_damping = flags & 2 != 0;
+        if flags & 1 != 0 {
             mount.yield_force = Some(r.vec3()?);
         }
         mount.plastic = r.vec3()?;
@@ -185,6 +192,29 @@ mod tests {
             let bytes = writer.finish();
             let mut reader = Reader::new(&bytes, *b"TEST").unwrap();
             assert!(Modulation::read(&mut reader).is_none());
+        }
+    }
+
+    #[test]
+    fn bushing_flags_survive_in_every_combination() {
+        let bodies = [0., 1.].map(|x| Body::new(1., Vec3::X * x).unwrap());
+        let mut stiffness = [[0.; 6]; 6];
+        (0..3).for_each(|i| stiffness[i][i] = 5.);
+        let mut mount =
+            Bushing::new(0, 1, Frame::IDENTITY, stiffness, [[0.; 6]; 6], &bodies).unwrap();
+        for (limit, once) in [
+            (None, false),
+            (None, true),
+            (Some(2.), false),
+            (Some(2.), true),
+        ] {
+            mount.yield_force = limit.map(|f| Vec3::new(f, f, f));
+            mount.consistent_damping = once;
+            let mut writer = Writer::new(*b"TEST");
+            mount.write(&mut writer).unwrap();
+            let bytes = writer.finish();
+            let mut reader = Reader::new(&bytes, *b"TEST").unwrap();
+            assert_eq!(Bushing::read(&mut reader, &bodies), Some(mount.clone()));
         }
     }
 

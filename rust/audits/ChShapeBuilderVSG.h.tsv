@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+class CH_VSG_API ShapeBuilder	40	rust/src/render/model.rs Scene::shape	createRenderScene.shape	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — One shared buffer for each unit shape.
+ShapeBuilder(options, num_divs)	42	rust/src/render/shapes.rs DIVISIONS	createRenderScene	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Fixed to the default of 24 divisions.
+CreatePbrShape(shape_type)	44	rust/src/render/model.rs Scene::shape	createRenderScene.shape	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — The material is an ID of the scene.
+CreatePbrRoundedShape	51	rust/src/render/model.rs Shape::RoundedBox, Shape::RoundedCylinder	createRenderScene.shape	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — True size, as in the C++.
+CreatePbrSurfaceShape	60	rust/src/render/model.rs Scene::add_surface	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — The Wasm interface accepts the finished mesh.
+CreateTrimeshPbrMatShape	69	rust/src/render/scene.rs Scene::add_geometry	createRenderScene.mesh	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — One mesh for each material.
+CreateTrimeshColShape	78	rust/src/render/model.rs Scene::add_soup, Scene::add_mesh_buffers	createRenderScene.mesh	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — RGBA for each vertex.
+CreateTrimeshColAvgShape	88	rust/src/render/scene.rs Scene::add_geometry	createRenderScene.mesh	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — The caller supplies average normals.
+createFrameSymbol	98	rust/src/render/shapes.rs unit_axes	createRenderScene.lines	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Three colored segments.
+CreateLineShape	106	rust/src/render/model.rs Scene::add_line	createRenderScene.lines	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — JavaScript supplies the points.
+CreatePathShape	111	rust/src/render/model.rs Scene::add_path	createRenderScene.lines	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — JavaScript supplies the points.
+CreateUnitSegment	116	rust/src/render/shapes.rs unit_segment	createRenderScene.lines	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — One segment along Y.
+CreateSpringShape	121	rust/src/render/shapes.rs unit_spring	createRenderScene.lines	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — The helix ends one step before the end point, as in the C++.
+CreateGrid	127	rust/src/render/shapes.rs grid	createRenderScene.lines	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Integer half of an odd count, as in the C++.
+assignCompileTraversal	129	missing	missing	missing — Vulkan resource compilation.
+struct ShapeData	132	rust/src/render/shapes.rs Geometry	createRenderScene.mesh	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Indices have 32 bits.
+BoxShapeData	139	rust/src/render/shapes.rs unit_box	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers.
+DieShapeData	143	rust/src/render/shapes.rs unit_die	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers.
+SphereShapeData	147	rust/src/render/shapes.rs unit_sphere	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers.
+CylinderShapeData	151	rust/src/render/shapes.rs unit_cylinder	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers.
+ConeShapeData	155	rust/src/render/shapes.rs unit_cone	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers.
+CapsuleShapeData	159	rust/src/render/shapes.rs capsule	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal for h = 2 r. Other sizes keep hemispheres, where the C++ scales them to ellipsoids.
+RoundedBoxShapeData	163	rust/src/render/shapes.rs rounded_box	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers with a stable sort of equal texture rectangles.
+RoundedCylinderShapeData	167	rust/src/render/shapes.rs rounded_cylinder	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers. A rim radius of zero stays finite.
