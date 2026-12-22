@@ -2,11 +2,11 @@
 //! Angles in radians use X forward, Y left and Z up in the sensor frame.
 
 use crate::{
-    lidar::{ray, Scene, MAX_RAYS},
+    lidar::{ray, valid_grid, Scene, MAX_RAYS},
     math::{Frame, Vec3},
     physics::System,
 };
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 mod cluster;
 mod stats;
@@ -156,12 +156,7 @@ impl Radar {
         near: f64,
         far: f64,
     ) -> Option<Self> {
-        if !(1..=MAX_RAYS).contains(&width.checked_mul(height)?)
-            || !(0.0..=TAU).contains(&fov)
-            || !(0.0..=PI).contains(&vertical_fov)
-            || !far.is_finite()
-            || !(0.0..far).contains(&near)
-        {
+        if !valid_grid(width, height, fov, near, far) || !(0.0..=PI).contains(&vertical_fov) {
             return None;
         }
         Some(Self {
@@ -243,7 +238,7 @@ impl Radar {
 mod tests {
     use super::*;
     use crate::{math::Quat, physics::Body};
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
     fn sphere(position: Vec3) -> Body {
         let mut body = Body::new(1., position).unwrap();
