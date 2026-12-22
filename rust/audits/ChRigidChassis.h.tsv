@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChRigidChassis(	41	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class; rust/tests/chassis.rs checks the reference frames and principal axes analytically.
+ChRigidChassis(	41	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The body mass, COM and inertia of every chassis file compared with the real class; the body itself is installed by rust/src/chassis.rs and checked analytically in rust/tests/chassis.rs.
 ~ChRigidChassis(	45	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetTemplateName(	48	missing (a name)	missing	missing — Changes no number.
 HasCollision(	51	rust/src/chassis/json.rs ChassisSpec collision shapes	missing	missing — not compared with the compiled class.
@@ -11,7 +11,7 @@ OnInitialize(	69	rust/src/chassis.rs Chassis	missing	missing — not compared wi
 EnableCollision(	78	rust/src/chassis.rs Chassis	missing	missing — not compared with the compiled class.
 AddVisualizationAssets(	81	missing (visualization is out of scope)	missing	missing — Changes no number.
 RemoveVisualizationAssets(	84	missing (visualization is out of scope)	missing	missing — Changes no number.
-ChRigidChassisRear(	96	rust/src/chassis/json.rs ChassisSpec::from_json (rear chassis files)	missing	missing — not compared with the compiled class.
+ChRigidChassisRear(	96	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The body mass, COM and inertia of every chassis file compared with the real class; the body itself is installed by rust/src/chassis.rs and checked analytically in rust/tests/chassis.rs.
 ~ChRigidChassisRear(	98	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetTemplateName(	101	missing (a name)	missing	missing — Changes no number.
 HasCollision(	104	rust/src/chassis/json.rs ChassisSpec collision shapes	missing	missing — not compared with the compiled class.

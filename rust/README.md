@@ -3330,6 +3330,12 @@ Rust callers use `chassis::ChassisSpec::from_json_with_parts(text, &parts)` with
 
 Run `node articulated.mjs chrono_rs.wasm articulated.bin > articulated.csv` with a new checkpoint filename. The sweep checks hitch alignment and conservation of the overall center of mass. From the repository root run `cargo run --locked --example articulated -- path/to/articulated.bin path/to/articulated.csv` to replay the last 61 samples.
 
+`ChassisSpec::from_json` reads every RigidChassis and RigidChassisRear file of
+`data/vehicle`; `src/tests/rust/rigid-chassis.sh` prints the body mass, COM,
+inertia, driver frame and connectors that the real classes keep, and the replay
+matches them to 1.4e-13. In JavaScript `world.chassisSpec(json)` reads a file
+without installing it.
+
 ### Wheels, Fiala tires and rigid terrain
 
 Use a rigid system or the `world` of a shaft-coupled system. The wheel and tire arguments are the text of Chrono `Wheel` and `FialaTire` files. The package includes both HMMWV definitions.

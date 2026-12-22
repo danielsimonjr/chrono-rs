@@ -1747,6 +1747,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             },
         } : {}),
         get time() { return wasm.time(); },
+        // Read a RigidChassis or RigidChassisRear file (at most 1 MiB) without installing it: rear flag,
+        // mass in kg, COM position and inertia about the COM (row-major 3x3) in the chassis reference
+        // frame, the driver frame (identity for a rear chassis), and the rear and front connectors.
+        chassisSpec(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const d = Array.from(geometryResult(wasm, wasm.chassis_spec()));
+            check(d.length === 27);
+            return { rear: d[0] === 1, mass: d[1], com: d.slice(2, 5), inertia: d.slice(5, 14),
+                driver: { position: d.slice(14, 17), rotation: d.slice(17, 21) }, rearConnector: d.slice(21, 24),
+                frontConnector: d.slice(24, 27), numbers: d.slice(1) };
+        },
         // The supplied pose places the chassis reference frame. Returned
         // frames and connector points are local to the body's principal axes.
         // Supply OBJ text in parts under the exact collision Filename.

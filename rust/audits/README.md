@@ -533,12 +533,12 @@ test evidence can still have an implementation.
 | [ChChassisConnectorFifthWheel.h](ChChassisConnectorFifthWheel.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChChassisConnectorHitch.h](ChChassisConnectorHitch.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChChassisConnectorTorsion.h](ChChassisConnectorTorsion.h.tsv) | 8 | 1 | 1 | 1 |
-| [ChRigidChassis.h](ChRigidChassis.h.tsv) | 23 | 10 | 23 | 23 |
+| [ChRigidChassis.h](ChRigidChassis.h.tsv) | 23 | 10 | 21 | 21 |
 | [ChassisConnectorArticulated.h](ChassisConnectorArticulated.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChassisConnectorFifthWheel.h](ChassisConnectorFifthWheel.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChassisConnectorHitch.h](ChassisConnectorHitch.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChassisConnectorTorsion.h](ChassisConnectorTorsion.h.tsv) | 6 | 0 | 0 | 0 |
-| [RigidChassis.h](RigidChassis.h.tsv) | 10 | 2 | 10 | 10 |
+| [RigidChassis.h](RigidChassis.h.tsv) | 10 | 2 | 2 | 2 |
 | [ChVehicleCosimBaseNode.h](ChVehicleCosimBaseNode.h.tsv) | 17 | 6 | 12 | 9 |
 | [ChVehicleCosimDBPRig.h](ChVehicleCosimDBPRig.h.tsv) | 18 | 0 | 12 | 0 |
 | [ChVehicleCosimOtherNode.h](ChVehicleCosimOtherNode.h.tsv) | 2 | 0 | 0 | 0 |
@@ -759,7 +759,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15782 | 4750 | 5815 | 5292 |
+| **All reviewed declarations** | 15782 | 4750 | 5805 | 5282 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
