@@ -314,7 +314,6 @@ fn transfer(
         .first()
         .map(|b| b.frequencies.as_slice())
         .unwrap_or(&[]);
-    let nf = freq.len();
     let dirs = &data.wave_directions;
     let nd = dirs.len();
     let mut re_all = Vec::new();
