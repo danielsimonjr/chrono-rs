@@ -111,6 +111,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 traits.every(t => t === "0" || t === "1"), "Invalid Chrono class metadata");
             continue;
         }
+        if (name === "sensor-formulas") {
+            // The gamma curve of the physics-based camera has no finite value for a dark pixel.
+            assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "8" && x === "inf")),
+                "Invalid sensor filter row");
+            continue;
+        }
         if (name.startsWith("optix-")) {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
