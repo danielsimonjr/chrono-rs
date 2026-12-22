@@ -214,7 +214,7 @@ impl Element {
 ///   the later sub-lines take the durations of their old indices
 ///   (ChLinePath.cpp:83-89).
 /// - EraseSubLine drops the last end time and rebuilds only `end_times[0]`
-///   (ChLinePath.cpp:91-96).
+///   (ChLinePath.cpp:91-98).
 /// - ChLineArc::Length drops the direction wrap (ChLineArc.h:54).
 /// - A closed path compares the first end with the last start
 ///   (ChLinePath.cpp:126).
