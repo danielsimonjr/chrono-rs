@@ -10,9 +10,11 @@
 //! the function of the sensor. All positions are relative to the sensor at the
 //! start of the exposure, so a scene can lie far from the origin of the world.
 use super::{
+    light::Lamp,
     sensors::Sight,
     tree::{Kind, Tree},
-    Geometry, Mesh, Scene, Shot,
+    Background, ColorCamera, ColorPixel, Geometry, Integrator, Light, Lighting, Material, Mesh,
+    Reflectance, Scene, Shot, Texture,
 };
 use crate::{
     camera::{DepthCamera, SurfacePixel},
@@ -29,6 +31,11 @@ pub const GROUP: usize = 64;
 // Offsets of the parameters that a driver or a sensor changes, in words.
 /// The first ray of a submission.
 pub const FIRST: usize = 1;
+const SAMPLES: usize = 3;
+
+// Rows of the camera table before the lights, and rows of a light.
+const HEAD: usize = 11;
+const LIGHT: usize = 7;
 
 // Levels of a hierarchy that fit the stacks of the shader.
 const DEPTH: usize = 24;
@@ -83,6 +90,14 @@ impl Words {
         v.into_iter().try_for_each(|v| self.float(v, what))
     }
 
+    // A small count as an f32 value.
+    fn index_float(&mut self, i: usize) -> Result<(), Error> {
+        if i > 1 << 24 {
+            return Err(Error::Size("material count"));
+        }
+        self.float(i as f64, "material count")
+    }
+
     // Three components, then a fourth word.
     fn vector(&mut self, v: Vec3, last: u32, what: &'static str) -> Result<(), Error> {
         self.floats([v.x, v.y, v.z], what)?;
@@ -94,6 +109,11 @@ impl Words {
         self.0
             .push(u32::try_from(i).map_err(|_| Error::Size(what))?);
         Ok(())
+    }
+
+    fn texels(&mut self, image: &Texture) {
+        let texels = image.texels().iter();
+        self.0.extend(texels.map(|&t| u32::from_le_bytes(t)));
     }
 
     pub fn len(&self) -> usize {
@@ -123,10 +143,44 @@ pub struct Setup {
     pub triangles: Words,
     pub corners: Words,
     pub materials: Words,
+    /// The images of the materials.
+    pub texels: Words,
     /// Size of the object buffer in words.
     pub objects: usize,
     // Root node of each distinct mesh.
     roots: Vec<(Arc<Mesh>, usize)>,
+}
+
+// Distinct images, first their headers and then their texels.
+#[derive(Default)]
+struct Atlas(Vec<Arc<Texture>>);
+
+impl Atlas {
+    // The index of an image plus one, or zero.
+    fn index(&mut self, image: &Option<Arc<Texture>>) -> u32 {
+        let Some(image) = image else { return 0 };
+        let found = self.0.iter().position(|t| Arc::ptr_eq(t, image));
+        let index = found.unwrap_or_else(|| {
+            self.0.push(image.clone());
+            self.0.len() - 1
+        });
+        index as u32 + 1
+    }
+
+    fn words(&self) -> Result<Words, Error> {
+        let mut words = Words::default();
+        let mut start = 4 * self.0.len();
+        for image in &self.0 {
+            for value in [start, image.width(), image.height(), 0] {
+                words.index(value, "image size")?;
+            }
+            start += image.texels().len();
+        }
+        for image in &self.0 {
+            words.texels(image);
+        }
+        Ok(words)
+    }
 }
 
 /// One image: the parts of the buffers that change, and the dispatch.
@@ -135,7 +189,9 @@ pub struct Job {
     /// Entry point of the shader.
     pub entry: &'static str,
     /// Bindings of the entry point: [Job::parameters], [Setup::nodes], objects,
-    /// triangles, corners, materials, table and image are 0 to 7.
+    /// triangles, corners, materials, table, image and [Setup::texels] are 0 to 8.
+    /// An automatic layout holds the texels only for `camera`, `lidar` and
+    /// `surfaces`, because all of them read normal maps.
     pub parameters: Words,
     /// Nodes of the scene, for the start of the node buffer.
     pub nodes: Words,
@@ -153,7 +209,7 @@ const NODE: usize = 8;
 const OBJECT: usize = 48;
 const TRIANGLE: usize = 12;
 const CORNERS: usize = 16;
-const MATERIAL: usize = 4;
+const MATERIAL: usize = 32;
 
 // Bounds of a node, rounded outwards.
 fn node(words: &mut Words, bounds: Aabb, origin: Vec3, link: u32, count: u32) -> Result<(), Error> {
@@ -216,21 +272,68 @@ impl Setup {
                 }
             }
         }
+        let mut atlas = Atlas::default();
         for m in scene.materials() {
-            let label = [m.label.class_id, m.label.instance_id].map(f64::from);
-            let values = [m.lidar_intensity, m.radar_backscatter, label[0], label[1]];
-            setup.materials.floats(values, "material")?;
+            setup.material(m, &mut atlas)?;
         }
+        setup.texels = atlas.words()?;
         for (words, size) in [
             (&mut setup.triangles, TRIANGLE),
             (&mut setup.corners, CORNERS),
             (&mut setup.materials, MATERIAL),
+            (&mut setup.texels, 4),
         ] {
             if words.is_empty() {
                 words.0.resize(size, 0);
             }
         }
         Ok(setup)
+    }
+
+    fn material(&mut self, m: &Material, atlas: &mut Atlas) -> Result<(), Error> {
+        let words = &mut self.materials;
+        let what = "material";
+        words.floats(
+            [m.lidar_intensity, m.roughness, m.metallic, m.opacity],
+            what,
+        )?;
+        let (kind, hapke) = match m.reflectance {
+            Reflectance::Principled => (0, [0.; 7]),
+            Reflectance::Diffuse => (1, [0.; 7]),
+            Reflectance::Specular => (2, [0.; 7]),
+            Reflectance::Hapke(h) => (
+                3,
+                [
+                    h.albedo,
+                    h.shape,
+                    h.weight,
+                    h.opposition,
+                    h.opposition_width,
+                    h.filling,
+                    h.slope,
+                ],
+            ),
+        };
+        words.vector(m.diffuse, kind | u32::from(m.specular_workflow) << 2, what)?;
+        words.floats(
+            [m.specular.x, m.specular.y, m.specular.z, m.emissive_power],
+            what,
+        )?;
+        words.vector(m.emissive, 0, what)?;
+        words.floats(m.texture_scale, what)?;
+        let t = &m.textures;
+        for image in [
+            &t.diffuse,
+            &t.specular,
+            &t.normal,
+            &t.metallic,
+            &t.roughness,
+            &t.opacity,
+            &t.weight,
+        ] {
+            words.0.push(atlas.index(image));
+        }
+        words.floats(hapke, what)
     }
 
     fn root(&self, mesh: &Arc<Mesh>) -> Option<usize> {
@@ -273,6 +376,7 @@ struct Grid {
     samples: usize,
     near: f64,
     far: f64,
+    seed: u32,
 }
 
 impl Job {
@@ -306,9 +410,10 @@ impl Job {
             return Err(Error::Size("object count"));
         }
         let p = &mut job.parameters;
-        for value in [job.rays, 0, grid.width, grid.samples, grid.height, 0] {
+        for value in [job.rays, 0, grid.width, grid.samples, grid.height] {
             p.index(value, "ray count")?;
         }
+        p.0.push(grid.seed);
         p.index(shot.ignore.map_or(0, |i| i + 1), "body index")?;
         p.0.push(0);
         // Rounding must not let a surface at the limit pass, and an infinite
@@ -363,7 +468,11 @@ impl Job {
         words.vector(o.velocity, 0, "object velocity")?;
         words.vector(o.spin, 0, "object spin")?;
         let (a, b) = scene.centers(id);
-        words.vector(a - origin, 0, "center of mass")?;
+        words.floats(
+            [a.x - origin.x, a.y - origin.y, a.z - origin.z],
+            "center of mass",
+        )?;
+        words.index_float(o.blended)?;
         words.vector(b - origin, 0, "center of mass")?;
         words.0.push(kind);
         words.index(root, "node count")?;
@@ -429,6 +538,7 @@ pub fn lidar(
         samples: offsets.len(),
         near: lidar.near,
         far: lidar.far,
+        seed: 0,
     };
     let mut job = Job::new(setup, scene, shot, "lidar", grid, 3)?;
     job.directions(
@@ -475,6 +585,7 @@ fn surfaces(
         samples: 1,
         near,
         far,
+        seed: 0,
     };
     let mut job = Job::new(setup, scene, shot, "surfaces", grid, SIGHT)?;
     for i in 0..job.rays {
@@ -554,4 +665,159 @@ pub fn camera_pixels(
     let rows = rows(image, camera.width * camera.height)?;
     let shade = |row| camera.shade(scene, sight(scene, row));
     Ok(rows.iter().map(shade).collect())
+}
+
+// Values of a pixel in the image of `camera`.
+const PIXEL: usize = 10;
+
+/// The rays of [ColorCamera::render]. The shader has room for paths of nine rays.
+pub fn color(
+    setup: &Setup,
+    scene: &Scene,
+    shot: &Shot,
+    camera: &ColorCamera,
+    lighting: &Lighting,
+    seed: u32,
+) -> Result<Job, Error> {
+    let samples = camera.samples().ok_or(Error::Input)?;
+    let lamps = lighting.lamps().ok_or(Error::Input)?;
+    if lighting.max_depth > 9 {
+        return Err(Error::Size("ray depth"));
+    }
+    let grid = Grid {
+        width: camera.width,
+        height: camera.height,
+        samples: 1,
+        near: lighting.epsilon,
+        far: 1e16,
+        seed,
+    };
+    let mut job = Job::new(setup, scene, shot, "camera", grid, PIXEL)?;
+    // One ray of the job is a pixel. The shader takes the samples of a pixel.
+    job.parameters.0[SAMPLES] = u32::try_from(samples).map_err(|_| Error::Size("ray count"))?;
+    job.chunk = (CHUNK / 16 / samples).next_multiple_of(GROUP);
+    job.table = lighting_table(camera, lighting, &lamps, shot.start.position)?;
+    Ok(job)
+}
+
+fn lighting_table(
+    camera: &ColorCamera,
+    lighting: &Lighting,
+    lamps: &[Lamp],
+    origin: Vec3,
+) -> Result<Words, Error> {
+    let mut table = Words::default();
+    // Images and cumulated luminances follow the lights.
+    let mut end = 4 * (HEAD + LIGHT * lamps.len());
+    let mut maps = Words::default();
+    let mut place = |image: &Texture| -> Result<[usize; 4], Error> {
+        let start = end + maps.len();
+        maps.texels(image);
+        Ok([start, image.width(), image.height(), 1])
+    };
+    let (kind, first, second, map) = match &lighting.background {
+        Background::Solid(color) => (0, *color, Vec3::ZERO, [0; 4]),
+        Background::Gradient { zenith, horizon } => (1, *zenith, *horizon, [0; 4]),
+        Background::Map(map) => (2, Vec3::ZERO, Vec3::ZERO, place(map)?),
+    };
+    let rgb = |v: Vec3, last: f64| [v.x, v.y, v.z, last];
+    table.vector(first, kind, "background")?;
+    table.floats(rgb(second, lighting.fog_scattering), "fog")?;
+    table.floats(rgb(lighting.ambient, lighting.epsilon), "ambient light")?;
+    table.floats(rgb(lighting.fog_color, lighting.cutoff), "fog")?;
+    for value in map {
+        table.index(value, "image size")?;
+    }
+    let (kind, tangent, fov, inverse) = camera.projection.parameters();
+    table.0.push(kind);
+    table.floats([tangent, fov, 0.], "lens")?;
+    table.floats(inverse, "lens")?;
+    table.0.extend([0; 3]);
+    let path = u32::from(camera.integrator == Integrator::Path);
+    let flags = [path, camera.indirect.into(), camera.fog.into()];
+    table.0.extend(flags);
+    table.index(lamps.len(), "light count")?;
+    table.0.extend([lighting.max_depth, 0, 0, 0]);
+
+    for lamp in lamps {
+        let none = (Vec3::ZERO, Vec3::ZERO, true, 0.);
+        let zero = [Vec3::ZERO; 2];
+        let (kind, (position, color, constant, extent), edges) = match &lamp.light {
+            Light::Point {
+                position,
+                color,
+                range,
+                constant,
+            } => (0, (*position - origin, *color, *constant, *range), zero),
+            Light::Spot {
+                position,
+                color,
+                constant,
+                width,
+                ..
+            } => (1, (*position - origin, *color, *constant, *width), zero),
+            Light::Directional { color, .. } => (2, (Vec3::ZERO, *color, true, 0.), zero),
+            Light::Rectangle {
+                position,
+                color,
+                constant,
+                length,
+                width,
+                ..
+            } => (
+                3,
+                (*position - origin, *color, *constant, 0.),
+                [*length, *width],
+            ),
+            Light::Disk {
+                position,
+                color,
+                constant,
+                radius,
+                ..
+            } => (4, (*position - origin, *color, *constant, *radius), zero),
+            Light::Environment { scale, .. } => (5, (none.0, none.1, none.2, *scale), zero),
+        };
+        let (mut map, mut rows) = ([0; 4], 0);
+        if let (Light::Environment { map: image, .. }, Some(tables)) = (&lamp.light, &lamp.tables) {
+            map = [end + maps.len(), image.width(), image.height(), 1];
+            maps.texels(image);
+            rows = end + maps.len();
+            let values = tables.rows.iter().chain(&tables.columns);
+            maps.0.extend(values.map(|&v| u32::from(v)));
+        }
+        table.0.extend([kind, constant.into()]);
+        table.floats([lamp.scale, lamp.rate], "light")?;
+        table.floats(rgb(position, lamp.area), "light position")?;
+        table.floats(rgb(color, extent), "light color")?;
+        let rows = u32::try_from(rows).map_err(|_| Error::Size("image size"))?;
+        table.vector(lamp.normal, rows, "light direction")?;
+        table.vector(edges[0], 0, "light size")?;
+        table.vector(edges[1], 0, "light size")?;
+        for value in map {
+            table.index(value, "image size")?;
+        }
+    }
+    end = 4 * (HEAD + LIGHT * lamps.len());
+    debug_assert_eq!(table.len(), end);
+    table.0.extend(maps.0);
+    let size = table.len().next_multiple_of(4);
+    table.0.resize(size, 0);
+    Ok(table)
+}
+
+/// The pixels of [ColorCamera::render] from the image of [color()].
+pub fn color_pixels(camera: &ColorCamera, image: &[f32]) -> Result<Vec<ColorPixel>, Error> {
+    let rows = rows::<PIXEL>(image, camera.width * camera.height)?;
+    let pixel = |row: &[f32; PIXEL]| {
+        let v = row.map(f64::from);
+        let vector = |i: usize| Vec3::new(v[i], v[i + 1], v[i + 2]);
+        camera.encode(ColorPixel {
+            color: vector(0),
+            distance: v[3],
+            albedo: vector(4),
+            normal: vector(7),
+        })
+    };
+    Ok(rows.iter().map(pixel).collect())
 }

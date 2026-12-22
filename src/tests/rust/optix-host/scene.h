@@ -103,7 +103,7 @@ struct World {
 
 // The objects of every scene, inside a cube of 14 m. The mesh is a torus with smooth normals. Its faces have `faces`
 // materials after the one of the object. The objects of material `blend` mix it with the next one.
-inline void populate(World& world, bool moving, unsigned faces = 2, int materials = 3, bool cylinders = true, int blend = -1) {
+inline void populate(World& world, bool moving, unsigned faces = 2, int materials = 3, bool cylinders = true, int blend = -1, bool meshes = true) {
     const int rings = 9, sides = 6;
     for (int i = 0; i < rings; i++) for (int j = 0; j < sides; j++) {
         double a = 2 * CH_PI * i / rings, b = 2 * CH_PI * j / sides;
@@ -122,7 +122,7 @@ inline void populate(World& world, bool moving, unsigned faces = 2, int material
     auto draw = [&](double low, double high) { return low + (high - low) * (random() / 4294967296.); };
     world.body({0, {16, 16, .5}, ChFrame<>({0, 0, -2.25}, QUNIT), ChFrame<>({0, 0, -2.25}, QUNIT), 0, VNULL, VNULL});
     for (int i = 0; i < 16; i++) {
-        int kind = i % 4 == 2 && !cylinders ? 0 : i % 4;
+        int kind = i % 4 == 2 && !cylinders ? 0 : i % 4 == 3 && !meshes ? 1 : i % 4;
         ChVector3d size(draw(.6, 1.6), draw(.6, 1.6), draw(.6, 1.6));
         if (kind == 1) size = ChVector3d(size.x() * .7);
         if (kind == 2) size = {size.x() * .6, size.x() * .6, size.z()};

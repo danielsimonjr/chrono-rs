@@ -59,3 +59,33 @@ const view = { width: 64, height: 40, fov: 1.3, near: 0.1, maxDepth: 11 };
 export const cameras = [
     view, { ...view, mount: 5, lens: "fov" }, { ...view, lens: "radial", radial: [0.08, -0.02, 0.004] },
 ];
+
+// The color camera with images on the surfaces and in the sky.
+function pattern(width, height, color) {
+    const data = new Uint8Array(4 * width * height);
+    for (let i = 0; i < width * height; i++) data.set(color(i % width, Math.floor(i / width)), 4 * i);
+    return { width, height, data };
+}
+const images = [
+    pattern(8, 8, (x, y) => (x + y) % 2 ? [230, 80, 40, 255] : [40, 90, 220, 255]),
+    pattern(16, 8, (x, y) => [20 + 10 * x, 60 + 20 * y, 200 - 5 * x, 255]),
+    pattern(6, 6, (x, y) => [110 + 6 * x, 146 - 7 * y, 240, 255]),
+];
+export const photo = {
+    images,
+    materials: [
+        { color: [0.4, 0.5, 0.3], roughness: 0.6 }, { textures: { diffuse: 0 }, textureScale: [4, 2], roughness: 0.3 },
+        { color: [0.9, 0.8, 0.7], specularWorkflow: false, metallic: 0.95, roughness: 0.1 },
+        { color: [0.2, 0.8, 0.5], opacity: 0.4, roughness: 0.4 }, { textures: { normal: 2 }, roughness: 0.5 },
+        { emissive: [1, 0.6, 0.2], emissivePower: 1 },
+    ],
+    options: {
+        width: 48, height: 32, fov: 1.3, factor: 2, gamma: 2.2, indirect: true, fog: true, seed: 3, position: [-1, 0, 0.4],
+        background: { map: 1 }, ambient: [0.05, 0.05, 0.08], fogColor: [0.6, 0.6, 0.7], fogScattering: 0.01,
+        lights: [
+            { type: "point", position: [2, 2, 4], color: [1, 0.9, 0.8], range: 15 },
+            { type: "disk", position: [3, -3, 4], color: [0.6, 0.7, 1], range: 12, direction: [0.2, 0.4, -1], radius: 0.8 },
+            { type: "environment", map: 1, scale: 0.4 },
+        ],
+    },
+};

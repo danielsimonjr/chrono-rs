@@ -60,6 +60,28 @@ impl Default for Lighting {
     }
 }
 
+impl Lighting {
+    /// The lights with their derived values, or `None` for invalid lighting.
+    pub(super) fn lamps(&self) -> Option<Vec<Lamp>> {
+        let positive = |v: Vec3| v.is_finite() && Vec3::ZERO.all_le(v);
+        let background = match &self.background {
+            Background::Solid(color) => positive(*color),
+            Background::Gradient { zenith, horizon } => positive(*zenith) && positive(*horizon),
+            Background::Map(_) => true,
+        };
+        let valid = background
+            && positive(self.ambient)
+            && positive(self.fog_color)
+            && (0.0..f64::INFINITY).contains(&self.fog_scattering)
+            && (0.0..1e16).contains(&self.epsilon)
+            && !self.cutoff.is_nan();
+        if !valid {
+            return None;
+        }
+        self.lights.iter().map(Lamp::new).collect()
+    }
+}
+
 /// The method that adds the light on a surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Integrator {
@@ -129,6 +151,20 @@ impl ColorCamera {
             .direction((2. * x - w) / w, (2. * y - h) / w)
     }
 
+    /// Rays for each pixel, or `None` for an invalid camera.
+    pub(super) fn samples(&self) -> Option<usize> {
+        let samples = self.factor.checked_mul(self.factor)?;
+        let limit = MAX_RAYS / (self.width * self.height);
+        ((1..=limit).contains(&samples) && self.gamma > 0.).then_some(samples)
+    }
+
+    pub(super) fn encode(&self, mut pixel: ColorPixel) -> ColorPixel {
+        let encode = |v: f64| v.powf(1. / self.gamma);
+        let c = pixel.color;
+        pixel.color = Vec3::new(encode(c.x), encode(c.y), encode(c.z));
+        pixel
+    }
+
     /// Render a scene. Each sample of a pixel has its own time in the
     /// exposure and, except for the last one, its own place in the pixel. The
     /// random numbers depend on `seed`, the pixel and the material only.
@@ -139,13 +175,9 @@ impl ColorCamera {
         lighting: &Lighting,
         seed: u32,
     ) -> Option<Vec<ColorPixel>> {
-        let samples = self.factor.checked_mul(self.factor)?;
+        let samples = self.samples()?;
         let size = self.width * self.height;
-        if !shot.valid()
-            || !(1..=MAX_RAYS / size).contains(&samples)
-            || self.gamma.is_nan()
-            || self.gamma <= 0.
-        {
+        if !shot.valid() {
             return None;
         }
         let tracer = Tracer::new(self, scene, lighting)?;
@@ -181,9 +213,7 @@ impl ColorCamera {
                         pixel.distance = view.distance;
                     }
                 }
-                let encode = |v: f64| v.powf(1. / self.gamma);
-                let c = pixel.color;
-                pixel.color = Vec3::new(encode(c.x), encode(c.y), encode(c.z));
+                let pixel = self.encode(pixel);
                 if !pixel.color.is_finite() {
                     return None;
                 }
@@ -328,26 +358,10 @@ impl Values {
 
 impl<'a> Tracer<'a> {
     fn new(camera: &ColorCamera, scene: &'a Scene, lighting: &'a Lighting) -> Option<Self> {
-        let l = lighting;
-        let positive = |v: Vec3| v.is_finite() && Vec3::ZERO.all_le(v);
-        let background = match &l.background {
-            Background::Solid(color) => positive(*color),
-            Background::Gradient { zenith, horizon } => positive(*zenith) && positive(*horizon),
-            Background::Map(_) => true,
-        };
-        if !background
-            || !positive(l.ambient)
-            || !positive(l.fog_color)
-            || !(l.fog_scattering >= 0. && l.fog_scattering.is_finite())
-            || !(l.epsilon >= 0. && l.epsilon < 1e16)
-            || l.cutoff.is_nan()
-        {
-            return None;
-        }
         Some(Self {
             scene,
             lighting,
-            lamps: l.lights.iter().map(Lamp::new).collect::<Option<_>>()?,
+            lamps: lighting.lamps()?,
             integrator: camera.integrator,
         })
     }

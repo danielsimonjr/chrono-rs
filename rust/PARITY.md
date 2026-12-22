@@ -361,6 +361,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [field-thermoelastic](tests/field-thermoelastic.csv) | 64 × 76 | Transient heat and finite-strain expansion on two adjoining tetrahedra | [Rust](tests/field_thermoelastic.rs) · [Wasm](tests/field_thermoelastic.mjs) | [Generator](../src/tests/rust/field-thermoelastic.sh) |
 | [lidar-occlusion](tests/lidar-occlusion.csv) | 252 × 10 | Moving surfaces, clipping and labels from the host renderer on 252 rays | [Rust](tests/lidar_occlusion.rs) · [Wasm](tests/lidar_occlusion.mjs) | [Generator](../src/tests/rust/lidar-occlusion.sh) |
 | [optix-sensors](tests/optix-sensors.csv) | 15418 × 2/3/4/5/9/11/27/29 | The OptiX shaders of the lidar, the radar, the depth, normal and segmentation cameras in three scenes, compiled for the host | [Rust](tests/optix_sensors.rs) · [GPU](gpu/tests/rays.rs) · [Wasm](tests/ray_sensors.mjs) | [Generator](../src/tests/rust/optix-sensors.sh) |
+| [optix-camera](tests/optix-camera.csv) | 10049 × 2/3/4/10/11/12/14/15/16/27/31/32/39/43/51/63/67/83/99/115/131/147/339 | The OptiX programs of the color camera and the physics-based camera in nine scenes: both integrators, six light types, textures, transparency, fog and the Hapke reflectance, compiled for the host | [Rust](tests/optix_camera.rs) · [GPU](gpu/tests/camera.rs) · [Wasm](tests/ray_camera.mjs) | [Generator](../src/tests/rust/optix-camera.sh) |
 | [sensor-formulas](tests/sensor-formulas.csv) | 51 × 33/34/50/63/130/134/194/197/274/754 | The lidar reduction, point noise, camera noise and grayscale filters, once with the CUDA kernel and once with the code for the other back-ends | [Rust](tests/sensor_formulas.rs) · [Wasm](tests/sensor_formulas.mjs) | [Generator](../src/tests/rust/sensor-formulas.sh) |
 | [modal-slew](tests/modal-slew.csv) | 2501 × 6 | Full-order 40-element beam during motor spin-up and steady rotation | [Rust](tests/modal_slew.rs) · [Wasm](tests/modal_slew.mjs) | [Generator](../src/tests/rust/modal-slew.sh) |
 | [modal-rigid](tests/modal-rigid.csv) | 13 × 225/264/286/314/375/472/626/1014/1116/1148/1212/1398/3764 | Scaled modal problems, shifted constrained solves and rigid-body modes of free, supported, tied, massless and redundantly constrained systems | [Rust](tests/modal_rigid.rs) · [Wasm](tests/modal_rigid.mjs) | [Generator](../src/tests/rust/modal-rigid.sh) |
@@ -5985,6 +5986,14 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
   center row of an image with an odd height has pinhole rays on its left
   half. The table holds an image of 27 × 1 pixels that shows this. The Rust
   and WGSL lenses bend both halves.
+- `optix-camera.sh` compiles the color camera in the same way. The buffers keep
+  the full f32 precision in place of half floats, and the generator names the
+  two random numbers of one call, because the order of arguments depends on
+  the C++ compiler. All 7,180 pixels agree within 10⁻⁴ plus the change of the
+  f64 value when the sensor turns by 3·10⁻⁶ rad. The Rust camera keeps the
+  formulas of the shaders: the direct light of the legacy shader holds the
+  cosine twice, each light of the path integrator replaces the one before it,
+  and `phys_cam_raygen.cu` always applies the fog.
 - `sensor-formulas.sh` compiles the CUDA kernels of the filters for the host,
   and the branch without OptiX of the same filters. The enum
   `sensor::Formulas` selects one of them, and the README lists the

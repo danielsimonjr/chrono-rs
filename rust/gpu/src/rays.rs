@@ -8,7 +8,7 @@ use chrono_rs::{
     radar::{self, Radar},
     rays::{
         device::{self, Job, Setup, Words, FIRST, GROUP},
-        Scene, Shot,
+        ColorCamera, ColorPixel, Lighting, Scene, Shot,
     },
 };
 use wgpu::{Buffer, BufferUsages};
@@ -31,8 +31,9 @@ const SOURCE: &str = include_str!("../shaders/rays.wgsl");
 pub struct Tracer {
     gpu: Gpu,
     setup: Setup,
-    // Nodes, objects, triangles, corners and materials: bindings 1 to 5.
-    scene: [Buffer; 5],
+    // Nodes, objects, triangles, corners and materials: bindings 1 to 5. Then the
+    // images, binding 8.
+    scene: [Buffer; 6],
 }
 
 impl Tracer {
@@ -51,6 +52,7 @@ impl Tracer {
                 upload(&setup.triangles)?,
                 upload(&setup.corners)?,
                 upload(&setup.materials)?,
+                upload(&setup.texels)?,
             ],
             setup,
         })
@@ -92,10 +94,23 @@ impl Tracer {
         Ok(device::camera_pixels(camera, scene, &image)?)
     }
 
+    /// [ColorCamera::render] on the GPU, with the same random numbers.
+    pub fn render(
+        &self,
+        scene: &Scene,
+        shot: &Shot,
+        camera: &ColorCamera,
+        lighting: &Lighting,
+        seed: u32,
+    ) -> Result<Vec<ColorPixel>, Error> {
+        let job = device::color(&self.setup, scene, shot, camera, lighting, seed)?;
+        Ok(device::color_pixels(camera, &self.run(&job)?)?)
+    }
+
     /// Trace the rays of a job and return its image.
     pub fn run(&self, job: &Job) -> Result<Vec<f32>, Error> {
         let gpu = &self.gpu;
-        let [nodes, objects, triangles, corners, materials] = &self.scene;
+        let [nodes, objects, triangles, corners, materials, texels] = &self.scene;
         gpu.write_bytes(nodes, 0, &job.nodes.bytes())?;
         gpu.write_bytes(objects, 0, &job.objects.bytes())?;
         let uniform = BufferUsages::UNIFORM | BufferUsages::COPY_DST;
@@ -120,6 +135,7 @@ impl Tracer {
                 (5, materials),
                 (6, &table),
                 (7, &image),
+                (8, texels),
             ],
         )?;
         for first in (0..job.rays).step_by(job.chunk) {

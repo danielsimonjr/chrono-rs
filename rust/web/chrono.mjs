@@ -920,7 +920,7 @@ function rayHost(wasm) {
         return result;
     }
     return {
-        setup: () => parts(wasm.rays_setup(), ["nodes", "triangles", "corners", "materials"], ["objects"]),
+        setup: () => parts(wasm.rays_setup(), ["nodes", "triangles", "corners", "materials", "texels"], ["objects"]),
         job: count => parts(count, ["parameters", "nodes", "objects", "table"], ["rays", "stride", "chunk"]),
         finish(image) {
             writeBytes(wasm, image);
@@ -931,13 +931,72 @@ function rayHost(wasm) {
     };
 }
 
+const rayTextures = ["diffuse", "specular", "normal", "metallic", "roughness", "opacity", "weight"];
+const rayReflectances = ["principled", "diffuse", "specular", "hapke"];
+
+// The values of one material for `rays_create`. Textures are indices of `images`.
 function rayMaterial(material) {
     check(material && typeof material === "object" && !Array.isArray(material));
-    const { lidarIntensity = 1, radarBackscatter = 1, label = [0, 0], ...unknown } = material;
-    check(Object.keys(unknown).length === 0 && label?.length === 2);
-    const values = [lidarIntensity, radarBackscatter, index(label[0], 65536), index(label[1], 65536)];
-    check(values.every(Number.isFinite));
+    const { lidarIntensity = 1, radarBackscatter = 1, label = [0, 0], color = [1, 1, 1], specular = [0.2, 0.2, 0.2],
+        emissive = [0, 0, 0], emissivePower = 0, opacity = 1, roughness = 0, metallic = 0, specularWorkflow = true,
+        reflectance = "principled", hapke = {}, textureScale = [1, 1], textures = {}, ...unknown } = material;
+    const { albedo = 0, shape = 0, weight = 0, opposition = 0, oppositionWidth = 1, filling = 0.5, slope = 0, ...other } = hapke;
+    const kind = rayReflectances.indexOf(reflectance);
+    check(Object.keys(unknown).length === 0 && Object.keys(other).length === 0 && label?.length === 2);
+    check(kind >= 0 && textureScale?.length === 2 && Object.keys(textures).every(name => rayTextures.includes(name)));
+    const values = [lidarIntensity, radarBackscatter, index(label[0], 65536), index(label[1], 65536),
+        ...vector(color), ...vector(specular), ...vector(emissive), emissivePower, opacity, roughness, metallic,
+        Number(specularWorkflow), kind, ...textureScale, albedo, shape, weight, opposition, oppositionWidth, filling, slope,
+        ...rayTextures.map(name => textures[name] === undefined ? -1 : index(textures[name], 2 ** 24))];
+    check(values.length === 35 && values.every(Number.isFinite));
     return values;
+}
+
+function rayLight({ type, position = [0, 0, 0], color = [1, 1, 1], range = 0, constant = false, direction = [0, 0, -1],
+    falloffStart, width = Math.PI / 2, elevation = Math.PI / 2, azimuth = 0, edges = [[1, 0, 0], [0, 1, 0]],
+    radius = 1, map, scale = 1, ...unknown }) {
+    const kind = ["point", "spot", "directional", "rectangle", "disk", "environment"].indexOf(type);
+    check(kind >= 0 && Object.keys(unknown).length === 0 && edges?.length === 2);
+    const own = [
+        () => [], () => [...vector(direction), falloffStart ?? width, width], () => [elevation, azimuth],
+        () => [...vector(edges[0]), ...vector(edges[1])], () => [...vector(direction), radius],
+        () => [index(map, 2 ** 24), scale],
+    ][kind]();
+    const row = [kind, Number(constant), ...vector(position), ...vector(color), range, ...own];
+    while (row.length < 16) row.push(0);
+    check(row.every(Number.isFinite));
+    return row;
+}
+
+// A background is a color, { zenith, horizon } or { map }.
+function rayLighting({ lights = [], ambient = [0.2, 0.2, 0.2], background = [0, 0, 0], fogColor = [1, 1, 1],
+    fogScattering = 0, epsilon = 1e-3, cutoff = 0.01, maxDepth = 9 }) {
+    check(Array.isArray(lights) && Number.isInteger(maxDepth) && maxDepth >= 2 && maxDepth <= 9);
+    const { zenith = [0, 0, 0], horizon = [0, 0, 0], map } = Array.isArray(background) ? { zenith: background } : background;
+    const kind = Array.isArray(background) ? 0 : map === undefined ? 1 : 2;
+    const row = [kind, ...vector(zenith), ...vector(horizon), map === undefined ? -1 : index(map, 2 ** 24),
+        ...vector(ambient), ...vector(fogColor), fogScattering, epsilon, cutoff, maxDepth];
+    check(row.every(Number.isFinite));
+    return [row, ...lights.map(rayLight)];
+}
+
+// Rows of ten values: linear or encoded color, distance, material color and view-space normal.
+function colorFrame(data, width, height) {
+    const values = (first, size) => (column, row = 0) => {
+        const k = 10 * (index(row, height) * width + index(column, width)) + first;
+        return size === 1 ? data[k] : [data[k], data[k + 1], data[k + 2]];
+    };
+    return {
+        width, height, data, color: values(0, 3), distance: values(3, 1), albedo: values(4, 3), normal: values(7, 3),
+        // Opaque bytes in the same bottom-up order.
+        rgba() {
+            const bytes = new Uint8Array(4 * width * height).fill(255);
+            for (let i = 0; i < width * height; i++) {
+                for (let k = 0; k < 3; k++) bytes[4 * i + k] = Math.floor(255 * Math.min(Math.max(data[10 * i + k], 0), 1));
+            }
+            return bytes;
+        },
+    };
 }
 
 function radarFrame(wasm, data, width, height) {
@@ -3176,11 +3235,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Ray-traced sensors of a snapshot of this world, on the CPU or with WebGPU.
         // Give one material for all bodies or one for each. One world has one set
         // of ray sensors at a time. A new body needs a new set.
-        async raySensors({ materials = [], backend = "wasm", device } = {}) {
+        async raySensors({ materials = [], images = [], backend = "wasm", device } = {}) {
             check(!vehicleMounted && typeof wasm.rays_create === "function");
             check(["wasm", "webgpu"].includes(backend) && Array.isArray(materials));
             const generation = counts.rayGeneration = {};
-            writeVectors(wasm, wasm.mesh_values, ...materials.map(rayMaterial));
+            check(Array.isArray(images) && images.every(({ width, height, data }) =>
+                Number.isInteger(width) && Number.isInteger(height) && data?.length === 4 * width * height));
+            if (images.length) {
+                const bytes = new Uint8Array(images.reduce((sum, { data }) => sum + data.length, 0));
+                let start = 0;
+                for (const { data } of images) {
+                    bytes.set(data, start);
+                    start += data.length;
+                }
+                writeBytes(wasm, bytes);
+            }
+            writeVectors(wasm, wasm.mesh_values, [images.length, ...images.flatMap(({ width, height }) => [width, height])],
+                ...materials.map(rayMaterial));
             check(wasm.rays_create());
             const host = rayHost(wasm);
             const tracer = backend === "webgpu"
@@ -3245,6 +3316,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                         place(options);
                         return wasm.rays_camera(...args, seed, gpu);
                     }).then(data => cameraFrame(data, args[0], args[1], { stride: 6, depth: 0, normal: 1, label: 4 }));
+                },
+                // The color camera of OptiX. `factor` squared samples make a pixel, and `gamma`
+                // encodes the color. A light has one of the types point, spot, directional,
+                // rectangle, disk and environment.
+                colorCamera(options = {}) {
+                    const { factor = 1, gamma = 1, integrator = "legacy", indirect = false, fog = false, seed = 0 } = options;
+                    check(["legacy", "path"].includes(integrator) && Number.isInteger(factor) && factor > 0 && Number.isFinite(gamma));
+                    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+                    const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog);
+                    const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
+                    const lighting = rayLighting(options);
+                    return image("camera", gpu => {
+                        place(options);
+                        writeVectors(wasm, wasm.mesh_values, ...lighting);
+                        return wasm.rays_color(width, height, fov, ...lens, factor, gamma, flags, seed, gpu);
+                    }).then(data => colorFrame(data, width, height));
                 },
                 dispose() {
                     tracer?.dispose();

@@ -68,11 +68,31 @@ const withPage = require("./webgpu-page.cjs");
                     rows(gpu, cpu, stride, same);
                 }
             }
+            const { options, ...studio } = scene.photo;
+            const photos = [];
+            for (const more of [{}, { backend: "webgpu", device }]) {
+                const world = await scene.rayWorld(createSystem, source);
+                const camera = await world.raySensors({ ...studio, ...more });
+                photos.push([await camera.colorCamera(options), await camera.colorCamera({ ...options, integrator: "path" })]);
+                camera.dispose();
+            }
+            // The bound of rust/gpu/tests/camera.rs, without the turned images.
+            const colors = { pixels: 0, edges: 0, peak: 0 };
+            for (const [i, cpu] of photos[0].entries()) {
+                const gpu = photos[1][i];
+                for (let k = 0; k < cpu.data.length; k += 10) {
+                    const [a, b] = [gpu, cpu].map(frame => frame.data.subarray(k, k + 10));
+                    const error = Math.max(...b.map((v, c) => Math.abs(a[c] - v) / Math.max(Math.abs(v), 1))) / 2e-4;
+                    colors.pixels++;
+                    if (error < 1) colors.peak = Math.max(colors.peak, error);
+                    else colors.edges++;
+                }
+            }
             for (const { sensors } of setups) sensors.dispose();
-            return { adapter: [vendor, architecture, description].join(" ").trim(), ...tally };
+            return { adapter: [vendor, architecture, description].join(" ").trim(), ...tally, colors };
         });
         if (errors.length) throw new Error(errors.join("\n"));
         console.log(JSON.stringify(result));
-        if (result.edges > result.rays / 500 || result.rays < 9000) throw new Error("Too many differences");
+        if (result.edges > result.rays / 500 || result.rays < 9000 || result.colors.edges * 100 > result.colors.pixels) throw new Error("Too many differences");
     });
 })().catch(error => { console.error(error); process.exitCode = 1; });

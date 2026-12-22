@@ -47,6 +47,16 @@ impl Projection {
 
     /// Aspect-corrected screen coordinates, positive right and up. The
     /// camera looks down +X, with +Y to its left and +Z above it.
+    /// Kind of the lens, tangent of half the field of view, the field of view and
+    /// the inverse coefficients, for the shader.
+    pub(crate) fn parameters(&self) -> (u32, f64, f64, [f64; 9]) {
+        match self.mapping {
+            Mapping::Pinhole => (0, self.tangent, 0., [0.; 9]),
+            Mapping::Fov(fov) => (1, self.tangent, fov, [0.; 9]),
+            Mapping::Radial(inverse) => (2, self.tangent, 0., inverse),
+        }
+    }
+
     pub(crate) fn direction(&self, x: f64, y: f64) -> Option<Vec3> {
         let u = x * self.tangent;
         let v = y * self.tangent;

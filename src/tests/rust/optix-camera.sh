@@ -312,6 +312,19 @@ int main(int, char** argv) {
         render(6, still, View(), legacy, false, false, 40);
         render(6, still, View(), path, true, false, 41);
     }
+    {   // Boxes and spheres only: every light with a shape or a cone, both integrators, fog.
+        row("w", {double(scene++)});
+        Studio s;
+        opaque(s, false);
+        five_lights(s);
+        s.rectangle({1.5f, .5f, 4}, {1.2f, 1, .8f}, 12, {1.5f, 0, 0}, {0, -1, .2f}, false);
+        s.disk({4, 1, 2.6f}, {.8f, 1.1f, .9f}, 15, {-1, 0, -.6f}, 1.1f, false);
+        populate(s.world, false, 1, 4, false, -1, false);
+        s.world.finish(0, 0);
+        s.background(BackgroundMode::GRADIENT, {.2f, .3f, .8f}, {.8f, .7f, .6f}, 0, {.1f, .15f, .2f}, {.7f, .7f, .8f}, .06f);
+        render(6, still, View(), legacy, true, true, 50);
+        render(6, still, View(), path, true, true, 51);
+    }
     fclose(out);
 }
 CPP

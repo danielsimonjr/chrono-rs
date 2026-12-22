@@ -28,9 +28,9 @@ export async function rayTracer(host, providedDevice) {
     const pipelines = new Map();
     let module;
     try {
-        // Nodes, objects, triangles, corners and materials: bindings 1 to 5.
+        // Nodes, objects, triangles, corners and materials: bindings 1 to 5. The images: binding 8.
         scene.push(upload(setup.nodes), allocate(setup.objects, usage.STORAGE | usage.COPY_DST),
-            upload(setup.triangles), upload(setup.corners), upload(setup.materials));
+            upload(setup.triangles), upload(setup.corners), upload(setup.materials), upload(setup.texels));
         module = device.createShaderModule({ code: shader });
     } catch (error) {
         dispose();
@@ -57,7 +57,7 @@ export async function rayTracer(host, providedDevice) {
             own.push(readback);
             const group = device.createBindGroup({
                 layout: compute.getBindGroupLayout(0),
-                entries: [own[0], ...scene, own[1], image].map((buffer, binding) => ({ binding, resource: { buffer } })),
+                entries: [own[0], ...scene.slice(0, 5), own[1], image, scene[5]].map((buffer, binding) => ({ binding, resource: { buffer } })),
             });
             for (let first = 0; first < job.rays; first += job.chunk) {
                 queue.writeBuffer(own[0], 4, new Uint32Array([first]));
