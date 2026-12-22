@@ -364,6 +364,7 @@ for (const path of [
     "src/chrono/physics/ChLinkRevoluteTranslational.h",
     "src/chrono/physics/ChLinkLockLinActuator.h",
     "src/chrono/physics/ChLinkLockTrajectory.h",
+    "src/chrono/physics/ChLinkMotionImposed.h",
     "src/chrono/physics/ChLinkLockPointSpline.h",
     "src/chrono/physics/ChLinkLockPulley.h",
 ]) {

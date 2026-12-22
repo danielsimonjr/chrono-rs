@@ -1,5 +1,8 @@
 //! Stable tags independent of the compiler's enum layout.
-use super::{pair, Joint, LineSegment, MarkerLink, MarkerRule, Mode, Rotation};
+use super::{
+    pair, sequence_code, sequence_from_code, Joint, LineSegment, MarkerLink, MarkerRule, Mode,
+    MotionImposedLink, Rotation,
+};
 use crate::{
     archive::{Reader, Writer},
     drive::Drive,
@@ -188,6 +191,28 @@ impl Joint {
                 w.vec3(local_b)?;
                 w.vec3(axis_a)?;
                 w.f64(length)
+            }
+            Self::MotionImposed(link) => {
+                w.u8(13)?;
+                w.usize(link.a)?;
+                w.usize(link.b)?;
+                for p in [link.p1, link.p2] {
+                    w.vec3(p)?;
+                }
+                for q in [link.q1, link.q2] {
+                    for v in [q.w, q.x, q.y, q.z] {
+                        w.f64(v)?;
+                    }
+                }
+                w.u8(sequence_code(link.sequence))?;
+                for law in link.position.iter().chain(&link.angles) {
+                    let (kind, values) = law.packed();
+                    w.u8(kind)?;
+                    for v in values {
+                        w.f64(v)?;
+                    }
+                }
+                Some(())
             }
             Self::Marker(link) => {
                 w.u8(12)?;
@@ -470,6 +495,35 @@ impl Joint {
                     return None;
                 }
                 Self::Marker(link)
+            }
+            13 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let (p1, p2) = (r.vec3()?, r.vec3()?);
+                let mut quat =
+                    || -> Option<Quat> { Some(Quat::new(r.f64()?, r.f64()?, r.f64()?, r.f64()?)) };
+                let (q1, q2) = (quat()?, quat()?);
+                let sequence = sequence_from_code(r.u8()?)?;
+                let mut laws = [MotorFunction::Constant(0.); 6];
+                for law in &mut laws {
+                    let kind = r.u8()?;
+                    let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+                    *law = MotorFunction::unpack(kind, values)?;
+                }
+                let link = MotionImposedLink {
+                    a,
+                    b,
+                    p1,
+                    q1,
+                    p2,
+                    q2,
+                    position: [laws[0], laws[1], laws[2]],
+                    angles: [laws[3], laws[4], laws[5]],
+                    sequence,
+                };
+                if !link.valid() {
+                    return None;
+                }
+                Self::MotionImposed(link)
             }
             11 => {
                 let (a, b) = read_pair(r, bodies)?;

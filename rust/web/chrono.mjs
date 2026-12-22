@@ -2559,6 +2559,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...vector(pointB), ...vector(axisB), radiusA, radiusB));
             return wasm.joint_count() - 1;
         },
+        // ChLinkMotionImposed. Each frame is a world pose {position, rotation: [w, x, y, z]} on its
+        // body. position and angles are three laws each (frame 2 axes, metres and radians), and
+        // sequence is "euler-zxz", "cardan-zxy", "cardan-zyx" or "cardan-xyz" (the C++ default).
+        addMotionImposed(a, b, frameA, frameB, position, angles, sequence = "cardan-xyz") {
+            const codes = { "euler-zxz": 0, "cardan-zxy": 1, "cardan-zyx": 2, "cardan-xyz": 3 };
+            check(position?.length === 3 && angles?.length === 3 && sequence in codes);
+            [...position, ...angles].forEach((law, slot) => check(wasm.motion_imposed_law(slot, ...modulationArguments(law))));
+            check(wasm.motion_imposed_joint(id(a), id(b), ...vector(frameA.position), ...frameA.rotation,
+                ...vector(frameB.position), ...frameB.rotation, codes[sequence]));
+            return wasm.joint_count() - 1;
+        },
         // ChLinkLockPointSpline. point is marker 1 in world axes. The line runs between two
         // points in B's axes. The tolerance is C++'s nearest-point tolerance (default 1e-6).
         addPointSpline(a, b, point, line, tolerance = 1e-6) {

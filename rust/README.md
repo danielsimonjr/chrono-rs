@@ -7802,6 +7802,17 @@ and the axis choice copy `ChLine` and `ChVector3::GetDirectionAxesAsX`. Only a s
 `Joint` is `Copy`, so Bezier and path lines need a separate table (open). The
 [replay](tests/joint_marker_lines.rs) covers six scenes and the multipliers and loads of both links.
 
+### Imposed motion link
+
+`world.addMotionImposed(a, b, frameA, frameB, position, angles, sequence)` follows `ChLinkMotionImposed`. Each frame
+is a world pose `{position, rotation}` on its body. A moving frame M rides on frame B with the position laws
+`position` (three of constant, ramp or sine, metres in frame B axes) and the angle laws `angles` (radians, in the
+sequence `"cardan-xyz"` (the C++ default), `"cardan-zxy"`, `"cardan-zyx"` or `"euler-zxz"`). Six rows hold frame A on
+M: three position rows and three rows on the vector part of the relative quaternion, with the C++ Jacobians. The
+laws and their rates are taken at the start time of the step, as C++ does (`Joint::motion_imposed`). The position
+and rotation functions of the C++ link are open types, so only the scalar-law forms are exposed. The
+[replay](tests/joint_motion_imposed.rs) uses the shared helper `tests/common/link_replay.rs`.
+
 ### Pulley link
 
 `world.addPulley(a, b, {pointA, axisA, pointB, axisB, radiusA, radiusB})` follows `ChLinkLockPulley` for an

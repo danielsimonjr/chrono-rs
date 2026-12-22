@@ -4,7 +4,17 @@
 //! of the motor exports: kind 0 constant, 1 ramp, 2 sine, then four values.
 
 use super::{geometry::index, Joint, Vec3, WORLD};
-use crate::{joints::LineSegment, shaft::MotorFunction};
+use crate::{
+    joints::{sequence_from_code, LineSegment},
+    math::{Frame, Quat},
+    shaft::MotorFunction,
+};
+use std::cell::Cell;
+
+thread_local! {
+    /// Laws staged by `motion_imposed_law`: x, y, z, then the three angles.
+    static MOTION_LAWS: Cell<[Option<MotorFunction>; 6]> = const { Cell::new([None; 6]) };
+}
 
 fn motion_law(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<MotorFunction> {
     MotorFunction::unpack(u8::try_from(index(kind)?).ok()?, [a, b, c, d])
@@ -165,6 +175,89 @@ pub extern "C" fn pulley_joint(
             Vec3::new(dbx, dby, dbz),
             radius_a,
             radius_b,
+            world.bodies(),
+        ) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
+/// Stage one of the six motion laws of `motion_imposed_joint`: slots 0 to 2 are
+/// the position x, y and z, slots 3 to 5 the three angles. The law encoding is the
+/// one of `lin_actuator_joint`.
+#[no_mangle]
+pub extern "C" fn motion_imposed_law(
+    slot: usize,
+    kind: f64,
+    p0: f64,
+    p1: f64,
+    p2: f64,
+    p3: f64,
+) -> bool {
+    let Some(law) = motion_law(kind, p0, p1, p2, p3) else {
+        return false;
+    };
+    if slot >= 6 {
+        return false;
+    }
+    MOTION_LAWS.with(|laws| {
+        let mut all = laws.get();
+        all[slot] = Some(law);
+        laws.set(all);
+    });
+    true
+}
+
+/// ChLinkMotionImposed. Frame A is a world pose (position, then the unit
+/// quaternion w, x, y, z) on body A, frame B likewise on body B. `sequence` is
+/// 0 Euler ZXZ, 1 Cardan ZXY, 2 Cardan ZYX or 3 Cardan XYZ. The six laws come
+/// from `motion_imposed_law` and are cleared by this call.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn motion_imposed_joint(
+    a: usize,
+    b: usize,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    aw: f64,
+    aqx: f64,
+    aqy: f64,
+    aqz: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    bw: f64,
+    bqx: f64,
+    bqy: f64,
+    bqz: f64,
+    sequence: f64,
+) -> bool {
+    let staged = MOTION_LAWS.with(|laws| laws.replace([None; 6]));
+    let [Some(x), Some(y), Some(z), Some(ra), Some(rb), Some(rc)] = staged else {
+        return false;
+    };
+    let Some(sequence) = index(sequence)
+        .and_then(|code| u8::try_from(code).ok())
+        .and_then(sequence_from_code)
+    else {
+        return false;
+    };
+    let frame = |px, py, pz, w, qx, qy, qz| Frame {
+        position: Vec3::new(px, py, pz),
+        rotation: Quat::new(w, qx, qy, qz),
+    };
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) = Joint::motion_imposed(
+            a,
+            b,
+            frame(ax, ay, az, aw, aqx, aqy, aqz),
+            frame(bx, by, bz, bw, bqx, bqy, bqz),
+            [x, y, z],
+            [ra, rb, rc],
+            sequence,
             world.bodies(),
         ) else {
             return false;

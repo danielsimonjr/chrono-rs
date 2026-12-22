@@ -127,6 +127,9 @@ pub enum Joint {
     /// A ChLinkLock subclass that re-places marker 2 at every update
     /// (ChLinkLockLinActuator). See [MarkerLink].
     Marker(MarkerLink),
+    /// ChLinkMotionImposed: six rows holding frame 1 on a moving frame of
+    /// body B. See [MotionImposedLink].
+    MotionImposed(MotionImposedLink),
     Drive(crate::drive::Drive),
     /// Constrain the center to a fixed line, leaving rotation free.
     Guide {
@@ -732,6 +735,22 @@ pub(crate) fn project(
             Joint::RevoluteSpherical { .. } => {
                 rev_sph::append(joint, previous, dt, &mut constraints)?
             }
+            Joint::MotionImposed(link) => {
+                motion_imposed::append(
+                    link,
+                    previous,
+                    settings.time,
+                    dt,
+                    link_speed,
+                    &mut constraints,
+                )?;
+                links.push(link::LinkRows {
+                    index,
+                    start,
+                    count: constraints.len() - start,
+                });
+                continue;
+            }
             Joint::Marker(link) => {
                 marker::append(
                     link,
@@ -1168,6 +1187,7 @@ pub(crate) mod contact;
 mod distance_tests;
 mod link;
 mod marker;
+mod motion_imposed;
 mod prismatic;
 mod rev_sph;
 mod rev_trans;
@@ -1176,6 +1196,8 @@ mod slide;
 mod universal;
 pub use link::LinkReaction;
 pub use marker::{LineSegment, MarkerLink, MarkerRule};
+pub use motion_imposed::MotionImposedLink;
+pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
 pub use AnchorReaction as UniversalReaction;
 
 #[cfg(test)]
