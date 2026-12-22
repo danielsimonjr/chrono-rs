@@ -24,6 +24,8 @@ cargo doc --no-deps
 
 The Wasm checks run the runtime smoke test and the JavaScript suites against the module in the specified package. This works with a custom `CARGO_TARGET_DIR`. To run one suite, pass that module directly, for example `node rust/tests/scm_bulldozing.mjs dist-runtime/chrono_rs.wasm`.
 
+`rust/tests/boundary_fuzz.mjs` calls every export of the module with hostile arguments (NaN, infinities, `-0`, negative and huge integers, indices past the end, empty and very long text) after a valid scene exists. It reports a trap, a call that does not return, memory growth above a limit, a body state that becomes non-finite, and a call that reports a rejection but changes the checkpointed state. Each report names the seed and the smallest call list that reproduces it. A debug build keeps the function names, so the first frames name the Rust function. The default run uses fixed seeds and ends in under 60 seconds, and `check-wasm.sh` runs it with the other suites. For a deeper local run, use `--sweep 1490` (every export, every parameter, every hostile value), `--scenes tests` (the end state of each test script is the scene) and `--grow-tests rust/tests` (each test runs again with `memory.grow` after every Wasm call, which detaches the views of `memory.buffer` that a wrapper keeps across a call). `--repro seed:iteration:mode` replays one iteration with a trace.
+
 The build embeds the original palette CSV files in `data/colormaps` and HMMWV component files in `data/vehicle/hmmwv`. Native tests read the cube, beam, plate, torus, tire, terrain and vehicle path fixtures under `data`. Keep the repository layout when building from source.
 
 ## Browser viewer
