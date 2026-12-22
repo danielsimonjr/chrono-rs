@@ -5,8 +5,13 @@
 //! step-based controller with an independent tracking history.
 
 mod monitor;
+mod path;
 mod steering;
 pub use monitor::{LaneChangeMonitor, LaneChangeSample};
+pub(crate) use path::Polyline;
+pub use path::{
+    PathSteeringPp, PathSteeringSr, PathSteeringStanley, PathSteeringXt, SteeringController,
+};
 pub use steering::{PathSteering, SteeringSample};
 
 #[derive(Clone, Copy, Debug)]
