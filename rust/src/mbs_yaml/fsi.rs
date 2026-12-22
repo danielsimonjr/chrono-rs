@@ -347,6 +347,10 @@ impl FsiDescription {
 /// The `h5_file` of the hydrodynamic data that [`HeaveModel::sphere_5m`] embeds.
 pub const SPHERE_5M_H5: &str = "fsi-tdpf/sphere_5.0/sphere.h5";
 
+/// The gravity (m/s²) of `simulation_parameters/g` in [`SPHERE_5M_H5`], with which
+/// [`HeaveModel::sphere_5m`] scales its hydrostatic and excitation coefficients.
+pub const SPHERE_5M_GRAVITY: f64 = 9.81;
+
 fn fluid_refusal<T>(name: &str, reason: impl Into<String>) -> Result<T, BuildError> {
     Err(BuildError {
         part: Part::Fluid,
@@ -361,14 +365,13 @@ impl FsiDescription {
     /// body, optionally with a linear TSDA damper along Z, in still water or a regular wave
     /// of heading 0 from the hydrodynamic file of [`SPHERE_5M_H5`]. Position (m) and
     /// velocity (m/s) are those of the center of mass, gravity (m/s²) that of the wrapper,
-    /// applied to the body weight only: the hydrostatic and excitation loads keep the
-    /// 9.81 m/s² of the file, whereas SEA-Stack rescales the hydrostatics with the FSI
-    /// gravity. The other initial velocities, the body rotation and the multibody solver
-    /// settings do not enter the model. These are refused: another
-    /// hydrodynamic file, reference points, a water depth, irregular waves, radiation or
-    /// excitation settings other than the unprocessed RIRF convolution and the Cartesian
-    /// frequency-domain excitation, FSI meshes, a frame acceleration, and every other
-    /// multibody part.
+    /// which also scales the hydrostatic loads (see [`FsiDescription::heave_model`]). The
+    /// other initial velocities, the body rotation and the multibody solver settings do not
+    /// enter the model. These are refused: another hydrodynamic file, reference points, a
+    /// water depth, irregular waves, radiation or excitation settings other than the
+    /// unprocessed RIRF convolution and the Cartesian frequency-domain excitation, FSI
+    /// meshes, a frame acceleration, a gravity that is not vertical and downward, and every
+    /// other multibody part.
     pub fn heave_config(&self) -> Result<HeaveConfig, BuildError> {
         let FluidModel::Tdpf(t) = &self.fluid_model else {
             return fluid_refusal(&self.fluid_file, "not a TDPF fluid");
@@ -410,8 +413,9 @@ impl FsiDescription {
                 "FSI meshes and a frame acceleration are not supported with TDPF",
             );
         }
-        if self.gravity.x != 0. || self.gravity.y != 0. {
-            return fluid_refusal("gravity", "gravity must be vertical");
+        let g = self.gravity;
+        if g.x != 0. || g.y != 0. || g.z > 0. || !g.z.is_finite() {
+            return fluid_refusal("gravity", "gravity must be vertical and downward");
         }
         let m = &self.mbs;
         let [(name, _)] = self.bodies.as_slice() else {
@@ -508,11 +512,26 @@ impl FsiDescription {
         Ok(config)
     }
 
-    /// The running heave model of [`FsiDescription::heave_config`] with the hydrodynamic
-    /// data of [`SPHERE_5M_H5`]; step it with [`FsiDescription::step`].
+    /// The hydrodynamic data of [`SPHERE_5M_H5`] under the gravity of the wrapper. The FSI
+    /// parser passes its gravity to `ChFsiFluidSystemTDPF`, whose model builder gives it to
+    /// the SEA-Stack `HydrostaticsComponent`: the buoyancy is `rho (-g) V` and the
+    /// stiffness `rho |g| A`. The excitation keeps the `rho g` of the HDF5 file
+    /// ([`SPHERE_5M_GRAVITY`]), which the HDF5 reader applies, and the wave keeps the
+    /// gravity of the file. Both loads therefore scale by `-g_z / 9.81` here.
+    pub fn heave_model(&self) -> Result<HeaveModel, BuildError> {
+        let config = self.heave_config()?;
+        let scale = -config.gravity / SPHERE_5M_GRAVITY;
+        let mut model = HeaveModel::sphere_5m();
+        model.buoyancy *= scale;
+        model.stiffness *= scale;
+        Ok(model)
+    }
+
+    /// The running heave model of [`FsiDescription::heave_config`] and
+    /// [`FsiDescription::heave_model`]; step it with [`FsiDescription::step`] (s).
     pub fn heave(&self) -> Result<Heave, BuildError> {
         let config = self.heave_config()?;
-        Heave::new(HeaveModel::sphere_5m(), config).ok_or_else(|| BuildError {
+        Heave::new(self.heave_model()?, config).ok_or_else(|| BuildError {
             part: Part::Fluid,
             name: self.fluid_file.clone(),
             reason: "invalid heave settings".into(),

@@ -18106,7 +18106,8 @@ export async function createHeave(source, options = {}) {
 }
 
 // The heave model that a Chrono::FSI-TDPF wrapper describes (FsiDescription::heave in Rust): one FSI
-// body guided along Z, with the embedded 5 m sphere data. `catalog` maps the names of the multibody and
+// body guided along Z, with the embedded 5 m sphere data, whose buoyancy and hydrostatic stiffness
+// scale with the gravity of the wrapper. `catalog` maps the names of the multibody and
 // fluid files, as for describeMbsYaml with kind "fsi"; `reference` is the folder of the wrapper. Returns
 // the object of createHeave and `timeStep`, the co-simulation step of the wrapper (s). Throws with the
 // reason when the wrapper holds a part that the heave model does not represent.
@@ -18114,7 +18115,15 @@ export async function createHeaveFromYaml(source, wrapper, catalog = {}, referen
     const { rows } = await describeMbsYaml(source, "heave", "fsi.yaml", wrapper, catalog, reference);
     const value = key => Number(rows.get(`heave.${key}`));
     const keys = ["mass", "gravity", "position", "velocity", "damping", "amplitude", "period", "phase", "rampDuration"];
-    const heave = await createHeave(source, Object.fromEntries(keys.map(key => [key, value(key)])));
+    // The hydrodynamic data with the hydrostatic loads scaled to the gravity of the wrapper.
+    const table = (key, axes) => Array.from({ length: value(`model.${key}.n`) },
+        (_, i) => axes.map(axis => value(`model.${key}.${i}.${axis}`)));
+    const model = {
+        referenceZ: value("model.referenceZ"), buoyancy: value("model.buoyancy"),
+        stiffness: value("model.stiffness"), addedMass: value("model.addedMass"),
+        excitation: table("excitation", ["x", "y", "z"]), radiation: table("radiation", ["x", "y"]),
+    };
+    const heave = await createHeave(source, { ...Object.fromEntries(keys.map(key => [key, value(key)])), model });
     return { ...heave, timeStep: value("step") };
 }
 

@@ -382,6 +382,7 @@ fn motion_state(spatial: bool) -> usize {
 /// on its first line, then one `path,value` row per line, then `!note,text` and
 /// `!ignored,path` lines. The result is the byte length of INPUT, or 0 for bad input.
 fn describe() -> Option<String> {
+    use crate::math::Vec3;
     use crate::mbs_yaml::description::MbsDescription;
     use crate::mbs_yaml::fsi::FsiDescription;
     use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
@@ -425,6 +426,7 @@ fn describe() -> Option<String> {
                 .map_err(|e| e.to_string())
                 .and_then(|d| {
                     let c = d.heave_config().map_err(|e| e.to_string())?;
+                    let m = d.heave_model().map_err(|e| e.to_string())?;
                     let mut rows = Rows::default();
                     for (key, v) in [
                         ("mass", c.mass),
@@ -440,6 +442,23 @@ fn describe() -> Option<String> {
                     ] {
                         rows.num(&format!("heave.{key}"), v);
                     }
+                    // The hydrodynamic data under the gravity of the wrapper.
+                    for (key, v) in [
+                        ("referenceZ", m.reference_z),
+                        ("buoyancy", m.buoyancy),
+                        ("stiffness", m.stiffness),
+                        ("addedMass", m.added_mass),
+                    ] {
+                        rows.num(&format!("heave.model.{key}"), v);
+                    }
+                    rows.num("heave.model.excitation.n", m.excitation.len() as f64);
+                    for (i, &[w, magnitude, phase]) in m.excitation.iter().enumerate() {
+                        rows.vec3(
+                            &format!("heave.model.excitation.{i}"),
+                            Vec3::new(w, magnitude, phase),
+                        );
+                    }
+                    rows.pairs("heave.model.radiation", &m.radiation);
                     Ok((rows, d.notes, d.ignored))
                 })
                 .map_err(|reason| crate::mbs_yaml::YamlError {

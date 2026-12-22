@@ -348,7 +348,11 @@ fn tdpf_wrapper_builds_the_heave_model() {
     };
     assert_eq!(values(&c), values(&expected));
     let mut built = d.heave().unwrap();
-    let mut by_hand = Heave::new(HeaveModel::sphere_5m(), expected).unwrap();
+    // The hydrostatic loads scale from the 9.81 m/s² of the HDF5 file to the FSI gravity.
+    let mut model = HeaveModel::sphere_5m();
+    model.buoyancy *= 9.8 / 9.81;
+    model.stiffness *= 9.8 / 9.81;
+    let mut by_hand = Heave::new(model, expected).unwrap();
     for _ in 0..300 {
         assert_eq!(built.step(d.step), by_hand.step(d.step));
     }
@@ -425,4 +429,73 @@ fn tdpf_wrapper_builds_the_heave_model() {
     assert!(decay.heave().unwrap_err().reason.contains("sphere_5.0"));
     let sph = fsi("dam_break", "fsi_dam_break.yaml", &same);
     assert!(sph.heave().unwrap_err().reason.contains("TDPF"));
+}
+
+/// The regular-wave sphere wrapper with every `(file, from, to)` edit applied once.
+fn edited(edits: &[(&str, &str, &str)]) -> FsiDescription {
+    fsi(
+        "sphere_regular_waves",
+        "fsi_sphere_regular_waves.yaml",
+        &|n, mut t| {
+            for (file, from, to) in edits {
+                if n == *file {
+                    assert!(t.contains(from), "{from}");
+                    t = t.replacen(from, to, 1);
+                }
+            }
+            t
+        },
+    )
+}
+
+#[test]
+fn heave_hydrostatics_follow_the_fsi_gravity() {
+    // SEA-Stack HydrostaticsComponent: buoyancy rho (-g) V and stiffness rho |g| A with
+    // the FSI gravity g; the excitation keeps the rho g of the HDF5 file.
+    let file = HeaveModel::sphere_5m();
+    let (rho, volume, area) = (1000., 261.724, 78.531);
+    assert!((file.buoyancy - rho * 9.81 * volume).abs() <= 1e-9);
+    for g in [9.8, 4.905, 0.] {
+        let gravity = format!("gravity: [0, 0, {}]", -g);
+        let d = edited(&[(
+            "fsi_sphere_regular_waves.yaml",
+            "gravity: [0, 0, -9.8]",
+            &gravity,
+        )]);
+        let m = d.heave_model().expect("heave model");
+        assert!((m.buoyancy - rho * g * volume).abs() <= 1e-9 * rho * volume);
+        assert!((m.stiffness - rho * g * area).abs() <= 1e-9 * rho * area);
+        assert_eq!(m.excitation, file.excitation);
+        assert_eq!(m.radiation, file.radiation);
+        assert_eq!(m.added_mass, file.added_mass);
+        assert_eq!(m.reference_z, file.reference_z);
+    }
+    // A sphere of the displaced mass, at the reference height in still water, stays at
+    // rest whatever the gravity.
+    let d = edited(&[
+        (
+            "fsi_sphere_regular_waves.yaml",
+            "gravity: [0, 0, -9.8]",
+            "gravity: [0, 0, -4.905]",
+        ),
+        (
+            "mbs_model.yaml",
+            "location: [0, 0, -1.0]",
+            "location: [0, 0, -2.0]",
+        ),
+        ("mbs_model.yaml", "mass: 261800", "mass: 261724"),
+        ("tdpf_model.yaml", "height: 3.0", "height: 0.0"),
+    ]);
+    let mut h = d.heave().unwrap();
+    for _ in 0..200 {
+        h.step(d.step).unwrap();
+    }
+    assert!((h.state().position + 2.).abs() < 1e-9, "{:?}", h.state());
+    // Upward gravity would turn the buoyancy downward: refused.
+    let up = edited(&[(
+        "fsi_sphere_regular_waves.yaml",
+        "gravity: [0, 0, -9.8]",
+        "gravity: [0, 0, 9.8]",
+    )]);
+    assert_eq!(up.heave().unwrap_err().part, Part::Fluid);
 }
