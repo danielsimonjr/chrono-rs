@@ -14,6 +14,7 @@ mod material;
 mod mesh;
 mod plane;
 mod sphere;
+pub mod units;
 use crate::{math::Vec3, neighbors::NeighborGrid};
 use contact::ContactSolver;
 pub use curved::{Cone, Cylinder};

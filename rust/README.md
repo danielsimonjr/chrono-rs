@@ -2207,6 +2207,18 @@ contact witnesses and grain energy. For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
+### Granular simulation units
+
+`createDemUnits(source, options)` and `dem::units::SimulationUnits` derive
+the scaled units of the C++ granular solver: the mass, time and length of
+one simulation unit in user units, the step, radius, gravity and contact
+coefficients in those units, and the partition of the box into an even
+number of subdomains of about 3.5 diameters. `local(position)` returns the
+owner subdomain and the integer offset inside it, and the float position
+that C++ reads back. Zero gravity and positions outside the box are
+rejected. `compiledQuirks` takes the wall compliance of the material law
+from the Poisson ratio of the spheres, as the compiled base class does.
+
 ### Matrix diagnostics and settings
 
 `SystemDescriptor::diagnostic` produces Chrono-compatible text. In

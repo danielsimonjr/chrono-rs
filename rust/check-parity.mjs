@@ -334,6 +334,7 @@ for (const path of [
     "src/chrono/collision/ChCollisionSystem.h",
     "src/chrono/timestepper/ChState.h",
     "src/chrono/physics/ChSystemSMC.h",
+    "src/chrono_dem/physics/ChSystemDem_impl.h",
     "src/chrono/physics/ChProximityContainer.h",
     "src/chrono/physics/ChBodyAuxRef.h",
     "src/chrono/fea/ChElementBeamIGA.h",

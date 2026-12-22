@@ -9045,6 +9045,52 @@ function addDemBoundaries(wasm, planes, cylinders, cones, spheres) {
 
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
+const demUnitNames = ["mass", "time", "length", "velocity", "force", "torque", "step", "radius",
+    "gravity", "cohesion", "adhesion", "normalStiffness", "tangentialStiffness", "normalDamping",
+    "tangentialDamping", "young", "shear", "restitution", "rolling", "subdomainCount", "subdomains",
+    "subdomainSize", "frame", "extent", "inertiaByRadius"];
+const demUnitWidths = [1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 3, 3, 3, 3, 1];
+
+// Simulation units and subdomain partition of ChSystemDem_impl, in user units.
+// Pairs are sphere-to-sphere, then sphere-to-wall. See rust/src/dem/units.rs.
+export async function createDemUnits(source, { radius, density, size, origin = [0, 0, 0], gravity,
+    step = 1e-4, psi = [32, 16, 1], minLength = true, materialLaw = false, normalStiffness = [0, 0],
+    tangentialStiffness = [0, 0], normalDamping = [0, 0], tangentialDamping = [0, 0],
+    sphere = { young: 0, poisson: 0, restitution: 0 }, wall = { young: 0, poisson: 0, restitution: 0 },
+    cohesion = 0, adhesion = 0, rolling = [0, 0], mesh = null, compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    const flag = value => {
+        check(typeof value === "boolean");
+        return Number(value);
+    };
+    const [s, w] = [demMaterial(sphere), demMaterial(wall)];
+    const meshValues = mesh === null ? [0, 0, 0, 0]
+        : [1, mesh.normalStiffness ?? 0, ...demMaterial({ restitution: 0, ...mesh.material }).slice(0, 2)];
+    const inputs = [radius, density, ...vector(size), ...vector(origin), ...vector(gravity), step, ...psi,
+        flag(minLength), flag(materialLaw), ...normalStiffness, ...tangentialStiffness, ...normalDamping,
+        ...tangentialDamping, s[0], w[0], s[1], w[1], s[2], w[2], cohesion, adhesion, ...rolling,
+        ...meshValues, flag(compiledQuirks)];
+    check(inputs.length === 40);
+    inputs.forEach(doubleWriter(wasm, inputs.length));
+    const values = geometryResult(wasm, wasm.dem_units());
+    const units = {};
+    let at = 0;
+    demUnitNames.forEach((name, k) => {
+        const width = demUnitWidths[k];
+        units[name] = width === 1 ? values[at] : Array.from(values.subarray(at, at + width));
+        at += width;
+    });
+    check(at === values.length);
+    return {
+        units,
+        // Owner subdomain, SU offset and the user position read back in float.
+        local(position) {
+            const [subdomain, ...rest] = geometryResult(wasm, wasm.dem_units_local(...vector(position)));
+            return { subdomain, offset: rest.slice(0, 3), position: rest.slice(3) };
+        },
+    };
+}
+
 export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
     min, max, particles, planes = [], cylinders = [], cones = [], spheres = [], meshes = [],
     material, wallMaterial = material, friction, rollingResistance,
