@@ -48,6 +48,19 @@ impl PathSteering {
         })
     }
 
+    /// Read `Gains` (`Kp`, `Ki`, `Kd`) and `Lookahead Distance`, as the file
+    /// constructor of `ChPathSteeringControllerPID` does.
+    pub fn from_json(text: &str, path: BezierCurve, rear: bool) -> Option<Self> {
+        let root = crate::vehicle_json::Object::parse_tabulated(text)?;
+        let g = root.object("Gains")?;
+        Self::new(
+            path,
+            root.number("Lookahead Distance")?,
+            [g.number("Kp")?, g.number("Ki")?, g.number("Kd")?],
+            rear,
+        )
+    }
+
     /// Zero-based search interval. It starts at zero, reset seeds it from
     /// the nearest knot and each successful advance selects the target interval.
     pub fn tracked_segment(&self) -> usize {

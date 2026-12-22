@@ -1,7 +1,8 @@
 //! Rigid body coordinates for coupled static equilibrium.
 use crate::{
     fea::Error,
-    math::{Frame, Quat, Vec3},
+    math::{Frame, Vec3},
+    rotation_spline::from_rot_vec,
 };
 
 /// Free rigid body carrying prescribed world loads in a static solve.
@@ -43,19 +44,10 @@ impl StaticBody {
         };
         let position = self.frame.position + Vec3::new(x, y, z);
         let spin = Vec3::new(rx, ry, rz);
-        let squared = spin.norm_squared();
-        if !position.is_finite() || !squared.is_finite() {
+        if !position.is_finite() || !spin.norm_squared().is_finite() {
             return Err(Error::NonFinite);
         }
-        // ChQuaternion::SetFromRotVec retains infinitesimal corrections.
-        let (w, k) = if squared > 1e-30 {
-            let angle = squared.sqrt();
-            let (sin, cos) = (angle * 0.5).sin_cos();
-            (cos, sin / angle)
-        } else {
-            (1., 0.5)
-        };
-        let rotation = self.frame.rotation * Quat::new(w, rx * k, ry * k, rz * k);
+        let rotation = self.frame.rotation * from_rot_vec(spin);
         if !rotation.is_finite() {
             return Err(Error::NonFinite);
         }
@@ -78,6 +70,7 @@ impl StaticBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Quat;
 
     fn body() -> StaticBody {
         StaticBody {
