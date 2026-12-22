@@ -3,6 +3,7 @@
 //! Size-prefixed SynFlatBuffers state and quit messages can be exchanged
 //! through the in-process receiver or a caller-provided transport.
 
+pub mod environment;
 mod fb;
 pub mod lanes;
 pub mod manager;

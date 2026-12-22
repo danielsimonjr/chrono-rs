@@ -1,0 +1,234 @@
+//! SynEnvironmentAgent: the traffic lights of a SynChrono world. Each lane of
+//! the MAP has a color in the SPAT and a schedule of durations in seconds; the
+//! color follows RED, GREEN, YELLOW, RED.
+//!
+//! As in the C++ class, [EnvironmentAgent::update] changes a lane at most once
+//! per call, when its change time is not after the current time, and measures
+//! the next change from the current time, not from the scheduled one. A late
+//! update therefore shifts the rest of the cycle.
+//!
+//! Differences from the C++ class: `add_lane` refuses an empty schedule (C++
+//! reads `behaviour[0]`), a negative index (C++ converts it to `size_t` and
+//! grows the MAP until memory runs out), a color that is not GREEN, YELLOW or
+//! RED and a duration that is not finite. A refused call changes nothing.
+use super::manager::Agent;
+use super::messages::{
+    AgentKey, ApproachLane, Envelope, EnvironmentState, Payload, GREEN, RED, YELLOW,
+};
+
+/// SynEnvironmentAgent::LaneData.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaneSchedule {
+    pub intersection: i32,
+    pub approach: i32,
+    /// The index of the lane in its approach.
+    pub lane: i32,
+    pub color: i8,
+    /// Durations in seconds, used in a cycle.
+    pub schedule: Vec<f64>,
+    /// The current position in the schedule.
+    pub current: usize,
+    /// The simulation time of the next change, in seconds.
+    pub time_to_change: f64,
+}
+
+/// SynEnvironmentAgent::FindNextColor.
+pub fn next_color(color: i8) -> i8 {
+    match color {
+        RED => GREEN,
+        GREEN => YELLOW,
+        _ => RED,
+    }
+}
+
+/// SynEnvironmentAgent with the simulation time given by [EnvironmentAgent::set_time]
+/// in place of the ChSystem.
+#[derive(Clone, Debug, Default)]
+pub struct EnvironmentAgent {
+    key: AgentKey,
+    time: f64,
+    lanes: Vec<LaneSchedule>,
+    state: EnvironmentState,
+}
+
+impl EnvironmentAgent {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// AddLane: add the lane to the MAP and its color to the SPAT, and start
+    /// its schedule. Returns the index of the lane in its approach.
+    pub fn add_lane(
+        &mut self,
+        intersection: usize,
+        approach: usize,
+        lane: ApproachLane,
+        color: i8,
+        schedule: Vec<f64>,
+    ) -> Option<usize> {
+        let first = *schedule.first()?;
+        if !matches!(color, GREEN | YELLOW | RED)
+            || !schedule.iter().all(|d| d.is_finite())
+            || i32::try_from(intersection).is_err()
+            || i32::try_from(approach).is_err()
+        {
+            return None;
+        }
+        let mut map = self.state.map.state.clone();
+        let index = map.add_lane(intersection, approach, lane)?;
+        let number = i32::try_from(index).ok()?;
+        self.state.map.state = map;
+        let (intersection, approach) = (intersection as i32, approach as i32);
+        self.lanes.push(LaneSchedule {
+            intersection,
+            approach,
+            lane: number,
+            color,
+            schedule,
+            current: 0,
+            time_to_change: first,
+        });
+        self.state
+            .spat
+            .state
+            .set_color(intersection, approach, number, color);
+        Some(index)
+    }
+
+    /// SetColor: change the SPAT color of a lane, or append it; the schedules
+    /// keep their colors and times. Refuses a color that is not GREEN, YELLOW or RED.
+    pub fn set_color(&mut self, intersection: i32, approach: i32, lane: i32, color: i8) -> bool {
+        if !matches!(color, GREEN | YELLOW | RED) {
+            return false;
+        }
+        self.state
+            .spat
+            .state
+            .set_color(intersection, approach, lane, color);
+        true
+    }
+
+    /// The simulation time in seconds that the next [Agent::update] reads.
+    pub fn set_time(&mut self, time: f64) -> bool {
+        if !time.is_finite() {
+            return false;
+        }
+        self.time = time;
+        true
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    pub fn lanes(&self) -> &[LaneSchedule] {
+        &self.lanes
+    }
+
+    /// The MAP and SPAT that the agent sends.
+    pub fn state(&self) -> &EnvironmentState {
+        &self.state
+    }
+
+    pub fn key(&self) -> AgentKey {
+        self.key
+    }
+
+    /// The environment message of this agent (GatherMessages).
+    pub fn message(&self) -> Envelope {
+        Envelope {
+            source: self.key,
+            destination: AgentKey::default(),
+            payload: Payload::Environment(self.state.clone()),
+        }
+    }
+
+    /// Update at `time` in seconds: [set_time](Self::set_time) and [Agent::update].
+    pub fn update_at(&mut self, time: f64) -> bool {
+        if !self.set_time(time) {
+            return false;
+        }
+        Agent::update(self);
+        true
+    }
+}
+
+impl Agent for EnvironmentAgent {
+    /// SetKey: the agent, its MAP and its SPAT take the key.
+    fn set_key(&mut self, key: AgentKey) {
+        self.key = key;
+        self.state.map.source = key;
+        self.state.spat.source = key;
+    }
+
+    fn update(&mut self) {
+        let time = self.time;
+        for lane in &mut self.lanes {
+            if lane.time_to_change <= time {
+                lane.color = next_color(lane.color);
+                self.state.spat.state.set_color(
+                    lane.intersection,
+                    lane.approach,
+                    lane.lane,
+                    lane.color,
+                );
+                lane.current = if lane.current + 1 >= lane.schedule.len() {
+                    0
+                } else {
+                    lane.current + 1
+                };
+                lane.time_to_change = time + lane.schedule[lane.current];
+            }
+        }
+    }
+
+    fn gather_messages(&mut self, out: &mut Vec<Envelope>) {
+        out.push(self.message());
+    }
+
+    /// The C++ class sends its state message as its description.
+    fn gather_description_messages(&mut self, out: &mut Vec<Envelope>) {
+        out.push(self.message());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lane() -> ApproachLane {
+        ApproachLane {
+            width: 3.,
+            control_points: vec![[0.; 3], [10., 0., 0.]],
+        }
+    }
+
+    #[test]
+    fn refused_lanes_change_nothing() {
+        let mut agent = EnvironmentAgent::new();
+        assert_eq!(agent.add_lane(0, 0, lane(), RED, vec![]), None);
+        assert_eq!(agent.add_lane(0, 0, lane(), 3, vec![1.]), None);
+        assert_eq!(agent.add_lane(0, 0, lane(), RED, vec![1., f64::NAN]), None);
+        assert_eq!(agent.add_lane(usize::MAX, 0, lane(), RED, vec![1.]), None);
+        assert!(agent.lanes().is_empty());
+        assert_eq!(agent.state(), &EnvironmentState::default());
+        assert!(!agent.set_color(0, 0, 0, -1));
+        assert!(!agent.set_time(f64::INFINITY));
+        assert_eq!(agent.add_lane(0, 2, lane(), GREEN, vec![1.]), Some(0));
+        assert_eq!(agent.state().map.state.intersections[0].len(), 3);
+    }
+
+    #[test]
+    fn colors_cycle_red_green_yellow() {
+        assert_eq!([RED, GREEN, YELLOW].map(next_color), [GREEN, YELLOW, RED]);
+        let mut agent = EnvironmentAgent::new();
+        agent.add_lane(0, 0, lane(), RED, vec![1., 2., 3.]).unwrap();
+        let mut colors = Vec::new();
+        for t in [0., 1., 2.5, 3., 5.9, 6., 7.] {
+            agent.update_at(t);
+            colors.push(agent.lanes()[0].color);
+        }
+        assert_eq!(colors, [RED, GREEN, GREEN, YELLOW, YELLOW, RED, GREEN]);
+        assert_eq!(agent.lanes()[0].time_to_change, 9.);
+    }
+}

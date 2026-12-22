@@ -4,8 +4,10 @@ use crate::{
     math::{Frame, Quat, Vec3},
     synchrono::{
         decode_messages, encode_messages,
+        environment::EnvironmentAgent,
         lanes::{self, LaneHit, LaneMatch},
-        messages::{MapState, Payload, SpatState},
+        manager::Agent,
+        messages::{AgentKey, ApproachLane, MapState, Payload, SpatState},
         Message, VehicleState, WheeledChannel, WheeledReceiver,
     },
 };
@@ -263,6 +265,120 @@ pub extern "C" fn syn_receiver_control(action: u32) -> bool {
         }
         true
     })
+}
+
+thread_local! {
+    static ENVIRONMENT: RefCell<Option<EnvironmentAgent>> = const { RefCell::new(None) };
+}
+
+/// A new SynEnvironmentAgent with no lanes and the default key.
+#[no_mangle]
+pub extern "C" fn syn_env_init() {
+    ENVIRONMENT.with(|slot| slot.replace(Some(EnvironmentAgent::new())));
+}
+
+fn environment<T>(f: impl FnOnce(&mut EnvironmentAgent) -> Option<T>) -> Option<T> {
+    ENVIRONMENT.with_borrow_mut(|slot| f(slot.as_mut()?))
+}
+
+/// AddLane with `points` control points (xyz) followed by the schedule in
+/// the data buffer. Returns the lane index or -1.
+#[no_mangle]
+pub extern "C" fn syn_env_add_lane(
+    intersection: u32,
+    approach: u32,
+    width: f64,
+    color: i32,
+    points: usize,
+) -> i32 {
+    DATA.with_borrow(|data| {
+        let (xyz, schedule) = data.split_at_checked(points.checked_mul(3)?)?;
+        let (chunks, []) = xyz.as_chunks::<3>() else {
+            return None;
+        };
+        let lane = ApproachLane {
+            width,
+            control_points: chunks.to_vec(),
+        };
+        let color = i8::try_from(color).ok()?;
+        let index = environment(|e| {
+            e.add_lane(
+                intersection as usize,
+                approach as usize,
+                lane,
+                color,
+                schedule.to_vec(),
+            )
+        })?;
+        i32::try_from(index).ok()
+    })
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn syn_env_set_key(node: i32, agent: i32) -> bool {
+    environment(|e| {
+        Agent::set_key(e, AgentKey::new(node, agent));
+        Some(())
+    })
+    .is_some()
+}
+
+#[no_mangle]
+pub extern "C" fn syn_env_set_color(
+    intersection: i32,
+    approach: i32,
+    lane: i32,
+    color: i32,
+) -> bool {
+    environment(|e| {
+        e.set_color(intersection, approach, lane, i8::try_from(color).ok()?)
+            .then_some(())
+    })
+    .is_some()
+}
+
+#[no_mangle]
+pub extern "C" fn syn_env_update(time: f64) -> bool {
+    environment(|e| e.update_at(time).then_some(())).is_some()
+}
+
+/// Writes intersection, approach, lane, color, schedule position and change
+/// time for every lane; returns the value count.
+#[no_mangle]
+pub extern "C" fn syn_env_lanes() -> usize {
+    environment(|e| {
+        Some(DATA.with_borrow_mut(|data| {
+            data.clear();
+            for l in e.lanes() {
+                data.extend(
+                    [l.intersection, l.approach, l.lane, i32::from(l.color)].map(f64::from),
+                );
+                data.extend([l.current as f64, l.time_to_change]);
+            }
+            data.len()
+        }))
+    })
+    .unwrap_or(0)
+}
+
+/// The message of GatherMessages as a size-prefixed packet (`packet` true)
+/// or as JSON text, in the byte buffer. Returns the byte count.
+#[no_mangle]
+pub extern "C" fn syn_env_message(packet: bool) -> usize {
+    let Some(bytes) = environment(|e| {
+        let list = [e.message()];
+        if packet {
+            crate::synchrono::messages::encode_buffer(&list)
+        } else {
+            Some(crate::synchrono::envelopes_to_json(&list).into_bytes())
+        }
+    }) else {
+        return 0;
+    };
+    let n = bytes.len();
+    INPUT.with(|slot| slot.replace(bytes));
+    n
 }
 
 /// The MAP and SPAT of the first map, SPAT or environment message of the

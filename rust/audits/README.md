@@ -218,6 +218,7 @@ test evidence can still have an implementation.
 | [ChROSMagnetometerHandler.h](ChROSMagnetometerHandler.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
+| [SynEnvironmentAgent.h](SynEnvironmentAgent.h.tsv) | 19 | 0 | 4 | 1 |
 | [SynControllerFunctions.h](SynControllerFunctions.h.tsv) | 9 | 0 | 0 | 0 |
 | [SynFlatBuffersManager.h](SynFlatBuffersManager.h.tsv) | 15 | 10 | 10 | 10 |
 | [SynApproachMessage.h](SynApproachMessage.h.tsv) | 11 | 0 | 0 | 0 |
@@ -323,7 +324,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7759 | 1929 | 2141 | 1933 |
+| **All reviewed declarations** | 7778 | 1929 | 2145 | 1934 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -15845,6 +15845,51 @@ export async function createSynLanes(source) {
     };
 }
 
+// SynEnvironmentAgent: traffic lights over a MAP and a SPAT. addLane(intersection,
+// approach, { width, controlPoints }, color, schedule) returns the lane index;
+// colors are 0 green, 1 yellow, 2 red, and a schedule lists durations in seconds
+// (RED a, GREEN b, YELLOW c, ...). update(time) changes each due lane once and
+// measures the next change from that time, as the C++ class does. message()
+// gives the environment message in the JSON form of createSynMessages and
+// packet() its size-prefixed SynFlatBuffers buffer.
+export async function createSynEnvironment(source) {
+    const wasm = await instantiate(source);
+    wasm.syn_env_init();
+    const bytes = count => {
+        check(count > 0);
+        return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, count).slice();
+    };
+    return {
+        addLane(intersection, approach, { width, controlPoints }, color, schedule) {
+            check([intersection, approach, color].every(Number.isInteger) && intersection >= 0 && approach >= 0);
+            check(Number.isFinite(width) && Array.isArray(controlPoints) && Array.isArray(schedule));
+            for (const p of controlPoints) check(Array.isArray(p) && p.length === 3);
+            writeVectors(wasm, wasm.mesh_values, ...controlPoints, schedule);
+            const index = wasm.syn_env_add_lane(intersection, approach, width, color, controlPoints.length);
+            check(index >= 0);
+            return index;
+        },
+        setKey([node, agent]) { check(wasm.syn_env_set_key(node, agent)); },
+        setColor(intersection, approach, lane, color) {
+            check([intersection, approach, lane, color].every(Number.isInteger));
+            check(wasm.syn_env_set_color(intersection, approach, lane, color));
+        },
+        update(time) { check(Number.isFinite(time) && wasm.syn_env_update(time)); },
+        lanes() {
+            const n = wasm.syn_env_lanes();
+            const data = Array.from(geometryResult(wasm, n));
+            const out = [];
+            for (let k = 0; k < n; k += 6) {
+                const [intersection, approach, lane, color, current, timeToChange] = data.slice(k, k + 6);
+                out.push({ intersection, approach, lane, color, current, timeToChange });
+            }
+            return out;
+        },
+        message: () => JSON.parse(new TextDecoder().decode(bytes(wasm.syn_env_message(false))))[0],
+        packet: () => bytes(wasm.syn_env_message(true)),
+    };
+}
+
 // Every SynChrono message class as plain objects, in the JSON form of
 // rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
 // that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.
