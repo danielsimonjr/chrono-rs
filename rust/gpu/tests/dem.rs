@@ -362,10 +362,14 @@ fn mesh_faces_edges_and_motion() {
 // their transport between steps all take part. With all pairs, one step
 // would test 16.8 million pairs.
 fn lattice(side: usize, spacing: f64) -> chrono_rs::dem::Dem {
+    lattice_of(RADIUS, side, spacing)
+}
+
+fn lattice_of(radius: f64, side: usize, spacing: f64) -> chrono_rs::dem::Dem {
     let half = 0.5 * spacing * side as f64 + 0.25;
     let (min, max) = (v(-half, -half, 0.), v(half, half, 2. * half));
     let mut d =
-        chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+        chrono_rs::dem::Dem::new(radius, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
     for k in 0..side * side * side {
         let (a, b, c) = (k % side, k / side % side, k / (side * side));
         let at = |n: usize| spacing * (n as f64 + 0.5) - 0.5 * spacing * side as f64;
@@ -540,6 +544,97 @@ fn a_wide_box_keeps_the_resolution_of_a_cell() {
             "half-width {half} m: {error:e}, {all:e}"
         );
     }
+}
+
+// A radius just under a power of two gives cells of 1.0016 diameters, the
+// tightest the broadphase allows: touching grains often sit in adjacent
+// cells, and the shear field moves grains across cell faces in both
+// directions. llvmpipe measured 6.0e-5 after 64 steps. The mirrored lattice
+// must give the mirrored bits after one step.
+#[test]
+fn tight_cells_match_the_cpu_and_mirror_exactly() {
+    let Some(gpu) = common::gpu() else { return };
+    let (radius, spacing) = (0.1248, 250. / 1024.);
+    let mut cpu = lattice_of(radius, 8, spacing);
+    let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+    for steps in [1, 63] {
+        grains.run(1. / 4096., steps).unwrap();
+        for _ in 0..steps {
+            cpu.step(1. / 4096.).unwrap();
+        }
+        let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+        assert_eq!(grains.state().unwrap().contact_count(), cpu.contact_count());
+        let error = largest(&a[0], &e[0]);
+        assert!(error <= 2e-4, "after {steps} steps: {error:e}");
+    }
+    let base = lattice_of(radius, 8, spacing);
+    let flip = |u: Vec3| v(-u.x, u.y, u.z);
+    let half = 0.5 * spacing * 8. + 0.25;
+    let (min, max) = (v(-half, -half, 0.), v(half, half, 2. * half));
+    let mut mirror =
+        chrono_rs::dem::Dem::new(radius, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+    for p in base.particles() {
+        mirror
+            .add_particle(flip(p.position), flip(p.velocity))
+            .unwrap();
+    }
+    let friction = Friction {
+        coefficient: 0.5,
+        stiffness: 1e4,
+        damping: 10.,
+    };
+    assert!(mirror.set_multi_step_friction(friction));
+    let (mut a, mut b) = (
+        Dem::new(&gpu, base).unwrap(),
+        Dem::new(&gpu, mirror).unwrap(),
+    );
+    a.run(1. / 4096., 1).unwrap();
+    b.run(1. / 4096., 1).unwrap();
+    let (a, b) = (a.state().unwrap().clone(), b.state().unwrap().clone());
+    for i in 0..a.particles().len() {
+        assert_eq!(a.particles()[i].velocity, flip(b.particles()[i].velocity));
+        let (s, t) = (
+            a.angular_velocity(i).unwrap(),
+            b.angular_velocity(i).unwrap(),
+        );
+        assert_eq!(s, v(t.x, -t.y, -t.z));
+    }
+}
+
+// The corners of this box are not on cell faces, so each gap to a low face
+// needs the offset of the lower corner. A grain that leaves the range of
+// exact cell indices fails the step.
+#[test]
+fn low_faces_off_the_cell_grid_and_the_cell_range() {
+    let Some(gpu) = common::gpu() else { return };
+    let (min, max) = (v(-1.1, -1.15, 0.3), v(1.3, 1.35, 2.9));
+    let mut cpu =
+        chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+    // Each grain overlaps one low face by 5 mm.
+    for (k, velocity) in [v(-0.1, 0.02, 0.), v(0.03, -0.1, 0.), v(0.01, 0.02, -0.1)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut at = v(0., 0.1, 1.6);
+        at[k] = min[k] + RADIUS - 0.005;
+        cpu.add_particle(at, velocity).unwrap();
+    }
+    let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+    grains.run(1. / 4096., 16).unwrap();
+    for _ in 0..16 {
+        cpu.step(1. / 4096.).unwrap();
+    }
+    let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+    let error = largest(&a[0], &e[0]).max(largest(&a[1], &e[1]) / 100.);
+    assert!(error <= 1e-5, "{error:e}");
+
+    // 2^24 cells of 0.5 m are 8,389 km.
+    let mut far = scenes::solver(2000., 0., Vec3::ZERO);
+    far.add_particle(v(0., 0., 1.), v(1e9, 0., 0.)).unwrap();
+    let mut grains = Dem::new(&gpu, far).unwrap();
+    let before = grains.particles().to_vec();
+    assert!(matches!(grains.run(0.01, 1), Err(Error::NonFinite)));
+    assert_eq!(grains.particles(), &before[..]);
 }
 
 // Print the time per step. Every grain of the lattice keeps its six
