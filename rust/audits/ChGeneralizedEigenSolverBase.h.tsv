@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+int SolveEigenProblem(EigSolverType& eig_solver,	60	rust/src/modal_eigen/generic.rs KrylovSchurSolver::solve, LanczosSolver::solve (one request; no multi-request merging or clipping)	createModalEigen.genericModes	rust/tests/modal_generic.rs + rust/tests/modal_generic.mjs — Replays modal-generic.sh: one shift per case; eigenvalues within the factor-100 accuracy test of this function, vector angles and residuals compared.
+ChGeneralizedEigenSolverBase()	76	rust/src/modal_eigen/search.rs KrylovSchurSolver::default + rust/src/modal_eigen/search.rs LanczosSolver::default	createModalEigen	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Replays modal-krylov.sh: defaults 500 iterations and tolerance 1e-6.
+virtual ~ChGeneralizedEigenSolverBase()	78	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+void SetTolerance(double tolerance)	81	rust/src/modal_eigen/search.rs KrylovSchurSolver.tolerance + rust/src/modal_eigen/search.rs LanczosSolver.tolerance	createModalEigen.genericModes({tolerance}) + undampedModes({tolerance})	rust/tests/modal_generic.rs + rust/tests/modal_generic.mjs — Replays modal-generic.sh: tolerances set per case as in C++.
+double GetTolerance() const	84	rust/src/modal_eigen/search.rs KrylovSchurSolver.tolerance + rust/src/modal_eigen/search.rs LanczosSolver.tolerance	options tolerance	missing — A field read; not compared.
+void SetMaxIterations(int max_iterations)	88	rust/src/modal_eigen/search.rs KrylovSchurSolver.max_iterations + rust/src/modal_eigen/search.rs LanczosSolver.max_iterations	createModalEigen.genericModes({maxIterations})	missing — The fixtures keep the default 500; no other budget is replayed.
+int GetMaxIterations() const	91	rust/src/modal_eigen/search.rs KrylovSchurSolver.max_iterations + rust/src/modal_eigen/search.rs LanczosSolver.max_iterations	options maxIterations	missing — A field read; not compared.
+void SetVerbose(bool verbose)	94	missing — No diagnostic output.	missing	missing — No diagnostic output.
+bool IsVerbose() const	97	missing — No diagnostic output.	missing	missing — No diagnostic output.
+void SetSortRitzPairs(bool sort)	100	rust/src/modal_eigen/generic.rs KrylovSchurSolver::solve sort argument	createModalEigen.genericModes({sort})	rust/tests/modal_generic.rs + rust/tests/modal_generic.mjs — Replays modal-generic.sh: sorted and unsorted cases; unsorted pairs come by distance from the shift.
+static void SortRitzPairs(	103	rust/src/modal_eigen/generic.rs sort_pairs (private, increasing magnitude only)	createModalEigen.genericModes({sort: true})	rust/tests/modal_generic.rs + rust/tests/modal_generic.mjs — Replays modal-generic.sh: increasing magnitude order of the sorted cases. No custom ordering function.
+static double GetMaxResidual(const ChSparseMatrix& A,	118	missing — No residual helper for (A, B) pencils.	missing	missing — Tests compute their own residual norms.
+static double GetMaxResidual(const ChSparseMatrix& K,	134	missing — No residual helper for the undamped constrained problem.	missing	missing — No port.
+static double GetMaxResidual(const ChSparseMatrix& K,	157	missing — No residual helper for the damped constrained problem.	missing	missing — No port.
+double GetTimeMatrixAssembly() const	185	missing — No timers.	missing	missing — No timers.
+double GetTimeEigenSetup() const	188	missing — No timers.	missing	missing — No timers.
+double GetTimeEigenSolver() const	191	missing — No timers.	missing	missing — No timers.
+double GetTimeSolutionPostProcessing() const	194	missing — No timers.	missing	missing — No timers.
+static double BuildUndampedSystem(const ChSparseMatrix& M,	201	missing — No assembled (A, B) pencil; rust/src/modal_eigen/problem.rs ModalProblem::new keeps M, K and Cq apart and scales rows itself.	missing	missing — No port.
+static double BuildDampedSystem(const ChSparseMatrix& M,	255	missing — No assembled state-space pencil; rust/src/modal_eigen/damped.rs works on M, R, K and Cq directly.	missing	missing — No port.
