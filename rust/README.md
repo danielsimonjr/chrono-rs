@@ -4565,7 +4565,9 @@ a live tetrahedron without stepping. The result contains element-frame
 yz, xz order, and four world-space elastic `forces` (N) in input node
 order. The rotation uses the original shape gradients even after
 `relax()`, so a relaxed rotation can leave residual stress. The query
-rejects collapsed or inverted elements. It leaves linear stress and
+rejects collapsed elements. An inverted element gets the negated
+reflection of the polar factor, as ChElementTetraCorot_4::UpdateRotation,
+and so the forces of a compressed one. It leaves linear stress and
 the mesh stepping law unchanged.
 
 Call `mesh.setCorotated(true)` or Rust `Mesh::set_corotated(true)` to use
@@ -4641,7 +4643,7 @@ unchanged. Free velocities become zero. Fixed nodes retain their
 positions and velocities, so their speeds can contribute damping.
 Every free force component must be below tolerance. A failed solve
 preserves the original state, including velocities. Apply large loads
-in smaller increments if a full correction would invert a solid.
+in smaller increments if a full correction would collapse a solid.
 
 To advance linked nodes together by one linearized implicit Euler step,
 call `mesh.stepChronoLinks(dt, [[a, b]])` or Rust
@@ -6083,6 +6085,46 @@ const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 
 - `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros and `EvaluateSectionForceTorque` is empty in Chrono; neither is ported.
 - The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
 
+### Gravity and pressure loaders on tetrahedra
+
+`element_load::Gravity` and `element_load::Pressure` integrate
+`ChLoaderGravity` on a `ChElementTetraCorot_4` and `ChLoaderPressure` on
+one of its `ChTetrahedronFace` faces with the tetrahedron and triangle
+tables of orders 1 to 5. The results are four nodal forces in N.
+
+```js
+import { createElementLoads } from "./web/chrono.mjs";
+const loads = await createElementLoads(source);
+// Defaults of the C++ constructor: g = [0, -9.8, 0], one point, density -1.
+const weight = loads.tetraGravity({ volume: 1 / 6, elementDensity: 7.5 });
+// Face 3 (nodes 0, 1, 2) of the current shape, 2.5 Pa, three points.
+const push = loads.tetraPressure([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], 3, 2.5, { points: 3 });
+```
+
+- An overriding `density` keeps the element density when it is not
+  positive, as the header documents. The compiled class also lets 0
+  override and gives no load (ChLoaderGravity.cpp:31);
+  `compiledQuirks: true` reproduces it.
+- The pressure acts against the outward normal of the current positions,
+  as `ChTetrahedronFace` documents. Its compiled normal follows the node
+  order: outward on a left-handed element (negative
+  `det[p1 - p0, p2 - p0, p3 - p0]`), and inward on a right-handed one.
+  `ChMeshFileLoader` exchanges two nodes of each TetGen and Abaqus
+  tetrahedron, which reverses the handedness of the file; all 450 TetGen
+  tetrahedra of `data/fea/beam.ele` become left-handed. `compiledQuirks: true` reproduces the node-order normal
+  on both. On an element that a step turns inside out, the default normal
+  turns with the geometry and the compiled one keeps the node order.
+  The C++ constructor leaves the pressure uninitialized; Rust starts at 0.
+- Orders outside 1 to 5 are rejected; C++ only asserts the table size.
+- [fea_element_load.rs](tests/fea_element_load.rs) and
+  [fea_element_load.mjs](tests/fea_element_load.mjs) replay 118 compiled
+  evaluations, pressure on a right-handed and a left-handed element with
+  both normals and on two tiny elements, and match every value exactly.
+- Lengths are `sqrt(x² + y² + z²)` as `ChVector3::Length`, not `hypot`:
+  a face with edges below about 1e-77 m gets no load, as in C++, and a
+  face whose squared normal overflows (edges above about 1e77 m) is
+  rejected where C++ returns NaN.
+
 ### Corotational ten-node tetrahedron
 
 `createCorotationalTetra10` wraps `ChElementTetraCorot_10` with its
@@ -6459,7 +6501,7 @@ const { strain, stress, forces, dampingForces, totalForces, strainEnergyDensity 
 
 - Use the truss network conventions for supports, loads, time stepping and state. Each tetrahedron contributes one quarter of its mass to each vertex. Optional `bars` add their own mass and forces. Wasm accepts up to 4,096 elements in total, 4,096 nodes and 85 free nodes.
 - `solid(i)` uses the index within `tetrahedra`. Strain and stress are in the rotating element frame in xx, yy, zz, xy, yz, xz order, with engineering shear strains and stress in Pa. The arrays `forces`, `dampingForces` and `totalForces` contain the elastic forces, damping forces and their sum. Each holds four world XYZ vectors in connectivity order. Multiply `strainEnergyDensity` in J/m³ by the undeformed volume for elastic energy.
-- Solids use small strains in the rotating frame. They are isotropic and elastic by default. Set an equivalent strain limit to enable perfect plasticity. Degenerate or inverted configurations cause an error and preserve the previous state. Reduce the time step if an intermediate iterate reverses orientation.
+- Solids use small strains in the rotating frame. They are isotropic and elastic by default. Set an equivalent strain limit to enable perfect plasticity. Degenerate configurations cause an error and preserve the previous state. An inverted solid follows ChElementTetraCorot_4, which negates the reflection of its polar factor and continues; reduce the time step if an intermediate iterate reverses orientation.
 - Native Rust exposes `nonlinear::Network::from_mesh`, `Network::solid_state`, `tetra::Corotated::strain_energy_density` and `Tetra::corotated_tangent`. The latter returns the response and the negative derivative of the restoring forces with respect to the twelve position coordinates.
 
 Run `node solid-motion.mjs > solid-motion.csv` to simulate a regular tetrahedron rotated by 60 degrees and translating at constant speed. It expands and contracts uniformly. The example checks its stress, vertex forces, energy and motion at three time resolutions.
@@ -8285,7 +8327,8 @@ Rust `ThermalMesh::element` and JavaScript `mesh.element(id)` expose four
 temperature degrees of freedom, rates, offsets, gradients and stiffness.
 Use `elementKrm` for the stiffness and capacity combination, `elementLoad`
 for scalar shape weights and projected powers and `elementRotation` for
-polar rotation columns. Inverted and singular deformations are rejected.
+polar rotation columns. Singular deformations are rejected; a mirrored
+cell gets the negated reflection, as `ChElementTetraCorot_4_P::UpdateRotation`.
 
 ### Thermal conductivity curves
 

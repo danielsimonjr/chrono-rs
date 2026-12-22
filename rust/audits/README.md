@@ -53,7 +53,8 @@ test evidence can still have an implementation.
 | [ChBeamSectionEuler.h](ChBeamSectionEuler.h.tsv) | 54 | 8 | 8 | 8 |
 | [ChBeamSectionTaperedTimoshenko.h](ChBeamSectionTaperedTimoshenko.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChBeamSectionTaperedTimoshenkoFPM.h](ChBeamSectionTaperedTimoshenkoFPM.h.tsv) | 23 | 4 | 6 | 4 |
-| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 9 | 1 | 1 | 1 |
+| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 37 | 37 | 37 |
+| [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 7 | 7 | 7 |
 | [ChElementBar.h](ChElementBar.h.tsv) | 34 | 5 | 5 | 5 |
 | [ChElementBeamANCF_3243.h](ChElementBeamANCF_3243.h.tsv) | 75 | 14 | 14 | 14 |
 | [ChElementBeamANCF_3333.h](ChElementBeamANCF_3333.h.tsv) | 76 | 15 | 15 | 15 |
@@ -78,7 +79,14 @@ test evidence can still have an implementation.
 | [ChGaussIntegrationRule.h](ChGaussIntegrationRule.h.tsv) | 7 | 1 | 1 | 1 |
 | [ChGaussPoint.h](ChGaussPoint.h.tsv) | 13 | 5 | 5 | 5 |
 | [ChHexahedronFace.h](ChHexahedronFace.h.tsv) | 19 | 6 | 6 | 6 |
+| [ChLinkNodeFace.h](ChLinkNodeFace.h.tsv) | 15 | 6 | 6 | 6 |
+| [ChLinkNodeFrame.h](ChLinkNodeFrame.h.tsv) | 28 | 6 | 6 | 10 |
+| [ChLinkNodeNode.h](ChLinkNodeNode.h.tsv) | 11 | 4 | 4 | 7 |
+| [ChLinkNodeSlopeFrame.h](ChLinkNodeSlopeFrame.h.tsv) | 11 | 8 | 11 | 8 |
+| [ChLoaderGravity.h](ChLoaderGravity.h.tsv) | 10 | 0 | 0 | 0 |
+| [ChLoaderPressure.h](ChLoaderPressure.h.tsv) | 10 | 0 | 2 | 0 |
 | [ChLoadsBeam.h](ChLoadsBeam.h.tsv) | 19 | 8 | 8 | 8 |
+| [ChLoadsNodeXYZRot.h](ChLoadsNodeXYZRot.h.tsv) | 106 | 106 | 106 | 106 |
 | [ChMaterialBeamANCF.h](ChMaterialBeamANCF.h.tsv) | 10 | 0 | 0 | 0 |
 | [ChMaterialHexaANCF.h](ChMaterialHexaANCF.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChMaterialShellANCF.h](ChMaterialShellANCF.h.tsv) | 4 | 0 | 0 | 0 |
@@ -196,6 +204,10 @@ test evidence can still have an implementation.
 | [ChLinkRevoluteTranslational.h](ChLinkRevoluteTranslational.h.tsv) | 33 | 18 | 18 | 18 |
 | [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 51 | 51 | 51 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 |
+| [ChLoader.h](ChLoader.h.tsv) | 4 | 1 | 2 | 1 |
+| [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 4 | 4 | 4 |
+| [ChLoaderUV.h](ChLoaderUV.h.tsv) | 18 | 12 | 12 | 12 |
+| [ChLoaderUVW.h](ChLoaderUVW.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 12 | 16 | 11 |
 | [ChProximityContainer.h](ChProximityContainer.h.tsv) | 19 | 4 | 4 | 4 |
 | [ChShaft.h](ChShaft.h.tsv) | 62 | 10 | 10 | 10 |
@@ -584,7 +596,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12897 | 3694 | 4385 | 3869 |
+| **All reviewed declarations** | 13182 | 3888 | 4585 | 4070 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
