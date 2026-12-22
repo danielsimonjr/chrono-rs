@@ -126,9 +126,12 @@ test evidence can still have an implementation.
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 9 | 9 | 9 |
 | [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 5 | 7 | 0 |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 2 | 2 | 0 |
+| [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 8 | 9 | 8 |
 | [ChIterativeSolverVI.h](ChIterativeSolverVI.h.tsv) | 18 | 5 | 5 | 5 |
 | [ChKRMBlock.h](ChKRMBlock.h.tsv) | 14 | 1 | 1 | 1 |
+| [ChKrylovSchurEig.h](ChKrylovSchurEig.h.tsv) | 21 | 4 | 19 | 8 |
 | [ChModalProblem.h](ChModalProblem.h.tsv) | 18 | 0 | 10 | 4 |
+| [ChModeSearch.h](ChModeSearch.h.tsv) | 7 | 2 | 7 | 2 |
 | [ChRigidBodyModes.h](ChRigidBodyModes.h.tsv) | 11 | 0 | 4 | 2 |
 | [ChSolverADMM.h](ChSolverADMM.h.tsv) | 34 | 1 | 1 | 1 |
 | [ChSolverAPGD.h](ChSolverAPGD.h.tsv) | 5 | 0 | 0 | 0 |
@@ -180,7 +183,7 @@ test evidence can still have an implementation.
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4596 | 1158 | 1236 | 1170 |
+| **All reviewed declarations** | 4636 | 1172 | 1271 | 1188 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

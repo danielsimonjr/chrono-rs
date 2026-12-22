@@ -1,0 +1,664 @@
+//! Search for the modes closest to requested frequencies (Chrono `ChModeSearch`,
+//! `ChUndampedModeSearch` and the Krylov-Schur searches of
+//! `ChGeneralizedEigenSolverKrylovSchur`).
+use super::{
+    complex::{dotc, norm, C64},
+    dense::symmetric_eigen,
+    krylov_schur::{ConstrainedShiftInvertOperator, KrylovSchur, Operator},
+    uniform_signed, ModalError, ModalProblem, RigidBodyModes, SparseMatrix,
+};
+use crate::dense::Cholesky;
+use crate::distribution::Random;
+
+/// Request for `count` modes with the eigenvalues closest to that of a mode with
+/// the angular frequency `frequency` (rad/s), the base frequency.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModeRequest {
+    pub count: usize,
+    pub frequency: f64,
+}
+
+/// Modes found: eigenvalues and eigenvector columns in the original coordinates,
+/// by increasing magnitude of the eigenvalue. A vector holds the positions, followed
+/// by the Lagrange multipliers if they were requested.
+#[derive(Clone, Debug)]
+pub struct ModalSolution {
+    pub eigenvalues: Vec<C64>,
+    pub eigenvectors: Vec<Vec<C64>>,
+}
+
+/// Mode of a system with constraints in the scaled coordinates of a [ModalProblem].
+#[derive(Clone, Debug)]
+pub(super) struct Mode {
+    pub lambda: C64,
+    /// Distance of the eigenvalue from that of a mode with the base frequency.
+    pub distance: f64,
+    /// Index of a rigid-body mode, or -1.
+    pub rigid_body_mode: i64,
+    pub u: Vec<C64>,
+    pub mu: Vec<C64>,
+}
+
+pub(super) trait ModeSearch {
+    fn setup(&mut self) -> Result<(), ModalError>;
+    fn find_closest_modes(&mut self, num_modes: usize, w: f64) -> Result<Vec<Mode>, ModalError>;
+    fn multipliers(&mut self, mode: &Mode) -> Result<Vec<C64>, ModalError>;
+    fn are_close(&self, a: &Mode, b: &Mode) -> bool;
+    fn eigenvector(&self, mode: &Mode, positions_only: bool) -> Vec<C64>;
+}
+
+pub(super) fn keep_closest(modes: &mut Vec<Mode>, num_modes: usize) {
+    modes.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    modes.truncate(num_modes);
+}
+
+/// Position-and-multiplier vector in the original coordinates.
+pub(super) fn scaled_eigenvector(
+    problem: &ModalProblem,
+    mode: &Mode,
+    positions_only: bool,
+) -> Vec<C64> {
+    let mut x: Vec<C64> = mode
+        .u
+        .iter()
+        .zip(problem.coordinate_scales())
+        .map(|(u, d)| u.scale(*d))
+        .collect();
+    if !positions_only {
+        x.extend(
+            mode.mu
+                .iter()
+                .zip(problem.constraint_scales())
+                .map(|(m, s)| m.scale(*s)),
+        );
+    }
+    x
+}
+
+// Collect the modes of all requests, each once. Modes with nearly equal eigenvalues are the same
+// one or copies of a repeated mode; of such a group those of the request that found most are kept.
+#[allow(clippy::needless_range_loop)]
+fn merge_modes(search: &dyn ModeSearch, found: &[Vec<Mode>]) -> Vec<Mode> {
+    let mut items: Vec<(&Mode, usize, bool)> = Vec::new();
+    let mut modes: Vec<Mode> = Vec::new();
+    let mut num_rigid = 0i64;
+    for (k, request) in found.iter().enumerate() {
+        for mode in request {
+            if mode.rigid_body_mode < 0 {
+                items.push((mode, k, false));
+            } else if mode.rigid_body_mode == num_rigid {
+                modes.push(mode.clone());
+                num_rigid += 1;
+            }
+        }
+    }
+    for i in 0..items.len() {
+        if items[i].2 {
+            continue;
+        }
+        let mut members = vec![i];
+        let mut count = vec![0usize; found.len()];
+        items[i].2 = true;
+        let mut a = 0;
+        while a < members.len() {
+            let mode_a = items[members[a]].0;
+            count[items[members[a]].1] += 1;
+            for b in i + 1..items.len() {
+                if !items[b].2 && search.are_close(mode_a, items[b].0) {
+                    items[b].2 = true;
+                    members.push(b);
+                }
+            }
+            a += 1;
+        }
+        let mut request = 0;
+        for (k, c) in count.iter().enumerate() {
+            if *c > count[request] {
+                request = k;
+            }
+        }
+        for &a in &members {
+            if items[a].1 == request {
+                modes.push(items[a].0.clone());
+            }
+        }
+    }
+    modes
+}
+
+fn find_modes(
+    search: &mut dyn ModeSearch,
+    requests: &[ModeRequest],
+    with_multipliers: bool,
+) -> Result<Vec<Mode>, ModalError> {
+    let mut sorted: Vec<ModeRequest> = requests.to_vec();
+    sorted.sort_by(|a, b| a.frequency.abs().total_cmp(&b.frequency.abs()));
+    let mut found: Vec<Vec<Mode>> = Vec::new();
+    for request in sorted.iter().filter(|r| r.count >= 1) {
+        let mut modes = search.find_closest_modes(request.count, request.frequency.abs())?;
+        if with_multipliers {
+            for mode in &mut modes {
+                mode.mu = search.multipliers(mode)?;
+            }
+        }
+        found.push(modes);
+    }
+    Ok(merge_modes(search, &found))
+}
+
+pub(super) fn solve_modes(
+    search: &mut dyn ModeSearch,
+    requests: &[ModeRequest],
+    positions_only: bool,
+) -> Result<ModalSolution, ModalError> {
+    if requests.iter().any(|r| !r.frequency.is_finite()) {
+        return Err(ModalError::InvalidInput);
+    }
+    search.setup()?;
+    let modes = find_modes(search, requests, !positions_only)?;
+    let mut order: Vec<usize> = (0..modes.len()).collect();
+    order.sort_by(|&a, &b| modes[a].lambda.abs().total_cmp(&modes[b].lambda.abs()));
+    Ok(ModalSolution {
+        eigenvalues: order.iter().map(|&i| modes[i].lambda).collect(),
+        eigenvectors: order
+            .iter()
+            .map(|&i| search.eigenvector(&modes[i], positions_only))
+            .collect(),
+    })
+}
+
+fn mass_dot(problem: &ModalProblem, a: &[C64], b: &[C64]) -> C64 {
+    dotc(a, &problem.mass().multiply_complex(b))
+}
+
+pub(super) fn mass_norm(problem: &ModalProblem, x: &[C64]) -> f64 {
+    mass_dot(problem, x, x).abs().sqrt()
+}
+
+/// Search for the modes of an undamped system `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0`
+/// with the Krylov-Schur method and complex shifted factorizations.
+pub(super) struct UndampedKrylovSearch {
+    problem: ModalProblem,
+    rigid: Option<RigidBodyModes>,
+    rigid_modes: Vec<Vec<f64>>,
+    tolerance: f64,
+    max_iterations: usize,
+    known_subspace: Vec<Vec<C64>>,
+    random_vector: Vec<C64>,
+    start_vector: Vec<C64>,
+    operator: Option<ConstrainedShiftInvertOperator>,
+    sigma: f64,
+}
+
+impl UndampedKrylovSearch {
+    pub fn new(
+        m: &SparseMatrix,
+        k: &SparseMatrix,
+        cq: &SparseMatrix,
+        scale_constraints: bool,
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> Result<Self, ModalError> {
+        if !(tolerance > 0.) || max_iterations == 0 {
+            return Err(ModalError::InvalidInput);
+        }
+        Ok(Self {
+            problem: ModalProblem::new(m, k, cq, scale_constraints)?,
+            rigid: None,
+            rigid_modes: Vec::new(),
+            tolerance,
+            max_iterations,
+            known_subspace: Vec::new(),
+            random_vector: Vec::new(),
+            start_vector: Vec::new(),
+            operator: None,
+            sigma: 0.,
+        })
+    }
+
+    fn rigid(&self) -> &RigidBodyModes {
+        self.rigid.as_ref().expect("setup before the search")
+    }
+
+    fn set_known_subspace(&mut self, s: Vec<Vec<C64>>) {
+        let n = self.problem.num_coordinates();
+        let mut generator = Random::new(1);
+        self.random_vector = (0..n)
+            .map(|_| {
+                let re = uniform_signed(&mut generator);
+                let im = uniform_signed(&mut generator);
+                C64::new(re, im)
+            })
+            .collect();
+        self.start_vector = self.random_vector.clone();
+        self.known_subspace = s;
+    }
+
+    fn setup_operator(&mut self, shift: f64) -> Result<(), ModalError> {
+        if self.operator.is_some() && self.sigma == -shift {
+            return Ok(());
+        }
+        self.problem.clear_factorization();
+        self.operator = None;
+        self.sigma = -shift;
+        self.operator = Some(ConstrainedShiftInvertOperator::new(
+            self.problem.mass(),
+            self.problem.stiffness(),
+            self.problem.jacobian(),
+            C64::real(self.sigma),
+        )?);
+        Ok(())
+    }
+
+    // Shift w2, unless that is so close to a natural frequency that the rounding errors of the
+    // operator spoil the other modes: closeness shows in the growth of a vector.
+    fn setup_operator_around(&mut self, w2: f64) -> Result<(), ModalError> {
+        let rigid = self.rigid();
+        let distance = (1e6 * rigid.rounding_error()).max(1e-5 * w2).min(0.01 * w2);
+        let mut shift = rigid.shift(w2);
+        let max_attempts = 4;
+        let mut generator = Random::new(5);
+        for attempt in 1.. {
+            match self.setup_operator(shift) {
+                Ok(()) => {
+                    let n = self.problem.num_coordinates();
+                    let mut x: Vec<C64> = (0..n)
+                        .map(|_| C64::real(uniform_signed(&mut generator)))
+                        .collect();
+                    let mut growth = 0.;
+                    for _ in 0..2 {
+                        let nrm = mass_norm(&self.problem, &x);
+                        let scaled: Vec<C64> = x.iter().map(|z| *z / nrm).collect();
+                        x = self.operator.as_mut().expect("operator").apply(&scaled)?;
+                        growth = mass_norm(&self.problem, &x);
+                    }
+                    if growth * distance < 1. || attempt == max_attempts {
+                        return Ok(());
+                    }
+                }
+                Err(ModalError::Factorization) if attempt < max_attempts => {}
+                Err(e) => return Err(e),
+            }
+            shift += 3. * distance;
+        }
+        unreachable!()
+    }
+
+    fn is_real(&self, lambda: C64) -> bool {
+        lambda.im.abs() <= 1e-3 * (lambda - C64::real(self.sigma)).abs()
+    }
+
+    // Of a conjugate pair, which an unsymmetric stiffness matrix can have, the eigenvalue with
+    // positive imaginary part counts. Infinite eigenvalues due to constraints and massless
+    // coordinates, which roundoff makes finite, do not.
+    fn is_mode(&self, lambda: C64) -> bool {
+        lambda.abs() <= self.problem.frequency_limit() && (lambda.im >= 0. || self.is_real(lambda))
+    }
+
+    fn is_accurate(&self, mode: &Mode) -> bool {
+        let mass = mass_dot(&self.problem, &mode.u, &mode.u);
+        let stiffness = dotc(&mode.u, &self.problem.stiffness().multiply_complex(&mode.u));
+        (stiffness + mode.lambda * mass).abs()
+            <= (100. * self.tolerance * (mode.lambda.abs() + mode.distance)
+                + 10. * self.rigid().rounding_error())
+                * mass.abs()
+    }
+
+    // Find the modes with eigenvalues closest to a target, with the operator for the shift sigma.
+    fn add_closest_modes(
+        &mut self,
+        target: C64,
+        num_modes: usize,
+        num_eigs: usize,
+        modes: &mut Vec<Mode>,
+    ) -> Result<(), ModalError> {
+        let known = self.known_subspace.len();
+        let size = self.start_vector.len() - known;
+        if size < 1 {
+            return Ok(());
+        }
+        let sigma = C64::real(self.sigma);
+        let offset = (sigma - target).abs();
+        let known_distances: Vec<f64> = modes.iter().map(|m| m.distance).collect();
+        let limit = self.problem.frequency_limit();
+        let sigma_re = self.sigma;
+        let is_mode = move |lambda: C64| {
+            lambda.abs() <= limit
+                && (lambda.im >= 0.
+                    || lambda.im.abs() <= 1e-3 * (lambda - C64::real(sigma_re)).abs())
+        };
+        let wanted = |theta: &[C64]| {
+            let mut distances = known_distances.clone();
+            for t in theta {
+                let lambda = sigma + C64::ONE / *t;
+                if is_mode(lambda) {
+                    distances.push((lambda - target).abs());
+                }
+            }
+            if distances.len() < num_modes {
+                return 0.;
+            }
+            distances.sort_by(f64::total_cmp);
+            (1. + 1e-9) / (distances[num_modes - 1] + offset)
+        };
+        let mut num_eigs = num_eigs;
+        let mut subspace_size = (2 * num_eigs).max(30);
+        if 3 * subspace_size > 2 * size {
+            num_eigs = size;
+            subspace_size = size;
+        }
+        let mut ks = KrylovSchur::default();
+        ks.max_iterations = self.max_iterations;
+        ks.tolerance = self.tolerance;
+        ks.invariant_subspace = self.known_subspace.clone();
+        let op: &mut dyn Operator = self.operator.as_mut().expect("operator");
+        let mut result =
+            ks.solve_wanted(op, &self.start_vector, num_eigs, subspace_size, &wanted)?;
+        if !result.converged && size <= 400 {
+            result = ks.solve_wanted(op, &self.start_vector, size, size, &wanted)?;
+        }
+        let n = self.problem.num_coordinates();
+        for (theta, vector) in result.eigenvalues.iter().zip(&result.eigenvectors) {
+            let lambda = sigma + C64::ONE / *theta;
+            if self.is_mode(lambda) {
+                let u = &vector[..n];
+                let nrm = norm(u);
+                modes.push(Mode {
+                    lambda,
+                    distance: (lambda - target).abs(),
+                    rigid_body_mode: -1,
+                    u: u.iter().map(|z| *z / nrm).collect(),
+                    mu: Vec::new(),
+                });
+            }
+        }
+        if !result.converged {
+            let complete = 1. / ks.complete_magnitude() - offset;
+            modes.retain(|m| m.distance <= complete);
+        }
+        Ok(())
+    }
+
+    // Make the shapes of the modes with real eigenvalues real, and those of a repeated eigenvalue
+    // orthogonal in the mass matrix and, if the forces are symmetric, in the stiffness matrix.
+    #[allow(clippy::needless_range_loop)]
+    fn make_shapes_real(&self, w2: f64, modes: &mut [Mode]) -> Result<(), ModalError> {
+        let m = self.problem.mass();
+        let k = self.problem.stiffness();
+        let n = self.problem.num_coordinates();
+        let mut grouped: Vec<bool> = modes
+            .iter()
+            .map(|mode| mode.rigid_body_mode >= 0 || !self.is_real(mode.lambda))
+            .collect();
+        for i in 0..modes.len() {
+            if grouped[i] {
+                continue;
+            }
+            let mut group = vec![i];
+            grouped[i] = true;
+            let mut a = 0;
+            while a < group.len() {
+                let mode_a = modes[group[a]].clone();
+                for b in i + 1..modes.len() {
+                    let size = mode_a
+                        .distance
+                        .max(modes[b].distance)
+                        .max(mode_a.lambda.abs());
+                    if !grouped[b]
+                        && (mode_a.lambda.re - modes[b].lambda.re).abs()
+                            <= 10. * self.tolerance * size
+                    {
+                        grouped[b] = true;
+                        group.push(b);
+                    }
+                }
+                a += 1;
+            }
+            let count = group.len();
+            let mut x: Vec<Vec<f64>> = Vec::with_capacity(2 * count);
+            for &g in &group {
+                let u = &modes[g].u;
+                let nrm = mass_norm(&self.problem, u);
+                x.push(u.iter().map(|z| z.re / nrm).collect());
+                x.push(u.iter().map(|z| z.im / nrm).collect());
+            }
+            let mx: Vec<Vec<f64>> = x.iter().map(|c| m.multiply(c)).collect();
+            let gram: Vec<Vec<f64>> = (0..2 * count)
+                .map(|a| {
+                    (0..2 * count)
+                        .map(|b| x[a].iter().zip(&mx[b]).map(|(p, q)| p * q).sum())
+                        .collect()
+                })
+                .collect();
+            let (values, vectors) = symmetric_eigen(&gram)?;
+            let mut v: Vec<Vec<f64>> = Vec::with_capacity(count);
+            for c in 0..count {
+                let idx = count + c;
+                let scale = 1. / values[idx].max(f64::MIN_POSITIVE).sqrt();
+                let mut col = vec![0.; n];
+                for (xi, coefficient) in x.iter().zip(&vectors[idx]) {
+                    for (t, value) in col.iter_mut().zip(xi) {
+                        *t += value * coefficient * scale;
+                    }
+                }
+                v.push(col);
+            }
+            let mut eigvals: Vec<f64> = group.iter().map(|&a| modes[a].lambda.re).collect();
+            eigvals.sort_by(|a, b| b.total_cmp(a));
+            if count > 1 {
+                let kv: Vec<Vec<f64>> = v.iter().map(|c| k.multiply(c)).collect();
+                let h: Vec<Vec<f64>> = (0..count)
+                    .map(|a| {
+                        (0..count)
+                            .map(|b| v[a].iter().zip(&kv[b]).map(|(p, q)| p * q).sum())
+                            .collect()
+                    })
+                    .collect();
+                let mut diff = 0.;
+                for a in 0..count {
+                    for b in 0..count {
+                        diff += (h[a][b] - h[b][a]).powi(2);
+                    }
+                }
+                let size = modes[i].lambda.abs() + modes[i].distance;
+                if !(diff.sqrt()
+                    <= 100. * self.tolerance * size + 10. * self.rigid().rounding_error())
+                {
+                    continue;
+                }
+                let sym: Vec<Vec<f64>> = (0..count)
+                    .map(|a| (0..count).map(|b| 0.5 * (h[a][b] + h[b][a])).collect())
+                    .collect();
+                let (_, s) = symmetric_eigen(&sym)?;
+                v = (0..count)
+                    .map(|c| {
+                        let mut col = vec![0.; n];
+                        for (vi, coefficient) in v.iter().zip(&s[c]) {
+                            for (t, value) in col.iter_mut().zip(vi) {
+                                *t += value * coefficient;
+                            }
+                        }
+                        col
+                    })
+                    .collect();
+            }
+            for (a, &g) in group.iter().enumerate() {
+                modes[g].lambda = C64::real(eigvals[a]);
+                modes[g].distance = (eigvals[a] + w2).abs();
+                modes[g].u = v[a].iter().map(|&x| C64::real(x)).collect();
+            }
+        }
+        Ok(())
+    }
+
+    fn find_elastic_modes(
+        &mut self,
+        num_modes: usize,
+        num_elastic: usize,
+        w2: f64,
+        modes: &mut Vec<Mode>,
+    ) -> Result<(), ModalError> {
+        self.add_closest_modes(C64::real(-w2), num_modes, num_elastic, modes)?;
+        self.make_shapes_real(w2, modes)
+    }
+}
+
+impl ModeSearch for UndampedKrylovSearch {
+    fn setup(&mut self) -> Result<(), ModalError> {
+        let rigid = RigidBodyModes::find(&mut self.problem)?;
+        let mut modes = rigid.scaled_modes().to_vec();
+        for _ in 0..2 {
+            if modes.is_empty() {
+                break;
+            }
+            let mx: Vec<Vec<f64>> = modes
+                .iter()
+                .map(|c| self.problem.mass().multiply(c))
+                .collect();
+            let gram: Vec<Vec<f64>> = modes
+                .iter()
+                .map(|a| {
+                    mx.iter()
+                        .map(|b| a.iter().zip(b).map(|(p, q)| p * q).sum())
+                        .collect()
+                })
+                .collect();
+            let r = modes.len();
+            let flat: Vec<f64> = gram.iter().flatten().copied().collect();
+            let l = Cholesky::new(&flat).map_err(|_| ModalError::NoConvergence)?;
+            let l = l.lower();
+            let mut next: Vec<Vec<f64>> = Vec::with_capacity(modes.len());
+            for j in 0..modes.len() {
+                let mut col = modes[j].clone();
+                for (i, prior) in next.iter().enumerate() {
+                    for (t, v) in col.iter_mut().zip(prior) {
+                        *t -= l[j * r + i] * v;
+                    }
+                }
+                next.push(col.into_iter().map(|v| v / l[j * r + j]).collect());
+            }
+            modes = next;
+        }
+        self.rigid_modes = modes;
+        let subspace = rigid
+            .scaled_modes()
+            .iter()
+            .map(|c| c.iter().map(|&v| C64::real(v)).collect())
+            .collect();
+        self.rigid = Some(rigid);
+        self.set_known_subspace(subspace);
+        Ok(())
+    }
+
+    fn find_closest_modes(&mut self, num_modes: usize, w: f64) -> Result<Vec<Mode>, ModalError> {
+        let w2 = w * w;
+        let num_rigid = self.rigid().num_modes();
+        let first = self.rigid().first_elastic_frequency().powi(2);
+        let mut modes: Vec<Mode> = (0..num_rigid)
+            .map(|i| Mode {
+                lambda: C64::ZERO,
+                distance: w2,
+                rigid_body_mode: i as i64,
+                u: self.rigid_modes[i].iter().map(|&v| C64::real(v)).collect(),
+                mu: Vec::new(),
+            })
+            .collect();
+        if first > 0. && w2 < 0.9 * first {
+            let num_elastic = if w2 < 0.4 * first {
+                num_modes as i64 - num_rigid as i64
+            } else {
+                num_modes as i64
+            };
+            if num_elastic > 0 {
+                let low = -self.rigid().shift_distance(0.);
+                self.setup_operator(low)?;
+                self.find_elastic_modes(num_modes, num_elastic as usize, w2, &mut modes)?;
+            }
+        } else if first > 0. {
+            self.setup_operator_around(w2)?;
+            self.find_elastic_modes(num_modes, num_modes, w2, &mut modes)?;
+        }
+        keep_closest(&mut modes, num_modes);
+        if modes
+            .iter()
+            .any(|m| m.rigid_body_mode < 0 && !self.is_accurate(m))
+        {
+            return Err(ModalError::InaccurateMode);
+        }
+        Ok(modes)
+    }
+
+    fn multipliers(&mut self, mode: &Mode) -> Result<Vec<C64>, ModalError> {
+        let Some(op) = &self.operator else {
+            // There were requests for rigid-body modes only.
+            let u: Vec<f64> = mode.u.iter().map(|z| z.re).collect();
+            return Ok(self
+                .problem
+                .multipliers(0., &u)?
+                .into_iter()
+                .map(C64::real)
+                .collect());
+        };
+        let mut mu = op.multipliers(mode.lambda, &mode.u)?;
+        if mode.u.iter().all(|z| z.im == 0.) {
+            for z in &mut mu {
+                z.im = 0.;
+            }
+        }
+        Ok(mu)
+    }
+
+    fn are_close(&self, a: &Mode, b: &Mode) -> bool {
+        (a.lambda - b.lambda).abs()
+            <= 10. * self.tolerance * a.distance.max(b.distance).max(a.lambda.abs())
+    }
+
+    fn eigenvector(&self, mode: &Mode, positions_only: bool) -> Vec<C64> {
+        let x = scaled_eigenvector(&self.problem, mode, positions_only);
+        let nrm = norm(&x);
+        x.into_iter().map(|z| z / nrm).collect()
+    }
+}
+
+/// Eigenvalue solver for undamped and damped systems with constraints by the Krylov-Schur
+/// method (`ChGeneralizedEigenSolverKrylovSchur`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KrylovSchurSolver {
+    /// Convergence tolerance of the iteration, relative to each eigenvalue.
+    pub tolerance: f64,
+    pub max_iterations: usize,
+}
+
+impl Default for KrylovSchurSolver {
+    fn default() -> Self {
+        Self {
+            tolerance: 1e-6,
+            max_iterations: 500,
+        }
+    }
+}
+
+impl KrylovSchurSolver {
+    /// Modes of `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0` with `λ = -w²`, closest to each request.
+    /// With `scale_constraints` the rows of the Jacobian are scaled to unit norm. Returns the
+    /// vectors of positions, with the multipliers appended unless `positions_only`.
+    pub fn solve_undamped(
+        &self,
+        m: &SparseMatrix,
+        k: &SparseMatrix,
+        cq: &SparseMatrix,
+        requests: &[ModeRequest],
+        scale_constraints: bool,
+        positions_only: bool,
+    ) -> Result<ModalSolution, ModalError> {
+        let mut search = UndampedKrylovSearch::new(
+            m,
+            k,
+            cq,
+            scale_constraints,
+            self.tolerance,
+            self.max_iterations,
+        )?;
+        solve_modes(&mut search, requests, positions_only)
+    }
+}

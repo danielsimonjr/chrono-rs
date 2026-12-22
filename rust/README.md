@@ -1764,6 +1764,23 @@ to unit rows, as `ChModalProblem` does. It returns the scale factors,
 a shifted constrained solution and the multipliers of a mode. Multipliers
 of redundant constraints are not unique. Compare the constraint force.
 
+### Undamped modes by Krylov-Schur
+
+`modal.undampedModes(system, options)` solves `(K + λ M) u + Cqᵀ μ = 0`
+with `Cq u = 0` and `λ = -w²`, as `ChGeneralizedEigenSolverKrylovSchur`
+does. `options.requests` lists `[count, frequency]` pairs. Each request
+returns the modes with eigenvalues closest to `-frequency²`, rigid-body
+modes included. Overlapping requests return each mode once.
+
+The result holds eigenvalues and vectors as `[re, im]` pairs, by
+increasing `|λ|`. A vector holds the positions, then the multipliers
+unless `positionsOnly` is set. The solver rejects a mode that does not
+satisfy the equations of the system.
+
+The iteration uses the start vectors and restarts of Chrono, but
+rounding differs. Compare eigenvalues, residuals and subspaces. Do not
+compare signs, phases or the basis of a repeated eigenvalue.
+
 ### Shaft solver sweeps
 
 `createShaftSystem` provides `stepSweep(dt, options)` with `solver` set

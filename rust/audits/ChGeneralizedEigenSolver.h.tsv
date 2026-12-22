@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+ChGeneralizedEigenSolver()	38	rust/src/modal_eigen/search.rs KrylovSchurSolver::default	createModalEigen.undampedModes	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — One struct holds the settings of the Krylov-Schur solver.
+Solve(const ChSparseMatrix& A, const ChSparseMatrix& B, ...)	45	missing	missing	missing — The generic (A, B) problem is not ported.
+SolveUndamped(const ChSparseMatrix& M, const ChSparseMatrix& K, const ChSparseMatrix& Cq, ...)	64	rust/src/modal_eigen/search.rs KrylovSchurSolver::solve_undamped	createModalEigen.undampedModes	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Requests, constraint scaling, multipliers, rigid-body modes, repeated eigenvalues and the rejection of inaccurate modes.
+SolveQuadratic(const ChSparseMatrix& M, const ChSparseMatrix& R, const ChSparseMatrix& K, const ChSparseMatrix& Cq, ...)	87	missing	missing	missing — Damped modes are not ported yet.
+GetNaturalFrequencies(const ChVectorDynamic<ScalarType>& eigvals, ChVectorDynamic<double>& natural_freq)	97	missing	missing	missing — Not ported yet.
+GetDampedFrequencies(const ChVectorDynamic<ScalarType>& eigvals, ChVectorDynamic<double>& damped_freq)	100	missing	missing	missing — Not ported yet.
+GetDampingRatios(const ChVectorDynamic<ScalarType>& eigvals, ChVectorDynamic<double>& damp_ratios)	103	missing	missing	missing — Not ported yet.
+GetNaturalFrequency(ScalarType eigval)	105	missing	missing	missing — Not ported yet.
+ChGeneralizedEigenSolverKrylovSchur(std::shared_ptr<ChDirectSolverLScomplex> linear_solver)	118	rust/src/modal_eigen/search.rs KrylovSchurSolver	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — The complex solver is the portable ComplexLu. No pluggable linear solver.
+Solve(const ChSparseMatrix& A, const ChSparseMatrix& B, ...) override	128	missing	missing	missing — The generic (A, B) problem is not ported; it starts from std::rand.
+SolveUndamped(...) override	139	rust/src/modal_eigen/search.rs KrylovSchurSolver::solve_undamped	createModalEigen.undampedModes	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
+SolveQuadratic(...) override	156	missing	missing	missing — Damped modes are not ported yet.

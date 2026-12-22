@@ -4931,6 +4931,23 @@ export async function createModalEigen(source) {
                 modes: columns(v.slice(start + count * n), n),
             };
         },
+        // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
+        // request [count, frequency]. Eigenvalues and vectors are [re, im] pairs; a vector holds
+        // the positions and, unless positionsOnly, the multipliers. By increasing |lambda|.
+        undampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
+            tolerance = 1e-6, maxIterations = 500 } = {}) {
+            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
+            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
+            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const v = run(2, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
+                maxIterations, requests.length], requests.flat());
+            const count = v[0], length = system.size + (positionsOnly ? 0 : system.constraints ?? 0);
+            const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
+            return {
+                eigenvalues: pairs(1, count),
+                vectors: Array.from({ length: count }, (_, i) => pairs(1 + 2 * count + 2 * i * length, length)),
+            };
+        },
         // Scale factors, the solution of [K - shift M, Cq'; Cq, 0] [u; mu] = [force; 0] in
         // scaled coordinates, and the multipliers of a mode with eigenvalue `lambda`.
         modalProblem(system, { shift, lambda, force, shape }) {

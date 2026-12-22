@@ -380,72 +380,25 @@ pub fn jacobi_svd(a: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
 }
 
 /// Eigenvalues in ascending order and orthonormal eigenvectors (columns) of a
-/// symmetric matrix given by its columns, by cyclic Jacobi rotations.
-#[allow(clippy::needless_range_loop)]
-pub fn symmetric_eigen(a: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
+/// symmetric matrix given by its columns, by the cyclic Jacobi sweeps of [crate::modal].
+pub fn symmetric_eigen(a: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f64>>), ModalError> {
     let n = a.len();
-    let mut m: Vec<Vec<f64>> = a.to_vec();
+    let mut flat = vec![0.; n * n];
     for i in 0..n {
-        for j in 0..i {
-            let avg = 0.5 * (m[i][j] + m[j][i]);
-            m[i][j] = avg;
-            m[j][i] = avg;
+        for j in 0..n {
+            flat[i * n + j] = 0.5 * (a[i][j] + a[j][i]);
         }
     }
-    // Columns of v are the eigenvectors; v[k][i] is entry i of vector k.
-    let mut v: Vec<Vec<f64>> = (0..n)
-        .map(|i| (0..n).map(|j| f64::from(i == j)).collect())
-        .collect();
-    for _ in 0..100 {
-        let mut off = 0.;
-        let mut diag = 0.;
-        for i in 0..n {
-            diag += m[i][i] * m[i][i];
-            for j in 0..i {
-                off += m[i][j] * m[i][j];
-            }
-        }
-        if off <= 1e-34 * diag.max(f64::MIN_POSITIVE) {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                let apq = m[p][q];
-                if apq == 0. {
-                    continue;
-                }
-                let delta = 0.5 * (m[q][q] - m[p][p]);
-                let t = if delta == 0. {
-                    1.
-                } else {
-                    delta.signum() / (delta.abs() + (delta * delta + apq * apq).sqrt()) * apq
-                };
-                let c = 1. / (1. + t * t).sqrt();
-                let s = t * c;
-                for k in 0..n {
-                    let (x, y) = (m[k][p], m[k][q]);
-                    m[k][p] = c * x - s * y;
-                    m[k][q] = s * x + c * y;
-                }
-                for k in 0..n {
-                    let (x, y) = (m[p][k], m[q][k]);
-                    m[p][k] = c * x - s * y;
-                    m[q][k] = s * x + c * y;
-                }
-                for i in 0..n {
-                    let (x, y) = (v[p][i], v[q][i]);
-                    v[p][i] = c * x - s * y;
-                    v[q][i] = s * x + c * y;
-                }
-            }
-        }
-    }
+    let rows = crate::modal::diagonalize(&mut flat, n).map_err(|_| ModalError::NoConvergence)?;
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&i, &j| m[i][i].total_cmp(&m[j][j]));
-    (
-        order.iter().map(|&i| m[i][i]).collect(),
-        order.iter().map(|&i| v[i].clone()).collect(),
-    )
+    order.sort_by(|&i, &j| flat[i * n + i].total_cmp(&flat[j * n + j]));
+    Ok((
+        order.iter().map(|&i| flat[i * n + i]).collect(),
+        order
+            .iter()
+            .map(|&i| rows[i * n..(i + 1) * n].to_vec())
+            .collect(),
+    ))
 }
 
 #[cfg(test)]
@@ -523,7 +476,7 @@ mod tests {
             assert!((nrm - sigma[k]).abs() < 1e-13);
         }
         let s = vec![vec![2., 1., 0.], vec![1., 2., 1.], vec![0., 1., 2.]];
-        let (values, vectors) = symmetric_eigen(&s);
+        let (values, vectors) = symmetric_eigen(&s).unwrap();
         let r2 = 2f64.sqrt();
         assert!((values[0] - (2. - r2)).abs() < 1e-14 && (values[2] - (2. + r2)).abs() < 1e-14);
         for (lam, vec) in values.iter().zip(&vectors) {

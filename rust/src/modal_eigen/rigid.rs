@@ -2,8 +2,9 @@
 use super::{
     complex::C64,
     dense::{complex_schur, jacobi_svd, orthonormalize, CMat},
-    ModalError, ModalProblem, Mt19937, SparseMatrix,
+    uniform_signed, ModalError, ModalProblem, SparseMatrix,
 };
+use crate::distribution::Random;
 
 /// Motions without elastic forces, `K p + Cqᵀ μ = 0`, `Cq p = 0`, found by block
 /// subspace iteration with `(K + s M)⁻¹ M` for a small shift `s`. The iteration
@@ -73,10 +74,10 @@ impl RigidBodyModes {
             1.
         };
         problem.factorize(-s)?;
-        let mut generator = Mt19937::new();
+        let mut generator = Random::new(5489);
         let mut random_vectors = |count: usize| -> Vec<Vec<f64>> {
             (0..count)
-                .map(|_| (0..n).map(|_| generator.uniform_signed()).collect())
+                .map(|_| (0..n).map(|_| uniform_signed(&mut generator)).collect())
                 .collect()
         };
         let mut q = n.min(8);

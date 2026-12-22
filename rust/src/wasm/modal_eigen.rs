@@ -1,8 +1,11 @@
 //! Modal eigenvalue solvers. DATA input holds the (row, column, value)
 //! triplets of M, K, R and Cq, then values that depend on the kind.
 //! Kind 0: rigid-body modes. Kind 1: scaled problem, shifted solve and multipliers.
+//! Kind 2: undamped modes by Krylov-Schur.
 use super::geometry::DATA;
-use crate::modal_eigen::{ModalProblem, RigidBodyModes, SparseMatrix};
+use crate::modal_eigen::{
+    KrylovSchurSolver, ModalProblem, ModeRequest, RigidBodyModes, SparseMatrix,
+};
 
 const MAX_SIZE: usize = 5000;
 
@@ -67,6 +70,7 @@ pub extern "C" fn modal_eigen(
         let out = match kind {
             0 => rigid_modes(&sys),
             1 => problem(&sys),
+            2 => undamped_krylov(&sys),
             _ => None,
         };
         out.map_or(0, |out| publish(data, out))
@@ -101,4 +105,56 @@ fn problem(sys: &System) -> Option<Vec<f64>> {
     out.extend(p.solve(&rest[..n]).ok()?);
     out.extend(p.multipliers(lambda, &rest[n..]).ok()?);
     Some(out)
+}
+
+// Input after the matrices: scale constraints, positions only, tolerance, maximum iterations,
+// request count and (count, frequency) pairs. Output: mode count, eigenvalues as (re, im),
+// then each eigenvector as (re, im) pairs.
+fn undamped_krylov(sys: &System) -> Option<Vec<f64>> {
+    let (&[scale, positions, tolerance, max_iterations, count], rest) =
+        sys.rest.split_first_chunk::<5>()?;
+    let count = flag_count(count)?;
+    if rest.len() != 2 * count || max_iterations < 1. || max_iterations.fract() != 0. {
+        return None;
+    }
+    let requests: Vec<ModeRequest> = rest
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[c, f]| (flag_count(c), f))
+        .map(|(c, f)| {
+            c.map(|count| ModeRequest {
+                count,
+                frequency: f,
+            })
+        })
+        .collect::<Option<_>>()?;
+    let solver = KrylovSchurSolver {
+        tolerance,
+        max_iterations: max_iterations as usize,
+    };
+    let solution = solver
+        .solve_undamped(
+            &sys.mass,
+            &sys.stiffness,
+            &sys.jacobian,
+            &requests,
+            scale != 0.,
+            positions != 0.,
+        )
+        .ok()?;
+    let mut out = vec![solution.eigenvalues.len() as f64];
+    out.extend(solution.eigenvalues.iter().flat_map(|z| [z.re, z.im]));
+    out.extend(
+        solution
+            .eigenvectors
+            .iter()
+            .flatten()
+            .flat_map(|z| [z.re, z.im]),
+    );
+    Some(out)
+}
+
+fn flag_count(v: f64) -> Option<usize> {
+    (v >= 0. && v.fract() == 0. && v <= 100_000.).then_some(v as usize)
 }
