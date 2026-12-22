@@ -1,0 +1,44 @@
+name	line	rust	js	evidence
+class ChApi ChShaftsFreewheel : public ChShaftsCouple	37	rust/src/shaft.rs Link::Freewheel	train.addFreewheel(a,b,options)	rust/tests/freewheel.rs + rust/web/test.mjs — Jamming and phased ratchets, both directions. Always solved as a one-sided row, no linear-solver engage/release model.
+ChShaftsFreewheel()	42	rust/src/shaft.rs Link::freewheel	train.addFreewheel(a,b)	rust/tests/freewheel.rs + rust/web/test.mjs — Explicit pitch in Rust. JS default pitch 0 is jamming; C++ default is a 24-tooth ratchet.
+ChShaftsFreewheel(const ChShaftsFreewheel& other)	43	rust/src/shaft/checkpoint.rs Train::clone	copy.restore(train.checkpoint())	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Whole train copy with the tooth record.
+~ChShaftsFreewheel() {}	44	missing	missing	missing — Lifetime follows the owning train.
+Clone() const override	47	rust/src/shaft/checkpoint.rs Train::clone	copy.restore(train.checkpoint())	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Whole train snapshot, no per-link clone.
+GetNumConstraintsBilateral() override	50	missing	missing	missing — One row per link is implicit in the train solve.
+SetRatchetingModeStep(double mt)	56	rust/src/shaft.rs Link::freewheel pitch	addFreewheel(a,b,{pitch})	rust/tests/freewheel.rs + rust/web/test.mjs — Pitch 0.5 and π/8. Rust treats pitch 0 as jamming and rejects negative or subnormal pitch; C++ step 0 gives NaN teeth.
+SetRatchetingModeTeeth(int n_teeth)	62	missing — Rust takes the pitch only	addFreewheel(a,b,{teeth})	missing in rust/tests — rust/web/test.mjs: teeth 16 gives 2π/16; teeth 0, 1.5 and 2^53 rejected.
+SetJammingMode()	69	rust/src/shaft.rs Link::freewheel pitch 0	addFreewheel(a,b) or {pitch:0}	rust/tests/freewheel.rs + rust/web/test.mjs — Locking conserves angular momentum; zero gap.
+GetRatchetingStep() const	72	rust/src/shaft.rs Link::Freewheel.pitch	missing	missing — Field readable in Rust; no test reads it.
+IsModeJamming() const	76	rust/src/shaft.rs Link::Freewheel.pitch == 0	missing	missing — No dedicated query; derived from the pitch.
+IsModeRatcheting()	80	rust/src/shaft.rs Link::Freewheel.pitch > 0	missing	missing — No dedicated query; derived from the pitch.
+SetFreeForward()	84	rust/src/shaft.rs Link::Freewheel.forward = true	addFreewheel(a,b,{forward:true})	rust/tests/freewheel.rs + rust/web/test.mjs — Forward direction with positive reaction on A.
+SetFreeBackward()	88	rust/src/shaft.rs Link::Freewheel.forward = false	addFreewheel(a,b,{forward:false})	rust/tests/freewheel.rs + rust/web/test.mjs — Mirrored cases with sign -1.
+IsFreeForward() const	92	rust/src/shaft.rs Link::Freewheel.forward	missing	missing — Field readable in Rust; no test reads it.
+SetPhase(double p)	95	rust/src/shaft.rs Link::freewheel phase	addFreewheel(a,b,{phase})	rust/tests/freewheel.rs + rust/web/test.mjs — Phases ±0.125 and ±0.05 rad; NaN rejected.
+GetPhase() const	98	rust/src/shaft.rs Link::Freewheel.phase	missing	missing — Field readable in Rust; no test reads it.
+GetReaction1() const override	102	rust/src/shaft.rs advance (returned reactions), rust/src/shaft/checkpoint.rs Train.reactions	train.reaction(id)	rust/tests/freewheel.rs + rust/web/test.mjs — Torque on shaft 1, e.g. 48 N·m for a 6 N·m·s impulse over 0.125 s.
+GetReaction2() const override	106	missing — only the shaft 1 value is returned	missing	missing — Negation of GetReaction1 not exposed.
+IsEngaged() const	110	missing	missing	missing — No linear-solver engaged state; Rust always solves a one-sided row.
+GetConstraintViolation() const	113	rust/src/shaft.rs Link::freewheel_state (gap)	train.freewheelState(id).gap	rust/tests/freewheel.rs + rust/web/test.mjs — Rust returns the signed remaining backlash (relative angle minus last tooth, positive when free forward); C++ clips it to the penetrating side and returns 0 when free.
+GetMaxReachedRelativeRotation() const	116	rust/src/shaft.rs Link::freewheel_state (record)	train.freewheelState(id).record	rust/tests/freewheel.rs + rust/web/test.mjs — Record survives reversal and checkpoints. Rust starts the record at link creation; C++ at the first Setup.
+GetCurrentTeethVane() const	119	missing	missing	missing — Tooth index not reported.
+bool Initialize(std::shared_ptr<ChShaft> shaft_1, std::shared_ptr<ChShaft> shaft_2) override	126	rust/src/shaft.rs Link::freewheel	train.addFreewheel(a,b)	rust/tests/freewheel.rs + rust/web/test.mjs — Distinct valid shaft indices; same shaft rejected.
+ArchiveOut(ChArchiveOut& archive_out) override	131	missing	missing	missing — No Chrono archive writer for shaft links.
+ArchiveIn(ChArchiveIn& archive_in) override	134	missing	missing	missing — No Chrono archive loader for shaft links.
+SaveInternalState(ChCheckpointWriter& writer) const override	137	rust/src/shaft/checkpoint.rs save_train	train.checkpoint()	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Record and pitch survive; no linear-solver flags, no C++ byte format.
+LoadInternalState(ChCheckpointReader& reader) override	140	rust/src/shaft/checkpoint.rs load	train.restore(bytes)	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Invalid freewheel snapshots rejected.
+Setup() override [private]	163	rust/src/shaft.rs Link::freewheel_state	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Record updated from the step start; failed steps do not commit it. No engage/release decision.
+SetBounds() [private]	166	rust/src/shaft.rs Constraint::unilateral / Constraint::bounded	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Reaction sign limited to push A in its free direction.
+GetLastTooth(double rotation_max) const [private]	169	rust/src/shaft/freewheel.rs evaluate	missing	rust/src/shaft/freewheel.rs tests — Rust snaps a record within 8 ulp (max 1e-8 pitch) of a tooth onto it: pitch=phase=0.1, record 0.3 gives last tooth 0.3 in Rust, 0.2 in C++.
+IsFree() const [private]	172	missing	missing	missing — No linear-solver free state.
+IntStateGatherReactions(...) [private]	174	missing	missing	missing — Train solves start cold.
+IntStateScatterReactions(...) [private]	175	rust/src/shaft.rs advance_train	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Reactions committed after a successful step.
+IntLoadResidual_CqL(...) [private]	176	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Row [1,-1] applied to A and B.
+IntLoadConstraint_C(...) [private]	180	rust/src/shaft.rs solve (bias = gap / dt)	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Bias gap/dt from the signed gap (rust/src/shaft.rs:576); rust/src/solver.rs Constraint::unilateral applies no clamp. C++ clamps the penetrating part at the recovery clamp when clamping is enabled.
+IntToDescriptor(...) [private]	186	missing	missing	missing — No external descriptor transfer.
+IntFromDescriptor(...) [private]	192	missing	missing	missing — No external descriptor transfer.
+InjectConstraints(ChSystemDescriptor& descriptor) override [private]	197	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Row built inside the train solve.
+LoadConstraintJacobians() override [private]	198	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Jacobian [1,-1]. No 1e-8 engaged compliance (direct solver) and no free-row compliance.
+ConstraintsBiReset() override [private]	200	missing	missing	missing — Legacy descriptor callback absent.
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false) override [private]	201	missing	missing	missing — Legacy callback, zero residual in C++.
+ConstraintsFetch_react(double factor = 1) override [private]	202	rust/src/shaft.rs solve	train.reaction(id)	rust/tests/freewheel.rs + rust/web/test.mjs — Impulse divided by dt.
