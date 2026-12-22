@@ -573,6 +573,7 @@ mod shafts;
 mod slew;
 mod steering;
 mod timer;
+mod track_contact;
 mod track_parts;
 mod urdf;
 mod validation;

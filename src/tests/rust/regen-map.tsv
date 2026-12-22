@@ -647,12 +647,16 @@ tire-tmsimple.csv	tire-handling		tmsimple.csv
 track-bds.csv	track-drive	?	-
 track-belt.csv	track-drive	?	-
 track-brakes.csv	track-drive	?	-
+track-contact.csv	track-contact		cpp.csv
 track-drive.csv	track-drive	?	-
 track-pair.csv	track-drive	?	-
 track-powertrain.csv	track-drive	?	-
+track-rig-interactive.csv	track-rig-interactive		cpp.csv
 track-single-pin.csv	track-single-pin		cpp.csv
 track-sprocket.csv	track-sprocket		cpp.csv
 track-suspension.csv	track-drive	?	-
+track-test-rig.csv	track-test-rig		cpp.csv
+track-vehicle.csv	track-vehicle		cpp.csv
 track-wheels.csv	track-drive	?	-
 triangle-soup.csv	triangle-soup		triangle-soup.csv
 triangle-sweep.csv	triangle-sweep		triangle-sweep.csv

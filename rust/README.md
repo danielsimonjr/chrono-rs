@@ -4226,6 +4226,85 @@ In JavaScript call `world.trackRigData(text, posts, delay, times)` and
 `src/tests/rust/track-rig.sh` runs the real classes on the rig files of the
 M113 and M113_RS vehicles.
 
+`TrackTestRig` is the layout and input stage of `ChTrackTestRig`. `new` places
+one post under each road wheel of a loaded track assembly, below the lowest wheel
+by the wheel radius (and the shoe height plus 0.2 m with a track), and gives the
+driver the post locations along X. `set_initial_ride_height`,
+`set_displacement_limit`, `set_displacement_delay` and `set_max_torque` follow
+the C++ setters. `advance` turns the driver inputs read before the driver's
+synchronization into the actuator setpoints, ramped to the ride-height offset
+during the delay, the inputs and the sprocket axle load. During the delay the
+throttle and displacement inputs are zero; the C++ code overwrites them with the
+driver values, which `compiled_quirks` keeps. The rig dynamics are not part of it.
+In JavaScript call `world.trackTestRig(json, parts, steps, options)`.
+`src/tests/rust/track-test-rig.sh` advances the real rig with its dynamics.
+
+`TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
+driver of the rig. `next_post` and `previous_post` cycle the active post;
+`increase_post`, `decrease_post`, `increase_throttle` and `decrease_throttle`
+move the active post or the throttle by one step (1/250 and 1/50 by default) and
+clamp it to [-1, 1]. The post count is a constructor argument and must be at least
+one: Chrono divides by an unset count in `NextPost` before `Initialize`. The info
+message names the active post; the C++ message always names post 0, which
+`compiled_quirks` keeps. In JavaScript call
+`world.trackRigInteractive(posts, delay, script, options)` with a list of
+`{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
+real class through the same script.
+
+### Tracked vehicle files
+
+`TrackedVehicleDescription::from_json` reads a Chrono `TrackedVehicle` file: the
+chassis file, the left and right track assembly files with the lateral offset of
+each assembly, and the driveline file. `load` reads every part through a file
+reader, as for a track assembly, and returns `TrackedVehicleParts` with the
+chassis, both assemblies and a `TrackDriveline` (`SimpleTrackDriveline` or
+`TrackDrivelineBDS`). `placed` gives the world positions of each sprocket gear and
+idler wheel for a chassis reference frame, as `TrackedVehicle::Initialize` places
+them. The ANCF band assembly is not read. In JavaScript call
+`world.trackedVehicle(json, parts, chassis)`. `src/tests/rust/track-vehicle.sh`
+loads the M113 files with the real file constructor.
+
+### Track contact managers
+
+`TrackContactManager` is `ChTrackContactManager`. It reads the contacts that a
+contact container reports, as `ReportedContact` values with body indices, points,
+contact plane axes, signed distance and the force and torque in the plane axes,
+and keeps those of the chassis, the sprockets, the idlers and one monitored shoe
+per side, selected by the `flag` bits. `process_vehicle` and `process_rig` take
+the time, the `TrackParts` body indices and the frame of each body; a rig clears
+the chassis flag and the flags of the other side. `in_contact`,
+`sprocket_resistive_torque` and the collected `rows` follow the C++ class: a
+contact with a positive distance or a zero force is ignored, the stored force and
+torque act on body B whether the part is body A or body B, and the wheel and
+roller flags select nothing. `sprocket_resistive_torque` is the torque on the
+sprocket: the force and torque change sign where the sprocket is body A. The C++
+code adds them unchanged, so its sum depends on the body order;
+`compiled_quirks` keeps it. A shoe index past the chain monitors no shoe, and a
+side without a sprocket has no torque; Chrono reads a null pointer in both cases.
+Monitored parts must be distinct bodies.
+
+`TrackCollisionManager` is the narrow-phase filter `ChTrackCollisionManager`: it
+keeps collisions of shoes with idlers, road wheels or the ground for a custom
+contact (the shoe always as body B) and lets lateral guide-pin collisions, with a
+normal component above 0.8 along the Y axis of the other body, through to the
+container. Implement `TrackCustomContact` (`ChTrackCustomContact`) for the forces;
+each force method receives the collision and the `ContactBody` states of its two
+bodies. `custom_contact_forces` gives the loads of `ApplyForces`: the opposite
+force on body A and the force on the shoe, with no load on a fixed ground.
+`step_with_custom_contact` advances a `physics::System` by one step with them, as
+`ChTrackedVehicle::EnableCustomContact` does: the kept collisions make no contact
+in the solver, and their forces act on both bodies at the collision points. It
+takes the part tag of each body. Collision detection runs once on a copy of the
+system and once in the step, and the registered collision callbacks of the system
+do not run in that step.
+
+In JavaScript call `world.trackContactManager(setup, steps)` and
+`world.trackCollisionManager(kinds, bodies, rounds, forceOf)`.
+`src/tests/rust/track-contact.sh` runs the real classes on the M113 single-pin
+vehicle of its JSON file and on three real `ChTrackTestRig` assemblies. Pass
+`compiledQuirks: true` in the setup for the sprocket torque of the C++ code. The
+system step has no JavaScript function.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use

@@ -2035,6 +2035,141 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeVectors(wasm, wasm.mesh_values, [speed, delay, compiledQuirks ? 1 : 0, locations.length], locations, times);
             return rigRows(geometryResult(wasm, wasm.track_rig_road()), locations.length, times.length);
         },
+        // Build a ChTrackTestRig on a track assembly file (parts as for trackAssembly) and run its
+        // input stage. options: track (with shoes, default true), rideHeight in m (none if not
+        // positive), limit in m, delay in s, maxTorque in N·m, compiledQuirks (driver inputs during
+        // the delay, as the C++ code). Each step is { time, throttle, displacement, speed } as the
+        // driver gives them before its synchronization at that time. The result holds the posts
+        // ({ position, location }), the displacement offset, ride height and post radius, and per
+        // step the throttle, the sprocket axle load in N·m and per post the displacement input,
+        // setpoint and setpoint rate.
+        trackTestRig(json, parts, steps, { track = true, rideHeight = -1, limit = 0, delay = 0, maxTorque = 0,
+            compiledQuirks = false } = {}) {
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, [track ? 1 : 0, compiledQuirks ? 1 : 0, rideHeight, limit, delay,
+                maxTorque], steps.flatMap(s => [s.time, s.throttle, ...s.displacement, ...s.speed]));
+            const d = Array.from(geometryResult(wasm, wasm.track_test_rig()));
+            check(d.length >= 4);
+            const n = d[3];
+            const posts = Array.from({ length: n }, (_, i) => ({ position: d.slice(4 + 4 * i, 7 + 4 * i),
+                location: d[7 + 4 * i] }));
+            let k = 4 + 4 * n;
+            check(d.length === k + steps.length * (2 + 3 * n));
+            const commands = steps.map(() => {
+                const r = d.slice(k, k + 2 + 3 * n);
+                k += 2 + 3 * n;
+                const post = j => r.filter((_, i) => i >= 2 && (i - 2) % 3 === j);
+                return { throttle: r[0], axleLoad: r[1], displacement: post(0), setpoint: post(1),
+                    setpointSpeed: post(2) };
+            });
+            return { posts, offset: d[0], rideHeight: d[1], postRadius: d[2], commands };
+        },
+        // Run a ChTrackTestRigInteractiveDriver through a script of runs { action, count, arg }:
+        // action 0 next post, 1 previous post, 2 increase post, 3 decrease post, 4 increase
+        // throttle, 5 decrease throttle, 6 synchronize at time arg in s, 7 set the displacement
+        // step, 8 set the throttle step. Each result holds the time, the started and ended flags,
+        // the throttle, the active post, its displacement, the post named by the info message,
+        // and the displacement and speed of each post. compiledQuirks keeps the C++ message,
+        // which always names post 0.
+        trackRigInteractive(posts, delay, script, { compiledQuirks = false } = {}) {
+            check(Number.isInteger(posts) && posts > 0 && Array.isArray(script));
+            writeVectors(wasm, wasm.mesh_values, [posts, delay, compiledQuirks ? 1 : 0],
+                script.flatMap(({ action, count = 1, arg = 0 }) => [action, count, arg]));
+            const data = Array.from(geometryResult(wasm, wasm.track_rig_interactive()));
+            const width = 7 + 2 * posts;
+            check(data.length === width * script.length);
+            return script.map((_, i) => {
+                const r = data.slice(width * i, width * (i + 1));
+                return { time: r[0], started: r[1] === 1, ended: r[2] === 1, throttle: r[3], post: r[4],
+                    displacementOfPost: r[5], messagePost: r[6], displacement: r.slice(7, 7 + posts),
+                    speed: r.slice(7 + posts), numbers: r };
+            });
+        },
+        // Run a ChTrackContactManager over steps of reported contacts. setup holds mode
+        // ("vehicle", "rigLeft" or "rigRight"), compiledQuirks (the sprocket torque of the C++
+        // code, which adds the forces on body B where the sprocket is body A), shoeIndex
+        // [left, right], collect, frames (one
+        // { position, rotation [e0, e1, e2, e3] } per body) and parts { chassis, sprocket [l, r],
+        // idler [l, r], shoes [[...], [...]] } with null for a missing part. Each step is
+        // { add, time, contacts } with contacts { a, b, pointA, pointB, plane [X, Y, Z axes],
+        // distance, force, torque }, force and torque in the plane axes. Each result holds the
+        // flags, inContact for NONE, the 11 part flags and ALL, the sprocket resistive torque of
+        // each side (null without a sprocket), the 7 list counts and the row written, or null.
+        trackContactManager(setup, steps) {
+            const { mode = "vehicle", compiledQuirks = false, shoeIndex = [0, 0], collect = false, frames,
+                parts } = setup;
+            const id = v => v ?? -1;
+            const head = [["vehicle", "rigLeft", "rigRight"].indexOf(mode), compiledQuirks ? 1 : 0, ...shoeIndex,
+                collect ? 1 : 0,
+                frames.length, ...frames.flatMap(f => [...f.position, ...f.rotation]), parts.chassis,
+                ...parts.sprocket.map(id), ...parts.idler.map(id), parts.shoes[0].length, parts.shoes[1].length,
+                ...parts.shoes[0], ...parts.shoes[1]];
+            const body = steps.flatMap(({ add = 0, time, contacts }) => [add, time, contacts.length,
+                ...contacts.flatMap(c => [c.a, c.b, ...c.pointA, ...c.pointB, ...c.plane.flat(), c.distance,
+                    ...c.force, ...c.torque])]);
+            writeVectors(wasm, wasm.mesh_values, head, body);
+            const d = Array.from(geometryResult(wasm, wasm.track_contact_manager()));
+            check(d.length > 0 || steps.length === 0);
+            const out = [];
+            let k = 0;
+            for (let s = 0; s < steps.length; s++) {
+                const torque = side => {
+                    const t = d.slice(k + 14 + 3 * side, k + 17 + 3 * side);
+                    return t.some(Number.isNaN) ? null : t;
+                };
+                const length = d[k + 27];
+                out.push({ flags: d[k], inContact: d.slice(k + 1, k + 14).map(v => v === 1),
+                    sprocketTorque: [torque(0), torque(1)], counts: d.slice(k + 20, k + 27),
+                    row: length > 0 ? d.slice(k + 28, k + 28 + length) : null });
+                k += 28 + length;
+            }
+            check(k === d.length);
+            return out;
+        },
+        // Run a ChTrackCollisionManager with a custom contact. kinds { idler, wheel, ground }
+        // selects the replaced contacts; bodies holds { tag, fixed, rotation [e0, e1, e2, e3] }.
+        // Each round is a list of collisions { a, b, pointA, pointB, normal, distance } after a
+        // reset. forceOf(kind, collision) returns the force [x, y, z] in N on the shoe, body B,
+        // for a kept collision, kind "idler", "wheel" or "ground". Each result holds keep (true
+        // where the container makes the contact), the kept collisions of each kind, the shoe as
+        // body B, and the loads { body, force, point } in the order of ApplyForces.
+        trackCollisionManager(kinds, bodies, rounds, forceOf) {
+            const flags = ["idler", "wheel", "ground"].map(k => (kinds[k] ? 1 : 0));
+            check(flags.some(f => f === 1));
+            const collision = c => [c.a, c.b, ...c.pointA, ...c.pointB, ...c.normal, c.distance];
+            writeVectors(wasm, wasm.mesh_values, [...flags, bodies.length,
+                ...bodies.flatMap(b => [b.tag, ...b.rotation])],
+                rounds.flatMap(list => [list.length, ...list.flatMap(collision)]));
+            const d = Array.from(geometryResult(wasm, wasm.track_collision_manager()));
+            check(d.length > 0 || rounds.length === 0);
+            const read = j => ({ a: d[j], b: d[j + 1], pointA: d.slice(j + 2, j + 5), pointB: d.slice(j + 5, j + 8),
+                normal: d.slice(j + 8, j + 11), distance: d[j + 11] });
+            const results = [];
+            let k = 0;
+            for (const list of rounds) {
+                const keep = d.slice(k, k + list.length).map(v => v === 1);
+                k += list.length;
+                const counts = d.slice(k, k + 3);
+                k += 3;
+                const kept = {};
+                ["idler", "wheel", "ground"].forEach((name, i) => {
+                    kept[name] = Array.from({ length: counts[i] }, (_, n) => read(k + 12 * n));
+                    k += 12 * counts[i];
+                });
+                const forces = ["idler", "wheel", "ground"].flatMap((name, i) =>
+                    flags[i] ? kept[name].flatMap(c => forceOf(name, c)) : []);
+                writeVectors(wasm, wasm.mesh_values, [...flags, bodies.length, ...bodies.map(b => (b.fixed ? 1 : 0)),
+                    ...counts, ...kept.idler.flatMap(collision), ...kept.wheel.flatMap(collision),
+                    ...kept.ground.flatMap(collision)], forces);
+                const l = Array.from(geometryResult(wasm, wasm.track_custom_contact_forces()));
+                check(l.length > 0 && l.length === 1 + 7 * l[0]);
+                const loads = Array.from({ length: l[0] }, (_, n) => ({
+                    body: l[7 * n + 1], force: l.slice(7 * n + 2, 7 * n + 5), point: l.slice(7 * n + 5, 7 * n + 8) }));
+                results.push({ keep, kept, loads });
+            }
+            check(k === d.length);
+            return results;
+        },
         // Track brake of a Chrono TrackBrakeSimple or TrackBrakeShafts file: the maximum
         // torque in N·m and, for a shafts brake, the shaft inertia in kg·m².
         trackBrake(json) {
@@ -2054,6 +2189,24 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 shoes: d[1], suspensions: d[2], rollers: d[3], sprocket: d.slice(4, 7),
                 idler: d.slice(7, 10), rsda: d[10] === 1 ? { stiffness: d[11], damping: d[12] } : null,
                 bushing: d[13] === 1 ? d.slice(14, 22) : null, numbers: d };
+        },
+        // Tracked vehicle of a Chrono TrackedVehicle file, placed at the chassis reference frame
+        // { position, rotation [e0, e1, e2, e3] }. parts maps each file name that the vehicle
+        // lists, and each file that those files name in turn, to its text. The result holds the
+        // track offsets in m, the chassis mass in kg, the driveline (template and parameters)
+        // and, per side, the shoe count and the world positions of the sprocket gear and of the
+        // idler wheel.
+        trackedVehicle(json, parts, chassis = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }) {
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, chassis.position, chassis.rotation);
+            const d = Array.from(geometryResult(wasm, wasm.track_vehicle()));
+            check(d.length > 0);
+            const bds = d[3] === 1, k = bds ? 8 : 5;
+            const driveline = bds
+                ? { template: "TrackDrivelineBDS", driveshaftInertia: d[4], boxInertia: d[5], ratio: d[6], lockingLimit: d[7] }
+                : { template: "SimpleTrackDriveline", bias: d[4] };
+            const side = j => ({ shoes: d[j], sprocket: d.slice(j + 1, j + 4), idlerWheel: d.slice(j + 4, j + 7) });
+            return { offsets: d.slice(0, 2), chassisMass: d[2], driveline, left: side(k), right: side(k + 7), numbers: d };
         },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.

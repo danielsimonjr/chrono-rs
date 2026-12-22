@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+TrackDrivelineBDS(const std::string	37	rust/src/driveline/track/json.rs TrackSpec::from_json	trackedVehicle().driveline	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — The M113 BDS file through the vehicle reader; the file text is read by the caller.
+TrackDrivelineBDS(const rapidjson	38	rust/src/driveline/track/json.rs TrackSpec::from_json	trackedVehicle().driveline	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — The same reader on the document text.
+~TrackDrivelineBDS()	39	missing	missing	missing — not needed: C++ object destruction; Rust drops the value.
+GetDriveshaftInertia()	41	rust/src/driveline/track/json.rs TrackSpec::drive_inertia	trackedVehicle().driveline.driveshaftInertia	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — 0.5 kg·m² compared.
+GetDifferentialBoxInertia()	42	rust/src/driveline/track/json.rs TrackSpec::box_inertia	trackedVehicle().driveline.boxInertia	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — 0.6 kg·m² compared.
+GetConicalGearRatio()	44	rust/src/driveline/track/json.rs TrackSpec::ratio	trackedVehicle().driveline.ratio	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — 0.5 compared.
+GetDifferentialLockingLimit()	46	rust/src/driveline/track/json.rs TrackSpec::lock_limit	trackedVehicle().driveline.lockingLimit	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — The default 100 N·m when the key is absent, compared.
+Create(	49	rust/src/driveline/track/json.rs TrackSpec::from_json	trackedVehicle().driveline	rust/tests/track_vehicle.rs + rust/tests/track_vehicle.mjs — Motor block along X and axles along Y are the fixed axes of the Rust BDS model.
