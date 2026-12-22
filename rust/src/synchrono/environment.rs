@@ -253,13 +253,20 @@ mod tests {
             .filter(|&i| agent.add_lane(i, 131_071, lane(), RED, vec![1.]).is_some())
             .count();
         let map = &agent.state().map.state;
-        let slots: usize = map.intersections.len() + map.intersections.iter().map(Vec::len).sum::<usize>();
+        let slots: usize =
+            map.intersections.len() + map.intersections.iter().map(Vec::len).sum::<usize>();
         assert!(slots <= MAX_MAP_SLOTS, "{added} lanes, {slots} slots");
         assert_eq!(added, 0);
         let before = agent.state().clone();
-        assert_eq!(agent.add_lane(1, MAX_MAP_SLOTS - 2, lane(), RED, vec![1.]), None);
+        assert_eq!(
+            agent.add_lane(1, MAX_MAP_SLOTS - 2, lane(), RED, vec![1.]),
+            None
+        );
         assert_eq!(agent.state(), &before);
-        assert_eq!(agent.add_lane(0, MAX_MAP_SLOTS - 2, lane(), RED, vec![1.]), Some(0));
+        assert_eq!(
+            agent.add_lane(0, MAX_MAP_SLOTS - 2, lane(), RED, vec![1.]),
+            Some(0)
+        );
         assert_eq!(agent.add_lane(0, 3, lane(), RED, vec![1.]), Some(0));
         assert_eq!(agent.add_lane(1, 0, lane(), RED, vec![1.]), None);
         assert_eq!(agent.lanes().len(), 2);
