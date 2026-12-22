@@ -1297,10 +1297,6 @@ impl System {
         self.bodies.get_mut(id)
     }
 
-    /// Set the collision family and allowed family mask. Bound scalar mesh
-    /// proxies are rebound in call order on the next collision pass, even
-    /// for repeated values. Returns false without modifying the body for an
-    /// invalid ID, family above 15 or more than 65,536 pending rebindings.
     /// Add contacts to the next step, after its collision detection, as a callback that
     /// `ChSystem::RegisterCustomCollisionCallback` registers adds them to the contact
     /// container: the caller computes them from the state before the step. Each names two
@@ -1338,6 +1334,10 @@ impl System {
         &self.custom_hits
     }
 
+    /// Set the collision family and allowed family mask. Bound scalar mesh
+    /// proxies are rebound in call order on the next collision pass, even
+    /// for repeated values. Returns false without modifying the body for an
+    /// invalid ID, family above 15 or more than 65,536 pending rebindings.
     pub fn set_collision_filter(&mut self, id: usize, family: u8, mask: u16) -> bool {
         let Some(body) = self.bodies.get_mut(id) else {
             return false;
