@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+ChBeamMaterialInternalData	32	missing — the plastic beam sections keep their history in their own types, e.g. rust/src/beam/cosserat.rs	missing — per section family	missing — no common replay
+ChBeamMaterialInternalData()	34	missing — per section family	missing — per section family	missing — no common replay
+~ChBeamMaterialInternalData()	36	missing — a destructor	missing — a destructor	missing — a destructor
+Copy()	38	missing — the Rust histories are Copy or Clone values	missing — per section family	missing — no common replay
+SaveCheckpoint()	41	missing — no checkpoint of beam sections	missing — no checkpoint	missing — no checkpoint
+LoadCheckpoint()	44	missing — no checkpoint of beam sections	missing — no checkpoint	missing — no checkpoint
+p_strain_acc	46	rust/src/beam/cosserat.rs keeps the accumulated plastic strain of the Cosserat plasticity	missing — per section family	rust/tests/beam_sections.rs replays the Cosserat sections
+ChBeamSection	52	missing — no shared section base; rust/src/beam.rs Beam, rust/src/beam/euler.rs and rust/src/beam/cosserat.rs carry their section data	missing — per section family	missing — an option of the visual shape that changes no number
+ChBeamSection()	54	missing — per section family	missing — per section family	missing — per section family
+~ChBeamSection()	59	missing — a destructor	missing — a destructor	missing — a destructor
+SetDrawShape()	65	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
+GetDrawShape()	69	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
+SetDrawThickness()	75	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
+SetDrawCircularRadius()	83	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number
+SetCircular()	88	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number	missing — an option of the visual shape that changes no number

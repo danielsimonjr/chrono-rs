@@ -95,6 +95,7 @@ test evidence can still have an implementation.
 | [ChTypes.h](ChTypes.h.tsv) | 8 | 8 | 8 | 8 |
 | [ChVector2.h](ChVector2.h.tsv) | 75 | 0 | 0 | 0 |
 | [ChVector3.h](ChVector3.h.tsv) | 99 | 0 | 0 | 0 |
+| [ChBeamSection.h](ChBeamSection.h.tsv) | 15 | 14 | 15 | 14 |
 | [ChBeamSectionCableANCF.h](ChBeamSectionCableANCF.h.tsv) | 19 | 0 | 0 | 0 |
 | [ChBeamSectionCosserat.h](ChBeamSectionCosserat.h.tsv) | 196 | 75 | 75 | 75 |
 | [ChBeamSectionEuler.h](ChBeamSectionEuler.h.tsv) | 54 | 8 | 8 | 8 |
@@ -130,6 +131,8 @@ test evidence can still have an implementation.
 | [ChElementTetraCorot_10.h](ChElementTetraCorot_10.h.tsv) | 43 | 11 | 13 | 11 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
 | [ChElementTetrahedron.h](ChElementTetrahedron.h.tsv) | 4 | 3 | 4 | 3 |
+| [ChFfrfHistoryWriter.h](ChFfrfHistoryWriter.h.tsv) | 4 | 4 | 4 | 4 |
+| [ChFfrfNastranLoader.h](ChFfrfNastranLoader.h.tsv) | 10 | 10 | 10 | 10 |
 | [ChFfrfRotation.h](ChFfrfRotation.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChFfrfTolerances.h](ChFfrfTolerances.h.tsv) | 3 | 1 | 3 | 1 |
 | [ChGaussIntegrationRule.h](ChGaussIntegrationRule.h.tsv) | 7 | 1 | 1 | 1 |
@@ -149,6 +152,9 @@ test evidence can still have an implementation.
 | [ChMaterialShellANCF.h](ChMaterialShellANCF.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 0 | 11 | 0 |
 | [ChMatrixCorotation.h](ChMatrixCorotation.h.tsv) | 5 | 2 | 2 | 2 |
+| [ChMeshExporter.h](ChMeshExporter.h.tsv) | 3 | 0 | 0 | 3 |
+| [ChMeshFileLoader.h](ChMeshFileLoader.h.tsv) | 5 | 1 | 1 | 2 |
+| [ChMeshSurface.h](ChMeshSurface.h.tsv) | 9 | 5 | 5 | 5 |
 | [ChNodeFEAbase.h](ChNodeFEAbase.h.tsv) | 14 | 9 | 10 | 9 |
 | [ChNodeFEAcurv.h](ChNodeFEAcurv.h.tsv) | 47 | 46 | 47 | 46 |
 | [ChNodeFEAxyz.h](ChNodeFEAxyz.h.tsv) | 43 | 32 | 34 | 32 |
@@ -719,7 +725,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15437 | 4875 | 5796 | 5214 |
+| **All reviewed declarations** | 15483 | 4909 | 5831 | 5252 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
