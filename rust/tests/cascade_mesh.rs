@@ -323,3 +323,33 @@ fn chord_error_volume_and_length_unit_of_primitives() {
         }
     }
 }
+
+// The bottom disk of the can as a plane facing -Z with same_sense .T.
+// instead of a plane facing +Z with same_sense .F.: one face, two
+// encodings of its orientation, the same solid.
+#[test]
+fn flipped_same_sense_gives_the_same_solid() {
+    let text = primitives("m", 1.);
+    let flipped = text
+        .replace("#62 = PLANE('',#46);", "#62 = PLANE('',#80);\n#80 = AXIS2_PLACEMENT_3D('',#40,#81,#45);\n#81 = DIRECTION('',(0.,0.,-1.));")
+        .replace("#30 = ADVANCED_FACE('',(#61),#62,.F.);", "#30 = ADVANCED_FACE('',(#61),#62,.T.);");
+    assert_ne!(flipped, text);
+    let [a, b] = [&text, &flipped].map(|t| step::parse(t).unwrap());
+    assert!(
+        (a[0].volume - b[0].volume).abs() < 1e-15,
+        "{} {}",
+        a[0].volume,
+        b[0].volume
+    );
+    assert!((a[0].center - b[0].center).norm() < 1e-15);
+    let settings = step::Triangulate::new(1e-3, false, 0.5).unwrap();
+    let [m, n] = [&text, &flipped].map(|t| step::tessellate(t, 0, &settings).unwrap());
+    assert!(watertight(&n) && n.signed_volume() > 0.);
+    assert!((m.signed_volume() - n.signed_volume()).abs() < 1e-12);
+    // The sense flag alone flipped: the face points into the solid.
+    let wrong = text.replace(
+        "#30 = ADVANCED_FACE('',(#61),#62,.F.);",
+        "#30 = ADVANCED_FACE('',(#61),#62,.T.);",
+    );
+    assert!(step::tessellate(&wrong, 0, &settings).is_none());
+}
