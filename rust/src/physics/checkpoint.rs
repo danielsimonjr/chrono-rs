@@ -3979,7 +3979,7 @@ mod tests {
     }
 
     #[test]
-    fn child_pairs_retain_slot_order_and_skip_replaced_meshes() {
+    fn child_pairs_retain_slot_order_and_keep_replaced_meshes_until_a_step() {
         let mut world = child_pair_scene();
         let legacy = world.checkpoint().unwrap();
         assert!(System::from_checkpoint(&legacy)
@@ -4035,12 +4035,32 @@ mod tests {
 
     // A restored system must keep every list and cache that the next step
     // reads, including entries made stale by a body edit, and save again
-    // to the same bytes.
+    // to the same bytes. When the live world can step, the restored world
+    // steps to the same bodies and saves the same bytes after the step.
+    // Some scenes hold entries that name no body, which only a restore
+    // can drop, so a live step that panics is not compared.
     fn restores_live(world: &System) -> System {
         let bytes = world.checkpoint().unwrap();
         let restored = System::from_checkpoint(&bytes).unwrap();
         assert!(RawHistory::of(&restored) == RawHistory::of(world));
         assert_eq!(restored.checkpoint().unwrap(), bytes);
+        let step = |system: &System| {
+            let mut system = system.clone();
+            let ok = system.step(0.005).is_ok();
+            (ok, system)
+        };
+        let live = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(world)));
+        if let Ok((ok, live)) = live {
+            let (replay_ok, replay) = step(&restored);
+            assert_eq!(replay_ok, ok);
+            for (a, b) in live.bodies.iter().zip(&replay.bodies) {
+                assert_eq!(a.position, b.position);
+                assert_eq!(a.velocity, b.velocity);
+                assert_eq!(a.orientation, b.orientation);
+                assert_eq!(a.angular_velocity, b.angular_velocity);
+            }
+            assert!(live.checkpoint() == replay.checkpoint());
+        }
         restored
     }
 
@@ -4297,7 +4317,7 @@ mod tests {
     }
 
     #[test]
-    fn single_child_history_preserves_dispatch_order_and_skips_stale_meshes() {
+    fn single_child_history_preserves_dispatch_order_and_keeps_stale_meshes() {
         let mut world = child_pair_scene();
         // Body 3 is a single face. Add a compound after it, with IDs wider
         // than the one-byte indices in the two-by-two trailer.
@@ -4373,7 +4393,7 @@ mod tests {
     }
 
     #[test]
-    fn primitive_children_keep_order_and_skip_invalidated_slots() {
+    fn primitive_children_keep_order_and_invalidated_slots() {
         let mut world = child_pair_scene();
         let box_id = world.add_body(Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 1., 1.)).unwrap());
         let cylinder = world.add_body(Body::cylinder(1., Vec3::ZERO, 0.2, 0.5).unwrap());
@@ -4492,7 +4512,7 @@ mod tests {
     }
 
     #[test]
-    fn multiple_child_history_preserves_order_and_drops_stale_pairs() {
+    fn multiple_child_history_preserves_order_and_keeps_stale_pairs() {
         let mut world = child_pair_scene();
         let plate = world.body(0).unwrap().clone();
         let mut compound = plate.clone();
@@ -4676,7 +4696,7 @@ mod tests {
     }
 
     #[test]
-    fn compound_pairs_keep_separate_dispatch_order_and_drop_stale_slots() {
+    fn compound_pairs_keep_separate_dispatch_order_and_stale_slots() {
         let mut world = mesh_tree_scene();
         world.body_mut(0).unwrap().mesh = Some(fan_mesh(2));
         world.body_mut(0).unwrap().fixed = false;
@@ -4887,7 +4907,7 @@ mod tests {
     }
 
     #[test]
-    fn large_mesh_slots_use_both_face_indices_and_prune_stale_histories() {
+    fn large_mesh_slots_use_both_face_indices_and_keep_stale_histories() {
         let mut world = mesh_order_scene();
         world.body_mut(0).unwrap().mesh = Some(fan_mesh(257));
         world.body_mut(4).unwrap().fixed = false;
