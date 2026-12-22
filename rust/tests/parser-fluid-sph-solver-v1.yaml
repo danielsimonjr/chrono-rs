@@ -1,0 +1,10 @@
+chrono-version: 11.0
+kernel:
+  kernel_type: QUINTIC_SPLINE
+integration:
+  integration_scheme: VERLET
+  time_step: 1e-3
+particle_shifting:
+  shifting_method: PPST_XSPH
+viscosity:
+  viscosity_method: ARTIFICIAL_BILATERAL

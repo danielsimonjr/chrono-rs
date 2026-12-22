@@ -1,0 +1,14 @@
+chrono-version: 11.0
+model:
+  physics_problem: CFD
+  geometry_type: CARTESIAN
+  fluid_domain:
+    dimensions: [1, 1, 1]
+    box_walls:
+      x: [false, false]
+      y: [false, false]
+      z: [false, true]
+  computational_domain:
+    aabb_min: [-1, -1, -1]
+    aabb_max: [1, 1, 1]
+    z_bc_type: INLET_OUTLET

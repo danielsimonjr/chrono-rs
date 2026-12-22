@@ -461,6 +461,7 @@ parser-opensim.csv	parser-opensim		cpp.csv
 parser-opensim-actuators.csv	parser-opensim-actuators		cpp.csv
 parser-yaml.csv	parser-yaml	?	-
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
+parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
 peri-fracture.csv	peri-fracture		peri-fracture.csv
 peri-fragments.csv	peri-fragments		peri-fragments.csv
 pjacobi-boxed.csv	pjacobi		boxed.csv

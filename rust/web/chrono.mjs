@@ -18206,6 +18206,28 @@ export async function createHeave(source, options = {}) {
     };
 }
 
+// The heave model that a Chrono::FSI-TDPF wrapper describes (FsiDescription::heave in Rust): one FSI
+// body guided along Z, with the embedded 5 m sphere data, whose buoyancy and hydrostatic stiffness
+// scale with the gravity of the wrapper. `catalog` maps the names of the multibody and
+// fluid files, as for describeMbsYaml with kind "fsi"; `reference` is the folder of the wrapper. Returns
+// the object of createHeave and `timeStep`, the co-simulation step of the wrapper (s). Throws with the
+// reason when the wrapper holds a part that the heave model does not represent.
+export async function createHeaveFromYaml(source, wrapper, catalog = {}, reference = ".") {
+    const { rows } = await describeMbsYaml(source, "heave", "fsi.yaml", wrapper, catalog, reference);
+    const value = key => Number(rows.get(`heave.${key}`));
+    const keys = ["mass", "gravity", "position", "velocity", "damping", "amplitude", "period", "phase", "rampDuration"];
+    // The hydrodynamic data with the hydrostatic loads scaled to the gravity of the wrapper.
+    const table = (key, axes) => Array.from({ length: value(`model.${key}.n`) },
+        (_, i) => axes.map(axis => value(`model.${key}.${i}.${axis}`)));
+    const model = {
+        referenceZ: value("model.referenceZ"), buoyancy: value("model.buoyancy"),
+        stiffness: value("model.stiffness"), addedMass: value("model.addedMass"),
+        excitation: table("excitation", ["x", "y", "z"]), radiation: table("radiation", ["x", "y"]),
+    };
+    const heave = await createHeave(source, { ...Object.fromEntries(keys.map(key => [key, value(key)])), model });
+    return { ...heave, timeStep: value("step") };
+}
+
 // FMI 2.0 co-simulation subset for the fixed HMMWV driveline. These are the
 // same value references as the optional packaged FMU. No FMU loader is needed.
 export async function createFmiDrive(source) {
@@ -19198,23 +19220,29 @@ export async function parseMbsYaml(source, scene, catalog, options = {}) {
     };
 }
 
-// Read one multibody, vehicle, wheel rig or FSI YAML document into its typed description. `kind` is
-// "wrapper", "model", "solver", "vehicle", "wheelrig" or "fsi". `catalog` maps the name of every other file the document
+// Read one multibody, vehicle, wheel rig, FSI, SPH or TDPF YAML document into its typed description.
+// `kind` is "wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph" or "tdpf"; with
+// options.compiledQuirks the SPH and TDPF readers (also those of an FSI wrapper) keep the values of the compiled C++ parsers
+// (unknown keys ignored, unknown names replaced) instead of rejecting them. `catalog` maps the name of every other file the document
 // names to its text; a name in it is a file that exists. `reference` is the folder
 // of the document. Returns { rows, notes, ignored }: `rows` maps each member path to
 // its value as text, `notes` lists the silent fallbacks of the original parser and
 // `ignored` the keys it never reads. Throws with the original message when the
 // parser rejects the document.
-export async function describeMbsYaml(source, kind, label, text, catalog = {}, reference = ".") {
+export async function describeMbsYaml(source, kind, label, text, catalog = {}, reference = ".", options = {}) {
     const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
-    check(["wrapper", "model", "solver", "vehicle", "wheelrig", "fsi"].includes(kind) && field(label) && field(text) &&
-        field(reference) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
+    const quirks = options?.compiledQuirks ?? false;
+    check(["wrapper", "model", "solver", "vehicle", "wheelrig", "fsi", "sph", "tdpf", "heave"].includes(kind) && field(label) &&
+        field(text) && field(reference) && catalog && typeof catalog === "object" && !Array.isArray(catalog) &&
+        typeof quirks === "boolean" && (!quirks || ["sph", "tdpf", "fsi"].includes(kind)));
     const parts = Object.entries(catalog);
-    check(text.length <= 1024 * 1024 && parts.length <= 64 &&
-        parts.every(([name, body]) => field(name) && field(body) && body.length <= 1024 * 1024));
+    // The Wasm reader takes at most 4 MiB of input in all.
+    check(text.length <= 1024 * 1024 && parts.length <= 256 &&
+        parts.every(([name, body]) => field(name) && field(body) && body.length <= 1024 * 1024) &&
+        parts.reduce((sum, [name, body]) => sum + name.length + body.length, text.length) <= 4 * 1024 * 1024 - 4096);
     const wasm = await instantiate(source);
     check(typeof wasm.parse_mbs_description === "function");
-    writeText(wasm, [kind, reference, label, text, ...parts.flat()].join("\0"));
+    writeText(wasm, [quirks ? `${kind}+quirks` : kind, reference, label, text, ...parts.flat()].join("\0"));
     const length = wasm.parse_mbs_description();
     check(length > 0);
     const lines = new TextDecoder().decode(
