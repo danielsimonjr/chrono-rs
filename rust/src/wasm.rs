@@ -213,6 +213,7 @@ pub extern "C" fn sine(
 }
 
 mod adams;
+mod ancf_shell;
 mod antiroll;
 mod assembly;
 mod assets;
@@ -285,6 +286,7 @@ mod position_law;
 mod quadrature;
 mod quadric;
 mod quaternion_rate;
+mod reissner;
 mod ros;
 mod rotation;
 mod rotation_law;

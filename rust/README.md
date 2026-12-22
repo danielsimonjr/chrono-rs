@@ -5234,6 +5234,65 @@ const mesh = hexa.mesh([0, 0, -9.81]);
 - `ChHexahedronFace::ComputeNF` returns the face area as the Jacobian determinant of a rectangle, which is four times the true value for natural coordinates in [-1, 1], so a Chrono pressure load sums to four times the pressure times the area. `face` returns the correct load by default. `face(…, { chrono: true })` and Rust `Jacobian::Chrono` reproduce Chrono.
 - `ancfMaterial` returns the 6 x 6 matrix of `ChMaterialHexaANCF`. `createSpring` wraps `ChElementSpring`. Its geometric stiffness divides by the rest length, as Chrono. Rust refuses a spring whose reference nodes coincide.
 
+### Reissner shell
+
+`createReissnerShell` wraps `ChElementShellReissner4`, the four-node shell with geometrically exact
+kinematics, and the layer materials of `ChMaterialShellReissner`. Each Wasm instance holds one
+element and one mesh. A node is `{position, rotation: [w, x, y, z], velocity, angularVelocity}` with the
+angular velocity in the node frame. Matrices are flat, row-major arrays of 24 degrees of freedom (three
+positions and three rotations about the node axes for each of the nodes A, B, C, D).
+
+```js
+const shell = await createReissnerShell(source);
+const steel = { type: "isotropic", young: 2.1e11, poisson: 0.3, density: 7800, damping: 1e-4 };
+const e = shell.element(nodes, [{ thickness: 0.01, material: steel }]);
+const { forces, stiffness, damping, mass } = e.state(currentNodes); // forces first, then K, R, M of that state
+const h = e.krm(1, 0, 0);                                        // Kfactor K + Rfactor R + Mfactor M
+const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveStatic, step, state
+```
+
+- `Elasticity` has the isotropic, orthotropic (with the isotropic special case) and generic laws. `Material`
+  adds the density and a stiffness-proportional Rayleigh coefficient. Plasticity is not ported.
+- The isotropic law has two branches in Chrono, chosen by `z_inf == -z_sup`. They disagree by a factor 2 on
+  the transverse-shear and drilling stiffness and by the sign of the Poisson coupling of the curvatures. Both
+  are reproduced as compiled. Build layers with a bottom level of `-t/2` carefully: a rounding error flips the branch.
+- Chrono caches the damping stiffness at the first call and, when the damping matrix is read first, uses an
+  uninitialised matrix. Each Rust material owns its damping and caches at the first use of either.
+- Like Chrono, the matrices use the orientations that the last force evaluation left. Call `state` first.
+  The geometric stiffness has blocks that Chrono never fills, so `K` is not symmetric once the element is stressed.
+- `Mesh::solve_static_linear` is one step `K dx = F`, and `Mesh::step_chrono_implicit` is linearized implicit
+  Euler, as the hexahedra. Both solve dense systems with partial pivoting. Rotations advance by right multiplication
+  with the node-frame rotation vector.
+- The enhanced assumed strain of the C++ class is compiled out there and not ported. The shell has no rigid-motion
+  invariance on a warped element: the average rotation comes from the mean of the nodal rotation matrices.
+
+### ANCF shell
+
+`createAncfShell` wraps `ChElementShellANCF_3423`, the four-node layered shell with the position and one
+slope vector at each node (24 coordinates), and the layer material of `ChMaterialShellANCF`. The element
+has assumed natural strain for the thickness and transverse-shear strains, enhanced assumed strain with
+five parameters per layer, structural damping and gravity. The module `ancf_core` holds the Gauss-Legendre
+quadrature, the dense solver and the mesh that the other ANCF elements share.
+
+```js
+const shell = await createAncfShell(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3 };
+const e = shell.element(reference, { lengthX: 0.5, lengthY: 0.3, alpha: 0.01, layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass, eas } = e.state(coordinates, velocities);
+const h = e.krm(1, 0, 0);                                  // Kfactor K + Rfactor R + Mfactor M of that state
+const mesh = shell.mesh([0, 0, -9.81]); // addNode, addElement, setVelocity, solveStatic, step, state
+```
+
+- Strain and stress use the order xx, yy, xy, zz, xz, yz. A layer lists thickness, fibre angle and material from
+  the bottom to the top.
+- Chrono keeps the EAS parameters and their Jacobians between evaluations: the next evaluation starts from
+  them, and `krm` uses the geometry and EAS data of the last `state` call. Call `state` first.
+- Chrono reads `strainD_til(5)` where the zz strain derivative of each column needs `strainD_til(5, ii)`. The
+  port keeps this. It changes results only when the slope vector is not normal to the mid-surface, and then a
+  rigid motion of a damped element gives a small force.
+- `Mesh` solves one linear static step and advances the linearized implicit Euler scheme with dense systems.
+  The generalised gravity force and the applied node forces are included. A fixed node keeps its state.
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
