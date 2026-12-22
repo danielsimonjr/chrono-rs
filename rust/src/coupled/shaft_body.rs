@@ -49,7 +49,7 @@ impl Couplings {
                 Coupling::Rotation { axis, .. } | Coupling::Translation { axis, .. } => {
                     *axis = direction
                 }
-                Coupling::Gearbox { .. } => return false,
+                Coupling::Gearbox { .. } | Coupling::Driveline(_) => return false,
             }
             true
         })
@@ -72,14 +72,19 @@ impl Couplings {
         })
     }
 
-    /// Read a single-shaft coupling. For gearboxes use [Self::gearbox_state].
+    /// Read a single-shaft coupling, or an inner shaft of a driveline motor at the current poses.
+    /// For gearboxes use [Self::gearbox_state].
     pub fn shaft_body_state(
         &self,
         id: usize,
         world: &System,
         train: &Train,
     ) -> Option<ShaftBodyState> {
-        let (shaft, body, axis, point) = match *self.links.get(id)? {
+        let link = match *self.links.get(id)? {
+            Coupling::Driveline(inner) => inner.resolve(world.bodies())?,
+            link => link,
+        };
+        let (shaft, body, axis, point) = match link {
             Coupling::Rotation { shaft, body, axis } => (shaft, body, axis, None),
             Coupling::Translation {
                 shaft,

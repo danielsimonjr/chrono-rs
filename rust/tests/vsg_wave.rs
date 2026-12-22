@@ -1,40 +1,16 @@
 //! Compare the connected mesh and expanded corner buffers to demo_VSG_wave.cpp.
 //! The regression exercises CPU data only and needs no display or VSG runtime.
+#[path = "common/vsg_models.rs"]
+mod vsg_models;
+use vsg_models::{grid, MATERIAL, RAMP};
+
 use chrono_rs::{
-    assets::{Material, VisualModel},
+    assets::VisualModel,
     color::Color,
     math::{Frame, Quat, Vec3},
     surface::TriangleMesh,
 };
 use std::f64::consts::TAU;
-
-const RAMP: [Color; 2] = [Color::new(0.1, 0., 0.9), Color::new(0.8, 0.1, 0.1)];
-const MATERIAL: Material = Material {
-    diffuse: Color::WHITE,
-    opacity: 0.75,
-};
-
-fn grid(n: usize, length: f64) -> TriangleMesh {
-    let spacing = length / (n - 1) as f64;
-    let mut vertices = Vec::new();
-    let mut faces = Vec::new();
-    for j in 0..n {
-        let y = j as f64 * spacing - length / 2.;
-        for i in 0..n {
-            let x = i as f64 * spacing - length / 2.;
-            vertices.push(Vec3::new(
-                x,
-                y,
-                (TAU * x / length).sin() * (TAU * y / length).sin(),
-            ));
-            if i + 1 < n && j + 1 < n {
-                let v = i + n * j;
-                faces.extend([[v, v + 1, v + n + 1], [v, v + n + 1, v + n]]);
-            }
-        }
-    }
-    TriangleMesh::new(vertices, faces).unwrap()
-}
 
 #[test]
 fn wave_matches_chrono_and_resets_exactly() {
@@ -140,12 +116,7 @@ fn edits_preserve_topology_and_reject_collapsed_faces_atomically() {
 // Same grid and color ramp through actual VSG draws in vsg-offscreen.sh.
 #[test]
 fn wave_offscreen_readback() {
-    let mut m = VisualModel::default();
-    let mat = m.add_material(MATERIAL).unwrap();
-    let id = m
-        .add_colored_mesh(grid(51, 10.), mat, vec![Color::WHITE; 51 * 51])
-        .unwrap();
-    m.add_instance(id, Frame::IDENTITY, false).unwrap();
+    let (mut m, id) = vsg_models::wave();
     let mut scene = chrono_rs::assets::vsg::Scene::bind(&m, &[(0, true)]).unwrap();
     let frames = include_str!("vsg-wave-pixels.csv").lines();
     assert_eq!(frames.clone().count(), 8);
@@ -153,11 +124,7 @@ fn wave_offscreen_readback() {
         let mut columns = line.split(',');
         let time = columns.next().unwrap().parse::<f64>().unwrap();
         assert_eq!(columns.next(), Some("1"));
-        if time < 0. {
-            assert!(m.reset_mesh(id))
-        } else {
-            assert!(m.modulate_heights(id, (TAU * (time / 10.)).sin(), [-1., 1.], RAMP))
-        }
+        vsg_models::wave_step(time, &mut m, id);
         assert!(scene.update(&m, Frame::IDENTITY));
         let image = scene.render(32, 16, 5.).unwrap();
         for (i, actual) in image.as_chunks::<4>().0.iter().enumerate() {

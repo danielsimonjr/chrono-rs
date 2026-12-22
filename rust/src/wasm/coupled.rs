@@ -1,7 +1,7 @@
 //! Coupled shaft and rigid-body dynamics for one WebAssembly instance.
-use super::{shafts::TRAIN, WORLD};
+use super::{joint_links::frame, shafts::TRAIN, WORLD};
 use crate::{
-    coupled::{Coupling, Couplings},
+    coupled::{Coupling, Couplings, Guide, Spindle},
     math::Vec3,
 };
 use std::cell::RefCell;
@@ -79,6 +79,78 @@ fn add(link: Coupling) -> i32 {
                 couplings
                     .add(link, world, train)
                     .and_then(|id| i32::try_from(id).ok())
+                    .unwrap_or(-1)
+            })
+        })
+    })
+}
+
+/// ChLinkMotorRotationDriveline (`linear` 0) or ChLinkMotorLinearDriveline (`linear` 1). The frames are world poses (position,
+/// then the unit quaternion w, x, y, z) on bodies A and B. `hold` is 0 free, 1 revolute, 2 cylindrical or 3 Oldham for a
+/// rotation, and 0 free, 1 prismatic or 2 spherical for a translation. (dx, dy, dz) is the axis of the rotational shaft 2 of the
+/// linear motor in frame B. The inertias belong to the two or three new shafts. Returns the first new coupling, or -1. The new
+/// joint, shafts and couplings are the last ones of their lists.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn driveline_motor(
+    linear: u32,
+    a: usize,
+    b: usize,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    aw: f64,
+    aqx: f64,
+    aqy: f64,
+    aqz: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    bw: f64,
+    bqx: f64,
+    bqy: f64,
+    bqz: f64,
+    hold: u32,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    i0: f64,
+    i1: f64,
+    i2: f64,
+) -> i32 {
+    let frames = [
+        frame([ax, ay, az], [aw, aqx, aqy, aqz]),
+        frame([bx, by, bz], [bw, bqx, bqy, bqz]),
+    ];
+    WORLD.with_borrow_mut(|world| {
+        TRAIN.with_borrow_mut(|train| {
+            COUPLINGS.with_borrow_mut(|couplings| {
+                let bodies = [a, b];
+                let motor = match (linear, hold) {
+                    (0, 0..=3) => {
+                        let spindle = [
+                            Spindle::Free,
+                            Spindle::Revolute,
+                            Spindle::Cylindrical,
+                            Spindle::Oldham,
+                        ][hold as usize];
+                        let inertia = [i0, i1];
+                        couplings
+                            .add_rotation_driveline(bodies, frames, spindle, inertia, world, train)
+                    }
+                    (1, 0..=2) => {
+                        let guide =
+                            [Guide::Free, Guide::Prismatic, Guide::Spherical][hold as usize];
+                        let axis = Vec3::new(dx, dy, dz);
+                        let inertia = [i0, i1, i2];
+                        couplings.add_linear_driveline(
+                            bodies, frames, guide, axis, inertia, world, train,
+                        )
+                    }
+                    _ => None,
+                };
+                motor
+                    .and_then(|m| i32::try_from(m.couplings[0]).ok())
                     .unwrap_or(-1)
             })
         })

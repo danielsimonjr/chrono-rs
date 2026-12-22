@@ -117,6 +117,17 @@ impl From<DeviceError> for Error {
     }
 }
 
+impl From<chrono_rs::rays::device::Error> for Error {
+    fn from(error: chrono_rs::rays::device::Error) -> Self {
+        use chrono_rs::rays::device::Error as Rays;
+        match error {
+            Rays::Range(what) | Rays::Size(what) => Self::InvalidInput(what),
+            Rays::Input => Self::InvalidInput("sensor exposure"),
+            Rays::NonFinite => Self::NonFinite,
+        }
+    }
+}
+
 impl From<wgpu::Error> for Error {
     fn from(error: wgpu::Error) -> Self {
         match error {
@@ -134,13 +145,16 @@ pub struct Kernel {
     pub entry: &'static str,
 }
 
+// Empty until the first compilation is complete. Its lock makes other threads wait.
+type Slot = Arc<Mutex<Option<wgpu::ComputePipeline>>>;
+
 /// An open device with its queue and compiled pipelines. Clones share all three.
 #[derive(Clone, Debug)]
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
-    pipelines: Arc<Mutex<HashMap<Kernel, wgpu::ComputePipeline>>>,
+    pipelines: Arc<Mutex<HashMap<Kernel, Slot>>>,
     // The first failure that no error scope covers, such as a device reset.
     fault: Arc<Mutex<Option<Error>>>,
 }
@@ -150,6 +164,11 @@ impl Gpu {
     pub fn new(options: Options) -> Result<Self, Error> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = options.backends;
+        // The Vulkan loader looks up the device of an object name without a lock, and
+        // crashes when another thread opens a device at that time. A debug build names
+        // its objects by default. `WGPU_DEBUG=1` still turns the names on.
+        descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+        descriptor.flags = descriptor.flags.with_env();
         let instance = wgpu::Instance::new(descriptor);
         let adapter = wait(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: match options.adapter {
@@ -256,15 +275,24 @@ impl Gpu {
 
     /// Queue a write that precedes the next submission. The offset is in bytes.
     pub fn write(&self, buffer: &wgpu::Buffer, offset: u64, data: &[f32]) -> Result<(), Error> {
-        self.scope(|| {
-            self.queue
-                .write_buffer(buffer, offset, &f32_to_bytes([data]))
-        })
+        self.write_bytes(buffer, offset, &f32_to_bytes([data]))
+    }
+
+    /// Like [Gpu::write], for any data. The length must be a multiple of 4.
+    pub fn write_bytes(
+        &self,
+        buffer: &wgpu::Buffer,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), Error> {
+        self.scope(|| self.queue.write_buffer(buffer, offset, data))
     }
 
     /// Compile a kernel once per device.
     pub fn pipeline(&self, kernel: Kernel) -> Result<wgpu::ComputePipeline, Error> {
-        if let Some(pipeline) = lock(&self.pipelines).get(&kernel) {
+        let slot = lock(&self.pipelines).entry(kernel).or_default().clone();
+        let mut slot = lock(&slot);
+        if let Some(pipeline) = &*slot {
             return Ok(pipeline.clone());
         }
         let pipeline = self.scope(|| {
@@ -284,7 +312,7 @@ impl Gpu {
                     cache: None,
                 })
         })?;
-        lock(&self.pipelines).insert(kernel, pipeline.clone());
+        *slot = Some(pipeline.clone());
         Ok(pipeline)
     }
 
@@ -338,10 +366,23 @@ impl Gpu {
     /// Wait for all submitted work and return the leading `len` floats of a
     /// buffer with the `MAP_READ` usage.
     pub fn read(&self, buffer: &wgpu::Buffer, len: usize) -> Result<Vec<f32>, Error> {
-        if len == 0 {
-            return Ok(Vec::new());
+        self.map(buffer, 4 * len as u64, f32_from_bytes)
+    }
+
+    /// Like [Self::read] for bytes. The length is a multiple of 4.
+    pub fn read_bytes(&self, buffer: &wgpu::Buffer, len: u64) -> Result<Vec<u8>, Error> {
+        self.map(buffer, len, <[u8]>::to_vec)
+    }
+
+    fn map<T: Default>(
+        &self,
+        buffer: &wgpu::Buffer,
+        size: u64,
+        convert: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, Error> {
+        if size == 0 {
+            return Ok(T::default());
         }
-        let size = 4 * len as u64;
         if size > buffer.size() {
             return Err(Error::InvalidInput("read beyond the end of a buffer"));
         }
@@ -360,12 +401,12 @@ impl Gpu {
             Ok(Err(error)) => return Err(Error::Validation(error.to_string())),
             Err(_) => return Err(Error::Lost("the readback did not complete".into())),
         }
-        let floats = buffer
+        let data = buffer
             .get_mapped_range(..size)
-            .map(|view| f32_from_bytes(&view))
+            .map(|view| convert(&view))
             .map_err(|e| Error::Validation(e.to_string()));
         buffer.unmap();
-        floats
+        data
     }
 
     /// Wait until the queue is empty.

@@ -139,6 +139,29 @@ fn write_string(text: &str, out: &mut String) {
     out.push('"');
 }
 
+/// Read the JSON string token at the start of `text`. Returns the decoded
+/// string and the number of bytes consumed. Shared with the typed reader
+/// of vehicle descriptions.
+pub(crate) fn lex_string(text: &str) -> Option<(String, usize)> {
+    let mut p = Parser {
+        bytes: text.as_bytes(),
+        at: 0,
+    };
+    let value = p.string()?;
+    Some((value, p.at))
+}
+
+/// Length in bytes of the JSON number token at the start of `text`, and
+/// whether it is an integer token (no fraction or exponent).
+pub(crate) fn lex_number(text: &str) -> Option<(usize, bool)> {
+    let mut p = Parser {
+        bytes: text.as_bytes(),
+        at: 0,
+    };
+    let integer = p.number_token()?;
+    Some((p.at, integer))
+}
+
 struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -227,6 +250,19 @@ impl Parser<'_> {
 
     fn number(&mut self) -> Option<Value> {
         let start = self.at;
+        let integer = self.number_token()?;
+        let text = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
+        if integer {
+            if let Ok(i) = text.parse::<i64>() {
+                return Some(Value::Int(i));
+            }
+        }
+        let f: f64 = text.parse().ok()?;
+        f.is_finite().then_some(Value::Float(f))
+    }
+
+    // Consume one RFC 8259 number. True when it has no fraction or exponent.
+    fn number_token(&mut self) -> Option<bool> {
         self.eat(b'-');
         let first = *self.bytes.get(self.at)?;
         let count = self.digits();
@@ -250,14 +286,7 @@ impl Parser<'_> {
                 return None;
             }
         }
-        let text = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
-        if integer {
-            if let Ok(i) = text.parse::<i64>() {
-                return Some(Value::Int(i));
-            }
-        }
-        let f: f64 = text.parse().ok()?;
-        f.is_finite().then_some(Value::Float(f))
+        Some(integer)
     }
 
     fn hex4(&mut self) -> Option<u32> {

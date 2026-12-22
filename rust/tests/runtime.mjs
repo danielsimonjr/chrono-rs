@@ -6,8 +6,10 @@ import { pathToFileURL } from "node:url";
 
 const dir = process.argv[2];
 assert.deepEqual((await readdir(dir)).sort(), [
-    "LICENSE", "chrono-net.mjs", "chrono.mjs", "chrono_rs.wasm", "dem-gpu.mjs", "dem-shader.mjs",
-    "emitter.mjs", "image.mjs", "loads.mjs", "matrix-gpu.mjs", "matrix-shader.mjs",
+    "LICENSE", "chrono-net.mjs", "chrono.mjs", "chrono_rs.wasm", "controls.mjs", "dem-gpu.mjs", "dem-shader.mjs",
+    "emitter.mjs", "image.mjs", "loads.mjs", "matrix-gpu.mjs", "matrix-shader.mjs", "ray-tracer.mjs",
+    "rays-shader.mjs", "render-glsl.mjs", "render-gpu.mjs", "render-shader.mjs", "render.mjs",
+    "sph-gpu.mjs", "sph-shader.mjs",
 ]);
 const notices = await readFile(join(dir, "LICENSE"), "utf8");
 assert.match(notices, /Project Chrono Development Team/);
@@ -41,5 +43,10 @@ assert.equal(emitter.step(0.125).particles[0].mass, 1);
 
 // Loading the optional backend also resolves its shader without requiring an adapter.
 assert.equal(typeof (await load("dem-gpu.mjs")).gpuSolver, "function");
+assert.equal(typeof (await load("sph-gpu.mjs")).gpuSph, "function");
 assert.equal(typeof (await load("matrix-gpu.mjs")).rectangularGpu, "function");
+assert.equal(typeof (await load("ray-tracer.mjs")).rayTracer, "function");
+assert.equal(typeof (await load("render.mjs")).createRenderScene, "function");
+assert.equal(typeof (await load("render-gpu.mjs")).createRenderer, "function");
+assert.equal(typeof (await load("controls.mjs")).createControls, "function");
 console.log("Standalone Wasm runtime passed.");
