@@ -51,6 +51,23 @@ fn antiroll_inertia_matches_cpp() {
             assert!(err <= TOL, "pose {} field {j}: {a} vs {e}", row[0]);
             worst = worst.max(err);
         }
+        // The arms are mirrored about the bar location, so the table has a
+        // zero COM. A frame moved by d in chassis axes sees the COM at -d and
+        // the same inertia about the COM.
+        let d = Vec3::new(0.1, -0.2, 0.3);
+        let moved = bar
+            .inertia_properties(&world, chassis, location + d)
+            .unwrap();
+        assert_eq!(moved.mass, total.mass);
+        assert!((moved.com + d).norm() <= TOL, "{:?}", moved.com);
+        for (a, e) in moved
+            .inertia
+            .iter()
+            .flatten()
+            .zip(total.inertia.iter().flatten())
+        {
+            assert!((a - e).abs() <= TOL, "{a} vs {e}");
+        }
         // Rejections leave nothing to report.
         assert!(bar
             .inertia_properties(&world, chassis, Vec3::X * f64::NAN)

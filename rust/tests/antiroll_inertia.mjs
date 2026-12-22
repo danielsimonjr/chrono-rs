@@ -33,6 +33,14 @@ for (const row of rows) {
         assert.ok(err <= TOL, `pose ${row[0]} field ${k}: ${a} vs ${row[11 + k]}`);
         worst = Math.max(worst, err);
     });
+    // The arms are mirrored about the bar location, so the table has a zero
+    // COM. A frame moved by d in chassis axes sees the COM at -d and the same
+    // inertia about the COM.
+    const d = [0.1, -0.2, 0.3];
+    const moved = world.antirollInertia(bar, chassis, location.map((v, i) => v + d[i]));
+    assert.equal(moved.mass, got.mass);
+    moved.com.forEach((c, i) => assert.ok(Math.abs(c + d[i]) <= TOL, `moved COM ${i}: ${c}`));
+    moved.inertia.flat().forEach((v, i) => assert.ok(Math.abs(v - got.inertia.flat()[i]) <= TOL, `moved inertia ${i}`));
     assert.throws(() => world.antirollInertia(bar, chassis, [NaN, 0, 0]), RangeError);
     assert.throws(() => world.antirollInertia({ ...bar, arms: [bar.arms[0], 999] }, chassis, location), RangeError);
     // A handle past 2^32 wraps in the 32-bit export to another body: rejected.
