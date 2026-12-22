@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Host reference for the simulation units and the subdomain partition of
-# ChSystemDem_impl. No CUDA compiler or device required: the generator copies
+# ChSystemDem_impl. No CUDA compiler or device required: the generator extracts
 # get_max_K, switchToSimUnits, combineMaterialSurface, partitionBD,
 # copyConstSphereDataToDevice, SetParticlePosition and GetParticlePosition
-# from ChSystemDem_impl.cpp, the mesh get_max_K from ChSystemDemMesh_impl.cpp
-# and SDIDTriplet from ChDemHelpers.cuh, and compiles them with g++.
+# from ChSystemDem_impl.cpp, the mesh get_max_K from ChSystemDemMesh_impl.cpp,
+# SDIDTriplet from ChDemHelpers.cuh, the query kernels from ChDemSMC.cuh,
+# materialPropertyCombine from ChDemUtilities.h and CH_PI and CH_4_3 from
+# ChConstants.h, and compiles them with g++.
 # Run: dem-units.sh BUILD OUT   (BUILD is unused; the code needs no library)
 # Rows with kind 0: the inputs of a case, then every derived quantity.
 # Rows with kind 1: case, user position, owner subdomain, local SU position,
@@ -43,8 +45,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <limits>
 #include <stdexcept>
 #include <vector>
-static constexpr double CH_PI = 3.141592653589793238462643383279;
-static constexpr double CH_4_3 = 4.0 / 3.0;
+#include "constants.inc"
 struct int3 { int x, y, z; };
 struct float3 { float x, y, z; };
 struct double3 { double x, y, z; };
@@ -56,12 +57,7 @@ float3 make_float3(float x, float y, float z) { return {x, y, z}; }
 #define TRACK_VECTOR_RESIZE(...)
 struct int64_t3 { int64_t x, y, z; };
 int64_t3 make_longlong3(int64_t x, int64_t y, int64_t z) { return {x, y, z}; }
-inline void materialPropertyCombine(double Y1, double Y2, double nu1, double nu2, double& E_eff, double& G_eff) {
-    double invE = (1 - nu1 * nu1) / Y1 + (1 - nu2 * nu2) / Y2;
-    E_eff = 1. / invE;
-    double invG = 2 * (2 - nu1) * (1 + nu1) / Y1 + 2 * (2 - nu2) * (1 + nu2) / Y2;
-    G_eff = 1. / invG;
-}
+#include "combine.inc"
 struct GranParams {
     float Gamma_n_s2s_SU, Gamma_n_s2w_SU, Gamma_t_s2s_SU, Gamma_t_s2w_SU;
     float K_n_s2s_SU, K_n_s2w_SU, K_t_s2s_SU, K_t_s2w_SU;
@@ -259,6 +255,10 @@ int main() {
     }
 }
 CPP
+grep -E '^static constexpr double CH_(PI|4_3) = ' "$root/src/chrono/utils/ChConstants.h" > "$tmp/constants.inc"
+test "$(wc -l < "$tmp/constants.inc")" -eq 2
+grab 'inline void materialPropertyCombine' "$root/src/chrono_dem/utils/ChDemUtilities.h" > "$tmp/combine.inc"
+test "$(grep -c '^}' "$tmp/combine.inc")" -eq 1
 grab 'inline __host__ __device__ int3 SDIDTriplet' "$helpers" | sed 's/inline __host__ __device__//' | sed 's/ChSystemDem_impl::GranParamsPtr/GranParamsPtr/' > "$tmp/triplet.inc"
 smc=$root/src/chrono_dem/gpu/ChDemSMC.cuh
 for k in elementalZLocalToGlobal elementalZAboveValue elementalXAboveValue; do
