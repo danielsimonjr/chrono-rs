@@ -61,7 +61,8 @@ pub struct ConvexBody {
 }
 
 /// One contact in the order PRIMS writes it. The normal points from the
-/// first shape to the second; a negative depth is a penetration.
+/// first shape to the second, except for a box and a triangle, where it
+/// points from the triangle to the box; a negative depth is a penetration.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PrimsContact {
     pub normal: Vec3,
@@ -78,10 +79,10 @@ pub struct PrimsOptions {
     pub separation: f64,
     /// Curvature radius for edge and corner contacts.
     pub edge_radius: f64,
-    /// Reproduce three defects of the C++ code (see the module tests): the
+    /// Reproduce four defects of the C++ code (see the module tests): the
     /// cap chosen on the second of two parallel disjoint capsules, the length
     /// of the Y separating axis in the box and triangle overlap test, and the
-    /// normal of box contacts whose witness points coincide.
+    /// normal of box and of box and triangle contacts whose points coincide.
     pub compiled_quirks: bool,
 }
 
@@ -1155,7 +1156,11 @@ pub fn box_box(
 }
 
 /// `triangle_box`: box face corners inside the triangle, then the triangle
-/// edges clipped to the box face most parallel to it (up to six contacts).
+/// edges clipped to the box face most parallel to it (up to ten contacts).
+/// Unlike the other routines, the normals point from the triangle to the
+/// box, as in Chrono. A box point and a triangle point that coincide to
+/// within 16 ulps take the triangle normal unless `quirks` is set; Chrono
+/// divides by zero there (ChNarrowphasePRIMS.cpp:1165).
 pub fn triangle_box(
     pos1: Vec3,
     rot1: Quat,
@@ -1244,7 +1249,8 @@ pub fn triangle_box(
             box_point[i2] = clamp(box_point[i2], -h[i2], h[i2]);
             box_point[i3] = clamp(box_point[i3], -h[i3], h[i3]);
             let delta = box_point - tri_point;
-            let dist = pen * length(delta);
+            let len = length(delta);
+            let dist = pen * len;
             if dist > separation {
                 continue;
             }
@@ -1256,8 +1262,19 @@ pub fn triangle_box(
                     added[k] = true;
                 }
             }
+            // Points that coincide to within 16 ulps have no direction;
+            // Chrono divides by the zero distance there.
+            let scale = box_point
+                .norm_inf()
+                .max(tri_point.norm_inf())
+                .max(h.norm_inf());
+            let normal = if !quirks && len <= 16. * f64::EPSILON * scale {
+                nrm2
+            } else {
+                rotate(delta / dist, rot1)
+            };
             out.push(contact(
-                rotate(delta / dist, rot1),
+                normal,
                 rotate(box_point, rot1) + pos1,
                 rotate(tri_point, rot1) + pos1,
                 dist,
@@ -1665,6 +1682,31 @@ mod tests {
         assert!(stacked
             .iter()
             .all(|c| (c.depth + 0.01).abs() < 1e-12 && c.normal.z.abs() == 1.));
+    }
+
+    #[test]
+    fn triangle_in_a_box_face_plane_takes_the_triangle_normal() {
+        // The triangle lies in the plane of the lower box face, z = -0.3, and
+        // covers the corner (0.5, 0.4): its edges along x and y run on that
+        // face, so box and triangle points coincide.
+        let tri = [
+            Vec3::new(0., 0., -0.3),
+            Vec3::new(2., 0., -0.3),
+            Vec3::new(0., 2., -0.3),
+        ];
+        let half = Vec3::new(0.5, 0.4, 0.3);
+        let run = |quirks| triangle_box(Vec3::ZERO, Quat::IDENTITY, half, tri, 0.05, 0.1, quirks);
+        let c = run(false);
+        assert!(!c.is_empty());
+        for k in &c {
+            // Normals of this routine point from the triangle to the box.
+            assert_eq!(k.normal, Vec3::Z, "{k:?}");
+            assert_eq!(k.depth, 0.);
+            assert_eq!(k.point_a, k.point_b);
+        }
+        // Chrono divides the zero difference by its zero length
+        // (ChNarrowphasePRIMS.cpp:1165).
+        assert!(run(true).iter().any(|k| k.normal.x.is_nan()));
     }
 
     #[test]

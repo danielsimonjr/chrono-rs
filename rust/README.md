@@ -2212,9 +2212,11 @@ narrowphase of the multicore collision system on up to 4096 shape pairs.
 Natively, call `collision::prims::prims_collision`. Spheres pair with
 spheres, capsules, cylinders, rounded cylinders, boxes, rounded boxes and
 triangles. Capsules pair with capsules and boxes, and boxes pair with
-boxes and triangles. Box pairs yield up to 24 contacts. Each contact has a
-normal from the first shape to the second, a point on each shape, a signed
-depth (negative for penetration) and an effective curvature radius.
+boxes and triangles. Box pairs yield up to 24 contacts (at most 8 in the
+table). Each contact has a normal from the first shape to the second
+(from the triangle to the box for a box and a triangle, as in Chrono), a
+point on each shape, a signed depth (negative for penetration) and an
+effective curvature radius.
 `separation` reports gaps up to that distance. The multicore system passes
 twice the collision envelope. `edgeRadius`, default 0.1 m, sets the
 curvature at edges and corners. The box and triangle routine
@@ -2223,14 +2225,16 @@ then discards them or falls back to MPR.
 
 The [C++ comparison](tests/collision_prims.rs) replays 1079 pairs in both
 orders with 962 contacts. With `compiledQuirks` it matches every value
-exactly. The default differs from Chrono in three places. For parallel
+exactly. The default differs from Chrono in four places. For parallel
 capsules with disjoint axes, the default uses the nearest cap of the
 second capsule. Chrono indexes that cap by the lateral offset. For a box
 and a triangle, the default normalizes the separating axis
 `[0, 1, 0] × edge` correctly. For two boxes whose witness points coincide
 at exact tangency, the default takes the separating axis as the normal.
-Chrono normalizes the roundoff difference. Each case has a unit test, and
-the table holds rows of the first and third case. The multicore sphere
+Chrono normalizes the roundoff difference. For a box and a triangle whose
+points coincide, the default takes the triangle normal. Chrono divides by
+zero. Each case has a unit test, and the table holds rows of the first and
+third case. The multicore sphere
 and box contacts of `multicore_contact` use these routines.
 
 `collideConvex(module, pairs, {compiledQuirks})` runs the MPR narrowphase
