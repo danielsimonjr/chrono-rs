@@ -149,7 +149,7 @@ test evidence can still have an implementation.
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 4 | 4 | 4 |
-| [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 6 | 6 | 6 |
+| [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 48 | 15 | 15 | 15 |
 | [ChIrrNodeShape.h](ChIrrNodeShape.h.tsv) | 5 | 3 | 3 | 3 |
 | [M113_BrakeShafts.h](M113_BrakeShafts.h.tsv) | 4 | 1 | 1 | 1 |
@@ -181,7 +181,7 @@ test evidence can still have an implementation.
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4651 | 1183 | 1247 | 1189 |
+| **All reviewed declarations** | 4651 | 1179 | 1243 | 1185 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

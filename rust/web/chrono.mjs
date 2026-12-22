@@ -4147,6 +4147,22 @@ function adaptiveFluidStep(advance, maxDt, ...args) {
     return used;
 }
 
+// Parameter block of the boundary kernels: kernel, h, support multiple, minimum distance over h, gravity,
+// equation of state, rest density, speed of sound, base pressure and the periods.
+function boundaryWrite(wasm, p, markers, { start, list }) {
+    const { kernel = "cubic", h, hMultiplier = 2, minDistance = 0.01, gravity = [0, 0, 0], eos = "tait", restDensity, soundSpeed,
+        basePressure = 0, periods = [0, 0, 0] } = p;
+    const codes = [SPH_KERNELS.indexOf(kernel), ["tait", "isothermal"].indexOf(eos)];
+    const n = markers?.length;
+    check(codes.every(c => c >= 0) && Number.isInteger(n) && n > 0 && start?.length === n + 1 && list?.length > 0);
+    const block = [codes[0], h, hMultiplier, minDistance, ...vector(gravity), codes[1], restDensity, soundSpeed, basePressure, ...vector(periods)];
+    const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure, m.viscosity ?? 0, m.code,
+        ...vector(m.tauDiagonal ?? [0, 0, 0]), ...vector(m.tauOffDiagonal ?? [0, 0, 0]), ...vector(m.acceleration ?? [0, 0, 0])]);
+    check(block.length === 14 && [...start, ...list].every(Number.isInteger));
+    writeVectors(wasm, wasm.mesh_values, block, body, start, list);
+    return n;
+}
+
 // Parameter block of the granular (CRM) functions, in the layout of Params::from_values.
 const CRM_RHEOLOGY = ["mu_of_i", "mcc"];
 const CRM_VISCOSITY = ["laminar", "unilateral", "bilateral"];
@@ -4260,6 +4276,26 @@ export async function createSph(source) {
         },
         inverseRotate(q, r) {
             return sample(wasm.sph_inverse_rotate, 3, ...quaternion(q), ...vector(r));
+        },
+        // Boundary kernel support sums (calcKernelSupport_D), [all, identical] per marker.
+        boundarySupport(parameters, markers, neighbors) {
+            const n = boundaryWrite(wasm, parameters, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_boundary_support(n));
+            return Array.from({ length: n }, (_, i) => [out[2 * i], out[2 * i + 1]]);
+        },
+        // State of every marker after the boundary kernel: method "adami" or "holmes", problem
+        // "cfd" or "crm". Fluid markers are returned unchanged.
+        boundaryUpdate(method, problem, parameters, markers, neighbors) {
+            check(["adami", "holmes"].includes(method) && ["cfd", "crm"].includes(problem));
+            const n = boundaryWrite(wasm, parameters, markers, neighbors);
+            const out = geometryResult(wasm, wasm.sph_boundary(n, method === "holmes", problem === "crm"));
+            return Array.from({ length: n }, (_, i) => {
+                const r = out.slice(11 * i, 11 * i + 11);
+                return {
+                    velocity: Array.from(r.slice(0, 3)), density: r[3], pressure: r[4],
+                    tauDiagonal: Array.from(r.slice(5, 8)), tauOffDiagonal: Array.from(r.slice(8, 11)),
+                };
+            });
         },
         // Rates of the granular markers (CrmCalcRHS_D). A marker has position, velocity,
         // density, pressure, viscosity, code (-1 granular, 0 wall, 1 rigid), tauDiagonal,

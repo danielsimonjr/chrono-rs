@@ -9,6 +9,7 @@
 
 use crate::math::Vec3;
 
+pub mod boundary;
 pub mod crm;
 pub mod grid;
 
