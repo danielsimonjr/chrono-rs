@@ -509,6 +509,57 @@ fn a_mirrored_lattice_gives_the_mirrored_bits() {
 // cell there. llvmpipe measured 2.0e-7 m in position and 1.1e-5 in any field
 // at every width; f32 positions in the box frame gave 1.8e-4, 2.5e-3 and
 // 0.20 in any field. The limits leave a factor of four for other adapters.
+// A grain sums its partners in index order, not in the order in which it
+// visits their cells. Each cluster puts three partners of grain c in three
+// cells that c visits in increasing index order (dz = -1, then dz = 0 with
+// dx = +1, then dz = +1); the mirror in Z keeps the indices and reverses the
+// visiting order. Cells are unit cubes for this radius and every position is
+// dyadic, so the mirror splits each position into cells and offsets exactly.
+// A sum in visiting order gives (f2 + f1) + f0 in the mirror, which differs
+// in the last bits from the mirror of (f0 + f1) + f2.
+#[test]
+fn partners_in_reversed_cells_give_the_mirrored_bits() {
+    let Some(gpu) = common::gpu() else { return };
+    let radius = 0.3;
+    let flip = |u: Vec3| v(u.x, u.y, -u.z);
+    let scene = |mirrored: bool| {
+        let (min, max) = (v(-1., -2., -4.), v(24., 2., 4.));
+        let mut d = chrono_rs::dem::Dem::new(radius, 0.5, 2e4, 20., Vec3::ZERO, min, max).unwrap();
+        for k in 0..7 {
+            let t = k as f64 / 128.;
+            let c = v(3. * k as f64 + 0.5, 0.5, 0.5);
+            for offset in [
+                Vec3::ZERO,
+                v(0.0625 + t, 0.125, -0.53125),
+                v(0.5625, -0.09375 + 0.5 * t, 0.0625),
+                v(-0.125, 0.03125, 0.53125 - 0.5 * t),
+            ] {
+                let p = c + offset;
+                let p = if mirrored { flip(p) } else { p };
+                d.add_particle(p, Vec3::ZERO).unwrap();
+            }
+        }
+        d
+    };
+    let (mut a, mut b) = (
+        Dem::new(&gpu, scene(false)).unwrap(),
+        Dem::new(&gpu, scene(true)).unwrap(),
+    );
+    a.run(1. / 4096., 1).unwrap();
+    b.run(1. / 4096., 1).unwrap();
+    let (a, b) = (a.state().unwrap().clone(), b.state().unwrap().clone());
+    // Three contacts per cluster: each partner touches only c.
+    assert_eq!(a.contact_count(), 21);
+    for i in 0..a.particles().len() {
+        let (p, q) = (a.particles()[i], b.particles()[i]);
+        assert_ne!(p.velocity, Vec3::ZERO);
+        // The offsets o and 1 - o of a mirrored position round apart after
+        // a move, so only the velocities, which hold the force sums, mirror
+        // bit for bit.
+        assert_eq!(p.velocity, flip(q.velocity), "grain {i}");
+    }
+}
+
 #[test]
 fn a_wide_box_keeps_the_resolution_of_a_cell() {
     let Some(gpu) = common::gpu() else { return };
