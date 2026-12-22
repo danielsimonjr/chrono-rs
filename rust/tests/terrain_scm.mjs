@@ -217,8 +217,26 @@ console.log(`terrain-scm: ${rows.length} rows, ${nodes} loaded nodes, largest sc
     const boxes = n => [-3, n, ...Array(n).fill([0, 0, 0, 0, 1, 1, 1]).flat()];
     assert.ok(setRaw(boxes(1024)));
     for (const bad of [boxes(1025), [-3, 0], [-3, 2, ...boxes(1).slice(2)], [-3, 1.5, ...boxes(1).slice(2)],
-        [-3, 1, 0, 0, 0, 0, 1, -1, 1], [-3, 1, 2 ** 32, 0, 0, 0, 1, 1, 1]]) {
+        [-3, 1, 0, 0, 0, 0, 1, -1, 1], [-3, 1, 2 ** 32, 0, 0, 0, 1, 1, 1],
+        // Counts and IDs at the 32-bit limit must not wrap a length check.
+        [-3, 4294967295, ...boxes(1).slice(2)], [-3, 1, 4294967295, 0, 0, 0, 1, 1, 1]]) {
         assert.equal(setRaw(bad), 0);
     }
     assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20);
+}
+// setPosition moves the body and refuses a nonfinite position or an unknown
+// body without a change.
+{
+    const world = await createSystem(module);
+    const body = world.addBody({ mass: 1, position: [1, 2, 3] });
+    world.setVelocity(body, [0.5, 0, 0]);
+    world.setPosition(body, [4, 5, 6]);
+    const moved = world.checkpoint();
+    for (const [i, v] of [[body, [NaN, 0, 0]], [body, [0, Infinity, 0]], [body, [0, 0]], [body + 1, [0, 0, 0]],
+        [4294967295, [0, 0, 0]]]) {
+        assert.throws(() => world.setPosition(i, v), RangeError);
+        assert.deepEqual(world.checkpoint(), moved);
+    }
+    const { position, velocity } = world.state(body);
+    assert.deepEqual([...position, ...velocity], [4, 5, 6, 0.5, 0, 0]);
 }
