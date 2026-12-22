@@ -438,8 +438,7 @@ mod tests {
         // Planar triangles join the origin to the edges of a generic
         // bilinear patch. About the origin the triangles carry no flux, so
         // the moments are those of the patch: a direct 8 x 8 Gauss surface
-        // integral, exact for these polynomials, is the reference. The
-        // second-moment integrand has degree 4 in V and needs 3 nodes.
+        // integral, exact for these polynomials, is the reference.
         let p = [
             Vec3::new(0.2, -0.1, 1.0),
             Vec3::new(-0.3, 0.9, 1.3),
