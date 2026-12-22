@@ -6254,6 +6254,53 @@ markers. Wall reactions are excluded. Use a stroke in metres and a positive
 frequency in Hz. The defaults from the wave tank demo are 0.25 s, 0.2 m
 and 1 Hz.
 
+### SPH kernels, equations of state and grid helpers
+
+`createSph` gives the pointwise functions of `SphGeneral.cuh` in 64-bit arithmetic. They need no fluid state.
+A GPU port can compare each kernel against them. The functions follow the operation order of the C++ code,
+including its truncated `INVPI`. The reference values come from the real header, compiled on the host.
+
+```js
+import { createSph } from "./chrono.mjs";
+const sph = await createSph(source);
+const w = sph.kernelValue("wendland", 0.04, 0.05);              // W3h, 1/m^3
+const g = sph.kernelGradient("cubic", [0.02, 0, 0], 0.05);      // GradW3h, 1/m^4
+const p = sph.pressure("tait", 1010, { restDensity: 1000, soundSpeed: 10 });
+const c = sph.ferrariSpeed(1010, 1000, 2);                      // FerrariCi
+const d = sph.distance(a, b, { periods: [5, 0, 0], minDistance: 0.001 });
+const hash = sph.gridHash([7, -1, 2], { size: [6, 5, 4], periodic: [true, false, false] });
+```
+
+Kernels are `quadratic`, `cubic`, `quintic` and `wendland`. Equations are `tait` and `isothermal`.
+`distance` returns the separation `a - b` and the moved marker `b`. A period of zero marks a non-periodic axis.
+`gridCellId` returns `null` outside the grid, where the C++ code prints and returns the cell count.
+An invalid input or a non-finite result throws a `RangeError`.
+
+The granular (CRM) functions of the same object take plain arrays, so a GPU port can check each kernel alone:
+
+```js
+const parameters = { rheology: "mcc", viscosity: "bilateral", kernel: "cubic", d0: 0.02, h: 0.024,
+    markerMass: 13.6e-3, restDensity: 1700, soundSpeed: 40, shearModulus: 7.7e5, bulkModulus: 1.67e6,
+    poisson: 0.3, muS: 0.7, mu2: 0.95, i0: 0.04, diameter: 0.005 };
+// Markers have position, velocity, density, pressure, code (-1 granular, 0 wall, 1 rigid),
+// tauDiagonal, tauOffDiagonal and consolidation [pc, volumetric rate, specific volume].
+// The lists of neighbors start with the marker itself.
+const rates = sph.crmRates(parameters, markers, { start, list });   // CrmCalcRHS_D per marker
+const next = sph.crmStressStep(parameters, { dt: 1e-4, rateDiagonal, rateOffDiagonal, densityRate,
+    tauDiagonal, tauOffDiagonal, density, pressure, consolidation }); // TauEulerStep
+```
+
+`rheology` is `mu_of_i` or `mcc` and `viscosity` is `laminar`, `unilateral` or `bilateral`.
+The upstream code writes some constants as `float` literals in 64-bit code and takes two square roots with `sqrtf`.
+The port keeps those single-precision values. `effectiveViscosity` returns the capped value that the upstream
+comment describes. Pass `{ upstream: true }` for the larger-of-two value that the compiled function returns.
+`boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
+extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
+velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes
+method needs. A boundary marker has the code 0 (wall) or 1 (moving solid) and carries its acceleration.
+Helpers: `strainRate`, `tensorNorm`, `symmetricTensorNorm`, `inertiaNumber`, `frictionCoefficient`,
+`herschelBulkleyStress` and `herschelBulkleyViscosity`.
+
 ### Fluid boundaries and rigid bodies
 
 Use `createCoupledSystem` for stationary walls and moving rigid bodies. The fluid options also set rigid-body gravity. Both systems share a clock and advance together. A failed step leaves both states and the previous reaction loads intact.
