@@ -32,6 +32,7 @@ fn solve(matrix: &mut [[f64; 5]; 4], n: usize) -> Option<()> {
             v[k] = matrix[k][i] / (head - diag);
         }
         matrix[i][i] = diag;
+        #[allow(clippy::needless_range_loop)] // Column index shared by several rows.
         for col in i + 1..=4 {
             let mut value = 0.;
             for k in i..n {

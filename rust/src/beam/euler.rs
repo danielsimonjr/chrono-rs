@@ -245,6 +245,7 @@ pub(super) fn geometric(l: f64, [sy, sz]: [f64; 2]) -> Matrix12 {
     // The transverse planes have equal coefficients. A section twist
     // leaves Kg unchanged and the axial rows are zero. Apply the shear
     // center transform on both sides, including its torsional diagonal.
+    #[allow(clippy::needless_range_loop)] // Column index shared by several rows.
     for j in 0..12 {
         for i in [0, 6] {
             k[i + 3][j] += sy * k[i + 2][j] - sz * k[i + 1][j];
@@ -484,6 +485,7 @@ impl Element {
             }
         }
         if self.options.symmetric_stiffness {
+            #[allow(clippy::needless_range_loop)] // Column index shared by several rows.
             for i in 0..12 {
                 for j in i + 1..12 {
                     tangent[i][j] = tangent[j][i];
