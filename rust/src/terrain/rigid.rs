@@ -100,6 +100,13 @@ impl MeshPatch {
     }
 }
 
+// The pose of a new patch with its rotation normalized once; a rotation that
+// is not finite or has no direction is rejected.
+fn normalized(frame: Frame) -> Option<Frame> {
+    (frame.rotation.is_finite() && frame.rotation.norm() >= f64::MIN_POSITIVE)
+        .then(|| Frame::new(frame.position, frame.rotation))
+}
+
 impl Terrain {
     /// `frame.rotation` must be normalized: [Terrain::add_mesh_patch] and
     /// [Terrain::add_height_map_patch] normalize it, a checkpoint keeps it.
@@ -163,8 +170,7 @@ impl Terrain {
             .map(|v| v.norm_squared())
             .fold(0.0, f64::max)
             .sqrt();
-        let frame = Frame::new(frame.position, frame.rotation);
-        self.push_mesh(frame, surface, radius, sweep, friction)
+        self.push_mesh(normalized(frame)?, surface, radius, sweep, friction)
     }
 
     /// `RigidTerrain::AddPatch(material, position, heightmap_file, length,
@@ -231,8 +237,7 @@ impl Terrain {
         }
         let surface = TriangleMesh::new(vertices, faces).ok()?;
         let radius = Vec3::new(length, width, h_max - h_min).norm() / 2.0;
-        let frame = Frame::new(frame.position, frame.rotation);
-        self.push_mesh(frame, surface, radius, sweep, friction)
+        self.push_mesh(normalized(frame)?, surface, radius, sweep, friction)
     }
 
     /// `RigidTerrain(system, filename)`: the patches of a RigidTerrain JSON
@@ -407,6 +412,19 @@ mod tests {
             Terrain::read(&mut r).filter(|_| r.done())
         };
         assert!(patch(Quat::IDENTITY).is_some());
+        // A zero rotation stays rejected now that the callers normalize.
+        let mut terrain = tilted_patch(0.7);
+        let before = save(&terrain);
+        let mesh = TriangleMesh::new(vec![Vec3::ZERO, Vec3::X, Vec3::Y], vec![[0, 1, 2]]).unwrap();
+        let zero = Frame {
+            position: Vec3::ZERO,
+            rotation: Quat::new(0., 0., 0., 0.),
+        };
+        assert!(terrain.add_mesh_patch(zero, mesh, 0., 0.5).is_none());
+        assert!(terrain
+            .add_height_map_patch(zero, 2, &[0; 4], 1., 1., 0., 1., 0., 0.5)
+            .is_none());
+        assert_eq!(save(&terrain), before);
         for rotation in [Quat::new(2., 0., 0., 0.), Quat::new(0., 0., 0., 0.)] {
             assert!(patch(rotation).is_none());
         }
