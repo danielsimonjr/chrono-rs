@@ -281,7 +281,8 @@ fn shifting(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = first(i) + 1u; k < first(i + 1u); k++) {
         let j = other(k);
         let rhoB = rhoPresMu[j];
-        if (!isFluid(rhoB.w) && !diffusion) {
+        let fluid = isFluid(rhoB.w);
+        if (!fluid && !diffusion) {
             continue;
         }
         let dist = separation(posA, position[j].xyz);
@@ -290,7 +291,7 @@ fn shifting(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
         let d = sqrt(dd);
-        if (xsph) {
+        if (xsph && fluid) {
             deltaV += (velocity[j].xyz - velA) * kernelValue(d) / (0.5 * (rhoA.x + rhoB.x));
         }
         if (ppst) {

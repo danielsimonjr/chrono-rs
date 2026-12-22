@@ -19,10 +19,12 @@
 //! zero there (0 / 1e-7), as in the C++ code.
 //!
 //! `DIFFUSION_XSPH` is documented as the sum of the diffusion and the XSPH
-//! velocities, but the XSPH sum of ShiftingAccumulateNeighborContrib
-//! (SphForceWCSPH.cu:1650) only runs for `XSPH` and `PPST_XSPH`, so the compiled
-//! method adds a zero XSPH term. The documented sum is the default;
-//! [Params::compiled_quirks] gives the compiled result.
+//! velocities (fsi_sph_parameter_selection.md), but the XSPH sum of
+//! ShiftingAccumulateNeighborContrib (SphForceWCSPH.cu:1650) only runs for `XSPH`
+//! and `PPST_XSPH`, so the compiled method adds a zero XSPH term. The documented
+//! sum is the default: the diffusion part reads all neighbors and the XSPH part
+//! the fluid neighbors, as each method does alone. [Params::compiled_quirks]
+//! gives the compiled result.
 
 use super::{crm::Error, grid::periodic_distance, is_fluid, length, Kernel};
 use crate::math::Vec3;
@@ -241,12 +243,14 @@ pub fn velocity(
     let (pos_a, vel_a) = (s.position[index], s.velocity[index]);
     let radius = p.h_multiplier * p.h;
     let consider_bce = p.method.diffusion();
+    let xsph = p.method.xsph() && !(p.compiled_quirks && p.method == Method::DiffusionXsph);
     let mut delta_v = Vec3::ZERO;
     let mut inner = Vec3::ZERO;
     for &j in range.iter().skip(1) {
         let j = j as usize;
         let rho_b = s.rho_pres_mu[j];
-        if !is_fluid(rho_b[3]) && !consider_bce {
+        let fluid = is_fluid(rho_b[3]);
+        if !fluid && !consider_bce {
             continue;
         }
         let (dist3, _) = periodic_distance(pos_a, s.position[j], p.periods, p.eps_min_dis * p.h);
@@ -255,7 +259,7 @@ pub fn velocity(
             continue;
         }
         let d = dd.sqrt();
-        if p.method.xsph() && !(p.compiled_quirks && p.method == Method::DiffusionXsph) {
+        if xsph && fluid {
             let rho_bar = 0.5 * (rho_a[0] + rho_b[0]);
             delta_v += (s.velocity[j] - vel_a) * p.kernel.value(d, p.h) / rho_bar;
         }

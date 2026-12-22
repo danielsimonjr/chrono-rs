@@ -4,17 +4,17 @@
 //! PPST_XSPH, DIFFUSION and DIFFUSION_XSPH (four kernels, a periodic x axis,
 //! limited and unlimited PPST shifts, a marker at rest, a divergence at the
 //! lower taper anchor), and calcRho_kernel with the argument density_reinit 0
-//! and 1. The scene has fluid, wall and solid markers, an isolated fluid marker
-//! and two coincident fluid markers.
+//! and 1. The scene has fluid, wall and solid markers, an isolated fluid marker,
+//! two coincident fluid markers, a ghost and a helper marker.
 //!
 //! Tolerance, declared before the comparison: |value - reference| is at most
-//! 1e-11 max(1, |reference|). The port keeps the operation order of the C++
-//! kernels and the single-precision literals.
+//! 1e-14 max(1, |reference|). The port keeps the operation order of the C++
+//! kernels and the single-precision literals, and calls no function of the
+//! platform except the square root.
 use chrono_rs::{
     math::Vec3,
     sph::{
         crm::Error,
-        grid::periodic_distance,
         shifting::{self, Params, State},
     },
 };
@@ -23,7 +23,7 @@ use chrono_rs::{
 mod replay;
 use replay::{vec3, Replay};
 
-const TOLERANCE: f64 = 1e-11;
+const TOLERANCE: f64 = 1e-14;
 static REPLAY: Replay = Replay::new(TOLERANCE);
 
 fn close(actual: f64, expected: f64, what: &str) {
@@ -48,6 +48,16 @@ impl Case {
             velocity: &self.velocity,
             rho_pres_mu: &self.rho_pres_mu,
         }
+    }
+
+    fn neighbors(&self, h_multiplier: f64) -> (Vec<u32>, Vec<u32>) {
+        let p = self.params.unwrap();
+        replay::neighbors(
+            &self.position,
+            p.periods,
+            p.eps_min_dis * p.h,
+            h_multiplier * p.h,
+        )
     }
 
     fn density(&self, i: usize) -> Result<Option<f64>, Error> {
@@ -87,21 +97,7 @@ fn cases(rows: &[Vec<f64>]) -> Vec<Case> {
         }
     }
     for c in &mut cases {
-        let p = c.params.unwrap();
-        let radius = p.h_multiplier * p.h;
-        let n = c.position.len();
-        for i in 0..n {
-            c.start.push(c.list.len() as u32);
-            c.list.push(i as u32);
-            for j in (0..n).filter(|&j| j != i) {
-                let (d, _) =
-                    periodic_distance(c.position[i], c.position[j], p.periods, p.eps_min_dis * p.h);
-                if d.x * d.x + d.y * d.y + d.z * d.z < radius * radius {
-                    c.list.push(j as u32);
-                }
-            }
-        }
-        c.start.push(c.list.len() as u32);
+        (c.start, c.list) = c.neighbors(c.params.unwrap().h_multiplier);
     }
     cases
 }
@@ -192,19 +188,39 @@ fn diffusion_xsph_adds_the_xsph_velocity_unless_compiled_quirks() {
     let run = |p: &Params, i| {
         shifting::velocity(p, &c.state(), &c.divergence, &c.start, &c.list, i).unwrap()
     };
-    // XSPH of DIFFUSION_XSPH sums over all neighbors, walls included.
-    let all = Params {
-        method: shifting::Method::DiffusionXsph,
-        diffusion_a: 0.,
-        compiled_quirks: false,
-        ..quirks
-    };
+    // The manual defines DIFFUSION_XSPH as the sum of both methods. The bottom layer (0 to 15) has wall
+    // neighbors: they enter the diffusion sum and, as in XSPH and PPST_XSPH, not the velocity average.
     for i in 0..48 {
         let (sum, compiled) = (run(&documented, i), run(&quirks, i));
         assert_eq!(compiled, run(&only(shifting::Method::Diffusion), i));
-        let xsph = run(&all, i);
-        assert!((sum - (xsph + compiled)).norm() <= 1e-15 * (1. + sum.norm()));
+        let xsph = run(&only(shifting::Method::Xsph), i);
+        assert!(
+            (sum - (xsph + compiled)).norm() <= 1e-15,
+            "marker {i}: {sum:?} against {xsph:?} + {compiled:?}"
+        );
         assert_ne!(sum, compiled);
+    }
+}
+
+#[test]
+fn neighbors_outside_the_support_do_not_count() {
+    let rows = replay::rows(include_str!("sph-shifting.csv"));
+    for c in cases(&rows) {
+        let p = Params {
+            h_multiplier: 1.2,
+            ..c.params.unwrap()
+        };
+        let (start, list) = c.neighbors(1.2);
+        assert!(list.len() < c.list.len());
+        let run = |start, list, i| {
+            (
+                shifting::velocity(&p, &c.state(), &c.divergence, start, list, i),
+                shifting::reinitialized_density(&p, &c.state(), start, list, i),
+            )
+        };
+        for i in 0..c.position.len() {
+            assert_eq!(run(&c.start, &c.list, i), run(&start, &list, i));
+        }
     }
 }
 

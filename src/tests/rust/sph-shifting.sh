@@ -63,7 +63,7 @@ int main(int, char** argv) {
     for (int k = 0; k < 4; ++k)
         for (int j = 0; j < 2; ++j) {
             pos.push_back(mR3(4.5 * d0, (j + 1.5) * d0, (k + 0.5) * d0));
-            code.push_back(1);
+            code.push_back(1 + k % 3);
         }
     // An isolated fluid marker and a pair of coincident fluid markers.
     pos.push_back(mR3(1, 1, 1));
@@ -72,6 +72,11 @@ int main(int, char** argv) {
     code.push_back(-1);
     pos.push_back(mR3(0.5, 0.5, 0.5));
     code.push_back(-1);
+    // A ghost and a helper marker inside the fluid: fluid, but not SPH particles.
+    pos.push_back(mR3(2.1 * d0, 1.9 * d0, 2.05 * d0));
+    code.push_back(-2);
+    pos.push_back(mR3(1.05 * d0, 2.1 * d0, 1.1 * d0));
+    code.push_back(-3);
     const int n = int(pos.size());
     std::vector<Real3> vel(n);
     std::vector<Real4> rpm(n);
