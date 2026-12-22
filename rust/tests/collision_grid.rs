@@ -73,11 +73,12 @@ fn check(scene: &Scene, out: &GridOutcome) -> f64 {
         out.origin.y,
         out.origin.z,
     ];
-    let worst = real
-        .iter()
-        .zip(&e[3..9])
-        .map(|(a, b)| (a - b).abs())
-        .fold(0., f64::max);
+    // f64::max drops NaN: compare each value so that NaN fails.
+    let mut worst = 0f64;
+    for (a, b) in real.iter().zip(&e[3..9]) {
+        assert!((a - b).abs() <= TOL, "{a} vs {b}");
+        worst = worst.max((a - b).abs());
+    }
     let pairs: Vec<(usize, usize)> = e[10..]
         .chunks(2)
         .map(|p| (p[0] as usize, p[1] as usize))
