@@ -287,11 +287,13 @@ function pickRaw(env, rng, position) {
         const [via] = rng.pick(STAGERS);
         return { k: "stage", via, spec: textSpec(rng) };
     }
+    if (env.skipMethods.has(e.name)) return null;
     return { k: "raw", name: e.name, src: e.params.map(t => wasmArg(rng, t)).join(", ") };
 }
 // Sweep: one export per iteration. Each parameter takes every hostile value in turn while the others stay benign.
 function sweepList(env, iter) {
     const e = env.order[iter % env.order.length];
+    if (env.skipMethods.has(e.name)) return [];
     const pool = t => t === I32 ? [...BENIGN_INT, ...HOSTILE_INT] : t === I64 ? HOSTILE_BIG : [...BENIGN_FLOAT, ...HOSTILE_FLOAT];
     const base = e.params.map(t => t === I32 ? "1" : t === I64 ? "1n" : "1");
     const list = [];
@@ -376,10 +378,11 @@ function publish(env, text) {
 }
 
 // Run a list of calls on a new instance. Returns null, or {index, signature, kind, frames, detail}.
-async function runList(env, iter, list, { stateCheck = false } = {}, first = null) {
+async function runList(env, iter, list, options = {}, first = null) {
     publish(env, `new instance, scene ${env.scenes[env.sceneIndex(iter)].name}, iteration ${iter}`);
     const inst = first ?? await newInstance(env, iter);
     const { exports } = inst;
+    const stateCheck = options.stateCheck && typeof exports.checkpoint_save === "function";
     const mem = exports.memory;
     const limit = env.memoryBytes;
     const baseline = mem.buffer.byteLength;
@@ -470,7 +473,7 @@ async function worker() {
     env.memoryBytes = d.memoryMb * 2 ** 20;
     env.skipMethods = new Set(d.skip);
     env.resultTypes = new Map(d.exports.map(e => [e.name, e.results[0]]));
-    env.exports = d.exports.filter(e => e.name !== "memory" && !d.skip.includes(e.name));
+    env.exports = d.exports.filter(e => e.name !== "memory");
     if (d.scenes === "tests") {
         const files = (await readdir(d.testsDir)).filter(f => f.endsWith(".mjs") && !d.skipScenes.includes(f) && new RegExp(d.testFilter).test(f)).sort();
         env.scenes = files.map(f => testScene(path.resolve(d.testsDir, f), String(d.seed)));
@@ -537,11 +540,31 @@ function option(args, name, fallback) {
     return i < 0 ? fallback : args[i + 1];
 }
 
+// A module with three planted defects checks the detectors: trap_nan traps on a NaN argument, hang never
+// returns for -1, and grow adds the requested pages. The fuzz must report exactly these three.
+function plantedModule() {
+    const u = (...v) => v;
+    const section = (id, body) => [id, body.length, ...body];
+    const body = code => [code.length, ...code];
+    return new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        ...section(1, u(2, 0x60, 1, 0x7c, 0, 0x60, 1, 0x7f, 0)),
+        ...section(3, u(3, 0, 1, 1)),
+        ...section(5, u(1, 0, 1)),
+        ...section(7, u(4, 6, ...Buffer.from("memory"), 2, 0, 8, ...Buffer.from("trap_nan"), 0, 0, 4, ...Buffer.from("hang"), 0, 1, 4, ...Buffer.from("grow"), 0, 2)),
+        ...section(10, u(3,
+            ...body(u(0, 0x20, 0, 0x20, 0, 0x62, 0x04, 0x40, 0x00, 0x0b, 0x0b)),
+            ...body(u(0, 0x20, 0, 0x41, 0x7f, 0x46, 0x04, 0x40, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b, 0x0b)),
+            ...body(u(0, 0x20, 0, 0x40, 0x00, 0x1a, 0x0b)))),
+    ]);
+}
+
 async function supervisor() {
     const args = process.argv.slice(2);
+    const selftest = args.includes("--selftest");
+    if (selftest) args.unshift("planted", "--modes", "sweep", "--seeds", "1", "--sweep", "3", "--hang-seconds", "2", "--memory-mb", "8");
     const wasmPath = args[0];
     if (!wasmPath || wasmPath.startsWith("--")) { console.error("usage: node boundary_fuzz.mjs <chrono_rs.wasm> [options]"); process.exit(2); }
-    const bytes = await readFile(wasmPath);
+    const bytes = selftest ? plantedModule() : await readFile(wasmPath);
     const exports = parseWasm(bytes);
     const module = await WebAssembly.compile(bytes);
     const seeds = option(args, "seeds", "1,2,3").split(",").map(Number);
@@ -631,6 +654,12 @@ async function supervisor() {
         }
     }
     console.log(`boundary fuzz: ${findings.size} defect${findings.size === 1 ? "" : "s"}`);
+    if (selftest) {
+        const kinds = [...findings.values()].map(f => f.kind).sort().join();
+        const ok = kinds === "hang,memory,trap";
+        console.log(ok ? "selftest: the trap, the hang and the memory growth were found" : `selftest FAILED: found ${kinds || "nothing"}`);
+        process.exit(ok ? 0 : 1);
+    }
     process.exit(findings.size ? 1 : 0);
 }
 
