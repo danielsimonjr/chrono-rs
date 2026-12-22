@@ -573,44 +573,13 @@ impl Joint {
                 }
                 Self::Marker(link)
             }
-            tag @ (13 | 14) => {
-                let bits = if tag == 14 { r.u8()? } else { 63 };
-                if bits > 63 || (tag == 14 && bits == 63) {
-                    return None;
-                }
-                let (a, b) = read_pair(r, bodies)?;
-                let (p1, p2) = (r.vec3()?, r.vec3()?);
-                let mut quat =
-                    || -> Option<Quat> { Some(Quat::new(r.f64()?, r.f64()?, r.f64()?, r.f64()?)) };
-                let (q1, q2) = (quat()?, quat()?);
-                let sequence = sequence_from_code(r.u8()?)?;
-                let mut laws = [MotorFunction::Constant(0.); 6];
-                for law in &mut laws {
-                    let kind = r.u8()?;
-                    let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
-                    *law = MotorFunction::unpack(kind, values)?;
-                }
-                let link = MotionImposedLink {
-                    a,
-                    b,
-                    p1,
-                    q1,
-                    p2,
-                    q2,
-                    position: [laws[0], laws[1], laws[2]],
-                    angles: [laws[3], laws[4], laws[5]],
-                    sequence,
-                    mask: std::array::from_fn(|i| bits & (1 << i) != 0),
-                };
-                if !link.valid() {
-                    return None;
-                }
-                Self::MotionImposed(link)
-            }
+            tag @ (13 | 14) => Self::MotionImposed(read_motion_imposed(tag, r, bodies)?),
             15 => {
-                let Self::MotionImposed(mate) = Self::read(r, bodies)? else {
+                // The mate of a motor is always a masked motion record (tag 14).
+                if r.u8()? != 14 {
                     return None;
-                };
+                }
+                let mate = read_motion_imposed(14, r, bodies)?;
                 let link = super::RotationSpeedLink {
                     mate,
                     speed: r.f64()?,
@@ -685,6 +654,39 @@ impl Joint {
             _ => return None,
         })
     }
+}
+
+/// The motion record of tag 13 (all six rows) or tag 14 (a row mask follows), after its tag. Never re-enters
+/// [Joint::read], so a record nested in another one cannot recurse.
+fn read_motion_imposed(tag: u8, r: &mut Reader<'_>, bodies: &[Body]) -> Option<MotionImposedLink> {
+    let bits = if tag == 14 { r.u8()? } else { 63 };
+    if bits > 63 || (tag == 14 && bits == 63) {
+        return None;
+    }
+    let (a, b) = read_pair(r, bodies)?;
+    let (p1, p2) = (r.vec3()?, r.vec3()?);
+    let mut quat = || -> Option<Quat> { Some(Quat::new(r.f64()?, r.f64()?, r.f64()?, r.f64()?)) };
+    let (q1, q2) = (quat()?, quat()?);
+    let sequence = sequence_from_code(r.u8()?)?;
+    let mut laws = [MotorFunction::Constant(0.); 6];
+    for law in &mut laws {
+        let kind = r.u8()?;
+        let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+        *law = MotorFunction::unpack(kind, values)?;
+    }
+    let link = MotionImposedLink {
+        a,
+        b,
+        p1,
+        q1,
+        p2,
+        q2,
+        position: [laws[0], laws[1], laws[2]],
+        angles: [laws[3], laws[4], laws[5]],
+        sequence,
+        mask: std::array::from_fn(|i| bits & (1 << i) != 0),
+    };
+    link.valid().then_some(link)
 }
 
 #[cfg(test)]

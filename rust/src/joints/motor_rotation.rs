@@ -242,4 +242,33 @@ mod tests {
         let mut reader = Reader::new(&bytes, *b"TEST").unwrap();
         assert_eq!(Joint::read(&mut reader, bodies), None);
     }
+
+    #[test]
+    fn checkpoint_refuses_a_nested_motor_record_without_recursion() {
+        let system = world();
+        // A motor record holds one masked mate record. A run of motor tags must be refused, not read as a chain of
+        // nested motors (each level a stack frame).
+        let mut writer = Writer::new(*b"TEST");
+        for _ in 0..1_000_000 {
+            writer.u8(15).unwrap();
+        }
+        let bytes = writer.finish();
+        let mut reader = Reader::new(&bytes, *b"TEST").unwrap();
+        assert_eq!(Joint::read(&mut reader, system.bodies()), None);
+        // A full mate (tag 13) in place of the masked one is refused too.
+        let mut motor = Joint::rotation_speed(1, 0, frame(), 1.5, 0.25, system.bodies()).unwrap();
+        motor.advance_rotation_speed(0.5);
+        let mut writer = Writer::new(*b"TEST");
+        motor.write(&mut writer).unwrap();
+        let mut bytes = writer.finish();
+        let header = Writer::new(*b"TEST").finish().len() - 4;
+        assert_eq!(bytes[header..header + 2], [15, 14]);
+        bytes[header + 1] = 13;
+        bytes.remove(header + 2);
+        let crc = crate::archive::crc32(&bytes[..bytes.len() - 4]);
+        let at = bytes.len() - 4;
+        bytes[at..].copy_from_slice(&crc.to_le_bytes());
+        let mut reader = Reader::new(&bytes, *b"TEST").unwrap();
+        assert_eq!(Joint::read(&mut reader, system.bodies()), None);
+    }
 }
