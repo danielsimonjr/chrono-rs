@@ -262,7 +262,6 @@ pub struct Model {
     /// By default the value acts in the step that it was set for, as the parser
     /// documents ("applied ... in ChParserMbsYAML::DoStepDynamics").
     pub compiled_quirks: bool,
-    frame: Frame,
     system: System,
     timestep: f64,
     end_time: f64,
@@ -481,7 +480,8 @@ impl Builder<'_> {
             };
             body.fixed = b.fixed;
             if !b.fixed {
-                body.velocity = self.direction(b.lin_vel);
+                // The initial linear velocity is in global axes: the model frame leaves it as written.
+                body.velocity = b.lin_vel;
                 body.angular_velocity = com.rotation.rotate(b.ang_vel);
             }
             self.contact(name, b, &mut body)?;
@@ -696,21 +696,14 @@ impl Builder<'_> {
     ) -> Result<usize, BuildError> {
         let body = self.body_id(part, name, &l.body)?;
         let force = l.kind == LoadKind::Force;
-        let value = if l.local_load {
-            l.value
-        } else {
-            self.direction(l.value)
-        };
-        let point = if l.local_point {
-            l.point
-        } else {
-            self.point(l.point)
-        };
+        // `ChLoadBodyForce` and `ChLoadBodyTorque` take the value and the point of the
+        // file as they are: in body axes, or in global axes, which the model frame does
+        // not change.
         let load = crate::loads::BodyLoad {
             body,
-            vector: value,
+            vector: l.value,
             local: l.local_load,
-            point: force.then_some(point),
+            point: force.then_some(l.point),
             point_local: l.local_point,
             reaction: None,
             modulation,
@@ -932,7 +925,6 @@ impl Model {
             end_time: d.sim.end_time,
             iterations,
             description: d,
-            frame: model_frame,
             system,
         })
     }
@@ -993,8 +985,8 @@ impl Model {
         Some(())
     }
 
-    /// Set the vector of a load controller (`ChLoadController::GetLoad`), in the frame
-    /// that the file chose with `local_load`.
+    /// Set the vector of a load controller (`ChLoadController::GetLoad`), in body axes or
+    /// in global axes as the file chose with `local_load`.
     pub fn set_load(&mut self, controller: &str, value: Vec3) -> Option<()> {
         let c = self.controllers.iter_mut().find(|c| c.name == controller)?;
         if !value.is_finite() {
@@ -1018,11 +1010,8 @@ impl Model {
                 _ => c.value,
             };
             let load = trial.loads.get_mut(c.load)?;
-            load.vector = if c.spec.local_load {
-                value
-            } else {
-                self.frame.rotation.rotate(value)
-            };
+            // `SetForce(load, local_load)`: global axes are not those of the model frame.
+            load.vector = value;
             load.modulation = Modulation::Constant(1.);
         }
         for m in &self.motors {

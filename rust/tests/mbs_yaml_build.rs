@@ -1,8 +1,8 @@
 //! Models of data/yaml/mbs, built from their YAML files and stepped, against the real
 //! ChParserMbsYAML with ChSystem (src/tests/rust/mbs-yaml-build.sh).
 use chrono_rs::{
-    math::Vec3,
-    mbs_yaml::{Model, Part},
+    math::{Frame, Quat, Vec3},
+    mbs_yaml::{description::MbsDescription, Model, Part},
 };
 use std::collections::BTreeMap;
 
@@ -22,14 +22,20 @@ const TOLERANCE: f64 = 2e-11;
 /// the model that this builder makes.
 const VELOCITY_GAPS: [(&str, f64); 2] = [("cylindrical_joint", 5e-11), ("synthetic", 3e-9)];
 
-const WRAPPERS: [&str; 6] = [
+const WRAPPERS: [&str; 7] = [
     "slider_crank_reduced",
     "cylindrical_joint",
     "bushing",
     "inverted_pendulum_load",
     "inverted_pendulum_motor",
     "synthetic",
+    "framed",
 ];
+
+/// The model frame and name prefix of the framed model in the reference.
+fn model_frame() -> Frame {
+    Frame::new(Vec3::new(0.3, -0.2, 0.1), Quat::new(0.5, 0.5, 0.5, 0.5))
+}
 
 fn text(path: &str) -> String {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/");
@@ -53,7 +59,12 @@ pub fn build(name: &str) -> Result<Model, chrono_rs::mbs_yaml::BuildError> {
         .iter()
         .map(|(n, t)| (n.as_str(), t.as_str()))
         .collect();
-    Model::parse(&scene, &catalog)
+    if name != "framed" {
+        return Model::parse(&scene, &catalog);
+    }
+    let read = |file: &str| catalog.get(file).map(|t| (*t).to_owned());
+    let d = MbsDescription::load(&scene, &read, ".", &|f| catalog.contains_key(f))?;
+    Model::build(d, model_frame(), "framed_")
 }
 
 /// The external controllers of the reference: a cart load and a cart motor force.
@@ -66,6 +77,11 @@ fn control(model: &mut Model) {
     {
         model
             .set_load("cart_controller", Vec3::new(10. * (20. * t).sin(), 0., 0.))
+            .unwrap();
+    }
+    if model.controllers.iter().any(|c| c.name == "framed_push") {
+        model
+            .set_load("framed_push", Vec3::new(1. + (20. * t).sin(), 2., -1.))
             .unwrap();
     }
     if model.motor("cart_controller").is_some() {

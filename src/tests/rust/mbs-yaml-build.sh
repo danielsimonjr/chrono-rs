@@ -3,7 +3,8 @@
 # Loads each wrapper rust/tests/mbs-build-*.yaml with the real ChParserMbsYAML,
 # builds the system with CreateSystem and Populate, attaches the external
 # controllers of the inverted pendulum models (load (10 sin 20t, 0, 0) N on the
-# cart, motor force 5 cos 10t N), and steps with ChParserMbsYAML::DoStepDynamics.
+# cart, motor force 5 cos 10t N; load (1 + sin 20t, 2, -1) N on the ball of the
+# framed model, which is placed with a model frame and the prefix "framed_"), and steps with ChParserMbsYAML::DoStepDynamics.
 # Every 20th of 400 steps (1e-4 s each) it writes, for every body in the order of
 # the model file, the rows
 #   model,step,body,time,x,y,z,e0,e1,e2,e3,vx,vy,vz,wx,wy,wz
@@ -43,6 +44,14 @@ class Load : public ChLoadController {
     double t = 0;
 };
 
+// The controller of the framed model: nonzero at the first step.
+class Push : public ChLoadController {
+  public:
+    void Synchronize(double time) override { t = time; }
+    ChVector3d GetLoad() const override { return ChVector3d(1 + std::sin(20 * t), 2, -1); }
+    double t = 0;
+};
+
 class Motor : public ChMotorController {
   public:
     void Synchronize(double time) override { t = time; }
@@ -56,7 +65,11 @@ int main(int argc, char** argv) {
     for (int model = 2; model < argc; model++) {
         ChParserMbsYAML parser(std::string(argv[model]), false);
         auto sys = parser.CreateSystem();
-        parser.Populate(*sys);
+        // The framed model is placed with a model frame and a name prefix.
+        if (parser.GetName() == "Framed")
+            parser.Populate(*sys, ChFramed(ChVector3d(0.3, -0.2, 0.1), ChQuaterniond(0.5, 0.5, 0.5, 0.5)), "framed_");
+        else
+            parser.Populate(*sys);
         // Body names in the order of the model file.
         auto wrapper = std::filesystem::path(argv[model]);
         auto file = YAML::LoadFile((wrapper.parent_path() / YAML::LoadFile(argv[model])["model"].as<std::string>()).string());
@@ -65,6 +78,8 @@ int main(int argc, char** argv) {
             bodies.push_back(parser.FindBodyByName(b["name"].as<std::string>()));
         if (parser.GetName() == "Inverted_pendulum_LOAD")
             parser.AttachLoadController(chrono_types::make_shared<Load>(), "cart_controller", 0);
+        if (parser.GetName() == "Framed")
+            parser.AttachLoadController(chrono_types::make_shared<Push>(), "push", 0);
         if (parser.GetName() == "Inverted_pendulum_MOTOR")
             parser.AttachMotorController(chrono_types::make_shared<Motor>(), "cart_controller", 0);
         for (int step = 0; step <= 400; step++) {
@@ -114,5 +129,6 @@ tests="$root/rust/tests"
 ./reference "$out/mbs-yaml-build.csv" \
     "$tests/mbs-build-slider_crank_reduced.yaml" "$tests/mbs-build-cylindrical_joint.yaml" \
     "$tests/mbs-build-bushing.yaml" "$tests/mbs-build-inverted_pendulum_load.yaml" \
-    "$tests/mbs-build-inverted_pendulum_motor.yaml" "$tests/mbs-build-synthetic.yaml"
+    "$tests/mbs-build-inverted_pendulum_motor.yaml" "$tests/mbs-build-synthetic.yaml" \
+    "$tests/mbs-build-framed.yaml"
 awk -F, 'NF != 17 { exit 1 }' "$out/mbs-yaml-build.csv"
