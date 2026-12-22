@@ -1467,8 +1467,14 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
   `setCompiledQuirks(true)` reproduces that.
 - The C++ `GetMass` crashes without the sled; `masses()` leaves the sled
   out. Tables are limited to 16 MiB of text and 65536 lines.
-- Stepping, contact, the contact material override and collision shapes
-  are not modeled.
+- `step(dt)` runs `DoStepDynamics` in the air: the driver, the motor
+  functions and one step of the bodies, welds and joint motors, with gravity
+  along -z (`setGravity`, `setChassisFixed`). `state()` returns every body.
+  Without a driver 400 steps match the C++ to 1e-11; with the driving tables
+  the first 60 steps do, then the motion departs from the C++ (see
+  `PARITY.md`). An angle motor reaches at most 3 rad.
+- Contact, the contact material override and collision shapes are not
+  modeled.
 
 Native Rust provides `robot::robosimian::RoboSimian`.
 

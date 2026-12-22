@@ -53,7 +53,7 @@ Activate(time, vals)	383	rust/src/robot/robosimian.rs RoboSimian::activate_limb	
 class CH_MODELS_API RoboSimian	411	rust/src/robot/robosimian.rs RoboSimian	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Assembly and driver.
 RoboSimian(contact_method)	414	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — The contact method and system are not modeled.
 RoboSimian(system)	420	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — The contact method and system are not modeled.
-GetSystem()	428	missing: robot dynamics	missing	missing — Stepping is not modeled.
+GetSystem()	428	rust/src/robot/robosimian.rs RoboSimian::system	state()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Bodies and joints of the stepped robot.
 SetMotorActuationMode()	431	rust/src/robot/robosimian.rs RoboSimian::new	wheelMode option	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor kind and angle integration.
 EnableCollision()	436	missing: collision shapes	missing	missing — Collision shapes are not modeled.
 SetFrictionCoefficients()	440	missing: contact materials	missing	missing — Contact is not modeled.
@@ -87,7 +87,7 @@ GetWheelDDContactMaterial()	517	missing: contact materials	missing	missing — C
 GetLinkContactMaterial()	520	missing: contact materials	missing	missing — Contact is not modeled.
 Initialize()	523	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chassis, sled and limbs at the base pose.
 Activate()	526	rust/src/robot/robosimian.rs RoboSimian::activate	activate()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Negated setpoint of one motor.
-DoStepDynamics()	530	rust/src/robot/robosimian.rs RoboSimian::update_actuation	update()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Driver update, angle-mode wheel integration and activations; the system step is not modeled.
+DoStepDynamics()	530	rust/src/robot/robosimian.rs RoboSimian::step	step()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Driver update, activations and one step in the air; the driven replay holds for 60 steps, contact is not modeled.
 Translate()	533	missing: robot dynamics	missing	missing — Body motion is not modeled.
 Output()	536	missing: output files	missing	missing — Output files are not written.
 ReportContacts()	539	missing: contact reporting	missing	missing — Contact is not modeled.

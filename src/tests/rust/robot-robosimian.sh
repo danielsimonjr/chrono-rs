@@ -12,6 +12,12 @@
 #     repeated cycle, STOP forced at step 700): 3, variant (2 SPEED wheels, 3 ANGLE wheels), step, time before
 #     the step, phase index after the step (0 POSE, 1 HOLD, 2 START, 3 CYCLE, 4 STOP), then for each limb FR, RR,
 #     RL, FL and motor joint1..joint8 the setpoint value and its derivative (GetMotorActuations).
+#   kind 4, one row per step of the free robot in the air (no collision, driving tables, ChSolverBB with
+#     ROBOSIMIAN_ITERATIONS iterations, 20000 by default, so that the solve converges; pose 0.25 s, hold 0.05 s,
+#     base at (0.5, -0.25, 1.5) turned 0.5 about Z and 0.1 about Y, step 1 ms): 4, variant (4 driven, 6 without a
+#     driver; SPEED wheels), step, time after the step, chassis REF position xyz and rotation wxyz, chassis COM velocity xyz and
+#     angular velocity xyz, then the four wheel COM positions xyz in LimbID order, then for each limb the eight
+#     motor angles (GetMotorAngle).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -23,6 +29,7 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 yaml=${YAML_CPP_INCLUDE_DIR:-$root/src/chrono_thirdparty/yaml-cpp/include}
 data=$(cygpath -m "$root/data" 2>/dev/null || echo "$root/data")
 cat > "$out/robosimian.cpp" <<'CPP'
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include "chrono/core/ChDataPath.h"
@@ -128,6 +135,40 @@ void Driven(const std::string& out, int variant, ActuationMode mode) {
     }
 }
 
+void Free(const std::string& out, int variant, ActuationMode mode, int iterations, bool driven) {
+    ChSystemNSC sys;
+    sys.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
+    sys.SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
+    sys.GetSolver()->AsIterative()->SetMaxIterations(iterations);
+    RoboSimian robot(&sys, true, false);
+    robot.SetMotorActuationMode(mode);
+    robot.SetOutputDirectory(out, "free" + std::to_string(variant));
+    auto driver = chrono_types::make_shared<ChRobotActuation>(32, GetChronoDataFile("robot/robosimian/actuation/driving_start.txt"),
+                                                              GetChronoDataFile("robot/robosimian/actuation/driving_cycle.txt"),
+                                                              GetChronoDataFile("robot/robosimian/actuation/driving_stop.txt"), true);
+    driver->SetTimeOffsets(0.25, 0.05);
+    if (driven)
+        robot.SetDriver(driver);
+    robot.Initialize(ChCoordsys<>(ChVector3d(0.5, -0.25, 1.5), QuatFromAngleZ(0.5) * QuatFromAngleY(0.1)));
+    robot.EnableCollision(CollisionFlags::NONE);
+    const double dt = 1e-3;
+    for (int step = 0; step < 400; ++step) {
+        robot.DoStepDynamics(dt);
+        auto c = robot.GetChassisBody();
+        std::cout << "4," << variant << ',' << step << ',' << sys.GetChTime();
+        Put(c->GetFrameRefToAbs().GetPos());
+        Put(c->GetFrameRefToAbs().GetRot());
+        Put(c->GetPosDt());
+        Put(c->GetAngVelParent());
+        for (int i = 0; i < 4; ++i)
+            Put(robot.GetWheelBody(static_cast<LimbID>(i))->GetPos());
+        for (int i = 0; i < 4; ++i)
+            for (auto a : robot.GetMotorAngles(static_cast<LimbID>(i)))
+                std::cout << ',' << a;
+        std::cout << '\n';
+    }
+}
+
 int main(int, char** argv) {
     SetChronoDataPath(std::string(argv[1]) + "/");
     const std::string out = argv[2];
@@ -153,6 +194,10 @@ int main(int, char** argv) {
     // shares, so only one ANGLE-mode robot is driven in this process.
     Driven(out, 2, ActuationMode::SPEED);
     Driven(out, 3, ActuationMode::ANGLE);
+    const char* budget = std::getenv("ROBOSIMIAN_ITERATIONS");
+    const int iterations = budget ? std::atoi(budget) : 20000;
+    Free(out, 4, ActuationMode::SPEED, iterations, true);
+    Free(out, 6, ActuationMode::SPEED, iterations, false);
     return 0;
 }
 CPP

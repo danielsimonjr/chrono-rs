@@ -3,7 +3,9 @@
 use chrono_rs::{
     math::{Quat, Vec3},
     robot::{
-        robosimian::{ActuationMode, DriverCallback, JointKind, Limb, RoboSimian, MOTORS},
+        robosimian::{
+            ActuationMode, DriverCallback, JointKind, Limb, RoboSimian, RoboSimianError, MOTORS,
+        },
         Phase, RobotActuation,
     },
 };
@@ -258,4 +260,94 @@ fn callback_records_the_cycle_start() {
     assert_eq!(callback.average_speed(2.5, 2.0), None);
     callback.on_phase_change(Phase::Hold, Phase::Start, 7.0, 5.0);
     assert_eq!(callback.start_x, 1.5);
+}
+
+fn free_values(robot: &RoboSimian) -> Vec<f64> {
+    let bodies = robot.system().bodies();
+    let chassis = &bodies[0];
+    let r = chassis.collision_frame();
+    let mut v = vec![r.position.x, r.position.y, r.position.z];
+    v.extend([r.rotation.w, r.rotation.x, r.rotation.y, r.rotation.z]);
+    v.extend([chassis.velocity.x, chassis.velocity.y, chassis.velocity.z]);
+    let w = chassis.angular_velocity;
+    v.extend([w.x, w.y, w.z]);
+    for limb in Limb::ALL {
+        let p = bodies[robot.wheel_body(limb)].position;
+        v.extend([p.x, p.y, p.z]);
+    }
+    v
+}
+
+// Replays the free flight of variant `variant` for `steps` steps and returns the largest error.
+fn free_flight(variant: f64, driven: bool, steps: usize, tolerance: f64) -> (f64, usize) {
+    let rotation = Quat::from_axis_angle(Vec3::Z, 0.5) * Quat::from_axis_angle(Vec3::Y, 0.1);
+    let mut robot = RoboSimian::new(
+        Vec3::new(0.5, -0.25, 1.5),
+        rotation,
+        true,
+        ActuationMode::Speed,
+    )
+    .unwrap();
+    if driven {
+        let mut driver = RobotActuation::new(MOTORS, Some(START), CYCLE, Some(STOP), true).unwrap();
+        assert!(driver.set_time_offsets(0.25, 0.05));
+        robot.set_driver(driver).unwrap();
+    }
+    let mut worst = 0f64;
+    let rows = rows(4., variant);
+    assert_eq!(rows.len(), 400);
+    for row in &rows[..steps] {
+        robot.step(1e-3).unwrap();
+        assert_eq!(robot.time(), row[3]);
+        for (i, (a, b)) in free_values(&robot).iter().zip(&row[4..]).enumerate() {
+            worst = worst.max((a - b).abs());
+            assert!(
+                (a - b).abs() < tolerance,
+                "variant {variant} step {} value {i}: {a} vs {b}",
+                row[2]
+            );
+        }
+    }
+    (worst, steps)
+}
+
+#[test]
+fn free_robot_in_the_air_matches_the_converged_cpp_motion() {
+    // The C++ BB solve converges to 2e-12 at 20000 iterations; the Rust solve stops at a
+    // velocity violation of 1e-10. Positions, quaternions and velocities.
+    const STEP_TOLERANCE: f64 = 1e-11;
+    // Without a driver the motors hold the design pose while the robot falls and turns.
+    let (still, n) = free_flight(6., false, 400, STEP_TOLERANCE);
+    // With the driving tables the limbs move to the first pose. The replay holds to 1e-11
+    // for the first 60 steps; from there the difference grows about fourfold every five
+    // steps with the joint speeds of the pose phase (1.3e-8 at step 99, 1.2e-7 through
+    // Hold and 1.7e-4 once the wheel speed motors turn in Start).
+    let (driven, m) = free_flight(4., true, 60, STEP_TOLERANCE);
+    println!("free flight: {n} steps without a driver, largest error {still:e}; {m} driven steps, {driven:e}");
+}
+
+#[test]
+fn rejected_step_keeps_the_state() {
+    let mut robot = driven(ActuationMode::Speed);
+    robot.step(1e-3).unwrap();
+    let time = robot.time();
+    let frame = robot.system().bodies()[5].collision_frame();
+    let functions = robot.motor_functions();
+    assert_eq!(robot.step(0.), Err(RoboSimianError::Step));
+    assert_eq!(robot.step(f64::NAN), Err(RoboSimianError::Step));
+    assert!(!robot.set_gravity(Vec3::new(0., f64::INFINITY, 0.)));
+    assert_eq!(
+        (robot.time(), robot.system().bodies()[5].collision_frame()),
+        (time, frame)
+    );
+    assert_eq!(robot.motor_functions(), functions);
+    // An angle motor beyond 3 rad rejects the step and keeps the state.
+    let table = format!("0{}\n1{}\n", " 3.5".repeat(32), " 3.5".repeat(32));
+    let mut far = RoboSimian::new(Vec3::ZERO, Quat::IDENTITY, true, ActuationMode::Speed).unwrap();
+    far.set_driver(RobotActuation::new(MOTORS, None, &table, None, false).unwrap())
+        .unwrap();
+    assert!(far.set_phase(Phase::Hold));
+    let before = far.motor_functions();
+    assert_eq!(far.step(1e-3), Err(RoboSimianError::Actuation));
+    assert_eq!((far.time(), far.motor_functions()), (0., before));
 }

@@ -25,14 +25,29 @@
 //! joint axis (`calcJointFrame`). The first joint of a limb connects the
 //! chassis to `link1`. Units are meters, kilograms, seconds and radians.
 //!
+//! [`RoboSimian::step`] advances the robot in the air: welds are locks,
+//! each motor a revolute lock with a drive row. Without a driver the motion
+//! matches the C++ to 1e-11 over 400 steps of 1 ms. The C++ angle motor
+//! takes its position residual from the last `Update`, after the previous
+//! step, so it holds the previous setpoint while the rate is the backward
+//! difference of the current one; the port feeds the drive that pair. With
+//! the driving tables the replay holds for 60 steps of the pose phase and
+//! then departs (1.3e-8 at step 99): the C++ motor rows are those of
+//! `ChLinkMateGeneric`, and the C++ speed motor corrects the drift of its
+//! integrated angle, which the velocity drive does not. Contact and the
+//! collision shapes are not modeled.
+//!
 //! The C++ `RoboSimian::GetMass` dereferences the sled body without a check,
 //! so a robot without a sled crashes there (`RoboSimian.cpp:650`).
 //! [`RoboSimian::mass`] adds the sled only when it exists.
 
 use super::actuation::{Phase, RobotActuation};
 use super::part::{self, PartState};
+use crate::drive::Drive;
+use crate::joints::{Joint as SystemJoint, Solver};
 use crate::math::{Frame, Quat, Vec3};
 use crate::mbd_matrix::Matrix33;
+use crate::physics::{Nsc, System};
 use crate::setpoint::Setpoint;
 use std::fmt;
 
@@ -112,6 +127,8 @@ pub enum RoboSimianError {
     /// An actuation value or time is not finite, or a driver has the wrong
     /// number of motors.
     Actuation,
+    /// A step is not positive and finite, or the solve failed.
+    Step,
 }
 
 impl fmt::Display for RoboSimianError {
@@ -120,6 +137,7 @@ impl fmt::Display for RoboSimianError {
             RoboSimianError::Pose => f.write_str("the base pose is not finite"),
             RoboSimianError::Assembly => f.write_str("the robot assembly is invalid"),
             RoboSimianError::Actuation => f.write_str("the actuation is invalid"),
+            RoboSimianError::Step => f.write_str("the step failed"),
         }
     }
 }
@@ -333,6 +351,12 @@ const LIMB_MOUNTS: [([f64; 3], [f64; 3]); 4] = [
 #[allow(clippy::approx_constant)]
 const SLED_MOUNT: ([f64; 3], [f64; 3]) = ([0., 0., 0.21], [1.570796, 0., 0.]);
 
+/// Motor index 0 to 7 of a joint name `joint1` to `joint8`.
+fn motor_index(name: &str) -> Option<usize> {
+    let n: usize = name.strip_prefix("joint")?.parse().ok()?;
+    (1..=8).contains(&n).then(|| n - 1)
+}
+
 fn v(p: [f64; 3]) -> Vec3 {
     Vec3::new(p[0], p[1], p[2])
 }
@@ -380,7 +404,30 @@ pub struct RoboSimian {
     // The C++ actuation vector of the driver after the wheel angles were
     // written into it, read by the compiled quirk.
     written: Vec<f64>,
+    system: System,
+    // Index of the drive row of each motor in the system joints.
+    drives: [[usize; 8]; 4],
+    // Each drive as assembled, before any setpoint history.
+    assembled: Vec<Drive>,
+    // True after the first step.
+    stepped: bool,
 }
+
+// State after a driver update, applied only when the whole call succeeds.
+#[derive(Debug)]
+struct Actuated {
+    driver: RobotActuation,
+    change: Option<(Phase, Phase)>,
+    setpoints: [[Setpoint; 8]; 4],
+    angles: [f64; 4],
+    values: Vec<f64>,
+}
+
+/// Largest joint angle in rad that an angle motor reaches, a little below pi
+/// because the motor measures the relative rotation in (-pi, pi].
+pub const MAX_MOTOR_ANGLE: f64 = 3.;
+/// Standard gravity of the `RoboSimian` system, along -Z in m/s^2.
+pub const GRAVITY: f64 = 9.81;
 
 /// Number of motors of a limb: joints 1 to 7 and the wheel motor, joint 8.
 pub const LIMB_MOTORS: usize = 8;
@@ -402,13 +449,14 @@ impl RoboSimian {
         let mut parts = Vec::with_capacity(42);
         let mut names = Vec::with_capacity(42);
         let mut joints = Vec::with_capacity(41);
+        let mut system = System::new(Vec3::new(0., 0., -GRAVITY));
         let mut add = |name: String, data: &LinkMass, reference: Frame| {
             let body =
                 part::centroidal_body(data.mass, v(data.com), v(data.xx), v(data.xy), reference)
                     .ok_or(RoboSimianError::Assembly)?;
             parts.push(part::state(&body));
             names.push(name);
-            Ok::<usize, RoboSimianError>(parts.len() - 1)
+            Ok::<usize, RoboSimianError>(system.add_body(body))
         };
         let chassis = add("chassis_body".into(), &CHASSIS, base)?;
         if has_sled {
@@ -464,12 +512,51 @@ impl RoboSimian {
                 });
             }
         }
+        if !system.set_nsc(Some(Nsc::default())) {
+            return Err(RoboSimianError::Assembly);
+        }
+        system.joint_solver = Solver::BarzilaiBorwein;
+        let mut drives = [[0; 8]; 4];
+        let mut assembled = Vec::with_capacity(32);
+        let mut rows = Vec::with_capacity(80);
+        for joint in &joints {
+            let bodies = system.bodies();
+            let (a, b, frame) = (joint.first, joint.second, joint.frame);
+            let axis = frame.rotation.rotate(Vec3::Z);
+            if joint.kind == JointKind::Lock {
+                rows.push(
+                    SystemJoint::weld_at(a, b, frame.position, bodies)
+                        .ok_or(RoboSimianError::Assembly)?,
+                );
+                continue;
+            }
+            rows.push(
+                SystemJoint::lock_revolute(a, b, frame, bodies).ok_or(RoboSimianError::Assembly)?,
+            );
+            let drive = if joint.kind == JointKind::AngleMotor {
+                Drive::angular_steering(a, b, axis, MAX_MOTOR_ANGLE, bodies)
+            } else {
+                Drive::rotation(a, b, axis, 0., None, bodies)
+            }
+            .ok_or(RoboSimianError::Assembly)?;
+            let (Some(limb), Some(motor)) = (joint.limb, motor_index(joint.name)) else {
+                return Err(RoboSimianError::Assembly);
+            };
+            drives[limb as usize][motor] = rows.len();
+            assembled.push(drive);
+            rows.push(SystemJoint::Drive(drive));
+        }
+        system.joints = rows;
         Ok(RoboSimian {
             has_sled,
             wheel_mode,
             parts,
             names,
             joints,
+            system,
+            drives,
+            assembled,
+            stepped: false,
             setpoints: [[Setpoint::default(); 8]; 4],
             wheel_angles: [0.; 4],
             driver: None,
@@ -477,6 +564,90 @@ impl RoboSimian {
             driven: false,
             written: vec![0.; MOTORS],
         })
+    }
+
+    /// `SetFixed` on the chassis body, as the `is_fixed` argument of the
+    /// constructor does.
+    pub fn set_chassis_fixed(&mut self, fixed: bool) {
+        if let Some(body) = self.system.body_mut(0) {
+            body.fixed = fixed;
+        }
+    }
+
+    /// Gravity of the system in m/s^2, (0, 0, -9.81) by default. Rejects a
+    /// vector that is not finite and changes nothing.
+    pub fn set_gravity(&mut self, gravity: Vec3) -> bool {
+        gravity.is_finite() && {
+            self.system.gravity = gravity;
+            true
+        }
+    }
+
+    /// The rigid-body system of the robot: bodies in creation order, each
+    /// weld as a lock, each motor as a revolute lock with a drive row. The
+    /// solve of the drive rows has no iteration limit, so the converged
+    /// result of the C++ iterative solver is the reference.
+    pub fn system(&self) -> &System {
+        &self.system
+    }
+
+    /// Simulation time in seconds.
+    pub fn time(&self) -> f64 {
+        self.system.time()
+    }
+
+    /// `RoboSimian::DoStepDynamics(step)`: [`Self::update_actuation`] at the
+    /// current time when a driver is attached, then the motor functions on
+    /// the drives, then one step of `step` seconds. An angle motor takes
+    /// the setpoint value as its angle and the backward difference as its
+    /// rate; a speed motor takes the value as its speed. Rejects a step that
+    /// is not positive and finite, an angle beyond [`MAX_MOTOR_ANGLE`] or a
+    /// failed solve, and keeps the state.
+    pub fn step(&mut self, step: f64) -> Result<(), RoboSimianError> {
+        if !(step.is_finite() && step > 0.) {
+            return Err(RoboSimianError::Step);
+        }
+        let next = self.actuate(self.time(), step)?;
+        let setpoints = next.as_ref().map_or(self.setpoints, |n| n.setpoints);
+        let mut system = self.system.clone();
+        for (limb, drives) in self.drives.iter().enumerate() {
+            for (motor, &index) in drives.iter().enumerate() {
+                let [value, rate, _] = setpoints[limb][motor].sample(0.).unwrap_or_default();
+                let mut drive = self.assembled[8 * limb + motor];
+                let accepted = if motor == 7 && self.wheel_mode == ActuationMode::Speed {
+                    drive.set_speed(value)
+                } else {
+                    // ChLinkMotorRotationAngle turns frame 1 by -f about Z, so the
+                    // joint angle is the negated motor function. The residual is the
+                    // one of the last Update, after the previous step, and holds the
+                    // setpoint of that time; the first step updates afresh. The rate
+                    // is the backward difference of the current setpoint. The drive
+                    // takes both from a history of two inputs one step apart.
+                    let held = if self.stepped {
+                        self.setpoints[limb][motor].sample(0.).unwrap_or_default()[0]
+                    } else {
+                        value
+                    };
+                    let input = -held / MAX_MOTOR_ANGLE;
+                    let before = input + rate * step / MAX_MOTOR_ANGLE;
+                    drive.set_steering(before) && {
+                        drive.advance_target(step);
+                        drive.set_steering(input)
+                    }
+                };
+                if !accepted {
+                    return Err(RoboSimianError::Actuation);
+                }
+                system.joints[index] = SystemJoint::Drive(drive);
+            }
+        }
+        system.step(step).map_err(|_| RoboSimianError::Step)?;
+        self.system = system;
+        self.stepped = true;
+        if let Some(next) = next {
+            self.commit(next);
+        }
+        Ok(())
     }
 
     /// `SetDriver`: attaches a driver of [`MOTORS`] motors, eight per limb in
@@ -620,6 +791,16 @@ impl RoboSimian {
         if !(time.is_finite() && step.is_finite() && step > 0.) {
             return Err(RoboSimianError::Actuation);
         }
+        let Some(next) = self.actuate(time, step)? else {
+            return Ok(None);
+        };
+        let change = next.change;
+        self.commit(next);
+        Ok(change)
+    }
+
+    // The driver update of `update_actuation` on a copy of the driver.
+    fn actuate(&self, time: f64, step: f64) -> Result<Option<Actuated>, RoboSimianError> {
         let Some(driver) = self.driver.as_ref() else {
             return Ok(None);
         };
@@ -651,11 +832,20 @@ impl RoboSimian {
                 }
             }
         }
-        self.setpoints = setpoints;
-        self.wheel_angles = angles;
-        self.written = values;
-        self.driver = Some(driver);
-        Ok(change)
+        Ok(Some(Actuated {
+            driver,
+            change,
+            setpoints,
+            angles,
+            values,
+        }))
+    }
+
+    fn commit(&mut self, next: Actuated) {
+        self.setpoints = next.setpoints;
+        self.wheel_angles = next.angles;
+        self.written = next.values;
+        self.driver = Some(next.driver);
     }
 
     /// True when the robot has the sled.

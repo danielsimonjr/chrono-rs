@@ -72,6 +72,34 @@ for (const [variant, wheelMode] of [[2, "speed"], [3, "angle"]]) {
 }
 assert.equal(samples, 166 + 1600);
 
+// Free flight: 400 steps without a driver and the first 60 driven steps (see robot_robosimian.rs).
+const STEP_TOLERANCE = 1e-11;
+for (const [variant, driven, steps] of [[6, false, 400], [4, true, 60]]) {
+    const robot = await createRoboSimian(module, { position: [0.5, -0.25, 1.5], rotation: mul(turn([0, 0, 1], 0.5), turn([0, 1, 0], 0.1)) });
+    if (driven) await robot.setDriver({ start, cycle, stop, pose: 0.25, hold: 0.05 });
+    const wheels = [11, 21, 31, 41];
+    for (const v of select(4, variant).slice(0, steps)) {
+        robot.step(1e-3);
+        const { time, bodies } = robot.state();
+        assert.equal(time, v[3]);
+        const c = bodies[0];
+        near(`free ${variant} step ${v[2]}`, [...c.position, ...c.rotation, ...c.velocity, ...c.angularVelocity,
+            ...wheels.flatMap(i => bodies[i].com)], v.slice(4, 29), STEP_TOLERANCE);
+        samples++;
+    }
+}
+assert.equal(samples, 1766 + 460);
+{
+    // A rejected step keeps the state.
+    const robot = await createRoboSimian(module);
+    robot.step(1e-3);
+    const before = robot.state();
+    assert.throws(() => robot.step(0));
+    assert.throws(() => robot.step(Number.NaN));
+    assert.throws(() => robot.setGravity([0, 0, Number.NaN]));
+    assert.deepEqual(robot.state(), before);
+}
+
 // Rejections keep the state.
 const robot = await createRoboSimian(module, { wheelMode: "angle" });
 assert.throws(() => robot.update(0, 0.01), "no driver");
@@ -109,4 +137,4 @@ await assert.rejects(() => limited.setDriver({ cycle: padded + " " }));
 assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 WebAssembly.instantiate = instantiate;
 console.log(`RoboSimian: ${samples} samples, largest error ${assemblyWorst.toExponential(2)} (assembly), ` +
-    `${worst.toExponential(2)} (driver), memory ${memory.buffer.byteLength >> 20} MiB`);
+    `${worst.toExponential(2)} (driver and free flight), memory ${memory.buffer.byteLength >> 20} MiB`);

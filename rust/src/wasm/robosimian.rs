@@ -203,3 +203,51 @@ pub extern "C" fn robosimian_update(time: f64, step: f64) -> usize {
 pub extern "C" fn robosimian_motors() -> usize {
     with_robot(|robot| Some(output(robot.motor_functions().into_iter().flatten()))).unwrap_or(0)
 }
+
+/// `DoStepDynamics(step)`: the driver update, the motor functions and one
+/// step of the robot system.
+#[no_mangle]
+pub extern "C" fn robosimian_step(step: f64) -> bool {
+    with_robot(|robot| robot.step(step).ok()).is_some()
+}
+
+/// `SetFixed` on the chassis.
+#[no_mangle]
+pub extern "C" fn robosimian_fixed(fixed: bool) -> bool {
+    with_robot(|robot| {
+        robot.set_chassis_fixed(fixed);
+        Some(())
+    })
+    .is_some()
+}
+
+/// Gravity of the robot system in m/s^2.
+#[no_mangle]
+pub extern "C" fn robosimian_gravity(x: f64, y: f64, z: f64) -> bool {
+    with_robot(|robot| robot.set_gravity(Vec3::new(x, y, z)).then_some(())).is_some()
+}
+
+/// Time, then per body the reference position and rotation, the center of
+/// mass, its velocity and the angular velocity in world axes (16 values).
+#[no_mangle]
+pub extern "C" fn robosimian_state() -> usize {
+    with_robot(|robot| {
+        let bodies = robot.system().bodies();
+        Some(output([robot.time()].into_iter().chain(
+            bodies.iter().flat_map(|b| {
+                let r = b.collision_frame();
+                let (p, q, c, v, w) = (
+                    r.position,
+                    r.rotation,
+                    b.position,
+                    b.velocity,
+                    b.angular_velocity,
+                );
+                [
+                    p.x, p.y, p.z, q.w, q.x, q.y, q.z, c.x, c.y, c.z, v.x, v.y, v.z, w.x, w.y, w.z,
+                ]
+            }),
+        )))
+    })
+    .unwrap_or(0)
+}

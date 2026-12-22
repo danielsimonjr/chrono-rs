@@ -14505,6 +14505,29 @@ export async function createRoboSimian(source, options = {}) {
         motors() {
             return functions(geometryResult(wasm, wasm.robosimian_motors()));
         },
+        // DoStepDynamics: driver update, motor functions and one step of `step` s of the robot system.
+        step(step) {
+            check(Number.isFinite(step) && step > 0 && wasm.robosimian_step(step));
+        },
+        setChassisFixed(on) {
+            check(typeof on === "boolean" && wasm.robosimian_fixed(on));
+        },
+        setGravity(g) {
+            check(g?.length === 3 && wasm.robosimian_gravity(...vector(g)));
+        },
+        // Time and, per body, reference position and rotation, center of mass, its velocity and angular velocity.
+        state() {
+            const r = geometryResult(wasm, wasm.robosimian_state());
+            check((r.length - 1) % 16 === 0);
+            return {
+                time: r[0],
+                bodies: Array.from({ length: (r.length - 1) / 16 }, (_, i) => {
+                    const b = r.subarray(1 + 16 * i, 17 + 16 * i);
+                    return { position: Array.from(b.slice(0, 3)), rotation: Array.from(b.slice(3, 7)), com: Array.from(b.slice(7, 10)),
+                        velocity: Array.from(b.slice(10, 13)), angularVelocity: Array.from(b.slice(13, 16)) };
+                }),
+            };
+        },
         // Driver Update at `time` (the time before a step of `step` s) and the limb activations.
         update(time, step) {
             check(Number.isFinite(time) && Number.isFinite(step) && step > 0);
