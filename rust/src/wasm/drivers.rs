@@ -17,6 +17,7 @@ use crate::{
 use std::cell::RefCell;
 
 thread_local! {
+    static SPEED: RefCell<Option<AdaptiveSpeedController>> = const { RefCell::new(None) };
     static ACC: RefCell<Option<AccDriver>> = const { RefCell::new(None) };
     static AI: RefCell<Option<AiDriver>> = const { RefCell::new(None) };
     static HUMAN: RefCell<Option<HumanDriver>> = const { RefCell::new(None) };
@@ -43,6 +44,60 @@ fn feedback(v: &mut Vec<f64>, out: DriverFeedback) {
     if let Some(s) = out.tracking {
         tracking(v, s);
     }
+}
+
+/// Make the adaptive speed controller from the three gains, or from the JSON
+/// text of its file constructor when `json` is set.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_init(kp: f64, ki: f64, kd: f64, json: bool) -> bool {
+    let controller = if json {
+        INPUT.with_borrow(|bytes| {
+            std::str::from_utf8(bytes)
+                .ok()
+                .and_then(AdaptiveSpeedController::from_json)
+        })
+    } else {
+        AdaptiveSpeedController::new([kp, ki, kd])
+    };
+    let ok = controller.is_some();
+    if ok {
+        SPEED.set(controller);
+    }
+    ok
+}
+
+/// DATA holds the reference frame: position, quaternion and world velocity.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_reset() -> bool {
+    DATA.with_borrow(|v| {
+        let Some(frame) = moving(v) else {
+            return false;
+        };
+        SPEED.with_borrow_mut(|c| c.as_mut().is_some_and(|c| c.reset(&frame).is_some()))
+    })
+}
+
+/// Leave the controller output and the forward speed in DATA.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_advance(
+    target_speed: f64,
+    time_gap: f64,
+    min_distance: f64,
+    distance: f64,
+    dt: f64,
+) -> usize {
+    DATA.with_borrow_mut(|v| {
+        let frame = moving(v)?;
+        let (output, speed) = SPEED.with_borrow_mut(|c| {
+            let c = c.as_mut()?;
+            let output = c.advance(&frame, target_speed, time_gap, min_distance, distance, dt)?;
+            Some((output, c.current_speed()))
+        })?;
+        v.clear();
+        v.extend([output, speed]);
+        Some(v.len())
+    })
+    .unwrap_or(0)
 }
 
 /// Take the PID path steering made by `path_steering_init`, plus the speed
@@ -119,6 +174,51 @@ pub extern "C" fn ai_driver_init(kp: f64, ki: f64, kd: f64) -> bool {
         AI.set(driver);
     }
     ok
+}
+
+/// Make the driver from the text of an `AIDriver` file. Its steering map
+/// then serves `ai_driver_synchronize_mapped`.
+#[no_mangle]
+pub extern "C" fn ai_driver_init_json() -> bool {
+    let driver = INPUT.with_borrow(|bytes| {
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(AiDriver::from_json)
+    });
+    let ok = driver.is_some();
+    if ok {
+        AI.set(driver);
+    }
+    ok
+}
+
+/// Speed PID gains and the throttle threshold of the AI driver.
+#[no_mangle]
+pub extern "C" fn ai_driver_configure(kp: f64, ki: f64, kd: f64, threshold: f64) -> bool {
+    AI.with_borrow_mut(|d| {
+        d.as_mut().is_some_and(|d| {
+            d.set_speed_controller_gains(kp, ki, kd) && d.set_throttle_threshold(threshold)
+        })
+    })
+}
+
+/// Like `ai_driver_synchronize`, with the steering from the driver's map.
+#[no_mangle]
+pub extern "C" fn ai_driver_synchronize_mapped(
+    time: f64,
+    long_acc: f64,
+    front: f64,
+    rear: f64,
+) -> bool {
+    AI.with_borrow_mut(|d| {
+        d.as_mut().is_some_and(|d| {
+            let Some(steering) = d.steering_for(front) else {
+                return false;
+            };
+            d.synchronize(time, long_acc, front, rear, |_, _| steering)
+                .is_some()
+        })
+    })
 }
 
 /// The steering input replaces the virtual `CalculateSteering` of the C++ class.

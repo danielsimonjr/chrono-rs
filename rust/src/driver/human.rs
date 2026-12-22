@@ -242,8 +242,9 @@ impl HumanDriver {
     }
 
     /// One step of `step` seconds. `speed` is the chassis speed in m/s and
-    /// `acceleration` the world acceleration of the chassis origin. A rejected
-    /// sample leaves the driver unchanged.
+    /// `acceleration` the world acceleration of the chassis origin. The lateral
+    /// acceleration that the statistics filter is its component along the chassis
+    /// Y axis. A rejected sample leaves the driver unchanged.
     pub fn advance(
         &mut self,
         chassis: Frame,
@@ -270,7 +271,15 @@ impl HumanDriver {
         };
         let u = speed;
         let distance = statistics.distance.filter(u);
-        let acc = statistics.acceleration.filter(acceleration.y);
+        // ChChassis::GetPointAcceleration gives the acceleration in chassis axes: the lateral
+        // acceleration is its component along the chassis Y axis, not along world Y.
+        let lateral = chassis
+            .rotation
+            .normalized()
+            .conjugate()
+            .rotate(acceleration)
+            .y;
+        let acc = statistics.acceleration.filter(lateral);
         if !(distance.is_finite() && acc.is_finite()) {
             return None;
         }

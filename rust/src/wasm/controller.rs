@@ -63,6 +63,20 @@ pub extern "C" fn path_steering_init(
     true
 }
 
+/// Like `path_steering_init`, with the gains and the look-ahead distance from
+/// the file text that precedes the path text, separated by a NUL byte.
+#[no_mangle]
+pub extern "C" fn path_steering_init_json(closed: bool, rear: bool) -> bool {
+    let Some(controller) = INPUT.with_borrow(|bytes| {
+        let (json, path) = std::str::from_utf8(bytes).ok()?.split_once('\0')?;
+        PathSteering::from_json(json, BezierCurve::parse(path, closed)?, rear)
+    }) else {
+        return false;
+    };
+    STEERING.with(|state| state.replace(Some(controller)));
+    true
+}
+
 #[no_mangle]
 pub extern "C" fn path_steering_segment() -> i32 {
     STEERING.with_borrow(|state| state.as_ref().map_or(-1, |s| s.tracked_segment() as i32))

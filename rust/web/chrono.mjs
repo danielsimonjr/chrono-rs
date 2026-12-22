@@ -12935,11 +12935,15 @@ export async function createLinkLimit(source) {
 // ChPathSteeringControllerPID on a Chrono 3-column or 9-column Bezier path.
 export async function createPathSteering(source, path, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options) &&
-        Object.keys(options).every(k => ["closed", "rear", "lookahead", "gains"].includes(k)));
-    const { closed = false, rear = false, lookahead = 5, gains = [0.5, 0, 0] } = options;
+        Object.keys(options).every(k => ["closed", "rear", "lookahead", "gains", "json"].includes(k)));
+    const { closed = false, rear = false, lookahead = 5, gains = [0.5, 0, 0], json } = options;
     check(typeof closed === "boolean" && typeof rear === "boolean" && Number.isFinite(lookahead));
-    const wasm = await geometryInput(source, path);
-    check(wasm.path_steering_init && wasm.path_steering_init(closed, rear, lookahead, ...vector(gains)));
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    // `json` is the text of a steering controller file: it replaces `gains` and `lookahead`.
+    const wasm = await geometryInput(source, json === undefined ? path : `${json}\0${path}`);
+    check(json === undefined
+        ? wasm.path_steering_init && wasm.path_steering_init(closed, rear, lookahead, ...vector(gains))
+        : wasm.path_steering_init_json && wasm.path_steering_init_json(closed, rear));
     const writePose = pose => writeVectors(wasm, wasm.mesh_values, packArmPose(pose));
     return {
         trackedSegment() {
@@ -16737,18 +16741,48 @@ function drivingResult(d) {
     };
 }
 
+// ChAdaptiveSpeedController: PID on the speed that the distance to the vehicle ahead allows.
+// `json` is the text of a speed-controller file; otherwise `gains` are [Kp, Ki, Kd].
+// `advance` returns the unclamped output (-1 below the minimum distance) and the forward speed.
+export async function createAdaptiveSpeedController(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["gains", "json"].includes(k)));
+    const { gains = [0, 0, 0], json } = options;
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
+    check(wasm.adaptive_speed_init && wasm.adaptive_speed_init(...vector(gains), json !== undefined));
+    return {
+        reset(frame) {
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            check(wasm.adaptive_speed_reset());
+        },
+        advance(frame, { targetSpeed, followingTime, minDistance, distance }, dt) {
+            check([targetSpeed, followingTime, minDistance, distance, dt].every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            const n = wasm.adaptive_speed_advance(targetSpeed, followingTime, minDistance, distance, dt);
+            check(n === 2);
+            const [output, speed] = geometryResult(wasm, n);
+            return { output, speed };
+        },
+    };
+}
+
 // ChPathFollowerACCDriver: PID path steering plus cruise control that keeps a
 // time gap. Distances are in metres, the time gap in seconds.
 export async function createAccDriver(source, path, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options) &&
-        Object.keys(options).every(k => ["closed", "rear", "lookahead", "steeringGains", "speedGains",
+        Object.keys(options).every(k => ["closed", "rear", "lookahead", "steeringGains", "steeringJson", "speedGains",
             "targetSpeed", "followingTime", "minDistance", "distance"].includes(k)));
-    const { closed = false, rear = false, lookahead = 5, steeringGains = [0.5, 0, 0], speedGains = [0.4, 0, 0],
+    const { closed = false, rear = false, lookahead = 5, steeringGains = [0.5, 0, 0], steeringJson, speedGains = [0.4, 0, 0],
         targetSpeed, followingTime, minDistance, distance } = options;
     check(typeof closed === "boolean" && typeof rear === "boolean");
     check([lookahead, targetSpeed, followingTime, minDistance, distance].every(Number.isFinite));
-    const wasm = await geometryInput(source, path);
-    check(wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains)));
+    check(steeringJson === undefined || (typeof steeringJson === "string" && steeringJson.length > 0 && !steeringJson.includes("\0")));
+    // `steeringJson` is the text of a PID steering file: it replaces `steeringGains` and `lookahead`.
+    const wasm = await geometryInput(source, steeringJson === undefined ? path : `${steeringJson}\0${path}`);
+    check(steeringJson === undefined
+        ? wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains))
+        : wasm.path_steering_init_json(closed, rear));
     check(wasm.acc_driver_init && wasm.acc_driver_init(targetSpeed, followingTime, minDistance, distance, ...vector(speedGains)));
     return {
         set({ targetSpeed: t = targetSpeed, followingTime: g = followingTime, minDistance: m = minDistance, distance: d = distance }) {
@@ -16768,13 +16802,31 @@ export async function createAccDriver(source, path, options = {}) {
 
 // ChAIDriver: pedals follow a commanded longitudinal acceleration. The caller
 // supplies the steering that CalculateSteering would return.
+// `gains` are [Kp, Ki, Kd]. `{ json }` reads the text of an AIDriver file instead (gains,
+// throttle threshold and steering map); `synchronize` then takes the steering from the map when
+// its last argument is left out.
 export async function createAiDriver(source, gains = [0, 0, 0]) {
-    const wasm = await instantiate(source);
-    check(wasm.ai_driver_init && wasm.ai_driver_init(...vector(gains)));
+    const json = gains?.json;
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
+    if (json === undefined) {
+        check(wasm.ai_driver_init && wasm.ai_driver_init(...vector(gains)));
+    } else {
+        check(wasm.ai_driver_init_json && wasm.ai_driver_init_json());
+    }
     return {
         synchronize(time, longAcc, frontAngle, rearAngle, steering) {
+            if (steering === undefined) {
+                check(json !== undefined && [time, longAcc, frontAngle, rearAngle].every(Number.isFinite));
+                check(wasm.ai_driver_synchronize_mapped(time, longAcc, frontAngle, rearAngle));
+                return;
+            }
             check([time, longAcc, frontAngle, rearAngle, steering].every(Number.isFinite));
             check(wasm.ai_driver_synchronize(time, longAcc, frontAngle, rearAngle, steering));
+        },
+        // Replace the speed PID gains [Kp, Ki, Kd] and the throttle threshold (SetThresholdThrottle).
+        configure(newGains, threshold) {
+            check(Number.isFinite(threshold) && wasm.ai_driver_configure(...vector(newGains), threshold));
         },
         reset() { check(wasm.ai_driver_reset()); },
         advance(frame, dt) {

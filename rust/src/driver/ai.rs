@@ -2,7 +2,7 @@
 //! from the wheel angles that an autonomy stack reports.
 
 use super::{DriverInputs, Pid};
-use crate::{kinematics::MovingFrame, math::Vec3};
+use crate::{functions::Interpolator, kinematics::MovingFrame, math::Vec3, vehicle_json::Object};
 
 /// Longitudinal acceleration in m/s², wheel angles in radians, speeds in m/s
 /// and times in seconds.
@@ -23,6 +23,7 @@ pub struct AiDriver {
     throttle: f64,
     brake: f64,
     throttle_threshold: f64,
+    steering_map: Option<Interpolator>,
 }
 
 impl AiDriver {
@@ -38,7 +39,46 @@ impl AiDriver {
             throttle: 0.,
             brake: 0.,
             throttle_threshold: 0.2,
+            steering_map: None,
         })
+    }
+
+    /// Read the file of `AIDriver`: `Speed Controller` (`Kp`, `Ki`, `Kd`,
+    /// `Threshold Throttle`) and the `Steering Map` from front wheel angle
+    /// in radians to steering input. The map is piecewise linear and holds its
+    /// end values outside the table, like a `ChFunctionInterp` without
+    /// extrapolation.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let root = Object::parse_tabulated(text)?;
+        let speed = root.object("Speed Controller")?;
+        let mut driver = Self::new([
+            speed.number("Kp")?,
+            speed.number("Ki")?,
+            speed.number("Kd")?,
+        ])?;
+        if !driver.set_throttle_threshold(speed.number("Threshold Throttle")?) {
+            return None;
+        }
+        let points: Vec<(f64, f64)> = match root.pairs("Steering Map") {
+            Some(pairs) => pairs.iter().map(|p| (p[0], p[1])).collect(),
+            None => root
+                .table("Steering Map")?
+                .iter()
+                .map(|row| match row.as_slice() {
+                    [angle, value] => Some((*angle, *value)),
+                    _ => None,
+                })
+                .collect::<Option<_>>()?,
+        };
+        driver.steering_map = Some(Interpolator::new(points, false)?);
+        Some(driver)
+    }
+
+    /// Steering input that the steering map gives for a front wheel angle, or
+    /// `None` for a driver that has no map.
+    pub fn steering_for(&self, front_axle_angle: f64) -> Option<f64> {
+        let value = self.steering_map.as_ref()?.value_slope(front_axle_angle).0;
+        value.is_finite().then_some(value)
     }
 
     pub fn set_speed_controller_gains(&mut self, kp: f64, ki: f64, kd: f64) -> bool {
