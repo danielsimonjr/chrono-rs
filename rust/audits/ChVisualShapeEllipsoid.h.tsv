@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeEllipsoid	25	rust/src/render/model.rs Shape::Ellipsoid	createRenderScene.shape ellipsoid	rust/tests/render_scene.rs — Sphere buffer scaled by the semiaxes. Also rust/src/exchange_povray.rs Geometry::Ellipsoid.
+ChVisualShapeEllipsoid()	27	missing	missing	missing — No empty ellipsoid.
+ChVisualShapeEllipsoid(double axis_x, double axis_y, double axis_z)	28	rust/src/render/model.rs Shape::Ellipsoid	createRenderScene.shape ellipsoid	rust/tests/render_scene.rs — Takes semiaxes. The C++ constructor halves full axes.
+ChVisualShapeEllipsoid(const ChVector3d& axes)	29	rust/src/render/model.rs Shape::Ellipsoid	createRenderScene.shape ellipsoid	rust/tests/render_scene.rs — Takes semiaxes. The C++ constructor halves full axes.
+ChVisualShapeEllipsoid(const ChEllipsoid& ellipsoid)	30	missing	missing	missing — No geometry object argument.
+~ChVisualShapeEllipsoid()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	35	missing	missing	missing — No geometry object.
+GetSemiaxes	38	rust/src/render/model.rs Shape::Ellipsoid	missing	rust/tests/render_scene.rs — Variant value.
+GetAxes	41	missing	missing	missing — Full axes are not stored.
+GetBoundingBox	44	missing	missing	missing — No shape bounds getter.
+ArchiveOut	47	missing	missing	missing — Visual asset serialization.
+ArchiveIn	50	missing	missing	missing — Visual asset deserialization.

@@ -11,12 +11,33 @@ test evidence can still have an implementation.
 
 | Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence |
 | --- | ---: | ---: | ---: | ---: |
+| [ChCamera.h](ChCamera.h.tsv) | 20 | 9 | 14 | 9 |
+| [ChColor.h](ChColor.h.tsv) | 14 | 0 | 12 | 3 |
+| [ChColormap.h](ChColormap.h.tsv) | 13 | 6 | 8 | 6 |
 | [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 7 | 7 | 7 |
+| [ChTexture.h](ChTexture.h.tsv) | 14 | 4 | 4 | 4 |
+| [ChVisualBSDFType.h](ChVisualBSDFType.h.tsv) | 12 | 7 | 7 | 7 |
+| [ChVisualMaterial.h](ChVisualMaterial.h.tsv) | 72 | 22 | 44 | 28 |
+| [ChVisualModel.h](ChVisualModel.h.tsv) | 30 | 14 | 14 | 14 |
+| [ChVisualShape.h](ChVisualShape.h.tsv) | 26 | 10 | 11 | 12 |
+| [ChVisualShapeBarrel.h](ChVisualShapeBarrel.h.tsv) | 17 | 5 | 10 | 5 |
+| [ChVisualShapeBox.h](ChVisualShapeBox.h.tsv) | 12 | 7 | 8 | 7 |
+| [ChVisualShapeCapsule.h](ChVisualShapeCapsule.h.tsv) | 12 | 8 | 10 | 8 |
+| [ChVisualShapeCone.h](ChVisualShapeCone.h.tsv) | 11 | 7 | 9 | 7 |
+| [ChVisualShapeCylinder.h](ChVisualShapeCylinder.h.tsv) | 11 | 7 | 9 | 7 |
+| [ChVisualShapeEllipsoid.h](ChVisualShapeEllipsoid.h.tsv) | 12 | 8 | 9 | 8 |
 | [ChVisualShapeFEA.h](ChVisualShapeFEA.h.tsv) | 25 | 6 | 7 | 6 |
 | [ChVisualShapeLine.h](ChVisualShapeLine.h.tsv) | 15 | 11 | 11 | 11 |
+| [ChVisualShapeModelFile.h](ChVisualShapeModelFile.h.tsv) | 12 | 12 | 12 | 12 |
 | [ChVisualShapePath.h](ChVisualShapePath.h.tsv) | 13 | 9 | 9 | 9 |
+| [ChVisualShapePointPoint.h](ChVisualShapePointPoint.h.tsv) | 15 | 7 | 11 | 7 |
+| [ChVisualShapeRoundedBox.h](ChVisualShapeRoundedBox.h.tsv) | 13 | 8 | 10 | 8 |
+| [ChVisualShapeRoundedCylinder.h](ChVisualShapeRoundedCylinder.h.tsv) | 12 | 7 | 10 | 7 |
+| [ChVisualShapeSphere.h](ChVisualShapeSphere.h.tsv) | 10 | 7 | 8 | 7 |
 | [ChVisualShapeSurface.h](ChVisualShapeSurface.h.tsv) | 16 | 7 | 7 | 7 |
 | [ChVisualShapeTriangleMesh.h](ChVisualShapeTriangleMesh.h.tsv) | 21 | 11 | 11 | 11 |
+| [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 1 | 1 | 1 |
+| [ChVisualSystem.h](ChVisualSystem.h.tsv) | 74 | 35 | 40 | 42 |
 | [ChCollisionShapeConvexHull.h](ChCollisionShapeConvexHull.h.tsv) | 9 | 3 | 3 | 3 |
 | [ChCollisionSystem.h](ChCollisionSystem.h.tsv) | 57 | 20 | 20 | 20 |
 | [ChCollisionUtilsBullet.h](ChCollisionUtilsBullet.h.tsv) | 12 | 0 | 0 | 0 |
@@ -552,7 +573,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12332 | 3606 | 4293 | 3781 |
+| **All reviewed declarations** | 12760 | 3797 | 4554 | 3990 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
