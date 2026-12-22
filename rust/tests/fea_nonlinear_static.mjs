@@ -70,7 +70,9 @@ for (const mode of [false, true]) {
     equilibrium([3 - t, 5, 5], transverse, mode);
     assert.equal(mesh.solveStaticNonlinear(), 0);
 
-    mesh.setPosition(1, [3, 3, 5]);
+    // A mirrored start is accepted, as ChElementTetraCorot_4 negates the
+    // reflection; an overflowing start is rejected.
+    mesh.setPosition(1, [3, 1e300, 5]);
     mesh.setVelocity(1, [1, 2, 3]);
     reject();
 }

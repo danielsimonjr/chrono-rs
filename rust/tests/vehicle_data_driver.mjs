@@ -30,7 +30,9 @@ const ENTRIES = [[2, 0.5, 0.5, 0, 0], [0, 0, 0, 1, 1], [1, -0.5, 1, 0, 0], [1, 0
 
 const drivers = [];
 for (let c = 0; c < TEXTS.length; ++c) {
-    drivers.push(await createDataDriver(module, TEXTS[c], { automatic: c % 2 === 1 }).catch(e => {
+    // The table is the result of Chrono on Linux, where the empty CRLF line
+    // of case 5 ends the read: compiledQuirks.
+    drivers.push(await createDataDriver(module, TEXTS[c], { automatic: c % 2 === 1, compiledQuirks: true }).catch(e => {
         assert.ok(e instanceof RangeError);
         return null;
     }));
@@ -59,6 +61,14 @@ for (const [c, kind, i, ...values] of rows) {
 }
 assert.equal(rows.length, 230);
 
+// The default skips the empty CRLF line of case 5, as the C++ comment
+// states and as Chrono reads the file on Windows; other cases read the same.
+for (let c = 0; c < TEXTS.length; ++c) {
+    const automatic = c % 2 === 1;
+    const read = await createDataDriver(module, TEXTS[c], { automatic }).then(d => d.entries(), () => []);
+    assert.deepEqual(read, c === 5 ? [[0, 0, 0.5, 0, 0], [1, 0.5, 1, 0, 0], [2, 1, 1, 1, 0]] : entries[c], `case ${c}`);
+}
+await assert.rejects(createDataDriver(module, TEXTS[5], { compiledQuirks: 1 }), RangeError);
 await assert.rejects(createDataDriver(module, "x 0 0 0\n1 0 0 0", { automatic: true }), RangeError);
 await assert.rejects(createDataDriver(module, [[0, 0, NaN, 0, 0]]), RangeError);
 await assert.rejects(createDataDriver(module, [[0, 0, 0, 0]]), RangeError);
@@ -74,9 +84,9 @@ assert.throws(() => drivers[13].synchronize(NaN), RangeError);
         new Uint8Array(raw.memory.buffer, p, b.length).set(b);
     };
     fill("0 0 0 0\n".repeat(2 ** 18 + 1));
-    assert.equal(raw.data_driver_init(false, true, true), 0);
+    assert.equal(raw.data_driver_init(false, true, true, false), 0);
     fill("0 0 0 0\n".repeat(2 ** 18));
-    for (let i = 0; i < 2; ++i) assert.equal(raw.data_driver_init(false, true, true), 2 ** 18);
+    for (let i = 0; i < 2; ++i) assert.equal(raw.data_driver_init(false, true, true, false), 2 ** 18);
     assert.equal(raw.data_driver_entries(), 5 * 2 ** 18);
     assert.ok(raw.memory.buffer.byteLength <= 96 * 2 ** 20, `${raw.memory.buffer.byteLength} bytes`);
 }

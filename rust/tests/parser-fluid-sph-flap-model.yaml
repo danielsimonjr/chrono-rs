@@ -1,0 +1,23 @@
+chrono-version: 11.0
+model:
+  name: Flap tank
+  physics_problem: CFD
+  geometry_type: CARTESIAN
+  angle_degrees: false
+  wave_tank:
+    type: flap
+    tank_dimensions: [4, 0.5, 1]
+    tank_origin: [-1, 0, 0.5]
+    water_depth: 0.6
+    end_wall: false
+    profile: [[3, 0.25], [0, 0], [1.5, 0.1]]
+    actuation_function:
+      type: SINE
+      amplitude: 0.2
+      frequency: 0.5
+      phase: 0.5
+      repeat:
+        start: 0
+        width: 4
+        shift: 1
+      delay: 0.75

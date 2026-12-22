@@ -1,0 +1,92 @@
+hmmwv	HMMWV_PitmanArm	Name	s	HMMWV_PitmanArm
+hmmwv	HMMWV_PitmanArm	Type	s	Steering
+hmmwv	HMMWV_PitmanArm	Template	s	PitmanArm
+hmmwv	HMMWV_PitmanArm	Vehicle-Frame Inertia	b	false
+hmmwv	HMMWV_PitmanArm	Steering Link|Mass	n	3.681
+hmmwv	HMMWV_PitmanArm	Steering Link|COM	v	0.129,0,0
+hmmwv	HMMWV_PitmanArm	Steering Link|Moments of Inertia	v	0.252,0.00233,0.254
+hmmwv	HMMWV_PitmanArm	Steering Link|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_PitmanArm	Steering Link|Radius	n	0.029999999999999999
+hmmwv	HMMWV_PitmanArm	Pitman Arm|Mass	n	1.605
+hmmwv	HMMWV_PitmanArm	Pitman Arm|COM	v	0.064000000000000001,0.249,0
+hmmwv	HMMWV_PitmanArm	Pitman Arm|Moments of Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+hmmwv	HMMWV_PitmanArm	Pitman Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_PitmanArm	Pitman Arm|Radius	n	0.02
+hmmwv	HMMWV_PitmanArm	Revolute Joint|Location	v	0,0.249,0
+hmmwv	HMMWV_PitmanArm	Revolute Joint|Direction	v	0,0,1
+hmmwv	HMMWV_PitmanArm	Revolute Joint|Maximum Angle (deg)	n	29.999999999999996
+hmmwv	HMMWV_PitmanArm	Universal Joint|Location	v	0.129,0.249,0
+hmmwv	HMMWV_PitmanArm	Universal Joint|Direction Arm	v	0,0,1
+hmmwv	HMMWV_PitmanArm	Universal Joint|Direction Link	v	1,0,0
+hmmwv	HMMWV_PitmanArm	Revolute-Spherical Joint|Location Chassis	v	0,-0.32500000000000001,0
+hmmwv	HMMWV_PitmanArm	Revolute-Spherical Joint|Location Link	v	0.129,-0.32500000000000001,0
+hmmwv	HMMWV_PitmanArm	Revolute-Spherical Joint|Direction	v	0,0,1
+hmmwv	HMMWV_PitmanArm	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
+hmmwv	HMMWV_PitmanArm	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
+hmmwv	HMMWV_RackPinion	Name	s	HMMWV_RackPinion
+hmmwv	HMMWV_RackPinion	Type	s	Steering
+hmmwv	HMMWV_RackPinion	Template	s	RackPinion
+hmmwv	HMMWV_RackPinion	Steering Link|Mass	n	9.0719999999999992
+hmmwv	HMMWV_RackPinion	Steering Link|COM	n	0
+hmmwv	HMMWV_RackPinion	Steering Link|Inertia	v	1,1,1
+hmmwv	HMMWV_RackPinion	Steering Link|Radius	n	0.029999999999999999
+hmmwv	HMMWV_RackPinion	Steering Link|Length	n	0.89600000000000002
+hmmwv	HMMWV_RackPinion	Pinion|Radius	n	0.10000000000000001
+hmmwv	HMMWV_RackPinion	Pinion|Maximum Angle (deg)	n	29.999999999999996
+sedan	Sedan_RackPinion	Name	s	Sedan_RackPinion
+sedan	Sedan_RackPinion	Type	s	Steering
+sedan	Sedan_RackPinion	Template	s	RackPinion
+sedan	Sedan_RackPinion	Steering Link|Mass	n	1.889
+sedan	Sedan_RackPinion	Steering Link|COM	n	0
+sedan	Sedan_RackPinion	Steering Link|Inertia	v	0.13800000000000001,9.0000000000000006e-05,0.13800000000000001
+sedan	Sedan_RackPinion	Steering Link|Radius	n	0.029999999999999999
+sedan	Sedan_RackPinion	Steering Link|Length	n	0.5
+sedan	Sedan_RackPinion	Pinion|Radius	n	0.029999999999999999
+sedan	Sedan_RackPinion	Pinion|Maximum Angle (deg)	n	152.78874536821954
+citybus	CityBus_RackPinion	Name	s	CityBus_RackPinion
+citybus	CityBus_RackPinion	Type	s	Steering
+citybus	CityBus_RackPinion	Template	s	RackPinion
+citybus	CityBus_RackPinion	Steering Link|Mass	n	3
+citybus	CityBus_RackPinion	Steering Link|COM	n	0
+citybus	CityBus_RackPinion	Steering Link|Inertia	v	0.13800000000000001,0.089999999999999997,0.13800000000000001
+citybus	CityBus_RackPinion	Steering Link|Radius	n	0.029999999999999999
+citybus	CityBus_RackPinion	Steering Link|Length	n	0.5
+citybus	CityBus_RackPinion	Pinion|Radius	n	-0.029999999999999999
+citybus	CityBus_RackPinion	Pinion|Maximum Angle (deg)	n	315.12678732195275
+citybus	CityBus_RotaryArm	Name	s	CityBus_RotaryArm
+citybus	CityBus_RotaryArm	Type	s	Steering
+citybus	CityBus_RotaryArm	Template	s	RotaryArm
+citybus	CityBus_RotaryArm	Vehicle-Frame Inertia	b	false
+citybus	CityBus_RotaryArm	Pitman Arm|Mass	n	1.605
+citybus	CityBus_RotaryArm	Pitman Arm|Radius	n	0.02
+citybus	CityBus_RotaryArm	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+citybus	CityBus_RotaryArm	Pitman Arm|Inertia Products	v	0,0,0
+citybus	CityBus_RotaryArm	Pitman Arm|Point of Rotation	v	1.6000000000000001,0.51569083000000004,0.5
+citybus	CityBus_RotaryArm	Pitman Arm|Point to Draglink	v	1.6000000000000001,0.51569083000000004,0.10000000000000001
+citybus	CityBus_RotaryArm	Pitman Arm|Axis of Rotation	v	0,1,0
+citybus	CityBus_RotaryArm	Pitman Arm|Maximum Angle (deg)	n	27
+hmmwv	HMMWV_PitmanArmShafts	Name	s	HMMWV_PitmanArmShafts
+hmmwv	HMMWV_PitmanArmShafts	Type	s	Steering
+hmmwv	HMMWV_PitmanArmShafts	Template	s	PitmanArm
+hmmwv	HMMWV_PitmanArmShafts	Vehicle-Frame Inertia	b	false
+hmmwv	HMMWV_PitmanArmShafts	Steering Link|Mass	n	3.6814844109
+hmmwv	HMMWV_PitmanArmShafts	Steering Link|COM	v	0.129,0,0
+hmmwv	HMMWV_PitmanArmShafts	Steering Link|Moments of Inertia	v	0.252,0.00233,0.254
+hmmwv	HMMWV_PitmanArmShafts	Steering Link|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_PitmanArmShafts	Steering Link|Radius	n	0.029999999999999999
+hmmwv	HMMWV_PitmanArmShafts	Pitman Arm|Mass	n	1.605
+hmmwv	HMMWV_PitmanArmShafts	Pitman Arm|COM	v	0.064000000000000001,0.249,0
+hmmwv	HMMWV_PitmanArmShafts	Pitman Arm|Moments of Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+hmmwv	HMMWV_PitmanArmShafts	Pitman Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_PitmanArmShafts	Pitman Arm|Radius	n	0.02
+hmmwv	HMMWV_PitmanArmShafts	Revolute Joint|Location	v	0,0.249,0
+hmmwv	HMMWV_PitmanArmShafts	Revolute Joint|Direction	v	0,0,1
+hmmwv	HMMWV_PitmanArmShafts	Revolute Joint|Maximum Angle (deg)	n	30.000000000000004
+hmmwv	HMMWV_PitmanArmShafts	Universal Joint|Location	v	0.129,0.249,0
+hmmwv	HMMWV_PitmanArmShafts	Universal Joint|Direction Arm	v	0,0,1
+hmmwv	HMMWV_PitmanArmShafts	Universal Joint|Direction Link	v	1,0,0
+hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Location Chassis	v	0,-0.32500000000000001,0
+hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Location Link	v	0.129,-0.32500000000000001,0
+hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Direction	v	0,0,1
+hmmwv	HMMWV_PitmanArmShafts	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
+hmmwv	HMMWV_PitmanArmShafts	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003

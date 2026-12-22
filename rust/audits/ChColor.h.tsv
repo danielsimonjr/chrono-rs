@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+class ChApi ChColor	30	rust/src/color.rs Color	missing	rust/src/color.rs unit tests — Single precision RGB. JavaScript passes [r, g, b] arrays.
+R	32	rust/src/color.rs Color.r	missing	rust/src/color.rs unit tests — Public field.
+G	33	rust/src/color.rs Color.g	missing	rust/src/color.rs unit tests — Public field.
+B	34	rust/src/color.rs Color.b	missing	rust/src/color.rs unit tests — Public field.
+ChColor()	36	rust/src/color.rs Color::default	missing	missing — White, as in C++. No test reads the default.
+ChColor(red,green,blue)	37	rust/src/color.rs Color::new	missing	rust/src/color.rs unit tests — Const constructor.
+ChColor(other)	38	rust/src/color.rs Color Copy	missing	missing — Derived Copy.
+operator=	40	rust/src/color.rs Color Copy	missing	missing — Derived Copy.
+RGB2HSV	50	rust/src/color.rs Color::to_hsv	missing	rust/src/color.rs unit tests — Round trip and hue -1 for black.
+HSV2RGB	53	rust/src/color.rs Color::from_hsv	missing	rust/src/color.rs unit tests — Round trip over 24 hues.
+Interp	57	rust/src/color.rs Color::interp	missing	rust/src/color.rs unit tests — Fraction clamped to [0,1].
+Mix	60	rust/src/color.rs Color::mix	missing	rust/src/color.rs unit tests — Root-mean-square mix.
+ArchiveOut	63	rust/src/surface/archive/write.rs ConnectedAsset::to_archive	writeMeshArchive	rust/tests/mesh_archive.rs + rust/tests/mesh_archive.mjs — Only as mesh color data with the _version_ChColor tag.
+ArchiveIn	66	rust/src/surface/archive.rs ConnectedAsset::from_archive	readMeshArchive	rust/tests/mesh_archive.rs + rust/tests/mesh_archive.mjs — Only as mesh color data. Components outside [0,1] are rejected.

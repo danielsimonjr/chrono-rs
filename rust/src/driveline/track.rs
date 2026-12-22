@@ -7,6 +7,7 @@ use crate::{
     shaft::{checkpoint::Train, Link},
 };
 
+mod assembly;
 mod band;
 mod components;
 mod contact;
@@ -16,12 +17,14 @@ mod double_pin;
 mod drive;
 mod idler;
 mod json;
+mod rig_dynamics;
 mod shoe;
 mod simple;
 mod single_pin;
 mod sprocket;
 mod test_rig;
 mod wheel;
+pub use assembly::SinglePinAssembly;
 pub use band::{BandBox, BandShoe, BendingSpring, ToothArc, ToothArcs};
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
@@ -48,6 +51,7 @@ pub use drive::{
     ShoeState, TrackBelt, TrackState,
 };
 pub use idler::{CarrierPose, Idler, Tensioner};
+pub use rig_dynamics::{RigDynamics, VEHICLE_BB_ITERATIONS};
 pub use shoe::{DoublePinShoeSpec, ShapeKind, ShoeContact, ShoeShape, SinglePinShoe, TrackShoe};
 pub use simple::{brake_inputs, simple_split};
 pub use single_pin::{

@@ -1,0 +1,10 @@
+chrono-version: 11.0
+kernel:
+  kernel_type: CUBIC_SPLINE
+integration:
+  integration_scheme: RK2
+  time_step: 1e-3
+particle_shifting:
+  shifting_method: NONE
+viscosity:
+  viscosity_method: ARTIFICIAL_UNILATERAL

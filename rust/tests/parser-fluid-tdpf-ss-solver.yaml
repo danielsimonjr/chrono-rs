@@ -1,0 +1,17 @@
+chrono-version: 11.0
+radiation:
+  method: state_space
+  truncation_time: 12.5
+  state_space:
+    max_order: 6
+    r2_threshold: 0.9
+    max_hankel_size: 120
+    r2_num_samples: 40
+  diagnostics:
+    export_csv: true
+excitation:
+  method: FD
+  interpolation: polar
+  truncation_time: 4
+diagnostics:
+  output_dir: "diag/out"

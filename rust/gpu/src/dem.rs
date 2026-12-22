@@ -14,6 +14,15 @@ pub use chrono_rs::dem::device::MAX_STEPS;
 
 const SOURCE: &str = include_str!("../shaders/dem.wgsl");
 
+// One kernel of the shader.
+#[derive(Debug)]
+struct Pass {
+    pipeline: ComputePipeline,
+    groups: u32,
+    // [history copy][parity of the step]
+    bindings: Vec<[BindGroup; 2]>,
+}
+
 /// A granular solver whose steps run on a GPU.
 ///
 /// Configure a CPU [solver](chrono_rs::dem::Dem) and pass it to [Dem::new].
@@ -45,12 +54,9 @@ pub struct Dem {
     gpu: Gpu,
     state: chrono_rs::dem::Dem,
     layout: Layout,
-    main: ComputePipeline,
-    // [history copy][parity of the step]
-    bindings: Vec<[BindGroup; 2]>,
-    // countCells, scanCells and fillCells, each with [parity of the step].
-    broadphase: [(ComputePipeline, [BindGroup; 2]); 3],
-    spheres: Option<(ComputePipeline, BindGroup)>,
+    // The kernels of one step in their order, without updateSpheres.
+    passes: Vec<Pass>,
+    spheres: Option<Pass>,
     states: [Buffer; 2],
     parameters: Buffer,
     walls: Buffer,
@@ -79,13 +85,6 @@ impl Dem {
         {
             return Err(Error::TooLarge("DEM particle and boundary count"));
         }
-        let kernel = |entry| {
-            gpu.pipeline(Kernel {
-                source: SOURCE,
-                entry,
-            })
-        };
-        let main = kernel("main")?;
         let storage = BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC;
         let buffer = |size: usize, usage| gpu.buffer(size as u64, usage);
         let states = [
@@ -94,20 +93,8 @@ impl Dem {
         ];
         let uniform = BufferUsages::UNIFORM | BufferUsages::COPY_DST;
         let parameters = buffer(layout.parameters, uniform)?;
-        // A new buffer is zero, which is the state that main leaves behind.
+        // A new buffer is zero, which is the state that addContacts leaves behind.
         let grid = buffer(layout.grid, storage)?;
-        // The broadphase reads the cells of the grains and the grid only.
-        let cells = |entry| -> Result<_, Error> {
-            let pipeline = kernel(entry)?;
-            let bind = |state| gpu.bind(&pipeline, &[(0, state), (5, &grid)]);
-            let bindings = [bind(&states[0])?, bind(&states[1])?];
-            Ok((pipeline, bindings))
-        };
-        let broadphase = [
-            cells("countCells")?,
-            cells("scanCells")?,
-            cells("fillCells")?,
-        ];
         let walls = buffer(layout.walls, storage)?;
         gpu.write(&walls, layout.triangles as u64, &triangles)?;
         let readback = buffer(
@@ -115,42 +102,58 @@ impl Dem {
             BufferUsages::MAP_READ | BufferUsages::COPY_DST,
         )?;
         let mut histories = Vec::new();
-        let mut bindings = Vec::new();
         for _ in 0..layout.histories {
             let copy = buffer(layout.history, storage)?;
             // Only the committed copy matters before the first run.
             gpu.write(&copy, 0, &history)?;
-            let bind = |from: usize| {
-                let (input, output) = (&states[from], &states[1 - from]);
-                let buffers = [
-                    (0, input),
-                    (1, output),
-                    (2, &parameters),
-                    (3, &copy),
-                    (4, &walls),
-                    (5, &grid),
-                ];
-                gpu.bind(&main, &buffers)
-            };
-            bindings.push([bind(0)?, bind(1)?]);
             histories.push(copy);
         }
-        let spheres = if layout.prefix > layout.spheres {
-            let pipeline = kernel("updateSpheres")?;
-            // The shader takes only the number of grains from the state.
-            let buffers = [(0, &states[0]), (2, &parameters), (4, &walls)];
-            let bindings = gpu.bind(&pipeline, &buffers)?;
-            Some((pipeline, bindings))
-        } else {
-            None
+        // List only the bindings that a kernel uses.
+        let pass = |entry, groups: usize, used: &[u32]| -> Result<Pass, Error> {
+            let pipeline = gpu.pipeline(Kernel {
+                source: SOURCE,
+                entry,
+            })?;
+            let bind = |copy, from: usize| {
+                let (input, output) = (&states[from], &states[1 - from]);
+                let buffers = [input, output, &parameters, copy, &walls, &grid];
+                let used: Vec<_> = used.iter().map(|&k| (k, buffers[k as usize])).collect();
+                gpu.bind(&pipeline, &used)
+            };
+            let bindings = histories
+                .iter()
+                .map(|copy| Ok([bind(copy, 0)?, bind(copy, 1)?]))
+                .collect::<Result<_, Error>>()?;
+            Ok(Pass {
+                pipeline,
+                groups: groups as u32,
+                bindings,
+            })
         };
+        // The last kernel over the grains integrates.
+        let grains = layout.groups;
+        let mut passes = vec![
+            pass("countCells", grains, &[0, 5])?,
+            pass("scanCells", 1, &[0, 5])?,
+            pass("fillCells", grains, &[0, 5])?,
+            pass("addContacts", grains, &[0, 1, 2, 3, 4, 5])?,
+        ];
+        if layout.walls > layout.samples {
+            passes.push(pass("addBoundaries", grains, &[0, 1, 2, 3, 4])?);
+        }
+        let mut spheres = None;
+        if layout.prefix > layout.spheres {
+            passes.push(pass("addSpheres", grains, &[0, 1, 2, 3, 4])?);
+            spheres = Some(pass("updateSpheres", 1, &[0, 2, 4])?);
+        }
+        if layout.triangles > layout.mesh_loads {
+            passes.push(pass("addMeshes", grains, &[0, 1, 2, 3, 4])?);
+        }
         Ok(Self {
             gpu: gpu.clone(),
             state,
             layout,
-            main,
-            bindings,
-            broadphase,
+            passes,
             spheres,
             states,
             parameters,
@@ -230,12 +233,10 @@ impl Dem {
     // The command order is part of the contract in chrono_rs::dem::device.
     // dem-gpu.mjs records the same commands.
     fn submit(&self, steps: usize) -> Result<(), Error> {
-        let update = |pass: &mut ComputePass| {
-            if let Some((pipeline, bindings)) = &self.spheres {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, bindings, &[]);
-                pass.dispatch_workgroups(1, 1, 1);
-            }
+        let dispatch = |encoder: &mut ComputePass, pass: &Pass, step: usize| {
+            encoder.set_pipeline(&pass.pipeline);
+            encoder.set_bind_group(0, &pass.bindings[self.trial][step % 2], &[]);
+            encoder.dispatch_workgroups(pass.groups, 1, 1);
         };
         for start in (0..steps).step_by(self.layout.chunk) {
             let end = steps.min(start + self.layout.chunk);
@@ -248,24 +249,18 @@ impl Dem {
                         encoder.copy_buffer_to_buffer(from, 0, to, 0, from.size());
                     }
                 }
-                let mut pass = encoder.begin_compute_pass(&Default::default());
+                let mut compute = encoder.begin_compute_pass(&Default::default());
                 if start == 0 {
-                    update(&mut pass);
+                    if let Some(spheres) = &self.spheres {
+                        dispatch(&mut compute, spheres, 0);
+                    }
                 }
                 for step in start..end {
-                    for (k, (pipeline, bindings)) in self.broadphase.iter().enumerate() {
-                        pass.set_pipeline(pipeline);
-                        pass.set_bind_group(0, &bindings[step % 2], &[]);
-                        // scanCells is one workgroup.
-                        let groups = if k == 1 { 1 } else { self.layout.groups };
-                        pass.dispatch_workgroups(groups as u32, 1, 1);
+                    for pass in self.passes.iter().chain(&self.spheres) {
+                        dispatch(&mut compute, pass, step);
                     }
-                    pass.set_pipeline(&self.main);
-                    pass.set_bind_group(0, &self.bindings[self.trial][step % 2], &[]);
-                    pass.dispatch_workgroups(self.layout.groups as u32, 1, 1);
-                    update(&mut pass);
                 }
-                drop(pass);
+                drop(compute);
                 if end == steps {
                     let last = &self.states[steps % 2];
                     let (state, prefix) = (last.size(), self.layout.prefix as u64);

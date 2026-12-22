@@ -22,22 +22,6 @@ fn check_pencil(a: &SparseMatrix, b: &SparseMatrix) -> Result<usize, ModalError>
     Ok(n)
 }
 
-// Sort the eigenpairs by increasing magnitude of the eigenvalue (`SortRitzPairs`), keeping the
-// order of equal magnitudes.
-fn sort_pairs(solution: &mut ModalSolution) {
-    let mut order: Vec<usize> = (0..solution.eigenvalues.len()).collect();
-    order.sort_by(|&i, &j| {
-        solution.eigenvalues[i]
-            .abs()
-            .total_cmp(&solution.eigenvalues[j].abs())
-    });
-    solution.eigenvalues = order.iter().map(|&i| solution.eigenvalues[i]).collect();
-    solution.eigenvectors = order
-        .iter()
-        .map(|&i| solution.eigenvectors[i].clone())
-        .collect();
-}
-
 // x -> (A - σ B)⁻¹ B x on the unknowns that B multiplies (`ReducedShiftInvertOperator`).
 struct ReducedShiftInvert<'a> {
     lu: ComplexLu,
@@ -151,7 +135,7 @@ impl KrylovSchurSolver {
                 .push(y.into_iter().map(|z| z / length).collect());
         }
         if sort {
-            sort_pairs(&mut solution);
+            solution.sort_by_magnitude();
         }
         Ok(solution)
     }
@@ -213,7 +197,7 @@ impl LanczosSolver {
             .map(|v| v.iter().map(|&x| C64::real(x)).collect())
             .collect();
         if sort {
-            sort_pairs(&mut solution);
+            solution.sort_by_magnitude();
         }
         Ok(solution)
     }

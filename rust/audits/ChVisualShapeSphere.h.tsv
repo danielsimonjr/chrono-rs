@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeSphere	27	rust/src/render/model.rs Shape::Sphere	createRenderScene.shape sphere	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Unit buffer scaled by the radius. Also rust/src/exchange_povray.rs Geometry::Sphere.
+ChVisualShapeSphere()	29	missing	missing	missing — No empty sphere.
+ChVisualShapeSphere(double radius)	30	rust/src/render/model.rs Shape::Sphere	createRenderScene.shape sphere	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Negative radius rejected.
+ChVisualShapeSphere(const ChSphere& sphere)	31	missing	missing	missing — No geometry object argument.
+~ChVisualShapeSphere()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	36	missing	missing	missing — No geometry object.
+GetRadius	39	rust/src/render/model.rs Shape::Sphere	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Variant value.
+GetBoundingBox	42	missing	missing	missing — No shape bounds getter.
+ArchiveOut	45	missing	missing	missing — Visual asset serialization.
+ArchiveIn	48	missing	missing	missing — Visual asset deserialization.

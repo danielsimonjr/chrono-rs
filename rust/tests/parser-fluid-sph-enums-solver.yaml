@@ -1,0 +1,14 @@
+chrono-version: 11.0
+sph:
+  eos_type: IDEAL
+kernel:
+  kernel_type: GAUSS
+boundary_conditions:
+  boundary_method: MORRIS
+integration:
+  time_step: 1e-3
+  integration_scheme: RK4
+particle_shifting:
+  shifting_method: DIFUSSION
+viscosity:
+  viscosity_method: SPS

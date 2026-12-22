@@ -161,8 +161,10 @@ fn failed_newton_correction_and_inverted_reset_preserve_history() {
     assert_eq!(model.step(0.1, &load), Err(LinearError::NoConvergence));
     assert_eq!(model.state(), control.state());
     assert_eq!(model.solid_plastic_state(0), control.solid_plastic_state(0));
+    // The apex on the base vertex is singular. A mirrored apex would be
+    // accepted, as ChElementTetraCorot_4 negates the reflection.
     assert!(model
-        .initialize(&[0., 0., -2.], &[0.; 3], &[0.; 3])
+        .initialize(&[0., 0., -1.], &[0.; 3], &[0.; 3])
         .is_err());
     assert_eq!(model.state(), control.state());
     assert_eq!(model.solid_plastic_state(0), control.solid_plastic_state(0));

@@ -1,0 +1,5 @@
+chrono-version: 11.0
+type: TDPF
+model: "parser-fluid-tdpf-regular-model.yaml"
+solver: "parser-fluid-tdpf-window-solver.yaml"
+

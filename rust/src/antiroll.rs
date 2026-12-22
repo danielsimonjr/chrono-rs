@@ -39,6 +39,32 @@ pub struct AntirollBar {
     pub droplinks: [usize; 2],
 }
 
+impl AntirollBar {
+    /// ChAntirollBarRSD::InitializeInertiaProperties and
+    /// UpdateInertiaProperties: the mass of both arms (kg), their composite
+    /// center of mass (m) and inertia (kg·m²) in the subsystem frame, which
+    /// sits at `location` in the chassis body frame with the chassis axes, as
+    /// [AntirollBarSpec::install] places it. Pass the chassis and location
+    /// given to install. Returns None for a missing body or a nonfinite
+    /// location.
+    pub fn inertia_properties(
+        &self,
+        world: &System,
+        chassis: usize,
+        location: Vec3,
+    ) -> Option<crate::composite::MassProperties> {
+        if !location.is_finite() {
+            return None;
+        }
+        let frame = world.body(chassis)?.frame();
+        let origin = crate::math::Frame {
+            position: frame.transform_point(location),
+            rotation: frame.rotation,
+        };
+        crate::wheeled::part_inertia(world, &self.arms, origin)
+    }
+}
+
 impl AntirollBarSpec {
     pub fn from_json(text: &str) -> Option<Self> {
         let part = Object::parse_suspension(text)?;

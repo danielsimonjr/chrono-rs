@@ -65,7 +65,9 @@ const expected = {
 };
 for (const method of methods) {
     prepare(q);
-    mesh.setVelocity(1, [0, -48, 0]);
+    // ChElementTetraCorot_4 negates the reflection of an element that a
+    // step turns inside out, so only an overflowing step is rejected.
+    mesh.setVelocity(1, [0, -1e300, 0]);
     rejected(() => mesh.step(dt, method));
     mesh.setVelocity(1, [0, v, 0]);
     mesh.step(dt, method);
@@ -76,14 +78,17 @@ for (const method of methods) {
     near(mesh.tetraCorotated(0).forces[1], [0, -64 * x, 0]);
 }
 
-// A moving plane can invert an otherwise valid prediction during projection.
-// A stationary plane on the opposite side balances the 8 N restoring force.
+// A plane moving at overflowing speed spoils an otherwise valid prediction
+// during projection; one at -32 m/s inverts the element, which
+// ChElementTetraCorot_4 accepts. A collapsed start (the tip on node 0) is
+// rejected. A stationary plane on the opposite side balances the 8 N
+// restoring force.
 prepare(q);
 const plane = { node: 1, normal: [0, 1, 0], offset: 5 + q, friction: 0 };
 const project = contact => mesh.stepProjectedContacts(dt, [], [contact]);
 rejected(() => project({ ...plane, normal: [0, -1, 0], offset: -plane.offset,
-    velocity: [0, -32, 0] }));
-mesh.setPosition(1, tip(-2));
+    velocity: [0, -1e200, 0] }));
+mesh.setPosition(1, tip(-1));
 rejected(() => mesh.step(dt));
 rejected(() => project(plane));
 mesh.setPosition(1, tip(q));

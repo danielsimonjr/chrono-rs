@@ -8,3 +8,39 @@ BuildBeam(mesh,sect,N,A,B,Ydir,order)	200	rust/src/beam/cosserat/iga/motion.rs M
 BuildBeam(mesh,sect,spline,Ydirn)	211	rust/src/beam/cosserat/iga/motion/projection.rs Motion::spline_frames	createIgaMotion(source, {points, up, ...})	rust/tests/iga_motion.rs + rust/tests/iga_motion.mjs — Open B-spline with global knots. Orientation samples the input tangent at i/(n-1), with the common Y suggestion.
 GetLastBeamElements()	219	rust/src/beam/cosserat/iga/motion.rs Motion::spans	motion.spans + motion.spanHistory(index)	rust/tests/iga_motion.rs + rust/tests/iga_motion.mjs — Rust exposes the element slice. JS exposes the count and material histories. No mutable builder handles.
 GetLastBeamNodes()	223	rust/src/beam/cosserat/iga/motion.rs Motion::nodes	motion.state().nodes	rust/tests/iga_motion.rs + rust/tests/iga_motion.mjs — All shared control states in insertion order.
+ChBuilderCableANCF	88	missing	missing	missing — No cable builder: ChElementCableANCF elements (rust/src/beam/ancf.rs) take explicit nodes and directions.
+BuildBeam(mesh,sect,N,A,B)	96	missing	missing	missing — No cable builder: ChElementCableANCF elements (rust/src/beam/ancf.rs) take explicit nodes and directions. Straight N-element cable with D = (B - A)/|B - A|.
+BuildBeam(mesh,sect,N,A,B,..)	105	missing	missing	missing — No cable builder: ChElementCableANCF elements (rust/src/beam/ancf.rs) take explicit nodes and directions.
+GetLastBeamElements()	116	missing	missing	missing — No cable builder: ChElementCableANCF elements (rust/src/beam/ancf.rs) take explicit nodes and directions.
+GetLastBeamNodes()	120	missing	missing	missing — No cable builder: ChElementCableANCF elements (rust/src/beam/ancf.rs) take explicit nodes and directions.
+ChBuilderBeamANCF_3243	125	missing	missing	missing — No builder for ChElementBeamANCF_3243; its elements take explicit ChNodeFEAxyzDDD states.
+BuildBeam(mesh,mat,N,A,B,..)	130	missing	missing	missing — No builder for ChElementBeamANCF_3243; its elements take explicit ChNodeFEAxyzDDD states.
+GetLastBeamElements()	146	missing	missing	missing — No builder for ChElementBeamANCF_3243; its elements take explicit ChNodeFEAxyzDDD states.
+GetLastBeamNodes()	150	missing	missing	missing — No builder for ChElementBeamANCF_3243; its elements take explicit ChNodeFEAxyzDDD states.
+ChBuilderBeamANCF_3333	159	missing	missing	missing — No builder for ChElementBeamANCF_3333; its elements take explicit ChNodeFEAxyzDD states.
+BuildBeam(mesh,mat,N,A,B,..)	164	missing	missing	missing — No builder for ChElementBeamANCF_3333; its elements take explicit ChNodeFEAxyzDD states.
+GetLastBeamElements()	179	missing	missing	missing — No builder for ChElementBeamANCF_3333; its elements take explicit ChNodeFEAxyzDD states.
+GetLastBeamNodes()	183	missing	missing	missing — No builder for ChElementBeamANCF_3333; its elements take explicit ChNodeFEAxyzDD states.
+ChBuilderBeamTaperedTimoshenko	227	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenko; rust/src/beam/timoshenko.rs evaluates elements from explicit frames.
+BuildBeam(mesh,sect,N,A,B,Ydir)	235	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenko; rust/src/beam/timoshenko.rs evaluates elements from explicit frames.
+BuildBeam(mesh,sect,N,nodeA,nodeB,Ydir)	245	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenko; rust/src/beam/timoshenko.rs evaluates elements from explicit frames.
+BuildBeam(mesh,sect,N,nodeA,B,Ydir)	255	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenko; rust/src/beam/timoshenko.rs evaluates elements from explicit frames.
+GetLastBeamElements()	265	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenko; rust/src/beam/timoshenko.rs evaluates elements from explicit frames.
+GetLastBeamNodes()	269	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenko; rust/src/beam/timoshenko.rs evaluates elements from explicit frames.
+ChBuilderBeamTaperedTimoshenkoFPM	273	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenkoFPM; elements take explicit frames.
+BuildBeam(mesh,sect,N,A,B,Ydir)	281	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenkoFPM; elements take explicit frames.
+BuildBeam(mesh,sect,N,nodeA,nodeB,Ydir)	291	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenkoFPM; elements take explicit frames.
+BuildBeam(mesh,sect,N,nodeA,B,Ydir)	301	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenkoFPM; elements take explicit frames.
+GetLastBeamElements()	311	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenkoFPM; elements take explicit frames.
+GetLastBeamNodes()	315	missing	missing	missing — No builder for ChElementBeamTaperedTimoshenkoFPM; elements take explicit frames.
+ChExtruderBeamEuler	319	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+ChExtruderBeamEuler(msystem,mesh,sect,h,outlet,speed)	322	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+SetContact(mcontact_material,cross_sect_radius)	334	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+Update()	339	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+GetLastBeamElements()	342	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+GetLastBeamNodes()	345	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+ChExtruderBeamIGA	371	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+ChExtruderBeamIGA(msystem,mesh,sect,h,outlet,speed,order)	374	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+SetContact(mcontact_material,cross_sect_radius)	387	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+GetLastBeamElements()	396	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).
+GetLastBeamNodes()	399	missing	missing	missing — No extruder: growing a beam out of an outlet needs a ChLinkMotorLinearPosition or ChLinkMotorLinearSpeed actuator on the newest node and a ChContactSurfaceNodeCloud, both created during the run (ChBuilderBeam.cpp:711-732).

@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+ChVariablesNode()	26	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+virtual ~ChVariablesNode()	27	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+ChVariablesNode& operator=(const ChVariablesNode& other)	30	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+double GetNodeMass() const	33	rust/src/fea.rs Mesh::point_mass	createMesh pointMass	missing — rust/tests/fea_point_mass.rs is analytic, not a C++ replay.
+void SetNodeMass(const double mmass)	36	rust/src/fea.rs Mesh::set_point_mass	createMesh setPointMass	missing — rust/tests/fea_point_mass.rs is analytic, not a C++ replay.
+void* GetUserData()	38	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+void SetUserData(void* mdata)	39	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+virtual void ComputeMassInverseTimesVector(ChVectorRef result, ChVectorConstRef vect) const override	43	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+virtual void AddMassTimesVector(ChVectorRef result, ChVectorConstRef vect) const override	47	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+virtual void AddMassTimesVectorInto(ChVectorRef result, ChVectorConstRef vect, double ca) const override	52	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+virtual void AddMassDiagonalInto(ChVectorRef result, double ca) const override	57	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+virtual void PasteMassInto(ChSparseMatrix& mat, unsigned int start_row, unsigned int start_col, double ca) const override	63	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+virtual void ArchiveOut(ChArchiveOut& archive_out) override	66	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+virtual void ArchiveIn(ChArchiveIn& archive_in) override	69	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
