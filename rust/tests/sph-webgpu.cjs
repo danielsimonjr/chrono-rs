@@ -1,5 +1,6 @@
 // Compare the SPH kernels of sph.wgsl in a browser (WebGPU, SwiftShader by default) with the f64
-// Wasm functions cfdRates and shiftingVelocities, which replay the upstream C++ kernels.
+// Wasm functions cfdRates, shiftingVelocities, boundaryUpdate and boundarySupport, which replay the
+// upstream C++ kernels.
 // The first argument is the directory of the packaged runtime (with sph-gpu.mjs and sph-shader.mjs).
 // Tolerance: for each output quantity, |gpu - cpu| <= 1e-5 times the largest |cpu| of that quantity in the
 // scene. The scenes span 4 spacings, so the f32 rounding of the positions adds at most 3e-6 to a result.
@@ -14,9 +15,9 @@ const csv = name => readFileSync(path.join(__dirname, name), "utf8");
     const result = await withPage(process.argv[2] || "dist", async page => {
         const errors = [];
         page.on("pageerror", e => errors.push(e.message));
-        const out = await page.evaluate(async ({ cfdCsv, shiftCsv }) => {
+        const out = await page.evaluate(async ({ cfdCsv, shiftCsv, boundaryCsv }) => {
             const { createSph } = await import("./chrono.mjs");
-            const { gpuSph } = await import("./sph-gpu.mjs");
+            const { gpuSph, gpuSphBoundary } = await import("./sph-gpu.mjs");
             const adapter = await navigator.gpu.requestAdapter();
             if (!adapter) throw new Error("No WebGPU adapter");
             const device = await adapter.requestDevice();
@@ -113,17 +114,48 @@ const csv = name => readFileSync(path.join(__dirname, name), "utf8");
                     shifted += c.markers.length;
                 }
             }
+            // The boundary configurations of sph-boundary.csv: Adami and Holmes, fluid and granular, and the
+            // kernel support sums.
+            const walls = [];
+            for (const r of rows(boundaryCsv)) {
+                if (r[0] === 40) {
+                    walls[r[1]] = {
+                        parameters: { kernel: KERNEL[r[2]], h: r[3], hMultiplier: r[4], minDistance: r[5], gravity: r.slice(6, 9),
+                            eos: ["tait", "isothermal"][r[9]], restDensity: r[10], soundSpeed: r[11], basePressure: r[12], periods: r.slice(13, 16) },
+                        markers: [],
+                    };
+                } else if (r[0] === 41) {
+                    walls[r[1]].markers.push({ position: r.slice(3, 6), velocity: r.slice(6, 9), density: r[9], pressure: r[10], viscosity: r[11],
+                        code: r[12], tauDiagonal: r.slice(13, 16), tauOffDiagonal: r.slice(16, 19), acceleration: r.slice(19, 22) });
+                }
+            }
+            const state = o => [...o.velocity, o.density, o.pressure, ...o.tauDiagonal, ...o.tauOffDiagonal];
+            let bounded = 0;
+            for (const c of walls) {
+                const neighbors = neighborLists(c.markers, c.parameters);
+                for (const method of ["adami", "holmes"]) {
+                    for (const problem of ["cfd", "crm"]) {
+                        const cpu = sph.boundaryUpdate(method, problem, c.parameters, c.markers, neighbors).map(state);
+                        const gpu = await gpuSphBoundary(sph, method, problem, c.parameters, c.markers, neighbors, device);
+                        compare(`boundary ${method} ${problem}`, (await gpu.apply()).map(state), cpu);
+                        if (method === "holmes") compare("support", await gpu.support(), sph.boundarySupport(c.parameters, c.markers, neighbors));
+                        gpu.dispose();
+                        bounded += c.markers.length;
+                    }
+                }
+            }
             // The consistent operators are rejected.
             const c = cases[0];
             const rejected = await gpuSph(sph, { ...c.parameters, consistentGradient: true }, null, c.markers,
                 neighborLists(c.markers, c.parameters), device).then(() => false, () => true);
-            return { worst, rated, shifted, rejected, adapter: adapter.info?.description ?? "" };
-        }, { cfdCsv: csv("sph-cfd.csv"), shiftCsv: csv("sph-shifting.csv") });
+            return { worst, rated, shifted, bounded, rejected, adapter: adapter.info?.description ?? "" };
+        }, { cfdCsv: csv("sph-cfd.csv"), shiftCsv: csv("sph-shifting.csv"), boundaryCsv: csv("sph-boundary.csv") });
         assert.deepEqual(errors, []);
         return out;
     });
     assert.ok(result.rejected, "the consistent operators must be rejected");
-    console.log(`sph WebGPU: ${result.rated} rates and ${result.shifted} shifts, largest error ${result.worst} of the largest value`);
+    assert.ok(result.bounded > 0);
+    console.log(`sph WebGPU: ${result.rated} rates, ${result.shifted} shifts and ${result.bounded} boundary states, largest error ${result.worst} of the largest value`);
 })().catch(error => {
     console.error(error);
     process.exitCode = 1;

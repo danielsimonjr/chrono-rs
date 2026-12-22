@@ -7240,6 +7240,10 @@ are not available on the GPU and are rejected. A rate is a sum of pair terms tha
 some 10 roundings (6e-7) of the sum of their magnitudes. The rounding of the positions to f32 adds more when the state
 is large: a block of 20 spacings has errors of 5e-6 of its largest rate, 2e-5 of its largest acceleration step and 4e-5
 of its largest shift. Choose an origin near the markers.
+`gpuSphBoundary(sph, method, problem, parameters, markers, neighbors, device)` from the same file runs `boundaryUpdate`
+(`apply()`) and `boundarySupport` (`support()`) in single precision (`chrono_gpu::sph::SphBoundary` natively). Each
+result is a weighted mean over the fluid neighbors; its error is some 30 roundings of the weighted mean of the magnitudes
+of the terms, where a kernel value near the edge of the support counts with W(0) (`rust/gpu/tests/sph_boundary.rs`).
 `boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
 extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
 velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes

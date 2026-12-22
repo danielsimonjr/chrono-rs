@@ -5326,6 +5326,37 @@ export async function createSph(source) {
                 rhoPresMu: out.slice(at[2], at[3]), neighbors: out.slice(at[3]),
             };
         },
+        // Pack a state for the boundary kernels of sph.wgsl, with the arguments of boundaryUpdate.
+        gpuBoundaryPack(method, problem, parameters, markers, neighbors) {
+            check(["adami", "holmes"].includes(method) && ["cfd", "crm"].includes(problem));
+            const n = boundaryWrite(wasm, parameters, markers, neighbors);
+            const out = Float32Array.from(geometryResult(wasm, wasm.sph_gpu_boundary_pack(n, method === "holmes", problem === "crm")));
+            const at = [32, 32 + 4 * n, 32 + 8 * n, 32 + 12 * n, 32 + 24 * n];
+            return {
+                count: n, parameters: out.slice(0, at[0]), position: out.slice(at[0], at[1]), velocity: out.slice(at[1], at[2]),
+                rhoPresMu: out.slice(at[2], at[3]), boundary: out.slice(at[3], at[4]), neighbors: out.slice(at[4]),
+            };
+        },
+        // Check a boundary readback of sph.wgsl (16 count floats) and return the states of boundaryUpdate.
+        gpuBoundary(readback, count) {
+            check(readback?.length >= 16 * count);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 16 * count)));
+            const out = geometryResult(wasm, wasm.sph_gpu_boundary(count));
+            return Array.from({ length: count }, (_, i) => {
+                const r = out.slice(11 * i, 11 * i + 11);
+                return {
+                    velocity: Array.from(r.slice(0, 3)), density: r[3], pressure: r[4],
+                    tauDiagonal: Array.from(r.slice(5, 8)), tauOffDiagonal: Array.from(r.slice(8, 11)),
+                };
+            });
+        },
+        // Check a kernelSupport readback of sph.wgsl (4 count floats): [all, identical] per marker.
+        gpuSupport(readback, count) {
+            check(readback?.length >= 4 * count);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 4 * count)));
+            const out = geometryResult(wasm, wasm.sph_gpu_support(count));
+            return Array.from({ length: count }, (_, i) => [out[2 * i], out[2 * i + 1]]);
+        },
         // Check a rates readback of sph.wgsl (8 count floats) and return the rates of cfdRates.
         gpuRates(readback, count) {
             check(readback?.length >= 8 * count);
