@@ -160,12 +160,8 @@ fn chains_match_chrono_and_join_pin_to_pin() {
         cases += 1;
     }
     println!("double-pin tracks: {cases} cases, {shoes} shoes, largest error {worst:.3e}");
-    assert_eq!(
-        (cases, shoes, open, closed, clockwise),
-        (16, 931, 6, 10, 1)
-    );
+    assert_eq!((cases, shoes, open, closed, clockwise), (16, 931, 6, 10, 1));
 }
-
 
 #[test]
 fn shoe_count_and_geometry_limits() {
