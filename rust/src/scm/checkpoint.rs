@@ -447,6 +447,78 @@ mod tests {
         r.done().then_some(grid)
     }
 
+    // A plain grid with one collider and the given optional sections.
+    fn with_sections(sections: impl Fn(&mut Writer) -> Option<()>) -> Option<Grid> {
+        let mut w = Writer::new(*b"GRID");
+        grid().write_parameters(&mut w)?;
+        sections(&mut w)?;
+        w.usize(1)?;
+        w.usize(0)?;
+        w.bool(false)?;
+        w.bool(false)?;
+        w.usize(0)?;
+        load(&w.finish())
+    }
+
+    fn quirks(w: &mut Writer) -> Option<()> {
+        w.usize(0)?;
+        w.usize(QUIRKS)
+    }
+
+    fn domains(w: &mut Writer, count: usize, written: usize, size: Vec3) -> Option<()> {
+        w.usize(0)?;
+        w.usize(DOMAINS)?;
+        w.usize(count)?;
+        for body in 0..written {
+            w.usize(body)?;
+            w.vec3(Vec3::new(0.5, 0., -0.25))?;
+            w.vec3(size)?;
+        }
+        Some(())
+    }
+
+    #[test]
+    fn domain_and_quirk_sections_round_trip_and_reject_malformed_input() {
+        let size = Vec3::new(0.25, 0.5, 1.);
+        let g = with_sections(|w| {
+            quirks(w)?;
+            domains(w, 2, 2, size)
+        })
+        .unwrap();
+        assert!(g.compiled_quirks());
+        assert_eq!(g.active_domains().len(), 2);
+        assert_eq!(g.active_domains()[1].body, 1);
+        let bytes = save(&g).unwrap();
+        assert_eq!(save(&load(&bytes).unwrap()).unwrap(), bytes);
+        assert!(!with_sections(|w| domains(w, 1, 1, size))
+            .unwrap()
+            .compiled_quirks());
+        let bad = Vec3::new(0.25, -0.5, 1.);
+        for sections in [
+            &(|w: &mut Writer| domains(w, 0, 0, size)) as &dyn Fn(&mut Writer) -> Option<()>,
+            &|w| domains(w, 1025, 1025, size),
+            &|w| domains(w, 1, 1, bad),
+            &|w| domains(w, 2, 1, size),
+            &|w| {
+                domains(w, 1, 1, size)?;
+                domains(w, 1, 1, size)
+            },
+            &|w| {
+                quirks(w)?;
+                quirks(w)
+            },
+            &|w| {
+                domains(w, 1, 1, size)?;
+                quirks(w)
+            },
+        ] {
+            assert!(with_sections(sections).is_none());
+        }
+        let mut cut = bytes.clone();
+        cut.truncate(bytes.len() / 2);
+        assert!(load(&cut).is_none());
+    }
+
     fn settings() -> Bulldozing {
         Bulldozing {
             erosion_angle_deg: 28.,
