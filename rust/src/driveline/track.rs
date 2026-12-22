@@ -17,7 +17,8 @@ pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
 pub use double_pin::{
-    DoublePinBodies, DoublePinFeature, DoublePinHit, DoublePinShoe, DoublePinSprocket,
+    DoublePinBodies, DoublePinFeature, DoublePinFrames, DoublePinHit, DoublePinJoint,
+    DoublePinLayout, DoublePinPins, DoublePinShoe, DoublePinSpec, DoublePinSprocket,
     DoublePinTopology,
 };
 pub use drive::{

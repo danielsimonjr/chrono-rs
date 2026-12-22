@@ -17,6 +17,11 @@ use crate::{
 };
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
+mod assembly;
+pub use assembly::{
+    DoublePinFrames, DoublePinJoint, DoublePinLayout, DoublePinPins, DoublePinSpec,
+};
+
 /// Default effective radius of a Chrono collision record.
 const EFFECTIVE_RADIUS: f64 = 0.1;
 

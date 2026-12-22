@@ -437,6 +437,116 @@ pub extern "C" fn track_double_pin_contacts(lateral: u32) -> usize {
     })
 }
 
+// Custom double-pin assembly: shoe count, topology (0 one connector, 1 two),
+// teeth, sprocket assembly radius, idler radius, road wheel radius, shoe length,
+// connector length, shoe width and shoe height, then the sprocket, idler and
+// road wheel centres.
+fn read_double_pin(data: &[f64]) -> Option<track::DoublePinSpec> {
+    let [count, topology, teeth, assembly_radius, idler_radius, wheel_radius, shoe_length, connector_length, width, shoe_height, coords @ ..] =
+        data
+    else {
+        return None;
+    };
+    let (points, extra) = coords.as_chunks::<3>();
+    if !extra.is_empty() || !(3..=4098).contains(&points.len()) {
+        return None;
+    }
+    let xyz = |&[x, y, z]: &[f64; 3]| crate::math::Vec3::new(x, y, z);
+    let base = track::DoublePinSpec::m113(true);
+    Some(track::DoublePinSpec {
+        sprocket: xyz(&points[0]),
+        idler: xyz(&points[1]),
+        road_wheels: points[2..].iter().map(xyz).collect(),
+        gear: track::DoublePinSprocket {
+            teeth: super::geometry::index(*teeth)?,
+            assembly_radius: *assembly_radius,
+            ..base.gear
+        },
+        shoe: track::DoublePinShoe {
+            topology: match *topology {
+                0. => track::DoublePinTopology::OneConnector,
+                1. => track::DoublePinTopology::TwoConnectors,
+                _ => return None,
+            },
+            width: *width,
+            connector_length: *connector_length,
+            ..base.shoe
+        },
+        shoe_length: *shoe_length,
+        shoe_height: *shoe_height,
+        idler_radius: *idler_radius,
+        wheel_radius: *wheel_radius,
+        count: super::geometry::index(*count)?,
+    })
+}
+
+/// Assemble a double-pin track. Model 0 reads the custom values, 1 and 2 are the
+/// M113 left and right tracks. Return the layout as the counterclockwise flag,
+/// the missing distance, the closure error and then 33 numbers per shoe: the
+/// shoe, left connector and right connector poses (xyz and wxyz) and the four
+/// pin locations.
+#[no_mangle]
+pub extern "C" fn track_double_pin(model: u32) -> usize {
+    let spec = match model {
+        0 => DATA.with_borrow(|data| read_double_pin(data)),
+        1 | 2 => Some(track::DoublePinSpec::m113(model == 1)),
+        _ => None,
+    };
+    let Some((spec, layout)) = spec.and_then(|s| Some((s.clone(), s.assemble()?))) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(layout.ccw),
+            layout.missing_distance,
+            layout.closure_error(),
+        ]);
+        for frames in &layout.shoes {
+            for frame in [frames.shoe, frames.connector_left, frames.connector_right] {
+                let (p, q) = (frame.position, frame.rotation);
+                data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            }
+            let pins = spec.shoe.pins(spec.shoe_length, frames, layout.ccw);
+            for p in [
+                pins.shoe_left,
+                pins.shoe_right,
+                pins.next_left,
+                pins.next_right,
+            ] {
+                data.extend([p.x, p.y, p.z]);
+            }
+        }
+        data.len()
+    })
+}
+
+/// Kinds of the shoe-to-connector and connector-to-next-shoe joints of a
+/// double-pin shoe, for a topology (0 one connector, 1 two), bushing data
+/// and shoe index. Return 0 for an invalid combination, otherwise
+/// `1 + 3 * first + second` with 0 revolute, 1 spherical and 2 universal.
+#[no_mangle]
+pub extern "C" fn track_double_pin_joints(topology: u32, bushings: u32, index: u32) -> u32 {
+    let shoe = track::DoublePinShoe {
+        topology: match topology {
+            0 => track::DoublePinTopology::OneConnector,
+            1 => track::DoublePinTopology::TwoConnectors,
+            _ => return 0,
+        },
+        ..track::DoublePinShoe::M113
+    };
+    if bushings > 1 {
+        return 0;
+    }
+    let kind = |k: track::DoublePinJoint| match k {
+        track::DoublePinJoint::Revolute => 0,
+        track::DoublePinJoint::Spherical => 1,
+        track::DoublePinJoint::Universal => 2,
+    };
+    shoe.joints(bushings != 0, index as usize)
+        .map_or(0, |[a, b]| 1 + 3 * kind(a) + kind(b))
+}
+
 thread_local! {
     static PAIR: RefCell<Option<track::M113TrackPair>> = const { RefCell::new(None) };
     static DRIVE: RefCell<Option<track::M113Track>> = const { RefCell::new(None) };

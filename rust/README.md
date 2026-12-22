@@ -3293,6 +3293,28 @@ and tags it `arcRight`. Remove those hits to obtain the compiled behavior.
 A cap center that lies exactly on a flank or seat segment divides by zero in
 Chrono, and the query returns nothing for it.
 
+### Double-pin track geometry
+
+Use `driveline::track::DoublePinSpec::m113(true).assemble()` for the left
+M113 double-pin chain and `false` for the right. In JavaScript call
+`world.doublePinTrack("left")` or `world.doublePinTrack("right")`, or pass
+an object with `count`, `topology`, `teeth`, `sprocketRadius`, `idlerRadius`,
+`wheelRadius`, `shoeLength`, `connectorLength`, `width`, `height`,
+`sprocket`, `idler` and `roadWheels`. Each shoe has the poses of its shoe
+body and connector bodies. A one-connector shoe places its single connector
+midway between the two connector locations. Each shoe also reports the four
+pin locations that Chrono's `Connect` joins. Check `missingDistance` and
+`closureError` before connecting the last shoe of a custom assembly.
+`world.doublePinJoints(topology, bushings, index)` returns the joint kinds.
+Without bushing data, the first one-connector shoe uses a spherical joint
+and a universal joint.
+
+Chrono lays a clockwise chain, with the idler ahead of the sprocket, by the
+same code. Its source says that case needs fixes, and the Rust layout
+reproduces it as compiled. Chrono also writes past its shoe list when fewer
+than one plus half the teeth of shoes exist, and the Rust call returns
+nothing for that count.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use

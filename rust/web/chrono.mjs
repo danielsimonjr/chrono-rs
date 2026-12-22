@@ -1681,6 +1681,51 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     angles: data.slice(j + 11, j + 13) };
             });
         },
+        // Read-only double-pin track layout. "left" and "right" select the M113
+        // one-connector tracks. A custom spec names count, topology
+        // ("oneConnector" or "twoConnectors"), teeth, sprocketRadius (assembly
+        // radius), idlerRadius, wheelRadius, shoeLength, connectorLength, width,
+        // height, sprocket, idler and roadWheels. Each shoe has the poses of its
+        // shoe and connector bodies and four pin locations. A positive
+        // missingDistance signals an open, undersized chain. A one-connector
+        // shoe repeats its connector as connectorRight.
+        doublePinTrack(spec) {
+            const model = spec === "left" ? 1 : spec === "right" ? 2 : 0;
+            if (!model) {
+                check(spec && typeof spec === "object");
+                const { count, topology, teeth, sprocketRadius, idlerRadius, wheelRadius, shoeLength,
+                    connectorLength, width, height, sprocket, idler, roadWheels, ...unknown } = spec;
+                check(!Object.keys(unknown).length && Array.isArray(roadWheels)
+                    && roadWheels.length >= 1 && roadWheels.length <= 4096
+                    && (topology === "oneConnector" || topology === "twoConnectors"));
+                writeVectors(wasm, wasm.mesh_values,
+                    [count, topology === "oneConnector" ? 0 : 1, teeth, sprocketRadius, idlerRadius,
+                        wheelRadius, shoeLength, connectorLength, width, height],
+                    vector(sprocket), vector(idler), ...Array.from(roadWheels, vector));
+            }
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin(model)));
+            const count = (data.length - 3) / 33;
+            check(Number.isInteger(count) && count > 0);
+            const body = j => ({ position: data.slice(j, j + 3), orientation: data.slice(j + 3, j + 7) });
+            const shoes = Array.from({ length: count }, (_, i) => {
+                const j = 3 + i * 33;
+                return { shoe: body(j), connectorLeft: body(j + 7), connectorRight: body(j + 14),
+                    pins: { shoeLeft: data.slice(j + 21, j + 24), shoeRight: data.slice(j + 24, j + 27),
+                        nextLeft: data.slice(j + 27, j + 30), nextRight: data.slice(j + 30, j + 33) } };
+            });
+            return { ccw: Boolean(data[0]), missingDistance: data[1], closureError: data[2], shoes };
+        },
+        // Joint kinds of Connect for a shoe: [shoe to connector, connector to next shoe].
+        // Without bushing data, only a one-connector shoe is valid and its first shoe
+        // uses a spherical and a universal joint. Others use revolutes.
+        doublePinJoints(topology, bushings, index) {
+            check(topology === "oneConnector" || topology === "twoConnectors");
+            check(typeof bushings === "boolean" && Number.isInteger(index) && index >= 0 && index < 2 ** 32);
+            const code = wasm.track_double_pin_joints(topology === "oneConnector" ? 0 : 1, Number(bushings), index);
+            if (code === 0) return null;
+            const kinds = ["revolute", "spherical", "universal"];
+            return [kinds[Math.floor((code - 1) / 3)], kinds[(code - 1) % 3]];
+        },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.
         doublePinSprocketProfile(sprocket = "m113") {
