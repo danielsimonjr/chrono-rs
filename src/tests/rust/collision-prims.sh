@@ -407,8 +407,9 @@ int main() {
         }
     }
     // Fixed poses after the random ones, so that earlier rows keep their
-    // values. A turned cube poking a corner at the vertical edge of a box, in
-    // both orders, at three distances along the diagonal of the edge.
+    // values. A turned box near the vertical edge of a box, in both orders, at
+    // three distances along the diagonal of the edge: each row gives one
+    // edge-to-edge contact (an edge of the turned box across that edge).
     {
         Shape a = fixed(T::BOX, real3(0, 0, 0), I, real3(0.5, 0.4, 0.3));
         quaternion q = axis_angle(0.7, real3(1, 2, 3));
