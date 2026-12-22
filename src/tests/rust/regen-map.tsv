@@ -78,6 +78,7 @@ vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv
 vehicle-balancer-stop.csv	vehicle-balancer-stop		cpp.csv
+vehicle-balancer-inertia.csv	vehicle-balancer-inertia		cpp.csv
 core-analysis.csv	core-analysis		cpp.csv
 core-angles.csv	core-angles		cpp.csv
 core-archive.csv	core-archive		cpp.csv

@@ -3587,6 +3587,13 @@ const axle = system.addReducedAxle(chassis, front, [0, 0, 0], [0, 0], rack.link)
 for (let i = 1; i <= 100; ++i) {
     world.setSteering(rack.actuator, 0.05 * (1 - Math.cos(Math.PI * i / 100)));
     system.step(0.00025);
+`Balancer::inertia_properties` gives the composite mass, center of mass and
+inertia of both beams in the subchassis frame, as
+`ChBalancer::InitializeInertiaProperties` and `UpdateInertiaProperties`
+report them after the vehicle updates its chassis; `balancerInertia` takes
+the options of `placeBalancer`. `vehicle-balancer-inertia.sh` compares the
+twelve placements to 1.9e-12 kg m^2 in both modes.
+
 }
 const { input, target, displacement, velocity } = world.steeringState(rack.actuator);
 ```

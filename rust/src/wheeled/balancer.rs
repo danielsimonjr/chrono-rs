@@ -1,6 +1,7 @@
 //! Chrono Balancer subchassis with two independently pivoting walking beams.
 use crate::{
     chassis::Chassis,
+    composite::{aggregate, MassProperties},
     joints::{Joint, Mode},
     math::Vec3,
     physics::{Body, System},
@@ -189,6 +190,56 @@ impl BalancerSpec {
             hinges: sides.map(|s| s.1),
             limits: sides.map(|s| s.2),
         })
+    }
+}
+
+impl Balancer {
+    /// Composite mass properties of both beams in the subchassis frame, as
+    /// ChBalancer::InitializeInertiaProperties (mass in kg) and
+    /// UpdateInertiaProperties compute them. The subchassis frame sits at
+    /// `location` (m) in the chassis reference frame with the chassis axes;
+    /// pass the chassis and location given to [BalancerSpec::install]. The
+    /// center of mass is in m and the inertia about it in kg·m² in that
+    /// frame. Returns None for a beam or chassis missing from `world`, a
+    /// nonfinite location or a degenerate composite tensor.
+    pub fn inertia_properties(
+        &self,
+        world: &System,
+        chassis: Chassis,
+        location: Vec3,
+    ) -> Option<MassProperties> {
+        if !location.is_finite() {
+            return None;
+        }
+        let beams = [world.body(self.beams[0])?, world.body(self.beams[1])?];
+        let total = aggregate(&beams.map(Body::clone))?;
+        let frame = chassis.reference_frame(world)?;
+        let origin = frame.transform_point(location);
+        // Subchassis axes in world coordinates: the columns of R, so that
+        // the local tensor is R^T I R.
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| frame.rotation.rotate(e));
+        let world_axis = |v: Vec3| [v.x, v.y, v.z];
+        let mut inertia = [[0.; 3]; 3];
+        for (i, a) in axes.map(world_axis).iter().enumerate() {
+            for (j, b) in axes.map(world_axis).iter().enumerate() {
+                inertia[i][j] = (0..3)
+                    .map(|k| {
+                        (0..3)
+                            .map(|l| a[k] * total.inertia[k][l] * b[l])
+                            .sum::<f64>()
+                    })
+                    .sum();
+            }
+        }
+        let d = total.com - origin;
+        let com = Vec3::new(d.dot(axes[0]), d.dot(axes[1]), d.dot(axes[2]));
+        (com.is_finite() && inertia.iter().flatten().all(|v| v.is_finite())).then_some(
+            MassProperties {
+                mass: total.mass,
+                com,
+                inertia,
+            },
+        )
     }
 }
 

@@ -518,7 +518,7 @@ test evidence can still have an implementation.
 | [ChRackPinion.h](ChRackPinion.h.tsv) | 19 | 7 | 7 | 7 |
 | [ChRotaryArm.h](ChRotaryArm.h.tsv) | 22 | 7 | 7 | 7 |
 | [Balancer.h](Balancer.h.tsv) | 18 | 2 | 2 | 2 |
-| [ChBalancer.h](ChBalancer.h.tsv) | 23 | 6 | 6 | 6 |
+| [ChBalancer.h](ChBalancer.h.tsv) | 23 | 4 | 4 | 4 |
 | [ChDeDionAxle.h](ChDeDionAxle.h.tsv) | 24 | 3 | 3 | 1 |
 | [ChDoubleWishbone.h](ChDoubleWishbone.h.tsv) | 27 | 3 | 3 | 1 |
 | [ChDoubleWishboneReduced.h](ChDoubleWishboneReduced.h.tsv) | 17 | 3 | 3 | 1 |
@@ -553,7 +553,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12384 | 3592 | 4279 | 3767 |
+| **All reviewed declarations** | 12384 | 3590 | 4277 | 3765 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

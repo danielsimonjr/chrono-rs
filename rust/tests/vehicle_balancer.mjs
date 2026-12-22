@@ -1,7 +1,8 @@
-// Replay vehicle-balancer.csv (ChBalancer placement) through Wasm.
+// Replay vehicle-balancer.csv (ChBalancer placement), vehicle-balancer-inertia.csv
+// (composite inertia) and vehicle-balancer-stop.csv through Wasm.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { placeBalancer, swingBalancer } from "../web/chrono.mjs";
+import { balancerInertia, placeBalancer, swingBalancer } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -87,3 +88,30 @@ await assert.rejects(swingBalancer(module, FMTV, MTV, { location, rate: 1, steps
 await assert.rejects(swingBalancer(module, FMTV, MTV, { location, rate: 1, steps: 1, step: 0 }), RangeError);
 console.log(`vehicle-balancer-stop: 256 steps, largest error ${stopWorst}`);
 
+// vehicle-balancer-inertia.csv: InitializeInertiaProperties and
+// UpdateInertiaProperties on the same placements. Same bound as the native
+// replay: sums of products of metre offsets and 50 kg masses.
+const inertia = (await read("vehicle-balancer-inertia.csv")).trim().split("\n").map(l => l.split(",").map(Number));
+assert.equal(inertia.length, 12);
+let inertiaWorst = 0;
+for (const compiledQuirks of [false, true]) {
+    inertia.forEach((row, i) => {
+        assert.deepEqual(row.slice(0, 3), rows[2 * i].slice(0, 3));
+    });
+    for (const [i, row] of inertia.entries()) {
+        const pose = rows[2 * i];
+        const got = await balancerInertia(module, FMTV, row[0] === 0 ? MTV : SKEWED, {
+            position: pose.slice(4, 7), rotation: pose.slice(7, 11), speed: row[2], location, compiledQuirks,
+        });
+        const actual = [got.mass, ...got.com, ...got.inertia.flat()];
+        assert.equal(actual.length, row.length - 3);
+        actual.forEach((a, k) => {
+            const err = Math.abs(a - row[3 + k]);
+            assert.ok(err <= 1e-11, `inertia ${compiledQuirks} row ${i} field ${k}: ${a} vs ${row[3 + k]}`);
+            inertiaWorst = Math.max(inertiaWorst, err);
+        });
+    }
+}
+await assert.rejects(balancerInertia(module, FMTV, MTV, { location: [0, Infinity, 0] }), RangeError);
+await assert.rejects(balancerInertia(module, FMTV, MTV.replace('"Mass": 50', '"Mass": -50'), { location }), RangeError);
+console.log(`vehicle-balancer-inertia: 12 placements, largest error ${inertiaWorst}`);

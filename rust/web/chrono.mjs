@@ -8370,6 +8370,21 @@ export async function placeBalancer(source, chassisJson, balancerJson,
     }));
 }
 
+// Composite mass (kg), center of mass (m) and inertia about it (kg m^2,
+// rows of a 3x3 matrix) of both beams of a ChBalancer in the subchassis
+// frame, placed with the options of placeBalancer.
+export async function balancerInertia(source, chassisJson, balancerJson,
+    { position = [0, 0, 0], rotation = [1, 0, 0, 0], speed = 0, location, compiledQuirks = false } = {}) {
+    check([chassisJson, balancerJson].every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")));
+    check(Number.isFinite(speed) && typeof compiledQuirks === "boolean" && rotation?.length === 4 &&
+        Array.from(rotation).every(Number.isFinite) && Math.abs(Math.hypot(...rotation) - 1) <= 1e-9);
+    const wasm = await geometryInput(source, `${chassisJson}\0${balancerJson}`);
+    const n = wasm.balancer_inertia(...vector(position), ...rotation, speed, ...vector(location), compiledQuirks);
+    check(n === 13);
+    const d = Array.from(geometryResult(wasm, n));
+    return { mass: d[0], com: d.slice(1, 4), inertia: [d.slice(4, 7), d.slice(7, 10), d.slice(10, 13)] };
+}
+
 // Swing the left beam of a ChBalancer into its pitch stop on a fixed chassis:
 // pitch `rate` (rad/s) about the chassis Y axis, then `steps` NSC steps of
 // `step` seconds under gravity along -Z (at most 4096). Returns per step the
