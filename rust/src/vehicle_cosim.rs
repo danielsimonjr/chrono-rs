@@ -554,6 +554,7 @@ mod tests {
             color: None,
         });
         g.materials.push(ContactMaterial::default());
+        g.cylinders[0].material = 1;
         g.hulls = 2;
         g.meshes.push(mesh());
         let msgs = g.encode(2, 1).unwrap();
@@ -681,6 +682,35 @@ mod tests {
         fn advance(&mut self, _: f64) {}
     }
 
+    // Contact at every call: one unit force on the body, one on vertex 0.
+    struct Sticky;
+
+    impl Terrain for Sticky {
+        fn init_height(&self) -> f64 {
+            0.
+        }
+        fn supports_mesh(&self) -> bool {
+            true
+        }
+        fn on_initialize(&mut self, _: &TerrainSetup) -> Result<(), CosimError> {
+            Ok(())
+        }
+        fn update_rigid_proxy(&mut self, _: usize, _: &BodyState) {}
+        fn rigid_force(&mut self, _: usize) -> TerrainForce {
+            TerrainForce {
+                force: Vec3::Z,
+                ..TerrainForce::default()
+            }
+        }
+        fn mesh_force(&mut self, _: usize) -> MeshContact {
+            MeshContact {
+                vidx: vec![0],
+                vforce: vec![Vec3::Z],
+            }
+        }
+        fn advance(&mut self, _: f64) {}
+    }
+
     // One spindle falling at 1 m/s from z = 0.01.
     struct Drop {
         z: f64,
@@ -793,6 +823,35 @@ mod tests {
         ));
     }
 
+    // Chrono asks the terrain for forces from step 1 on (`step_number > 0`),
+    // through both interfaces.
+    #[test]
+    fn no_terrain_force_at_step_zero() {
+        for mesh in [false, true] {
+            let drop = Drop {
+                z: 0.,
+                forces: vec![],
+            };
+            let mut mbs = WheeledMbsNode::new(drop, 1e-3).unwrap();
+            let mut terrain = TerrainNode::new(Sticky, 4., 1.).unwrap();
+            terrain.path = straight_path(4.);
+            if mesh {
+                let t = MeshTire {
+                    forces: vec![],
+                    z: 0.,
+                };
+                let mut tire = TireNode::new(t, 0).unwrap();
+                serial(&mut [&mut mbs, &mut terrain, &mut tire], 2, 1e-3).unwrap();
+                assert!(tire.physics.forces[0].vidx.is_empty());
+                assert_eq!(tire.physics.forces[1].vidx, vec![0]);
+            } else {
+                let mut tire = TireNode::new(BypassTire::new(2., 0.3, 0.1).unwrap(), 0).unwrap();
+                serial(&mut [&mut mbs, &mut terrain, &mut tire], 2, 1e-3).unwrap();
+            }
+            assert_eq!(mbs.physics.forces, vec![0., 1.], "mesh {mesh}");
+        }
+    }
+
     // Two tracks of two shoes at z = -0.01 and -0.02.
     struct Tracks {
         forces: Vec<(usize, usize, f64)>,
@@ -817,6 +876,7 @@ mod tests {
             self.shoe_state(t, s).pos
         }
         fn apply_shoe_force(&mut self, t: usize, s: usize, f: &TerrainForce) {
+            assert_eq!(f.point, self.shoe_position(t, s));
             self.forces.push((t, s, f.force.z));
         }
         fn shoe_geometry(&self) -> CosimGeometry {
@@ -855,6 +915,9 @@ mod tests {
         assert!(f[..4].iter().all(|x| x.2 == 0.));
         assert!((f[5].2 - 20.).abs() < 1e-12 && (f[4].2 - 10.).abs() < 1e-12);
         assert_eq!(log.iter().filter(|m| m.count() == 52).count(), 3);
+        // The rig takes the sprocket addendum radius at initialization.
+        let rig = mbs.dbp.as_ref().unwrap();
+        assert_eq!((rig.ang_vel(), rig.slip(0.25)), (2., 0.5));
         // Tire nodes are not allowed with a tracked MBS node.
         let mut mbs = TrackedMbsNode::new(Tracks { forces: vec![] }, 1e-3).unwrap();
         let mut terrain = TerrainNode::new(Floor::default(), 4., 1.).unwrap();

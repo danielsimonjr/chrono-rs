@@ -134,6 +134,18 @@ fn replay(name: &str, text: &str, make_tire: fn() -> ReplayTire) {
     assert_eq!(t.physics.chassis.len(), 300);
     assert_eq!(m.physics.forces.len(), 300);
     assert_eq!(m.physics.forces[0].force, chrono_rs::math::Vec3::ZERO);
+    // Each force acts at the spindle position of its step.
+    let states: Vec<_> = trace.ranks[0]
+        .iter()
+        .filter_map(|t| match t {
+            Traffic::Sent(m) if m.dest == 2 && m.count() == 13 => m.as_doubles(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(states.len(), 300);
+    for (f, s) in m.physics.forces.iter().zip(&states) {
+        assert_eq!(f.point, chrono_rs::math::Vec3::new(s[0], s[1], s[2]));
+    }
 
     // The rig filters, fed with the carrier speed and the motor force.
     let mut alone = rig();
@@ -276,6 +288,12 @@ fn rigid_tire_geometry_from_its_files() {
     let ancf = r#"{"Type": "Tire", "Template": "ANCFTire"}"#;
     assert_eq!(TireType::from_spec(ancf), TireType::Flexible);
     assert!(RigidMeshTire::from_json(ancf, obj).is_none());
+    // Normal indices of the file are kept; a face without them takes its
+    // vertex indices.
+    let tri =
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nf 1//3 2//1 3//2\nf 1 2 3\n";
+    let small = RigidMeshTire::from_json(json, tri).unwrap();
+    assert_eq!(small.mesh().face_normals, vec![[2, 0, 1], [0, 1, 2]]);
 }
 
 // A rank number sizes the list of ranks: one beyond 2^16 ranks is refused
@@ -358,4 +376,42 @@ fn a_node_that_refused_an_input_stays_aborted() {
     assert!(other.deliver(Input::Gathered(vec![2, 2, 2])).is_err());
     assert!(other.initialize().is_err() && other.poll().is_none());
     assert!(other.synchronize(0, 0.).is_err() && other.advance(1e-3).is_err());
+}
+
+// A path count above 2^31 / 13 is refused, and only tire 0 tells the
+// terrain the interface type.
+#[test]
+fn counts_and_the_interface_char() {
+    let mut mbs = WheeledMbsNode::new(replay::TraceMbs::default(), 1e-3).unwrap();
+    mbs.initialize().unwrap();
+    assert!(mbs.poll().is_some());
+    mbs.deliver(Input::Gathered(vec![0, 2, 3])).unwrap();
+    assert!(mbs.poll().is_some());
+    mbs.deliver(Input::Message(Message::doubles(1, 0, 0, &[0., 6., 2.])))
+        .unwrap();
+    assert!(mbs.poll().is_some());
+    let huge = Message::ints(1, 0, 0, &[i32::MAX / 13 + 1]);
+    assert!(matches!(
+        mbs.deliver(Input::Message(huge)),
+        Err(CosimError::Invalid(_))
+    ));
+    let mut tire = TireNode::new(BypassTire::new(1., 0.3, 0.2).unwrap(), 1).unwrap();
+    tire.initialize().unwrap();
+    assert!(tire.poll().is_some());
+    tire.deliver(Input::Gathered(vec![0, 2, 3, 3])).unwrap();
+    assert!(tire.poll().is_some());
+    tire.deliver(Input::Message(Message::doubles(0, 3, 0, &[0., 0., 0.5])))
+        .unwrap();
+    assert!(matches!(tire.poll(), Some(Op::Send(_))));
+    assert!(tire.poll().is_some());
+    tire.deliver(Input::Message(Message::doubles(0, 3, 0, &[50.])))
+        .unwrap();
+    let mut sent = Vec::new();
+    while let Some(Op::Send(m)) = tire.poll() {
+        sent.push(m);
+    }
+    assert!(sent
+        .iter()
+        .all(|m| m.datatype != Datatype::Char && m.dest == 1));
+    assert_eq!(sent.last().unwrap().as_doubles(), Some(vec![51.]));
 }

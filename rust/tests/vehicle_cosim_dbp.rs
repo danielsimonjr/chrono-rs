@@ -183,6 +183,15 @@ fn rejected_settings_leave_the_rig_unchanged() {
     assert_eq!(rig.filtered_dbp(), -3.);
     assert_eq!(rig.slip(0.75), 0.25);
     assert_eq!(rig.last_inputs(), (0.5, -3.));
+    // A new initialization empties the filters.
+    rig.initialize(0.5, 1e-3).unwrap();
+    assert_eq!((rig.filtered_dbp(), rig.filtered_slip()), (0., 0.));
+    // GetSlip is zero for a wheel speed of at most 1e-4 rad/s.
+    for (speed, want) in [(2e-4, 1.), (1e-4, 0.)] {
+        let mut slow = DbpRig::new(slip(speed, 0.)).unwrap();
+        slow.initialize(0.5, 1e-3).unwrap();
+        assert_eq!(slow.slip(0.), want);
+    }
 }
 
 #[test]
