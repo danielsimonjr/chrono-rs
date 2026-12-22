@@ -434,6 +434,61 @@ mod tests {
     }
 
     #[test]
+    fn box_under_a_bilinear_roof() {
+        // The roof z = h + k x y is a curved bilinear patch.
+        let (a, b, h, k) = (0.9, 1.4, 0.6, 0.8);
+        let corner = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        let [b00, b10, b11, b01] =
+            [(0., 0.), (a, 0.), (a, b), (0., b)].map(|(x, y)| corner(x, y, 0.));
+        let [t00, t10, t11, t01] =
+            [(0., 0.), (a, 0.), (a, b), (0., b)].map(|(x, y)| corner(x, y, h + k * x * y));
+        let roof = NurbsSurface::new([1, 1], [2, 2], vec![t00, t01, t10, t11], [None, None], None);
+        let ring = |p: [Vec3; 4]| vec![(0..4).map(|i| line(p[i], p[(i + 1) % 4])).collect()];
+        let (v, cg, zz, xx) = solid(&[
+            (
+                Surface::Spline(roof.unwrap()),
+                ring([t00, t10, t11, t01]),
+                true,
+            ),
+            (Surface::Plane(at(0.)), ring([b00, b01, b11, b10]), false),
+            (
+                plane(b00, Vec3::Z, Vec3::X),
+                ring([b00, b10, t10, t00]),
+                false,
+            ),
+            (
+                plane(b10, Vec3::Y, Vec3::Z),
+                ring([b10, b11, t11, t10]),
+                true,
+            ),
+            (
+                plane(b01, Vec3::Z, Vec3::X),
+                ring([b11, b01, t01, t11]),
+                true,
+            ),
+            (
+                plane(b00, Vec3::Y, Vec3::Z),
+                ring([b01, b00, t00, t01]),
+                false,
+            ),
+        ]);
+        let (a2, b2) = (a * a, b * b);
+        let volume = a * b * h + k * a2 * b2 / 4.;
+        near(v, volume);
+        near(cg.x * volume, h * a2 * b / 2. + k * a2 * a * b2 / 6.);
+        near(
+            cg.z * volume,
+            (h * h * a * b + h * k * a2 * b2 / 2. + k * k * a2 * a * b2 * b / 9.) / 2.,
+        );
+        let cubes = h.powi(3) * a * b
+            + 0.75 * h * h * k * a2 * b2
+            + h * k * k * a2 * a * b2 * b / 3.
+            + k.powi(3) * a2 * a2 * b2 * b2 / 16.;
+        near(zz, cubes / 3.);
+        near(xx, h * a2 * a * b / 3. + k * a2 * a2 * b2 / 8.);
+    }
+
+    #[test]
     fn cone_over_a_twisted_bilinear_patch() {
         // Planar triangles join the origin to the edges of a generic
         // bilinear patch. About the origin the triangles carry no flux, so
