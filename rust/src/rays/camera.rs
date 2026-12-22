@@ -107,6 +107,10 @@ pub struct ColorCamera {
     /// Follow diffuse reflections instead of adding ambient light.
     pub indirect: bool,
     pub fog: bool,
+    /// Render as the compiled `phys_cam_raygen.cu` of a ChPhysCameraSensor:
+    /// its default payload sets `use_fog` to true (phys_cam_raygen.cu:32), so
+    /// the fog applies whatever `fog` says. The documented default follows `fog`.
+    pub compiled_quirks: bool,
 }
 
 /// One pixel. The colors are linear until `gamma` is applied.
@@ -137,12 +141,18 @@ impl ColorCamera {
             integrator: Integrator::default(),
             indirect: false,
             fog: false,
+            compiled_quirks: false,
         };
         // The corner of the image must be in the domain of the lens.
         camera
             .projection
             .direction(1., height as f64 / width as f64)?;
         Some(camera)
+    }
+
+    /// Whether the primary rays see the fog.
+    pub(super) fn fogged_rays(&self) -> bool {
+        self.fog || self.compiled_quirks
     }
 
     /// Direction in the sensor frame through a point of the image in pixels.
@@ -201,7 +211,7 @@ impl ColorCamera {
                         random,
                         depth: 2,
                         indirect: self.indirect,
-                        fog: self.fog,
+                        fog: self.fogged_rays(),
                     };
                     let view = tracer.trace(&ray, &mut state);
                     random = state.random;
@@ -837,5 +847,11 @@ mod tests {
             (camera.gamma, camera.fog, camera.indirect),
             (2.2, false, false)
         );
+        assert!(!camera.compiled_quirks && !camera.fogged_rays());
+        let compiled = ColorCamera {
+            compiled_quirks: true,
+            ..camera
+        };
+        assert!(compiled.fogged_rays());
     }
 }

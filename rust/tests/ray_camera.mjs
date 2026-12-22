@@ -46,7 +46,7 @@ for (const [tag, ...cells] of table) {
         const [fov, , , , , factor, gamma, integrator, indirect, fog, seed] = v.slice(19);
         run = { i: 0 };
         frame = await sensors.colorCamera({ ...lighting, width: v[1], height: v[2], fov, factor, gamma, seed,
-            integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1,
+            integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1, compiledQuirks: v[0] === 7,
             position: triple(v, 3), rotation: v.slice(6, 10) });
     } else if (tag === "r") {
         const at = [run.i % frame.width, Math.floor(run.i++ / frame.width)];
@@ -75,6 +75,14 @@ assert.equal(options.gamma, 2.2);
 assert.deepEqual((await camera.colorCamera(defaultGamma)).data, first.data);
 assert.notDeepEqual((await camera.colorCamera({ ...options, gamma: 1 })).data, first.data);
 assert.notDeepEqual(first.data, seeded.data);
+// compiledQuirks applies the fog of the scene whatever `fog` says, as phys_cam_raygen.cu:32 does. The
+// table replay above reads the first world only, whose fog scattering is zero.
+{
+    const foggy = { ...options, fog: false, fogScattering: 0.2, fogColor: [0.9, 0.9, 0.9] };
+    const fogged = await camera.colorCamera({ ...foggy, fog: true });
+    assert.notDeepEqual(fogged.data, (await camera.colorCamera(foggy)).data);
+    assert.deepEqual(fogged.data, (await camera.colorCamera({ ...foggy, compiledQuirks: true })).data);
+}
 assert.equal(first.rgba().length, 4 * options.width * options.height);
 assert.ok(first.data.every(Number.isFinite));
 const plain = await camera.colorCamera({ ...options, fog: false, background: [0.25, 0.5, 1], gamma: 2 });

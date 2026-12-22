@@ -552,7 +552,7 @@ pub fn lidar(
         height: lidar.height,
         samples: offsets.len(),
         near: lidar.near,
-        far: lidar.far,
+        far: super::sensors::TRACE_FACTOR * lidar.far,
         seed: 0,
     };
     let mut job = Job::new(setup, scene, shot, "lidar", grid, 3)?;
@@ -623,7 +623,7 @@ fn sight(scene: &Scene, row: &[f32; SIGHT]) -> Option<Sight> {
 
 /// The rays of [Radar::scan_scene].
 pub fn radar(setup: &Setup, scene: &Scene, shot: &Shot, radar: &Radar) -> Result<Job, Error> {
-    let limits = [radar.near, radar.far];
+    let limits = [radar.near, super::sensors::TRACE_FACTOR * radar.far];
     surfaces(
         setup,
         scene,
@@ -754,7 +754,7 @@ fn lighting_table(
     table.floats([tangent, fov, 0.], "lens")?;
     table.floats(inverse, "lens")?;
     table.0.extend([0; 3]);
-    let flags = [0, camera.indirect.into(), camera.fog.into()];
+    let flags = [0, camera.indirect.into(), camera.fogged_rays().into()];
     table.0.extend(flags);
     table.index(lamps.len(), "light count")?;
     table.0.extend([lighting.max_depth, 0, 0, 0]);

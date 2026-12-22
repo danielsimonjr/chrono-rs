@@ -3,7 +3,7 @@ use crate::{
     image::{
         self,
         physical::{vignette, Curve, Defocus, Electrons, Exposure, Response},
-        CameraNoise, Layout,
+        CameraNoise, ExposureCorrect, Layout,
     },
     lidar::MAX_RAYS,
     sensor::Formulas,
@@ -114,6 +114,32 @@ pub extern "C" fn image_noise(model: u32, a: f32, b: f32, seed: u32, cpu: bool) 
     })
 }
 
+/// ChFilterCameraExposureCorrect on the RGBA8 input, in place. A rejected
+/// call leaves the bytes.
+#[no_mangle]
+pub extern "C" fn image_exposure_correct(
+    a0: f32,
+    a1: f32,
+    a2: f32,
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    time: f32,
+    compiled_quirks: bool,
+) -> usize {
+    let filter = ExposureCorrect {
+        a0,
+        a1,
+        a2,
+        b0,
+        b1,
+        b2,
+        time,
+        compiled_quirks,
+    };
+    BYTES.with_borrow_mut(|v| filter.apply(v).map_or(0, |_| v.len()))
+}
+
 #[no_mangle]
 pub extern "C" fn image_sample(
     mode: u32,
@@ -142,7 +168,8 @@ pub extern "C" fn image_sample(
 /// Apply one filter of the physics-based camera to RGBA floats, with the
 /// distance in the fourth channel: 0 defocus, 1 vignette, 2 exposure, 3 noise,
 /// 4 gamma, 5 sigmoid and 6 linear response. The ten parameters have the order
-/// of the kernels in `phys_cam_ops.cu`.
+/// of the kernels in `phys_cam_ops.cu`; a nonzero seventh one of the defocus
+/// selects [Defocus::compiled_quirks].
 #[no_mangle]
 pub extern "C" fn image_physical(
     kind: u32,
@@ -168,6 +195,7 @@ pub extern "C" fn image_physical(
             pixel_size: d,
             gain: e,
             bias: f,
+            compiled_quirks: g != 0.,
         };
         return replace(
             &FLOATS,

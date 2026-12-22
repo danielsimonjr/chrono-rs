@@ -8,6 +8,11 @@ use crate::{
     radar::{self, Radar},
 };
 
+/// The ray of a lidar or a radar ends at this multiple of the maximum distance
+/// of the sensor, as in `lidar_raygen.cu` and `radar_raygen.cu`. Nothing clips
+/// a hit between the maximum distance and this end.
+pub const TRACE_FACTOR: f64 = 1.5;
+
 pub(super) fn buffer<T>(size: usize) -> Option<Vec<T>> {
     let mut data = Vec::new();
     data.try_reserve_exact(size).ok()?;
@@ -42,7 +47,8 @@ impl Shot {
 
 impl Lidar {
     /// Trace a scene in f64. The columns fire one after the other, from the
-    /// start to the end of the exposure, as in `lidar_raygen.cu`. The layout
+    /// start to the end of the exposure, as in `lidar_raygen.cu`. A ray ends at
+    /// [TRACE_FACTOR] times the far distance. The layout
     /// of the returns is the one of [Lidar::scan_beam].
     pub fn scan_scene(&self, scene: &Scene, shot: &Shot, beam: Beam) -> Option<Vec<lidar::Return>> {
         if !shot.valid() {
@@ -57,7 +63,7 @@ impl Lidar {
                 let u = column as f64 / self.width as f64;
                 for &(theta, phi) in &offsets {
                     let local = lidar::ray(azimuth + theta, elevation + phi);
-                    let ray = shot.ray(u, local, self.near, self.far)?;
+                    let ray = shot.ray(u, local, self.near, TRACE_FACTOR * self.far)?;
                     samples.push(scene.nearest(&ray).map_or_else(Default::default, |hit| {
                         let o = &scene.objects()[hit.object];
                         // A surface without a normal reflects nothing.
@@ -129,7 +135,7 @@ impl Scene {
 
 impl Radar {
     /// Trace a scene in f64, one column after the other as in
-    /// `radar_raygen.cu`. `velocity` is the world velocity of the sensor.
+    /// `radar_raygen.cu`, to [TRACE_FACTOR] times the far distance. `velocity` is the world velocity of the sensor.
     /// The velocity of a return is relative to the sensor, also for a target
     /// at rest.
     pub fn scan_scene(
@@ -154,7 +160,7 @@ impl Radar {
         let (column, row) = (pixel % self.width, pixel / self.width);
         let u = column as f64 / self.width as f64;
         let local = self.ray(column, row).2;
-        Some((u, shot.ray(u, local, self.near, self.far)?))
+        Some((u, shot.ray(u, local, self.near, TRACE_FACTOR * self.far)?))
     }
 
     pub(super) fn shade(
@@ -173,7 +179,9 @@ impl Radar {
         };
         if let Some(sight) = sight {
             let (u, ray) = self.pixel(shot, pixel)?;
-            let relative = scene.velocity(&ray, sight.object, sight.range) - velocity;
+            let o = &scene.objects()[sight.object];
+            let target = scene.velocity(&ray, sight.object, sight.range);
+            let relative = self.relative(target, velocity, (o.velocity, o.spin));
             let gain = scene.materials()[sight.material].radar_backscatter;
             sample.range = sight.range;
             sample.velocity = shot.pose(u)?.1.conjugate().rotate(relative);
@@ -229,6 +237,49 @@ impl DepthCamera {
                 normal: sight.normal,
                 label: scene.materials()[sight.material].label,
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        math::Frame,
+        rays::{Geometry, Material, Object},
+    };
+
+    // A wall whose face is `distance` metres ahead of the sensor.
+    fn wall(distance: f64) -> Scene {
+        let pose = Frame {
+            position: Vec3::new(distance + 1., 0., 0.),
+            ..Frame::IDENTITY
+        };
+        let half = Vec3::new(1., 50., 50.);
+        Scene::new(
+            vec![Object::new(Geometry::Box { half }, pose)],
+            vec![Material::default()],
+            [0.; 2],
+        )
+        .unwrap()
+    }
+
+    // lidar_raygen.cu:61 and 141 and radar_raygen.cu:62 trace to 1.5 times the
+    // maximum distance and clip nothing after that.
+    #[test]
+    fn lidar_and_radar_trace_one_and_a_half_times_the_maximum_distance() {
+        let shot = Shot::still(Frame::IDENTITY, 0., None);
+        let lidar = Lidar::new(1, 1, 0., 0., 0., 1e-3, 100.).unwrap();
+        let radar = Radar::new(1, 1, 0., 0., 1e-3, 100.).unwrap();
+        for (distance, hit) in [(120., true), (149.9, true), (150.1, false)] {
+            let scene = wall(distance);
+            let r = lidar.scan_scene(&scene, &shot, Beam::default()).unwrap()[0].range;
+            assert_eq!(r > 0., hit, "lidar at {distance}");
+            if hit {
+                assert!((r - distance).abs() < 1e-9);
+            }
+            let r = radar.scan_scene(&scene, &shot, Vec3::ZERO).unwrap()[0].range;
+            assert_eq!(r > 0., hit, "radar at {distance}");
         }
     }
 }

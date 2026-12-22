@@ -3,7 +3,7 @@ use chrono_rs::{
     image::{
         self,
         physical::{vignette, Curve, Defocus, Electrons, Exposure, Response},
-        CameraNoise,
+        CameraNoise, ExposureCorrect,
     },
     lidar::{self, Beam, Lidar, Noise, Return, ReturnMode},
     math::{Frame, Vec3},
@@ -250,6 +250,7 @@ fn physical_filters_match_the_kernels() {
                     pixel_size: p[3],
                     gain: p[4],
                     bias: p[5],
+                    compiled_quirks: false,
                 };
                 let sizes: Vec<_> = input
                     .as_chunks::<4>()
@@ -295,11 +296,6 @@ fn physical_filters_match_the_kernels() {
         }
         let mut differ = 0;
         for (i, (a, b)) in image.iter().zip(&expected).enumerate() {
-            // The sigmoid kernel sets the fourth channel to one.
-            if i % 4 == 3 && row[1] == 5. {
-                assert_eq!(*b, 1.);
-                continue;
-            }
             // A dark pixel has no logarithm.
             if !b.is_finite() {
                 assert!(!a.is_finite());
@@ -315,4 +311,56 @@ fn physical_filters_match_the_kernels() {
         assert_eq!(differ > 0, row[1] == 0., "filter {}", row[1]);
     }
     assert_eq!(runs, 8);
+}
+
+// Bytes must match exactly: both sides round the same f32 formulas, and the
+// truncation of p * 255.999 is the only step that can flip, which no row does.
+#[test]
+fn exposure_correction_matches_the_kernels() {
+    let mut runs = 0;
+    let mut filter = None;
+    for row in table() {
+        if row[0] == 9. {
+            let p: Vec<f32> = row[1..10].iter().map(|&v| v as f32).collect();
+            let correct = ExposureCorrect {
+                a0: p[0],
+                a1: p[1],
+                a2: p[2],
+                b0: p[3],
+                b1: p[4],
+                b2: p[5],
+                time: p[6],
+                compiled_quirks: false,
+            };
+            assert_eq!(correct.coefficients(), (p[7], p[8]));
+            let image: Vec<u8> = row[10..].iter().map(|&v| v as u8).collect();
+            filter = Some((correct, image));
+        }
+        if row[0] != 10. {
+            continue;
+        }
+        let (correct, image) = filter.take().unwrap();
+        let expected: Vec<u8> = row[1..].iter().map(|&v| v as u8).collect();
+        // A red channel at 0 and 255 only has no mean.
+        let saturated = image.chunks(4).all(|p| p[0] == 0 || p[0] == 255);
+        let mut compiled = image.clone();
+        let quirks = ExposureCorrect {
+            compiled_quirks: true,
+            ..correct
+        };
+        quirks.apply(&mut compiled).unwrap();
+        assert_eq!(compiled, expected, "{correct:?}");
+        let mut documented = image.clone();
+        correct.apply(&mut documented).unwrap();
+        for (i, (a, b)) in documented.iter().zip(&expected).enumerate() {
+            if saturated && i % 4 == 0 {
+                assert_eq!(*a, image[i]);
+            } else {
+                assert_eq!(a, b, "{i}");
+            }
+        }
+        assert_eq!(saturated, documented != compiled);
+        runs += 1;
+    }
+    assert_eq!(runs, 6);
 }
