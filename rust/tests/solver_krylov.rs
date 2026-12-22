@@ -409,7 +409,7 @@ fn rejected_options_keep_the_descriptor() {
 fn singular_loop_reports_the_true_residual() {
     // The redundant loop makes the matrix singular. At 500 iterations C++
     // GMRES reports error 0 and success with unknowns near 1e29, and MINRES
-    // reports 6.2e-6 for a true relative residual of 1.9e12. The report keeps
+    // reports 2e-4 (the replay 6.2e-6, for a true relative residual of 1.9e12). The report keeps
     // these values and adds the residual of the returned iterate. By default
     // a solve converges only when that residual is also small; compiled
     // quirks give the C++ result, success for GMRES and 1e-5 for MINRES.
