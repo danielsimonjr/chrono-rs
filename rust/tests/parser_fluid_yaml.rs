@@ -661,3 +661,53 @@ fn heave_refuses_the_settings_it_does_not_represent() {
     )]);
     assert_eq!(rising.heave_config().unwrap().velocity, 0.5);
 }
+
+#[test]
+fn heave_reads_the_phase_ramp_and_center_of_mass() {
+    let d = edited(&[
+        (
+            "tdpf_model.yaml",
+            "phase: 0.0",
+            "phase: 0.5\n    ramp_duration: 2.0",
+        ),
+        (
+            "mbs_model.yaml",
+            "      com:\n        location: [0, 0, 0]",
+            "      com:\n        location: [0, 0, 0.5]",
+        ),
+    ]);
+    let c = d.heave_config().unwrap();
+    assert_eq!((c.phase, c.ramp_duration, c.position), (0.5, 2., -0.5));
+    // More parts than the heave model represents.
+    let second = "  tsdas:\n    - name: second\n      type: TSDA\n      body1: ground\n      body2: body1\n      point1: [0, 0, 0]\n      point2: [0, 0, -1]\n      spring_coefficient: 0.0\n      damping_coefficient: 1.0\n      free_length: 0.0\n";
+    for (file, from, to, part) in [
+        (
+            "tdpf_model.yaml",
+            "  h5_file: fsi-tdpf/sphere_5.0/sphere.h5",
+            "  h5_file: fsi-tdpf/sphere_5.0/sphere.h5\n  h5_reference_points: [[0, 0, 0]]",
+            Part::Fluid,
+        ),
+        (
+            "tdpf_model.yaml",
+            "phase: 0.0",
+            "phase: 0.0\n    depth: 100.0",
+            Part::Fluid,
+        ),
+        ("mbs_model.yaml", "  tsdas:\n", second, Part::Body),
+        (
+            "mbs_model.yaml",
+            "point2: [0, 0, -1]",
+            "point2: [0, 0, 0]",
+            Part::Tsda,
+        ),
+    ] {
+        let e = edited(&[(file, from, to)]).heave().unwrap_err();
+        assert_eq!(e.part, part, "{to}: {e}");
+    }
+}
+
+#[test]
+fn sph_step_defaults_to_that_of_the_cpp() {
+    // ChParserSphYAML::SimParams: time_step(1e-4) when the solver has no integration block.
+    assert_eq!(sph(BOX, "", false).unwrap().time_step, 1e-4);
+}
