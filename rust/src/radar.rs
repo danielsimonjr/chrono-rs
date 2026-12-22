@@ -136,9 +136,10 @@ pub fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option
 }
 
 /// The velocities of a compiled back-end of ChRadarSensor, for
-/// [Radar::compiled_quirks]. Both report a target at rest, without velocity
-/// and spin, with the velocity zero, also for a moving radar
-/// (`radar_raygen.cu:66-72`, `ChFilterVulkanRTRender.cpp:3691`).
+/// [Radar::compiled_quirks]. Both report a target at rest with the velocity
+/// zero, also for a moving radar. OptiX tests the velocity of the hit point
+/// (`radar_raygen.cu:66-72`), Vulkan the speed and the spin of the body
+/// (`ChFilterVulkanRTRender.cpp:3691`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompiledRadar {
     /// `ChOptixEngine.cpp:784-788` takes the world angular velocity of the body
@@ -207,9 +208,20 @@ impl Radar {
 
     /// The velocity of a return from a target with the world velocity
     /// `target` at the hit point, relative to the radar with the world velocity
-    /// `velocity`. `at_rest` marks a target without velocity and spin.
-    pub(crate) fn relative(&self, target: Vec3, velocity: Vec3, at_rest: bool) -> Vec3 {
-        if at_rest && self.compiled_quirks.is_some() {
+    /// `velocity`. `body` holds the world velocity and the world spin of the
+    /// target body. A compiled back-end gives a target at rest the velocity
+    /// zero: OptiX when the f32 velocity of the hit point is zero
+    /// (`radar_raygen.cu:66-72`), Vulkan when the speed and the spin of the
+    /// body are at most 1e-6 (`CH_VKRT_EPS`, `ChFilterVulkanRTRender.cpp:3691`).
+    pub(crate) fn relative(&self, target: Vec3, velocity: Vec3, body: (Vec3, Vec3)) -> Vec3 {
+        let at_rest = match self.compiled_quirks {
+            None => false,
+            Some(CompiledRadar::Optix) => [target.x, target.y, target.z]
+                .iter()
+                .all(|&v| v as f32 == 0.),
+            Some(CompiledRadar::Vulkan) => body.0.norm() <= 1e-6 && body.1.norm() <= 1e-6,
+        };
+        if at_rest {
             Vec3::ZERO
         } else {
             target - velocity
@@ -264,10 +276,9 @@ impl Radar {
                     // Work relative to the sensor origin to avoid adding a small
                     // range to a large world position and subtracting it again.
                     let arm = rotation.rotate(hit.point) - (body.position - pose.position);
-                    let at_rest =
-                        body.velocity == Vec3::ZERO && body.angular_velocity == Vec3::ZERO;
                     let target = body.velocity + body.angular_velocity.cross(arm);
-                    let relative = self.relative(target, velocity, at_rest);
+                    let motion = (body.velocity, body.angular_velocity);
+                    let relative = self.relative(target, velocity, motion);
                     sample.velocity = rotation.conjugate().rotate(relative);
                     sample.radial_speed = sample.velocity.dot(ray);
                     if !sample.velocity.is_finite() || !sample.radial_speed.is_finite() {
@@ -432,5 +443,54 @@ mod tests {
         // A moving target keeps its relative velocity.
         system.body_mut(0).unwrap().velocity = Vec3::new(1., 0., 0.);
         assert_eq!(scan(&radar, &system).radial_speed, -2.);
+    }
+
+    // radar_raygen.cu:66-72 tests the velocity of the hit point, and
+    // ChFilterVulkanRTRender.cpp:3691 the speed and the spin of the body
+    // against CH_VKRT_EPS = 1e-6.
+    #[test]
+    fn each_compiled_back_end_has_its_own_test_of_rest() {
+        let mut system = System::default();
+        system.add_body(sphere(Vec3::new(10., 0., 0.)));
+        let mut radar = Radar::new(1, 1, 0., 0., 0., 100.).unwrap();
+        let velocity = Vec3::new(3., 0., 0.);
+        let speed = |radar: &Radar, system: &System| {
+            radar
+                .scan(system, Frame::IDENTITY, velocity, None, &[])
+                .unwrap()[0]
+                .radial_speed
+        };
+        // The spin cancels the velocity at the hit point (9, 0, 0).
+        let body = system.body_mut(0).unwrap();
+        body.velocity = Vec3::new(0., 2., 0.);
+        body.angular_velocity = Vec3::new(0., 0., 2.);
+        let expected = [(None, -3.), (Some(CompiledRadar::Optix), 0.)];
+        for (quirks, radial) in expected
+            .into_iter()
+            .chain([(Some(CompiledRadar::Vulkan), -3.)])
+        {
+            radar.compiled_quirks = quirks;
+            assert_eq!(speed(&radar, &system), radial, "{quirks:?}");
+        }
+        // A body slower than 1e-6 m/s is at rest for Vulkan only.
+        let body = system.body_mut(0).unwrap();
+        body.velocity = Vec3::new(5e-7, 0., 0.);
+        body.angular_velocity = Vec3::new(0., 0., 9e-7);
+        for (quirks, radial) in expected
+            .into_iter()
+            .chain([(Some(CompiledRadar::Vulkan), 0.)])
+        {
+            radar.compiled_quirks = quirks;
+            let at_rest = radial == 0. && quirks != Some(CompiledRadar::Optix);
+            let s = speed(&radar, &system);
+            assert!(
+                if at_rest {
+                    s == 0.
+                } else {
+                    (s + 3. - 5e-7).abs() < 1e-12
+                },
+                "{quirks:?} {s}"
+            );
+        }
     }
 }

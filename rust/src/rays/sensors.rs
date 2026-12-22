@@ -180,9 +180,8 @@ impl Radar {
         if let Some(sight) = sight {
             let (u, ray) = self.pixel(shot, pixel)?;
             let o = &scene.objects()[sight.object];
-            let at_rest = o.velocity == Vec3::ZERO && o.spin == Vec3::ZERO;
             let target = scene.velocity(&ray, sight.object, sight.range);
-            let relative = self.relative(target, velocity, at_rest);
+            let relative = self.relative(target, velocity, (o.velocity, o.spin));
             let gain = scene.materials()[sight.material].radar_backscatter;
             sample.range = sight.range;
             sample.velocity = shot.pose(u)?.1.conjugate().rotate(relative);
