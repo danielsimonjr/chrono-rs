@@ -6,7 +6,7 @@
 //! product and ChDiagonalPreconditioner. The iterations below follow those
 //! Eigen routines step by step, so iterates, iteration counts and error
 //! estimates replay the compiled classes. The unknowns are `[q; -lambda]`.
-use super::LinearError;
+use super::{dot, LinearError};
 use crate::descriptor::SystemDescriptor;
 use LinearError::{InvalidInput, NumericalBreakdown};
 
@@ -100,10 +100,8 @@ pub struct IterativeLsReport {
 /// Matrix-vector product `y = A x`.
 pub type Operator<'a> = dyn FnMut(&[f64], &mut [f64]) -> Result<(), LinearError> + 'a;
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).fold(0., |s, (x, y)| s + x * y)
-}
-
+/// Eigen's norm, sqrt of the squared norm. [super::norm] uses `hypot`,
+/// which rounds differently.
 fn norm(a: &[f64]) -> f64 {
     dot(a, a).sqrt()
 }
