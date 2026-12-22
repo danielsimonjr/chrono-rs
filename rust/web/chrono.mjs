@@ -11635,6 +11635,65 @@ export async function createRobotActuation(source, options) {
     };
 }
 
+const TURTLEBOT_MESHES = ["chassis", "activeWheel", "passiveWheel", "rodShort", "rodLong", "plate1", "plate2", "plate3"];
+const TURTLEBOT_LINKS = ["lock", "revolute", "motor"];
+
+// TurtleBot: 26 bodies with mass properties from the eight OBJ meshes, 40 links and
+// two wheel speed motors. Meshes are the OBJ texts of data/robot/turtlebot.
+// The base pose is the chassis reference frame. Gravity acts along z.
+export async function createTurtlebot(source, meshes, options = {}) {
+    check(Object.prototype.toString.call(meshes) === "[object Object]" &&
+        Object.prototype.toString.call(options) === "[object Object]");
+    const { position = [0, 0, 0], rotation = [1, 0, 0, 0], gravity = -9.81, ...unknown } = options;
+    const texts = TURTLEBOT_MESHES.map(name => meshes[name]);
+    check(!Object.keys(unknown).length && Object.keys(meshes).length === 8 &&
+        texts.every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")) &&
+        Number.isFinite(gravity) && position?.length === 3 && rotation?.length === 4);
+    const [x, y, z] = vector(position);
+    const q = Array.from(rotation);
+    check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    const wasm = await geometryInput(source, texts.join("\0"));
+    check(wasm.turtlebot_init(x, y, z, ...q, gravity));
+    const table = (count, width) => {
+        const data = geometryResult(wasm, count);
+        check(data.length % width === 0);
+        return Array.from({ length: data.length / width }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+    };
+    const side = name => {
+        check(name === "left" || name === "right");
+        return name === "left" ? 0 : 1;
+    };
+    return {
+        // Mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz).
+        parts() {
+            return table(wasm.turtlebot_parts(), 17).map(r => ({
+                mass: r[0], position: r.slice(1, 4), rotation: r.slice(4, 8), com: r.slice(8, 11), inertia: r.slice(11, 17),
+            }));
+        },
+        links() {
+            return table(wasm.turtlebot_links(), 10).map(r => ({
+                kind: TURTLEBOT_LINKS[r[0]], first: r[1], second: r[2], position: r.slice(3, 6), rotation: r.slice(6, 10),
+            }));
+        },
+        setMotorSpeed(speed, wheel) {
+            check(Number.isFinite(speed) && wasm.turtlebot_motor(speed, side(wheel)));
+        },
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            const r = geometryResult(wasm, wasm.turtlebot_step(dt));
+            return {
+                time: r[0],
+                left: { speed: Array.from(r.slice(1, 4)), angularVelocity: Array.from(r.slice(4, 7)) },
+                right: { speed: Array.from(r.slice(7, 10)), angularVelocity: Array.from(r.slice(10, 13)) },
+                chassis: {
+                    position: Array.from(r.slice(13, 16)), rotation: Array.from(r.slice(16, 20)),
+                    speed: Array.from(r.slice(20, 23)), angularVelocity: Array.from(r.slice(23, 26)),
+                },
+            };
+        },
+    };
+}
+
 // Chrono joint trajectories yield displacements relative to waypoint zero.
 // The sequence is unclamped and returns zero from its final boundary onward.
 export async function createJointTrajectory(source, options) {

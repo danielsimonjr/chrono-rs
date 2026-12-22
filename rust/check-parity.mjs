@@ -354,6 +354,7 @@ for (const path of [
     "src/chrono/input_output/ChUtilsInputOutput.h",
     "src/chrono_postprocess/ChGnuPlot.h",
     "src/chrono_models/robot/ChRobotActuation.h",
+    "src/chrono_models/robot/turtlebot/Turtlebot.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
     "src/chrono_irrlicht/ChIrrNodeShape.h",
     "src/chrono_vehicle/ChPowertrainAssembly.h",

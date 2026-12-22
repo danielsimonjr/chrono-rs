@@ -1309,6 +1309,34 @@ for (let t = 0; t <= 8; t += 1 / 16) {
 Native Rust provides `robot::RobotActuation`. See the
 [reference comparison](PARITY.md#reference-replays) `robot-actuation`.
 
+### Turtlebot
+
+`createTurtlebot` builds the Turtlebot 2 of `TurtleBot`: 26 bodies, 40 links
+and two wheel speed motors. The mass, center of mass and inertia of each body
+come from its OBJ mesh at the part density.
+
+```js
+import { createTurtlebot } from "./chrono.mjs";
+
+const robot = await createTurtlebot(source, { chassis, activeWheel, passiveWheel, rodShort, rodLong, plate1, plate2, plate3 },
+    { position: [0, 0, 0.05], gravity: -9.81 });
+robot.setMotorSpeed(-Math.PI, "left");
+const state = robot.step(1 / 512);
+console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
+```
+
+- Each mesh option holds the text of a file in `data/robot/turtlebot`.
+- `parts()` lists the bodies in C++ order with the mass, reference frame,
+  center of mass and world inertia. `links()` lists the 40 links with their
+  world frames.
+- `step(dt)` advances the robot with a PSOR solver and returns the wheel and
+  chassis motion. The replay against the C++ covers the assembly. The stepped
+  motion keeps a small difference from the C++, listed in the
+  [inventory](PARITY.md#simulation-modules-and-models).
+- Collision shapes are not modeled.
+
+Native Rust provides `robot::turtlebot::Turtlebot`.
+
 ### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.

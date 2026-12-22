@@ -137,6 +137,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [robot-numerical](tests/robot-numerical.csv) | 46 × 10/11/13/16/17 | Numerical inverse solutions and joint frames for 1, 3, 6 and 7 axes | [Rust](tests/robot_numerical.rs) · [Wasm](tests/robot_numerical.mjs) | [#161](https://github.com/danielsimonjr/chrono_rs/pull/161) |
 | [robot-joints](tests/robot-joints.csv) | 152 × 19/23 | Joint displacements through jerk, segment times and boundaries | [Rust](tests/robot_joints.rs) · [Wasm](tests/robot_joints.mjs) | [#161](https://github.com/danielsimonjr/chrono_rs/pull/161) |
 | [robot-pose](tests/robot-pose.csv) | 117 × 18 | Tool trajectories with nine geometry pairs and eight timing options | [Rust](tests/robot_pose.rs) · [Wasm](tests/robot_pose.mjs) | [#161](https://github.com/danielsimonjr/chrono_rs/pull/161) |
+| [robot-turtlebot](tests/robot-turtlebot.csv) | 66 × 12/19 | Turtlebot assembly: 26 body masses, reference frames, centers of mass and world inertia from the meshes, and 40 link frames | [Rust](tests/robot_turtlebot.rs) · [Wasm](tests/robot_turtlebot.mjs) | [Generator](../src/tests/rust/robot-turtlebot.sh) |
 | [robot-actuation](tests/robot-actuation.csv) | 1900 × 14 | Phase machine of the data-file robot driver: Pose logistic, Hold, Start, Cycle with and without repeat, table ends with and without a final newline, external actuations and forced phases | [Rust](tests/robot_actuation.rs) · [Wasm](tests/robot_actuation.mjs) | [Generator](../src/tests/rust/robot-actuation.sh) |
 | [core-basis3](tests/core-basis3.csv) | 57 × 28 | Direction axes, quaternion signs, transforms and three rejected bases | [Rust](tests/core_basis3.rs) · [Wasm](tests/core_basis3.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
 | [core-quaternion](tests/core-quaternion.csv) | 36 × 43 | Local and parent angular velocity, acceleration and signed derivatives | [Rust](tests/core_quaternion.rs) · [Wasm](tests/core_quaternion.mjs) | [#162](https://github.com/danielsimonjr/chrono_rs/pull/162) |
@@ -588,7 +589,7 @@ Paths in this and the following table are under `src`.
 | chrono_vehicle, tires and terrain | Partial P1 | Dynamics | `wheel`, `tire`, `terrain`, `scm`, `tire_tmeasy.rs`, `tire_methods.rs`, `tire_sweep.rs`, `scm_frame.rs` | Follow a loaded tire across a sequence of obstacles with varying grip. |
 | chrono_vehicle, tracked assembly | Partial P1 | Dynamics | `driveline`, `track.rs`, `track_single_pin.rs` and `track_sprocket.rs` | Check contact reporting and resistance in a moving rig. |
 | chrono_models/vehicle | Partial P1 | Dynamics | `hmmwv`, `gator.rs`, `uaz.rs`, `walking_beam.rs` and [M113 components](tests/m113_components.rs) | Compare static wheel loads and moving track contact. Check other vehicle configurations separately. |
-| chrono_models/robot | Partial P1 | Dynamics | [Industrial robot comparisons](#industrial-robot-comparisons) cover trajectories, forward and inverse kinematics, SCARA gravity loads and six-axis torques under reversal and tool loading. Generic RoboSimian URDF tests use `robot_dynamics.rs`, `robot.mjs` and `landing.mjs`. | The data-file robot driver is replayed in [robot-actuation](tests/robot-actuation.csv). Compare loaded moving-base arms. Port Turtlebot, Curiosity, Viper, the copters and RoboSimian. |
+| chrono_models/robot | Partial P1 | Dynamics | [Industrial robot comparisons](#industrial-robot-comparisons) cover trajectories, forward and inverse kinematics, SCARA gravity loads and six-axis torques under reversal and tool loading. Generic RoboSimian URDF tests use `robot_dynamics.rs`, `robot.mjs` and `landing.mjs`. | The data-file robot driver is replayed in [robot-actuation](tests/robot-actuation.csv). Compare loaded moving-base arms. Replay the stepped Turtlebot motion: after one step the wheel speeds differ from the C++ by 2e-6 m/s with 2000 solver sweeps. Port Curiosity, Viper, the copters and RoboSimian. |
 | chrono_parsers | Partial P1 | Exchange | `mbs_yaml`, `opensim`, `adams`, `parser_yaml.rs`, `parser_opensim.rs`, `parser_adams.rs`, `urdf`, `xml`, `urdf_mesh.rs`, `robot_dynamics.rs` | Check additional FEA section types, attachment frames and rotated inertia. Extend OpenSim actuators and Adams joints. |
 | chrono_modal | Partial P1 | Solvers | `modal`, `cms`, `ffrf`, `components.rs`, `modal_ffrf.rs` | Compare coupled reduced components with the full slewing beam. Check repeated-mode subspaces and offline reduction. |
 | chrono_fsi/sph | Partial P1 | Continuum | `fluid`, `fsi`, `flex`, `fluid_periodic.rs`, `fluid_piston.rs` | Compare full-size waves and flexible coupling against CUDA. Check incompressible flow and impulse conservation. |
@@ -1643,7 +1644,7 @@ with independent motor torques and a 2.75 kg rigid payload. Across
 128 feedback steps the peak reaction force difference from SparseQR was
 below 1.43 × 10⁻¹⁰ N. The measured hinge gap reached 0.2463 mm.
 
-The [robot reference tables](#reference-replays) contain 2600 samples.
+The [robot reference tables](#reference-replays) contain 2666 samples.
 Use the [JavaScript example](README.md#industrial-robots) to feed a joint
 trajectory into both the six-axis model and its kinematics solver.
 
@@ -1659,6 +1660,7 @@ trajectory into both the six-axis model and its kinematics solver.
 | [TrajectoryInterpolator.cpp](../src/chrono_models/robot/industrial/TrajectoryInterpolator.cpp) | [joint_trajectory](src/joint_trajectory.rs) | `createJointTrajectory` | [robot-joints](tests/robot-joints.csv) |
 | [TrajectoryInterpolator.cpp](../src/chrono_models/robot/industrial/TrajectoryInterpolator.cpp) | [pose_trajectory](src/pose_trajectory.rs) | `createPoseTrajectory` | [robot-pose](tests/robot-pose.csv) |
 | [ChRobotActuation.cpp](../src/chrono_models/robot/ChRobotActuation.cpp) | [robot](src/robot.rs) | `createRobotActuation` | [robot-actuation](tests/robot-actuation.csv) |
+| [Turtlebot.cpp](../src/chrono_models/robot/turtlebot/Turtlebot.cpp) | [robot](src/robot.rs) | `createTurtlebot` | [robot-turtlebot](tests/robot-turtlebot.csv) |
 
 - The six-axis test uses the dimensions from `demo_ROBOT_Industrial.cpp`.
   It assembles the original C++ model with zero joint rates and accelerations

@@ -307,6 +307,7 @@ mod synchrono;
 mod tdpf;
 mod tensor;
 mod triangle;
+mod turtlebot;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
 mod mesh_io;
