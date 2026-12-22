@@ -60,6 +60,7 @@ const force = (kind, c) => {
     return [0, 1, 2].map(i => c.normal[i] * (-c.distance * k) + (c.pointB[i] - c.pointA[i]) * 37 + (i === 1 ? 0.5 * k : 0));
 };
 let collisions = 0, loads = 0;
+worst = 0;
 for (const m of rows.filter(r => r[0] === 6)) {
     const k = m[1];
     const list = rows.filter(r => r[0] === 7 && r[1] === k);

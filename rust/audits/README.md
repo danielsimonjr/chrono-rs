@@ -254,6 +254,8 @@ test evidence can still have an implementation.
 | [ChTrackSuspension.h](ChTrackSuspension.h.tsv) | 28 | 11 | 13 | 11 |
 | [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 7 | 7 | 7 |
 | [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 37 | 37 | 37 |
+| [ChTrackedVehicleVisualSystemIrrlicht.h](ChTrackedVehicleVisualSystemIrrlicht.h.tsv) | 9 | 9 | 9 | 9 |
+| [ChTrackedVehicleVisualSystemVSG.h](ChTrackedVehicleVisualSystemVSG.h.tsv) | 4 | 4 | 4 | 4 |
 | [ChTrackBrakeShafts.h](ChTrackBrakeShafts.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackBrakeSimple.h](ChTrackBrakeSimple.h.tsv) | 8 | 3 | 3 | 3 |
 | [TrackBrakeShafts.h](TrackBrakeShafts.h.tsv) | 6 | 1 | 1 | 1 |
@@ -281,6 +283,8 @@ test evidence can still have an implementation.
 | [ChTrackTestRigDriver.h](ChTrackTestRigDriver.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChTrackTestRigInteractiveDriver.h](ChTrackTestRigInteractiveDriver.h.tsv) | 12 | 1 | 1 | 1 |
 | [ChTrackTestRigRoadDriver.h](ChTrackTestRigRoadDriver.h.tsv) | 6 | 2 | 2 | 2 |
+| [ChTrackTestRigVisualSystemIRR.h](ChTrackTestRigVisualSystemIRR.h.tsv) | 12 | 12 | 12 | 12 |
+| [ChTrackTestRigVisualSystemVSG.h](ChTrackTestRigVisualSystemVSG.h.tsv) | 4 | 4 | 4 | 4 |
 | [ChTrackAssemblyBand.h](ChTrackAssemblyBand.h.tsv) | 7 | 7 | 7 | 7 |
 | [ChTrackAssemblyBandANCF.h](ChTrackAssemblyBandANCF.h.tsv) | 17 | 17 | 17 | 17 |
 | [ChTrackAssemblyBandBushing.h](ChTrackAssemblyBandBushing.h.tsv) | 7 | 5 | 5 | 5 |
@@ -347,7 +351,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8281 | 2098 | 2319 | 2103 |
+| **All reviewed declarations** | 8310 | 2127 | 2348 | 2132 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

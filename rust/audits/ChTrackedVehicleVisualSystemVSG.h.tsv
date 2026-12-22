@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChTrackedVehicleVisualSystemVSG(	35	missing	missing	missing — not needed: VSG window, keyboard and drawing; the browser renderer of the render lane takes this role (rust/src/render*, rust/web).
+~ChTrackedVehicleVisualSystemVSG(	37	missing	missing	missing — not needed: C++ object destruction.
+AttachVehicle(	40	missing	missing	missing — not needed: VSG window, keyboard and drawing; the browser renderer of the render lane takes this role (rust/src/render*, rust/web).
+AppendGUIStats(	42	missing	missing	missing — not needed: VSG window, keyboard and drawing; the browser renderer of the render lane takes this role (rust/src/render*, rust/web).

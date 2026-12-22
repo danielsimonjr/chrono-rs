@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Usage: bash track-vehicle.sh BUILD OUT (shared Chrono_core and Chrono_vehicle)
 # Load four M113 TrackedVehicle files with the real file constructor and initialize each vehicle at one pose.
-# M113_Vehicle_BandANCF.json is left out: TrackedVehicle::Initialize ends in a segmentation fault for it on a
-# ChSystemNSC, and the Rust reader has no ANCF band assembly.
+# M113_Vehicle_BandANCF.json is left out: TrackedVehicle::Initialize ends in a segmentation fault inside
+# ChTrackAssemblyBandANCF::Assemble for it, with a ChSystemNSC and with a ChSystemSMC (which Assemble asserts), and the
+# Rust reader has no ANCF band assembly.
 # Headerless cpp.csv, one row per file in this order: SinglePin, DoublePin, DoublePin_BDS, BandBushing:
 #   file index, left and right offsets (read with -fno-access-control), chassis mass,
 #   chassis reference frame position xyz and rotation e0..e3 after Initialize,

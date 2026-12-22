@@ -3920,7 +3920,6 @@ contact with a positive distance or a zero force is ignored, the force keeps its
 sign whether the part is body A or body B, and the wheel and roller flags select
 nothing. A shoe index past the chain monitors no shoe, and a side without a
 sprocket has no torque; Chrono reads a null pointer in both cases.
-`ReportedContact::from_report` turns a `physics::ContactReport` into this form.
 
 `TrackCollisionManager` is the narrow-phase filter `ChTrackCollisionManager`: it
 keeps collisions of shoes with idlers, road wheels or the ground for a custom

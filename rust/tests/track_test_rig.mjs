@@ -9,7 +9,8 @@ const world = await createSystem(await readFile(
 const data = path => readFile(new URL(`../../data/vehicle/${path}`, import.meta.url), "utf8");
 const FILES = ["M113/track_assembly/M113_TrackAssemblySinglePin_Left.json",
     "M113/track_assembly/M113_TrackAssemblyDoublePin_Right.json",
-    "M113/track_assembly/M113_TrackAssemblySinglePin_Right.json"];
+    "M113/track_assembly/M113_TrackAssemblySinglePin_Right.json",
+    "M113_RS/track_assembly/M113_TrackAssemblySinglePin_Distance_Left.json"];
 const rows = (await readFile(new URL("track-test-rig.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 
@@ -34,18 +35,25 @@ const compare = (got, expected, what) => {
     });
 };
 for (const c of rows.filter(r => r[0] === 0)) {
-    const [, k, file, track, keys, rideHeight, limit, delay, maxTorque, , n] = c;
+    const [, k, file, track, kind, rideHeight, limit, delay, maxTorque, , speed, n] = c;
     const list = rows.filter(r => r[0] === 1 && r[1] === k);
     const times = list.map(r => r[3]);
     // The inputs before the synchronization at a time are those after the previous one.
     let before;
-    if (keys === 1) {
+    const zero = { throttle: 0, displacement: Array(n).fill(0), speed: Array(n).fill(0) };
+    if (kind === 2) {
+        // The rig gives the road driver its post locations; the rig scales the slope that C++ reports.
+        const probe = world.trackTestRig(await data(FILES[file]), await catalog(FILES[file]), [],
+            { track: track === 1, delay });
+        const after = world.trackRigRoad(await data("M113_RS/test_rig/TTR_road.dat"), speed, delay,
+            probe.posts.map(p => p.location), times, { compiledQuirks: true });
+        before = [zero, ...after.slice(0, -1)];
+    } else if (kind === 1) {
         const script = [{ action: 4, count: 10 }, { action: 2, count: 25 }, { action: 0 }, { action: 3, count: 40 }];
         const [state] = world.trackRigInteractive(n, delay, script).slice(-1);
         before = times.map(() => state);
     } else {
         const after = world.trackRigData(await data("M113/test_rig/TTR_inputs.dat"), n, delay, times);
-        const zero = { throttle: 0, displacement: Array(n).fill(0), speed: Array(n).fill(0) };
         before = [zero, ...after.slice(0, -1)];
     }
     const result = world.trackTestRig(await data(FILES[file]), await catalog(FILES[file]),
@@ -53,14 +61,14 @@ for (const c of rows.filter(r => r[0] === 0)) {
             speed: before[i].speed })),
         { track: track === 1, rideHeight, limit, delay, maxTorque, compiledQuirks: true });
     compare([result.offset, result.rideHeight, result.postRadius,
-        ...result.posts.flatMap(p => [...p.position, p.location])], c.slice(11), `case ${k} layout`);
+        ...result.posts.flatMap(p => [...p.position, p.location])], c.slice(12), `case ${k} layout`);
     result.commands.forEach((cmd, i) => {
-        compare([cmd.throttle, cmd.axleLoad, ...cmd.displacement.flatMap((d, j) => [d, cmd.setpoint[j]])],
+        compare([cmd.throttle, cmd.axleLoad, ...cmd.displacement.flatMap((d, j) => [d, cmd.setpoint[j], cmd.setpointSpeed[j]])],
             list[i].slice(4), `case ${k} step ${i}`);
         steps++;
     });
 }
-assert.equal(steps, 30);
+assert.equal(steps, 42);
 console.log(`track test rig: ${steps} steps, largest relative error ${worst.toExponential(3)}`);
 
 // By default the delay zeroes the throttle; a negative time and a missing part file are rejected.

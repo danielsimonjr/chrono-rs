@@ -3,14 +3,15 @@
 # Build the real ChTrackTestRig from M113 track assembly files and advance it, with its full dynamics, for a
 # number of steps. Members that the rig keeps private are read with -fno-access-control.
 # Headerless cpp.csv, one record per line, the kind first:
-#   0, case, file, create track flag, driver (0 data, 1 interactive), ride height, limit, delay, max torque,
-#      step, post count, displacement offset, ride height of post 0, post radius, then per post the position xyz
+#   0, case, file, create track flag, driver (0 data, 1 interactive, 2 road), ride height, limit, delay, max torque,
+#      step, road speed, post count, displacement offset, ride height of post 0, post radius, then per post the position xyz
 #      and the driver location.
-#   1, case, step, time before the step, throttle input, axle load, then per post the displacement input and the
-#      actuator setpoint.
+#   1, case, step, time before the step, throttle input, axle load, then per post the displacement input, the
+#      actuator setpoint and its rate (GetDer of the setpoint function).
 # Cases: 0 single-pin left with a track, data driver, ride height and delay; 1 double-pin right without a track,
 # interactive driver, no ride height and no delay; 2 single-pin right without a track, interactive driver with a
-# throttle during the delay.
+# throttle during the delay; 3 M113_RS single-pin left with the distance idler, whose sprocket is behind the idler, with a track and the
+# road driver.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -31,6 +32,7 @@ cat > "$out/rig.cpp" <<'CPP'
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigDataDriver.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigInteractiveDriver.h"
+#include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigRoadDriver.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -39,7 +41,7 @@ struct Case {
     std::string file;
     bool track;
     int driver;
-    double ride, limit, delay, torque, step;
+    double ride, limit, delay, torque, step, speed;
     int steps;
 };
 
@@ -48,13 +50,11 @@ int main(int argc, char** argv) {
     csv << std::setprecision(17);
     SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
     const std::vector<Case> cases = {
-        {"M113/track_assembly/M113_TrackAssemblySinglePin_Left.json", true, 0, 0.55, 0.15, 0.02, 5000, 2e-3, 16},
-        {"M113/track_assembly/M113_TrackAssemblyDoublePin_Right.json", false, 1, -1, 0.1, 0, 3000, 1e-3, 6},
-        {"M113/track_assembly/M113_TrackAssemblySinglePin_Right.json", false, 1, 0.6, 0.2, 0.01, 4000, 2.5e-3, 8},
+        {"M113/track_assembly/M113_TrackAssemblySinglePin_Left.json", true, 0, 0.55, 0.15, 0.02, 5000, 2e-3, 0, 16},
+        {"M113/track_assembly/M113_TrackAssemblyDoublePin_Right.json", false, 1, -1, 0.1, 0, 3000, 1e-3, 0, 6},
+        {"M113/track_assembly/M113_TrackAssemblySinglePin_Right.json", false, 1, 0.6, 0.2, 0.01, 4000, 2.5e-3, 0, 8},
+        {"M113_RS/track_assembly/M113_TrackAssemblySinglePin_Distance_Left.json", true, 2, 0.5, 0.1, 0.004, 2000, 2e-3, 300, 12},
     };
-    const std::vector<std::string> files = {"M113/track_assembly/M113_TrackAssemblySinglePin_Left.json",
-                                            "M113/track_assembly/M113_TrackAssemblyDoublePin_Right.json",
-                                            "M113/track_assembly/M113_TrackAssemblySinglePin_Right.json"};
     for (size_t k = 0; k < cases.size(); k++) {
         const auto& c = cases[k];
         ChTrackTestRig rig(GetVehicleDataFile(c.file), c.track, ChContactMethod::NSC);
@@ -62,9 +62,12 @@ int main(int argc, char** argv) {
         std::shared_ptr<ChTrackTestRigInteractiveDriver> keys;
         if (c.driver == 0) {
             driver = chrono_types::make_shared<ChTrackTestRigDataDriver>(GetVehicleDataFile("M113/test_rig/TTR_inputs.dat"));
-        } else {
+        } else if (c.driver == 1) {
             keys = chrono_types::make_shared<ChTrackTestRigInteractiveDriver>();
             driver = keys;
+        } else {
+            driver = chrono_types::make_shared<ChTrackTestRigRoadDriver>(
+                GetVehicleDataFile("M113_RS/test_rig/TTR_road.dat"), c.speed);
         }
         rig.SetDriver(driver);
         rig.SetInitialRideHeight(c.ride);
@@ -80,7 +83,7 @@ int main(int argc, char** argv) {
         }
         const size_t n = rig.m_post.size();
         csv << 0 << ',' << k << ',' << k << ',' << int(c.track) << ',' << c.driver << ',' << c.ride << ',' << c.limit
-            << ',' << c.delay << ',' << c.torque << ',' << c.step << ',' << n << ',' << rig.m_displ_offset << ','
+            << ',' << c.delay << ',' << c.torque << ',' << c.step << ',' << c.speed << ',' << n << ',' << rig.m_displ_offset << ','
             << rig.GetRideHeight() << ',' << rig.m_post_radius;
         for (size_t i = 0; i < n; i++) {
             const auto p = rig.m_post[i]->GetPos();
@@ -93,7 +96,8 @@ int main(int argc, char** argv) {
             csv << 1 << ',' << k << ',' << s << ',' << time << ',' << rig.GetThrottleInput() << ','
                 << rig.GetTrackAssembly()->GetSprocket()->GetAxle()->GetAppliedLoad();
             for (size_t i = 0; i < n; i++)
-                csv << ',' << rig.GetDisplacementInput(int(i)) << ',' << rig.GetActuatorDisp(int(i));
+                csv << ',' << rig.GetDisplacementInput(int(i)) << ',' << rig.GetActuatorDisp(int(i)) << ','
+                    << rig.m_post_linact[i]->GetMotionFunction()->GetDer(rig.GetChTime());
             csv << std::endl;
         }
     }

@@ -25,7 +25,11 @@
 //!
 //! Differences from Chrono:
 //! * A monitored shoe index past the end of the chain monitors no shoe. Chrono then
-//!   reads a null shoe in `OnReportContact` when a shoe flag is set.
+//!   reads a null shoe in `OnReportContact` when a shoe flag is set (by inspection of
+//!   ChTrackContactManager.cpp: `Process` keeps both shoes null when either index is
+//!   out of range, and the shoe branches dereference them). For a vehicle, Chrono
+//!   captures both shoes or neither; the port captures each side on its own. The two
+//!   differ only where Chrono reads a null shoe.
 //! * [TrackContactManager::sprocket_resistive_torque] is `None` for a side without a
 //!   sprocket. Chrono reads a null sprocket for the other side of a rig.
 //! * [TrackContactManager::rows] holds the collected numbers; Chrono writes them as
@@ -96,28 +100,6 @@ pub struct ReportedContact {
     pub force: Vec3,
     /// Torque in N·m in the contact plane axes.
     pub torque: Vec3,
-}
-
-impl ReportedContact {
-    /// A contact of [crate::physics::System]: its force and torque act on body B
-    /// in world axes, so the plane axes are the world axes.
-    pub fn from_report(report: &crate::physics::ContactReport) -> Self {
-        let contact = &report.hit.contact;
-        Self {
-            body_a: report.hit.a,
-            body_b: report.hit.b,
-            point_a: contact.point_a,
-            point_b: contact.point_b,
-            plane: [
-                Vec3::new(1., 0., 0.),
-                Vec3::new(0., 1., 0.),
-                Vec3::new(0., 0., 1.),
-            ],
-            distance: contact.depth,
-            force: report.force,
-            torque: report.torque,
-        }
-    }
 }
 
 /// `ContactInfo`: a contact stored for a monitored part.

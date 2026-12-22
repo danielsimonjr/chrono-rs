@@ -2,21 +2,24 @@
 //! (src/tests/rust/track-test-rig.sh): the posts that the rig places under the road wheels
 //! of M113 single-pin and double-pin assemblies, with and without the track, the ride
 //! height offset, the post locations of the driver, and per step the throttle input, the
-//! sprocket axle load, the displacement inputs and the actuator setpoints, with a data
-//! driver and with an interactive driver that gives a throttle during the delay.
+//! sprocket axle load, the displacement inputs, the actuator setpoints and their rates, with a data
+//! driver, with an interactive driver that gives a throttle during the delay, and with
+//! the road driver on an M113_RS assembly whose sprocket is behind the idler.
 //!
 //! Tolerance: 1e-12 relative to max(1, |value|). The post positions follow the arm
 //! placement of the suspensions, done with quaternions here and rotation matrices in C++;
 //! the inputs are a few products and sums done in the same order as in C++.
 use chrono_rs::driveline::track::{
-    TestRigDataDriver, TestRigInteractiveDriver, TrackAssemblyDescription, TrackTestRig,
+    TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver, TrackAssemblyDescription,
+    TrackTestRig,
 };
 
 const TOLERANCE: f64 = 1e-12;
-const FILES: [&str; 3] = [
+const FILES: [&str; 4] = [
     "M113/track_assembly/M113_TrackAssemblySinglePin_Left.json",
     "M113/track_assembly/M113_TrackAssemblyDoublePin_Right.json",
     "M113/track_assembly/M113_TrackAssemblySinglePin_Right.json",
+    "M113_RS/track_assembly/M113_TrackAssemblySinglePin_Distance_Left.json",
 ];
 
 fn data(path: &str) -> Option<String> {
@@ -35,6 +38,7 @@ fn rig(file: usize, track: bool) -> TrackTestRig {
 enum Driver {
     Data(TestRigDataDriver),
     Keys(TestRigInteractiveDriver),
+    Road(TestRigRoadDriver),
 }
 
 fn compare(worst: &mut f64, got: &[f64], expected: &[f64], what: &str) {
@@ -53,14 +57,14 @@ fn rig_matches_the_real_class() {
     for line in include_str!("track-test-rig.csv").lines() {
         let r: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
         if r[0] == 0. {
-            let (file, track, keys) = (r[2] as usize, r[3] != 0., r[4] != 0.);
+            let (file, track, kind) = (r[2] as usize, r[3] != 0., r[4] as u8);
             let mut rig = rig(file, track);
             rig.compiled_quirks = true;
             rig.set_initial_ride_height(r[5]).unwrap();
             rig.set_displacement_limit(r[6]).unwrap();
             rig.set_displacement_delay(r[7]).unwrap();
             rig.set_max_torque(r[8]).unwrap();
-            let n = r[10] as usize;
+            let n = r[11] as usize;
             assert_eq!(rig.posts().len(), n);
             let mut got = vec![
                 rig.displacement_offset(),
@@ -70,8 +74,16 @@ fn rig_matches_the_real_class() {
             for (p, l) in rig.posts().iter().zip(rig.driver_locations()) {
                 got.extend([p.x, p.y, p.z, *l]);
             }
-            compare(&mut worst, &got, &r[11..], &format!("case {} layout", r[1]));
-            let driver = if keys {
+            compare(&mut worst, &got, &r[12..], &format!("case {} layout", r[1]));
+            let driver = if kind == 2 {
+                let text = data("M113_RS/test_rig/TTR_road.dat").unwrap();
+                let locations = rig.driver_locations();
+                let mut d =
+                    TestRigRoadDriver::from_text(&text, r[10], locations, rig.delay()).unwrap();
+                // The rig scales the slope that the C++ road driver reports.
+                d.compiled_quirks = true;
+                Driver::Road(d)
+            } else if kind == 1 {
                 let mut d = TestRigInteractiveDriver::new(n, rig.delay()).unwrap();
                 (0..10).for_each(|_| d.increase_throttle());
                 (0..25).for_each(|_| d.increase_post());
@@ -90,15 +102,21 @@ fn rig_matches_the_real_class() {
         let inputs = match driver {
             Driver::Data(d) => d.inputs().clone(),
             Driver::Keys(d) => d.inputs().clone(),
+            Driver::Road(d) => d.inputs().clone(),
         };
         let command = rig.advance(time, &inputs).unwrap();
         match driver {
             Driver::Data(d) => d.synchronize(time).unwrap(),
             Driver::Keys(d) => d.synchronize(time).unwrap(),
+            Driver::Road(d) => d.synchronize(time).unwrap(),
         }
         let mut got = vec![command.throttle, command.axle_load];
-        for (d, s) in command.displacement.iter().zip(&command.setpoint) {
-            got.extend([*d, *s]);
+        for i in 0..command.setpoint.len() {
+            got.extend([
+                command.displacement[i],
+                command.setpoint[i],
+                command.setpoint_speed[i],
+            ]);
         }
         compare(
             &mut worst,
@@ -112,7 +130,7 @@ fn rig_matches_the_real_class() {
         );
         steps += 1;
     }
-    assert_eq!(steps, 30);
+    assert_eq!(steps, 42);
     println!("track test rig: {steps} steps, largest relative error {worst:e}");
 }
 
