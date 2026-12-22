@@ -1,0 +1,32 @@
+name	line	rust	js	evidence
+~ChIterativeSolverLS()	69	missing — Rust frees the solver with its owner.	missing	missing — Rust frees the solver with its owner.
+Setup(ChSystemDescriptor& sysd, bool analyze)	76	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
+Solve(ChSystemDescriptor& sysd)	80	rust/src/linear/krylov.rs solve_krylov	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+ChIterativeSolverLS()	83	missing — The options are KrylovOptions.	missing	missing — The options are KrylovOptions.
+IsIterative()	85	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
+IsDirect()	86	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
+AsIterative()	87	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
+SolveRequiresMatrix()	90	missing — The Krylov solvers always take the matrix.	missing	missing — The Krylov solvers always take the matrix.
+SetupProblem()	93	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
+SolveProblem()	97	rust/src/linear/krylov.rs solve_krylov	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+ChSolverGMRES()	114	rust/src/linear/krylov.rs KrylovMethod::Gmres	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+~ChSolverGMRES()	115	missing — Rust frees the solver with its owner.	missing	missing — Rust frees the solver with its owner.
+GetType()	116	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
+GetIterations()	117	rust/src/linear/krylov.rs KrylovSolution	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+GetError()	118	rust/src/linear/krylov.rs KrylovSolution	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+SetupProblem()	121	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
+SolveProblem()	122	rust/src/linear/krylov.rs solve_krylov	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+ChSolverBiCGSTAB()	134	rust/src/linear/krylov.rs KrylovMethod::Bicgstab	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+~ChSolverBiCGSTAB()	135	missing — Rust frees the solver with its owner.	missing	missing — Rust frees the solver with its owner.
+GetType()	136	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
+GetIterations()	137	rust/src/linear/krylov.rs KrylovSolution	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+GetError()	138	rust/src/linear/krylov.rs KrylovSolution	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+SetupProblem()	141	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
+SolveProblem()	142	rust/src/linear/krylov.rs solve_krylov	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
+ChSolverMINRES()	155	rust/src/linear.rs CsrMatrix::solve_minres	missing	missing — rust/tests/krylov.rs does not call solve_minres.
+~ChSolverMINRES()	156	missing — Rust frees the solver with its owner.	missing	missing — Rust frees the solver with its owner.
+GetType()	157	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
+GetIterations()	158	rust/src/linear.rs CsrMatrix::solve_minres	missing	missing — rust/tests/krylov.rs does not call solve_minres.
+GetError()	159	rust/src/linear.rs CsrMatrix::solve_minres	missing	missing — rust/tests/krylov.rs does not call solve_minres.
+SetupProblem()	162	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
+SolveProblem()	163	rust/src/linear.rs CsrMatrix::solve_minres	missing	missing — rust/tests/krylov.rs does not call solve_minres.
