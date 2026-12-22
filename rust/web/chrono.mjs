@@ -16541,6 +16541,263 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
     };
 }
 
+// SynControllerFunctions: lane geometry for SynChrono traffic-light controllers.
+// Points are [x, y, z] in metres. A message is a MAP, SPAT or environment
+// message in the JSON form of createSynMessages. findLane tests half the lane
+// width, as ApproachLane documents; { compiledQuirks: true } tests the full
+// width, as IsInsideBox compiles. Pass { intersection, approach } to search
+// one approach (UpdateInsideBoxFromApproachMessage). Degenerate shapes and
+// unmatched lanes give null (C++: NaN, and RED for laneColor). proximity is
+// GetProximityToPointCloud over [range, intensity] pairs.
+export async function createSynLanes(source) {
+    const wasm = await instantiate(source);
+    const point = p => {
+        check(Array.isArray(p) && p.length === 3 && p.every(Number.isFinite));
+        return p;
+    };
+    function run(kind, points, extra = []) {
+        writeVectors(wasm, wasm.mesh_values, ...points.map(point), extra);
+        const result = wasm.syn_lane_shape(kind);
+        check(result >= 0);
+        return result;
+    }
+    function message(value) {
+        check(value && typeof value === "object");
+        const bytes = new TextEncoder().encode(JSON.stringify([value]));
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    }
+    return {
+        distanceToLine(p, a, b) {
+            const d = wasm.syn_distance_to_line(...point(p), ...point(a), ...point(b));
+            return Number.isNaN(d) ? null : d;
+        },
+        insideBox: (p, front, back, width) => run(0, [p, front, back], [width]) === 1,
+        barycentric: (p, a, b, c) => (run(1, [p, a, b, c]) === 3 ? Array.from(geometryResult(wasm, 3)) : null),
+        insideQuad: (p, sp1, sp2, cp3, cp4) => run(2, [p, sp1, sp2, cp3, cp4]) === 1,
+        findLane(value, p, { compiledQuirks = false, intersection = -1, approach = -1 } = {}) {
+            check(Number.isInteger(intersection) && Number.isInteger(approach));
+            message(value);
+            const n = wasm.syn_lane_find(...point(p), Boolean(compiledQuirks), intersection, approach);
+            check(n >= 0);
+            if (!n) return null;
+            const [i, a, lane, distance] = geometryResult(wasm, 4);
+            return { intersection: i, approach: a, lane, distance };
+        },
+        /** GetProximityToPointCloud over [[range, intensity], ...] returns. */
+        proximity(returns, minRange) {
+            check(Array.isArray(returns) && Number.isFinite(minRange));
+            writeVectors(wasm, wasm.mesh_values, ...returns.map(r => {
+                check(Array.isArray(r) && r.length === 2);
+                return r;
+            }));
+            return wasm.syn_point_cloud_proximity(minRange);
+        },
+        laneColor(value, intersection, approach, lane) {
+            check([intersection, approach, lane].every(Number.isInteger));
+            message(value);
+            const color = wasm.syn_lane_color(intersection, approach, lane);
+            check(color !== -1);
+            return color === -2 ? null : color;
+        },
+    };
+}
+
+// SynEnvironmentAgent: traffic lights over a MAP and a SPAT. addLane(intersection,
+// approach, { width, controlPoints }, color, schedule) returns the lane index;
+// colors are 0 green, 1 yellow, 2 red, and a schedule lists durations in seconds
+// (RED a, GREEN b, YELLOW c, ...). update(time) changes each due lane once and
+// measures the next change from that time, as the C++ class does. message()
+// gives the environment message in the JSON form of createSynMessages and
+// packet() its size-prefixed SynFlatBuffers buffer.
+export async function createSynEnvironment(source) {
+    const wasm = await instantiate(source);
+    wasm.syn_env_init();
+    const bytes = count => {
+        check(count > 0);
+        return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, count).slice();
+    };
+    return {
+        addLane(intersection, approach, { width, controlPoints }, color, schedule) {
+            check([intersection, approach, color].every(Number.isInteger) && intersection >= 0 && approach >= 0);
+            check(Number.isFinite(width) && Array.isArray(controlPoints) && Array.isArray(schedule));
+            for (const p of controlPoints) check(Array.isArray(p) && p.length === 3);
+            writeVectors(wasm, wasm.mesh_values, ...controlPoints, schedule);
+            const index = wasm.syn_env_add_lane(intersection, approach, width, color, controlPoints.length);
+            check(index >= 0);
+            return index;
+        },
+        setKey([node, agent]) { check(wasm.syn_env_set_key(node, agent)); },
+        setColor(intersection, approach, lane, color) {
+            check([intersection, approach, lane, color].every(Number.isInteger));
+            check(wasm.syn_env_set_color(intersection, approach, lane, color));
+        },
+        update(time) { check(Number.isFinite(time) && wasm.syn_env_update(time)); },
+        lanes() {
+            const n = wasm.syn_env_lanes();
+            const data = Array.from(geometryResult(wasm, n));
+            const out = [];
+            for (let k = 0; k < n; k += 6) {
+                const [intersection, approach, lane, color, current, timeToChange] = data.slice(k, k + 6);
+                out.push({ intersection, approach, lane, color, current, timeToChange });
+            }
+            return out;
+        },
+        message: () => JSON.parse(new TextDecoder().decode(bytes(wasm.syn_env_message(false))))[0],
+        packet: () => bytes(wasm.syn_env_message(true)),
+    };
+}
+
+// ChMultiplePathSteeringController of SynChrono: a PID steering controller
+// over several lanes, each a Bezier path through [x, y, z] points (metres).
+// options: lane (default 0), lookahead (m, default 0), gains [Kp, Ki, Kd]
+// (default zero), rear, closed. Poses are { position, rotation wxyz }. The PID
+// error is shared by the lanes; a path added later is tracked from its first
+// segment until the next reset, as in C++.
+export async function createSynMultiPath(source, paths, options = {}) {
+    check(Array.isArray(paths) && paths.length > 0 && options && typeof options === "object" &&
+        Object.keys(options).every(k => ["lane", "lookahead", "gains", "rear", "closed"].includes(k)));
+    const { lane = 0, lookahead = 0, gains = [0, 0, 0], rear = false, closed = false } = options;
+    check(Number.isInteger(lane) && lane >= 0 && typeof rear === "boolean" && typeof closed === "boolean");
+    const wasm = await instantiate(source);
+    const addPath = points => {
+        check(Array.isArray(points) && points.every(p => Array.isArray(p) && p.length === 3));
+        writeVectors(wasm, wasm.mesh_values, ...points);
+        const index = wasm.syn_multipath_path(closed);
+        check(index >= 0);
+        return index;
+    };
+    paths.forEach(addPath);
+    check(wasm.syn_multipath_init(lane, lookahead, ...vector(gains), rear));
+    const writePose = pose => writeVectors(wasm, wasm.mesh_values, packArmPose(pose));
+    let current = lane;
+    return {
+        addPath,
+        lane: () => current,
+        changePath(target) {
+            check(Number.isInteger(target) && target >= 0 && wasm.syn_multipath_set(0, target));
+            current = target;
+        },
+        setGains(kp, ki, kd) {
+            writeVectors(wasm, wasm.mesh_values, [kp, ki, kd]);
+            check(wasm.syn_multipath_set(1, 0));
+        },
+        setLookAheadDistance(distance) {
+            writeVectors(wasm, wasm.mesh_values, [distance]);
+            check(wasm.syn_multipath_set(2, 0));
+        },
+        reset(pose) {
+            writePose(pose);
+            check(wasm.syn_multipath_reset());
+        },
+        advance(pose, step) {
+            check(Number.isFinite(step) && step > 0);
+            writePose(pose);
+            const out = geometryResult(wasm, wasm.syn_multipath_advance(step));
+            return {
+                sentinel: Array.from(out.slice(0, 3)), target: Array.from(out.slice(3, 6)),
+                raw: out[6], steering: out[7], error: out[8], integral: out[9], derivative: out[10],
+            };
+        },
+    };
+}
+
+// SynGPSTools about origin { lat, lon, alt } (degrees, metres): x east and y
+// north in metres. terrain(point) gives the height at [x, y, 0] (default 0);
+// toCartesian adds `height` (C++ default 0.5). curveFromGps and curveFromText
+// return the knots [[point, inControl, outControl], ...] of the Bezier path.
+// A three- or nine-column file honours `closed` unless compiledQuirks is set
+// (the C++ code ignores it). The altitude counts only in the closure test.
+export async function createSynGps(source, origin) {
+    const wasm = await instantiate(source);
+    check(origin && [origin.lat, origin.lon, origin.alt ?? 0].every(Number.isFinite));
+    function cartesian(points, height, terrain) {
+        check(Array.isArray(points) && Number.isFinite(height) && typeof terrain === "function" &&
+            points.every(g => g && Number.isFinite(g.alt ?? 0)));
+        writeVectors(wasm, wasm.mesh_values, ...points.map(g => [g.lat, g.lon]));
+        const n = wasm.syn_gps_points(origin.lat, origin.lon, origin.alt ?? 0);
+        check(n === 2 * points.length);
+        const xy = Array.from(geometryResult(wasm, n));
+        return points.map((_, i) => {
+            const [x, y] = xy.slice(2 * i, 2 * i + 2);
+            const z = terrain([x, y, 0]) + height;
+            check(Number.isFinite(z));
+            return [x, y, z];
+        });
+    }
+    function knots(n) {
+        check(n > 0);
+        const d = Array.from(geometryResult(wasm, 9 * n));
+        return Array.from({ length: n }, (_, i) => [0, 1, 2].map(k => d.slice(9 * i + 3 * k, 9 * i + 3 * k + 3)));
+    }
+    const bezier = points => {
+        writeVectors(wasm, wasm.mesh_values, ...points);
+        return knots(wasm.syn_gps_bezier(false, false));
+    };
+    const gap = (a, b) => Math.sqrt(a.reduce((s, v, k) => s + (v - b[k]) ** 2, 0));
+    return {
+        toCartesian: (gps, height = 0.5, terrain = () => 0) => cartesian([gps], height, terrain)[0],
+        curveFromGps(points, offset = 0, closed = false, terrain = () => 0) {
+            check(Array.isArray(points) && points.length > 0);
+            const xyz = cartesian(points, offset, terrain);
+            const [a, b] = [points[0], points.at(-1)].map(g => [g.lat, g.lon, g.alt ?? 0]);
+            if (closed && gap(b, a) >= 1e-6) xyz.push(xyz[0]);
+            return bezier(xyz);
+        },
+        curveFromText(text, offset = 0, closed = false, { compiledQuirks = false, terrain = () => 0 } = {}) {
+            check(typeof text === "string");
+            const [count, columns] = text.split("\n")[0].trim().split(/\s+/).map(Number);
+            if (columns === 2) {
+                const rows = text.split("\n").slice(1, 1 + count).map(l => l.trim().split(/\s+/).map(Number));
+                check(rows.length === count);
+                const xyz = cartesian(rows.map(([lat, lon]) => ({ lat, lon })), offset, terrain);
+                if (closed && gap(xyz.at(-1), xyz[0]) >= 1e-6) xyz.push(xyz[0]);
+                return bezier(xyz);
+            }
+            check(columns === 3 || columns === 9);
+            writeBytes(wasm, new TextEncoder().encode(text));
+            return knots(wasm.syn_gps_bezier(true, closed && !compiledQuirks));
+        },
+    };
+}
+
+// SynChrono zombies (SynAgentFactory, InitializeZombie and SynchronizeZombie of
+// the wheeled, tracked, copter, SCM and environment agents) as plain data.
+// create(packet) makes one zombie per description of a size-prefixed packet,
+// synchronize(packet) gives each state to the zombie of its source, and
+// zombies() lists { key, kind, bodies, nodes }: each body has part, index,
+// meshes ([file, name]), mirrored, comOffset and the absolute reference and
+// com frames as [x, y, z, qw, qx, qy, qz]; nodes are SCM [x, y, level].
+export async function createSynZombies(source) {
+    const wasm = await instantiate(source);
+    function put(packet) {
+        check(packet instanceof Uint8Array && packet.length <= 16 * 1024 * 1024);
+        const at = wasm.input_buffer(packet.length) >>> 0;
+        check(at !== 0 || packet.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, packet.length).set(packet);
+    }
+    return {
+        create(packet) {
+            put(packet);
+            const n = wasm.syn_zombies_create();
+            check(n >= 0);
+            return n;
+        },
+        synchronize(packet) {
+            put(packet);
+            const n = wasm.syn_zombies_synchronize();
+            check(n >= 0);
+            return n;
+        },
+        zombies() {
+            const n = wasm.syn_zombies_json();
+            const text = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n));
+            return JSON.parse(text);
+        },
+    };
+}
+
 // Every SynChrono message class as plain objects, in the JSON form of
 // rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
 // that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.

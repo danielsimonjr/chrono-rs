@@ -476,7 +476,7 @@ robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
 robot-torque.csv	robot-torque	?	-
-ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv
+ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv and ros-handlers.hex
 ros-imu.csv	ros-imu	?	-
 ros-vehicle.csv	ros-vehicle	?	-
 rotating-mesh-sweep.csv	rotating-mesh-sweep		rotating-mesh-sweep.csv
@@ -582,6 +582,12 @@ static-relaxing.csv	slider-assembly	--relaxing	static-relaxing.csv
 step-control-policy.csv	step-control	--policy	step-control-policy.csv
 step-control.csv	step-control		step-control.csv
 synchrono-messages.csv	synchrono-messages		synchrono-messages.csv
+synchrono-controller.csv	synchrono-controller		synchrono-controller.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
+synchrono-environment.csv	synchrono-environment		synchrono-environment.csv and synchrono-environment.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
+synchrono-zombies.csv	synchrono-zombies		synchrono-zombies.csv and synchrono-zombies.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
+synchrono-run.csv	synchrono-run		synchrono-run.csv and synchrono-run.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
+synchrono-gps.csv	synchrono-gps		synchrono-gps.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
+synchrono-multipath.csv	synchrono-multipath		synchrono-multipath.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-mpi.csv	synchrono-mpi	?	-
 synchrono-wheeled.csv	synchrono-wheeled		cpp.csv
 system-assembly.csv	slider-assembly	--system-assembly	system-assembly.csv

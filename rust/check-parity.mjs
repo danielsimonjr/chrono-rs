@@ -92,6 +92,28 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono message row");
             continue;
         }
+        if (name === "synchrono-controller") {
+            // A label, then numbers; NaN is the C++ result for a degenerate line or triangle.
+            const [label, ...numbers] = fields;
+            assert.ok(/^(line|box|bary|quad|approach|map|spat)$/.test(label) &&
+                numbers.every(x => /^-?nan$/.test(x) || (x.trim() && Number.isFinite(Number(x)))),
+                "Invalid SynChrono controller row");
+            continue;
+        }
+        if (name === "synchrono-gps") {
+            const [label, ...numbers] = fields;
+            assert.ok(/^(point|count|curve)$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid SynGPSTools row");
+            continue;
+        }
+        if (name === "synchrono-zombies") {
+            // body rows carry the mesh names (file stems joined by ;) before the frames.
+            const [label, ...rest] = fields;
+            const numbers = label === "body" ? [...rest.slice(0, 3), ...rest.slice(4)] : rest;
+            assert.ok(/^(body|null)$/.test(label) && (label === "null" || /^[A-Za-z0-9_.;-]*$/.test(rest[3])) &&
+                numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid SynChrono zombie row");
+            continue;
+        }
         if (name === "parser-mbs-yaml") {
             const [file, path, ...value] = fields;
             assert.ok(/^(data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+\.yaml$/.test(file) &&
@@ -533,6 +555,14 @@ for (const path of [
     "src/chrono_synchrono/flatbuffer/message/SynSimulationMessage.h",
     "src/chrono_synchrono/flatbuffer/message/SynMessageFactory.h",
     "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
+    "src/chrono_synchrono/controller/SynControllerFunctions.h",
+    "src/chrono_synchrono/agent/SynEnvironmentAgent.h",
+    "src/chrono_synchrono/agent/SynAgentFactory.h",
+    "src/chrono_synchrono/agent/SynTrackedVehicleAgent.h",
+    "src/chrono_synchrono/agent/SynCopterAgent.h",
+    "src/chrono_synchrono/agent/SynSCMTerrainAgent.h",
+    "src/chrono_synchrono/utils/SynGPSTools.h",
+    "src/chrono_synchrono/controller/driver/SynMultiPathDriver.h",
     "src/chrono_ros/handlers/ChROSClockHandler.h",
     "src/chrono_ros/handlers/ChROSBodyHandler.h",
     "src/chrono_ros/handlers/ChROSTFHandler.h",

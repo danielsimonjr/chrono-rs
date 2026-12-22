@@ -262,6 +262,13 @@ test evidence can still have an implementation.
 | [ChROSMagnetometerHandler.h](ChROSMagnetometerHandler.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
+| [SynAgentFactory.h](SynAgentFactory.h.tsv) | 2 | 0 | 0 | 0 |
+| [SynCopterAgent.h](SynCopterAgent.h.tsv) | 13 | 0 | 6 | 1 |
+| [SynEnvironmentAgent.h](SynEnvironmentAgent.h.tsv) | 19 | 0 | 4 | 1 |
+| [SynSCMTerrainAgent.h](SynSCMTerrainAgent.h.tsv) | 17 | 2 | 15 | 3 |
+| [SynTrackedVehicleAgent.h](SynTrackedVehicleAgent.h.tsv) | 16 | 1 | 7 | 2 |
+| [SynControllerFunctions.h](SynControllerFunctions.h.tsv) | 9 | 0 | 0 | 0 |
+| [SynMultiPathDriver.h](SynMultiPathDriver.h.tsv) | 22 | 10 | 11 | 11 |
 | [SynFlatBuffersManager.h](SynFlatBuffersManager.h.tsv) | 15 | 10 | 10 | 10 |
 | [SynApproachMessage.h](SynApproachMessage.h.tsv) | 11 | 0 | 0 | 0 |
 | [SynCopterMessage.h](SynCopterMessage.h.tsv) | 17 | 0 | 0 | 0 |
@@ -275,6 +282,7 @@ test evidence can still have an implementation.
 | [SynSimulationMessage.h](SynSimulationMessage.h.tsv) | 6 | 1 | 1 | 1 |
 | [SynTrackedVehicleMessage.h](SynTrackedVehicleMessage.h.tsv) | 30 | 1 | 1 | 1 |
 | [SynWheeledVehicleMessage.h](SynWheeledVehicleMessage.h.tsv) | 20 | 1 | 2 | 2 |
+| [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 2 | 2 | 3 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
 | [ChAIDriver.h](ChAIDriver.h.tsv) | 8 | 1 | 1 | 0 |
 | [ChHumanDriver.h](ChHumanDriver.h.tsv) | 18 | 1 | 1 | 1 |
@@ -381,7 +389,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8539 | 2164 | 2392 | 2169 |
+| **All reviewed declarations** | 8650 | 2179 | 2437 | 2190 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
