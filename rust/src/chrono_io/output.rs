@@ -11,7 +11,21 @@
 //! Errors leave the database unchanged. C++ aborts on a channel count that differs
 //! from the first call (`ChAssertAlways`) and indexes past its buffers when the
 //! number of components grows; both are refused here.
+//!
+//! Limits keep a database and one write below 96 MiB of memory, also in WebAssembly
+//! (`tests/output_limits.mjs` measures at most 76 MiB): one write holds at most
+//! [MAX_ITEMS] component sets, components, FEA nodes and channels together (a mesh
+//! of 126 x 126 nodes) and at most [MAX_VIOLATIONS] constraint violations; the
+//! `SERIES` buffers hold at most [MAX_SERIES_VALUES] numbers. A write past a limit
+//! is refused with [OutputError::Size].
 use crate::math::{Quat, Vec3};
+
+/// Most component sets, components, FEA nodes and channels of one write, together.
+pub const MAX_ITEMS: usize = 16_384;
+/// Most constraint violations of all joints of one write.
+pub const MAX_VIOLATIONS: usize = 65_536;
+/// Most numbers in the `SERIES` buffers, times included (8 MiB).
+pub const MAX_SERIES_VALUES: usize = 1 << 20;
 
 /// `ChOutput::Mode`: one group per frame, or one time series per component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,7 +237,8 @@ pub enum OutputError {
     Rotation,
     /// The HDF5 file refused a name or a repeated frame.
     Hdf5(crate::hdf5::Error),
-    /// The ASCII text would exceed its size limit.
+    /// The write exceeds [MAX_ITEMS], [MAX_VIOLATIONS] or [MAX_SERIES_VALUES], or the
+    /// text or file would exceed its size limit.
     Size,
 }
 
@@ -318,6 +333,37 @@ fn count<T>(sets: &[&Components], f: impl Fn(&Components) -> &Vec<T>) -> usize {
     sets.iter().map(|c| f(c).len()).sum()
 }
 
+/// Refuse a write past [MAX_ITEMS] or [MAX_VIOLATIONS].
+pub(crate) fn check_size(sets: &[&Components], channels: &[Channel]) -> Result<(), OutputError> {
+    let items = sets.len()
+        + channels.len()
+        + sets
+            .iter()
+            .map(|c| {
+                c.bodies.len()
+                    + c.shafts.len()
+                    + c.joints.len()
+                    + c.couples.len()
+                    + c.bushings.len()
+                    + c.tsdas.len()
+                    + c.rsdas.len()
+                    + c.lin_motors.len()
+                    + c.rot_motors.len()
+                    + c.mesh_nodes.len()
+                    + c.mesh_nodes.iter().map(|m| m.nodes.len()).sum::<usize>()
+            })
+            .sum::<usize>();
+    let violations: usize = sets
+        .iter()
+        .flat_map(|c| &c.joints)
+        .map(|j| j.violations.len())
+        .sum();
+    if items > MAX_ITEMS || violations > MAX_VIOLATIONS {
+        return Err(OutputError::Size);
+    }
+    Ok(())
+}
+
 impl Series {
     /// The `SERIES` branch of `ChOutput::Write`.
     pub fn record(
@@ -344,6 +390,24 @@ impl Series {
             )
             .collect::<Option<Vec<Vec3>>>()
             .ok_or(OutputError::Rotation)?;
+        // Numbers one record adds: the time, 12 per body and joint, 2 per shaft, 9 per
+        // TSDA, 3 per RSDA, 6 to 15 per node and 1 per channel.
+        let per_record = 1
+            + 12 * count(sets, |c| &c.bodies)
+            + 2 * count(sets, |c| &c.shafts)
+            + 12 * count(sets, |c| &c.joints)
+            + 9 * count(sets, |c| &c.tsdas)
+            + 3 * count(sets, |c| &c.rsdas)
+            + nodes
+                .iter()
+                .map(|(_, n)| {
+                    6 + 6 * usize::from(n.rot.is_some()) + 3 * usize::from(n.slope.is_some())
+                })
+                .sum::<usize>()
+            + channels.len();
+        if (self.time.len() + 1).saturating_mul(per_record) > MAX_SERIES_VALUES {
+            return Err(OutputError::Size);
+        }
         if self.allocated {
             let counts = [
                 (count(sets, |c| &c.bodies), self.bodies.len()),

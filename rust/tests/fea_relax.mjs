@@ -104,7 +104,11 @@ for (const id of [-1, 0.5, 1, 2 ** 32, NaN]) {
     assert.throws(() => mesh.tetraCorotated(id), RangeError);
 }
 assert.deepEqual(snapshot(), loaded);
+// A mirrored apex gets forces, as ChElementTetraCorot_4 negates the
+// reflection; an apex on node 0 is singular.
 mesh.setPosition(3, [3, 4, 4]);
+assert.ok(mesh.tetraCorotated(0).forces.flat().some(f => Math.abs(f) > 1));
+mesh.setPosition(3, rotated[0]);
 const inverted = snapshot();
 assert.throws(() => mesh.tetraCorotated(0), RangeError);
 assert.deepEqual(snapshot(), inverted);
@@ -145,10 +149,13 @@ const response = () => {
 for (const id of [1, 0xffffffff]) assert.equal(wasm.mesh_tetra_corotated(id), -1);
 stretched.forEach((p, i) => assert.ok(wasm.mesh_set_position(i, ...p)));
 compare(response(), expected);
+// The apex on node 0 is singular; a mirrored apex would get forces.
 assert.ok(wasm.mesh_set_position(3, 3, 4, 4));
+assert.equal(wasm.mesh_tetra_corotated(0), 24);
+assert.ok(wasm.mesh_set_position(3, ...rotated[0]));
 assert.equal(wasm.mesh_tetra_corotated(0), -1);
 assert.deepEqual(reference(3), tetra[3]);
-assert.equal(wasm.mesh_read_node(3, 2), 4);
+assert.equal(wasm.mesh_read_node(3, 2), rotated[0][2]);
 rotated.forEach((p, i) => assert.ok(wasm.mesh_set_position(i, ...p)));
 compare(response(), Array(24).fill(0));
 tetra.forEach((p, i) => assert.ok(wasm.mesh_set_position(i, ...p)));

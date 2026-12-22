@@ -98,10 +98,10 @@ fn replay<const SEQUENTIAL: bool>(case: usize, data: &[f64]) {
 #[test]
 fn recorded_sweeps_include_the_final_converged_iteration() {
     let csv = include_str!("solver-sweep.csv");
-    assert_eq!(csv.lines().count(), 96);
+    assert_eq!(csv.lines().count(), 144);
     for (i, line) in csv.lines().enumerate() {
         let data: Vec<_> = line.split(',').map(|s| s.parse::<f64>().unwrap()).collect();
-        assert_eq!([data[0] as usize, data[1] as usize], [i % 2, i / 16]);
+        assert_eq!([data[0] as usize, data[1] as usize], [i % 2, i / 24]);
         if i % 2 == 0 {
             replay::<false>(i, &data);
         } else {

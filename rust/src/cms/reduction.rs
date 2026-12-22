@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     math::{Quat, Vec3},
+    mbd_matrix::Matrix,
     modal_eigen::{KrylovSchurSolver, ModalError, ModeRequest, SparseMatrix},
     rotation::raw_quat_matrix,
     rotation_spline::from_rot_vec,
@@ -122,20 +123,14 @@ fn rot(q: Quat) -> M3 {
     raw_quat_matrix(q)
 }
 
+/// `m v` (`ChMatrix33 * ChVector3`).
 fn apply(m: &M3, v: Vec3) -> Vec3 {
-    Vec3::new(
-        m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
-        m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
-        m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z,
-    )
+    Matrix(*m) * v
 }
 
+/// `m^T v`.
 fn apply_t(m: &M3, v: Vec3) -> Vec3 {
-    Vec3::new(
-        m[0][0] * v.x + m[1][0] * v.y + m[2][0] * v.z,
-        m[0][1] * v.x + m[1][1] * v.y + m[2][1] * v.z,
-        m[0][2] * v.x + m[1][2] * v.y + m[2][2] * v.z,
-    )
+    Matrix(*m).transpose() * v
 }
 
 fn m3(m: &M3) -> Mat {

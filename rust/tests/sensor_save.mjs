@@ -90,4 +90,45 @@ for (const [w, h, n] of [[1, 1, 1], [1, 1, 3], [300, 2, 2], [693, 8, 1], [97, 10
 await assert.rejects(encodeSensorFile(module, "png", new Uint8Array(5), { width: 2, height: 2, channels: 1 }), RangeError);
 await assert.rejects(encodeSensorFile(module, "gif", new Uint8Array(4)), RangeError);
 await assert.rejects(encodeSensorFile(module, "csv", [[1, 2]], { channels: 3 }), RangeError);
+// The limits of one call: 4 MiB of image in at most 2^20 rows of a PNG file, and 2^20 CSV values.
+// Repeated calls with the largest accepted images of each shape stay below 96 MiB of Wasm memory.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const save = (bytes, ...args) => {
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+        return wasm.sensor_save(...args);
+    };
+    let seed = 1;
+    const image = new Uint8Array(2 ** 22).map(() => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 24);
+    const memory = () => assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength}`);
+    // A filter byte starts each row, so a tall image has twice its size of filtered data.
+    for (let k = 0; k < 6; k++) {
+        for (const [w, h, c] of [[1024, 1024, 4], [4, 2 ** 20, 1], [1, 2 ** 20, 4], [2 ** 22, 1, 1]]) {
+            assert.ok(save(image, 0, w, h, c, k % 2 === 1) > 2 ** 22);
+            memory();
+        }
+        assert.equal(save(image, 1, 1024, 512, 4, false), 2 ** 22 + 8);
+        assert.equal(save(image, 2, 1024, 1024, 1, false), 2 ** 22 + 8);
+        memory();
+    }
+    const larger = new Uint8Array(2 ** 22 + 4);
+    assert.equal(save(larger, 0, 2 ** 20 + 1, 1, 4, false), -1);
+    assert.equal(save(larger, 1, 2 ** 19 + 1, 1, 4, false), -1);
+    assert.equal(save(larger, 2, 2 ** 20 + 1, 1, 1, false), -1);
+    assert.equal(save(image.subarray(0, 2 ** 20 + 1), 0, 1, 2 ** 20 + 1, 1, false), -1);
+    // The widest values of the CSV text.
+    const at = wasm.mesh_values(2 ** 20) >>> 0;
+    const values = new Float64Array(wasm.memory.buffer, at, 2 ** 20).fill(-1.23457e-30);
+    assert.equal(values.length, 2 ** 20);
+    assert.ok(wasm.sensor_save(3, 0, 0, 4, false) >= 13 * 2 ** 20);
+    assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength}`);
+    wasm.mesh_values(2 ** 20 + 4);
+    assert.equal(wasm.sensor_save(3, 0, 0, 4, false), -1);
+}
+const csvRows = Array.from({ length: 2 ** 18 }, (_, i) => [i, -i, 0.5, 1]);
+assert.ok((await encodeSensorFile(module, "csv", csvRows)).length > 2 ** 20);
+await assert.rejects(encodeSensorFile(module, "csv", [...csvRows, [0, 0, 0, 0]]), RangeError);
+await assert.rejects(encodeSensorFile(module, "png", new Uint8Array(2 ** 22 + 4), { width: 2 ** 20 + 1, height: 1, channels: 4 }), RangeError);
+await assert.rejects(encodeSensorFile(module, "png", new Uint8Array(2 ** 20 + 1), { width: 1, height: 2 ** 20 + 1, channels: 1 }), RangeError);
 console.log("9 files matched; 9 images decoded by node:zlib");

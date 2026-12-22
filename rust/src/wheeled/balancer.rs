@@ -1,8 +1,9 @@
 //! Chrono Balancer subchassis with two independently pivoting walking beams.
 use crate::{
     chassis::Chassis,
+    composite::MassProperties,
     joints::{Joint, Mode},
-    math::Vec3,
+    math::{Frame, Vec3},
     physics::{Body, System},
     vehicle_json::Object,
 };
@@ -189,6 +190,33 @@ impl BalancerSpec {
             hinges: sides.map(|s| s.1),
             limits: sides.map(|s| s.2),
         })
+    }
+}
+
+impl Balancer {
+    /// Composite mass properties of both beams in the subchassis frame, as
+    /// ChBalancer::InitializeInertiaProperties (mass in kg) and
+    /// UpdateInertiaProperties compute them. The subchassis frame sits at
+    /// `location` (m) in the chassis reference frame with the chassis axes;
+    /// pass the chassis and location given to [BalancerSpec::install]. The
+    /// center of mass is in m and the inertia about it in kg·m² in that
+    /// frame. Returns None for a beam or chassis missing from `world`, a
+    /// nonfinite location or a degenerate composite tensor.
+    pub fn inertia_properties(
+        &self,
+        world: &System,
+        chassis: Chassis,
+        location: Vec3,
+    ) -> Option<MassProperties> {
+        if !location.is_finite() {
+            return None;
+        }
+        let frame = chassis.reference_frame(world)?;
+        let origin = Frame {
+            position: frame.transform_point(location),
+            rotation: frame.rotation,
+        };
+        super::part_inertia(world, &self.beams, origin)
     }
 }
 

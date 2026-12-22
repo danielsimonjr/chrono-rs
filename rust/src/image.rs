@@ -1,8 +1,10 @@
 //! Camera image processing on the CPU or in WebAssembly. Operations keep
 //! input row order. Each frame has 1 to [crate::lidar::MAX_RAYS] pixels.
+mod exposure;
 mod filter;
 mod noise;
 mod tensor;
+pub use exposure::ExposureCorrect;
 pub use filter::{downsample_f32, downsample_rgba, gaussian_rgba};
 pub use noise::CameraNoise;
 pub use tensor::{normalize, rgb_f32, rgba_tensor, tensor_rgba, Layout};

@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeBarrel	26	rust/src/render/model.rs Shape::Barrel	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers for four barrels.
+ChVisualShapeBarrel()	28	missing	missing	missing — No empty barrel.
+ChVisualShapeBarrel(double Y_low, double Y_high, double axis_vert, double axis_hor, double R_offset)	29	rust/src/render/shapes.rs Barrel	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Takes semiaxes. The C++ constructor halves full axes.
+~ChVisualShapeBarrel()	31	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetHlow	33	rust/src/render/shapes.rs Barrel.low	missing	rust/tests/vsg_shapes.rs — Public field.
+SetHlow	34	rust/src/render/shapes.rs Barrel.low	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — First size.
+GetHsup	36	rust/src/render/shapes.rs Barrel.high	missing	rust/tests/vsg_shapes.rs — Public field.
+SetHsup	37	rust/src/render/shapes.rs Barrel.high	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Second size.
+GetRvert	39	rust/src/render/shapes.rs Barrel.vertical	missing	rust/tests/vsg_shapes.rs — Public field.
+SetRvert	40	rust/src/render/shapes.rs Barrel.vertical	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Third size.
+GetRhor	42	rust/src/render/shapes.rs Barrel.horizontal	missing	rust/tests/vsg_shapes.rs — Public field.
+SetRhor	43	rust/src/render/shapes.rs Barrel.horizontal	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Fourth size.
+GetRoffset	45	rust/src/render/shapes.rs Barrel.offset	missing	rust/tests/vsg_shapes.rs — Public field.
+SetRoffset	46	rust/src/render/shapes.rs Barrel.offset	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Fifth size.
+GetBoundingBox	49	missing	missing	missing — No barrel bounds.
+ArchiveOut	52	missing	missing	missing — Visual asset serialization.
+ArchiveIn	55	missing	missing	missing — Visual asset deserialization.

@@ -1,0 +1,50 @@
+hmmwv	HMMWV_Driveline2WD	Name	s	HMMWV_Driveline2WD
+hmmwv	HMMWV_Driveline2WD	Type	s	Driveline
+hmmwv	HMMWV_Driveline2WD	Template	s	ShaftsDriveline2WD
+hmmwv	HMMWV_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+hmmwv	HMMWV_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+hmmwv	HMMWV_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+hmmwv	HMMWV_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+hmmwv	HMMWV_Driveline2WD	Gear Ratio|Conical Gear	n	0.20000000000000001
+hmmwv	HMMWV_Driveline2WD	Axle Differential Locking Limit	n	100
+sedan	Sedan_Driveline2WD	Name	s	Sedan_Driveline2WD
+sedan	Sedan_Driveline2WD	Type	s	Driveline
+sedan	Sedan_Driveline2WD	Template	s	ShaftsDriveline2WD
+sedan	Sedan_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+sedan	Sedan_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+sedan	Sedan_Driveline2WD	Shaft Inertia|Driveshaft	n	0.5
+sedan	Sedan_Driveline2WD	Shaft Inertia|Differential Box	n	0.59999999999999998
+sedan	Sedan_Driveline2WD	Gear Ratio|Conical Gear	n	0.20000000000000001
+sedan	Sedan_Driveline2WD	Axle Differential Locking Limit	n	100
+citybus	CityBus_Driveline2WD	Name	s	CityBus_Driveline2WD
+citybus	CityBus_Driveline2WD	Type	s	Driveline
+citybus	CityBus_Driveline2WD	Template	s	ShaftsDriveline2WD
+citybus	CityBus_Driveline2WD	Shaft Direction|Motor Block	v	1,0,0
+citybus	CityBus_Driveline2WD	Shaft Direction|Axle	v	0,1,0
+citybus	CityBus_Driveline2WD	Shaft Inertia|Driveshaft	n	1.5
+citybus	CityBus_Driveline2WD	Shaft Inertia|Differential Box	n	1.6000000000000001
+citybus	CityBus_Driveline2WD	Gear Ratio|Conical Gear	n	0.20000000000000001
+citybus	CityBus_Driveline2WD	Axle Differential Locking Limit	n	100
+hmmwv	HMMWV_Driveline4WD	Name	s	HMMWV_Driveline4WD
+hmmwv	HMMWV_Driveline4WD	Type	s	Driveline
+hmmwv	HMMWV_Driveline4WD	Template	s	ShaftsDriveline4WD
+hmmwv	HMMWV_Driveline4WD	Shaft Direction|Motor Block	v	1,0,0
+hmmwv	HMMWV_Driveline4WD	Shaft Direction|Axle	v	0,1,0
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Driveshaft	n	0.5
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Front Driveshaft	n	0.5
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Rear Driveshaft	n	0.5
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Central Differential Box	n	0.59999999999999998
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Front Differential Box	n	0.59999999999999998
+hmmwv	HMMWV_Driveline4WD	Shaft Inertia|Rear Differential Box	n	0.59999999999999998
+hmmwv	HMMWV_Driveline4WD	Gear Ratio|Front Conical Gear	n	0.20000000000000001
+hmmwv	HMMWV_Driveline4WD	Gear Ratio|Rear Conical Gear	n	0.20000000000000001
+hmmwv	HMMWV_Driveline4WD	Axle Differential Locking Limit	n	100
+hmmwv	HMMWV_Driveline4WD	Central Differential Locking Limit	n	100
+hmmwv	HMMWV_SimpleDriveline	Name	s	HMMWV_SimpleDriveline
+hmmwv	HMMWV_SimpleDriveline	Type	s	Driveline
+hmmwv	HMMWV_SimpleDriveline	Template	s	SimpleDriveline
+hmmwv	HMMWV_SimpleDriveline	Front Torque Fraction	n	0.5
+hmmwv	HMMWV_SimpleDriveline	Front Differential Max Bias	n	2
+hmmwv	HMMWV_SimpleDriveline	Rear Differential Max Bias	n	2
+hmmwv	HMMWV_SimpleDriveline	Front Conical Gear Ratio	n	0.25
+hmmwv	HMMWV_SimpleDriveline	Rear Conical Gear Ratio	n	0.25

@@ -1,0 +1,75 @@
+name	line	rust	js	evidence
+enum class CameraVerticalDir	42	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — A Y or Z character.
+Y	43	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Character Y.
+Z	44	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Character Z, the default.
+enum SkyMode	48	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — The caller passes the sky geometry. No test adds a sky.
+DOME	49	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — A sphere passed as sky geometry. No test.
+BOX	50	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — A box passed as sky geometry. No test.
+NONE	51	missing	missing	missing — No sky is the default.
+class ChApi ChVisualSystem	55	rust/src/render/scene.rs Scene	createRenderScene	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Scene data packed for the GPU. The caller runs the loop.
+enum class Type	58	missing	missing	missing — One browser renderer.
+IRRLICHT	59	missing	missing	missing — One browser renderer.
+VSG	60	missing	missing	missing — One browser renderer.
+OptiX	61	missing	missing	missing — One browser renderer.
+NONE	62	missing	missing	missing — One browser renderer.
+struct ChApi Settings	66	rust/src/mbs_yaml/utils.rs VisualSettings	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Values read from the visual section of the YAML files.
+Settings()	67	rust/src/mbs_yaml/utils.rs VisualSettings::default	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — C++ defaults except image_dir.
+Settings(const Settings& other)	68	rust/src/mbs_yaml/utils.rs VisualSettings Clone	missing	missing — Derived Clone.
+Settings(const YAML::Node& a)	70	rust/src/mbs_yaml/utils.rs VisualSettings::read	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — render is true once the section exists.
+Read	71	rust/src/mbs_yaml/utils.rs VisualSettings::read	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Same function as the YAML constructor.
+operator=	73	rust/src/mbs_yaml/utils.rs VisualSettings Clone	missing	missing — Derived Clone.
+PrintInfo	74	rust/src/mbs_yaml/utils.rs VisualSettings::rows	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Named rows in place of console text.
+render	76	rust/src/mbs_yaml/utils.rs VisualSettings.render	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+render_fps	77	rust/src/mbs_yaml/utils.rs VisualSettings.render_fps	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+camera_vertical	78	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Character.
+camera_location	79	rust/src/mbs_yaml/utils.rs VisualSettings.camera_location	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+camera_target	80	rust/src/mbs_yaml/utils.rs VisualSettings.camera_target	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+enable_shadows	81	rust/src/mbs_yaml/utils.rs VisualSettings.enable_shadows	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+write_images	82	rust/src/mbs_yaml/utils.rs VisualSettings.write_images	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+image_dir	83	missing	missing	missing — Not read or stored.
+image_type	84	rust/src/mbs_yaml/utils.rs VisualSettings.image_type	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+virtual ~ChVisualSystem()	87	missing	missing	missing — Managed by Rust and JS lifetimes.
+SetVerbose	90	missing	missing	missing — No console output.
+IsInitialized	93	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
+AttachSystem	96	missing	missing	missing — The caller passes poses. No system link.
+Initialize	101	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
+BindAll	106	missing	missing	missing — The caller adds objects. No system link.
+BindItem	111	missing	missing	missing — The caller adds objects. No system link.
+UnbindItem	114	missing	missing	missing — Hide an object with set_visible.
+AddCamera	119	rust/src/render/view.rs Camera	createRenderScene.pack camera	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — One camera per pack call. No camera IDs.
+AddGrid	122	rust/src/render/shapes.rs grid	createRenderScene.lines	rust/tests/vsg_shapes.rs — Segments in the XY plane. The caller places and colors them.
+SetBackgroundColor	131	rust/src/render/view.rs View.background	createRenderScene.pack background	rust/tests/render_scene.mjs — Clear color of the packed view.
+SetCameraPosition(int id, const ChVector3d& pos)	134	rust/src/render/view.rs Camera.eye	createRenderScene.pack camera.eye	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — No camera IDs.
+SetCameraTarget(int id, const ChVector3d& target)	137	rust/src/render/view.rs Camera.target	createRenderScene.pack camera.target	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — No camera IDs.
+SetCameraPosition(const ChVector3d& pos)	140	rust/src/render/view.rs Camera.eye	createRenderScene.pack camera.eye	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Public field.
+SetCameraTarget(const ChVector3d& target)	143	rust/src/render/view.rs Camera.target	createRenderScene.pack camera.target	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Public field.
+GetCameraPosition	146	rust/src/render/view.rs Camera.eye	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Public field.
+GetCameraTarget	149	rust/src/render/view.rs Camera.target	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Public field.
+UpdateCamera(int id, const ChVector3d& pos, ChVector3d target)	152	rust/src/render/view.rs Camera	createRenderScene.pack camera	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — No camera IDs.
+UpdateCamera(const ChVector3d& pos, ChVector3d target)	155	rust/src/render/view.rs Camera	createRenderScene.pack camera	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Eye and target.
+AddVisualModel(std::shared_ptr<ChVisualModel> model, const ChFrame<>& frame)	159	rust/src/render/model.rs Scene::add_vsg	missing	missing — Objects for each draw of a VSG scene. Not exposed to JavaScript and no test calls it.
+AddVisualModel(std::shared_ptr<ChVisualShape> shape, const ChFrame<>& frame)	164	rust/src/render/scene.rs Scene::add_object	createRenderScene.object	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Mesh and material IDs with a pose.
+UpdateVisualModel	167	rust/src/render/scene.rs Scene::set_pose	createRenderScene.setObject	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — New pose of one object.
+Run	171	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
+Quit	174	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
+BeginScene	177	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
+Render	189	rust/src/render/scene.rs Scene::pack	createRenderScene.pack	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Buffers and draws for a GPU back end.
+RenderFrame	192	rust/src/render/shapes.rs unit_axes	createRenderScene.lines	missing — Three axes. No test draws a single frame.
+RenderCOGFrames	195	rust/src/render/symbols.rs FrameKind::Com	createRenderScene.symbols	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Center of mass frames of the bodies.
+EndScene	198	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
+GetSystems	201	missing	missing	missing — No system link.
+GetSystem	204	missing	missing	missing — No system link.
+GetSimulationTime	208	missing	missing	missing — No system link.
+GetRTF	213	missing	missing	missing — No real time factor.
+GetSimulationRTF	217	missing	missing	missing — No real time factor.
+GetSimulationRTFs	221	missing	missing	missing — No real time factor.
+GetNumBodies	225	missing	missing	missing — No system link.
+GetNumLinks	229	missing	missing	missing — No system link.
+GetNumMeshes	232	missing	missing	missing — No system link.
+GetNumShafts	235	missing	missing	missing — No system link.
+GetNumStates	238	missing	missing	missing — No system link.
+GetNumConstraints	241	missing	missing	missing — No system link.
+GetNumContacts	244	missing	missing	missing — No system link.
+WriteImageToFile	248	missing	missing	missing — No file output. The browser reads the canvas.
+SetImageOutputDirectory	251	missing	missing	missing — No file output.
+SetImageOutput	254	missing	missing	missing — No file output.

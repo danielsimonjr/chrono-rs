@@ -6,7 +6,7 @@ use super::{
 use crate::{
     archive::{Reader, Writer},
     drive::Drive,
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::Body,
     shaft::MotorFunction,
 };
@@ -192,6 +192,13 @@ impl Joint {
                 w.vec3(axis_a)?;
                 w.f64(length)
             }
+            Self::RotationSpeed(link) => {
+                // Tag 15: the mate as a masked motion record, then the speed and the angle.
+                w.u8(15)?;
+                Self::MotionImposed(link.mate).write(w)?;
+                w.f64(link.speed)?;
+                w.f64(link.target)
+            }
             Self::MotionImposed(link) => {
                 // Tag 14 adds the row mask in front.
                 if link.mask == [true; 6] {
@@ -286,6 +293,25 @@ impl Joint {
                         w.quat(marker_a)?;
                         w.vec3(axis_b)?;
                         w.f64(clearance)
+                    }
+                    MarkerRule::Gear(g) => {
+                        w.u8(5)?;
+                        let s = g.spec;
+                        for v in [s.ratio, s.pressure_angle, s.helix_angle, s.phase] {
+                            w.f64(v)?;
+                        }
+                        for flag in [s.epicyclic, s.enforce_phase, s.automatic_phase] {
+                            w.bool(flag)?;
+                        }
+                        for f in [g.shaft_a, g.shaft_b] {
+                            w.vec3(f.position)?;
+                            w.quat(f.rotation)?;
+                        }
+                        for v in g.rotations.iter().chain(&g.radii) {
+                            w.f64(*v)?;
+                        }
+                        w.vec3(g.axis_b)?;
+                        w.f64(g.reaction)
                     }
                 }
             }
@@ -506,6 +532,32 @@ impl Joint {
                         axis_b: r.vec3()?,
                         clearance: r.f64()?,
                     },
+                    5 => {
+                        let [ratio, pressure_angle, helix_angle, phase] =
+                            [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+                        let [epicyclic, enforce_phase, automatic_phase] =
+                            [r.bool()?, r.bool()?, r.bool()?];
+                        let spec = super::GearSpec {
+                            ratio,
+                            pressure_angle,
+                            helix_angle,
+                            epicyclic,
+                            enforce_phase,
+                            phase,
+                            automatic_phase,
+                        };
+                        let shaft_a = Frame::new(r.vec3()?, r.quat()?);
+                        let shaft_b = Frame::new(r.vec3()?, r.quat()?);
+                        MarkerRule::Gear(super::GearState {
+                            spec,
+                            shaft_a,
+                            shaft_b,
+                            rotations: [r.f64()?, r.f64()?],
+                            radii: [r.f64()?, r.f64()?],
+                            axis_b: r.vec3()?,
+                            reaction: r.f64()?,
+                        })
+                    }
                     _ => return None,
                 };
                 let link = MarkerLink {
@@ -521,39 +573,22 @@ impl Joint {
                 }
                 Self::Marker(link)
             }
-            tag @ (13 | 14) => {
-                let bits = if tag == 14 { r.u8()? } else { 63 };
-                if bits > 63 || (tag == 14 && bits == 63) {
+            tag @ (13 | 14) => Self::MotionImposed(read_motion_imposed(tag, r, bodies)?),
+            15 => {
+                // The mate of a motor is always a masked motion record (tag 14).
+                if r.u8()? != 14 {
                     return None;
                 }
-                let (a, b) = read_pair(r, bodies)?;
-                let (p1, p2) = (r.vec3()?, r.vec3()?);
-                let mut quat =
-                    || -> Option<Quat> { Some(Quat::new(r.f64()?, r.f64()?, r.f64()?, r.f64()?)) };
-                let (q1, q2) = (quat()?, quat()?);
-                let sequence = sequence_from_code(r.u8()?)?;
-                let mut laws = [MotorFunction::Constant(0.); 6];
-                for law in &mut laws {
-                    let kind = r.u8()?;
-                    let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
-                    *law = MotorFunction::unpack(kind, values)?;
-                }
-                let link = MotionImposedLink {
-                    a,
-                    b,
-                    p1,
-                    q1,
-                    p2,
-                    q2,
-                    position: [laws[0], laws[1], laws[2]],
-                    angles: [laws[3], laws[4], laws[5]],
-                    sequence,
-                    mask: std::array::from_fn(|i| bits & (1 << i) != 0),
+                let mate = read_motion_imposed(14, r, bodies)?;
+                let link = super::RotationSpeedLink {
+                    mate,
+                    speed: r.f64()?,
+                    target: r.f64()?,
                 };
                 if !link.valid() {
                     return None;
                 }
-                Self::MotionImposed(link)
+                Self::RotationSpeed(link)
             }
             11 => {
                 let (a, b) = read_pair(r, bodies)?;
@@ -619,6 +654,39 @@ impl Joint {
             _ => return None,
         })
     }
+}
+
+/// The motion record of tag 13 (all six rows) or tag 14 (a row mask follows), after its tag. Never re-enters
+/// [Joint::read], so a record nested in another one cannot recurse.
+fn read_motion_imposed(tag: u8, r: &mut Reader<'_>, bodies: &[Body]) -> Option<MotionImposedLink> {
+    let bits = if tag == 14 { r.u8()? } else { 63 };
+    if bits > 63 || (tag == 14 && bits == 63) {
+        return None;
+    }
+    let (a, b) = read_pair(r, bodies)?;
+    let (p1, p2) = (r.vec3()?, r.vec3()?);
+    let mut quat = || -> Option<Quat> { Some(Quat::new(r.f64()?, r.f64()?, r.f64()?, r.f64()?)) };
+    let (q1, q2) = (quat()?, quat()?);
+    let sequence = sequence_from_code(r.u8()?)?;
+    let mut laws = [MotorFunction::Constant(0.); 6];
+    for law in &mut laws {
+        let kind = r.u8()?;
+        let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+        *law = MotorFunction::unpack(kind, values)?;
+    }
+    let link = MotionImposedLink {
+        a,
+        b,
+        p1,
+        q1,
+        p2,
+        q2,
+        position: [laws[0], laws[1], laws[2]],
+        angles: [laws[3], laws[4], laws[5]],
+        sequence,
+        mask: std::array::from_fn(|i| bits & (1 << i) != 0),
+    };
+    link.valid().then_some(link)
 }
 
 #[cfg(test)]

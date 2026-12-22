@@ -130,6 +130,9 @@ pub enum Joint {
     /// ChLinkMotionImposed: six rows holding frame 1 on a moving frame of
     /// body B. See [MotionImposedLink].
     MotionImposed(MotionImposedLink),
+    /// ChLinkMotorRotationSpeed with angle drift avoidance: three mate rows and three rotation rows on a frame
+    /// that turns with the integrated speed. See [RotationSpeedLink].
+    RotationSpeed(RotationSpeedLink),
     Drive(crate::drive::Drive),
     /// Constrain the center to a fixed line, leaving rotation free.
     Guide {
@@ -367,6 +370,12 @@ pub enum Solver {
     ChronoPsor,
     /// Sequential accelerated projected gradient descent for joint and NSC rows.
     Apgd,
+    /// ChSolverBB with its defaults (diagonal preconditioning, tolerance zero) for
+    /// joint and NSC contact rows of every step, with or without contacts, as Chrono
+    /// Vehicle sets it up: the iteration count of
+    /// [crate::physics::BbContactSettings], the best iterate at exhaustion, sliding
+    /// friction only.
+    ChronoBb,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -385,7 +394,11 @@ impl Solver {
     pub(crate) fn coupled_contacts(self) -> bool {
         matches!(
             self,
-            Self::BarzilaiBorweinContact | Self::PJacobi | Self::ChronoPsor | Self::Apgd
+            Self::BarzilaiBorweinContact
+                | Self::PJacobi
+                | Self::ChronoPsor
+                | Self::Apgd
+                | Self::ChronoBb
         )
     }
 }
@@ -786,6 +799,23 @@ pub(crate) fn project_stiff(
                 });
                 continue;
             }
+            Joint::RotationSpeed(link) => {
+                motor_rotation::append(
+                    link,
+                    previous,
+                    settings.time,
+                    dt,
+                    link_speed,
+                    &mut constraints,
+                )
+                .map_err(|()| fail)?;
+                links.push(link::LinkRows {
+                    index,
+                    start,
+                    count: constraints.len() - start,
+                });
+                continue;
+            }
             Joint::Marker(link) => {
                 marker::append(
                     link,
@@ -1018,7 +1048,17 @@ pub(crate) fn project_stiff(
         };
         (result.velocity, Some(diagnostics))
     } else {
-        let solution = if coupled {
+        // ChSolverBB solves every step of a Chrono vehicle, with or without contacts.
+        let solution = if solver == Solver::ChronoBb {
+            chrono_bb(
+                settings.bb_contact.max_iterations,
+                &inv,
+                &free,
+                rows,
+                first_contact,
+                &friction,
+            )
+        } else if coupled {
             if settings.bb_contact.record_violation {
                 result.bb_trace = Some(Default::default());
             }
@@ -1067,7 +1107,8 @@ pub(crate) fn project_stiff(
             .solve(&inv, &free, rows)
         }
         .map_err(StepFailure::Solver)?;
-        let stats = coupled.then_some(SolveStats::Bb(ContactSolveStats {
+        let chrono_bb_solve = solver == Solver::ChronoBb;
+        let stats = (coupled || chrono_bb_solve).then_some(SolveStats::Bb(ContactSolveStats {
             iterations: solution.iterations,
             relative_residual: solution.max_violation,
             converged: solution.converged,
@@ -1075,6 +1116,7 @@ pub(crate) fn project_stiff(
         // Coupled BB returns the best candidate even at exhaustion. Stacked
         // faces in the disk solver may stall just above the target of 1e-9.
         let velocity = if coupled
+            || chrono_bb_solve
             || settings.bb_iterations.is_some()
             || solution.converged
             || (contacts.is_some() && solution.max_violation <= 1e-7)
@@ -1240,21 +1282,55 @@ mod checkpoint;
 pub(crate) mod contact;
 #[cfg(test)]
 mod distance_tests;
+mod gear;
 pub(crate) mod implicit;
 mod link;
 mod marker;
 mod motion_imposed;
+mod motor_rotation;
 mod prismatic;
 mod rev_sph;
 mod rev_trans;
 mod screw;
 mod slide;
 mod universal;
+pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
 pub use marker::{LineSegment, MarkerLink, MarkerRule};
 pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
+pub use motor_rotation::RotationSpeedLink;
 pub use AnchorReaction as UniversalReaction;
+
+// ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
+// ChSolverBB projects sliding friction cones only.
+fn chrono_bb(
+    max_iterations: usize,
+    inv: &[f64],
+    free: &[f64],
+    rows: &mut [crate::solver::Constraint],
+    first_contact: usize,
+    friction: &[[f64; 3]],
+) -> Result<crate::solver::Solution, crate::solver::SolveError> {
+    use crate::solver::{Bb, BbOptions, Solution, SolveError};
+    if friction.iter().any(|f| f[1] != 0. || f[2] != 0.)
+        || rows.len() != first_contact + 3 * friction.len()
+    {
+        return Err(SolveError::InvalidSettings);
+    }
+    let sliding: Vec<f64> = friction.iter().map(|f| f[0]).collect();
+    let (solution, _) = Bb {
+        max_iterations,
+        ..Bb::chrono_default()
+    }
+    .solve_chrono(inv, free, rows, &sliding, BbOptions::default())?;
+    Ok(Solution {
+        velocity: solution.velocity,
+        iterations: solution.iterations,
+        max_violation: solution.relative_residual,
+        converged: solution.converged,
+    })
+}
 
 #[cfg(test)]
 mod tests {

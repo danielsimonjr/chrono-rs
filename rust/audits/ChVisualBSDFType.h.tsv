@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+enum class BSDFType	4	rust/src/rays/material.rs Reflectance	createSystem.raySensors materials.reflectance	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Four of eleven values.
+DIFFUSE	5	rust/src/rays/material.rs Reflectance::Diffuse	createSystem.raySensors materials.reflectance diffuse	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Replayed against the OptiX shaders.
+SPECULAR	6	rust/src/rays/material.rs Reflectance::Specular	createSystem.raySensors materials.reflectance specular	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Replayed against the OptiX shaders.
+DIELECTRIC	7	missing	missing	missing — No dielectric shader.
+GLOSSY	8	missing	missing	missing — No glossy shader.
+SIMPLEPRINCIPLED	9	missing	missing	missing — No simplified principled shader.
+PRINCIPLED	10	rust/src/rays/material.rs Reflectance::Principled	createSystem.raySensors materials.reflectance principled	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Default variant, as in C++.
+HAPKE	11	rust/src/rays/material.rs Reflectance::Hapke	createSystem.raySensors materials.reflectance hapke	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Four Hapke materials in the fixture.
+RETROREFLECTIVE	12	missing	missing	missing — No retroreflective shader.
+VDB	13	missing	missing	missing — No volume rendering.
+VDBHAPKE	14	missing	missing	missing — No volume rendering.
+VDBVOL	15	missing	missing	missing — No volume rendering.

@@ -1,0 +1,12 @@
+chrono-version: 11.0
+model:
+  physics_problem: CFD
+  geometry_type: CARTESIAN
+  fluid_domain:
+    dimensions: [1, 1, 1]
+    box_walls:
+      x: [true, false]
+      y: [false, false]
+      z: [false, false]
+  container:
+    dimensions: [2, 2, 2]

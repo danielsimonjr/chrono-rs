@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeConnectedTriangle	31	rust/src/geometry/mesh.rs CollisionMesh	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Faces of one welded mesh share edges and vertices by index. No per-triangle object.
+V1	33	missing	missing	missing — No per-triangle vertex pointers. Faces index the mesh vertices.
+V2	34	missing	missing	missing — No per-triangle vertex pointers. Faces index the mesh vertices.
+V3	35	missing	missing	missing — No per-triangle vertex pointers. Faces index the mesh vertices.
+eP1	36	missing	missing	missing — Neighbors are found from shared indices, not stored per triangle.
+eP2	37	missing	missing	missing — Neighbors are found from shared indices, not stored per triangle.
+eP3	38	missing	missing	missing — Neighbors are found from shared indices, not stored per triangle.
+ownsV1	39	missing	missing	missing — No ownership flags. Shared features are resolved inside the mesh queries.
+ownsV2	40	missing	missing	missing — No ownership flags. Shared features are resolved inside the mesh queries.
+ownsV3	41	missing	missing	missing — No ownership flags. Shared features are resolved inside the mesh queries.
+ownsE1	42	missing	missing	missing — No ownership flags. Shared features are resolved inside the mesh queries.
+ownsE2	43	missing	missing	missing — No ownership flags. Shared features are resolved inside the mesh queries.
+ownsE3	44	missing	missing	missing — No ownership flags. Shared features are resolved inside the mesh queries.
+sradius	45	rust/src/physics.rs Body.mesh_sweep_radius	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — One sweep radius per mesh, set as sweepRadius in JS.
+ChCollisionShapeConnectedTriangle()	48	missing	missing	missing — No per-triangle object.
+ChCollisionShapeConnectedTriangle(material, V1, V2, V3, eP1, eP2, eP3, ownsV1, ownsV2, ownsV3, ownsE1, ownsE2, ownsE3, sphere_radius)	50	missing	missing	missing — No per-triangle object. Build a CollisionMesh from the whole surface.
+~ChCollisionShapeConnectedTriangle()	67	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetBoundingBox	70	missing	missing	missing — No per-triangle bounds. rust/src/geometry/mesh.rs CollisionMesh::bounds covers the whole mesh.
+ArchiveOut	73	missing	missing	missing — No collision shape archive output.
+ArchiveIn	76	missing	missing	missing — No collision shape archive input.

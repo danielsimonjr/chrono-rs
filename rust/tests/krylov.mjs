@@ -1,0 +1,30 @@
+// solveSparse (CsrMatrix::solve_krylov) through Wasm: the solutions of
+// rust/tests/krylov.rs and the GMRES basis limit n (min(restart, n,
+// maxIterations) + 1) <= 4 Mi, at the largest accepted size and one above.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { solveSparse } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const entries = [[0, 0, 4], [0, 1, 1], [1, 0, -1], [1, 1, 3], [1, 2, 1], [2, 1, 2], [2, 2, 5]];
+for (const method of ["gmres", "bicgstab"]) {
+    for (const precondition of [false, true]) {
+        const r = await solveSparse(module, { entries, rhs: [6, 8, 19], method, precondition });
+        r.x.forEach((v, i) => assert.ok(Math.abs(v - [1, 2, 3][i]) < 1e-9, `${method} ${v}`));
+        assert.ok(r.relativeResidual <= 1e-10 && r.iterations > 0 && r.iterations <= 3);
+    }
+    // One iteration cannot solve it without the preconditioner.
+    await assert.rejects(solveSparse(module, { entries, rhs: [6, 8, 19], method, precondition: false, maxIterations: 1 }));
+}
+// 16384 diagonal coordinates: restart 255 fills the 4 Mi basis, 256 is refused.
+const n = 16384;
+const diagonal = Array.from({ length: n }, (_, i) => [i, i, 1 + (i % 5)]);
+const rhs = Array.from({ length: n }, (_, i) => 1 + (i % 5));
+const largest = await solveSparse(module, { entries: diagonal, rhs, restart: 255 });
+assert.ok(largest.x.every(v => Math.abs(v - 1) < 1e-12));
+await assert.rejects(solveSparse(module, { entries: diagonal, rhs, restart: 256 }));
+// The limit binds GMRES only.
+const b = await solveSparse(module, { entries: diagonal, rhs, method: "bicgstab", restart: 256 });
+assert.ok(b.x.every(v => Math.abs(v - 1) < 1e-12));
+console.log("krylov.mjs passed");

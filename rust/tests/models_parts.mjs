@@ -2,8 +2,8 @@
 // models against the descriptions that createVehicleModels returns through Wasm:
 // the same CSV as models_parts.rs. Generator: src/tests/rust/models-parts.sh.
 // The mass, center and inertia of a chassis and of a wheel are read back from the world that
-// holds them. The brakes are read back from three vehicles of data/vehicle whose chassis, wheel
-// and brake files are replaced by the class descriptions.
+// holds them. The brakes are read back from three vehicles of data/vehicle whose part files are
+// replaced by the class descriptions where the table has the class.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -57,9 +57,16 @@ for (const [n, row] of rows.entries()) {
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);
 
-// Suspensions, steering and driveline are not in the table: they come from the data files.
+// Parts whose class is in the table take its description; the others (the CityBus toe-bar front
+// axle) come from the data files. The Sedan file puts double wishbones on both axles, where Sedan_Vehicle has a
+// multi-link rear suspension.
 const names = new Set(models.classes().map(c => c.name));
 const torque = { HMMWV: 4000, Sedan: 2000, CityBus: 10000 };
+const classParts = {
+    HMMWV: ["BrakeSimple", "Chassis", "DoubleWishboneFront", "DoubleWishboneRear", "Driveline4WD", "PitmanArm", "Wheel"],
+    Sedan: ["BrakeSimple", "Chassis", "DoubleWishbone", "Driveline2WD", "RackPinion", "Wheel"],
+    CityBus: ["BrakeSimple", "Chassis", "Driveline2WD", "LeafspringAxle", "RotaryArm", "Wheel"],
+};
 for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json", "HMMWV", 4],
     ["sedan/vehicle/Sedan_Vehicle.json", "Sedan", 4], ["citybus/vehicle/CityBus_Vehicle.json", "CityBus", 6]]) {
     const read = name => readFile(new URL(`../../data/vehicle/${name}`, import.meta.url), "utf8");
@@ -69,7 +76,7 @@ for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json
         if (names.has(part)) replaced.add(part);
         parts[name] = names.has(part) ? models.json(part) : await read(name);
     }
-    assert.deepEqual([...replaced].sort(), ["BrakeSimple", "Chassis", "Wheel"].map(p => `${prefix}_${p}`));
+    assert.deepEqual([...replaced].sort(), classParts[prefix].map(p => `${prefix}_${p}`));
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     const { world } = system;
     const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 1] });
@@ -92,3 +99,45 @@ for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json
     system.step(1e-4);
     assert.ok(world.state(car.chassis.body).velocity.every(Number.isFinite), file);
 }
+
+// Steering direction against models-steering-turn.csv (src/tests/rust/models-steering-turn.sh): the
+// yaw about Z of the two front spindles of Sedan_Vehicle (variant 0), CityBus_Vehicle (1) and
+// HMMWV_VehicleFull with a Pitman arm (2) after 1 s at each steering input, on a fixed chassis
+// without gravity; positive yaw turns left. Here each vehicle of data/vehicle is built from the
+// class descriptions on a free chassis without gravity, and the yaw is taken relative to the
+// chassis. The rack takes the correction clamp of 0.6 m/s that the C++ system applies by default
+// (ChSystem::max_penetration_recovery_speed); without it the Sedan rack steps at once and its left
+// wheel turns the other way at full input. Variants 3 and 4 (Pitman arm shafts, HMMWV rack) have no
+// vehicle file here and are not compared.
+// Tolerance, declared before the comparison: 1e-3 rad absolute, for the free chassis (measured 1.4e-4).
+const yawOf = ([w, x, y, z]) => Math.atan2(2 * (x * y + w * z), 1 - 2 * (y * y + z * z));
+const turnTolerance = 1e-3;
+const turns = (await readFile(new URL("models-steering-turn.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(turns.length, 25);
+let worstTurn = 0;
+for (const [variant, file, prefix] of [[0, "sedan/vehicle/Sedan_Vehicle.json", "Sedan"],
+    [1, "citybus/vehicle/CityBus_Vehicle.json", "CityBus"], [2, "hmmwv/vehicle/HMMWV_Vehicle_4WD.json", "HMMWV"]]) {
+    const read = name => readFile(new URL(`../../data/vehicle/${name}`, import.meta.url), "utf8");
+    const manifest = await read(file), parts = {};
+    for (const [, name] of manifest.matchAll(/Input File"\s*:\s*"([^"]+)"/g)) {
+        const part = name.match(/([^/]+)\.json$/)[1].replace(/_(Front|Rear)$/, "");
+        parts[name] = names.has(part) ? models.json(part) : await read(name);
+    }
+    for (const [, input, left, right] of turns.filter(row => row[0] === variant)) {
+        const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+        const { world } = system;
+        const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 1] });
+        if (variant === 0) world.setRackSpeedLimit(car.steering.actuator, 0.6);
+        world.setSteering(car.steering.actuator, input);
+        for (let i = 0; i < 1000; i++) system.step(1e-3);
+        const chassis = yawOf(world.state(car.chassis.body).orientation);
+        const yaw = car.front.spindles.map(id => yawOf(world.state(id).orientation) - chassis);
+        for (const [k, expected] of [left, right].entries()) {
+            const error = Math.abs(yaw[k] - expected);
+            worstTurn = Math.max(worstTurn, error);
+            assert.ok(error < turnTolerance, `${prefix} steering ${input} wheel ${k}: ${yaw[k]} against ${expected}`);
+        }
+    }
+}
+console.log(`30 front wheel yaws, largest error ${worstTurn.toExponential(2)} rad`);

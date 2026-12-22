@@ -137,43 +137,38 @@ fn detect(
     rotations: &[Quat],
     padding: f64,
 ) -> Option<Hit> {
+    use crate::collision::prims::{box_sphere, sphere_sphere, DEFAULT_EDGE_RADIUS};
     let (sphere, partner) = pair;
     let s = balls[sphere];
-    let (delta, r) = match partner {
+    // ChNarrowphasePRIMS with the partner first: centers inside boxes and
+    // coincident centers have no contact.
+    let c = match partner {
         Partner::Box(i) => {
             let b = walls[i];
-            let d = s.position - b.center;
-            let d = rotations.get(i).map_or(d, |q| q.conjugate().rotate(d));
-            let h = b.half;
-            let snapped = Vec3::new(
-                d.x.clamp(-h.x, h.x),
-                d.y.clamp(-h.y, h.y),
-                d.z.clamp(-h.z, h.z),
-            );
-            (d - snapped, s.radius)
+            let q = rotations.get(i).copied().unwrap_or(Quat::IDENTITY);
+            box_sphere(
+                b.center,
+                q,
+                b.half,
+                s.position,
+                s.radius,
+                padding,
+                DEFAULT_EDGE_RADIUS,
+            )?
         }
-        Partner::Sphere(i) => (s.position - balls[i].position, s.radius + balls[i].radius),
+        Partner::Sphere(i) => sphere_sphere(
+            balls[i].position,
+            balls[i].radius,
+            s.position,
+            s.radius,
+            padding,
+        )?,
     };
-    // ChNarrowphasePRIMS leaves centers inside boxes and coincident
-    // centers unresolved. The box test uses a float literal upstream.
-    let d2 = delta.norm_squared();
-    if d2 >= (r + padding) * (r + padding)
-        || match partner {
-            Partner::Box(_) => d2 <= f64::from(1e-12_f32),
-            Partner::Sphere(_) => d2 < 1e-12,
-        }
-    {
-        return None;
-    }
-    let distance = d2.sqrt();
     Some(Hit {
         sphere,
         partner,
-        normal: match partner {
-            Partner::Box(i) if !rotations.is_empty() => rotations[i].rotate(delta / distance),
-            _ => delta / distance,
-        },
-        gap: distance - r,
+        normal: c.normal,
+        gap: c.depth,
         impulse: 0.,
     })
 }

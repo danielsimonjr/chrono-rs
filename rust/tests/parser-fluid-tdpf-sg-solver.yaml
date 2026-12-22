@@ -1,0 +1,10 @@
+chrono-version: 11.0
+radiation:
+  smoothing:
+    type: SG
+    window_length: 4
+  taper:
+    start_fraction: 0.6
+    final_amplitude: 0.1
+excitation:
+  method: IRF
