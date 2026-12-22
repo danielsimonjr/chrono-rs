@@ -130,7 +130,7 @@ test evidence can still have an implementation.
 | [ChElementShellANCF_3423.h](ChElementShellANCF_3423.h.tsv) | 72 | 20 | 20 | 20 |
 | [ChElementShellANCF_3443.h](ChElementShellANCF_3443.h.tsv) | 82 | 12 | 12 | 12 |
 | [ChElementShellANCF_3833.h](ChElementShellANCF_3833.h.tsv) | 86 | 15 | 15 | 15 |
-| [ChElementShellBST.h](ChElementShellBST.h.tsv) | 71 | 27 | 71 | 27 |
+| [ChElementShellBST.h](ChElementShellBST.h.tsv) | 71 | 53 | 71 | 53 |
 | [ChElementShellReissner4.h](ChElementShellReissner4.h.tsv) | 62 | 14 | 14 | 14 |
 | [ChElementSpring.h](ChElementSpring.h.tsv) | 16 | 3 | 3 | 3 |
 | [ChElementTetraCorot_10.h](ChElementTetraCorot_10.h.tsv) | 43 | 11 | 13 | 11 |
@@ -160,7 +160,7 @@ test evidence can still have an implementation.
 | [ChMaterialFEA.h](ChMaterialFEA.h.tsv) | 3 | 1 | 3 | 1 |
 | [ChMaterialHexaANCF.h](ChMaterialHexaANCF.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChMaterialShellANCF.h](ChMaterialShellANCF.h.tsv) | 4 | 0 | 0 | 0 |
-| [ChMaterialShellKirchhoff.h](ChMaterialShellKirchhoff.h.tsv) | 65 | 25 | 65 | 65 |
+| [ChMaterialShellKirchhoff.h](ChMaterialShellKirchhoff.h.tsv) | 65 | 41 | 65 | 65 |
 | [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 0 | 11 | 0 |
 | [ChMatrixCorotation.h](ChMatrixCorotation.h.tsv) | 5 | 2 | 2 | 2 |
 | [ChMesh.h](ChMesh.h.tsv) | 79 | 52 | 58 | 53 |
@@ -737,7 +737,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 16225 | 5511 | 6539 | 5895 |
+| **All reviewed declarations** | 16225 | 5553 | 6539 | 5921 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

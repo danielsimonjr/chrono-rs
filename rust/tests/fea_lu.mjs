@@ -23,7 +23,9 @@ for (const row of rows) {
     const [c, n, ok] = row;
     const matrix = Array.from({ length: n }, (_, i) => inputs[c].slice(n * i, n * i + n));
     const b = ok ? row.slice(4 + n * n + n, 4 + n * n + 2 * n) : Array(n).fill(1);
-    const r = await luSolve(module, matrix, b);
+    const r = await luSolve(module, matrix, b, { compiledQuirks: true });
+    // The documented default rejects the singular case 1.
+    assert.equal((await luSolve(module, matrix, b)) === null, !ok || c === 1);
     if (!ok) {
         assert.equal(r, null);
         continue;
@@ -41,4 +43,10 @@ const eye = n => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (
 assert.deepEqual((await luSolve(module, eye(8), [1, 2, 3, 4, 5, 6, 7, 8])).solution, [1, 2, 3, 4, 5, 6, 7, 8]);
 await assert.rejects(luSolve(module, eye(9), Array(9).fill(1)));
 await assert.rejects(luSolve(module, eye(2), [NaN, 1]));
+// The export checks the order and the input size itself, and keeps the memory small.
+const raw = (await WebAssembly.instantiate(module)).exports;
+assert.equal(raw.fea_lu_solve(9, 0), 0);
+assert.equal(raw.fea_lu_solve(3, 2), 0);
+assert.equal(raw.fea_lu_solve(3, 0), 0);
+assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
 console.log(`fea_lu: ${rows.length} rows, largest error ${worst}`);

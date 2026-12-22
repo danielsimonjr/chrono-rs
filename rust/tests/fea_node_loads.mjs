@@ -98,4 +98,12 @@ assert.throws(() => loads.bushing("mate", { position: [0, 0, 0], rotation: [0, 0
 assert.throws(() => plastic.evaluate({ ...far, rotation: [0, 0, 0, 0] }, initialB));
 assert.deepEqual(plastic.response(far, initialB).plastic, first.plastic);
 assert.throws(() => loads.forceAbs(initialA, [1, 0, 0], 0, { kind: "cubic" }));
+// The exports check their exact input sizes; a refused bushing keeps the previous one.
+const raw = (await WebAssembly.instantiate(module)).exports;
+assert.equal(raw.node_load_force(), 0);
+assert.equal(raw.node_load_generalized(), 0);
+assert.equal(raw.node_bushing_init(), 0);
+assert.equal(raw.node_bushing_evaluate(1), 0);
+assert.equal(raw.node_bushing_evaluate(2), 0);
+assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
 console.log(`fea_node_loads: ${rows.length} rows, largest error ${worst.toExponential(2)}`);

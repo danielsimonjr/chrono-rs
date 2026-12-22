@@ -6294,6 +6294,9 @@ const { q, force, plastic } = mount.evaluate({ ...a, position: [0.7, 0, 0] }, b)
 - A plastic law needs positive stiffness and yield force on each axis. The
   C++ class divides by a zero stiffness when the damping force alone
   reaches the yield limit; Rust rejects such a law and keeps the bushing.
+- The loads act on states that the caller passes: no Rust mesh step applies
+  them yet, and the finite-difference Jacobian of these stiff loads
+  (`ChLoadCustomMultiple::ComputeJacobian`) is not ported.
 - `ComputeQ(nullptr, nullptr)` of `ChLoadNodeXYZRotNodeXYZRot` casts the
   nodes to `ChBody` (ChLoadsNodeXYZRot.cpp:106) and dereferences the null
   result: the generator records the crash. Rust always takes the states.
@@ -6348,15 +6351,18 @@ const { solution, pivots } = await luSolve(source, [[0, 2, 1], [1, 1, 0], [3, 0,
 ```
 
 - A zero row gives `None` (`null` in JavaScript), as `LU_factor` returns
-  false. A zero pivot becomes 1e-20, so a singular matrix with nonzero rows
-  factorizes as compiled; the header documents false for a "(close to)
-  singular" matrix without a criterion.
+  false. An exact zero pivot (a singular matrix) also gives `None`, as the
+  header documents (ChUtilsFEA.h:33); the compiled function replaces it by
+  1e-20 and returns true, which `lu_factor_with(a, true)` and
+  `compiledQuirks: true` reproduce. The matrix with a zero column of the
+  table is the failing input.
 - The header does not compile as written: it includes the missing
   `chrono/core/ChMatrixNM.h` (ChUtilsFEA.h:24), and its `ChMatrixNM<T, N, 1>`
   arguments are row-major column vectors that Eigen rejects. The generator
   supplies a shim header and column-major vectors and keeps the algorithms.
 - [fea_lu.rs](tests/fea_lu.rs) and [fea_lu.mjs](tests/fea_lu.mjs) replay 18
-  compiled factorizations and solutions bitwise.
+  compiled factorizations and solutions bitwise with the compiled quirks,
+  check the default on each, and test the order limit of the export.
 
 ### Finite-rotation utilities
 

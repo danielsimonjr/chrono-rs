@@ -1,5 +1,5 @@
 //! Replay LU_factor and LU_solve of ChUtilsFEA.h from fea-lu.csv (src/tests/rust/fea-lu.sh).
-use chrono_rs::fea::lu::{lu_factor, LuFactor};
+use chrono_rs::fea::lu::{lu_factor, lu_factor_with, LuFactor};
 
 /// The same operations in the same order as the C++ loops: bitwise equal.
 const TOLERANCE: f64 = 0.;
@@ -28,7 +28,13 @@ fn input(case: usize) -> Vec<f64> {
 
 fn check<const N: usize>(row: &[f64], worst: &mut f64) {
     let case = row[0] as usize;
-    let factor: Option<LuFactor<N>> = lu_factor(&matrix::<N>(&input(case)));
+    let factor: Option<LuFactor<N>> = lu_factor_with(&matrix::<N>(&input(case)), true);
+    // Case 1 has a zero column: the documented default rejects it; the others factorize either way.
+    assert_eq!(
+        lu_factor(&matrix::<N>(&input(case))).is_some(),
+        row[2] == 1. && case != 1,
+        "case {case}"
+    );
     assert_eq!(factor.is_some(), row[2] == 1., "case {case}");
     let Some(f) = factor else {
         assert_eq!(row.len(), 4);

@@ -11888,7 +11888,7 @@ export async function createNodeLoads(source) {
             write([laws[law], Number(body), ...frame.position, ...frame.rotation, ...nodeValues(a), ...nodeValues(b),
                 ...matrices, ...vector(limit), ...vector(neutralForce), ...vector(neutralTorque),
                 ...neutralFrame.position, ...neutralFrame.rotation]);
-            check(wasm.node_bushing_create() === 1);
+            check(wasm.node_bushing_init());
             const call = (a, b, commit) => {
                 write([...nodeValues(a), ...nodeValues(b)]);
                 const d = read(wasm.node_bushing_evaluate(commit));
@@ -12052,15 +12052,17 @@ export async function createHexahedra(source) {
 
 // LU_factor and LU_solve of ChUtilsFEA.h: Crout's decomposition with implicit scaling and partial pivoting, for
 // orders 1 to 8. matrix is an array of n rows of n numbers. Returns { pivoting, lu (row-major), pivots, solution },
-// or null when a row of the matrix is zero (LU_factor returns false). A zero pivot becomes 1e-20, as in C++.
-export async function luSolve(source, matrix, b) {
+// or null when a row of the matrix is zero or a pivot is exactly zero (singular, as the header documents).
+// compiledQuirks: true replaces a zero pivot by 1e-20 and goes on, as the compiled function does.
+export async function luSolve(source, matrix, b, { compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
     const n = matrix?.length;
     check(Number.isInteger(n) && n >= 1 && n <= 8 && Array.isArray(b) && b.length === n);
     check(matrix.every(row => Array.isArray(row) && row.length === n && row.every(Number.isFinite)));
     check(b.every(Number.isFinite));
     writeBytes(wasm, new Uint8Array(Float64Array.from([...matrix.flat(), ...b]).buffer));
-    const count = wasm.fea_lu_solve(n);
+    const count = wasm.fea_lu_solve(n, Number(compiledQuirks));
     if (count === 0) return null;
     const d = Array.from(geometryResult(wasm, count));
     return { pivoting: d[0] === 1, lu: d.slice(1, 1 + n * n), pivots: d.slice(1 + n * n, 1 + n * n + n),

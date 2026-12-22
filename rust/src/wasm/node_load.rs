@@ -18,7 +18,7 @@ thread_local! {
     static BUSHING: RefCell<Option<(NodeBushing, bool)>> = const { RefCell::new(None) };
 }
 
-/// Input values of `node_bushing_create`: law, partner, frame, A, B, K, D, yield, neutral force, torque and frame.
+/// Input values of `node_bushing_init`: law, partner, frame, A, B, K, D, yield, neutral force, torque and frame.
 const CREATE: usize = 2 + 7 + 13 + 13 + 36 + 36 + 3 + 3 + 3 + 7;
 
 fn input(count: usize) -> Option<Vec<f64>> {
@@ -166,11 +166,11 @@ fn law(kind: f64, k: [[f64; 6]; 6], d: [[f64; 6]; 6], y: Vec3) -> Option<NodeBus
 /// Create the bushing. Input (`CREATE` = 123 values): law (0 spherical, 1 plastic, 2 mate, 3 generic), partner (0 node,
 /// 1 body), world application frame, A, B, stiffness and damping matrices (row-major 6×6; the diagonal laws read the
 /// diagonal and require zeros elsewhere), yield force (zero unless plastic), then the neutral force, torque and
-/// displacement frame of the generic law (zero and identity otherwise). Returns 1, or 0 and keeps the old bushing.
+/// displacement frame of the generic law (zero and identity otherwise). Returns true, or false and keeps the old bushing.
 #[no_mangle]
-pub extern "C" fn node_bushing_create() -> u32 {
+pub extern "C" fn node_bushing_init() -> bool {
     let Some(v) = input(CREATE) else {
-        return 0;
+        return false;
     };
     let matrix = |s: usize| std::array::from_fn(|i| std::array::from_fn(|j| v[s + 6 * i + j]));
     let created = (|| {
@@ -199,9 +199,9 @@ pub extern "C" fn node_bushing_create() -> u32 {
         }
         Some((bushing, on_body))
     })();
-    created.map_or(0, |b| {
+    created.is_some_and(|b| {
         BUSHING.with(|cell| cell.replace(Some(b)));
-        1
+        true
     })
 }
 

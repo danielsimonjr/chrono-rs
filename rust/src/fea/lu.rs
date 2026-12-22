@@ -1,6 +1,8 @@
 //! `LU_factor` and `LU_solve` of ChUtilsFEA.h: Crout's LU decomposition with implicit row scaling and partial
 //! pivoting (Numerical Recipes `ludcmp` and `lubksb`), on a fixed-size dense matrix stored row-major as `[[f64; N]; N]`.
-//! A zero pivot is replaced by 1e-20, so a singular matrix with nonzero rows still factorizes, as in Chrono.
+//! ChUtilsFEA.h documents that `LU_factor` returns false for a singular matrix, but the compiled function replaces an
+//! exact zero pivot by 1e-20 and returns true. [`lu_factor`] follows the documentation and rejects an exact zero pivot;
+//! [`lu_factor_with`] with `compiled_quirks` gives the compiled factors.
 
 /// The pivot that replaces an exact zero on the diagonal.
 pub const TINY: f64 = 1e-20;
@@ -14,9 +16,17 @@ pub struct LuFactor<const N: usize> {
     pub pivoting: bool,
 }
 
-/// `LU_factor`. Returns `None` for a matrix with a zero row (C++ returns false) and for non-finite entries, where the
-/// C++ pivot index stays uninitialized.
+/// `LU_factor`. Returns `None` for a matrix with a zero row (C++ returns false), for an exact zero pivot (a singular
+/// matrix, as the header documents) and for non-finite entries, where the C++ pivot index stays uninitialized.
 pub fn lu_factor<const N: usize>(a: &[[f64; N]; N]) -> Option<LuFactor<N>> {
+    lu_factor_with(a, false)
+}
+
+/// `LU_factor` with `compiled_quirks`: an exact zero pivot becomes [`TINY`] and the factorization goes on, as compiled.
+pub fn lu_factor_with<const N: usize>(
+    a: &[[f64; N]; N],
+    compiled_quirks: bool,
+) -> Option<LuFactor<N>> {
     if N == 0 || !a.iter().flatten().all(|x| x.is_finite()) {
         return None;
     }
@@ -62,6 +72,9 @@ pub fn lu_factor<const N: usize>(a: &[[f64; N]; N]) -> Option<LuFactor<N>> {
         }
         pivots[j] = imax;
         if a[j][j] == 0. {
+            if !compiled_quirks {
+                return None;
+            }
             a[j][j] = TINY;
         }
         if j != N - 1 {
@@ -136,8 +149,9 @@ mod tests {
         assert!(lu_factor(&[[1., f64::NAN], [0., 1.]]).is_none());
         let f = lu_factor(&[[1., 0.], [0., 1.]]).unwrap();
         assert!(f.solve(&[f64::INFINITY, 0.]).is_none());
-        // A zero column gets the pivot TINY.
-        let g = lu_factor(&[[1., 0.], [1., 0.]]).unwrap();
+        // A zero column is singular: rejected by default, the pivot TINY as compiled.
+        assert!(lu_factor(&[[1., 0.], [1., 0.]]).is_none());
+        let g = lu_factor_with(&[[1., 0.], [1., 0.]], true).unwrap();
         assert_eq!(g.lu[1][1], TINY);
     }
 }
