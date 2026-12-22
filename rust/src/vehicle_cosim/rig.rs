@@ -182,7 +182,13 @@ impl WheeledMbs for TestRig {
             .ok_or(CosimError::Invalid("rig load"))?;
         self.total_mass = half * 2.;
         self.system = Some(sys);
+        // A new system has no drawbar-pull mechanism and a resting spindle motor.
         self.pending = None;
+        self.lin_motor = None;
+        self.lin_func = None;
+        self.dbp_load = None;
+        self.force_func = None;
+        self.rot_func = RampToConstant::new(0., 0., 1.);
         Ok(1)
     }
 

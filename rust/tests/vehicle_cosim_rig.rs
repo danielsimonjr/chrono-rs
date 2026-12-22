@@ -482,3 +482,30 @@ fn carrier_state_before_the_drawbar_pull_rig() {
     assert_eq!(r.body_state(RigBody::Carrier), BodyState::default());
     assert_eq!(r.dbp_inputs(), (0., 0.));
 }
+
+// A second InitializeMBS rebuilds the rig without the drawbar-pull mechanism.
+#[test]
+fn initializing_the_rig_again_drops_the_drawbar_pull_mechanism() {
+    for kind in [
+        DbpRigKind::ImposedSlip {
+            actuation: ImposedSlipActuation::SetAngVel,
+            base_vel: 2.0,
+            slip: 0.25,
+        },
+        DbpRigKind::ImposedAngVel {
+            ang_vel: 3.,
+            force_rate: 40.,
+        },
+    ] {
+        let mut dbp = DbpRig::new(kind).unwrap();
+        dbp.initialize(0.5, 1e-3).unwrap();
+        let mut r = test_rig();
+        r.initialize_mbs([6., 2.], 0., &[]).unwrap();
+        r.initialize_dbp_rig(&dbp).unwrap();
+        r.initialize_mbs([6., 2.], 0., &[]).unwrap();
+        r.advance(1e-3).unwrap();
+        assert_eq!(r.system().unwrap().bodies().len(), 2);
+        assert_eq!(r.spindle_state(0).ang_vel, Vec3::ZERO);
+        assert!(r.initialize_dbp_rig(&dbp).is_ok());
+    }
+}
