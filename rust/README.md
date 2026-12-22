@@ -2670,7 +2670,7 @@ Native Rust provides `wheel::HandlingModel::from_json`, `System::add_handling_wh
 
 - `compiled: true` reproduces the Pac02 library as built. Camber does not reach the force formulas, `[TIRE_CONDITIONS]` is ignored so the pressure terms and `QSY1` are zeroed, `PDX3` is not read from a TIR file, and the vertical force uses the state of the previous step.
 - `compiled: false` (the default) applies the documented behaviour: camber, the pressure terms and `PDX3` act, and the vertical force uses the present state.
-- A wheel with exactly zero vertical force, or a Pac02 friction ellipse at zero slip, gives no force instead of the division by zero of the C++ code.
+- A wheel with exactly zero vertical force gives no force instead of the division by zero of the C++ code. At zero slip the documented Pac02 mode leaves the friction ellipse out of the force; the compiled mode gives a NaN force and the wheel state is rejected.
 - Mounted tires keep their bristle history in checkpoints.
 
 ### Rigid suspensions and pivoting axles
