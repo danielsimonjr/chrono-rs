@@ -13,13 +13,13 @@ pub struct Noise {
 }
 
 impl Noise {
-    pub(super) fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         [self.range, self.horizontal, self.vertical, self.intensity]
             .iter()
             .all(|&s| s.is_finite() && s >= 0.)
     }
 
-    pub(super) fn apply(
+    pub(crate) fn apply(
         self,
         position: Vec3,
         intensity: f64,

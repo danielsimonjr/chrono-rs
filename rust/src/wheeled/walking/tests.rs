@@ -137,8 +137,12 @@ fn reference_frames_place_the_torsion_joint_balancer_and_all_three_axles() {
         rotation
     };
     let hinge = |id, a, b, p, axis| {
-        let Rotation::Hinge { axis_a, axis_b } = anchored(id, (a, b), p) else {
-            panic!()
+        let (axis_a, axis_b) = match anchored(id, (a, b), p) {
+            Rotation::Hinge { axis_a, axis_b } => (axis_a, axis_b),
+            Rotation::LockRevolute { marker_a, marker_b } => {
+                (marker_a.rotate(Vec3::Z), marker_b.rotate(Vec3::Z))
+            }
+            other => panic!("expected a hinge at joint {id}, found {other:?}"),
         };
         near(body(a).direction_to_world(axis_a), rot(axis));
         near(body(b).direction_to_world(axis_b), rot(axis));

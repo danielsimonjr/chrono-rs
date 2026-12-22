@@ -55,7 +55,8 @@ impl Default for Beam {
 
 impl Beam {
     /// One reusable stencil of (azimuth, elevation) offsets in row-major order.
-    pub(super) fn offsets(self, beams: usize) -> Option<Vec<(f64, f64)>> {
+    /// Returns `None` if the rays of this number of beams exceed [MAX_RAYS].
+    pub fn offsets(self, beams: usize) -> Option<Vec<(f64, f64)>> {
         let side = self.sample_radius.checked_mul(2)?.checked_sub(1)?;
         let samples = side.checked_mul(side)?;
         if beams == 0

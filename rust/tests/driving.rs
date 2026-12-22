@@ -19,7 +19,9 @@ fn iso_double_lane_change() {
         PathFollower::new(path, 6., 5., [0.5, 0., 0.], [0.4, 0., 0.]).unwrap(),
     ));
     let mut peak = f64::NEG_INFINITY;
-    for _ in 0..1800 {
+    // The path ends at x = 56. Beyond it the 5 m sentinel passes the end knot
+    // and ChPathSteeringControllerPID steers on the along-track distance.
+    while sim.vehicle.position.x + 5. < 56. {
         sim.step(0.01, None).unwrap();
         peak = peak.max(sim.vehicle.position.y);
     }

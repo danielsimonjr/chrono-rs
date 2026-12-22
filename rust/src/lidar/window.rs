@@ -1,9 +1,8 @@
 //! Two-key scans following ChOptixEngine, ChOptixGeometry and lidar_raygen.cu.
 //! A complete horizontal sweep spans the requested azimuth interval, but
 //! its last column fires one column interval before the end of the window.
-use super::{
-    ray, reduce, valid_rotation, Beam, Frame, Lidar, Quat, Return, Scene, Shape, System, Vec3,
-};
+use super::{ray, reduce, Beam, Frame, Lidar, Quat, Return, Scene, Shape, System, Vec3};
+use crate::rays::{blend, key_interval, valid_rotation, Inverse};
 
 /// Poses at the start of a collection window. Keep body indices and shapes
 /// unchanged during collection. The final scene supplies the shared geometry.
@@ -51,42 +50,6 @@ impl LidarWindow {
             frames,
         })
     }
-}
-
-// Invert the linear blend of OptiX's two object-to-world matrix keys, not
-// a blend of their inverses. The interpolated basis need not be orthogonal.
-#[derive(Clone, Copy)]
-struct Inverse([Vec3; 3]);
-
-impl Inverse {
-    fn at(a: Quat, b: Quat, u: f64) -> Option<Self> {
-        let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| {
-            let start = a.rotate(v);
-            start + (b.rotate(v) - start) * u
-        });
-        let det = x.dot(y.cross(z));
-        if !det.is_finite() || det <= 1e-14 {
-            return None;
-        }
-        Some(Self([y.cross(z) / det, z.cross(x) / det, x.cross(y) / det]))
-    }
-
-    fn apply(self, v: Vec3) -> Vec3 {
-        let [x, y, z] = self.0;
-        Vec3::new(x.dot(v), y.dot(v), z.dot(v))
-    }
-
-    fn normal(self, v: Vec3) -> Vec3 {
-        let [x, y, z] = self.0;
-        (v.x * x + v.y * y + v.z * z).normalized()
-    }
-}
-
-fn sensor_rotation(a: Quat, b: Quat, u: f64) -> Option<Quat> {
-    // device_utils.cuh nlerp does not flip the endpoint sign.
-    let v = a.vector() + (b.vector() - a.vector()) * u;
-    let q = Quat::new(a.w + (b.w - a.w) * u, v.x, v.y, v.z);
-    (q.norm() > 1e-12).then(|| q.normalized())
 }
 
 fn trace(
@@ -151,23 +114,13 @@ impl Lidar {
         let mut scene = Scene::new(system, pose, start.ignore)?;
         let mut transforms = Vec::new();
         transforms.try_reserve_exact(scene.shapes.len()).ok()?;
-        // ChOptixGeometry::RebuildRootStructure extends very short object
-        // key intervals by 10 ms. Sensor endpoints retain their original times.
-        // The branch uses the two float keys, not their f64 difference:
-        // 0.26 - 0.25 rounds above 10 ms in f64 but below it in Chrono's
-        // sensor timestamps. Keep interpolation itself in double precision.
-        let first = start.time as f32;
-        let last = end.time as f32;
-        let pad = if first < last && last.is_finite() {
-            f64::from(last) <= f64::from(first) + 0.01
-        } else {
-            dt <= 0.01
-        };
-        let interval = if pad { dt + 0.01 } else { dt };
+        // Sensor endpoints retain their original times.
+        let interval = key_interval(start.time, end.time);
+        let pad = interval != dt;
         for column in 0..self.width {
             let u = column as f64 / self.width as f64;
             column_times.push(start.time + dt * u);
-            scene.rotation = sensor_rotation(start.pose.rotation, end.pose.rotation, u)?;
+            scene.rotation = blend(start.pose.rotation, end.pose.rotation, u)?;
             let t = u * (dt / interval);
             transforms.clear();
             for (id, shape) in &mut scene.shapes {

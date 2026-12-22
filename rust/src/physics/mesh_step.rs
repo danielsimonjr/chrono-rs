@@ -452,6 +452,7 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
     ) -> Result<MeshPairStep, MeshStepError> {
+        self.step_failure = None;
         if self.bodies.len() != 2 {
             return Err(UnsupportedScene);
         }
@@ -531,6 +532,7 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
     ) -> Result<LoadedMeshBalance, MeshStepError> {
+        self.step_failure = None;
         if !(2..=16).contains(&self.bodies.len()) {
             return Err(UnsupportedScene);
         }
@@ -552,6 +554,7 @@ impl System {
         loaded: bool,
         balance: &mut [MeshBodyImpulse],
     ) -> Result<MeshGroupStep, MeshStepError> {
+        self.step_failure = None;
         let end = self.time + dt;
         if !end.is_finite()
             || end <= self.time
@@ -597,7 +600,7 @@ impl System {
             impulses: Vec::new(),
         };
         if elapsed > 0. {
-            trial.step(elapsed).map_err(Dynamics)?;
+            self.step_copy(&mut trial, elapsed).map_err(Dynamics)?;
             // An old scalar manifold or float-rounded hit must never
             // silently move the pair under impulse for a long free flight.
             if trial
@@ -637,7 +640,7 @@ impl System {
                     }
                     candidates.work_steps -= 1;
                     let mut proposal = trial.clone();
-                    proposal.step(h).map_err(Dynamics)?;
+                    self.step_copy(&mut proposal, h).map_err(Dynamics)?;
                     candidates.check_travel(&proposal, h)?;
                     if !check.skipped(&candidates, &trial, &proposal, h)? {
                         trial = proposal;
@@ -657,7 +660,7 @@ impl System {
                 return Err(InvalidInput);
             }
             if !loaded {
-                trial.step(h).map_err(Dynamics)?;
+                self.step_copy(&mut trial, h).map_err(Dynamics)?;
                 candidates.check_travel(&trial, h)?;
             }
             candidates.observe(&trial, elapsed, h, &mut report.impulses)?;
