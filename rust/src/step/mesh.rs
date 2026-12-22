@@ -877,6 +877,7 @@ impl<'a, 'b> Mesher<'a, 'b> {
             }
             index.push(list);
         }
+        self.join_touching(&uv, &mut index)?;
         let normal = if same { Vec3::Z } else { -Vec3::Z };
         let mut faces = vec![];
         let mut budget = 1usize << 26;
@@ -1016,6 +1017,50 @@ impl<'a, 'b> Mesher<'a, 'b> {
             }
         }
         None
+    }
+
+    // A loop that touches another at a parameter point (a hole on its
+    // outer wire, or two holes at one vertex) is joined to it there, so
+    // that the contour passes that point twice: the ear clipper takes
+    // one contour per region and cannot classify a hole by a point on
+    // another loop. The loop with the larger signed area keeps its place.
+    fn join_touching(&mut self, uv: &[Vec3], index: &mut Vec<Vec<usize>>) -> Option<()> {
+        let area = |l: &[usize]| {
+            (0..l.len())
+                .map(|k| uv[l[k]].cross(uv[l[(k + 1) % l.len()]]).z)
+                .sum::<f64>()
+        };
+        loop {
+            self.charge(index.iter().map(Vec::len).sum())?;
+            let mut owner = BTreeMap::new();
+            let mut pair = None;
+            'search: for (j, list) in index.iter().enumerate() {
+                for &k in list {
+                    match owner.insert(k, j) {
+                        Some(i) if i != j => {
+                            pair = Some((i, j, k));
+                            break 'search;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let Some((i, j, shared)) = pair else {
+                return Some(());
+            };
+            let (keep, other) = if area(&index[i]) >= area(&index[j]) {
+                (i, j)
+            } else {
+                (j, i)
+            };
+            let mut hole = index.remove(other);
+            let keep = if keep > other { keep - 1 } else { keep };
+            let start = hole.iter().position(|&k| k == shared)?;
+            hole.rotate_left(start);
+            hole.push(shared);
+            let at = index[keep].iter().position(|&k| k == shared)?;
+            index[keep].splice(at + 1..at + 1, hole.into_iter().skip(1));
+        }
     }
 
     // Lawson flips to a Delaunay triangulation of the scaled parameter

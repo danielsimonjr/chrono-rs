@@ -682,6 +682,42 @@ fn exact_bicubic_face() {
     }
 }
 
+// A box with a pyramid pocket whose square opening touches the outer
+// wire of the top face at one vertex: the mesh stays closed.
+#[test]
+fn hole_touching_its_outer_wire() {
+    let (mut p, f) = cube(0., 1.);
+    // 8: touching vertex on the front top edge; 9..11 the other corners
+    // of the opening, 12 the apex.
+    p.extend([
+        Vec3::new(0.5, 0., 1.),
+        Vec3::new(0.8, 0.3, 1.),
+        Vec3::new(0.5, 0.6, 1.),
+        Vec3::new(0.2, 0.3, 1.),
+        Vec3::new(0.5, 0.3, 0.5),
+    ]);
+    let mut f = f;
+    f[1] = vec![vec![4, 8, 5, 7, 6], vec![8, 11, 10, 9]];
+    f[2] = vec![vec![0, 1, 5, 8, 4]];
+    for (a, b) in [(8, 9), (9, 10), (10, 11), (11, 8)] {
+        f.push(vec![vec![a, b, 12]]);
+    }
+    let mut t = Text::new();
+    let shell = t.polyhedron_with(&p, &f, false, false);
+    let solid = t.add(format!("MANIFOLD_SOLID_BREP('',#{shell})"));
+    let text = t.finish(&[solid]);
+    let exact = 1. - 0.18 * 0.5 / 3.;
+    let shapes = step::parse(&text).unwrap();
+    assert!(
+        (shapes[0].volume - exact).abs() < 1e-12,
+        "{}",
+        shapes[0].volume
+    );
+    let mesh = mesh_of(&text, 1e-3).expect("touching hole refused");
+    assert!(watertight(&mesh));
+    assert!((mesh.signed_volume() - exact).abs() < 1e-12);
+}
+
 // A wedge 1e-4 m thick at its edge and a prism over a bow tie: the thin
 // faces mesh closed; the self-intersecting loops are refused or closed.
 #[test]
