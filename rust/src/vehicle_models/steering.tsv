@@ -1,3 +1,53 @@
+feda	FEDA_PitmanArm	Name	s	FEDA_PitmanArm
+feda	FEDA_PitmanArm	Type	s	Steering
+feda	FEDA_PitmanArm	Template	s	PitmanArm
+feda	FEDA_PitmanArm	Vehicle-Frame Inertia	b	false
+feda	FEDA_PitmanArm	Steering Link|Mass	n	3.6814844109
+feda	FEDA_PitmanArm	Steering Link|COM	v	-0.24077999999999999,0,0.040000000000000001
+feda	FEDA_PitmanArm	Steering Link|Moments of Inertia	v	0.252,0.00233,0.254
+feda	FEDA_PitmanArm	Steering Link|Products of Inertia	v	0,0,0
+feda	FEDA_PitmanArm	Steering Link|Radius	n	0.029999999999999999
+feda	FEDA_PitmanArm	Pitman Arm|Mass	n	1.605
+feda	FEDA_PitmanArm	Pitman Arm|COM	v	-0.36577999999999999,0.37909500000000002,0
+feda	FEDA_PitmanArm	Pitman Arm|Moments of Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+feda	FEDA_PitmanArm	Pitman Arm|Products of Inertia	v	0,0,0
+feda	FEDA_PitmanArm	Pitman Arm|Radius	n	0.02
+feda	FEDA_PitmanArm	Revolute Joint|Location	v	-0.49077999999999999,0.37909500000000002,0
+feda	FEDA_PitmanArm	Revolute Joint|Direction	v	0,0,1
+feda	FEDA_PitmanArm	Revolute Joint|Maximum Angle (deg)	n	27.5
+feda	FEDA_PitmanArm	Universal Joint|Location	v	-0.24077999999999999,0.37909500000000002,0
+feda	FEDA_PitmanArm	Universal Joint|Direction Arm	v	0,0,1
+feda	FEDA_PitmanArm	Universal Joint|Direction Link	v	1,0,0
+feda	FEDA_PitmanArm	Revolute-Spherical Joint|Location Chassis	v	-0.49077999999999999,-0.37909500000000002,0
+feda	FEDA_PitmanArm	Revolute-Spherical Joint|Location Link	v	-0.24077999999999999,-0.37909500000000002,0
+feda	FEDA_PitmanArm	Revolute-Spherical Joint|Direction	v	0,0,1
+feda	FEDA_PitmanArm	Tierod Locations|Pitman Side	v	-0.24077999999999999,0.37909500000000002,0.040000000000000001
+feda	FEDA_PitmanArm	Tierod Locations|Idler Side	v	-0.24077999999999999,-0.37909500000000002,0.040000000000000001
+generic	Generic_PitmanArm	Name	s	Generic_PitmanArm
+generic	Generic_PitmanArm	Type	s	Steering
+generic	Generic_PitmanArm	Template	s	PitmanArm
+generic	Generic_PitmanArm	Vehicle-Frame Inertia	b	false
+generic	Generic_PitmanArm	Steering Link|Mass	n	3.681
+generic	Generic_PitmanArm	Steering Link|COM	v	0.129,0,0
+generic	Generic_PitmanArm	Steering Link|Moments of Inertia	v	0.252,0.00233,0.254
+generic	Generic_PitmanArm	Steering Link|Products of Inertia	v	0,0,0
+generic	Generic_PitmanArm	Steering Link|Radius	n	0.029999999999999999
+generic	Generic_PitmanArm	Pitman Arm|Mass	n	1.605
+generic	Generic_PitmanArm	Pitman Arm|COM	v	0.064000000000000001,0.249,0
+generic	Generic_PitmanArm	Pitman Arm|Moments of Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+generic	Generic_PitmanArm	Pitman Arm|Products of Inertia	v	0,0,0
+generic	Generic_PitmanArm	Pitman Arm|Radius	n	0.02
+generic	Generic_PitmanArm	Revolute Joint|Location	v	0,0.249,0
+generic	Generic_PitmanArm	Revolute Joint|Direction	v	0,0,1
+generic	Generic_PitmanArm	Revolute Joint|Maximum Angle (deg)	n	29.999999999999996
+generic	Generic_PitmanArm	Universal Joint|Location	v	0.129,0.249,0
+generic	Generic_PitmanArm	Universal Joint|Direction Arm	v	0,0,1
+generic	Generic_PitmanArm	Universal Joint|Direction Link	v	1,0,0
+generic	Generic_PitmanArm	Revolute-Spherical Joint|Location Chassis	v	0,-0.32500000000000001,0
+generic	Generic_PitmanArm	Revolute-Spherical Joint|Location Link	v	0.129,-0.32500000000000001,0
+generic	Generic_PitmanArm	Revolute-Spherical Joint|Direction	v	0,0,1
+generic	Generic_PitmanArm	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
+generic	Generic_PitmanArm	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
 hmmwv	HMMWV_PitmanArm	Name	s	HMMWV_PitmanArm
 hmmwv	HMMWV_PitmanArm	Type	s	Steering
 hmmwv	HMMWV_PitmanArm	Template	s	PitmanArm
@@ -23,6 +73,46 @@ hmmwv	HMMWV_PitmanArm	Revolute-Spherical Joint|Location Link	v	0.129,-0.32500000
 hmmwv	HMMWV_PitmanArm	Revolute-Spherical Joint|Direction	v	0,0,1
 hmmwv	HMMWV_PitmanArm	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
 hmmwv	HMMWV_PitmanArm	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
+bmw	BMW_E90_Steering	Name	s	BMW_E90_Steering
+bmw	BMW_E90_Steering	Type	s	Steering
+bmw	BMW_E90_Steering	Template	s	RackPinion
+bmw	BMW_E90_Steering	Steering Link|Mass	n	9.0719999999999992
+bmw	BMW_E90_Steering	Steering Link|COM	n	0
+bmw	BMW_E90_Steering	Steering Link|Inertia	v	1,1,1
+bmw	BMW_E90_Steering	Steering Link|Radius	n	0.014999999999999999
+bmw	BMW_E90_Steering	Steering Link|Length	n	0.40000000000000002
+bmw	BMW_E90_Steering	Pinion|Radius	n	0.10000000000000001
+bmw	BMW_E90_Steering	Pinion|Maximum Angle (deg)	n	64
+citybus	CityBus_RackPinion	Name	s	CityBus_RackPinion
+citybus	CityBus_RackPinion	Type	s	Steering
+citybus	CityBus_RackPinion	Template	s	RackPinion
+citybus	CityBus_RackPinion	Steering Link|Mass	n	3
+citybus	CityBus_RackPinion	Steering Link|COM	n	0
+citybus	CityBus_RackPinion	Steering Link|Inertia	v	0.13800000000000001,0.089999999999999997,0.13800000000000001
+citybus	CityBus_RackPinion	Steering Link|Radius	n	0.029999999999999999
+citybus	CityBus_RackPinion	Steering Link|Length	n	0.5
+citybus	CityBus_RackPinion	Pinion|Radius	n	-0.029999999999999999
+citybus	CityBus_RackPinion	Pinion|Maximum Angle (deg)	n	315.12678732195275
+gator	Gator_RackPinion	Name	s	Gator_RackPinion
+gator	Gator_RackPinion	Type	s	Steering
+gator	Gator_RackPinion	Template	s	RackPinion
+gator	Gator_RackPinion	Steering Link|Mass	n	2
+gator	Gator_RackPinion	Steering Link|COM	n	0
+gator	Gator_RackPinion	Steering Link|Inertia	v	0.13800000000000001,0.050000000000000003,0.13800000000000001
+gator	Gator_RackPinion	Steering Link|Radius	n	0.029999999999999999
+gator	Gator_RackPinion	Steering Link|Length	n	0.5
+gator	Gator_RackPinion	Pinion|Radius	n	0.035000000000000003
+gator	Gator_RackPinion	Pinion|Maximum Angle (deg)	n	57.295779513082323
+generic	Generic_RackPinion	Name	s	Generic_RackPinion
+generic	Generic_RackPinion	Type	s	Steering
+generic	Generic_RackPinion	Template	s	RackPinion
+generic	Generic_RackPinion	Steering Link|Mass	n	9.0719999999999992
+generic	Generic_RackPinion	Steering Link|COM	n	0
+generic	Generic_RackPinion	Steering Link|Inertia	v	1,1,1
+generic	Generic_RackPinion	Steering Link|Radius	n	0.029999999999999999
+generic	Generic_RackPinion	Steering Link|Length	n	0.89600000000000002
+generic	Generic_RackPinion	Pinion|Radius	n	0.10000000000000001
+generic	Generic_RackPinion	Pinion|Maximum Angle (deg)	n	29.999999999999996
 hmmwv	HMMWV_RackPinion	Name	s	HMMWV_RackPinion
 hmmwv	HMMWV_RackPinion	Type	s	Steering
 hmmwv	HMMWV_RackPinion	Template	s	RackPinion
@@ -43,16 +133,6 @@ sedan	Sedan_RackPinion	Steering Link|Radius	n	0.029999999999999999
 sedan	Sedan_RackPinion	Steering Link|Length	n	0.5
 sedan	Sedan_RackPinion	Pinion|Radius	n	0.029999999999999999
 sedan	Sedan_RackPinion	Pinion|Maximum Angle (deg)	n	152.78874536821954
-citybus	CityBus_RackPinion	Name	s	CityBus_RackPinion
-citybus	CityBus_RackPinion	Type	s	Steering
-citybus	CityBus_RackPinion	Template	s	RackPinion
-citybus	CityBus_RackPinion	Steering Link|Mass	n	3
-citybus	CityBus_RackPinion	Steering Link|COM	n	0
-citybus	CityBus_RackPinion	Steering Link|Inertia	v	0.13800000000000001,0.089999999999999997,0.13800000000000001
-citybus	CityBus_RackPinion	Steering Link|Radius	n	0.029999999999999999
-citybus	CityBus_RackPinion	Steering Link|Length	n	0.5
-citybus	CityBus_RackPinion	Pinion|Radius	n	-0.029999999999999999
-citybus	CityBus_RackPinion	Pinion|Maximum Angle (deg)	n	315.12678732195275
 citybus	CityBus_RotaryArm	Name	s	CityBus_RotaryArm
 citybus	CityBus_RotaryArm	Type	s	Steering
 citybus	CityBus_RotaryArm	Template	s	RotaryArm
@@ -65,6 +145,30 @@ citybus	CityBus_RotaryArm	Pitman Arm|Point of Rotation	v	1.6000000000000001,0.51
 citybus	CityBus_RotaryArm	Pitman Arm|Point to Draglink	v	1.6000000000000001,0.51569083000000004,0.10000000000000001
 citybus	CityBus_RotaryArm	Pitman Arm|Axis of Rotation	v	0,1,0
 citybus	CityBus_RotaryArm	Pitman Arm|Maximum Angle (deg)	n	27
+gclass	G500_RotaryArm	Name	s	G500_RotaryArm
+gclass	G500_RotaryArm	Type	s	Steering
+gclass	G500_RotaryArm	Template	s	RotaryArm
+gclass	G500_RotaryArm	Vehicle-Frame Inertia	b	false
+gclass	G500_RotaryArm	Pitman Arm|Mass	n	1.605
+gclass	G500_RotaryArm	Pitman Arm|Radius	n	0.02
+gclass	G500_RotaryArm	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+gclass	G500_RotaryArm	Pitman Arm|Inertia Products	v	0,0,0
+gclass	G500_RotaryArm	Pitman Arm|Point of Rotation	v	0.59999999999999998,0.53249999999999997,0.40000000000000002
+gclass	G500_RotaryArm	Pitman Arm|Point to Draglink	v	0.59999999999999998,0.53249999999999997,0.20000000000000001
+gclass	G500_RotaryArm	Pitman Arm|Axis of Rotation	v	0,1,0
+gclass	G500_RotaryArm	Pitman Arm|Maximum Angle (deg)	n	12.5
+jeep	Cherokee_Steering	Name	s	Cherokee_Steering
+jeep	Cherokee_Steering	Type	s	Steering
+jeep	Cherokee_Steering	Template	s	RotaryArm
+jeep	Cherokee_Steering	Vehicle-Frame Inertia	b	false
+jeep	Cherokee_Steering	Pitman Arm|Mass	n	1.605
+jeep	Cherokee_Steering	Pitman Arm|Radius	n	0.02
+jeep	Cherokee_Steering	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+jeep	Cherokee_Steering	Pitman Arm|Inertia Products	v	0,0,0
+jeep	Cherokee_Steering	Pitman Arm|Point of Rotation	v	-0.45000000000000001,0.5,0.038100000000000002
+jeep	Cherokee_Steering	Pitman Arm|Point to Draglink	v	-0.20000000000000001,0.5,0.038100000000000002
+jeep	Cherokee_Steering	Pitman Arm|Axis of Rotation	v	0,0,1
+jeep	Cherokee_Steering	Pitman Arm|Maximum Angle (deg)	n	28
 hmmwv	HMMWV_PitmanArmShafts	Name	s	HMMWV_PitmanArmShafts
 hmmwv	HMMWV_PitmanArmShafts	Type	s	Steering
 hmmwv	HMMWV_PitmanArmShafts	Template	s	PitmanArm

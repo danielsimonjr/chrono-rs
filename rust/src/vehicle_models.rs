@@ -3,19 +3,26 @@
 //! the compiled C++ classes by the `src/tests/rust/models-*.sh` generators into
 //! tables, and rendered as descriptions in the JSON schema of the matching
 //! template: the tires `FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`,
-//! `Pac02Tire` and `RigidTire` (`models-tires.sh`), and `EngineSimpleMap` and
-//! `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`), `RigidChassis`,
-//! `Wheel` and `BrakeSimple` (`models-parts.sh`), the drivelines
+//! `Pac02Tire` and `RigidTire` (`models-tires.sh`), `EngineSimpleMap`,
+//! `EngineSimple` and `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`),
+//! `RigidChassis`, `Wheel`, `BrakeSimple` and `BrakeShafts` (`models-parts.sh`),
+//! the drivelines
 //! `ShaftsDriveline2WD`, `ShaftsDriveline4WD` and `SimpleDriveline`
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
 //! (`models-wishbones.sh`), the `MultiLink` suspension
 //! (`models-multilink.sh`) and the `LeafspringAxle` of the CityBus rear
-//! (`models-leafsprings.sh`). The descriptions
+//! (`models-leafsprings.sh`), for the ARTcar, BMW E90, CityBus, FEDA, Gator,
+//! G500, Generic, HMMWV, Jeep Cherokee and Sedan models. The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
-//! keeps one implementation. Units are those named by the keys; engine and
-//! shift speeds are in RPM, as the templates read them.
+//! keeps one implementation. Units are those named by the keys; map engine
+//! speeds and shift speeds are in RPM, as the templates read them, and the
+//! `EngineSimple` speed in rad/s. A one-gear box (ARTcar, Gator) has no shift
+//! points; its description holds the pair (0, top engine speed), which no
+//! template reads, because [crate::powertrain::ConfiguredPowertrain] asks
+//! for one pair per forward gear. A quadratic tire spring fitted from a curve
+//! (FEDA) is written as ten points of the fitted parabola.
 //!
 //! The descriptions differ from the hand-written files of `data/vehicle`, which
 //! do not always hold the numbers of the classes: `HMMWV_FialaTire` has a
@@ -55,7 +62,7 @@ const TABLES: [&str; 8] = [
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
-const TIR: [(&str, &str); 3] = [
+const TIR: [(&str, &str); 4] = [
     (
         "hmmwv/tire/HMMWV_Pac02Tire.tir",
         include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir"),
@@ -67,6 +74,10 @@ const TIR: [(&str, &str); 3] = [
     (
         "citybus/tire/CityBus_Pac02Tire.tir",
         include_str!("../../data/vehicle/citybus/tire/CityBus_Pac02Tire.tir"),
+    ),
+    (
+        "generic/tire/Generic_Pac02Tire.tir",
+        include_str!("../../data/vehicle/generic/tire/Generic_Pac02Tire.tir"),
     ),
 ];
 
@@ -208,7 +219,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 44);
+        assert_eq!(names.len(), 135);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);
@@ -238,6 +249,8 @@ mod tests {
             value,
         };
         assert_eq!(value(&row(b'n', "1,2")), None);
+        assert_eq!(value(&row(b't', "")), None);
+        assert_eq!(value(&row(b't', "1,")), None);
         assert_eq!(value(&row(b'n', "nan")), None);
         assert_eq!(value(&row(b't', "1,2,3")), None);
         assert_eq!(value(&row(b's', "a\"b")), None);

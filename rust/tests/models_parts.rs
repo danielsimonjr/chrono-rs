@@ -1,28 +1,65 @@
-//! The chassis, wheel and simple brake classes of the HMMWV, Sedan and CityBus
+//! The chassis, wheel, simple brake and shaft brake classes of the ARTcar, BMW
+//! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan
 //! models against their descriptions in [chrono_rs::vehicle_models], read by
-//! the existing ChassisSpec, WheelSpec and SimpleBrakeSpec readers. Generator:
-//! src/tests/rust/models-parts.sh. Columns: variant, kind (0 chassis, 1 wheel,
-//! 2 brake), then 23 values, zero padded: chassis mass, COM, inertia about the
-//! COM by rows, driver position and orientation wxyz, rear connector; wheel
-//! mass, inertia, radius and width; brake maximum torque.
+//! the existing ChassisSpec, WheelSpec, SimpleBrakeSpec and BrakeSpec readers.
+//! Generator: src/tests/rust/models-parts.sh. Columns: variant, kind (0
+//! chassis, 1 wheel, 2 simple brake, 3 shaft brake), then 23 values, zero
+//! padded: chassis mass, COM, inertia about the COM by rows, driver position
+//! and orientation wxyz, rear connector; wheel mass, inertia, radius and width;
+//! brake maximum torque, and the shaft inertia of a shaft brake.
 //!
 //! Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 //! The chassis reader combines its components as CompositeInertia does, which
 //! leaves rounding at the last digits of the inertia (3.6e-15 relative in the
 //! C++ round trip of the generator).
-use chrono_rs::{brake::SimpleBrakeSpec, chassis::ChassisSpec, vehicle_models, wheel::WheelSpec};
+use chrono_rs::{
+    brake::{BrakeSpec, SimpleBrakeSpec},
+    chassis::ChassisSpec,
+    vehicle_models,
+    wheel::WheelSpec,
+};
 
 const TOLERANCE: f64 = 1e-12;
-const CLASSES: [&str; 9] = [
-    "HMMWV_Chassis",
-    "Sedan_Chassis",
-    "CityBus_Chassis",
-    "HMMWV_Wheel",
-    "Sedan_Wheel",
-    "CityBus_Wheel",
-    "HMMWV_BrakeSimple",
-    "Sedan_BrakeSimple",
-    "CityBus_BrakeSimple",
+// Class and kind of each variant, in the order of the generator.
+const CLASSES: [(&str, usize); 38] = [
+    ("ARTcar_Chassis", 0),
+    ("BMW_E90_Chassis", 0),
+    ("CityBus_Chassis", 0),
+    ("FEDA_Chassis", 0),
+    ("Gator_Chassis", 0),
+    ("G500_Chassis", 0),
+    ("Generic_Chassis", 0),
+    ("HMMWV_Chassis", 0),
+    ("Cherokee_Chassis", 0),
+    ("Sedan_Chassis", 0),
+    ("ARTcar_Wheel", 1),
+    ("BMW_E90_FrontWheel", 1),
+    ("BMW_E90_RearWheel", 1),
+    ("CityBus_Wheel", 1),
+    ("FEDA_Wheel", 1),
+    ("Gator_Wheel", 1),
+    ("G500_Wheel", 1),
+    ("Generic_Wheel", 1),
+    ("HMMWV_Wheel", 1),
+    ("Cherokee_Wheel", 1),
+    ("Sedan_Wheel", 1),
+    ("ARTcar_BrakeSimple", 2),
+    ("CityBus_BrakeSimple", 2),
+    ("FEDA_BrakeSimple", 2),
+    ("Gator_BrakeSimple", 2),
+    ("G500_BrakeSimpleFront", 2),
+    ("G500_BrakeSimpleRear", 2),
+    ("Generic_BrakeSimple", 2),
+    ("HMMWV_BrakeSimple", 2),
+    ("Sedan_BrakeSimple", 2),
+    ("ARTcar_BrakeShafts", 3),
+    ("BMW_E90_BrakeShafts", 3),
+    ("FEDA_BrakeShafts", 3),
+    ("Gator_BrakeShafts", 3),
+    ("G500_BrakeShaftsFront", 3),
+    ("G500_BrakeShaftsRear", 3),
+    ("Generic_BrakeShafts", 3),
+    ("Cherokee_BrakeShafts", 3),
 ];
 
 fn values(kind: usize, text: &str) -> Vec<f64> {
@@ -49,7 +86,11 @@ fn values(kind: usize, text: &str) -> Vec<f64> {
                 w.width,
             ]
         }
-        _ => vec![SimpleBrakeSpec::from_json(text).unwrap().max_torque],
+        2 => vec![SimpleBrakeSpec::from_json(text).unwrap().max_torque],
+        _ => {
+            let b = BrakeSpec::from_json(text).unwrap();
+            vec![b.max_torque, b.inertia]
+        }
     }
 }
 
@@ -63,8 +104,8 @@ fn model_parts_match_cpp() {
         assert_eq!(row.len(), 25, "row {n}");
         let (variant, kind) = (row[0] as usize, row[1] as usize);
         assert_eq!(variant, n);
-        assert_eq!(kind, n / 3);
-        let class = CLASSES[variant];
+        let (class, expected_kind) = CLASSES[variant];
+        assert_eq!(kind, expected_kind, "{class}");
         let actual = values(kind, &vehicle_models::json(class).unwrap());
         // The padding after the values of the kind is zero.
         assert!(row[2 + actual.len()..].iter().all(|&x| x == 0.), "{class}");
