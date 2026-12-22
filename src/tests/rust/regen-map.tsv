@@ -74,6 +74,7 @@ controller-steering.csv	controller-steering		cpp.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
+vehicle-balancer.csv	vehicle-balancer		cpp.csv
 core-analysis.csv	core-analysis		cpp.csv
 core-angles.csv	core-angles		cpp.csv
 core-archive.csv	core-archive		cpp.csv

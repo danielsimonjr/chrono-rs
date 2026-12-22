@@ -110,6 +110,23 @@ impl BalancerSpec {
         chassis: Chassis,
         location: Vec3,
     ) -> Option<Balancer> {
+        self.install_with(world, chassis, location, false)
+    }
+
+    /// ChBalancer::Construct with `compiled_quirks`: the beams start at rest
+    /// on a moving chassis, and the hinge axis carries the chassis rotation
+    /// twice. ChBalancer.cpp transforms the pin direction to the absolute
+    /// frame (line 58) and then multiplies the joint frame by the chassis
+    /// rotation again (line 84), so a chassis yawed by 0.6 rad gets hinges
+    /// yawed by 1.2 rad. With `false` the beams take the chassis velocity and
+    /// the hinges the pin direction in chassis axes, as documented.
+    pub fn install_with(
+        &self,
+        world: &mut System,
+        chassis: Chassis,
+        location: Vec3,
+        compiled_quirks: bool,
+    ) -> Option<Balancer> {
         if !self.valid()
             || !location.is_finite()
             || !chassis.reference.position.is_finite()
@@ -130,15 +147,22 @@ impl BalancerSpec {
             let mirror = |v: Vec3| Vec3::new(v.x, side * v.y, v.z);
             let center = frame.transform_point(location + mirror(self.com));
             let pivot = frame.transform_point(location + mirror(self.pin));
-            let direction = frame.rotation.rotate(mirror(axis));
-            let anchor = pivot + frame.rotation.rotate(mirror(lever));
+            let mut direction = frame.rotation.rotate(mirror(axis));
+            if compiled_quirks {
+                direction = frame.rotation.rotate(direction);
+            }
+            let mut arm = frame.rotation.rotate(mirror(lever));
+            if compiled_quirks {
+                arm = frame.rotation.rotate(arm);
+            }
+            let anchor = pivot + arm;
             if anchor == pivot {
                 return None;
             }
             let mut body = Body::new(self.mass, center).ok()?;
             body.inertia = self.inertia;
             body.orientation = frame.rotation;
-            if !base.fixed {
+            if !base.fixed && !compiled_quirks {
                 body.velocity = base.velocity_at(center);
                 body.angular_velocity = base.angular_velocity;
             }

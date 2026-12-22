@@ -7971,6 +7971,28 @@ function shaftApi(wasm, coupled) {
 }
 
 // Rigid bodies and shafts share a clock, constraint solve and checkpoint.
+// ChBalancer placement on a chassis from its JSON text: the chassis reference
+// pose { position, rotation }, forward speed (m/s) and the balancer location
+// in chassis axes. Returns the left and right beams with position, rotation,
+// velocity, angular velocity, mass, inertia, hinge point and axis and the
+// pitch limits (rad). `compiledQuirks` reproduces the compiled class: beams
+// at rest and the chassis rotation applied twice to the hinge axis.
+export async function placeBalancer(source, chassisJson, balancerJson,
+    { position = [0, 0, 0], rotation = [1, 0, 0, 0], speed = 0, location, compiledQuirks = false } = {}) {
+    check([chassisJson, balancerJson].every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")));
+    check(Number.isFinite(speed) && typeof compiledQuirks === "boolean" && rotation?.length === 4 &&
+        Array.from(rotation).every(Number.isFinite) && Math.abs(Math.hypot(...rotation) - 1) <= 1e-9);
+    const wasm = await geometryInput(source, `${chassisJson}\0${balancerJson}`);
+    const n = wasm.balancer_place(...vector(position), ...rotation, speed, ...vector(location), compiledQuirks);
+    check(n === 50);
+    const d = Array.from(geometryResult(wasm, n));
+    return [0, 25].map(o => ({
+        position: d.slice(o, o + 3), rotation: d.slice(o + 3, o + 7), velocity: d.slice(o + 7, o + 10),
+        angularVelocity: d.slice(o + 10, o + 13), mass: d[o + 13], inertia: d.slice(o + 14, o + 17),
+        hingePoint: d.slice(o + 17, o + 20), hingeAxis: d.slice(o + 20, o + 23), pitchLimits: d.slice(o + 23, o + 25),
+    }));
+}
+
 // Both the coupling axis and the translation anchor are body-local.
 export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);

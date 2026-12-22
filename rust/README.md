@@ -3237,6 +3237,21 @@ Two rules of the C++ class limit its use:
 
 The assembly agrees to 1e-15. Under load the hitch trailer differs from Chrono by 6.8e-9 m at the spindle, 1.2e-9 m and 5.0e-9 rad at the trailer chassis and 4.7e-7 m/s in velocity; the fifth wheel agrees to 6.2e-10 m and 6.7e-10 rad. A hub brake is a torque element in Rust and a link in Chrono, so the comparison counts it and skips its anchor. A rear chassis whose reference frame is rotated away from the front chassis is rejected.
 
+### Balancer subchassis
+
+`BalancerSpec` in `rust/src/wheeled/balancer.rs` is `ChBalancer` read from a
+`Balancer` file: two walking beams hinged to the chassis, with a pitch stop.
+`placeBalancer(source, chassisJson, balancerJson, {position, rotation, speed,
+location, compiledQuirks})` places it on a chassis and returns both beams with
+their hinge point and axis. `vehicle-balancer.sh` compares the placement on
+three chassis poses, at rest and moving, to 2.2e-15. The compiled class
+creates the beams at rest on a moving chassis and applies the chassis rotation
+twice to the hinge axis; `install` keeps the beams moving with the chassis and
+the hinge in chassis axes, and `install_with(..., true)` or `compiledQuirks`
+gives the compiled result. The stop is a maximum distance between beam and
+chassis anchors, where Chrono limits the hinge rotation, so motion at the stop
+differs.
+
 ### Rack-and-pinion steering
 
 Mount a Chrono `RackPinion` steering link before attaching a reduced front suspension. The example uses the front suspension origin as the chassis origin. Both the rack position and its optional scalar-first quaternion are chassis-local.
