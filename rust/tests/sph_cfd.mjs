@@ -75,4 +75,11 @@ const c = cases[0];
 assert.throws(() => sph.cfdRates({ ...c.parameters, viscosity: "bilateral" }, c.markers, c));
 assert.throws(() => sph.cfdRates(c.parameters, c.markers, { start: c.start.slice(1), list: c.list }));
 assert.throws(() => sph.cfdRates(c.parameters, c.markers, { start: c.start, list: c.list.map(() => c.markers.length) }));
+// Raw exports: a marker count whose readback size overflows 32 bits is a rejection, not a trap.
+const { exports: wasm } = await WebAssembly.instantiate(module);
+wasm.mesh_values(8);
+for (const count of [2 ** 29, 2 ** 30, 2 ** 32 - 1]) {
+    assert.equal(wasm.sph_gpu_rates(count), 0);
+    assert.equal(wasm.sph_gpu_shifts(count), 0);
+}
 console.log(`sph-cfd: ${rows.length} rows, largest error ${largest()}`);

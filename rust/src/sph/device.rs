@@ -109,8 +109,7 @@ pub fn pack(
     {
         return Err(DeviceError::Size("SPH neighbor lists"));
     }
-    let valid = cfd::Params::from_values(&values(p)).is_some();
-    if !valid || p.consistent_gradient || p.consistent_laplacian {
+    if !p.valid() || p.consistent_gradient || p.consistent_laplacian {
         return Err(DeviceError::Range("SPH fluid parameters"));
     }
     let mut q = [0.; PARAMETERS];
@@ -143,7 +142,7 @@ pub fn pack(
             && sp.periods == p.periods;
         let taper =
             !matches!(sp.method, Method::Diffusion | Method::DiffusionXsph) || sp.afsm > sp.afst;
-        if !same || !taper || sp.dt <= 0. {
+        if !same || !taper || !sp.valid() {
             return Err(DeviceError::Range("SPH shifting parameters"));
         }
         q[15] = method_code(sp.method);
@@ -194,57 +193,36 @@ pub fn pack(
     })
 }
 
-// The flat layout of cfd::Params::from_values, to reuse its checks.
-fn values(p: &cfd::Params) -> [f64; cfd::Params::VALUES] {
-    [
-        kernel_code(p.kernel),
-        match p.viscosity {
-            Viscosity::Laminar => 0.,
-            Viscosity::ArtificialUnilateral => 1.,
-            Viscosity::ArtificialBilateral => 2.,
-        },
-        f64::from(u8::from(p.use_delta_sph)),
-        f64::from(u8::from(p.consistent_gradient)),
-        f64::from(u8::from(p.consistent_laplacian)),
-        p.h,
-        p.h_multiplier,
-        p.marker_mass,
-        p.volume0,
-        p.rho0,
-        p.mu0,
-        p.sound_speed,
-        p.density_delta,
-        p.eps_min_dis,
-        p.artificial_viscosity,
-        p.free_surface_threshold,
-        p.gravity.x,
-        p.gravity.y,
-        p.gravity.z,
-        p.body_force.x,
-        p.body_force.y,
-        p.body_force.z,
-        p.periods.x,
-        p.periods.y,
-        p.periods.z,
-    ]
+// The first `width * count` floats of a readback.
+fn values<'a>(
+    readback: &'a [f32],
+    width: usize,
+    count: usize,
+    what: &'static str,
+) -> Result<&'a [f32], DeviceError> {
+    let values = width
+        .checked_mul(count)
+        .and_then(|n| readback.get(..n))
+        .ok_or(DeviceError::Size(what))?;
+    if values.iter().all(|x| x.is_finite()) {
+        Ok(values)
+    } else {
+        Err(DeviceError::NonFinite)
+    }
 }
 
 /// The rates of `cfdRates` from the first `8 count` floats of the rates
 /// buffer. A non-finite value fails; the marker of an acceleration step of -1
 /// gets an infinite step, as the f64 code gives.
 pub fn rates(readback: &[f32], count: usize) -> Result<Vec<Rates>, DeviceError> {
-    if readback.len() < 8 * count {
-        return Err(DeviceError::Size("SPH rates readback"));
-    }
-    if readback[..8 * count].iter().any(|x| !x.is_finite()) {
-        return Err(DeviceError::NonFinite);
-    }
-    let (deriv, aux) = readback[..8 * count].split_at(4 * count);
+    let (deriv, aux) = values(readback, 8, count, "SPH rates readback")?.split_at(4 * count);
     Ok(deriv
-        .chunks_exact(4)
-        .zip(aux.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(aux.as_chunks::<4>().0)
         .map(|(d, a)| Rates {
-            deriv_vel_rho: [d[0], d[1], d[2], d[3]].map(f64::from),
+            deriv_vel_rho: d.map(f64::from),
             free_surface: a[0] != 0.,
             nabla_r: f64::from(a[1]),
             courant_dt: f64::from(a[2]),
@@ -260,18 +238,12 @@ pub fn rates(readback: &[f32], count: usize) -> Result<Vec<Rates>, DeviceError> 
 /// The shifting velocities of `shifting` from the first `4 count` floats of
 /// the shift buffer. A non-finite value fails.
 pub fn shifts(readback: &[f32], count: usize) -> Result<Vec<Vec3>, DeviceError> {
-    if readback.len() < 4 * count {
-        return Err(DeviceError::Size("SPH shifting readback"));
-    }
-    let out: Vec<Vec3> = readback[..4 * count]
-        .chunks_exact(4)
+    Ok(values(readback, 4, count, "SPH shifting readback")?
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|v| Vec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2])))
-        .collect();
-    if out.iter().all(|v| v.is_finite()) {
-        Ok(out)
-    } else {
-        Err(DeviceError::NonFinite)
-    }
+        .collect())
 }
 
 #[cfg(test)]
@@ -308,6 +280,16 @@ mod tests {
         let mut q = p;
         q.consistent_gradient = true;
         assert!(pack(&q, None, &s, &[0, 2, 4], &[0, 1, 1, 0]).is_err());
+        // The shifting parameters must pass the checks of the f64 functions.
+        let mut v = [0.; shifting::Params::VALUES];
+        v[..7].copy_from_slice(&[1., 1., 0.024, 2., 0.02, 8e-3, 0.]);
+        v[13] = 1e-4;
+        let shift = shifting::Params::from_values(&v).unwrap();
+        assert!(pack(&p, Some(&shift), &s, &[0, 2, 4], &[0, 1, 1, 0]).is_ok());
+        for d0 in [0., -0.02] {
+            let bad = shifting::Params { d0, ..shift };
+            assert!(pack(&p, Some(&bad), &s, &[0, 2, 4], &[0, 1, 1, 0]).is_err());
+        }
         let big = [Vec3::new(1e39, 0., 0.), Vec3::ZERO];
         let far = cfd::State {
             position: &big,
@@ -334,6 +316,9 @@ mod tests {
         data[0] = f32::NAN;
         assert_eq!(rates(&data, 2), Err(DeviceError::NonFinite));
         assert!(rates(&data[..15], 2).is_err());
+        // 8 count and 4 count overflow to zero.
+        assert!(rates(&data, usize::MAX / 8 + 1).is_err());
+        assert!(shifts(&data, usize::MAX / 4 + 1).is_err());
         assert_eq!(
             shifts(&[0., 1., 2., 0.], 1).unwrap(),
             vec![Vec3::new(0., 1., 2.)]

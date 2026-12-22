@@ -108,7 +108,7 @@ impl Params {
         params.valid().then_some(params)
     }
 
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         let positive = [
             self.h,
             self.h_multiplier,
