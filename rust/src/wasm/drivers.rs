@@ -1,0 +1,347 @@
+//! Exports for the adaptive cruise, AI and human drivers of
+//! `rust/src/driver/`. Frames arrive in DATA as position, quaternion (w, x, y, z)
+//! and, where a velocity is needed, the world velocity of the reference
+//! origin: 7 or 10 numbers. Results leave in DATA.
+
+use super::{
+    controller::STEERING,
+    geometry::{pose, DATA, INPUT},
+};
+use crate::{
+    controller::SteeringSample,
+    curve::BezierCurve,
+    driver::{AccDriver, AdaptiveSpeedController, AiDriver, DriverFeedback, HumanDriver},
+    kinematics::MovingFrame,
+    math::Vec3,
+};
+use std::cell::RefCell;
+
+thread_local! {
+    static SPEED: RefCell<Option<AdaptiveSpeedController>> = const { RefCell::new(None) };
+    static ACC: RefCell<Option<AccDriver>> = const { RefCell::new(None) };
+    static AI: RefCell<Option<AiDriver>> = const { RefCell::new(None) };
+    static HUMAN: RefCell<Option<HumanDriver>> = const { RefCell::new(None) };
+}
+
+fn moving(values: &[f64]) -> Option<MovingFrame> {
+    let [x, y, z, w, i, j, k, vx, vy, vz]: [f64; 10] = values.try_into().ok()?;
+    Some(MovingFrame {
+        frame: pose([x, y, z, w, i, j, k]),
+        velocity: Vec3::new(vx, vy, vz),
+        ..MovingFrame::default()
+    })
+}
+
+fn tracking(v: &mut Vec<f64>, s: SteeringSample) {
+    let (a, b) = (s.sentinel, s.target);
+    v.extend([a.x, a.y, a.z, b.x, b.y, b.z, s.error, s.raw, s.steering]);
+}
+
+fn feedback(v: &mut Vec<f64>, out: DriverFeedback) {
+    let a = out.inputs;
+    v.clear();
+    v.extend([a.steering, a.throttle, a.brake, out.forward_speed]);
+    if let Some(s) = out.tracking {
+        tracking(v, s);
+    }
+}
+
+/// Make the adaptive speed controller from the three gains, or from the JSON
+/// text of its file constructor when `json` is set.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_init(kp: f64, ki: f64, kd: f64, json: bool) -> bool {
+    let controller = if json {
+        INPUT.with_borrow(|bytes| {
+            std::str::from_utf8(bytes)
+                .ok()
+                .and_then(AdaptiveSpeedController::from_json)
+        })
+    } else {
+        AdaptiveSpeedController::new([kp, ki, kd])
+    };
+    let ok = controller.is_some();
+    if ok {
+        SPEED.set(controller);
+    }
+    ok
+}
+
+/// DATA holds the reference frame: position, quaternion and world velocity.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_reset() -> bool {
+    DATA.with_borrow(|v| {
+        let Some(frame) = moving(v) else {
+            return false;
+        };
+        SPEED.with_borrow_mut(|c| c.as_mut().is_some_and(|c| c.reset(&frame).is_some()))
+    })
+}
+
+/// Leave the controller output and the forward speed in DATA.
+#[no_mangle]
+pub extern "C" fn adaptive_speed_advance(
+    target_speed: f64,
+    time_gap: f64,
+    min_distance: f64,
+    distance: f64,
+    dt: f64,
+) -> usize {
+    DATA.with_borrow_mut(|v| {
+        let frame = moving(v)?;
+        let (output, speed) = SPEED.with_borrow_mut(|c| {
+            let c = c.as_mut()?;
+            let output = c.advance(&frame, target_speed, time_gap, min_distance, distance, dt)?;
+            Some((output, c.current_speed()))
+        })?;
+        v.clear();
+        v.extend([output, speed]);
+        Some(v.len())
+    })
+    .unwrap_or(0)
+}
+
+/// Take the PID path steering made by `path_steering_init`, plus the speed
+/// gains and following parameters of the driver.
+#[no_mangle]
+pub extern "C" fn acc_driver_init(
+    target_speed: f64,
+    time_gap: f64,
+    min_distance: f64,
+    distance: f64,
+    kp: f64,
+    ki: f64,
+    kd: f64,
+) -> bool {
+    let Some(driver) = STEERING.with_borrow(|s| {
+        AccDriver::new(
+            s.clone()?,
+            AdaptiveSpeedController::new([kp, ki, kd])?,
+            target_speed,
+            time_gap,
+            min_distance,
+            distance,
+        )
+    }) else {
+        return false;
+    };
+    ACC.set(Some(driver));
+    STEERING.set(None);
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn acc_driver_set(
+    target_speed: f64,
+    time_gap: f64,
+    min_distance: f64,
+    distance: f64,
+) -> bool {
+    ACC.with_borrow_mut(|d| {
+        d.as_mut().is_some_and(|d| {
+            d.set_target_speed(target_speed)
+                && d.set_following(time_gap, min_distance)
+                && d.set_distance(distance)
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn acc_driver_reset() -> bool {
+    DATA.with_borrow(|v| {
+        let Some(frame) = moving(v) else {
+            return false;
+        };
+        ACC.with_borrow_mut(|d| d.as_mut().is_some_and(|d| d.reset(frame).is_some()))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn acc_driver_advance(time: f64, dt: f64) -> usize {
+    DATA.with_borrow_mut(|v| {
+        let frame = moving(v)?;
+        let out = ACC.with_borrow_mut(|d| d.as_mut()?.advance(frame, time, dt))?;
+        feedback(v, out);
+        Some(v.len())
+    })
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn ai_driver_init(kp: f64, ki: f64, kd: f64) -> bool {
+    let driver = AiDriver::new([kp, ki, kd]);
+    let ok = driver.is_some();
+    if ok {
+        AI.set(driver);
+    }
+    ok
+}
+
+/// Make the driver from the text of an `AIDriver` file. Its steering map
+/// then serves `ai_driver_synchronize_mapped`.
+#[no_mangle]
+pub extern "C" fn ai_driver_init_json() -> bool {
+    let driver = INPUT.with_borrow(|bytes| {
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(AiDriver::from_json)
+    });
+    let ok = driver.is_some();
+    if ok {
+        AI.set(driver);
+    }
+    ok
+}
+
+/// Speed PID gains and the throttle threshold of the AI driver.
+#[no_mangle]
+pub extern "C" fn ai_driver_configure(kp: f64, ki: f64, kd: f64, threshold: f64) -> bool {
+    AI.with_borrow_mut(|d| {
+        d.as_mut().is_some_and(|d| {
+            d.set_speed_controller_gains(kp, ki, kd) && d.set_throttle_threshold(threshold)
+        })
+    })
+}
+
+/// Like `ai_driver_synchronize`, with the steering from the driver's map.
+#[no_mangle]
+pub extern "C" fn ai_driver_synchronize_mapped(
+    time: f64,
+    long_acc: f64,
+    front: f64,
+    rear: f64,
+) -> bool {
+    AI.with_borrow_mut(|d| {
+        d.as_mut().is_some_and(|d| {
+            let Some(steering) = d.steering_for(front) else {
+                return false;
+            };
+            d.synchronize(time, long_acc, front, rear, |_, _| steering)
+                .is_some()
+        })
+    })
+}
+
+/// The steering input replaces the virtual `CalculateSteering` of the C++ class.
+#[no_mangle]
+pub extern "C" fn ai_driver_synchronize(
+    time: f64,
+    long_acc: f64,
+    front: f64,
+    rear: f64,
+    steering: f64,
+) -> bool {
+    AI.with_borrow_mut(|d| {
+        d.as_mut().is_some_and(|d| {
+            d.synchronize(time, long_acc, front, rear, |_, _| steering)
+                .is_some()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ai_driver_reset() -> bool {
+    AI.with_borrow_mut(|d| d.as_mut().map(AiDriver::reset).is_some())
+}
+
+#[no_mangle]
+pub extern "C" fn ai_driver_advance(dt: f64) -> usize {
+    DATA.with_borrow_mut(|v| {
+        let frame = moving(v)?;
+        let inputs = AI.with_borrow_mut(|d| d.as_mut()?.advance(frame, dt))?;
+        v.clear();
+        v.extend([inputs.steering, inputs.throttle, inputs.brake, d_target()]);
+        Some(v.len())
+    })
+    .unwrap_or(0)
+}
+
+fn d_target() -> f64 {
+    AI.with_borrow(|d| d.as_ref().map_or(f64::NAN, AiDriver::target_speed))
+}
+
+/// INPUT holds the path, or a JSON description, a NUL byte and the path when
+/// `json` is set. The path has the closure flag `closed`.
+#[no_mangle]
+pub extern "C" fn human_driver_init(
+    closed: bool,
+    json: bool,
+    road_width: f64,
+    max_wheel_turn_angle: f64,
+    axle_space: f64,
+) -> bool {
+    let driver = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        if json {
+            let (description, path) = text.split_once('\0')?;
+            HumanDriver::from_json(
+                description,
+                BezierCurve::parse(path, closed)?,
+                road_width,
+                max_wheel_turn_angle,
+                axle_space,
+            )
+        } else {
+            HumanDriver::new(
+                BezierCurve::parse(text, closed)?,
+                road_width,
+                max_wheel_turn_angle,
+                axle_space,
+            )
+        }
+    });
+    let ok = driver.is_some();
+    if ok {
+        HUMAN.set(driver);
+    }
+    ok
+}
+
+/// Settings 0 preview time, 1 lateral gains (a, b), 2 longitudinal gains
+/// (a, b, c), 3 speed range (a, b).
+#[no_mangle]
+pub extern "C" fn human_driver_set(which: u32, a: f64, b: f64, c: f64) -> bool {
+    HUMAN.with_borrow_mut(|d| {
+        d.as_mut().is_some_and(|d| match which {
+            0 => d.set_preview_time(a),
+            1 => d.set_lateral_gains(a, b),
+            2 => d.set_longitudinal_gains(a, b, c),
+            3 => d.set_speed_range(a, b),
+            _ => false,
+        })
+    })
+}
+
+/// DATA holds the chassis pose (7 numbers) and returns steering, throttle,
+/// brake, sentinel (3) and target (3).
+#[no_mangle]
+pub extern "C" fn human_driver_advance(speed: f64, ax: f64, ay: f64, az: f64, dt: f64) -> usize {
+    DATA.with_borrow_mut(|v| {
+        let frame = pose(v.as_slice().try_into().ok()?);
+        let out = HUMAN
+            .with_borrow_mut(|d| d.as_mut()?.advance(frame, speed, Vec3::new(ax, ay, az), dt))?;
+        let (i, s, t) = (out.inputs, out.sentinel, out.target);
+        v.clear();
+        v.extend([
+            i.steering, i.throttle, i.brake, s.x, s.y, s.z, t.x, t.y, t.z,
+        ]);
+        Some(v.len())
+    })
+    .unwrap_or(0)
+}
+
+/// Statistics: 0 distance, 1 average speed, 2 maximum speed, 3 minimum speed,
+/// 4 maximum and 5 minimum filtered world-Y acceleration.
+#[no_mangle]
+pub extern "C" fn human_driver_statistic(index: u32) -> f64 {
+    HUMAN.with_borrow(|d| {
+        d.as_ref().map_or(f64::NAN, |d| match index {
+            0 => d.traveled_distance(),
+            1 => d.average_speed(),
+            2 => d.max_speed(),
+            3 => d.min_speed(),
+            4 => d.max_lateral_acceleration(),
+            5 => d.min_lateral_acceleration(),
+            _ => f64::NAN,
+        })
+    })
+}
