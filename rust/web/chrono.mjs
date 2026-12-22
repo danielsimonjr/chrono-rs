@@ -9009,7 +9009,8 @@ export async function createRandomSurfaceTerrain(source, options = {}) {
                 faces: Array.from({ length: nf }, (_, i) => Array.from(data.subarray(2 + 6 * nv + 3 * i, 5 + 6 * nv + 3 * i))),
             };
         },
-        // Boundary knots as [left, right] point pairs, left on +Y.
+        // Boundary knots as [left, right] point pairs, left on +Y (on -Y and
+        // without the end node under compiled quirks).
         curves() {
             const data = geometryResult(wasm, wasm.random_surface_curves());
             return Array.from({ length: data.length / 6 }, (_, i) =>
