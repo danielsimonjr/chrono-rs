@@ -24,17 +24,19 @@ const SOURCE: &str = include_str!("../shaders/dem.wgsl");
 /// # Precision
 ///
 /// Particles, free spheres and contacts use f32. Each input rounds to the
-/// nearest f32. When the box does not contain the world origin, the device
-/// stores positions relative to the centre of the box, as the C++ solver
-/// stores integer positions inside a subdomain. A position thus has a
-/// resolution of 6 × 10⁻⁸ times the largest coordinate in the box frame:
-/// 2.4 × 10⁻⁷ m in a 4 m box at any distance from the origin. Keep contact
-/// overlaps far above it; with an overlap of 10⁻⁴ of the box size, the contact
-/// forces carry a relative error near 10⁻³. Fixed particles and spheres keep
+/// nearest f32. A grain position is an integer cell of the broadphase and an
+/// f32 offset inside the cell, as the C++ solver stores integer positions
+/// inside a subdomain, so pair separations and the gaps to the box faces have
+/// a resolution of 6 × 10⁻⁸ times the cell edge at any distance from the
+/// origin. Curved boundaries, planes, spheres and meshes see the f32 position
+/// in the device frame, which is the world frame when the box contains the
+/// world origin and the frame of the box centre otherwise. Fixed particles
+/// and spheres keep
 /// their f64 inputs. Prescribed boundaries move in f64 and round to f32 once
 /// per step. Time is an f64 sum.
 ///
-/// Each step bins the grains in a hash grid with cells slightly wider than one diameter, so
+/// Each step bins the grains in a hash grid with cells of the smallest power
+/// of two above 1.001 diameters, so
 /// the work grows linearly with the number of grains. A grain can touch at
 /// most [MAX_PARTNERS](chrono_rs::dem::device::MAX_PARTNERS) others; a step
 /// with more fails without a change.
@@ -94,15 +96,10 @@ impl Dem {
         let parameters = buffer(layout.parameters, uniform)?;
         // A new buffer is zero, which is the state that main leaves behind.
         let grid = buffer(layout.grid, storage)?;
-        // scanCells takes only the number of grains from the state and does
-        // not read the parameters.
+        // The broadphase reads the cells of the grains and the grid only.
         let cells = |entry| -> Result<_, Error> {
             let pipeline = kernel(entry)?;
-            let bind = |state| {
-                let buffers = [(0, state), (5, &grid), (2, &parameters)];
-                let used = if entry == "scanCells" { 2 } else { 3 };
-                gpu.bind(&pipeline, &buffers[..used])
-            };
+            let bind = |state| gpu.bind(&pipeline, &[(0, state), (5, &grid)]);
             let bindings = [bind(&states[0])?, bind(&states[1])?];
             Ok((pipeline, bindings))
         };

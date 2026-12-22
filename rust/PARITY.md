@@ -6212,21 +6212,22 @@ recording](gpu/tests/dem-browser.csv) from the same NVIDIA GPU differed by at
 most 7.5 × 10⁻⁹ in motion and 1.2 × 10⁻⁷ in loads. There is no comparison with
 the CUDA solvers.
 
-The granular kernel bins grains in a hash grid with cells of at least 1.001
-diameters, widened with the box so that f32 rounding of the cell index
-cannot separate touching grains; boxes wider than 2¹⁹ diameters fail. That limit keeps the broadphase complete only:
-the C++ integer subdomain positions are not ported, so the f32 position error
-grows with the box half-width (measured 3.7 × 10⁻⁴, 6.5 × 10⁻³ and 0.31 m for
-16, 256 and 65,536 m from the f32 origin with 5 mm grains). It keeps one shear spring per partner, up to the twelve of
+The granular kernel bins grains in a hash grid with cells of the smallest
+power of two above 1.001 diameters. A grain position is an integer cell and an
+f32 offset inside it, in place of the integer subdomain positions of CUDA, so
+pair separations and the gaps to the box faces keep the resolution of one cell
+at any distance from the origin. Boxes wider than 2²³ cells fail. Curved
+boundaries, planes, spheres and meshes still see an f32 position in the frame
+of the box centre. It keeps one shear spring per partner, up to the twelve of
 `MAX_SPHERES_TOUCHED_BY_SPHERE`. A thirteenth partner fails the step, where
-CUDA aborts. On Mesa llvmpipe (LLVM 20.1.2, four threads) a step took 1.8 ms
-for 4,096 grains and 14.3 ms for 32,768. A packed lattice of 4,096 grains with
-multi-step friction differed from the CPU solver after 64 steps by 1.5 × 10⁻⁶
-m, 1.5 × 10⁻⁴ m/s and 6.1 × 10⁻⁴ rad/s, from the f32 resolution of
-positions against 5 mm overlaps. Positions are stored relative to the centre
-of a box away from the origin, in place of the integer subdomain positions of
-CUDA: the same lattice differed by 1.0 × 10⁻⁵ at every offset up to 65 km,
-against 0.31 at 65 km with absolute f32 positions. The
+CUDA aborts. On Mesa llvmpipe (LLVM 20.1.2, four threads, debug build) a step
+took 5.4 ms for 4,096 grains and 44 ms for 32,768. A packed lattice of 4,096
+grains of 0.25 m with 5 mm overlaps and multi-step friction stays within the
+limits of the native tests against the CPU solver. Placed against the walls of
+boxes of 16, 256 and 65,536 m half-width, a lattice of 512 grains differed
+after 16 steps by 2.0 × 10⁻⁷ m in position and 1.1 × 10⁻⁵ in any field at
+every width, where f32 positions in the box frame gave 1.8 × 10⁻⁴, 2.5 × 10⁻³
+and 0.20. The
 [audits](audits/ChDemSMC.cuh.tsv) list each kernel of `ChDemSMC.cuh` and
 `ChDemHelpers.cuh` with its CPU and WGSL counterpart.
 

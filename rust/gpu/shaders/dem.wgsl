@@ -1,6 +1,6 @@
 // One invocation per sphere. Read the old state for every contact and write
 // only our own next state, so the force sum needs no floating-point atomics.
-// Bind exactly 80 bytes per particle. The two state buffers must be distinct.
+// Bind exactly 96 bytes per particle. The two state buffers must be distinct.
 //
 // Each step bins the grains in a hash grid (countCells, scanCells, fillCells)
 // before main. A cell has an edge just above one diameter, so the 27 cells
@@ -8,12 +8,17 @@
 // evaluates them in that order, which makes the result independent of the
 // order of the atomic writes. The broadphase in ChDemSMC.cuh bins grains into
 // subdomains of about 3.5 diameters for the same purpose.
+// A grain position is an integer broadphase cell, counted from the device
+// origin, and the offset from the lower corner of that cell. The cell plays the role of the integer subdomain
+// positions of ChDemSMC.cuh: pair separations and box gaps keep the
+// resolution of one cell at any distance from the device origin.
 struct Particle {
-    position: vec4<f32>, // w is nonzero after a failed step
+    position: vec4<f32>, // offset in its cell; w is nonzero after a failed step
     velocity: vec4<f32>, // w is nonzero for a fixed grain
     spin: vec4<f32>,
     acceleration: vec4<f32>, // w is the dispatch index within this batch
     angularAcceleration: vec4<f32>, // w is the number of touching grains
+    cell: vec4<f32>, // integer cell index, exact below 2^24
 }
 
 struct Boundary {
@@ -59,8 +64,13 @@ struct Parameters {
     meshCount: f32,
     faceCount: f32,
     meshRolling: f32,
-    cell: f32, // edge of a broadphase cell, slightly above one diameter
+    cell: f32, // edge of a broadphase cell: a power of two above one diameter
     meshes: array<Mesh, 64>,
+    // The corners of the box as cell indices and offsets.
+    lowerCell: vec4<f32>,
+    lowerOffset: vec4<f32>,
+    upperCell: vec4<f32>,
+    upperOffset: vec4<f32>,
 }
 
 @group(0) @binding(0) var<storage, read> particles: array<Particle>;
@@ -82,10 +92,15 @@ fn tableSize() -> u32 {
     return (arrayLength(&grid) - 1u - arrayLength(&particles)) / 2u;
 }
 
-fn cellOf(x: vec3<f32>) -> vec3<i32> {
-    // The host sizes the cell so that rounding never puts two touching
-    // grains two cells apart.
-    return vec3<i32>(floor((x - params.lower) / params.cell));
+fn cellOf(k: u32) -> vec3<i32> {
+    return vec3<i32>(particles[k].cell.xyz);
+}
+
+// From grain j to the grain at cell home and offset. The cells of touching
+// grains differ by at most one, so the product and both differences are exact
+// or round once at the scale of a cell.
+fn separationTo(j: u32, home: vec3<f32>, offset: vec3<f32>) -> vec3<f32> {
+    return (home - particles[j].cell.xyz) * params.cell + (offset - particles[j].position.xyz);
 }
 
 fn bucket(cell: vec3<i32>) -> u32 {
@@ -96,7 +111,7 @@ fn bucket(cell: vec3<i32>) -> u32 {
 @compute @workgroup_size(64)
 fn countCells(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x < arrayLength(&particles)) {
-        atomicAdd(&grid[bucket(cellOf(particles[id.x].position.xyz))], 1u);
+        atomicAdd(&grid[bucket(cellOf(id.x))], 1u);
     }
 }
 
@@ -143,7 +158,7 @@ fn fillCells(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let table = tableSize();
-    let b = bucket(cellOf(particles[i].position.xyz));
+    let b = bucket(cellOf(i));
     let rank = atomicAdd(&grid[b], 1u);
     atomicStore(&grid[2u * table + 1u + atomicLoad(&grid[table + b]) + rank], i);
 }
@@ -506,10 +521,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
 
-    let x = particles[i].position.xyz;
+    let offset = particles[i].position.xyz;
+    let home = particles[i].cell.xyz;
+    // The position in the device frame, for the curved boundaries and meshes.
+    // The edge is a power of two, so the product is exact and the sum
+    // rounds once.
+    let x = home * params.cell + offset;
     // fillCells left the size of each bucket in its count. Only main runs
     // between fillCells and the next countCells, and it reads only the starts.
-    let own = cellOf(x);
+    let own = cellOf(i);
     atomicStore(&grid[bucket(own)], 0u);
     let v = particles[i].velocity.xyz;
     let spin = particles[i].spin.xyz;
@@ -521,7 +541,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         fail(i, particles[i].position.w);
         return;
     }
-    if (!finite(x) || !finite(v) || !finite(spin) ||
+    if (!finite(x) || !finite(offset) || !finite(home) || !finite(v) || !finite(spin) ||
         !finite(positive) || any(positive <= vec3<f32>(0.0)) ||
         !finite(vec3<f32>(params.damping, params.dt, 0.0)) ||
         params.damping < 0.0 || params.dt <= 0.0 || !finite(params.gravity) ||
@@ -560,7 +580,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
                     // state and its failure code, not a position.
                     if (j == i || particles[j].position.w != 0.0 ||
                         (isFixed && particles[j].velocity.w != 0.0) ||
-                        length(x - particles[j].position.xyz) >= diameter) {
+                        length(separationTo(j, home, offset)) >= diameter) {
                         continue;
                     }
                     var at = found;
@@ -608,7 +628,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
                 previous = springs[m].xyz;
             }
         }
-        let separation = x - particles[j].position.xyz;
+        let separation = separationTo(j, home, offset);
         let distanceToCenter = length(separation);
         // Coincident centers still receive equal and opposite impulses.
         var normal = vec3<f32>(select(1.0, -1.0, i < j), 0.0, 0.0);
@@ -637,8 +657,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var axis = 0u; axis < 3u; axis++) {
         // The Direct3D compiler FXC rejects a write to inward[axis].
         let inward = vec3<f32>(vec3<u32>(axis) == vec3<u32>(0u, 1u, 2u));
-        let lowGap = x[axis] - params.lower[axis];
-        let highGap = params.upper[axis] - x[axis];
+        // Both gaps are exact near their face.
+        let lowGap = ((home - params.lowerCell.xyz) * params.cell + offset - params.lowerOffset.xyz)[axis];
+        let highGap = ((params.upperCell.xyz - home) * params.cell + params.upperOffset.xyz - offset)[axis];
         let wall = row + PAIR_SLOTS + axis * 2u;
         let low = contact(inward, params.radius - lowGap, v, params.mass, lowGap,
                           spin, -spin, vec3<f32>(0.0),
@@ -871,13 +892,18 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let beta = 28.0 / 27.0;
         transport = v + params.dt * (beta * acceleration + (0.5 - beta) * particles[i].acceleration.xyz);
     }
-    let nextPosition = x + params.dt * transport;
-    if (!finite(acceleration) || !finite(angularAcceleration) ||
-        !finite(nextVelocity) || !finite(nextPosition) || !finite(nextSpin)) {
+    // Move the offset, then carry whole cells into the cell index.
+    let moved = offset + params.dt * transport;
+    let carry = floor(moved / params.cell);
+    let nextCell = home + carry;
+    let nextOffset = moved - carry * params.cell;
+    if (!finite(acceleration) || !finite(angularAcceleration) || !finite(nextVelocity) ||
+        !finite(moved) || !finite(nextOffset) || !finite(nextSpin) ||
+        any(abs(nextCell) >= vec3<f32>(16777216.0))) {
         reject(i);
         return;
     }
-    outputParticles[i] = Particle(vec4<f32>(nextPosition, 0.0), vec4<f32>(nextVelocity, 0.0),
+    outputParticles[i] = Particle(vec4<f32>(nextOffset, 0.0), vec4<f32>(nextVelocity, 0.0),
                                   vec4<f32>(nextSpin, 0.0), vec4<f32>(acceleration, nextStep),
-                                  vec4<f32>(angularAcceleration, f32(found)));
+                                  vec4<f32>(angularAcceleration, f32(found)), vec4<f32>(nextCell, 0.0));
 }

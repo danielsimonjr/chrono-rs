@@ -47,10 +47,8 @@ export async function gpuSolver(host, providedDevice) {
         queue.writeBuffer(walls, layout.triangles, triangles);
         const bindings = histories.map(copy => states.map((state, i) => bind(pipeline,
             [[0, state], [1, states[1 - i]], [2, parameters], [3, copy], [4, walls], [5, grid]])));
-        // scanCells takes only the number of grains from the state and does
-        // not read the parameters.
-        const cellBindings = cellPipelines.map((cells, k) => states.map(state =>
-            bind(cells, k === 1 ? [[0, state], [5, grid]] : [[0, state], [2, parameters], [5, grid]])));
+        // The broadphase reads the cells of the grains and the grid only.
+        const cellBindings = cellPipelines.map(cells => states.map(state => bind(cells, [[0, state], [5, grid]])));
         // The shader takes only the number of grains from the state.
         const sphereBindings = spherePipeline && bind(spherePipeline, [[0, states[0]], [2, parameters], [4, walls]]);
 

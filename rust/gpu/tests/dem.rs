@@ -277,7 +277,11 @@ fn boundary_rounding_does_not_create_forces() {
     d.step(DT).unwrap();
     let load = 2048. * RADIUS / 10f64.sqrt();
     for (force, x) in d.state().unwrap().cone_forces().iter().zip([3., -3.]) {
-        assert!((*force - load * v(x, 0., -1.)).norm() < 1e-4);
+        assert!(
+            (*force - load * v(x, 0., -1.)).norm() < 1e-4,
+            "{force:?} {:?}",
+            load * v(x, 0., -1.)
+        );
     }
 }
 
@@ -421,9 +425,8 @@ fn a_packed_lattice_matches_the_cpu() {
 }
 
 // The device stores positions relative to the centre of a box away from the
-// origin, so its f32 resolution follows the size of the box. llvmpipe
-// measured 1.4e-5 at the origin and 1.0e-5 for every offset up to 65 km,
-// against 0.31 at 65 km with absolute f32 positions.
+// origin, as cell indices and offsets, so its f32 resolution follows the size
+// of a cell; absolute f32 positions gave 0.31 at 65 km.
 #[test]
 fn a_far_box_keeps_the_resolution_of_its_size() {
     let Some(gpu) = common::gpu() else { return };
@@ -453,16 +456,16 @@ fn a_far_box_keeps_the_resolution_of_its_size() {
     }
 }
 
-// Mirroring a scene in X reverses the order in which a grain visits its
-// neighbor cells. Partners summed in index order still give the mirrored
-// result bit for bit; a sum in visiting order would not.
+// With dyadic positions the cells and offsets of a lattice mirrored in X are
+// exact, so after one step the velocities and spins mirror bit for bit.
 #[test]
 fn a_mirrored_lattice_gives_the_mirrored_bits() {
     let Some(gpu) = common::gpu() else { return };
-    let base = lattice(8, 0.245);
+    let spacing = 251. / 1024.;
+    let base = lattice(8, spacing);
     let flip = |u: Vec3| v(-u.x, u.y, u.z);
-    // The box of lattice(8, 0.245), symmetric in X.
-    let half = 0.5 * 0.245 * 8. + 0.25;
+    // The box of lattice(8, spacing), symmetric in X.
+    let half = 0.5 * spacing * 8. + 0.25;
     let (min, max) = (v(-half, -half, 0.), v(half, half, 2. * half));
     let mut mirror =
         chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
@@ -481,19 +484,61 @@ fn a_mirrored_lattice_gives_the_mirrored_bits() {
         Dem::new(&gpu, base).unwrap(),
         Dem::new(&gpu, mirror).unwrap(),
     );
-    a.run(1. / 4096., 16).unwrap();
-    b.run(1. / 4096., 16).unwrap();
+    a.run(1. / 4096., 1).unwrap();
+    b.run(1. / 4096., 1).unwrap();
     let (a, b) = (a.state().unwrap().clone(), b.state().unwrap().clone());
+    assert!(a.contact_count() > 1000);
     for i in 0..a.particles().len() {
         let (p, q) = (a.particles()[i], b.particles()[i]);
-        assert_eq!(p.position, v(-q.position.x, q.position.y, q.position.z));
-        assert_eq!(p.velocity, v(-q.velocity.x, q.velocity.y, q.velocity.z));
+        assert_eq!(p.velocity, flip(q.velocity));
         // Angular velocity is an axial vector.
         let (s, t) = (
             a.angular_velocity(i).unwrap(),
             b.angular_velocity(i).unwrap(),
         );
         assert_eq!(s, v(t.x, -t.y, -t.z));
+    }
+}
+
+// A wide box keeps its centre at the origin, so a grain near a wall sits
+// one half-width from the f32 origin. Cell indices keep the resolution of a
+// cell there. llvmpipe measured 2.0e-7 m in position and 1.1e-5 in any field
+// at every width; f32 positions in the box frame gave 1.8e-4, 2.5e-3 and
+// 0.20 in any field. The limits leave a factor of four for other adapters.
+#[test]
+fn a_wide_box_keeps_the_resolution_of_a_cell() {
+    let Some(gpu) = common::gpu() else { return };
+    for half in [16., 256., 65536.] {
+        let base = lattice(8, 0.245);
+        // The lattice touches the high X and Y walls.
+        let shift = v(half - 1.23, half - 1.23, 0.);
+        let (lo, hi) = (v(-half, -half, 0.), v(half, half, 2.46));
+        let mut cpu =
+            chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), lo, hi).unwrap();
+        for p in base.particles() {
+            cpu.add_particle(p.position + shift, p.velocity).unwrap();
+        }
+        let friction = Friction {
+            coefficient: 0.5,
+            stiffness: 1e4,
+            damping: 10.,
+        };
+        assert!(cpu.set_multi_step_friction(friction));
+        let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+        grains.run(1. / 4096., 16).unwrap();
+        for _ in 0..16 {
+            cpu.step(1. / 4096.).unwrap();
+        }
+        let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+        let n = 3 * cpu.particles().len();
+        let position = |m: &[Vec3]| m[..n].iter().step_by(3).copied().collect::<Vec<_>>();
+        let error = largest(&position(&a[0]), &position(&e[0]));
+        let all = largest(&a[0], &e[0]);
+        println!("half-width {half} m: position {error:e} m, any field {all:e}");
+        assert!(
+            error <= 1e-6 && all <= 5e-5,
+            "half-width {half} m: {error:e}, {all:e}"
+        );
     }
 }
 

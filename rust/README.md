@@ -2230,11 +2230,12 @@ in a hash grid each step, so the cost grows linearly with the grain count.
 A grain keeps one tangential spring per partner, up to twelve partners as
 in the C++ solver; a step in which a grain touches more fails and leaves
 the state unchanged. A box away from the world origin is simulated
-relative to its centre, so f32 positions resolve the box size, not the
-distance from the origin. Boxes up to 2¹⁹ diameters per axis are accepted, but
-that limit only keeps the broadphase complete: an f32 position resolves
-2⁻²⁴ of the half-width, so force accuracy falls as the box grows, and the
-integer subdomain positions of the C++ solver are not ported. With
+relative to its centre. A grain position is an integer cell of the hash grid
+and an f32 offset inside it, as the C++ solver keeps integer positions inside
+subdomains, so contacts between grains and with the box faces keep the
+resolution of one cell in boxes up to 2²³ cells wide. Curved boundaries,
+planes, spheres and meshes see an f32 position in the frame of the box
+centre. With
 multi-step friction both copies of the shear history must fit in 64 MiB,
 which by the row size allows about 116,000 grains without boundaries.
 

@@ -28,14 +28,16 @@ use std::{array::from_fn, collections::BTreeMap, fmt};
 pub const MAX_STEPS: usize = 4096;
 
 // Sizes in f32 elements. Match the structures at the top of dem.wgsl.
-const PARTICLE: usize = 20;
+const PARTICLE: usize = 24;
 const SPHERE: usize = 20;
 const BOUNDARIES: usize = 36;
 const BOUNDARY: usize = 8;
 const MESH_COUNTS: usize = BOUNDARIES + 64 * BOUNDARY;
 const MESHES: usize = MESH_COUNTS + 4;
 const MESH: usize = 16;
-const PARAMETERS: usize = MESHES + 64 * MESH;
+// The corners of the box as cells and offsets, after the meshes.
+const CORNERS: usize = MESHES + 64 * MESH;
+const PARAMETERS: usize = CORNERS + 16;
 
 // Contact tests in one submission. The operating system resets a GPU that
 // works on a submission for some seconds.
@@ -44,7 +46,8 @@ const TESTS: usize = 1 << 27;
 // ChDemDefines.h. Each grain has one shear slot per partner.
 pub const MAX_PARTNERS: usize = 12;
 // Candidates per grain in the 27 cells of the broadphase, for the chunk size.
-const CANDIDATES: usize = 128;
+// A cell spans up to two diameters, which holds up to 11 packed grains.
+const CANDIDATES: usize = 512;
 // A partner index plus one is stored in an f32.
 const MAX_GRAINS: usize = 1 << 24;
 
@@ -164,6 +167,8 @@ pub struct Batch {
     cones: Vec<Cone>,
     time: f64,
     origin: Vec3,
+    // The device origin and the edge of a cell, for positions.
+    cells: (Vec3, f64),
 }
 
 impl Setup {
@@ -255,6 +260,7 @@ impl Batch {
             cones: dem.cones.clone(),
             time,
             origin: dem.device_origin().ok_or(DeviceError::Range("box"))?,
+            cells: dem.cell_frame().ok_or(DeviceError::Range("box"))?,
         };
         for _ in 0..steps {
             batch.sample()?;
@@ -346,8 +352,9 @@ impl Batch {
         for (i, p) in grains.iter().enumerate() {
             // A fixed grain keeps its f64 inputs.
             if !dem.fixed[i] {
+                let (origin, edge) = self.cells;
                 dem.particles[i] = Particle {
-                    position: wide(p) + self.origin,
+                    position: origin + edge * wide(&p[20..]) + wide(p),
                     velocity: wide(&p[4..]),
                 };
                 dem.spins[i] = wide(&p[8..]);
@@ -452,6 +459,13 @@ impl Dem {
         vector(0.5 * self.min + 0.5 * self.max).map(|c| wide(&c))
     }
 
+    // The device origin and the edge of a broadphase cell.
+    fn cell_frame(&self) -> Option<(Vec3, f64)> {
+        let origin = self.device_origin()?;
+        let (low, high) = (vector(self.min - origin)?, vector(self.max - origin)?);
+        Some((origin, cell(narrow(self.radius)?, low, high)? as f64))
+    }
+
     fn coefficient(&self) -> f64 {
         self.materials
             .map_or_else(|| self.friction.map_or(0., |f| f.coefficient), |(_, mu)| mu)
@@ -498,19 +512,23 @@ impl Dem {
         Ok(data)
     }
 
-    // The f32 state came from the device, so this conversion is exact for
-    // every grain that moved there.
+    // A grain position is a cell of the broadphase and the offset from the
+    // lower corner of that cell, so that a pair separation and the gap to a
+    // box face lose no precision to the size of the box.
     fn pack_state(&self) -> Result<Vec<f32>, DeviceError> {
-        let origin = self.device_origin().ok_or(DeviceError::Range("box"))?;
+        let (origin, edge) = self.cell_frame().ok_or(DeviceError::Range("box"))?;
         let mut data = Vec::with_capacity(PARTICLE * self.particles.len());
         for (i, p) in self.particles.iter().enumerate() {
             let previous = self.previous.get(i).copied().unwrap_or_default();
+            let (offset, cell) =
+                split(p.position - origin, edge).ok_or(DeviceError::Range("particle"))?;
             for (v, w) in [
-                (p.position - origin, 0.),
+                (offset, 0.),
                 (p.velocity, f32::from(self.fixed[i])),
                 (self.spins[i], 0.),
                 (previous.linear, 0.),
                 (previous.angular, 0.),
+                (cell, 0.),
             ] {
                 let [x, y, z] = vector(v).ok_or(DeviceError::Range("particle"))?;
                 data.extend([x, y, z, w]);
@@ -629,7 +647,15 @@ impl Dem {
         data[MESH_COUNTS] = self.meshes.len() as f32;
         data[MESH_COUNTS + 1] = faces as f32;
         data[MESH_COUNTS + 2] = mesh_rolling;
-        data[MESH_COUNTS + 3] = cell(radius, low, high).ok_or(DeviceError::Range("box"))?;
+        let edge = cell(radius, low, high).ok_or(DeviceError::Range("box"))?;
+        data[MESH_COUNTS + 3] = edge;
+        let corner = |v: Vec3| split(v - origin, edge as f64);
+        let (lower, upper) = (corner(self.min), corner(self.max));
+        let (lower, upper) = lower.zip(upper).ok_or(DeviceError::Range("box"))?;
+        for (k, v) in [lower.1, lower.0, upper.1, upper.0].into_iter().enumerate() {
+            let at = CORNERS + 4 * k;
+            data[at..at + 3].copy_from_slice(&vector(v).ok_or(DeviceError::Range("box"))?);
+        }
         Ok(data)
     }
 
@@ -717,26 +743,38 @@ impl Dem {
     }
 }
 
-// Edge of a broadphase cell. Two touching grains differ by less than one
-// diameter d along each axis. The cell index floor((x - lower) / h) of an
-// index near n carries an error of about 3 f32 ulp of n from the subtraction
-// and the division (WGSL allows 2.5 ulp for a division), so the difference of
-// two indices errs by up to x = 6 n 2^-23. With h = d (1 + m), touching grains
-// differ by less than 1 / (1 + m) cells, and stay in adjacent cells while
-// 1 / (1 + m) + x <= 1, that is m >= x / (1 - x). The margin doubles that
-// bound and has a floor of 1e-3. Boxes wider than 2^19 diameters are rejected:
-// there x = 0.375 and the cell already spans 2.2 diameters.
+// Edge of a broadphase cell: the smallest power of two of at least 1.001
+// diameters. Two touching grains differ by less than one diameter d along
+// each axis. A grain stores its cell index exactly and an offset in [0, h) up
+// to the rounding of one f32 subtraction, so touching grains lie in the same
+// or adjacent cells. A power of two makes the product of a cell index and
+// the edge exact. The cell index is an f32 integer, exact below 2^24; boxes
+// wider than 2^23 cells are rejected, which leaves room for grains that
+// leave the box.
 fn cell(radius: f32, low: [f32; 3], high: [f32; 3]) -> Option<f32> {
-    let diameter = 2. * radius as f64;
+    let least = 2. * radius as f64 * (1. + 1e-3);
+    let edge = 2f64.powi(least.log2().ceil() as i32);
     let span = (0..3)
-        .map(|k| high[k] as f64 - low[k] as f64)
+        .map(|k| (high[k] as f64).abs().max((low[k] as f64).abs()))
         .fold(0., f64::max);
-    let cells = span / diameter;
-    if cells.is_nan() || cells > (1 << 19) as f64 {
+    let cells = span / edge;
+    if !least.is_finite() || cells.is_nan() || cells > (1 << 23) as f64 {
         return None;
     }
-    let x = 6. * cells / (1 << 23) as f64;
-    positive(diameter * (1. + (2. * x / (1. - x)).max(1e-3)))
+    positive(if edge < least { 2. * edge } else { edge })
+}
+
+// A position relative to the device origin as the offset from the lower
+// corner of its cell and the integer cell index, both in f32.
+fn split(position: Vec3, edge: f64) -> Option<(Vec3, Vec3)> {
+    let cell = Vec3::new(
+        (position.x / edge).floor(),
+        (position.y / edge).floor(),
+        (position.z / edge).floor(),
+    );
+    let limit = (1 << 24) as f64;
+    let exact = (0..3).all(|k| cell[k].abs() < limit);
+    exact.then(|| (position - edge * cell, cell))
 }
 
 fn narrow(value: f64) -> Option<f32> {
@@ -915,16 +953,21 @@ mod tests {
     }
 
     #[test]
-    fn broadphase_cells_grow_with_the_box_and_have_a_limit() {
+    fn broadphase_cells_are_powers_of_two_and_have_a_limit() {
         let low = [0f32; 3];
         let size = |span: f32| cell(0.5, low, [span, 1., 1.]);
-        assert_eq!(size(10.), Some((1. + 1e-3) as f32));
-        // At 2^19 diameters the margin is 1.2 diameters.
-        let wide = size((1 << 19) as f32).unwrap();
-        assert!((wide - 2.2).abs() < 1e-6, "{wide}");
-        assert!(size(10.).unwrap() < size(1e5).unwrap());
-        assert_eq!(size((1 << 19) as f32 + 64.), None);
+        assert_eq!(size(10.), Some(2.));
+        assert_eq!(cell(0.4995, low, [1.; 3]), Some(1.));
+        assert_eq!(cell(0.4996, low, [1.; 3]), Some(2.));
+        assert_eq!(size(1e6), size(10.));
+        assert!(size((1 << 24) as f32).is_some());
+        assert_eq!(size((1 << 25) as f32), None);
         assert_eq!(size(f32::INFINITY), None);
+        // An offset stays below one edge and the cell index is exact.
+        let (offset, index) = split(Vec3::new(65536.3, 0.2, -0.2), 2.).unwrap();
+        assert_eq!(index, Vec3::new(32768., 0., -1.));
+        assert!((0..3).all(|k| (0. ..2.).contains(&offset[k])));
+        assert_eq!(split(Vec3::new(1e30, 0., 0.), 1.), None);
     }
 
     #[test]
