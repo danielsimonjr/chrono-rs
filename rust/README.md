@@ -1495,8 +1495,15 @@ console.log(state.thrusts, state.altitude, state.chassis.position);
   given motor speeds without a step.
 - The air density stays at 1.225 kg/m^3 as in the C++. Temperature and
   pressure follow the altitude.
-- The replay against the C++ covers the assembly and the laws. The stepped
-  motion is listed in the [inventory](PARITY.md#simulation-modules-and-models).
+- The propeller motors are `ChLinkMotorRotationSpeed` joints
+  (`Joint::rotation_speed`): the mate rows and the rotation rows on a frame
+  that turns back by the integrated motor angle, so angle drift is corrected
+  as in the C++.
+- The C++ never attaches the drag force to the chassis (`Copter.h:258-261`),
+  so its drag is reported and does not act. Here it acts unless
+  `compiledQuirks: true` (`set_compiled_quirks(true)` in Rust).
+- The replay against the C++ covers the assembly, the laws and 240 stepped
+  steps of the motor speeds and the chassis motion with the compiled quirk.
 
 Native Rust provides `robot::copter::Copter`.
 
@@ -2636,8 +2643,10 @@ Expanded bounds can overlap even when the surfaces are separated. Use
 stops the scan and the return count includes that pair.
 Use `world.registerAddProximityCallback((a, b) => ...)` for ordered
 notifications on every successful update. Fresh queries do not notify.
-Pass `null` to unregister. `world.clearProximities()` and checkpoint
-restore discard report history. Restore also clears callbacks.
+Pass `null` to unregister. `world.clearProximities()` discards report
+history. A checkpoint keeps the report, its tree and the pending filter
+edits, so a restored world refuses the same edits as the live one
+([test](tests/proximity_checkpoint.rs)). Restore clears callbacks.
 Use `setCollisionFilter` to preserve filter edit order. Direct edits in
 Rust are reconciled in body order. Normal stepping does not sample this
 independent tree.
@@ -9535,6 +9544,31 @@ sets it, so the compiled link pulls the tangent points together at the recovery 
 length, as documented. The [replay](tests/joint_lock_pulley.rs) compares it with a C++ link that restores
 the length in `UpdateTime`. A step fails when the shafts are closer than the radius difference. The enforce-phase
 option is not supported (`Joint::pulley`).
+
+### Rotation speed motor
+
+`world.addRotationSpeedMotor(rotor, stator, frame, {speed, offset})` follows `ChLinkMotorRotationSpeed` with its
+default angle drift avoidance (`Joint::rotation_speed` in Rust). The frame is a world pose with Z along the axis. The
+motor holds the mate rows and three rotation rows on a frame that turns back by the integrated angle plus the offset,
+so the rotor is held at the angle that the speed integrates and a drift is removed at the recovery speed (0.6 rad/s by
+default). `setRotationSpeed(motor, speed)` changes the speed from the next step and `rotationSpeedRate(motor)` is
+`GetMotorAngleDt`. The [replay](tests/motor_rotation_speed.rs) covers a fixed and a free stator, an offset at the clamp
+and a speed reversal; the Little_Hexy copter uses the same joint. Drift avoidance off is not ported.
+
+### Gear link
+
+`world.addLockGear(a, b, {shaftA, shaftB, ratio, pressureAngle, helixAngle, epicyclic, enforcePhase, phase,
+automaticPhase})` follows `ChLinkLockGear` (`Joint::lock_gear` in Rust). Each shaft is a world pose
+with Z along the shaft. One row holds the tangential speeds of the two pitch circles equal at the contact point, so
+`w2 = -ratio w1` (`+ratio w1` with internal teeth); crossed shafts make bevel gears. As in the C++, the markers are
+placed again at the end of each step and stay rigid on their bodies in between: the update counts the total rotations,
+sets the radii from the shaft distance, turns the marker axes by the helix angle and by the pressure angle on the flank
+that the reaction of the step before loaded, rotates marker 1 to restore the phase (by at most 45 degrees per update),
+and moves shaft 1 along its axis onto the plane of the contact point. `world.gearReport(gear)` returns the rotations,
+radii, markers, marker axis and shaft 1 of the last update. Bevel gears settle after one shift when their shaft axes
+point away from the common apex; with both axes toward the apex the radii are negative and shaft 1 moves back and
+forth at every step, in the C++ as here. An internal gear of ratio one has no radius and is rejected. The compliant
+teeth are not ported. The [replay](tests/joint_lock_gear.rs) covers ten scenes of 80 steps.
 
 ### Revolute-translational joint
 

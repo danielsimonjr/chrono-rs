@@ -3229,6 +3229,45 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...vector(pointB), ...vector(axisB), radiusA, radiusB));
             return wasm.joint_count() - 1;
         },
+        // ChLinkMotorRotationSpeed with angle drift avoidance: frame is a world pose {position, rotation: [w, x, y, z]}
+        // with Z along the axis; speed in rad/s, offset (SetAngleOffset) in radians.
+        addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, ...unknown } = {}) {
+            check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) &&
+                frame?.rotation?.length === 4);
+            check(wasm.rotation_speed_joint(id(rotor), id(stator), ...vector(frame.position), ...frame.rotation,
+                speed, offset));
+            return wasm.joint_count() - 1;
+        },
+        setRotationSpeed(handle, speed) {
+            check(wasm.set_rotation_speed(index(handle, wasm.joint_count()), speed));
+        },
+        // GetMotorAngleDt in rad/s.
+        rotationSpeedRate(handle) {
+            const rate = wasm.rotation_speed_rate(index(handle, wasm.joint_count()));
+            check(Number.isFinite(rate));
+            return rate;
+        },
+        // ChLinkLockGear. Each shaft is a world pose {position, rotation: [w, x, y, z]} with Z along the shaft. ratio is
+        // |w2 / w1|; angles in radians.
+        addLockGear(a, b, { shaftA, shaftB, ratio, pressureAngle = 0, helixAngle = 0, epicyclic = false,
+            enforcePhase = false, phase = 0, automaticPhase = false, ...unknown }) {
+            const flags = [epicyclic, enforcePhase, automaticPhase];
+            check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean") &&
+                [ratio, pressureAngle, helixAngle, phase].every(Number.isFinite) &&
+                shaftA?.rotation?.length === 4 && shaftB?.rotation?.length === 4);
+            check(wasm.lock_gear_joint(id(a), id(b), ...vector(shaftA.position), ...shaftA.rotation,
+                ...vector(shaftB.position), ...shaftB.rotation, ratio, pressureAngle, helixAngle, phase,
+                flags.reduce((m, f, i) => m | (Number(f) << i), 0)));
+            return wasm.joint_count() - 1;
+        },
+        // The last update of a gear: total rotations a1, a2, radii, marker positions, marker 2 X axis, shaft 1 in A axes.
+        gearReport(handle) {
+            const count = wasm.gear_report(index(handle, wasm.joint_count()));
+            check(count === 17);
+            const r = Array.from(geometryResult(wasm, count));
+            return { rotations: r.slice(0, 2), radii: r.slice(2, 4), markers: [r.slice(4, 7), r.slice(7, 10)],
+                axis: r.slice(10, 13), shaftA: r.slice(13, 16), phase: r[16] };
+        },
         // ChLinkMotionImposed. Each frame is a world pose {position, rotation: [w, x, y, z]} on its
         // body. position and angles are three laws each (frame 2 axes, metres and radians), and
         // sequence is "euler-zxz", "cardan-zxy", "cardan-zyx" or "cardan-xyz" (the C++ default).
@@ -14418,12 +14457,13 @@ export async function createNumericalArm(source, frames) {
 }
 
 // Copter<nop>: a chassis with propellers on speed motors. Thrust and back torque follow
-// Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy.
+// Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy. The motors are
+// ChLinkMotorRotationSpeed joints that hold the integrated angle. With compiledQuirks the drag never acts, as compiled.
 export async function createCopter(source, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { model = "littleHexy", position = [0, 0, 0], gravity = -9.81, drag, air, ...unknown } = options;
+    const { model = "littleHexy", position = [0, 0, 0], gravity = -9.81, drag, air, compiledQuirks = false, ...unknown } = options;
     check(!Object.keys(unknown).length && (model === "littleHexy" || Object.prototype.toString.call(model) === "[object Object]") &&
-        Number.isFinite(gravity));
+        Number.isFinite(gravity) && typeof compiledQuirks === "boolean");
     const [x, y, z] = vector(position);
     const wasm = await instantiate(source);
     if (model === "littleHexy") {
@@ -14444,6 +14484,7 @@ export async function createCopter(source, options = {}) {
         const { initialAltitude = 0, groundTemperature = 298, temperature = 298, groundPressure = 101325 } = air ?? {};
         check(wasm.copter_air(coefficient, surface, initialAltitude, groundTemperature, temperature, groundPressure));
     }
+    check(wasm.copter_compiled_quirks(Number(compiledQuirks)));
     const control = (values, absolute) => {
         check(Array.isArray(values));
         writeVectors(wasm, wasm.mesh_values, values);
