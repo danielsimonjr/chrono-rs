@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class ChApi ChArchiveOutASCII	23	missing — no ASCII archive writer	missing	missing — The text prints C++ typeid names, which the JSON archive model does not carry.
+using ChArchiveOut::out	25	missing	missing	missing — not needed: C++ overload visibility
+ChArchiveOutASCII(std::ostream& stream_out)	27	missing — no ASCII archive writer	missing	missing — no ASCII archive writer
+~ChArchiveOutASCII()	29	missing	missing	missing — not needed: owned value
+SetSuppressNames(bool msu)	32	missing — no ASCII archive writer	missing	missing — no ASCII archive writer
+GetStream()	35	missing	missing	missing — not needed: writers return text
+indent()	37	missing — no ASCII archive writer	missing	missing — no ASCII archive writer
+out(ChNameValue<bool> bVal)	39	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<int> bVal)	40	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<double> bVal)	41	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<float> bVal)	42	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<unsigned int> bVal)	43	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<unsigned long> bVal)	44	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<unsigned long long> bVal)	45	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<ChEnumMapperBase> bVal)	46	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<char> bVal)	48	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out(ChNameValue<std::string> bVal)	49	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)	missing	missing — no ASCII archive writer; doubles would print with six digits (default ostream precision)
+out_array_pre(ChValue& bVal, size_t msize)	51	missing — no ASCII archive writer; container and object headers print typeid names	missing	missing — no ASCII archive writer; container and object headers print typeid names
+out_array_between(ChValue& bVal, size_t msize)	52	missing — no ASCII archive writer; container and object headers print typeid names	missing	missing — no ASCII archive writer; container and object headers print typeid names
+out_array_end(ChValue& bVal, size_t msize)	53	missing — no ASCII archive writer; container and object headers print typeid names	missing	missing — no ASCII archive writer; container and object headers print typeid names
+out(ChValue& bVal, bool tracked, size_t obj_ID)	56	missing — no ASCII archive writer; container and object headers print typeid names	missing	missing — no ASCII archive writer; container and object headers print typeid names
+out_ref(ChValue& bVal, bool already_inserted, size_t obj_ID, size_t ext_ID)	58	missing — no ASCII archive writer; container and object headers print typeid names	missing	missing — no ASCII archive writer; container and object headers print typeid names

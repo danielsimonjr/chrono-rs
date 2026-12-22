@@ -2559,6 +2559,31 @@ pub extern "C" fn mesh_read_bar(i: usize, j: usize) -> f64 {
     })
 }
 
+/// `ChElementBar` forces on nodes A and B (6 values) or, with `matrix`, the
+/// 6 x 6 matrix k K + r R + m M (36 values, row-major), written to DATA.
+/// Returns the count, zero for an invalid bar or factor.
+#[no_mangle]
+pub extern "C" fn mesh_bar_element(i: usize, matrix: bool, k: f64, r: f64, m: f64) -> usize {
+    let values = MESH.with_borrow(|mesh| {
+        if matrix {
+            if ![k, r, m].iter().all(|x| x.is_finite()) {
+                return None;
+            }
+            mesh.krm(i, k, r, m).ok().map(|h| h.as_flattened().to_vec())
+        } else {
+            let [a, b] = mesh.bar_forces(i).ok()?;
+            Some(vec![a.x, a.y, a.z, b.x, b.y, b.z])
+        }
+    });
+    let Some(values) = values else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        *data = values;
+        data.len()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn mesh_tetra(
     a: usize,

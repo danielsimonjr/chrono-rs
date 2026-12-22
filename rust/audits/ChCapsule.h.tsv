@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+class ChApi ChCapsule	27	rust/src/geometry/capsule.rs Capsule	solidProperties({type: "capsule"})	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Cylindrical length h plus two hemispheres.
+ChCapsule()	29	missing — Zero radius is rejected	missing — Zero radius is rejected	missing — The C++ default has no valid mass properties.
+ChCapsule(radius,height)	30	rust/src/geometry/capsule.rs Capsule::new	solidProperties radius + height	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Height zero is a sphere.
+ChCapsule(source)	31	rust/src/geometry/capsule.rs Capsule::Copy	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+~ChCapsule()	32	missing — Rust and JS lifetimes	missing — Rust and JS lifetimes	missing — Destructor plumbing; not needed.
+Clone	35	rust/src/geometry/capsule.rs Capsule::Clone	solidProperties	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetType	38	missing — Static type	missing — type string	missing — Not needed.
+GetVolume	41	rust/src/geometry/capsule.rs Capsule::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetGyration	44	rust/src/geometry/capsule.rs Capsule::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Keeps the C++ hemisphere coefficient 0.259 (exact 83/320).
+GetBoundingBox	47	rust/src/geometry/capsule.rs Capsule::bounds(Frame::IDENTITY)	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetBoundingSphereRadius	50	rust/src/geometry/capsule.rs Capsule::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+Barycenter	53	rust/src/geometry/capsule.rs Capsule::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — The local origin.
+Evaluate	56	missing — Upstream TODO returns zero	missing — Upstream TODO	missing — ChCapsule.h:57 is a TODO that returns VNULL.
+GetRadius	62	rust/src/geometry/capsule.rs Capsule::radius	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetHeight	65	rust/src/geometry/capsule.rs Capsule::height	solidProperties height	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+GetLength	68	rust/src/geometry/capsule.rs Capsule::length	missing — h + 2 r in JS	rust/tests/core_solids.rs
+ArchiveOut	71	missing — No capsule archive	missing — No capsule archive	missing — Rebuilt from radius and height.
+ArchiveIn	74	missing — No capsule archive	missing — No capsule archive	missing — Rebuilt from radius and height.
+CalcVolume	77	rust/src/geometry/capsule.rs Capsule::volume	solidProperties.volume	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcGyration	80	rust/src/geometry/capsule.rs Capsule::gyration	solidProperties.gyration	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingBox	83	rust/src/geometry/capsule.rs Capsule::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+CalcBoundingSphereRadius	86	rust/src/geometry/capsule.rs Capsule::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+r	88	rust/src/geometry/capsule.rs Capsule::radius	solidProperties radius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
+h	89	rust/src/geometry/capsule.rs Capsule::height	solidProperties height	rust/tests/core_solids.rs + rust/tests/core_solids.mjs

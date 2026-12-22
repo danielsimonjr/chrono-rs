@@ -51,7 +51,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the eighteen files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `ray-tracer.mjs` and `rays-shader.mjs` trace the rays of `raySensors`. `render.mjs` holds the [display scenes](#display-scenes). `render-gpu.mjs` draws them with the shaders of `render-shader.mjs` and `render-glsl.mjs`. `controls.mjs` holds their panels, keys and mouse input. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the twenty files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains, `sph-gpu.mjs` and `sph-shader.mjs` for SPH fluid rates and shifting, and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `ray-tracer.mjs` and `rays-shader.mjs` trace the rays of `raySensors`. `render.mjs` holds the [display scenes](#display-scenes). `render-gpu.mjs` draws them with the shaders of `render-shader.mjs` and `render-glsl.mjs`. `controls.mjs` holds their panels, keys and mouse input. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -159,12 +159,12 @@ The default contact model uses springs and dampers (10,000 N/m, 10 N s/m, no fri
 
 ```js
 world.setNsc({
-    friction: 0.5, restitution: 0, bounceThreshold: 0.1,
+    friction: 0.5, restitution: 0, bounceThreshold: 0.15,
     recovery: 0.2, maxRecoverySpeed: 0.6
 });
 ```
 
-- `setNsc()` uses the defaults above. They are a choice of this port. Chrono materials start with friction 0.6 and restitution 0.4, Chrono corrects the whole gap in one step (`recovery: 1`), and the minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source. Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
+- `setNsc()` uses the defaults above. They are a choice of this port. Chrono materials start with friction 0.6 and restitution 0.4, Chrono corrects the whole gap in one step (`recovery: 1`), and the minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source. The 0.15 m/s default is the value that `ChSystemNSC::SetMinBounceSpeed` documents. Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
 - These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a closing speed above the bounce threshold activates restitution. Recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance. The solver uses the larger of the bounce speed and the capped recovery speed. All speeds are in m/s.
 - Each active contact adds a normal impulse and two tangential components. Without cohesion the solver limits their combined tangential magnitude to the friction coefficient times the normal impulse. The default `"psor"` and `"bb"` modes both use projected Gauss–Seidel for steps with active NSC contacts. They use their respective joint solvers on other steps. The projected Gauss–Seidel solver targets a maximum projected velocity residual of 1e-9 and accepts up to 1e-7 after 4,096 sweeps. Larger residuals fail the step without committing changes.
 - Collision detection checks overlap at the beginning of a step. With zero envelopes the default solver requires overlap. Coupled NSC (`bb-contact`, `pjacobi`, `chrono-psor` and `apgd`) accepts exact sphere tangency against spheres, boxes and triangle meshes. Choose small steps to avoid missing fast impacts. Deep stacks and redundant constraints can converge slowly.
@@ -197,6 +197,7 @@ For scalar mesh contacts with `bb-contact`, `pjacobi`, `chrono-psor` or `apgd`, 
 | `MP01`–`MP04` | The complete sequence of nearby body pairs. Single triangles use `MP01` for moving–fixed pairs or `MP02` if two movers also form a pair. The largest mesh in the recorded pairs selects `MP03` for two faces or `MP04` for more. |
 | `MD01` | The order of body pairs with allocated contact manifolds. |
 | `MD02` or `MD03` | The order of individual manifolds across those pairs, including empty slots. `MD03` uses 64-bit child IDs when any dispatched pair contains a mesh with more than two faces. |
+| `RH01` | The live pair orders, child caches and fixed slots, written only when a body edit since the last step left entries that the sections above omit. It also keeps a committed tree that no longer fits the bodies, with its filters and queued filter edits: the next step reads them to find rebound bodies. The next step releases the stale entries in Bullet order, so the restored world steps exactly like the live one. |
 
 Two-body scalar mesh worlds now save the tree so adding a third body preserves collision order. Older readers that require three tree leaves cannot read these checkpoints. Older checkpoints remain readable, but pair order alone cannot recover earlier interleaving. Readers must support all sections present in a checkpoint. See the [comparison with fresh C++ worlds](PARITY.md#restarting-both-implementations-from-the-same-state).
 
@@ -1051,7 +1052,66 @@ ChUtilsInputOutput text: body checkpoints, `WriteMeshPovray` and
 script. These types return text and never write files or start processes.
 `cxx_text` prints reals as `ostream` and `std::to_chars` print them. In
 JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
-`writeGnuPlot`. ChOutputHDF5 needs the native HDF5 library and has no Rust port.
+`writeGnuPlot`.
+
+### HDF5 files without the HDF5 library
+
+`hdf5::File::parse` reads an HDF5 file held in memory: superblock versions 0 to 3,
+symbol-table groups and compact link messages, compact, contiguous and
+chunked datasets (version 1 B-tree, single-chunk, implicit and unpaged
+fixed-array indexes), the deflate and shuffle filters, integers and IEEE floats
+of either byte order, fixed and variable-length strings, compound types and
+attributes. Anything else, such as dense link storage (groups of more than 8
+links written with `libver` v108 or later), soft links or szip, is refused with
+`hdf5::Error::Unsupported` naming the structure. The bytes are untrusted: every
+offset and count is checked against the file length, decoded data is limited to
+16 MiB per data set (and to 2 Mi elements, so that the `f64` copy is
+bounded too), and loops in headers and B-trees are refused.
+
+`chrono_io::utils_hdf5` holds ChUtilsHDF5's `ReadDouble`, `ReadVector` and
+`ReadMatrix`. The C++ sizes its buffers from a two-element `dims` array, so a
+scalar or rank-1 dataset gives an empty result after a buffer overrun. Here such
+a dataset is a vector or a one-column matrix; `Quirks { compiled: true }` returns
+the empty C++ result. In JavaScript use `readHdf5(source, bytes, path, { kind })`.
+
+`hdf5::Writer` writes the files that libhdf5 1.10 writes by default: superblock
+0, symbol-table groups, contiguous datasets of doubles and of compound records,
+and double and variable-length string attributes. `chrono_io::output_ascii` and
+`chrono_io::output_hdf5` are ChOutputASCII and ChOutputHDF5 in `FRAMES` and
+`SERIES` mode. A `Components` record holds the values the C++ getters return,
+so any simulation can fill it. The text equals the C++ stream byte for byte;
+h5diff and h5py find the HDF5 files equal to those of the C++ library. C++
+writes every component set after the first into the first set's data set and
+writes four uninitialized padding bytes after each record identifier. Here each
+frame holds every set and the padding is zero; `compiled_quirks(true)` keeps the
+compiled data sets. A channel or component count that changes in `SERIES` mode
+is refused, where C++ aborts or reads past its buffers. Run
+`bash src/tests/rust/output-hdf5.sh BUILD OUT [RUST]`. In JavaScript use
+`createOutput(source, { format, mode })`, then `write` and `finish`.
+
+`exchange_output::AsciiOutput` writes the ChOutputASCII text of a sequence of
+frames. A `Components` value lists bodies, shafts, joints, couples, bushings,
+TSDAs, RSDAs, motors and FEA nodes as plain records, so any model of the port
+can fill it. `Mode::Frames` appends a block per frame. `Mode::Series` keeps
+buffers of the reference frame of each body (position, Cardan XYZ angles,
+velocities) and of the other items, and prints them when the writer is
+finished, as the C++ destructor does. A series frame with other item counts
+than the first, or a non-unit rotation, is rejected with the buffers
+unchanged. `output_from_program` reads a CSV list of item states, the layout
+of `tests/exchange-output-program.csv`. In JavaScript use `writeOutputAscii`.
+
+`exchange_povray::PovRay` writes the ChPovRay files: the main script, the
+ini file, the asset file with materials and shapes (spheres, ellipsoids,
+cylinders, boxes and triangle meshes), and for each frame the scene script,
+the particle data and the contacts. Items are plain records with ids that
+name the POV macros. The template text is copied as given, with assets
+embedded in each frame every frame defines the materials it uses, and every
+shape instance is placed at its own frame; set `compiled_quirks` to get the
+C++ files, where the template loses its white space, frames after the first
+call material macros they do not define, a shared shape keeps the frame of
+its first instance, the cylinder loses its position, the ellipsoid scales its
+centre and loses its rotation, and the mesh loses its frame. In
+JavaScript use `writePovRay(source, program)`.
 
 ### JSON motor archives
 
@@ -1335,12 +1395,49 @@ console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
   center of mass and world inertia. `links()` lists the 40 links with their
   world frames.
 - `step(dt)` advances the robot with a PSOR solver and returns the wheel and
-  chassis motion. The replay against the C++ covers the assembly. The stepped
-  motion keeps a small difference from the C++, listed in the
-  [inventory](PARITY.md#simulation-modules-and-models).
+  chassis motion. `setSolverSweeps(n)` sets the PSOR sweeps (2000 by
+  default). The rigid joints are redundant, so an unconverged iterate depends
+  on the row formulation: at 2000 sweeps the C++ itself moves by 5e-4 when
+  the sweeps rise. Both converge to one result: at 80000 sweeps 64 steps
+  match the C++ to 2.2e-11. The replay uses 20000 sweeps, 2.3e-9 from that
+  result.
 - Collision shapes are not modeled.
 
 Native Rust provides `robot::turtlebot::Turtlebot`.
+
+### Curiosity and Viper rovers
+
+`createCuriosity` and `createViper` build the rovers of `Curiosity` and
+`Viper`: the bodies with their mass properties, the links with their world
+frames, and the driver `Update` of the C++ classes. Mesh parts take their
+mass from the collision meshes at the part density, with the polynomial
+surface integrals of the C++ mesh class.
+
+```js
+import { createViper } from "./chrono.mjs";
+
+const rover = await createViper(source, { chassis, wheel, upperLeft, upperRight, lowerLeft, lowerRight, uprightLeft, uprightRight },
+    { position: [0, 0, 0.5], drive: "speed", ramp: 1, speed: Math.PI });
+rover.setSteering(0.2);
+const command = rover.update(0.5);
+console.log(command.drive[0], command.steer, rover.parts().length, rover.links().length);
+```
+
+- Each mesh option holds the text of a file in `data/robot/viper/col` or
+  `data/robot/curiosity/col`, at most 4 MiB in all. Curiosity reads only
+  the rocker, bogie and differential meshes; its chassis, uprights and
+  wheels have fixed masses.
+- `drive` is `"speed"` (a ramp to `speed` over `ramp` seconds), `"direct"`
+  (`setDriveSpeed`) or `"dcMotor"`, which returns a load for each drive shaft
+  from the shaft speeds passed to `update`.
+- `update(time)` returns each drive setpoint with its two backward
+  derivatives, the steering angles after the limit (85 degrees for
+  Curiosity, 30 for Viper), the Viper lift angles and the shaft loads.
+- Curiosity steers its back wheels through the bogie motors. The C++
+  `SetSteering(angle, C_LB)` writes past its four-element array instead.
+- Stepping, terrain contact and collision shapes are not modeled.
+
+Native Rust provides `robot::curiosity::Curiosity` and `robot::viper::Viper`.
 
 ### Copter
 
@@ -1893,6 +1990,58 @@ Spectra for the iteration; here a thick-restart Lanczos method with full
 reorthogonalization replaces it, so compare eigenvalues, residuals and
 subspaces, not iterates.
 
+### Generic eigenvalue problems
+
+`modal.genericModes({ size, a, b }, options)` finds the `numModes`
+(at most 100, for a size of at most 1000 in Wasm) eigenpairs of
+`A x = λ B x` closest to `shift` (`[re, im]`), as
+`ChGeneralizedEigenSolverKrylovSchur::Solve` does, or with
+`solver: "lanczos"` (symmetric `A`, semidefinite `B`, real shift) as
+`ChGeneralizedEigenSolverLanczos::Solve` does. Natively these are
+`KrylovSchurSolver::solve` and `LanczosSolver::solve`. Unknowns that `B`
+does not multiply have infinite eigenvalues and are left out, which caps
+the number of modes. `sort: false` keeps the order of the iteration
+(`SetSortRitzPairs`). Chrono starts the Krylov-Schur iteration from a
+`std::rand` vector, so eigenvectors agree up to a complex factor; a shift
+on an eigenvalue fails.
+
+### Component mode synthesis
+
+`reduceCms(source, model, options)` reduces a flexible part as
+`ChCmsAssembly::DoModalReduction` does and replays reduced states on it;
+natively `cms::CmsAssembly::reduce` (modes from `KrylovSchurSolver`) or
+`reduce_with_modes` (given modes). The model holds the full mass and
+stiffness matrices and the constraint Jacobian in the frame of the items
+(6 coordinates per item, boundary items first, at most 120 items and 720
+constraints in Wasm), the item positions and rotations and the floating
+frame F0. Options choose the Craig-Bampton or Herting basis, the static
+correction mode, the update of the internal nodes, automatic gravity and
+one of the damping models of `ChCmsDamping` (`none`, `rayleigh`,
+`factor-rmm`, `factor-rayleigh`, `reduction-r` with a full damping
+matrix, `custom`). Each state sets the reduced positions and velocities
+(boundary items, then modal coordinates) and the loads on the internal
+items; the result gives the floating frame and its residual, the local
+deformations, quadratic velocity terms, reduced forces, tangent matrices
+with corotation and gyroscopic terms, and the full state recovered from
+the reduced one. `compiledQuirks` rejects the damping inputs on which
+Chrono reads past its vectors; `reset(true)` keeps Chrono's
+`SetFullStateReset`, which does nothing in the reduced state.
+
+The floating frame comes from Chrono's Newton iteration, whose Jacobian
+takes the rigid-body modes of the boundary: it is exact at the root of a
+rigid motion and converges in a few increments even for a rotation of
+2.5 rad. Its full increments overshoot when the rotational block is
+nearly singular: for the clamped shell rotated by 0.3 rad in one step,
+compiled Chrono stops with a residual of 4.5e9 and keeps that frame. When
+Chrono's iteration does not converge, the port restarts from the frame of
+the last update with the exact Jacobian (the inverse right Jacobian of
+SO(3) at the elastic rotation) and halved increments, and reports a frame
+that still does not converge as an error. `compiledQuirks` keeps Chrono's
+iteration alone. A reduced beam moves in time as its full linear model
+(`reduced_beam_moves_as_the_full_model`): with all modes the node
+positions agree to 2.4e-7 of the elastic amplitude, with 6 modes to
+2.1e-4.
+
 ### Damped modes by Krylov-Schur
 
 `modal.dampedModes(system, options)` solves
@@ -2281,6 +2430,50 @@ contact witnesses and grain energy. For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
+### Granular simulation units
+
+`createDemUnits(source, options)` and `dem::units::SimulationUnits` derive
+the scaled units of the C++ granular solver: the mass, time and length of
+one simulation unit in user units, the step, radius, gravity and contact
+coefficients in those units, and the partition of the box into an even
+number of subdomains of about 3.5 diameters. `local(position)` returns the
+owner subdomain and the integer offset inside it, and the float position
+that C++ reads back. Zero gravity and positions outside the box are
+rejected. `compiledQuirks` takes the wall compliance of the material law
+from the Poisson ratio of the spheres, as the compiled base class does.
+The Hertz length unit takes a cube root of its own, within 0.6 ulp and
+with the same bits on every platform and in Wasm. The `cbrt` of a C library
+can differ from it in the last bit, so the units of such a build differ by
+a few ulp; integer positions and counts stay equal.
+`local(position).query` gives the coordinates that the C++ height queries
+compare. On a solver, `particleRange(axis)` and `countAtOrAbove(axis,
+value)` answer `GetMaxParticleZ` and `GetNumParticleAboveZ` along any axis,
+and `contactCount()` the touching grain pairs of the last step.
+
+### Granular solver on WebGPU
+
+The WebGPU backend of `createDem` and `chrono_gpu::dem::Dem` bin the grains
+in a hash grid each step, so the cost grows linearly with the grain count.
+A grain keeps one tangential spring per partner, up to twelve partners as
+in the C++ solver; a step in which a grain touches more fails and leaves
+the state unchanged. Fixed grains never separate, so at most 256 of them
+may share one cell, as the C++ solver bounds the spheres of one subdomain;
+with more, a step on the CPU fails with `Crowded` and the GPU refuses the
+scene. A box away from the world origin is simulated
+relative to its centre. A grain position is an integer cell of the hash grid
+and an f32 offset inside it, as the C++ solver keeps integer positions inside
+subdomains, so contacts between grains and with the box faces keep the
+resolution of one cell in boxes that reach up to 2²³ cells from the
+device origin. Curved boundaries,
+planes, spheres and meshes see an f32 position in the frame of the box
+centre. With
+multi-step friction both copies of the shear history must fit in 64 MiB,
+which by the row size allows about 116,000 grains without boundaries.
+Through WebAssembly one call moves at most 16 MiB (the shear history, a
+batch or a readback), so that the Wasm memory stays below 96 MiB: up to
+87,381 grains without boundaries, 58,254 with multi-step friction and
+13,797 with 64 planes. A larger scene is refused before anything is packed.
+
 ### Matrix diagnostics and settings
 
 `SystemDescriptor::diagnostic` produces Chrono-compatible text. In
@@ -2543,10 +2736,37 @@ In Rust, use the `filters`, `shock` and `vibration` modules. The C++
 classes divide 0 by 0 for the crest factor and severity when the start ramp
 holds the input at zero. The Rust logger returns 0 in that case.
 
+### Point samplers
+
+`sampling::grid`, `sampling::hcp` and `sampling::poisson` port ChGridSampler,
+ChHCPSampler and ChPDSampler for boxes, spheres and cylinders along X, Y or Z,
+with sizes measured from the center. The grid adjusts the spacing on each
+axis to reach both faces. The acceptance test uses the C++ fuzz and
+formulas, so the grid and HCP points equal the C++ points exactly. The
+Poisson sampler uses a local seeded generator, so its points differ from
+the C++ global engine. In JavaScript use `samplePoints(source, { sampler,
+center, volume, separation, seed })`; one call accepts at most 2²⁰ grid or
+HCP sites and 2¹⁶ Poisson cells in the bounding box.
+
+### Validating results against reference data
+
+`utils_validation` ports utils::ChValidation. `Data::parse` reads a data
+file (leading `#` comment lines, a header line, then space-separated rows)
+and `Data::from_columns` takes columns, time first. `Validation::compare`
+gives the L2, RMS and infinity norms of the differences of every column
+after time over the common rows; the time columns must agree to 1e-10 in
+the L2 norm. `Validation::of` gives the norms of the columns themselves, and
+`passes(kind, tolerance)` is ChValidation::Test. The sums of squares follow
+Eigen's SSE2 reduction order (`eigen_sum`), so the norms equal the C++ values
+bit for bit. Empty, ragged, non-finite or malformed tables are rejected. In
+JavaScript use `validateData(source, sim, reference)` with file text or
+column arrays.
+
 ### Steering controllers, speed controller and drivers
 
-These functions port `ChSteeringController.h`, `ChAdaptiveSpeedController.h`,
-`ChPathFollowerACCDriver.h`, `ChAIDriver.h` and `ChHumanDriver.h`. A frame
+These functions port `ChSteeringController.h`, `ChSpeedController.h`,
+`ChAdaptiveSpeedController.h`, `ChPathFollowerACCDriver.h`, `ChAIDriver.h`,
+`ChHumanDriver.h`, `ChDataDriver.h` and `ChVehiclePath.h`. A frame
 has a position, a rotation and, where the controller needs it, a velocity in
 world axes. Lengths are in metres, speeds in m/s, angles in radians and times
 in seconds. A nonfinite input or a nonpositive step raises a `RangeError` and
@@ -2560,6 +2780,32 @@ cases.
   steering. The options are `closed`, `rear`, `lookahead` and the gains and
   limits of the type. In Rust, use `PathSteeringXt`, `PathSteeringSr`,
   `PathSteeringStanley` and `PathSteeringPp` in `controller`.
+- `vehiclePath(source, kind, options)` builds the reference paths of
+  `ChVehiclePath.h` in the ISO world frame and returns the path API of
+  `parsePath`: `"straight"` (`start`, `end`, `intermediate` knots),
+  `"circle"` (`start`, `radius`, `run`, `left`, `turns`) and `"laneChange"`
+  (`start`, `ramp`, `width`, `length`, `run`, `left`). `toText()` gives the
+  text that `createPathSteering` reads. In Rust use `straight_line_path`,
+  `circle_path` and `double_lane_change_path` in `driver`. A line of zero
+  length is rejected (the C++ code divides by zero).
+- `createDataDriver(source, data, {automatic, sorted})` is `ChDataDriver`.
+  `data` is the text of a driver file or an array of `[time, steering,
+  throttle, braking, clutch]` rows. A file has four columns with an automatic
+  transmission and five otherwise. As in Chrono, the first line that does
+  not hold these numbers ends the read, the rows before it are kept, and the
+  values are not clamped. With `sorted` (default `true`, as in C++) the
+  entries keep their order; with `false` they are sorted by time, and equal
+  times keep their order (C++ `std::sort` does not keep it for more than 16
+  entries). `synchronize(time)` interpolates with the `std::lower_bound`
+  search and holds the end rows. At most 2^18 entries. In Rust use
+  `DataDriver::parse(text, automatic, sorted)` or
+  `DataDriver::from_entries(entries, sorted)`.
+- `createSpeedController(source, {gains})` is `ChSpeedControllerPID`.
+  `advance(frame, targetSpeed, time, step)` returns the unclamped output, the
+  forward speed, the error, its derivative and integral. With
+  `startDataCollection()` each advance appends the line of the C++ data file,
+  up to 2^17 lines, and `outputText()` returns that text. In Rust use `driver::SpeedController`;
+  the closed-loop, path-follower and AI drivers use it too.
 - `createAdaptiveSpeedController(source, {gains})` keeps a time gap to the
   vehicle ahead. `advance(frame, {targetSpeed, followingTime, minDistance,
   distance}, dt)` returns the unclamped output and the forward speed.
@@ -2821,6 +3067,8 @@ Joint geometry uses world coordinates at assembly. Each point or direction then 
 
 Use distinct bodies and nonzero directions. Universal joint axes must start perpendicular. For a revolute-spherical joint, the initial pivot-to-ball vector must be nonzero and perpendicular to the pivot axis. When A rotates, the Rust implementation differentiates the moving axis in the plane constraint. Its angular Jacobian differs from the expression in `ChLinkRevoluteSpherical.cpp`, so moving-base results can differ. All six joints support rigid checkpoints. Older readers cannot load the new joint tags.
 
+The screw follows ChLinkLockScrew, with B as the nut (ChLinkLock body 1) and A as the screw. The lead is `SetThread`: travel in metres per positive turn, negative for a left-hand thread. ChLinkLockScrew defaults to 0.05 m. Rust has no default and rejects zero, subnormal and nonfinite leads. In [joint-screw](PARITY.md) gravity drives a nut along four threads for 0.5 s each with `ChronoPsor`. The fourth nut starts 2 mrad off the thread, so the joint must correct the coupling error. Rust and Wasm match C++ to 1.25e-11.
+
 ### Particle emission
 
 Use `Emitter::from_families` or set `familyMode` to `"count"` or `"mass"`
@@ -3012,6 +3260,54 @@ Run these examples from the extracted package.
 - `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
 - `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
 
+### SCM on WebGPU (design note)
+
+Chrono's `SCMTerrainGpu.cpp` and `SCMTerrainRaycastGpu.cpp` move two loops of `SCMLoader` to CUDA or HIP. A WebGPU port in `rust/gpu` would keep their contracts and replace the device code with WGSL; nothing of it is implemented yet.
+
+- **Ray cast** (`ComputeRayCastGpu`, `scm_raycast_kernel`). Inputs: per-body local meshes (vertices, faces, collision margins), uploaded again only when the set of candidate bodies changes, and one rigid transform plus world AABB per body per step. One workgroup handles one ray: each node of the active domain casts a segment along the SCM normal, the threads of the workgroup stride over the faces of every body whose AABB the segment overlaps, and a workgroup reduction keeps the smallest hit fraction with its point, normal and body slot. The CUDA kernel uses 256 threads per ray (`kThreadsPerRay`); in WGSL this is a compute shader with `@workgroup_size(256)`, storage buffers for queries, vertices, faces, transforms and results, and `var<workgroup>` arrays for the reduction. Nodes outside every body's footprint in the SCM plane are culled on the host before upload, as the C++ does.
+- **Contact forces** (`ComputeContactForcesGpu`, `scm_compute_forces_kernel` and `scm_reduce_body_forces_kernel`). The host packs one record per hit node (levels, plastic sinkage, shear history, yield stress, normal and tangent, speeds, body slot); one invocation per record evaluates the Bekker, Mohr-Coulomb and Janosi law of `scm_compute_one`; a second pass sums force and torque per body. CUDA uses `atomicAdd` on doubles. WGSL has only 32-bit integer atomics, so the reduction must be a deterministic segmented sum: sort or bucket the records by body slot on the host, then reduce each segment in a workgroup. This also makes the sum independent of scheduling, which the atomic version is not.
+- **Precision.** WGSL has no `f64` in core WebGPU. The C++ already defaults to FP32 kernels (`raycast_fp64` is opt-in) and reports 0–0.12 % per-wheel force differences against its CPU reference. A WebGPU port would be FP32 throughout, with node levels kept relative to the SCM frame to limit cancellation, and the CPU path (`scm::Grid`) as the reference.
+- **Formulation.** The header of `SCMTerrainRaycastGpu.cpp` records that its formulation does not reproduce Bullet's hits (5.5 cm against 4.3 cm sinkage on the Viper demo), that its CPU reference of the same algorithm agrees with the kernels to 0.09 %, and that the collision margin accounts for only 4.7 mm of the gap. A WebGPU port should therefore port the Bullet-faithful triangle test of `geometry::ray` (margin-inflated triangles in single precision, as replayed by `mesh-ray` and `terrain-rigid`) rather than the CUDA test, so that the CPU and GPU paths agree.
+- **State.** Bulldozing, erosion and the visualization mesh stay on the CPU, as in Chrono: only the hit records and per-node updates cross the boundary each step.
+
+### Flat and rigid terrain patches
+
+`createRigidTerrain(source, {height, friction})` ports `FlatTerrain` and the patch queries of `RigidTerrain`. Without patches it is a plane at `height`; the defaults are RigidTerrain's miss values (height 0, float friction 0.8).
+
+```js
+const terrain = await createRigidTerrain(source);
+terrain.addBox({ position: [0, 0, 0] }, 20, 10, Math.fround(0.9));
+terrain.addMesh(objText, { position: [3, -2, 0.25], rotation: [0.98, 0, 0, 0.199] });
+terrain.addHeightMap(grayLevels, 64, { position: [40, 0, 0] }, { length: 30, width: 20, hMin: -0.5, hMax: 1.5 });
+const { hit, height, point, normal, friction } = terrain.query([12, 1, 5]);
+```
+
+- Each query returns `RigidTerrain::FindPoint` (`hit`) and `GetProperties`. The highest patch wins and the first wins a tie. Box patches intersect their top plane whatever the query height. Mesh and height-map patches cast a ray down from the query point through the same single-precision Bullet triangle test as Chrono, so a point below a mesh misses it.
+- `addMesh` reads Wavefront text in single precision, as Chrono's tinyobj loader does. The reader is more lenient than tinyobj: a face corner with an empty normal index, such as `f 1 2 3//` or line 101 of `test_terrain_irregular.obj`, makes `CreateFromWavefrontFile` fail, and `RigidTerrain::AddPatch` then dereferences the null mesh; the port loads the face. `addHeightMap` takes gray levels in reading order: a `Uint16Array` as STB returns them, or a `Uint8Array` whose level `g` reads as `257 g`.
+- `loadJSON(json, meshes)` replaces the patches with a RigidTerrain JSON description; `meshes` maps each `Mesh Filename` to its Wavefront text. Height-map files are read only by native `Terrain::from_rigid_json`, which takes the decoded gray levels from a callback.
+- A terrain holds at most 4096 patches and 524288 mesh triangles. One mesh or height-map patch holds at most 65536 vertices and triangles, as every collision mesh of the port: a height map has at most 182 × 182 levels.
+- Point-cloud patches, unconnected mesh soups, friction functors, visual assets and collision bodies are not ported.
+
+Native Rust provides `terrain::Terrain::{add_patch, add_mesh_patch, add_height_map_patch, from_rigid_json, find_point, query}`. `Terrain::sample(x, y)` probes mesh patches from above their highest vertex. `rust/tests/terrain_rigid.{rs,mjs}` replay `src/tests/rust/terrain-rigid.sh`.
+
+### Random road surfaces
+
+`createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Length and width are limited to 1000 m: the cosine synthesis grows as the square of the length (2·10⁸ terms at 1000 m). Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.
+
+```js
+const road = await createRandomSurfaceTerrain(source, { length: 120, width: 4 });
+road.initialize({ preset: "ISO8608_C_CORR", trackWidth: 1.6 });
+const { height, normal } = road.query(42.5, -0.8);
+console.log(road.summary().rms); // RMS of the node heights of both tracks, metres
+```
+
+- `initialize` takes `{preset}` (a `SurfaceType` name or index), `{unevenness, waviness}` (m³, clamped to classes A to H) or `{iri}` (mm/m), with optional `trackWidth` and `correlation`. Correlation applies to classes A to E.
+- `mesh()` returns the `GenerateMesh` vertices, normals and faces, and `curves()` the boundary knots of the LINES visualization.
+- `mesh()` vertices and `curves()` knots include the height offset; the left curve lies on the +Y edge, with one knot per node.
+- Each generation starts a new spectrum, and FLAT clears the RMS and IRI. `compiledQuirks: true` (or `setCompiledQuirks(true)`) reproduces the compiled class instead: spectral lines accumulate across generations, the correlated unevenness overload uses the previously stored unevenness and waviness, FLAT keeps the old statistics, and the mesh and curves drop the offset (the curves also swap sides and drop the end node). With compiled quirks a generation that would pass 32768 spectral lines or 10⁸ cosine terms (lines × nodes) is rejected, so repeated calls stay bounded.
+
+Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 40 terrains from `src/tests/rust/terrain-random-surface.sh`.
+
 ### Pac89, Pac02 and TMsimple tires
 
 The handling tires of Chrono mount on the same wheel and rigid terrain as the Fiala and TMeasy tires. The tire description is the text of a `Pac89Tire`, `Pac02Tire` or `TMsimpleTire` file. Its `Template` selects the model.
@@ -3040,6 +3336,45 @@ Native Rust provides `wheel::HandlingModel::from_json`, `System::add_handling_wh
 - Mounted tires keep their bristle history in checkpoints.
 
 `addRigidWheel(spindle, wheelJSON, tireJSON, { offset, mesh, compiledQuirks })` mounts a `RigidTire`. The tire has no force law: it adds its mass and inertia to the spindle and gives the spindle a cylinder, or the triangle mesh in `mesh` (Wavefront text) when the description has a `Contact Mesh` section. The solver of the world then makes the wheel load, and `wheelState` reports zero force. The spindle takes collision family 1 and the contact material of the tire. A spindle that already has a collision shape is rejected. In Rust use `RigidTire::from_json(text, mesh_loader)` and `System::add_rigid_wheel(spindle, spec, offset, tire, mesh)`. The cylinder centre is `offset` along the spindle Y axis. `compiledQuirks: true` places it along the spindle Z axis, as `ChRigidTire` does in the library as built. A mesh moves by `offset` along Y only when the offset exceeds 1 mm.
+
+### Vehicle model classes
+
+The tire classes of `chrono_models/vehicle` set their numbers in code, and the files of `data/vehicle` do not always hold the same numbers (`HMMWV_FialaTire` has a vertical damping of 75 N·s/m, `hmmwv/tire/HMMWV_FialaTire.json` 7500). `src/tests/rust/models-tires.sh` reads the parameters of each compiled class after `Initialize` and writes them in the JSON schema of its template. The table is `src/vehicle_models/tires.tsv`: HMMWV Fiala, TMeasy, TMsimple, Pac89, Pac02 and rigid, Sedan TMeasy, TMsimple, Pac02 and rigid, CityBus TMeasy, Pac02 and rigid.
+
+```js
+const models = await createVehicleModels(source);
+models.classes();                                 // [{ vehicle: "hmmwv", name: "HMMWV_FialaTire" }, ...]
+const tire = models.json("Sedan_TMeasyTire");     // for addWheel, fitTMeasy, addHandlingWheel or addRigidWheel
+const wheel = world.addHandlingWheel(spindle, rim, models.json("CityBus_Pac02Tire"),
+    { tir: models.tir("citybus/tire/CityBus_Pac02Tire.tir"), compiledQuirks: true });
+```
+
+In Rust, `vehicle_models::json(class)` returns the text for the existing readers (`FialaTire::from_json`, `TMeasyModel::from_json`, `TMsimpleTire::from_json`, `Pac89Tire::from_json`, `Pac02Tire::from_json_with` with `vehicle_models::tir`, `RigidTire::from_json`). The generator checks every description: the C++ template built from it gives the values of the class to 1.2e-14. `HMMWV_FialaTire` extrapolates its curve with twice the slope of the last segment, which the template cannot express; the description carries that slope as one more curve point 0.05 m past the table. `tests/models_tires.{rs,mjs}` replay the ten force-element tires on the sweep of `tire-handling-rig.h` (1730 rows), at depths past the curves and onto the bottoming springs (120 rows), and the Pac02 tires on the right side (519 rows). The largest difference is 8.4e-14, relative to the value or, for a force or a moment, to the wheel load. The Pac02 classes replay the library as built. The tests also compare the mass, inertia and size of all 13 mounted tires and the contact material of the rigid tires.
+
+Engines and gearboxes of the same three vehicles come from `src/tests/rust/models-powertrain.sh` into `src/vehicle_models/powertrain.tsv`, as `EngineSimpleMap` and `AutomaticTransmissionSimpleMap` descriptions for `ConfiguredPowertrain::from_json` and `createPowertrain`:
+
+```js
+const power = await createPowertrain(source, models.json("CityBus_EngineSimpleMap"),
+    models.json("CityBus_AutomaticTransmissionSimpleMap"));
+```
+
+The templates read speeds in RPM, so each knot and shift point passes through one RPM conversion; the C++ template built from a description gives the sweep of the classes to 1.2e-14. `tests/models_powertrain.{rs,mjs}` replay a `ChPowertrainAssembly` sweep with 70 automatic shifts, reverse, neutral and negative shaft speed (1068 rows, largest relative error 2.7e-14, gears exact), and 120 rows with the engine speed 1e-9 (relative) on each side of every shift point.
+
+`src/tests/rust/models-parts.sh` writes the chassis, wheel and simple brake classes of the three vehicles into `src/vehicle_models/parts.tsv` as `RigidChassis` (one component at the center of mass), `Wheel` and `BrakeSimple` descriptions for `ChassisSpec::from_json`, `WheelSpec::from_json`, `SimpleBrakeSpec::from_json`, `addChassis` and `addWheel`. `tests/models_parts.{rs,mjs}` compare the 90 values that the readers return with the public getters of the classes: they agree exactly.
+
+Twelve of the 28 descriptions hold the numbers of their file in `data/vehicle`: the three Pac02 tires, the HMMWV rigid tire, the CityBus transmission, the HMMWV and CityBus chassis, the HMMWV and Sedan wheels and the three brakes. The others differ or have no file: for example the Sedan chassis has 1515 kg in the class and 1550 kg in the file.
+
+The table has no suspension, steering or driveline. To build a vehicle, take these parts and the manifest from `data/vehicle` and give the class descriptions for the chassis, the wheels and the brakes. Then fit the tires:
+
+```js
+const car = system.addWheeledVehicle(manifest, { ...files,
+    "sedan/chassis/Sedan_Chassis.json": models.json("Sedan_Chassis"),
+    "sedan/wheel/Sedan_Wheel.json": models.json("Sedan_Wheel"),
+    "sedan/brake/Sedan_BrakeSimple.json": models.json("Sedan_BrakeSimple") });
+for (const wheel of car.wheels) system.world.fitTMeasy(wheel, models.json("Sedan_TMeasyTire"));
+```
+
+The descriptions leave out the contact shapes of the chassis, the `use_mesh` option of the rigid tires, the collision cylinder that `HMMWV_Wheel` adds for the rim, and the visualization meshes.
 
 ### Rigid suspensions and pivoting axles
 
@@ -3214,6 +3549,27 @@ Two rules of the C++ class limit its use:
 `trailer-assembly.sh` builds a `WheeledTrailer` from its data file (`ultra_tow/UT_Trailer.json` and `utv_trailer/UTV_Trailer.json`), attaches it to a fixed, tilted `HMMWV_Chassis` and compares the assembled bodies, joints and spring-dampers, then 160 steps of 1 ms with 0, 2000, -1000 and 3500 N at each spindle of the first axle. A second table replaces the hitch connector by a fifth wheel. `TrailerSpec` in `rust/src/wheeled/trailer.rs` reads the manifest from text and a map of part texts, mounts the rear chassis at the connector of the front chassis and assembles the axles; `addTrailer` exposes it through Wasm. The replays run in `axle_replay.rs` and `axle_replay.mjs`.
 
 The assembly agrees to 1e-15. Under load the hitch trailer differs from Chrono by 6.8e-9 m at the spindle, 1.2e-9 m and 5.0e-9 rad at the trailer chassis and 4.7e-7 m/s in velocity; the fifth wheel agrees to 6.2e-10 m and 6.7e-10 rad. A hub brake is a torque element in Rust and a link in Chrono, so the comparison counts it and skips its anchor. A rear chassis whose reference frame is rotated away from the front chassis is rejected.
+
+### Balancer subchassis
+
+`BalancerSpec` in `rust/src/wheeled/balancer.rs` is `ChBalancer` read from a
+`Balancer` file: two walking beams hinged to the chassis, with a pitch stop.
+`placeBalancer(source, chassisJson, balancerJson, {position, rotation, speed,
+location, compiledQuirks})` places it on a chassis and returns both beams with
+their hinge point and axis. `vehicle-balancer.sh` compares the placement on
+three chassis poses, at rest and moving, to 2.2e-15. The compiled class
+creates the beams at rest on a moving chassis and applies the chassis rotation
+twice to the hinge axis; `install` keeps the beams moving with the chassis and
+the hinge in chassis axes, and `install_with(..., true)` or `compiledQuirks`
+gives the compiled result. The stop is a maximum distance between beam and
+chassis anchors on a chord of the beam, where Chrono limits the hinge rotation.
+Both bound sin(pitch / 2), so the stop angle is the same: `vehicle-balancer-stop.sh`
+swings a beam into each stop on a fixed chassis and agrees to 7.1e-16 in the
+rotation and 1.4e-13 rad/s in the pitch rate. The rows differ in scale (the
+chord is `size.x` times sin(pitch / 2)), so the recovery speed clamp acts
+differently: a beam that starts 0.3 rad past a 0.14 rad stop returns at a
+pitch rate 0.35 rad/s lower than in Chrono. On a free chassis the impact
+differs by up to 1e-2 rad/s.
 
 ### Rack-and-pinion steering
 
@@ -3867,6 +4223,85 @@ In JavaScript call `world.trackRigData(text, posts, delay, times)` and
 `world.trackRigRoad(text, speed, delay, locations, times, options)`. The generator
 `src/tests/rust/track-rig.sh` runs the real classes on the rig files of the
 M113 and M113_RS vehicles.
+
+`TrackTestRig` is the layout and input stage of `ChTrackTestRig`. `new` places
+one post under each road wheel of a loaded track assembly, below the lowest wheel
+by the wheel radius (and the shoe height plus 0.2 m with a track), and gives the
+driver the post locations along X. `set_initial_ride_height`,
+`set_displacement_limit`, `set_displacement_delay` and `set_max_torque` follow
+the C++ setters. `advance` turns the driver inputs read before the driver's
+synchronization into the actuator setpoints, ramped to the ride-height offset
+during the delay, the inputs and the sprocket axle load. During the delay the
+throttle and displacement inputs are zero; the C++ code overwrites them with the
+driver values, which `compiled_quirks` keeps. The rig dynamics are not part of it.
+In JavaScript call `world.trackTestRig(json, parts, steps, options)`.
+`src/tests/rust/track-test-rig.sh` advances the real rig with its dynamics.
+
+`TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
+driver of the rig. `next_post` and `previous_post` cycle the active post;
+`increase_post`, `decrease_post`, `increase_throttle` and `decrease_throttle`
+move the active post or the throttle by one step (1/250 and 1/50 by default) and
+clamp it to [-1, 1]. The post count is a constructor argument and must be at least
+one: Chrono divides by an unset count in `NextPost` before `Initialize`. The info
+message names the active post; the C++ message always names post 0, which
+`compiled_quirks` keeps. In JavaScript call
+`world.trackRigInteractive(posts, delay, script, options)` with a list of
+`{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
+real class through the same script.
+
+### Tracked vehicle files
+
+`TrackedVehicleDescription::from_json` reads a Chrono `TrackedVehicle` file: the
+chassis file, the left and right track assembly files with the lateral offset of
+each assembly, and the driveline file. `load` reads every part through a file
+reader, as for a track assembly, and returns `TrackedVehicleParts` with the
+chassis, both assemblies and a `TrackDriveline` (`SimpleTrackDriveline` or
+`TrackDrivelineBDS`). `placed` gives the world positions of each sprocket gear and
+idler wheel for a chassis reference frame, as `TrackedVehicle::Initialize` places
+them. The ANCF band assembly is not read. In JavaScript call
+`world.trackedVehicle(json, parts, chassis)`. `src/tests/rust/track-vehicle.sh`
+loads the M113 files with the real file constructor.
+
+### Track contact managers
+
+`TrackContactManager` is `ChTrackContactManager`. It reads the contacts that a
+contact container reports, as `ReportedContact` values with body indices, points,
+contact plane axes, signed distance and the force and torque in the plane axes,
+and keeps those of the chassis, the sprockets, the idlers and one monitored shoe
+per side, selected by the `flag` bits. `process_vehicle` and `process_rig` take
+the time, the `TrackParts` body indices and the frame of each body; a rig clears
+the chassis flag and the flags of the other side. `in_contact`,
+`sprocket_resistive_torque` and the collected `rows` follow the C++ class: a
+contact with a positive distance or a zero force is ignored, the stored force and
+torque act on body B whether the part is body A or body B, and the wheel and
+roller flags select nothing. `sprocket_resistive_torque` is the torque on the
+sprocket: the force and torque change sign where the sprocket is body A. The C++
+code adds them unchanged, so its sum depends on the body order;
+`compiled_quirks` keeps it. A shoe index past the chain monitors no shoe, and a
+side without a sprocket has no torque; Chrono reads a null pointer in both cases.
+Monitored parts must be distinct bodies.
+
+`TrackCollisionManager` is the narrow-phase filter `ChTrackCollisionManager`: it
+keeps collisions of shoes with idlers, road wheels or the ground for a custom
+contact (the shoe always as body B) and lets lateral guide-pin collisions, with a
+normal component above 0.8 along the Y axis of the other body, through to the
+container. Implement `TrackCustomContact` (`ChTrackCustomContact`) for the forces;
+each force method receives the collision and the `ContactBody` states of its two
+bodies. `custom_contact_forces` gives the loads of `ApplyForces`: the opposite
+force on body A and the force on the shoe, with no load on a fixed ground.
+`step_with_custom_contact` advances a `physics::System` by one step with them, as
+`ChTrackedVehicle::EnableCustomContact` does: the kept collisions make no contact
+in the solver, and their forces act on both bodies at the collision points. It
+takes the part tag of each body. Collision detection runs once on a copy of the
+system and once in the step, and the registered collision callbacks of the system
+do not run in that step.
+
+In JavaScript call `world.trackContactManager(setup, steps)` and
+`world.trackCollisionManager(kinds, bodies, rounds, forceOf)`.
+`src/tests/rust/track-contact.sh` runs the real classes on the M113 single-pin
+vehicle of its JSON file and on three real `ChTrackTestRig` assemblies. Pass
+`compiledQuirks: true` in the setup for the sprocket torque of the C++ code. The
+system step has no JavaScript function.
 
 ### Wheel and track hub brakes
 
@@ -5585,7 +6020,61 @@ const mesh = hexa.mesh([0, 0, -9.81]);
 - `Mesh::solve_static_linear` is one linear step `K dx = F` at the current shape, as `DoStaticLinear`. `Mesh::step_chrono_implicit` is linearized implicit Euler. Both assemble sparse matrices and solve with Jacobi conjugate gradients.
 - A second call of `ComputeStiffnessMatrix` doubles the matrix in Chrono. The Rust element builds the matrix once in its constructor.
 - `ChHexahedronFace::ComputeNF` returns the face area as the Jacobian determinant of a rectangle, which is four times the true value for natural coordinates in [-1, 1], so a Chrono pressure load sums to four times the pressure times the area. `face` returns the correct load by default. `face(…, { chrono: true })` and Rust `Jacobian::Chrono` reproduce Chrono.
+- `createMesh` bars are `ChElementBar`: `mesh.bar(i)` gives lengths, strain, stress and force, `mesh.barForces(i)` the two nodal forces and `mesh.barMatrix(i, k, r, m)` the 6 x 6 matrix with geometric stiffness and lumped mass. Rust rejects the negative Rayleigh ratios that Chrono accepts.
 - `ancfMaterial` returns the 6 x 6 matrix of `ChMaterialHexaANCF`. `createSpring` wraps `ChElementSpring`. Its geometric stiffness divides by the rest length, as Chrono. Rust refuses a spring whose reference nodes coincide.
+
+### ANCF cable element
+
+`createCableElement` wraps one `ChElementCableANCF` with its
+`ChBeamSectionCableANCF`. Rust: `beam::ancf::CableElement` and
+`CableSection`; the chain integrator `createAncfCable` uses the same
+internals. Coordinates are `[positionA, slopeA, positionB, slopeB]`; units
+are metres, pascals, kg/m³ and seconds.
+
+```js
+const cable = await createCableElement(source);
+const e = cable.element(cable.section(0.02, { young: 2e8, density: 7800, alpha: 0.01 }), reference);
+const f = e.forces(q, v);                      // minus the force of the reference shape
+const h = e.krm(q, v, 1, 0.1, 0.01);            // forward differences, step 1e-8
+const { point, rotation, strain, curvature } = e.section(0.5, q, v);
+const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 2
+```
+
+- `alpha` is `SetAlphaDamp`; damping is active when `|alpha| > 1e-10`, so a negative value gives negative damping, as compiled.
+- `rayleighDamping` is stored but, as in Chrono, never used by the element.
+- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros and `EvaluateSectionForceTorque` is empty in Chrono; neither is ported.
+- The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
+
+### Corotational ten-node tetrahedron
+
+`createCorotationalTetra10` wraps `ChElementTetraCorot_10` with its
+`ChContinuumElastic` material. Rust: `tetra10::Corotational`. Nodes are the
+corners, then the edges 01, 12, 02, 03, 13, 23.
+
+```js
+const tetra = await createCorotationalTetra10(source);
+const e = tetra.element(reference, { young: 2e9, poisson: 0.3, density: 7800, rayleighBeta: 0.01 });
+const { rotation, forces, matrix } = e.state(positions, velocities, 1, 0.1, 0.01);
+const { strain, stress } = e.strain(positions, 0.25, 0.25, 0.25); // xx, yy, zz, xy, yz, xz
+```
+
+- The rotation is the polar factor of the corner gradient, negated for a reflection as in Chrono. Mass is lumped, `V rho / 10` per node.
+- Chrono's Jacobian writes `zeta - 1 / 4`, an integer division, and reads the current node positions. Straight elements are unaffected, but a curved element fails the patch test and `GetStrain` mixes the current shape with reference displacements. Chrono also types the Gauss points with eight digits. The default is the isoparametric element with exact points; `{ compiledQuirks: true }` reproduces the compiled class.
+
+### Polar decomposition
+
+`createPolarDecomposition` wraps `ChPolarDecomposition`, the scaled Newton
+iteration of Shoemake and Higham that the corotational tetrahedra use. Rust:
+`fea::polar::polar_decomposition`.
+
+```js
+const { decompose } = await createPolarDecomposition(source);
+const { q, s, det } = decompose([[1, 2, 0.5], [-0.3, 1.5, 0.2], [0.4, -0.7, 2]], { tolerance: 1e-12 });
+```
+
+- `q` is orthogonal with the sign of `det(M)`, so a reflection keeps `det(q) = -1`. `s = sym(q^T M)`.
+- `det` is the determinant of the last iterate before its update, as Chrono returns it, not exactly ±1.
+- `ChPolarDecomposition::Compute` drops its `tolerance` argument and always iterates to 1e-6. For a singular matrix it prints a warning and returns `Q = M`, `S = sym(M^T M)` and 0. Both are reproduced only with `compiledQuirks: true`; otherwise the tolerance is honored and a singular or non-finite matrix is rejected. The iteration stops after 100 steps.
 
 ### Reissner shell
 
@@ -5605,7 +6094,14 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 ```
 
 - `Elasticity` has the isotropic, orthotropic (with the isotropic special case) and generic laws. `Material`
-  adds the density and a stiffness-proportional Rayleigh coefficient. Plasticity is not ported.
+  adds the density and a stiffness-proportional Rayleigh coefficient.
+- Chrono's `ChPlasticityReissner` is abstract and has no concrete model. In Rust a model implements the
+  `shell_reissner::Plasticity` trait (`return_mapping`, and optionally `tangent` and `create_data`) and is passed to
+  `Material::stress_with` and `Material::stiffness_with` with the `InternalData` of the point; without a model or data
+  these give the elastic results, as `ChMaterialShellReissner` does. The default tangent is Chrono's forward
+  difference with the step 1e-6 (`finite_difference_tangent`). `ChElementShellReissner4` never passes internal data
+  to its layers, so the element itself stays elastic, in Chrono and here. No model crosses the Wasm boundary: the
+  Wasm replay applies the test model in JavaScript on the elastic stress of the Wasm material.
 - The isotropic law has two branches in Chrono, chosen by `z_inf == -z_sup`. They disagree by a factor 2 on
   the transverse-shear and drilling stiffness and by the sign of the Poisson coupling of the curvatures. Both
   are reproduced as compiled. Build layers with a bottom level of `-t/2` carefully: a rounding error flips the branch.
@@ -5740,6 +6236,29 @@ const e = hexa.element(reference, spec);                                        
 const { forces, stiffness, damping, eas } = e.state(coordinates, velocities);    // row-major 24 x 24 matrices, 9 parameters
 const mass = e.krm(0, 0, 1);                                                     // available before the first state
 const mesh = hexa.mesh([0, 0, -9.81]);                                           // nodes with 3 coordinates
+```
+
+`createAncfHexa3813x9` wraps `ChElementHexaANCF_3813_9`: the eight corners and a central node with the curvature vectors
+`rxx`, `ryy` and `rzz` (33 coordinates). `formulation` selects the Green-Lagrange strain (the default) or the Hencky
+(logarithmic) strain with J2, Drucker-Prager or Drucker-Prager-cap plasticity in principal stress space
+(`plasticity::hencky`). As in Chrono, every force evaluation performs the return mapping of each Gauss point from its
+stored state and stores the result, so a Newton iteration that evaluates forces several times in one step also advances
+the plastic state; a failed evaluation of an element leaves its state unchanged, and a failed step of the Wasm mesh
+restores the whole mesh. The native `Mesh` steps (`solve_static_linear`, `step_chrono_implicit`) do not: their force
+evaluation stores the plastic state before the assembly or the solve can fail. `plasticState`, `checkpoint` and `restore` read and
+write the plastic state (`SaveInternalState` / `LoadInternalState`); `mesh.addElement(nodes, spec, formulation)` takes the
+same formulation. The Jacobian uses the elastic material matrix, as the
+compiled C++ does. The Hencky branch measures strain from the box of the element dimensions, not from the reference
+coordinates, so a skewed or curved reference is already strained there.
+
+```js
+const brick = await createAncfHexa3813x9(source);
+const e = brick.element(reference, { lengthX: 0.2, lengthY: 0.2, lengthZ: 0.2, young: 2e8, poisson: 0.3, density: 7800 });
+e.formulation({ strain: "hencky", law: "j2", yieldStress: 4e5, hardeningSlope: 2e6 });
+const { forces, stiffness } = e.state(coordinates, velocities);   // updates the plastic state
+const { alpha, ccpInverse, branches } = e.plasticState();          // per Gauss point
+e.formulation({ law: "cap", yieldStress: 1e5, hardeningSlope: 1e6, iterations: 50, tolerance: 1e-8, friction: 30,
+                dilatancy: 20, cone: 2, capBeta: 1.2, table: { x: [0, 0.02, 0.1], y: [5e5, 8e5, 1.2e6] } });
 ```
 
 ### Heat flow and electrostatics
@@ -6010,7 +6529,7 @@ const [leftReal, rightReal] = model.expand(response.real);
 - Each part is a beam frame or tetrahedral mesh. List its local free coordinate indices in `boundary`. Match each to a global index in `connect`. Indices start at zero with no gaps globally. A global index may appear once per part. Shared indices enforce equality, so match the physical point, axis and units across parts.
 - Craig–Bampton reduction retains the boundary coordinates and `retain` fixed-interface vibration modes. Zero modes gives static Guyan condensation. Fixing the boundary must restrain every interior mechanism. Truncation can change the response to interior loads. Increase the retained count to check accuracy.
 - Each part before reduction and the final assembly support up to 256 coordinates apiece. Global vectors contain boundary coordinates by global index, then private modes in part order. `projectLoad([leftForce, rightForce])` converts full local load vectors to a global load, summing shared contributions. Apply a shared load once. `expand(globalVector)` returns one full free-coordinate vector per part.
-- The top-level `modes` count requests frequencies and mode shapes of the assembled system. The same Newmark, HHT and modal superposition API applies to these global coordinates. Rust callers can use `cms::Component`, `assembly::Assembly` and `harmonic::solve`.
+- The top-level `modes` count requests frequencies and mode shapes of the assembled system. The same Newmark, HHT and modal superposition API applies to these global coordinates. Rust callers can use `cms::Component`, `assembly::Assembly` and `harmonic::solve`; `cms::CmsAssembly` is the floating-frame reduction of `ChCmsAssembly`.
 
 ### Bond-based peridynamics
 
@@ -6155,7 +6674,7 @@ For a cloud with 0.1 m spacing, add the following option to `createPeridynamics`
 ```js
 const contact = {
     radius: 0.049, friction: 0.5, restitution: 0.8,
-    bounceThreshold: 0.1, recovery: 0.2, maxRecoverySpeed: 0.6,
+    bounceThreshold: 0.15, recovery: 0.2, maxRecoverySpeed: 0.6,
 };
 ```
 
@@ -6687,6 +7206,40 @@ const next = sph.crmStressStep(parameters, { dt: 1e-4, rateDiagonal, rateOffDiag
 The upstream code writes some constants as `float` literals in 64-bit code and takes two square roots with `sqrtf`.
 The port keeps those single-precision values. `effectiveViscosity` returns the capped value that the upstream
 comment describes. Pass `{ upstream: true }` for the larger-of-two value that the compiled function returns.
+The fluid (CFD) right-hand side has the same shape. `cfdRates(parameters, markers, { start, list })` runs
+CfdCalcRHS_D on every marker and returns the acceleration, density rate, free-surface flag, position divergence and
+the two time-step estimates. `viscosity` is `laminar` or `unilateral`; the upstream system rejects `bilateral` for
+CFD. With `consistentGradient` and `consistentLaplacian` both set, the corrected operators replace the pair rates
+where the stencil passes the upstream checks. `cfdCorrections` returns the matrices G and L (`null` for a marker
+without neighbors outside one coordinate plane, where the C++ gives NaN). As in the C++ code, both matrices pass through `float` before use, and a fluid marker
+without acceleration gets an infinite `accelerationStep`.
+`shiftingVelocities(parameters, markers, neighbors)` gives the shifting velocity of Calc_Shifting_D for `ppst`, `xsph`,
+`ppst_xsph`, `diffusion` and `diffusion_xsph`; the diffusion methods read each marker's `positionDivergence`. The
+compiled `diffusion_xsph` drops its XSPH term; the documented sum of both methods is the default and `compiledQuirks: true` gives the
+compiled result. `reinitializedDensities` gives the Shepard density that calcRho_kernel writes. Upstream the kernel
+only writes when its counter argument is zero, which the solver passes only if the re-initialisation interval is zero.
+`fluidUpdate(kernel, settings, markers)` runs the per-marker kernels of SphFluidDynamics.cu: `activity` (active domains
+and the zombie test outside the fluid box), `euler` and `midpoint` (position, velocity and density with the equation of
+state), `inlet` and `periodicX`, `periodicY`, `periodicZ`. As compiled, the inlet kernel zeroes the pressure of every
+marker with x above `-inletX`: `inletX` is a negative position in a box that is symmetric about x = 0. Upstream has no
+caller of the inlet kernel.
+
+On WebGPU, `gpuSph(sph, parameters, shiftingParameters, markers, neighbors, device)` from `sph-gpu.mjs` runs the
+same fluid rates and shifting in single precision (`sph-shader.mjs`, also the shader of `chrono_gpu::sph::Sph`):
+
+```js
+import { gpuSph } from "./sph-gpu.mjs";
+const gpu = await gpuSph(sph, parameters, { method: "ppst", d0: 0.02, dt: 1e-4 }, markers, { start, list });
+const rates = await gpu.rates();     // the form of cfdRates
+const shifts = await gpu.shifts();   // shifting with the divergence of the last rates, or shifts(divergences)
+gpu.dispose();
+```
+
+The Wasm module packs the buffers and checks the readback (`gpuPack`, `gpuRates`, `gpuShifts`). The consistent operators
+are not available on the GPU and are rejected. A rate is a sum of pair terms that cancel. The shader adds an error of
+some 10 roundings (6e-7) of the sum of their magnitudes. The rounding of the positions to f32 adds more when the state
+is large: a block of 20 spacings has errors of 5e-6 of its largest rate, 2e-5 of its largest acceleration step and 4e-5
+of its largest shift. Choose an origin near the markers.
 `boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
 extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
 velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes
@@ -7274,6 +7827,8 @@ const drumCount = drums.step(dt, [options], [false]);
 - `wheel::SlipRig` and `createSlipRig(source, tireJSON, { center, actuation: "linear", baseSpeed: 2.5, slip: 0.25, delay: 0.2, ramp: 0.5 })` support imposed motion at fixed height. Use m/s for linear actuation or rad/s for `"angular"`. Call `synchronize()` and `advance(dt)` on the JS rig to exchange contact loads and integrate work.
 - `synchrono::WheeledChannel` and `createWheeledChannel(source, { key: [0, 1], wheelCount: 4, heartbeat: 0.01 })` track one owner. Pass timestamped chassis and wheel frames to `synchronize` in order. This is an in-process vehicle replica.
 - `synchrono::messages` holds every SynMessage class: wheeled, tracked and copter states and descriptions, SCM terrain, SPAT, MAP with its approaches, the environment message and the simulation message. `encode_buffer` and `decode_buffer` write and read the size-prefixed buffer of SynFlatBuffersManager. The bytes equal the output of the C++ FlatBufferBuilder. In JS, `await createSynMessages(source)` gives `encode(messages)` and `decode(packet)` with plain objects as in `synchrono/messages_json.rs`. Decoding a top-level approach message fails, as the C++ factory does. A decoded tracked state carries `time`, which the C++ class drops.
+- `synchrono::lanes` holds SynControllerFunctions: `distance_to_line`, `is_inside_box`, `barycentric`, `is_inside_quad`, `approach_lane` and `map_lane` (UpdateInsideBoxFromApproachMessage and UpdateLaneInfoFromMAP, first match in message order), `lane_color` (GetLaneColorFromMessage) and `proximity_to_point_cloud`. Degenerate shapes and unmatched lanes give `None` where C++ gives NaN or RED. `LaneMatch::Documented` tests half the lane width, as `ApproachLane` documents; `LaneMatch::CompiledQuirks` tests the full width, as IsInsideBox compiles and the SynChrono demos expect. In JS, `await createSynLanes(source)` gives the same functions over plain MAP, SPAT or environment messages.
+- `synchrono::environment::EnvironmentAgent` is SynEnvironmentAgent: `add_lane` puts a lane in the MAP and its color in the SPAT with a schedule of durations in seconds (RED, GREEN, YELLOW, RED). `update_at(time)` changes each due lane once and measures the next change from that time, as the C++ class does, so a late update shifts the cycle. `set_color` changes a color without touching the schedules. `add_lane` refuses a lane that would take the MAP past `MAX_MAP_SLOTS` intersections and approaches, blank ones included. Its message encodes to the C++ bytes. In JS, `await createSynEnvironment(source)` gives `addLane`, `setKey`, `setColor`, `update`, `lanes`, `message` and `packet`.
 - `assets::BlenderExport` and `model.exportBlender(frames, { owners, up: "Y", startFrame: 0 })` produce shared meshes, materials and per-frame transforms. JS returns an array of `{ path, text }` records for the Chrono Blender add-on. Only run scripts generated from trusted input.
 
 ### Network groups, relay and ROS topics
@@ -7284,11 +7839,27 @@ The port replaces MPI, DDS and a ROS 2 installation with open web standards. The
 - A `net::Link` moves the frames of a node. `LocalHub` and `Runner` give in-process threads. `relay::WebSocketLink` connects through the relay. The WebSocket module (`net::websocket`) uses the standard library only (RFC 6455, SHA-1 and base64).
 - The relay is `cargo run --example net_relay -- --bind 127.0.0.1:8765 --origin https://page.example`. It binds to the loopback address unless `--bind` says otherwise. It limits message, queue, client and room sizes, drops a client that does not read reliable data, ends idle clients, refuses malformed frames and carries the WebRTC signalling. It has no authentication and no TLS: every native client that reaches the address can join a room, because `--origin` limits browsers only. Bind it to another address only on a trusted network or behind a proxy that adds both.
 - In JavaScript, `await createNetNode(source, { rank, founders })` gives the node. `chrono-net.mjs` holds the links: `createSabLink` (SharedArrayBuffer rings and Atomics, for cross-origin isolated Web Workers), `createPortLink` (postMessage, when the page is not isolated), `createWebSocketLink` (the relay) and `createWebRtcLink` (one reliable ordered data channel and one unordered channel without retransmits for each pair, the relay as signalling and as fallback). `new NetRunner(node, link)` moves frames and gives `allGather(payload)`, `barrier()` and `until(condition)`. No public STUN or TURN server is set by default: pass `iceServers` to use one.
-- The chrono_ros handlers are message builders with the ROS 2 field layout, encoded as CDR (`ros::ClockHandler`, `BodyHandler`, `TfHandler`, `SensorHandler` for accelerometer, gyroscope and magnetometer, `GpsHandler`, `CameraHandler`, `LidarHandler`, `RobotModelHandler`, `DriverInputsHandler`, `ViperHandler` and `ImuHandler`). A handler returns a `Publication` with topic, type name, `Qos` and CDR bytes, and `ros::publish(&mut node, &publication)` sends it. A reliable topic uses the ordered reliable channel and a best-effort topic uses the unordered channel. In JavaScript, `await createRosHandler(source, { kind: "clock", rate: 10, topic: "/clock" })` gives `advance(call, payload)` and `receive(bytes)`.
+- The chrono_ros handlers are message builders with the ROS 2 field layout, encoded as CDR (`ros::ClockHandler`, `BodyHandler`, `TfHandler`, `SensorHandler` for accelerometer, gyroscope and magnetometer, `GpsHandler`, `CameraHandler`, `LidarHandler`, `RobotModelHandler`, `DriverInputsHandler`, `ViperHandler` and `ImuHandler`). A handler returns a `Publication` with topic, type name, `Qos` and CDR bytes, and `ros::publish(&mut node, &publication)` sends it. A reliable topic uses the ordered reliable channel and a best-effort topic uses the unordered channel. In JavaScript, `await createRosHandler(source, { kind: "clock", rate: 10, topic: "/clock" })` gives `advance(call, payload)` and `receive(bytes)`. The schemas in `ros/interfaces.rs` match the public `.msg` files field for field: `DriverInputs` carries a header and a clutch, and the Viper command types are `ViperDriver` (at most four `ViperSteeringCommand`), `ViperMotorStallTorque` and `ViperMotorNoLoadSpeed`.
+- `synchrono::zombie::Zombie` is SynAgentFactory::CreateAgent with InitializeZombie and SynchronizeZombie for wheeled, tracked, copter, SCM and environment agents. Each `ZombieBody` names its meshes (file and stem), says whether they are turned 180 degrees (odd wheels), and holds the absolute reference and COM frames; vehicle chassis have the COM 0.2 m below the reference. Sprockets, idlers and road wheels pair left and right meshes from both ends of the list; the middle body of an odd list has no meshes (C++ leaves a null pointer). A state with more poses than bodies is refused. A set of zombies holds at most `MAX_ZOMBIE_BODIES` bodies and `MAX_ZOMBIE_MESH_BYTES` bytes of mesh names (`Zombie::create_within`, used by the manager and by `create(packet)`): a description that would pass them is refused before anything is allocated, because its 32-bit counts come from a peer. An SCM zombie keeps the level of every node it was sent. In JS, `await createSynZombies(source)` gives `create(packet)`, `synchronize(packet)` and `zombies()`.
+- `synchrono::agents` holds the owner side of the agents: `StateAgent` (wheeled, tracked or copter: a description and the state that `set_state` gives, which the C++ `Update` reads from the model) and `ScmTerrainAgent` (`record` the nodes that a terrain step changed; each message sends them once). `scm_parameters` gives the SCMParameters presets as a `soil::Soil`. Keep a handle with `Rc<RefCell<_>>`, which is an `Agent` too. Two- and three-node runs over threads (`NodeCommunicator`) and over Web Workers (`createNetNode`, `NetRunner.allGather`, `createSynZombies`) give the zombies of the C++ agent classes fed with the same packets.
+- `synchrono::gps` ports SynGPSTools: `GpsTools::to_cartesian` maps latitude and longitude (degrees) to x east and y north (metres) about an origin, with a terrain height function added to z; `curve_from_gps` and `curve_from_text` give the Bezier path through waypoints or of a two-, three- or nine-column file. A three- or nine-column file honours `closed`; `compiled_quirks` ignores it, as the C++ code does. JS: `createSynGps`.
+- `synchrono::multipath` ports ChMultiplePathSteeringController: a PID steering controller with one Bezier path tracker per lane (`change_path`, `add_path`) and one error state shared by the lanes. `reset` seeds every lane tracker; the compiled C++ reset dereferences a null path and crashes. JS: `createSynMultiPath`.
 - `synchrono::manager::SynChronoManager` follows SynChronoManager: `add_agent`, `initialize` (descriptions in, zombies out through `Zombie::create`), `synchronize` at the heartbeat, `quit_simulation`. A `Communicator` (the `NodeCommunicator` over a `net::Runner`, or your own) replaces SynMPICommunicator.
 - Native WebRTC lives in the separate crate `rust/net` (package `chrono_net`) so that `chrono_rs` keeps no third-party package.
 - `chrono_net::WebRtcLink` is the native `Link` over WebRTC data channels. It follows `createWebRtcLink`: the relay carries the signalling and the fallback, the lower rank offers, each pair has an ordered `reliable` and an unordered `besteffort` channel, and queues are bounded. It binds to loopback, offers host candidates only and uses no STUN server unless `stun_servers` names one. A native peer and a browser page can be members of one group. See [net/README.md](net/README.md).
 - A ROS 2 robot or a ROS 2 installation uses DDS. It needs a WebRTC peer on its side to exchange topics with this port.
+
+### Vehicle co-simulation without MPI
+
+`vehicle_cosim` ports the co-simulation nodes of `src/chrono_vehicle/cosim`: `ChVehicleCosimBaseNode`, the wheeled and tracked MBS nodes, the tire node with the bypass tire, the terrain node, the other node and the drawbar-pull rigs. Rank 0 is the MBS node, rank 1 the main terrain node and rank 2 + i tire i, as in Chrono.
+
+- A node (`WheeledMbsNode`, `TrackedMbsNode`, `TireNode`, `TerrainNode`, `OtherNode`) is a state machine. After `initialize`, `synchronize(step, time)` or `advance(dt)`, call `poll` until it returns `None`. `Op::Send` is a buffered send, `Op::Recv` waits for one message from a source with a tag, and `Op::AllGather` is the node-type census. Answer with `deliver`. Messages have the order, sizes, MPI datatypes and tags of the C++ ranks: tag 0 during initialization, the step number afterwards. A message with the wrong datatype or count is refused and its receive stays posted. An input that the C++ rank would abort on (a census without one MBS node, a MESH interface on a terrain without MESH support, a negative count) aborts the node: it refuses every later call, as after `MPI_Abort`.
+- The physics of a node sits behind a trait: `WheeledMbs`, `TrackedMbs`, `Tire` and `Terrain`. A model gives spindle or shoe states, takes forces and advances. `BypassTire` is the massless conduit of `ChVehicleCosimTireNodeBypass`. `CosimGeometry` encodes and decodes the contact geometry message by message (`SendGeometry`, `RecvGeometry`).
+- `vehicle_cosim::serial` runs all nodes in one loop. `run::threads` gives each node a thread linked by `net::LocalHub`. In JavaScript each Web Worker owns one replay node of a recorded run (the Wasm exports hold no other node model) and one `createNetNode`; `createCosimReplay(source, trace, rank)` gives `poll`, `deliver`, `deliverGathered` and the three phases. `rust/tests/vehicle_cosim.mjs` shows the worker loop: sends go out with `send`, receives match the oldest message with the wanted source and tag, and the census is an `allGather`.
+- `DbpRig` and `createDbpRig(source, { type: "slip", actuation: "SET_ANG_VEL", baseVel, slip })` hold the rig logic: imposed speeds, motor functions, slip, and running means of slip and drawbar pull. The MBS model supplies the carrier speed and the drawbar pull at each step. `raw_dbp` gives the pull of the imposed-angular-speed rig. A filter window below half a step or above 2^20 steps (`MAX_FILTER_SAMPLES`) and an imposed carrier speed with slip 1 are refused. `compiled_quirks` reproduces the C++, which starts the force ramp at 0.2 + 0.5 s whatever the ramping intervals.
+- `RigidMeshTire::from_json(json, obj)` is the tire of `ChVehicleCosimTireNodeRigid`: its contact mesh, normals and material go to the terrain as Chrono sends them. `TireType::from_spec` reads the type of a tire file.
+- `replay::rig_replay` builds the three nodes of a recorded single-wheel run from the trace of `src/tests/rust/vehicle-cosim.sh`. That script runs the real rig, rigid tire and rigid or SCM terrain nodes as three MPI ranks, and the rig with the bypass tire node on rigid terrain, and records every MPI call. `replay::ReplayTire` selects the rigid or bypass tire, and an extra rank of the trace replays as `OtherNode` (`RigReplayNode::other`). The replay takes the rig motion and the terrain forces from the trace; the messages, the tire node and the rig filters are computed.
+- The C++ rigid tire node reports a tire mass of 0 kg, because the co-simulation never initializes the tire's `ChPart` mass. The rigid and SCM terrain nodes send a path of three points along the patch length of the specification file, which `SetDimensions` does not change. Both behaviours appear in the traces.
 
 ### ROS 2 IMU messages
 
@@ -7384,13 +7955,16 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 
 ### Model import and geometry
 
-- `opensim::Model::parse(xml)` and `await parseOpenSim(source, xml)` read parent-first OpenSim 30000 rigid trees in metres and newtons. The JS result includes `bodies`, `joints`, `gravity`, `ignoredCoordinateActuators` and a `world`. Pin, ball, universal and weld joints support initial offsets with zero initial speed. Moving bodies need diagonal positive inertia. Forces, active controls and additional constraints are outside this subset.
-- `step::parse(text)` and `await parseStep(source, text)` read bounded ASCII STEP files with rigid mapped occurrences. Each record gives the product path, parent index, world placement, volume in m³ and world center in metres. Assembly volumes sum the descendants, including repeated instances. Supported solids have planar line or circular edges, cylindrical sectors and full conical or toroidal bands. Unsupported geometry fails the import. This reader has no CAD kernel or tessellator.
+- `opensim::Model::parse(xml)` and `await parseOpenSim(source, xml)` read parent-first OpenSim 30000 rigid trees in metres and newtons. The JS result includes `bodies`, `joints`, `gravity`, `ignoredCoordinateActuators` and a `world`. Pin, ball, universal and weld joints support initial offsets with zero initial speed. Moving bodies need diagonal positive inertia. `PointActuator` and `TorqueActuator` records become `actuators`; `Model::apply_actuators(world, excitations)` and `applyActuators(excitations, { compiledQuirks })` load them for the next step, one modulation per actuator. Without `compiledQuirks` a local point is in the body reference frame and a local axis in body A axes, as OpenSim documents. Active controls and additional constraints are outside this subset.
+- `step::parse(text)` and `await parseStep(source, text)` read bounded ASCII STEP files with rigid mapped occurrences. Each record gives the product path, parent index, world placement, volume in m³ and world center in metres. Assembly volumes sum the descendants, including repeated instances. Faces with planar line or circular edges, cylindrical sectors and full conical or toroidal bands are integrated in closed form. Every other face is integrated by Green's theorem in its parameter plane with Gauss rules (exact in V on polynomial patches); forced through this path, the analytic faces of the robot reproduce the closed forms within 1e-13 relative: rational and polynomial B-spline curves and surfaces, ellipses, spheres, tori, linear extrusions and surfaces of revolution, with seams, poles and collapsed spline sides. A BREP_WITH_VOIDS removes its cavities. Files up to 16 MiB, 200,000 entities and one million values are accepted, with 40 million weighted surface evaluations and vertices at most 3e-5 m off their curves; one call stays below 96 MiB of Wasm memory. The robot of demo_CAS_robot (7.8 MB, 2,310 faces) takes about 5 s natively and 8 s in Wasm. Unsupported geometry fails the import. On that robot OCCT's own BRepGProp rules disagree with each other by up to 3.5e-4 in volume and 8e-5 in inertia, so [cascade_mass.rs](tests/cascade_mass.rs) bounds each value by that spread.
+- `step::find_named(shapes, pattern, to_root, compiled_quirks)` and `await findStepShapes(source, text, pattern, options)` follow ChCascadeDoc::GetNamedShape on the `parseStep` list: `/` separates assembly levels, `*` and `?` are wildcards and `#n` selects the n-th match of a level, counted over the whole scan as in the C++. All matches return in scan order with their index and world frame, or the frame relative to the parent assembly when `to_root` (`locationToRoot`) is false. The compiled C++ ignores that flag and always returns the world frame; `compiled_quirks` reproduces it. Patterns are limited to the 199 bytes of the C++ buffer. Lookups read only the product tree, as `step::parse_tree` and `parseStep(source, text, { tree: true })` do, so they work on files whose solids are not measured yet, such as the robot of demo_CAS_robot. `step::dump` and `dumpStep` give the ChCascadeDoc::Dump text, and `step::root(shapes, n)` the n-th free shape counted from 1.
 - `line.segmentDistance(other, samples)` returns `mean` and `maximum` for points sampled on the argument and projected onto the receiver. Rust calls this `segment_distance`. As in Chrono, the step is 1/N over the unit parameter interval. Repeated floating-point addition may produce an extra sample while the denominator remains N.
 
-- `mbs_yaml::Model::parse(wrapper, &catalog)` or `await parseMbsYaml(source, wrapper, catalog)` loads the supported slider-crank profile. Supply an in-memory catalog mapping the two filenames to model and solver text. Use `step()` for one configured step and `speed(t)` to sample the motor command. The JS `state()` exposes poses and motor response. This reader only covers the validated nonstiff profile.
+- `mbs_yaml::Model::parse(wrapper, &catalog)` or `await parseMbsYaml(source, wrapper, catalog)` reads a Chrono 11 MBS wrapper with its model and solver files into an `MbsDescription` and builds the world as `ChParserMbsYAML::CreateSystem` and `Populate` do; `Model::build(description, model_frame, prefix)` builds a description in a model frame with a name prefix. Bodies keep their REF pose, COM frame, inertia and initial velocities; joints become the `ChLinkLock` family, `ChLinkUniversal` or a generic bushing; distance constraints, TSDA laws, linear RSDA laws, body loads, load controllers and rotation-speed and linear motors (position, speed, force, with a free, prismatic or spherical guide) are built from the existing elements. A part that the port cannot build fails with a `BuildError` that names the part kind, its name and the reason (other solvers than Barzilai-Borwein, other integrators than linearized implicit Euler, a frame acceleration, point-line and point-plane joints, rotation angle and torque motors, nonlinear RSDA laws, collision shapes other than one centred sphere or box, and a bushing with the Barzilai-Borwein solver, which `ChSolverBB` refuses as well). `step()` advances one configured step; `set_load` and `set_actuation` (JS `setLoad`, `setActuation`) take the place of attached controllers, and `command`, `motor_speed` and `motor_reaction` report the motors. Initial velocities, body loads and load controllers in global axes stay as written when a model frame is given, as in the C++. By default the build follows the schema: the initial linear velocity is that of the reference frame and the angular velocity is in reference axes, a controller load acts in the step that it is set for, and an unknown joint type, a repeated name and universal axes without a plane are refused. `Model::parse_with` and `build_with` with `compiled_quirks` (JS option `compiledQuirks`) reproduce the compiled C++ instead: velocities of the COM frame, the silent fallbacks, and a controller load that acts one step late after the first step. The [replay](tests/mbs_yaml_build.rs) steps five models of `data/yaml/mbs`, a synthetic model and a framed model 400 times against the real parser: positions and rotations match within 1.5e-11, velocities within 2e-11 except a 4.4e-11 spike of the cylindrical joint, whose 100 solver iterations stop short of convergence, and a 2.9e-9 angular-velocity drift of the synthetic arm, which comes from the spherical and lock rows of `joints.rs` (they omit the -omega_2 x C term of `ChLinkLock`).
 - `mbs_yaml::description::MbsDescription::load(wrapper, &read, reference, &exists)` or `await describeMbsYaml(source, "wrapper", label, text, catalog, reference)` reads a whole Chrono 11 multibody specification into typed values in SI units: bodies with contact and visual geometry, every joint kind with bushings, constraints, TSDA and RSDA force laws, body loads, load controllers, motors with their functions, solver and integrator settings, output and visualization settings, and FEA beams, sections and constraints. `read_model` and `read_solver` (JS kinds `"model"` and `"solver"`) read one file. The caller reads files: `read` answers each name that a file mentions and `exists` answers for each mesh. The description builds no world. A list in it keeps file order, and a repeated name keeps its first entry as the C++ map does. The result reports `notes` for the fallbacks that the C++ applies without a message (an unknown joint, visualization, colormap, glyph, output or motor-actuation name, a contact shape of unknown type, an unsupported spring law) and `ignored` for keys that the C++ never reads. Types and ranges that yaml-cpp rejects are errors, as are the entries that the C++ throws on (beam types Euler, Cosserat and Timoshenko, shells, node-to-face constraints). A body that is not fixed and has no `mass` key, a duplicate curve point and an unknown contact method fail. The [replay](tests/parser_mbs_yaml.rs) compares 9,811 values from the real parsers on 62 files. `data/yaml/fea/model_beams.yaml` uses an older schema (`FEA_beams`, `TYMOSHENKO`): the C++ never reads those keys, so the description lists them in `ignored`.
 - `mbs_yaml::vehicle::VehicleDescription::load(wrapper, &read, reference, &exists)` and `WheelRigDescription::load` (JS kinds `"vehicle"` and `"wheelrig"` of `describeMbsYaml`) read the Chrono::Vehicle files: the vehicle wrapper with its model file (the JSON files of the vehicle, engine, transmission, tire and terrain, the vehicle type from the `Template` of the vehicle JSON, the initial pose and the chase camera) and the wheel rig wrapper with its rig, terrain and solver files (a JSON-based or custom wheel assembly with its parameters, the tire collision type, normal load and camber, rigid, SCM and granular terrain with the patch size, the test mode, speed, slip-angle and steering functions, constant slip, the active domain and the plot figures). The caller supplies the files, and `exists` answers for each JSON file by its resolved name. The vehicle JSON may carry comments, as the C++ reader allows. A terrain of type SPH, which the rig uses for CRM, is refused with a named error: reading it needs the SPH description, and the reference build has no CRM support, so no C++ value exists for it.
+- `mbs_yaml::fsi::FsiDescription::load(wrapper, &read, reference, &exists)` (JS kind `"fsi"` of `describeMbsYaml`) reads a Chrono::FSI wrapper as `ChParserFsiYAML` does: the multibody wrapper into an `MbsDescription`, the fluid type (SPH or TDPF) from the `type` of the fluid file as `ChParserCfdYAML::ReadFluidSystemType` does, the `fsi` block (name, angle unit, data path, FSI bodies with their collision shapes, node directions, FSI meshes with their BCE patterns) and the co-simulation settings (step, end time, gravity, frame acceleration, output, visualization). Unknown node-direction modes and BCE patterns, a wrapper not of type FSI and a fluid file of another type are refused as in the C++. The SPH and TDPF fluid models are not read. The [replay](tests/parser_mbs_yaml.rs) compares the ten wrappers of `data/yaml/fsi` with the C++ reader bodies compiled against stand-ins of the Chrono::FSI types.
+- [audits/yaml-schema-keys.md](audits/yaml-schema-keys.md), from `audits/yaml_schema_keys.py`, lists the differences between the YAML schemas of `data/yaml/schema` and the keys that the C++ YAML parsers read.
 
 ### Structural and mechanical models
 
@@ -7408,6 +7982,7 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 
 - `fmi2::VehicleDrive::instantiate()` and `await createFmiDrive(source)` provide a fixed-housing driveline. Call `setupExperiment(0, stop)`, `enterInitializationMode()`, `setReal("step_size", 0.001)` and `exitInitializationMode()`. At each communication point set `driveshaft_torque`, call `doStep(t, 0.001)` and read `getReal("driveshaft_speed")`. The [optional Linux FMU](fmi2/README.md) documents all axial wheel signals and lifecycle calls.
 - `tdpf::Heave::new(HeaveModel::sphere_5m(), HeaveConfig::default())` and `await createHeave(source)` simulate a guided sphere in regular waves. `step(dt)` uses incoming hydrostatic, excitation, radiation and damper forces. JS defaults to 0.015 s. Use zero amplitude and damping for free decay. `regularResponse(dt)` estimates the periodic mean, amplitude and phase lag after transients decay. It assumes more than two samples per cycle and supports up to 100,000 retained velocity samples including the current one. It does not guarantee stability.
+- `tdpf::bemio::BemioData::read(bytes, bodies)` reads a BEMIO hydrodynamic file as SEA-Stack's `H5FileInfo::ReadH5Data` does for `ChFsiFluidSystemTDPF`, with the same `rho` and `rho g` scaling, through the library-free HDF5 reader. `HeaveModel::from_bemio(&data, body)` builds the heave model of one body; for the 5 m sphere it equals `HeaveModel::sphere_5m()` exactly. A scalar stored as a string is parsed with the rules of `std::stod`, as the C++ parses it: `0x10` is 16, a number followed by other text leaves 0. The compiled C++ reads a variable-length string as the bytes of a `char` pointer and leaves 0; Rust parses the text, and `BemioData::read_with(bytes, bodies, true)` keeps the compiled 0. In JavaScript use `readBemio(source, bytes, { bodies, compiledQuirks })` and pass `readBemioHeaveModel(source, bytes)` as the `model` option of `createHeave`.
 - The built-in coefficients cover one heading. For a custom JS `model` pass `referenceZ`, `buoyancy`, `stiffness`, `addedMass`, `excitation` rows of angular frequency, magnitude and phase, and `radiation` rows of lag and kernel value. Use SI units and uniformly spaced frequencies. No HDF5 reader is required at runtime.
 
 For time-resolved LiDAR, call `const scan = world.beginScan(options)`,
@@ -7775,7 +8350,7 @@ console.log(drive.evaluate(turn.duration / 2));
   `createSquad(source, { rotations, knots, closed })` interpolate signed
   unit quaternion controls with spherical quadrangles. Optional knots
   must increase strictly. Both support `orientation(t)` and `evaluate(t)`.
-- `line_path::LinePath` and `createLinePath(source, { pieces, closed })`
+- `line_path::LinePath` and `createLinePath(source, { pieces, closed, compiledQuirks })`
   chain up to 100,000 segments, arcs and B-splines. A segment has
   `type: "segment"`, `start` and `end`. An arc has `type: "arc"`, `center`,
   `rotation`, `radius`, `angle1`, `angle2` and `counterclockwise`.
@@ -7792,6 +8367,51 @@ console.log(drive.evaluate(turn.duration / 2));
   `nearest(point, tolerance = 1e-4)` returns a parameter and convergence
   flag. Chrono searches path times from zero to one. Set the total
   duration to one to search the whole path.
+- `solidProperties(source, { type, lengths | radius, height, uvw, compiledQuirks })`
+  returns the volume, gyration, bounds and bounding radius of ChBox,
+  ChSphere, ChCylinder and ChCapsule (`Cuboid`, `Sphere`, `Cylinder` and
+  `Capsule` in Rust). `Cuboid::evaluate` maps `uvw` from corner to corner;
+  the compiled ChBox::Evaluate covers only the central half of each side.
+  `createAabbTools(source)` gives ChAABB union, include, inflate, transform,
+  ChOverlapTestAABB contains and overlaps, ChIntAABB (`IntAabb`) and
+  InflateBoundingBox (`Aabb::inflate_by`), whose compiled form keeps the
+  C++ minimum on the maximum corner. ChAABB::IsInverted requires all three
+  axes inverted (`Aabb::is_inverted_all_axes`). `overlaps(a, b)` reports no
+  overlap for an empty box; with `{ compiledQuirks: true }` it makes only the
+  six C++ comparisons, which an inverted box can pass
+  (`Aabb::overlaps_as_compiled`). `transform` follows ChAABB::Transform
+  (`Aabb::transform_as_compiled`); the native `Aabb::transform` and
+  `Aabb::overlaps` treat a box inverted on any axis as empty.
+- `bspline::uniform_knots(count, degree, clamped, [start, end])` and
+  `uniformKnots(source, { count, degree, clamped, start, end })` port
+  ComputeKnotUniformMultipleEnds and ComputeKnotUniform. `Basis::rational`
+  and `createBSplineBasis(...).rational(u, weights, derivatives)` give the
+  ChBasisToolsNurbs bases R, dR/du and d2R/du2 in the knot coordinate.
+- `LineBSpline::default()` and `Nurbs::default()`, or `createLineBSpline(source)`
+  and `createNurbs(source)` without options, give the C++ default linear
+  segment from (-1,0,0) to (1,0,0). `set_closed` and `setClosed(flag)`
+  follow ChLineBSpline::SetClosed: closing appends the first degree
+  controls with uniform knots, and reopening drops them with clamped
+  knots. A closed NURBS keeps its controls; the flag affects projection and
+  sampled length only. `Basis::knot_from_u` and `u_from_knot`, or
+  `knotFromU(t)` and `uFromKnot(u)`, are ComputeKnotUfromU and
+  ComputeUfromKnotU. `layout()` returns the degree, control count, closed
+  flag, complexity and knots.
+- A single segment or arc of duration one is a standalone ChLineSegment
+  or ChLineArc; `Piece` also implements `Line` directly. An arc length
+  follows the swept angle after the direction wrap, and a closed path
+  measures its closing gap from the last end to the first start.
+  `LinePath::set_compiled_quirks(true)` and `compiledQuirks: true` select
+  the compiled C++ results instead: ChLineArc::Length drops the wrap, the
+  closing gap compares the first end with the last start, and
+  SetSubLineDurationN, InsertSubLine and EraseSubLine write the shifted
+  schedule of the C++ loops. Switching the quirks off rebuilds the end
+  times from the durations; it fails, with the path unchanged, while a
+  compiled edit has left a zero duration. `endPoints()` gives GetEndA and
+  GetEndB.
+  `Piece::arc_degrees` and `degrees: true` take degrees as SetAngle1deg.
+  `Piece::segment_frame` and `lineSegmentFrame(source, start, end)` give
+  ChLineSegment::GetFrame: the midpoint with the direction as Z.
 - `setpoint` and `createSetpoint(source, kind)` support `"scalar"`,
   `"position"` and `"rotation"`. Use `set(value, time)` to update history,
   `setWithDerivatives(value, velocity, acceleration)` to supply rates and
@@ -8109,7 +8729,7 @@ console.log(car.state());
 
 - World axes are Z up. Yaw is counterclockwise from +X in radians. Velocity and acceleration use vehicle axes X forward, Y left. Wheel speeds in rad/s and friction samples follow front left, front right, rear left, rear right order.
 - Supply `step(dt, { steering, throttle, brake })` for manual driving. Steering ranges from −1 to 1, positive left. Throttle and brake range from 0 to 1. Passing an empty object coasts. Omitting the object uses the active driver. A manual override pauses the path controller while recorded playback uses simulation time.
-- `follow` accepts optional `steeringGains` and `speedGains` triples in proportional, integral, derivative order. The follower is ChPathFollowerDriver: ChPathSteeringControllerPID with the tracker seeded from the first pose, and ChSpeedControllerPID. As in Chrono, once the lookahead point passes the end of an open path the steering error includes the along-track distance to the end knot, so stop or extend the path before then. Use `setTargetSpeed(metresPerSecond)` to change the goal. `playback(text)` accepts whitespace-separated rows of time, steering, throttle, brake and optional clutch. As in ChDataDriver, rows with a repeated time form a step: at that time the earlier row applies. The CVT ignores clutch input.
+- `follow` accepts optional `steeringGains` and `speedGains` triples in proportional, integral, derivative order. The follower is ChPathFollowerDriver: ChPathSteeringControllerPID with the tracker seeded from the first pose, and ChSpeedControllerPID. As in Chrono, once the lookahead point passes the end of an open path the steering error includes the along-track distance to the end knot, so stop or extend the path before then. Use `setTargetSpeed(metresPerSecond)` to change the goal. `playback(text)` reads a ChDataDriver file for an automatic transmission: whitespace-separated rows of time, steering, throttle and brake, with any further column ignored. As in ChDataDriver, the first line without these numbers ends the read, and rows with a repeated time form a step: at that time the earlier row applies. The CVT ignores clutch input.
 - `addPatch(center, length, width, friction, heading)` places a horizontal rectangle. `addHeightfield(center, length, width, friction, columns, heights)` adds vertex offsets in bottom-up rows with X varying fastest. `road(x,y)` samples the highest patch or the fallback road. By default only friction affects driving.
 - The model holds controls and friction over each requested step. Use small steps around turns and patch boundaries. The solver substeps wheel dynamics at up to 0.25 ms. The default model assumes static axle loads. Both modes omit grade forces and drag. Low-speed tire slip is regularized. The shaft speed uses wheel speed divided by the final ratio to match the torque reduction convention.
 - Call `car.enableSuspension()` to sample road heights under four wheels and use dynamic normal loads. The seven extra degrees of freedom cover heave, pitch, roll and wheel heights with linearized suspension rates. `car.suspension()` returns these coordinates, their rates and normal loads in newtons. Mounted scans follow chassis motion. Call `car.enableSuspension(false)` to restore planar operation.

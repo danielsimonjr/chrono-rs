@@ -184,14 +184,24 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Largest accepted file, in bytes.
+pub const MAX_TEXT: usize = 16 << 20;
+/// Largest entity count. The robot of demo_CAS_robot has 101,347.
+const MAX_ENTITIES: usize = 200_000;
+/// Largest count of parsed values, list items included. The robot has
+/// about 620,000. A value takes 24 bytes in Wasm, so one list of this
+/// length peaks at 36 MiB while its vector grows, and one call stays
+/// below 96 MiB with a text of MAX_TEXT bytes.
+const MAX_VALUES: usize = 1_000_000;
+
 pub(super) fn read(text: &str) -> Option<Document<'_>> {
-    if text.len() > 2_097_152 || !text.is_ascii() || text.as_bytes().contains(&0) {
+    if text.len() > MAX_TEXT || !text.is_ascii() || text.as_bytes().contains(&0) {
         return None;
     }
     let mut r = Reader {
         rest: text,
         references: Vec::new(),
-        budget: 250_000,
+        budget: MAX_VALUES,
     };
     r.require("ISO-10303-21;")?;
     r.require("HEADER;")?;
@@ -205,7 +215,7 @@ pub(super) fn read(text: &str) -> Option<Document<'_>> {
     r.require("DATA;")?;
     let mut objects = BTreeMap::new();
     while !r.take("ENDSEC;")? {
-        if objects.len() >= 30_000 {
+        if objects.len() >= MAX_ENTITIES {
             return None;
         }
         let id = r.id()?;

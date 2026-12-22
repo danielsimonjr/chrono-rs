@@ -122,6 +122,14 @@ inline std::vector<Row> sweep(double r0) {
     return rows;
 }
 
+// Rolling with side slip at 0.5 to 0.7 of the radius r0 in depth, below the range of
+// the sweep: past the vertical curve of a tire and onto its bottoming spring.
+inline std::vector<Row> deep(double r0) {
+    std::vector<Row> rows;
+    const double spin = 4.4 / (0.95 * r0);
+    ramp(rows, 12, {1e-3, 0.5 * r0, 0, 4, 0.4, 0, spin, 0.8f}, {1e-3, 0.3 * r0, 0, 4, 0.4, 0, spin, 0.8f});
+    return rows;
+}
 
 // Run the rows on one tire. `internal` returns the model's bristles, then its
 // internal slip and slip angle.
@@ -131,7 +139,8 @@ void run(std::ostream& out,
          std::shared_ptr<ChTire> tire,
          VehicleSide side,
          Bristles bristles,
-         Internal internal) {
+         Internal internal,
+         std::vector<Row> (*rows)(double) = sweep) {
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration({0, 0, -9.81});
     Flat track;
@@ -142,7 +151,7 @@ void run(std::ostream& out,
     tire->Initialize(rim);
     double time = 0;
     int step = 0;
-    for (const Row& row : sweep(tire->GetRadius())) {
+    for (const Row& row : rows(tire->GetRadius())) {
         track.mu = row.mu;
         spindle->SetPos({0, 0, row.z});
         spindle->SetRot(QuatFromAngleX(row.camber));

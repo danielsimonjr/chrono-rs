@@ -1,5 +1,5 @@
 //! The colour camera in f64, following `camera_raygen.cu` and the shaders that
-//! it calls. `camera.wgsl` is the same renderer in f32.
+//! it calls. `rays.wgsl` is the same renderer in f32.
 use super::{
     light::{hemisphere, Lamp},
     Hapke, Light, Material, Random, Ray, Reflectance, Scene, Shot, Surface, Texture,

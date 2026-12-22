@@ -9,6 +9,7 @@ use crate::{
 
 mod band;
 mod components;
+mod contact;
 mod damper;
 mod description;
 mod double_pin;
@@ -25,10 +26,16 @@ pub use band::{BandBox, BandShoe, BendingSpring, ToothArc, ToothArcs};
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
+pub use contact::{
+    custom_contact_forces, flag, part_tag, step_with_custom_contact, BodyForce, Collision,
+    ContactBody, MonitoredPart, PartContact, ReportedContact, TrackCollisionManager,
+    TrackContactManager, TrackCustomContact, TrackParts,
+};
 pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock};
 pub use description::{
     BushingData, ChainKind, PartRef, ShoeRef, SuspensionParts, SuspensionRef,
-    TrackAssemblyDescription, TrackAssemblyParts, TrackBrake,
+    TrackAssemblyDescription, TrackAssemblyParts, TrackBrake, TrackDriveline,
+    TrackedVehicleDescription, TrackedVehicleParts,
 };
 pub use double_pin::{
     DoublePinBodies, DoublePinFeature, DoublePinFrames, DoublePinHit, DoublePinJoint,
@@ -48,7 +55,10 @@ pub use single_pin::{
     SprocketTooth,
 };
 pub use sprocket::{SprocketProfile, TrackSprocket};
-pub use test_rig::{RigInputs, TestRigDataDriver, TestRigRoadDriver};
+pub use test_rig::{
+    RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver,
+    TrackTestRig,
+};
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};
 
 /// Read the differential torque bias for [simple_split] from a Chrono

@@ -1205,15 +1205,8 @@ pub(crate) fn project_stiff(
         ));
     }
     for rows in links {
-        let reaction = link::reaction(
-            rows,
-            joints[rows.index],
-            previous,
-            bodies,
-            &constraints,
-            dt,
-        )
-        .map_err(|()| StepFailure::NotFinite)?;
+        let reaction = link::reaction(rows, joints[rows.index], previous, bodies, &constraints, dt)
+            .map_err(|()| StepFailure::NotFinite)?;
         result.links.push((rows.index, reaction));
     }
     for (index, start) in universals {

@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+class ChGaussIntegrationRule	31	rust/src/gauss_rule.rs points	gaussPoints	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — Stateless function of the domain and point count.
+ChGaussIntegrationRule()	34	rust/src/gauss_rule.rs points	gaussPoints	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — No state to construct.
+~ChGaussIntegrationRule()	35	rust/src/gauss_rule.rs points	gaussPoints	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — No state to release.
+SetIntOnLine(int nPoints, std::vector<ChGaussPoint*>* GpVector)	37	missing — empty in C++	missing	missing — The C++ body is empty; crate::quadrature::GaussLegendre provides line rules.
+SetIntOnTriangle(int nPoints, std::vector<ChGaussPoint*>* GpVector)	38	rust/src/gauss_rule.rs points(Domain::Triangle, 1)	gaussPoints('triangle', 1)	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — The only rule is the origin with weight 4; other counts print an error in C++ and are None here.
+SetIntOnSquare(int nPoints, std::vector<ChGaussPoint*>* GpVector)	39	rust/src/gauss_rule.rs points(Domain::Square, n)	gaussPoints('square', n)	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — 1, 4, 9 and 16 points with the 15-digit decimal tables of Chrono, last coordinate fastest.
+SetIntOnCube(int nPoints, std::vector<ChGaussPoint*>* GpVector)	40	rust/src/gauss_rule.rs points(Domain::Cube, n)	gaussPoints('cube', n)	rust/tests/core_gauss.rs + rust/tests/core_gauss.mjs — 1, 8, 27 and 64 points.

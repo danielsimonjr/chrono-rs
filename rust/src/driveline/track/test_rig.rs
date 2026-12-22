@@ -21,7 +21,9 @@
 //! slope times the road speed and zero off the profile.
 //! [TestRigRoadDriver::compiled_quirks] selects the values of the C++ code.
 
+use super::TrackAssemblyParts;
 use crate::cubic_spline::CubicSpline;
+use crate::math::{Frame, Vec3};
 
 /// The first `count` numbers of a line, or `None` when the line has fewer.
 fn numbers(line: &str, count: usize) -> Option<Vec<f64>> {
@@ -261,5 +263,337 @@ impl TestRigRoadDriver {
 
     pub fn delay(&self) -> f64 {
         self.delay
+    }
+}
+
+/// `ChTrackTestRigInteractiveDriver`: keyboard control of the posts and the throttle
+/// of the track test rig, independent of any keyboard event handler.
+///
+/// One post at a time is active. Each increment or decrement moves its displacement
+/// by the displacement step, and each throttle increment or decrement moves the
+/// throttle by the throttle step. `SetDisplacement` and `SetThrottle` of
+/// `ChTrackTestRigDriver` clamp both inputs to [-1, 1]. The speeds stay zero, the
+/// driver never ends, and `synchronize` only records the time.
+///
+/// Differences from Chrono:
+/// * The post count is given at construction and must be at least one. Chrono reads
+///   it in `Initialize`; before that call, and with zero posts, `NextPost` divides by
+///   an unset or zero count and the post calls index an empty vector.
+/// * The time of the last call starts at zero. Chrono leaves it unset until the
+///   first `Synchronize`, so `Started` reads an unset value.
+/// * The steps must be finite.
+/// * The info message names the active post. Chrono sets "Active post: 0" in the
+///   constructor and never changes it; [Self::compiled_quirks] keeps that text.
+#[derive(Clone, Debug)]
+pub struct TestRigInteractiveDriver {
+    /// Keep the info message of the C++ code, "Active post: 0" whatever the active
+    /// post. False by default.
+    pub compiled_quirks: bool,
+    displacement_delta: f64,
+    throttle_delta: f64,
+    current: usize,
+    delay: f64,
+    inputs: RigInputs,
+}
+
+impl TestRigInteractiveDriver {
+    /// Default displacement step, 1/250, as in Chrono.
+    pub const DISPLACEMENT_DELTA: f64 = 1. / 250.;
+    /// Default throttle step, 1/50, as in Chrono.
+    pub const THROTTLE_DELTA: f64 = 1. / 50.;
+
+    /// A driver for `posts` posts with `delay` the time in s before the driver acts.
+    /// All inputs start at zero and post 0 is active.
+    pub fn new(posts: usize, delay: f64) -> Option<Self> {
+        if posts == 0 || !delay.is_finite() {
+            return None;
+        }
+        Some(Self {
+            compiled_quirks: false,
+            displacement_delta: Self::DISPLACEMENT_DELTA,
+            throttle_delta: Self::THROTTLE_DELTA,
+            current: 0,
+            delay,
+            inputs: RigInputs::new(posts),
+        })
+    }
+
+    /// `SetDisplacementDelta`: the displacement step of one increment. Chrono
+    /// documents it as the time to move the input from 0 to 1, but adds it to the
+    /// displacement at each call. A non-finite step is rejected.
+    pub fn set_displacement_delta(&mut self, delta: f64) -> Option<()> {
+        delta.is_finite().then(|| self.displacement_delta = delta)
+    }
+
+    /// `SetThrottleDelta`: the throttle step of one increment. A non-finite step is
+    /// rejected.
+    pub fn set_throttle_delta(&mut self, delta: f64) -> Option<()> {
+        delta.is_finite().then(|| self.throttle_delta = delta)
+    }
+
+    pub fn displacement_delta(&self) -> f64 {
+        self.displacement_delta
+    }
+
+    pub fn throttle_delta(&self) -> f64 {
+        self.throttle_delta
+    }
+
+    /// The index of the active post.
+    pub fn current_post(&self) -> usize {
+        self.current
+    }
+
+    /// `GetPost`: the displacement of the active post.
+    pub fn post(&self) -> f64 {
+        self.inputs.displacement[self.current]
+    }
+
+    /// `NextPost`: activate the next post, from the last back to the first.
+    pub fn next_post(&mut self) {
+        self.current = (self.current + 1) % self.inputs.displacement.len();
+    }
+
+    /// `PreviousPost`: activate the previous post, from the first to the last.
+    pub fn previous_post(&mut self) {
+        let posts = self.inputs.displacement.len();
+        self.current = (self.current + posts - 1) % posts;
+    }
+
+    /// `IncreasePost`: add one step to the active post, clamped to [-1, 1].
+    pub fn increase_post(&mut self) {
+        let value = &mut self.inputs.displacement[self.current];
+        *value = clamp(*value + self.displacement_delta);
+    }
+
+    /// `DecreasePost`: subtract one step from the active post, clamped to [-1, 1].
+    pub fn decrease_post(&mut self) {
+        let value = &mut self.inputs.displacement[self.current];
+        *value = clamp(*value - self.displacement_delta);
+    }
+
+    /// `IncreaseThrottle`: add one step to the throttle, clamped to [-1, 1].
+    pub fn increase_throttle(&mut self) {
+        self.inputs.throttle = clamp(self.inputs.throttle + self.throttle_delta);
+    }
+
+    /// `DecreaseThrottle`: subtract one step from the throttle, clamped to [-1, 1].
+    pub fn decrease_throttle(&mut self) {
+        self.inputs.throttle = clamp(self.inputs.throttle - self.throttle_delta);
+    }
+
+    /// `Synchronize`: record the time in s. A non-finite time is rejected.
+    pub fn synchronize(&mut self, time: f64) -> Option<()> {
+        time.is_finite().then(|| self.inputs.time = time)
+    }
+
+    /// `GetInfoMessage`: the text that a visual system shows.
+    pub fn info_message(&self) -> String {
+        let post = if self.compiled_quirks {
+            0
+        } else {
+            self.current
+        };
+        format!("Active post: {post}")
+    }
+
+    pub fn inputs(&self) -> &RigInputs {
+        &self.inputs
+    }
+
+    pub fn delay(&self) -> f64 {
+        self.delay
+    }
+}
+
+/// `ChClamp` to [-1, 1], the default range of `SetDisplacement` and `SetThrottle`. Both
+/// keep a NaN and the sign of zero.
+fn clamp(value: f64) -> f64 {
+    value.clamp(-1., 1.)
+}
+
+/// The commands of one `ChTrackTestRig::Advance` call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigCommand {
+    /// Setpoint of each post actuator in m (`GetActuatorDisp`).
+    pub setpoint: Vec<f64>,
+    /// Setpoint rate of each post actuator in m/s.
+    pub setpoint_speed: Vec<f64>,
+    /// Displacement input of each post in [-1, 1] (`GetDisplacementInput`).
+    pub displacement: Vec<f64>,
+    /// Throttle input (`GetThrottleInput`).
+    pub throttle: f64,
+    /// Load applied to the sprocket axle shaft in N·m: minus the maximum torque
+    /// times the throttle.
+    pub axle_load: f64,
+}
+
+/// `ChTrackTestRig`: the posts under the road wheels of one track assembly on a
+/// fixed chassis, and the input stage of each step.
+///
+/// The rig places one post under each road wheel, at the suspension location, at
+/// the height of the lowest road wheel, less the wheel radius, and with a track also less the shoe height and
+/// 0.2 m. Its driver reads the post positions along X, measured from the idler
+/// wheel when the sprocket is behind the idler. With a ride height, the actuators
+/// first move the posts by the offset that brings post 0 to minus the ride height,
+/// ramped over the delay; after the delay each setpoint is the offset plus the
+/// displacement limit times the driver displacement, and the axle load is minus
+/// the maximum torque times the throttle.
+///
+/// The step reads the driver inputs before it synchronizes the driver, so pass the
+/// inputs of the previous call to the driver.
+///
+/// Differences from Chrono:
+/// * During the delay the throttle and the displacement inputs are zero, as the
+///   delay branch of `Advance` sets them. Chrono then overwrites both with the
+///   driver values, so a driver that gives a throttle during the delay turns the
+///   sprocket; [Self::compiled_quirks] keeps that.
+/// * A zero delay is valid: the ramp is never used. A negative or non-finite
+///   setting is rejected.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackTestRig {
+    /// Report the throttle and displacement inputs of the driver during the delay,
+    /// as the C++ code does. False by default.
+    pub compiled_quirks: bool,
+    posts: Vec<Vec3>,
+    post_radius: f64,
+    locations: Vec<f64>,
+    ride_height: Option<f64>,
+    limit: f64,
+    delay: f64,
+    max_torque: f64,
+    offset: f64,
+}
+
+impl TrackTestRig {
+    /// Post height in m.
+    pub const POST_HEIGHT: f64 = 0.1;
+
+    /// The rig of an assembly at the origin of a fixed chassis, with or without the
+    /// track shoes. No ride height, zero limit, delay and torque, as in Chrono.
+    pub fn new(parts: &TrackAssemblyParts, create_track: bool) -> Option<Self> {
+        let description = &parts.description;
+        // `ChTrackWheel::Initialize` centres each road wheel at its suspension location.
+        let wheels: Vec<Vec3> = description.suspensions.iter().map(|s| s.location).collect();
+        let radius = parts.suspensions.first()?.wheel.radius;
+        let lowest = wheels.iter().map(|w| w.z).fold(f64::INFINITY, f64::min);
+        let drop = if create_track {
+            radius + parts.shoe.height() + 0.2
+        } else {
+            radius
+        };
+        let z = lowest - drop;
+        let posts: Vec<Vec3> = wheels.iter().map(|w| Vec3::new(w.x, w.y, z)).collect();
+        let idler_x = parts
+            .idler
+            .carrier_pose(Frame::IDENTITY, description.idler.location)?
+            .wheel
+            .x;
+        let front_sprocket = description.sprocket.location.x > idler_x;
+        let locations = posts
+            .iter()
+            .map(|p| if front_sprocket { p.x } else { p.x - idler_x })
+            .collect();
+        z.is_finite().then_some(Self {
+            compiled_quirks: false,
+            posts,
+            post_radius: 0.9 * radius,
+            locations,
+            ride_height: None,
+            limit: 0.,
+            delay: 0.,
+            max_torque: 0.,
+            offset: 0.,
+        })
+    }
+
+    /// `SetInitialRideHeight`: the height in m of the sprocket frame above the
+    /// posts. Chrono ignores a height that is not positive; so does the rig.
+    pub fn set_initial_ride_height(&mut self, height: f64) -> Option<()> {
+        height.is_finite().then(|| {
+            self.ride_height = (height > 0.).then_some(height);
+            self.offset = self.ride_height.map_or(0., |h| -h - self.posts[0].z);
+        })
+    }
+
+    /// `SetDisplacementLimit` in m.
+    pub fn set_displacement_limit(&mut self, limit: f64) -> Option<()> {
+        limit.is_finite().then(|| self.limit = limit)
+    }
+
+    /// `SetDisplacementDelay` in s.
+    pub fn set_displacement_delay(&mut self, delay: f64) -> Option<()> {
+        (delay.is_finite() && delay >= 0.).then(|| self.delay = delay)
+    }
+
+    /// `SetMaxTorque` in N·m.
+    pub fn set_max_torque(&mut self, torque: f64) -> Option<()> {
+        torque.is_finite().then(|| self.max_torque = torque)
+    }
+
+    /// The post positions in the chassis frame in m.
+    pub fn posts(&self) -> &[Vec3] {
+        &self.posts
+    }
+
+    /// The post radius in m: 0.9 times the road wheel radius.
+    pub fn post_radius(&self) -> f64 {
+        self.post_radius
+    }
+
+    /// The post locations that `Initialize` gives the driver, in m.
+    pub fn driver_locations(&self) -> &[f64] {
+        &self.locations
+    }
+
+    /// The delay of the driver: the displacement delay of the rig.
+    pub fn delay(&self) -> f64 {
+        self.delay
+    }
+
+    /// `GetRideHeight` at the start: minus the height of post 0.
+    pub fn ride_height(&self) -> f64 {
+        -self.posts[0].z
+    }
+
+    /// The setpoint offset in m that brings post 0 to the ride height.
+    pub fn displacement_offset(&self) -> f64 {
+        self.offset
+    }
+
+    /// The input stage of `Advance` at `time` in s, with `driver` the inputs of the
+    /// driver before its synchronization at `time`. `None` for a negative or
+    /// non-finite time or a driver with another post count.
+    pub fn advance(&self, time: f64, driver: &RigInputs) -> Option<RigCommand> {
+        let n = self.posts.len();
+        if !time.is_finite()
+            || time < 0.
+            || driver.displacement.len() != n
+            || driver.speed.len() != n
+        {
+            return None;
+        }
+        let waiting = time < self.delay;
+        let mut command = RigCommand {
+            setpoint: vec![0.; n],
+            setpoint_speed: vec![0.; n],
+            displacement: driver.displacement.clone(),
+            throttle: driver.throttle,
+            axle_load: 0.,
+        };
+        for i in 0..n {
+            if waiting {
+                command.setpoint[i] = self.offset * time / self.delay;
+            } else {
+                command.setpoint[i] = self.offset + self.limit * driver.displacement[i];
+                command.setpoint_speed[i] = self.limit * driver.speed[i];
+            }
+        }
+        if waiting && !self.compiled_quirks {
+            command.throttle = 0.;
+            command.displacement.fill(0.);
+        }
+        command.axle_load = -self.max_torque * command.throttle;
+        Some(command)
     }
 }

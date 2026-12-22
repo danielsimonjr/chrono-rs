@@ -1,0 +1,51 @@
+name	line	rust	js	evidence
+class ChArchivePointerMap	29	rust/src/chrono_archive/functions/library.rs FunctionLibrary	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Explicit name to object bindings stand in for the tag to pointer maps.
+ChArchivePointerMap()	31	missing	missing	missing — not needed: bindings are built by the library
+~ChArchivePointerMap()	33	missing	missing	missing — not needed: owned value
+out(ChNameValue<bool> bVal)	35	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<int> bVal)	36	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<double> bVal)	37	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<float> bVal)	38	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<char> bVal)	39	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<unsigned int> bVal)	40	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<unsigned long> bVal)	41	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<unsigned long long> bVal)	42	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<ChEnumMapperBase> bVal)	43	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<const char*> bVal)	44	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<std::string> bVal)	45	missing	missing	missing — not needed: no-op visitor of a scalar
+out_array_pre(ChValue& bVal, size_t size)	46	missing	missing	missing — not needed: no-op visitor
+out_array_between(ChValue& bVal, size_t size)	47	missing	missing	missing — not needed: no-op visitor
+out_array_end(ChValue& bVal, size_t size)	48	missing	missing	missing — not needed: no-op visitor
+out(ChValue& bVal, bool tracked, size_t obj_ID)	50	missing — no GetTag-based map of objects held by value	missing	missing — no GetTag-based map of objects held by value
+out_ref(ChValue& bVal, bool already_inserted, size_t obj_ID, size_t ext_ID)	61	rust/src/chrono_archive/functions/library.rs FunctionLibrary	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Shared function nodes are bound by name, not by GetTag.
+out_ref_sharedptr(ChValue& bVal_wrapped, std::shared_ptr<void> bVal_shptr_wrapper, bool already_inserted, size_t obj_ID, size_t ext_ID)	75	rust/src/chrono_archive/functions/library.rs FunctionLibrary	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — The library owns shared nodes.
+process_objects_byval	94	missing — no traversal options	missing	missing — no traversal options
+process_objects_byref	95	missing — no traversal options	missing	missing — no traversal options
+build_map_id_ptr	96	missing — no traversal options	missing	missing — no traversal options
+build_map_ptr_id	97	missing — no traversal options	missing	missing — no traversal options
+pointer_map_id_ptr	101	rust/src/chrono_archive/functions/library.rs FunctionLibrary	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Name to node identity.
+pointer_map_ptr_id	102	missing	missing	missing — not needed: raw pointer identity
+shared_ptr_map	104	missing	missing	missing — not needed: shared pointer ownership
+class ChArchiveSetUniqueTags	116	rust/src/chrono_archive.rs SystemArchive::set_tag	loadSystemCheckpoint().setTag	rust/tests/archive_hinge.rs — Tags are set one item at a time; no automatic numbering pass.
+ChArchiveSetUniqueTags(int starting_ID = 1)	118	missing — no automatic tag numbering	missing	missing — no automatic tag numbering
+~ChArchiveSetUniqueTags()	122	missing	missing	missing — not needed: owned value
+out(ChNameValue<bool> bVal)	124	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<int> bVal)	125	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<double> bVal)	126	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<float> bVal)	127	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<char> bVal)	128	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<unsigned int> bVal)	129	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<unsigned long> bVal)	130	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<unsigned long long> bVal)	131	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<ChEnumMapperBase> bVal)	132	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<const char*> bVal)	133	missing	missing	missing — not needed: no-op visitor of a scalar
+out(ChNameValue<std::string> bVal)	134	missing	missing	missing — not needed: no-op visitor of a scalar
+out_array_pre(ChValue& bVal, size_t size)	135	missing	missing	missing — not needed: no-op visitor
+out_array_between(ChValue& bVal, size_t size)	136	missing	missing	missing — not needed: no-op visitor
+out_array_end(ChValue& bVal, size_t size)	137	missing	missing	missing — not needed: no-op visitor
+out(ChValue& bVal, bool tracked, size_t obj_ID)	139	missing — no automatic tag numbering	missing	missing — no automatic tag numbering
+out_ref(ChValue& bVal, bool already_inserted, size_t obj_ID, size_t ext_ID)	148	missing — no automatic tag numbering	missing	missing — no automatic tag numbering
+currentID	160	missing — no automatic tag numbering	missing	missing — no automatic tag numbering
+process_objects_byval	161	missing — no automatic tag numbering	missing	missing — no automatic tag numbering
+process_objects_byref	162	missing — no automatic tag numbering	missing	missing — no automatic tag numbering
+skip_already_tagged	163	missing — no automatic tag numbering	missing	missing — no automatic tag numbering

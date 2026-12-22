@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createShaftCoupledSystem } from "./chrono.mjs";
+import { steeringLaw } from "./steering-law.mjs";
 
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const read = path => readFile(process.argv[4] ? join(process.argv[4], path)
@@ -49,8 +50,8 @@ function advance({ scene, front, steering }, input, load) {
     scene.world.applyForce(front.spindles[0], [0, 0, load]);
     scene.step(0.0002);
 }
-function sample({ scene: { world }, front, steering, chassis, shock }, input) {
-    near(world.steeringState(steering.actuator).displacement, -input * Math.PI / 6, 1e-6);
+function sample({ scene: { world }, front, steering, chassis, shock }) {
+    near(world.steeringState(steering.actuator).displacement, law.angle, 1e-9);
     // Measure spindle height difference and left wheel heading in chassis axes.
     const [left, right] = front.spindles.map(id => world.pointToLocal(chassis.body, world.state(id).position)[2]);
     const axle = world.directionToWorld(front.spindles[0], [0, 1, 0]);
@@ -60,6 +61,7 @@ function sample({ scene: { world }, front, steering, chassis, shock }, input) {
     return [1000 * (left - right), Math.atan2(-x, y) * 180 / Math.PI, 1000 * a.length, a.force, b.force];
 }
 
+const law = steeringLaw(-Math.PI / 6, 0.0002);
 let replay;
 console.log("time_s,input,left_load_N,replica_delta_z_mm,replica_yaw_deg,replica_spring_mm,replica_spring_N," +
     "replica_shock_N,stock_delta_z_mm,stock_yaw_deg,stock_spring_mm,stock_spring_N,stock_shock_N");
@@ -69,6 +71,7 @@ for (let i = 0; i <= 120; i++) {
     if (i) {
         advance(replica, input, load);
         advance(stock, input, load);
+        law.step(input);
     }
     if (replay) advance(replay, input, load);
     if (i === 48) {
@@ -78,7 +81,7 @@ for (let i = 0; i <= 120; i++) {
         replay.scene.restore(saved);
     }
     if (i % 3 !== 0) continue;
-    const a = sample(replica, input), b = sample(stock, input);
+    const a = sample(replica), b = sample(stock);
     // The replica stores the joint orientations as rounded quaternions.
     const tolerance = [1e-5, 1e-5, 1e-5, 0.01, 0.01];
     a.forEach((x, j) => near(x, b[j], i === 0 ? 1e-7 : tolerance[j]));

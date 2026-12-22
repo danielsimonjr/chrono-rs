@@ -188,18 +188,98 @@ impl TriangleMesh {
         if !self.is_closed() {
             return None;
         }
-        self.mass_properties_unchecked(body_coords, scale)
+        self.closed_mass_properties(body_coords, scale)
     }
 
-    /// [Self::mass_properties] without the closure test, as the C++ computes
-    /// it. An open or repeated surface gives the signed integrals of its
-    /// faces, so two coincident solids count twice. Use it for assets that the
-    /// C++ models use as they are.
+    /// [Self::mass_properties] without the closure test, with the polynomial
+    /// surface integrals of `ChTriangleMeshConnected::ComputeMassProperties`
+    /// in the C++ order of operations. An open or repeated surface gives the
+    /// signed integrals of its faces, so two coincident solids count twice.
+    /// For an open surface the volume is the flux of the field (x, 0, 0), as in
+    /// the C++, which differs from a sum of tetrahedra. Use it for assets that
+    /// the C++ models use as they are.
     pub fn mass_properties_unchecked(
         &self,
         body_coords: bool,
         scale: f64,
     ) -> Option<MeshMassProperties> {
+        if !scale.is_finite() || scale <= 0. {
+            return None;
+        }
+        let mut integral = [0f64; 10];
+        // Sums f1, f2, f3 and g0, g1, g2 of one coordinate of the three vertices.
+        let sums = |w0: f64, w1: f64, w2: f64| {
+            let tmp0 = w0 + w1;
+            let f1 = tmp0 + w2;
+            let tmp1 = w0 * w0;
+            let tmp2 = tmp1 + w1 * tmp0;
+            let f2 = tmp2 + w2 * f1;
+            let f3 = w0 * tmp1 + w1 * tmp2 + w2 * f2;
+            let g = [w0, w1, w2].map(|w| f2 + w * (f1 + w));
+            (f1, f2, f3, g)
+        };
+        for face in &self.faces {
+            let [v0, v1, v2] = face.map(|i| self.vertices[i]);
+            let n = (v1 - v0).cross(v2 - v0);
+            let (f1x, f2x, f3x, gx) = sums(v0.x, v1.x, v2.x);
+            let (_, f2y, f3y, gy) = sums(v0.y, v1.y, v2.y);
+            let (_, f2z, f3z, gz) = sums(v0.z, v1.z, v2.z);
+            integral[0] += n.x * f1x;
+            integral[1] += n.x * f2x;
+            integral[2] += n.y * f2y;
+            integral[3] += n.z * f2z;
+            integral[4] += n.x * f3x;
+            integral[5] += n.y * f3y;
+            integral[6] += n.z * f3z;
+            integral[7] += n.x * (v0.y * gx[0] + v1.y * gx[1] + v2.y * gx[2]);
+            integral[8] += n.y * (v0.z * gy[0] + v1.z * gy[1] + v2.z * gy[2]);
+            integral[9] += n.z * (v0.x * gz[0] + v1.x * gz[1] + v2.x * gz[2]);
+        }
+        integral[0] *= 1. / 6.;
+        for (k, x) in integral.iter_mut().enumerate().skip(1) {
+            *x *= match k {
+                1..=3 => 1. / 24.,
+                4..=6 => 1. / 60.,
+                _ => 1. / 120.,
+            };
+        }
+        let mass = integral[0];
+        if !mass.is_normal() {
+            return None;
+        }
+        let center = Vec3::new(integral[1], integral[2], integral[3]) / mass;
+        let (cx, cy, cz) = (center.x, center.y, center.z);
+        let mut inertia = [
+            [integral[5] + integral[6], -integral[7], -integral[9]],
+            [-integral[7], integral[4] + integral[6], -integral[8]],
+            [-integral[9], -integral[8], integral[4] + integral[5]],
+        ];
+        if body_coords {
+            inertia[0][0] -= mass * (cy * cy + cz * cz);
+            inertia[0][1] += mass * cx * cy;
+            inertia[0][2] += mass * cz * cx;
+            inertia[1][1] -= mass * (cz * cz + cx * cx);
+            inertia[1][2] += mass * cy * cz;
+            inertia[2][2] -= mass * (cx * cx + cy * cy);
+            inertia[1][0] = inertia[0][1];
+            inertia[2][0] = inertia[0][2];
+            inertia[2][1] = inertia[1][2];
+        }
+        let s3 = scale * scale * scale;
+        let s5 = s3 * scale * scale;
+        let mass = mass * s3;
+        let inertia = inertia.map(|row| row.map(|x| x * s5));
+        (mass.is_normal() && center.is_finite() && inertia.iter().flatten().all(|x| x.is_finite()))
+            .then_some(MeshMassProperties {
+                mass,
+                center,
+                inertia,
+            })
+    }
+
+    /// Signed tetrahedra about a mesh vertex, integrated about the centroid:
+    /// for a closed mesh the C++ result with less cancellation far from the origin.
+    fn closed_mass_properties(&self, body_coords: bool, scale: f64) -> Option<MeshMassProperties> {
         if !scale.is_finite() || scale <= 0. {
             return None;
         }

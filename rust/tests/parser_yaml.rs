@@ -2,7 +2,7 @@
 use chrono_rs::{
     joints::Solver,
     math::Vec3,
-    mbs_yaml::{Kind, Model},
+    mbs_yaml::{description::JointType, Model},
 };
 use std::collections::BTreeMap;
 
@@ -10,6 +10,13 @@ const SCENE: &str = include_str!("../../data/yaml/mbs/mbs.yaml");
 const MODEL: &str = include_str!("../../data/yaml/mbs/model_slider_crank.yaml");
 const SOLVER: &str = include_str!("../../data/yaml/mbs/solver_nonstiff.yaml");
 fn parse(scene: &str, model: &str, solver: &str) -> Option<Model> {
+    model_or_error(scene, model, solver).ok()
+}
+fn model_or_error(
+    scene: &str,
+    model: &str,
+    solver: &str,
+) -> Result<Model, chrono_rs::mbs_yaml::BuildError> {
     Model::parse(
         scene,
         &BTreeMap::from([
@@ -17,6 +24,10 @@ fn parse(scene: &str, model: &str, solver: &str) -> Option<Model> {
             ("solver_nonstiff.yaml", solver),
         ]),
     )
+}
+
+fn speed(model: &Model, t: f64) -> Option<f64> {
+    model.command(&model.motors[0], t)
 }
 
 fn near(a: f64, b: f64, tol: f64) {
@@ -37,20 +48,35 @@ fn slider_crank_solver_and_motion() {
         model.body_names,
         ["ground", "crank", "slider", "rod", "ball"]
     );
+    let d = model.description.clone();
     assert_eq!(
-        model.joints.iter().map(|j| j.kind).collect::<Vec<_>>(),
+        d.joints.iter().map(|j| j.1.kind).collect::<Vec<_>>(),
         [
-            Kind::Prismatic,
-            Kind::Spherical,
-            Kind::Universal,
-            Kind::Prismatic
+            JointType::Prismatic,
+            JointType::Spherical,
+            JointType::Universal,
+            JointType::Prismatic
         ]
     );
-    assert_eq!(model.joints[2].axis2, Vec3::Z);
-    assert_eq!(model.motor().kind, Kind::RotationSpeed);
-    assert_eq!((model.motor().first, model.motor().second), (0, 1));
-    assert_eq!(model.spring_name, "spring");
-    assert_eq!((model.spring.stiffness, model.spring.damping), (50., 5.));
+    let motor = model.motor("ground_crank").unwrap().clone();
+    assert_eq!((motor.body1, motor.body2), (0, 1));
+    assert_eq!(model.tsdas, [("spring".to_owned(), 0)]);
+    let spring = d.tsdas[0].1.clone();
+    assert_eq!(spring.free_length, 1.);
+    // Joint frames in the column order of the reference: four joints, then the motor.
+    let frames: Vec<(Vec3, Vec3)> = ["ground_slider", "crank_rod", "rod_slider", "ground_ball"]
+        .iter()
+        .map(|name| {
+            let f = d.joints.iter().find(|j| j.0 == *name).unwrap().1.frame;
+            let local = if *name == "rod_slider" {
+                Vec3::X
+            } else {
+                Vec3::Z
+            };
+            (f.position, f.rotation.rotate(local))
+        })
+        .chain(std::iter::once((d.motors[0].1.pos, d.motors[0].1.axis)))
+        .collect();
     assert_eq!(model.system().joint_solver, Solver::BarzilaiBorwein);
     assert!(model.system().smc().is_some());
     let bodies = model.system().bodies();
@@ -103,14 +129,13 @@ fn slider_crank_solver_and_motion() {
             }
             vector(b.velocity, &row[25..28]);
             vector(b.angular_velocity, &row[28..31]);
-            let joint = model.joints.get(i).unwrap_or(model.motor());
-            vector(joint.location, &row[31..34]);
-            vector(joint.axis, &row[34..37]);
-            near(model.speed(row[37]).unwrap(), row[38], 1e-13);
-            near(model.spring.rest_length, row[39], 1e-14);
+            vector(frames[i].0, &row[31..34]);
+            vector(frames[i].1, &row[34..37]);
+            near(model.command(&motor, row[37]).unwrap(), row[38], 1e-13);
+            near(spring.free_length, row[39], 1e-14);
             near(world.spring_state(0).unwrap().length, row[40], 1e-13);
-            near(model.motor_speed(), row[41], 1e-11);
-            near(model.motor_torque(), row[42], 1e-7);
+            near(model.motor_speed(&motor), row[41], 1e-11);
+            near(model.motor_reaction(&motor), row[42], 1e-7);
         }
     }
     assert_eq!(lines.next(), None);
@@ -125,11 +150,11 @@ fn follows_catalog_and_preserves_final_state() {
         &SOLVER.replace("1e-4", "2e-4"),
     )
     .unwrap();
-    assert_eq!(model.speed(0.5), Some(-0.75));
-    assert_eq!(model.speed(f64::NAN), None);
+    assert_eq!(speed(&model, 0.5), Some(-0.75));
+    assert_eq!(speed(&model, f64::NAN), None);
     model.step().unwrap();
     model.step().unwrap();
-    near(model.motor_speed(), -0.0003, 1e-11);
+    near(model.motor_speed(&model.motors[0]), -0.0003, 1e-11);
     let before = model.system().checkpoint().unwrap();
     assert!(model.step().is_none());
     assert_eq!(before, model.system().checkpoint().unwrap());
@@ -168,7 +193,7 @@ fn accepts_a_leading_plus_a_bare_fraction_and_a_trailing_point_like_yaml_cpp() {
     assert_eq!(model.system().bodies()[1].mass(), 1.);
     assert_eq!(model.system().bodies()[1].position, Vec3::new(-1., 0., 0.));
     for t in [0., 0.25, 0.5, 1.] {
-        assert_eq!(model.speed(t), base.speed(t));
+        assert_eq!(speed(&model, t), speed(&base, t));
     }
     // Spellings that are not numbers in either reader stay rejected.
     for bad in [
@@ -185,41 +210,111 @@ fn accepts_a_leading_plus_a_bare_fraction_and_a_trailing_point_like_yaml_cpp() {
 
 #[test]
 fn rejects_malformed_input_and_unsupported_mechanisms() {
-    assert!(Model::parse(SCENE, &BTreeMap::new()).is_none());
-    for (key, replacement) in [
-        ("mass: 0.5", "mass: 1e-320"),
-        ("products: [0, 0, 0]", "products: [0, 0, 1e-500]"),
-        ("name: rod", "name: slider"),
-        ("body2: rod", "body2: none"),
-        ("products: [0, 0, 0]", "products: [0.1, 0, 0]"),
-        ("type: UNIVERSAL", "type: WELD"),
-        ("axis2: [0, 0, 1]", "axis2: [0, 1, 0]"),
-        ("actuation_type: SPEED", "actuation_type: TORQUE"),
-        ("width: 16", "width: 0"),
-        ("[1.0, 3.14]", "[0, 3.14]"),
-        ("[1.0, 3.14]", "[1, 2, 3]"),
-        ("mass: 0.5", "mass: 0.5\n      mass: 1.5"),
-        ("mass: 0.5", "mass: 0.5\n      velocity: [0, 0, 0]"),
-        ("name: crank", "name: &body crank"),
-        ("material: slider_material", "material: missing"),
-        ("name: Slider-crank", "name: Slider-crank\n  loads: [1,2,3]"),
-        ("damping_coefficient: 5.0", "damping_coefficient: -1.0"),
+    assert!(Model::parse(SCENE, &BTreeMap::new()).is_err());
+    use chrono_rs::mbs_yaml::Part;
+    for (key, replacement, part) in [
+        ("mass: 0.5", "mass: 1e-320", Part::Body),
+        ("name: rod", "name: slider", Part::Input),
+        ("body2: rod", "body2: none", Part::Joint),
+        ("products: [0, 0, 0]", "products: [0.1, 0, 0]", Part::Body),
+        (
+            "actuation_type: SPEED",
+            "actuation_type: TORQUE",
+            Part::Motor,
+        ),
+        (
+            "actuation_type: SPEED",
+            "actuation_type: POSITION",
+            Part::Motor,
+        ),
+        ("width: 16", "width: 0", Part::Motor),
+        ("[1.0, 3.14]", "[0, 3.14]", Part::Input),
+        ("name: crank", "name: &body crank", Part::Input),
+        (
+            "material: slider_material",
+            "material: missing",
+            Part::Input,
+        ),
+        (
+            "damping_coefficient: 5.0",
+            "damping_coefficient: -1.0",
+            Part::Tsda,
+        ),
+        ("type: UNIVERSAL", "type: POINT_LINE", Part::Joint),
     ] {
         let bad = MODEL.replace(key, replacement);
         assert_ne!(bad, MODEL);
-        assert!(parse(SCENE, &bad, SOLVER).is_none(), "{replacement}");
+        let e = model_or_error(SCENE, &bad, SOLVER).expect_err(replacement);
+        assert_eq!(e.part, part, "{replacement}: {e}");
     }
+    // The C++ parser accepts these too: a value below the double range reads as zero,
+    // an unknown joint type becomes LOCK, parallel universal directions still give a
+    // frame, items after the second of a data row and unknown keys are ignored, and
+    // yaml-cpp keeps the first of two equal keys.
     for (key, replacement) in [
-        ("SMC", "NSC"),
-        ("Barzilai_Borwein", "APGD"),
-        ("1e-4", "0"),
-        ("max_iterations: 100", "max_iterations: 1.5"),
-        ("sharpness_factor: 1.0", "sharpness_factor: 0.8"),
+        ("products: [0, 0, 0]", "products: [0, 0, 1e-500]"),
+        ("[1.0, 3.14]", "[1, 2, 3]"),
+        ("mass: 0.5", "mass: 0.5\n      mass: 1.5"),
+        ("mass: 0.5", "mass: 0.5\n      velocity: [0, 0, 0]"),
+        ("name: Slider-crank", "name: Slider-crank\n  loads: [1,2,3]"),
+    ] {
+        let model = model_or_error(SCENE, &MODEL.replace(key, replacement), SOLVER);
+        assert!(model.is_ok(), "{replacement}: {:?}", model.err());
+    }
+    // The schema forbids these and the C++ parser accepts them silently: an unknown
+    // joint type becomes LOCK and parallel universal axes give a frame that is not a
+    // rotation. The build refuses them unless it reproduces the compiled C++.
+    for (key, replacement) in [
+        ("type: UNIVERSAL", "type: WELD"),
+        ("axis2: [0, 0, 1]", "axis2: [0, 1, 0]"),
+    ] {
+        let bad = MODEL.replace(key, replacement);
+        assert_ne!(bad, MODEL);
+        let e = model_or_error(SCENE, &bad, SOLVER).expect_err(replacement);
+        assert_eq!(e.part, Part::Input, "{replacement}: {e}");
+        let catalog = BTreeMap::from([
+            ("model_slider_crank.yaml", bad.as_str()),
+            ("solver_nonstiff.yaml", SOLVER),
+        ]);
+        assert!(
+            Model::parse_with(SCENE, &catalog, true).is_ok(),
+            "{replacement}"
+        );
+    }
+    for (key, replacement, part) in [
+        ("SMC", "NSC", Part::Contact),
+        ("Barzilai_Borwein", "APGD", Part::Solver),
+        ("Barzilai_Borwein", "MINRES", Part::Solver),
+        ("Euler_implicit_linearized", "HHT", Part::Integrator),
+        ("1e-4", "0", Part::Integrator),
+        ("max_iterations: 100", "max_iterations: 1.5", Part::Input),
+        ("max_iterations: 100", "max_iterations: 0", Part::Solver),
+        (
+            "sharpness_factor: 1.0",
+            "sharpness_factor: 0.8",
+            Part::Solver,
+        ),
+        (
+            "overrelaxation_factor: 1.0",
+            "overrelaxation_factor: 0.8",
+            Part::Solver,
+        ),
     ] {
         let bad = SOLVER.replace(key, replacement);
         assert_ne!(bad, SOLVER);
-        assert!(parse(SCENE, MODEL, &bad).is_none(), "{replacement}");
+        let e = model_or_error(SCENE, MODEL, &bad).expect_err(replacement);
+        assert_eq!(e.part, part, "{replacement}: {e}");
     }
+    let e = model_or_error(
+        &SCENE.replace("end_time: 100", "end_time: 100\n  frame_acceleration:\n    direction: [1, 0, 0]\n    function:\n      type: CONSTANT\n      value: 1"),
+        MODEL,
+        SOLVER,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (e.part, e.name.as_str()),
+        (Part::Simulation, "frame_acceleration")
+    );
 }
 
 #[test]
@@ -241,7 +336,11 @@ fn lexical_versions_distinct_names_and_neutral_defaults() {
     let solver = SOLVER.split("  max_iterations").next().unwrap();
     let mut model = parse(&scene, &input, solver).unwrap();
     assert_eq!(model.body_names, ["ground", "crank", "01", "1", "ball"]);
-    assert_eq!((model.joints[2].first, model.joints[2].second), (3, 2));
+    let rod_slider = &model.description.joints[2].1;
+    assert_eq!(
+        (rod_slider.body1.as_str(), rod_slider.body2.as_str()),
+        ("1", "01")
+    );
     assert_eq!(model.max_iterations(), 100);
     let mut base = parse(SCENE, MODEL, SOLVER).unwrap();
     for _ in 0..3 {
@@ -252,8 +351,12 @@ fn lexical_versions_distinct_names_and_neutral_defaults() {
             base.system().checkpoint().unwrap()
         );
     }
-    for invalid in ["11", "11.00", "11e0", "11.0.", "11.0.1.2", "11.1.0"] {
+    for invalid in ["11", "11.00", "11e0", "11.1.0"] {
         assert!(parse(&SCENE.replace("11.0", invalid), MODEL, SOLVER).is_none());
+    }
+    // ChParserYAML compares only the first two numbers of the version.
+    for accepted in ["11.0.", "11.0.1.2"] {
+        assert!(parse(&SCENE.replace("11.0", accepted), MODEL, SOLVER).is_some());
     }
     for invalid in ["1.0", "1e2", "1.00000000000000001"] {
         assert!(parse(
@@ -267,12 +370,19 @@ fn lexical_versions_distinct_names_and_neutral_defaults() {
         input.replace("name: '1'", "name: \"01\""),
         input.replace("body2: '01'", "body2: 001"),
         input.replace("name: ground\n", "name: null\n"),
+    ] {
+        assert_ne!(bad, input);
+        assert!(parse(SCENE, &bad, SOLVER).is_none());
+    }
+    // Each kind of element has its own names in the C++ parser, and the data path type
+    // is not checked.
+    for accepted in [
         input.replace("name: ground_ball", "name: 'ground_crank'"),
         input.replace("name: spring", "name: ground_slider"),
         input.replace("type: RELATIVE", "type: EMPTY"),
     ] {
-        assert_ne!(bad, input);
-        assert!(parse(SCENE, &bad, SOLVER).is_none());
+        assert_ne!(accepted, input);
+        assert!(parse(SCENE, &accepted, SOLVER).is_some());
     }
 }
 
@@ -285,7 +395,7 @@ fn one_step_budget_stays_local_to_yaml() {
     )
     .unwrap();
     limited.step().unwrap();
-    assert!((limited.motor_torque() + 14.7).abs() > 1.);
+    assert!((limited.motor_reaction(&limited.motors[0]) + 14.7).abs() > 1.);
     let mut clone = limited.system().clone();
     let mut restored =
         chrono_rs::physics::System::from_checkpoint(&clone.checkpoint().unwrap()).unwrap();
@@ -302,12 +412,12 @@ fn failed_step_preserves_last_command_and_reactions() {
     let mut model = parse(SCENE, &huge, SOLVER).unwrap();
     model.step().unwrap();
     let before = model.system().checkpoint().unwrap();
-    let torque = model.motor_torque();
-    assert!(model.speed(model.system().time()).unwrap() > 1e240);
+    let torque = model.motor_reaction(&model.motors[0]);
+    assert!(speed(&model, model.system().time()).unwrap() > 1e240);
     for _ in 0..2 {
         assert!(model.step().is_none());
         assert_eq!(model.system().checkpoint().unwrap(), before);
-        assert_eq!(model.motor_torque(), torque);
+        assert_eq!(model.motor_reaction(&model.motors[0]), torque);
     }
 }
 
@@ -321,10 +431,12 @@ fn universal_frame_uses_the_plane_of_the_two_directions() {
             .replace("axis: [0, 1, 0]", "axis: [0, 4, 0]");
         let mut variant = parse(SCENE, &input, SOLVER).unwrap();
         let mut base = parse(SCENE, MODEL, SOLVER).unwrap();
-        assert_eq!(variant.joints[0].axis, Vec3::X);
-        assert_eq!(variant.joints[2].axis, Vec3::Y);
-        assert_eq!(variant.joints[2].axis2, Vec3::Z);
-        assert_eq!(variant.motor().axis, Vec3::Y);
+        let axis =
+            |i: usize, local: Vec3| variant.description.joints[i].1.frame.rotation.rotate(local);
+        assert!((axis(0, Vec3::Z) - Vec3::X).norm() < 1e-15);
+        assert!((axis(2, Vec3::X) - Vec3::Y).norm() < 1e-15);
+        assert!((axis(2, Vec3::Y) - Vec3::Z).norm() < 1e-15);
+        assert_eq!(variant.description.motors[0].1.axis.normalized(), Vec3::Y);
         for _ in 0..8 {
             base.step().unwrap();
             variant.step().unwrap();
@@ -332,16 +444,35 @@ fn universal_frame_uses_the_plane_of_the_two_directions() {
                 variant.system().checkpoint().unwrap(),
                 base.system().checkpoint().unwrap()
             );
-            assert_eq!(variant.motor_torque(), base.motor_torque());
+            assert_eq!(
+                variant.motor_reaction(&variant.motors[0]),
+                base.motor_reaction(&base.motors[0])
+            );
         }
     }
+    // ChVector3::Normalize turns a zero direction into X, as in the C++ parser.
     for (key, bad) in [
         ("axis: [1, 0, 0]", "axis: [0, 0, 0]"),
         ("axis: [0, 1, 0]", "axis: [0, 0, 0]"),
+    ] {
+        assert!(
+            parse(SCENE, &MODEL.replace(key, bad), SOLVER).is_some(),
+            "{bad}"
+        );
+    }
+    // Universal directions without a plane: the C++ frame is not a rotation. Refused,
+    // unless the build reproduces the compiled C++.
+    for (key, bad) in [
         ("axis1: [0, 1, 0]", "axis1: [0, 0, 0]"),
         ("axis2: [0, 0, 1]", "axis2: [0, 0, 0]"),
         ("axis2: [0, 0, 1]", "axis2: [0, -2, 0]"),
     ] {
-        assert!(parse(SCENE, &MODEL.replace(key, bad), SOLVER).is_none());
+        let model = MODEL.replace(key, bad);
+        assert!(parse(SCENE, &model, SOLVER).is_none(), "{bad}");
+        let catalog = BTreeMap::from([
+            ("model_slider_crank.yaml", model.as_str()),
+            ("solver_nonstiff.yaml", SOLVER),
+        ]);
+        assert!(Model::parse_with(SCENE, &catalog, true).is_ok(), "{bad}");
     }
 }

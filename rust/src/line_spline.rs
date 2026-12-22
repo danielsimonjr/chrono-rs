@@ -33,6 +33,31 @@ impl LineBSpline {
         &self.basis
     }
 
+    /// Control points, including the repeated controls of a closed curve.
+    pub fn points(&self) -> &[Vec3] {
+        &self.points
+    }
+
+    /// ChLineBSpline::SetClosed. Closing appends the first degree controls
+    /// and uses uniform knots; reopening drops the last degree controls and
+    /// uses clamped uniform knots. Custom knots are discarded in both cases,
+    /// as in C++. Setting the current state changes nothing.
+    pub fn set_closed(&mut self, closed: bool) -> bool {
+        if closed == self.closed {
+            return true;
+        }
+        let degree = self.basis.degree();
+        let mut points = self.points.clone();
+        if !closed {
+            points.truncate(points.len() - degree);
+        }
+        let Some(basis) = Basis::for_curve(degree, &mut points, None, closed) else {
+            return false;
+        };
+        (self.basis, self.points, self.closed) = (basis, points, closed);
+        true
+    }
+
     /// Evaluate at normalized t. Open curves extrapolate their endpoint
     /// polynomials. For closed curves Chrono evaluates the signed t % 1.
     pub fn evaluate(&self, t: f64) -> Option<Vec3> {
@@ -331,6 +356,13 @@ pub trait Line {
             current = candidate(current.0 + delta)?;
         }
         None
+    }
+}
+
+/// ChLineBSpline(): a linear segment from (-1,0,0) to (1,0,0).
+impl Default for LineBSpline {
+    fn default() -> Self {
+        Self::new(1, vec![-Vec3::X, Vec3::X], None, false).expect("valid default spline")
     }
 }
 

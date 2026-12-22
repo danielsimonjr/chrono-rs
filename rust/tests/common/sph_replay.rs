@@ -1,5 +1,5 @@
 //! Shared support of the SPH replays: the CSV rows, the declared tolerance and the largest error seen.
-use chrono_rs::math::Vec3;
+use chrono_rs::{math::Vec3, sph::grid::periodic_distance};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Comparison of a replay with its reference values. The tolerance is relative to max(1, |reference|).
@@ -44,4 +44,27 @@ pub fn rows(csv: &str) -> Vec<Vec<f64>> {
 
 pub fn vec3(v: &[f64]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
+}
+
+/// The offsets and the neighbor lists: each marker, then every other marker closer than `radius` in
+/// index order, measured with the periodic distance.
+#[allow(dead_code)]
+pub fn neighbors(
+    position: &[Vec3],
+    periods: Vec3,
+    min_distance: f64,
+    radius: f64,
+) -> (Vec<u32>, Vec<u32>) {
+    let (mut start, mut list) = (vec![0], Vec::new());
+    for (i, &a) in position.iter().enumerate() {
+        list.push(i as u32);
+        for (j, &b) in position.iter().enumerate().filter(|&(j, _)| j != i) {
+            let (d, _) = periodic_distance(a, b, periods, min_distance);
+            if d.x * d.x + d.y * d.y + d.z * d.z < radius * radius {
+                list.push(j as u32);
+            }
+        }
+        start.push(list.len() as u32);
+    }
+    (start, list)
 }

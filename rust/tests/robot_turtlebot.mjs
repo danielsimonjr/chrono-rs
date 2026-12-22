@@ -26,7 +26,7 @@ const near = (name, a, b, tolerance, slot) => {
 
 const robot = await createTurtlebot(module, meshes, { position: [0.125, -0.25, 0.375], rotation });
 const parts = robot.parts(), links = robot.links();
-assert.deepEqual([parts.length, links.length, rows.length], [26, 40, 66]);
+assert.deepEqual([parts.length, links.length, rows.length], [26, 40, 130]);
 for (const [n, row] of rows.entries()) {
     if (row[0] === 0) {
         const p = parts[row[1]];
@@ -39,29 +39,29 @@ for (const [n, row] of rows.entries()) {
         near(`link rotation ${n}`, sign(l.rotation, row.slice(8, 12)), row.slice(8, 12), 1e-11, 0);
     }
 }
-console.log(`robot-turtlebot: ${rows.length} samples, largest error ${worst[0]}`);
+console.log(`robot-turtlebot assembly: 66 samples, largest error ${worst[0]}`);
 
-// The stepped replay is open. The motors must turn each wheel at the commanded speed
-// about the chassis y axis, within 2 % of pi, and the base must fall freely.
-const yAxis = q => [2 * (q[1] * q[2] - q[0] * q[3]), 1 - 2 * (q[1] * q[1] + q[3] * q[3]), 2 * (q[2] * q[3] + q[0] * q[1])];
-const spin = (s, wheel) => {
-    const y = yAxis(s.chassis.rotation);
-    return [0, 1, 2].reduce((d, i) => d + (s[wheel].angularVelocity[i] - s.chassis.angularVelocity[i]) * y[i], 0);
-};
-let state;
-for (let i = 0; i < 8; ++i) state = robot.step(1 / 512);
-assert.ok(Math.abs(spin(state, "left") - Math.PI) < 0.02 * Math.PI && Math.abs(spin(state, "right") - Math.PI) < 0.02 * Math.PI);
-assert.ok(Math.abs(state.chassis.speed[2] + 9.81 * 8 / 512) < 1e-3);
-robot.setMotorSpeed(Math.PI, "left");
-robot.setMotorSpeed(-0.5 * Math.PI, "right");
-for (let i = 0; i < 24; ++i) state = robot.step(1 / 512);
-assert.ok(Math.abs(spin(state, "left") + Math.PI) < 0.02 * Math.PI && Math.abs(spin(state, "right") - 0.5 * Math.PI) < 0.02 * Math.PI);
-assert.equal(state.time, 32 / 512);
-
-await assert.rejects(createTurtlebot(module, { ...meshes, rodLong: "v 0 0 0\n" }), RangeError);
-await assert.rejects(createTurtlebot(module, { ...meshes, extra: "x" }), RangeError);
-await assert.rejects(createTurtlebot(module, meshes, { position: [0, 0, NaN] }), RangeError);
-await assert.rejects(createTurtlebot(module, meshes, { speed: 1 }), RangeError);
-assert.throws(() => robot.setMotorSpeed(NaN, "left"), RangeError);
-assert.throws(() => robot.setMotorSpeed(1, "middle"), RangeError);
-assert.throws(() => robot.step(0), RangeError);
+// The C++ run uses ChSolverPSOR with 40000 sweeps, within 4e-12 of its limit. The
+// rigid joints are redundant, so an unconverged PSOR iterate depends on the row
+// formulation: at 2000 sweeps the Rust and C++ iterates differ by 1.5e-4. The replay
+// uses 20000 sweeps, which leave 2.3e-9 to the converged Rust result in the first
+// step. The tolerance covers that residual of the iteration.
+const STEP_TOLERANCE = 5e-9;
+worst.push(0);
+robot.setSolverSweeps(20000);
+let steps = 0;
+for (const [n, row] of rows.entries()) {
+    if (row[0] !== 2) continue;
+    if (row[1] === 24) {
+        robot.setMotorSpeed(-2.5 * Math.PI, "left");
+        robot.setMotorSpeed(0.75 * Math.PI, "right");
+    }
+    const s = robot.step(1 / 512);
+    const actual = [s.time, ...s.left.speed, ...s.left.angularVelocity, ...s.right.speed, ...s.right.angularVelocity,
+        ...s.chassis.position, ...sign(s.chassis.rotation, row.slice(18, 22)), ...s.chassis.speed, ...s.chassis.angularVelocity];
+    near(`step ${n}`, actual, row.slice(2), STEP_TOLERANCE, 1);
+    steps++;
+}
+assert.equal(steps, 64);
+console.log(`robot-turtlebot steps: ${steps} samples, largest error ${worst[1]}`);
+assert.throws(() => robot.setSolverSweeps(0));

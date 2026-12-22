@@ -1195,6 +1195,8 @@ for (const full of [false, true]) {
     assert.throws(() => world.steeringState(idler), RangeError);
     world.setSteering(actuator, 0.01);
     const target = -0.01 * Math.PI / 6;
+    // ChLinkMotorRotationAngle corrects half of the angle error with the vector part of a quaternion: tan, not the angle.
+    const speed = 2 * Math.tan(target / 2) / 0.01;
     const pending = world.steeringState(actuator);
     near(pending.input, 0.01);
     near(pending.target, target);
@@ -1205,7 +1207,7 @@ for (const full of [false, true]) {
         scene.step(0.01);
         const state = scene.steeringState(actuator);
         assert.ok(Math.abs(state.displacement - target) < 1e-7);
-        assert.ok(Math.abs(state.velocity - target / 0.01) < 1e-7);
+        assert.ok(Math.abs(state.velocity - speed) < 1e-9);
         assert.ok(scene.state(link).position[1] < 0);
     }
     assert.deepEqual(replay.checkpoint(), world.checkpoint());

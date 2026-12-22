@@ -7,7 +7,7 @@ use chrono_rs::{
     math::Vec3,
     radar::{self, Radar},
     rays::{
-        device::{self, Job, Setup, Words, FIRST, GROUP},
+        device::{self, Job, Setup, Words, FIRST, GROUP, HEADER},
         ColorCamera, ColorPixel, Lighting, Scene, Shot,
     },
 };
@@ -120,28 +120,57 @@ impl Tracer {
         gpu.write_bytes(&table, 0, &job.table.bytes())?;
         let size = job.rays * job.stride;
         let image = storage(gpu, size, BufferUsages::COPY_SRC)?;
-        let pipeline = gpu.pipeline(Kernel {
-            source: SOURCE,
-            entry: job.entry,
-        })?;
-        let bindings = gpu.bind(
-            &pipeline,
-            &[
-                (0, &parameters),
-                (1, nodes),
-                (2, objects),
-                (3, triangles),
-                (4, corners),
-                (5, materials),
-                (6, &table),
-                (7, &image),
-                (8, texels),
-            ],
-        )?;
+        let words = HEADER + job.state * job.chunk.min(job.rays);
+        let state = storage(gpu, words, BufferUsages::COPY_SRC | BufferUsages::COPY_DST)?;
+        let buffers = [
+            &parameters,
+            nodes,
+            objects,
+            triangles,
+            corners,
+            materials,
+            &table,
+            &image,
+            texels,
+            &state,
+        ];
+        let stage = |entry, bindings: &[usize]| -> Result<_, Error> {
+            let pipeline = gpu.pipeline(Kernel {
+                source: SOURCE,
+                entry,
+            })?;
+            let buffers: Vec<_> = (bindings.iter()).map(|&i| (i as u32, buffers[i])).collect();
+            let bindings = gpu.bind(&pipeline, &buffers)?;
+            Ok((pipeline, bindings))
+        };
+        let stages = if job.state == 0 {
+            vec![stage(job.entry, &[0, 1, 2, 3, 4, 5, 6, 7, 8])?]
+        } else {
+            vec![
+                stage("trace", &[0, 1, 2, 3, 6, 9])?,
+                stage(job.entry, &[0, 2, 3, 4, 5, 6, 7, 8, 9])?,
+            ]
+        };
+        let complete = gpu.buffer(4, BufferUsages::MAP_READ | BufferUsages::COPY_DST)?;
         for first in (0..job.rays).step_by(job.chunk) {
             let count = job.chunk.min(job.rays - first);
             gpu.write_bytes(&parameters, 4 * FIRST as u64, &(first as u32).to_le_bytes())?;
-            gpu.dispatch(&pipeline, &bindings, count.div_ceil(GROUP) as u32)?;
+            gpu.submit(|encoder| encoder.clear_buffer(&state, 0, None))?;
+            loop {
+                gpu.submit(|encoder| {
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    for (pipeline, bindings) in (0..job.passes).flat_map(|_| &stages) {
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, bindings, &[]);
+                        pass.dispatch_workgroups(count.div_ceil(GROUP) as u32, 1, 1);
+                    }
+                    drop(pass);
+                    encoder.copy_buffer_to_buffer(&state, 0, &complete, 0, 4);
+                })?;
+                if job.state == 0 || gpu.read(&complete, 1)?[0].to_bits() as usize == count {
+                    break;
+                }
+            }
         }
         let readback = gpu.buffer(
             4 * size as u64,

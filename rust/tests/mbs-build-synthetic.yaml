@@ -1,0 +1,9 @@
+# Wrapper for the mbs-yaml-build reference: a synthetic model that exercises the
+# parts the data/yaml/mbs models leave out, with the non-stiff solver file.
+chrono-version: 11.0
+type: MBS
+model: "mbs-build-synthetic-model.yaml"
+solver: "../../data/yaml/mbs/solver_nonstiff.yaml"
+simulation:
+  end_time: 1
+  gravity: [0.5, -1, -9.81]

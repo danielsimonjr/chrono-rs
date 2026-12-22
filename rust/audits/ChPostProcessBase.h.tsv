@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+class ChApiPostProcess ChPostProcessBase	32	rust/src/assets.rs BlenderExport	missing	missing — ChPovRay is not ported; the Blender exporter has its own type
+ChPostProcessBase(ChSystem* system)	34	missing — ChPovRay is not ported; the Blender exporter has its own type	missing	missing — ChPovRay is not ported; the Blender exporter has its own type
+~ChPostProcessBase()	35	missing — not needed: owned value	missing	missing — not needed: automatic cleanup
+SetSystem(ChSystem* system)	37	missing — ChPovRay is not ported; the Blender exporter has its own type	missing	missing — ChPovRay is not ported; the Blender exporter has its own type
+GetSystem()	38	missing — ChPovRay is not ported; the Blender exporter has its own type	missing	missing — ChPovRay is not ported; the Blender exporter has its own type
+ExportScript(const std::string& filename)	44	missing — no shared trait; each writer returns its text	missing	missing — ChPovRay is not ported; the Blender exporter has its own type
+ExportData(const std::string& filename)	51	missing — no shared trait; each writer returns its text	missing	missing — ChPovRay is not ported; the Blender exporter has its own type
