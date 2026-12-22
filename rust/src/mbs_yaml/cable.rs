@@ -141,6 +141,13 @@ impl Model {
         let read = |name: &str| catalog.get(name).map(|text| (*text).to_owned());
         let exists = |name: &str| catalog.contains_key(name);
         let d = MbsDescription::load(scene, &read, ".", &exists).ok()?;
+        // The silent fallbacks that the schema forbids, such as a repeated name, are refused.
+        if d.notes
+            .iter()
+            .any(|n| super::FALLBACKS.iter().any(|f| n.contains(f)))
+        {
+            return None;
+        }
         let (timestep, gravity) = settings(&d)?;
         if !spatial && (gravity.x != 0. || gravity.y != 0.) {
             return None;

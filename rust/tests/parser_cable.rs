@@ -120,13 +120,14 @@ fn changed_boundary_and_invalid_documents() {
             "{new}"
         );
     }
-    // ChParserMbsYAML keeps the first of two constraints with the same name.
+    // ChParserMbsYAML keeps the first of two constraints with the same name; the schema
+    // asks for unique names, so the cable model refuses the file.
     assert!(read(
         SCENE,
         &CABLES.replace("name: start_pos", "name: mid_pos1"),
         SOLVER
     )
-    .is_some());
+    .is_none());
     assert!(read(
         SCENE,
         CABLES,
