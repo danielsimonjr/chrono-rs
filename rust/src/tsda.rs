@@ -645,16 +645,17 @@ mod tests {
         let law = ForceLaw::from_json(
             r#"{
             "Free Length": 1, "Spring Coefficient": 0,
-            "Minimum Length": 0.9, "Maximum Length": 1.1,
-            "Bump Stop Curve Data": [[0.05, 500], [0, 0]],
-            "Rebound Stop Curve Data": [[0, 0], [0.02, 40]]
+            "Minimum Length": 0.5, "Maximum Length": 1.5,
+            "Bump Stop Curve Data": [[0.25, 500], [0, 0]],
+            "Rebound Stop Curve Data": [[0, 0], [0.125, 40]]
         }"#,
         )
         .unwrap();
-        assert_eq!(law.force(0.9, 0.), 0.);
-        close(law.force(0.875, 0.), 250.);
-        assert_eq!(law.force(0.5, 0.), 500.);
-        close(law.force(1.11, 0.), -20.);
+        // Binary fractions: each interpolation is exact.
+        assert_eq!(law.force(0.5, 0.), 0.);
+        assert_eq!(law.force(0.375, 0.), 250.);
+        assert_eq!(law.force(0.125, 0.), 500.);
+        assert_eq!(law.force(1.5625, 0.), -20.);
         assert_eq!(law.force(2., 0.), -40.);
         for text in [
             r#"{"Free Length":1,"Spring Coefficient":0,"Minimum Length":0.9,"Maximum Length":1.1,"Bump Stop Curve Data":[[0,0]]}"#,

@@ -261,7 +261,7 @@ test evidence can still have an implementation.
 | [ChControllers.h](ChControllers.h.tsv) | 10 | 1 | 3 | 1 |
 | [ChConvexHull.h](ChConvexHull.h.tsv) | 9 | 2 | 2 | 2 |
 | [ChFilters.h](ChFilters.h.tsv) | 136 | 8 | 1 | 8 |
-| [ChForceFunctors.h](ChForceFunctors.h.tsv) | 97 | 41 | 41 | 56 |
+| [ChForceFunctors.h](ChForceFunctors.h.tsv) | 97 | 39 | 39 | 54 |
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 |
 | [ChSocket.h](ChSocket.h.tsv) | 66 | 66 | 66 | 66 |
@@ -566,7 +566,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12530 | 3587 | 4274 | 3762 |
+| **All reviewed declarations** | 12530 | 3585 | 4272 | 3760 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

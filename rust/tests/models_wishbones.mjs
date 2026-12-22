@@ -77,4 +77,14 @@ for (const [variant, element, length, velocity, cls, template] of forces) {
     if (Math.abs(cls - template) > tolerance * Math.max(1, Math.abs(cls))) gaps++;
 }
 assert.equal(forces.length, 268);
+// The port keys are rejected when incomplete, mixed or out of order.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    const a = world.addBody({ fixed: true }), b = world.addBody({ mass: 1, position: [0, 0, 0.4] });
+    const shock = JSON.parse(laws[1][1]), spring = JSON.parse(laws[0][0]);
+    const bad = [{ ...shock, "Bumpstop Minimum Length": 1 }, { ...shock, "Damping Coefficient": 1 },
+        { ...spring, "Rebound Stop Curve Data": undefined }, { ...spring, "Bump Stop Curve Data": [[0, 0], [0, 1]] }];
+    for (const law of bad) assert.throws(() => world.addTsda(a, b, [0, 0, 0], [0, 0, 0], JSON.stringify(law)));
+    world.addTsda(a, b, [0, 0, 0], [0, 0, 0], laws[1][1]);
+}
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}; ${gaps} samples where the C++ template differs`);
