@@ -197,6 +197,36 @@ mod tests {
     }
 
     #[test]
+    fn symmetric_factor_is_exactly_symmetric() {
+        // Each Newton iterate X makes X^T M symmetric in exact arithmetic, so
+        // Q^T M differs from its transpose only by rounding; Chrono averages
+        // S with its transpose to remove it.
+        let mut rounded = 0;
+        for k in 0..20 {
+            let x = f64::from(k);
+            let m = [
+                [1.0 + 0.1 * x, 2.0, 0.5 - 0.03 * x],
+                [-0.3, 1.5 + 0.7 * x.sin(), 0.2],
+                [0.4 * x.cos(), -0.7, 2.0 + 0.01 * x * x],
+            ];
+            let p = polar_decomposition(&m, Options::default()).unwrap();
+            let qtm: Matrix3 = std::array::from_fn(|i| {
+                std::array::from_fn(|j| (0..3).map(|k| p.q[k][i] * m[k][j]).sum())
+            });
+            for i in 0..3 {
+                for j in 0..3 {
+                    assert_eq!(p.s[i][j], p.s[j][i]);
+                    // Same products in the same order as Chrono.
+                    assert_eq!(p.s[i][j], 0.5 * (qtm[i][j] + qtm[j][i]));
+                    rounded += usize::from(qtm[i][j] != qtm[j][i]);
+                }
+            }
+        }
+        // The averaging matters: some products are not symmetric as rounded.
+        assert!(rounded > 0);
+    }
+
+    #[test]
     fn reflection_keeps_negative_determinant() {
         let m = [[-2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 3.0]];
         let p = polar_decomposition(&m, Options::default()).unwrap();

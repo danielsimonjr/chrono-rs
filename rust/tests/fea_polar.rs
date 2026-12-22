@@ -1,11 +1,11 @@
 //! ChPolarDecomposition and PolarDecomposition against the compiled Chrono
 //! classes (`fea-polar.sh`). The same scaled Newton operations run in the
-//! same order, so each entry is compared relative to the largest entry of
-//! its matrix: `|a - b| <= 1e-12 max|B|`, and the determinant relative to
-//! itself.
+//! same order, and the table matches bit for bit; each entry is compared
+//! relative to the largest entry of its matrix with a few units in the last
+//! place, `|a - b| <= 4 eps max|B|`, and the determinant relative to itself.
 use chrono_rs::fea::polar::{polar_decomposition, Matrix3, Options, COMPILED_TOLERANCE};
 
-const TOLERANCE: f64 = 1e-12;
+const TOLERANCE: f64 = 4. * f64::EPSILON;
 
 fn matrix(values: &[f64]) -> Matrix3 {
     std::array::from_fn(|i| std::array::from_fn(|j| values[3 * i + j]))
