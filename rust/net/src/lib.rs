@@ -34,7 +34,7 @@ pub use shared::Stats;
 use chrono_rs::net::{Channel, Link, LinkEvent, NetError, PeerId};
 use driver::Driver;
 use shared::Shared;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -50,6 +50,10 @@ pub struct WebRtcLink {
     shared: Arc<Shared>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Sends an empty datagram to the socket of the I/O thread. The thread
+    /// then leaves its wait at once instead of at the end of `io_tick`.
+    waker: UdpSocket,
+    wake_addr: SocketAddr,
 }
 
 /// A view of a link that other threads may keep, for example after the link
@@ -96,6 +100,13 @@ impl WebRtcLink {
         config.validate()?;
         let socket = UdpSocket::bind(config.bind)?;
         let local = socket.local_addr()?;
+        let wake_ip = match (local.ip().is_unspecified(), local.is_ipv4()) {
+            (false, _) => local.ip(),
+            (true, true) => Ipv4Addr::LOCALHOST.into(),
+            (true, false) => Ipv6Addr::LOCALHOST.into(),
+        };
+        let waker = UdpSocket::bind(SocketAddr::new(wake_ip, 0))?;
+        let wake_addr = SocketAddr::new(wake_ip, local.port());
         let ips = if config.advertise.is_empty() {
             vec![local.ip()]
         } else {
@@ -148,6 +159,8 @@ impl WebRtcLink {
             shared,
             stop,
             thread: Some(thread),
+            waker,
+            wake_addr,
         })
     }
 
@@ -192,6 +205,7 @@ impl Link for WebRtcLink {
         }
         let max = self.max_queued;
         let peer = st.peers.get_mut(&to).ok_or(NetError::UnknownPeer)?;
+        let wake;
         match channel {
             Channel::Reliable => {
                 if peer.reliable_bytes + bytes.len() > max {
@@ -202,6 +216,7 @@ impl Link for WebRtcLink {
                     self.shared.notify();
                     return Err(NetError::Closed);
                 }
+                wake = peer.reliable.is_empty() && peer.best.is_empty();
                 peer.reliable_bytes += bytes.len();
                 peer.reliable.push_back(bytes.to_vec());
             }
@@ -210,9 +225,15 @@ impl Link for WebRtcLink {
                     st.stats.dropped += 1;
                     return Ok(());
                 }
+                wake = peer.reliable.is_empty() && peer.best.is_empty();
                 peer.best_bytes += bytes.len();
                 peer.best.push_back(bytes.to_vec());
             }
+        }
+        drop(st);
+        if wake {
+            // The I/O thread may wait for a datagram: give it one.
+            let _ = self.waker.send_to(&[], self.wake_addr);
         }
         Ok(())
     }

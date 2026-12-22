@@ -65,8 +65,9 @@ Reasons:
   certificate generator `rcgen`, and that generator uses `aws-lc-sys`
   (vendored C, with prebuilt assembler objects on Windows). It needs a C
   compiler, which the Rust toolchain on Windows (MSVC) and `ubuntu-latest`
-  provide. It needs no installed library. The build on the build ship (Windows,
-  MSVC) and the CI job on `ubuntu-latest` use this exact set.
+  provide. It needs no installed library. No backend of `str0m` 0.26.0 builds
+  without C code. The tests ran on Windows (MSVC). The CI job `net` on
+  `ubuntu-latest` builds the same set of packages.
 - Known issue that the link avoids: `Rtc::is_connected()` needs SRTP
   (str0m issue 1146). The link reports a peer up when both data channel
   open events arrive.

@@ -36,7 +36,21 @@ where
             let body = body.clone();
             std::thread::spawn(move || {
                 let mut runner = Runner::new(link, Config::new(rank, vec![0, 1])).unwrap();
-                let out = body(rank, &mut runner, &observer);
+                // A failure prints what the link knows, so that a flaw can be traced.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    body(rank, &mut runner, &observer)
+                }));
+                let out = match result {
+                    Ok(out) => out,
+                    Err(panic) => {
+                        eprintln!(
+                            "rank {rank}: {:?} {:?}",
+                            observer.stats(),
+                            observer.last_failure()
+                        );
+                        std::panic::resume_unwind(panic)
+                    }
+                };
                 // The peer reads the last packet before this link goes away.
                 std::thread::sleep(Duration::from_millis(200));
                 out

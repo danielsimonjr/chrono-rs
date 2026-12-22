@@ -447,12 +447,21 @@ impl Driver {
         let Ok((size, source)) = self.socket.recv_from(buffer) else {
             return;
         };
-        self.datagram(source, &buffer[..size]);
+        // Read what else is ready, then put the socket back in blocking mode
+        // before any connection sends: a send on a socket that does not block
+        // can fail when its buffer is full, and the datagram would be lost.
+        let mut batch = vec![(source, buffer[..size].to_vec())];
         if self.socket.set_nonblocking(true).is_ok() {
-            while let Ok((size, source)) = self.socket.recv_from(buffer) {
-                self.datagram(source, &buffer[..size]);
+            while batch.len() < 256 {
+                let Ok((size, source)) = self.socket.recv_from(buffer) else {
+                    break;
+                };
+                batch.push((source, buffer[..size].to_vec()));
             }
             let _ = self.socket.set_nonblocking(false);
+        }
+        for (source, data) in batch {
+            self.datagram(source, &data);
         }
     }
 

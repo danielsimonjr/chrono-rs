@@ -39,7 +39,11 @@ fn main() {
         .all_gather(&big(rank), Duration::from_secs(30))
         .expect("the large round");
     let whole = round.packets == vec![(0, big(0)), (1, big(1))];
-    println!("FINAL {rank} {:016x} {:016x}", state.0.to_bits(), state.1.to_bits());
+    println!(
+        "FINAL {rank} {:016x} {:016x}",
+        state.0.to_bits(),
+        state.1.to_bits()
+    );
     println!("BIG {whole}");
     println!("DIRECT {}", observer.direct(1 - rank));
     println!("STATS {:?} {:?}", observer.stats(), observer.last_failure());
