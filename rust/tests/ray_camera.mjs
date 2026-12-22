@@ -72,6 +72,14 @@ assert.deepEqual(first.data, again.data);
 // The default gamma is the 2.2 of ChCameraSensor.
 assert.deepEqual(first.data, (await camera.colorCamera({ ...options, gamma: 2.2 })).data);
 assert.notDeepEqual(first.data, seeded.data);
+// compiledQuirks applies the fog of the scene whatever `fog` says, as phys_cam_raygen.cu:32 does. The
+// table replay above reads the first world only, whose fog scattering is zero.
+{
+    const foggy = { ...options, fog: false, fogScattering: 0.2, fogColor: [0.9, 0.9, 0.9] };
+    const fogged = await camera.colorCamera({ ...foggy, fog: true });
+    assert.notDeepEqual(fogged.data, (await camera.colorCamera(foggy)).data);
+    assert.deepEqual(fogged.data, (await camera.colorCamera({ ...foggy, compiledQuirks: true })).data);
+}
 assert.equal(first.rgba().length, 4 * options.width * options.height);
 assert.ok(first.data.every(Number.isFinite));
 const plain = await camera.colorCamera({ ...options, fog: false, background: [0.25, 0.5, 1], gamma: 2 });
