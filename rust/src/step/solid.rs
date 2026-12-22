@@ -14,11 +14,13 @@ mod mesh;
 pub(super) use mesh::Builder;
 
 const EPS: f64 = 1e-9;
-/// Distance of a vertex from its edge curve, and of an edge from its
-/// surface, relative to the model size in file units. Exported files
-/// often exceed their declared uncertainty, which OCCT tolerates by
-/// enlarging vertex tolerances.
-const VERTEX: f64 = 1e-4;
+/// Largest distance of a vertex from its edge curve, and of a trim from
+/// its surface, in metres. Exported files exceed their declared
+/// uncertainty, which OCCT tolerates by enlarging vertex tolerances: the
+/// robot of demo_CAS_robot declares 1e-6 m, its vertices lie up to
+/// 9.0e-6 m off their B-spline edges and its trims up to 1.8e-6 m off
+/// their surfaces. The bound is 3.3 times the larger offset.
+const VERTEX: f64 = 3e-5;
 #[derive(Clone, Copy)]
 struct Arc {
     center: Vec3,
@@ -106,6 +108,7 @@ impl Document<'_> {
         budget: &mut usize,
         flux_budget: &mut usize,
         cavity: bool,
+        metres: f64,
         mut mesh: Option<&mut Builder>,
     ) -> Option<Solid> {
         let [Value::Text(_), Value::List(faces)] = self.entity(id, "CLOSED_SHELL")? else {
@@ -212,7 +215,11 @@ impl Document<'_> {
             let m = match closed_form {
                 Some(m) => m,
                 None if mesh.is_some() => return None,
-                None => self.general(surface.id()?, &rings, same.flag()?, shift, flux_budget)?,
+                None => {
+                    let tolerance = VERTEX / metres;
+                    let same = same.flag()?;
+                    self.general(surface.id()?, &rings, same, shift, tolerance, flux_budget)?
+                }
             };
             total.add(m);
         }
@@ -239,16 +246,15 @@ impl Document<'_> {
         rings: &[Vec<(u32, u32, u32, bool)>],
         same: bool,
         origin: Vec3,
+        tolerance: f64,
         budget: &mut usize,
     ) -> Option<Measure> {
         let surface = self.surface(surface, 0)?;
         let mut loops = vec![];
-        let mut size = 0f64;
         for ring in rings {
             let mut trims = vec![];
             for &(curve, a, b, along) in ring {
                 let (x, y) = (self.vertex(a)?, self.vertex(b)?);
-                size = size.max(x.norm()).max(y.norm());
                 let curve = self.curve(curve, x, y)?;
                 // Projection of both vertices on a spline edge.
                 *budget = budget.checked_sub(4096)?;
@@ -257,7 +263,7 @@ impl Document<'_> {
                     _ => {
                         let (ta, da) = curve.parameter(x)?;
                         let (tb, db) = curve.parameter(y)?;
-                        if da.max(db) > VERTEX * (1. + size) {
+                        if da.max(db) > tolerance {
                             return None;
                         }
                         let period = if matches!(curve, Curve::Conic(..)) {
@@ -280,7 +286,7 @@ impl Document<'_> {
             }
             loops.push(trims);
         }
-        flux::face(&surface, &loops, same, origin, VERTEX * (1. + size), budget)
+        flux::face(&surface, &loops, same, origin, tolerance, budget)
     }
 
     // The exact integrals below, or None when a trim or surface is outside them.

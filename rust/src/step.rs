@@ -328,6 +328,7 @@ pub fn tessellate(
                     &mut budget,
                     &mut flux::BUDGET.clone(),
                     false,
+                    doc.scale(context.id()?)?,
                     Some(&mut mesh),
                 )?;
             }
@@ -417,12 +418,26 @@ fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
                 }
                 ("MANIFOLD_SOLID_BREP", [Value::Text(_), shell]) => {
                     if measure {
-                        local.add(doc.solid(shell.id()?, &mut budget, &mut work, false, None)?)
+                        local.add(doc.solid(
+                            shell.id()?,
+                            &mut budget,
+                            &mut work,
+                            false,
+                            scale,
+                            None,
+                        )?)
                     }
                 }
                 ("BREP_WITH_VOIDS", [Value::Text(_), shell, Value::List(voids)]) => {
                     if measure {
-                        local.add(doc.solid(shell.id()?, &mut budget, &mut work, false, None)?);
+                        local.add(doc.solid(
+                            shell.id()?,
+                            &mut budget,
+                            &mut work,
+                            false,
+                            scale,
+                            None,
+                        )?);
                         if voids.is_empty() || voids.len() > 64 {
                             return None;
                         }
@@ -435,7 +450,7 @@ fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
                             };
                             sense.flag()?;
                             local.add(
-                                doc.solid(inner.id()?, &mut budget, &mut work, true, None)?
+                                doc.solid(inner.id()?, &mut budget, &mut work, true, scale, None)?
                                     .negated(),
                             );
                         }

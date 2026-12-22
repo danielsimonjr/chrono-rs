@@ -27,6 +27,10 @@ for (const [file, text] of files.entries()) {
         pairs.forEach(([a, b], k) => assert.ok(Math.abs(s.inertia[a][b] - r[17 + k]) <= bound(spread, scale), s.path));
     }
 }
+// A vertex between two B-spline edges moved 5e-5 m off both curves:
+// beyond the 3e-5 m vertex tolerance (3.3 times the robot's largest offset).
+await assert.rejects(parseStep(wasm, files[1].replace("#54890 = CARTESIAN_POINT( '', ( 1.12345795380144,",
+    "#54890 = CARTESIAN_POINT( '', ( 1.12350795380144,")));
 // A cavity shell that is not a closed shell, and a void list that is empty.
 await assert.rejects(parseStep(wasm, files[1].replace("#1036 = BREP_WITH_VOIDS( 'IRB7600_23_500_m2000_rev1_01-2', #1932, ( #1933 ) );",
     "#1036 = BREP_WITH_VOIDS( 'IRB7600_23_500_m2000_rev1_01-2', #1932, ( ) );")));
