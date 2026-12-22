@@ -8,8 +8,8 @@
 //! step 1e-6, which turns a rounding of one ulp of the stress into about `|stress| 2e-10` in the tangent; the tangent
 //! entries are four or more orders of magnitude above the stresses here, so the bound holds.
 use chrono_rs::shell_reissner::{
-    finite_difference_tangent, Elasticity, Error, InternalData, Material, Plasticity, Strain12,
-    RETURN_ITERATIONS, RETURN_TOLERANCE,
+    finite_difference_tangent, Elasticity, Error, InternalData, Material, Matrix12, Plasticity,
+    Strain12, RETURN_ITERATIONS, RETURN_TOLERANCE,
 };
 
 #[path = "common/replay.rs"]
@@ -193,4 +193,50 @@ fn bad_strains_are_refused() {
         m.stress_with(Some(&model), &[0.; 12], Some(&data), f64::NAN, 0.005, 0.),
         Err(Error::InvalidInput)
     );
+}
+
+/// A model with its own tangent, as a C++ model that overrides `ComputeStiffnessMatrixElastoplastic`.
+struct OwnTangent;
+
+impl Plasticity for OwnTangent {
+    fn return_mapping(
+        &self,
+        elasticity: &Elasticity,
+        strain: &Strain12,
+        data: &InternalData,
+        z_inf: f64,
+        z_sup: f64,
+        angle: f64,
+    ) -> Result<(Strain12, InternalData, bool), Error> {
+        Ok((elasticity.stress(strain, z_inf, z_sup, angle), *data, true))
+    }
+
+    fn tangent(
+        &self,
+        _: &Elasticity,
+        _: &Strain12,
+        _: &InternalData,
+        _: f64,
+        _: f64,
+        _: f64,
+    ) -> Result<Matrix12, Error> {
+        Ok([[7.; 12]; 12])
+    }
+}
+
+#[test]
+fn the_tangent_of_the_model_replaces_the_forward_difference() {
+    let m = Material::new(0., Elasticity::isotropic(2e9, 0.3, 1., 0.1).unwrap(), None).unwrap();
+    let data = InternalData::default();
+    let k = m
+        .stiffness_with(
+            Some(&OwnTangent),
+            &[1e-3; 12],
+            Some(&data),
+            -0.005,
+            0.005,
+            0.,
+        )
+        .unwrap();
+    assert_eq!(k, [[7.; 12]; 12]);
 }
