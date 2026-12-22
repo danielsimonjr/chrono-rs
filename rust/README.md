@@ -2223,8 +2223,8 @@ curvature at edges and corners. The box and triangle routine
 returns its contacts with `handled: false`, as in Chrono, whose dispatch
 then discards them or falls back to MPR.
 
-The [C++ comparison](tests/collision_prims.rs) replays 1079 pairs in both
-orders with 962 contacts. With `compiledQuirks` it matches every value
+The [C++ comparison](tests/collision_prims.rs) replays 1089 pairs in both
+orders with 970 contacts. With `compiledQuirks` it matches every value
 exactly. The default differs from Chrono in four places. For parallel
 capsules with disjoint axes, the default uses the nearest cap of the
 second capsule. Chrono indexes that cap by the lateral offset. For a box
@@ -2243,7 +2243,7 @@ and box contacts of `multicore_contact` use these routines.
 hulls with local points and tetrahedra with global nodes. The envelope is
 swept around both shapes. A pair gives no contact or one contact with a
 normal, a point on each shape and a signed depth. The [C++
-comparison](tests/collision_mpr.rs) replays 850 pairs, 553 with contact,
+comparison](tests/collision_mpr.rs) replays 853 pairs, 556 with contact,
 and matches every value exactly with `compiledQuirks`. Chrono's support
 function puts the capsule segment on local X. Chrono documents capsules
 along local Z, and the PRIMS routines use Z, so the default uses local Z.

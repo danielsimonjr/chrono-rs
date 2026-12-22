@@ -6,7 +6,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("collision-prims.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 1079);
+assert.equal(rows.length, 1089);
 
 // Closed-form code compiled operation by operation.
 const tol = 1e-12;

@@ -6,7 +6,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("collision-mpr.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 850);
+assert.equal(rows.length, 853);
 
 // The iteration is replayed operation by operation.
 const tol = 1e-12;
@@ -50,7 +50,7 @@ results.forEach((c, i) => {
         assert.ok(d <= tol, `row ${i} field ${j}: ${x} vs ${e[1 + j]}`);
     });
 });
-assert.equal(hits, 553);
+assert.equal(hits, 556);
 console.log(`largest difference ${worst}`);
 
 // The default capsule axis is local Z: only rows with a capsule change.

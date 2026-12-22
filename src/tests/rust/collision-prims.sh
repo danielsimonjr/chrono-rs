@@ -257,6 +257,14 @@ static void mpr_table(std::ostream& o) {
             }
         }
     }
+    // Spheres touching exactly on the line of centers (portal case 1), then
+    // with an envelope (case 2), and a sphere touching a box face.
+    Mpr s1{fixed(T::SPHERE, real3(0), I, real3(0.5, 0, 0)), {}};
+    Mpr s2{fixed(T::SPHERE, real3(1, 0, 0), I, real3(0.5, 0, 0)), {}};
+    run_mpr(o, s1, s2, 0);
+    run_mpr(o, s1, s2, 0.01);
+    run_mpr(o, Mpr{fixed(T::SPHERE, real3(0.25, 0, 0), I, real3(0.25, 0, 0)), {}},
+            Mpr{fixed(T::BOX, real3(1, 0, 0), I, real3(0.5, 0.5, 0.5)), {}}, 0);
 }
 
 int main() {
@@ -396,6 +404,34 @@ int main() {
             Shape b = make(pr[1], real3(dir.x * l, dir.y * l, dir.z * l), pick_rotation());
             double sep = (k % 3 == 0) ? 0 : range(0, 0.1);
             run(a, b, sep, k % 4 == 0 ? 0.05 : 0.1);
+        }
+    }
+    // Fixed poses after the random ones, so that earlier rows keep their
+    // values. A turned cube poking a corner at the vertical edge of a box, in
+    // both orders, at three distances along the diagonal of the edge.
+    {
+        Shape a = fixed(T::BOX, real3(0, 0, 0), I, real3(0.5, 0.4, 0.3));
+        quaternion q = axis_angle(0.7, real3(1, 2, 3));
+        for (double d : {0.12, 0.17, 0.22}) {
+            double t = d / std::sqrt(2.0);
+            Shape b = fixed(T::BOX, real3(0.5 + t, 0.4 + t, 0.05), q, real3(0.2, 0.25, 0.15));
+            run(a, b, 0.02, e);
+            run(b, a, 0.02, e);
+        }
+    }
+    // A large triangle facing (1, 1, 1) below the lower corner of a cube: the
+    // triangle plane is the only separating axis (overlap 0.95 - 1.0 < 0),
+    // then a corner within the separation (height 0.9 - 0.87 < 0.05).
+    {
+        real3 n = Normalize(real3(1, 1, 1));
+        real3 u = Normalize(real3(1, -1, 0));
+        real3 w = Cross(n, u);
+        Shape cube = fixed(T::BOX, real3(0, 0, 0), I, real3(0.5, 0.5, 0.5));
+        for (double h : {1.0, 0.9}) {
+            real3 c = -h * n;
+            Shape t = tri(c - 3 * u - 3 * w, c + 3 * u - 3 * w, c + 3 * w);
+            run(cube, t, 0.05, e);
+            run(t, cube, 0.05, e);
         }
     }
     std::ofstream mpr(getenv("MPR_OUT"));

@@ -93,7 +93,7 @@ fn replay(row: &[f64], quirks: bool) -> Result<f64, String> {
 #[test]
 fn every_pair_matches_cpp_as_compiled() {
     let rows = rows();
-    assert_eq!(rows.len(), 1079);
+    assert_eq!(rows.len(), 1089);
     let mut contacts = 0;
     let mut worst = 0f64;
     for row in &rows {
@@ -101,7 +101,7 @@ fn every_pair_matches_cpp_as_compiled() {
         contacts += row[46] as usize;
     }
     eprintln!("largest difference {worst:e}");
-    assert_eq!(contacts, 962);
+    assert_eq!(contacts, 970);
 }
 
 #[test]

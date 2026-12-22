@@ -63,7 +63,7 @@ fn every_pair_matches_cpp() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 850);
+    assert_eq!(rows.len(), 853);
     let (mut hits, mut worst) = (0, 0f64);
     for r in &rows {
         let mut at = 2;
@@ -82,7 +82,7 @@ fn every_pair_matches_cpp() {
         }
     }
     eprintln!("largest difference {worst:e}");
-    assert_eq!(hits, 553);
+    assert_eq!(hits, 556);
 }
 
 #[test]
