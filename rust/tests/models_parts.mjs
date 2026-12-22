@@ -99,3 +99,36 @@ for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json
     system.step(1e-4);
     assert.ok(world.state(car.chassis.body).velocity.every(Number.isFinite), file);
 }
+
+// Steering direction. A C++ run of Sedan_Vehicle, CityBus_Vehicle and HMMWV_VehicleFull (Pitman arm)
+// on a fixed chassis without gravity, 1 s at each input, gives the mean yaw of the two front wheels
+// about Z: at +0.2 Sedan 0.12808, CityBus 0.13008 and HMMWV 0.10405 rad (a left turn), at -0.2
+// -0.12808, -0.14213 and -0.10405 rad. At full input the Sedan rack travels 0.08 m and its left tie
+// rod passes dead center, so the C++ result there depends on the path; it is not compared.
+// Tolerance, declared before the comparison: 10 % of the C++ value, for the free chassis here.
+const yawOf = q => {
+    const [w, x, y, z] = q;
+    return Math.atan2(2 * (x * y + w * z), 1 - 2 * (y * y + z * z));
+};
+const turns = { HMMWV: [0.10405, -0.10405], Sedan: [0.12808, -0.12808], CityBus: [0.13008, -0.14213] };
+for (const [file, prefix] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json", "HMMWV"],
+    ["sedan/vehicle/Sedan_Vehicle.json", "Sedan"], ["citybus/vehicle/CityBus_Vehicle.json", "CityBus"]]) {
+    const read = name => readFile(new URL(`../../data/vehicle/${name}`, import.meta.url), "utf8");
+    const manifest = await read(file), parts = {};
+    for (const [, name] of manifest.matchAll(/Input File"\s*:\s*"([^"]+)"/g)) {
+        const part = name.match(/([^/]+)\.json$/)[1].replace(/_(Front|Rear)$/, "");
+        parts[name] = names.has(part) ? models.json(part) : await read(name);
+    }
+    for (const [k, input] of [0.2, -0.2].entries()) {
+        const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+        const { world } = system;
+        const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 1] });
+        world.setSteering(car.steering.actuator, input);
+        for (let i = 0; i < 1000; i++) system.step(1e-3);
+        const chassis = yawOf(world.state(car.chassis.body).orientation);
+        const yaw = car.front.spindles.map(id => yawOf(world.state(id).orientation) - chassis);
+        const mean = 0.5 * (yaw[0] + yaw[1]), expected = turns[prefix][k];
+        assert.ok(Math.abs(mean - expected) < 0.1 * Math.abs(expected), `${prefix} steering ${input}: ${mean} against ${expected}`);
+        console.log(`${prefix} steering ${input}: mean front yaw ${mean.toFixed(5)} rad, C++ ${expected}`);
+    }
+}
