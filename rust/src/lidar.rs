@@ -6,6 +6,7 @@
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::System,
+    rays::valid_rotation,
 };
 use std::{
     collections::{btree_map::Entry, BTreeMap},
@@ -14,17 +15,17 @@ use std::{
 };
 
 mod beam;
-mod cloud;
+pub(crate) mod cloud;
 mod mesh;
 mod noise;
 pub use cloud::{point_cloud, Cloud, Point};
 pub use noise::Noise;
-mod reduce;
+pub(crate) mod reduce;
 mod window;
 pub use beam::{Beam, BeamShape, ReturnMode};
 pub use window::{LidarWindow, WindowScan};
 
-fn ray(azimuth: f64, elevation: f64) -> Vec3 {
+pub(crate) fn ray(azimuth: f64, elevation: f64) -> Vec3 {
     let (s, c) = azimuth.sin_cos();
     let (z, xy) = elevation.sin_cos();
     Vec3::new(xy * c, xy * s, z)
@@ -47,13 +48,13 @@ pub struct Return {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Lidar {
-    width: usize,
-    height: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     h_fov: f64,
     min_elevation: f64,
     max_elevation: f64,
-    near: f64,
-    far: f64,
+    pub(crate) near: f64,
+    pub(crate) far: f64,
 }
 
 impl Lidar {
@@ -98,7 +99,8 @@ impl Lidar {
         Some(ray(azimuth, elevation))
     }
 
-    fn angles(&self, column: usize, row: usize) -> (f64, f64) {
+    /// Nominal azimuth and elevation of a beam in radians.
+    pub fn angles(&self, column: usize, row: usize) -> (f64, f64) {
         let u = column as f64 / (self.width - 1).max(1) as f64;
         let v = row as f64 / (self.height - 1).max(1) as f64;
         (
@@ -213,10 +215,6 @@ impl Lidar {
 pub(crate) struct Scene {
     rotation: Quat,
     shapes: Vec<(usize, Shape)>,
-}
-
-fn valid_rotation(rotation: Quat) -> bool {
-    (f64::MIN_POSITIVE..=f64::MAX).contains(&rotation.norm())
 }
 
 impl Scene {
@@ -370,14 +368,14 @@ enum Shape {
 }
 
 #[derive(Clone, Copy)]
-enum Endcaps {
+pub(crate) enum Endcaps {
     Disks,
     Hemispheres,
 }
 
 // Project onto a unit ray to avoid subtracting large squared ranges for
 // small, distant targets. Tangencies are misses.
-fn chord(center: Vec3, radius: f64, direction: Vec3) -> Option<(f64, f64)> {
+pub(crate) fn chord(center: Vec3, radius: f64, direction: Vec3) -> Option<(f64, f64)> {
     let half_squared = radius * radius - center.cross(direction).norm_squared();
     (half_squared > 0.).then(|| (direction.dot(center), half_squared.sqrt()))
 }
@@ -385,11 +383,11 @@ fn chord(center: Vec3, radius: f64, direction: Vec3) -> Option<(f64, f64)> {
 // Recover the outward radial direction from its signed chord offset and
 // perpendicular displacement. Subtracting the center from the hit point
 // can lose the entire radius for a small target at long range.
-fn radial_normal(axis: Vec3, center: Vec3, offset: f64) -> Vec3 {
+pub(crate) fn radial_normal(axis: Vec3, center: Vec3, offset: f64) -> Vec3 {
     (axis * offset - axis.cross(center.cross(axis))).normalized()
 }
 
-fn cylinder_hit<const SURFACE: bool>(
+pub(crate) fn cylinder_hit<const SURFACE: bool>(
     origin: Vec3,
     d: Vec3,
     half_height: f64,
@@ -466,7 +464,7 @@ fn cylinder_hit<const SURFACE: bool>(
 // Return the limiting slab axis and the signed ray component. Its sign
 // identifies the outward face even when the clipped ray exits the box.
 #[inline]
-fn box_hit(origin: Vec3, d: Vec3, half: Vec3, near: f64) -> Option<(f64, f64, usize)> {
+pub(crate) fn box_hit(origin: Vec3, d: Vec3, half: Vec3, near: f64) -> Option<(f64, f64, usize)> {
     let mut entry = (f64::NEG_INFINITY, 0., 0);
     let mut exit = (f64::INFINITY, 0., 0);
     // Track which slab limits each endpoint. Its unit normal
