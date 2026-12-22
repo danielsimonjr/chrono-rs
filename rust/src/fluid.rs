@@ -18,6 +18,16 @@ mod piston;
 mod shifting;
 mod timestep;
 pub use density::{DensityMethod, Diagnostic, SurfaceBin, SurfaceGrid};
+
+/// Particles of one fluid. A step stores about 400 bytes per particle, so a
+/// wasm32 instance holds at most 2^16 particles and, with the same count of
+/// boundary markers and [crate::neighbors::MAX_PAIRS] pairs, stays below 96 MiB.
+/// Elsewhere the bound is the largest vector of particles.
+pub const MAX_PARTICLES: usize = if cfg!(target_arch = "wasm32") {
+    1 << 16
+} else {
+    isize::MAX as usize / size_of::<Particle>()
+};
 pub use piston::{Piston, PistonStep, WaveTankStep};
 use shifting::ShiftSum;
 pub use shifting::Shifting;
@@ -545,10 +555,14 @@ impl Fluid {
         true
     }
 
-    /// Add a particle and return its stable zero-based index.
+    /// Add a particle and return its stable zero-based index, or `None`
+    /// for an invalid state or a fluid that already holds [MAX_PARTICLES].
     pub fn add_particle(&mut self, position: Vec3, velocity: Vec3, density: f64) -> Option<usize> {
         let p = self.model.particle(position, velocity, density)?;
         let index = self.particles.len();
+        if index >= MAX_PARTICLES {
+            return None;
+        }
         self.particles.push(p);
         Some(index)
     }

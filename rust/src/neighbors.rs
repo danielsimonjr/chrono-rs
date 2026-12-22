@@ -20,6 +20,14 @@ pub struct NeighborGrid {
     pairs: Vec<(usize, usize)>,
 }
 
+/// Pairs of one fluid search. A dense wasm32 cloud stops at 2^21 pairs
+/// (32 MiB of pairs) and the step fails with its state unchanged.
+pub const MAX_PAIRS: usize = if cfg!(target_arch = "wasm32") {
+    1 << 21
+} else {
+    usize::MAX
+};
+
 struct Search {
     sources: usize,
     inclusive: bool,
@@ -70,7 +78,7 @@ impl NeighborGrid {
         let search = Search {
             sources: particles,
             inclusive: false,
-            limit: usize::MAX,
+            limit: MAX_PAIRS,
         };
         if let Some(domain) = domain {
             let stencil = domain.stencil(radius)?;

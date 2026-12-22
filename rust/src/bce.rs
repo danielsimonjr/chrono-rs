@@ -8,8 +8,14 @@
 use crate::math::Vec3;
 use std::f64::consts::{PI, TAU};
 
-/// Bound one generated point cloud to 96 MiB, including on wasm32.
-pub const MAX_MARKERS: usize = 1 << 22;
+/// Bound one generated point cloud (and all markers of a coupling) to
+/// 96 MiB. A wasm32 instance also holds about 440 bytes of step storage
+/// per marker, so there the bound is 2^16 markers.
+pub const MAX_MARKERS: usize = if cfg!(target_arch = "wasm32") {
+    1 << 16
+} else {
+    1 << 22
+};
 
 fn valid(lengths: &[f64], layers: usize) -> bool {
     (1..=MAX_MARKERS).contains(&layers) && lengths.iter().all(|x| x.is_finite() && *x > 0.0)
