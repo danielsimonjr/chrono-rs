@@ -159,6 +159,11 @@ impl Gpu {
     pub fn new(options: Options) -> Result<Self, Error> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = options.backends;
+        // The Vulkan loader looks up the device of an object name without a lock, and
+        // crashes when another thread opens a device at that time. A debug build names
+        // its objects by default. `WGPU_DEBUG=1` still turns the names on.
+        descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+        descriptor.flags = descriptor.flags.with_env();
         let instance = wgpu::Instance::new(descriptor);
         let adapter = wait(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: match options.adapter {
