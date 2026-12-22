@@ -2545,8 +2545,9 @@ holds the input at zero. The Rust logger returns 0 in that case.
 
 ### Steering controllers, speed controller and drivers
 
-These functions port `ChSteeringController.h`, `ChAdaptiveSpeedController.h`,
-`ChPathFollowerACCDriver.h`, `ChAIDriver.h` and `ChHumanDriver.h`. A frame
+These functions port `ChSteeringController.h`, `ChSpeedController.h`,
+`ChAdaptiveSpeedController.h`, `ChPathFollowerACCDriver.h`, `ChAIDriver.h`,
+`ChHumanDriver.h` and `ChVehiclePath.h`. A frame
 has a position, a rotation and, where the controller needs it, a velocity in
 world axes. Lengths are in metres, speeds in m/s, angles in radians and times
 in seconds. A nonfinite input or a nonpositive step raises a `RangeError` and
@@ -2560,6 +2561,20 @@ cases.
   steering. The options are `closed`, `rear`, `lookahead` and the gains and
   limits of the type. In Rust, use `PathSteeringXt`, `PathSteeringSr`,
   `PathSteeringStanley` and `PathSteeringPp` in `controller`.
+- `vehiclePath(source, kind, options)` builds the reference paths of
+  `ChVehiclePath.h` in the ISO world frame and returns the path API of
+  `parsePath`: `"straight"` (`start`, `end`, `intermediate` knots),
+  `"circle"` (`start`, `radius`, `run`, `left`, `turns`) and `"laneChange"`
+  (`start`, `ramp`, `width`, `length`, `run`, `left`). `toText()` gives the
+  text that `createPathSteering` reads. In Rust use `straight_line_path`,
+  `circle_path` and `double_lane_change_path` in `driver`. A line of zero
+  length is rejected (the C++ code divides by zero).
+- `createSpeedController(source, {gains})` is `ChSpeedControllerPID`.
+  `advance(frame, targetSpeed, time, step)` returns the unclamped output, the
+  forward speed, the error, its derivative and integral. With
+  `startDataCollection()` each advance appends the line of the C++ data file,
+  and `outputText()` returns that text. In Rust use `driver::SpeedController`;
+  the closed-loop, path-follower and AI drivers use it too.
 - `createAdaptiveSpeedController(source, {gains})` keeps a time gap to the
   vehicle ahead. `advance(frame, {targetSpeed, followingTime, minDistance,
   distance}, dt)` returns the unclamped output and the forward speed.

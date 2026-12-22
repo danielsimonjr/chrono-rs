@@ -8781,6 +8781,34 @@ export async function parsePath(source, text, closed = false) {
     return pathApi(wasm, closed, "curve");
 }
 
+// StraightLinePath, CirclePath and DoubleLaneChangePath of ChVehiclePath.cpp,
+// in the ISO world frame, as an open path with the API of parsePath.
+// kind "straight": { start, end, intermediate = 0 }
+// kind "circle": { start, radius, run, left = true, turns = 1 }
+// kind "laneChange": { start, ramp, width, length, run, left = true }
+const VEHICLE_PATHS = {
+    straight: { id: 0, keys: ["start", "end", "intermediate"] },
+    circle: { id: 1, keys: ["start", "radius", "run", "left", "turns"] },
+    laneChange: { id: 2, keys: ["start", "ramp", "width", "length", "run", "left"] },
+};
+
+export async function vehiclePath(source, kind, options) {
+    const spec = Object.hasOwn(VEHICLE_PATHS, kind) ? VEHICLE_PATHS[kind] : undefined;
+    check(spec && options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => spec.keys.includes(k)));
+    const { start, end = [0, 0, 0], intermediate = 0, radius = 0, run = 0, left = true, turns = 1,
+        ramp = 0, width = 0, length = 0 } = options;
+    check(typeof left === "boolean" && Number.isInteger(intermediate) && intermediate >= 0 &&
+        intermediate <= 0x7fffffff && Number.isInteger(turns) && Math.abs(turns) <= 0x7fffffff);
+    const [a, b, c, d, count] = spec.id === 0 ? [...vector(end), 0, intermediate]
+        : spec.id === 1 ? [radius, run, 0, 0, turns] : [ramp, width, length, run, 0];
+    check([a, b, c, d].every(Number.isFinite));
+    const wasm = await instantiate(source);
+    check(typeof wasm.vehicle_path === "function" &&
+        wasm.vehicle_path(spec.id, ...vector(start), a, b, c, d, left, count) > 0);
+    return pathApi(wasm, false, kind);
+}
+
 // The by-value JSON archive stores the full control polygon. ChBezierCurve
 // omits the closure flag, so it is supplied independently at load time.
 export async function loadBezierArchive(source, text, closed = false) {
@@ -19017,6 +19045,42 @@ function drivingResult(d) {
         inputs: { steering: d[0], throttle: d[1], brake: d[2] }, forwardSpeed: d[3],
         tracking: d.length === 4 ? null : {
             sentinel: d.slice(4, 7), target: d.slice(7, 10), error: d[10], raw: d[11], steering: d[12],
+        },
+    };
+}
+
+// ChSpeedControllerPID: PID on target speed minus the forward speed of a moving
+// frame ({ position, rotation, velocity }). `json` is the text of a speed
+// controller file; otherwise `gains` are [Kp, Ki, Kd]. `advance` returns the
+// unclamped output; `outputText` returns the WriteOutputFile text, or null
+// when data collection never started.
+export async function createSpeedController(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["gains", "json"].includes(k)));
+    const { gains = [0, 0, 0], json } = options;
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
+    check(typeof wasm.speed_pid_init === "function" && wasm.speed_pid_init(...vector(gains), json !== undefined));
+    const writeFrame = frame => writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+    return {
+        setGains(kp, ki, kd) { check([kp, ki, kd].every(Number.isFinite) && wasm.speed_pid_set(0, kp, ki, kd)); },
+        reset(frame) {
+            writeFrame(frame);
+            check(wasm.speed_pid_set(1, 0, 0, 0));
+        },
+        startDataCollection() { check(wasm.speed_pid_set(2, 0, 0, 0)); },
+        stopDataCollection() { check(wasm.speed_pid_set(3, 0, 0, 0)); },
+        advance(frame, targetSpeed, time, step) {
+            check([targetSpeed, time, step].every(Number.isFinite) && step > 0);
+            writeFrame(frame);
+            const n = wasm.speed_pid_advance(targetSpeed, time, step);
+            check(n === 6);
+            const [output, speed, error, derivative, integral, collecting] = geometryResult(wasm, n);
+            return { output, speed, error, derivative, integral, collecting: collecting === 1 };
+        },
+        outputText() {
+            const n = wasm.speed_pid_output();
+            return n === 0 ? null : n === 1 ? "" : pathString(wasm, n - 1);
         },
     };
 }

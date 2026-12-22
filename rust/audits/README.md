@@ -298,7 +298,9 @@ test evidence can still have an implementation.
 | [DoubleTrackWheel.h](DoubleTrackWheel.h.tsv) | 11 | 2 | 2 | 2 |
 | [SingleTrackWheel.h](SingleTrackWheel.h.tsv) | 10 | 2 | 2 | 2 |
 | [ChAdaptiveSpeedController.h](ChAdaptiveSpeedController.h.tsv) | 12 | 5 | 5 | 5 |
+| [ChSpeedController.h](ChSpeedController.h.tsv) | 18 | 0 | 0 | 0 |
 | [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 10 | 7 | 8 |
+| [ChVehiclePath.h](ChVehiclePath.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
 | [ChSuspension.h](ChSuspension.h.tsv) | 14 | 4 | 4 | 1 |
 | [ChWheeledTrailer.h](ChWheeledTrailer.h.tsv) | 16 | 9 | 9 | 9 |
@@ -338,7 +340,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8126 | 2065 | 2281 | 2069 |
+| **All reviewed declarations** | 8147 | 2065 | 2281 | 2069 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

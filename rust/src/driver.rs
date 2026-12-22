@@ -1,7 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Chrono vehicle inputs and path following, ported from
 //! `src/chrono_vehicle/driver/{ChDataDriver,ChPathFollowerDriver}.cpp` and
-//! `src/chrono_vehicle/utils/{ChSpeedController,ChSteeringController}.cpp`.
+//! `src/chrono_vehicle/utils/{ChSpeedController,ChSteeringController,ChVehiclePath}.cpp`.
 
 use crate::{
     controller::{PathSteering, SteeringController, SteeringSample},
@@ -13,9 +13,13 @@ use crate::{
 mod acc;
 mod ai;
 mod human;
+mod path;
+mod speed;
 pub use acc::{AccDriver, AdaptiveSpeedController};
 pub use ai::AiDriver;
 pub use human::{HumanDriver, HumanOutput};
+pub use path::{circle_path, double_lane_change_path, straight_line_path};
+pub use speed::SpeedController;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DriverInputs {
@@ -101,23 +105,6 @@ impl DataDriver {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct Pid {
-    previous: f64,
-    integral: f64,
-}
-
-impl Pid {
-    // Backward difference and trapezoidal integration as in both Chrono controllers.
-    fn advance(&mut self, error: f64, dt: f64, [kp, ki, kd]: [f64; 3]) -> Option<f64> {
-        let derivative = (error - self.previous) / dt;
-        self.integral += (error + self.previous) * dt * 0.5;
-        self.previous = error;
-        let output = kp * error + ki * self.integral + kd * derivative;
-        output.is_finite().then(|| output.clamp(-1., 1.))
-    }
-}
-
 /// Planar ChPathFollowerDriver: a [ClosedLoopDriver] with
 /// ChPathSteeringControllerPID and ChSpeedControllerPID, driven from a
 /// position, a yaw angle and a forward speed. The elapsed time starts at zero
@@ -161,7 +148,7 @@ impl PathFollower {
     /// elapsed time at zero. The next pose reseeds the tracker.
     pub fn reset(&mut self) {
         self.driver.throttle = 0.;
-        self.driver.speed = Pid::default();
+        self.driver.speed.clear();
         self.time = 0.;
         self.seeded = false;
     }
@@ -274,8 +261,7 @@ pub struct DriverFeedback {
 #[derive(Clone, Debug)]
 pub struct ClosedLoopDriver {
     steering: SteeringController,
-    speed: Pid,
-    speed_gains: [f64; 3],
+    speed: SpeedController,
     target_speed: f64,
     throttle: f64,
     hold: f64,
@@ -292,18 +278,12 @@ impl ClosedLoopDriver {
         hold: f64,
         ramp: f64,
     ) -> Option<Self> {
-        if !target_speed.is_finite()
-            || !speed_gains.into_iter().all(f64::is_finite)
-            || hold < 0.
-            || ramp < 0.
-            || !(hold + ramp).is_finite()
-        {
+        if !target_speed.is_finite() || hold < 0. || ramp < 0. || !(hold + ramp).is_finite() {
             return None;
         }
         Some(Self {
             steering: steering.into(),
-            speed: Pid::default(),
-            speed_gains,
+            speed: SpeedController::new(speed_gains)?,
             target_speed,
             throttle: 0.,
             hold,
@@ -336,7 +316,7 @@ impl ClosedLoopDriver {
             return None;
         }
         self.steering.reset(reference)?;
-        self.speed = Pid::default();
+        self.speed.clear();
         Some(())
     }
 
@@ -358,7 +338,7 @@ impl ClosedLoopDriver {
         {
             return None;
         }
-        let forward_speed = reference.velocity.dot(q.normalized().rotate(Vec3::X));
+        let forward_speed = speed::forward_speed(&reference);
         if !forward_speed.is_finite() {
             return None;
         }
@@ -384,8 +364,10 @@ impl ClosedLoopDriver {
                 tracking: None,
             });
         }
-        let mut speed = self.speed;
-        let command = speed.advance(self.target_speed - forward_speed, dt, self.speed_gains)?;
+        let mut speed = self.speed.clone();
+        let command = speed
+            .advance_speed(forward_speed, self.target_speed, time, dt)?
+            .clamp(-1., 1.);
         let tracking = self.steering.advance(reference, time, dt)?;
         let inputs = pedals(
             self.target_speed,
@@ -509,16 +491,6 @@ mod tests {
             let u = data.sample(t).unwrap();
             assert_eq!([u.steering, u.throttle, u.brake], expected, "{t}");
         }
-    }
-
-    #[test]
-    fn pid_uses_backward_differences_and_trapezoids() {
-        let mut pid = Pid::default();
-        let gains = [0.1, 0.2, 0.05];
-        let first = pid.advance(1., 0.5, gains).unwrap();
-        let second = pid.advance(0.5, 0.5, gains).unwrap();
-        assert!((first - 0.25).abs() < 1e-14);
-        assert!((second - 0.125).abs() < 1e-14);
     }
 
     #[test]

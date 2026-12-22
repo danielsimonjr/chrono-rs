@@ -5,12 +5,15 @@
 
 use super::{
     controller::STEERING,
-    geometry::{pose, DATA, INPUT},
+    geometry::{pose, DATA, INPUT, PATH},
 };
 use crate::{
     controller::SteeringSample,
     curve::BezierCurve,
-    driver::{AccDriver, AdaptiveSpeedController, AiDriver, DriverFeedback, HumanDriver},
+    driver::{
+        circle_path, double_lane_change_path, straight_line_path, AccDriver,
+        AdaptiveSpeedController, AiDriver, DriverFeedback, HumanDriver, SpeedController,
+    },
     kinematics::MovingFrame,
     math::Vec3,
 };
@@ -18,6 +21,7 @@ use std::cell::RefCell;
 
 thread_local! {
     static SPEED: RefCell<Option<AdaptiveSpeedController>> = const { RefCell::new(None) };
+    static SPEED_PID: RefCell<Option<SpeedController>> = const { RefCell::new(None) };
     static ACC: RefCell<Option<AccDriver>> = const { RefCell::new(None) };
     static AI: RefCell<Option<AiDriver>> = const { RefCell::new(None) };
     static HUMAN: RefCell<Option<HumanDriver>> = const { RefCell::new(None) };
@@ -44,6 +48,40 @@ fn feedback(v: &mut Vec<f64>, out: DriverFeedback) {
     if let Some(s) = out.tracking {
         tracking(v, s);
     }
+}
+
+/// Build a ChVehiclePath curve into the path slot of the geometry exports:
+/// `kind` 0 is StraightLinePath to (a, b, c) with `count` interior knots,
+/// 1 is CirclePath with radius `a`, run `b` and `count` turns, and 2 is
+/// DoubleLaneChangePath with ramp `a`, width `b`, length `c` and run `d`.
+/// Returns the knot count, or 0 with the slot unchanged for invalid input.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn vehicle_path(
+    kind: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    left: bool,
+    count: i32,
+) -> usize {
+    let start = Vec3::new(x, y, z);
+    let path = match kind {
+        0 => u32::try_from(count)
+            .ok()
+            .and_then(|n| straight_line_path(start, Vec3::new(a, b, c), n)),
+        1 => circle_path(start, a, b, left, count),
+        2 => double_lane_change_path(start, a, b, c, d, left),
+        _ => None,
+    };
+    let Some(path) = path else { return 0 };
+    let n = path.knots().len();
+    PATH.with(|p| p.replace(Some(path)));
+    n
 }
 
 /// Make the adaptive speed controller from the three gains, or from the JSON
@@ -98,6 +136,80 @@ pub extern "C" fn adaptive_speed_advance(
         Some(v.len())
     })
     .unwrap_or(0)
+}
+
+/// Make a ChSpeedControllerPID from three gains, or from the JSON text in
+/// INPUT when `json` is set.
+#[no_mangle]
+pub extern "C" fn speed_pid_init(kp: f64, ki: f64, kd: f64, json: bool) -> bool {
+    let controller = if json {
+        INPUT.with_borrow(|bytes| {
+            std::str::from_utf8(bytes)
+                .ok()
+                .and_then(SpeedController::from_json)
+        })
+    } else {
+        SpeedController::new([kp, ki, kd])
+    };
+    let ok = controller.is_some();
+    if ok {
+        SPEED_PID.set(controller);
+    }
+    ok
+}
+
+/// `op` 0 sets the gains, 1 resets from the frame in DATA, 2 starts and 3
+/// stops data collection.
+#[no_mangle]
+pub extern "C" fn speed_pid_set(op: u32, kp: f64, ki: f64, kd: f64) -> bool {
+    SPEED_PID.with_borrow_mut(|c| {
+        let Some(c) = c.as_mut() else { return false };
+        match op {
+            0 => c.set_gains(kp, ki, kd),
+            1 => DATA.with_borrow(|v| moving(v).is_some_and(|f| c.reset(&f).is_some())),
+            2 => {
+                c.start_data_collection();
+                true
+            }
+            3 => {
+                c.stop_data_collection();
+                true
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Advance from the frame in DATA. DATA then holds the output, the current
+/// speed, the error, its derivative and integral, and the collection flag.
+#[no_mangle]
+pub extern "C" fn speed_pid_advance(target_speed: f64, time: f64, step: f64) -> usize {
+    DATA.with_borrow_mut(|v| {
+        let frame = moving(v)?;
+        SPEED_PID.with_borrow_mut(|c| {
+            let c = c.as_mut()?;
+            let output = c.advance(&frame, target_speed, time, step)?;
+            v.clear();
+            v.push(output);
+            v.push(c.current_speed());
+            v.extend(c.error_terms());
+            v.push(f64::from(u8::from(c.is_data_collection_enabled())));
+            Some(v.len())
+        })
+    })
+    .unwrap_or(0)
+}
+
+/// Put the WriteOutputFile text in INPUT and return its length plus one, or
+/// 0 when data collection never started.
+#[no_mangle]
+pub extern "C" fn speed_pid_output() -> usize {
+    let Some(text) = SPEED_PID.with_borrow(|c| c.as_ref()?.output_text().map(str::to_owned)) else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with(|p| p.replace(text.into_bytes()));
+    n + 1
 }
 
 /// Take the PID path steering made by `path_steering_init`, plus the speed
