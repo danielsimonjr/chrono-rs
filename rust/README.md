@@ -3308,6 +3308,22 @@ console.log(road.summary().rms); // RMS of the node heights of both tracks, metr
 
 Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 40 terrains from `src/tests/rust/terrain-random-surface.sh`.
 
+### Tire inertia estimate
+
+`tire::estimate_inertia` is the static `ChTire::EstimateInertia`: the
+principal moments (kg m^2, spin about Y) of a rubber tire from its width
+(mm), aspect ratio (%), rim diameter (inch) and mass (kg). The sidewall
+thickness grows in steps of 1 µm until the tread and both sidewalls reach the
+mass. Chrono computes the spin inertia of the tread with the inner radius
+r - 2t while its mass and tipping inertia use r - factor·t; the documented
+mode uses the factor in all three, and `compiled_quirks` gives the compiled
+moments. A mass that a solid tire of that size cannot reach, where the C++
+search does not end, and a width above 5000 mm are rejected.
+`estimateTireInertia(source, {width, aspectRatio, rimDiameter, mass,
+thicknessFactor, compiledQuirks})` exposes it. `tire-estimate-inertia.sh`
+compares 44 tires with factors 1 to 3 exactly in the compiled mode and with
+the default factor in both modes.
+
 ### Pac89, Pac02 and TMsimple tires
 
 The handling tires of Chrono mount on the same wheel and rigid terrain as the Fiala and TMeasy tires. The tire description is the text of a `Pac89Tire`, `Pac02Tire` or `TMsimpleTire` file. Its `Template` selects the model.
@@ -3571,6 +3587,13 @@ differently: a beam that starts 0.3 rad past a 0.14 rad stop returns at a
 pitch rate 0.35 rad/s lower than in Chrono. On a free chassis the impact
 differs by up to 1e-2 rad/s.
 
+`Balancer::inertia_properties` gives the composite mass, center of mass and
+inertia of both beams in the subchassis frame, as
+`ChBalancer::InitializeInertiaProperties` and `UpdateInertiaProperties`
+report them after the vehicle updates its chassis; `balancerInertia` takes
+the options of `placeBalancer`. `vehicle-balancer-inertia.sh` compares the
+twelve placements to 1.9e-12 kg m^2 in both modes.
+
 ### Rack-and-pinion steering
 
 Mount a Chrono `RackPinion` steering link before attaching a reduced front suspension. The example uses the front suspension origin as the chassis origin. Both the rack position and its optional scalar-first quaternion are chassis-local.
@@ -3587,13 +3610,6 @@ const axle = system.addReducedAxle(chassis, front, [0, 0, 0], [0, 0], rack.link)
 for (let i = 1; i <= 100; ++i) {
     world.setSteering(rack.actuator, 0.05 * (1 - Math.cos(Math.PI * i / 100)));
     system.step(0.00025);
-`Balancer::inertia_properties` gives the composite mass, center of mass and
-inertia of both beams in the subchassis frame, as
-`ChBalancer::InitializeInertiaProperties` and `UpdateInertiaProperties`
-report them after the vehicle updates its chassis; `balancerInertia` takes
-the options of `placeBalancer`. `vehicle-balancer-inertia.sh` compares the
-twelve placements to 1.9e-12 kg m^2 in both modes.
-
 }
 const { input, target, displacement, velocity } = world.steeringState(rack.actuator);
 ```

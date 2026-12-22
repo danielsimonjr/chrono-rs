@@ -1,0 +1,49 @@
+name	line	rust	js	evidence
+enum class CollisionType	54	rust/src/terrain/disc.rs DiscMethod	setWheelDiscMethod	rust/tests/tire_sweep.rs + rust/tests/tire_sweep.mjs — SINGLE_POINT, FOUR_POINTS and ENVELOPE as Single, FourPoints and Envelope.
+enum class ContactSurfaceType	58	missing: deformable tires are not ported	missing	missing: Used only by the FEA tires.
+virtual ~ChTire()	60	rust/src/wheel.rs drop	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+SetStepsize(double val)	64	missing: tires advance with the system step	missing	missing: The force elements are memoryless or integrate their bristles over the system step; no separate tire step size.
+GetStepsize()	67	missing: tires advance with the system step	missing	missing: See SetStepsize.
+SetCollisionType(CollisionType collision_type)	71	rust/src/wheel.rs System::set_wheel_disc_method	setWheelDiscMethod	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Mounted Fiala and TMeasy loads with each method.
+SetContactSurfaceType(ContactSurfaceType type, double dim = 0.01, int collision_family = 13)	76	missing: deformable tires are not ported	missing	missing: FEA tires only.
+SetPressure(double pressure)	80	rust/src/wheel/pac02.rs Pac02Tire pressure	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Only the Pac02 force element reads a pressure; it comes from the TIR or JSON data.
+GetPressure()	83	rust/src/wheel/pac02.rs Pac02Tire pressure	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — See SetPressure.
+GetRadius() = 0	86	rust/src/wheel.rs Tire radius per model	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Unloaded radius of each force element.
+GetWidth() = 0	89	rust/src/wheel.rs Tire width per model	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Width of each force element.
+GetTireMass() = 0	92	rust/src/wheel.rs System::add_wheel mass	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Added to the spindle with the wheel mass.
+GetTireInertia() = 0	95	rust/src/wheel.rs System::add_wheel inertia	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Added to the spindle diagonal inertia.
+ReportTireForce(ChTerrain* terrain) = 0	100	rust/src/wheel.rs WheelState::force and moment	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Force and moment at the wheel center in world axes.
+ReportTireForceLocal(ChTerrain* terrain, ChCoordsys<>& tire_frame) = 0	106	missing: no contact frame report	missing	missing: The patch axes are internal to the force law; WheelState reports world axes.
+GetSlipAngle()	110	rust/src/wheel.rs FialaKinematics::slip_angle and TMeasyKinematics::slip_angle	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — atan(vy / abs vx), zero at or below 1e-4 m/s.
+GetLongitudinalSlip()	114	rust/src/wheel.rs FialaKinematics::longitudinal_slip and System::tmeasy_reported_slip	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — -(vx - omega R) / abs vx on the unloaded or effective radius.
+GetCamberAngle()	120	rust/src/wheel.rs FialaKinematics::camber	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — atan2(n.z, n.y) of the wheel axis in the contact frame.
+EstimateInertia(double tire_width, ...)	125	rust/src/tire.rs estimate_inertia	estimateTireInertia	rust/tests/tire_estimate_inertia.rs + rust/tests/tire_estimate_inertia.mjs — 44 tires, factors 1 to 3. The spin inertia takes the tread inner radius as r - 2t (ChTire.cpp:513) while the mass and the tipping inertia use r - factor t (lines 512 and 514); compiled_quirks keeps r - 2t, the documented mode the factor. A mass above the solid section, e.g. 315 mm, 80 %, 22.5 in and 180 kg, never ends the C++ search (line 503); the port rejects it.
+GetDeflection()	133	rust/src/wheel.rs WheelState::depth	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Penetration depth in m.
+GetMeshFilename()	137	missing (visualization is out of scope)	missing	missing: Mesh assets are never loaded.
+GetWheel()	141	rust/src/wheel.rs Wheel spindle	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The wheel handle names its spindle.
+WriteCheckpoint(ChCheckpoint::Format format, const std::string& filename)	144	rust/src/wheel/checkpoint.rs write	addWheel	rust/tests/tire_braking.rs — Part of the System checkpoint.
+ReadCheckpoint(ChCheckpoint::Format format, const std::string& filename)	147	rust/src/wheel/checkpoint.rs read	addWheel	rust/tests/tire_braking.rs — A restarted run equals the original.
+Initialize(std::shared_ptr<ChWheel> wheel)	154	rust/src/wheel.rs System::add_wheel	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Mounts the tire on the spindle of a wheel.
+Synchronize(double time, const ChTerrain& terrain)	158	rust/src/wheel.rs Wheel::probe	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Each step queries the terrain before the force law.
+Advance(double step)	161	rust/src/wheel.rs System step	addWheel	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Tire states are committed after the step.
+DiscTerrainCollision(CollisionType method, ...)	165	rust/src/terrain/disc.rs Terrain::disc_contact	discTerrainContact	rust/tests/tire_sweep.rs + rust/tests/tire_sweep.mjs — Dispatch to the three methods.
+ConstructAreaDepthTable(double r, ChFunctionInterp& area2depth)	179	rust/src/terrain/disc.rs equivalent_depth	discTerrainContact	rust/tests/tire_sweep.rs + rust/tests/tire_sweep.mjs — Area to depth by the segment area of the 90 point table.
+DiscTerrainCollision1pt(const ChTerrain& terrain, ...)	188	rust/src/terrain/disc.rs DiscMethod::Single	discTerrainContact	rust/tests/tire_sweep.rs + rust/tests/tire_sweep.mjs — Single point below the center.
+DiscTerrainCollision4pt(const ChTerrain& terrain, ...)	205	rust/src/terrain/disc.rs DiscMethod::FourPoints	discTerrainContact	rust/tests/tire_sweep.rs + rust/tests/tire_sweep.mjs — Four probes at plus and minus half the width and the contact length.
+DiscTerrainCollisionEnvelope(const ChTerrain& terrain, ...)	217	rust/src/terrain/disc.rs DiscMethod::Envelope	discTerrainContact	rust/tests/tire_sweep.rs + rust/tests/tire_sweep.mjs — Intersection area of the disc with the profile and its equivalent depth.
+ChTire(const std::string& name)	230	rust/src/wheel.rs Tire	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The name is not stored.
+CalculateKinematics(const WheelState& wheel_state, const ChCoordsys<>& tire_frame)	233	rust/src/wheel.rs System::fiala_kinematics	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Slip angle, slip and camber; zero slip at or below 1e-4 m/s.
+GetOffset()	239	rust/src/wheel.rs Wheel offset	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Signed offset along spindle Y.
+GetAddedMass() = 0	245	rust/src/wheel.rs System::add_wheel mass	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Force element tires add their full mass to the spindle.
+GetAddedInertia() = 0	251	rust/src/wheel.rs System::add_wheel inertia	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Diagonal inertia added without a shift.
+GetTireForce() = 0	259	rust/src/wheel.rs WheelState::force	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Load applied to the spindle each step.
+AddVisualizationMesh(const std::string& mesh_file_left, ...)	265	missing (visualization is out of scope)	missing	missing: Mesh assets are never loaded.
+m_wheel	267	rust/src/wheel.rs Wheel spindle	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — See GetWheel.
+m_stepsize	268	missing: tires advance with the system step	missing	missing: See SetStepsize.
+m_pressure	269	rust/src/wheel/pac02.rs Pac02Tire pressure	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — See SetPressure.
+m_contact_surface_dim	272	missing: deformable tires are not ported	missing	missing: FEA tires only.
+m_collision_family	273	missing: deformable tires are not ported	missing	missing: FEA tires only.
+m_vis_mesh_file	274	missing (visualization is out of scope)	missing	missing: Display only.
+m_slip_angle	276	rust/src/wheel.rs FialaKinematics::slip_angle	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — See GetSlipAngle.
+m_longitudinal_slip	277	rust/src/wheel.rs FialaKinematics::longitudinal_slip	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — See GetLongitudinalSlip.
+m_camber_angle	278	rust/src/wheel.rs FialaKinematics::camber	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — See GetCamberAngle.

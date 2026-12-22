@@ -142,9 +142,119 @@ pub fn hmmwv_contact(depth: f64, vx: f64, vy: f64, vz: f64, omega: f64, mu: f64)
     Fiala::HMMWV.loaded_contact(Vec3::new(vx, vy, vz), omega, mu, fz, RADIUS - depth, 0.015)
 }
 
+/// Widest tire accepted by [estimate_inertia], in mm. The sidewall search
+/// then takes at most 2.5 million steps of 1 µm.
+pub const MAX_ESTIMATE_WIDTH_MM: f64 = 5000.;
+
+/// ChTire::EstimateInertia: principal moments of inertia (kg·m², spin axis
+/// Y) of a rubber tire of density 1050 kg/m³ from its width (mm), aspect
+/// ratio (percent of the width), rim diameter (inch) and mass (kg). The
+/// sidewall thickness t grows in steps of 1 µm, accumulated as in Chrono,
+/// until the tread (thickness `thickness_factor` t) and both sidewalls reach
+/// the mass. Chrono's default thickness factor is 2.
+///
+/// Chrono takes the tread inner radius as r - factor·t for the mass and the
+/// tipping inertia but as r - 2t for the spin inertia
+/// (ChTire.cpp:512-513). The documented model uses the factor in all three;
+/// `compiled_quirks` reproduces r - 2t. Both agree for the default factor.
+///
+/// Returns None for nonfinite or nonpositive width, aspect ratio, mass or
+/// factor, a negative rim diameter, a width above [MAX_ESTIMATE_WIDTH_MM],
+/// and a mass that a solid tire of this size cannot reach: the search stops
+/// when the sidewalls meet or the tread fills the section, where Chrono's
+/// loop does not end or uses negative volumes.
+pub fn estimate_inertia(
+    tire_width: f64,
+    aspect_ratio: f64,
+    rim_diameter: f64,
+    tire_mass: f64,
+    thickness_factor: f64,
+    compiled_quirks: bool,
+) -> Option<Vec3> {
+    if ![
+        tire_width,
+        aspect_ratio,
+        rim_diameter,
+        tire_mass,
+        thickness_factor,
+    ]
+    .into_iter()
+    .all(f64::is_finite)
+        || [tire_width, aspect_ratio, tire_mass, thickness_factor]
+            .into_iter()
+            .any(|v| v <= 0.)
+        || rim_diameter < 0.
+        || tire_width > MAX_ESTIMATE_WIDTH_MM
+    {
+        return None;
+    }
+    use std::f64::consts::PI;
+    const RHO: f64 = 1050.;
+    let volume =
+        |outer: f64, inner: f64, height: f64| PI * height * (outer * outer - inner * inner);
+    let rotating = |mass: f64, outer: f64, inner: f64| mass * (outer * outer + inner * inner) / 2.;
+    let tipping = |mass: f64, outer: f64, inner: f64, height: f64| {
+        mass * (3. * (outer * outer + inner * inner) + height * height) / 12.
+    };
+    let width = tire_width / 1000.;
+    let section = (aspect_ratio / 100.) * width;
+    let r_rim = (rim_diameter / 2.) * 0.0254;
+    let r_tire = r_rim + section;
+    let f = thickness_factor;
+    let (mut t, mut m_test) = (0., 0.);
+    while tire_mass - m_test > 0. {
+        t += 1e-6;
+        if 2. * t >= width || f * t >= section || t >= section {
+            return None;
+        }
+        m_test = RHO
+            * (volume(r_tire, r_tire - f * t, width - 2. * t) + 2. * volume(r_tire - t, r_rim, t));
+    }
+    let r_steiner = (width - t) / 2.;
+    let m_tread = RHO * volume(r_tire, r_tire - f * t, width - 2. * t);
+    let spin_inner = if compiled_quirks { 2. * t } else { f * t };
+    let rot_tread = rotating(m_tread, r_tire, r_tire - spin_inner);
+    let tip_tread = tipping(m_tread, r_tire, r_tire - f * t, width - 2. * t);
+    let m_side = RHO * volume(r_tire - t, r_rim, t);
+    let rot_side = rotating(m_side, r_tire - t, r_rim);
+    let tip_side = tipping(m_side, r_tire - t, r_rim, t) + m_side * r_steiner.powi(2);
+    let tip = tip_tread + 2. * tip_side;
+    let inertia = Vec3::new(tip, rot_tread + 2. * rot_side, tip);
+    inertia.is_finite().then_some(inertia)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimated_inertia_matches_a_solid_tire_and_rejects_unreachable_mass() {
+        // 315/80 R22.5 truck tire of 70 kg; with the default factor the
+        // documented and compiled spin inertia agree.
+        let a = estimate_inertia(315., 80., 22.5, 70., 2., false).unwrap();
+        assert_eq!(a, estimate_inertia(315., 80., 22.5, 70., 2., true).unwrap());
+        assert_eq!(a.x, a.z);
+        assert!(a.y > a.x && a.x > 0.);
+        // A factor of 3 changes only the spin moment between the two modes;
+        // the documented one uses the thicker tread, so it is smaller.
+        let d = estimate_inertia(315., 80., 22.5, 70., 3., false).unwrap();
+        let q = estimate_inertia(315., 80., 22.5, 70., 3., true).unwrap();
+        assert_eq!((d.x, d.z), (q.x, q.z));
+        assert!(d.y < q.y);
+        for bad in [
+            (0., 80., 22.5, 70., 2.),
+            (315., -80., 22.5, 70., 2.),
+            (315., 80., -1., 70., 2.),
+            (315., 80., 22.5, 0., 2.),
+            (315., 80., 22.5, 70., 0.),
+            (315., 80., 22.5, f64::NAN, 2.),
+            (MAX_ESTIMATE_WIDTH_MM * 1.01, 80., 22.5, 70., 2.),
+            // Heavier than the solid section: Chrono loops without end.
+            (315., 80., 22.5, 5000., 2.),
+        ] {
+            assert!(estimate_inertia(bad.0, bad.1, bad.2, bad.3, bad.4, false).is_none());
+        }
+    }
 
     #[test]
     fn agrees_with_cpp_patch_forces() {

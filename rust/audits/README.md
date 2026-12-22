@@ -512,6 +512,7 @@ test evidence can still have an implementation.
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
 | [ChSubchassis.h](ChSubchassis.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChSuspension.h](ChSuspension.h.tsv) | 14 | 4 | 4 | 1 |
+| [ChTire.h](ChTire.h.tsv) | 48 | 11 | 11 | 11 |
 | [ChWheeledTrailer.h](ChWheeledTrailer.h.tsv) | 16 | 9 | 9 | 9 |
 | [ChPitmanArm.h](ChPitmanArm.h.tsv) | 27 | 7 | 7 | 7 |
 | [ChPitmanArmShafts.h](ChPitmanArmShafts.h.tsv) | 30 | 7 | 7 | 7 |
@@ -539,21 +540,24 @@ test evidence can still have an implementation.
 | [ChToeBarPushPipeAxle.h](ChToeBarPushPipeAxle.h.tsv) | 32 | 3 | 3 | 1 |
 | [ChToeBarRigidPanhardAxle.h](ChToeBarRigidPanhardAxle.h.tsv) | 36 | 3 | 3 | 1 |
 | [ChFialaTire.h](ChFialaTire.h.tsv) | 28 | 2 | 2 | 2 |
+| [ChForceElementTire.h](ChForceElementTire.h.tsv) | 29 | 7 | 7 | 7 |
 | [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 2 | 2 | 2 |
 | [ChPac89Tire.h](ChPac89Tire.h.tsv) | 18 | 1 | 1 | 1 |
 | [ChRigidTire.h](ChRigidTire.h.tsv) | 17 | 5 | 5 | 5 |
 | [ChTMeasyTire.h](ChTMeasyTire.h.tsv) | 50 | 3 | 3 | 3 |
 | [ChTMsimpleTire.h](ChTMsimpleTire.h.tsv) | 20 | 1 | 1 | 1 |
+| [FialaTire.h](FialaTire.h.tsv) | 26 | 8 | 8 | 8 |
 | [Pac02Tire.h](Pac02Tire.h.tsv) | 7 | 2 | 2 | 2 |
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
+| [TMeasyTire.h](TMeasyTire.h.tsv) | 17 | 8 | 8 | 8 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [WheeledTrailer.h](WheeledTrailer.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChFfrfVisualizationVSG.h](ChFfrfVisualizationVSG.h.tsv) | 14 | 0 | 1 | 0 |
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12384 | 3590 | 4277 | 3765 |
+| **All reviewed declarations** | 12504 | 3624 | 4311 | 3799 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

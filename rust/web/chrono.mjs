@@ -17698,6 +17698,20 @@ export async function createDbpRig(source, options = {}) {
     };
 }
 
+// ChTire::EstimateInertia: principal moments [Ixx, Iyy, Izz] (kg m^2, spin
+// about Y) of a rubber tire from width (mm), aspect ratio (%), rim diameter
+// (inch) and mass (kg). Widths above 5000 mm and masses that a solid tire
+// cannot reach throw a RangeError.
+export async function estimateTireInertia(source, { width, aspectRatio, rimDiameter, mass,
+    thicknessFactor = 2, compiledQuirks = false }) {
+    check([width, aspectRatio, rimDiameter, mass, thicknessFactor].every(Number.isFinite) &&
+        typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    const n = wasm.tire_estimate_inertia(width, aspectRatio, rimDiameter, mass, thicknessFactor, compiledQuirks);
+    check(n === 3);
+    return Array.from(geometryResult(wasm, n));
+}
+
 // Isolated in-process imposed-slip rig. Sample once, then advance the prescribed
 // +X spindle motion by dt seconds. Loads on the road are at the contact point.
 export async function createSlipRig(source, tireJSON, options) {
