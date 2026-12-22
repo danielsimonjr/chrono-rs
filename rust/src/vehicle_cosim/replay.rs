@@ -16,6 +16,8 @@
 use super::geometry::CosimGeometry;
 use super::message::{Datatype, Message};
 use super::nodes::{BypassTire, Terrain, TerrainSetup, Tire, WheeledMbs};
+use super::rig::TestRig;
+use super::rigid_terrain::RigidTerrain;
 use super::rigid_tire::RigidMeshTire;
 use super::{
     BodyState, CosimError, InterfaceType, MeshContact, MeshState, OtherNode, Participant, Rank,
@@ -213,8 +215,9 @@ impl WheeledMbs for TraceMbs {
     fn chassis_position(&self) -> Vec3 {
         self.chassis.get(self.step).copied().unwrap_or(Vec3::ZERO)
     }
-    fn advance(&mut self, _h: f64) {
+    fn advance(&mut self, _h: f64) -> Result<(), CosimError> {
         self.step += 1;
+        Ok(())
     }
     fn dbp_inputs(&self) -> (f64, f64) {
         self.dbp.get(self.step - 1).copied().unwrap_or((0., 0.))
@@ -252,8 +255,9 @@ impl Terrain for TraceTerrain {
     fn on_synchronize(&mut self, _step: i32, _time: f64, chassis: Vec3) {
         self.chassis.push(chassis);
     }
-    fn advance(&mut self, _step_size: f64) {
+    fn advance(&mut self, _step_size: f64) -> Result<(), CosimError> {
         self.step += 1;
+        Ok(())
     }
 }
 
@@ -443,7 +447,11 @@ impl<P: Participant> Participant for Recorder<P> {
 /// runs each rank on its own (a thread or a Web Worker).
 pub enum RigReplayNode {
     Mbs(Recorder<WheeledMbsNode<TraceMbs>>),
+    /// The MBS rank with the physics of `ChVehicleCosimRigNode` ([TestRig]).
+    Rig(Recorder<WheeledMbsNode<TestRig>>),
     Terrain(Recorder<TerrainNode<TraceTerrain>>),
+    /// The terrain rank with the physics of `ChVehicleCosimTerrainNodeRigid`.
+    RigidTerrain(Recorder<TerrainNode<RigidTerrain>>),
     Tire(Recorder<TireNode<ReplayTire>>),
     /// `ChVehicleCosimOtherNode` on an extra terrain rank.
     Other(Recorder<OtherNode>),
@@ -459,6 +467,90 @@ impl RigReplay {
             RigReplayNode::Tire(Recorder::new(self.tire)),
         ]
     }
+
+    /// As [Self::into_nodes], with `rig` in place of the replayed MBS rank:
+    /// same drawbar-pull rig and step size.
+    pub fn into_nodes_with_rig(self, rig: TestRig) -> Option<Vec<RigReplayNode>> {
+        let mut node = WheeledMbsNode::new(rig, self.mbs.step_size)?;
+        node.dbp = self.mbs.dbp;
+        Some(vec![
+            RigReplayNode::Rig(Recorder::new(node)),
+            RigReplayNode::Terrain(Recorder::new(self.terrain)),
+            RigReplayNode::Tire(Recorder::new(self.tire)),
+        ])
+    }
+}
+
+/// Bounds on the differences between computed and recorded traffic: spindle
+/// states (13 doubles) split into pose (position and quaternion) and
+/// velocities, terrain forces (6 doubles) and every other double (chassis
+/// positions and initialization data), absolute.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TraceTolerance {
+    pub pose: f64,
+    pub velocity: f64,
+    pub force: f64,
+    pub other: f64,
+}
+
+/// Largest differences of [TraceTolerance]'s four kinds between two
+/// sequences of calls. `Err(k)` names the first call whose kind, peer, tag,
+/// datatype, count or integer data differ, or the shorter length when one
+/// sequence ends early.
+pub fn traffic_error(got: &[Traffic], want: &[Traffic]) -> Result<[f64; 4], usize> {
+    let mut worst = [0f64; 4];
+    for (k, (g, w)) in got.iter().zip(want).enumerate() {
+        let (g, w) = match (g, w) {
+            (Traffic::Sent(g), Traffic::Sent(w)) | (Traffic::Received(g), Traffic::Received(w)) => {
+                (g, w)
+            }
+            (Traffic::Gathered(a, x), Traffic::Gathered(b, y)) if a == b && x == y => continue,
+            _ => return Err(k),
+        };
+        let same = g.source == w.source
+            && g.dest == w.dest
+            && g.tag == w.tag
+            && g.datatype == w.datatype
+            && g.count() == w.count();
+        let (Some(x), Some(y)) = (g.as_doubles(), w.as_doubles()) else {
+            if same && g == w {
+                continue;
+            }
+            return Err(k);
+        };
+        if !same {
+            return Err(k);
+        }
+        for (i, (a, b)) in x.iter().zip(&y).enumerate() {
+            let slot = match (x.len(), i) {
+                (13, 0..=6) => 0,
+                (13, _) => 1,
+                (6, _) => 2,
+                _ => 3,
+            };
+            // Equal values, NaN included, differ by nothing; NaN against a
+            // number differs without bound.
+            let e = if a == b || (a.is_nan() && b.is_nan()) {
+                0.
+            } else if a.is_nan() || b.is_nan() {
+                f64::INFINITY
+            } else {
+                (a - b).abs()
+            };
+            worst[slot] = worst[slot].max(e);
+        }
+    }
+    if got.len() != want.len() {
+        return Err(got.len().min(want.len()));
+    }
+    Ok(worst)
+}
+
+impl TraceTolerance {
+    /// Whether the errors of [traffic_error] are within these bounds.
+    pub fn admits(&self, e: &[f64; 4]) -> bool {
+        e[0] <= self.pose && e[1] <= self.velocity && e[2] <= self.force && e[3] <= self.other
+    }
 }
 
 impl RigReplayNode {
@@ -473,7 +565,9 @@ impl RigReplayNode {
     fn inner(&self) -> &dyn Participant {
         match self {
             Self::Mbs(n) => n,
+            Self::Rig(n) => n,
             Self::Terrain(n) => n,
+            Self::RigidTerrain(n) => n,
             Self::Tire(n) => n,
             Self::Other(n) => n,
         }
@@ -482,7 +576,9 @@ impl RigReplayNode {
     fn inner_mut(&mut self) -> &mut dyn Participant {
         match self {
             Self::Mbs(n) => n,
+            Self::Rig(n) => n,
             Self::Terrain(n) => n,
+            Self::RigidTerrain(n) => n,
             Self::Tire(n) => n,
             Self::Other(n) => n,
         }
@@ -491,7 +587,9 @@ impl RigReplayNode {
     pub fn traffic(&self) -> &[Traffic] {
         match self {
             Self::Mbs(n) => &n.traffic,
+            Self::Rig(n) => &n.traffic,
             Self::Terrain(n) => &n.traffic,
+            Self::RigidTerrain(n) => &n.traffic,
             Self::Tire(n) => &n.traffic,
             Self::Other(n) => &n.traffic,
         }

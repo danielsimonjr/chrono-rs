@@ -1,0 +1,353 @@
+//! Physics behind the co-simulation nodes against the C++ run of
+//! src/tests/rust/vehicle-cosim.sh (vehicle-cosim-rigid.csv): ChVehicleCosimRigNode
+//! with an imposed-slip drawbar-pull rig (rank 0), ChVehicleCosimTerrainNodeRigid
+//! from rigid.json (rank 1) and ChVehicleCosimTireNodeRigid (rank 2), 300 steps of
+//! 1 ms. Open loop, one rank computes its physics and the others replay their
+//! recorded traffic; closed loop, all three compute, in one loop and on threads.
+use chrono_rs::math::Vec3;
+use chrono_rs::physics::SmcModel;
+use chrono_rs::vehicle_cosim::replay::{
+    rig_replay, traffic_error, Recorder, ReplayTire, RigReplayNode, Trace, TraceTolerance, Traffic,
+};
+use chrono_rs::vehicle_cosim::*;
+use std::time::Duration;
+
+// The C++ rig solves its joints with ChSolverBB to a tolerance of 1e-10: the
+// recorded spindle speed departs from the 2 rad/s command by up to 3.6e-10 and
+// the carrier speed from 0.70485 m/s by 3.5e-10. Velocities therefore agree to
+// 2e-9; positions integrate them over 1 ms steps and agree to 1e-12. The
+// terrain forces of given proxy states are sums of the same contact terms
+// (1e-10 N on forces of 1 kN). Closed loop, a velocity difference of 1e-9 m/s
+// changes the contact damping (about 3e3 N s/m over the contacts) by 3e-6 N.
+const RIG: TraceTolerance = TraceTolerance {
+    pose: 1e-12,
+    velocity: 2e-9,
+    force: 0.,
+    other: 1e-12,
+};
+const TERRAIN: TraceTolerance = TraceTolerance {
+    pose: 0.,
+    velocity: 0.,
+    force: 1e-10,
+    other: 0.,
+};
+const CLOSED: TraceTolerance = TraceTolerance {
+    pose: 2e-12,
+    velocity: 2e-9,
+    force: 1e-5,
+    other: 2e-12,
+};
+// Drawbar pull is the carrier motor force: 3.5e-10 m/s over 1 ms on 110 kg is 4e-5 N.
+const DBP_TOL: f64 = 1e-4;
+
+fn rig() -> DbpRig {
+    let mut rig = DbpRig::new(DbpRigKind::ImposedSlip {
+        actuation: ImposedSlipActuation::SetAngVel,
+        base_vel: 2.0,
+        slip: 0.25,
+    })
+    .unwrap();
+    rig.dbp_filter_window = 0.02;
+    rig.slip_filter_window = 0.05;
+    assert!(rig.set_ramping_intervals(0.05, 0.1));
+    rig
+}
+
+fn rigid_tire() -> ReplayTire {
+    let json = include_str!("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json");
+    let obj = include_str!("../../data/vehicle/cosim/tire/tire_coarse.obj");
+    let mut tire = RigidMeshTire::from_json(json, obj).unwrap();
+    tire.compiled_quirks = true;
+    ReplayTire::Rigid(Box::new(tire))
+}
+
+fn test_rig() -> TestRig {
+    TestRig::new(Vec3::new(1., 0., 0.425), 100.).unwrap()
+}
+
+fn terrain() -> TerrainNode<RigidTerrain> {
+    let spec = include_str!("../../data/vehicle/cosim/terrain/rigid.json");
+    let mut t = RigidTerrain::from_json(spec, true).unwrap();
+    // SetDimensions(6, 2) and SetStepSize(1e-3) of the run.
+    t.length = 6.;
+    t.width = 2.;
+    t.step_size = 1e-3;
+    let mut node = TerrainNode::new(t, 6., 2.).unwrap();
+    node.path = straight_path(4.);
+    node
+}
+
+fn trace() -> Trace {
+    Trace::parse(include_str!("vehicle-cosim-rigid.csv")).unwrap()
+}
+
+fn check(name: &str, got: &[Traffic], want: &[Traffic], tol: &TraceTolerance) -> [f64; 4] {
+    let e = traffic_error(got, want).unwrap_or_else(|k| panic!("{name}: call {k} differs"));
+    assert!(tol.admits(&e), "{name}: {e:?} above {tol:?}");
+    e
+}
+
+// TestRig recording the carrier position, speed and raw drawbar pull after each step.
+struct Logged {
+    rig: TestRig,
+    dbp: Vec<(f64, f64, f64)>,
+}
+
+impl WheeledMbs for Logged {
+    fn initialize_mbs(&mut self, s: [f64; 2], h: f64, p: &[Vec3]) -> Result<usize, CosimError> {
+        self.rig.initialize_mbs(s, h, p)
+    }
+    fn spindle_state(&self, i: usize) -> BodyState {
+        self.rig.spindle_state(i)
+    }
+    fn spindle_load(&self, i: usize) -> f64 {
+        self.rig.spindle_load(i)
+    }
+    fn apply_tire_info(&mut self, info: &[[f64; 3]]) {
+        self.rig.apply_tire_info(info)
+    }
+    fn spindle_position(&self, i: usize) -> Vec3 {
+        self.rig.spindle_position(i)
+    }
+    fn apply_spindle_force(&mut self, i: usize, f: &TerrainForce) {
+        self.rig.apply_spindle_force(i, f)
+    }
+    fn chassis_position(&self) -> Vec3 {
+        self.rig.chassis_position()
+    }
+    fn advance(&mut self, h: f64) -> Result<(), CosimError> {
+        self.rig.advance(h)?;
+        let (v, d) = self.rig.dbp_inputs();
+        let x = self.rig.body_state(RigBody::Carrier).pos.x;
+        self.dbp.push((x, v, d));
+        Ok(())
+    }
+    fn dbp_inputs(&self) -> (f64, f64) {
+        self.rig.dbp_inputs()
+    }
+    fn initialize_dbp_rig(&mut self, rig: &DbpRig) -> Result<(), CosimError> {
+        self.rig.initialize_dbp_rig(rig)
+    }
+}
+
+#[test]
+fn rig_node_against_recorded_terrain_forces() {
+    let trace = trace();
+    let r = rig_replay(
+        &trace,
+        None,
+        rigid_tire(),
+        0.,
+        [6., 2.],
+        straight_path(4.),
+        1e-3,
+    )
+    .unwrap();
+    let physics = Logged {
+        rig: test_rig(),
+        dbp: vec![],
+    };
+    let mut node = WheeledMbsNode::new(physics, 1e-3).unwrap();
+    node.dbp = Some(rig());
+    let mut mbs = Recorder::new(node);
+    let (mut terrain, mut tire) = (r.terrain, r.tire);
+    serial(&mut [&mut mbs, &mut terrain, &mut tire], r.steps, 1e-3).unwrap();
+    let e = check("rig", &mbs.traffic, &trace.ranks[0], &RIG);
+    assert!(e[0] > 0. && e[1] > 0.);
+    let log = &mbs.node.physics.dbp;
+    assert_eq!(log.len(), trace.dbp.len());
+    for ((x, v, dbp), d) in log.iter().zip(&trace.dbp) {
+        assert!((x - d.location).abs() <= RIG.pose, "step {}", d.step);
+        assert!((v - d.lin_vel).abs() <= RIG.velocity, "step {}", d.step);
+        assert!(
+            (dbp - d.dbp).abs() <= DBP_TOL,
+            "step {}: {dbp} vs {}",
+            d.step,
+            d.dbp
+        );
+    }
+    // The carrier starts at 0.70485 m/s and the motor stops it in the first step.
+    assert!((log[0].2 - 7048.5).abs() < 1e-3);
+    let rig = mbs.node.dbp.as_ref().unwrap();
+    let last = trace.dbp.last().unwrap();
+    assert!((rig.filtered_dbp() - last.filtered_dbp).abs() <= DBP_TOL);
+    assert!((rig.filtered_slip() - last.filtered_slip).abs() <= 1e-8);
+}
+
+#[test]
+fn rigid_terrain_against_recorded_spindle_states() {
+    let trace = trace();
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        rigid_tire(),
+        0.,
+        [6., 2.],
+        straight_path(4.),
+        1e-3,
+    )
+    .unwrap();
+    let mut terrain = Recorder::new(terrain());
+    let (mut mbs, mut tire) = (r.mbs, r.tire);
+    serial(&mut [&mut mbs, &mut terrain, &mut tire], r.steps, 1e-3).unwrap();
+    let e = check("terrain", &terrain.traffic, &trace.ranks[1], &TERRAIN);
+    assert!(e[2] > 0.);
+    // Container, ground and one proxy.
+    let t = &terrain.node.physics;
+    assert_eq!(t.system().unwrap().bodies().len(), 3);
+    assert_eq!(t.proxy(0), Some(2));
+}
+
+fn closed_nodes() -> Vec<RigReplayNode> {
+    let trace = trace();
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        rigid_tire(),
+        0.,
+        [6., 2.],
+        straight_path(4.),
+        1e-3,
+    )
+    .unwrap();
+    let mut nodes = r.into_nodes_with_rig(test_rig()).unwrap();
+    nodes[1] = RigReplayNode::RigidTerrain(Recorder::new(terrain()));
+    nodes
+}
+
+#[test]
+fn rig_tire_and_rigid_terrain_without_a_recording() {
+    let trace = trace();
+    let mut nodes = closed_nodes();
+    {
+        let [a, b, c] = &mut nodes[..] else {
+            unreachable!()
+        };
+        serial(&mut [a, b, c], 300, 1e-3).unwrap();
+    }
+    for (k, node) in nodes.iter().enumerate() {
+        check(
+            &format!("rank {k}"),
+            node.traffic(),
+            &trace.ranks[k],
+            &CLOSED,
+        );
+    }
+    // The same run on one thread per rank.
+    let done = run::threads(closed_nodes(), 300, 1e-3, Duration::from_secs(120)).unwrap();
+    for (k, node) in done.iter().enumerate() {
+        assert_eq!(node.traffic(), nodes[k].traffic(), "rank {k}");
+    }
+}
+
+#[test]
+fn rig_with_imposed_angular_speed_follows_the_force_ramp() {
+    // No terrain force: the carrier, chassis and spindle with its 10 kg tire (120 kg) take the
+    // resistive force rate * (t - 0.7) from t = 0.7 s, evaluated at the start
+    // of each step. The Barzilai-Borwein solve stops at a residual of 1e-10,
+    // which bounds the speeds to 1e-9 over the run.
+    let mut dbp = DbpRig::new(DbpRigKind::ImposedAngVel {
+        ang_vel: 3.,
+        force_rate: 40.,
+    })
+    .unwrap();
+    dbp.initialize(0.5, 1e-3).unwrap();
+    let mut r = test_rig();
+    assert_eq!(r.initialize_mbs([6., 2.], 0., &[]).unwrap(), 1);
+    r.apply_tire_info(&[[10., 0.5, 0.2]]);
+    r.initialize_dbp_rig(&dbp).unwrap();
+    assert_eq!(r.spindle_load(0), 100.);
+    let h = 1e-3;
+    let mut v = 0.;
+    for k in 0..1000 {
+        let t = f64::from(k) * h;
+        r.advance(h).unwrap();
+        let f = if t > 0.7 { 40. * (t - 0.7) } else { 0. };
+        v -= f * h / 120.;
+        let (lin, raw) = r.dbp_inputs();
+        assert!((lin - v).abs() < 1e-9, "step {k}: {lin} vs {v}");
+        let t1 = t + h;
+        let f1 = if t1 > 0.7 { 40. * (t1 - 0.7) } else { 0. };
+        assert!((raw - f1).abs() < 1e-9, "step {k}");
+        // The spindle turns at the ramped command about +Y.
+        let w = r.spindle_state(0).ang_vel;
+        let cmd = 3. * ((t - 0.2) / 0.5).clamp(0., 1.);
+        assert!((w.y - cmd).abs() < 1e-9 && w.x.abs() < 1e-9, "step {k}");
+    }
+    // The chassis falls freely with the spindle.
+    let z = r.chassis_position().z;
+    let fall: f64 = (1..=1000).map(|k| f64::from(k) * 9.81 * h * h).sum();
+    assert!((z - (0.425 - fall)).abs() < 1e-9, "{z}");
+    assert!((r.body_state(RigBody::Spindle).pos.z - z).abs() < 1e-9);
+}
+
+#[test]
+fn invalid_rigs_and_specifications_are_refused() {
+    assert!(TestRig::new(Vec3::new(f64::NAN, 0., 0.), 100.).is_none());
+    assert!(TestRig::new(Vec3::ZERO, f64::INFINITY).is_none());
+    let mut r = test_rig();
+    assert!(r.advance(1e-3).is_err());
+    assert!(r.initialize_dbp_rig(&rig()).is_err());
+    assert!(r.initialize_mbs([6., 2.], f64::NAN, &[]).is_err());
+    assert!(r.system().is_none());
+    // A total mass below 2 kg is raised to 2 kg, as in the C++.
+    let mut light = TestRig::new(Vec3::ZERO, 0.5).unwrap();
+    light.initialize_mbs([6., 2.], 0., &[]).unwrap();
+    assert_eq!(light.spindle_load(0), 2.);
+
+    let spec = include_str!("../../data/vehicle/cosim/terrain/rigid.json");
+    let t = RigidTerrain::from_json(spec, false).unwrap();
+    assert_eq!((t.length, t.width), (4., 1.));
+    assert!(t.fixed_proxies && t.use_material_properties);
+    assert_eq!(t.tangential, TangentialModel::OneStep);
+    assert_eq!(t.material.kn, 1e6);
+    let swap = |from: &str, to: &str| spec.replace(from, to);
+    // "PlainCoulomb" selects the plain Coulomb model; the compiled reader
+    // tests "Hertz" twice and keeps Hertz.
+    let plain = swap("\"Hertz\"", "\"PlainCoulomb\"");
+    assert_eq!(
+        RigidTerrain::from_json(&plain, false).unwrap().model,
+        SmcModel::PlainCoulomb
+    );
+    assert_eq!(
+        RigidTerrain::from_json(&plain, true).unwrap().model,
+        SmcModel::Hertz
+    );
+    let hooke = swap("\"Hertz\"", "\"Hooke\"");
+    assert_eq!(
+        RigidTerrain::from_json(&hooke, true).unwrap().model,
+        SmcModel::Hooke
+    );
+    for bad in [
+        swap("\"OneStep\"", "\"MultiStep\""),
+        swap("\"RIGID\"", "\"SCM\""),
+        swap("\"Length\": 4", "\"Length\": -4"),
+        swap("\"Poisson ratio\": 0.3", "\"Poisson ratio\": 0.5"),
+        swap(
+            "\"Coefficient of restitution\": 0",
+            "\"Coefficient of restitution\": 2",
+        ),
+        swap("\"Fix proxies\": true", "\"Fix proxies\": 1"),
+        swap("\"Kn\": 1e6", "\"Kn\": -1"),
+        format!("{spec}{}", " ".repeat(1 << 16)),
+        String::new(),
+    ] {
+        assert!(RigidTerrain::from_json(&bad, false).is_err(), "{bad}");
+    }
+    assert!(RigidTerrain::new(0., 1.).is_none());
+    // A geometry of two shapes has no proxy here; the terrain stays uninitialized.
+    let mut t = RigidTerrain::new(6., 2.).unwrap();
+    let mut g = BypassTire::new(10., 0.5, 0.2).unwrap().geometry();
+    g.cylinders.push(g.cylinders[0].clone());
+    let setup = TerrainSetup {
+        wheeled: true,
+        interface: Some(InterfaceType::Body),
+        locations: vec![Vec3::ZERO],
+        geometry: vec![g],
+        object_map: vec![0],
+        load_mass: vec![50.],
+    };
+    assert!(t.on_initialize(&setup).is_err());
+    assert!(t.system().is_none());
+    assert!(t.advance(1e-3).is_err());
+}
