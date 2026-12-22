@@ -23,7 +23,7 @@
 //! `ChLinkMotorRotationSpeed`; the port uses a revolute joint and a drive row.
 //! At the default 2000 sweeps the C++ itself has not converged after the
 //! first step of 1/512 s: its state moves by 5e-4 when the sweeps rise to
-//! 20000, and the Rust and C++ wheel speeds differ by 3e-6 m/s. Both
+//! 20000, and the Rust and C++ wheel speeds differ by 4.9e-6 m/s. Both
 //! iterations converge to one result as the sweeps rise
 //! ([`Turtlebot::set_solver_sweeps`]): at 80000 sweeps the Rust and C++ runs
 //! of 64 steps agree to 2.2e-11. At 20000 sweeps the Rust run is 2.3e-9 from
