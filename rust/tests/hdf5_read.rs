@@ -196,7 +196,10 @@ fn truncated_and_mutated_files_are_refused_without_panic() {
             walk(&copy);
         }
     }
-    let z = inflate::deflate(&[7; 100]);
+    // Python zlib.compress(bytes([7] * 100)).
+    let z = [
+        0x78, 0x9c, 0x63, 0x67, 0xa7, 0x3d, 0x00, 0x00, 0x8a, 0x7a, 0x02, 0xbd,
+    ];
     assert_eq!(inflate::inflate(&z, 100).unwrap(), [7; 100]);
 }
 

@@ -1,5 +1,6 @@
 //! zlib (RFC 1950) around DEFLATE (RFC 1951): the decoder of the HDF5 deflate filter
-//! (filter 1, `H5Z_FILTER_DEFLATE`) and a compressor with fixed Huffman codes.
+//! (filter 1, `H5Z_FILTER_DEFLATE`). The tests hold a compressor with fixed Huffman
+//! codes; the writer stores data uncompressed, as `ChOutputHDF5` does.
 //!
 //! The decoder reads untrusted bytes. It stops with [None] at the first malformed
 //! code, at a mismatched Adler-32, or when the output would exceed `limit` bytes.
@@ -269,123 +270,123 @@ pub fn inflate(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     (u32::from_be_bytes([tail[0], tail[1], tail[2], tail[3]]) == adler32(&out)).then_some(out)
 }
 
-struct BitWriter {
-    out: Vec<u8>,
-    bit: u32,
-    held: u32,
-}
-
-impl BitWriter {
-    fn put(&mut self, value: u32, n: u32) {
-        self.bit |= value << self.held;
-        self.held += n;
-        while self.held >= 8 {
-            self.out.push(self.bit as u8);
-            self.bit >>= 8;
-            self.held -= 8;
-        }
-    }
-
-    /// Huffman codes are sent most significant bit first.
-    fn code(&mut self, code: u32, len: u32) {
-        let reversed = code.reverse_bits() >> (32 - len);
-        self.put(reversed, len);
-    }
-
-    fn literal(&mut self, symbol: u16) {
-        let s = u32::from(symbol);
-        match s {
-            0..=143 => self.code(0x30 + s, 8),
-            144..=255 => self.code(0x190 + s - 144, 9),
-            256..=279 => self.code(s - 256, 7),
-            _ => self.code(0xc0 + s - 280, 8),
-        }
-    }
-}
-
-/// Compress with one fixed-Huffman block and a hash-chain LZ77 matcher. Any zlib
-/// decoder reads the result; it is smaller than the input for repetitive data only.
-pub fn deflate(data: &[u8]) -> Vec<u8> {
-    const WINDOW: usize = 32768;
-    const HASH: usize = 1 << 15;
-    let mut w = BitWriter {
-        out: vec![0x78, 0x01],
-        bit: 0,
-        held: 0,
-    };
-    w.put(1, 1);
-    w.put(1, 2);
-    let mut head = vec![usize::MAX; HASH];
-    let mut prev = vec![usize::MAX; data.len()];
-    let hash = |i: usize| -> usize {
-        let v = u32::from(data[i]) | u32::from(data[i + 1]) << 8 | u32::from(data[i + 2]) << 16;
-        (v.wrapping_mul(2654435761) >> 17) as usize & (HASH - 1)
-    };
-    let mut i = 0;
-    while i < data.len() {
-        let mut best = (0usize, 0usize);
-        if i + 3 <= data.len() {
-            let h = hash(i);
-            let mut candidate = head[h];
-            let mut tries = 64;
-            while candidate != usize::MAX && i - candidate <= WINDOW && tries > 0 {
-                let max = (data.len() - i).min(258);
-                let len = (0..max)
-                    .take_while(|&k| data[candidate + k] == data[i + k])
-                    .count();
-                if len > best.0 {
-                    best = (len, i - candidate);
-                }
-                candidate = prev[candidate];
-                tries -= 1;
-            }
-            prev[i] = head[h];
-            head[h] = i;
-        }
-        if best.0 >= 3 {
-            let (len, dist) = best;
-            let l = LENGTH_BASE
-                .iter()
-                .rposition(|&b| usize::from(b) <= len)
-                .unwrap_or(0);
-            w.literal(257 + l as u16);
-            w.put(
-                (len - usize::from(LENGTH_BASE[l])) as u32,
-                u32::from(LENGTH_EXTRA[l]),
-            );
-            let d = DIST_BASE
-                .iter()
-                .rposition(|&b| usize::from(b) <= dist)
-                .unwrap_or(0);
-            w.code(d as u32, 5);
-            w.put(
-                (dist - usize::from(DIST_BASE[d])) as u32,
-                u32::from(DIST_EXTRA[d]),
-            );
-            (i + 1..i + len)
-                .take_while(|&k| k + 3 <= data.len())
-                .for_each(|k| {
-                    let h = hash(k);
-                    prev[k] = head[h];
-                    head[h] = k;
-                });
-            i += len;
-        } else {
-            w.literal(u16::from(data[i]));
-            i += 1;
-        }
-    }
-    w.literal(256);
-    if w.held > 0 {
-        w.out.push(w.bit as u8);
-    }
-    w.out.extend(adler32(data).to_be_bytes());
-    w.out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct BitWriter {
+        out: Vec<u8>,
+        bit: u32,
+        held: u32,
+    }
+
+    impl BitWriter {
+        fn put(&mut self, value: u32, n: u32) {
+            self.bit |= value << self.held;
+            self.held += n;
+            while self.held >= 8 {
+                self.out.push(self.bit as u8);
+                self.bit >>= 8;
+                self.held -= 8;
+            }
+        }
+
+        /// Huffman codes are sent most significant bit first.
+        fn code(&mut self, code: u32, len: u32) {
+            let reversed = code.reverse_bits() >> (32 - len);
+            self.put(reversed, len);
+        }
+
+        fn literal(&mut self, symbol: u16) {
+            let s = u32::from(symbol);
+            match s {
+                0..=143 => self.code(0x30 + s, 8),
+                144..=255 => self.code(0x190 + s - 144, 9),
+                256..=279 => self.code(s - 256, 7),
+                _ => self.code(0xc0 + s - 280, 8),
+            }
+        }
+    }
+
+    /// Compress with one fixed-Huffman block and a hash-chain LZ77 matcher. Any zlib
+    /// decoder reads the result; it is smaller than the input for repetitive data only.
+    fn deflate(data: &[u8]) -> Vec<u8> {
+        const WINDOW: usize = 32768;
+        const HASH: usize = 1 << 15;
+        let mut w = BitWriter {
+            out: vec![0x78, 0x01],
+            bit: 0,
+            held: 0,
+        };
+        w.put(1, 1);
+        w.put(1, 2);
+        let mut head = vec![usize::MAX; HASH];
+        let mut prev = vec![usize::MAX; data.len()];
+        let hash = |i: usize| -> usize {
+            let v = u32::from(data[i]) | u32::from(data[i + 1]) << 8 | u32::from(data[i + 2]) << 16;
+            (v.wrapping_mul(2654435761) >> 17) as usize & (HASH - 1)
+        };
+        let mut i = 0;
+        while i < data.len() {
+            let mut best = (0usize, 0usize);
+            if i + 3 <= data.len() {
+                let h = hash(i);
+                let mut candidate = head[h];
+                let mut tries = 64;
+                while candidate != usize::MAX && i - candidate <= WINDOW && tries > 0 {
+                    let max = (data.len() - i).min(258);
+                    let len = (0..max)
+                        .take_while(|&k| data[candidate + k] == data[i + k])
+                        .count();
+                    if len > best.0 {
+                        best = (len, i - candidate);
+                    }
+                    candidate = prev[candidate];
+                    tries -= 1;
+                }
+                prev[i] = head[h];
+                head[h] = i;
+            }
+            if best.0 >= 3 {
+                let (len, dist) = best;
+                let l = LENGTH_BASE
+                    .iter()
+                    .rposition(|&b| usize::from(b) <= len)
+                    .unwrap_or(0);
+                w.literal(257 + l as u16);
+                w.put(
+                    (len - usize::from(LENGTH_BASE[l])) as u32,
+                    u32::from(LENGTH_EXTRA[l]),
+                );
+                let d = DIST_BASE
+                    .iter()
+                    .rposition(|&b| usize::from(b) <= dist)
+                    .unwrap_or(0);
+                w.code(d as u32, 5);
+                w.put(
+                    (dist - usize::from(DIST_BASE[d])) as u32,
+                    u32::from(DIST_EXTRA[d]),
+                );
+                (i + 1..i + len)
+                    .take_while(|&k| k + 3 <= data.len())
+                    .for_each(|k| {
+                        let h = hash(k);
+                        prev[k] = head[h];
+                        head[h] = k;
+                    });
+                i += len;
+            } else {
+                w.literal(u16::from(data[i]));
+                i += 1;
+            }
+        }
+        w.literal(256);
+        if w.held > 0 {
+            w.out.push(w.bit as u8);
+        }
+        w.out.extend(adler32(data).to_be_bytes());
+        w.out
+    }
 
     #[test]
     fn round_trip_and_limits() {
