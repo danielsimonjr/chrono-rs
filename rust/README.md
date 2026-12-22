@@ -1013,6 +1013,41 @@ array of groups to `writeFrameArchive(source, groups)`. Rust uses
 The writer allocates new Chrono IDs in first-use order. Forward references,
 external IDs and heterogeneous arrays are unsupported.
 
+### Archive formats and text writers
+
+`chrono_serialization::xml` converts between ChArchiveXML text and the JSON
+archive text, so every class that reads and writes JSON archives also reads and
+writes XML. `_type` and the ID members are attributes, and array elements are
+children named `0`, `1`, and so on. XML stores no scalar types: a text that reads
+as a number or `true` or `false` becomes one, unless its member is in
+`XmlOptions::string_keys`. An empty element is an empty array, or an empty
+object when its member is in `XmlOptions::empty_object_keys`. The writer escapes
+`&`, `<` and `>`, which C++ does not. A member name that is not an XML name,
+such as one with a space, is rejected. In JavaScript use `xmlArchiveToJson` and
+`jsonArchiveToXml`.
+
+`chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
+The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
+`char`, four bytes for `int`, `unsigned int`, `float` and enums, eight bytes for
+`double`, a `size_t` count before each array and a `size_t` length before each
+string. The width of `unsigned long` is four bytes on Windows and eight bytes on
+Linux and macOS: pass `LongWidth`. A stream has no names and no types, so each
+class needs a `Shape` with its member order and C++ types. The shapes that exist
+are ChVector2d, ChVector3d, ChQuaterniond, ChCoordsysd, ChFramed and
+ChFrameMovingd. Their streams equal the C++ bytes. Pointers, tracked objects and
+system classes are not encoded: use JSON or XML for them. A truncated stream,
+extra bytes, a nonfinite number, a count larger than the bytes left and a wrong
+class are rejected as a whole. In JavaScript use `writeMathArchiveBinary` and
+`readMathArchiveBinary`.
+
+`chrono_io::csv::CsvWriter` follows ChWriterCSV and `chrono_io::utils` writes the
+ChUtilsInputOutput text: body checkpoints, `WriteMeshPovray` and
+`WriteCurvePovray`. `chrono_postprocess::gnuplot::GnuPlot` builds the ChGnuPlot
+script. These types return text and never write files or start processes.
+`cxx_text` prints reals as `ostream` and `std::to_chars` print them. In
+JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
+`writeGnuPlot`. ChOutputHDF5 needs the native HDF5 library and has no Rust port.
+
 ### JSON motor archives
 
 `chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents
