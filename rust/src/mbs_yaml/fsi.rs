@@ -2,11 +2,14 @@
 //! `LoadFsiData` and `LoadSimData`, with the fluid type of `ChParserCfdYAML`.
 //!
 //! The wrapper names a multibody wrapper, read here into an [`MbsDescription`], and a
-//! fluid file, of which only the `type` (SPH or TDPF) is read: the fluid models are
-//! described by their own readers. FSI bodies keep their collision shapes, FSI meshes
-//! their BCE settings. Times are in seconds, gravity in m/s².
+//! fluid file, read by its own reader into a [`FluidModel`] ([`SphDescription`] or
+//! [`TdpfDescription`]), as `ChParserFsiYAML::LoadFile` constructs a `ChParserSphYAML` or
+//! a `ChParserTdpfYAML`. FSI bodies keep their collision shapes, FSI meshes their BCE
+//! settings. Times are in seconds, gravity in m/s².
 use super::description::{read_frame_acceleration, FrameAcceleration, MbsDescription};
+use super::sph::{ReadOptions, SphDescription};
 use super::syntax::{tree, At, Context, YamlError};
+use super::tdpf::TdpfDescription;
 use super::utils::{
     read_collision_geometry, read_vec3, BodyGeometry, FileHandler, GeometryContext, OutputSettings,
     Res, Rows, VisualSettings,
@@ -27,6 +30,13 @@ impl FluidType {
             Self::Tdpf => "TDPF",
         }
     }
+}
+
+/// The fluid file of an FSI wrapper, read by the reader of its type.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FluidModel {
+    Sph(Box<SphDescription>),
+    Tdpf(Box<TdpfDescription>),
 }
 
 /// `fsi::NodeDirectionsMode`.
@@ -69,6 +79,7 @@ pub struct FsiDescription {
     pub mbs_file: String,
     pub fluid_file: String,
     pub fluid: FluidType,
+    pub fluid_model: FluidModel,
     pub mbs: MbsDescription,
     /// FSI bodies by multibody body name, with their collision shapes (material -1).
     pub bodies: Vec<(String, BodyGeometry)>,
@@ -128,6 +139,17 @@ impl FsiDescription {
         reference: &str,
         exists: &dyn Fn(&str) -> bool,
     ) -> Res<Self> {
+        Self::load_with(text, read, reference, exists, ReadOptions::default())
+    }
+
+    /// [`FsiDescription::load`] with the options of the fluid readers.
+    pub fn load_with(
+        text: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        reference: &str,
+        exists: &dyn Fn(&str) -> bool,
+        options: ReadOptions,
+    ) -> Res<Self> {
         let mut holder = MbsDescription::default();
         let mut out = None;
         holder.document("fsi", text, |_, a| {
@@ -145,6 +167,21 @@ impl FsiDescription {
             )?;
             let fluid_text = read(&fluid_file).ok_or_else(|| missing(&fluid_file))?;
             let fluid = read_fluid_type(&fluid_file, &fluid_text)?;
+            let fluid_read = |name: &str| read(&sibling(&fluid_file, name));
+            let fluid_model = match fluid {
+                FluidType::Sph => FluidModel::Sph(Box::new(SphDescription::load(
+                    &fluid_file,
+                    &fluid_text,
+                    &fluid_read,
+                    options,
+                )?)),
+                FluidType::Tdpf => FluidModel::Tdpf(Box::new(TdpfDescription::load(
+                    &fluid_file,
+                    &fluid_text,
+                    &fluid_read,
+                    options,
+                )?)),
+            };
             let mut d = Self {
                 name: "model".into(),
                 use_degrees: true,
@@ -152,6 +189,7 @@ impl FsiDescription {
                 mbs_file,
                 fluid_file,
                 fluid,
+                fluid_model,
                 mbs,
                 bodies: Vec::new(),
                 node_directions: NodeDirections::None,

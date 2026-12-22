@@ -1,0 +1,296 @@
+//! Typed description of the SPH and TDPF fluid YAML files against the members of the real
+//! ChParserSphYAML and ChParserTdpfYAML (rust/tests/parser-fluid-yaml.csv, made by
+//! src/tests/rust/parser-fluid-yaml.sh).
+//!
+//! Tolerance, declared before the comparison: text, flags and counts are equal; numbers
+//! are equal to 1e-15 relative (absolute below one). Values copied from the files are
+//! bit-equal; the bound is for the values that the parsers derive: angular rates
+//! (2π f, 2π / T), half heights, and angles converted between degrees and radians.
+//!
+//! Every file has a mode in rust/tests/parser-fluid-yaml.list: `ok` files give the C++
+//! rows with and without `compiled_quirks`; `quirks` files give them with it and are
+//! rejected or read differently without it; `error` files are rejected by both.
+use chrono_rs::mbs_yaml::sph::{cyl_side, ReadOptions, SphDescription, MAX_PROFILE_POINTS};
+use chrono_rs::mbs_yaml::tdpf::TdpfDescription;
+use chrono_rs::mbs_yaml::utils::Rows;
+use std::collections::BTreeMap;
+
+const CSV: &str = include_str!("parser-fluid-yaml.csv");
+const LIST: &str = include_str!("parser-fluid-yaml.list");
+const TOLERANCE: f64 = 1e-15;
+
+/// The shipped files: (kind, mode, path from the repository root).
+const SHIPPED: [(&str, &str, &str); 10] = [
+    ("sph", "ok", "data/yaml/fsi/baffle_flow/sph.yaml"),
+    ("sph", "ok", "data/yaml/fsi/cylinder_drop/sph.yaml"),
+    ("sph", "ok", "data/yaml/fsi/dam_break/sph.yaml"),
+    ("sph", "ok", "data/yaml/fsi/flexible_cable/sph_cfd.yaml"),
+    ("sph", "ok", "data/yaml/fsi/flexible_cable/sph_crm.yaml"),
+    (
+        "sph",
+        "ok",
+        "data/yaml/fsi/flexible_cable_shaking_tank/sph.yaml",
+    ),
+    ("sph", "ok", "data/yaml/fsi/sphere_drop/sph.yaml"),
+    // The solver file names the shifting method DIFUSSION, which the C++ replaces by XSPH.
+    ("sph", "quirks", "data/yaml/fsi/wave_tank/sph.yaml"),
+    ("tdpf", "ok", "data/yaml/fsi/sphere_decay/tdpf.yaml"),
+    ("tdpf", "ok", "data/yaml/fsi/sphere_regular_waves/tdpf.yaml"),
+];
+
+fn root() -> String {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/..").to_owned()
+}
+
+fn cases() -> Vec<(String, String, String)> {
+    let mut out: Vec<_> = SHIPPED
+        .iter()
+        .map(|(k, m, p)| (k.to_string(), m.to_string(), p.to_string()))
+        .collect();
+    for line in LIST.lines().filter(|l| !l.trim().is_empty()) {
+        let mut w = line.split_whitespace();
+        let (kind, mode, name) = (w.next().unwrap(), w.next().unwrap(), w.next().unwrap());
+        out.push((kind.into(), mode.into(), format!("rust/tests/{name}")));
+    }
+    out
+}
+
+fn load(kind: &str, label: &str, quirks: bool) -> Result<Vec<(String, String)>, String> {
+    let root = root();
+    let folder = label.rsplit_once('/').map_or("", |(f, _)| f).to_owned();
+    let text = std::fs::read_to_string(format!("{root}/{label}")).expect("file");
+    let read = |name: &str| std::fs::read_to_string(format!("{root}/{folder}/{name}")).ok();
+    let options = ReadOptions {
+        compiled_quirks: quirks,
+    };
+    let mut rows = Rows::default();
+    let result = match kind {
+        "sph" => SphDescription::load(label, &text, &read, options)
+            .map(|d| d.rows(&mut rows, "sph"))
+            .map_err(|e| e.to_string()),
+        _ => TdpfDescription::load(label, &text, &read, options)
+            .map(|d| d.rows(&mut rows, "tdpf"))
+            .map_err(|e| e.to_string()),
+    };
+    result?;
+    // The reference build has no HDF5 (CH_ENABLE_HDF5=OFF): ChOutput::Settings then turns
+    // an HDF5 output into NONE and skips mode and fps (ChOutput.cpp:320).
+    let mut out = rows.0;
+    let hdf5 = out
+        .iter()
+        .any(|(p, v)| p.ends_with(".output.format") && v == "HDF5");
+    for (path, value) in &mut out {
+        match path.rsplit('.').next() {
+            Some("format") if hdf5 && path.contains(".output.") => *value = "NONE".into(),
+            Some("mode") if hdf5 && path.contains(".output.") => *value = "FRAMES".into(),
+            Some("fps") if hdf5 && path.contains(".output.") => *value = "100.0".into(),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+fn reference() -> BTreeMap<&'static str, Vec<(&'static str, &'static str)>> {
+    let mut out = BTreeMap::<_, Vec<_>>::new();
+    for line in CSV.lines() {
+        let mut part = line.splitn(3, ',');
+        let (file, path, value) = (
+            part.next().unwrap(),
+            part.next().unwrap(),
+            part.next().unwrap(),
+        );
+        out.entry(file).or_default().push((path, value));
+    }
+    out
+}
+
+/// The difference of two values (0 for equal text), or `None` when they differ in kind.
+fn error(a: &str, b: &str) -> Option<f64> {
+    if a == b {
+        return Some(0.);
+    }
+    let (x, y) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
+    if x.is_nan() && y.is_nan() || x == y {
+        return Some(0.);
+    }
+    Some((x - y).abs() / x.abs().max(y.abs()).max(1.))
+}
+
+/// The largest error of `rows` against the C++ rows, or a message for the first mismatch.
+fn compare(rows: &[(String, String)], expected: &[(&str, &str)]) -> Result<f64, String> {
+    if rows.len() != expected.len() {
+        let first = rows
+            .iter()
+            .zip(expected)
+            .find(|(r, e)| r.0 != e.0)
+            .map(|(r, e)| format!("{} vs {}", r.0, e.0));
+        return Err(format!(
+            "{} rows, expected {} (first difference: {first:?})",
+            rows.len(),
+            expected.len()
+        ));
+    }
+    let mut worst: f64 = 0.;
+    for ((path, value), (ref_path, ref_value)) in rows.iter().zip(expected) {
+        if path != ref_path {
+            return Err(format!("path {path}, expected {ref_path}"));
+        }
+        match error(value, ref_value) {
+            Some(e) if e <= TOLERANCE => worst = worst.max(e),
+            _ => return Err(format!("{path} = {value}, expected {ref_value}")),
+        }
+    }
+    Ok(worst)
+}
+
+#[test]
+fn every_file_matches_the_cpp_parsers() {
+    let reference = reference();
+    let cases = cases();
+    assert_eq!(reference.len(), cases.len(), "files in the reference table");
+    let (mut worst, mut values): (f64, usize) = (0., 0);
+    for (kind, mode, label) in &cases {
+        let expected = &reference[label.as_str()];
+        let rejected = expected == &[("error", "1")];
+        assert_eq!(rejected, mode == "error", "{label}: mode {mode}");
+        let quirks = load(kind, label, true);
+        let strict = load(kind, label, false);
+        if rejected {
+            assert!(
+                quirks.is_err() && strict.is_err(),
+                "{label} must be rejected"
+            );
+            continue;
+        }
+        let rows = quirks.unwrap_or_else(|e| panic!("{label}: {e}"));
+        worst = worst.max(compare(&rows, expected).unwrap_or_else(|e| panic!("{label}: {e}")));
+        values += rows.len();
+        match (mode.as_str(), strict) {
+            ("ok", Ok(s)) => assert_eq!(s, rows, "{label}: the strict reading differs"),
+            ("ok", Err(e)) => panic!("{label}: rejected without quirks: {e}"),
+            (_, Ok(s)) => assert!(compare(&s, expected).is_err(), "{label}: no quirk"),
+            (_, Err(_)) => {}
+        }
+    }
+    println!("{values} values, largest relative error {worst:e}");
+    assert!(values > 1500);
+}
+
+fn sph(model: &str, solver: &str, quirks: bool) -> Result<SphDescription, String> {
+    let sim = "chrono-version: 11.0\ntype: SPH\nmodel: m.yaml\nsolver: s.yaml\n";
+    let read = |name: &str| match name {
+        "m.yaml" => Some(format!("chrono-version: 11.0\n{model}")),
+        "s.yaml" => Some(format!("chrono-version: 11.0\n{solver}")),
+        _ => None,
+    };
+    let options = ReadOptions {
+        compiled_quirks: quirks,
+    };
+    SphDescription::load("x/sim.yaml", sim, &read, options).map_err(|e| e.to_string())
+}
+
+const BOX: &str = "model:\n  physics_problem: CFD\n  geometry_type: CARTESIAN\n  fluid_domain:\n    dimensions: [1, 1, 1]\n";
+
+#[test]
+fn cylindrical_bottom_and_top_walls_use_the_cylinder_bits() {
+    let model = "model:\n  physics_problem: CFD\n  geometry_type: CYLINDRICAL\n  fluid_domain:\n    inner_radius: 0\n    outer_radius: 1\n    height: 1\n    cyl_walls:\n      side: [false, true]\n      z: [true, true]\n";
+    let code = |quirks| match sph(model, "", quirks).unwrap().fluid_domain {
+        Some(d) => d.wall_code(),
+        None => panic!("no domain"),
+    };
+    // Documented: the bottom and top walls of the annulus.
+    assert_eq!(
+        code(false),
+        cyl_side::SIDE_EXT | cyl_side::Z_NEG | cyl_side::Z_POS
+    );
+    // Compiled: BoxSide::Z_NEG | BoxSide::Z_POS, bits that CylSide does not know.
+    assert_eq!(code(true), cyl_side::SIDE_EXT | (1 << 5) | (1 << 4));
+}
+
+#[test]
+fn unknown_keys_and_names_are_rejected_unless_quirks() {
+    let extra = format!("{BOX}    colour: blue\n");
+    let e = sph(&extra, "", false).unwrap_err();
+    assert!(
+        e.contains("fluid_domain.colour") && e.contains("unknown key"),
+        "{e}"
+    );
+    let d = sph(&extra, "", true).unwrap();
+    assert_eq!(
+        d.ignored,
+        vec!["x/m.yaml.model.fluid_domain.colour".to_owned()]
+    );
+    let solver = "kernel:\n  kernel_type: GAUSS\n";
+    assert!(sph(BOX, solver, false).unwrap_err().contains("GAUSS"));
+    let d = sph(BOX, solver, true).unwrap();
+    assert_eq!(d.notes.len(), 1);
+    assert_eq!(d.sph.kernel_type, chrono_rs::sph::Kernel::CubicSpline);
+    // Schema ranges.
+    for bad in [
+        "boundary_conditions:\n  num_bce_layers: 0\n",
+        "kernel:\n  initial_spacing: -0.1\n",
+        "particle_shifting:\n  shifting_diffusion_A: 7\n",
+        "integration:\n  time_step: -1\n",
+    ] {
+        assert!(sph(BOX, bad, false).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn profile_size_is_limited() {
+    let tank = |n: usize| {
+        let points: Vec<String> = (0..n).map(|i| format!("[{i}, 0]")).collect();
+        format!("model:\n  physics_problem: CFD\n  geometry_type: CARTESIAN\n  wave_tank:\n    type: PISTON\n    tank_dimensions: [1, 1, 1]\n    water_depth: 0.5\n    profile: [{}]\n    actuation_function:\n      type: CONSTANT\n      value: 0\n", points.join(", "))
+    };
+    let d = sph(&tank(MAX_PROFILE_POINTS), "", false).unwrap();
+    assert_eq!(
+        d.wave_tank.unwrap().profile.unwrap().len(),
+        MAX_PROFILE_POINTS
+    );
+    assert!(sph(&tank(MAX_PROFILE_POINTS + 1), "", false)
+        .unwrap_err()
+        .contains("more than"));
+}
+
+fn tdpf(model: &str, solver: &str, quirks: bool) -> Result<TdpfDescription, String> {
+    let sim = "chrono-version: 11.0\ntype: TDPF\nmodel: m.yaml\nsolver: s.yaml\n";
+    let read = |name: &str| match name {
+        "m.yaml" => Some(format!(
+            "chrono-version: 11.0\nmodel:\n  h5_file: a.h5\n{model}"
+        )),
+        "s.yaml" => Some(format!("chrono-version: 11.0\n{solver}")),
+        _ => None,
+    };
+    let options = ReadOptions {
+        compiled_quirks: quirks,
+    };
+    TdpfDescription::load("sim.yaml", sim, &read, options).map_err(|e| e.to_string())
+}
+
+#[test]
+fn tdpf_ranges_and_limits() {
+    let zero = "  waves:\n    type: REGULAR\n    height: 1\n    period: 0\n";
+    assert!(tdpf(zero, "", false).unwrap_err().contains("positive"));
+    assert_eq!(tdpf(zero, "", true).unwrap().sea_state.omega, f64::INFINITY);
+    let window = "radiation:\n  smoothing:\n    type: SG\n    window_length: 2\n";
+    assert!(tdpf("", window, false).is_err());
+    assert_eq!(
+        tdpf("", window, true).unwrap().radiation.smoothing_window,
+        3
+    );
+    let even = "radiation:\n  smoothing:\n    type: SG\n    window_length: 6\n";
+    assert_eq!(tdpf("", even, false).unwrap().radiation.smoothing_window, 7);
+    let bins = |n: i32| {
+        format!("  waves:\n    type: IRREGULAR\n    height: 1\n    period: 5\n    discretization:\n      n_omega: {n}\n      n_theta: 4\n")
+    };
+    assert!(tdpf(&bins(1 << 18), "", false).is_ok());
+    assert!(tdpf(&bins((1 << 18) + 1), "", false)
+        .unwrap_err()
+        .contains("bins"));
+    // A key of another wave type is not read by the C++.
+    let mixed = "  waves:\n    type: NONE\n    height: 1\n";
+    assert!(tdpf(mixed, "", false).unwrap_err().contains("unknown key"));
+    assert!(tdpf(mixed, "", true).is_ok());
+    let fraction = "radiation:\n  taper:\n    start_fraction: 1.5\n";
+    assert!(tdpf("", fraction, true).is_err());
+}

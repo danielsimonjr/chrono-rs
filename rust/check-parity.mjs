@@ -114,7 +114,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid SynChrono zombie row");
             continue;
         }
-        if (name === "parser-mbs-yaml") {
+        if (name === "parser-mbs-yaml" || name === "parser-fluid-yaml") {
             const [file, path, ...value] = fields;
             assert.ok(/^(data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+\.yaml$/.test(file) &&
                 (path === "error" ? value.join(",") === "1" : /^[A-Za-z0-9_.\[\]-]+$/.test(path)),
@@ -406,6 +406,8 @@ for (const path of [
     "src/chrono/timestepper/ChTimestepperImplicit.h",
     "src/chrono_parsers/yaml/ChParserFsiYAML.h",
     "src/chrono_parsers/yaml/ChParserMbsYAML.h",
+    "src/chrono_parsers/yaml/ChParserSphYAML.h",
+    "src/chrono_parsers/yaml/ChParserTdpfYAML.h",
     "src/chrono_parsers/yaml/ChParserVehicleYAML.h",
     "src/chrono_parsers/yaml/ChParserWheelRigYAML.h",
     "src/chrono_postprocess/ChBlender.h",

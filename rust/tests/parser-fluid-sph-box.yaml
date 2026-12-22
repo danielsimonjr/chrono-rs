@@ -1,0 +1,45 @@
+chrono-version: 11.0
+type: SPH
+model: "parser-fluid-sph-box-model.yaml"
+solver: "parser-fluid-sph-solver-a.yaml"
+simulation:
+  end_time: 2.5
+  gravity: [0.5, 0, -9.81]
+  frame_acceleration:
+    direction: [3, 0, 4]
+    function:
+      type: SINE
+      amplitude: 2
+      frequency: 1.5
+      phase: 30
+output:
+  format: ASCII
+  mode: SERIES
+  fps: 25
+visualization:
+  render_fps: 50
+  enable_shadows: false
+  camera:
+    vertical: Y
+    location: [1, 2, 3]
+    target: [0, 0.5, 0]
+  sph_markers: false
+  bndry_bce_markers: false
+  rigid_bce_markers: false
+  flex_bce_markers: false
+  active_boxes: true
+  color_map:
+    type: PRESSURE
+    map: RED_BLUE
+    min: -10
+    max: 10
+    bimodal: true
+  visibility:
+    planes:
+      - point: [0, 0, 0]
+        normal: [0, 1, 0]
+    mode: ANY
+    SPH: true
+    BCE: false
+  splashsurf:
+    cube_size: 0.75

@@ -375,13 +375,17 @@ fn motion_state(spatial: bool) -> usize {
 ///
 /// INPUT holds `kind NUL reference NUL label NUL text`, followed by `NUL name NUL text`
 /// for every file that the document names. `kind` is `wrapper`, `model`, `solver`,
-/// `vehicle`, `wheelrig` or `fsi`.
+/// `vehicle`, `wheelrig`, `fsi`, `sph` or `tdpf`; `fsi+quirks`, `sph+quirks` and
+/// `tdpf+quirks` read the fluid files with `compiled_quirks`.
 /// A name in the catalog is a file that exists. On return INPUT holds `ok` or `error`
 /// on its first line, then one `path,value` row per line, then `!note,text` and
 /// `!ignored,path` lines. The result is the byte length of INPUT, or 0 for bad input.
 fn describe() -> Option<String> {
     use crate::mbs_yaml::description::MbsDescription;
     use crate::mbs_yaml::fsi::FsiDescription;
+    use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
+    use crate::mbs_yaml::tdpf::TdpfDescription;
+    use crate::mbs_yaml::utils::Rows;
     use crate::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
     INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
@@ -415,8 +419,30 @@ fn describe() -> Option<String> {
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
             "wheelrig" => WheelRigDescription::load(text, &read, reference, &exists)
                 .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
-            "fsi" => FsiDescription::load(text, &read, reference, &exists)
-                .map(|d| (d.rows(), d.notes, d.ignored)),
+            "fsi" | "fsi+quirks" => {
+                let options = ReadOptions {
+                    compiled_quirks: kind == "fsi+quirks",
+                };
+                FsiDescription::load_with(text, &read, reference, &exists, options)
+                    .map(|d| (d.rows(), d.notes, d.ignored))
+            }
+            "sph" | "sph+quirks" | "tdpf" | "tdpf+quirks" => {
+                let options = ReadOptions {
+                    compiled_quirks: kind.ends_with("+quirks"),
+                };
+                let mut rows = Rows::default();
+                if kind.starts_with("sph") {
+                    SphDescription::load(label, text, &read, options).map(|d| {
+                        d.rows(&mut rows, "sph");
+                        (rows, d.notes, d.ignored)
+                    })
+                } else {
+                    TdpfDescription::load(label, text, &read, options).map(|d| {
+                        d.rows(&mut rows, "tdpf");
+                        (rows, d.notes, d.ignored)
+                    })
+                }
+            }
             _ => return None,
         };
         Some(match result {
