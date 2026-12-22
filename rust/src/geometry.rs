@@ -296,9 +296,15 @@ impl Aabb {
     }
 
     /// Test a closed box against this half-open region, as in ChOverlapTestAABB.
-    /// A fully inverted box overlaps nothing; partly inverted boxes follow the
-    /// C++ comparisons axis by axis.
+    /// A box inverted on any axis contains no point and overlaps nothing.
     pub fn overlaps(self, other: Self) -> bool {
+        !self.is_inverted() && !other.is_inverted() && self.overlaps_as_compiled(other)
+    }
+
+    /// ChOverlapTestAABB::IsOverlap as compiled: the six comparisons only.
+    /// An inverted box can pass them, for example `(1,1,1)..(0,0,0)` against
+    /// `(-5,-5,-5)..(5,5,5)`, although it contains no point (ChAABB.cpp:155).
+    pub fn overlaps_as_compiled(self, other: Self) -> bool {
         self.min.x <= other.max.x
             && other.min.x < self.max.x
             && self.min.y <= other.max.y
@@ -308,9 +314,18 @@ impl Aabb {
     }
 
     /// Enclose the rotated and translated box using Arvo's interval method.
-    /// As ChAABB::Transform, only a box inverted on all axes maps to the
-    /// default box; a partly inverted box is transformed interval by interval.
+    /// A box inverted on any axis is empty and maps to the default box.
     pub fn transform(self, frame: Frame) -> Self {
+        if self.is_inverted() {
+            return Self::default();
+        }
+        self.transform_as_compiled(frame)
+    }
+
+    /// ChAABB::Transform as compiled: only a box inverted on all three axes
+    /// maps to the default box (ChAABB.cpp:110); a partly inverted box is
+    /// transformed interval by interval.
+    pub fn transform_as_compiled(self, frame: Frame) -> Self {
         if self.is_inverted_all_axes() {
             return Self::default();
         }

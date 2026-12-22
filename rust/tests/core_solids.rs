@@ -139,11 +139,15 @@ fn aabb_operations_match_chrono() {
     check(p, &rows[3]);
     check(a.inflate(Vec3::new(0.5, 1., 0.25)), &rows[4]);
     check(a.transform(frame), &rows[5]);
-    // A partly inverted box is not inverted in C++ and transforms interval by interval.
+    // A partly inverted box is not inverted in C++ and transforms interval by
+    // interval. The shared method treats any inverted axis as an empty box.
     check(partial, &rows[6]);
     assert!(partial.is_inverted());
-    check(partial.transform(frame), &rows[7]);
+    check(partial.transform_as_compiled(frame), &rows[7]);
+    assert_eq!(partial.transform(frame), Aabb::default());
+    check(Aabb::default().transform_as_compiled(frame), &rows[8]);
     check(Aabb::default().transform(frame), &rows[8]);
+    check(a.transform_as_compiled(frame), &rows[5]);
     check(ia.scaled(0.25).unwrap(), &rows[9]);
     int_check(IntAabb::default(), &rows[10]);
     let mut ib = ia;
@@ -183,10 +187,33 @@ fn overlap_tests_match_chrono() {
         let result = if r[1] == 0. {
             a.contains(Vec3::new(r[2], r[3], r[4]))
         } else {
-            a.overlaps(aabb(&r[2..8]))
+            let other = aabb(&r[2..8]);
+            // An empty box overlaps nothing by default.
+            assert_eq!(
+                a.overlaps(other),
+                r[8] == 1. && !other.is_inverted(),
+                "{r:?}"
+            );
+            a.overlaps_as_compiled(other)
         };
         assert_eq!(f64::from(result), r[8], "{r:?}");
     }
+}
+
+#[test]
+fn empty_boxes_overlap_nothing_by_default() {
+    // Inverted on all three axes, yet every C++ comparison passes.
+    let inverted = aabb(&[1., 1., 1., 0., 0., 0.]);
+    let large = aabb(&[-5., -5., -5., 5., 5., 5.]);
+    assert!(inverted.is_inverted_all_axes());
+    assert!(inverted.overlaps_as_compiled(large));
+    assert!(large.overlaps_as_compiled(inverted));
+    assert!(!inverted.overlaps(large));
+    assert!(!large.overlaps(inverted));
+    // Inverted on one axis: empty, so no overlap by default either.
+    let partial = aabb(&[0., 0., 0., 1., -1., 1.]);
+    assert!(large.overlaps_as_compiled(partial));
+    assert!(!large.overlaps(partial));
 }
 
 #[test]

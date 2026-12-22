@@ -54,8 +54,11 @@ near(flat(tools.intUnion(ia, { min: [-1, 0, 5], max: [2, 9, 7] })), r5[12].slice
 near(flat(tools.inflateBy(a, { min: [-0.5, -1, -1.5], max: [0.5, 1, 1.5] }, { compiledQuirks: true })), r5[14].slice(2));
 assert.deepEqual(tools.inflateBy(a, b), tools.union(a, b));
 for (const r of kind(6)) {
-    const result = r[1] === 0 ? tools.contains(a, r.slice(2, 5)) : tools.overlaps(a, { min: r.slice(2, 5), max: r.slice(5, 8) });
+    const other = { min: r.slice(2, 5), max: r.slice(5, 8) };
+    const result = r[1] === 0 ? tools.contains(a, r.slice(2, 5)) : tools.overlaps(a, other, { compiledQuirks: true });
     assert.equal(Number(result), r[8]);
+    // An empty box overlaps nothing by default.
+    if (r[1] !== 0) assert.equal(tools.overlaps(a, other), r[8] === 1 && other.min.every((x, i) => x <= other.max[i]));
 }
 
 await assert.rejects(solidProperties(module, { type: "box", lengths: [0, 1, 1] }), RangeError);
@@ -63,6 +66,10 @@ await assert.rejects(solidProperties(module, { type: "torus", radius: 1 }), Rang
 await assert.rejects(solidProperties(module, { type: "capsule", radius: 1, height: -1 }), RangeError);
 assert.throws(() => tools.fromGrid({ min: [0.5, 0, 0], max: [1, 1, 1] }, 1), RangeError);
 assert.throws(() => tools.transform(a, { rotation: [0, 0, 0, 0] }), RangeError);
+const inverted = { min: [1, 1, 1], max: [0, 0, 0] }, large = { min: [-5, -5, -5], max: [5, 5, 5] };
+assert.equal(tools.overlaps(large, inverted), false);
+assert.equal(tools.overlaps(large, inverted, { compiledQuirks: true }), true);
+assert.throws(() => tools.overlaps(a, b, { compiledQuirks: 1 }), RangeError);
 // Sizes whose results overflow are rejected instead of returning Infinity or NaN.
 await assert.rejects(solidProperties(module, { type: "box", lengths: [1e200, 1e200, 1e200] }), RangeError);
 await assert.rejects(solidProperties(module, { type: "sphere", radius: 1e200 }), RangeError);

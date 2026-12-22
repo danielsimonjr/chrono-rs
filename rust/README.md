@@ -7801,7 +7801,12 @@ console.log(drive.evaluate(turn.duration / 2));
   ChOverlapTestAABB contains and overlaps, ChIntAABB (`IntAabb`) and
   InflateBoundingBox (`Aabb::inflate_by`), whose compiled form keeps the
   C++ minimum on the maximum corner. ChAABB::IsInverted requires all three
-  axes inverted (`Aabb::is_inverted_all_axes`).
+  axes inverted (`Aabb::is_inverted_all_axes`). `overlaps(a, b)` reports no
+  overlap for an empty box; with `{ compiledQuirks: true }` it makes only the
+  six C++ comparisons, which an inverted box can pass
+  (`Aabb::overlaps_as_compiled`). `transform` follows ChAABB::Transform
+  (`Aabb::transform_as_compiled`); the native `Aabb::transform` and
+  `Aabb::overlaps` treat a box inverted on any axis as empty.
 - `bspline::uniform_knots(count, degree, clamped, [start, end])` and
   `uniformKnots(source, { count, degree, clamped, start, end })` port
   ComputeKnotUniformMultipleEnds and ComputeKnotUniform. `Basis::rational`

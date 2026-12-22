@@ -134,7 +134,7 @@ fn int_out(b: IntAabb) -> usize {
 
 /// Read the operands from mesh_values. Boxes are min then max.
 /// 0 transform (box, position, wxyz quaternion), 1 IsInto (box, point),
-/// 2 IsOverlap (box, box), 3 union (box, box), 4 include (box, point),
+/// 2 IsOverlap (box, box, compiled flag), 3 union (box, box), 4 include (box, point),
 /// 5 Inflate (box, vector), 6 center and size (box), 7 ChAABB(ChIntAABB,
 /// spacing), 8 integer union, 9 integer include, 10 InflateBoundingBox (box,
 /// geometry box, compiled flag). Box results end with the
@@ -155,12 +155,19 @@ pub extern "C" fn aabb_query(op: u32) -> usize {
             if !q.norm().is_normal() {
                 return 0;
             }
-            box_out(aabb(&data).transform(Frame::new(Vec3::new(x, y, z), q)))
+            box_out(aabb(&data).transform_as_compiled(Frame::new(Vec3::new(x, y, z), q)))
         }
         (1, &[_, _, _, _, _, _, x, y, z]) => {
             write([f64::from(aabb(&data).contains(Vec3::new(x, y, z)))])
         }
-        (2, d) if d.len() == 12 => write([f64::from(aabb(d).overlaps(aabb(&d[6..])))]),
+        (2, d) if d.len() == 13 && (d[12] == 0. || d[12] == 1.) => {
+            let (a, b) = (aabb(d), aabb(&d[6..]));
+            write([f64::from(if d[12] == 1. {
+                a.overlaps_as_compiled(b)
+            } else {
+                a.overlaps(b)
+            })])
+        }
         (3, d) if d.len() == 12 => box_out(aabb(d).union(aabb(&d[6..]))),
         (4, &[_, _, _, _, _, _, x, y, z]) => {
             let mut b = aabb(&data);

@@ -20175,7 +20175,8 @@ export async function solidProperties(source, { type, lengths = [0, 0, 0], radiu
 }
 
 // ChAABB, ChIntAABB and ChOverlapTestAABB. Boxes are { min, max }. isInverted
-// follows C++: all three axes inverted. Integer boxes take integer corners.
+// follows C++: all three axes inverted. transform follows ChAABB::Transform.
+// Integer boxes take integer corners.
 export async function createAabbTools(source) {
     const wasm = await instantiate(source);
     const flat = b => [...vector(b.min), ...vector(b.max)];
@@ -20188,7 +20189,11 @@ export async function createAabbTools(source) {
         transform: (b, { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) =>
             box(run(0, flat(b), vector(position), Array.from(rotation))),
         contains: (b, point) => Boolean(run(1, flat(b), vector(point))[0]),
-        overlaps: (a, b) => Boolean(run(2, flat(a), flat(b))[0]),
+        // An empty box overlaps nothing; compiledQuirks gives the six C++ comparisons.
+        overlaps(a, b, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return Boolean(run(2, flat(a), flat(b), [Number(compiledQuirks)])[0]);
+        },
         union: (a, b) => box(run(3, flat(a), flat(b))),
         include: (b, point) => box(run(4, flat(b), vector(point))),
         inflate: (b, amount) => box(run(5, flat(b), vector(amount))),
