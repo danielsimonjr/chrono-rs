@@ -140,6 +140,18 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 traits.every(t => t === "0" || t === "1"), "Invalid Chrono class metadata");
             continue;
         }
+        if (name === "sensor-formulas") {
+            // The gamma curve of the physics-based camera has no finite value for a dark pixel.
+            assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "8" && x === "inf")),
+                "Invalid sensor filter row");
+            continue;
+        }
+        if (name.startsWith("optix-")) {
+            const [kind, ...numbers] = fields;
+            assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
+                numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid ray tracing record");
+            continue;
+        }
         assert.ok(fields.every(x => x.trim() && Number.isFinite(Number(x))), `Invalid data in ${name}`);
     }
     assert.equal([...widths].sort((a, b) => a - b).join("/"), columns, `Column counts for ${name}`);
@@ -157,6 +169,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
     }
 }
 assert.ok(fixtures.size > 0);
+if (full) {
+    // A table without a reference row must name its generator in the map, so that a fresh run can check it.
+    const mapped = new Set(read("src/tests/rust/regen-map.tsv").split(/\r?\n/).map(line => line.split("\t")[0]));
+    for (const table of readdirSync(file("rust/tests")).filter(name => name.endsWith(".csv"))) {
+        assert.ok(fixtures.has(table.slice(0, -4)) || mapped.has(table),
+            `Add a reference row or a regen-map line for ${table}`);
+    }
+}
 
 // Every core and robot replay has a source mapping in the developer guide. Check the
 // user-facing entry point as well as the Rust source in standalone archives.
@@ -248,6 +268,7 @@ for (const path of [
     "src/chrono/solver/ChSolverADMM.h",
     "src/chrono_fsi/sph/physics/SphGeneral.cuh",
     "src/chrono_fsi/sph/physics/SphForceWCSPH.cu",
+    "src/chrono_fsi/sph/math/SphExactLinearSolvers.cuh",
     "src/chrono_fsi/sph/physics/SphFluidDynamics.cu",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/fea/ChElementTetraCorot_4.h",
@@ -325,6 +346,8 @@ for (const path of [
     "src/chrono/solver/ChKrylovSchurEig.h",
     "src/chrono/solver/ChGeneralizedEigenSolver.h",
     "src/chrono/solver/ChGeneralizedEigenSolverSym.h",
+    "src/chrono_modal/ChCmsAssembly.h",
+    "src/chrono_modal/ChCmsDamping.h",
     "src/chrono/solver/ChDirectSolverLScomplex.h",
     "src/chrono/solver/ChDirectSolverLS.h",
     "src/chrono/solver/ChIterativeSolverLS.h",
@@ -461,6 +484,10 @@ for (const path of [
     "src/chrono/serialization/ChArchiveBinary.h",
     "src/chrono/input_output/ChWriterCSV.h",
     "src/chrono/input_output/ChUtilsInputOutput.h",
+    "src/chrono/input_output/ChUtilsHDF5.h",
+    "src/chrono/input_output/ChOutput.h",
+    "src/chrono/input_output/ChOutputASCII.h",
+    "src/chrono/input_output/ChOutputHDF5.h",
     "src/chrono_postprocess/ChGnuPlot.h",
     "src/chrono_models/robot/ChRobotActuation.h",
     "src/chrono_models/robot/turtlebot/Turtlebot.h",
@@ -468,6 +495,13 @@ for (const path of [
     "src/chrono_models/robot/copters/Little_Hexy.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
     "src/chrono_irrlicht/ChIrrNodeShape.h",
+    "src/chrono_vsg/utils/ChShapeBuilderVSG.h",
+    "src/chrono/utils/ChUtilsChaseCamera.h",
+    "src/chrono/assets/ChVisualShapeFEA.h",
+    "src/chrono_irrlicht/ChIrrCamera.h",
+    "src/chrono_vsg/plugins/ChForceNetworkVSG.h",
+    "src/chrono_vsg/plugins/ChModalVisualizationVSG.h",
+    "src/chrono_vsg/plugins/ChFfrfVisualizationVSG.h",
     "src/chrono_vehicle/ChPowertrainAssembly.h",
     "src/chrono_vehicle/tracked_vehicle/ChTrackedVehicle.h",
     "src/chrono_vehicle/powertrain/ChEngineSimple.h",
@@ -551,6 +585,9 @@ for (const path of [
     "src/chrono/physics/ChLinkMotionImposed.h",
     "src/chrono/physics/ChLinkLockPointSpline.h",
     "src/chrono/physics/ChLinkLockPulley.h",
+    "src/chrono/physics/ChLinkLockClearance.h",
+    "src/chrono/physics/ChLinkMotorRotationDriveline.h",
+    "src/chrono/physics/ChLinkMotorLinearDriveline.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChTMsimpleTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChPac89Tire.h",
@@ -559,6 +596,45 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChRigidTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/RigidTire.h",
+    "src/chrono_vehicle/terrain/FlatTerrain.h",
+    "src/chrono_vehicle/terrain/ObsModTerrain.h",
+    "src/chrono_vehicle/terrain/RandomSurfaceTerrain.h",
+    "src/chrono_vehicle/terrain/RigidTerrain.h",
+    "src/chrono_vehicle/terrain/SCMTerrain.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_FialaTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_TMeasyTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_TMsimpleTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_Pac89Tire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_Pac02Tire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_RigidTire.h",
+    "src/chrono_models/vehicle/sedan/Sedan_TMeasyTire.h",
+    "src/chrono_models/vehicle/sedan/Sedan_TMsimpleTire.h",
+    "src/chrono_models/vehicle/sedan/Sedan_Pac02Tire.h",
+    "src/chrono_models/vehicle/sedan/Sedan_RigidTire.h",
+    "src/chrono_models/vehicle/citybus/CityBus_TMeasyTire.h",
+    "src/chrono_models/vehicle/citybus/CityBus_Pac02Tire.h",
+    "src/chrono_models/vehicle/citybus/CityBus_RigidTire.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/sedan/Sedan_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/sedan/Sedan_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/citybus/CityBus_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/citybus/CityBus_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV_Chassis.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV_Wheel.h",
+    "src/chrono_models/vehicle/hmmwv/brake/HMMWV_BrakeSimple.h",
+    "src/chrono_models/vehicle/sedan/Sedan_Chassis.h",
+    "src/chrono_models/vehicle/sedan/Sedan_Wheel.h",
+    "src/chrono_models/vehicle/sedan/Sedan_BrakeSimple.h",
+    "src/chrono_models/vehicle/citybus/CityBus_Chassis.h",
+    "src/chrono_models/vehicle/citybus/CityBus_Wheel.h",
+    "src/chrono_models/vehicle/citybus/CityBus_BrakeSimple.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArm.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArmShafts.h",
+    "src/chrono_vehicle/wheeled_vehicle/ChWheeledTrailer.h",
+    "src/chrono_vehicle/wheeled_vehicle/vehicle/WheeledTrailer.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChRackPinion.h",
+    "src/chrono_vehicle/wheeled_vehicle/steering/ChRotaryArm.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

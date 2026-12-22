@@ -1,8 +1,9 @@
 //! Snapshot both solvers and their links together so that body and shaft
 //! indices are always interpreted in the scene that produced them.
-use super::{Coupling, Couplings};
+use super::{Coupling, Couplings, DrivelineShaft, InnerShaft};
 use crate::{
     archive::{Reader, Writer},
+    math::{Frame, Vec3},
     physics::System,
     shaft::checkpoint::{load, save_train, Train},
 };
@@ -43,6 +44,15 @@ impl Couplings {
                     output_axis,
                     ..
                 } => (if output_axis.is_some() { 3 } else { 2 }, a, body, axis),
+                Coupling::Driveline(inner) => (
+                    5,
+                    inner.shaft,
+                    inner.bodies[0],
+                    match inner.kind {
+                        InnerShaft::LinearSpinB { direction } => direction,
+                        _ => Vec3::Z,
+                    },
+                ),
             };
             w.u8(tag)?;
             w.usize(shaft)?;
@@ -62,6 +72,22 @@ impl Couplings {
                     if let Some(output) = output_axis {
                         w.vec3(output)?;
                     }
+                }
+                Coupling::Driveline(inner) => {
+                    w.usize(inner.bodies[1])?;
+                    for frame in inner.frames {
+                        w.vec3(frame.position)?;
+                        w.quat(frame.rotation)?;
+                    }
+                    let (kind, other) = match inner.kind {
+                        InnerShaft::RotationA { other } => (0, other),
+                        InnerShaft::RotationB => (1, 0),
+                        InnerShaft::LinearA => (2, 0),
+                        InnerShaft::LinearB => (3, 0),
+                        InnerShaft::LinearSpinB { .. } => (4, 0),
+                    };
+                    w.u8(kind)?;
+                    w.usize(other)?;
                 }
             }
         }
@@ -101,6 +127,31 @@ impl Couplings {
                     axis,
                     output_axis: if kind == 3 { Some(r.vec3()?) } else { None },
                 },
+                5 => {
+                    let second = r.usize()?;
+                    let mut frame = || {
+                        Some(Frame {
+                            position: r.vec3()?,
+                            rotation: r.quat()?,
+                        })
+                    };
+                    let frames = [frame()?, frame()?];
+                    let (tag, other) = (r.u8()?, r.usize()?);
+                    let kind = match tag {
+                        0 => InnerShaft::RotationA { other },
+                        1 => InnerShaft::RotationB,
+                        2 => InnerShaft::LinearA,
+                        3 => InnerShaft::LinearB,
+                        4 => InnerShaft::LinearSpinB { direction: axis },
+                        _ => return None,
+                    };
+                    Coupling::Driveline(DrivelineShaft {
+                        shaft,
+                        bodies: [body, second],
+                        frames,
+                        kind,
+                    })
+                }
                 _ => return None,
             };
             if !link.valid(&world, &train) {

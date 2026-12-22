@@ -193,7 +193,17 @@ impl Joint {
                 w.f64(length)
             }
             Self::MotionImposed(link) => {
-                w.u8(13)?;
+                // Tag 14 adds the row mask in front.
+                if link.mask == [true; 6] {
+                    w.u8(13)?;
+                } else {
+                    w.u8(14)?;
+                    w.u8(link
+                        .mask
+                        .iter()
+                        .enumerate()
+                        .fold(0, |m, (i, &on)| m | (u8::from(on) << i)))?;
+                }
                 w.usize(link.a)?;
                 w.usize(link.b)?;
                 for p in [link.p1, link.p2] {
@@ -266,6 +276,16 @@ impl Joint {
                         w.vec3(line.a)?;
                         w.vec3(line.b)?;
                         w.f64(tolerance)
+                    }
+                    MarkerRule::Clearance {
+                        marker_a,
+                        axis_b,
+                        clearance,
+                    } => {
+                        w.u8(4)?;
+                        w.quat(marker_a)?;
+                        w.vec3(axis_b)?;
+                        w.f64(clearance)
                     }
                 }
             }
@@ -481,6 +501,11 @@ impl Joint {
                         },
                         tolerance: r.f64()?,
                     },
+                    4 => MarkerRule::Clearance {
+                        marker_a: r.quat()?,
+                        axis_b: r.vec3()?,
+                        clearance: r.f64()?,
+                    },
                     _ => return None,
                 };
                 let link = MarkerLink {
@@ -496,7 +521,11 @@ impl Joint {
                 }
                 Self::Marker(link)
             }
-            13 => {
+            tag @ (13 | 14) => {
+                let bits = if tag == 14 { r.u8()? } else { 63 };
+                if bits > 63 || (tag == 14 && bits == 63) {
+                    return None;
+                }
                 let (a, b) = read_pair(r, bodies)?;
                 let (p1, p2) = (r.vec3()?, r.vec3()?);
                 let mut quat =
@@ -519,6 +548,7 @@ impl Joint {
                     position: [laws[0], laws[1], laws[2]],
                     angles: [laws[3], laws[4], laws[5]],
                     sequence,
+                    mask: std::array::from_fn(|i| bits & (1 << i) != 0),
                 };
                 if !link.valid() {
                     return None;

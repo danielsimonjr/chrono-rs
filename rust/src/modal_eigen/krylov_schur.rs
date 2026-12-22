@@ -305,8 +305,8 @@ impl<'a> Decomposition<'a> {
                     }
                 }
                 self.q[j] = col;
-                for i in 0..=j {
-                    self.h[j][i] = t.get(i, j);
+                for (i, value) in self.h[j].iter_mut().enumerate().take(j + 1) {
+                    *value = t.get(i, j);
                 }
             }
             let smallest_diagonal = (0..k)
@@ -565,7 +565,7 @@ enum SearchResult {
     NoMore,
 }
 
-fn random_vector(generator: &mut Random, size: usize) -> Column {
+pub(super) fn random_vector(generator: &mut Random, size: usize) -> Column {
     (0..size)
         .map(|_| {
             let re = uniform_signed(generator);

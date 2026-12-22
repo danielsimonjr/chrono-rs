@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+ReadDouble(H5::H5File& file, const std::string& data_name)	37	rust/src/chrono_io/utils_hdf5.rs read_double	readHdf5 kind "double"	rust/tests/hdf5_utils.rs + rust/tests/hdf5_utils.mjs — Takes the in-memory File. Several elements are refused; Quirks::compiled keeps the first, as compiled.
+ReadVector(H5::H5File& file, const std::string& data_name)	39	rust/src/chrono_io/utils_hdf5.rs read_vector	readHdf5 kind "vector"	rust/tests/hdf5_utils.rs + rust/tests/hdf5_utils.mjs — Scalar and rank-1 datasets read their elements; C++ overruns its buffer and returns an empty vector (Quirks::compiled).
+ReadMatrix(H5::H5File& file, const std::string& data_name)	41	rust/src/chrono_io/utils_hdf5.rs read_matrix	readHdf5 kind "matrix"	rust/tests/hdf5_utils.rs + rust/tests/hdf5_utils.mjs — Returns rows, columns and row-major values. Rank 1 is one column; C++ returns n x 0 (Quirks::compiled).

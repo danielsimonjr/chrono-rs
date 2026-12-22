@@ -90,6 +90,11 @@ impl Coupling {
                 }
                 return Some((Constraint::bilateral(terms, 0.), scale));
             }
+            Self::Driveline(inner) => {
+                return inner
+                    .resolve(bodies)?
+                    .row_scaled(bodies, shafts, offset, normalize);
+            }
             Self::Rotation { shaft, body, axis } => (shaft, body, axis, None),
             Self::Translation {
                 shaft,
