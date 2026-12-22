@@ -8,7 +8,12 @@
 //! cylinder shapes come from `ChMatrix33::GetQuaternion` without trigonometry and are
 //! bit-equal.
 use chrono_rs::mbs_yaml::description::MbsDescription;
-use chrono_rs::mbs_yaml::fsi::FsiDescription;
+use chrono_rs::mbs_yaml::fsi::{FluidModel, FsiDescription};
+use chrono_rs::mbs_yaml::sph::ReadOptions;
+
+const QUIRKS: ReadOptions = ReadOptions {
+    compiled_quirks: true,
+};
 use chrono_rs::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -181,7 +186,9 @@ fn rows_of(kind: &str, label: &str) -> Result<Vec<(String, String)>, String> {
         "wheelrig" => WheelRigDescription::load(text(label), &read, folder, &exists)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
-        "fsi" => FsiDescription::load(text(label), &read, folder, &exists)
+        // The fluid files are read as the compiled ChParserSphYAML reads them: the solver
+        // file of data/yaml/fsi/wave_tank misspells a shifting method, which it replaces.
+        "fsi" => FsiDescription::load_with(text(label), &read, folder, &exists, QUIRKS)
             .map(|d| d.rows().0)
             .map_err(|e| e.to_string()),
         _ => describe(kind, label).map(|d| d.rows().0),
@@ -394,11 +401,22 @@ fn fsi_wrappers_that_the_cpp_rejects_are_rejected_here() {
         let error = load(&base.replacen(from, to, 1)).unwrap_err().to_string();
         assert!(error.contains(needle), "{needle}: {error}");
     }
-    // Only the type of the fluid file is read: the SPH and TDPF readers are not ported.
+    // The fluid file is read by the reader of its type; an unknown type is refused.
+    let FluidModel::Sph(sph) = &accepted.fluid_model else {
+        panic!("an SPH fluid");
+    };
+    assert_eq!(sph.name, "Shaking tank");
     let wrapper = base.replacen("fluid: \"sph.yaml\"", "fluid: \"bad_fluid.yaml\"", 1);
     fluid.set("type: LBM\n");
     let error = load(&wrapper).unwrap_err().to_string();
     assert!(error.contains("not a known fluid"), "{error}");
     let missing = base.replacen("mbs:   \"mbs.yaml\"", "mbs:   \"none.yaml\"", 1);
     assert!(load(&missing).is_err());
+    // A fluid file that the strict SPH reader refuses refuses the wrapper.
+    let folder = "data/yaml/fsi/wave_tank";
+    let read = |name: &str| std::fs::read_to_string(format!("{root}/{folder}/{name}")).ok();
+    let wave = text("data/yaml/fsi/wave_tank/fsi_wave_tank.yaml");
+    let error = FsiDescription::load(wave, &read, folder, &|_| false).unwrap_err();
+    assert!(error.to_string().contains("DIFUSSION"), "{error}");
+    assert!(FsiDescription::load_with(wave, &read, folder, &|_| false, QUIRKS).is_ok());
 }

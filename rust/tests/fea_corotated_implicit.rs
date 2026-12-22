@@ -93,14 +93,19 @@ fn static_equilibrium_remains_linear_when_corotation_is_enabled() {
 }
 
 #[test]
-fn a_step_that_would_invert_the_solid_can_be_retried_at_smaller_dt() {
+fn a_step_that_overflows_the_solid_can_be_retried_at_smaller_dt() {
     for (step, _) in METHODS {
         let mut mesh = rotated(1., false);
         step(&mut mesh, DT).unwrap();
-        mesh.set_velocity(1, Vec3::Y * -32.).unwrap();
+        // The implicit speed is -32 / (1 + 16 h²). Over a full step the
+        // tip crosses the opposite face; ChElementTetraCorot_4 negates the
+        // reflection and continues.
+        let mut mirrored = mesh.clone();
+        mirrored.set_velocity(1, Vec3::Y * -32.).unwrap();
+        step(&mut mirrored, DT).unwrap();
+        // An overflowing geometry is rejected.
+        mesh.set_velocity(1, Vec3::Y * -1e300).unwrap();
         let mut control = mesh.clone();
-        // The implicit speed is -32 / (1 + 16 h²). Over a full step
-        // the tip crosses the opposite face, even with this correction.
         assert!(step(&mut mesh, DT).is_err());
         assert_eq!(mesh.time(), DT);
         assert!(mesh.corotated());
@@ -111,8 +116,10 @@ fn a_step_that_would_invert_the_solid_can_be_retried_at_smaller_dt() {
                 (b.position, b.velocity, b.reference)
             );
         }
-        step(&mut mesh, DT / 8.).unwrap();
-        step(&mut control, DT / 8.).unwrap();
+        for m in [&mut mesh, &mut control] {
+            m.set_velocity(1, Vec3::Y * -32.).unwrap();
+            step(m, DT / 8.).unwrap();
+        }
         let (a, b) = (mesh.node(1).unwrap(), control.node(1).unwrap());
         assert_eq!((a.position, a.velocity), (b.position, b.velocity));
         assert_eq!(mesh.time(), control.time());

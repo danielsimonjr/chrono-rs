@@ -119,14 +119,16 @@ fn invalid_controls_and_invalid_final_geometry_roll_back_the_solve() {
     assert!(mesh.solve_static_correction(1, 0.125, 0.).is_err());
     unchanged(&mesh, &before);
 
-    // Both corrections pass a loose WRMS threshold, but end with
-    // zero or negative volume and must never become accepted positions.
-    for force in [-16., -32.] {
-        mesh.set_load(tip, Vec3::X * force).unwrap();
-        let loaded = mesh.clone();
-        assert!(mesh.solve_static_correction(1, 0., 8.).is_err());
-        unchanged(&mesh, &loaded);
-    }
+    // The correction passes a loose WRMS threshold but ends with zero
+    // volume and must never become an accepted position. A negative
+    // volume is accepted, as ChElementTetraCorot_4 negates the reflection.
+    mesh.set_load(tip, Vec3::X * -16.).unwrap();
+    let loaded = mesh.clone();
+    assert!(mesh.solve_static_correction(1, 0., 8.).is_err());
+    unchanged(&mesh, &loaded);
+    let mut mirrored = mesh.clone();
+    mirrored.set_load(tip, Vec3::X * -32.).unwrap();
+    mirrored.solve_static_correction(1, 0., 8.).unwrap();
     mesh.set_load(tip, -Vec3::X * 2.).unwrap();
     assert_eq!(mesh.solve_static_correction(2, 0., 1e-10).unwrap(), 2);
     assert_eq!(mesh.node(tip).unwrap().position, Vec3::X * 0.875);

@@ -6,7 +6,9 @@
 //! the marker as rigid on its body at the instant of the update.
 //! C++ body 1 is A and C++ body 2 is B (the joint solver of the older lock
 //! joints names them the other way round).
-use super::{angular_rows, components, pair, perpendiculars, row, Joint, Rotation};
+use super::{
+    angular_rows, components, gear::GearState, pair, perpendiculars, row, Joint, Rotation,
+};
 use crate::{
     line_spline::Line,
     math::{Frame, Quat, Vec3},
@@ -103,6 +105,9 @@ pub enum MarkerRule {
         axis_b: Vec3,
         clearance: f64,
     },
+    /// ChLinkLockGear. Marker 1 on A and marker 2 on B sit where the last update placed them, rigid on their bodies; the
+    /// X row holds the tangential speeds of the two pitch circles equal. See [GearState].
+    Gear(GearState),
 }
 
 /// Marker pair of a ChLinkLock subclass with imposed relative position.
@@ -150,6 +155,7 @@ impl MarkerLink {
                     && radius_a > 0.
                     && radius_b > 0.
             }
+            MarkerRule::Gear(state) => self.mask == [true, false, false] && state.valid(),
             MarkerRule::PointSpline { line, tolerance } => {
                 self.mask == [false, true, true]
                     && self.p2 == Vec3::ZERO
@@ -433,6 +439,12 @@ pub(super) fn append(
                 [0.; 3],
             )
         }
+        MarkerRule::Gear(state) => (
+            qb.rotate(link.p2),
+            [qb.rotate(state.axis_b), Vec3::ZERO, Vec3::ZERO],
+            [0.; 3],
+            [0.; 3],
+        ),
         MarkerRule::PointSpline { line, tolerance } => {
             let u = line
                 .nearest(second.point_to_local(p), tolerance)

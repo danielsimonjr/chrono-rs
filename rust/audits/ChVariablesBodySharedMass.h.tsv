@@ -1,0 +1,32 @@
+name	line	rust	js	evidence
+ChSharedMassBody()	25	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+void SetBodyInertia(const ChMatrix33<>& minertia)	28	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+void SetBodyMass(const double mmass)	31	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+ChMatrix33<>& GetBodyInertia()	34	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+const ChMatrix33<>& GetBodyInertia() const	35	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+ChMatrix33<>& GetBodyInvInertia()	38	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+const ChMatrix33<>& GetBodyInvInertia() const	39	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+double GetBodyMass() const	42	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+void ArchiveOut(ChArchiveOut& archive_out)	45	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+void ArchiveIn(ChArchiveIn& archive_in)	48	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+inertia	51	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+mass	52	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+inv_inertia	53	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+inv_mass	54	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+ChVariablesBodySharedMass()	67	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual ~ChVariablesBodySharedMass()	69	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+ChVariablesBodySharedMass& operator=(const ChVariablesBodySharedMass& other)	72	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+ChSharedMassBody* GetSharedMass()	75	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+void SetSharedMass(ChSharedMassBody* ms)	78	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual double GetBodyMass() const override	81	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual ChMatrix33<>& GetBodyInertia() override	84	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual const ChMatrix33<>& GetBodyInertia() const override	85	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual ChMatrix33<>& GetBodyInvInertia() override	88	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual const ChMatrix33<>& GetBodyInvInertia() const override	89	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual void ComputeMassInverseTimesVector(ChVectorRef result, ChVectorConstRef vect) const override	93	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual void AddMassTimesVector(ChVectorRef result, ChVectorConstRef vect) const override	97	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual void AddMassTimesVectorInto(ChVectorRef result, ChVectorConstRef vect, double ca) const override	102	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual void AddMassDiagonalInto(ChVectorRef result, double ca) const override	107	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual void PasteMassInto(ChSparseMatrix& mat, unsigned int start_row, unsigned int start_col, double ca) const override	113	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual void ArchiveOut(ChArchiveOut& archive_out) override	116	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.
+virtual void ArchiveIn(ChArchiveIn& archive_in) override	119	missing — No Rust item names this class; ChParticleCloud, its only C++ user, has no counterpart in rust/src.	missing	missing — No port.

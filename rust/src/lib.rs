@@ -45,6 +45,8 @@ pub mod driveline;
 pub mod driver;
 pub mod driving;
 pub mod eigen3;
+pub mod element_load;
+pub mod exchange_output;
 pub mod exchange_povray;
 pub mod fea;
 pub mod ffrf;

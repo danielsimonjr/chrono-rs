@@ -1,0 +1,17 @@
+chrono-version: 11.0
+type: TDPF
+model: "parser-fluid-tdpf-irregular-model.yaml"
+solver: "parser-fluid-tdpf-ss-solver.yaml"
+simulation:
+  gravity: [0, 0, -9.81]
+output:
+  format: HDF5
+  fps: 10
+visualization:
+  render_fps: 30
+  update_fps: 15
+  color_map:
+    type: VELOCITY
+    map: JET
+    min: 0
+    max: 2

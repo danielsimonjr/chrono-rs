@@ -80,6 +80,8 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 // the last manifold. RH01 stores the live lists verbatim only when the
 // filtered sections would restore different ones.
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
+/// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
+const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
 fn write_sweep<const SEQUENTIAL: bool>(
     w: &mut Writer,
@@ -230,21 +232,43 @@ fn write_response(w: &mut Writer, response: &Response) -> Option<()> {
             w.f64(*compression)?;
             w.f64(*expansion)
         }
+        Response::Banded {
+            window,
+            midstroke,
+            bump,
+        } => {
+            w.u8(4)?;
+            for &x in window.iter().chain(midstroke).chain(bump) {
+                w.f64(x)?;
+            }
+            Some(())
+        }
     }
+}
+
+fn write_curve(w: &mut Writer, points: &[[f64; 2]]) -> Option<()> {
+    w.usize(points.len())?;
+    for &[x, y] in points {
+        w.f64(x)?;
+        w.f64(y)?;
+    }
+    Some(())
+}
+
+fn read_curve(r: &mut Reader<'_>) -> Option<Vec<[f64; 2]>> {
+    let count = r.count(16)?;
+    let mut points = Vec::new();
+    points.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        points.push([r.f64()?, r.f64()?]);
+    }
+    Some(points)
 }
 
 fn read_response(r: &mut Reader<'_>) -> Option<Response> {
     match r.u8()? {
         0 => Some(Response::Linear(r.f64()?)),
-        1 => {
-            let count = r.count(16)?;
-            let mut points = Vec::new();
-            points.try_reserve_exact(count).ok()?;
-            for _ in 0..count {
-                points.push([r.f64()?, r.f64()?]);
-            }
-            Some(Response::Curve(points))
-        }
+        1 => Some(Response::Curve(read_curve(r)?)),
         2 => {
             // Each column needs a deformation and at least two force values.
             let columns = r.count(3 * 8)?;
@@ -279,6 +303,17 @@ fn read_response(r: &mut Reader<'_>) -> Option<Response> {
             compression: r.f64()?,
             expansion: r.f64()?,
         }),
+        4 => {
+            let mut v = [0.; 6];
+            for x in &mut v {
+                *x = r.f64()?;
+            }
+            Some(Response::Banded {
+                window: [v[0], v[1]],
+                midstroke: [v[2], v[3]],
+                bump: [v[4], v[5]],
+            })
+        }
         _ => None,
     }
 }
@@ -449,6 +484,12 @@ impl StaleTree {
     // compatibility with the bodies. A tree that fits the bodies belongs in
     // the MT sections, so it is rejected here.
     fn build(self, bodies: &[Body], mesh_order: usize) -> Option<MeshTree> {
+        let tree = self.restore(bodies, mesh_order)?;
+        (!tree.compatible(bodies) && !tree.can_extend(bodies)).then_some(tree)
+    }
+
+    /// The tree with every invariant checked except how it fits the bodies.
+    fn restore(self, bodies: &[Body], mesh_order: usize) -> Option<MeshTree> {
         let mut tree = MeshTree::restore(self.path, self.nodes)?;
         let n = tree.leaf_count();
         if self.body_ids.len() != n
@@ -492,7 +533,7 @@ impl StaleTree {
             return None;
         }
         tree.fixed_slots = self.fixed_slots;
-        (!tree.compatible(bodies) && !tree.can_extend(bodies)).then_some(tree)
+        Some(tree)
     }
 
     fn write(&self, w: &mut Writer) -> Option<()> {
@@ -2020,6 +2061,7 @@ impl System {
             Solver::PJacobi => 3,
             Solver::Apgd => 4,
             Solver::ChronoPsor => 5,
+            Solver::ChronoBb => 6,
         })?;
         w.usize(self.bodies.len())?;
         for body in &self.bodies {
@@ -2146,10 +2188,16 @@ impl System {
                 write_response(&mut w, &law.damper)?;
                 // Preserve the old 0/1 flag for absent and ordered stops.
                 // Tag 2 explicitly opts into overlapping leaf spring stops.
+                // Tags 3 and 4 add the bump and rebound stop curves.
                 if let Some([min, max]) = law.stops {
-                    w.u8(if law.stops_overlap() { 2 } else { 1 })?;
+                    let curves = u8::from(law.stop_curves.is_some()) * 2;
+                    w.u8(curves + if law.stops_overlap() { 2 } else { 1 })?;
                     w.f64(min)?;
                     w.f64(max)?;
+                    if let Some([bump, rebound]) = &law.stop_curves {
+                        write_curve(&mut w, bump)?;
+                        write_curve(&mut w, rebound)?;
+                    }
                 } else {
                     w.u8(0)?;
                 }
@@ -2388,6 +2436,19 @@ impl System {
                 load.write(&mut w)?;
             }
         }
+        if let Some(tree) = &self.proximity.tree {
+            for byte in PROXIMITY_TAG {
+                w.u8(byte)?;
+            }
+            StaleTree::of(tree).write(&mut w)?;
+            for list in [&self.proximity.moving, &self.proximity.pairs] {
+                w.usize(list.len())?;
+                for &(a, b) in list {
+                    w.usize(a)?;
+                    w.usize(b)?;
+                }
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -2432,6 +2493,7 @@ impl System {
             3 => Solver::PJacobi,
             4 => Solver::Apgd,
             5 => Solver::ChronoPsor,
+            6 => Solver::ChronoBb,
             _ => return None,
         };
 
@@ -2518,6 +2580,7 @@ impl System {
             RECOVERY_TAG,
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
+            PROXIMITY_TAG,
             RAW_HISTORY_TAG,
         ]
         .into_iter();
@@ -2529,6 +2592,53 @@ impl System {
             // duplicates and out-of-order records are never canonical.
             sections.find(|candidate| *candidate == tag)?;
             match tag {
+                PROXIMITY_TAG => {
+                    let stale = StaleTree::read(&mut r)?;
+                    // The order of the tree and the report each name a pair of distinct leaves once, so neither
+                    // holds more than n (n - 1) / 2 pairs for n leaves. Widen before multiplying on Wasm.
+                    let leaves = stale.body_ids.len() as u64;
+                    let limit = leaves * leaves.saturating_sub(1) / 2;
+                    let key = |(a, b): (usize, usize)| (a.min(b), a.max(b));
+                    let mut lists = [Vec::new(), Vec::new()];
+                    for list in &mut lists {
+                        let count = r.count(8)?;
+                        if count as u64 > limit {
+                            return None;
+                        }
+                        list.try_reserve_exact(count).ok()?;
+                        let mut seen = std::collections::BTreeSet::new();
+                        for _ in 0..count {
+                            let pair = (r.usize()?, r.usize()?);
+                            if pair.0 == pair.1 || !seen.insert(key(pair)) {
+                                return None;
+                            }
+                            list.push(pair);
+                        }
+                    }
+                    let [moving, pairs] = lists;
+                    let tree = stale.restore(&system.bodies, moving.len())?;
+                    // An update reports the pairs of the order and of the fixed slots, each once.
+                    let mut held: std::collections::BTreeSet<_> =
+                        moving.iter().copied().map(key).collect();
+                    let leaf = |&(a, b): &(usize, usize)| {
+                        tree.leaf_index(a).is_some() && tree.leaf_index(b).is_some()
+                    };
+                    if !moving.iter().all(leaf)
+                        || !tree
+                            .fixed_slots
+                            .iter()
+                            .all(|&(_, a, b)| held.insert(key((a, b))))
+                        || pairs.len() != held.len()
+                        || !pairs.iter().all(|&pair| held.contains(&key(pair)))
+                    {
+                        return None;
+                    }
+                    system.proximity = super::proximity::Proximities {
+                        tree: Some(tree),
+                        moving,
+                        pairs,
+                    };
+                }
                 LOAD_TAG => {
                     for _ in 0..r.count(BodyLoad::MIN_BYTES)? {
                         system.loads.push(BodyLoad::read(&mut r, &system.bodies)?);
@@ -2615,22 +2725,31 @@ impl System {
                         {
                             return None;
                         }
+                        let spring = read_response(&mut r)?;
+                        let damper = read_response(&mut r)?;
+                        let (stops, stop_curves) = match r.u8()? {
+                            0 => (None, None),
+                            tag @ 1..=4 => {
+                                let [min, max] = [r.f64()?, r.f64()?];
+                                if (tag % 2 == 0) != (min > max) {
+                                    return None;
+                                }
+                                let curves = if tag > 2 {
+                                    Some([read_curve(&mut r)?, read_curve(&mut r)?])
+                                } else {
+                                    None
+                                };
+                                (Some([min, max]), curves)
+                            }
+                            _ => return None,
+                        };
                         let law = ForceLaw {
                             rest_length: link.geometry.rest_length,
-                            spring: read_response(&mut r)?,
-                            damper: read_response(&mut r)?,
-                            stops: match r.u8()? {
-                                0 => None,
-                                tag @ (1 | 2) => {
-                                    let [min, max] = [r.f64()?, r.f64()?];
-                                    if (tag == 2) != (min > max) {
-                                        return None;
-                                    }
-                                    Some([min, max])
-                                }
-                                _ => return None,
-                            },
+                            spring,
+                            damper,
+                            stops,
                             preload: r.f64()?,
+                            stop_curves,
                         };
                         if !law.valid_with_overlap() {
                             return None;
@@ -3058,6 +3177,7 @@ mod tests {
             (3, Solver::PJacobi),
             (4, Solver::Apgd),
             (5, Solver::ChronoPsor),
+            (6, Solver::ChronoBb),
         ] {
             let bytes = archive(tag);
             let restored = System::from_checkpoint(&bytes).unwrap();
@@ -3068,7 +3188,7 @@ mod tests {
             assert!(restored.apgd_solve_stats().is_none());
             assert_eq!(restored.checkpoint().unwrap(), bytes);
         }
-        for tag in [6, u8::MAX] {
+        for tag in [7, u8::MAX] {
             assert!(System::from_checkpoint(&archive(tag)).is_none());
         }
     }
@@ -3370,6 +3490,7 @@ mod tests {
             damper: Response::Linear(0.5),
             stops: Some([0.5, 1.5]),
             preload: 4.,
+            stop_curves: None,
         };
         let a = system
             .add_tsda(0, 1, Vec3::ZERO, Vec3::X, law.clone())
@@ -3381,6 +3502,7 @@ mod tests {
             damper: curve,
             stops: None,
             preload: -1.,
+            stop_curves: None,
         };
         let b = system
             .add_tsda(0, 1, Vec3::ZERO, Vec3::Y, other.clone())
@@ -3455,7 +3577,56 @@ mod tests {
         assert!(record(1, 0.2, 0.1).is_none());
         assert!(record(2, 0.1, 0.2).is_none());
         assert!(record(2, 0.2, -0.1).is_none());
+        // Tags 3 and 4 need the two stop curves; 5 is unknown.
         assert!(record(3, 0.1, 0.2).is_none());
+        assert!(record(5, 0.1, 0.2).is_none());
+    }
+
+    #[test]
+    fn stop_curves_roundtrip_and_reject_bad_tables() {
+        let mut system = System::from_checkpoint(&legacy_springs(0., 0.).finish()).unwrap();
+        let curve = vec![[0., 0.], [0.05, 12500.]];
+        let mut law = ForceLaw {
+            rest_length: 1.,
+            spring: Response::Linear(10.),
+            damper: Response::Linear(0.),
+            stops: Some([0.5, 1.5]),
+            preload: 0.,
+            stop_curves: Some([curve.clone(), vec![[0., 0.], [0.06, 2.]]]),
+        };
+        let a = system
+            .add_tsda(0, 1, Vec3::ZERO, Vec3::X, law.clone())
+            .unwrap();
+        law.stops = Some([1.5, 0.5]);
+        let b = system
+            .add_tsda_allowing_overlap(0, 1, Vec3::ZERO, Vec3::Y, law.clone())
+            .unwrap();
+        let bytes = system.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&bytes).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        assert_eq!(restored.springs[a].law, system.springs[a].law);
+        assert_eq!(restored.springs[b].law.as_ref(), Some(&law));
+        // A curve with a repeated travel fails validation on restore.
+        let record = |points: &[[f64; 2]]| {
+            let mut w = legacy_springs(0., 0.);
+            for byte in TSDA_TAG {
+                w.u8(byte).unwrap();
+            }
+            w.usize(1).unwrap();
+            w.usize(0).unwrap();
+            write_response(&mut w, &Response::Linear(1.)).unwrap();
+            write_response(&mut w, &Response::Linear(0.)).unwrap();
+            w.u8(3).unwrap();
+            w.f64(0.1).unwrap();
+            w.f64(0.2).unwrap();
+            write_curve(&mut w, &curve).unwrap();
+            write_curve(&mut w, points).unwrap();
+            w.f64(0.).unwrap();
+            System::from_checkpoint(&w.finish())
+        };
+        assert!(record(&curve).is_some());
+        assert!(record(&[]).is_none());
+        assert!(record(&[[0., 0.], [0., 1.]]).is_none());
     }
 
     fn damper_map() -> Response {
@@ -3476,6 +3647,11 @@ mod tests {
                 compression: 0.5,
                 expansion: 0.25,
             },
+            Response::Banded {
+                window: [0.9, 1.1],
+                midstroke: [12., 20.],
+                bump: [5., 60.],
+            },
         ];
         for damper in &dampers {
             let law = ForceLaw {
@@ -3484,6 +3660,7 @@ mod tests {
                 damper: damper.clone(),
                 stops: None,
                 preload: 0.,
+                stop_curves: None,
             };
             system.add_tsda(0, 1, Vec3::ZERO, Vec3::X, law).unwrap();
         }
@@ -7631,5 +7808,99 @@ mod tests {
         assert_eq!(world.bodies[0].rotation_state(), Some((q, qdot)));
         assert_eq!(copy.bodies[0].rotation_state(), Some((q, qdot)));
         assert_eq!(copy.checkpoint().unwrap(), world.checkpoint().unwrap());
+    }
+
+    /// A checkpoint of three overlapping-or-near spheres and one body without a collider, with the proximity record
+    /// rewritten to hold `order` and `pairs`.
+    fn proximity_record(order: &[(u32, u32)], pairs: &[(u32, u32)]) -> (System, Vec<u8>) {
+        let mut live = System::new(Vec3::ZERO);
+        for (x, radius) in [(0., 0.4), (0.5, 0.4), (3., 0.4), (9., 0.)] {
+            let mut body = Body::new(1., Vec3::new(x, 0., 0.)).unwrap();
+            body.radius = radius;
+            live.add_body(body);
+        }
+        live.update_proximities().unwrap();
+        let bytes = live.checkpoint().unwrap();
+        let content = &bytes[..bytes.len() - 4];
+        let at = content
+            .windows(4)
+            .rposition(|w| w == PROXIMITY_TAG)
+            .unwrap()
+            + 4;
+        let mut edited = content[..at].to_vec();
+        let mut tree = Writer::new(TAG);
+        StaleTree::of(live.proximity.tree.as_ref().unwrap())
+            .write(&mut tree)
+            .unwrap();
+        let tree = tree.finish();
+        let header = Writer::new(TAG).finish().len() - 4;
+        edited.extend(&tree[header..tree.len() - 4]);
+        for list in [order, pairs] {
+            edited.extend(u32::try_from(list.len()).unwrap().to_le_bytes());
+            for &(a, b) in list {
+                edited.extend(a.to_le_bytes());
+                edited.extend(b.to_le_bytes());
+            }
+        }
+        edited.extend(crate::archive::crc32(&edited).to_le_bytes());
+        (live, edited)
+    }
+
+    #[test]
+    fn rejects_a_proximity_record_that_no_update_can_make() {
+        let (live, same) = proximity_record(&[(1, 0)], &[(0, 1)]);
+        assert_eq!(live.proximity.moving, [(1, 0)]);
+        assert_eq!(same, live.checkpoint().unwrap());
+        let restored = System::from_checkpoint(&same).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), same);
+        let many: Vec<_> = (0..1000).map(|_| (1, 0)).collect();
+        for (order, pairs) in [
+            // A repeated pair in either list: the restored world would report it twice.
+            (vec![(1, 0), (1, 0)], vec![(0, 1)]),
+            (vec![(1, 0), (0, 1)], vec![(0, 1)]),
+            (vec![(1, 0)], vec![(0, 1), (0, 1)]),
+            // Reported pairs that the order of the tree does not hold, or an order pair not reported.
+            (vec![(1, 0)], vec![(1, 2)]),
+            (vec![(1, 0)], vec![]),
+            (vec![(1, 0), (2, 0)], vec![(0, 1)]),
+            // A body without a collider is no leaf of the tree.
+            (vec![(1, 0), (3, 0)], vec![(0, 1), (0, 3)]),
+            // More pairs than the three leaves can form.
+            (many.clone(), vec![(0, 1)]),
+        ] {
+            let (_, bytes) = proximity_record(&order, &pairs);
+            assert!(
+                System::from_checkpoint(&bytes).is_none(),
+                "{:?} {pairs:?}",
+                &order[..order.len().min(3)]
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_proximity_record_with_an_unknown_or_repeated_body() {
+        let mut live = System::new(Vec3::ZERO);
+        for x in [0., 0.5, 3.] {
+            let mut body = Body::new(1., Vec3::new(x, 0., 0.)).unwrap();
+            body.radius = 0.4;
+            live.add_body(body);
+        }
+        live.update_proximities().unwrap();
+        let bytes = live.checkpoint().unwrap();
+        let content = &bytes[..bytes.len() - 4];
+        assert!(content.windows(4).any(|w| w == PROXIMITY_TAG));
+        // The record ends with the reported pair (0, 1). Name a body that does not exist, then body 0 twice.
+        let end = content.len();
+        assert_eq!(content[end - 4..], 1u32.to_le_bytes());
+        for b in [7u32, 0] {
+            let mut edited = content.to_vec();
+            edited[end - 4..].copy_from_slice(&b.to_le_bytes());
+            let crc = crate::archive::crc32(&edited);
+            edited.extend(crc.to_le_bytes());
+            assert!(System::from_checkpoint(&edited).is_none());
+        }
+        let mut same = content.to_vec();
+        same.extend(crate::archive::crc32(&same).to_le_bytes());
+        assert!(System::from_checkpoint(&same).is_some());
     }
 }

@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+RackPinion(const std::string& filename)	36	rust/src/steering/json.rs RackSpec::from_json	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Reads the file text.
+RackPinion(const rapidjson::Document& d)	37	rust/src/steering/json.rs RackSpec::from_json	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Parsed document form.
+~RackPinion()	38	rust/src/steering.rs drop	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Automatic cleanup.
+GetSteeringLinkMass()	40	rust/src/steering.rs RackSpec::mass	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg.
+GetSteeringLinkInertia()	41	rust/src/steering.rs RackSpec::inertia	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg m^2.
+GetSteeringLinkCOM()	42	rust/src/steering.rs RackSpec::com	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Offset of the link COM along the steering Y axis in m.
+GetSteeringLinkRadius()	43	rust/src/steering.rs RackSpec::radius	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Visualization radius.
+GetSteeringLinkLength()	44	rust/src/steering.rs RackSpec::length	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Length of the steering link along Y in m.
+GetPinionRadius()	46	rust/src/steering.rs RackSpec::pinion_radius	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Rack travel per pinion angle.
+GetMaxAngle()	48	rust/src/steering.rs RackSpec::max_angle	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Read in degrees, stored in radians.
+Create(const rapidjson::Document& d)	51	rust/src/steering/json.rs RackSpec::from_json	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Type Steering, Template RackPinion.
+m_steeringLinkMass	53	rust/src/steering.rs RackSpec::mass	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See GetSteeringLinkMass.
+m_steeringLinkInertia	54	rust/src/steering.rs RackSpec::inertia	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See GetSteeringLinkInertia.
+m_steeringLinkCOM	55	rust/src/steering.rs RackSpec::com	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See GetSteeringLinkCOM.
+m_steeringLinkRadius	56	rust/src/steering.rs RackSpec::radius	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See GetSteeringLinkRadius.
+m_steeringLinkLength	57	rust/src/steering.rs RackSpec::length	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See GetSteeringLinkLength.
+m_pinionRadius	59	rust/src/steering.rs RackSpec::pinion_radius	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See GetPinionRadius.
+m_maxAngle	60	rust/src/steering.rs RackSpec::max_angle	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See GetMaxAngle.
