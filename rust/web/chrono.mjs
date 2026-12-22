@@ -15974,10 +15974,11 @@ export async function createNetNode(source, config) {
     };
 }
 // One rank of a recorded vehicle co-simulation (ChVehicleCosim* nodes), replayed
-// from the trace of src/tests/rust/vehicle-cosim.sh. A worker drives it with
+// from the trace of src/tests/rust/vehicle-cosim.sh, with the rigid tire node built
+// from `tireJSON` and its Wavefront text `tireOBJ`. A worker drives it with
 // poll/deliver over a net link: sends go out with node.send, receives match
 // messages by source and tag (MPI's rule), the node census is an allGather.
-export async function createCosimReplay(source, trace, rank, options = {}) {
+export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, ...options } = {}) {
     const wasm = await instantiate(source);
     const {
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
@@ -15988,7 +15989,8 @@ export async function createCosimReplay(source, trace, rank, options = {}) {
         check(at !== 0 || bytes.length === 0);
         new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
     };
-    put(new TextEncoder().encode(trace));
+    check(typeof tireJSON === "string" && typeof tireOBJ === "string");
+    put(new TextEncoder().encode(`${trace}\0${tireJSON}\0${tireOBJ}`));
     check(wasm.cosim_replay_open(rank, actuation, baseVel, slip, dbpWindow, slipWindow, delay, ramp, height, length, width, pathLength, stepSize));
     const status = code => {
         if (code !== 0) throw Object.assign(new Error(`cosim error ${code}`), { code });

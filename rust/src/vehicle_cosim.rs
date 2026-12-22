@@ -22,6 +22,7 @@ pub mod geometry;
 pub mod message;
 pub mod nodes;
 pub mod replay;
+pub mod rigid_tire;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 
@@ -32,6 +33,7 @@ pub use nodes::{
     straight_path, substeps, BypassTire, OtherNode, Terrain, TerrainNode, TerrainSetup, Tire,
     TireNode, TrackedMbs, TrackedMbsNode, WheeledMbs, WheeledMbsNode,
 };
+pub use rigid_tire::{RigidMeshTire, TireType};
 
 use crate::math::{Quat, Vec3};
 use std::collections::VecDeque;

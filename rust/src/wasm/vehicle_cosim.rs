@@ -7,7 +7,7 @@ use super::geometry::INPUT;
 use crate::vehicle_cosim::replay::{rig_replay, RigReplayNode, Trace, Traffic};
 use crate::vehicle_cosim::{
     straight_path, CosimError, DbpRig, DbpRigKind, ImposedSlipActuation, Input, Message, Op,
-    Participant,
+    Participant, RigidMeshTire,
 };
 use std::cell::RefCell;
 
@@ -33,7 +33,8 @@ fn with(f: impl FnOnce(&mut RigReplayNode) -> Result<(), CosimError>) -> i32 {
     })
 }
 
-/// Open the node of `rank` replaying the trace text in INPUT. The rig is an
+/// Open the node of `rank` replaying the trace in INPUT: the trace text, the
+/// rigid tire JSON and its Wavefront mesh, separated by NUL bytes. The rig is an
 /// imposed-slip DBP rig (`actuation` 0 SET_LIN_VEL, 1 SET_ANG_VEL) with the
 /// given base speed, slip, filter windows and ramping intervals; the terrain
 /// has initial height `height`, patch `length` x `width` and the straight path
@@ -56,9 +57,17 @@ pub extern "C" fn cosim_replay_open(
     path_length: f64,
     step_size: f64,
 ) -> bool {
-    let Some(trace) = INPUT.with_borrow(|b| Trace::parse(std::str::from_utf8(b).ok()?)) else {
+    let Some((trace, mut tire)) = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        let mut parts = text.split('\0');
+        let trace = Trace::parse(parts.next()?)?;
+        let tire = RigidMeshTire::from_json(parts.next()?, parts.next()?)?;
+        Some((trace, tire))
+    }) else {
         return false;
     };
+    // The co-simulation reports a rigid tire mass of 0 kg.
+    tire.compiled_quirks = true;
     let actuation = match actuation {
         0 => ImposedSlipActuation::SetLinVel,
         1 => ImposedSlipActuation::SetAngVel,
@@ -77,7 +86,15 @@ pub extern "C" fn cosim_replay_open(
         return false;
     }
     let path = straight_path(path_length);
-    let Ok(replay) = rig_replay(&trace, Some(rig), height, [length, width], path, step_size) else {
+    let Ok(replay) = rig_replay(
+        &trace,
+        Some(rig),
+        tire,
+        height,
+        [length, width],
+        path,
+        step_size,
+    ) else {
         return false;
     };
     let Some(node) = replay.into_nodes().into_iter().nth(rank as usize) else {

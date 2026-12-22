@@ -1,22 +1,24 @@
 //! Replay of a recorded MPI co-simulation (`src/tests/rust/vehicle-cosim.sh`).
 //! The physics of each rank comes from the trace: the MBS node replays the
 //! spindle states and chassis positions that the C++ rig node sent, the
-//! terrain replays its contact forces. Everything else (message order, sizes,
-//! tags, the tire conduit, the geometry codec and the drawbar-pull filters) is
-//! computed by the nodes of [super::nodes], so a replay that reproduces the
-//! trace checks the protocol against the compiled C++.
+//! terrain replays its contact forces. The tire is the rigid mesh tire node
+//! built from its JSON and Wavefront files. Everything else (message order,
+//! sizes, tags, the tire conduit and geometry, the geometry codec and the
+//! drawbar-pull filters) is computed by the nodes, so a replay that reproduces
+//! the trace checks the protocol against the compiled C++. The motion itself
+//! comes from the trace.
 //!
 //! Trace lines: `M,rank,seq,op,peer,tag,datatype,count,values...` with op 0
 //! send, 1 receive, 2 all-gather (own value, then all values), and
 //! `D,step,time,location,lin_vel,ang_vel,slip,filtered_slip,dbp,filtered_dbp`
 //! for the rig after each step.
 
-use super::geometry::{CosimGeometry, GeometryReader};
 use super::message::{Datatype, Message};
-use super::nodes::{Terrain, TerrainSetup, Tire, WheeledMbs};
+use super::nodes::{Terrain, TerrainSetup, WheeledMbs};
+use super::rigid_tire::RigidMeshTire;
 use super::{
-    BodyState, CosimError, InterfaceType, Participant, Rank, TerrainForce, TerrainNode, TireNode,
-    WheeledMbsNode, MBS_NODE_RANK, TERRAIN_NODE_RANK,
+    BodyState, CosimError, Participant, Rank, TerrainForce, TerrainNode, TireNode, WheeledMbsNode,
+    MBS_NODE_RANK, TERRAIN_NODE_RANK,
 };
 use crate::math::Vec3;
 
@@ -155,17 +157,6 @@ impl Trace {
                 _ => None,
             })
     }
-
-    fn received(&self, rank: Rank) -> impl Iterator<Item = &Message> {
-        self.ranks
-            .get(rank as usize)
-            .into_iter()
-            .flatten()
-            .filter_map(|t| match t {
-                Traffic::Received(m) => Some(m),
-                _ => None,
-            })
-    }
 }
 
 /// Rig physics replayed from the trace of rank 0 (one spindle).
@@ -222,51 +213,6 @@ impl WheeledMbs for TraceMbs {
     }
 }
 
-/// Tire with the geometry, mass, radius and width that the trace shows;
-/// the node's conduit logic is the one under test.
-#[derive(Clone, Debug, Default)]
-pub struct TraceTire {
-    geometry: CosimGeometry,
-    info: [f64; 3],
-    interface: Option<InterfaceType>,
-    pub spindle_mass: f64,
-    pub states: Vec<BodyState>,
-    pub forces: Vec<TerrainForce>,
-    pub location: Option<Vec3>,
-}
-
-impl Tire for TraceTire {
-    fn interface(&self) -> InterfaceType {
-        self.interface.unwrap_or(InterfaceType::Body)
-    }
-    fn initialize_tire(&mut self, location: Vec3) -> Result<(), CosimError> {
-        self.location = Some(location);
-        Ok(())
-    }
-    fn mass(&self) -> f64 {
-        self.info[0]
-    }
-    fn radius(&self) -> f64 {
-        self.info[1]
-    }
-    fn width(&self) -> f64 {
-        self.info[2]
-    }
-    fn geometry(&self) -> CosimGeometry {
-        self.geometry.clone()
-    }
-    fn set_spindle_mass(&mut self, mass: f64) {
-        self.spindle_mass = mass;
-    }
-    fn apply_spindle_state(&mut self, state: &BodyState) {
-        self.states.push(*state);
-    }
-    fn apply_spindle_force(&mut self, force: &TerrainForce) {
-        self.forces.push(*force);
-    }
-    fn advance(&mut self, _step_size: f64) {}
-}
-
 /// Terrain replaying its recorded contact forces.
 #[derive(Clone, Debug, Default)]
 pub struct TraceTerrain {
@@ -307,16 +253,19 @@ impl Terrain for TraceTerrain {
 pub struct RigReplay {
     pub mbs: WheeledMbsNode<TraceMbs>,
     pub terrain: TerrainNode<TraceTerrain>,
-    pub tire: TireNode<TraceTire>,
+    pub tire: TireNode<RigidMeshTire>,
     pub steps: i32,
 }
 
 /// Build the replay nodes of a single-wheel rig trace. `rig` is the drawbar
-/// pull rig the run used; `terrain_height`, `dims` and `path` are the
-/// terrain's `GetInitHeight`, patch size and path; the step is that of the run.
+/// pull rig the run used; `tire` the tire node's tire; `terrain_height`,
+/// `dims` and `path` are the terrain's `GetInitHeight`, patch size and path;
+/// the step is that of the run.
+#[allow(clippy::too_many_arguments)]
 pub fn rig_replay(
     trace: &Trace,
     rig: Option<super::DbpRig>,
+    tire: RigidMeshTire,
     terrain_height: f64,
     dims: [f64; 2],
     path: Vec<Vec3>,
@@ -344,35 +293,6 @@ pub fn rig_replay(
     let mut mbs_node = WheeledMbsNode::new(mbs, step_size).ok_or(bad.clone())?;
     mbs_node.dbp = rig;
 
-    let mut tire = TraceTire::default();
-    let mut reader = GeometryReader::new(tire_rank);
-    let from_tire =
-        |m: &&Message| m.source == tire_rank && m.tag == 0 && m.datatype != Datatype::Char;
-    for m in trace.received(TERRAIN_NODE_RANK).filter(from_tire) {
-        if !reader.done() {
-            reader.accept(m)?;
-        }
-    }
-    tire.geometry = reader.finish().ok_or(bad.clone())?;
-    let mut seen = false;
-    for m in trace.sent(tire_rank) {
-        match (m.dest, m.tag, m.datatype) {
-            // Step 0 also uses tag 0: the tire information is the first message.
-            (MBS_NODE_RANK, 0, Datatype::Double) if m.count() == 3 && !seen => {
-                let d = m.as_doubles().unwrap_or_default();
-                tire.info = [d[0], d[1], d[2]];
-                seen = true;
-            }
-            (TERRAIN_NODE_RANK, 0, Datatype::Char) => {
-                tire.interface = Some(if m.bytes[0] == 0 {
-                    InterfaceType::Body
-                } else {
-                    InterfaceType::Mesh
-                });
-            }
-            _ => {}
-        }
-    }
     let tire_node = TireNode::new(tire, 0).ok_or(bad.clone())?;
 
     let mut terrain = TraceTerrain {
@@ -457,7 +377,7 @@ impl<P: Participant> Participant for Recorder<P> {
 pub enum RigReplayNode {
     Mbs(Recorder<WheeledMbsNode<TraceMbs>>),
     Terrain(Recorder<TerrainNode<TraceTerrain>>),
-    Tire(Recorder<TireNode<TraceTire>>),
+    Tire(Recorder<TireNode<RigidMeshTire>>),
 }
 
 impl RigReplay {

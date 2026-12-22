@@ -73,7 +73,7 @@ if (!isMainThread) {
     const net = await createNetNode(data.wasm, { rank: data.rank, founders: [0, 1, 2], keepaliveMs: 200, timeoutMs: 20000 });
     const link = data.transport === "sab" ? createSabLink(data.group, data.rank) : createPortLink(data.rank, data.ports);
     const runner = new NetRunner(net, link);
-    const cosim = await createCosimReplay(data.wasm, data.trace, data.rank);
+    const cosim = await createCosimReplay(data.wasm, data.trace, data.rank, { tireJSON: data.tireJSON, tireOBJ: data.tireOBJ });
     const sent = await drive(cosim, runner, net);
     await new Promise(resolve => setTimeout(resolve, 200));
     runner.shutdown();
@@ -82,6 +82,8 @@ if (!isMainThread) {
 } else {
     const wasm = readFileSync(process.argv[2]);
     const ranks = [0, 1, 2];
+    const tireJSON = readFileSync(new URL("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json", here), "utf8");
+    const tireOBJ = readFileSync(new URL("../../data/vehicle/cosim/tire/tire_coarse.obj", here), "utf8");
     const run = (trace, transport) => {
         const group = transport === "sab" ? createSabGroup(ranks) : null;
         const ports = Object.fromEntries(ranks.map(r => [r, {}]));
@@ -101,7 +103,7 @@ if (!isMainThread) {
         }
         return Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
-                workerData: { wasm, rank, transport, group, ports: ports[rank], trace },
+                workerData: { wasm, rank, transport, group, ports: ports[rank], trace, tireJSON, tireOBJ },
                 transferList: transfer[rank],
             });
             worker.once("message", resolve);

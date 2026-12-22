@@ -30,6 +30,15 @@ fn rig() -> DbpRig {
     rig
 }
 
+// The rigid tire node of the run, reporting 0 kg as the compiled C++ does.
+fn rigid_tire() -> RigidMeshTire {
+    let json = include_str!("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json");
+    let obj = include_str!("../../data/vehicle/cosim/tire/tire_coarse.obj");
+    let mut tire = RigidMeshTire::from_json(json, obj).unwrap();
+    tire.compiled_quirks = true;
+    tire
+}
+
 fn compare(name: &str, rank: usize, got: &[Traffic], want: &[Traffic]) {
     for (k, (g, w)) in got.iter().zip(want).enumerate() {
         assert_eq!(g, w, "{name} rank {rank} call {k}");
@@ -71,7 +80,16 @@ fn replay(name: &str, text: &str) {
     let trace = Trace::parse(text).unwrap();
     assert_eq!(trace.ranks.len(), 3);
     assert_eq!(trace.dbp.len(), 300);
-    let r = rig_replay(&trace, Some(rig()), 0., [6., 2.], straight_path(4.), 1e-3).unwrap();
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        rigid_tire(),
+        0.,
+        [6., 2.],
+        straight_path(4.),
+        1e-3,
+    )
+    .unwrap();
     assert_eq!(r.steps, 300);
     let steps = r.steps;
 
@@ -96,9 +114,13 @@ fn replay(name: &str, text: &str) {
     assert!(setup.wheeled && setup.interface == Some(InterfaceType::Body));
     assert_eq!(setup.load_mass, vec![w.spindle_load() + w.physics.mass()]);
     assert_eq!(setup.geometry[0].meshes.len(), 1);
-    assert_eq!(t.physics.states, w.physics.states);
+    assert_eq!(w.physics.spindle, *t.physics.states.last().unwrap());
+    assert_eq!(w.physics.time, (0..300).fold(0., |t, _| t + 1e-3));
     assert_eq!(t.physics.chassis.len(), 300);
-    assert_eq!(w.physics.forces.len(), 300);
+    assert_eq!(
+        w.physics.force.force,
+        m.physics.forces.last().unwrap().force
+    );
     assert_eq!(m.physics.forces.len(), 300);
     assert_eq!(m.physics.forces[0].force, chrono_rs::math::Vec3::ZERO);
 
@@ -125,7 +147,16 @@ fn replay(name: &str, text: &str) {
     assert_eq!(node_rig.motor_function().value(0.3), 2.0);
 
     // Threads over the group transport.
-    let r = rig_replay(&trace, Some(rig()), 0., [6., 2.], straight_path(4.), 1e-3).unwrap();
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        rigid_tire(),
+        0.,
+        [6., 2.],
+        straight_path(4.),
+        1e-3,
+    )
+    .unwrap();
     let done = run::threads(r.into_nodes(), steps, 1e-3, Duration::from_secs(60)).unwrap();
     assert_eq!(done.len(), 3);
     for (rank, node) in done.iter().enumerate() {
@@ -141,4 +172,61 @@ fn rigid_terrain_trace() {
 #[test]
 fn scm_terrain_trace() {
     replay("scm", include_str!("vehicle-cosim-scm.csv"));
+}
+
+// ChVehicleCosimTireNodeRigid builds its geometry from RigidTire_mesh_coarse.json
+// and tire_coarse.obj: the Rust messages must equal the C++ messages byte for byte.
+#[test]
+fn rigid_tire_geometry_from_its_files() {
+    let json = include_str!("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json");
+    let obj = include_str!("../../data/vehicle/cosim/tire/tire_coarse.obj");
+    assert_eq!(TireType::from_spec(json), TireType::Rigid);
+    let mut tire = RigidMeshTire::from_json(json, obj).unwrap();
+    let trace = Trace::parse(include_str!("vehicle-cosim-rigid.csv")).unwrap();
+    let want: Vec<_> = trace.ranks[2]
+        .iter()
+        .filter_map(|t| match t {
+            Traffic::Sent(m) if m.dest == 1 && m.tag == 0 && m.datatype != Datatype::Char => {
+                Some(m.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    let got = tire.geometry().encode(2, 1).unwrap();
+    // Sizes, material, mesh sizes, vertices and normals, faces; then the load
+    // mass and the state of step 0, which also has tag 0.
+    assert_eq!(got.len(), 5);
+    assert_eq!(want.len(), 7);
+    for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+        assert_eq!(g, w, "geometry message {k}");
+    }
+    assert_eq!(
+        (tire.radius(), tire.width(), tire.mass()),
+        (0.4699, 0.254, 37.6)
+    );
+    tire.compiled_quirks = true;
+    assert_eq!(tire.mass(), 0.);
+    // Mean triangle area per vertex: summed over vertices with their triangle
+    // counts it gives three times the surface area.
+    let mesh = tire.mesh();
+    let mut count = vec![0.; mesh.vertices.len()];
+    let mut total = 0.;
+    for f in &mesh.face_vertices {
+        let [a, b, c] = f.map(|i| mesh.vertices[i as usize]);
+        total += 0.5 * (b - a).cross(c - a).norm();
+        for &i in f {
+            count[i as usize] += 1.;
+        }
+    }
+    let weighted: f64 = tire
+        .vertex_areas()
+        .iter()
+        .zip(&count)
+        .map(|(a, n)| a * n)
+        .sum();
+    assert!((weighted - 3. * total).abs() < 1e-12 * total);
+    assert_eq!(TireType::from_name("RIGID").as_str(), "RIGID");
+    assert_eq!(TireType::Bypass.as_str(), "UNKNOWN");
+    assert_eq!(TireType::from_spec("{}"), TireType::Unknown);
+    assert!(RigidMeshTire::from_json(json, "v 0 0 0\nf 1 2 3\n").is_none());
 }

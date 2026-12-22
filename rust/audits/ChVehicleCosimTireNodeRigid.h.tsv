@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+ChVehicleCosimTireNodeRigid(int index, const std::string& tire_json)	40	rust/src/vehicle_cosim/rigid_tire.rs RigidMeshTire::from_json with TireType::from_spec	createCosimReplay options tireJSON, tireOBJ	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — material and mesh messages equal the C++ bytes; the replays run this tire node.
+virtual TireType GetTireType() const override	44	rust/src/vehicle_cosim/rigid_tire.rs TireType::Rigid	missing: no JavaScript counterpart	rust/tests/vehicle_cosim.rs — TireType::from_spec of the tire file.
+virtual void Advance(double step_size) override final	48	rust/src/vehicle_cosim/rigid_tire.rs RigidMeshTire::advance adds the step to the time	createCosimReplay advance	rust/tests/vehicle_cosim.rs — 300 steps accumulate as in C++.
+virtual InterfaceType GetInterfaceType() const override	52	rust/src/vehicle_cosim/rigid_tire.rs BODY	createCosimReplay	rust/tests/vehicle_cosim.rs + rust/tests/vehicle_cosim.mjs — interface char 0.
+virtual void InitializeTire(std::shared_ptr<ChWheel> wheel, const ChVector3d& init_loc) override	55	rust/src/vehicle_cosim/rigid_tire.rs RigidMeshTire::initialize_tire, RigidMeshTire::vertex_areas	missing: no JavaScript counterpart	rust/tests/vehicle_cosim.rs — the mean vertex areas sum to three times the mesh area.
+virtual void ApplySpindleState(const BodyState& spindle_state) override	58	rust/src/vehicle_cosim/rigid_tire.rs RigidMeshTire::spindle	missing: no JavaScript counterpart	rust/tests/vehicle_cosim.rs — last state equals the terrain proxy state.
+virtual void ApplySpindleForce(const TerrainForce& spindle_force) override	61	rust/src/vehicle_cosim/rigid_tire.rs RigidMeshTire::force	missing: no JavaScript counterpart	rust/tests/vehicle_cosim.rs — last force equals the force on the MBS node.
+virtual void OnOutputData(int frame) override	64	missing: output files are not ported	missing: no JavaScript counterpart	missing: not ported
