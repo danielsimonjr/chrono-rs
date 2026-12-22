@@ -7,7 +7,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("terrain-random-surface.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 9959);
+assert.equal(rows.length, 11450);
 // Same declaration and reason as terrain_random_surface.rs: LU against
 // closed-form bilinear cells, amplified by the 5 cm normal chords.
 const TOL = 1e-11;
@@ -46,6 +46,19 @@ async function build(c) {
         t.initialize({ unevenness: 3e-6, waviness: 1.8, trackWidth: 1.7, correlation: true });
         return t;
     }
+    if (c >= 34 && c <= 38) {
+        const i = c - 34, limit = [2e-6, 8e-6, 32e-6, 128e-6, 512e-6][i], waviness = 2 + 0.1 * i;
+        const t = await make(30 + 7 * i, 4, 0.05 * i, 0.8, true);
+        t.initialize({ unevenness: limit, waviness, trackWidth: TRACKS[i % 3], correlation: false });
+        t.initialize({ unevenness: limit, waviness, trackWidth: TRACKS[(i + 1) % 3], correlation: true });
+        return t;
+    }
+    if (c === 39) {
+        const t = await make(55, 4, 0, 0.8, true);
+        t.initialize({ unevenness: 4e-6, waviness: 2.3, trackWidth: 1.9, correlation: false });
+        t.initialize({ iri: 2.5, trackWidth: 1.9, correlation: true });
+        return t;
+    }
     const t = await make(40, 4, 0, 0.8, true);
     t.initialize({ preset: "ISO8608_C_NOCORR", trackWidth: 2 });
     t.initialize({ preset: "ISO8608_B_CORR", trackWidth: 1.5 });
@@ -59,7 +72,7 @@ const near = (a, e, what) => {
     worst = Math.max(worst, err);
     count++;
 };
-for (let c = 0; c < 34; c++) {
+for (let c = 0; c < 40; c++) {
     const t = await build(c);
     t.setCompiledQuirks(true);  // the table holds the compiled mesh and curves
     const mesh = t.mesh(), curves = t.curves(), s = t.summary();

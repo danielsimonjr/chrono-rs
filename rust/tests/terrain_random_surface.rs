@@ -1,7 +1,8 @@
 //! Replays `terrain-random-surface.csv` from RandomSurfaceTerrain.cpp
 //! (src/tests/rust/terrain-random-surface.sh): every preset, the unevenness
-//! and IRI overloads across all ISO classes and clamps, and the two compiled
-//! behaviours of repeated generation.
+//! and IRI overloads across all ISO classes and clamps, and the compiled
+//! behaviour of repeated generation: appended spectral lines and correlated
+//! calls on the stored unevenness for classes A to E and the IRI overload.
 use chrono_rs::math::Vec3;
 use chrono_rs::terrain::{RandomSurface, RandomSurfacePreset};
 
@@ -85,6 +86,27 @@ fn build(c: usize) -> RandomSurface {
                 .unwrap();
             t
         }
+        34..=38 => {
+            // Correlated classes A to E at their upper limits.
+            let i = c - 34;
+            const LIMITS: [f64; 5] = [2e-6, 8e-6, 32e-6, 128e-6, 512e-6];
+            let mut t =
+                RandomSurface::new(30.0 + 7.0 * i as f64, 4.0, 0.05 * i as f64, 0.8).unwrap();
+            t.set_compiled_quirks(true);
+            let waviness = 2.0 + 0.1 * i as f64;
+            t.initialize(LIMITS[i], waviness, TRACKS[i % 3], false)
+                .unwrap();
+            t.initialize(LIMITS[i], waviness, TRACKS[(i + 1) % 3], true)
+                .unwrap();
+            t
+        }
+        39 => {
+            let mut t = RandomSurface::new(55.0, 4.0, 0.0, 0.8).unwrap();
+            t.set_compiled_quirks(true);
+            t.initialize(4e-6, 2.3, 1.9, false).unwrap();
+            t.initialize_iri(2.5, 1.9, true).unwrap();
+            t
+        }
         _ => unreachable!(),
     }
 }
@@ -102,9 +124,9 @@ fn vec3(r: &[f64], at: usize) -> Vec3 {
 #[test]
 fn replays_the_compiled_random_surface_terrain() {
     let rows = rows();
-    assert_eq!(rows.len(), 9959);
+    assert_eq!(rows.len(), 11450);
     let (mut err, mut count) = (0.0f64, 0usize);
-    for c in 0..34 {
+    for c in 0..40 {
         let mut t = build(c);
         // The table holds the compiled mesh and curves (no height offset).
         t.set_compiled_quirks(true);

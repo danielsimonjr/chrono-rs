@@ -6,6 +6,7 @@
 # Scene 0 is FlatTerrain. Scene 1 holds box patches, scene 2 a Wavefront mesh
 # patch (halfround_100mm.obj) above a box, scene 3 a height-map patch from bump64.bmp.
 # Scene 4 loads terrain/RigidObstacle2.json (a box and the half-round mesh).
+# Scene 5 is the half-round mesh alone with a 2 cm sweep-sphere radius.
 # Scene 3 also writes the 16-bit gray levels that STB returns: a row (3, -1000, range,
 # width, height), then one row (3, -1 - iy, Gray(0, iy) ... Gray(w-1, iy))
 # per image row.
@@ -159,6 +160,23 @@ int main(int, char** argv) {
                 Rigid(4, k, t, ChVector3d(x, y, 2));
         for (double x = 134.88; x <= 135.12; x += 0.011)
             Rigid(4, k, t, ChVector3d(x, 0.7, 2));
+    }
+    {
+        // Scene 5: the half-round mesh alone with a 2 cm sweep-sphere radius.
+        ChSystemNSC sys;
+        sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+        RigidTerrain t(&sys);
+        const ChFrame<> pose(ChVector3d(-1, 1, 0.1), QuatFromAngleZ(-0.7));
+        t.AddPatch(Material(0.65f), pose.GetCoordsys(), GetVehicleDataFile("terrain/meshes/halfround_100mm.obj"), true,
+                   0.02);
+        t.Initialize();
+        sys.DoStepDynamics(1e-3);
+        int k = 0;
+        for (double x = 24.6; x <= 25.4; x += 0.023)
+            for (double y : {-1.0, 0.3})
+                Rigid(5, k, t, pose.TransformPointLocalToParent(ChVector3d(x, y, 1.5)));
+        for (double x : {-60.0, 0.0, 49.0})
+            Rigid(5, k, t, pose.TransformPointLocalToParent(ChVector3d(x, 0.3, 1.5)));
     }
     if (!out)
         throw std::runtime_error("cannot write the table");

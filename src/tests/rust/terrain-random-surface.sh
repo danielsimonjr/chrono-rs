@@ -133,6 +133,23 @@ int main(int, char** argv) {
         t.Initialize(Surface::ISO8608_B_CORR, 1.5, kNone);
         Dump(c++, t, true);
     }
+    // Correlated classes A to E at their upper limits, compiled behaviour: the
+    // uncorrelated call stores the unevenness and waviness that the correlated
+    // call reads, and the spectral lines of both calls add up.
+    const double limits[] = {2e-6, 8e-6, 32e-6, 128e-6, 512e-6};
+    for (int i = 0; i < 5; i++, c++) {
+        RandomSurfaceTerrain t(&sys, 30.0 + 7 * i, 4.0, 0.05 * i);
+        t.Initialize(limits[i], 2.0 + 0.1 * i, tracks[i % 3], false, kNone);
+        t.Initialize(limits[i], 2.0 + 0.1 * i, tracks[(i + 1) % 3], true, kNone);
+        Dump(c, t, true);
+    }
+    // Correlated IRI overload (class A) after a class B generation.
+    {
+        RandomSurfaceTerrain t(&sys, 55.0, 4.0);
+        t.Initialize(4e-6, 2.3, 1.9, false, kNone);
+        t.Initialize(2.5, 1.9, true, kNone);
+        Dump(c++, t, true);
+    }
     if (!out)
         throw std::runtime_error("cannot write the table");
 }

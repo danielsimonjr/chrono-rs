@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
 const csv = await readFile(new URL("terrain-rigid.csv", import.meta.url), "utf8");
 const obj = await readFile(new URL("../../data/vehicle/terrain/meshes/halfround_100mm.obj", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 2727);
+assert.equal(rows.length, 2800);
 // Same declaration and reason as terrain_rigid.rs.
 const TOL = 1e-11;
 
@@ -29,6 +29,8 @@ async function scene(s) {
     } else if (s === 2) {
         t.addBox({ position: [0, 0, -0.1] }, 30, 30, f(0.45));
         t.addMesh(obj, { position: [3, -2, 0.25], rotation: z(0.4) }, { friction: f(0.6) });
+    } else if (s === 5) {
+        t.addMesh(obj, { position: [-1, 1, 0.1], rotation: z(-0.7) }, { sweep: 0.02, friction: f(0.65) });
     } else if (s === 4) {
         const json = await readFile(new URL("../../data/vehicle/terrain/RigidObstacle2.json", import.meta.url), "utf8");
         t.loadJSON(json, { "terrain/meshes/halfround_100mm.obj": obj });
@@ -44,7 +46,7 @@ async function scene(s) {
 }
 
 let worst = 0, count = 0;
-for (let s = 0; s < 5; s++) {
+for (let s = 0; s < 6; s++) {
     const t = await scene(s);
     for (const r of rows.filter(r => r[0] === s && r[1] >= 0)) {
         const q = t.query(r.slice(2, 5));

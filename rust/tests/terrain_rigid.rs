@@ -1,7 +1,7 @@
 //! Replays `terrain-rigid.csv` from FlatTerrain.cpp and RigidTerrain.cpp
 //! (src/tests/rust/terrain-rigid.sh): FindPoint hits and GetProperties of
-//! box patches, a Wavefront mesh patch above a box, a height-map patch and
-//! the RigidObstacle2.json description.
+//! box patches, a Wavefront mesh patch above a box, a height-map patch, the
+//! RigidObstacle2.json description and a mesh with a sweep-sphere radius.
 use chrono_rs::math::{Frame, Quat, Vec3};
 use chrono_rs::surface::ConnectedAsset;
 use chrono_rs::terrain::Terrain;
@@ -72,6 +72,19 @@ fn scene(index: usize, rows: &[Vec<f64>]) -> Terrain {
             .unwrap();
             t
         }
+        5 => {
+            let obj = include_str!("../../data/vehicle/terrain/meshes/halfround_100mm.obj");
+            let mesh = ConnectedAsset::from_obj(obj, true, true).unwrap().mesh;
+            let mut t = Terrain::flat(0.0, mu(0.8)).unwrap();
+            t.add_mesh_patch(
+                Frame::new(Vec3::new(-1.0, 1.0, 0.1), z(-0.7)),
+                mesh,
+                0.02,
+                mu(0.65),
+            )
+            .unwrap();
+            t
+        }
         4 => {
             let json = include_str!("../../data/vehicle/terrain/RigidObstacle2.json");
             let obj = include_str!("../../data/vehicle/terrain/meshes/halfround_100mm.obj");
@@ -109,8 +122,8 @@ fn scene(index: usize, rows: &[Vec<f64>]) -> Terrain {
 #[test]
 fn replays_flat_and_rigid_terrain() {
     let rows = rows();
-    assert_eq!(rows.len(), 2727);
-    let mut worst = [0.0f64; 5];
+    assert_eq!(rows.len(), 2800);
+    let mut worst = [0.0f64; 6];
     let mut count = 0;
     for (s, largest) in worst.iter_mut().enumerate() {
         let t = scene(s, &rows);
