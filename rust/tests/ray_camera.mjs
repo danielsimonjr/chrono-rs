@@ -69,8 +69,11 @@ const camera = await other.raySensors(studio);
 const [first, again, seeded] = [await camera.colorCamera(options), await camera.colorCamera(options),
     await camera.colorCamera({ ...options, seed: 9 })];
 assert.deepEqual(first.data, again.data);
-// The default gamma is the 2.2 of ChCameraSensor.
-assert.deepEqual(first.data, (await camera.colorCamera({ ...options, gamma: 2.2 })).data);
+// Without a gamma the camera uses the 2.2 of ChCameraSensor (options set 2.2), not 1.
+const { gamma: _, ...defaultGamma } = options;
+assert.equal(options.gamma, 2.2);
+assert.deepEqual((await camera.colorCamera(defaultGamma)).data, first.data);
+assert.notDeepEqual((await camera.colorCamera({ ...options, gamma: 1 })).data, first.data);
 assert.notDeepEqual(first.data, seeded.data);
 assert.equal(first.rgba().length, 4 * options.width * options.height);
 assert.ok(first.data.every(Number.isFinite));

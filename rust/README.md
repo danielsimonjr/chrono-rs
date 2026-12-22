@@ -2287,6 +2287,8 @@ renderer.render({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0
 - Use `setParticles` to draw one object for each particle of a cloud.
 - `createRenderer` uses WebGPU, and WebGL2 where WebGPU is not available. `backend` selects one.
   Without a `canvas`, `render(settings, { read: true })` gives the pixels of an offscreen image.
+- `renderer.lost` is a promise of a message when the browser drops the GPU context. `render` throws
+  after that. Create a new renderer for the same scene on a new canvas to draw again.
 - `samples: 4` smooths outlines. The default is one sample, as in Chrono.
 - Lights are `sun` and a list of ambient, directional, point and spot `lights`. `sun: { shadows: true }`
   adds shadow maps.
@@ -2788,17 +2790,21 @@ cases.
   text that `createPathSteering` reads. In Rust use `straight_line_path`,
   `circle_path` and `double_lane_change_path` in `driver`. A line of zero
   length is rejected (the C++ code divides by zero).
-- `createDataDriver(source, data, {automatic, sorted})` is `ChDataDriver`.
-  `data` is the text of a driver file or an array of `[time, steering,
-  throttle, braking, clutch]` rows. A file has four columns with an automatic
-  transmission and five otherwise. As in Chrono, the first line that does
-  not hold these numbers ends the read, the rows before it are kept, and the
-  values are not clamped. With `sorted` (default `true`, as in C++) the
+- `createDataDriver(source, data, {automatic, sorted, compiledQuirks})` is
+  `ChDataDriver`. `data` is the text of a driver file or an array of
+  `[time, steering, throttle, braking, clutch]` rows. A file has four columns
+  with an automatic transmission and five otherwise. As in Chrono, the first
+  line that does not hold these numbers ends the read, the rows before it are
+  kept, and the values are not clamped. Empty lines are skipped, also the
+  empty line of a file with CRLF line ends, as the C++ comment states and as
+  Chrono reads the file on Windows. On Linux that line keeps its `\r`, and
+  the C++ read stops there; `compiledQuirks` gives that result. With `sorted` (default `true`, as in C++) the
   entries keep their order; with `false` they are sorted by time, and equal
   times keep their order (C++ `std::sort` does not keep it for more than 16
   entries). `synchronize(time)` interpolates with the `std::lower_bound`
   search and holds the end rows. At most 2^18 entries. In Rust use
-  `DataDriver::parse(text, automatic, sorted)` or
+  `DataDriver::parse(text, automatic, sorted)`,
+  `DataDriver::parse_with(text, automatic, sorted, compiled_quirks)` or
   `DataDriver::from_entries(entries, sorted)`.
 - `createSpeedController(source, {gains})` is `ChSpeedControllerPID`.
   `advance(frame, targetSpeed, time, step)` returns the unclamped output, the
@@ -3308,6 +3314,25 @@ console.log(road.summary().rms); // RMS of the node heights of both tracks, metr
 
 Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 40 terrains from `src/tests/rust/terrain-random-surface.sh`.
 
+### Tire inertia estimate
+
+`tire::estimate_inertia` is the static `ChTire::EstimateInertia`: the
+principal moments (kg m^2, spin about Y) of a rubber tire from its width
+(mm), aspect ratio (%), rim diameter (inch) and mass (kg). The sidewall
+thickness grows in steps of 1 µm until the tread and both sidewalls reach the
+mass. Chrono computes the spin inertia of the tread with the inner radius
+r - 2t while its mass and tipping inertia use r - factor·t; the documented
+mode uses the factor in all three, and `compiled_quirks` gives the compiled
+moments. The documented mode rejects a mass that a solid tire of that size
+cannot reach; Chrono's search then runs on through negative volumes (315 mm,
+80 %, 22.5 in and 180 kg give a sidewall thicker than the section and, with
+factor 1, a negative spin inertia), which `compiled_quirks` reproduces up to
+a 10 m sidewall. Widths above 5000 mm are rejected.
+`estimateTireInertia(source, {width, aspectRatio, rimDiameter, mass,
+thicknessFactor, compiledQuirks})` exposes it. `tire-estimate-inertia.sh`
+compares 48 tires with factors 1 to 3 exactly in the compiled mode and,
+where the mass is reachable, with the default factor in both modes.
+
 ### Pac89, Pac02 and TMsimple tires
 
 The handling tires of Chrono mount on the same wheel and rigid terrain as the Fiala and TMeasy tires. The tire description is the text of a `Pac89Tire`, `Pac02Tire` or `TMsimpleTire` file. Its `Template` selects the model.
@@ -3570,6 +3595,19 @@ chord is `size.x` times sin(pitch / 2)), so the recovery speed clamp acts
 differently: a beam that starts 0.3 rad past a 0.14 rad stop returns at a
 pitch rate 0.35 rad/s lower than in Chrono. On a free chassis the impact
 differs by up to 1e-2 rad/s.
+
+`Balancer::inertia_properties` gives the composite mass, center of mass and
+inertia of both beams in the subchassis frame, as
+`ChBalancer::InitializeInertiaProperties` and `UpdateInertiaProperties`
+report them after the vehicle updates its chassis; `balancerInertia` takes
+the options of `placeBalancer`. `vehicle-balancer-inertia.sh` compares the
+twelve placements to 1.9e-12 kg m^2 in both modes.
+`AntirollBar::inertia_properties` does the same for the two arms of a
+`ChAntirollBarRSD`; both use `wheeled::part_inertia`, which expresses the
+composite of a list of bodies in a subsystem frame. The world method
+`antirollInertia(bar, chassis, location)` exposes it, and
+`antiroll-inertia.sh` compares the arms and the composite of the bar of
+`Vehicle_DoubleWishbones_ARB.json` on three chassis poses to 6.7e-15.
 
 ### Rack-and-pinion steering
 
@@ -6985,9 +7023,9 @@ Run `node shear.mjs > shear.csv` to compare both friction laws after a small hor
 - Set a particle's optional `angularVelocity` to a world-space XYZ vector in rad/s and read it with `grains.angularVelocity(id)`. The default is zero. In Rust use `Dem::set_friction` with `dem::Friction`, `set_angular_velocity` and `angular_velocity`.
 - Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force, taken after adhesion for triangle meshes and before attraction otherwise. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
 - Set `friction: { mode: "multi", coefficient: 0.35, stiffness: 5000, damping: 30 }` for persistent contact springs. This requires positive tangential stiffness. Each step adds the slip increment to the previous displacement, projects it onto the current contact plane and adjusts it if the Coulomb limit clips the force. Separation clears the spring when the solver next evaluates contacts. Changing the law with Rust's `Dem::set_friction` or `Dem::set_multi_step_friction` also clears all springs.
-- Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode reserves two dense history buffers to allow a failed batch to roll back. Together these use `32 * n * (n + 6 + p)` bytes for `n` particles and `p` additional boundaries, capped at 64 MiB (1,445 particles without extra boundaries) and subject to device limits. Use Wasm for larger history-dependent simulations.
+- Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode keeps two copies of a bounded history, so that a failed batch can roll back. Together they use `32 * n * (18 + p)` bytes for `n` particles and `p` additional boundaries. `createDem` refuses a scene whose history, batch or readback is larger than 16 MiB before it requests a device: 58,254 particles pass without extra boundaries. Use Wasm for larger history-dependent simulations.
 - Await each batch of 1–4096 steps before starting the next. `snapshot()` copies XYZ positions followed by XYZ velocities per particle. The default Wasm solver uses double precision and a neighbor grid. `wallForces()` returns XYZ reactions in newtons for the lower and upper X, Y and Z walls in sequence.
-- For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
+- For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader works in single precision and finds the contacts in a hash grid, with linear work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
 - Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts, adhesive walls, planes, cylinders, cones, boundary spheres, prescribed meshes and fixed grains with all four integrators. The test enables software rendering.
 
 #### The same kernels in browsers and native programs
@@ -9072,6 +9110,17 @@ Compare the 40° and 3° ridges under an 18 kg stamp. Use fresh output filenames
 node rust/web/side-ruts.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm side-ruts.bin > side-ruts.csv
 cargo run --locked --example side_ruts -- side-ruts.bin side-ruts.csv
 ```
+
+#### Replay of the compiled SCMTerrain
+
+`rust/tests/terrain_scm.{rs,mjs}` replay `src/tests/rust/terrain-scm.sh`, which steps the real `SCMTerrain` with triangle-mesh bodies whose poses and velocities are imposed before every step. The table holds 10986 rows: the force and torque on each body, the ray hit, patch and loaded node counts, every loaded node (level, total, plastic and elastic sinkage, pressure, yield pressure, shear displacement and shear stress), the level of every node that bulldozing raised, the erosion node count and, after the last step, the history of every recorded node; every other node must be untouched. The scenes press, unload, lift clear and press again a 20-sided wheel that rolls with slip; load a box with contactable data next to the wheel on a soil with Kc, n < 1 and damping, which gives two patches and elastic unloading; run the first scene on a tilted, shifted patch; and cast only below active domains: two that spin with the wheel, a narrow one on a yawed box whose slab test rejects the corners of its projected range, and one below the ray origins that rejects every node; and bulldoze without erosion iterations under a yawing box that sinks while it slides, so that raised patch boundaries are pressed later from their raised reference; slide a box, then press it straight down; and repeat the bulldozing scene with three erosion iterations. Native and Wasm agree with the C++ to 7.6 × 10⁻¹², scaled by the larger of 1 and the reference value (pressures and shears by the elastic term K·s, whose difference they are).
+
+- The C++ hits come from the double-precision reference ray cast of the active domains (`EnableRaycastGpuReference`), the formulation that `scm::Mesh` ports: the lowest triangle crossing in the 0.5 m window, moved by the collision margin along the triangle normal. The default path through Bullet is not part of this table. Through Bullet a vertical ray meets a mesh face (e+r)/|n_z| − e·|n_z| below it (envelope e, swept-sphere radius r, unit face normal n); the reference cast puts the hit (e+r)·|n_z| below it, so the two agree only for e = 0 on a horizontal face. In the wheel scene Bullet's loaded levels lie 1.8 to 7.8 mm above those of the reference cast, which contradicts the comment in `ComputeRayCastGpuReference` that its margin correction matches Bullet. The reference cast also hits only bodies whose bounding box overlaps a box around the domains (`DiscoverRaycastCandidates`): a domain 1.5 m above the wheel gives no hit there, 20 to 40 hits per step through Bullet and in Rust. For primitives: for a sphere of radius 0.3 m with a 7.8 mm envelope pressed 2 cm deep, Bullet's hits lie 1.4 to 3.2 mm below the exact sphere that `scm::Grid` uses for primitives, growing away from the lowest point.
+- The generator compiles the node records in double precision (`CH_USE_SCM_DOUBLE=ON`). The default float storage rounds every stored level, sinkage and stress to single precision; the Rust grid stores doubles.
+- The C++ node keeps the soil-only shear stress; for a body with contactable data the replay checks the blended stress through the body load.
+- `SCMLoader` smooths the erosion domain in place while it iterates an `unordered_set`, so with erosion iterations its result depends on the bucket order of the standard library. In the box scene with three iterations (the default) a raised node at step 25 is 0.041414 m as compiled and 0.041158 m after one `rehash(1031)` of that set, which changes only the order. Rust sweeps by row, then column. The generator compiles a copy of SCMTerrain.cpp whose sweep visits the same nodes in that order in scene 6 (it stops if the loop changes) and leaves every other scene byte for byte as compiled; scene 6 then agrees to 3 × 10⁻¹⁴, and the as-compiled order gives 0.041414 m where Rust gives 0.040822 m. Three other differences are not exercised by any scene, because no raise is clamped by a ray hit there: Rust spends the remainder first where `RemoveMaterialFromNode` also lowers the node, releases held material of unloaded nodes before raising, and smooths only into selected or hit neighbours where the C++ uses any recorded node.
+- With no tangential speed the C++ normalizes a zero tangent, which `ChVector3::Normalize` sets to world +X (SCMTerrain.cpp, `T.Normalize()` in `SCMLoader::ComputeInternalForces`), so a node with shear history keeps pushing along +X: the box pressed straight down carries 220 N along +X under a 404 N normal load. Rust gives no tangential force there. `grid.set_compiled_quirks(true)` or `setScm({ compiledQuirks: true })` reproduces the compiled class; scene 5 replays it.
+- Active domains (`SCMTerrain::AddActiveDomain`) limit the ray casts to the nodes below oriented boxes carried by bodies. In Rust call `grid.add_active_domain(scm::ActiveDomain { body, center, dimensions })` (center in the body reference frame, full dimensions, at most 1024 boxes) and `grid.remove_active_domains(body)`; in JavaScript pass `activeDomains: [{ body, center, dimensions }]` to `setScm`. A node is cast when it lies in the index range of the projected box and its ray, from 0.4 m below the surface along the grid normal, meets the box. Rays at cast nodes hit every selected body. Domains are saved in checkpoints. Without domains, every node below a selected body is cast; the C++ then casts below the bounding box of all collision shapes through Bullet.
 
 #### Terrain reference frames
 
