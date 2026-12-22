@@ -26,7 +26,10 @@ pub mod rigid_tire;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 
-pub use dbp::{DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction, RampToConstant};
+pub use dbp::{
+    imposed_speeds, rig_slip, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
+    RampToConstant,
+};
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};
 pub use message::{Count, Datatype, Mailbox, Message, Want};
 pub use nodes::{

@@ -85,6 +85,33 @@ impl RampFunction {
     }
 }
 
+/// `ChVehicleCosimDBPRig::GetSlip`: `1 - v / (omega r)` for a carrier speed
+/// `lin_vel` (m/s), a wheel speed `ang_vel` (rad/s) and a radius (m); zero
+/// when the wheel speed is at most 1e-4 rad/s.
+pub fn rig_slip(lin_vel: f64, ang_vel: f64, radius: f64) -> f64 {
+    if ang_vel.abs() > 1e-4 {
+        1. - lin_vel / (ang_vel * radius)
+    } else {
+        0.0
+    }
+}
+
+/// `ChVehicleCosimDBPRigImposedSlip::Initialize`: carrier speed (m/s) and
+/// wheel speed (rad/s) that give `slip` on a wheel of `radius` (m), for an
+/// imposed carrier speed (`SET_LIN_VEL`) or wheel speed (`SET_ANG_VEL`).
+pub fn imposed_speeds(
+    actuation: ImposedSlipActuation,
+    base_vel: f64,
+    slip: f64,
+    radius: f64,
+) -> (f64, f64) {
+    match actuation {
+        ImposedSlipActuation::SetAngVel => (base_vel * radius * (1.0 - slip), base_vel),
+        ImposedSlipActuation::SetLinVel => (base_vel, base_vel / (radius * (1.0 - slip))),
+        ImposedSlipActuation::Unknown => (0., 0.),
+    }
+}
+
 /// `ChVehicleCosimDBPRigImposedSlip::ActuationType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImposedSlipActuation {
@@ -238,21 +265,16 @@ impl DbpRig {
                 actuation,
                 base_vel,
                 slip,
-            } => match actuation {
-                ImposedSlipActuation::SetAngVel => {
-                    (base_vel * wheel_radius * (1.0 - slip), base_vel)
+            } => {
+                let singular = wheel_radius * (1.0 - slip) == 0.;
+                if actuation == ImposedSlipActuation::SetLinVel && singular && !self.compiled_quirks
+                {
+                    return Err(CosimError::Invalid(
+                        "imposed carrier speed with slip 1 or zero radius",
+                    ));
                 }
-                ImposedSlipActuation::SetLinVel => {
-                    let d = wheel_radius * (1.0 - slip);
-                    if d == 0. && !self.compiled_quirks {
-                        return Err(CosimError::Invalid(
-                            "imposed carrier speed with slip 1 or zero radius",
-                        ));
-                    }
-                    (base_vel, base_vel / d)
-                }
-                ImposedSlipActuation::Unknown => (0., 0.),
-            },
+                imposed_speeds(actuation, base_vel, slip, wheel_radius)
+            }
             DbpRigKind::ImposedAngVel { ang_vel, .. } => (0., ang_vel),
         };
         self.wheel_radius = wheel_radius;
@@ -325,11 +347,7 @@ impl DbpRig {
     /// `GetSlip` at carrier speed `lin_vel`: `1 - v / (omega r)`, zero when
     /// the nominal wheel speed is at most 1e-4 rad/s.
     pub fn slip(&self, lin_vel: f64) -> f64 {
-        if self.ang_vel.abs() > 1e-4 {
-            1. - lin_vel / (self.ang_vel * self.wheel_radius)
-        } else {
-            0.0
-        }
+        rig_slip(lin_vel, self.ang_vel, self.wheel_radius)
     }
 
     /// `Advance`: add the current drawbar pull and slip to the filters.
