@@ -17047,7 +17047,8 @@ export async function createAdmmSequence(source) {
     };
 }
 
-// Component mode synthesis of ChCmsAssembly. `model` is the full model in the frame of the items:
+// Component mode synthesis of ChCmsAssembly, for at most 120 items and 720 constraints. `model` is
+// the full model in the frame of the items:
 // flat row-major M, K, R (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
 // constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
@@ -17057,7 +17058,7 @@ export async function reduceCms(source, model, options = {}) {
     check(model && typeof model === "object" && options && typeof options === "object");
     const { boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb = 0, internalConstraints: nci = 0 } = model;
     for (const k of [nb, ni, ncb, nci]) check(Number.isInteger(k) && k >= 0);
-    check(nb >= 1 && nb + ni <= 250 && ncb + nci <= 1500);
+    check(nb >= 1 && nb + ni <= 120 && ncb + nci <= 720);
     const n = 6 * (nb + ni);
     const { reduction = "craig-bampton", staticCorrection = false, internalNodesUpdate = false,
         automaticGravity = false, compiledQuirks = false, damping = { kind: "none" },

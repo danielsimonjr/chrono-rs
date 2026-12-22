@@ -21,8 +21,10 @@ use crate::{
     math::{Quat, Vec3},
 };
 
-const MAX_ITEMS: usize = 250;
-const MAX_CONSTRAINTS: usize = 1500;
+// At 250 items and 1500 constraints one call took 242 MiB; the model of 120 items with 720
+// constraints takes 79 MiB, below the 96 MiB of one call.
+const MAX_ITEMS: usize = 120;
+const MAX_CONSTRAINTS: usize = 720;
 const MAX_STATES: usize = 100;
 
 fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec<f64>> {

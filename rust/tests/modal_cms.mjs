@@ -5,6 +5,14 @@ import { reduceCms } from "../web/chrono.mjs";
 // Same file and declared tolerances as modal_cms.rs: 1e-8 relative to the largest entry of each
 // Chrono quantity, 1e-14 for the frequencies, and the residual of the frame below Chrono's
 // threshold 1e-8 |M_red| for both.
+// The instances of reduceCms, to read the size of their memory.
+const instances = [];
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    instances.push(result.exports ?? result.instance.exports);
+    return result;
+};
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const lines = (await readFile(new URL("modal-cms.csv", import.meta.url), "utf8")).trim().split("\n");
@@ -135,5 +143,41 @@ for (let first = 0; first < lines.length; first += 4) {
     await assert.rejects(run({ eigenvalues: eigenvalues.slice(0, 5), vectors: columns.slice(0, 5) }));
     await assert.rejects(run({ eigenvalues, vectors: columns.map((c, j) => j ? c : c.slice(1)) }));
     await assert.rejects(run({ eigenvalues, vectors: columns }, [{ x: [1], v: [0] }]));
+}
+// Bounded work: at most 120 items and 720 constraints. The largest accepted model, 120 items
+// with 720 constraints, 4 modes and 2 states, stays below 96 MiB of Wasm memory in each call.
+{
+    const model = (nb, ni, ncb, nci) => {
+        const n = 6 * (nb + ni);
+        const mass = new Float64Array(n * n), stiffness = new Float64Array(n * n);
+        for (let i = 0; i < n; ++i) {
+            mass[i * n + i] = 1;
+            stiffness[i * n + i] = 2;
+            if (i + 1 < n) stiffness[i * n + i + 1] = stiffness[(i + 1) * n + i] = -0.5;
+        }
+        // Boundary constraints on the boundary coordinates, internal ones on distinct internal ones.
+        const jacobian = new Float64Array((ncb + nci) * n);
+        for (let r = 0; r < ncb; ++r) jacobian[r * n + (r % (6 * nb))] = 1;
+        for (let r = 0; r < nci; ++r) jacobian[(ncb + r) * n + 6 * nb + r] = 1;
+        const positions = Array.from({ length: nb + ni }, (_, i) => [i, 0, 0, 1, 0, 0, 0]).flat();
+        return { boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb, internalConstraints: nci,
+            mass, stiffness, jacobian, positions, framePosition: [0, 0, 0], frameRotation: [1, 0, 0, 0] };
+    };
+    const options = ni => {
+        const rows = 6 * ni;
+        const modes = { eigenvalues: [-1, -2, -3, -4], vectors: [1, 2, 3, 4].map(j =>
+            Float64Array.from({ length: rows }, (_, i) => Math.sin((i + 1) * j))) };
+        const states = [1, 2].map(s => ({ x: [s, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], v: Array(10).fill(0.01 * s) }));
+        return { modes, states };
+    };
+    await assert.rejects(reduceCms(module, model(1, 120, 0, 0), options(120)), RangeError);
+    await assert.rejects(reduceCms(module, model(1, 119, 121, 600), options(119)), RangeError);
+    for (let call = 0; call < 2; ++call) {
+        const result = await reduceCms(module, model(1, 119, 120, 600), options(119));
+        assert.equal(result.states.length, 2);
+        const bytes = instances.at(-1).memory.buffer.byteLength;
+        assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
+        if (call === 1) console.log(`largest model: ${(bytes / 2 ** 20).toFixed(1)} MiB`);
+    }
 }
 console.log(`modal-cms: 7 reductions, 21 states; worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);
