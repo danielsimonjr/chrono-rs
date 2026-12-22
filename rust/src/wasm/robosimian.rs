@@ -13,8 +13,8 @@ use crate::{
     math::{Quat, Vec3},
     robot::{
         robosimian::{
-            default_contact_material, ActuationMode, ContactMethod, JointKind, Limb, NscComposite,
-            RoboSimian, MOTORS,
+            default_contact_material, ActuationMode, JointKind, Limb, NscComposite, RoboSimian,
+            MOTORS,
         },
         Phase, RobotActuation,
     },
@@ -335,16 +335,7 @@ pub extern "C" fn robosimian_contact(a: i32, b: i32) -> usize {
 /// modulus, Poisson ratio, kn, gn, kt and gt.
 #[no_mangle]
 pub extern "C" fn robosimian_default_material(smc: bool) -> usize {
-    let method = if smc {
-        ContactMethod::Smc
-    } else {
-        ContactMethod::Nsc
-    };
-    let m = default_contact_material(method);
-    output(
-        [m.friction, m.restitution]
-            .into_iter()
-            .chain(m.smc.into_iter().flatten())
-            .map(f64::from),
-    )
+    let m = default_contact_material();
+    let all = [m.mu, m.cr, m.young, m.poisson, m.kn, m.gn, m.kt, m.gt];
+    output(all[..if smc { 8 } else { 2 }].iter().map(|&v| f64::from(v)))
 }

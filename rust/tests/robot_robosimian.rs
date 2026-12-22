@@ -4,8 +4,8 @@ use chrono_rs::{
     math::{Quat, Vec3},
     robot::{
         robosimian::{
-            default_contact_material, ActuationMode, ContactMethod, DriverCallback, JointKind,
-            Limb, NscComposite, RoboSimian, RoboSimianError, MOTORS,
+            default_contact_material, ActuationMode, DriverCallback, JointKind, Limb, NscComposite,
+            RoboSimian, RoboSimianError, MOTORS,
         },
         Phase, RobotActuation,
     },
@@ -498,16 +498,11 @@ fn contact_materials_match_the_cpp_override() {
         assert_eq!(&actual[..], &row[4..], "pair {} {}", row[2], row[3]);
         assert_eq!(changed, c != composite());
     }
-    let nsc = default_contact_material(ContactMethod::Nsc);
-    assert_eq!(
-        [f64::from(nsc.friction), f64::from(nsc.restitution)],
-        rows(6., 8.)[0][2..]
-    );
-    assert!(nsc.smc.is_none());
-    let smc = default_contact_material(ContactMethod::Smc);
-    let mut values = vec![f64::from(smc.friction), f64::from(smc.restitution)];
-    values.extend(smc.smc.unwrap().map(f64::from));
-    assert_eq!(values, rows(6., 9.)[0][2..]);
+    // One ChContactMaterialData: NSC reads the friction and restitution, SMC all eight.
+    let m = default_contact_material();
+    let all = [m.mu, m.cr, m.young, m.poisson, m.kn, m.gn, m.kt, m.gt].map(f64::from);
+    assert_eq!(all[..2], rows(6., 8.)[0][2..]);
+    assert_eq!(all[..], rows(6., 9.)[0][2..]);
     assert!(!robot.set_friction_coefficients(-0.1, 0.5));
     assert!(!robot.set_friction_coefficients(0.5, f32::NAN));
     let mut c = composite();

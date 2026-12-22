@@ -440,36 +440,20 @@ impl Default for MotorFrames {
     }
 }
 
-/// Contact method of `ChContactMethod`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ContactMethod {
-    /// Non-smooth contact.
-    Nsc,
-    /// Smooth (penalty) contact.
-    Smc,
-}
+pub use crate::mbs_yaml::utils::ContactMaterial;
 
-/// Contact material of `DefaultContactMaterial`, in the single precision
-/// of the C++ fields. All five materials of the robot (chassis, sled,
-/// wheels, links and the unused direct-drive wheels) take these values.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ContactMaterial {
-    /// Coefficient of friction, 0.8.
-    pub friction: f32,
-    /// Coefficient of restitution, 0.
-    pub restitution: f32,
-    /// SMC only: Young's modulus 2e7 Pa, Poisson ratio 0.3, normal
-    /// stiffness 2e5 N/m and damping 40 N s/m, tangential stiffness 2e5 N/m
-    /// and damping 20 N s/m.
-    pub smc: Option<[f32; 6]>,
-}
-
-/// `DefaultContactMaterial(contact_method)`.
-pub fn default_contact_material(method: ContactMethod) -> ContactMaterial {
+/// `DefaultContactMaterial`, as `ChContactMaterialData` in the single
+/// precision of the C++ fields: friction 0.8, restitution 0, Young's
+/// modulus 2e7 Pa, Poisson ratio 0.3, normal stiffness 2e5 N/m and damping
+/// 40 N s/m, tangential stiffness 2e5 N/m and damping 20 N s/m. All five
+/// materials of the robot (chassis, sled, wheels, links and the unused
+/// direct-drive wheels) take these values. An NSC system
+/// (`ChContactMaterialNSC`) uses the friction and the restitution, an SMC
+/// system (`ChContactMaterialSMC`) all eight.
+pub fn default_contact_material() -> ContactMaterial {
     ContactMaterial {
-        friction: 0.8,
-        restitution: 0.,
-        smc: (method == ContactMethod::Smc).then_some([2e7, 0.3, 2e5, 40., 2e5, 20.]),
+        cr: 0.,
+        ..ContactMaterial::default()
     }
 }
 
