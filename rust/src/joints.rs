@@ -883,7 +883,25 @@ pub(crate) fn project_stiff(
     let frame = stiffness
         .filter(|_| contacts.is_none() && !coupled)
         .and_then(|stiffness| {
-            implicit::Frame::apply(stiffness, &mut inv, &mut free, &mut constraints)
+            // Velocity at the start of the step in the variables of `free`, for the antisymmetric part of the stiffness.
+            let start: Vec<f64> = bodies
+                .iter()
+                .zip(previous)
+                .flat_map(|(body, old)| {
+                    let w = old
+                        .frame()
+                        .rotation
+                        .conjugate()
+                        .rotate(old.angular_velocity);
+                    let v = old.velocity;
+                    if body.fixed {
+                        [0.; 6]
+                    } else {
+                        [v.x, v.y, v.z, w.x, w.y, w.z]
+                    }
+                })
+                .collect();
+            implicit::Frame::apply(stiffness, &mut inv, &mut free, &start, &mut constraints)
         });
     let (mut velocity, stats) = if solver == Solver::Apgd {
         let result = settings

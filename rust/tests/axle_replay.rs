@@ -982,8 +982,10 @@ const UNSOLVED: [&str; 2] = [
 /// Euler step adds dt R + dt^2 K to the mass matrix). Rust treated them as explicit forces: with the stiff bushings of this data
 /// file the speeds grew by a factor of 40 per step and the projection failed at step 5. With the implicit terms the first step
 /// agrees with Chrono inside the family bounds (the replay stops there, see [steps_of]) and the 160 steps of the four load
-/// phases complete without a constraint failure. After step 1 the two codes drift apart (spindle 1e-5 m at step 40): the
-/// cause is not known.
+/// phases complete without a constraint failure. After step 1 the two codes drift apart (spindle 1.4e-5 m at step 50, spring
+/// force 3 N): the stiffness of a bushing is not symmetric from step 2 on (2e-3 to 4e-3 of its norm) and Rust factors only the
+/// symmetric part, with the rest at the velocity of the start of the step. That brought the velocity gap from 4.6e-3 to 4.4e-4
+/// m/s and the rotation gap from 6e-5 to 1e-5 rad, but not the position gap, whose cause is not known.
 #[test]
 fn bushed_wishbone_follows_chrono_in_the_first_step() {
     replay_cases(

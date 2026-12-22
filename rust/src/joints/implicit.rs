@@ -2,7 +2,10 @@
 //! ChLoadBodyBodyBushing*: the velocity after the step solves `(M + dt R + dt² K) v = M v0 + dt f` under the constraints, with
 //! `R = -dQ/dv` and `K = -dQ/dx` of the load. The projection solvers keep a diagonal inverse mass. With `H = L Lᵀ` the change of
 //! variables `y = Lᵀ v` turns the system matrix into the identity, the free velocity into `L⁻¹ M v_free` and every constraint row
-//! `J` into `J L⁻ᵀ`, so the same solvers handle the coupled block. The multipliers are the same in both variables.
+//! `J` into `J L⁻ᵀ`, so the same solvers handle the coupled block. The multipliers are the same in both variables. The matrix of a bushing
+//! is not symmetric: the factorization takes its symmetric part and the antisymmetric part acts on the velocity of the start of
+//! the step (one pass). The terms apply only to steps without NSC contact and to blocks of at most 192 degrees of freedom; other
+//! steps keep the bushing as an explicit force.
 use crate::{dense::Cholesky, solver::Constraint};
 use std::collections::BTreeMap;
 
@@ -48,6 +51,7 @@ impl Frame {
         stiffness: &Stiffness,
         inverse: &mut [f64],
         free: &mut [f64],
+        start: &[f64],
         constraints: &mut [Constraint],
     ) -> Option<Self> {
         let mut dofs: Vec<usize> = stiffness
@@ -67,16 +71,33 @@ impl Frame {
             return None;
         }
         let mut matrix = vec![0.; n * n];
+        let mut skew = vec![0.; n * n];
         for (&(i, j), &value) in &stiffness.entries {
             let (i, j) = (slot(i)?, slot(j)?);
             matrix[i * n + j] += 0.5 * value;
             matrix[j * n + i] += 0.5 * value;
+            skew[i * n + j] += 0.5 * value;
+            skew[j * n + i] -= 0.5 * value;
         }
         for (i, m) in mass.iter().enumerate() {
             matrix[i * n + i] += m;
         }
         let factor = Cholesky::new(&matrix).ok()?;
-        let rhs: Vec<f64> = dofs.iter().zip(&mass).map(|(&d, m)| m * free[d]).collect();
+        // Chrono solves the full matrix. The factorization takes its symmetric part, and the antisymmetric part acts on the
+        // velocity of the start of the step, which the new velocity differs from by one step of acceleration.
+        let rhs: Vec<f64> = dofs
+            .iter()
+            .enumerate()
+            .zip(&mass)
+            .map(|((i, &d), m)| {
+                let lag: f64 = dofs
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &e)| skew[i * n + j] * start.get(e).copied().unwrap_or(0.))
+                    .sum();
+                m * free[d] - lag
+            })
+            .collect();
         let y = forward(factor.lower(), &rhs);
         if !y.iter().all(|v| v.is_finite()) {
             return None;
