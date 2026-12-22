@@ -341,6 +341,13 @@ impl Joint {
         } else {
             first.position * 0.5 + second.position * 0.5
         };
+        Self::weld_at(a, b, point, bodies)
+    }
+
+    /// ChLinkLockLock at a world point: [Self::weld] with the constraint
+    /// anchored at `point` instead of the bodies' midpoint.
+    pub fn weld_at(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
         let relative = first.frame().rotation.conjugate() * second.frame().rotation;
         Self::anchored(a, b, point, bodies, Rotation::Locked(relative))
     }

@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+TranslationalIdler(filename)	36	rust/src/driveline/track/idler.rs Idler::from_json	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Reads the file text. File input is the caller's job.
+TranslationalIdler(document)	37	rust/src/driveline/track/idler.rs Idler::from_json	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Reads the carrier and tensioner sections. The idler wheel file name is not read.
+~TranslationalIdler()	38	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetCarrierMass()	40	rust/src/driveline/track/idler.rs Idler::carrier_mass	trackIdler().carrierMass	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierInertia()	41	rust/src/driveline/track/idler.rs Idler::carrier_inertia	trackIdler().carrierInertia	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierVisRadius()	42	rust/src/driveline/track/idler.rs Idler::carrier_vis_radius	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetPrismaticPitchAngle()	44	rust/src/driveline/track/idler.rs Idler::pitch_angle	trackIdler().pitchAngle	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetTensionerForceCallback()	46	rust/src/driveline/track/idler.rs Idler::tension	trackIdlerTension()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — A spring coefficient and damping coefficient, or spring and damper curve data, with the preload.
+GetTensionerFreeLength()	49	rust/src/driveline/track/idler.rs Tensioner::Spring	trackIdler().tensioner.freeLength	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetLocation()	52	rust/src/driveline/track/idler.rs Idler::carrier_pose	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The hardpoints from the JSON description.
+Create()	54	rust/src/driveline/track/idler.rs Idler::from_json	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Rejects wrong templates, missing sections, nonpositive mass, mixed spring forms and negative free length.

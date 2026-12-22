@@ -1,0 +1,51 @@
+name	line	rust	js	evidence
+~ChDirectSolverLS()	79	missing — Rust frees the factorization with its owner.	missing	missing — Rust frees the factorization with its owner.
+LockSparsityPattern(bool val)	84	rust/src/linear/lu/direct.rs DirectSolver::analyze	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The pattern is analyzed once from the coordinate writes and reused by factor.
+UseSparsityPatternLearner(bool val)	88	rust/src/linear/lu/direct.rs DirectSolver::analyze	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The pattern is learned from the writes of one assembly.
+ForceSparsityPatternUpdate()	93	missing — A new analysis with DirectSolver::analyze replaces the pattern.	missing	missing — A new analysis with DirectSolver::analyze replaces the pattern.
+SetSparsityEstimate(double sparsity)	97	missing — No estimate is needed; max_entries bounds the stored LU entries.	missing	missing — No estimate is needed; max_entries bounds the stored LU entries.
+SetMatrixSymmetryType(MatrixSymmetryType symmetry)	100	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The symmetric_lower option stores the lower triangle and mirrors it.
+UsePermutationVector(bool val)	104	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The caller passes the permutation; Chrono asks Eigen for one.
+LeverageRhsSparsity(bool val)	108	missing — The substitutions do not use the sparsity of the right-hand side.	missing	missing — The substitutions do not use the sparsity of the right-hand side.
+EnableNullPivotDetection(bool val, double threshold = 0)	112	rust/src/linear/lu/direct.rs DirectSolver::factor	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — FactorReport counts null pivots.
+ResetTimers()	115	missing — The portable solver has no timers.	missing	missing — The portable solver has no timers.
+GetTimeSolve_Assembly()	118	missing — The portable solver has no timers.	missing	missing — The portable solver has no timers.
+GetTimeSolve_SolverCall()	121	missing — The portable solver has no timers.	missing	missing — The portable solver has no timers.
+GetTimeSetup_Assembly()	124	missing — The portable solver has no timers.	missing	missing — The portable solver has no timers.
+GetTimeSetup_SolverCall()	127	missing — The portable solver has no timers.	missing	missing — The portable solver has no timers.
+GetNumSetupCalls()	130	missing — The portable solver does not count calls.	missing	missing — The portable solver does not count calls.
+GetNumSolveCalls()	133	missing — The portable solver does not count calls.	missing	missing — The portable solver does not count calls.
+GetMatrix()	136	missing — DirectSolver::factor takes the values of the assembly; it keeps no public matrix.	missing	missing — DirectSolver::factor takes the values of the assembly; it keeps no public matrix.
+A()	139	missing — DirectSolver::factor takes the values of the assembly; it keeps no public matrix.	missing	missing — DirectSolver::factor takes the values of the assembly; it keeps no public matrix.
+x()	142	rust/src/linear/lu/direct.rs DirectSolver::solve	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The solution is the returned DirectSolution.
+b()	145	rust/src/linear/lu/direct.rs DirectSolver::solve	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The right-hand side is an argument.
+Setup(ChSystemDescriptor& sysd, bool analyze)	153	rust/src/linear/lu/direct.rs DirectSolver::analyze + DirectSolver::factor	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — No system descriptor: the caller supplies the writes and values.
+Solve(ChSystemDescriptor& sysd)	158	rust/src/linear/lu/direct.rs DirectSolver::solve	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs
+SetupCurrent(bool analyze = true)	167	rust/src/linear/lu/direct.rs DirectSolver::factor	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs
+SolveCurrent()	175	rust/src/linear/lu/direct.rs DirectSolver::solve	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs
+ArchiveOut(ChArchiveOut& archive_out)	178	missing — The solver has no archive.	missing	missing — The solver has no archive.
+ArchiveIn(ChArchiveIn& archive_in)	181	missing — The solver has no archive.	missing	missing — The solver has no archive.
+ComputationInfoString(Eigen::ComputationInfo info)	184	missing — Failures are LinearError values.	missing	missing — Failures are LinearError values.
+ChDirectSolverLS()	187	rust/src/linear/lu/direct.rs DirectSolver::analyze	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs
+IsIterative()	189	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
+IsDirect()	190	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
+AsDirect()	191	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
+FactorizeMatrix(bool analze)	197	rust/src/linear/lu/direct.rs DirectSolver::factor	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs
+SolveSystem()	201	rust/src/linear/lu/direct.rs DirectSolver::solve	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs
+PrintErrorMessage()	205	missing — Failures are LinearError values.	missing	missing — Failures are LinearError values.
+SolveRequiresMatrix()	209	missing — The portable solver does not take a system descriptor.	missing	missing — The portable solver does not take a system descriptor.
+RecordAnalysis(bool success)	239	missing — The portable solver does not record analyses.	missing	missing — The portable solver does not record analyses.
+WriteMatrix(const std::string& filename, const ChSparseMatrix& M)	241	missing — The portable solver writes no files.	missing	missing — The portable solver writes no files.
+WriteVector(const std::string& filename, const ChVectorDynamic<double>& v)	242	missing — The portable solver writes no files.	missing	missing — The portable solver writes no files.
+ChSolverSparseLU()	253	rust/src/linear/lu/direct.rs DirectSolver::analyze	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — Portable partial-pivot LU in place of Eigen's SparseLU.
+~ChSolverSparseLU()	254	missing — Rust frees the factorization with its owner.	missing	missing — Rust frees the factorization with its owner.
+GetType()	255	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
+FactorizeMatrix(bool analyze) override	259	rust/src/linear/lu.rs SparseLu + rust/src/linear/lu/direct.rs DirectSolver::factor	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs + rust/tests/sparse_lu.rs
+SolveSystem() override	263	rust/src/linear/lu/direct.rs DirectSolver::solve	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs + rust/tests/sparse_lu.rs
+PrintErrorMessage() override	267	missing — Failures are LinearError values.	missing	missing — Failures are LinearError values.
+ChSolverSparseQR()	278	rust/src/linear/qr.rs LeastSquares::factor_qr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs
+~ChSolverSparseQR()	279	missing — Rust frees the factorization with its owner.	missing	missing — Rust frees the factorization with its owner.
+GetType()	280	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
+FactorizeMatrix(bool analyze) override	284	rust/src/linear/qr.rs LeastSquares::factor_qr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs
+SolveSystem() override	288	rust/src/linear/qr.rs SparseQr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs
+PrintErrorMessage() override	292	missing — Failures are LinearError values.	missing	missing — Failures are LinearError values.

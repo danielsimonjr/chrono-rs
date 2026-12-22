@@ -24,6 +24,8 @@ cargo doc --no-deps
 
 The Wasm checks run the runtime smoke test and the JavaScript suites against the module in the specified package. This works with a custom `CARGO_TARGET_DIR`. To run one suite, pass that module directly, for example `node rust/tests/scm_bulldozing.mjs dist-runtime/chrono_rs.wasm`.
 
+`rust/tests/boundary_fuzz.mjs` calls every export of the module with hostile arguments (NaN, infinities, `-0`, negative and huge integers, indices past the end, empty and very long text) after a valid scene exists. It reports a trap, a call that does not return, memory growth above a limit, a body state that becomes non-finite, and a call that reports a rejection but changes the checkpointed state. Each report names the seed and the smallest call list that reproduces it. A debug build keeps the function names, so the first frames name the Rust function. The default run uses fixed seeds and ends in under 60 seconds, and `check-wasm.sh` runs it with the other suites. For a deeper local run, use `--sweep 1490` (every export, every parameter, every hostile value), `--creators` (each `create*` function of `chrono.mjs` that works with only the module is a scene), `--scenes tests` (the end state of each test script is the scene; use a release module, the debug module is too slow) and `--grow-tests rust/tests` (each test runs again with `memory.grow` after every Wasm call, which detaches the views of `memory.buffer` that a wrapper keeps across a call). `--repro seed:iteration:mode` replays one iteration with a trace.
+
 The build embeds the original palette CSV files in `data/colormaps` and HMMWV component files in `data/vehicle/hmmwv`. Native tests read the cube, beam, plate, torus, tire, terrain and vehicle path fixtures under `data`. Keep the repository layout when building from source.
 
 ## Browser viewer
@@ -151,7 +153,7 @@ const load = smooth.contactLoad(slider); // force [-1.375, 0, 66.5] N
 
 ### Non-smooth rigid contact
 
-The default contact model uses springs and dampers. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
+The default contact model uses springs and dampers (10,000 N/m, 10 N s/m, no friction). It is not the default of ChSystemNSC or ChSystemSMC. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
 
 ```js
 world.setNsc({
@@ -160,7 +162,7 @@ world.setNsc({
 });
 ```
 
-- `setNsc()` uses the defaults above. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
+- `setNsc()` uses the defaults above. They are a choice of this port. Chrono materials start with friction 0.6 and restitution 0.4, Chrono corrects the whole gap in one step (`recovery: 1`), and the minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source. Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
 - These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a closing speed above the bounce threshold activates restitution. Recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance. The solver uses the larger of the bounce speed and the capped recovery speed. All speeds are in m/s.
 - Each active contact adds a normal impulse and two tangential components. Without cohesion the solver limits their combined tangential magnitude to the friction coefficient times the normal impulse. The default `"psor"` and `"bb"` modes both use projected Gauss–Seidel for steps with active NSC contacts. They use their respective joint solvers on other steps. The projected Gauss–Seidel solver targets a maximum projected velocity residual of 1e-9 and accepts up to 1e-7 after 4,096 sweeps. Larger residuals fail the step without committing changes.
 - Collision detection checks overlap at the beginning of a step. With zero envelopes the default solver requires overlap. Coupled NSC (`bb-contact`, `pjacobi`, `chrono-psor` and `apgd`) accepts exact sphere tangency against spheres, boxes and triangle meshes. Choose small steps to avoid missing fast impacts. Deep stacks and redundant constraints can converge slowly.
@@ -780,6 +782,7 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 - With smooth contact (SMC), `world.setMeshContactMode("scalar")` also tracks contact points between rigid primitives across steps. Both primitives need positive margins for scalar contact. Spheres and capsules use their radii. Boxes and cylinders use their configured rounding margins. A sharp box or cylinder keeps the analytical contact calculation. SMC ignores NSC envelopes and reports only penetrating points, including points that carry zero load during separation.
 - For coupled NSC, use `world.setMeshContactMode("scalar")` with `world.setJointSolver("bb-contact")` to track contact order across mesh bodies. The global tree requires at least two colliders drawn from nonempty meshes, spheres, capsules, boxes and cylinders. Bodies without collision geometry, such as joint anchors, do not occupy tree leaves. Older readers cannot load the new `MT04` tree records for scenes containing those bodies. A [mesh with one box or cylinder](PARITY.md#a-box-and-cylinder-sharing-one-mesh) keeps its tree when another collider joins. Older readers reject checkpoints with these two-body tree records. Earlier versions also reject primitive-only tree checkpoints. For the [rolling and sliding sphere replay](PARITY.md#sustained-mixed-friction), set `world.setMeshBoxMargin(floor, 0.01)` and keep both envelopes at zero. The tree supports [all pairings of boxes, cylinders, spheres and capsules](PARITY.md#direct-contacts-with-spheres-and-capsules). Collision masks control which pairs can make contact. The [rounded stack tests](PARITY.md#rounded-stacks-on-a-four-face-floor) compare free motion and simultaneous contacts against C++ over 3,584 steps. The tree also supports a single mesh with [one sphere or capsule](PARITY.md#moving-mesh-with-a-sphere-and-a-capsule). Older readers cannot load the mixed tree records. Meshes with a zero collision mask still influence tree order without producing contacts. Older readers reject tree records containing those meshes. A fixed-only scene also preserves the tree for later insertions. Fixed compound meshes retain child manifolds without producing solver hits. Older readers that require a mover cannot load fixed-only tree records or dispatcher entries for two fixed meshes. Meshes can have different face counts. Two faces meeting at a seam may each report the same corner. Combining those contacts or grouping them by body pair changes the solver rows. In eight [four-face floor replays](PARITY.md#stack-impacts-on-a-four-face-floor), native Rust and Wasm match all 15,790 ordered C++ contacts and all 8,192 iteration counts. Other mixed scenes use approximate global order.
 - Use `world.setMeshContactMode("scalar")` or `system.mesh_contact_mode = MeshContactMode::Scalar` to reproduce scalar Bullet contacts between a mesh and spheres, capsules, boxes or cylinders. Each step generates and refreshes at most one candidate per triangle, then passes the reported contacts to the active solver. For a new contact on a multi-face mesh, the primitive and triangle bounds must overlap in both mesh and world coordinates. The two faces of a two-triangle mesh are visited in reverse insertion order. For larger meshes, the local bounding-volume tree determines the initial order. Single precision can change whether a near-tangent contact survives. Single triangles follow body order and compound triangles dispatch mesh first. For spheres and capsules, scalar mode includes the collision envelope in the radius and uses Bullet’s single-precision contact refresh. The default `auto` mode retains the analytical distance tests. Each visited triangle replaces its previous contact. A triangle skipped by the local tree can keep a contact while its world bounds still overlap the primitive. Steps and checkpoints preserve [the order of overlapping triangles](PARITY.md#scalar-boxes-and-cylinders-on-a-four-face-fan), including empty slots. Older readers cannot load checkpoints with the new `PC01` section.
+- To reproduce the motion of a Chrono NSC scene with the Bullet collision system, set the scalar mode, a coupled solver (`chrono-psor`, `apgd`, `pjacobi` or `bb-contact`), the collision envelope `0.03` and the rounding margin `0.01` on every box and cylinder (`setCollisionEnvelope`, `setMeshBoxMargin`, `setMeshCylinderMargin`). Bullet reports one witness per pair and keeps up to four in a persistent manifold. On a tire-sized cylinder on a box floor this setting equals the compiled C++ contacts to 2e-16 on 30 static poses ([cylinder-floor](PARITY.md#reference-replays)) and follows the C++ drop of a tilted cylinder, including its topple, to 6e-3 until step 1000 ([cylinder-drop](PARITY.md#reference-replays)). The default `auto` mode with the default solver reports one witness per corner of the contact patch (two at the rim of a cylinder on its side, up to four on a flat face). Its rest heights equal the C++ values (0.467009 against 0.467000 m for the cylinder, 0.474899 against 0.474900 m for a 12-sided prism wheel), but with an envelope and `chrono-psor` it widens a cylinder by the envelope at the rim and a 0.3 rad tilted cylinder then does not topple as the C++ cylinder does.
 - For smooth contact with Chrono’s independent triangle children, use `world.setMeshContactMode("per-triangle")`. Each penetrating triangle contributes a force with a reported effective radius of 0.1 m. The SMC radius override still takes precedence for forces. A sphere centered over a shared edge can receive two forces. Use `patch` to merge shared supports. Only NSC admits contacts at zero or positive gaps.
 - Against a primitive, both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. By default a box or cylinder can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. The mesh witness is offset from the triangle by any applicable physical sweep.
 - For spheres, `sweepRadius` offsets both sides of the mesh and rounds the perimeter. Patch mode merges shared witnesses and uses the sphere radius as the effective radius. Per-triangle mode tests each triangle independently, includes exact tangency under NSC, and uses Chrono’s default effective radius of 0.1 m. A square split into two triangles can give two contacts on the diagonal in that mode. With overlapping triangle and sphere bounds, per-triangle NSC can also admit oblique contacts beyond the nominal detection range. Bullet’s extra distance is 30% of the smaller of the mesh sweep plus its envelope and the sphere radius plus its envelope.
@@ -1274,6 +1277,103 @@ The final boundary is excluded. At the end of the sequence, joint
 displacements return to zero and tool motion returns to its first pose.
 See the [reference comparisons](PARITY.md#industrial-robot-comparisons).
 
+### Robot actuation
+
+`createRobotActuation` follows `ChRobotActuation`. It drives the motors of a
+robot from text tables. Each table line holds a time in seconds and one value
+per motor.
+
+```js
+import { createRobotActuation } from "./chrono.mjs";
+
+const driver = await createRobotActuation(source, {
+    motors: 3, start, cycle, stop, repeat: true, offsets: [0.5, 0.75],
+});
+for (let t = 0; t <= 8; t += 1 / 16) {
+    const { phase, change, actuation } = driver.update(t);
+    if (change) console.log(t, change.from, "to", change.to);
+}
+```
+
+- The phases are `pose`, `hold`, `start`, `cycle` and `stop`. `pose` scales the
+  first table line by a logistic function. `hold` keeps that line.
+  `start` and `cycle` interpolate linearly. `stop` keeps the last interval.
+- `cycle` is required. `start` and `stop` are optional. A table must have two
+  lines or more, the same number of values on each line, finite numbers and
+  increasing times. The constructor rejects other tables.
+- `offsets` is `[pose, hold]` in seconds. The default is `[1, 1]`.
+- `repeat: true` restarts the cycle table at its end. `change` then has
+  `from` and `to` equal to `cycle`.
+- `setDrivingMode(true)` and `setActuation(values)` replace the table values
+  with external actuations. `setPhase(name)` forces a phase.
+- A table that ends in a newline ends the stream one read later than a table
+  without one. The driver reproduces this effect.
+
+Native Rust provides `robot::RobotActuation`. See the
+[reference comparison](PARITY.md#reference-replays) `robot-actuation`.
+
+### Turtlebot
+
+`createTurtlebot` builds the Turtlebot 2 of `TurtleBot`: 26 bodies, 40 links
+and two wheel speed motors. The mass, center of mass and inertia of each body
+come from its OBJ mesh at the part density.
+
+```js
+import { createTurtlebot } from "./chrono.mjs";
+
+const robot = await createTurtlebot(source, { chassis, activeWheel, passiveWheel, rodShort, rodLong, plate1, plate2, plate3 },
+    { position: [0, 0, 0.05], gravity: -9.81 });
+robot.setMotorSpeed(-Math.PI, "left");
+const state = robot.step(1 / 512);
+console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
+```
+
+- Each mesh option holds the text of a file in `data/robot/turtlebot`.
+- `parts()` lists the bodies in C++ order with the mass, reference frame,
+  center of mass and world inertia. `links()` lists the 40 links with their
+  world frames.
+- `step(dt)` advances the robot with a PSOR solver and returns the wheel and
+  chassis motion. The replay against the C++ covers the assembly. The stepped
+  motion keeps a small difference from the C++, listed in the
+  [inventory](PARITY.md#simulation-modules-and-models).
+- Collision shapes are not modeled.
+
+Native Rust provides `robot::turtlebot::Turtlebot`.
+
+### Copter
+
+`createCopter` builds a multirotor of `Copter<nop>`: a chassis and one
+propeller body per rotor on speed motors. The default model is `Little_Hexy`
+with six propellers. A custom model gives the chassis mass and inertia, the
+propeller data and the propeller positions.
+
+```js
+import { createCopter } from "./chrono.mjs";
+
+const hexy = await createCopter(source, {
+    position: [0, 0, 3], drag: { coefficient: 0.5, surface: 0.4 },
+    air: { initialAltitude: 100, groundTemperature: 290, temperature: 290 },
+});
+hexy.controlIncremental([0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
+const state = hexy.step(1 / 256);
+console.log(state.thrusts, state.altitude, state.chassis.position);
+```
+
+- `controlIncremental(values)` adds to the fraction of the maximum speed of
+  each propeller and `controlAbsolute(values)` sets it. Both clamp to [-1, 1]
+  and reject a wrong length or a non-finite value.
+- `step(dt)` sets the thrust `Ct rho rps^2 Dp^4`, the back torque
+  `Cp rho rps^2 Dp^5 / 2 pi` and the drag from the current speeds, and then
+  advances the copter. A load acts from the next step, as a force object of the
+  C++ does. `laws({ speeds, velocity, position })` evaluates the same laws for
+  given motor speeds without a step.
+- The air density stays at 1.225 kg/m^3 as in the C++. Temperature and
+  pressure follow the altitude.
+- The replay against the C++ covers the assembly and the laws. The stepped
+  motion is listed in the [inventory](PARITY.md#simulation-modules-and-models).
+
+Native Rust provides `robot::copter::Copter`.
+
 ### URDF robot kinematics and dynamics
 
 Run `node robot.mjs > robot.csv` in the package to exercise the 47 links and 32 moving joints of RoboSimian. The example prescribes an eight-second motion and checks the velocities of all four limb tips against centered differences of their world poses. It also checks the total mass, center of mass and central inertia at the home pose.
@@ -1746,6 +1846,65 @@ C++ MINRES limit from 200 to 2,000 and tightened its tolerance to 10⁻¹³.
 The previous limit left about 5.5 × 10⁻⁶ m difference from sparse LU.
 With the tighter solve the largest node position error was below
 5 × 10⁻¹² m. A C++ sparse QR solve independently confirmed the motion.
+
+### Modal problems and rigid-body modes
+
+`createModalEigen(source)` returns `rigidBodyModes(system)` and
+`modalProblem(system, options)`. A system holds `size`, `constraints`
+and the triplet lists `mass`, `stiffness`, `damping` and `jacobian`.
+Units are SI. Frequencies are in rad/s.
+
+`rigidBodyModes` finds the motions without elastic force, as
+`ChRigidBodyModes` does. It uses block subspace iteration with the same
+start vectors as `std::mt19937`. The result has the count, the lowest
+frequencies, the rounding error and the modes. Compare modes as subspaces.
+
+`modalProblem` scales the coordinates to unit mass and the constraints
+to unit rows, as `ChModalProblem` does. It returns the scale factors,
+a shifted constrained solution and the multipliers of a mode. Multipliers
+of redundant constraints are not unique. Compare the constraint force.
+
+### Undamped modes by Krylov-Schur
+
+`modal.undampedModes(system, options)` solves `(K + λ M) u + Cqᵀ μ = 0`
+with `Cq u = 0` and `λ = -w²`, as `ChGeneralizedEigenSolverKrylovSchur`
+does. `options.requests` lists `[count, frequency]` pairs. Each request
+returns the modes with eigenvalues closest to `-frequency²`, rigid-body
+modes included. Overlapping requests return each mode once.
+
+The result holds eigenvalues and vectors as `[re, im]` pairs, by
+increasing `|λ|`. A vector holds the positions, then the multipliers
+unless `positionsOnly` is set. The solver rejects a mode that does not
+satisfy the equations of the system.
+
+The iteration uses the start vectors and restarts of Chrono, but
+rounding differs. Compare eigenvalues, residuals and subspaces. Do not
+compare signs, phases or the basis of a repeated eigenvalue.
+
+### Undamped modes by the Lanczos method
+
+`modal.lanczosModes(system, options)` takes the arguments and returns the
+result of `undampedModes`, for symmetric mass and stiffness matrices, as
+`ChGeneralizedEigenSolverLanczos::SolveUndamped` does. The eigenvalues are
+real and the vectors real, orthonormal in the mass matrix. Chrono relies on
+Spectra for the iteration; here a thick-restart Lanczos method with full
+reorthogonalization replaces it, so compare eigenvalues, residuals and
+subspaces, not iterates.
+
+### Damped modes by Krylov-Schur
+
+`modal.dampedModes(system, options)` solves
+`(λ² M + λ R + K) u + Cqᵀ μ = 0` with `Cq u = 0`, as
+`ChGeneralizedEigenSolverKrylovSchur::SolveQuadratic` does. The system
+holds `mass`, `damping`, `stiffness` and `jacobian` triplets, and the
+options are those of `undampedModes`. An undamped mode with angular
+frequency `w` has eigenvalue `i w`.
+
+The result lists the eigenvalues with non-negative imaginary part by
+increasing magnitude, with the natural frequency `|λ| / 2π`, the damped
+frequency `Im λ / 2π` (Hz) and the damping ratio `-Re λ / |λ|` of each
+mode. A vector holds the positions or, unless `positionsOnly` is set,
+the state `[u; λ u; μ]`, normalized.
 
 ### Shaft solver sweeps
 
@@ -3434,6 +3593,95 @@ Each shoe joins two consecutive `pins`. Check `missingDistance` and
 and optional guide contacts. Each record includes the normal and both
 world witnesses. Positive signed gaps within the roller envelopes can
 appear. These queries leave the simulation unchanged.
+
+### Double-pin sprocket profile and contacts
+
+`driveline::track::DoublePinSprocket::M113` holds the seven numbers of a
+ChSprocketDoublePin gear: teeth, addendum radius, arc radius, arc center
+height, arc center offset, assembly radius and lateral backlash.
+`profile()` returns seven pieces per tooth as `line_path::Piece` values.
+`contacts(&shoe, gear, &bodies, lateral)` returns the candidates of
+SprocketDoublePinContactCB for one `DoublePinShoe`: the front and rear cap
+of each connector shape against the two concave arcs, the two flanks and
+the seat, then the guide pin. A one-connector shoe tests its single body
+twice, with the shapes offset by half the shoe width.
+
+In JavaScript call `world.doublePinSprocketProfile("m113")` and
+`world.doublePinSprocketContacts("m113", "m113", gear, { shoe,
+connectorLeft, connectorRight }, lateral = true)`. Pass an object with the
+same fields as the Rust types to describe another gear or shoe. Each hit
+names its `feature`.
+
+The compiled C++ never reports the right concave arc, because its call
+passes the arc center as an end point. The Rust query reports that arc
+and tags it `arcRight`. Remove those hits to obtain the compiled behavior.
+A cap center that lies exactly on a flank or seat segment divides by zero in
+Chrono, and the query returns nothing for it.
+
+### Double-pin track geometry
+
+Use `driveline::track::DoublePinSpec::m113(true).assemble()` for the left
+M113 double-pin chain and `false` for the right. In JavaScript call
+`world.doublePinTrack("left")` or `world.doublePinTrack("right")`, or pass
+an object with `count`, `topology`, `teeth`, `sprocketRadius`, `idlerRadius`,
+`wheelRadius`, `shoeLength`, `connectorLength`, `width`, `height`,
+`sprocket`, `idler` and `roadWheels`. Each shoe has the poses of its shoe
+body and connector bodies. A one-connector shoe places its single connector
+midway between the two connector locations. Each shoe also reports the four
+pin locations that Chrono's `Connect` joins. Check `missingDistance` and
+`closureError` before connecting the last shoe of a custom assembly.
+`world.doublePinJoints(topology, bushings, index)` returns the joint kinds.
+Without bushing data, the first one-connector shoe uses a spherical joint
+and a universal joint.
+
+Chrono lays a clockwise chain, with the idler ahead of the sprocket, by the
+same code. Its source says that case needs fixes, and the Rust layout
+reproduces it as compiled. Chrono also writes past its shoe list when fewer
+than one plus half the teeth of shoes exist, and the Rust call returns
+nothing for that count.
+
+### Track damper suspensions
+
+`driveline::track::DamperSuspension::from_json` reads a Chrono
+RotationalDamperSuspension or TranslationalDamperSuspension file: the trailing
+arm, the torsional spring with its free angle, preload and constant or curve
+data, and the shock as a rotational damper or a translational damper between
+two points. `arm_pose(chassis, location)` places the arm. Its x axis runs
+from the chassis pin to the wheel pin, and the joint frame has z along the
+suspension Y axis. `loads(angle, angle_rate, shock_rate)` returns the spring
+torque, including the optional spring damper of the translational type, and
+the shock torque or force.
+
+In JavaScript call `world.trackDamperSuspension(json, chassisPose, location)`
+and `world.trackDamperLoads(json, angle, angleRate, shockRate)`. A curve holds
+its end values outside its range. An arm of zero length, or along the suspension
+Y axis, has no direction, and the call fails where Chrono substitutes the X axis.
+The arm and joint are not solved here, so the carrier angle is an input.
+
+### Track idlers and wheels
+
+`driveline::track::Idler::from_json` reads a Chrono DistanceIdler or
+TranslationalIdler file. `carrier_pose(chassis, location)` places the carrier,
+the wheel centre, the joint frame and the two tensioner points. A distance
+idler turns on a revolute pin, and `actuator_distance(initial, t)` ramps the
+linear actuator from its assembled length to the final distance in the ramp
+time. A translational idler slides on a prismatic joint, pitched from the X
+axis, and `tension(length, rate)` gives `preload - k (length - free) - c rate`,
+or the table form. A file mixes a spring coefficient with damper curve data
+only as a pair of coefficients or a pair of tables, as Chrono reads it.
+
+`driveline::track::TrackWheel::from_json` reads a DoubleTrackWheel or
+SingleTrackWheel file. `pose(chassis, location)` returns the wheel frame, the
+joint frame and the contact cylinders in world axes. A single wheel has one
+cylinder of the full width. A double wheel has two cylinders of width
+`(width - gap) / 2` at `+-(width + gap) / 4`. A gap that is not below the
+width is rejected.
+
+In JavaScript call `world.trackIdler(json, chassisPose, location)`,
+`world.trackIdlerTension(json, length, rate)`,
+`world.trackIdlerExtension(json, initial, t)` and
+`world.trackWheel(json, chassisPose, location)`. The joints and the idler
+wheel file name are not solved or read.
 
 ### Wheel and track hub brakes
 
@@ -5154,6 +5402,65 @@ const mesh = hexa.mesh([0, 0, -9.81]);
 - `ChHexahedronFace::ComputeNF` returns the face area as the Jacobian determinant of a rectangle, which is four times the true value for natural coordinates in [-1, 1], so a Chrono pressure load sums to four times the pressure times the area. `face` returns the correct load by default. `face(…, { chrono: true })` and Rust `Jacobian::Chrono` reproduce Chrono.
 - `ancfMaterial` returns the 6 x 6 matrix of `ChMaterialHexaANCF`. `createSpring` wraps `ChElementSpring`. Its geometric stiffness divides by the rest length, as Chrono. Rust refuses a spring whose reference nodes coincide.
 
+### Reissner shell
+
+`createReissnerShell` wraps `ChElementShellReissner4`, the four-node shell with geometrically exact
+kinematics, and the layer materials of `ChMaterialShellReissner`. Each Wasm instance holds one
+element and one mesh. A node is `{position, rotation: [w, x, y, z], velocity, angularVelocity}` with the
+angular velocity in the node frame. Matrices are flat, row-major arrays of 24 degrees of freedom (three
+positions and three rotations about the node axes for each of the nodes A, B, C, D).
+
+```js
+const shell = await createReissnerShell(source);
+const steel = { type: "isotropic", young: 2.1e11, poisson: 0.3, density: 7800, damping: 1e-4 };
+const e = shell.element(nodes, [{ thickness: 0.01, material: steel }]);
+const { forces, stiffness, damping, mass } = e.state(currentNodes); // forces first, then K, R, M of that state
+const h = e.krm(1, 0, 0);                                        // Kfactor K + Rfactor R + Mfactor M
+const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveStatic, step, state
+```
+
+- `Elasticity` has the isotropic, orthotropic (with the isotropic special case) and generic laws. `Material`
+  adds the density and a stiffness-proportional Rayleigh coefficient. Plasticity is not ported.
+- The isotropic law has two branches in Chrono, chosen by `z_inf == -z_sup`. They disagree by a factor 2 on
+  the transverse-shear and drilling stiffness and by the sign of the Poisson coupling of the curvatures. Both
+  are reproduced as compiled. Build layers with a bottom level of `-t/2` carefully: a rounding error flips the branch.
+- Chrono caches the damping stiffness at the first call and, when the damping matrix is read first, uses an
+  uninitialised matrix. Each Rust material owns its damping and caches at the first use of either.
+- Like Chrono, the matrices use the orientations that the last force evaluation left. Call `state` first.
+  The geometric stiffness has blocks that Chrono never fills, so `K` is not symmetric once the element is stressed.
+- `Mesh::solve_static_linear` is one step `K dx = F`, and `Mesh::step_chrono_implicit` is linearized implicit
+  Euler, as the hexahedra. Both solve dense systems with partial pivoting. Rotations advance by right multiplication
+  with the node-frame rotation vector.
+- The enhanced assumed strain of the C++ class is compiled out there and not ported. The shell has no rigid-motion
+  invariance on a warped element: the average rotation comes from the mean of the nodal rotation matrices.
+
+### ANCF shell
+
+`createAncfShell` wraps `ChElementShellANCF_3423`, the four-node layered shell with the position and one
+slope vector at each node (24 coordinates), and the layer material of `ChMaterialShellANCF`. The element
+has assumed natural strain for the thickness and transverse-shear strains, enhanced assumed strain with
+five parameters per layer, structural damping and gravity. The module `ancf_core` holds the Gauss-Legendre
+quadrature, the dense solver and the mesh that the other ANCF elements share.
+
+```js
+const shell = await createAncfShell(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3 };
+const e = shell.element(reference, { lengthX: 0.5, lengthY: 0.3, alpha: 0.01, layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass, eas } = e.state(coordinates, velocities);
+const h = e.krm(1, 0, 0);                                  // Kfactor K + Rfactor R + Mfactor M of that state
+const mesh = shell.mesh([0, 0, -9.81]); // addNode, addElement, setVelocity, solveStatic, step, state
+```
+
+- Strain and stress use the order xx, yy, xy, zz, xz, yz. A layer lists thickness, fibre angle and material from
+  the bottom to the top.
+- Chrono keeps the EAS parameters and their Jacobians between evaluations: the next evaluation starts from
+  them, and `krm` uses the geometry and EAS data of the last `state` call. Call `state` first.
+- Chrono reads `strainD_til(5)` where the zz strain derivative of each column needs `strainD_til(5, ii)`. The
+  port keeps this. It changes results only when the slope vector is not normal to the mid-surface, and then a
+  rigid motion of a damped element gives a small force.
+- `Mesh` solves one linear static step and advances the linearized implicit Euler scheme with dense systems.
+  The generalised gravity force and the applied node forces are included. A fixed node keeps its state.
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
@@ -6017,6 +6324,53 @@ are the midpoint fluid force and the impulse over this step on the moving
 markers. Wall reactions are excluded. Use a stroke in metres and a positive
 frequency in Hz. The defaults from the wave tank demo are 0.25 s, 0.2 m
 and 1 Hz.
+
+### SPH kernels, equations of state and grid helpers
+
+`createSph` gives the pointwise functions of `SphGeneral.cuh` in 64-bit arithmetic. They need no fluid state.
+A GPU port can compare each kernel against them. The functions follow the operation order of the C++ code,
+including its truncated `INVPI`. The reference values come from the real header, compiled on the host.
+
+```js
+import { createSph } from "./chrono.mjs";
+const sph = await createSph(source);
+const w = sph.kernelValue("wendland", 0.04, 0.05);              // W3h, 1/m^3
+const g = sph.kernelGradient("cubic", [0.02, 0, 0], 0.05);      // GradW3h, 1/m^4
+const p = sph.pressure("tait", 1010, { restDensity: 1000, soundSpeed: 10 });
+const c = sph.ferrariSpeed(1010, 1000, 2);                      // FerrariCi
+const d = sph.distance(a, b, { periods: [5, 0, 0], minDistance: 0.001 });
+const hash = sph.gridHash([7, -1, 2], { size: [6, 5, 4], periodic: [true, false, false] });
+```
+
+Kernels are `quadratic`, `cubic`, `quintic` and `wendland`. Equations are `tait` and `isothermal`.
+`distance` returns the separation `a - b` and the moved marker `b`. A period of zero marks a non-periodic axis.
+`gridCellId` returns `null` outside the grid, where the C++ code prints and returns the cell count.
+An invalid input or a non-finite result throws a `RangeError`.
+
+The granular (CRM) functions of the same object take plain arrays, so a GPU port can check each kernel alone:
+
+```js
+const parameters = { rheology: "mcc", viscosity: "bilateral", kernel: "cubic", d0: 0.02, h: 0.024,
+    markerMass: 13.6e-3, restDensity: 1700, soundSpeed: 40, shearModulus: 7.7e5, bulkModulus: 1.67e6,
+    poisson: 0.3, muS: 0.7, mu2: 0.95, i0: 0.04, diameter: 0.005 };
+// Markers have position, velocity, density, pressure, code (-1 granular, 0 wall, 1 rigid),
+// tauDiagonal, tauOffDiagonal and consolidation [pc, volumetric rate, specific volume].
+// The lists of neighbors start with the marker itself.
+const rates = sph.crmRates(parameters, markers, { start, list });   // CrmCalcRHS_D per marker
+const next = sph.crmStressStep(parameters, { dt: 1e-4, rateDiagonal, rateOffDiagonal, densityRate,
+    tauDiagonal, tauOffDiagonal, density, pressure, consolidation }); // TauEulerStep
+```
+
+`rheology` is `mu_of_i` or `mcc` and `viscosity` is `laminar`, `unilateral` or `bilateral`.
+The upstream code writes some constants as `float` literals in 64-bit code and takes two square roots with `sqrtf`.
+The port keeps those single-precision values. `effectiveViscosity` returns the capped value that the upstream
+comment describes. Pass `{ upstream: true }` for the larger-of-two value that the compiled function returns.
+`boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
+extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
+velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes
+method needs. A boundary marker has the code 0 (wall) or 1 (moving solid) and carries its acceleration.
+Helpers: `strainRate`, `tensorNorm`, `symmetricTensorNorm`, `inertiaNumber`, `frictionCoefficient`,
+`herschelBulkleyStress` and `herschelBulkleyViscosity`.
 
 ### Fluid boundaries and rigid bodies
 
