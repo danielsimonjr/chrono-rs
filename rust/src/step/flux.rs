@@ -27,10 +27,11 @@ struct Rules {
     outer: GaussLegendre,
 }
 
-/// Work bound per document: surface evaluations, including those of point
-/// inversion, and 4096 per projected spline vertex. The robot of
-/// demo_CAS_robot uses 44.5 million.
-pub(super) const BUDGET: usize = 100_000_000;
+/// Work bound per document: surface evaluations weighted by
+/// [Surface::cost], including those of point inversion, and 4096 per
+/// projected spline vertex. The robot of demo_CAS_robot uses 30.7 million
+/// (about 5 s natively and 8 s in Wasm); a larger load is refused.
+pub(super) const BUDGET: usize = 40_000_000;
 
 fn scaled(m: &Measure, k: f64) -> Measure {
     Measure {
@@ -49,11 +50,11 @@ struct Face<'a> {
 
 impl Face<'_> {
     fn eval(&mut self, u: f64, v: f64) -> Option<[Vec3; 3]> {
-        *self.budget = self.budget.checked_sub(1)?;
+        *self.budget = self.budget.checked_sub(self.surface.cost())?;
         self.surface.eval(u, v)
     }
     fn integrand(&mut self, column: &Column, v: f64) -> Option<Measure> {
-        *self.budget = self.budget.checked_sub(1)?;
+        *self.budget = self.budget.checked_sub(self.surface.cost())?;
         let [s, su, sv] = column.eval(v)?;
         let x = s - self.origin;
         let g = x.dot(su.cross(sv));

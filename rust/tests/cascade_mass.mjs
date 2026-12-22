@@ -30,4 +30,28 @@ for (const [file, text] of files.entries()) {
 // A cavity shell that is not a closed shell, and a void list that is empty.
 await assert.rejects(parseStep(wasm, files[1].replace("#1036 = BREP_WITH_VOIDS( 'IRB7600_23_500_m2000_rev1_01-2', #1932, ( #1933 ) );",
     "#1036 = BREP_WITH_VOIDS( 'IRB7600_23_500_m2000_rev1_01-2', #1932, ( ) );")));
+// The robot with 50 more solids on the shell of IRB…-6, each measured
+// again: the work bound, which leaves room for the robot alone, refuses
+// the import within seconds and with Wasm memory below 96 MiB.
+{
+    const ids = Array.from({ length: 50 }, (_, i) => `#${3000001 + i}`);
+    const shared = files[1].replace("( #1024 ), #94 );", `( #1024, ${ids.join(", ")} ), #94 );`);
+    const stop = shared.lastIndexOf("ENDSEC;");
+    const text = shared.slice(0, stop) + ids.map(id => `${id} = MANIFOLD_SOLID_BREP( 'x', #1920 );\n`).join("") + shared.slice(stop);
+    let memory;
+    const instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = async (...args) => {
+        const result = await instantiate(...args);
+        memory = (result.exports ?? result.instance.exports).memory;
+        return result;
+    };
+    const begin = performance.now();
+    await assert.rejects(parseStep(wasm, text));
+    const seconds = (performance.now() - begin) / 1000;
+    WebAssembly.instantiate = instantiate;
+    assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
+    // About 1.3 times the robot replay; a generous bound for slow machines.
+    assert.ok(seconds < 30, `${seconds} s`);
+    console.log(`shared shell refused after ${seconds.toFixed(1)} s with ${memory.buffer.byteLength >> 20} MiB`);
+}
 console.log("cascade mass ok:", rows.length, "rows");

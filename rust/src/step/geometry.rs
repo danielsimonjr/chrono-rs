@@ -7,7 +7,7 @@
 use super::{Document, Value, Vec3};
 use crate::math::Frame;
 use crate::nurbs::Nurbs;
-use crate::nurbs_surface::NurbsSurface;
+use crate::nurbs_surface::{Axis, NurbsSurface};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Largest knot vector or control net side accepted from a file.
@@ -290,6 +290,18 @@ impl Surface {
         matches!(self, Self::Plane(_) | Self::Cone(..) | Self::Extrusion(..))
     }
 
+    /// Work units of one evaluation: a spline evaluation costs about its
+    /// (du + 1)(dv + 1) basis products, a bicubic patch one unit.
+    pub fn cost(&self) -> usize {
+        match self {
+            Self::Spline(s) => {
+                let [u, v] = [Axis::U, Axis::V].map(|a| s.basis(a).degree() + 1);
+                (u * v).div_ceil(16)
+            }
+            _ => 1,
+        }
+    }
+
     /// Gauss nodes per V span. On a ruled surface and on a polynomial
     /// spline of V degree d (all weights equal) the second-moment
     /// integrand is a polynomial of degree 4 or 5d - 1 in V, so 4 or
@@ -380,7 +392,7 @@ impl Surface {
             _ => return None,
         };
         let n = 24;
-        *work = work.checked_sub((n + 1) * (n + 1))?;
+        *work = work.checked_sub((n + 1) * (n + 1) * self.cost())?;
         let mut best = (f64::INFINITY, lo);
         for i in 0..=n {
             for j in 0..=n {
@@ -401,7 +413,7 @@ impl Surface {
     fn newton(&self, p: Vec3, mut uv: [f64; 2], work: &mut usize) -> Option<[f64; 2]> {
         let clamp = matches!(self, Self::Spline(_));
         for _ in 0..64 {
-            *work = work.checked_sub(1)?;
+            *work = work.checked_sub(self.cost())?;
             let [s, su, sv] = self.eval(uv[0], uv[1])?;
             let r = p - s;
             let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
