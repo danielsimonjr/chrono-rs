@@ -57,7 +57,7 @@ pub extern "C" fn sph_cfd_rates(count: usize) -> usize {
 
 /// The correction matrices of all markers (calc_G_Matrix, calc_A_Matrix and
 /// calc_L_Matrix). Result: 19 values per marker: G (9, row-major), a flag that
-/// is 1 where L exists and L (9, zero where the 6x6 system is singular).
+/// is 1 where L exists and L (9, zero where it does not).
 #[no_mangle]
 pub extern "C" fn sph_cfd_corrections(count: usize) -> usize {
     let out = with_state(count, |p, s, start, list| {

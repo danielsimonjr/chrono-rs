@@ -15,7 +15,7 @@
 #  52 cfg, i, derivVelRho(4), free surface, nabla_r, courant dt, acceleration dt      CfdCalcRHS_D (dt 0 if not fluid,
 #     acceleration dt -1 where the C++ value is infinite: a fluid marker without acceleration)
 #  53 cfg, i, G(9), L finite, L(9)   calc_G_Matrix, then calc_A_Matrix and calc_L_Matrix (only configurations with both
-#     flags). Where inv6xdelta_mn divides zero by zero, L is NaN: the flag is 0 and the nine values are printed as 0.
+#     flags). Where inv6xdelta_mn divides zero by zero (a column of zeros), L is NaN: the flag is 0 and the nine values are printed as 0.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -33,18 +33,19 @@ sed -n '/^__global__ void CfdCalcRHS_D(/,/^}/p' "$sph/SphForceWCSPH.cu"
 echo '}}}'
 sph_host_epilogue
 cat <<'CPP'
-struct Cfg { KernelType kernel; ViscosityMethod visc; bool delta, grad, lap; double px; Real3 g, body; };
+struct Cfg { KernelType kernel; ViscosityMethod visc; bool delta, grad, lap; double px; Real3 g, body; double mass; };
 int main(int, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
     Lcg rnd(4242);
+    // The mass factors of the third and fourth case move det L of some markers above 1.1 and below 0.9.
     const Cfg cfgs[] = {
-        {KernelType::CUBIC_SPLINE, ViscosityMethod::LAMINAR, false, false, false, 0, mR3(0, 0, -9.81), mR3(0.5, 0, 0)},
-        {KernelType::QUINTIC_SPLINE, ViscosityMethod::ARTIFICIAL_UNILATERAL, true, false, false, 0.09, mR3(0, 0, -9.81), mR3(0, 0, 0)},
-        {KernelType::WENDLAND, ViscosityMethod::LAMINAR, true, true, true, 0, mR3(0, 0, -9.81), mR3(0, 0.3, 0)},
-        {KernelType::CUBIC_SPLINE, ViscosityMethod::ARTIFICIAL_UNILATERAL, false, true, true, 0.09, mR3(0, 0, 0), mR3(0, 0, 0)},
-        {KernelType::QUADRATIC, ViscosityMethod::LAMINAR, false, true, false, 0, mR3(0, 0, -9.81), mR3(0, 0, 0)},
-        {KernelType::CUBIC_SPLINE, ViscosityMethod::LAMINAR, true, false, true, 0.09, mR3(0, 0, -9.81), mR3(0, 0, 0)}};
+        {KernelType::CUBIC_SPLINE, ViscosityMethod::LAMINAR, false, false, false, 0, mR3(0, 0, -9.81), mR3(0.5, 0, 0), 1},
+        {KernelType::QUINTIC_SPLINE, ViscosityMethod::ARTIFICIAL_UNILATERAL, true, false, false, 0.09, mR3(0, 0, -9.81), mR3(0, 0, 0), 1},
+        {KernelType::WENDLAND, ViscosityMethod::LAMINAR, true, true, true, 0, mR3(0, 0, -9.81), mR3(0, 0.3, 0), 0.995},
+        {KernelType::CUBIC_SPLINE, ViscosityMethod::ARTIFICIAL_UNILATERAL, false, true, true, 0.09, mR3(0, 0, 0), mR3(0, 0, 0), 1.02},
+        {KernelType::QUADRATIC, ViscosityMethod::LAMINAR, false, true, false, 0, mR3(0, 0, -9.81), mR3(0, 0, 0), 1},
+        {KernelType::CUBIC_SPLINE, ViscosityMethod::LAMINAR, true, false, true, 0.09, mR3(0, 0, -9.81), mR3(0, 0, 0), 1}};
     const double d0 = 0.02;
     std::vector<Real3> pos;
     std::vector<double> code;
@@ -63,7 +64,7 @@ int main(int, char** argv) {
     for (int k = 0; k < 4; ++k)
         for (int j = 0; j < 2; ++j) {
             pos.push_back(mR3(4.5 * d0, (j + 1.5) * d0, (k + 0.5) * d0));
-            code.push_back(1);
+            code.push_back(1 + k % 3);
         }
     // An isolated fluid marker and a pair of coincident fluid markers.
     pos.push_back(mR3(1, 1, 1));
@@ -72,6 +73,23 @@ int main(int, char** argv) {
     code.push_back(-1);
     pos.push_back(mR3(0.5, 0.5, 0.5));
     code.push_back(-1);
+    // A ghost and a helper marker inside the fluid: fluid, but not SPH particles.
+    pos.push_back(mR3(2.1 * d0, 1.9 * d0, 2.05 * d0));
+    code.push_back(-2);
+    pos.push_back(mR3(1.05 * d0, 2.1 * d0, 1.1 * d0));
+    code.push_back(-3);
+    // Six fluid markers with five neighbors each: the 6x6 system of inv6xdelta_mn is singular.
+    const double cluster[6][3] = {{0, 0, 0}, {0.021, 0.004, -0.003}, {-0.005, 0.019, 0.002}, {0.003, -0.006, 0.02}, {0.013, 0.012, 0.011}, {-0.008, 0.007, 0.014}};
+    for (const auto& c : cluster) {
+        pos.push_back(mR3(0.3 + c[0], 0.3 + c[1], 0.3 + c[2]));
+        code.push_back(-1);
+    }
+    // A dense sheet in the plane z = 0.7: its kernel sum passes the test of the corrected rates, but L does not exist.
+    for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < 3; ++i) {
+            pos.push_back(mR3(0.7 + 0.007 * i, 0.7 + 0.008 * j, 0.7));
+            code.push_back(-1);
+        }
     const int n = int(pos.size());
     std::vector<Real3> vel(n);
     std::vector<Real4> rpm(n);
@@ -91,7 +109,7 @@ int main(int, char** argv) {
         paramsD.h_multiplier = c.kernel == KernelType::QUINTIC_SPLINE ? 3 : 2;
         paramsD.rho0 = 1000;
         paramsD.volume0 = d0 * d0 * d0;
-        paramsD.markerMass = paramsD.rho0 * paramsD.volume0;
+        paramsD.markerMass = c.mass * paramsD.rho0 * paramsD.volume0;
         paramsD.mu0 = 0.5;
         paramsD.Cs = 30;
         paramsD.density_delta = 0.1;

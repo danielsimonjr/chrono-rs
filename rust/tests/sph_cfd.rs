@@ -4,11 +4,12 @@
 //! viscosity, delta-SPH, a periodic x axis, all four combinations of the
 //! consistency flags, zero gravity), and the correction matrices of
 //! calc_G_Matrix, calc_A_Matrix and calc_L_Matrix. The scene has fluid, wall and
-//! solid markers, an isolated fluid marker without acceleration and two
-//! coincident fluid markers.
+//! solid markers, an isolated fluid marker without acceleration, two coincident
+//! fluid markers, a ghost and a helper marker, six fluid markers with five
+//! neighbors each, whose 6x6 system is singular, and a flat sheet without L.
 //!
 //! Tolerance, declared before the comparison: |value - reference| is at most
-//! 1e-11 max(1, |reference|). The port keeps the operation order of the C++
+//! 1e-12 max(1, |reference|). The port keeps the operation order of the C++
 //! kernels. The inverse of G and the 6x6 solve for L use other but equivalent
 //! formulas, and the corrected rates go through `float` copies of G and L.
 use chrono_rs::{
@@ -16,7 +17,6 @@ use chrono_rs::{
     sph::{
         cfd::{self, Params, State},
         crm::Error,
-        grid::periodic_distance,
     },
 };
 
@@ -24,7 +24,7 @@ use chrono_rs::{
 mod replay;
 use replay::{vec3, Replay};
 
-const TOLERANCE: f64 = 1e-11;
+const TOLERANCE: f64 = 1e-12;
 static REPLAY: Replay = Replay::new(TOLERANCE);
 
 fn close(actual: f64, expected: f64, what: &str) {
@@ -49,6 +49,16 @@ impl Case {
             rho_pres_mu: &self.rho_pres_mu,
         }
     }
+
+    fn neighbors(&self, h_multiplier: f64) -> (Vec<u32>, Vec<u32>) {
+        let p = self.params.unwrap();
+        replay::neighbors(
+            &self.position,
+            p.periods,
+            p.eps_min_dis * p.h,
+            h_multiplier * p.h,
+        )
+    }
 }
 
 fn cases(rows: &[Vec<f64>]) -> Vec<Case> {
@@ -68,24 +78,8 @@ fn cases(rows: &[Vec<f64>]) -> Vec<Case> {
             _ => {}
         }
     }
-    // The neighbor list of a marker: the marker, then every other marker closer than the support
-    // radius, measured with the periodic distance.
     for c in &mut cases {
-        let p = c.params.unwrap();
-        let radius = p.h_multiplier * p.h;
-        let n = c.position.len();
-        for i in 0..n {
-            c.start.push(c.list.len() as u32);
-            c.list.push(i as u32);
-            for j in (0..n).filter(|&j| j != i) {
-                let (d, _) =
-                    periodic_distance(c.position[i], c.position[j], p.periods, p.eps_min_dis * p.h);
-                if d.x * d.x + d.y * d.y + d.z * d.z < radius * radius {
-                    c.list.push(j as u32);
-                }
-            }
-        }
-        c.start.push(c.list.len() as u32);
+        (c.start, c.list) = c.neighbors(c.params.unwrap().h_multiplier);
     }
     cases
 }
@@ -125,7 +119,7 @@ fn replays_every_reference_row() {
                 for (a, b) in g.iter().zip(&row[3..12]) {
                     close(*a, *b, &what);
                 }
-                // The flag is 0 where the C++ L is NaN (a singular 6x6 system).
+                // The flag is 0 where the C++ L is NaN (a 6x6 system with a column of zeros).
                 match l {
                     Some(l) => {
                         assert_eq!(row[12], 1., "{what}");
@@ -151,8 +145,8 @@ fn replays_every_reference_row() {
         assert!(seen[tag] > 0, "no rows with tag {tag}");
     }
     assert_eq!(
-        singular, 6,
-        "the isolated and the coincident markers have a singular L"
+        singular, 24,
+        "the isolated and the coincident markers and the sheet have no L"
     );
     assert_eq!(
         infinite, 1,
@@ -166,12 +160,102 @@ fn corrected_rates_replace_the_pair_rates_inside_the_fluid() {
     let cases = cases(&rows);
     // Configuration 2 has both consistency flags. Without them the same marker gets the pair rates.
     let c = &cases[2];
-    let mut p = c.params.unwrap();
-    let corrected = cfd::rhs(&p, &c.state(), &c.start, &c.list, 5).unwrap();
-    p.consistent_laplacian = false;
-    let pair = cfd::rhs(&p, &c.state(), &c.start, &c.list, 5).unwrap();
+    let p = c.params.unwrap();
+    let q = Params {
+        consistent_laplacian: false,
+        ..p
+    };
+    let run = |p, i| cfd::rhs(p, &c.state(), &c.start, &c.list, i).unwrap();
+    let (corrected, pair) = (run(&p, 6), run(&q, 6));
     assert_ne!(corrected.deriv_vel_rho, pair.deriv_vel_rho);
     assert_eq!(corrected.nabla_r, pair.nabla_r);
+    // The middle of the flat sheet has a large kernel sum and no L.
+    assert_eq!(run(&p, 143), run(&q, 143));
+}
+
+#[test]
+fn a_determinant_of_g_below_its_limit_gives_the_pair_rates() {
+    let rows = replay::rows(include_str!("sph-cfd.csv"));
+    let cases = cases(&rows);
+    // A larger marker volume makes G smaller. For some markers no other limit fails.
+    let (mut only_g, mut corrected) = (0, 0);
+    for c in &cases[2..4] {
+        for factor in [1., 1.02, 1.04, 1.06, 1.1] {
+            let mut p = c.params.unwrap();
+            p.volume0 *= factor;
+            let pair = Params {
+                consistent_laplacian: false,
+                ..p
+            };
+            for i in (0..c.position.len()).filter(|&i| c.rho_pres_mu[i][3] == -1.) {
+                let run = |p| cfd::rhs(p, &c.state(), &c.start, &c.list, i).unwrap();
+                let (g, l) =
+                    cfd::correction_matrices(&p, &c.state(), &c.start, &c.list, i).unwrap();
+                let inside = |m| (0.9..1.1).contains(&cfd::float_det(&m));
+                let same = run(&p) == run(&pair);
+                if cfd::float_det(&g) < 0.9 {
+                    assert!(same, "marker {i}");
+                    only_g += usize::from(l.is_some_and(inside));
+                }
+                corrected += usize::from(!same);
+            }
+        }
+    }
+    assert!(only_g > 0 && corrected > 0, "{only_g} {corrected}");
+    println!("{only_g} markers with only det G below 0.9, {corrected} corrected");
+}
+
+#[test]
+fn small_systems_and_determinants() {
+    // The first pivot of a permutation is zero.
+    let mut b = [[0.; 6]; 6];
+    for (k, row) in b.iter_mut().enumerate() {
+        row[[1, 0, 2, 3, 4, 5][k]] = 1.;
+    }
+    assert_eq!(cfd::inv6xdelta_mn(b), Some([0., -1., 0., -1., 0., -1.]));
+    // The determinant is a float.
+    let mut m = cfd::IDENTITY;
+    m[0] = 1.1;
+    assert_eq!(cfd::float_det(&m), f64::from(1.1_f32));
+}
+
+#[test]
+fn neighbors_outside_the_support_and_boundary_pairs_do_not_count() {
+    let rows = replay::rows(include_str!("sph-cfd.csv"));
+    let cases = cases(&rows);
+    // Lists of the full kernel support against lists of a smaller support multiple.
+    let c = &cases[3];
+    let p = Params {
+        h_multiplier: 1.5,
+        ..c.params.unwrap()
+    };
+    let (start, list) = c.neighbors(1.5);
+    assert!(list.len() < c.list.len());
+    for i in 0..c.position.len() {
+        assert_eq!(
+            cfd::rhs(&p, &c.state(), &c.start, &c.list, i),
+            cfd::rhs(&p, &c.state(), &start, &list, i)
+        );
+        assert_eq!(
+            cfd::correction_matrices(&p, &c.state(), &c.start, &c.list, i),
+            cfd::correction_matrices(&p, &c.state(), &start, &list, i)
+        );
+    }
+    // A wall marker keeps the identity, and two boundary markers have no rate.
+    assert_eq!(
+        cfd::correction_matrices(&p, &c.state(), &c.start, &c.list, 48),
+        Ok((cfd::IDENTITY, Some(cfd::IDENTITY)))
+    );
+    let (r, solid, wall) = (
+        Vec3::new(0.01, 0., 0.),
+        [1000., 1., 0., 1.],
+        [1000., 1., 0., 0.],
+    );
+    let grad = p.kernel.gradient(r, p.h);
+    let mut speed = 0.;
+    let mut rate = |b| cfd::pair_rate(&p, grad, r, 0.01, Vec3::X, Vec3::ZERO, solid, b, &mut speed);
+    assert_eq!(rate(wall), [0.; 4]);
+    assert_ne!(rate([1000., 1., 0., -1.]), [0.; 4]);
 }
 
 #[test]

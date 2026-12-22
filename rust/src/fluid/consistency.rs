@@ -60,7 +60,7 @@ fn accepted(matrix: Matrix) -> Option<Matrix> {
 }
 
 // Solve B L = -I for the six independent components of a symmetric L
-// (inv6xdelta_mn). A singular stencil retains the pair rates.
+// (inv6xdelta_mn). A stencil without a solution retains the pair rates.
 fn solve(b: [[f64; 6]; 6]) -> Option<Matrix> {
     let [xx, xy, xz, yy, yz, zz] = cfd::inv6xdelta_mn(b)?;
     Some([

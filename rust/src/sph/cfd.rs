@@ -16,7 +16,11 @@
 //! arithmetic. The port keeps that rounding. The 6x6 system of
 //! `inv6xdelta_mn` is solved by elimination with partial pivoting instead of
 //! the expanded cofactors of the C++ code; both give the exact solution up to
-//! rounding, and a singular system (the C++ divides zero by zero) gives `None`.
+//! rounding. A marker with few neighbors gives a singular system. The C++ code
+//! then divides by a rounding error, finds |L| above its limit and takes the
+//! identity, and so does the port. A system with a column of zeros makes the C++
+//! divide zero by zero, and gives `None` here: a marker without neighbors, or
+//! with all neighbors in one coordinate plane through the marker.
 
 use super::{
     crm::{Error, Viscosity},
@@ -264,17 +268,25 @@ pub fn float_det(m: &Matrix) -> f64 {
 
 /// inv6xdelta_mn: the components L = (L11, L12, L13, L22, L23, L33) of the
 /// symmetric Laplacian correction from B L = (-1, 0, 0, -1, 0, -1). A sum of
-/// |L| above 100 gives the identity, as in the C++ code. A singular B gives
-/// `None`.
+/// |L| above 100 gives the identity, as in the C++ code, and so does a singular
+/// B, where that sum has no bound. A B with a column of zeros, where the C++
+/// result is NaN, gives `None`.
 pub fn inv6xdelta_mn(mut b: [[f64; 6]; 6]) -> Option<[f64; 6]> {
-    let mut rhs = [-1., 0., 0., -1., 0., -1.];
+    const UNIT: [f64; 6] = [1., 0., 0., 1., 0., 1.];
+    let mut rhs: [f64; 6] = [-1., 0., 0., -1., 0., -1.];
     let scale = b.iter().flatten().fold(0_f64, |s, x| s.max(x.abs()));
+    if (0..6).any(|k| b.iter().all(|row| row[k] == 0.)) {
+        return None;
+    }
     for k in 0..6 {
         let pivot = (k..6).max_by(|&i, &j| b[i][k].abs().total_cmp(&b[j][k].abs()))?;
         b.swap(k, pivot);
         rhs.swap(k, pivot);
-        if !b[k][k].is_finite() || b[k][k].abs() <= 6. * f64::EPSILON * scale {
+        if !b[k][k].is_finite() {
             return None;
+        }
+        if b[k][k].abs() <= 6. * f64::EPSILON * scale {
+            return Some(UNIT);
         }
         let row = b[k];
         for i in k + 1..6 {
@@ -295,7 +307,7 @@ pub fn inv6xdelta_mn(mut b: [[f64; 6]; 6]) -> Option<[f64; 6]> {
         }
     }
     if rhs.iter().map(|x| x.abs()).sum::<f64>() > 100. {
-        return Some([1., 0., 0., 1., 0., 1.]);
+        return Some(UNIT);
     }
     Some(rhs)
 }
@@ -343,8 +355,8 @@ fn moment_samples<'a>(
 
 /// calc_G_Matrix, then calc_A_Matrix and calc_L_Matrix for the marker
 /// `index`: the gradient correction G and the Laplacian correction L in double
-/// precision, before the copy into `float`. L is `None` where the 6x6 system is
-/// singular (the C++ values are NaN there). A wall marker gives the identity
+/// precision, before the copy into `float`. L is `None` where [inv6xdelta_mn]
+/// has no solution (the C++ values are NaN). A wall marker gives the identity
 /// for both.
 pub fn correction_matrices(
     p: &Params,
@@ -362,7 +374,7 @@ pub fn correction_matrices(
     for (rij, grad) in moment_samples(p, s, range, index) {
         let g = grad * p.volume0;
         let r = [rij.x, rij.y, rij.z];
-        for (row, ri) in m.chunks_exact_mut(3).zip(r) {
+        for (row, ri) in m.as_chunks_mut::<3>().0.iter_mut().zip(r) {
             row[0] -= ri * g.x;
             row[1] -= ri * g.y;
             row[2] -= ri * g.z;
@@ -373,7 +385,8 @@ pub fn correction_matrices(
     let mut a = [0.; 27];
     for (rij, grad) in moment_samples(p, s, range, index) {
         let r = [rij.x, rij.y, rij.z];
-        for (block, row) in a.chunks_exact_mut(9).zip(g.chunks_exact(3)) {
+        let blocks = a.as_chunks_mut::<9>().0.iter_mut();
+        for (block, row) in blocks.zip(g.as_chunks::<3>().0) {
             let com = (row[0] * grad.x + row[1] * grad.y + row[2] * grad.z) * v_j;
             for (k, entry) in block.iter_mut().enumerate() {
                 *entry += r[k / 3] * r[k % 3] * com;
@@ -506,14 +519,9 @@ pub fn rhs(
     let fluid = is_fluid(rho_a[3]);
     let corrected = p.consistent_gradient && p.consistent_laplacian;
     let (mut gi, mut li) = (IDENTITY, IDENTITY);
-    if p.consistent_gradient || p.consistent_laplacian {
+    if corrected {
         let (g, l) = correction_matrices(p, s, start, list, index)?;
-        if p.consistent_gradient {
-            gi = g;
-        }
-        if p.consistent_laplacian {
-            li = l.unwrap_or([f64::NAN; 9]);
-        }
+        (gi, li) = (g, l.unwrap_or([f64::NAN; 9]));
     }
     let (gi, li) = (to_float(&gi), to_float(&li));
     let mut deriv = [0.; 4];

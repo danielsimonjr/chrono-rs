@@ -1,15 +1,15 @@
 // Run from the repository root after building the Wasm module. Replays sph-cfd.csv through the
-// Wasm exports with the tolerance of the native replay: |value - reference| <= 1e-11 max(1, |reference|).
+// Wasm exports with the tolerance of the native replay: |value - reference| <= 1e-12 max(1, |reference|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSph } from "../web/chrono.mjs";
-import { replay, rows as parse } from "./common/sph_replay.mjs";
+import { neighbors, replay, rows as parse } from "./common/sph_replay.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const sph = await createSph(module);
 const rows = parse(await readFile(new URL("sph-cfd.csv", import.meta.url), "utf8"));
-const { close, all, largest } = replay(1e-11);
+const { close, all, largest } = replay(1e-12);
 const KERNEL = ["quadratic", "cubic", "quintic", "wendland"], VISCOSITY = ["laminar", "unilateral"];
 const cases = [];
 for (const r of rows) {
@@ -21,28 +21,13 @@ for (const r of rows) {
                 viscosityCoefficient: r[12], soundSpeed: r[13], densityDelta: r[14], minDistance: r[15], artificialViscosity: r[16],
                 freeSurfaceThreshold: r[17], gravity: r.slice(18, 21), bodyForce: r.slice(21, 24), periods: r.slice(24, 27),
             },
-            markers: [], start: [], list: [],
+            markers: [],
         };
     } else if (r[0] === 51) {
         cases[r[1]].markers.push({ position: r.slice(3, 6), velocity: r.slice(6, 9), density: r[9], pressure: r[10], viscosity: r[11], code: r[12] });
     }
 }
-// The neighbor list of a marker: the marker, then every other marker closer than the support radius,
-// measured with the periodic distance.
-for (const c of cases) {
-    const { h, hMultiplier, minDistance, periods } = c.parameters;
-    const radius = hMultiplier * h;
-    c.markers.forEach((a, i) => {
-        c.start.push(c.list.length);
-        c.list.push(i);
-        c.markers.forEach((b, j) => {
-            if (j === i) return;
-            const { separation: d } = sph.distance(a.position, b.position, { periods, minDistance: minDistance * h });
-            if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < radius * radius) c.list.push(j);
-        });
-    });
-    c.start.push(c.list.length);
-}
+for (const c of cases) Object.assign(c, neighbors(sph, c.markers, c.parameters));
 const seen = new Set();
 let singular = 0;
 for (const r of rows) {
@@ -62,14 +47,14 @@ for (const r of rows) {
         c.corrections ??= sph.cfdCorrections(c.parameters, c.markers, c);
         const o = c.corrections[r[2]];
         all(o.gradient, r.slice(3, 12), what);
-        // The flag is 0 where the C++ L is NaN (a singular 6x6 system).
+        // The flag is 0 where the C++ L is NaN (a 6x6 system with a column of zeros).
         assert.equal(Number(o.laplacian !== null), r[12], what);
         if (o.laplacian === null) singular += 1;
         else all(o.laplacian, r.slice(13, 22), what);
     }
 }
 for (const tag of [50, 51, 52, 53]) assert.ok(seen.has(tag), `no rows with tag ${tag}`);
-assert.equal(singular, 6);
+assert.equal(singular, 24);
 // Rejections: bilateral viscosity, a missing neighbor offset and an index outside the markers.
 const c = cases[0];
 assert.throws(() => sph.cfdRates({ ...c.parameters, viscosity: "bilateral" }, c.markers, c));
