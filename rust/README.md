@@ -3880,6 +3880,35 @@ message names the active post; the C++ message always names post 0, which
 `{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
 real class through the same script.
 
+### Track contact managers
+
+`TrackContactManager` is `ChTrackContactManager`. It reads the contacts that a
+contact container reports, as `ReportedContact` values with body indices, points,
+contact plane axes, signed distance and the force and torque in the plane axes,
+and keeps those of the chassis, the sprockets, the idlers and one monitored shoe
+per side, selected by the `flag` bits. `process_vehicle` and `process_rig` take
+the time, the `TrackParts` body indices and the frame of each body; a rig clears
+the chassis flag and the flags of the other side. `in_contact`,
+`sprocket_resistive_torque` and the collected `rows` follow the C++ class: a
+contact with a positive distance or a zero force is ignored, the force keeps its
+sign whether the part is body A or body B, and the wheel and roller flags select
+nothing. A shoe index past the chain monitors no shoe, and a side without a
+sprocket has no torque; Chrono reads a null pointer in both cases.
+`ReportedContact::from_report` turns a `physics::ContactReport` into this form.
+
+`TrackCollisionManager` is the narrow-phase filter `ChTrackCollisionManager`: it
+keeps collisions of shoes with idlers, road wheels or the ground for a custom
+contact (the shoe always as body B) and lets lateral guide-pin collisions, with a
+normal component above 0.8 along the Y axis of the other body, through to the
+container. Implement `TrackCustomContact` (`ChTrackCustomContact`) for the forces,
+and call `custom_contact_forces` for the loads of `ApplyForces`: the opposite force
+on body A and the force on the shoe, with no load on a fixed ground.
+
+In JavaScript call `world.trackContactManager(setup, steps)` and
+`world.trackCollisionManager(kinds, bodies, rounds, forceOf)`.
+`src/tests/rust/track-contact.sh` runs the real classes on the M113 single-pin
+vehicle of its JSON file.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use

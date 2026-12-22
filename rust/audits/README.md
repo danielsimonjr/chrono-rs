@@ -247,6 +247,7 @@ test evidence can still have an implementation.
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 2 | 2 | 2 |
 | [ChTrackAssembly.h](ChTrackAssembly.h.tsv) | 51 | 21 | 21 | 21 |
 | [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 5 | 5 | 5 |
+| [ChTrackContactManager.h](ChTrackContactManager.h.tsv) | 29 | 4 | 7 | 5 |
 | [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 7 | 7 | 7 |
 | [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 37 | 37 | 37 |
 | [ChTrackBrakeShafts.h](ChTrackBrakeShafts.h.tsv) | 8 | 3 | 3 | 3 |
@@ -339,7 +340,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8138 | 2063 | 2279 | 2067 |
+| **All reviewed declarations** | 8167 | 2067 | 2286 | 2072 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

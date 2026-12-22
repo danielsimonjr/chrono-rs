@@ -9,6 +9,7 @@ use crate::{
 
 mod band;
 mod components;
+mod contact;
 mod damper;
 mod description;
 mod double_pin;
@@ -24,6 +25,10 @@ mod wheel;
 pub use band::{BandBox, BandShoe, BendingSpring, ToothArc, ToothArcs};
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
+};
+pub use contact::{
+    custom_contact_forces, flag, part_tag, BodyForce, Collision, MonitoredPart, PartContact,
+    ReportedContact, TrackCollisionManager, TrackContactManager, TrackCustomContact, TrackParts,
 };
 pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock};
 pub use description::{
