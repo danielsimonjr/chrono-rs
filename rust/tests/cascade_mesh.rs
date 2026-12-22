@@ -789,12 +789,23 @@ fn thin_and_self_intersecting_faces() {
     let mesh = mesh_of(&thin, 1e-3).expect("thin wedge refused");
     assert!(watertight(&mesh));
     assert!((mesh.signed_volume() - 0.5e-4).abs() < 1e-15);
+    // Below the merge limit (1e-5 m at this deflection) the corners of the
+    // thin side merge: refused, or closed within area × deflection.
+    for t in [2e-5, 5e-6] {
+        if let Some(mesh) = mesh_of(&prism(&[[0., 0.], [1., 0.], [1., t]]), 1e-3) {
+            assert!(watertight(&mesh), "{t}");
+            let error = (mesh.signed_volume() - 0.5 * t).abs();
+            assert!(error <= mesh.area() * 1e-3, "{t} {error}");
+            eprintln!("wedge {t}: volume {:e}", mesh.signed_volume());
+        }
+    }
     let bow = prism(&[[0., 0.], [1., 1.], [1., 0.], [0., 2.]]);
     let begin = std::time::Instant::now();
-    if let Some(mesh) = mesh_of(&bow, 1e-3) {
-        assert!(watertight(&mesh));
+    let bow = mesh_of(&bow, 1e-3);
+    if let Some(mesh) = &bow {
+        assert!(watertight(mesh));
     }
-    eprintln!("bow tie {:?}", begin.elapsed());
+    eprintln!("bow tie meshed {} in {:?}", bow.is_some(), begin.elapsed());
 }
 
 // The can of `primitives` with its side face as a SURFACE_OF_REVOLUTION
@@ -821,6 +832,53 @@ fn surface_of_revolution() {
         assert!(error <= area * deflection, "{error}");
         for p in mesh.vertices() {
             assert!(off_surface(false, *p) < 1e-15, "{p:?}");
+        }
+    }
+}
+
+// The mesh of an assembly holds its components at their placements: the
+// root mesh in world space is the union of the leaf meshes, each placed by
+// its own frame (a rigid move leaves the volume alone, so the replay of
+// the data files cannot see a wrong placement).
+#[test]
+fn assembly_mesh_places_its_components() {
+    let text = FILES[0];
+    let shapes = step::parse(text).unwrap();
+    let settings = step::Triangulate::new(2e-3, false, 0.5).unwrap();
+    let world = |index: usize| {
+        let mesh = step::tessellate(text, index, &settings).unwrap();
+        let frame = shapes[index].frame;
+        let mut v: Vec<[f64; 3]> = mesh
+            .vertices()
+            .iter()
+            .map(|&p| {
+                let q = frame.transform_point(p);
+                [q.x, q.y, q.z]
+            })
+            .collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        (v, mesh.faces().len())
+    };
+    let (root, root_faces) = world(0);
+    let leaves: Vec<usize> = (0..shapes.len())
+        .filter(|&i| !shapes.iter().any(|s| s.parent == Some(i)))
+        .collect();
+    assert_eq!(leaves.len(), 2);
+    assert!(leaves
+        .iter()
+        .any(|&i| shapes[i].frame.position.norm() > 1e-3));
+    let (mut union, mut faces) = (vec![], 0);
+    for &i in &leaves {
+        let (v, f) = world(i);
+        union.extend(v);
+        faces += f;
+    }
+    union.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(faces, root_faces);
+    assert_eq!(union.len(), root.len());
+    for (a, b) in root.iter().zip(&union) {
+        for k in 0..3 {
+            assert!((a[k] - b[k]).abs() < 1e-12, "{a:?} {b:?}");
         }
     }
 }
