@@ -77,10 +77,15 @@ pub struct BemioData {
     pub bodies: Vec<BemioBody>,
 }
 
-/// `InitScalar`: one float or integer element, or a string holding a number or
-/// `infinite`. An unparsable string leaves the value at zero, as the C++ leaves the
-/// variable unchanged.
-fn scalar(f: &File, name: &str) -> Result<f64> {
+/// `InitScalar`: one float or integer element, or a string read as
+/// `ParseStringScalarToDouble` reads it (h5_reader.cpp:102-124). A value the C++
+/// leaves unchanged is 0, the initial value of every `HydroData` scalar.
+///
+/// A variable-length string is parsed by default. The compiled C++ reads it into a
+/// `char` buffer with the dataset's memory type, which stores a `char*` there, and
+/// parses the bytes of the pointer (h5_reader.cpp:285-291), so the value stays 0;
+/// `compiled` returns that.
+fn scalar(f: &File, name: &str, compiled: bool) -> Result<f64> {
     let set = f.dataset(name)?;
     let value = f.read(&set)?;
     match set.datatype {
@@ -89,16 +94,169 @@ fn scalar(f: &File, name: &str) -> Result<f64> {
             _ if matches!(set.datatype, Datatype::Integer { .. }) => Ok(0.),
             _ => Err(Error::Format("BEMIO scalar with several elements")),
         },
-        Datatype::String { .. } | Datatype::VarString { .. } => {
+        // `std::string(buf.data(), str_size)`: the first element, NUL bytes included.
+        Datatype::String { size, .. } => Ok(parse_scalar(value.bytes.get(..size).unwrap_or(&[]))),
+        Datatype::VarString { .. } if compiled => Ok(0.),
+        Datatype::VarString { .. } => {
             let text = f.strings(&value)?.into_iter().next().unwrap_or_default();
-            let text = text.trim_matches(|c| c == ' ' || c == '\t' || c == '\0');
-            if text.eq_ignore_ascii_case("infinite") {
-                return Ok(f64::INFINITY);
-            }
-            Ok(text.trim_end().parse().unwrap_or(0.))
+            Ok(parse_scalar(text.as_bytes()))
         }
         Datatype::Compound { .. } => Ok(0.),
     }
+}
+
+/// C `isspace` in the "C" locale.
+fn c_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// `ParseStringScalarToDouble`: trailing NUL, space and tab and leading space and tab
+/// removed, `infinite` in any case, else `std::stod` with only white space after the
+/// number. 0 when the C++ leaves the value unchanged.
+fn parse_scalar(raw: &[u8]) -> f64 {
+    let mut s = raw;
+    while let [rest @ .., b'\0' | b' ' | b'\t'] = s {
+        s = rest;
+    }
+    while let [b' ' | b'\t', rest @ ..] = s {
+        s = rest;
+    }
+    if s.eq_ignore_ascii_case(b"infinite") {
+        return f64::INFINITY;
+    }
+    // `std::stod` parses the C string, which ends at the first NUL.
+    let c = &s[..s.iter().position(|&b| b == 0).unwrap_or(s.len())];
+    match strtod(c) {
+        Some((v, used)) if s[used..].iter().all(|&b| c_space(b)) => v,
+        _ => 0.,
+    }
+}
+
+/// glibc `strtod` in the "C" locale, as `std::stod` uses it: the value and the bytes
+/// used, or `None` when nothing converts or the result is out of range (`ERANGE`:
+/// overflow, or a nonzero number that rounds to a subnormal or to zero). glibc
+/// accepts a subnormal that is exact, such as `0x1p-1070`; it is refused here.
+fn strtod(c: &[u8]) -> Option<(f64, usize)> {
+    let mut i = c.iter().take_while(|&&b| c_space(b)).count();
+    let start = i;
+    let negative = c.get(i) == Some(&b'-');
+    if matches!(c.get(i), Some(b'+' | b'-')) {
+        i += 1;
+    }
+    let rest = &c[i..];
+    let starts =
+        |word: &[u8]| rest.len() >= word.len() && rest[..word.len()].eq_ignore_ascii_case(word);
+    let sign = if negative { -1. } else { 1. };
+    if starts(b"inf") {
+        let n = if starts(b"infinity") { 8 } else { 3 };
+        return Some((sign * f64::INFINITY, i + n));
+    }
+    if starts(b"nan") {
+        let mut n = 3;
+        if rest.get(3) == Some(&b'(') {
+            let inner = rest[4..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            if rest.get(4 + inner) == Some(&b')') {
+                n = 5 + inner;
+            }
+        }
+        return Some((f64::NAN, i + n));
+    }
+    let digits = |from: usize, hex: bool| {
+        c[from..]
+            .iter()
+            .take_while(|b| {
+                if hex {
+                    b.is_ascii_hexdigit()
+                } else {
+                    b.is_ascii_digit()
+                }
+            })
+            .count()
+    };
+    // Mantissa: digits, optional point, digits; at least one digit.
+    let hex = starts(b"0x") && {
+        let after = i + 2;
+        digits(after, true) > 0 || (c.get(after) == Some(&b'.') && digits(after + 1, true) > 0)
+    };
+    let mut j = if hex { i + 2 } else { i };
+    let int_digits = digits(j, hex);
+    j += int_digits;
+    let mut frac_digits = 0;
+    if c.get(j) == Some(&b'.') {
+        frac_digits = digits(j + 1, hex);
+        if int_digits + frac_digits > 0 {
+            j += 1 + frac_digits;
+        }
+    }
+    if int_digits + frac_digits == 0 {
+        return None;
+    }
+    let mantissa_end = j;
+    // Exponent, used only when it has digits.
+    let mut exponent = 0i64;
+    if matches!(c.get(j), Some(b'e' | b'E') if !hex) || matches!(c.get(j), Some(b'p' | b'P') if hex)
+    {
+        let mut k = j + 1;
+        let exp_negative = c.get(k) == Some(&b'-');
+        if matches!(c.get(k), Some(b'+' | b'-')) {
+            k += 1;
+        }
+        let n = digits(k, false);
+        if n > 0 {
+            exponent = c[k..k + n]
+                .iter()
+                .fold(0i64, |e, &d| (e * 10 + i64::from(d - b'0')).min(1 << 20));
+            if exp_negative {
+                exponent = -exponent;
+            }
+            j = k + n;
+        }
+    }
+    let nonzero = c[i..mantissa_end]
+        .iter()
+        .any(|&b| b.is_ascii_hexdigit() && b != b'0');
+    let value = if hex {
+        // Up to 30 hex digits are exact in a u128; later nonzero digits set a sticky bit.
+        let (mut m, mut scale, mut sticky, mut used) = (0u128, 0i64, false, 0);
+        let body = &c[i + 2..mantissa_end];
+        let point = body.iter().position(|&b| b == b'.').unwrap_or(body.len());
+        for (k, &b) in body.iter().enumerate().filter(|(_, b)| **b != b'.') {
+            let d = (b as char).to_digit(16).unwrap_or(0);
+            if used < 30 {
+                m = m << 4 | u128::from(d);
+                used += 1;
+                if k > point {
+                    scale -= 4;
+                }
+            } else {
+                sticky |= d != 0;
+                if k < point {
+                    scale += 4;
+                }
+            }
+        }
+        let m = (m << 1 | u128::from(sticky)) as f64;
+        let mut e = scale + exponent - 1;
+        let mut v = m;
+        while e != 0 && v != 0. && v.is_finite() {
+            let step = e.clamp(-1000, 1000);
+            v *= 2f64.powi(step as i32);
+            e -= step;
+        }
+        sign * v
+    } else {
+        std::str::from_utf8(&c[start..j])
+            .ok()?
+            .parse::<f64>()
+            .ok()?
+    };
+    if value.is_infinite() || (nonzero && value.abs() < f64::MIN_POSITIVE) {
+        return None;
+    }
+    Some((value, j))
 }
 
 fn numeric(f: &File, name: &str, max_rank: usize) -> Result<(Vec<usize>, Vec<f64>)> {
@@ -141,10 +299,17 @@ fn scaled<const N: usize>(mut a: Array<N>, factor: f64) -> Array<N> {
 impl BemioData {
     /// Read `bodies` bodies (`body1`, `body2`, ...) from the bytes of a BEMIO file.
     pub fn read(bytes: &[u8], bodies: usize) -> Result<Self> {
+        Self::read_with(bytes, bodies, false)
+    }
+
+    /// [BemioData::read]; with `compiled_quirks` a variable-length string scalar
+    /// keeps the value 0, as the compiled C++ leaves it (see `scalar`).
+    pub fn read_with(bytes: &[u8], bodies: usize, compiled_quirks: bool) -> Result<Self> {
         let f = File::parse(bytes)?;
-        let rho = scalar(&f, "simulation_parameters/rho")?;
-        let g = scalar(&f, "simulation_parameters/g")?;
-        let water_depth = scalar(&f, "simulation_parameters/water_depth")?;
+        let q = compiled_quirks;
+        let rho = scalar(&f, "simulation_parameters/rho", q)?;
+        let g = scalar(&f, "simulation_parameters/g", q)?;
+        let water_depth = scalar(&f, "simulation_parameters/water_depth", q)?;
         let wave_directions = match f.get("simulation_parameters/wave_dir") {
             Ok(_) => vector(&f, "simulation_parameters/wave_dir")
                 .map(|v| {
@@ -190,7 +355,7 @@ impl BemioData {
                 squeezed.extend(irf.values[row..row + samples].iter().map(|v| v * (rho * g)));
             }
             out.push(BemioBody {
-                disp_vol: scalar(&f, &b("properties/disp_vol"))?,
+                disp_vol: scalar(&f, &b("properties/disp_vol"), q)?,
                 rirf_timestep: t1 - t0,
                 rirf_time,
                 cg: vector(&f, &b("properties/cg"))?,

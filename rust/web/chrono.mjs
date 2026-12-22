@@ -16356,12 +16356,14 @@ export async function createPathView(source, { frames, dt, camera }) {
 // Read a BEMIO hydrodynamic file (Uint8Array) as SEA-Stack's H5FileInfo::ReadH5Data:
 // added mass is multiplied by rho, excitation magnitude and impulse response by rho g,
 // directions are in radians. Arrays are { dims, values } in row-major order.
-export async function readBemio(source, bytes, { bodies = 1 } = {}) {
+// compiledQuirks: a variable-length string scalar keeps 0, as the compiled C++ reads it.
+export async function readBemio(source, bytes, { bodies = 1, compiledQuirks = false } = {}) {
     check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 0 && bodies <= 1024);
+    check(typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
     check(typeof wasm.bemio_read === "function");
     writeBytes(wasm, bytes);
-    const data = geometryResult(wasm, wasm.bemio_read(bodies));
+    const data = geometryResult(wasm, wasm.bemio_read(bodies, compiledQuirks));
     let at = 0;
     const take = n => Array.from(data.subarray(at, at += n));
     const list = () => take(data[at++]);

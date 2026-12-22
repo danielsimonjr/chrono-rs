@@ -63,10 +63,12 @@ fn push_array<const N: usize>(out: &mut Vec<f64>, a: &Array<N>) {
 /// directions, then per body the displaced volume, RIRF time step and, each preceded
 /// by its length, cg, cb, RIRF time, frequencies and excitation IRF time; then the
 /// arrays (dimensions, values): stiffness, added mass, RIRF, excitation magnitude,
-/// excitation phase and excitation IRF. Returns the output length, or -1.
+/// excitation phase and excitation IRF. `compiled` reads a variable-length string
+/// scalar as the compiled C++ does (0). Returns the output length, or -1.
 #[no_mangle]
-pub extern "C" fn bemio_read(bodies: usize) -> i32 {
-    let Some(data) = INPUT.with_borrow(|bytes| BemioData::read(bytes, bodies).ok()) else {
+pub extern "C" fn bemio_read(bodies: usize, compiled: bool) -> i32 {
+    let read = |bytes: &Vec<u8>| BemioData::read_with(bytes, bodies, compiled).ok();
+    let Some(data) = INPUT.with_borrow(read) else {
         return -1;
     };
     let mut out = vec![
