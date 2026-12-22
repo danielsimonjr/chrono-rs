@@ -108,8 +108,18 @@ int main(int argc, char** argv) {
         utils::WriteMeshPovray(smooth, "smooth", dir, ChColor(0.5f, 0.25f, 1.f), ChVector3d(10, -2, 0.5), rot, true);
     }
     {
-        ChBezierCurve curve({ChVector3d(0, 0, 0), ChVector3d(1, 2, 0.5), ChVector3d(3, 2, 1)}, false);
+        // The first point has x != y, which shows the first-point defect of WriteCurvePovray.
+        ChBezierCurve curve({ChVector3d(0.5, 1.5, 0.25), ChVector3d(1, 2, 0.5), ChVector3d(3, 2, 1)}, false);
         utils::WriteCurvePovray(curve, "path", dir, 0.05, ChColor(0.8f, 0.8f, 0.2f));
+        // The 17-digit samples that WriteCurvePovray prints with six digits: segment, step, x, y, z.
+        std::ofstream samples(dir + "/path-samples.csv");
+        samples << std::setprecision(17);
+        for (size_t segment = 0; segment + 1 < curve.GetNumPoints(); ++segment) {
+            for (int step = 0; step <= 20; ++step) {
+                const ChVector3d v = curve.Eval(segment, step * (1.0 / 20));
+                samples << segment << ',' << step << ',' << v.x() << ',' << v.y() << ',' << v.z() << '\n';
+            }
+        }
     }
     {
         ChSystemNSC nsc;
