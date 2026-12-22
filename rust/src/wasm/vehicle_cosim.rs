@@ -12,9 +12,9 @@ use crate::vehicle_cosim::replay::{
     rig_replay, traffic_error, Recorder, ReplayTire, RigReplayNode, Trace, Traffic,
 };
 use crate::vehicle_cosim::{
-    straight_path, BypassTire, CosimError, DbpRig, DbpRigKind, ImposedSlipActuation, Input,
-    Message, Op, Participant, RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode, TestRig,
-    WheeledMbsNode,
+    spec_size, spec_type, straight_path, BypassTire, ChronoTerrainType, CosimError, DbpRig,
+    DbpRigKind, ImposedSlipActuation, Input, Message, Op, Participant, RigidMeshTire, RigidTerrain,
+    ScmTerrain, TerrainNode, TestRig, WheeledMbsNode,
 };
 use std::cell::RefCell;
 
@@ -270,6 +270,55 @@ pub extern "C" fn cosim_advance(step_size: f64) -> i32 {
 #[no_mangle]
 pub extern "C" fn cosim_bytes() -> *const u8 {
     OUT.with_borrow(|b| b.as_ptr())
+}
+
+/// `ChVehicleCosimTerrainNodeChrono::GetTypeAsString` of a type code (0 RIGID
+/// to 5 UNKNOWN), written to OUT; returns its length, 0 for another code.
+#[no_mangle]
+pub extern "C" fn cosim_terrain_type_name(code: i32) -> usize {
+    let Some(t) = ChronoTerrainType::ALL
+        .into_iter()
+        .find(|t| t.code() == code)
+    else {
+        return 0;
+    };
+    let name = t.as_str().as_bytes().to_vec();
+    let len = name.len();
+    OUT.with(|b| b.replace(name));
+    len
+}
+
+/// Terrain type of the text in INPUT: `GetTypeFromString` with `spec` false,
+/// `GetTypeFromSpecfile` with `spec` true. Returns the type code, or -3 for
+/// a text that is not UTF-8, above [crate::vehicle_cosim::MAX_SPEC_BYTES] or
+/// with a "Type" that is not a string.
+#[no_mangle]
+pub extern "C" fn cosim_terrain_type(spec: bool) -> i32 {
+    INPUT.with_borrow(|b| {
+        let Ok(text) = std::str::from_utf8(b) else {
+            return -3;
+        };
+        if !spec {
+            if text.len() > crate::vehicle_cosim::MAX_SPEC_BYTES {
+                return -3;
+            }
+            return ChronoTerrainType::from_name(text).code();
+        }
+        spec_type(text).map_or(-3, ChronoTerrainType::code)
+    })
+}
+
+/// `GetSizeFromSpecfile` of the specification in INPUT: patch length (`i` 0)
+/// or width (`i` 1) in m, NaN for an invalid text or index.
+#[no_mangle]
+pub extern "C" fn cosim_terrain_size(i: u32) -> f64 {
+    INPUT.with_borrow(|b| {
+        let size = std::str::from_utf8(b)
+            .ok()
+            .and_then(|text| spec_size(text).ok());
+        size.and_then(|s| s.get(i as usize).copied())
+            .unwrap_or(f64::NAN)
+    })
 }
 
 /// The next operation, written to OUT; returns its length, 0 when the phase

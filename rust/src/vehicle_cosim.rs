@@ -17,6 +17,7 @@
 //! [Terrain]), so any rig, tire or terrain model of the crate can take part.
 //! The global frame has Z up, X forward and Y to the left. Units are SI.
 
+pub mod chrono_terrain;
 pub mod dbp;
 pub mod geometry;
 pub mod message;
@@ -29,6 +30,7 @@ pub mod rigid_tire;
 pub mod run;
 pub mod scm_terrain;
 
+pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
 pub use dbp::{
     imposed_speeds, rig_slip, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
     RampToConstant,

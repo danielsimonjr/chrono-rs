@@ -18070,6 +18070,45 @@ export async function createNetNode(source, config) {
         close: () => wasm.net_close(id),
     };
 }
+// ChVehicleCosimTerrainNodeChrono's static readers: typeName(code) (GetTypeAsString,
+// codes 0 RIGID to 5 UNKNOWN), typeFromString(name), typeFromSpec(text) and
+// sizeFromSpec(text) ([length, width] in m) of a terrain specification text.
+// "UNKNOWN" and [0, 0] answer an unreadable text, as in the C++; a text above
+// 64 KiB or a "Type" or patch size that is not a string or number throws a RangeError.
+export async function createCosimTerrainTypes(source) {
+    const wasm = await instantiate(source);
+    const put = value => {
+        check(typeof value === "string");
+        const bytes = new TextEncoder().encode(value);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0 || bytes.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    };
+    const name = code => {
+        const n = wasm.cosim_terrain_type_name(code);
+        if (n === 0) throw new RangeError(`unknown terrain type code ${code}`);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.cosim_bytes() >>> 0, n));
+    };
+    const type = (text, spec) => {
+        put(text);
+        const code = wasm.cosim_terrain_type(spec);
+        if (code < 0) throw new RangeError("invalid terrain specification");
+        return name(code);
+    };
+    return {
+        typeName: name,
+        typeFromString: text => type(text, false),
+        typeFromSpec: text => type(text, true),
+        sizeFromSpec(text) {
+            put(text);
+            const size = [0, 1].map(i => wasm.cosim_terrain_size(i));
+            if (!size.every(Number.isFinite)) throw new RangeError("invalid terrain specification");
+            return size;
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // One rank of a recorded vehicle co-simulation (ChVehicleCosim* nodes), replayed
 // from the trace of src/tests/rust/vehicle-cosim.sh, with the rigid tire node built
 // from `tireJSON` and its Wavefront text `tireOBJ`, or a bypass tire node given
