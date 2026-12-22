@@ -166,6 +166,7 @@ mod rounded;
 mod solid_archive;
 pub use rounded::{RoundedBox, RoundedCylinder, RoundedProperties};
 mod scalar;
+mod wireframe;
 
 pub(crate) fn scalar_point(frame: Frame) -> Option<impl Fn(Vec3) -> Vec3> {
     let transform = scalar::Transform::new(frame)?;

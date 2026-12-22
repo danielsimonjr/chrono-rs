@@ -1,0 +1,22 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeTriangleMesh	32	rust/src/surface/display.rs IrrlichtMesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Local display geometry and flags only.
+ChVisualShapeTriangleMesh()	34	missing	missing	missing — No empty shape owner.
+ChVisualShapeTriangleMesh(mesh,load_materials)	35	rust/src/surface/display.rs ConnectedAsset::irrlicht_mesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Explicit mesh data and separate diffuse material option. No file searches.
+~ChVisualShapeTriangleMesh()	36	missing	missing	missing — Rust and JS lifetimes.
+SetMesh	41	rust/src/surface/display.rs ConnectedAsset::irrlicht_mesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Replace by sampling another asset.
+GetMesh	44	missing	missing	missing — Caller retains original asset.
+IsWireframe	46	rust/src/surface/display.rs IrrlichtMesh.wireframe	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Color and fixed modes.
+SetWireframe	47	rust/src/surface/display.rs ConnectedAsset::irrlicht_mesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Wireframe argument.
+IsBackfaceCull	49	rust/src/surface/display.rs IrrlichtMesh.backface_culling	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Color and fixed modes.
+SetBackfaceCull	50	rust/src/surface/display.rs ConnectedAsset::irrlicht_mesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Culling argument.
+GetName	52	missing	missing	missing — No shape metadata.
+SetName	53	missing	missing	missing — No shape metadata.
+GetScale	55	missing	missing	missing — Local data only.
+SetScale	56	missing	missing	missing — Local data only.
+IsFixedConnectivity	58	rust/src/surface/display.rs IrrlichtMesh::fixed_connectivity	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Flag on buffer.
+SetFixedConnectivity	59	rust/src/surface/display.rs ConnectedAsset::irrlicht_mesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Explicit fixed setup.
+GetModifiedVertices	61	missing	missing	missing — Caller retains IDs.
+SetModifiedVertices	62	rust/src/surface/display.rs IrrlichtMesh::update	createIrrlichtMesh.update	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Apply IDs immediately.
+GetBoundingBox	65	missing	missing	missing — Local display buffer bounds distinct from original mesh geometry.
+ArchiveOut	68	missing	missing	missing — No visual shape serialization.
+ArchiveIn	71	missing	missing	missing — No visual shape deserialization.

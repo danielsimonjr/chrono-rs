@@ -8,7 +8,7 @@ fn wrench(load: BodyAccumulator) -> [f64; 6] {
     [f.x, f.y, f.z, t.x, t.y, t.z]
 }
 
-fn mass(body: &Body) -> [f64; 6] {
+pub(super) fn mass(body: &Body) -> [f64; 6] {
     let m = body.mass;
     let i = body.inertia;
     [m, m, m, i.x, i.y, i.z]

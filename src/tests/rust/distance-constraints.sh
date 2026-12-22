@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash distance-constraints.sh BUILD OUT [--solve|--projected|--links]
+# Usage: bash distance-constraints.sh BUILD OUT [--solve|--projected|--links|--descriptor]
 # Per row model, stage, scale, clamp (-1 means off), interval, time, x,
 # v, trial velocity, multipliers, initial Qc and R, gap and scaled/clamped C,
 # Ct, Cq*v, Cq'*L, centered/forward bias, then Jacobian in column order.
@@ -12,6 +12,9 @@
 # --links emits model, stage, relative flag, auto flag, body pose x,
 # link mode, counts, imposed/current distance, violation, local and world
 # endpoints, relative link frames (position, WXYZ), original imposed length.
+# --descriptor emits model, stage, offsets, load scale, clamp, reaction
+# scale, x, v, R, L, Qc (padded), unknowns, RHS, product, accumulated
+# biases, reset biases, test unknowns, padded output v and L, reactions.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -27,6 +30,7 @@ cat > "$out/distance.cpp" <<'CPP'
 #include <stdexcept>
 #include <string>
 #include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/solver/ChSystemDescriptor.h"
 #include "chrono/solver/ChSolverLumped.h"
 #include "chrono/solver/ChSolverLumpedPSOR.h"
 #include "chrono/timestepper/ChTimestepperExplicit.h"
@@ -356,8 +360,76 @@ void links(int model) {
     }
 }
 
+void descriptor_trace(int model) {
+    ChSystemNSC sys;
+    initialize(sys,model);
+    ChState x(&sys);
+    ChStateDelta v(&sys), a(&sys);
+    sys.StateSetup(x,v,a);
+    seed(sys,x,v,a);
+    auto descriptor=sys.GetSystemDescriptor();
+    if (descriptor->GetVariables().size()!=3 || descriptor->GetConstraints().size()!=3)
+        throw std::runtime_error("unexpected descriptor blocks");
+    ChStateDelta input(17,&sys), output(17,&sys);
+    ChVectorDynamic<> rhs(17), lambda(7), qc(7), result(7), test(15), reaction(3);
+    for (int stage=0; stage<4; ++stage) {
+        int ov=stage, ol=3-stage;
+        double scale=stage%2 ? 1.25 : -1.75;
+        double clamp=stage==0 ? -1. : 0.125*(stage-1);
+        double factor=stage%2 ? -0.75 : 1.5;
+        for (int i=0; i<input.size(); ++i) {
+            input[i]=(i-8)*0.125;
+            rhs[i]=(i-3)*0.375;
+        }
+        for (int i=0; i<lambda.size(); ++i) {
+            lambda[i]=(i-5)*0.75;
+            qc[i]=(i-2)*0.25;
+        }
+        for (int i=0; i<test.size(); ++i)
+            test[i]=(i-6)*0.25-stage;
+        sys.IntToDescriptor(ov,input,rhs,ol,lambda,qc);
+        ChVectorDynamic<> unknowns, d, product, accumulated, reset;
+        descriptor->FromUnknownsToVector(unknowns);
+        descriptor->BuildDiVector(d);
+        descriptor->SystemProduct(product,unknowns);
+        sys.ConstraintsBiLoad_C(scale,clamp,clamp>=0.);
+        sys.ConstraintsBiLoad_Ct(-1.);
+        sys.ConstraintsBiLoad_Qc(0.5);
+        descriptor->BuildBiVector(accumulated);
+        sys.ConstraintsBiReset();
+        descriptor->BuildBiVector(reset);
+        descriptor->FromVectorToUnknowns(test);
+        output.setConstant(-9.);
+        result.setConstant(-8.);
+        sys.IntFromDescriptor(ov,output,ol,result);
+        sys.ConstraintsFetch_react(factor);
+        sys.StateGatherReactions(reaction);
+        std::cout << model << ',' << stage << ',' << ov << ',' << ol << ',' << scale << ',' << clamp << ',' << factor;
+        emit(x);
+        emit(input);
+        emit(rhs);
+        emit(lambda);
+        emit(qc);
+        emit(unknowns);
+        emit(d);
+        emit(product);
+        emit(accumulated);
+        emit(reset);
+        emit(test);
+        emit(output);
+        emit(result);
+        emit(reaction);
+        std::cout << '\n';
+    }
+}
+
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--descriptor") {
+        for (int model : {0,1,2})
+            descriptor_trace(model);
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--links") {
         for (int model=0; model<6; ++model)
             links(model);
@@ -391,6 +463,7 @@ case ${3:-} in
     --solve) file=distance-solve ;;
     --projected) file=distance-projected ;;
     --links) file=distance-links ;;
+    --descriptor) file=distance-descriptor ;;
     *) exit 2 ;;
 esac
 OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$out/distance" "${3:-}" > "$out/$file.csv"

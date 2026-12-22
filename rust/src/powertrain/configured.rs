@@ -110,6 +110,28 @@ pub struct ConfiguredPowertrain {
 }
 
 impl ConfiguredPowertrain {
+    /// M113_EngineSimple and M113_AutomaticTransmissionSimpleMap as
+    /// specified in C++. The M113 JSON engine has different torque limits.
+    pub fn m113() -> Self {
+        let rpm = std::f64::consts::PI / 30.;
+        let engine = EngineModel::Simple(super::SimpleEngine {
+            max_torque: 445.,
+            max_power: 156_000.,
+            max_speed: 10_000.,
+        });
+        let transmission = TransmissionModel(Transmission::Map {
+            reverse: -0.151,
+            forward: [0.240, 0.427, 0.685, 0.962]
+                .map(|ratio| Gear {
+                    ratio,
+                    down: 750. * rpm,
+                    up: 1500. * rpm,
+                })
+                .into(),
+        });
+        Self::new(engine, transmission)
+    }
+
     pub fn from_json(engine: &str, transmission: &str) -> Option<Self> {
         Some(Self::new(
             EngineModel::from_json(engine)?,

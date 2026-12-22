@@ -611,7 +611,8 @@ function projectionSettings(options) {
 // Generalized COM coordinates of active bodies, in insertion order. Angular
 // velocity and acceleration use body-local axes, unlike state(i).
 function rigidStateApi(wasm, counts) {
-    const modes = ["rod", "max", "min"];
+    let descriptor;
+    const modes = distanceModes;
     const jointId = id => index(id, wasm.joint_count());
     const write = (...vectors) => {
         for (const input of vectors) {
@@ -669,6 +670,9 @@ function rigidStateApi(wasm, counts) {
             const [solveCalls, lumpingError, iterations, maxViolation] = geometryResult(wasm, n);
             return { timestepperType: "CUSTOM", solveCalls, lumpingError, iterations, maxViolation };
         },
+        // One owned snapshot per standalone system. Rebuild it with
+        // intToDescriptor after a topology or geometry change.
+        descriptor() { return descriptor ??= descriptorApi(wasm, undefined, true); },
         // By default convert world anchors to local points and freeze the
         // initial separation as the imposed length. End indices are 0 and 1.
         addDistanceLink(a, b, pointA, pointB, options = {}) {
@@ -678,6 +682,25 @@ function rigidStateApi(wasm, counts) {
                 && modes.includes(mode) && !Object.keys(extra).length);
             const handle = wasm.system_distance_add(index(a, counts.bodies), index(b, counts.bodies),
                 ...vector(pointA), ...vector(pointB), relative, length === null, length ?? 0, modes.indexOf(mode));
+            check(handle >= 0);
+            return handle;
+        },
+        // Archive only the link. Body IDs belong to the caller's external
+        // binding table and are independent of the current body handles.
+        captureDistanceArchive(handle, bodyIds) {
+            check(bodyIds?.length === 2 && distanceId(bodyIds[0]) && distanceId(bodyIds[1]));
+            const size = wasm.distance_archive_capture(jointId(handle), bodyIds[0], bodyIds[1]);
+            check(size > 0);
+            return matrixText(wasm, size);
+        },
+        addDistanceArchive(text, bindings) {
+            check(distanceText(text) && Array.isArray(bindings) && bindings.length === 2);
+            const binding = pair => {
+                check(pair?.length === 2 && distanceId(pair[0]));
+                return [pair[0], index(pair[1], counts.bodies)];
+            };
+            writeText(wasm, text);
+            const handle = wasm.distance_archive_bind(...binding(bindings[0]), ...binding(bindings[1]));
             check(handle >= 0);
             return handle;
         },
@@ -2509,6 +2532,35 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         addPrismatic(a, b, point, axis) {
             check(wasm.anchored_joint(3, id(a), id(b), ...vector(point), ...vector(axis)));
             return wasm.joint_count() - 1;
+        },
+        // Travel limits in metres along the guide's positive slide axis.
+        // Each limit is optional. Passing null removes both stops.
+        setPrismaticLimits(handle, limits) {
+            const id = index(handle, 2 ** 31);
+            check(limits === null || (limits && typeof limits === "object" && !Array.isArray(limits)
+                && Object.keys(limits).every(k => k === "min" || k === "max")));
+            const min = limits?.min ?? null, max = limits?.max ?? null;
+            const flags = (min !== null ? 1 : 0) | (max !== null ? 2 : 0);
+            check((limits === null || flags !== 0) && (min === null || Number.isFinite(min))
+                && (max === null || Number.isFinite(max))
+                && wasm.set_prismatic_limits?.(id, flags, min ?? 0, max ?? 0));
+        },
+        prismaticLimits(handle) {
+            const flags = wasm.prismatic_limits?.(index(handle, 2 ** 31));
+            check(flags >= 0 && flags <= 3);
+            if (!flags) return null;
+            const [min, max] = geometryResult(wasm, 2);
+            return { min: flags & 1 ? min : null, max: flags & 2 ? max : null };
+        },
+        prismaticTravel(handle) {
+            const x = wasm.prismatic_travel?.(index(handle, 2 ** 31));
+            check(Number.isFinite(x));
+            return x;
+        },
+        prismaticViolation(handle) {
+            const dx = wasm.prismatic_violation?.(index(handle, 2 ** 31));
+            check(Number.isFinite(dx));
+            return dx;
         },
         // Last step's world force and torque on A about its updated guide anchor.
         prismaticReaction(handle) {
@@ -9737,7 +9789,10 @@ function loadDescriptor(wasm, options, editing = false) {
 }
 
 export async function createDescriptor(source, options) {
-    const wasm = await instantiate(source);
+    return descriptorApi(await instantiate(source), options, false);
+}
+
+function descriptorApi(wasm, options, rigid) {
     let blockCount = 0;
     let revision = 0;
     if (options === undefined) wasm.descriptor_default();
@@ -9801,6 +9856,35 @@ export async function createDescriptor(source, options) {
     let meta = query(0);
     let generation = 0;
     return {
+        ...(rigid ? {
+            intToDescriptor(offV, v, r, offL, lambda, qc) {
+                check(integer(offV) && integer(offL) && [v, r, lambda, qc].every(a => integer(a?.length)));
+                writeVectors(wasm, wasm.mesh_values, v, r, lambda, qc);
+                check(wasm.descriptor_rigid_input(offV, offL, v.length, r.length, lambda.length));
+                blockCount = 0;
+                meta = query(0);
+                generation++;
+                revision++;
+            },
+            intFromDescriptor(offV, v, offL, lambda) {
+                check(integer(offV) && integer(offL) && integer(v?.length) && integer(lambda?.length));
+                writeVectors(wasm, wasm.mesh_values, v, lambda);
+                const data = geometryResult(wasm, wasm.descriptor_rigid_output(offV, offL, v.length));
+                return { v: data.slice(0, v.length), multipliers: data.slice(v.length) };
+            },
+            constraintsBiReset() {
+                check(wasm.descriptor_rigid_constraints(0, 0, 0, false));
+                revision++;
+            },
+            constraintsBiLoadC(factor = 1, clamp = null) {
+                check(Number.isFinite(factor) && (clamp === null || Number.isFinite(clamp)));
+                check(wasm.descriptor_rigid_constraints(1, factor, clamp ?? 0, clamp !== null));
+                revision++;
+            },
+            constraintsFetchReactions(factor = 1) {
+                check(Number.isFinite(factor) && wasm.descriptor_rigid_constraints(2, factor, 0, false));
+            },
+        } : {}),
         get activeDofs() { return meta[0]; },
         get activeConstraints() { return meta[1]; },
         get offsets() { return Array.from(meta.subarray(4)); },
@@ -13922,6 +14006,40 @@ function isArchiveRecord(value) {
     return Object.prototype.toString.call(value) === "[object Object]";
 }
 
+const distanceModes = ["rod", "max", "min"];
+const distanceId = id => Number.isInteger(id) && id > 0 && id <= 0x7fffffff;
+const distanceText = text => typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text);
+
+// Standalone by-value or shared ChLinkDistance with two external ChBody IDs.
+export async function readDistanceArchive(source, text) {
+    check(distanceText(text));
+    const wasm = await geometryInput(source, text);
+    const size = wasm.distance_archive_read();
+    check(size === 17);
+    const v = Array.from(geometryResult(wasm, size));
+    return {
+        objectId: v[0] || null, bodyIds: v.slice(1, 3), name: matrixText(wasm, v[16]), tag: v[3], time: v[4],
+        disabled: !!v[5], valid: !!v[6], broken: !!v[7], local: [v.slice(8, 11), v.slice(11, 14)],
+        length: v[14], mode: distanceModes[v[15]],
+    };
+}
+
+export async function writeDistanceArchive(source, archive) {
+    check(isArchiveRecord(archive));
+    const { objectId, bodyIds, name, tag, time, disabled, valid, broken, local, length, mode, ...extra } = archive;
+    check(!Object.keys(extra).length && (objectId === null || distanceId(objectId))
+        && bodyIds?.length === 2 && distanceId(bodyIds[0]) && distanceId(bodyIds[1])
+        && distanceText(name) && local?.length === 2 && distanceModes.includes(mode)
+        && [disabled, valid, broken].every(b => typeof b === "boolean"));
+    const wasm = await instantiate(source);
+    writeBytes(wasm, new TextEncoder().encode(name));
+    writeVectors(wasm, wasm.mesh_values, [objectId ?? 0, bodyIds[0], bodyIds[1], tag, time, +disabled, +valid, +broken,
+        ...vector(local[0]), ...vector(local[1]), length, distanceModes.indexOf(mode)]);
+    const n = wasm.distance_archive_write();
+    check(n > 0);
+    return matrixText(wasm, n);
+}
+
 async function readSettingsArchive(source, text, reader, width) {
     check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(text));
     const wasm = await geometryInput(source, text);
@@ -15218,7 +15336,7 @@ function connectedProperties(blocks, fields, size) {
     });
 }
 
-async function connectedChannels(source, parts, transform, archive = false, edit) {
+function connectedBlocks(parts) {
     check(Array.isArray(parts) && parts.length > 0 && parts.length <= 256);
     const blocks = [];
     let first;
@@ -15241,6 +15359,11 @@ async function connectedChannels(source, parts, transform, archive = false, edit
         const face = connectedProperties(blocks,part.faceProperties ?? [],nt);
         first ??= {vertex,face};
     }
+    return { blocks, first };
+}
+
+async function connectedChannels(source, parts, transform, archive = false, edit) {
+    const { blocks, first } = connectedBlocks(parts);
     const filename = parts.length === 1 ? (parts[0].filename ?? "") : "";
     if (transform) blocks.push(...transform);
     if (edit?.ids) blocks.push(...edit.matrix,edit.ids);
@@ -15714,15 +15837,19 @@ export async function createM113Track(source, options = {}) {
 // For moving arms and sliding idler carriers, use suspension: true
 // instead of fixed mounts. The wheels start at nominal positions.
 // Set bds: true to attach the M113 brake differential steering shafts
-// at assembly. Advance that variant with stepBds exclusively.
+// at assembly. Advance that variant with stepBds exclusively. Set
+// powertrain: true for BDS with the M113 445 N m simple engine and
+// four-speed automatic map transmission. Advance it with stepPowered.
 export async function createM113TrackPair(source, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options));
-    const { angles = [0, 0], speeds = [0, 0], wheels, suspension = false, bds = false, ...extra } = options;
+    const { angles = [0, 0], speeds = [0, 0], wheels, suspension = false,
+        powertrain = false, bds = powertrain, ...extra } = options;
     const pair = v => {
         check(v?.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]));
         return [v[0], v[1]];
     };
     check(!Object.keys(extra).length);
+    check(typeof powertrain === "boolean" && (!powertrain || bds));
     check(typeof bds === "boolean" && typeof suspension === "boolean" && (!suspension || wheels === undefined));
     const initial = [...pair(angles), ...pair(speeds)];
     const mounts = [];
@@ -15750,7 +15877,8 @@ export async function createM113TrackPair(source, options = {}) {
         } else {
             check(wasm.track_pair_init?.(...initial));
         }
-        if (bds) check(wasm.track_pair_add_bds?.());
+        if (powertrain) check(wasm.track_pair_add_powertrain?.());
+        else if (bds) check(wasm.track_pair_add_bds?.());
     }
     function state() {
         const data = geometryResult(wasm, wasm.track_pair_state());
@@ -15758,7 +15886,7 @@ export async function createM113TrackPair(source, options = {}) {
         const supported = suspension || mounts.length > 0;
         const carriers = base + (supported ? 12 * 22 : 0);
         const shafts = carriers + (suspension ? 12 * 20 : 0);
-        check(data.length === shafts + (bds ? 16 : 0));
+        check(data.length === shafts + (powertrain ? 24 : bds ? 17 : 0));
         const vectorAt = i => Array.from(data.subarray(i, i + 3));
         const chassis = {position: vectorAt(2), velocity: vectorAt(5), pitch: data[0], speed: data[1]};
         const track = (i, count) => ({
@@ -15794,7 +15922,13 @@ export async function createM113TrackPair(source, options = {}) {
             const clutch = i => ({modulation: s[i], slipping: !!s[i + 1], reaction: s[i + 2]});
             result.bds = {driveAngle: s[0], driveSpeed: s[1], boxAngle: s[2], boxSpeed: s[3],
                 gearboxTorque: s[4], sprocketTorques: [s[5], s[6]],
-                lock: clutch(7), brakes: [clutch(10), clutch(13)]};
+                lock: clutch(7), brakes: [clutch(10), clutch(13)], disconnected: !!s[16],
+                // The C++ getter keeps the final planetary reading after disconnect.
+                transmittedTorques: s[16] ? [0, 0] : [s[5], s[6]]};
+            if (powertrain) {
+                result.powertrain = {gear: s[17], ratio: s[18], engineSpeed: s[19], engineTorque: s[20],
+                    motorSpeed: s[21], shaftTorque: s[22], appliedTorque: s[23]};
+            }
         }
         return result;
     }
@@ -15827,10 +15961,25 @@ export async function createM113TrackPair(source, options = {}) {
             check(loads !== undefined);
             return advance(dt, shafts, gravity, loads);
         },
+        // Open the planetary permanently, leaving brakes and lock active.
+        disconnectBds() {
+            check(bds && wasm.track_pair_disconnect_bds());
+        },
+        // Chrono applies the previous transmission output (appliedTorque).
+        // shaftTorque is the new output, available to the next step.
+        stepPowered(dt, controls = {}, gravity = [0, 0, -9.81], loads) {
+            check(powertrain && controls && typeof controls === "object" && !Array.isArray(controls));
+            const {throttle = 0, steering = 0, braking = 0, lock = false, mode = "forward", ...unknown} = controls;
+            const code = ["reverse", "neutral", "forward"].indexOf(mode) - 1;
+            check(!Object.keys(unknown).length && typeof lock === "boolean" && code >= -1
+                && [throttle, steering, braking].every(Number.isFinite));
+            check(wasm.track_pair_step_powered(dt, throttle, steering, braking, lock, code, ...prepare(dt, gravity, loads)));
+            return state();
+        },
         // BDS uses an input torque in N m. Steering adds to the service
         // brake on the inside track. Lock modulates the differential clutch.
         stepBds(dt, controls = {}, gravity = [0, 0, -9.81], loads) {
-            check(bds && controls && typeof controls === "object" && !Array.isArray(controls));
+            check(bds && !powertrain && controls && typeof controls === "object" && !Array.isArray(controls));
             const {torque = 0, steering = 0, braking = 0, lock = false, ...unknown} = controls;
             check(!Object.keys(unknown).length && typeof lock === "boolean"
                 && [torque, steering, braking].every(Number.isFinite));
@@ -17104,38 +17253,92 @@ export async function readLinePolyArchive(source, text) {
 // rotations per end. Inputs use 6x6 symmetric positive definite matrices
 // in rows. Mass is per length in centerline axes. Station strain and
 // wrench are evaluated from the 12 local corotated displacement entries.
+// A section mass can also be {massPerLength, moments:[Jyy,Jzz,Jyz],
+// rotation, firstMoments:[Qy,Qz], center:[Y,Z]}. Optional rotation and offsets
+// default to zero. lumpedMass uses that center (zero for matrix input) and
+// section.artificialInertia (default .002). The returned mass includes L/2
+// for lumping. geometricStiffness is per unit axial tension.
 export async function createTaperedTimoshenko(source, definition) {
     const object = value => check(Object.prototype.toString.call(value) === "[object Object]");
     object(definition);
-    const {length, sections, integrationPoints = 4, ...unknown} = definition;
+    const {length, sections, integrationPoints = 4, lumpedMass = false, ...unknown} = definition;
     check(!Object.keys(unknown).length && Number.isFinite(length) && length > 0);
     check(Number.isInteger(integrationPoints) && integrationPoints >= 1 && integrationPoints <= 10);
     check(Array.isArray(sections) && sections.length === 2);
-    const input = [];
+    check(typeof lumpedMass === "boolean");
+    const wasm = await instantiate(source);
+    const initialize = lumpedMass ? wasm.tapered_fpm_lumped : wasm.tapered_fpm;
+    check(typeof initialize === "function" && typeof wasm.tapered_station === "function");
+    const rows = (data,offset,n,m=n) => Array.from({length:n},
+        (_,i) => Array.from(data.subarray(offset+i*m,offset+(i+1)*m)));
+    const input = [], lumping = [], massReferences = [];
     for (const section of sections) {
         object(section);
         const {stiffness, mass, rotation = 0, centroid = [0,0], shearCenter = [0,0],
-            damping = {}, ...extra} = section;
+            damping = {}, artificialInertia = .002, ...extra} = section;
         object(damping);
         const {coefficients = [.001,.001,.001,.001], alpha = 0, shearFactor = 1, ...rest} = damping;
         check(!Object.keys(extra).length && !Object.keys(rest).length);
-        for (const matrix of [stiffness,mass]) {
+        let law = mass, reference = null;
+        if (!Array.isArray(mass)) {
+            object(mass);
+            const {massPerLength,moments,rotation = 0,firstMoments = [0,0],center = [0,0],...unknown} = mass;
+            check(!Object.keys(unknown).length && typeof wasm.tapered_mass_reference === "function");
+            const origin = cosseratValues(center,2);
+            writeVectors(wasm,wasm.mesh_values,[massPerLength],cosseratValues(moments,3),[rotation],
+                cosseratValues(firstMoments,2),origin);
+            const result = geometryResult(wasm,wasm.tapered_mass_reference());
+            check(result.length === 42);
+            law = rows(result,0,6);
+            reference = {massPerLength, moments:Array.from(result.subarray(36,39)), rotation:result[39],
+                firstMoments:Array.from(result.subarray(40)), center:origin};
+        }
+        massReferences.push(reference);
+        lumping.push(...(reference?.center ?? [0,0]),artificialInertia);
+        if (!lumpedMass) check(section.artificialInertia === undefined);
+        for (const matrix of [stiffness,law]) {
             check(Array.isArray(matrix) && matrix.length === 6);
             for (const row of matrix) input.push(...cosseratValues(row));
         }
         input.push(rotation, ...cosseratValues(centroid,2), ...cosseratValues(shearCenter,2),
             ...cosseratValues(coefficients,4),alpha,shearFactor);
     }
-    const wasm = await instantiate(source);
-    check(typeof wasm.tapered_fpm === "function" && typeof wasm.tapered_station === "function");
-    writeVectors(wasm,wasm.mesh_values,input);
-    const matrices = geometryResult(wasm,wasm.tapered_fpm(length,integrationPoints));
+    writeVectors(wasm,wasm.mesh_values,input,lumpedMass ? lumping : []);
+    const matrices = geometryResult(wasm,initialize(length,integrationPoints));
     check(matrices.length === 432);
-    const rows = (data,offset,n,m=n) => Array.from({length:n},
-        (_,i) => Array.from(data.subarray(offset+i*m,offset+(i+1)*m)));
+    const extra = {};
+    if (typeof wasm.tapered_averages === "function") {
+        const data = geometryResult(wasm,wasm.tapered_averages());
+        check(data.length === 180);
+        extra.averageStiffness = rows(data,0,6);
+        extra.geometricStiffness = rows(data,36,12);
+    }
     return {
-        length, integrationPoints,
+        length, integrationPoints, lumpedMass, massReferences, ...extra,
         stiffness:rows(matrices,0,12), damping:rows(matrices,144,12), mass:rows(matrices,288,12),
+        // Reference poses and current moving frames in node order. Rates
+        // are world vectors. End moments are local, forces are world vectors.
+        response(reference,nodes,options={}) {
+            object(options);
+            const {offsets = [[1,0,0,0],[1,0,0,0]], corotate = true, ...unknown} = options;
+            check(!Object.keys(unknown).length && typeof corotate === "boolean");
+            check([reference,nodes,offsets].every(v => Array.isArray(v) && v.length === 2));
+            check(typeof wasm.tapered_response === "function");
+            const pose = value => {
+                const {p,q,rest} = poseFields(value);
+                check(!Object.keys(rest).length);
+                return [p,q];
+            };
+            writeVectors(wasm,wasm.mesh_values,...pose(reference[0]),...pose(reference[1]),
+                vehicleRotation(offsets[0]),vehicleRotation(offsets[1]),
+                ...motionFields(nodes[0]),...motionFields(nodes[1]),lumping);
+            const x = geometryResult(wasm,wasm.tapered_response(+lumpedMass,+corotate));
+            check(x.length === 57);
+            const field = (i,size=3) => Array.from(x.subarray(i,i+size));
+            const load = i => ({force:field(i),torque:field(i+3)});
+            return {referenceRotation:field(0,4),rotation:field(4,4),displacement:field(8,12),
+                velocity:field(20,12),acceleration:field(32,12),internal:[load(44),load(50)],tension:x[56]};
+        },
         station(eta, displacement = Array(12).fill(0)) {
             check(Number.isFinite(eta));
             writeVectors(wasm,wasm.mesh_values,cosseratValues(displacement,12));
@@ -17183,4 +17386,89 @@ export async function parseLineBezier(source, text) {
 export async function readLineBezierArchive(source, text) {
     check(typeof text === "string" && text.length <= 4*1024*1024);
     return lineBezierApi(await geometryInput(source, text), 1, false);
+}
+
+// ChGlyphs batches rendered to local Irrlicht vertex channels.
+// Vector directions are used directly, as in ChIrrNodeShape::UpdateGlyphs.
+export async function createGlyphs(source) {
+    const wasm = await instantiate(source);
+    return {
+        irrlicht({ mode = "point", items, size = .002, vectorScale = .1, zbufferHide = true }) {
+            const kind = ["point","vector","frame","tensor"].indexOf(mode);
+            check(kind >= 0 && Array.isArray(items) && items.length * [24,3,9,9][kind] <= 65536);
+            check(Number.isFinite(size) && size >= 0 && Number.isFinite(vectorScale) && typeof zbufferHide === "boolean");
+            const input = [];
+            for (const item of items) {
+                input.push(...vector(item?.position));
+                if (kind < 2) {
+                    if (kind === 1) input.push(...vector(item.vector));
+                    input.push(...vector(item.color ?? [1,0,0]));
+                } else {
+                    const rotation = item.rotation ?? [1,0,0,0];
+                    check(rotation.length === 4);
+                    const q = Array.from(rotation);
+                    check(q.length === 4 && q.every(Number.isFinite));
+                    input.push(...q);
+                    if (kind === 3) input.push(...vector(item.eigenvalues));
+                }
+            }
+            writeVectors(wasm, wasm.mesh_values, input);
+            const data = geometryResult(wasm, wasm.glyphs_irrlicht(kind, size, vectorScale, zbufferHide));
+            const n = data[0], wireframe = !!data[1];
+            return {
+                wireframe, lighting: !wireframe, backfaceCulling: !wireframe, zbufferHide: !!data[2],
+                bounds: { min: Array.from(data.slice(3,6)), max: Array.from(data.slice(6,9)) },
+                positions: Float32Array.from(data.subarray(9,9+3*n)),
+                normals: Float32Array.from(data.subarray(9+3*n,9+6*n)),
+                uv: Float32Array.from(data.subarray(9+6*n,9+8*n)),
+                argb: Uint32Array.from(data.subarray(9+8*n,9+9*n)),
+                indices: Uint32Array.from(data.subarray(9+9*n)),
+            };
+        },
+    };
+}
+
+// Local ChVisualShapeTriangleMesh buffers. Fixed connectivity preserves the initial
+// UVs, flags and bounds. Use currentBounds when culling after a partial update.
+export async function createIrrlichtMesh(source) {
+    const wasm = await instantiate(source);
+    function render(asset, extra, fixed, wire, cull, edit) {
+        const { blocks } = connectedBlocks([asset]);
+        check(blocks.reduce((n,b)=>n+b.length,extra.length) <= 1<<22);
+        writeVectors(wasm, wasm.mesh_values, ...blocks, extra);
+        const out = geometryResult(wasm,wasm.surface_irrlicht(fixed,wire,cull,edit));
+        let cursor = 1;
+        const take = n => {
+            const start = cursor;
+            cursor += n;
+            return out.subarray(start,cursor);
+        };
+        const bounds = () => ({min:Array.from(take(3)),max:Array.from(take(3))});
+        return Array.from({length:out[0]}, () => {
+            const [n,ni,f,w,c] = take(5);
+            return {
+                fixedConnectivity: !!f, wireframe: !!w, lighting: !w, backfaceCulling: !!c,
+                bounds: bounds(), currentBounds: bounds(),
+                positions: Float32Array.from(take(3*n)), normals: Float32Array.from(take(3*n)),
+                uv: Float32Array.from(take(2*n)), argb: Uint32Array.from(take(n)),
+                indices: Uint32Array.from(take(ni)),
+            };
+        });
+    }
+    return {
+        load(asset,{fixedConnectivity=false,wireframe=false,backfaceCulling=false,materials=[]}={}) {
+            check([fixedConnectivity,wireframe,backfaceCulling].every(x=>typeof x === "boolean"));
+            check(Array.isArray(materials) && materials.length <= 256);
+            const rgba = [];
+            for (const m of materials) {
+                check(m?.length === 4);
+                for (let i=0; i<4; i++) rgba.push(m[i]);
+            }
+            return render(asset,rgba,fixedConnectivity,wireframe,backfaceCulling,false);
+        },
+        update(asset, modified) {
+            check((Array.isArray(modified) || ArrayBuffer.isView(modified)) && modified.length <= 65536);
+            return render(asset,modified,true,false,false,true);
+        },
+    };
 }

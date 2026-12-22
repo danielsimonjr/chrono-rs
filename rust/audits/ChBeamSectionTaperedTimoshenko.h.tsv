@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+SetMainInertiasInMassReference(...)	195	rust/src/beam/timoshenko/mass.rs MassReference::matrix	sections[i].mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Translate and rotate the section mass law including first moments.
+GetMainInertiasInMassReference(...)	203	rust/src/beam/timoshenko/mass.rs MassReference::recover	massReferences	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Approximate angle before correcting first moments as in C++. JS recovers for mass-property object inputs.
+SetArtificialFactorForShearDamping(...)	237	rust/src/beam/timoshenko.rs Damping::shear_factor	sections[i].damping.shearFactor	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — At construction.
+ComputeInertiaMatrix(...)	290	rust/src/beam/timoshenko/mass.rs Element::lumped_matrices	lumpedMass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Only lumped branch here. Consistent FPM handled by dedicated element integration.
+ComputeLumpedInertiaMatrix(...)	359	rust/src/beam/timoshenko/mass.rs Element::lumped_matrices	lumpedMass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Scaling by L/2 included in result.

@@ -252,6 +252,7 @@ mod function_analysis;
 mod function_operator;
 mod gauss_rule;
 mod geometry;
+mod glyphs;
 mod hmmwv;
 mod hull;
 mod hydraulic;

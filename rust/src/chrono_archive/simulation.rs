@@ -90,32 +90,52 @@ impl AngleMotor {
 }
 
 impl Simulation {
-    // A forest anchored at fixed supports has one link per free rotor.
-    // Under this count, reaching every body from ground rules out cycles,
-    // duplicate links and paths connecting two supports.
+    // Visit each constraint tree independently. A floating assembly can
+    // translate and spin freely, so only spherical constraints are supported
+    // there. Springs are loads and do not add edges to this graph.
     pub(super) fn check_rotors(bodies: &[Body], links: &[Link]) -> Option<()> {
-        let mut reached: Vec<_> = bodies.iter().map(|body| body.fixed).collect();
-        let mut pending: Vec<_> = (0..bodies.len()).filter(|&i| reached[i]).collect();
-        if links.len() != bodies.len() - pending.len() {
-            return None;
-        }
         let mut neighbors = vec![Vec::new(); bodies.len()];
-        for motor in links {
-            if !motor.frame.rotation.norm().is_normal() {
+        for (i, link) in links.iter().enumerate() {
+            if !link.frame.rotation.norm().is_normal() {
                 return None;
             }
-            neighbors.get_mut(motor.first)?.push(motor.second);
-            neighbors.get_mut(motor.second)?.push(motor.first);
+            neighbors.get_mut(link.first)?.push((i, link.second));
+            neighbors.get_mut(link.second)?.push((i, link.first));
         }
-        while let Some(i) = pending.pop() {
-            for &j in &neighbors[i] {
-                if !reached[j] {
-                    reached[j] = true;
-                    pending.push(j);
+        let mut seen = vec![false; bodies.len()];
+        let mut pending = Vec::new();
+        for root in 0..bodies.len() {
+            if seen[root] {
+                continue;
+            }
+            let mut grounded = false;
+            let mut needs_ground = false;
+            seen[root] = true;
+            pending.push((root, None));
+            while let Some((i, incoming)) = pending.pop() {
+                if bodies[i].fixed {
+                    if grounded {
+                        return None;
+                    }
+                    grounded = true;
+                }
+                for &(edge, j) in &neighbors[i] {
+                    if Some(edge) == incoming {
+                        continue;
+                    }
+                    if seen[j] {
+                        return None;
+                    }
+                    needs_ground |= !links[edge].spherical();
+                    seen[j] = true;
+                    pending.push((j, Some(edge)));
                 }
             }
+            if needs_ground && !grounded {
+                return None;
+            }
         }
-        reached.into_iter().all(|x| x).then_some(())
+        Some(())
     }
 
     /// Check the saved velocity against the last completed constraint
@@ -250,7 +270,8 @@ impl Simulation {
         // Displaced markers and alternate solvers need the full six-row
         // mate Jacobian, including the factor 1/2 on rotation and the
         // second marker's motion when the rows have a residual gap.
-        let anchors = (!loads.is_empty()
+        let anchors = (links.len() < system.bodies().iter().filter(|b| !b.fixed).count()
+            || !loads.is_empty()
             || !default_psor
             || links.iter().any(|m| {
                 m.function.is_none()
@@ -915,10 +936,10 @@ mod tests {
     }
 
     #[test]
-    fn each_rotor_requires_one_path_to_ground() {
+    fn each_motor_requires_one_path_to_ground() {
         let (bodies, [first, second]) = fixture();
         for motors in [
-            vec![first],
+            vec![Link { first: 2, ..first }],
             vec![first, second, first],
             vec![
                 Link { first: 2, ..first },

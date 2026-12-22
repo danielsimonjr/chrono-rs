@@ -342,7 +342,7 @@ impl Anchor {
     }
 
     /// Gather DOFs in body order and Jacobian rows in link order. The
-    /// caller checked that each tree has one link per free body.
+    /// velocity blocks include free bodies even when there are no rows.
     pub fn step_all(
         anchors: &mut [Self],
         bodies: &mut [Body],
@@ -352,7 +352,7 @@ impl Anchor {
         recovery: f64,
         dt: f64,
     ) -> Option<()> {
-        let size = 6 * anchors.len();
+        let size = 6 * bodies.iter().filter(|body| !body.fixed).count();
         let mut offsets = Vec::with_capacity(bodies.len());
         let mut inv = Vec::with_capacity(size);
         let mut free = Vec::with_capacity(size);
@@ -385,7 +385,11 @@ impl Anchor {
         for (anchor, command) in anchors.iter().zip(&commands) {
             anchor.append(bodies, &offsets, &mut rows, command, recovery, dt)?;
         }
-        let solution = Self::solve(anchors, &inv, &free, &previous, &mut rows, dt)?;
+        let solution = if rows.is_empty() {
+            free
+        } else {
+            Self::solve(anchors, &inv, &free, &previous, &mut rows, dt)?
+        };
         for ((rotor, u), old) in bodies
             .iter_mut()
             .filter(|b| !b.fixed)

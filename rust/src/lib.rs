@@ -50,6 +50,7 @@ pub mod functions;
 pub mod gauss_rule;
 pub mod gear;
 pub mod geometry;
+pub mod glyphs;
 pub mod harmonic;
 pub mod hmmwv;
 pub mod hydraulic;

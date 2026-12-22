@@ -9,6 +9,8 @@ use super::{
 mod bds;
 use bds::{Actuation, Bds};
 pub use bds::{M113Bds, M113BdsControls, M113Clutch};
+mod powered;
+pub use powered::{M113Driver, M113Powertrain};
 mod dynamics;
 mod wheels;
 pub use dynamics::M113Carrier;
@@ -63,6 +65,7 @@ pub struct M113TrackPair {
     wheels: Option<Box<Wheels>>,
     suspension: Option<Box<Suspension>>,
     bds: Option<Bds>,
+    engine: Option<(crate::powertrain::ConfiguredPowertrain, M113Powertrain)>,
 }
 
 impl M113TrackPair {
@@ -86,6 +89,7 @@ impl M113TrackPair {
             wheels: None,
             suspension: None,
             bds: None,
+            engine: None,
         })
     }
 

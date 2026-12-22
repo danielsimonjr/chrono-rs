@@ -2,6 +2,8 @@
 //! Connectivity follows vertex indices. STL import welds coincident positions.
 mod archive;
 mod channels;
+mod display;
+pub use display::{IrrlichtMesh, IrrlichtVertex};
 mod repair;
 pub use repair::{MeshRepair, RepairOptions};
 mod subdivision;

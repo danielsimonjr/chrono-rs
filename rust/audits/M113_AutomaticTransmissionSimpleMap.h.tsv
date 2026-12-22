@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+M113_AutomaticTransmissionSimpleMap()	39	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::with_powertrain	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach the 445 N·m M113 engine and four-speed map transmission to brake differential steering at assembly.
+~M113_AutomaticTransmissionSimpleMap()	40	missing	missing	missing — No separate destruction API for a C++ owned component.
+SetGearRatios()	43	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Fixed four forward ratios and reverse ratio −0.151.
+SetShiftPoints()	47	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — All four bands use 750 and 1500 rpm. C++ rig traverses first and second, native independent test reaches fourth.

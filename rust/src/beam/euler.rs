@@ -229,7 +229,7 @@ impl Section {
     }
 }
 
-fn geometric(l: f64, [sy, sz]: [f64; 2]) -> Matrix12 {
+pub(super) fn geometric(l: f64, [sy, sz]: [f64; 2]) -> Matrix12 {
     // ChElementBeamEuler::ComputeGeometricStiffnessMatrix per unit
     // tension. The two bending planes use opposite rotation signs.
     let mut k = [[0.; 12]; 12];
@@ -258,7 +258,7 @@ fn geometric(l: f64, [sy, sz]: [f64; 2]) -> Matrix12 {
     k
 }
 
-fn frame(x: Vec3, y: Vec3) -> Option<Quat> {
+pub(super) fn frame(x: Vec3, y: Vec3) -> Option<Quat> {
     if !x.norm_squared().is_normal()
         || !y.norm_squared().is_normal()
         || x.normalized().cross(y.normalized()).norm() < 1e-12

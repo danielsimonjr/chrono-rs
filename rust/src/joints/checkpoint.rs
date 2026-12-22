@@ -95,14 +95,33 @@ impl Joint {
                 local_b,
                 axis_a,
                 relative,
+            }
+            | Self::LimitedPrismatic {
+                a,
+                b,
+                local_a,
+                local_b,
+                axis_a,
+                relative,
+                ..
             } => {
-                w.u8(2)?;
+                let [min, max] = self.stops()?;
+                let mask = u8::from(min.is_some()) | (u8::from(max.is_some()) << 1);
+                // Plain guides keep tag 2 and the original geometry layout.
+                w.u8(if mask == 0 { 2 } else { 10 })?;
                 w.usize(a)?;
                 w.usize(b)?;
                 w.vec3(local_a)?;
                 w.vec3(local_b)?;
                 w.vec3(axis_a)?;
-                w.quat(relative)
+                w.quat(relative)?;
+                if mask != 0 {
+                    w.u8(mask)?;
+                    for value in [min, max].into_iter().flatten() {
+                        w.f64(value)?;
+                    }
+                }
+                Some(())
             }
             Self::Guide { body, origin, axis } => {
                 w.u8(3)?;
@@ -253,15 +272,26 @@ impl Joint {
                     rotation,
                 }
             }
-            2 => {
+            tag @ (2 | 10) => {
                 let (a, b) = read_pair(r, bodies)?;
-                Self::Prismatic {
+                let slide = Self::Prismatic {
                     a,
                     b,
                     local_a: r.vec3()?,
                     local_b: r.vec3()?,
                     axis_a: axis(r)?,
                     relative: relative_rotation(r)?,
+                };
+                if tag == 2 {
+                    slide
+                } else {
+                    let (min, max) = match r.u8()? {
+                        1 => (Some(r.f64()?), None),
+                        2 => (None, Some(r.f64()?)),
+                        3 => (Some(r.f64()?), Some(r.f64()?)),
+                        _ => return None,
+                    };
+                    slide.with_stops(min, max)?
                 }
             }
             3 => {

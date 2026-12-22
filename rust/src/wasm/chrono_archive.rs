@@ -76,7 +76,7 @@ pub extern "C" fn chrono_archive_motor_kind(index: usize) -> i32 {
     }
 }
 
-fn write_json(json: Option<String>) -> usize {
+pub(super) fn write_json(json: Option<String>) -> usize {
     let Some(json) = json else { return 0 };
     let len = json.len();
     INPUT.with(|slot| slot.replace(json.into_bytes()));

@@ -9,6 +9,10 @@
 //! Z axes on each moving body must be parallel, but can be oblique to inertia axes.
 //! ChLinkLockRevolute, ChLinkLockPrismatic and ChLinkLockSpherical accept
 //! fixed body markers. Spherical joints impose no spin-axis restriction.
+//! PSOR also permits free bodies, spring-only systems and ungrounded
+//! spherical-joint trees. Other constraint trees require a fixed support.
+//! PSOR assemblies with only spherical joints or no constraints accept
+//! initial translation and spin. Fixed bodies must remain stationary.
 //! ChForce records can apply off-center forces and torques with independently
 //! modulated components, points and magnitudes in body or world axes.
 //! Nonstiff ChLinkRSDA springs can act in parallel with a motor or passive
@@ -30,6 +34,7 @@ mod bb;
 mod bezier;
 mod body;
 mod casting;
+mod distance;
 mod explicit;
 mod factory;
 mod force;
@@ -61,6 +66,7 @@ pub use admm::AdmmArchive;
 pub use apgd::ApgdArchive;
 pub use bb::BbArchive;
 pub use casting::CastingMap;
+pub use distance::DistanceArchive;
 pub use explicit::{ExplicitArchive, ProjectedExplicitArchive};
 pub use factory::{archive_class, inspect_archive, ArchiveClass, ArchiveUse, ARCHIVE_CLASSES};
 pub use functions::FunctionLibrary;
@@ -191,7 +197,6 @@ impl<'a> Metadata<'a> {
         let coordinates = body.object("m_csys")?;
         let variables = body.object("variables")?;
         let links = assembly.objects("links")?;
-        let first = links.first()?;
         let mut require = |record: &Object, tags: &[&str]| {
             tags.iter()
                 .all(|&tag| record.contains(tag) && meta.versions.remove(tag))
@@ -261,13 +266,15 @@ impl<'a> Metadata<'a> {
                 require(link, &[&format!("_version_{class}")])?;
             }
         }
-        require(
-            first,
-            &[
-                "_version_N6chrono6ChLinkE",
-                "_version_N6chrono10ChLinkBaseE",
-            ],
-        )?;
+        if let Some(first) = links.first() {
+            require(
+                first,
+                &[
+                    "_version_N6chrono6ChLinkE",
+                    "_version_N6chrono10ChLinkBaseE",
+                ],
+            )?;
+        }
         // Lock subclasses inherit ChLinkLock's archive implementation.
         // Only the base class, mask and row types write versions.
         if let Some(lock) = links.iter().find(|o| {
@@ -738,7 +745,7 @@ impl SystemArchive {
         Self::read(Object::parse_archive(text)?, false)
     }
 
-    /// Resume a saved assembly of axially driven rotors.
+    /// Resume a supported assembly from a completed dynamics step.
     /// Recover each speed motor's missing drift angle from its signed
     /// rotation. Angle motors retain their original command offset.
     /// A checkpoint cannot be edited. Reactions start at zero until a step
@@ -759,7 +766,7 @@ impl SystemArchive {
         let count = model.links.len();
         let supported = match solver {
             SystemSolver::Psor(s) => {
-                !s.verbose && s.solver.max_iterations.checked_mul(count)? <= 100_000
+                !s.verbose && s.solver.max_iterations.checked_mul(count.max(1))? <= 100_000
             }
             SystemSolver::PJacobi(s) => {
                 s.solver.tolerance == 0.
@@ -800,7 +807,7 @@ impl SystemArchive {
         let records = assembly.objects("bodies")?;
         let link_records = assembly.objects("links")?;
         let links: Vec<_> = link_records.iter().filter(|o| !is_load_link(o)).collect();
-        if records.len() < 2 || links.is_empty() || links.len() >= records.len() {
+        if links.len() >= records.len() {
             return None;
         }
         let mut indices = BTreeMap::new();
@@ -826,6 +833,10 @@ impl SystemArchive {
             }
             bodies.push(body);
         }
+        let free = bodies.iter().filter(|b| !b.fixed).count();
+        if free == 0 || (links.len() < free && !matches!(solver, SystemSolver::Psor(_))) {
+            return None;
+        }
         let mut functions = Functions::default();
         let mut loads = force::Loads::default();
         let mut markers = Vec::new();
@@ -850,6 +861,14 @@ impl SystemArchive {
             .iter()
             .map(|o| Link::read(o, &indices, &bodies, &mut functions, &markers, time))
             .collect::<Option<Vec<_>>>()?;
+        if !checkpoint
+            && bodies
+                .iter()
+                .any(|b| b.velocity != Vec3::ZERO || b.angular_velocity != Vec3::ZERO)
+            && (!matches!(solver, SystemSolver::Psor(_)) || links.iter().any(|l| !l.spherical()))
+        {
+            return None;
+        }
         loads.springs = spring::Spring::read_all(link_records, &indices, &links, &bodies, time)?;
         loads.linear_springs = link_records
             .iter()
@@ -1192,7 +1211,7 @@ impl SystemArchive {
         *self = next;
         true
     }
-    /// Instantiate grounded rotor trees. Each step samples the
+    /// Instantiate the saved assembly. Each step samples the
     /// command graph at the current time. Angle motor reactions also use
     /// the outgoing target after the clock advances.
     pub fn simulation(&self) -> Option<Simulation> {

@@ -1,0 +1,48 @@
+{
+	"link"	:
+	{
+		"_version_ChLinkDistance"	: 0,
+		"_version_N6chrono6ChLinkE"	: 0,
+		"_version_N6chrono10ChLinkBaseE"	: 0,
+		"_version_ChPhysicsItem"	: 0,
+		"_version_N6chrono5ChObjE"	: 0,
+		"m_name"	: "distance 2",
+		"m_tag"	: 0,
+		"ChTime"	: 0.25,
+		"visual_model"	:
+		{
+			"_reference_ID"	: 0
+		},
+		"cameras"	:
+		[
+		],
+		"disabled"	: false,
+		"valid"	: true,
+		"broken"	: false,
+		"m_body1"	:
+		{
+			"_type"	: "ChBody",
+			"_external_ID"	: 17
+		},
+		"m_body2"	:
+		{
+			"_type"	: "ChBody",
+			"_external_ID"	: 42
+		},
+		"distance"	: 2,
+		"m_pos1"	:
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 0.125,
+			"y"	: -0.25,
+			"z"	: 0.375
+		},
+		"m_pos2"	:
+		{
+			"x"	: -0.5,
+			"y"	: 0.625,
+			"z"	: 1.25
+		},
+		"ChLinkDistance__Mode"	: "UNILATERAL_MINDISTANCE"
+	}
+}

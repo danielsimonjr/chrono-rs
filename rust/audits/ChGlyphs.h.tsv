@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChGlyphs	30	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Four homogeneous display modes.
+ChGlyphs()	64	rust/src/glyphs.rs Glyphs::Points	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Points by default with an explicit item array.
+~ChGlyphs()	65	missing	missing	missing — Rust and JS lifetimes.
+GetDrawMode	68	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Enum variant or mode argument.
+SetDrawMode	75	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Rebuild each batch by mode.
+Reserve	80	missing	missing	missing — No mutable property resizing.
+GetNumberOfGlyphs	83	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Length of the input vector.
+GetGlyphsSize	87	missing	missing	missing — Caller retains size.
+SetGlyphsSize	91	rust/src/glyphs.rs Glyphs::irrlicht	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Size input.
+SetZbufferHide	95	rust/src/glyphs.rs Glyphs::irrlicht	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Depth argument.
+GetZbufferHide	96	rust/src/glyphs.rs GlyphBuffer.zbuffer_hide	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Depth flag returned.
+SetGlyphPoint	100	rust/src/glyphs.rs Glyphs::Points	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Colored cubes.
+SetGlyphVector	104	rust/src/glyphs.rs Glyphs::Vectors	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Scaled line segments.
+SetGlyphVectorLocal	108	rust/src/glyphs.rs Glyphs::Vectors	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Renderer ignores stored rotation. No local rotation property storage.
+SetGlyphCoordsys	116	rust/src/glyphs.rs Glyphs::Frames	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Colored local axes.
+SetGlyphTensor	120	rust/src/glyphs.rs Glyphs::Tensors	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Signed axis pairs.
+getProperties	123	missing	missing	missing — No generic property objects.
+AddProperty	127	missing	missing	missing — No custom properties.
+ArchiveOut	130	missing	missing	missing — No shape serialization.
+ArchiveIn	133	missing	missing	missing — No shape deserialization.

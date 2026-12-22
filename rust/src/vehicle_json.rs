@@ -109,6 +109,10 @@ impl Object {
         self.0.insert(key.into(), Value::Boolean(value));
     }
 
+    pub(crate) fn insert_signed(&mut self, key: &str, value: i32) {
+        self.0.insert(key.into(), Value::Integer(value.to_string()));
+    }
+
     pub(crate) fn insert_integer(&mut self, key: &str, value: u32) {
         self.0.insert(key.into(), Value::Integer(value.to_string()));
     }

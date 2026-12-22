@@ -307,6 +307,17 @@ impl SystemDescriptor {
         }
         Ok(())
     }
+    /// Replace active constraint right-hand sides without changing the
+    /// current variable layout, mass inverse or multiplier estimates.
+    pub fn set_biases(&mut self, x: &[f64]) -> Result<()> {
+        if x.len() != self.k || !finite(x) {
+            return Err(InvalidInput);
+        }
+        for (r, &b) in self.rows.iter_mut().filter(|r| !r.disabled).zip(x) {
+            r.bias = b;
+        }
+        Ok(())
+    }
     pub fn set_multipliers(&mut self, x: &[f64]) -> Result<()> {
         if x.len() != self.k || !finite(x) {
             return Err(InvalidInput);
