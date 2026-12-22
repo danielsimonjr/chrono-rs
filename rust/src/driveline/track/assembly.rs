@@ -31,7 +31,7 @@ use core::f64::consts::FRAC_PI_2;
 ///   about the same axis) and, when the suspension has its shock, the translational
 ///   damper from the chassis point to the arm point (`ChLinkTSDA`).
 /// * The carrier slides on a `ChLinkLockPrismatic` along the pitched X axis of the idler
-///   frame, pushed by the tensioner (`ChLinkTSDA` with preload, free length, stiffness
+///   frame, with the guide on the carrier (marker 2 of the C++ joint), pushed by the tensioner (`ChLinkTSDA` with preload, free length, stiffness
 ///   and damping, from the chassis point to the carrier point).
 /// * Each wheel turns on a `ChLinkLockRevolute` about its Y axis on its arm or carrier.
 /// * Shoe `i` connects to shoe `i + 1` (the last to the first) at its pin, half a pitch
@@ -215,11 +215,14 @@ impl SinglePinAssembly {
             idler.carrier_inertia,
         )?;
         let bodies = world.bodies();
+        // ChLinkLockPrismatic::Initialize(chassis, carrier) puts its reference marker,
+        // marker 2, on the carrier: the guide moves with the carrier. The guide of
+        // Joint::Prismatic follows its first body.
         joint(
             world,
             Joint::prismatic(
-                chassis,
                 carrier,
+                chassis,
                 pose.joint.position,
                 pose.joint.rotation.rotate(Vec3::Z),
                 bodies,
