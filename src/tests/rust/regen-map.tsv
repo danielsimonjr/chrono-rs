@@ -163,6 +163,7 @@ curve-distance.csv	curve-distance		cpp.csv
 curve-segment.csv	curve-segment		cpp.csv
 dem-mesh-rolling.csv	dem-mesh-rolling	?	-
 dem-mesh-seam.csv	dem-mesh-rolling	?	-
+dem-units.csv	dem-units		dem-units.csv
 direct-diagnostics.csv	direct-diagnostics		cpp.csv
 distance-constraints.csv	distance-constraints		distance-constraints.csv
 distance-descriptor.csv	distance-constraints	--descriptor	distance-descriptor.csv
