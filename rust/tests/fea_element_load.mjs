@@ -19,6 +19,11 @@ const near = (actual, expected, label) => actual.forEach((x, i) => {
     assert.ok(error < tolerance, `${label}: ${x} vs ${expected[i]}`);
 });
 const counts = [0, 0, 0];
+const handed = [0, 0];
+const handedness = ([a, b, c, d]) => {
+    const [u, v, w] = [b, c, d].map(p => p.map((x, i) => x - a[i]));
+    return (u[1] * v[2] - u[2] * v[1]) * w[0] + (u[2] * v[0] - u[0] * v[2]) * w[1] + (u[0] * v[1] - u[1] * v[0]) * w[2];
+};
 for (const row of rows) {
     counts[row[0]]++;
     if (row[0] === 0) {
@@ -27,18 +32,24 @@ for (const row of rows) {
         near(q.flat(), row.slice(8, 20), `gravity ${row.slice(0, 3)}`);
     } else if (row[0] === 1) {
         const positions = [0, 1, 2, 3].map(i => row.slice(4 + 3 * i, 7 + 3 * i));
-        // The fixture element is right-handed: its compiled normal points inward.
-        const q = loads.tetraPressure(positions, row[1], row[3], { points: row[2], compiledQuirks: true });
-        near(faces[row[1]].flatMap(i => q[i]), row.slice(16, 25), `pressure ${row.slice(0, 4)}`);
-        const outward = loads.tetraPressure(positions, row[1], row[3], { points: row[2] });
-        near(faces[row[1]].flatMap(i => outward[i]).map(x => -x), row.slice(16, 25), "outward normal");
+        // The compiled normal follows the node order: outward on a left-handed
+        // element, as ChMeshFileLoader builds them, inward on a right-handed one.
+        const rightHanded = handedness(positions) > 0;
+        handed[rightHanded ? 1 : 0]++;
         const opposite = [0, 1, 2, 3].find(i => !faces[row[1]].includes(i));
-        assert.deepEqual(q[opposite], [0, 0, 0]);
+        for (const compiledQuirks of [true, false]) {
+            const q = loads.tetraPressure(positions, row[1], row[3], { points: row[2], compiledQuirks });
+            const sign = rightHanded && !compiledQuirks ? -1 : 1;
+            near(faces[row[1]].flatMap(i => q[i]).map(x => sign * x), row.slice(16, 25),
+                `pressure ${row.slice(0, 4)} ${compiledQuirks}`);
+            assert.deepEqual(q[opposite], [0, 0, 0]);
+        }
     } else {
         assert.deepEqual(row.slice(1), [1, 0, -9.8, 0, 1, 0]);
     }
 }
-assert.deepEqual(counts, [30, 40, 1]);
+assert.deepEqual(counts, [30, 80, 1]);
+assert.deepEqual(handed, [40, 40]);
 
 // The documented zero density keeps the element density.
 const keep = rows.find(r => r[0] === 0 && r[2] === -1);

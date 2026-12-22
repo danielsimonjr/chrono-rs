@@ -6069,14 +6069,18 @@ const push = loads.tetraPressure([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], 3
   `compiledQuirks: true` reproduces it.
 - The pressure acts against the outward normal of the current positions,
   as `ChTetrahedronFace` documents. Its compiled normal follows the node
-  order and points into a right-handed element (positive
-  `det[p1 - p0, p2 - p0, p3 - p0]`); `compiledQuirks: true` reproduces it,
-  and the replay uses it for the right-handed fixture element.
+  order: outward on a left-handed element (negative
+  `det[p1 - p0, p2 - p0, p3 - p0]`), which is the order that
+  `ChMeshFileLoader` gives TetGen and Abaqus tetrahedra, and inward on a
+  right-handed one. `compiledQuirks: true` reproduces the node-order normal
+  on both. On an element that a step turns inside out, the default normal
+  turns with the geometry and the compiled one keeps the node order.
   The C++ constructor leaves the pressure uninitialized; Rust starts at 0.
 - Orders outside 1 to 5 are rejected; C++ only asserts the table size.
 - [fea_element_load.rs](tests/fea_element_load.rs) and
-  [fea_element_load.mjs](tests/fea_element_load.mjs) replay 70 compiled
-  evaluations with a largest error of 2.3e-16 N.
+  [fea_element_load.mjs](tests/fea_element_load.mjs) replay 110 compiled
+  evaluations, pressure on a right-handed and a left-handed element with
+  both normals, with a largest error of 2.3e-16 N.
 
 ### Corotational ten-node tetrahedron
 

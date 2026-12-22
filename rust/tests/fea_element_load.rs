@@ -20,10 +20,14 @@ fn xyz(row: &[f64], i: usize) -> Vec3 {
     Vec3::new(row[i], row[i + 1], row[i + 2])
 }
 
+fn handedness([p0, p1, p2, p3]: [Vec3; 4]) -> f64 {
+    (p1 - p0).cross(p2 - p0).dot(p3 - p0)
+}
+
 #[test]
 fn tetra_gravity_and_face_pressure_match_chrono() {
     let rows = rows();
-    let (mut gravity_rows, mut pressure_rows, mut largest) = (0, 0, 0f64);
+    let (mut gravity_rows, mut pressure_rows, mut largest) = (0, [0; 2], 0f64);
     for row in &rows {
         match row[0] as i32 {
             0 => {
@@ -46,25 +50,31 @@ fn tetra_gravity_and_face_pressure_match_chrono() {
             1 => {
                 assert_eq!(row.len(), 25);
                 let face = row[1] as usize;
-                let pressure = Pressure {
-                    pressure: row[3],
-                    points: row[2] as usize,
-                    stiff: false,
-                    // The fixture element is right-handed: the compiled
-                    // normal points inward (ChTetrahedronFace::ComputeNormal).
-                    compiled_quirks: true,
-                };
-                let positions = std::array::from_fn(|i| xyz(row, 4 + 3 * i));
-                let q = pressure.tetra_face_forces(positions, face).unwrap();
+                let positions: [Vec3; 4] = std::array::from_fn(|i| xyz(row, 4 + 3 * i));
                 let ids = TETRA_FACE_NODES[face];
-                for (k, &i) in ids.iter().enumerate() {
-                    let error = (q[i] - xyz(row, 16 + 3 * k)).norm();
-                    largest = largest.max(error);
-                    assert!(error < TOLERANCE, "{row:?}: node {i} {:?}", q[i]);
-                }
                 let opposite = (0..4).find(|i| !ids.contains(i)).unwrap();
-                assert_eq!(q[opposite], Vec3::ZERO);
-                pressure_rows += 1;
+                // The compiled normal of ChTetrahedronFace::ComputeNormal
+                // follows the node order: outward on a left-handed element,
+                // as ChMeshFileLoader builds them, and inward on a
+                // right-handed one, where the outward default reverses it.
+                let right_handed = handedness(positions) > 0.;
+                for quirks in [true, false] {
+                    let pressure = Pressure {
+                        pressure: row[3],
+                        points: row[2] as usize,
+                        stiff: false,
+                        compiled_quirks: quirks,
+                    };
+                    let q = pressure.tetra_face_forces(positions, face).unwrap();
+                    let sign = if right_handed && !quirks { -1. } else { 1. };
+                    for (k, &i) in ids.iter().enumerate() {
+                        let error = (q[i] * sign - xyz(row, 16 + 3 * k)).norm();
+                        largest = largest.max(error);
+                        assert!(error < TOLERANCE, "{row:?} {quirks}: node {i} {:?}", q[i]);
+                    }
+                    assert_eq!(q[opposite], Vec3::ZERO);
+                }
+                pressure_rows[usize::from(right_handed)] += 1;
             }
             _ => {
                 let (gravity, pressure) = (Gravity::default(), Pressure::default());
@@ -82,7 +92,7 @@ fn tetra_gravity_and_face_pressure_match_chrono() {
             }
         }
     }
-    assert_eq!((gravity_rows, pressure_rows), (30, 40));
+    assert_eq!((gravity_rows, pressure_rows), (30, [40, 40]));
     println!("largest error {largest:e}");
 }
 
@@ -102,26 +112,6 @@ fn zero_density_keeps_the_element_density_by_default() {
     let q = keep.tetra_forces(row[6], row[7]).unwrap();
     for (i, f) in q.iter().enumerate() {
         assert!((*f - xyz(&row, 8 + 3 * i)).norm() < TOLERANCE);
-    }
-}
-
-#[test]
-fn default_pressure_uses_the_outward_normal() {
-    // The documented outward normal reverses the compiled load of the
-    // right-handed fixture element.
-    for row in rows().iter().filter(|r| r[0] == 1.) {
-        let positions = std::array::from_fn(|i| xyz(row, 4 + 3 * i));
-        let loader = Pressure {
-            pressure: row[3],
-            points: row[2] as usize,
-            ..Pressure::default()
-        };
-        let q = loader
-            .tetra_face_forces(positions, row[1] as usize)
-            .unwrap();
-        for (k, &i) in TETRA_FACE_NODES[row[1] as usize].iter().enumerate() {
-            assert!((q[i] + xyz(row, 16 + 3 * k)).norm() < TOLERANCE);
-        }
     }
 }
 

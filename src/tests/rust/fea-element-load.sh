@@ -6,8 +6,12 @@
 #   2, points, g[3], pressure points, stiff                         defaults
 # Gravity runs on a ChElementTetraCorot_4 with orders 1 to 5 and overriding
 # densities -1 (keep), 0 and 2.5. Pressure runs on the four ChTetrahedronFace
-# faces of the same element after a deformation, with orders 1 to 5. Q of a
-# face lists the face nodes in ChTetrahedronFace::GetNode order.
+# faces of the same element after a deformation, with orders 1 to 5, and then
+# on a second element over the same nodes in the order 0, 2, 1, 3. The first
+# element is right-handed (positive det[p1 - p0, p2 - p0, p3 - p0]); the
+# second is left-handed, as ChMeshFileLoader builds TetGen and Abaqus
+# tetrahedra. Positions list the nodes in element order. Q of a face lists
+# the face nodes in ChTetrahedronFace::GetNode order.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -48,6 +52,10 @@ int main() {
     tetra->SetNodes(nodes[0], nodes[1], nodes[2], nodes[3]);
     tetra->SetMaterial(material);
     mesh->AddElement(tetra);
+    auto left = std::make_shared<ChElementTetraCorot_4>();
+    left->SetNodes(nodes[0], nodes[2], nodes[1], nodes[3]);
+    left->SetMaterial(material);
+    mesh->AddElement(left);
     mesh->InitializePhase(ChPhysicsItem::InitPhase::STRUCTURE);
 
     auto print = [](const ChVectorDynamic<>& v) {
@@ -71,21 +79,23 @@ int main() {
     // Pressure follows the current positions.
     nodes[1]->SetPos(nodes[1]->GetPos() + ChVector3d(.15, -.05, .1));
     nodes[3]->SetPos(nodes[3]->GetPos() + ChVector3d(-.1, .2, -.25));
-    for (double pressure : {2.5, -1.25})
-        for (int face_id = 0; face_id < 4; ++face_id)
-            for (int points = 1; points <= 5; ++points) {
-                auto face = std::make_shared<ChTetrahedronFace>(tetra, static_cast<char>(face_id));
-                auto loader = std::make_shared<ChLoaderPressure>(face);
-                loader->SetPressure(pressure);
-                loader->SetIntegrationPoints(points);
-                loader->ComputeQ(nullptr, nullptr);
-                std::cout << 1 << ',' << face_id << ',' << points << ',' << pressure;
-                for (const auto& node : nodes)
-                    std::cout << ',' << node->GetPos().x() << ',' << node->GetPos().y() << ','
-                              << node->GetPos().z();
-                print(loader->Q);
-                std::cout << '\n';
-            }
+    for (const auto& element : {tetra, left})
+        for (double pressure : {2.5, -1.25})
+            for (int face_id = 0; face_id < 4; ++face_id)
+                for (int points = 1; points <= 5; ++points) {
+                    auto face = std::make_shared<ChTetrahedronFace>(element, static_cast<char>(face_id));
+                    auto loader = std::make_shared<ChLoaderPressure>(face);
+                    loader->SetPressure(pressure);
+                    loader->SetIntegrationPoints(points);
+                    loader->ComputeQ(nullptr, nullptr);
+                    std::cout << 1 << ',' << face_id << ',' << points << ',' << pressure;
+                    for (unsigned int i = 0; i < 4; ++i) {
+                        const auto p = element->GetTetrahedronNode(i)->GetPos();
+                        std::cout << ',' << p.x() << ',' << p.y() << ',' << p.z();
+                    }
+                    print(loader->Q);
+                    std::cout << '\n';
+                }
 
     auto gravity = std::make_shared<ChLoaderGravity>(tetra);
     auto pressure = std::make_shared<ChLoaderPressure>(std::make_shared<ChTetrahedronFace>(tetra, 0));
