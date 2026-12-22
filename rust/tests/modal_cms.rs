@@ -427,6 +427,21 @@ fn invalid_inputs_are_rejected() {
         CmsAssembly::reduce_with_modes(&herting.model, herting.settings, &herting.damping, modes),
         Err(CmsError::InvalidInput)
     ));
+    // Constraint counts whose sum overflows.
+    let huge = FullModel {
+        boundary_constraints: usize::MAX,
+        internal_constraints: 1,
+        ..herting.model.clone()
+    };
+    assert!(matches!(
+        CmsAssembly::reduce_with_modes(
+            &huge,
+            herting.settings,
+            &herting.damping,
+            herting.modes.clone()
+        ),
+        Err(CmsError::InvalidInput)
+    ));
     let mut modes = herting.modes.clone();
     modes.eigenvalues[2] = f64::NAN;
     assert!(matches!(

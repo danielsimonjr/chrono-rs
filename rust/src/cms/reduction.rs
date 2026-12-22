@@ -1340,11 +1340,11 @@ impl Parts {
             model.internal_constraints,
         );
         let items = nb.checked_add(ni).ok_or(CmsError::InvalidInput)?;
-        if nb == 0 || ni == 0 || items > 2000 || ncb + nci > 12000 {
+        let nc = ncb.checked_add(nci).ok_or(CmsError::InvalidInput)?;
+        if nb == 0 || ni == 0 || items > 2000 || nc > 12000 {
             return Err(CmsError::InvalidInput);
         }
         let n = 6 * items;
-        let nc = ncb + nci;
         let m = Mat::from_rows(n, n, &model.mass).ok_or(CmsError::InvalidInput)?;
         let k = Mat::from_rows(n, n, &model.stiffness).ok_or(CmsError::InvalidInput)?;
         let cq = Mat::from_rows(nc, n, &model.jacobian).ok_or(CmsError::InvalidInput)?;
