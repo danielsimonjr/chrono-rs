@@ -9642,9 +9642,9 @@ function demHost(wasm) {
         setup() {
             const count = accept(wasm.dem_device_setup?.());
             const [state, parameters, history, histories, walls, spheres, prefix, meshLoads,
-                triangles, samples, readback, groups, chunk] = geometryResult(wasm, count);
+                triangles, samples, readback, groups, chunk, grid, cells] = geometryResult(wasm, count);
             layout = { state, parameters, history, histories, walls, spheres, prefix, meshLoads,
-                triangles, samples, readback, groups, chunk };
+                triangles, samples, readback, groups, chunk, grid, cells };
             const size = samples - triangles;
             const total = size + (histories === 2 ? history : 0);
             const [faces, shear] = total ? parts(total, size) : [new Uint8Array(), new Uint8Array()];
@@ -9694,6 +9694,53 @@ function addDemBoundaries(wasm, planes, cylinders, cones, spheres) {
     check((wasm.dem_cylinder_count?.() ?? 0) === cylinders.length);
     check((wasm.dem_cone_count?.() ?? 0) === cones.length);
     check((wasm.dem_sphere_count?.() ?? 0) === spheres.length);
+}
+
+const demUnitNames = ["mass", "time", "length", "velocity", "force", "torque", "step", "radius",
+    "gravity", "cohesion", "adhesion", "normalStiffness", "tangentialStiffness", "normalDamping",
+    "tangentialDamping", "young", "shear", "restitution", "rolling", "subdomainCount", "subdomains",
+    "subdomainSize", "frame", "extent", "inertiaByRadius"];
+const demUnitWidths = [1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 3, 3, 3, 3, 1];
+
+// Simulation units and subdomain partition of ChSystemDem_impl, in user units.
+// Pairs are sphere-to-sphere, then sphere-to-wall. See rust/src/dem/units.rs.
+export async function createDemUnits(source, { radius, density, size, origin = [0, 0, 0], gravity,
+    step = 1e-4, psi = [32, 16, 1], minLength = true, materialLaw = false, normalStiffness = [0, 0],
+    tangentialStiffness = [0, 0], normalDamping = [0, 0], tangentialDamping = [0, 0],
+    sphere = { young: 0, poisson: 0, restitution: 0 }, wall = { young: 0, poisson: 0, restitution: 0 },
+    cohesion = 0, adhesion = 0, rolling = [0, 0], mesh = null, compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    const flag = value => {
+        check(typeof value === "boolean");
+        return Number(value);
+    };
+    const [s, w] = [demMaterial(sphere), demMaterial(wall)];
+    const meshValues = mesh === null ? [0, 0, 0, 0]
+        : [1, mesh.normalStiffness ?? 0, ...demMaterial({ restitution: 0, ...mesh.material }).slice(0, 2)];
+    const inputs = [radius, density, ...vector(size), ...vector(origin), ...vector(gravity), step, ...psi,
+        flag(minLength), flag(materialLaw), ...normalStiffness, ...tangentialStiffness, ...normalDamping,
+        ...tangentialDamping, s[0], w[0], s[1], w[1], s[2], w[2], cohesion, adhesion, ...rolling,
+        ...meshValues, flag(compiledQuirks)];
+    check(inputs.length === 40);
+    inputs.forEach(doubleWriter(wasm, inputs.length));
+    const values = geometryResult(wasm, wasm.dem_units());
+    const units = {};
+    let at = 0;
+    demUnitNames.forEach((name, k) => {
+        const width = demUnitWidths[k];
+        units[name] = width === 1 ? values[at] : Array.from(values.subarray(at, at + width));
+        at += width;
+    });
+    check(at === values.length);
+    return {
+        units,
+        // Owner subdomain, SU offset, the user position read back in float and
+        // the coordinates of the query kernels (GetNumParticleAboveZ).
+        local(position) {
+            const [subdomain, ...rest] = geometryResult(wasm, wasm.dem_units_local(...vector(position)));
+            return { subdomain, offset: rest.slice(0, 3), position: rest.slice(3, 6), query: rest.slice(6) };
+        },
+    };
 }
 
 // The WebAssembly reference backend and the optional WebGPU backend share
@@ -9856,6 +9903,23 @@ function demApi(wasm, gpu, data) {
             const energy = wasm.dem_kinetic_energy();
             check(Number.isFinite(energy));
             return energy;
+        },
+        // GetMaxParticleZ(false) and GetMaxParticleZ along an axis, 0 for X.
+        particleRange(axis) {
+            check(!busy && !disposed && [0, 1, 2].includes(axis));
+            return Array.from(geometryResult(wasm, wasm.dem_particle_range(axis)));
+        },
+        // GetNumContacts: touching grain pairs of the last step, in every mode.
+        contactCount() {
+            check(!busy && !disposed);
+            return Number(wasm.dem_contact_count());
+        },
+        // GetNumParticleAboveZ and GetNumParticleAboveX: centres at or above.
+        countAtOrAbove(axis, value) {
+            check(!busy && !disposed && [0, 1, 2].includes(axis) && typeof value === "number" && !Number.isNaN(value));
+            const count = Number(wasm.dem_count_at_or_above(axis, value));
+            check(count >= 0);
+            return count;
         },
         angularVelocity(id) {
             index(id, data.length / 6);
