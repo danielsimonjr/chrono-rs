@@ -184,14 +184,17 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Largest accepted file, in bytes.
+pub const MAX_TEXT: usize = 16 << 20;
+
 pub(super) fn read(text: &str) -> Option<Document<'_>> {
-    if text.len() > 2_097_152 || !text.is_ascii() || text.as_bytes().contains(&0) {
+    if text.len() > MAX_TEXT || !text.is_ascii() || text.as_bytes().contains(&0) {
         return None;
     }
     let mut r = Reader {
         rest: text,
         references: Vec::new(),
-        budget: 250_000,
+        budget: 8_000_000,
     };
     r.require("ISO-10303-21;")?;
     r.require("HEADER;")?;
@@ -205,7 +208,7 @@ pub(super) fn read(text: &str) -> Option<Document<'_>> {
     r.require("DATA;")?;
     let mut objects = BTreeMap::new();
     while !r.take("ENDSEC;")? {
-        if objects.len() >= 30_000 {
+        if objects.len() >= 1_000_000 {
             return None;
         }
         let id = r.id()?;

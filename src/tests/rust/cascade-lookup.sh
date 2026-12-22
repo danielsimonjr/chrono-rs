@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/cascade-lookup.sh BUILD OUT (shared Chrono_cascade)
-# Runs ChCascadeDoc::GetNamedShape, GetRootShape and Dump on data/cascade/assembly.stp
-# and on a nested copy with a repeated subassembly (the edit of cascade_step.rs).
-# Headerless cascade-lookup.csv: file (0 flat, 1 nested), pattern index, set_location_to_root,
+# Runs ChCascadeDoc::GetNamedShape, GetRootShape and Dump on data/cascade/assembly.stp,
+# on a nested copy with a repeated subassembly (the edit of cascade_step.rs) and on the
+# robot of demo_CAS_robot.cpp. OCCT 7.6 names its STEP library TKSTEP: Chrono's CMake
+# links TKDESTEP, TKDEIGES and TKDESTL, which need symbolic links to the 7.6 names.
+# Headerless cascade-lookup.csv: file (0 flat, 1 nested, 2 robot), pattern index, set_location_to_root,
 # found, location rows (3 x 4, row-major), compound size with get_multiple and the
 # summed BRepGProp volume of that compound. cascade-lookup-dump.txt holds both dumps.
 set -euo pipefail
@@ -53,7 +55,15 @@ int main(int argc, char** argv) {
                               "Assem1/S*#2/body2", "Assem1/S*#2/*", "Assem1/*/*", "*/*/body1",
                               "Assem1/#", "Assem1/body1#0", "Assem1/body1#-1", "Assem1/body1#-2",
                               "Assem1/body1/", "/Assem1", "", "Assem1/body1/x", "Assem1/body1#1/*",
-                              "*/body3", "Assem?", "Assem1/body2#2", "Assem1/*#3"};
+                              "*/body3", "Assem?", "Assem1/body2#2", "Assem1/*#3",
+                              // demo_CAS_robot.cpp, then wildcards over the robot tree.
+                              "Assem10/Assem8", "Assem10/Assem4", "Assem10/Assem1", "Assem10/Assem5",
+                              "Assem10/Assem7", "Assem10/Assem6", "Assem10/Assem9", "Assem10/Assem3",
+                              "Assem10/Assem2", "Assem10/Assem8/marker#1", "Assem10/Assem4/marker#2",
+                              "Assem10/Assem1/marker#2", "Assem10/Assem5/marker#2", "Assem10/Assem7/marker#2",
+                              "Assem10/Assem6/marker#2", "Assem10/Assem4/marker#3", "Assem10/Assem3/marker#2",
+                              "Assem10/*/marker", "Assem10/Assem?/IRB*", "*/Assem1*/*-1?", "Assem10/*/marker#3",
+                              "Assem10/Assem4#1/marker#2", "Assem10/Assem1?"};
     for (int f = 1; f < argc; f++) {
         ChCascadeDoc doc;
         if (!doc.LoadSTEP(argv[f]))
@@ -93,5 +103,6 @@ libs=(TKXDESTEP TKSTEP TKSTEP209 TKSTEPAttr TKSTEPBase TKXSBase TKXCAF TKLCAF TK
 "${CXX:-$compiler}" -std=c++17 -O1 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" -isystem "$occt" \
     "$out/lookup.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_cascade -lChrono_core \
     "${libs[@]/#/-l}" -o "$out/lookup"
-"$out/lookup" "$root/data/cascade/assembly.stp" "$out/nested.stp" > "$out/cascade-lookup.csv" \
+"$out/lookup" "$root/data/cascade/assembly.stp" "$out/nested.stp" \
+    "$root/data/cascade/IRB7600_23_500_m2000_rev1_01_decorated.stp" > "$out/cascade-lookup.csv" \
     2> "$out/cascade-lookup-dump.txt"

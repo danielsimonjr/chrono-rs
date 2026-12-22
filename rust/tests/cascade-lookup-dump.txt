@@ -30,3 +30,124 @@ roots 10
           pos at: 1.028 2.02029 3.07536 (absolute) 
           pos at: 0.020289 -0.028 0.0753642 (.Location)
 roots 10
+- Name: Assem10 (root)
+      pos at: 0 0 0 (absolute) 
+      pos at: 0 0 0 (.Location)
+  - Name: Assem8
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-1
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: 2.29901e-35 -2.99071e-36 0.2185 (absolute) 
+          pos at: 2.29901e-35 -2.99071e-36 0.2185 (.Location)
+  - Name: Assem4
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-2
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: 3.88578e-15 -2.66454e-15 0.2135 (absolute) 
+          pos at: 3.88578e-15 -2.66454e-15 0.2135 (.Location)
+    - Name: marker
+          pos at: 0.41 -0.049 0.78 (absolute) 
+          pos at: 0.41 -0.049 0.78 (.Location)
+    - Name: marker
+          pos at: -0.38 -0.03 0.6545 (absolute) 
+          pos at: -0.38 -0.03 0.6545 (.Location)
+  - Name: Assem1
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-3
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: 0.41 -0.0395 0.78 (absolute) 
+          pos at: 0.41 -0.0395 0.78 (.Location)
+    - Name: marker
+          pos at: 0.41 -0.349 1.855 (absolute) 
+          pos at: 0.41 -0.349 1.855 (.Location)
+    - Name: marker
+          pos at: 0.271724 -0.2545 0.758099 (absolute) 
+          pos at: 0.271724 -0.2545 0.758099 (.Location)
+  - Name: Assem3
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-9
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: -0.38 -0.0300069 0.6545 (absolute) 
+          pos at: -0.38 -0.0300069 0.6545 (.Location)
+    - Name: marker
+          pos at: 0.158998 -0.215 0.74018 (absolute) 
+          pos at: 0.158998 -0.215 0.74018 (.Location)
+  - Name: Assem2
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-10
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: 0.116769 -0.215 0.733467 (absolute) 
+          pos at: 0.116769 -0.215 0.733467 (.Location)
+    - Name: marker
+          pos at: 0.271724 -0.2545 0.758099 (absolute) 
+          pos at: 0.271724 -0.2545 0.758099 (.Location)
+  - Name: Assem5
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-4
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: 0.41 -0.352 1.855 (absolute) 
+          pos at: 0.41 -0.352 1.855 (.Location)
+    - Name: marker
+          pos at: 0.670001 -2.7478e-15 2.02 (absolute) 
+          pos at: 0.670001 -2.7478e-15 2.02 (.Location)
+  - Name: Assem7
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-5
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-6
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-11
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-12
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: 0.669 -2.77556e-15 2.02 (absolute) 
+          pos at: 0.669 -2.77556e-15 2.02 (.Location)
+    - Name: marker
+          pos at: 1.21596 -0.107 2.02 (absolute) 
+          pos at: 1.21596 -0.107 2.02 (.Location)
+  - Name: Assem6
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-7
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: 1.21596 -0.105 2.02 (absolute) 
+          pos at: 1.21596 -0.105 2.02 (.Location)
+    - Name: marker
+          pos at: 1.43046 6.57807e-15 2.02 (absolute) 
+          pos at: 1.43046 6.57807e-15 2.02 (.Location)
+  - Name: Assem9
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+    - Name: IRB7600_23_500_m2000_rev1_01-8
+          pos at: 0 0 0 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: marker
+          pos at: 1.4215 2.05391e-15 2.02 (absolute) 
+          pos at: 1.4215 2.05391e-15 2.02 (.Location)
+roots 10

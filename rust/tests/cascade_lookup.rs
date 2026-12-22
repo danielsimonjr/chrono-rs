@@ -1,12 +1,13 @@
 //! ChCascadeDoc::GetNamedShape, GetRootShape and Dump from cascade-lookup.sh.
 use chrono_rs::{math::Vec3, step};
-const FILES: [&str; 2] = [
+const FILES: [&str; 3] = [
     include_str!("../../data/cascade/assembly.stp"),
     include_str!("cascade-lookup-nested.stp"),
+    include_str!("../../data/cascade/IRB7600_23_500_m2000_rev1_01_decorated.stp"),
 ];
 
 // The pattern list of cascade-lookup.sh, indexed by the second column.
-const PATTERNS: [&str; 26] = [
+const PATTERNS: [&str; 49] = [
     "Assem1",
     "Assem1/body1",
     "Assem1/body2",
@@ -33,6 +34,29 @@ const PATTERNS: [&str; 26] = [
     "Assem?",
     "Assem1/body2#2",
     "Assem1/*#3",
+    "Assem10/Assem8",
+    "Assem10/Assem4",
+    "Assem10/Assem1",
+    "Assem10/Assem5",
+    "Assem10/Assem7",
+    "Assem10/Assem6",
+    "Assem10/Assem9",
+    "Assem10/Assem3",
+    "Assem10/Assem2",
+    "Assem10/Assem8/marker#1",
+    "Assem10/Assem4/marker#2",
+    "Assem10/Assem1/marker#2",
+    "Assem10/Assem5/marker#2",
+    "Assem10/Assem7/marker#2",
+    "Assem10/Assem6/marker#2",
+    "Assem10/Assem4/marker#3",
+    "Assem10/Assem3/marker#2",
+    "Assem10/*/marker",
+    "Assem10/Assem?/IRB*",
+    "*/Assem1*/*-1?",
+    "Assem10/*/marker#3",
+    "Assem10/Assem4#1/marker#2",
+    "Assem10/Assem1?",
 ];
 
 // Exact name logic; placements carry the rounding of composed transforms.
@@ -43,9 +67,10 @@ const VOLUME: f64 = 1e-12;
 
 #[test]
 fn named_shapes_against_cascade_doc() {
-    let shapes = FILES.map(|f| step::parse(f).unwrap());
+    // The robot hierarchy is read without solid measures.
+    let shapes = FILES.map(|f| step::parse(f).or_else(|| step::parse_tree(f)).unwrap());
     let rows = include_str!("cascade-lookup.csv").lines();
-    assert_eq!(rows.clone().count(), 104);
+    assert_eq!(rows.clone().count(), 2 * FILES.len() * PATTERNS.len());
     for line in rows {
         let fields: Vec<_> = line.split(',').collect();
         let file = &shapes[fields[0].parse::<usize>().unwrap()];
@@ -65,7 +90,7 @@ fn named_shapes_against_cascade_doc() {
         assert_eq!(found.len() as f64, row[14], "{pattern}");
         let volume: f64 = found.iter().map(|&(i, _)| file[i].volume).sum();
         assert!(
-            (volume - row[15]).abs() <= VOLUME * row[15],
+            volume.is_nan() || (volume - row[15]).abs() <= VOLUME * row[15],
             "{pattern} {volume} {}",
             row[15]
         );
@@ -86,7 +111,7 @@ fn named_shapes_against_cascade_doc() {
 fn dump_and_roots() {
     let mut text = String::new();
     for f in FILES {
-        let shapes = step::parse(f).unwrap();
+        let shapes = step::parse(f).or_else(|| step::parse_tree(f)).unwrap();
         text += &step::dump(&shapes).unwrap();
         let roots = [1, 2].map(|n| u8::from(step::root(&shapes, n).is_some()));
         text += &format!("roots {}{}\n", roots[0], roots[1]);

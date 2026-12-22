@@ -8,6 +8,14 @@ pub extern "C" fn parse_step() -> usize {
     read(None)
 }
 
+// Product tree only (step::parse_tree): volume and center are NaN.
+#[no_mangle]
+pub extern "C" fn parse_step_tree() -> usize {
+    let shapes =
+        INPUT.with_borrow(|bytes| crate::step::parse_tree(std::str::from_utf8(bytes).ok()?));
+    shapes.map_or(0, |s| write(&s, None))
+}
+
 // Preserve the original records and append 34 values to each only when
 // requested: mass, world tensor, moments, world axes, local COM and tensor.
 #[no_mangle]
@@ -23,6 +31,10 @@ fn read(density: Option<f64>) -> usize {
     let Some(shapes) = shapes else {
         return 0;
     };
+    write(&shapes, density)
+}
+
+fn write(shapes: &[crate::step::Shape], density: Option<f64>) -> usize {
     DATA.with_borrow_mut(|out| {
         out.clear();
         let fixed = if density.is_some() { 47 } else { 13 };
@@ -77,10 +89,14 @@ fn read(density: Option<f64>) -> usize {
 // the match count, then index, XYZ and WXYZ per match (ChCascadeDoc's
 // GetNamedShape). Zero indicates malformed input or an invalid pattern.
 #[no_mangle]
-pub extern "C" fn find_step_shapes(pattern_len: usize, to_root: bool, compiled_quirks: bool) -> usize {
+pub extern "C" fn find_step_shapes(
+    pattern_len: usize,
+    to_root: bool,
+    compiled_quirks: bool,
+) -> usize {
     let found = INPUT.with_borrow(|bytes| {
         let pattern = std::str::from_utf8(bytes.get(..pattern_len)?).ok()?;
-        let shapes = crate::step::parse(std::str::from_utf8(&bytes[pattern_len..]).ok()?)?;
+        let shapes = crate::step::parse_tree(std::str::from_utf8(&bytes[pattern_len..]).ok()?)?;
         crate::step::find_named(&shapes, pattern, to_root, compiled_quirks)
     });
     let Some(found) = found else {
@@ -101,7 +117,7 @@ pub extern "C" fn find_step_shapes(pattern_len: usize, to_root: bool, compiled_q
 #[no_mangle]
 pub extern "C" fn dump_step() -> usize {
     let text = INPUT.with_borrow(|bytes| {
-        crate::step::dump(&crate::step::parse(std::str::from_utf8(bytes).ok()?)?)
+        crate::step::dump(&crate::step::parse_tree(std::str::from_utf8(bytes).ok()?)?)
     });
     let Some(text) = text else {
         return 0;
