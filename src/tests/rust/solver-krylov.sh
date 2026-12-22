@@ -225,7 +225,7 @@ void build(Problem& p, int id) {
 // Solve problem `id` and return the unknowns. With `perturb`, entry k of
 // the right-hand side [f; -b] moves by 4 (k mod 3 - 1) units in the last place.
 ChVectorDynamic<> solve(int id, int method, int iterations, double tolerance, bool precond, bool warm, bool perturb,
-                        ChIterativeSolverLS*& out, std::unique_ptr<ChIterativeSolverLS>& keep) {
+                        ChIterativeSolverLS*& out, std::unique_ptr<ChIterativeSolverLS>& keep, double& solved) {
     auto p = std::make_unique<Problem>();
     build(*p, id);
     if (perturb) {
@@ -249,7 +249,7 @@ ChVectorDynamic<> solve(int id, int method, int iterations, double tolerance, bo
     s->EnableDiagonalPreconditioner(precond);
     s->EnableWarmStart(warm);
     s->Setup(p->d, true);
-    s->Solve(p->d);
+    solved = s->Solve(p->d);
     ChVectorDynamic<> x;
     p->d.FromUnknownsToVector(x);
     out = s.get();
@@ -261,11 +261,10 @@ void run(int id, int method, int iterations, double tolerance, bool precond, boo
     ChIterativeSolverLS* s = nullptr;
     std::unique_ptr<ChIterativeSolverLS> keep, keep2;
     ChIterativeSolverLS* s2 = nullptr;
-    // Solve result: Eigen Success, the error at most the tolerance.
-    auto x = solve(id, method, iterations, tolerance, precond, warm, false, s, keep);
-    double tol = tolerance > 0 ? tolerance : std::numeric_limits<double>::epsilon();
-    bool result = s->GetError() <= tol;
-    auto y = solve(id, method, iterations, tolerance, precond, warm, true, s2, keep2);
+    // Solve result: the value Solve returns, 1 for Eigen Success.
+    double result = 0, ignored = 0;
+    auto x = solve(id, method, iterations, tolerance, precond, warm, false, s, keep, result);
+    auto y = solve(id, method, iterations, tolerance, precond, warm, true, s2, keep2, ignored);
     // A non-finite solve is written as error -1 with zero unknowns.
     bool finite = std::isfinite(s->GetError());
     // -2: the perturbed solve breaks down while this one does not.
