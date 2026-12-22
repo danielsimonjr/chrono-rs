@@ -416,17 +416,19 @@ pub extern "C" fn motor_position_add(
 #[no_mangle]
 pub extern "C" fn body_mesh_add(body: usize) -> i32 {
     let parsed = DATA.with_borrow(|data| {
-        let (nv, nt) = (index(*data.first()?)?, index(*data.get(1)?)?);
-        if data.len() != 2 + 3 * nv + 3 * nt {
+        // A product of a count from the caller can overflow in 32 bits.
+        let (&[nv, nt], rest) = data.split_first_chunk()?;
+        let (vertices, triangles) = rest.split_at_checked(index(nv)?.checked_mul(3)?)?;
+        if index(nt)?.checked_mul(3)? != triangles.len() {
             return None;
         }
-        let vertices: Vec<Vec3> = data[2..2 + 3 * nv]
+        let vertices: Vec<Vec3> = vertices
             .as_chunks::<3>()
             .0
             .iter()
             .map(|c| Vec3::new(c[0], c[1], c[2]))
             .collect();
-        let triangles = data[2 + 3 * nv..]
+        let triangles = triangles
             .as_chunks::<3>()
             .0
             .iter()
