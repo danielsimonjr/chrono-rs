@@ -219,11 +219,13 @@ fn setup(scene: usize, grid_scale: f64) -> Run {
     .with_reference_frame(frame(scene))
     .unwrap();
     let blade = cuboid(Vec3::new(0.15, 0.1, 0.05));
-    if scene == 4 {
+    if scene == 4 || scene == 6 {
+        // Scene 6 smooths three times; its generator sweeps the nodes by
+        // row, then column, as `Bulldozing` does.
         let settings = Bulldozing {
             erosion_angle_deg: 40.,
             flow_factor: 1.2,
-            iterations: 0,
+            iterations: if scene == 6 { 3 } else { 0 },
             propagations: 2,
         };
         grid = grid.with_bulldozing(settings).unwrap();
@@ -284,7 +286,7 @@ fn step(run: &mut Run, scene: usize, k: usize) {
         (-0.4, 0.05)
     };
     let pose = match scene {
-        4 => dozer_pose(k),
+        4 | 6 => dozer_pose(k),
         5 => slide_pose(k),
         _ => wheel_pose(k, x0, y0),
     };
@@ -393,7 +395,9 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
             }
         }
     }
-    assert!(checked > 100, "scene {scene}: {checked} nodes");
+    // Scene 6 lists its loaded nodes every tenth step only.
+    let least = if scene == 6 { 50 } else { 100 };
+    assert!(checked > least, "scene {scene}: {checked} nodes");
     // Every node that the C++ never recorded is untouched.
     let grid = run.world.scm().unwrap();
     let [columns, rows] = grid.dimensions();
@@ -412,7 +416,7 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
 fn compiled_scm_terrain_matches_every_step_and_node() {
     let rows = rows();
     assert_eq!(rows.len(), include_str!("terrain-scm.csv").lines().count());
-    for scene in 0..6 {
+    for scene in 0..7 {
         let worst = replay(scene, &rows, 1.);
         println!("scene {scene}: largest scaled error {worst:.3e}");
     }

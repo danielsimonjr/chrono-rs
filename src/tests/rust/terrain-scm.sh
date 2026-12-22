@@ -13,9 +13,9 @@
 #      sigma, yield sigma, kshear, tau (every node of GetModifiedNodes)
 #   3, scene, i, j, level, plastic sinkage, yield sigma, kshear (every
 #      recorded node after the last step)
-#   4, scene, step, i, j, level (scene 4: every modified node without load)
-#   5, scene, step, erosion nodes (scene 4)
-# In scene 4 the rows of kinds 1 and 2 hold only the nodes with sigma > 0.
+#   4, scene, step, i, j, level (scenes 4 and 6: every modified node without load)
+#   5, scene, step, erosion nodes (scenes 4 and 6)
+# In scenes 4 and 6 the rows of kinds 1 and 2 hold only the nodes with sigma > 0.
 # Scene 0: a 20-sided wheel pressed, unloaded, lifted clear and pressed again.
 # Scene 1: a box with SCMContactableData and the wheel on a softer soil with
 #          Kc, n < 1 and damping: two patches.
@@ -31,6 +31,13 @@
 # Scene 5: a box slides while it sinks, then stops and is pressed straight
 #          down: with no tangential speed the C++ normalizes a zero tangent
 #          to world +X and keeps pushing along +X (compiled quirk).
+# Scene 6: scene 4 with three erosion iterations. SCMLoader smooths in place
+#          while it iterates an unordered_set, so its result depends on the
+#          bucket order of the standard library: one rehash of that set moves
+#          a raised node by 2.2 mm. The compiled copy of SCMTerrain.cpp below
+#          differs only in that loop, which visits the same nodes sorted by
+#          row, then column, in scene 6 and in the set order otherwise. Rows
+#          of kinds 2 and 4 are written every tenth step.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -46,6 +53,15 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/chrono_vehicle"
 sed -e 's/@CHRONO_SCM_USE_DOUBLE@/#define CHRONO_SCM_USE_DOUBLE/' -e 's/^@\(CHRONO_[A-Z_]*\)@$/#undef \1/' \
     "$root/src/chrono_vehicle/ChConfigVehicle.h.in" > "$tmp/chrono_vehicle/ChConfigVehicle.h"
+# SCMTerrain.cpp with the erosion sweep routed through ErosionSweep (scene 6).
+mkdir -p "$tmp/chrono_vehicle/terrain"
+sweep='            for (const auto& ij : erosion_domain) {'
+[ "$(grep -cxF -- "$sweep" "$root/src/chrono_vehicle/terrain/SCMTerrain.cpp")" = 1 ] || {
+    echo "terrain-scm.sh: the erosion sweep of SCMTerrain.cpp changed" >&2
+    exit 1
+}
+awk -v sweep="$sweep" '$0 == sweep { print "            for (const auto& ij : ErosionSweep(erosion_domain)) {"; next } { print }' \
+    "$root/src/chrono_vehicle/terrain/SCMTerrain.cpp" > "$tmp/chrono_vehicle/terrain/SCMTerrain.cpp"
 cat > "$tmp/reference.cpp" <<'CPP'
 #include <algorithm>
 #include <cmath>
@@ -59,6 +75,19 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/ChVehicleDataPath.cpp"
 #include "chrono_vehicle/ChWorldFrame.cpp"
 #include "chrono_vehicle/ChTerrain.cpp"
+
+// The erosion sweep of scene 6 visits the nodes by row, then column.
+bool sorted_sweep = false;
+template <class Set>
+std::vector<chrono::ChVector2i> ErosionSweep(const Set& nodes) {
+    std::vector<chrono::ChVector2i> order(nodes.begin(), nodes.end());
+    if (sorted_sweep)
+        std::sort(order.begin(), order.end(), [](const chrono::ChVector2i& a, const chrono::ChVector2i& b) {
+            return a.y() != b.y() ? a.y() < b.y() : a.x() < b.x();
+        });
+    return order;
+}
+
 #include "chrono_vehicle/terrain/SCMTerrain.cpp"
 #include "chrono_vehicle/terrain/SCMTerrainGpu.cpp"
 #include "chrono_vehicle/terrain/SCMTerrainRaycastGpu.cpp"
@@ -199,6 +228,7 @@ void Impose(std::shared_ptr<ChBody> b, const ChFrame<>& scm, const Pose& p) {
 }
 
 void Scene(int scene) {
+    sorted_sweep = scene == 6;
     ChSystemSMC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetGravitationalAcceleration(VNULL);
@@ -218,9 +248,9 @@ void Scene(int scene) {
     if (scene == 5) {
         bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
         terrain.AddActiveDomain(bodies[0], VNULL, ChVector3d(0.5, 0.4, 0.3));
-    } else if (scene == 4) {
+    } else if (scene == 4 || scene == 6) {
         terrain.EnableBulldozing(true);
-        terrain.SetBulldozingParameters(40, 1.2, 0, 2);
+        terrain.SetBulldozingParameters(40, 1.2, scene == 6 ? 3 : 0, 2);
         bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
         terrain.AddActiveDomain(bodies[0], VNULL, ChVector3d(0.5, 0.4, 0.3));
     } else
@@ -244,7 +274,7 @@ void Scene(int scene) {
     for (int k = 0; k < 60; k++) {
         if (scene == 5)
             Impose(bodies[0], scm, SlidePose(k));
-        else if (scene == 4)
+        else if (scene == 4 || scene == 6)
             Impose(bodies[0], scm, DozerPose(k));
         else
             Impose(bodies[0], scm, WheelPose(k, scene == 1 ? 0.2 : -0.4, scene == 1 ? -0.3 : 0.05));
@@ -268,20 +298,23 @@ void Scene(int scene) {
         nodes.erase(std::unique(nodes.begin(), nodes.end(), [](const SCMTerrain::NodeLevel& a, const SCMTerrain::NodeLevel& b) {
             return a.first == b.first;
         }), nodes.end());
-        if (scene == 4) {
+        bool every = scene != 6 || k % 10 == 9;
+        size_t loaded_count = nodes.size();
+        if (scene == 4 || scene == 6) {
             std::vector<SCMTerrain::NodeLevel> loaded;
             for (auto& n : nodes) {
                 auto loc = scm.TransformPointLocalToParent(ChVector3d(n.first.x() * kDelta, n.first.y() * kDelta, 0));
                 if (terrain.GetNodeInfo(loc).sigma > 0)
                     loaded.push_back(n);
-                else
+                else if (every)
                     out << 4 << ',' << scene << ',' << k << ',' << n.first.x() << ',' << n.first.y() << ',' << n.second << '\n';
             }
             out << 5 << ',' << scene << ',' << k << ',' << terrain.GetNumErosionNodes() << '\n';
-            nodes = loaded;
+            loaded_count = loaded.size();
+            nodes = every ? loaded : std::vector<SCMTerrain::NodeLevel>();
         }
         out << 1 << ',' << scene << ',' << k << ',' << terrain.GetNumRayHits() << ',' << terrain.GetNumContactPatches()
-            << ',' << nodes.size() << '\n';
+            << ',' << (every ? nodes.size() : loaded_count) << '\n';
         for (auto& n : nodes) {
             auto loc = scm.TransformPointLocalToParent(ChVector3d(n.first.x() * kDelta, n.first.y() * kDelta, 0));
             auto ni = terrain.GetNodeInfo(loc);
@@ -307,7 +340,7 @@ int main(int argc, char** argv) {
         throw std::runtime_error("usage: reference OUT");
     out.open(argv[1]);
     out << std::setprecision(17);
-    for (int scene = 0; scene < 6; scene++)
+    for (int scene = 0; scene < 7; scene++)
         Scene(scene);
     if (!out)
         throw std::runtime_error("cannot write the table");

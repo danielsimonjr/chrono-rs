@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("terrain-scm.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 10245);
+assert.equal(rows.length, 10986);
 // Same declaration and reasons as terrain_scm.rs.
 const TOL = 1e-11;
 const DELTA = 0.0625, DT = 0.01, ENVELOPE = 0.0078125, NX = 20, NY = 12;
@@ -96,7 +96,7 @@ const frames = [
 ];
 
 let nodes = 0;
-for (const scene of [0, 1, 2, 3, 4, 5]) {
+for (const scene of [0, 1, 2, 3, 4, 5, 6]) {
     const world = await createSystem(module);
     const frame = frames[scene === 2 ? 1 : 0];
     const soil = soils[scene === 1 ? 1 : 0];
@@ -122,7 +122,9 @@ for (const scene of [0, 1, 2, 3, 4, 5]) {
     }
     world.setScm({ origin: [-NX * DELTA, -NY * DELTA, 0], columns: 2 * NX + 1, rows: 2 * NY + 1, spacing: DELTA,
         soil, bodies: items, referenceFrame: frame, activeDomains,
-        ...(scene === 4 ? { bulldozing: { erosionAngleDegrees: 40, flowFactor: 1.2, iterations: 0, propagations: 2 } } : {}),
+        // Scene 6 smooths three times; its generator sweeps the nodes by row, then column.
+        ...(scene === 4 || scene === 6 ? { bulldozing: { erosionAngleDegrees: 40, flowFactor: 1.2,
+            iterations: scene === 6 ? 3 : 0, propagations: 2 } } : {}),
         // Scene 5 needs the world +X tangent of a zero tangential speed.
         ...(scene === 5 ? { compiledQuirks: true } : {}) });
     const recorded = new Set();
@@ -137,7 +139,7 @@ for (const scene of [0, 1, 2, 3, 4, 5]) {
     for (const r of rows.filter(r => r[1] === scene)) {
         if (r[0] !== 3 && r[2] !== k) {
             k = r[2];
-            impose(bodies[0], scene === 5 ? slidePose(k) : scene === 4 ? dozerPose(k)
+            impose(bodies[0], scene === 5 ? slidePose(k) : scene >= 4 ? dozerPose(k)
                 : wheelPose(k, scene === 1 ? 0.2 : -0.4, scene === 1 ? -0.3 : 0.05));
             if (scene === 1) impose(bodies[1], boxPose(k));
             if (scene === 3) impose(bodies[1], guestPose(k));
