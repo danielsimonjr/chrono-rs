@@ -2,8 +2,8 @@
 // models against the descriptions that createVehicleModels returns through Wasm:
 // the same CSV as models_parts.rs. Generator: src/tests/rust/models-parts.sh.
 // The mass, center and inertia of a chassis and of a wheel are read back from the world that
-// holds them. The brakes are read back from three vehicles of data/vehicle whose chassis, wheel
-// and brake files are replaced by the class descriptions.
+// holds them. The brakes are read back from three vehicles of data/vehicle whose part files are
+// replaced by the class descriptions where the table has the class.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -57,9 +57,15 @@ for (const [n, row] of rows.entries()) {
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);
 
-// Suspensions, steering and driveline are not in the table: they come from the data files.
+// Parts whose class is in the table take its description; the others (the Sedan multi-link and the
+// CityBus axles) come from the data files.
 const names = new Set(models.classes().map(c => c.name));
 const torque = { HMMWV: 4000, Sedan: 2000, CityBus: 10000 };
+const classParts = {
+    HMMWV: ["BrakeSimple", "Chassis", "DoubleWishboneFront", "DoubleWishboneRear", "Driveline4WD", "PitmanArm", "Wheel"],
+    Sedan: ["BrakeSimple", "Chassis", "DoubleWishbone", "Driveline2WD", "RackPinion", "Wheel"],
+    CityBus: ["BrakeSimple", "Chassis", "Driveline2WD", "RotaryArm", "Wheel"],
+};
 for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json", "HMMWV", 4],
     ["sedan/vehicle/Sedan_Vehicle.json", "Sedan", 4], ["citybus/vehicle/CityBus_Vehicle.json", "CityBus", 6]]) {
     const read = name => readFile(new URL(`../../data/vehicle/${name}`, import.meta.url), "utf8");
@@ -69,7 +75,7 @@ for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json
         if (names.has(part)) replaced.add(part);
         parts[name] = names.has(part) ? models.json(part) : await read(name);
     }
-    assert.deepEqual([...replaced].sort(), ["BrakeSimple", "Chassis", "Wheel"].map(p => `${prefix}_${p}`));
+    assert.deepEqual([...replaced].sort(), classParts[prefix].map(p => `${prefix}_${p}`));
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
     const { world } = system;
     const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 1] });

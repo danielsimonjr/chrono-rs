@@ -1,0 +1,135 @@
+sedan	Sedan_DoubleWishbone	Name	s	Sedan_DoubleWishbone
+sedan	Sedan_DoubleWishbone	Type	s	Suspension
+sedan	Sedan_DoubleWishbone	Template	s	DoubleWishbone
+sedan	Sedan_DoubleWishbone	Vehicle-Frame Inertia	b	false
+sedan	Sedan_DoubleWishbone	Camber Angle (deg)	n	0
+sedan	Sedan_DoubleWishbone	Toe Angle (deg)	n	0
+sedan	Sedan_DoubleWishbone	Spindle|Mass	n	1.103
+sedan	Sedan_DoubleWishbone	Spindle|COM	v	0,0.79790000000000005,-0.11990000000000001
+sedan	Sedan_DoubleWishbone	Spindle|Inertia	v	0.00047800000000000002,0.00049600000000000002,0.00047800000000000002
+sedan	Sedan_DoubleWishbone	Spindle|Radius	n	0.10000000000000001
+sedan	Sedan_DoubleWishbone	Spindle|Width	n	0.02
+sedan	Sedan_DoubleWishbone	Upright|Mass	n	1.397
+sedan	Sedan_DoubleWishbone	Upright|COM	v	-0.022400000000000031,0.747,-0.1118
+sedan	Sedan_DoubleWishbone	Upright|Moments of Inertia	v	0.0138,0.0146,0.0028300000000000001
+sedan	Sedan_DoubleWishbone	Upright|Products of Inertia	v	0,0,0
+sedan	Sedan_DoubleWishbone	Upright|Radius	n	0.025000000000000001
+sedan	Sedan_DoubleWishbone	Upper Control Arm|Mass	n	1.032
+sedan	Sedan_DoubleWishbone	Upper Control Arm|COM	v	-0.10830000000000001,0.59719999999999995,0.10630000000000001
+sedan	Sedan_DoubleWishbone	Upper Control Arm|Moments of Inertia	v	0.0059100000000000003,0.0019,0.0076899999999999998
+sedan	Sedan_DoubleWishbone	Upper Control Arm|Products of Inertia	v	0,0,0
+sedan	Sedan_DoubleWishbone	Upper Control Arm|Radius	n	0.02
+sedan	Sedan_DoubleWishbone	Upper Control Arm|Location Chassis Front	v	-0.10000000000000003,0.46999999999999997,0.105
+sedan	Sedan_DoubleWishbone	Upper Control Arm|Location Chassis Back	v	-0.25000000000000006,0.51000000000000001,0.11
+sedan	Sedan_DoubleWishbone	Upper Control Arm|Location Upright	v	-0.040000000000000036,0.69499999999999995,0.105
+sedan	Sedan_DoubleWishbone	Lower Control Arm|Mass	n	1.611
+sedan	Sedan_DoubleWishbone	Lower Control Arm|COM	v	0.004799999999999971,0.61119999999999997,-0.29320000000000002
+sedan	Sedan_DoubleWishbone	Lower Control Arm|Moments of Inertia	v	0.015100000000000001,0.0207,0.035499999999999997
+sedan	Sedan_DoubleWishbone	Lower Control Arm|Products of Inertia	v	0,0,0
+sedan	Sedan_DoubleWishbone	Lower Control Arm|Radius	n	0.029999999999999999
+sedan	Sedan_DoubleWishbone	Lower Control Arm|Location Chassis Front	v	0.19999999999999996,0.41999999999999998,-0.27000000000000002
+sedan	Sedan_DoubleWishbone	Lower Control Arm|Location Chassis Back	v	-0.20000000000000001,0.46999999999999997,-0.26500000000000001
+sedan	Sedan_DoubleWishbone	Lower Control Arm|Location Upright	v	0,0.77000000000000002,-0.32000000000000001
+sedan	Sedan_DoubleWishbone	Tierod|Location Chassis	v	-0.20000000000000001,0.41999999999999998,-0.12
+sedan	Sedan_DoubleWishbone	Tierod|Location Upright	v	-0.15000000000000008,0.77000000000000002,-0.12
+sedan	Sedan_DoubleWishbone	Spring|Location Chassis	v	-0.040000000000000036,0.52000000000000002,0.23000000000000001
+sedan	Sedan_DoubleWishbone	Spring|Location Arm	v	0,0.62,-0.27000000000000002
+sedan	Sedan_DoubleWishbone	Spring|Free Length	n	0.51146847399999995
+sedan	Sedan_DoubleWishbone	Spring|Spring Coefficient	n	73574.101630000005
+sedan	Sedan_DoubleWishbone	Spring|Preload	n	7492.6467640000001
+sedan	Sedan_DoubleWishbone	Spring|Minimum Length	n	0.47146847399999997
+sedan	Sedan_DoubleWishbone	Spring|Maximum Length	n	0.55146847399999999
+sedan	Sedan_DoubleWishbone	Shock|Location Chassis	v	-0.040000000000000036,0.52000000000000002,0.23000000000000001
+sedan	Sedan_DoubleWishbone	Shock|Location Arm	v	0,0.62,-0.27000000000000002
+sedan	Sedan_DoubleWishbone	Shock|Damping Coefficient	n	15054.53731
+sedan	Sedan_DoubleWishbone	Axle|Inertia	n	0.40000000000000002
+hmmwv	HMMWV_DoubleWishboneFront	Name	s	HMMWV_DoubleWishboneFront
+hmmwv	HMMWV_DoubleWishboneFront	Type	s	Suspension
+hmmwv	HMMWV_DoubleWishboneFront	Template	s	DoubleWishbone
+hmmwv	HMMWV_DoubleWishboneFront	Vehicle-Frame Inertia	b	false
+hmmwv	HMMWV_DoubleWishboneFront	Camber Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneFront	Toe Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneFront	Spindle|Mass	n	14.705
+hmmwv	HMMWV_DoubleWishboneFront	Spindle|COM	v	-0.040385999999999998,0.90970099999999987,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneFront	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+hmmwv	HMMWV_DoubleWishboneFront	Spindle|Radius	n	0.10000000000000001
+hmmwv	HMMWV_DoubleWishboneFront	Spindle|Width	n	0.059999999999999998
+hmmwv	HMMWV_DoubleWishboneFront	Upright|Mass	n	19.449999999999999
+hmmwv	HMMWV_DoubleWishboneFront	Upright|COM	v	-0.040385999999999998,0.75101449999999992,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneFront	Upright|Moments of Inertia	v	0.1656,0.19339999999999999,0.04367
+hmmwv	HMMWV_DoubleWishboneFront	Upright|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneFront	Upright|Radius	n	0.040000000000000001
+hmmwv	HMMWV_DoubleWishboneFront	Upper Control Arm|Mass	n	5.8129999999999997
+hmmwv	HMMWV_DoubleWishboneFront	Upper Control Arm|COM	v	-0.10553700000000001,0.58867039999999993,0.21780499999999997
+hmmwv	HMMWV_DoubleWishboneFront	Upper Control Arm|Moments of Inertia	v	0.029999999999999999,0.029999999999999999,0.062759999999999996
+hmmwv	HMMWV_DoubleWishboneFront	Upper Control Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneFront	Upper Control Arm|Radius	n	0.02
+hmmwv	HMMWV_DoubleWishboneFront	Upper Control Arm|Location Chassis Front	v	-0.047914560000000002,0.44596049999999998,0.24462232
+hmmwv	HMMWV_DoubleWishboneFront	Upper Control Arm|Location Chassis Back	v	-0.26821383999999998,0.47773589999999994,0.19555967999999999
+hmmwv	HMMWV_DoubleWishboneFront	Upper Control Arm|Location Upright	v	-0.053035199999999998,0.71551799999999999,0.21549359999999998
+hmmwv	HMMWV_DoubleWishboneFront	Lower Control Arm|Mass	n	23.965
+hmmwv	HMMWV_DoubleWishboneFront	Lower Control Arm|COM	v	0,0.54681119999999994,-0.059055000000000003
+hmmwv	HMMWV_DoubleWishboneFront	Lower Control Arm|Moments of Inertia	v	0.40000000000000002,0.40000000000000002,0.89380000000000004
+hmmwv	HMMWV_DoubleWishboneFront	Lower Control Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneFront	Lower Control Arm|Radius	n	0.029999999999999999
+hmmwv	HMMWV_DoubleWishboneFront	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneFront	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneFront	Lower Control Arm|Location Upright	v	-0.035559999999999994,0.78651099999999996,-0.11811000000000001
+hmmwv	HMMWV_DoubleWishboneFront	Tierod|Location Chassis	v	-0.25031700000000001,0.44843700000000003,0.054228999999999992
+hmmwv	HMMWV_DoubleWishboneFront	Tierod|Location Upright	v	-0.1758188,0.82110579999999989,-0.016332199999999998
+hmmwv	HMMWV_DoubleWishboneFront	Spring|Location Chassis	v	0.10401299999999999,0.50977799999999995,0.19748499999999999
+hmmwv	HMMWV_DoubleWishboneFront	Spring|Location Arm	v	0.097205799999999995,0.54317899999999997,-0.046608999999999998
+hmmwv	HMMWV_DoubleWishboneFront	Spring|Free Length	n	0.33900000000000002
+hmmwv	HMMWV_DoubleWishboneFront	Spring|Spring Curve Data	t	-0.20000000000000001,-322095.53600000002,-0.17999999999999999,-240521.166,-0.16,-174535.68599999999,-0.14000000000000001,-122406.996,-0.12,-82402.997000000003,-0.10000000000000001,-52791.591999999997,-0.080000000000000002,-31840.681,-0.059999999999999998,-17818.165000000001,-0.040000000000000001,-8991.9449999999997,-0.02,-3629.9229999999998,0,0,0.02,3629.9229999999998,0.040000000000000001,8991.9449999999997,0.059999999999999998,17818.165000000001,0.080000000000000002,31840.681,0.10000000000000001,52791.591999999997,0.12,82402.997000000003,0.14000000000000001,122406.996,0.16,174535.68599999999,0.17999999999999999,240521.166,0.20000000000000001,322095.53600000002
+hmmwv	HMMWV_DoubleWishboneFront	Spring|Preload	n	0
+hmmwv	HMMWV_DoubleWishboneFront	Spring|Minimum Length	n	0.14999999999999999
+hmmwv	HMMWV_DoubleWishboneFront	Spring|Maximum Length	n	0.29999999999999999
+hmmwv	HMMWV_DoubleWishboneFront	Shock|Location Chassis	v	0.10401299999999999,0.49778919999999993,0.32313879999999995
+hmmwv	HMMWV_DoubleWishboneFront	Shock|Location Arm	v	0.097205799999999995,0.54317899999999997,-0.046608999999999998
+hmmwv	HMMWV_DoubleWishboneFront	Shock|Damping Curve Data	t	-10,-125215.64054999998,0,0,10,224600.08252500001
+hmmwv	HMMWV_DoubleWishboneFront	Axle|Inertia	n	0.40000000000000002
+hmmwv	HMMWV_DoubleWishboneRear	Name	s	HMMWV_DoubleWishboneRear
+hmmwv	HMMWV_DoubleWishboneRear	Type	s	Suspension
+hmmwv	HMMWV_DoubleWishboneRear	Template	s	DoubleWishbone
+hmmwv	HMMWV_DoubleWishboneRear	Vehicle-Frame Inertia	b	false
+hmmwv	HMMWV_DoubleWishboneRear	Camber Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneRear	Toe Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneRear	Spindle|Mass	n	14.705
+hmmwv	HMMWV_DoubleWishboneRear	Spindle|COM	v	0.035559999999999994,0.90970099999999987,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneRear	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+hmmwv	HMMWV_DoubleWishboneRear	Spindle|Radius	n	0.10000000000000001
+hmmwv	HMMWV_DoubleWishboneRear	Spindle|Width	n	0.059999999999999998
+hmmwv	HMMWV_DoubleWishboneRear	Upright|Mass	n	19.449999999999999
+hmmwv	HMMWV_DoubleWishboneRear	Upright|COM	v	0.035559999999999994,0.75101449999999992,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneRear	Upright|Moments of Inertia	v	0.1656,0.19339999999999999,0.04367
+hmmwv	HMMWV_DoubleWishboneRear	Upright|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneRear	Upright|Radius	n	0.040000000000000001
+hmmwv	HMMWV_DoubleWishboneRear	Upper Control Arm|Mass	n	5.8129999999999997
+hmmwv	HMMWV_DoubleWishboneRear	Upper Control Arm|COM	v	0.12433299999999999,0.58884819999999993,0.2207768
+hmmwv	HMMWV_DoubleWishboneRear	Upper Control Arm|Moments of Inertia	v	0.029999999999999999,0.029999999999999999,0.062759999999999996
+hmmwv	HMMWV_DoubleWishboneRear	Upper Control Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneRear	Upper Control Arm|Radius	n	0.02
+hmmwv	HMMWV_DoubleWishboneRear	Upper Control Arm|Location Chassis Front	v	0.34911029999999998,0.46225714000000001,0.22759415999999999
+hmmwv	HMMWV_DoubleWishboneRear	Upper Control Arm|Location Chassis Back	v	0.077101699999999995,0.46204885999999995,0.22376383999999999
+hmmwv	HMMWV_DoubleWishboneRear	Upper Control Arm|Location Upright	v	0.035559999999999994,0.71551799999999999,0.21589999999999998
+hmmwv	HMMWV_DoubleWishboneRear	Lower Control Arm|Mass	n	23.965
+hmmwv	HMMWV_DoubleWishboneRear	Lower Control Arm|COM	v	0,0.54678579999999999,-0.059055000000000003
+hmmwv	HMMWV_DoubleWishboneRear	Lower Control Arm|Moments of Inertia	v	0.40000000000000002,0.40000000000000002,0.89380000000000004
+hmmwv	HMMWV_DoubleWishboneRear	Lower Control Arm|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_DoubleWishboneRear	Lower Control Arm|Radius	n	0.029999999999999999
+hmmwv	HMMWV_DoubleWishboneRear	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneRear	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneRear	Lower Control Arm|Location Upright	v	0.035559999999999994,0.78651099999999996,-0.11811000000000001
+hmmwv	HMMWV_DoubleWishboneRear	Tierod|Location Chassis	v	0.22326599999999996,0.41605199999999998,0.058673999999999997
+hmmwv	HMMWV_DoubleWishboneRear	Tierod|Location Upright	v	0.17028159999999998,0.82110579999999989,-0.0092709999999999997
+hmmwv	HMMWV_DoubleWishboneRear	Spring|Location Chassis	v	-0.10401299999999999,0.50157379999999996,0.25648920000000003
+hmmwv	HMMWV_DoubleWishboneRear	Spring|Location Arm	v	-0.097205799999999995,0.54317899999999997,-0.046608999999999998
+hmmwv	HMMWV_DoubleWishboneRear	Spring|Free Length	n	0.38200000000000001
+hmmwv	HMMWV_DoubleWishboneRear	Spring|Spring Curve Data	t	-0.20000000000000001,-711719.272,-0.17999999999999999,-531468.245,-0.16,-385663.25,-0.14000000000000001,-270476.94900000002,-0.12,-182082.00599999999,-0.10000000000000001,-116651.084,-0.080000000000000002,-70356.846000000005,-0.059999999999999998,-39371.955999999998,-0.040000000000000001,-19869.076000000001,-0.02,-8020.8689999999997,0,0,0.02,8020.8689999999997,0.040000000000000001,19869.076000000001,0.059999999999999998,39371.955999999998,0.080000000000000002,70356.846000000005,0.10000000000000001,116651.084,0.12,182082.00599999999,0.14000000000000001,270476.94900000002,0.16,385663.25,0.17999999999999999,531468.245,0.20000000000000001,711719.272
+hmmwv	HMMWV_DoubleWishboneRear	Spring|Preload	n	0
+hmmwv	HMMWV_DoubleWishboneRear	Spring|Minimum Length	n	0.14999999999999999
+hmmwv	HMMWV_DoubleWishboneRear	Spring|Maximum Length	n	0.34999999999999998
+hmmwv	HMMWV_DoubleWishboneRear	Shock|Location Chassis	v	-0.10401299999999999,0.49778919999999993,0.32313879999999995
+hmmwv	HMMWV_DoubleWishboneRear	Shock|Location Arm	v	-0.097205799999999995,0.54394100000000001,-0.038379399999999994
+hmmwv	HMMWV_DoubleWishboneRear	Shock|Damping Curve Data	t	-10,-145355.21909999999,0,0,10,350253.53999999998
+hmmwv	HMMWV_DoubleWishboneRear	Axle|Inertia	n	0.40000000000000002
