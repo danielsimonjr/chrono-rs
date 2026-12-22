@@ -1,0 +1,41 @@
+name	line	rust	js	evidence
+ChNodeFEAxyzP	30	rust/src/thermal.rs ThermalMesh nodes: position, scalar field (temperature) and its rate, fixed flag, load	createThermalMesh nodes	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+ChNodeFEAxyzP()	32	rust/src/thermal.rs ThermalMesh::add_node	createThermalMesh().addNode	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+ChNodeFEAxyzP()	33	missing — a copy constructor	missing — a copy constructor	missing — a copy constructor
+~ChNodeFEAxyzP()	34	missing — a destructor	missing — a destructor	missing — a destructor
+operator=()	36	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+Variables()	38	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+Relax()	40	missing — a scalar field has no reference to relax	missing — not ported	missing — not ported
+ForceToRest()	43	missing — the field rate follows from each thermal step	missing — not ported	missing — not ported
+SetFixed()	47	rust/src/thermal.rs ThermalMesh::set_fixed	createThermalMesh().setFixed	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+IsFixed()	50	rust/src/thermal.rs ThermalMesh::set_fixed keeps the flag	missing — not returned	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+GetPos()	53	rust/src/thermal.rs ThermalMesh node positions, fixed at add_node	missing — set at addNode	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+SetPos()	56	missing — positions are fixed at add_node	missing — set at addNode	missing — not ported
+SetFieldVal()	59	rust/src/thermal.rs ThermalMesh::add_node temperature and the fixed temperatures	createThermalMesh().addNode	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+GetFieldVal()	62	rust/src/thermal.rs ThermalMesh::temperature	createThermalMesh temperatures	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+SetFieldValDt()	65	missing — the rate follows from each step	missing — not ported	missing — not ported
+GetFieldValDt()	68	rust/src/thermal.rs ThermalMesh keeps the rates of the last step, as GetFieldValDt	missing — not returned	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+SetLoad()	71	rust/src/thermal.rs ThermalMesh nodal sources (W)	missing — through the mesh API	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+GetLoad()	74	rust/src/thermal.rs ThermalMesh nodal sources (W)	missing — not returned	rust/tests/thermal_element.rs replays the thermal tetrahedron on ChNodeFEAxyzP nodes
+SetMass()	79	missing — the thermal capacity comes from the elements	missing — not ported	missing — not ported
+GetMass()	84	missing — the thermal capacity comes from the elements	missing — not ported	missing — not ported
+GetNumCoordsPosLevel()	87	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+ArchiveOut()	90	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+ArchiveIn()	93	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateGather()	98	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateScatter()	103	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateGatherAcceleration()	108	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateScatterAcceleration()	109	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadResidual_F()	110	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadResidual_F_applied()	111	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadResidual_Mv()	112	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadLumpedMass_Md()	116	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntToDescriptor()	120	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntFromDescriptor()	123	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+InjectVariables()	127	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbReset()	129	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbLoadForces()	131	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbLoadSpeed()	132	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbSetSpeed()	133	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbIncrementMq()	134	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbIncrementPosition()	135	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface

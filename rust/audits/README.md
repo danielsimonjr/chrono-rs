@@ -150,8 +150,16 @@ test evidence can still have an implementation.
 | [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 0 | 11 | 0 |
 | [ChMatrixCorotation.h](ChMatrixCorotation.h.tsv) | 5 | 2 | 2 | 2 |
 | [ChNodeFEAbase.h](ChNodeFEAbase.h.tsv) | 14 | 9 | 10 | 9 |
+| [ChNodeFEAcurv.h](ChNodeFEAcurv.h.tsv) | 47 | 46 | 47 | 46 |
+| [ChNodeFEAxyz.h](ChNodeFEAxyz.h.tsv) | 43 | 32 | 34 | 32 |
+| [ChNodeFEAxyzD.h](ChNodeFEAxyzD.h.tsv) | 51 | 43 | 51 | 43 |
+| [ChNodeFEAxyzDD.h](ChNodeFEAxyzDD.h.tsv) | 51 | 45 | 51 | 45 |
+| [ChNodeFEAxyzDDD.h](ChNodeFEAxyzDDD.h.tsv) | 52 | 46 | 52 | 46 |
+| [ChNodeFEAxyzP.h](ChNodeFEAxyzP.h.tsv) | 40 | 30 | 35 | 30 |
+| [ChNodeFEAxyzrot.h](ChNodeFEAxyzrot.h.tsv) | 60 | 50 | 58 | 52 |
 | [ChPolarDecomposition.h](ChPolarDecomposition.h.tsv) | 7 | 0 | 0 | 0 |
 | [ChRotUtils.h](ChRotUtils.h.tsv) | 27 | 0 | 0 | 1 |
+| [ChTetrahedronFace.h](ChTetrahedronFace.h.tsv) | 19 | 12 | 15 | 12 |
 | [ChUtilsFEA.h](ChUtilsFEA.h.tsv) | 2 | 0 | 0 | 0 |
 | [ChFunction.h](ChFunction.h.tsv) | 22 | 1 | 1 | 1 |
 | [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 5 | 7 | 7 |
@@ -711,7 +719,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15074 | 4571 | 5453 | 4908 |
+| **All reviewed declarations** | 15437 | 4875 | 5796 | 5214 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
