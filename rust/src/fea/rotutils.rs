@@ -2,11 +2,15 @@
 //! `chrono::fea::rotutils` (adapted from MBDyn). Each coefficient set is a
 //! truncated series below a threshold that depends on how many coefficients
 //! are requested, and a closed form above it. The series threshold is chosen
-//! by the highest coefficient requested, as in Chrono.
-use super::linalg::{
+//! by the highest coefficient requested, as in Chrono. Matrices are row-major
+//! 3×3 arrays; rotation vectors are in radians.
+//!
+//! The C++ templates take a second vector `p` whose length selects the series
+//! or the closed form. Every Chrono call passes `p = phi`, as these functions do.
+use crate::math::Vec3;
+use crate::shell_reissner::linalg::{
     add, apply, mul, outer, scale, star, star2, sub, trace, transpose, Matrix3, EYE3,
 };
-use crate::math::Vec3;
 
 const SERIES: [[f64; 9]; 6] = [
     [
@@ -79,11 +83,16 @@ const SERIES: [[f64; 9]; 6] = [
 
 const THRESHOLD: [f64; 6] = [1.1, 1.3, 1.5, 1.6, 1.7, 1.8];
 
-/// The first `count` coefficients a, b, c, d, e, f of the rotation vector `phi`.
-pub fn coefficients(count: usize, phi: Vec3) -> [f64; 6] {
+/// `RotCo(count, phi, phi, cf)`: the first `count` coefficients a, b, c, d, e, f of the rotation vector `phi`
+/// (`CoeffA` to `CoeffF` for `count` 1 to 6); the others are zero. `None` for a count outside 1 to 6.
+pub fn coefficients(count: usize, phi: Vec3) -> Option<[f64; 6]> {
+    (1..=6).contains(&count).then(|| series(count, phi))
+}
+
+fn series(count: usize, phi: Vec3) -> [f64; 6] {
     let phi2 = phi.dot(phi);
     let mut cf = [0.; 6];
-    if phi.norm() < THRESHOLD[count - 1] {
+    if phi2.sqrt() < THRESHOLD[count - 1] {
         let mut powers = [1.; 10];
         for j in 1..10 {
             powers[j] = powers[j - 1] * phi2;
@@ -115,34 +124,51 @@ pub fn coefficients(count: usize, phi: Vec3) -> [f64; 6] {
     cf
 }
 
-/// `I + a phi x + b phi x phi x`: the rotation matrix of `phi`.
+/// `CoeffCStar`: `c* = -d / (2 b)` with the four coefficients of `phi`. Infinite at `|phi| = 2 pi`, where `b` vanishes.
+pub fn coefficient_c_star(phi: Vec3) -> f64 {
+    let c = series(4, phi);
+    -c[3] / (c[1] * 2.)
+}
+
+/// `CoeffEStar`: `c*` and `e* = -(e + f) / (4 b)` with the six coefficients of `phi`.
+pub fn coefficients_e_star(phi: Vec3) -> [f64; 2] {
+    let c = series(6, phi);
+    [-c[3] / (c[1] * 2.), -(c[4] + c[5]) / (c[1] * 4.)]
+}
+
+/// `Rot`: `I + a phi x + b phi x phi x`, the rotation matrix of `phi`.
 pub fn rot(phi: Vec3) -> Matrix3 {
-    let c = coefficients(2, phi);
+    let c = series(2, phi);
     add(&add(&EYE3, &star(phi * c[0])), &star2(phi, phi * c[1]))
 }
 
-/// The rotation matrix and the matrix `G` with `dPhi Phi^T = G dphi`.
+/// `RotAndDRot`: the rotation matrix and the matrix `G` with `dPhi Phi^T = G dphi`.
 pub fn rot_and_drot(phi: Vec3) -> (Matrix3, Matrix3) {
-    let c = coefficients(3, phi);
+    let c = series(3, phi);
     (
         add(&add(&EYE3, &star(phi * c[0])), &star2(phi, phi * c[1])),
         add(&add(&EYE3, &star(phi * c[1])), &star2(phi, phi * c[2])),
     )
 }
 
-/// The matrix `G` with `dPhi Phi^T = G dphi`.
+/// `DRot`: the matrix `G` with `dPhi Phi^T = G dphi`.
 pub fn drot(phi: Vec3) -> Matrix3 {
     rot_and_drot(phi).1
 }
 
-/// The inverse of `G`.
+/// `DRot_I`: the inverse of `G`, `I - phi x / 2 + c* phi x phi x`.
 pub fn drot_inverse(phi: Vec3) -> Matrix3 {
-    let c = coefficients(4, phi);
-    let starred = -c[3] / (c[1] * 2.);
+    let starred = coefficient_c_star(phi);
     add(&add(&EYE3, &star(phi * (-0.5))), &star2(phi, phi * starred))
 }
 
-/// The rotation vector of a rotation matrix, in `[0, pi]`.
+/// `DRot_IT`: the transposed inverse of `G`, `I + phi x / 2 + c* phi x phi x`.
+pub fn drot_inverse_transpose(phi: Vec3) -> Matrix3 {
+    let starred = coefficient_c_star(phi);
+    add(&add(&EYE3, &star(phi * 0.5)), &star2(phi, phi * starred))
+}
+
+/// `VecRot`: the rotation vector of a rotation matrix, of length in `[0, pi]`.
 pub fn vec_rot(m: &Matrix3) -> Vec3 {
     let cosphi = (trace(m) - 1.) / 2.;
     if cosphi > 0. {
@@ -153,7 +179,7 @@ pub fn vec_rot(m: &Matrix3) -> Vec3 {
         );
         let sinphi = unit.norm();
         let phi = sinphi.atan2(cosphi);
-        let a = coefficients(1, Vec3::new(phi, 0., 0.))[0];
+        let a = series(1, Vec3::new(phi, 0., 0.))[0];
         unit / a
     } else {
         let mt = transpose(m);
@@ -175,9 +201,9 @@ pub fn vec_rot(m: &Matrix3) -> Vec3 {
     }
 }
 
-/// The matrix `L(phi, a)` with `dG a = L dphi`.
+/// `Elle`: the matrix `L(phi, a)` with `dG a = L dphi`.
 pub fn elle(phi: Vec3, a: Vec3) -> Matrix3 {
-    let c = coefficients(5, phi);
+    let c = series(5, phi);
     let mut l = star(a * (-c[1]));
     let sum = add(&star2(phi, a * c[2]), &star(phi.cross(a * c[2])));
     l = sub(&l, &sum);

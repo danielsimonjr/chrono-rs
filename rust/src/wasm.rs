@@ -318,6 +318,7 @@ mod ros_handlers;
 mod rotation;
 mod rotation_law;
 mod rotation_spline;
+mod rotutils;
 mod rounded;
 mod rover;
 mod sampling;

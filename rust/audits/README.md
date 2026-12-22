@@ -140,6 +140,7 @@ test evidence can still have an implementation.
 | [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 0 | 11 | 0 |
 | [ChMatrixCorotation.h](ChMatrixCorotation.h.tsv) | 5 | 2 | 2 | 2 |
 | [ChPolarDecomposition.h](ChPolarDecomposition.h.tsv) | 7 | 0 | 0 | 0 |
+| [ChRotUtils.h](ChRotUtils.h.tsv) | 27 | 0 | 0 | 1 |
 | [ChFunction.h](ChFunction.h.tsv) | 22 | 1 | 1 | 1 |
 | [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 5 | 7 | 7 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
@@ -698,7 +699,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14942 | 4501 | 5364 | 4835 |
+| **All reviewed declarations** | 14969 | 4501 | 5364 | 4836 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

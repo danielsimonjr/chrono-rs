@@ -12050,6 +12050,35 @@ export async function createHexahedra(source) {
     };
 }
 
+// The finite-rotation functions of chrono::fea::rotutils (ChRotUtils.h), adapted from MBDyn, used by the Reissner
+// shell. evaluate(phi, a) takes a rotation vector in radians and returns the coefficients a..f of each count
+// (coefficients[count - 1]), the starred coefficients, and the row-major 3x3 matrices of Rot, DRot (G), DRot_I,
+// DRot_IT and Elle(phi, a), with VecRot(Rot(phi)). vecRot(matrix) is VecRot of a row-major 3x3 matrix.
+export async function createRotationUtils(source) {
+    const wasm = await instantiate(source);
+    const vector = v => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)), v);
+    return {
+        evaluate(phi, a = [0, 0, 0]) {
+            const d = Array.from(geometryResult(wasm, wasm.rotutils_evaluate(...vector(phi), ...vector(a))));
+            const coefficients = [];
+            let k = 0;
+            for (let count = 1; count <= 6; count++) {
+                coefficients.push(d.slice(k, k + count));
+                k += count;
+            }
+            const m = i => d.slice(24 + 9 * i, 33 + 9 * i);
+            return {
+                coefficients, cStar: d[21], eStar: d.slice(22, 24), rot: m(0), drot: m(1), rotAndDrot: [m(2), m(3)],
+                drotInverseTranspose: m(4), drotInverse: m(5), vecRot: d.slice(78, 81), elle: d.slice(81, 90),
+            };
+        },
+        vecRot(matrix) {
+            check(Array.isArray(matrix) && matrix.length === 9 && matrix.every(Number.isFinite));
+            return Array.from(geometryResult(wasm, wasm.rotutils_vec_rot(...matrix)));
+        },
+    };
+}
+
 // Reissner shell ChElementShellReissner4 with layers of ChMaterialShellReissner. Each instance
 // holds one element and one mesh; creating another replaces it. Matrices are flat row-major
 // arrays; the 24 element degrees of freedom are the position and the rotation about the node

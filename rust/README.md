@@ -6335,6 +6335,32 @@ const { q, s, det } = decompose([[1, 2, 0.5], [-0.3, 1.5, 0.2], [0.4, -0.7, 2]],
 - `det` is the determinant of the last iterate before its update, as Chrono returns it, not exactly ±1.
 - `ChPolarDecomposition::Compute` drops its `tolerance` argument and always iterates to 1e-6. For a singular matrix it prints a warning and returns `Q = M`, `S = sym(M^T M)` and 0. Both are reproduced only with `compiledQuirks: true`; otherwise the tolerance is honored and a singular or non-finite matrix is rejected. The iteration stops after 100 steps.
 
+### Finite-rotation utilities
+
+`fea::rotutils` ports `chrono::fea::rotutils` (ChRotUtils.h, adapted from
+MBDyn), which the Reissner shell uses: the coefficients a to f of a rotation
+vector, with a nine-term series below a threshold and the closed form above
+it, the starred coefficients, `Rot`, `DRot`, `RotAndDRot`, `DRot_I`,
+`DRot_IT`, `VecRot` and `Elle`.
+
+```js
+import { createRotationUtils } from "./web/chrono.mjs";
+const utils = await createRotationUtils(source);
+const { rot, drot, elle } = utils.evaluate([0.3, -1.2, 2.0], [0.3, -0.7, 1.1]);
+const phi = utils.vecRot(rot);
+```
+
+- A count outside 1 to 6 is rejected; C++ indexes its threshold table out
+  of bounds.
+- `ChRotUtils.h` does not include the header of `ChStarMatrix33`, so it
+  compiles only after another header has; the generator includes
+  `ChMatrixMBD.h` first.
+- [fea_rotutils.rs](tests/fea_rotutils.rs) and
+  [fea_rotutils.mjs](tests/fea_rotutils.mjs) replay 125 rotation vectors
+  with a largest error of 4.4e-16. The series and the closed form agree to
+  rounding at each threshold, and both branches of `VecRot` agree on the
+  table, so the replay does not show which one ran.
+
 ### Reissner shell
 
 `createReissnerShell` wraps `ChElementShellReissner4`, the four-node shell with geometrically exact

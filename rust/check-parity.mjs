@@ -481,6 +481,7 @@ for (const path of [
     "src/chrono/fea/ChLinkNodeFace.h",
     "src/chrono/fea/ChLinkNodeSlopeFrame.h",
     "src/chrono/fea/ChLoadsNodeXYZRot.h",
+    "src/chrono/fea/ChRotUtils.h",
     "src/chrono/fea/ChContactSurface.h",
     "src/chrono/physics/ChSystem.h",
     "src/chrono/geometry/ChDelaunay2D.h",
