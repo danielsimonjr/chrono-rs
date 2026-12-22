@@ -367,6 +367,11 @@ pub enum Solver {
     ChronoPsor,
     /// Sequential accelerated projected gradient descent for joint and NSC rows.
     Apgd,
+    /// ChSolverBB with its defaults (diagonal preconditioning, tolerance zero) for
+    /// joint and NSC contact rows, as Chrono Vehicle sets it up: the iteration count of
+    /// [crate::physics::BbContactSettings], the best iterate at exhaustion, sliding
+    /// friction only.
+    ChronoBb,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -385,7 +390,11 @@ impl Solver {
     pub(crate) fn coupled_contacts(self) -> bool {
         matches!(
             self,
-            Self::BarzilaiBorweinContact | Self::PJacobi | Self::ChronoPsor | Self::Apgd
+            Self::BarzilaiBorweinContact
+                | Self::PJacobi
+                | Self::ChronoPsor
+                | Self::Apgd
+                | Self::ChronoBb
         )
     }
 }
@@ -1018,7 +1027,16 @@ pub(crate) fn project_stiff(
         };
         (result.velocity, Some(diagnostics))
     } else {
-        let solution = if coupled {
+        let solution = if coupled && solver == Solver::ChronoBb {
+            chrono_bb(
+                settings.bb_contact.max_iterations,
+                &inv,
+                &free,
+                rows,
+                first_contact,
+                &friction,
+            )
+        } else if coupled {
             if settings.bb_contact.record_violation {
                 result.bb_trace = Some(Default::default());
             }
@@ -1255,6 +1273,36 @@ pub use marker::{LineSegment, MarkerLink, MarkerRule};
 pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
 pub use AnchorReaction as UniversalReaction;
+
+// ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:
+// ChSolverBB projects sliding friction cones only.
+fn chrono_bb(
+    max_iterations: usize,
+    inv: &[f64],
+    free: &[f64],
+    rows: &mut [crate::solver::Constraint],
+    first_contact: usize,
+    friction: &[[f64; 3]],
+) -> Result<crate::solver::Solution, crate::solver::SolveError> {
+    use crate::solver::{Bb, BbOptions, Solution, SolveError};
+    if friction.iter().any(|f| f[1] != 0. || f[2] != 0.)
+        || rows.len() != first_contact + 3 * friction.len()
+    {
+        return Err(SolveError::InvalidSettings);
+    }
+    let sliding: Vec<f64> = friction.iter().map(|f| f[0]).collect();
+    let (solution, _) = Bb {
+        max_iterations,
+        ..Bb::chrono_default()
+    }
+    .solve_chrono(inv, free, rows, &sliding, BbOptions::default())?;
+    Ok(Solution {
+        velocity: solution.velocity,
+        iterations: solution.iterations,
+        max_violation: solution.relative_residual,
+        converged: solution.converged,
+    })
+}
 
 #[cfg(test)]
 mod tests {

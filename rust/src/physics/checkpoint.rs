@@ -2020,6 +2020,7 @@ impl System {
             Solver::PJacobi => 3,
             Solver::Apgd => 4,
             Solver::ChronoPsor => 5,
+            Solver::ChronoBb => 6,
         })?;
         w.usize(self.bodies.len())?;
         for body in &self.bodies {
@@ -2432,6 +2433,7 @@ impl System {
             3 => Solver::PJacobi,
             4 => Solver::Apgd,
             5 => Solver::ChronoPsor,
+            6 => Solver::ChronoBb,
             _ => return None,
         };
 
@@ -3058,6 +3060,7 @@ mod tests {
             (3, Solver::PJacobi),
             (4, Solver::Apgd),
             (5, Solver::ChronoPsor),
+            (6, Solver::ChronoBb),
         ] {
             let bytes = archive(tag);
             let restored = System::from_checkpoint(&bytes).unwrap();
@@ -3068,7 +3071,7 @@ mod tests {
             assert!(restored.apgd_solve_stats().is_none());
             assert_eq!(restored.checkpoint().unwrap(), bytes);
         }
-        for tag in [6, u8::MAX] {
+        for tag in [7, u8::MAX] {
             assert!(System::from_checkpoint(&archive(tag)).is_none());
         }
     }

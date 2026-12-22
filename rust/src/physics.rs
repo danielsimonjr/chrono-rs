@@ -726,6 +726,8 @@ pub struct System {
     callbacks: callbacks::Callbacks,
     visualization: Option<VisualizationCallback>,
     hits: Vec<Hit>,
+    // Contacts of a custom collision callback, added to the next accepted step only.
+    custom_hits: Vec<Hit>,
     contact_loads: Vec<ContactLoad>,
     contact_moments: Vec<contact::Moments>,
     trial_contact_loads: Vec<ContactLoad>,
@@ -796,6 +798,7 @@ impl System {
             callbacks: callbacks::Callbacks::default(),
             visualization: None,
             hits: Vec::new(),
+            custom_hits: Vec::new(),
             contact_loads: Vec::new(),
             contact_moments: Vec::new(),
             trial_contact_loads: Vec::new(),
@@ -1298,6 +1301,43 @@ impl System {
     /// proxies are rebound in call order on the next collision pass, even
     /// for repeated values. Returns false without modifying the body for an
     /// invalid ID, family above 15 or more than 65,536 pending rebindings.
+    /// Add contacts to the next step, after its collision detection, as a callback that
+    /// `ChSystem::RegisterCustomCollisionCallback` registers adds them to the contact
+    /// container: the caller computes them from the state before the step. Each names two
+    /// distinct bodies, with world witness points, a unit normal from A to B and a signed
+    /// distance (negative for penetration). They take the materials of their bodies and,
+    /// like detected contacts, pass the registered narrow-phase callbacks and filters of
+    /// the step. An accepted step clears them; a failed step keeps them. A checkpoint does
+    /// not store them. Returns false, with the pending list unchanged, for an invalid
+    /// contact or more than 1,048,576 contacts.
+    pub fn set_custom_contacts(&mut self, hits: &[Hit]) -> bool {
+        const MAX: usize = 1 << 20;
+        let n = self.bodies.len();
+        let valid = hits.len() <= MAX
+            && hits.iter().all(|h| {
+                let c = &h.contact;
+                h.a < n
+                    && h.b < n
+                    && h.a != h.b
+                    && c.point_a.is_finite()
+                    && c.point_b.is_finite()
+                    && c.depth.is_finite()
+                    && c.effective_radius.is_finite()
+                    && c.normal.is_finite()
+                    && (c.normal.norm() - 1.).abs() <= 1e-9
+            });
+        if valid {
+            self.custom_hits.clear();
+            self.custom_hits.extend_from_slice(hits);
+        }
+        valid
+    }
+
+    /// Contacts that [Self::set_custom_contacts] added for the next step.
+    pub fn custom_contacts(&self) -> &[Hit] {
+        &self.custom_hits
+    }
+
     pub fn set_collision_filter(&mut self, id: usize, family: u8, mask: u16) -> bool {
         let Some(body) = self.bodies.get_mut(id) else {
             return false;
@@ -1915,6 +1955,9 @@ impl System {
             self.mesh_contact_mode,
             &self.child_pairs,
         )?;
+        // ChSystem::ComputeCollisions runs the custom collision callbacks after the
+        // collision system.
+        self.hits.extend_from_slice(&self.custom_hits);
         // As in ReportContacts, filter solver input after generating the
         // persistent geometry and before allocating per-contact reactions.
         select(
@@ -2147,6 +2190,7 @@ impl System {
         }
         std::mem::swap(&mut self.bodies, &mut self.next);
         self.time = time;
+        self.custom_hits.clear();
         Ok(())
     }
 }
