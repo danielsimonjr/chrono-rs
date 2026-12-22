@@ -1367,7 +1367,11 @@ directions) and its volume is within 0.17 of area × deflection of the
 BRepGProp volume (Chrono's own meshes: 0.16; 87 of its 129 are open after
 merging coincident vertices). On a can and a dome written in metres,
 millimetres and inches, the largest distance of seven probes per triangle
-from the exact faces stays below the deflection.
+from the exact faces stays below the deflection. Hand-written STEP texts,
+each checked as a valid solid in OpenCascade, cover a void under every
+orientation flag, an exact bicubic face, a half ball whose trim runs
+through both poles and the seam, a pocket that touches its outer wire, a
+0.1 mm wedge and a face of revolution.
 
 A second [slewing beam](tests/modal_slew.rs) comparison used the original
 2 ms grid and default HHT settings. Across 12,501 samples the peak motion

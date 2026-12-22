@@ -2499,9 +2499,12 @@ time and current state. `hhtParameters` applies Chrono's damping limits.
   0.5 rad). Apply its shape frame to move local metre coordinates into
   world space. Every face type that the reader measures is meshed: planes,
   cylinders, cones, spheres, tori, extrusions, revolutions and rational
-  B-splines with line, conic and spline trims. Faces share the vertices of
-  their edges, so a solid's mesh is closed, unlike Chrono's, which gives
-  each face its own vertices. The surface lies within the deflection of
+  B-splines with line, conic and spline trims. A loop may close at, or
+  run through, a pole of a sphere or a cone apex; a revolution or B-spline
+  face that would close at a pole of its own is refused. A hole may touch
+  its outer wire at a vertex. Faces share the vertices of their edges, so
+  a solid's mesh is closed, unlike Chrono's, which gives each face its own
+  vertices. The surface lies within the deflection of
   each triangle at seven probes per triangle; the test measures this on
   exact primitives and bounds the volume of every data-file mesh by area ×
   deflection. A cavity faces inward. A shell used several times is meshed
