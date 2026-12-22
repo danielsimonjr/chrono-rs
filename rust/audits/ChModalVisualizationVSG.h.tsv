@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+class CH_VSG_API ChModalVisualizationVSG	47	rust/src/render/plugins.rs ModalView	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Equal poses of two bodies for 12 settings.
+ChModalVisualizationVSG()	49	rust/src/render/plugins.rs ModalView::new	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Amplitude and speed factor 1.
+void AttachAssembly(const ChAssembly& assembly, const ChMatrixDynamic<double>&	55	rust/src/render/plugins.rs ModalView::new	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The caller supplies the start poses.
+void AttachAssembly(const ChAssembly& assembly, const ChMatrixDynamic<std::complex<double>>&	60	rust/src/render/plugins.rs ModalView::new	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Imaginary parts are optional.
+void UpdateModes(const ChMatrixDynamic<double>& eigvects, const ChVectorDynamic<double>& freq)	63	rust/src/render/plugins.rs ModalView::new	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Make a new view.
+void UpdateModes(const ChMatrixDynamic<std::complex<double>>& eigvects, const ChVectorDynamic<double>& freq)	66	rust/src/render/plugins.rs ModalView::new	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Make a new view.
+void UpdateModes(const ChMatrixDynamic<std::complex<double>>& eigvects, const ChVectorDynamic<double>& freq, const	69	rust/src/render/plugins.rs ModalView::new	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The panel shows the damping ratio.
+void SetMode(int mode)	72	rust/src/render/plugins.rs ModalView::select	createRenderScene.modes().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — From 1, clamped to the range.
+void SetAmplitude(double amplitude)	75	rust/src/render/plugins.rs ModalView::set_amplitude	createRenderScene.modes().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Not negative.
+void SetSpeedFactor(double speed_factor)	78	rust/src/render/plugins.rs ModalView::set_speed	createRenderScene.modes().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Not negative.
+void SetFixedFrequency(bool val)	81	rust/src/render/plugins.rs ModalView::fixed_frequency	createRenderScene.modes().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — 1 Hz.
+void ResetInitialState()	84	rust/src/render/plugins.rs increment_pose	createRenderScene.modes().poses	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The start poses are an input.
+void ResetTimer()	87	rust/src/render/plugins.rs ModalView::increment	createRenderScene.modes().poses	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The time is an input.
+int GetNumModes() const	90	rust/src/render/plugins.rs ModalView::new	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The caller holds the modes.
+int GetMode() const	93	rust/src/render/plugins.rs ModalView::mode	createRenderScene.modes().show	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The result is the mode in the range.
+virtual void OnInitialize() override	96	rust/src/render/plugins.rs ModalView::new	createRenderScene.modes	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — No link to a visual system.
+virtual void OnRender() override	97	rust/src/render/plugins.rs ModalView::increment	createRenderScene.modes().poses	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — One call for each image.

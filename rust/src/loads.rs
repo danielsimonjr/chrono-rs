@@ -48,6 +48,11 @@ pub struct Bushing {
     pub preload: [f64; 6],
     pub yield_force: Option<Vec3>,
     pub plastic: Vec3,
+    /// Let the damping matrix act once in a step. ChTimestepperEulerImplicitLinearized solves
+    /// `(M + dt R + dt² K) v = M v0 + dt Q(x0, v0)`: the damper acts at the start velocity in `Q` and again at the end velocity
+    /// through `dt R`, so it takes twice the momentum at any step size. False (the default) gives that motion of Chrono. True
+    /// adds `dt R v0` to the momentum, which is the first Newton iteration of the implicit Euler method.
+    pub consistent_damping: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +64,7 @@ pub struct Response {
 
 mod body;
 mod bushing;
+pub(crate) use bushing::ImplicitTerms;
 mod checkpoint;
 mod link;
 pub use link::LinkLoad;

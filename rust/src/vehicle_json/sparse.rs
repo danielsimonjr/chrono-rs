@@ -27,11 +27,11 @@ impl Input<'_> {
 
     fn sparse_index(&mut self) -> Option<usize> {
         // Index fields must be integer tokens as expected by RapidJSON.
-        let start = self.rest;
-        if self.take('0').is_none() {
-            self.digits()?;
+        let (token, integer) = self.token()?;
+        if !integer || token.starts_with('-') {
+            return None;
         }
-        start[..start.len() - self.rest.len()].parse().ok()
+        token.parse().ok()
     }
 
     fn sparse_array<T>(

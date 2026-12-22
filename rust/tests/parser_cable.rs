@@ -114,13 +114,20 @@ fn changed_boundary_and_invalid_documents() {
         ("name: beam2", "name: beam1"),
         ("end_point: [0.5, 0, 0]", "end_point: [0.5, 0, 1]"),
         ("type: ANCF_CABLE", "type: EULER"),
-        ("name: start_pos", "name: mid_pos1"),
     ] {
         assert!(
             read(SCENE, &CABLES.replace(old, new), SOLVER).is_none(),
             "{new}"
         );
     }
+    // ChParserMbsYAML keeps the first of two constraints with the same name; the schema
+    // asks for unique names, so the cable model refuses the file.
+    assert!(read(
+        SCENE,
+        &CABLES.replace("name: start_pos", "name: mid_pos1"),
+        SOLVER
+    )
+    .is_none());
     assert!(read(
         SCENE,
         CABLES,

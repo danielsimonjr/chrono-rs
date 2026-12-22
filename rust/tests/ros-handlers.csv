@@ -19,5 +19,6 @@ camera,0,68
 lidar_cloud,0,173
 lidar_scan,0,92
 robot_model,0,49
-driver_inputs,0,28
+driver_inputs,0,52
+driver_inputs_full,0,60
 viper,0,77

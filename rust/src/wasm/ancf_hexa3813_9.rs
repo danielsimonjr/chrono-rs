@@ -6,9 +6,17 @@
 //! The element specification is 7 values after the 33 reference coordinates: the element dimensions along x, y and z,
 //! Young's modulus, Poisson's ratio, the density and the structural damping coefficient. The mesh holds nodes with three
 //! coordinates (corners) and nodes with nine coordinates (central nodes).
+//!
+//! The formulation (`ancf_hexa9_formulation`) is given as `kind, yield, slope, iterations, tolerance, friction,
+//! dilatancy, cone, capBeta, n, x[n], y[n]`: kind 0 Green-Lagrange, 1 elastic Hencky, 2 J2, 3 Drucker-Prager, 4
+//! Drucker-Prager with cap; cone 1 tension, 2 compression, 3 shear (`SetDPType`); angles in degrees; `x` and `y` the
+//! cap hardening table (n = 0 for the other kinds).
 use super::ancf_shell::{code, input, publish, take};
 use crate::ancf_core::Error;
-use crate::hexa_ancf_3813_9::{Hexa3813x9, Material, Mesh};
+use crate::hexa_ancf_3813_9::{
+    Branch, ConeMatch, Formulation, HardeningTable, HenckyPlasticity, Hexa3813x9, Law, Material,
+    Mesh,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -40,6 +48,103 @@ pub extern "C" fn ancf_hexa9_create() -> i32 {
     }
 }
 
+fn formulation(v: &[f64]) -> Result<Formulation, Error> {
+    let bad = Error::InvalidMaterial;
+    let (head, rest) = v.split_at_checked(10).ok_or(Error::InvalidInput)?;
+    let count = |x: f64| (x.fract() == 0. && x >= 0.).then_some(x as usize);
+    let n = count(head[9]).ok_or(Error::InvalidInput)?;
+    // Compare without doubling n, which can overflow for a huge count.
+    if rest.len() % 2 != 0 || rest.len() / 2 != n {
+        return Err(Error::InvalidInput);
+    }
+    let cone = match head[7] {
+        1. => ConeMatch::Tension,
+        2. => ConeMatch::Compression,
+        3. => ConeMatch::Shear,
+        _ if head[0] >= 3. => return Err(bad),
+        _ => ConeMatch::Shear,
+    };
+    let (friction, dilatancy) = (head[5], head[6]);
+    let law = match head[0] {
+        0. => return Ok(Formulation::GreenLagrange),
+        1. => return Ok(Formulation::Hencky(None)),
+        2. => Law::J2,
+        3. => Law::DruckerPrager {
+            friction,
+            dilatancy,
+            cone,
+        },
+        4. => Law::DruckerPragerCap {
+            friction,
+            dilatancy,
+            cone,
+            cap_beta: head[8],
+            table: HardeningTable::new(rest[..n].to_vec(), rest[n..].to_vec()).map_err(|_| bad)?,
+        },
+        _ => return Err(Error::InvalidInput),
+    };
+    let iterations = count(head[3]).ok_or(bad)?;
+    let p = HenckyPlasticity::new(law, head[1], head[2], iterations, head[4]).map_err(|_| bad)?;
+    Ok(Formulation::Hencky(Some(p)))
+}
+
+/// Set the strain formulation and plasticity law of the current element (see the module notes for the input). The
+/// plastic state returns to the stress-free state. Returns zero or an error number.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_formulation() -> i32 {
+    let values = input();
+    let f = match formulation(&values) {
+        Ok(f) => f,
+        Err(e) => return code(e),
+    };
+    ELEMENT.with_borrow_mut(|slot| match slot.take() {
+        Some(e) => {
+            *slot = Some(e.with_formulation(f));
+            0
+        }
+        None => code(Error::InvalidInput),
+    })
+}
+
+/// Output: for the eight Gauss points the hardening variable `alpha` (8 values), the inverse plastic right
+/// Cauchy-Green tensors (8 x 9, row-major) and the return taken by the last force evaluation (8 values: 0 elastic, 1
+/// radial J2, 2 cone face, 3 apex, 4 cap, 5 cone-cap corner).
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_plastic_state() -> usize {
+    ELEMENT.with_borrow(|slot| {
+        let Some(e) = slot.as_ref() else { return 0 };
+        let s = e.plastic_state();
+        let branch = |b: &Branch| match b {
+            Branch::Elastic => 0.,
+            Branch::Radial => 1.,
+            Branch::Face => 2.,
+            Branch::Apex => 3.,
+            Branch::Cap => 4.,
+            Branch::Transition => 5.,
+        };
+        publish(
+            s.iter()
+                .map(|p| p.alpha)
+                .chain(s.iter().flat_map(|p| p.ccp_inverse))
+                .chain(e.branches().iter().map(branch)),
+        )
+    })
+}
+
+/// Output: the 84 numbers of `SaveInternalState`.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_checkpoint() -> usize {
+    ELEMENT.with_borrow(|slot| slot.as_ref().map_or(0, |e| publish(e.checkpoint())))
+}
+
+/// Input: the 84 numbers of `SaveInternalState`. Restores the plastic state (`LoadInternalState`); false leaves it
+/// unchanged.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_restore() -> bool {
+    let values = input();
+    ELEMENT.with_borrow_mut(|slot| slot.as_mut().is_some_and(|e| e.restore(&values).is_ok()))
+}
+
 /// Input: coordinates and velocities (33 each). Evaluates and stores the state. Output: the internal forces (33) and the
 /// stiffness and damping matrices (1089 each, row-major).
 #[no_mangle]
@@ -51,10 +156,13 @@ pub extern "C" fn ancf_hexa9_state() -> usize {
         let (Some(x), Some(v)) = (values.get(..33), values.get(33..66)) else {
             return 0;
         };
+        // The force evaluation stores the plastic state; keep a copy so that a failure leaves the element unchanged.
+        let saved = e.clone();
         let Ok(forces) = e.internal_forces(x, v) else {
             return 0;
         };
         let (Ok(k), Ok(r)) = (e.krm(1., 0., 0.), e.krm(0., 1., 0.)) else {
+            *e = saved;
             return 0;
         };
         publish(forces.into_iter().chain(k).chain(r))
@@ -148,8 +256,8 @@ pub extern "C" fn ancf_hexa9_mesh_node(fixed: u32) -> i32 {
     })
 }
 
-/// Input: the 9 node numbers (eight corners, then the central node), then the 7 specification values. The element
-/// is set up on the current coordinates of its nodes. Returns the element number, or a negative error number.
+/// Input: the 9 node numbers (eight corners, then the central node), then the 7 specification values and optionally
+/// the formulation values of `ancf_hexa9_formulation`. The element is set up on the current coordinates of its nodes. Returns the element number, or a negative error number.
 #[no_mangle]
 pub extern "C" fn ancf_hexa9_mesh_element() -> i32 {
     let values = input();
@@ -162,9 +270,14 @@ pub extern "C" fn ancf_hexa9_mesh_element() -> i32 {
             return -code(Error::InvalidInput);
         };
         let ids: Vec<usize> = ids.iter().map(|&v| v as usize).collect();
+        // Optional formulation values (see the module notes) after the specification.
         let built = mesh
             .gather(&ids)
-            .and_then(|reference| build(&reference, &mut data));
+            .and_then(|reference| build(&reference, &mut data))
+            .and_then(|e| match data {
+                [] => Ok(e),
+                rest => formulation(rest).map(|f| e.with_formulation(f)),
+            });
         match built.and_then(|e| mesh.add_element(&ids, e)) {
             Ok(id) => id as i32,
             Err(e) => -code(e),
@@ -172,22 +285,30 @@ pub extern "C" fn ancf_hexa9_mesh_element() -> i32 {
     })
 }
 
-/// One linear static step from the current state.
-#[no_mangle]
-pub extern "C" fn ancf_hexa9_mesh_static() -> bool {
+/// Run `step` on the mesh. The force evaluation of a step stores the plastic state of each element before the step can
+/// still fail, so a failed step restores a copy taken before it.
+fn advance(step: impl FnOnce(&mut Mesh) -> Result<(), Error>) -> bool {
     MESH.with_borrow_mut(|slot| {
-        slot.as_mut()
-            .is_some_and(|m| m.solve_static_linear().is_ok())
+        let Some(m) = slot.as_mut() else { return false };
+        let saved = m.clone();
+        if step(m).is_ok() {
+            return true;
+        }
+        *m = saved;
+        false
     })
 }
 
-/// One step of the linearized implicit Euler integrator.
+/// One linear static step from the current state. A failure leaves the mesh unchanged.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_mesh_static() -> bool {
+    advance(Mesh::solve_static_linear)
+}
+
+/// One step of the linearized implicit Euler integrator. A failure leaves the mesh unchanged.
 #[no_mangle]
 pub extern "C" fn ancf_hexa9_mesh_step(dt: f64) -> bool {
-    MESH.with_borrow_mut(|slot| {
-        slot.as_mut()
-            .is_some_and(|m| m.step_chrono_implicit(dt).is_ok())
-    })
+    advance(|m| m.step_chrono_implicit(dt))
 }
 
 /// Input: the velocities (3 or 9). Sets the velocities of a node. Returns false on failure.

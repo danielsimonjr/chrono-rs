@@ -1,6 +1,20 @@
-//! Fixed-interface Craig–Bampton reduction for small linear components.
-//! Follows the static and dynamic subspaces of ChCmsAssembly.cpp with
+//! Component mode synthesis (Chrono::Modal, `ChCmsAssembly` and `ChCmsDamping`).
+//!
+//! [CmsAssembly] reduces an assembly with a floating frame of reference, as `ChCmsAssembly` does.
+//! [Component] is a fixed-interface Craig–Bampton reduction for small linear components without
+//! rotations: it follows the static and dynamic subspaces of ChCmsAssembly.cpp with
 //! mass-normalized interior modes. Eliminate internal constraints first.
+
+mod damping;
+mod matrix;
+mod reduction;
+
+pub use damping::{CmsDamping, CmsQuirks};
+pub use matrix::Mat;
+pub use reduction::{
+    CmsAssembly, CmsError, CmsSettings, FloatingFrame, FullModel, LocalDeformations, Modes,
+    ReductionType, TangentMatrices,
+};
 
 use crate::{
     dense::{self, Cholesky},

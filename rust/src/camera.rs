@@ -9,7 +9,7 @@ use crate::{
 mod lens;
 mod rgb;
 pub use lens::Lens;
-use lens::Projection;
+pub(crate) use lens::Projection;
 pub use rgb::Lighting;
 
 /// Semantic class and instance IDs for one body's collision geometry.
@@ -34,11 +34,11 @@ pub struct SurfacePixel {
 /// A camera looking along local +X with +Y left and +Z up.
 #[derive(Clone, Copy, Debug)]
 pub struct DepthCamera {
-    width: usize,
-    height: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     projection: Projection,
-    near: f64,
-    max_depth: f64,
+    pub(crate) near: f64,
+    pub(crate) max_depth: f64,
 }
 
 impl DepthCamera {
