@@ -172,6 +172,50 @@ fn rig_node_against_recorded_terrain_forces() {
     let last = trace.dbp.last().unwrap();
     assert!((rig.filtered_dbp() - last.filtered_dbp).abs() <= DBP_TOL);
     assert!((rig.filtered_slip() - last.filtered_slip).abs() <= 1e-8);
+
+    // DBP.dat: the line Chrono writes after the last step, read back.
+    let line = rig.output_line(last.time).unwrap();
+    assert!(line.ends_with("  \n"));
+    let got: Vec<f64> = line
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let want = [
+        last.time,
+        last.lin_vel,
+        last.ang_vel,
+        last.slip,
+        last.filtered_slip,
+        last.dbp,
+        last.filtered_dbp,
+    ];
+    assert_eq!(got.len(), 7);
+    for (k, (g, w)) in got.iter().zip(want).enumerate() {
+        // Seven decimals round by half a unit of the eighth digit.
+        let tol = 5e-8 * w.abs() + if k >= 5 { DBP_TOL } else { RIG.velocity };
+        assert!((g - w).abs() <= tol, "column {k}: {g} vs {w}");
+    }
+    assert_eq!(rig.output_line(rig.time_delay() - 1e-9), None);
+    assert_eq!(rig.output_line(f64::NAN), None);
+}
+
+#[test]
+fn dbp_output_uses_the_format_of_printf() {
+    // Expected text from C `%.7e`, as `std::scientific` with precision 7.
+    for (x, text) in [
+        (1e-3, "1.0000000e-03"),
+        (-7048.5, "-7.0485000e+03"),
+        (0., "0.0000000e+00"),
+        (123456789., "1.2345679e+08"),
+        (5e-324, "4.9406565e-324"),
+        (1e200, "1.0000000e+200"),
+        (f64::INFINITY, "inf"),
+        (f64::NEG_INFINITY, "-inf"),
+        (f64::NAN, "nan"),
+    ] {
+        assert_eq!(scientific(x, 7), text);
+    }
+    assert_eq!(rig().output_line(1.), None, "uninitialized rig");
 }
 
 #[test]

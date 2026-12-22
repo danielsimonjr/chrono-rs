@@ -17679,6 +17679,11 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         },
         filteredSlip: () => wasm.cosim_dbp_filtered(0),
         filteredDbp: () => wasm.cosim_dbp_filtered(1),
+        // The DBP.dat line at time `time`, or null where Chrono writes none.
+        dbpOutputLine(time) {
+            const n = wasm.cosim_dbp_output(time);
+            return n === 0 ? null : pathString(wasm, n - 1);
+        },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }

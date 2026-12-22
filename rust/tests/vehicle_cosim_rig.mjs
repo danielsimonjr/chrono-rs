@@ -70,7 +70,9 @@ if (!isMainThread) {
     await new Promise(resolve => setTimeout(resolve, 200));
     runner.shutdown();
     net.close();
-    parentPort.postMessage({ rank: d.rank, errors: cosim.errors(), slip: cosim.filteredSlip(), memory: cosim.memoryBytes() });
+    const lastD = d.trace.trim().split("\n").filter(l => l.startsWith("D,")).pop().split(",").map(Number);
+    const dbp = { line: cosim.dbpOutputLine(lastD[2]), early: cosim.dbpOutputLine(0), want: lastD };
+    parentPort.postMessage({ rank: d.rank, errors: cosim.errors(), slip: cosim.filteredSlip(), memory: cosim.memoryBytes(), dbp });
 } else {
     const wasm = readFileSync(process.argv[2]);
     const trace = readFileSync(new URL("vehicle-cosim-rigid.csv", here), "utf8");
@@ -111,6 +113,17 @@ if (!isMainThread) {
     let out = await run({ rig: true });
     within("rig", out[0].errors, RIG);
     assert.ok(out[0].errors.pose > 0 && out[0].errors.velocity > 0);
+    // DBP.dat after the last step, read back against the recorded D row
+    // (time, carrier speed, wheel speed, slip, filtered slip, DBP, filtered DBP).
+    const { line, early, want } = out[0].dbp;
+    assert.ok(/^(-?\d\.\d{7}e[+-]\d{2,3}  ){7}\n$/.test(line), JSON.stringify(line));
+    assert.equal(early, null);
+    assert.equal(out[1].dbp.line, null);
+    line.trim().split(/\s+/).map(Number).forEach((g, k) => {
+        const w = want[k === 0 ? 2 : k + 3];
+        const tol = 5e-8 * Math.abs(w) + (k >= 5 ? 1e-4 : RIG.velocity);
+        assert.ok(Math.abs(g - w) <= tol, `DBP.dat column ${k}: ${g} vs ${w}`);
+    });
     // The replayed ranks receive the computed states and send the recorded forces.
     for (const r of [1, 2]) {
         within(`rank ${r}`, out[r].errors, RIG);

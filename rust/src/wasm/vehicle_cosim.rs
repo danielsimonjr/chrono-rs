@@ -391,6 +391,24 @@ pub extern "C" fn cosim_dbp_filtered(which: u32) -> f64 {
     })
 }
 
+/// The `DBP.dat` line of the open node's drawbar-pull rig at simulation time
+/// `time` (s), placed in INPUT; returns its length plus one, or 0 when no
+/// line is written (no node or rig, uninitialized, before the time delay).
+#[no_mangle]
+pub extern "C" fn cosim_dbp_output(time: f64) -> usize {
+    let line = NODE.with_borrow(|n| match n {
+        Some((RigReplayNode::Mbs(r), _)) => r.node.dbp.as_ref()?.output_line(time),
+        Some((RigReplayNode::Rig(r), _)) => r.node.dbp.as_ref()?.output_line(time),
+        _ => None,
+    });
+    let Some(line) = line else {
+        return 0;
+    };
+    let n = line.len();
+    INPUT.with(|p| p.replace(line.into_bytes()));
+    n + 1
+}
+
 thread_local! {
     static RIG: RefCell<Option<DbpRig>> = const { RefCell::new(None) };
 }

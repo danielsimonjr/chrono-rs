@@ -378,4 +378,56 @@ impl DbpRig {
     pub fn filtered_slip(&self) -> f64 {
         self.slip_filtered
     }
+
+    /// One line of `DBP.dat`, as `ChVehicleCosimWheeledMBSNode::OutputData`
+    /// writes it at simulation time `time` (s): time, carrier speed (m/s),
+    /// nominal wheel speed (rad/s), slip, filtered slip, drawbar pull (N) and
+    /// filtered drawbar pull, each in `std::scientific` with precision 7 and
+    /// followed by two spaces, then a newline. The values are those of the
+    /// last [DbpRig::advance]. `None` before [DbpRig::initialize], for a
+    /// non-finite time and before the time delay, where Chrono writes nothing.
+    pub fn output_line(&self, time: f64) -> Option<String> {
+        self.dbp_filter.as_ref()?;
+        if !time.is_finite() || time < self.time_delay() {
+            return None;
+        }
+        let (v, d) = self.last_inputs();
+        let values = [
+            time,
+            v,
+            self.ang_vel,
+            self.slip(v),
+            self.slip_filtered,
+            d,
+            self.dbp_filtered,
+        ];
+        let mut line = String::new();
+        for x in values {
+            line.push_str(&scientific(x, 7));
+            line.push_str("  ");
+        }
+        line.push('\n');
+        Some(line)
+    }
+}
+
+/// `x` as C `printf("%.*e")` and `std::scientific` write it: `digits`
+/// decimals and an exponent of at least two digits (`1.0000000e-03`);
+/// `inf`, `-inf` and `nan` (`-nan` with the sign bit set, as glibc).
+pub fn scientific(x: f64, digits: usize) -> String {
+    if x.is_nan() {
+        return if x.is_sign_negative() { "-nan" } else { "nan" }.to_string();
+    }
+    if x.is_infinite() {
+        return if x < 0. { "-inf" } else { "inf" }.to_string();
+    }
+    let s = format!("{x:.digits$e}");
+    let Some((mantissa, exponent)) = s.split_once('e') else {
+        return s;
+    };
+    let (sign, magnitude) = match exponent.strip_prefix('-') {
+        Some(m) => ('-', m),
+        None => ('+', exponent),
+    };
+    format!("{mantissa}e{sign}{magnitude:0>2}")
 }
