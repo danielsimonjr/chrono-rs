@@ -1,4 +1,6 @@
 //! Complete vehicles with a push pipe, a planar Panhard axle or a Watt linkage.
+#[path = "common/motor.rs"]
+mod motor;
 use chrono_rs::{
     axle::AxleGuidance,
     coupled::Couplings,
@@ -149,8 +151,9 @@ fn exercise(model: Model) {
 
     // Ramp steering while lifting the left front spindle. Restore mid-ramp,
     // then compare both coupled systems after applying the remaining loads.
+    let input = |i| f64::from(i) * 0.0002;
     let advance = |i, world: &mut System, train: &mut Train, links: &mut Couplings| {
-        assert!(set_steering(world, arm.actuator, f64::from(i) * 0.0002));
+        assert!(set_steering(world, arm.actuator, input(i)));
         world
             .body_mut(front.base.spindles[0])
             .unwrap()
@@ -171,7 +174,11 @@ fn exercise(model: Model) {
         copy.checkpoint(&bodies, &shafts).unwrap()
     );
     let angle = steering_state(&world, arm.actuator).unwrap().displacement;
-    assert!((angle + 0.0016 * 12.5_f64.to_radians()).abs() < 1e-7);
+    let mut motor = motor::Motor::new(0.0001);
+    let expected = (1..=8)
+        .map(|i| motor.step(-input(i) * 12.5_f64.to_radians()))
+        .last();
+    assert!((angle - expected.unwrap()).abs() < 1e-9);
     assert!((at(&world, a, local_a) - at(&world, b, local_b)).norm() < 1e-6);
     let tube = world.body(front.base.tube).unwrap();
     for id in front.base.spindles {

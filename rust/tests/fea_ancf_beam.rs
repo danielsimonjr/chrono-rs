@@ -10,11 +10,13 @@
 //! the two methods of Chrono show in the fixture when it is larger than `1e-8`.
 //!
 //! Chrono pairs the shear correction factors with the shear moduli of `D0` the other way round than its
-//! documentation and its own `Calc_E_eps` (see `chrono_rs::beam_ancf`). The element cases use equal factors, where
-//! both agree. The material records with different factors prove the difference: Chrono's `D0` follows
-//! `(.., G_xz k1, G_xy k2)`, this port `(.., G_xz k2, G_xy k1)`.
+//! documentation and its own `Calc_E_eps` (see `chrono_rs::beam_ancf`). The material records with different factors
+//! prove the difference: Chrono's `D0` follows `(.., G_xz k1, G_xy k2)`, the documented pairing (the default of
+//! this port) `(.., G_xz k2, G_xy k1)`. The element fixtures replay the compiled class, so they build their materials
+//! with `ShearPairing::Chrono`; their case 4 has different factors, so that the pairing decides the result. Analytic
+//! tests apply a pure Green-Lagrange shear to a straight beam and compare the stress with the documented pairing.
 use chrono_rs::ancf_core::solid::Solid;
-use chrono_rs::beam_ancf::{Error, MaterialBeamAncf, Method};
+use chrono_rs::beam_ancf::{Error, MaterialBeamAncf, Method, ShearPairing};
 use chrono_rs::beam_ancf_3243 as b3243;
 use chrono_rs::beam_ancf_3333 as b3333;
 use std::collections::BTreeMap;
@@ -35,8 +37,8 @@ fn method(code: f64) -> Method {
 }
 
 /// Material from the numbers of a record after the case number: `kind, rho, E[3], nu[3], G[3], k1, k2`.
-fn material(r: &[f64]) -> MaterialBeamAncf {
-    if r[0] == 0. {
+fn material(r: &[f64], pairing: ShearPairing) -> MaterialBeamAncf {
+    let m = if r[0] == 0. {
         MaterialBeamAncf::isotropic(r[1], r[2], r[5], r[11], r[12]).expect("isotropic")
     } else {
         MaterialBeamAncf::orthotropic(
@@ -48,7 +50,8 @@ fn material(r: &[f64]) -> MaterialBeamAncf {
             r[12],
         )
         .expect("orthotropic")
-    }
+    };
+    m.with_shear_pairing(pairing)
 }
 
 /// Builds the element of a mesh from its reference coordinates.
@@ -90,7 +93,7 @@ fn replay_elements(text: &str, class: &Class, worst: &mut Report) -> usize {
             );
         }
         if *code == 1 {
-            materials.insert(r[0] as u32, material(&r[1..]));
+            materials.insert(r[0] as u32, material(&r[1..], ShearPairing::Chrono));
         }
     }
     let w = probe(n);
@@ -442,7 +445,20 @@ fn material_matches_chrono() {
             );
             continue;
         }
-        let m = material(r);
+        let m = material(r, ShearPairing::Documented);
+        let compiled_material = material(r, ShearPairing::Chrono);
+        assert_eq!(m.shear_pairing(), ShearPairing::Documented);
+        assert_eq!(compiled_material.shear_pairing(), ShearPairing::Chrono);
+        close(
+            "D0 with the Chrono pairing",
+            compiled_material.d0(),
+            &r[13..19],
+            0.,
+            TOL,
+            &mut worst,
+        );
+        assert_eq!(compiled_material.dv(), m.dv());
+        assert_eq!(compiled_material.e_eps(), m.e_eps());
         checked += 1;
         let (g, k1, k2) = ([r[8], r[9], r[10]], r[11], r[12]);
         // D0 as compiled in Chrono: (E_x, E_y, E_z, G_yz, G_xz k1, G_xy k2).
@@ -609,4 +625,143 @@ fn both_methods_agree_on_the_reference_cases() {
             rep.finish();
         }
     }
+}
+
+/// The coordinates of a straight beam after the affine map `f`: positions `f p`, slopes the columns of `f`
+/// (the gradient along x only when the class has it).
+fn affine(nodes: &[[f64; 3]], gradient_x: bool, f: &[[f64; 3]; 3]) -> Vec<f64> {
+    let column = |c: usize| [f[0][c], f[1][c], f[2][c]];
+    let mut x = Vec::new();
+    for p in nodes {
+        x.extend((0..3).map(|r| (0..3).map(|c| f[r][c] * p[c]).sum::<f64>()));
+        if gradient_x {
+            x.extend(column(0));
+        }
+        x.extend(column(1));
+        x.extend(column(2));
+    }
+    x
+}
+
+/// The symmetric stretch whose Green-Lagrange strain has only the shear component `e` in the plane of the
+/// axes `i` and `j`: `F^T F = I + 2 E` with eigenvalues `1 +- 2 e` along the diagonals of that plane.
+fn pure_shear(i: usize, j: usize, e: f64) -> [[f64; 3]; 3] {
+    let (u1, u2) = ((1. + 2. * e).sqrt(), (1. - 2. * e).sqrt());
+    let (a, b) = (0.5 * (u1 + u2), 0.5 * (u1 - u2));
+    let mut f = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    f[i][i] = a;
+    f[j][j] = a;
+    f[i][j] = b;
+    f[j][i] = b;
+    f
+}
+
+#[test]
+fn pure_shear_stress_follows_the_selected_pairing() {
+    // Voigt strain (E_xx, E_yy, E_zz, 2 E_yz, 2 E_xz, 2 E_xy) times D0 = (.., G_yz, G_xz k2, G_xy k1): a pure
+    // 2 E_xy gives S_xy = 2 G_xy k1 E_xy as documented, and 2 G_xy k2 E_xy as the compiled Chrono computes it.
+    let (g, k1, k2, e) = ([5.0e6, 3.0e6, 2.0e6], 0.6, 0.9, 0.01);
+    let documented =
+        MaterialBeamAncf::orthotropic(1500., [3.0e7, 1.0e7, 1.0e7], [0.3, 0.25, 0.2], g, k1, k2)
+            .unwrap();
+    let compiled = documented.with_shear_pairing(ShearPairing::Chrono);
+    let identity = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    // (plane, index of the stress component, documented factor, compiled factor)
+    let planes = [
+        ((0, 1), 1, g[0] * k1, g[0] * k2),
+        ((0, 2), 2, g[1] * k2, g[1] * k1),
+        ((1, 2), 5, g[2], g[2]),
+    ];
+    let beams: [(&str, Vec<[f64; 3]>, bool); 2] = [
+        ("3243", vec![[0., 0., 0.], [0.8, 0., 0.]], true),
+        (
+            "3333",
+            vec![[0., 0., 0.], [0.8, 0., 0.], [0.4, 0., 0.]],
+            false,
+        ),
+    ];
+    for (name, nodes, gradient_x) in &beams {
+        for (material, choose) in [(documented, 0), (compiled, 1)] {
+            let build = |x: &[f64]| {
+                if *gradient_x {
+                    b3243::new(x, [0.8, 0.05, 0.03], &material, 0., Method::ContInt)
+                } else {
+                    b3333::new(x, [0.05, 0.03], &material, 0., Method::PreInt)
+                }
+                .expect("element")
+            };
+            let element = build(&affine(nodes, *gradient_x, &identity));
+            for ((i, j), index, doc, comp) in planes {
+                let state = affine(nodes, *gradient_x, &pure_shear(i, j, e));
+                let zero = vec![0.; state.len()];
+                // The state really is a pure shear: the Green-Lagrange strain has only the (i, j) pair.
+                let strain = element.green_lagrange(&state, 0.1, -0.2, 0.3).unwrap();
+                for (k, v) in strain.iter().enumerate() {
+                    let want = if k == 3 * i + j || k == 3 * j + i {
+                        e
+                    } else {
+                        0.
+                    };
+                    assert!(
+                        (v - want).abs() < 1e-12,
+                        "{name} plane {i}{j} strain {k}: {v}"
+                    );
+                }
+                let (s, _) = element
+                    .pk2_stress(&state, &zero, 0, [0.1, -0.2, 0.3])
+                    .unwrap();
+                let factor = if choose == 0 { doc } else { comp };
+                let want = 2. * factor * e;
+                assert!(
+                    (s[index] - want).abs() < 1e-9 * want,
+                    "{name} plane {i}{j} pairing {choose}: {} against {want}",
+                    s[index]
+                );
+                for (k, v) in s.iter().enumerate() {
+                    if k != 3 * i + j && k != 3 * j + i {
+                        assert!(v.abs() < 1e-6, "{name} plane {i}{j} component {k}: {v}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_pairing_changes_the_element_where_the_factors_differ() {
+    // Case 4 of the fixture has k1 != k2: the internal force of the compiled class is the one of the Chrono
+    // pairing, and the documented pairing gives a different force.
+    let rows = parse(include_str!("fea-ancf-beam-3243-element.csv"));
+    let record_1 = rows.iter().find(|(c, r)| *c == 1 && r[0] == 4.).unwrap();
+    let record_2 = rows.iter().find(|(c, r)| *c == 2 && r[0] == 4.).unwrap();
+    let state = rows
+        .iter()
+        .find(|(c, r)| *c == 3 && r[0] == 4. && r[1] == 0. && r[2] == 3.)
+        .unwrap();
+    assert_ne!(
+        record_1.1[12], record_1.1[13],
+        "case 4 has different factors"
+    );
+    let (r, s) = (&record_2.1, &state.1);
+    let force = |pairing: ShearPairing| {
+        let m = material(&record_1.1[1..], pairing);
+        let mut e =
+            b3243::new(&r[1..25], [r[25], r[26], r[27]], &m, r[28], Method::ContInt).unwrap();
+        e.internal_forces(&s[3..27], &s[27..51]).unwrap()
+    };
+    let want = &s[51..75];
+    let scale = want.iter().fold(1f64, |m, v| m.max(v.abs()));
+    let gap = |got: &[f64]| {
+        got.iter()
+            .zip(want)
+            .fold(0f64, |m, (a, b)| m.max((a - b).abs()))
+            / scale
+    };
+    let (compiled, documented) = (
+        gap(&force(ShearPairing::Chrono)),
+        gap(&force(ShearPairing::Documented)),
+    );
+    assert!(compiled < 1e-11, "Chrono pairing: {compiled:e}");
+    assert!(documented > 1e-6, "documented pairing: {documented:e}");
+    println!("force gap of the documented pairing at case 4: {documented:e}");
 }

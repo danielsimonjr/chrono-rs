@@ -37,7 +37,7 @@ impl Joint {
     }
 }
 
-/// Apply the transpose of the row Jacobians to both bodies. Translations
+/// `constraints` holds the rows of all joints. Apply the transpose of the row Jacobians to both bodies. Translations
 /// are in world axes and rotations in the principal axes at the start of
 /// the step, so the torque rotates with that incoming orientation.
 pub(super) fn reaction(
@@ -82,4 +82,66 @@ pub(super) fn reaction(
         multipliers,
         loads: [load(0, a)?, load(1, b)?],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        math::{Frame, Quat},
+        physics::System,
+    };
+
+    const DT: f64 = 1e-3;
+
+    fn link(kind: usize, bodies: &[Body]) -> Joint {
+        let turn = Quat::from_axis_angle(Vec3::new(1., 2., 0.).normalized(), 0.3);
+        let frame = Frame::new(Vec3::X * 1.5, turn);
+        match kind {
+            0 => Joint::mate(1, 2, frame, frame, [true; 6], bodies),
+            1 => Joint::mate(
+                1,
+                2,
+                frame,
+                frame,
+                [true, true, true, true, true, false],
+                bodies,
+            ),
+            2 => Joint::revolute_translational(1, 2, frame, 0.2, bodies),
+            _ => {
+                let pin = Frame::new(frame.position + turn.rotate(Vec3::X * 0.101), turn);
+                Joint::clearance(1, 2, pin, frame, 0.1, bodies)
+            }
+        }
+        .unwrap()
+    }
+
+    /// A link behind other joints reads its own rows: its load moves the bodies that hang on it, in every joint order.
+    #[test]
+    fn the_load_of_a_link_does_not_depend_on_the_joint_order() {
+        for kind in 0..4 {
+            for place in 0..3 {
+                let mut world = System::new(Vec3::new(1., 2., -9.81));
+                for i in 0..4 {
+                    let mut body = Body::new(1. + i as f64, Vec3::X * i as f64).unwrap();
+                    body.fixed = i == 0;
+                    world.add_body(body);
+                }
+                let hinge = Joint::revolute(0, 1, Vec3::X * 0.5, Vec3::Y, world.bodies()).unwrap();
+                let weld = Joint::weld(2, 3, world.bodies()).unwrap();
+                let link = link(kind, world.bodies());
+                world.joints = vec![hinge, weld];
+                world.joints.insert(place, link);
+                world.step(DT).unwrap();
+                let need = [2, 3].map(|i| {
+                    let body = world.body(i).unwrap();
+                    (body.velocity / DT - Vec3::new(1., 2., -9.81)) * (1. + i as f64)
+                });
+                let reaction = world.link_reaction(place).unwrap();
+                let gap = reaction.loads[1].force - need[0] - need[1];
+                assert!(gap.norm() < 1e-6, "{kind} {place}: {gap:?}");
+                assert!(reaction.loads[1].force.norm() > 1., "{kind} {place}");
+            }
+        }
+    }
 }

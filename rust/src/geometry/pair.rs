@@ -11,8 +11,9 @@ pub(crate) enum Primitive {
 }
 
 impl Primitive {
-    /// Bullet enlarges the radius of round shapes and each half-extent
-    /// of boxes and cylinders. The capsule's axis segment stays fixed.
+    /// Shape for bounds and ray queries. Bullet enlarges the radius of round
+    /// shapes and each half-extent of boxes and cylinders. The capsule's axis
+    /// segment stays fixed. Contacts use the original shapes instead.
     pub(crate) fn expanded(self, margin: f64) -> Option<Self> {
         if margin == 0. {
             return Some(self);
@@ -77,26 +78,34 @@ impl Primitive {
         }
     }
 
-    /// Emit surface points and normal in the supplied order. Single-contact
+    /// Emit surface points and normal in the supplied order. A pair whose gap
+    /// is less than the separation has a positive depth. Single-contact
     /// pairs (including sphere clouds) need no temporary heap allocation.
-    pub(crate) fn contacts(self, fa: Frame, other: Self, fb: Frame, emit: &mut dyn FnMut(Contact)) {
+    pub(crate) fn contacts(
+        self,
+        fa: Frame,
+        other: Self,
+        fb: Frame,
+        separation: f64,
+        emit: &mut dyn FnMut(Contact),
+    ) {
         use Primitive::*;
         let manifold = match (self, other) {
-            (Cylinder(a), Cylinder(b)) => a.contact_cylinder(fa, b, fb),
-            (Cylinder(a), Cuboid(b)) => a.contact_cuboid(fa, b, fb),
-            (Cylinder(a), Capsule(b)) => a.contact_capsule(fa, b, fb),
-            (Cuboid(a), Cuboid(b)) => a.contact_cuboid(fa, b, fb),
-            (Cuboid(a), Capsule(b)) => a.contact_capsule(fa, b, fb),
-            (Capsule(a), Capsule(b)) => a.contact_capsule(fa, b, fb),
+            (Cylinder(a), Cylinder(b)) => a.cylinder_manifold(fa, b, fb, separation),
+            (Cylinder(a), Cuboid(b)) => a.cuboid_manifold(fa, b, fb, separation),
+            (Cylinder(a), Capsule(b)) => a.capsule_manifold(fa, b, fb, separation),
+            (Cuboid(a), Cuboid(b)) => a.cuboid_manifold(fa, b, fb, separation),
+            (Cuboid(a), Capsule(b)) => a.capsule_manifold(fa, b, fb, separation),
+            (Capsule(a), Capsule(b)) => a.capsule_manifold(fa, b, fb, separation),
             (a, Sphere(b)) => {
-                let contact = a.sphere_with_margin(fa, b, fb, 0., false);
+                let contact = a.sphere_with_margin(fa, b, fb, separation, false);
                 if let Some(hit) = contact {
                     emit(hit);
                 }
                 return;
             }
             (Sphere(_), _) | (Capsule(_), Cuboid(_) | Cylinder(_)) | (Cuboid(_), Cylinder(_)) => {
-                return other.contacts(fb, self, fa, &mut |mut hit| {
+                return other.contacts(fb, self, fa, separation, &mut |mut hit| {
                     hit.normal = -hit.normal;
                     std::mem::swap(&mut hit.point_a, &mut hit.point_b);
                     emit(hit);

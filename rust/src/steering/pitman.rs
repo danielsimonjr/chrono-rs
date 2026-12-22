@@ -1,5 +1,5 @@
 //! ChPitmanArm linkage with a massless idler arm.
-use super::{mounting_frame, moving_part, Drive, Frame, Joint, System, Vec3};
+use super::{motor_hinge, mounting_frame, moving_part, Drive, Frame, Joint, System, Vec3};
 
 mod json;
 #[cfg(test)]
@@ -49,6 +49,17 @@ pub struct PitmanArm {
     pub idler: usize,
 }
 
+/// Bodies and joints of the linkage, before the joints are part of a world.
+pub(super) struct Linkage {
+    pub link: usize,
+    pub arm: usize,
+    /// World axis of the hinge.
+    pub axis: Vec3,
+    pub hinge: Joint,
+    pub universal: Joint,
+    pub idler: Joint,
+}
+
 impl PitmanPart {
     fn valid(&self) -> bool {
         self.com.is_finite()
@@ -93,44 +104,64 @@ impl PitmanSpec {
             && self.axis.normalized().cross(crank.normalized()).norm() > 1e-10
     }
 
-    /// Install both bodies and all four joints together at a chassis-local mount.
-    pub fn install(self, world: &mut System, chassis: usize, frame: Frame) -> Option<PitmanArm> {
+    /// Add both bodies at a chassis-local mount. The caller adds the joints together with its actuator.
+    pub(super) fn linkage(
+        &self,
+        trial: &mut System,
+        chassis: usize,
+        frame: Frame,
+    ) -> Option<Linkage> {
         if !self.valid() {
             return None;
         }
-        let base = world.body(chassis)?;
+        let base = trial.body(chassis)?;
         let mount = mounting_frame(base, frame)?;
         let body = |part: PitmanPart| moving_part(base, mount, part.com, part.mass, part.inertia);
-        let mut trial = world.clone();
-        let link = trial.add_body(body(self.link)?);
-        let arm = trial.add_body(body(self.arm)?);
+        let (link, arm) = (body(self.link)?, body(self.arm)?);
+        let (link, arm) = (trial.add_body(link), trial.add_body(arm));
         let bodies = trial.bodies();
         let axis = mount.rotation.rotate(self.axis.normalized());
         let pivot = mount.transform_point(self.pivot);
-        let hinge = Joint::revolute(chassis, arm, pivot, axis, bodies)?;
+        let com = mount.transform_point(self.arm.com);
+        Some(Linkage {
+            link,
+            arm,
+            axis,
+            hinge: motor_hinge(chassis, arm, pivot, axis, com, bodies)?,
+            universal: Joint::universal(
+                arm,
+                link,
+                mount.transform_point(self.universal),
+                mount.rotation.rotate(self.arm_axis.normalized()),
+                mount.rotation.rotate(self.link_axis.normalized()),
+                bodies,
+            )?,
+            idler: Joint::revolute_spherical(
+                chassis,
+                link,
+                mount.transform_point(self.idler_pivot),
+                mount.rotation.rotate(self.idler_axis.normalized()),
+                mount.transform_point(self.idler_link),
+                bodies,
+            )?,
+        })
+    }
+
+    /// Install both bodies and all four joints together at a chassis-local mount.
+    pub fn install(self, world: &mut System, chassis: usize, frame: Frame) -> Option<PitmanArm> {
+        let mut trial = world.clone();
+        let parts = self.linkage(&mut trial, chassis, frame)?;
+        let Linkage { link, arm, .. } = parts;
         // ChLinkMotorRotationAngle measures chassis relative to arm.
         // Our drive measures arm relative to chassis about the same axis.
-        let motor = Drive::pitman(chassis, arm, axis, -self.max_angle, bodies)?;
-        let universal = Joint::universal(
-            arm,
-            link,
-            mount.transform_point(self.universal),
-            mount.rotation.rotate(self.arm_axis.normalized()),
-            mount.rotation.rotate(self.link_axis.normalized()),
-            bodies,
-        )?;
-        let idler = Joint::revolute_spherical(
-            chassis,
-            link,
-            mount.transform_point(self.idler_pivot),
-            mount.rotation.rotate(self.idler_axis.normalized()),
-            mount.transform_point(self.idler_link),
-            bodies,
-        )?;
+        let motor = Drive::pitman(chassis, arm, parts.axis, -self.max_angle, trial.bodies())?;
         let first = trial.joints.len();
-        trial
-            .joints
-            .extend([hinge, Joint::Drive(motor), universal, idler]);
+        trial.joints.extend([
+            parts.hinge,
+            Joint::Drive(motor),
+            parts.universal,
+            parts.idler,
+        ]);
         *world = trial;
         Some(PitmanArm {
             link,

@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+ChParserVehicleYAML(const std::string& yaml_filename, bool verbose = false)	40	rust/src/mbs_yaml/vehicle.rs VehicleDescription::load	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Reads the wrapper, model and solver files. The caller reads files and checks that they exist.
+~ChParserVehicleYAML()	41	missing	missing	missing — The description is a value without a lifecycle.
+bool HasModelData() const	44	missing	missing	missing — The description holds both files or loading fails.
+virtual void LoadFile(const std::string& yaml_filename) override	49	rust/src/mbs_yaml/vehicle.rs VehicleDescription::load	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Wrapper, model and solver in the order of the C++.
+virtual void LoadModelData(const YAML::Node& yaml) override	52	rust/src/mbs_yaml/vehicle.rs VehicleDescription::load	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — JSON file names, initial pose and chase camera.
+void CreateVehicle(ChSystem& sys)	55	missing	missing	missing — No world is built from the description. It names the JSON files and gives the initial pose.
+VehicleType GetVehicleType() const	60	rust/src/mbs_yaml/vehicle.rs VehicleModel.kind	describeMbsYaml rows vehicle.type	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — From the Template of the vehicle JSON file.
+std::string GetVehicleTypeAsString() const	63	rust/src/mbs_yaml/vehicle.rs VehicleKind::name	describeMbsYaml rows vehicle.type	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Wheeled or Tracked.
+std::shared_ptr<vehicle::ChVehicle> GetVehicle() const	66	missing	missing	missing — No world is built from the description.
+std::shared_ptr<vehicle::RigidTerrain> GetTerrain() const	69	missing	missing	missing — No world is built from the description.
+const ChVector3d& GetChassisPoint() const	71	rust/src/mbs_yaml/vehicle.rs VehicleModel.chassis_point	describeMbsYaml rows vehicle.chassis_point	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Default zero.
+double GetChaseDistance() const	72	rust/src/mbs_yaml/vehicle.rs VehicleModel.chase_distance	describeMbsYaml rows vehicle.chase_distance	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Default 5 m.
+double GetChaseHeight() const	73	rust/src/mbs_yaml/vehicle.rs VehicleModel.chase_height	describeMbsYaml rows vehicle.chase_height	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Default 0.5 m.
+virtual void PrintOutputFileInfo() const override	77	missing	missing	missing — Console output is not simulated.
+VehicleType ReadVehicleType(const std::string& vehicle_json)	79	rust/src/mbs_yaml/vehicle.rs VehicleDescription::load	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — The caller supplies the JSON text. Comments are accepted as in the C++.

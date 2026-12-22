@@ -46,6 +46,9 @@ const families = {
         "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json+generic/antirollbar/AntirollBarRSD.json",
     ],
 };
+// WheeledTrailer files on the fixed HMMWV chassis. "fifth:" replaces the connector by a fifth wheel.
+families["trailer-hitch"] = ["trailer:ultra_tow/UT_Trailer.json", "trailer:utv_trailer/UTV_Trailer.json"];
+families["trailer-fifth"] = ["trailer:fifth:ultra_tow/UT_Trailer.json", "trailer:fifth:utv_trailer/UTV_Trailer.json"];
 // Data files with one text replacement, as in the VARIANT table of axle-assembly.sh: [source, old text, new text].
 const variants = {
     "arm-level": ["gator/json/Gator_SingleWishboneFront.json", '"Location Upright": [ 0, 0.48, -0.02 ]', '"Location Upright": [ 0, 0.48, 0 ]'],
@@ -54,6 +57,7 @@ const variants = {
 const tables = {
     rigid: "axle-rigid.csv", leaf: "axle-leaf.csv", sae: "axle-sae.csv", guided: "axle-guided.csv", truck: "axle-truck.csv",
     solid: "axle-solid.csv", generic: "axle-generic.csv", double: "axle-double.csv", strut: "axle-strut.csv",
+    "trailer-hitch": "trailer-hitch.csv", "trailer-fifth": "trailer-fifth.csv",
     single: "axle-single.csv", multilink: "axle-multilink.csv", three: "axle-three.csv", semi: "axle-semi.csv", unsolved: "axle-unsolved.csv", arb: "axle-arb.csv",
 };
 const methods = {
@@ -90,9 +94,41 @@ function check(name, error, tolerance) {
 }
 
 // "suspension.json+bar.json" also installs an anti-roll bar at (1.4, 0, -0.1) and loads the right spindle with -0.5 times the left load.
+async function trailerStand(spec, read) {
+    const fifth = spec.startsWith("trailer:fifth:");
+    const file = spec.slice(fifth ? 14 : 8);
+    const text = await read(file);
+    // Every input file that the manifest or a file that it names mentions, to two levels. A mesh counts where the file exists.
+    const parts = {};
+    const queue = [text];
+    while (queue.length) {
+        for (const field of queue.pop().split('"').filter((_, i) => i % 2 === 1)) {
+            if (field in parts || !/\.(json|obj)$/.test(field)) continue;
+            let body;
+            try { body = await read(field); } catch { continue; }
+            parts[field] = body;
+            if (field.endsWith(".json")) queue.push(body);
+        }
+    }
+    if (fifth) {
+        const connector = text.match(/"Connector"\s*:\s*\{\s*"Input File"\s*:\s*"([^"]+)"/)[1];
+        assert.ok(parts[connector].includes("ChassisConnectorHitch"));
+        parts[connector] = parts[connector].replace("ChassisConnectorHitch", "ChassisConnectorFifthWheel");
+    }
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const { world } = system;
+    world.setJointSolver("bb");
+    const front = world.addChassis(await read("hmmwv/chassis/HMMWV_Chassis.json"),
+        { position, rotation: orientation, fixed: true, omitContact: true });
+    const trailer = system.addTrailer(front, text, parts);
+    const brakes = trailer.axles.flatMap(a => a.brakes).filter(b => b !== null).length;
+    return { system, world, axle: trailer.axles[0].axle, scale: 1, rear: trailer.chassis.body, brakes };
+}
+
 async function stand(spec) {
-    const [file, barFile] = spec.split("+");
     const read = name => readFile(new URL("../../data/vehicle/" + name, import.meta.url), "utf8");
+    if (spec.startsWith("trailer:")) return trailerStand(spec, read);
+    const [file, barFile] = spec.split("+");
     let json;
     if (file.startsWith("variant:")) {
         const [source, old, replacement] = variants[file.slice(8)];
@@ -179,6 +215,14 @@ function compareSample(row, stand, tolerance) {
         check("spring velocity", Math.abs(a[1] - expected[i][1]), Math.max(bounds.velocity, tolerance));
         check("spring force", Math.abs(a[2] - expected[i][2]), bounds.force);
     });
+    if (stand.rear !== undefined) {
+        // The 13 values of the trailer chassis follow the springs.
+        const at = 37 + 3 * row[36], e = row.slice(at, at + 13), s = stand.world.state(stand.rear);
+        check("trailer position", Math.hypot(...s.position.map((v, j) => v - e[j])), tolerance);
+        check("trailer rotation", rotationError(s.orientation, e.slice(3, 7)), tolerance);
+        [...s.velocity, ...s.angularVelocity].forEach((v, j) =>
+            check("trailer velocity", Math.abs(v - e[7 + j]), Math.max(bounds.velocity, tolerance)));
+    }
 }
 
 function step(stand, load) {
@@ -200,7 +244,7 @@ async function replay(family, files, rotationTolerance = ASSEMBLY) {
         context = `${file} step 0`;
         compareSample(samples.next().value, s, ASSEMBLY);
         // The front wishbone of the HMMWV with an anti-roll bar reaches a dead centre of its droplink at step 33 (axle_replay.rs).
-        const steps = file.startsWith("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") ? 10 : file.endsWith("_bushings.json") ? 1 : 160;
+        const steps = file.startsWith("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") ? 10 : 160;
         let done = 0;
         for (const load of LOADS) {
             for (let k = 1; k <= 40 && done < steps; k++) {

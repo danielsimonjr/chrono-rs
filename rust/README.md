@@ -12,6 +12,8 @@ To get just the Rust workspace, examples and data, download the `chrono-rust-sou
 
 On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, height maps, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
+`rust-toolchain.toml` sets the Rust version, its components and the WebAssembly target for every machine and for CI. rustup installs that version at the first build.
+
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
 ```sh
@@ -458,7 +460,7 @@ const result = world.solveContactRows([1, 1, 1], [-1, 3, 0], rows, [[1, 0, 0]]);
 
 Use `world.setCollisionEnvelope(id, metres)` and `world.collisionEnvelope(id)` or set `Body::collision_envelope` in Rust. Each body defaults to zero. Checkpoints preserve this finite, nonnegative distance even when NSC is disabled. Penalty contact ignores it.
 
-The two distances add. For a positive sum, sphere–sphere and sphere–box pairs include the outer limit. Connected triangle pairs require a gap strictly smaller than the sum. Mesh sweep radii still define the physical surface. Witnesses and signed depth exclude the envelope. A stationary, noncohesive pair at a positive gap experiences no repulsion. A closing pair can receive an impulse before overlap to limit closure during this step. Fast bodies can still cross the entire detection range between steps.
+The two distances add. For a positive sum, sphere–sphere and sphere–box pairs include the outer limit. Connected triangle pairs and all pairs of boxes, capsules and cylinders require a gap strictly smaller than the sum. The witnesses of these pairs lie on the original shapes. If the nearest features are two corners or edges, the normal is the direction between them. Mesh sweep radii still define the physical surface. Witnesses and signed depth exclude the envelope. A stationary, noncohesive pair at a positive gap experiences no repulsion. A closing pair can receive an impulse before overlap to limit closure during this step. Fast bodies can still cross the entire detection range between steps.
 
 #### Cohesion in non-smooth contacts
 
@@ -782,7 +784,7 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 - With smooth contact (SMC), `world.setMeshContactMode("scalar")` also tracks contact points between rigid primitives across steps. Both primitives need positive margins for scalar contact. Spheres and capsules use their radii. Boxes and cylinders use their configured rounding margins. A sharp box or cylinder keeps the analytical contact calculation. SMC ignores NSC envelopes and reports only penetrating points, including points that carry zero load during separation.
 - For coupled NSC, use `world.setMeshContactMode("scalar")` with `world.setJointSolver("bb-contact")` to track contact order across mesh bodies. The global tree requires at least two colliders drawn from nonempty meshes, spheres, capsules, boxes and cylinders. Bodies without collision geometry, such as joint anchors, do not occupy tree leaves. Older readers cannot load the new `MT04` tree records for scenes containing those bodies. A [mesh with one box or cylinder](PARITY.md#a-box-and-cylinder-sharing-one-mesh) keeps its tree when another collider joins. Older readers reject checkpoints with these two-body tree records. Earlier versions also reject primitive-only tree checkpoints. For the [rolling and sliding sphere replay](PARITY.md#sustained-mixed-friction), set `world.setMeshBoxMargin(floor, 0.01)` and keep both envelopes at zero. The tree supports [all pairings of boxes, cylinders, spheres and capsules](PARITY.md#direct-contacts-with-spheres-and-capsules). Collision masks control which pairs can make contact. The [rounded stack tests](PARITY.md#rounded-stacks-on-a-four-face-floor) compare free motion and simultaneous contacts against C++ over 3,584 steps. The tree also supports a single mesh with [one sphere or capsule](PARITY.md#moving-mesh-with-a-sphere-and-a-capsule). Older readers cannot load the mixed tree records. Meshes with a zero collision mask still influence tree order without producing contacts. Older readers reject tree records containing those meshes. A fixed-only scene also preserves the tree for later insertions. Fixed compound meshes retain child manifolds without producing solver hits. Older readers that require a mover cannot load fixed-only tree records or dispatcher entries for two fixed meshes. Meshes can have different face counts. Two faces meeting at a seam may each report the same corner. Combining those contacts or grouping them by body pair changes the solver rows. In eight [four-face floor replays](PARITY.md#stack-impacts-on-a-four-face-floor), native Rust and Wasm match all 15,790 ordered C++ contacts and all 8,192 iteration counts. Other mixed scenes use approximate global order.
 - Use `world.setMeshContactMode("scalar")` or `system.mesh_contact_mode = MeshContactMode::Scalar` to reproduce scalar Bullet contacts between a mesh and spheres, capsules, boxes or cylinders. Each step generates and refreshes at most one candidate per triangle, then passes the reported contacts to the active solver. For a new contact on a multi-face mesh, the primitive and triangle bounds must overlap in both mesh and world coordinates. The two faces of a two-triangle mesh are visited in reverse insertion order. For larger meshes, the local bounding-volume tree determines the initial order. Single precision can change whether a near-tangent contact survives. Single triangles follow body order and compound triangles dispatch mesh first. For spheres and capsules, scalar mode includes the collision envelope in the radius and uses Bullet’s single-precision contact refresh. The default `auto` mode retains the analytical distance tests. Each visited triangle replaces its previous contact. A triangle skipped by the local tree can keep a contact while its world bounds still overlap the primitive. Steps and checkpoints preserve [the order of overlapping triangles](PARITY.md#scalar-boxes-and-cylinders-on-a-four-face-fan), including empty slots. Older readers cannot load checkpoints with the new `PC01` section.
-- To reproduce the motion of a Chrono NSC scene with the Bullet collision system, set the scalar mode, a coupled solver (`chrono-psor`, `apgd`, `pjacobi` or `bb-contact`), the collision envelope `0.03` and the rounding margin `0.01` on every box and cylinder (`setCollisionEnvelope`, `setMeshBoxMargin`, `setMeshCylinderMargin`). Bullet reports one witness per pair and keeps up to four in a persistent manifold. On a tire-sized cylinder on a box floor this setting equals the compiled C++ contacts to 2e-16 on 30 static poses ([cylinder-floor](PARITY.md#reference-replays)) and follows the C++ drop of a tilted cylinder, including its topple, to 6e-3 until step 1000 ([cylinder-drop](PARITY.md#reference-replays)). The default `auto` mode with the default solver reports one witness per corner of the contact patch (two at the rim of a cylinder on its side, up to four on a flat face). Its rest heights equal the C++ values (0.467009 against 0.467000 m for the cylinder, 0.474899 against 0.474900 m for a 12-sided prism wheel), but with an envelope and `chrono-psor` it widens a cylinder by the envelope at the rim and a 0.3 rad tilted cylinder then does not topple as the C++ cylinder does.
+- To reproduce the motion of a Chrono NSC scene with the Bullet collision system, set the scalar mode, a coupled solver (`chrono-psor`, `apgd`, `pjacobi` or `bb-contact`), the collision envelope `0.03` and the rounding margin `0.01` on every box and cylinder (`setCollisionEnvelope`, `setMeshBoxMargin`, `setMeshCylinderMargin`). Bullet reports one witness per pair and keeps up to four in a persistent manifold. On a tire-sized cylinder on a box floor this setting equals the compiled C++ contacts to 2e-16 on 30 static poses ([cylinder-floor](PARITY.md#reference-replays)) and follows the C++ drop of a tilted cylinder, including its topple, to 6e-3 until step 1000 ([cylinder-drop](PARITY.md#reference-replays)). The default `auto` mode with the default solver reports one witness per corner of the contact patch (two at the rim of a cylinder on its side, up to four on a flat face). Its rest heights equal the C++ values (0.467009 against 0.467000 m for the cylinder, 0.474899 against 0.474900 m for a 12-sided prism wheel), and a cylinder dropped with its axis tilted by 0.3 rad topples as in C++, with or without an envelope. Its position differs from the C++ position by up to 1.8e-2 m until step 500. Unlike Bullet, this mode has no rounded rim and keeps no older witnesses.
 - For smooth contact with Chrono’s independent triangle children, use `world.setMeshContactMode("per-triangle")`. Each penetrating triangle contributes a force with a reported effective radius of 0.1 m. The SMC radius override still takes precedence for forces. A sphere centered over a shared edge can receive two forces. Use `patch` to merge shared supports. Only NSC admits contacts at zero or positive gaps.
 - Against a primitive, both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. By default a box or cylinder can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. The mesh witness is offset from the triangle by any applicable physical sweep.
 - For spheres, `sweepRadius` offsets both sides of the mesh and rounds the perimeter. Patch mode merges shared witnesses and uses the sphere radius as the effective radius. Per-triangle mode tests each triangle independently, includes exact tangency under NSC, and uses Chrono’s default effective radius of 0.1 m. A square split into two triangles can give two contacts on the diagonal in that mode. With overlapping triangle and sphere bounds, per-triangle NSC can also admit oblique contacts beyond the nominal detection range. Bullet’s extra distance is 30% of the smaller of the mesh sweep plus its envelope and the sphere radius plus its envelope.
@@ -2718,9 +2720,13 @@ Run `node bushing.mjs > bushing.csv` to compare a harmonically driven isolation 
 - `modulation` multiplies the vector. Supply a constant number (default 1), `{ type: "ramp", intercept, slope }`, `{ type: "sine", amplitude, frequencyHz, phase, shift }` or `{ type: "sineStep", start, end, from, to }`. Times are seconds. Sine phase in radians and vertical shift default to zero.
 - `system.addBushing(a, b, { position, rotation, stiffness, damping, neutralPosition, neutralRotation, preload, yieldForce })` captures a common world attachment frame and returns its index. Rotations are quaternions in wxyz order. Each matrix accepts a six-entry diagonal or 36 row-major entries ordered translation XYZ then rotation XYZ. Optional neutral offsets adjust relative displacement. The six-component preload is subtracted from the spring and damping wrench.
 - `yieldForce: [fx, fy, fz]` enables perfectly plastic translations with positive yield limits. Use positive translational stiffness, nonnegative translational damping, and zero rotational terms, coupling terms and preload torques.
+- `world.step(dt)` throws a `RangeError` if it cannot satisfy the joints, loads and contacts, and the state stays the one before the step. The message names the cause: `Failed simulation step: the contact solver did not converge`. The other causes are a joint, a shaft coupling or a contact without valid rows (with its index), a singular system matrix, a solver that does not support stiff loads, joint rows that no velocity satisfies, and a result that is not finite. In Rust, `System::step` returns `Error::ConstraintFailure`, and `System::step_failure()` returns the cause as a `StepFailure`. After a failed `Couplings::step`, read the cause from the same world. An invalid argument keeps the general message.
+- `consistentDamping: true` lets the damping matrix act once in a step. The default is the motion of Chrono: `ChTimestepperEulerImplicitLinearized` applies the damper of a stiff load at the start velocity and again at the end velocity, so the mount dissipates twice as much as its coefficients state, and a smaller step does not remove this error.
 - `system.bushingState(index)` returns copies of `displacement`, `rate`, `wrench` and accumulated translational `plastic` deformation. The wrench contains force and torque on B in B's attachment frame.
 
-The mount measures A relative to B in B’s attachment axes. It adds the neutral translation and postmultiplies the relative rotation by the neutral rotation. The last three displacement components use the shortest rotation vector. The corresponding rates are relative angular velocities. Use small rotations and a time step that resolves the stiffest mode. The explicit solver accepts arbitrary finite linear matrices and leaves stability and passivity checks to the caller.
+The mount measures A relative to B in B’s attachment axes. It adds the neutral translation and postmultiplies the relative rotation by the neutral rotation. The last three displacement components use the shortest rotation vector. The corresponding rates are relative angular velocities. Use small rotations. The matrices can be any finite linear matrices. The caller checks passivity.
+
+A step solves `(M + dt R + dt² K) v = M v0 + dt f` with the joints, shafts and contacts of the world, as `ChTimestepperEulerImplicitLinearized` does. `K` and `R` are forward differences of the bushing force, for elastic and plastic mounts. The step size therefore does not have to resolve the stiffest mode. The bilateral rows have a direct solution. The solver of the world finds the impulses of limits and contacts only: `"bb-contact"` and the default solver converge on the reference scenes, `"chrono-psor"` needs a relaxation factor of about 0.5 for wheels on a suspension, and `"apgd"` fails the step, because it needs a symmetric matrix. In Chrono, contacts and stiff bushings work with `ChSolverADMM` only: PSOR, PJACOBI, APGD and BARZILAIBORWEIN throw an exception. `src/tests/rust/bushing-contact.sh` makes the reference table: a table that lands on three bushed feet, a bushed HMMWV axle with rigid balls on the ground, and a plastic mount. The replays agree within 5e-9 m, 4e-7 m/s and 0.021 N of 15 kN over 400 steps.
 
 Native Rust exposes `loads::BodyLoad`, `Modulation` and `Bushing` through `System::add_load`, `add_bushing` and `bushing`. Querying a mount leaves its plastic history unchanged. A successful step commits that history. Rigid checkpoints include these load definitions and history in an optional section. Older readers can still open new files when no persistent loads or bushings are present.
 
@@ -3024,7 +3030,7 @@ const damper = world.springState(axle.shocks[0]);
 - Read `upper`, `lower` and `uprights` for body IDs. Each pair is in left, right order. For `hinges`, `bushings` and `balls`, select the side first and then the arm, upper first. Each chassis pivot has either a hinge or a bushing ID. The other is `null`. Read a bushing with `world.bushingState(id)`. Spindles, hub joints, shafts, couplings and track use the reduced axle conventions.
 - Native Rust uses `axle::DoubleSpec::from_json` and `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. The model assumes diagonal inertia in each body frame. Arm pivots can use revolute bushings. Tie rod bushings and inertia specified in the vehicle frame are unsupported.
 - Massless tie rods use distance joints in `tierods`, with `links` set to `null`. With mass, inertia and radius specified, each rod has a body, an inboard universal joint and an outboard ball joint. Use `links[side].body`, `links[side].universal` and `links[side].ball`. In this case both `tierods` entries are `null`.
-- Stiff bushings can require much shorter steps than hinges. Run `node pivots.mjs > pivots.csv` in the package to compare 10 µs and 5 µs steps over a 20 ms steering ramp. The file reports left spindle motion, damper load and upper pivot displacement for the HMMWV bushing and shock map variants. The last column measures the distance between spindle positions at matching times.
+- Stiff bushings enter the step as implicit terms. Run `node pivots.mjs > pivots.csv` in the package to compare 10 µs and 5 µs steps over a 20 ms steering ramp. The file reports left spindle motion, damper load and upper pivot displacement for the HMMWV bushing and shock map variants. The last column measures the distance between spindle positions at matching times.
 - Run `node double-wishbone.mjs chrono_rs.wasm double-wishbone.bin > double-wishbone.csv` in the package. A 6 kN pulse acts on the left spindle. The example checks tie rod lengths and computes the expected spring and damper loads from the original curves. Replay with `cargo run --locked --example double_wishbone -- path/to/double-wishbone.bin path/to/double-wishbone.csv` from the repository root.
 
 ### Spring and damper curves
@@ -3111,7 +3117,31 @@ Run `node three-link.mjs chrono_rs.wasm three-link.bin > three-link.csv` in the 
 - Assembly: body count, total mass, each body's center, rotation and principal moments, each joint's type, anchor and hinge axis, each rod length, and each spring-damper's anchors and rest length. The largest difference is 2e-15 in every family.
 - Four load phases of 40 steps with 0, 2000, −1000 and 3500 N at each wheel center: spindle position, rotation, velocity, track, toe, camber, and the length, rate and force of every spring-damper. The bounds are 1e-6 m, 1e-3 m/s and 0.1 N. The largest differences are 3e-7 m (bushed leaf axle) and 1.5e-2 N.
 
-Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]`. The browser replay compares body and spring states only, because the browser API does not report joints. Chrono caches the force of a `ChLoadBodyForce` until the next `Update`, so the generator calls `Update` after it sets the force. The family `unsolved` holds two data files. `HMMWV_DoubleWishboneFront_bushings.json` has stiff bushings, which Chrono integrates implicitly: the step solves `(M + dt R + dt² K) v = M v0 + dt f`, with `R` and `K` from forward differences of the bushing force. Rust applies the same terms (`joints/implicit.rs`) when the world has bushings and no contact. The replay agrees with Chrono in the first step and stops there, because the two codes drift apart afterwards (1e-5 m at step 40, cause not known). `van_SemiTrailingArm.json` has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm. Both codes diverge there after step 3, so only the first steps are comparable and a test checks that the speeds grow in Rust as in Chrono.
+Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]`. The browser replay compares body and spring states only, because the browser API does not report joints. Chrono caches the force of a `ChLoadBodyForce` until the next `Update`, so the generator calls `Update` after it sets the force. The family `unsolved` holds two data files. `HMMWV_DoubleWishboneFront_bushings.json` has stiff bushings, which Chrono integrates implicitly: the step solves `(M + dt R + dt² K) v = M v0 + dt f`, with `R` and `K` from forward differences of the bushing force. Rust solves the same unsymmetric system (`joints/implicit.rs`) and agrees with Chrono over all 160 steps, within 1.6e-8 m, 8e-6 m/s and 7e-3 N. `van_SemiTrailingArm.json` has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm. Both codes diverge there after step 3, so only the first steps are comparable and a test checks that the speeds grow in Rust as in Chrono.
+
+### Steering replays against chrono_vehicle
+
+`steering-assembly.sh` builds ChRackPinion, ChPitmanArm and ChRotaryArm from their data files with `ReadSteeringJSON`, and HMMWV_PitmanArmShafts, mounts each on a fixed chassis with a tilted pose at a rotated steering frame and writes one table per family. `steering_replay.rs` and `steering_replay.mjs` read the same files with `RackSpec`, `PitmanSpec` and `RotarySpec`, install them and compare:
+
+- Assembly: body count, total mass, each body's center, rotation and inertia tensor, and each joint's type, anchor and axis. The Pitman and rotary hinge is a rotation motor in Chrono; the linear actuator of the rack is the drive of the Rust rack.
+- 160 steps of 1 ms: the steering input ramps to 0.5, holds, ramps to full lock and returns, while 0, 400, −250 and 600 N act at a body point of the steering link. The tables hold the position, rotation, velocity and angular velocity of the link and of the Pitman arm at steps 1, 10 and 40 of each phase.
+
+The rack, the Pitman arms and the rotary arms follow Chrono to 5e-13 m, 5e-13 rad, 2e-10 m/s and 5e-10 rad/s. The position rows of an arm hinge turn with the arm, as in ChLinkMotorRotationAngle.
+
+A Pitman or rotary steering follows a `ChFunctionSetpoint`: in each step the arm holds the setpoint of the step plus the backward difference of the setpoint times the step, and the residual is removed at no more than 0.6 per second (`ChLinkMotorRotationAngle`). A rack follows a constant displacement, so its target is the position at the end of the step, and the correction is clamped by `set_rack_speed_limit(…, Some(0.6))`. Run the generator with `bash ref.sh src/tests/rust/steering-assembly.sh OUT [family]`.
+
+`ColumnSpec::install` (`addPitmanColumn` in the browser) replaces the motor of a Pitman arm by the shafts of ChPitmanArmShafts: a position motor turns shaft C1 against the fixed shaft C, a rigid gear or a torsion spring joins C1 to A1, a reduction gear joins A1 to A, and A turns with the arm. `hmmwv::pitman_arm_shafts` holds the numbers of HMMWV_PitmanArmShafts and mrole_PitmanArmShafts. `PitmanColumn::set_steering` (`setColumnSteering`) sets the input of the next step. The replay follows Chrono to 6e-13 m, 5e-12 rad, 4e-11 m/s and 2e-10 rad/s, and the shafts to 2e-13 rad and 8e-11 rad/s.
+
+Two rules of the C++ class limit its use:
+
+- Chrono gives the coupling of shaft A the arm axis in world coordinates, but ChShaftBodyRotation reads it in the axes of the arm. The arm then turns too far when the chassis has a roll or a pitch angle. Rust uses the axes of the arm. The replay sets the axis of Chrono to compare the two.
+- Shaft C is fixed in the world, so the column holds the absolute angle of the arm. A chassis that turns about the arm axis leaves the arm behind. Rust has the same rule. Use `PitmanSpec::install` on a vehicle that turns.
+
+### Trailer replays against chrono_vehicle
+
+`trailer-assembly.sh` builds a `WheeledTrailer` from its data file (`ultra_tow/UT_Trailer.json` and `utv_trailer/UTV_Trailer.json`), attaches it to a fixed, tilted `HMMWV_Chassis` and compares the assembled bodies, joints and spring-dampers, then 160 steps of 1 ms with 0, 2000, -1000 and 3500 N at each spindle of the first axle. A second table replaces the hitch connector by a fifth wheel. `TrailerSpec` in `rust/src/wheeled/trailer.rs` reads the manifest from text and a map of part texts, mounts the rear chassis at the connector of the front chassis and assembles the axles; `addTrailer` exposes it through Wasm. The replays run in `axle_replay.rs` and `axle_replay.mjs`.
+
+The assembly agrees to 1e-15. Under load the hitch trailer differs from Chrono by 6.8e-9 m at the spindle, 1.2e-9 m and 5.0e-9 rad at the trailer chassis and 4.7e-7 m/s in velocity; the fifth wheel agrees to 6.2e-10 m and 6.7e-10 rad. A hub brake is a torque element in Rust and a link in Chrono, so the comparison counts it and skips its anchor. A rear chassis whose reference frame is rotated away from the front chassis is rejected.
 
 ### Rack-and-pinion steering
 
@@ -3682,6 +3712,89 @@ In JavaScript call `world.trackIdler(json, chassisPose, location)`,
 `world.trackIdlerExtension(json, initial, t)` and
 `world.trackWheel(json, chassisPose, location)`. The joints and the idler
 wheel file name are not solved or read.
+
+### Track shoe, sprocket and assembly files
+
+`driveline::track::TrackShoe::from_json` reads a TrackShoeSinglePin or
+TrackShoeDoublePin file into a `SinglePinShoe` or a `DoublePinShoeSpec`: mass
+properties, guide pin, sprocket-contact material and the contact materials and
+collision shapes of the shoe body. Each shape names its material by index, and
+`ShoeContact::ground_shapes` returns the shapes that touch the ground. A shape
+of unknown type, or a material index out of range, is rejected where Chrono
+ignores the shape or reads past the list. `TrackSprocket::from_json` reads a
+SprocketSinglePin, SprocketDoublePin or SprocketBand file: teeth, gear and axle
+inertia, backlash, profile radii or tooth widths and contact material. `TrackSprocket::double_pin`
+returns the gear that `DoublePinSprocket::contacts` uses.
+
+`TrackAssemblyDescription::from_json` reads a TrackAssemblySinglePin or
+TrackAssemblyDoublePin file: the part files and their locations, the
+suspension flags, the rollers, the shoe count, the `RSDA Data` of the bending
+spring and the `Bushing Data` between shoes. `load` reads every part through a
+file reader that the caller supplies and checks that the sprocket and the shoe
+have the pin layout of the assembly. `TrackAssemblyParts::single_pin_spec` and
+`double_pin_spec` build the chain specification of an assembly at a location in
+the chassis frame; a track with rollers or with road wheels of different radii
+has none. `TrackBrake::from_json` reads a TrackBrakeSimple or TrackBrakeShafts file. No separate road wheel assembly class exists in this
+Chrono release: a suspension file names its road wheel, and `TrackWheel`
+reads it. Every `to_numbers` method returns the flat list that the generator
+`src/tests/rust/track-parts.sh` prints for the real C++ object.
+
+`TrackAssemblyDescription::from_json` also reads a TrackAssemblyBandBushing file;
+`load` then expects a TrackShoeBandBushing shoe and a SprocketBand sprocket.
+
+In JavaScript call `world.trackShoe(json)`, `world.trackSprocket(json)`,
+`world.trackBrake(json)` and `world.trackAssembly(json, parts)`, where `parts` maps each file name that the
+assembly names, and each file that those files name in turn, to its text. The
+visualisation sections and the `Output` flags are checked and dropped.
+
+
+### Band track parts
+
+`driveline::track::BandShoe::from_json` reads a TrackShoeBandBushing file: belt
+width, tread and web mass properties, tooth sizes, the web segments, the guide
+pin, the bushing data and the four contact materials. `tooth_arcs` gives the
+centres and angles of the two concave tooth flanks, `profile_points` the nine
+outline points with their normals and `contact_boxes` the three contact boxes of
+the tread, guide pin and web. Where the tooth arc radius cannot join the base and
+tip points of a flank, Chrono returns NaN from `CalcCircleCenter`; the Rust
+functions return `None`. `TrackSprocket::band_profile` builds the outline of a
+SprocketBand gear: for each tooth the two concave arcs, the tip segment and the
+arc along the outer radius, and `None` when a tooth does not fit the gear.
+`BendingSpring::torque` is the spring of a segmented track: Chrono maps an angle
+below -pi to its opposite, and the Rust method wraps it by 2 pi as the comment
+of Chrono says. The ANCF band shoe, the band sprocket contact callback and the
+band track assembly motion are not ported: the web mesh needs
+ChElementShellANCF_3833 for the eight-node shoe and the node constraints of the
+mesh for both shoes.
+
+In JavaScript call `world.trackBandShoe(json)`, `world.trackBandProfile(json)`
+and `world.trackBendingTorque(stiffness, damping, preload, angle, rate)`. The
+generator `src/tests/rust/track-band.sh` runs the real classes: the shoe and the
+sprocket come from the real file constructors, the tooth arc and contact lines
+are copied from `ChTrackShoeBand.cpp` by `sed`, and the bending spring is the
+real functor.
+
+
+### Track test rig drivers
+
+`driveline::track::TestRigDataDriver` is `ChTrackTestRigDataDriver`: it reads a
+table of time, one displacement for each post and the throttle, sorts it by time,
+and interpolates each column with a cubic spline that starts one second before the
+first row at zero. `TestRigRoadDriver` is `ChTrackTestRigRoadDriver`: it reads a
+road profile and moves it past the posts at a constant speed. `synchronize` sets
+the inputs for a time, and `inputs` returns the displacement and speed of each
+post, the throttle and the started and ended flags. The road driver gives each
+speed as the rate of change of the displacement, and zero off the profile. The C++
+code gives the slope of the road instead, and keeps the last slope off the profile;
+`compiled_quirks` (`compiledQuirks` in JavaScript) selects those values. Chrono reads an empty
+container for an empty table, a table with equal times or a profile that does not
+increase; the Rust constructors reject these. The rig itself, with its posts and
+actuators on a moving track assembly, is not ported.
+
+In JavaScript call `world.trackRigData(text, posts, delay, times)` and
+`world.trackRigRoad(text, speed, delay, locations, times, options)`. The generator
+`src/tests/rust/track-rig.sh` runs the real classes on the rig files of the
+M113 and M113_RS vehicles.
 
 ### Wheel and track hub brakes
 
@@ -5509,7 +5622,9 @@ Line and volume loads, the section point and velocity and the axis tangent are a
 
 The material takes the shear correction factors `shearFactorY` and `shearFactorZ`. Chrono pairs them with the
 shear moduli of `D0` the other way round than its documentation and than its own `Calc_E_eps`; this port follows
-the documentation, so the results differ from Chrono only when the two factors differ. Chrono divides by zero for a
+the documentation by default, so the results differ from Chrono only when the two factors differ. The material option
+`shearPairing: "chrono"` (Rust: `MaterialBeamAncf::with_shear_pairing(ShearPairing::Chrono)`) reproduces the compiled
+class: `D0(4) = G_xz k1` and `D0(5) = G_xy k2`. Chrono divides by zero for a
 material whose `k` is zero (an isotropic one with `nu = 0.5`); this port refuses it.
 
 ```js
@@ -5519,6 +5634,40 @@ const e = beam.element(reference, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 
 const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 24 coordinates, row-major 24 x 24 matrices
 const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0, 0, 0]);
 const { d0, dv } = beam.material(steel);                                          // matrices of the material
+```
+
+### ANCF bricks
+
+`createAncfHexa3843` wraps `ChElementHexaANCF_3843`: eight nodes (A, B, C, D of the bottom layer and E, F, G, H above
+them, counter-clockwise) with the position and three position gradients each (96 coordinates, twelve per node). The
+material is `ChMaterialHexaANCF` (see `ancfMaterial`), the element lengths `lengthX`, `lengthY` and `lengthZ` scale the
+gradient shape functions, and the `method` option works as for the shells. The element is a `Solid` of
+`ancf_core::solid` with one integration group on a 4 x 4 x 4 rule. Chrono has only the volume form of the load and no
+sections, so `stress(x, v, 0, point)` takes the single section 0.
+
+```js
+const brick = await createAncfHexa3843(source);
+const rubber = { type: "isotropic", density: 1000, young: 1e7, poisson: 0.3 };
+const e = brick.element(reference, { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, alpha: 0.01, method: "pre", material: rubber });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);          // 96 coordinates, row-major 96 x 96 matrices
+const { generalizedForce, jacobian } = e.load(coordinates, [0.2, 0.1, 0], [0, 0, -1, 0, 0, 0], { volume: true });
+const mesh = brick.mesh([0, 0, -9.81]);                                                  // nodes with 12 coordinates
+```
+
+`createAncfHexa3813` wraps `ChElementHexaANCF_3813`: the same eight-node brick with three position coordinates per
+node (24 coordinates), trilinear shape functions and the isotropic material `ChContinuumElastic`. Nine enhanced-assumed-strain
+parameters belong to the element and carry from one force evaluation to the next, as `m_stock_alpha_EAS` does (`setEas`
+writes them, `state` reports them). The stress law is linear elastic or Mooney-Rivlin (`law: { type: "mooneyRivlin", c1, c2 }`);
+the Mooney-Rivlin tangent is a forward difference as in Chrono. The element is not a `Solid`: it implements `ancf_core::Element`
+and runs in `ancf_core::Mesh`. The enhanced-strain iteration stops after 100 steps with an error where Chrono loops for ever.
+
+```js
+const hexa = await createAncfHexa3813(source);
+const spec = { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, young: 1e7, poisson: 0.3, density: 1000, beta: 0.002, law: { type: "linear" } };
+const e = hexa.element(reference, spec);                                         // 24 reference coordinates
+const { forces, stiffness, damping, eas } = e.state(coordinates, velocities);    // row-major 24 x 24 matrices, 9 parameters
+const mass = e.krm(0, 0, 1);                                                     // available before the first state
+const mesh = hexa.mesh([0, 0, -9.81]);                                           // nodes with 3 coordinates
 ```
 
 ### Heat flow and electrostatics
@@ -7168,6 +7317,8 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 - `line.segmentDistance(other, samples)` returns `mean` and `maximum` for points sampled on the argument and projected onto the receiver. Rust calls this `segment_distance`. As in Chrono, the step is 1/N over the unit parameter interval. Repeated floating-point addition may produce an extra sample while the denominator remains N.
 
 - `mbs_yaml::Model::parse(wrapper, &catalog)` or `await parseMbsYaml(source, wrapper, catalog)` loads the supported slider-crank profile. Supply an in-memory catalog mapping the two filenames to model and solver text. Use `step()` for one configured step and `speed(t)` to sample the motor command. The JS `state()` exposes poses and motor response. This reader only covers the validated nonstiff profile.
+- `mbs_yaml::description::MbsDescription::load(wrapper, &read, reference, &exists)` or `await describeMbsYaml(source, "wrapper", label, text, catalog, reference)` reads a whole Chrono 11 multibody specification into typed values in SI units: bodies with contact and visual geometry, every joint kind with bushings, constraints, TSDA and RSDA force laws, body loads, load controllers, motors with their functions, solver and integrator settings, output and visualization settings, and FEA beams, sections and constraints. `read_model` and `read_solver` (JS kinds `"model"` and `"solver"`) read one file. The caller reads files: `read` answers each name that a file mentions and `exists` answers for each mesh. The description builds no world. A list in it keeps file order, and a repeated name keeps its first entry as the C++ map does. The result reports `notes` for the fallbacks that the C++ applies without a message (an unknown joint, visualization, colormap, glyph, output or motor-actuation name, a contact shape of unknown type, an unsupported spring law) and `ignored` for keys that the C++ never reads. Types and ranges that yaml-cpp rejects are errors, as are the entries that the C++ throws on (beam types Euler, Cosserat and Timoshenko, shells, node-to-face constraints). A body that is not fixed and has no `mass` key, a duplicate curve point and an unknown contact method fail. The [replay](tests/parser_mbs_yaml.rs) compares 9,811 values from the real parsers on 62 files. `data/yaml/fea/model_beams.yaml` uses an older schema (`FEA_beams`, `TYMOSHENKO`): the C++ never reads those keys, so the description lists them in `ignored`.
+- `mbs_yaml::vehicle::VehicleDescription::load(wrapper, &read, reference, &exists)` and `WheelRigDescription::load` (JS kinds `"vehicle"` and `"wheelrig"` of `describeMbsYaml`) read the Chrono::Vehicle files: the vehicle wrapper with its model file (the JSON files of the vehicle, engine, transmission, tire and terrain, the vehicle type from the `Template` of the vehicle JSON, the initial pose and the chase camera) and the wheel rig wrapper with its rig, terrain and solver files (a JSON-based or custom wheel assembly with its parameters, the tire collision type, normal load and camber, rigid, SCM and granular terrain with the patch size, the test mode, speed, slip-angle and steering functions, constant slip, the active domain and the plot figures). The caller supplies the files, and `exists` answers for each JSON file by its resolved name. The vehicle JSON may carry comments, as the C++ reader allows. A terrain of type SPH, which the rig uses for CRM, is refused with a named error: reading it needs the SPH description, and the reference build has no CRM support, so no C++ value exists for it.
 
 ### Structural and mechanical models
 
@@ -8506,6 +8657,41 @@ M: three position rows and three rows on the vector part of the relative quatern
 laws and their rates are taken at the start time of the step, as C++ does (`Joint::motion_imposed`). The position
 and rotation functions of the C++ link are open types, so only the scalar-law forms are exposed. The
 [replay](tests/joint_motion_imposed.rs) uses the shared helper `tests/common/link_replay.rs`.
+
+### Clearance link
+
+`world.addClearance(a, b, pin, hole, clearance)` follows `ChLinkLockClearance`: a pin of body A in a hole of body B.
+Each frame is a world pose `{position, rotation}` with Z along the axis. `clearance` is the difference of the two radii
+in metres. Two rows hold the axes parallel. One limit row keeps the pin center inside the clearance circle, with its
+normal from the hole center to the pin center at the start of each step. The pin is free to turn and free along the axis.
+`world.linkMultipliers` returns the two axis moments and the normal force of the wall. In Rust, use `Joint::clearance`.
+
+The wall has no friction and no rebound. C++ stores both coefficients, but no code applies them, and the reference
+generator measures a change of zero for each. With the pin at the hole center, C++ makes marker 2 from world X. That
+marker is not a rotation unless the hole axis is perpendicular to world X, and then the pin leaves the hole: with the
+axis along world X, the reference generator measures 0.63 m for a clearance of 0.05 m. Rust uses the part of world X that is
+perpendicular to the axis, so a centered start works in every direction. C++ also stores the hole again at every update,
+so rounding moves it in body B. Rust stores the hole once. The [replay](tests/joint_clearance.rs) covers three scenes. Its
+header gives the tolerance of the three impact rows and the measured reason.
+
+### Driveline motors
+
+`system.addRotationDriveline(a, b, frameA, frameB, {spindle, inertia})` follows `ChLinkMotorRotationDriveline`, and
+`system.addLinearDriveline(a, b, frameA, frameB, {guide, direction, inertia})` follows `ChLinkMotorLinearDriveline`. The
+motor has no law of its own. Its effort comes from the shafts, gears and loads that you connect to its inner shafts. Each
+call returns `{joint, shafts, couplings}` and adds to a system of `createShaftCoupledSystem`:
+
+- The rotation motor turns A about Z of `frameB`. Shaft 1 follows A and shaft 2 follows B.
+- The linear motor moves A along Z of `frameB`. Its shafts are the linear shaft 1 on A, the linear shaft 2 on B (masses in
+  kg, positions in m), and the rotational shaft 2 on B about `direction` in `frameB`.
+- `spindle` is `"revolute"`, `"cylindrical"`, `"oldham"` or `"free"`. `guide` is `"prismatic"`, `"spherical"` or `"free"`.
+
+The axis of every inner shaft follows `frameB` at each step. The motor angle or position follows the inner shafts, and the
+recovery speed limits the correction of a start error. `system.reaction(coupling)` is the load on the inner shaft. The C++
+getters have the opposite sign. As in C++, the linear motor pulls the position of both shafts on B to zero, so their
+positions do not follow a guide that moves. The motor angle takes the turn nearest to the shafts. C++ counts turns, and the
+two agree while the error is below half a turn. In Rust, use `Couplings::add_rotation_driveline` and
+`Couplings::add_linear_driveline`. The [replay](tests/motor_driveline.rs) covers three scenes per motor.
 
 ### Pulley link
 

@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+ChTrackShoeBandBushing(	37	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~ChTrackShoeBandBushing()	40	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+GetTemplateName()	43	rust/src/driveline/track/band.rs BandShoe::from_json	trackBandShoe()	rust/tests/track_band.rs + rust/tests/track_band.mjs — The reader accepts the template name TrackShoeBandBushing only.
+GetTension()	47	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+Construct(	55	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+AddVisualizationAssets(	61	missing	missing	missing — Visualisation has no Rust counterpart.
+RemoveVisualizationAssets()	64	missing	missing	missing — Visualisation has no Rust counterpart.
+InitializeInertiaProperties()	67	rust/src/driveline/track/shoe.rs TrackShoe::mass	missing	missing — the shoe mass (tread plus web) has no replay against the real object.
+UpdateInertiaProperties()	68	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+GetNumWebSegments()	71	rust/src/driveline/track/band.rs BandShoe::web_segments	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetWebSegmentLength()	74	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+GetWebSegment(	77	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+GetBushingData()	80	rust/src/driveline/track/band.rs BandShoe::bushing	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Stiffness and damping of the web bushings, with the optional DOF block.
+AddWebContact(	83	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+Connect(	88	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+AddWebVisualization(	95	missing	missing	missing — Visualisation has no Rust counterpart.
+Initialize(	100	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
+PopulateComponentList()	104	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.

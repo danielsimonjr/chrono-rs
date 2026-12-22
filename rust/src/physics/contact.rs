@@ -560,13 +560,11 @@ pub(super) fn detect(
             }
             continue;
         }
-        let first = first.expanded(envelope(i)).ok_or(Error::InvalidBody)?;
-        let second = second.expanded(envelope(j)).ok_or(Error::InvalidBody)?;
-        first.contacts(fa, second, fb, &mut |contact| {
+        first.contacts(fa, second, fb, total, &mut |contact| {
             hits.push(Hit {
                 a: i,
                 b: j,
-                contact: physical(contact, envelope(i), envelope(j)),
+                contact,
             });
         });
     }

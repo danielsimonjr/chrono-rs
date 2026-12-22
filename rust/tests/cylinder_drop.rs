@@ -3,12 +3,18 @@
 //! side with its axis tilted about X by 0.02, 0.1 and 0.3 rad. In C++ the first two stay upright and roll slowly, and the
 //! third topples onto an end face and tumbles.
 //!
-//! The Rust bodies use the scalar contact mode, the Chrono PSOR solver, the envelope 0.03 m and the margin 0.01 m.
+//! The Rust bodies use the scalar contact mode, the Chrono PSOR solver, the envelope 0.03 m and the margin 0.01 m. The
+//! default contact mode has one analytic contact at the lowest point of the rim. It replays the same drops with the
+//! envelope 0.03 m and with no envelope.
 //!
 //! Tolerances, declared before the comparison:
 //! - position and rotation until step 1000: 1e-2 (m and quaternion component). The measured largest differences of
 //!   the three cases are 5.6e-3, 2.4e-3 and 5.1e-3. The motion is chaotic after the topple of case 2, so no later
 //!   step is compared in value;
+//! - position in the default contact mode until step 500: 2.5e-2 m. The measured largest differences are 4.2e-3, 5.2e-3
+//!   and 1.8e-2;
+//! - position in that mode with the envelope against no envelope until step 1000: 3e-3 m. The measured largest differences
+//!   are 1.5e-3, 1.7e-4 and 1.1e-4;
 //! - outcome at step 1500: the axis of the cylinder is vertical (|z| > 0.99) in case 2 and horizontal (|z| < 0.1) in
 //!   cases 0 and 1, for C++ and Rust alike.
 use chrono_rs::{
@@ -143,16 +149,49 @@ fn scalar_mode_topples_the_tilted_cylinder_like_cpp() {
     }
 }
 
-// Open: with the default contact mode, an envelope and the Chrono PSOR solver the 0.3 rad cylinder does not topple.
-// The analytic manifold widens the cylinder by the envelope: the rim witnesses lie at y = +-0.157 m, 0.03 m beyond the
-// end faces, where Bullet reports +-0.117 m. At step 1000 the Rust body is 0.61 m from the C++ body.
+fn analytic(case: usize, envelope: f64) -> System {
+    scene(
+        case,
+        MeshContactMode::Auto,
+        Solver::ChronoPsor,
+        envelope,
+        0.,
+    )
+}
+
+// The contact points lie on the cylinder, not on a cylinder that the envelope makes 0.06 m longer. The longer lever arm
+// of such points kept the cylinder of 0.3 rad on its side.
 #[test]
-#[ignore = "the analytic contact mode with an envelope does not topple the 0.3 rad cylinder"]
 fn analytic_mode_with_envelope_topples_the_tilted_cylinder_like_cpp() {
-    let world = scene(2, MeshContactMode::Auto, Solver::ChronoPsor, 0.03, 0.);
-    let [rust, cpp] = outcome(2, world);
-    assert!(
-        rust > 0.99 && cpp > 0.99,
-        "|axis z| = {rust} (Rust) and {cpp} (C++)"
-    );
+    for (case, vertical) in [(0, false), (1, false), (2, true)] {
+        let [rust, cpp] = outcome(case, analytic(case, 0.03));
+        for (name, z) in [("Rust", rust), ("C++", cpp)] {
+            assert_eq!(z > 0.99, vertical, "case {case} {name}: |axis z| = {z}");
+            assert!(vertical || z < 0.1, "case {case} {name}: |axis z| = {z}");
+        }
+    }
+}
+
+#[test]
+fn the_envelope_does_not_change_the_analytic_motion() {
+    for case in 0..3 {
+        let mut free = Vec::new();
+        follow(case, analytic(case, 0.), 1000, |_, body, _| {
+            free.push(body.position);
+        });
+        let (mut to_cpp, mut to_free) = (0f64, 0f64);
+        let mut positions = free.iter();
+        follow(case, analytic(case, 0.03), 1000, |step, body, row| {
+            let cpp = Vec3::new(row[2], row[3], row[4]);
+            if step <= 500 {
+                to_cpp = to_cpp.max((body.position - cpp).norm());
+            }
+            to_free = to_free.max((body.position - *positions.next().unwrap()).norm());
+        });
+        println!("case {case}: {to_cpp:e} from C++, {to_free:e} from no envelope");
+        assert!(
+            to_cpp < 2.5e-2 && to_free < 3e-3,
+            "case {case}: {to_cpp:e} {to_free:e}"
+        );
+    }
 }

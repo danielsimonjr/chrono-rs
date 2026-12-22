@@ -2,20 +2,14 @@
 //! Angles in radians use X forward, Y left and Z up in the sensor frame.
 
 use crate::{
-    lidar::{Scene, MAX_RAYS},
+    lidar::{ray, valid_grid, Scene, MAX_RAYS},
     math::{Frame, Vec3},
     physics::System,
 };
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 mod cluster;
 mod stats;
-
-fn direction(azimuth: f64, elevation: f64) -> Vec3 {
-    let (y, x) = azimuth.sin_cos();
-    let (z, xy) = elevation.sin_cos();
-    Vec3::new(xy * x, xy * y, z)
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Return {
@@ -58,7 +52,7 @@ impl Return {
     pub fn position(&self) -> Option<Vec3> {
         self.body?;
         self.valid()
-            .then(|| direction(self.azimuth, self.elevation) * self.range)
+            .then(|| ray(self.azimuth, self.elevation) * self.range)
     }
 }
 
@@ -162,12 +156,7 @@ impl Radar {
         near: f64,
         far: f64,
     ) -> Option<Self> {
-        if !(1..=MAX_RAYS).contains(&width.checked_mul(height)?)
-            || !(0.0..=TAU).contains(&fov)
-            || !(0.0..=PI).contains(&vertical_fov)
-            || !far.is_finite()
-            || !(0.0..far).contains(&near)
-        {
+        if !valid_grid(width, height, fov, near, far) || !(0.0..=PI).contains(&vertical_fov) {
             return None;
         }
         Some(Self {
@@ -183,7 +172,7 @@ impl Radar {
     pub(crate) fn ray(&self, column: usize, row: usize) -> (f64, f64, Vec3) {
         let azimuth = ((column as f64 + 0.5) / self.width as f64 - 0.5) * self.fov;
         let elevation = ((row as f64 + 0.5) / self.height as f64 - 0.5) * self.vertical_fov;
-        (azimuth, elevation, direction(azimuth, elevation))
+        (azimuth, elevation, ray(azimuth, elevation))
     }
 
     /// Unit direction through a pixel center, before sensor rotation.
@@ -249,7 +238,7 @@ impl Radar {
 mod tests {
     use super::*;
     use crate::{math::Quat, physics::Body};
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
     fn sphere(position: Vec3) -> Body {
         let mut body = Body::new(1., position).unwrap();

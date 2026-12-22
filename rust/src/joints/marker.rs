@@ -6,9 +6,13 @@
 //! the marker as rigid on its body at the instant of the update.
 //! C++ body 1 is A and C++ body 2 is B (the joint solver of the older lock
 //! joints names them the other way round).
-use super::{components, pair, row, Joint};
+use super::{angular_rows, components, pair, perpendiculars, row, Joint, Rotation};
 use crate::{
-    line_spline::Line, math::Vec3, physics::Body, shaft::MotorFunction, solver::Constraint,
+    line_spline::Line,
+    math::{Frame, Quat, Vec3},
+    physics::Body,
+    shaft::MotorFunction,
+    solver::Constraint,
 };
 
 /// A straight line in body axes with parameter u in [0, 1], as ChLineSegment.
@@ -83,6 +87,22 @@ pub enum MarkerRule {
         radius_a: f64,
         radius_b: f64,
     },
+    /// ChLinkLockClearance. A pin of body A in a hole of body B. Marker 2 sits
+    /// at the hole center and turns about its Z axis at every step, so that X
+    /// points to the pin center. Two rows hold the Z axes parallel, and one
+    /// limit row holds the pin inside the circle of radius `clearance`. The pin
+    /// is free to turn and free along the hole axis.
+    ///
+    /// C++ stores a friction and a restitution coefficient, but no code reads
+    /// them: `UpdateForces` adds friction only when the X row of the lock mask
+    /// is active, which the constructor turns off, and it replaces the parent
+    /// function that evaluates the spring of the limit. The compiled link has a
+    /// frictionless wall without rebound, and so has this rule.
+    Clearance {
+        marker_a: Quat,
+        axis_b: Vec3,
+        clearance: f64,
+    },
 }
 
 /// Marker pair of a ChLinkLock subclass with imposed relative position.
@@ -137,6 +157,17 @@ impl MarkerLink {
                     && tolerance.is_finite()
                     && tolerance >= 0.
             }
+            MarkerRule::Clearance {
+                marker_a,
+                axis_b,
+                clearance,
+            } => {
+                self.mask == [true, false, false]
+                    && (marker_a.norm() - 1.).abs() <= 1e-10
+                    && (axis_b.norm() - 1.).abs() <= 1e-10
+                    && clearance.is_finite()
+                    && clearance > 0.
+            }
         };
         rule_ok && self.p1.is_finite() && self.p2.is_finite()
     }
@@ -166,6 +197,43 @@ impl Joint {
             p2: second.point_to_local(point_b),
             mask: [true, false, false],
             rule: MarkerRule::Actuator { law, offset },
+        };
+        link.valid().then_some(Self::Marker(link))
+    }
+
+    /// ChLinkLockClearance (C++ `Initialize(body1, body2, false, frame1, frame2)`).
+    /// `frame_a` is the pin on body A and `frame_b` the hole on body B, both in
+    /// world axes at the current poses, with Z along the axis of the pin and of
+    /// the hole. `clearance` is the difference of the radii in metres (C++
+    /// default 0.1). The [LinkReaction](super::LinkReaction) of the joint holds
+    /// two moments of the parallel axes and the normal force of the wall.
+    pub fn clearance(
+        a: usize,
+        b: usize,
+        frame_a: Frame,
+        frame_b: Frame,
+        clearance: f64,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let (first, second) = pair(a, b, bodies)?;
+        if [frame_a, frame_b]
+            .iter()
+            .any(|f| !f.rotation.is_finite() || f.rotation.norm() == 0.)
+        {
+            return None;
+        }
+        let local = |body: &Body, q: Quat| body.frame().rotation.conjugate() * q.normalized();
+        let link = MarkerLink {
+            a,
+            b,
+            p1: first.point_to_local(frame_a.position),
+            p2: second.point_to_local(frame_b.position),
+            mask: [true, false, false],
+            rule: MarkerRule::Clearance {
+                marker_a: local(first, frame_a.rotation).normalized(),
+                axis_b: local(second, frame_b.rotation).rotate(Vec3::Z).normalized(),
+                clearance,
+            },
         };
         link.valid().then_some(Self::Marker(link))
     }
@@ -260,7 +328,27 @@ impl Joint {
     }
 }
 
-/// Rows in the order of the C++ mask: X, Y, Z. `time` is the simulation time
+/// Axes of marker 2 of ChLinkLockClearance: Z is the hole axis and X points
+/// from the hole center to the pin center. At a centered pin, C++ takes world X
+/// as the Y axis. That is no rotation unless the hole axis is perpendicular to
+/// world X, so this function takes the part of world X that is.
+fn clearance_axes(z: Vec3, d: Vec3) -> [Vec3; 3] {
+    let across = z.cross(d);
+    let y = if across.norm() >= f64::MIN_POSITIVE {
+        across.normalized()
+    } else {
+        let x = Vec3::X - z * z.x;
+        if x.norm() > 1e-6 {
+            x.normalized()
+        } else {
+            perpendiculars(z)[0]
+        }
+    };
+    [y.cross(z).normalized(), y, z]
+}
+
+/// Rows in the order of the C++ mask: X, Y, Z. The clearance link has the rows
+/// E1, E2 and the limit on X. `time` is the simulation time
 /// at the start of the step and `speed` the per-row recovery clamp in m/s.
 pub(super) fn append(
     link: MarkerLink,
@@ -277,6 +365,8 @@ pub(super) fn append(
     let (qa, qb) = (first.frame().rotation, second.frame().rotation);
     let mut r1 = qa.rotate(link.p1);
     let mut p = first.position + r1;
+    // The limit of the clearance link pushes only.
+    let limited = matches!(link.rule, MarkerRule::Clearance { .. });
     // Marker 2 offset from body B's center, its axes, the imposed position
     // delta (C++ deltaC.pos) and its time derivative (deltaC_dt.pos).
     let (r2, axes, delta, rate) = match link.rule {
@@ -366,6 +456,24 @@ pub(super) fn append(
                 [0.; 3],
             )
         }
+        MarkerRule::Clearance {
+            marker_a,
+            axis_b,
+            clearance,
+        } => {
+            let r2 = qb.rotate(link.p2);
+            let axes = clearance_axes(qb.rotate(axis_b), p - (second.position + r2));
+            let start = constraints.len();
+            let rotation = Rotation::LockRevolute {
+                marker_a,
+                marker_b: qb.conjugate() * Quat::from_axes(axes[0], axes[1], axes[2]),
+            };
+            angular_rows(rotation, [link.a, link.b], [qa, qb], dt, constraints)?;
+            for row in &mut constraints[start..] {
+                row.bias = row.bias.clamp(-speed, speed);
+            }
+            (r2, axes, [clearance, 0., 0.], [0.; 3])
+        }
     };
     let d = p - (second.position + r2);
     for i in 0..3 {
@@ -383,12 +491,23 @@ pub(super) fn append(
             6 * link.b + 3,
             qb.conjugate().rotate(-(r2 + d).cross(n)),
         ));
+        let gap = d.dot(n) - delta[i];
         // C is clamped alone. The prescribed rate (Ct) is added afterwards.
-        let bias = ((d.dot(n) - delta[i]) / dt).clamp(-speed, speed) - rate[i];
+        // The free distance of a limit is never clamped.
+        let bias = if limited {
+            jac.iter_mut().for_each(|(_, value)| *value = -*value);
+            (-gap / dt).max(-speed)
+        } else {
+            (gap / dt).clamp(-speed, speed) - rate[i]
+        };
         if !bias.is_finite() {
             return Err(());
         }
-        constraints.push(Constraint::bilateral(jac, bias));
+        constraints.push(if limited {
+            Constraint::unilateral(jac, bias)
+        } else {
+            Constraint::bilateral(jac, bias)
+        });
     }
     Ok(())
 }

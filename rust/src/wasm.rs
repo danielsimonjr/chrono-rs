@@ -197,6 +197,15 @@ pub extern "C" fn step(dt: f64) -> bool {
     WORLD.with_borrow_mut(|w| w.step(dt).is_ok())
 }
 
+/// Write the cause of the failed step into the text buffer. Returns its length in bytes, or zero without a named cause.
+#[no_mangle]
+pub extern "C" fn step_failure_text() -> i32 {
+    WORLD.with_borrow(|w| {
+        w.step_failure()
+            .map_or(0, |cause| mesh_io::text(cause.to_string()))
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn sine(
     x: f64,
@@ -213,6 +222,8 @@ pub extern "C" fn sine(
 }
 
 mod adams;
+mod ancf_hexa3813;
+mod ancf_hexa3813_9;
 mod ancf_shell;
 mod ancf_solid;
 mod antiroll;
@@ -544,6 +555,7 @@ mod shafts;
 mod slew;
 mod steering;
 mod timer;
+mod track_parts;
 mod urdf;
 mod variables;
 mod wheel;
