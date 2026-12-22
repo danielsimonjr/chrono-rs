@@ -378,6 +378,12 @@ for (const path of [
     "src/chrono_vehicle/powertrain/ChAutomaticTransmissionSimpleMap.h",
     "src/chrono_models/vehicle/m113/powertrain/M113_AutomaticTransmissionSimpleMap.h",
     "src/chrono/physics/ChLinkLimit.h",
+    "src/chrono/utils/ChFilters.h",
+    "src/chrono_vehicle/utils/ChSteeringController.h",
+    "src/chrono_vehicle/utils/ChAdaptiveSpeedController.h",
+    "src/chrono_vehicle/driver/ChPathFollowerACCDriver.h",
+    "src/chrono_vehicle/driver/ChAIDriver.h",
+    "src/chrono_vehicle/driver/ChHumanDriver.h",
     "src/chrono/physics/ChLinkForce.h",
     "src/chrono/physics/ChLinkMotorLinearForce.h",
     "src/chrono/physics/ChLinkMotorLinearPosition.h",
@@ -390,6 +396,12 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChRigidTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/RigidTire.h",
+    "src/chrono/physics/ChLinkRevoluteTranslational.h",
+    "src/chrono/physics/ChLinkLockLinActuator.h",
+    "src/chrono/physics/ChLinkLockTrajectory.h",
+    "src/chrono/physics/ChLinkMotionImposed.h",
+    "src/chrono/physics/ChLinkLockPointSpline.h",
+    "src/chrono/physics/ChLinkLockPulley.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

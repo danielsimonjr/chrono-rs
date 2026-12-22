@@ -2760,6 +2760,73 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         universalReactions(handle) {
             return anchorReactions(wasm.universal_reactions, handle);
         },
+        // ChLinkRevoluteTranslational from world-space geometry. The pivot and
+        // the axis belong to A. The point, directionX and directionY belong to B.
+        // Omit distance to keep the initial separation along directionX.
+        addRevoluteTranslational(a, b, { pivot, axis, point, directionX, directionY, distance }) {
+            const given = distance !== undefined;
+            check(!given || Number.isFinite(distance));
+            check(wasm.revolute_translational_joint(id(a), id(b), given ? 1 : 0, given ? distance : 0,
+                ...vector(pivot), ...vector(axis), ...vector(point), ...vector(directionX),
+                ...vector(directionY)));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockLinActuator: the distance between a point on A and a point on B follows
+        // law(t) + offset metres. The law is {kind: "constant" | "ramp" | "sine", ...}.
+        // C++ defaults the offset to 0.1. Returns the joint handle.
+        addLinActuator(a, b, pointA, pointB, law, offset = 0.1) {
+            check(Number.isFinite(offset));
+            check(wasm.lin_actuator_joint(id(a), id(b), ...vector(pointA), ...vector(pointB),
+                ...modulationArguments(law), offset));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockTrajectory. localA is marker 1 in A's axes. The line runs between two
+        // points in B's axes, parameter s(t) = law(t), reduced modulo one when modulo is true.
+        addTrajectory(a, b, localA, line, law, modulo = false) {
+            check(line?.length === 2 && typeof modulo === "boolean");
+            check(wasm.trajectory_joint(id(a), id(b), ...vector(localA), ...vector(line[0]),
+                ...vector(line[1]), ...modulationArguments(law), modulo ? 1 : 0));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockPulley with the belt length held. Each shaft is a world point and a world axis
+        // (C++ shaft frame Z) on its body. The belt runs on the upper tangent of the two radii.
+        addPulley(a, b, { pointA, axisA, pointB, axisB, radiusA, radiusB }) {
+            check(Number.isFinite(radiusA) && Number.isFinite(radiusB));
+            check(wasm.pulley_joint(id(a), id(b), ...vector(pointA), ...vector(axisA),
+                ...vector(pointB), ...vector(axisB), radiusA, radiusB));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkMotionImposed. Each frame is a world pose {position, rotation: [w, x, y, z]} on its
+        // body. position and angles are three laws each (frame 2 axes, metres and radians), and
+        // sequence is "euler-zxz", "cardan-zxy", "cardan-zyx" or "cardan-xyz" (the C++ default).
+        addMotionImposed(a, b, frameA, frameB, position, angles, sequence = "cardan-xyz") {
+            const codes = { "euler-zxz": 0, "cardan-zxy": 1, "cardan-zyx": 2, "cardan-xyz": 3 };
+            check(position?.length === 3 && angles?.length === 3 && sequence in codes);
+            [...position, ...angles].forEach((law, slot) => check(wasm.motion_imposed_law(slot, ...modulationArguments(law))));
+            check(wasm.motion_imposed_joint(id(a), id(b), ...vector(frameA.position), ...frameA.rotation,
+                ...vector(frameB.position), ...frameB.rotation, codes[sequence]));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockPointSpline. point is marker 1 in world axes. The line runs between two
+        // points in B's axes. The tolerance is C++'s nearest-point tolerance (default 1e-6).
+        addPointSpline(a, b, point, line, tolerance = 1e-6) {
+            check(line?.length === 2 && Number.isFinite(tolerance));
+            check(wasm.point_spline_joint(id(a), id(b), ...vector(point), ...vector(line[0]),
+                ...vector(line[1]), tolerance));
+            return wasm.joint_count() - 1;
+        },
+        // Last step's multiplier of each row of a joint with its own rows,
+        // divided by the step (force per row, in the order of the C++ rows).
+        linkMultipliers(handle) {
+            const count = wasm.link_multipliers(index(handle, wasm.joint_count()));
+            check(count > 0);
+            return Array.from(geometryResult(wasm, count));
+        },
+        // World loads on A and B of a joint with its own rows. Each torque is
+        // about that body's anchor and centerTorque is about its mass center.
+        linkReactions(handle) {
+            return anchorReactions(wasm.link_reactions, handle);
+        },
         addRevolutePrismatic(a, b, point, slide, hinge) {
             check(wasm.compound_joint(2, id(a), id(b), ...vector(point), ...vector(slide), ...vector(hinge)));
         },
@@ -8743,6 +8810,106 @@ export async function createSeatLogger(source, dt = 0.001) {
     };
 }
 
+const FILTER_KINDS = {
+    integral: [0, "step", "ti"], derivative: [1, "step", "td"], pt1: [2, "step", "t1", "gain"],
+    pd1: [3, "step", "td1", "gain"], pdt1: [4, "step", "td1", "t1", "kp"],
+    lowpass: [5, "step", "poles", "fc"], highpass: [6, "step", "poles", "fc"],
+    wk: [7, "step"], wd: [8, "step"], wf: [9, "step"], absorbedPower: [10, "step"],
+    transition: [11, "step", "f4", "q4"], transitionF3: [12, "step", "f3", "f4", "q4"],
+    upwardStep: [13, "step", "f5", "f6", "q5", "q6"], shockHorizontal: [14],
+};
+const FILTER_DEFAULTS = { ti: 1, td: 1, t1: 1, gain: 1, td1: 1, kp: 1 };
+
+// ChFilters.h time-domain filters. `kind` names the class: integral, derivative,
+// pt1, pd1, pdt1, lowpass, highpass (ChButterworth*), wk, wd, wf (ISO 2631-1),
+// absorbedPower, transition, transitionF3, upwardStep (ISO 2631-1 stages) or
+// shockHorizontal (ISO 2631-5 Wxy at 160 Hz). Parameters follow the C++ Config
+// arguments by name; defaults are those of the C++ declarations.
+export async function createFilter(source, kind, parameters = {}) {
+    const spec = FILTER_KINDS[kind];
+    check(spec && parameters && typeof parameters === "object" && !Array.isArray(parameters));
+    check(Object.keys(parameters).every(k => spec.includes(k)));
+    const values = spec.slice(1).map(k => parameters[k] ?? FILTER_DEFAULTS[k]);
+    check(values.every(Number.isFinite));
+    const wasm = await instantiate(source);
+    check(wasm.filter_init && wasm.filter_init(spec[0], ...[...values, 0, 0, 0, 0, 0].slice(0, 5)));
+    return {
+        filter(u) {
+            check(Number.isFinite(u));
+            const y = wasm.filter_step(u);
+            check(!Number.isNaN(y));
+            return y;
+        },
+        reset() { check(wasm.filter_reset()); },
+    };
+}
+
+export async function createRunningAverage(source, span) {
+    check(Number.isInteger(span) && span > 0);
+    const wasm = await instantiate(source);
+    check(wasm.running_average_init && wasm.running_average_init(span));
+    return {
+        add(value) {
+            check(Number.isFinite(value));
+            return wasm.running_average_add(value);
+        },
+        stdDev: () => wasm.running_average_std(),
+        reset() { check(wasm.running_average_reset()); },
+    };
+}
+
+// ChMovingAverage: centered average over 2 * halfSpan + 1 points, shrinking at the ends.
+export async function movingAverage(source, data, halfSpan) {
+    check(Number.isInteger(halfSpan) && halfSpan >= 0 && data?.length > 0);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, Array.from(data));
+    return Array.from(geometryResult(wasm, wasm.moving_average_run(halfSpan)));
+}
+
+// ChISO2631_5_Wz on a 160 Hz series.
+export async function weightVertical(source, data) {
+    check(data?.length > 0);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, Array.from(data));
+    return Array.from(geometryResult(wasm, wasm.weight_vertical_run()));
+}
+
+// ChMotionFilterSecondOrder (order 2) and ChMotionFilterThirdOrder (order 3).
+export async function createMotionFilter(source, { order, vmax, amax, jmax = 1, step }) {
+    check(order === 2 || order === 3);
+    check([vmax, amax, jmax, step].every(Number.isFinite));
+    const wasm = await instantiate(source);
+    check(wasm.motion_filter_init && wasm.motion_filter_init(order, vmax, amax, jmax, step));
+    return {
+        filter(position, velocity = 0, acceleration = 0) {
+            check([position, velocity, acceleration].every(Number.isFinite));
+            const d = geometryResult(wasm, wasm.motion_filter_step(position, velocity, acceleration));
+            return { position: d[0], velocity: d[1], acceleration: d[2], jerk: d[3] };
+        },
+        reset() { check(wasm.motion_filter_reset()); },
+    };
+}
+
+// ChISO2631_Shock_SeatCushionLogger. Samples are seat accelerations in m/s^2.
+export async function createShockLogger(source, step = 0.001) {
+    check(Number.isFinite(step));
+    const wasm = await instantiate(source);
+    check(wasm.shock_init && wasm.shock_init(step));
+    return {
+        add(acceleration) { check(wasm.shock_add(...vector(acceleration))); },
+        reset() { check(wasm.shock_reset()); },
+        duration: () => wasm.shock_duration(),
+        se: () => wasm.shock_se(),
+        legacyAz: () => wasm.shock_legacy_az(),
+        weighted() {
+            const n = wasm.shock_weighted();
+            if (n === 0) return null;
+            const d = Array.from(geometryResult(wasm, n)), m = n / 3;
+            return [d.slice(0, m), d.slice(m, 2 * m), d.slice(2 * m)];
+        },
+    };
+}
+
 // Keep topology in its own instance so the solver can advance independently.
 // Returned arrays are copies of the reference mesh.
 export async function parseMesh(source, format, text, elements) {
@@ -13187,11 +13354,15 @@ export async function createLinkLimit(source) {
 // ChPathSteeringControllerPID on a Chrono 3-column or 9-column Bezier path.
 export async function createPathSteering(source, path, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options) &&
-        Object.keys(options).every(k => ["closed", "rear", "lookahead", "gains"].includes(k)));
-    const { closed = false, rear = false, lookahead = 5, gains = [0.5, 0, 0] } = options;
+        Object.keys(options).every(k => ["closed", "rear", "lookahead", "gains", "json"].includes(k)));
+    const { closed = false, rear = false, lookahead = 5, gains = [0.5, 0, 0], json } = options;
     check(typeof closed === "boolean" && typeof rear === "boolean" && Number.isFinite(lookahead));
-    const wasm = await geometryInput(source, path);
-    check(wasm.path_steering_init && wasm.path_steering_init(closed, rear, lookahead, ...vector(gains)));
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    // `json` is the text of a steering controller file: it replaces `gains` and `lookahead`.
+    const wasm = await geometryInput(source, json === undefined ? path : `${json}\0${path}`);
+    check(json === undefined
+        ? wasm.path_steering_init && wasm.path_steering_init(closed, rear, lookahead, ...vector(gains))
+        : wasm.path_steering_init_json && wasm.path_steering_init_json(closed, rear));
     const writePose = pose => writeVectors(wasm, wasm.mesh_values, packArmPose(pose));
     return {
         trackedSegment() {
@@ -13208,6 +13379,78 @@ export async function createPathSteering(source, path, options = {}) {
             check(Number.isFinite(dt) && dt > 0);
             writePose(pose);
             const out = geometryResult(wasm, wasm.path_steering_advance(dt));
+            return {
+                sentinel: Array.from(out.slice(0, 3)), target: Array.from(out.slice(3, 6)),
+                error: out[6], raw: out[7], steering: out[8],
+            };
+        },
+    };
+}
+
+// The other four path steering controllers of ChSteeringController.cpp.
+// `type` is "xt", "sr", "stanley" or "pp". A `json` text gives the controller
+// its file description; the numeric options then supply the vehicle limits.
+const PATH_CONTROLLER_TYPES = {
+    xt: { kind: 1, keys: ["gains", "maxWheelAngle"], defaults: { gains: [0.4, 1, 1, 1], maxWheelAngle: 0 } },
+    sr: { kind: 2, keys: ["gains", "previewTime", "maxWheelAngle", "axleSpace"],
+        defaults: { gains: [0.1, 0], previewTime: 0.5, maxWheelAngle: 0.5, axleSpace: 2.5 } },
+    stanley: { kind: 3, keys: ["gains", "deadZone", "maxWheelAngle"],
+        defaults: { gains: [0, 0, 0], deadZone: 0, maxWheelAngle: 0.5 } },
+    pp: { kind: 4, keys: ["gain", "startSpeed", "maxWheelAngle", "wheelBase"],
+        defaults: { gain: 0, startSpeed: 2, maxWheelAngle: 0.5, wheelBase: 2 } },
+};
+
+const fixed = (values, n) => {
+    check(values?.length === n);
+    const result = Array.from(values);
+    check(result.every(Number.isFinite));
+    return result;
+};
+
+function pathControllerParameters(options) {
+    check(options && typeof options === "object" && !Array.isArray(options));
+    const spec = PATH_CONTROLLER_TYPES[options.type];
+    check(spec && Object.keys(options).every(k => ["type", "json", "closed", "rear", "lookahead", ...spec.keys].includes(k)));
+    const { closed = false, rear = false, lookahead = 5, json } = options;
+    check(typeof closed === "boolean" && typeof rear === "boolean" && Number.isFinite(lookahead));
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const v = { ...spec.defaults, ...Object.fromEntries(spec.keys.filter(k => k in options).map(k => [k, options[k]])) };
+    const numbers = {
+        xt: () => [...fixed(v.gains, 4), v.maxWheelAngle],
+        sr: () => [...fixed(v.gains, 2), v.previewTime, v.maxWheelAngle, v.axleSpace],
+        stanley: () => [...fixed(v.gains, 3), v.deadZone, v.maxWheelAngle],
+        pp: () => [v.gain, v.startSpeed, v.maxWheelAngle, v.wheelBase],
+    }[options.type]();
+    const values = [lookahead, ...numbers, 0].slice(0, 6);
+    check(values.every(Number.isFinite));
+    return { spec, closed, rear, json, values };
+}
+
+function initPathController(wasm, text, options) {
+    const { spec, closed, rear, json, values } = pathControllerParameters(options);
+    writeVectors(wasm, wasm.mesh_values, values);
+    check(wasm.path_controller_init(spec.kind, closed, rear, json !== undefined));
+}
+
+export async function createPathController(source, path, options) {
+    const { json } = options ?? {};
+    const wasm = await geometryInput(source, json === undefined ? path : `${json}\0${path}`);
+    initPathController(wasm, path, options);
+    return {
+        trackedSegment() {
+            const index = wasm.path_controller_segment();
+            check(index >= 0);
+            return index;
+        },
+        reset(frame) {
+            writeVectors(wasm, wasm.mesh_values, packArmPose(frame));
+            check(wasm.path_controller_reset());
+        },
+        // `frame.velocity` is the world velocity of the reference origin.
+        advance(frame, time, dt) {
+            check(Number.isFinite(time) && Number.isFinite(dt) && dt > 0);
+            writeVectors(wasm, wasm.mesh_values, packArmPose(frame), vector(frame.velocity));
+            const out = geometryResult(wasm, wasm.path_controller_advance(time, dt));
             return {
                 sentinel: Array.from(out.slice(0, 3)), target: Array.from(out.slice(3, 6)),
                 error: out[6], raw: out[7], steering: out[8],
@@ -16858,13 +17101,18 @@ export async function createRosVehicle(source, {
 export async function createClosedLoopDriver(source, path, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options) &&
         Object.keys(options).every(k => ["closed", "rear", "lookahead", "steeringGains",
-            "speedGains", "targetSpeed", "hold", "ramp"].includes(k)));
+            "speedGains", "targetSpeed", "hold", "ramp", "controller"].includes(k)));
     const { closed = false, rear = false, lookahead = 5, targetSpeed,
-        steeringGains = [0.5, 0, 0], speedGains = [0.4, 0, 0], hold = 0, ramp = 0 } = options;
+        steeringGains = [0.5, 0, 0], speedGains = [0.4, 0, 0], hold = 0, ramp = 0, controller } = options;
     check(typeof closed === "boolean" && typeof rear === "boolean");
     check([lookahead, targetSpeed, hold, ramp].every(Number.isFinite));
-    const wasm = await geometryInput(source, path);
-    check(wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains)));
+    const wasm = await geometryInput(source, controller?.json === undefined ? path : `${controller.json}\0${path}`);
+    if (controller === undefined) {
+        check(wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains)));
+    } else {
+        // An XT, SR, Stanley or pure-pursuit controller replaces the PID steering.
+        initPathController(wasm, path, { closed, rear, lookahead, ...controller });
+    }
     check(wasm.closed_loop_init(targetSpeed, ...vector(speedGains), hold, ramp));
     function referencePose(frame) {
         check(frame && typeof frame === "object" && !("rotation" in frame && "orientation" in frame));
@@ -16893,6 +17141,150 @@ export async function createClosedLoopDriver(source, path, options = {}) {
                 },
             };
         },
+    };
+}
+
+function drivingFrame(frame) {
+    check(frame && typeof frame === "object" && !("rotation" in frame && "orientation" in frame));
+    const q = vehicleRotation(frame.orientation ?? frame.rotation);
+    check(Math.abs(Math.hypot(...q) - 1) <= 1e-9);
+    return [...vector(frame.position), ...q];
+}
+
+function drivingResult(d) {
+    return {
+        inputs: { steering: d[0], throttle: d[1], brake: d[2] }, forwardSpeed: d[3],
+        tracking: d.length === 4 ? null : {
+            sentinel: d.slice(4, 7), target: d.slice(7, 10), error: d[10], raw: d[11], steering: d[12],
+        },
+    };
+}
+
+// ChAdaptiveSpeedController: PID on the speed that the distance to the vehicle ahead allows.
+// `json` is the text of a speed-controller file; otherwise `gains` are [Kp, Ki, Kd].
+// `advance` returns the unclamped output (-1 below the minimum distance) and the forward speed.
+export async function createAdaptiveSpeedController(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["gains", "json"].includes(k)));
+    const { gains = [0, 0, 0], json } = options;
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
+    check(wasm.adaptive_speed_init && wasm.adaptive_speed_init(...vector(gains), json !== undefined));
+    return {
+        reset(frame) {
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            check(wasm.adaptive_speed_reset());
+        },
+        advance(frame, { targetSpeed, followingTime, minDistance, distance }, dt) {
+            check([targetSpeed, followingTime, minDistance, distance, dt].every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            const n = wasm.adaptive_speed_advance(targetSpeed, followingTime, minDistance, distance, dt);
+            check(n === 2);
+            const [output, speed] = geometryResult(wasm, n);
+            return { output, speed };
+        },
+    };
+}
+
+// ChPathFollowerACCDriver: PID path steering plus cruise control that keeps a
+// time gap. Distances are in metres, the time gap in seconds.
+export async function createAccDriver(source, path, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["closed", "rear", "lookahead", "steeringGains", "steeringJson", "speedGains",
+            "targetSpeed", "followingTime", "minDistance", "distance"].includes(k)));
+    const { closed = false, rear = false, lookahead = 5, steeringGains = [0.5, 0, 0], steeringJson, speedGains = [0.4, 0, 0],
+        targetSpeed, followingTime, minDistance, distance } = options;
+    check(typeof closed === "boolean" && typeof rear === "boolean");
+    check([lookahead, targetSpeed, followingTime, minDistance, distance].every(Number.isFinite));
+    check(steeringJson === undefined || (typeof steeringJson === "string" && steeringJson.length > 0 && !steeringJson.includes("\0")));
+    // `steeringJson` is the text of a PID steering file: it replaces `steeringGains` and `lookahead`.
+    const wasm = await geometryInput(source, steeringJson === undefined ? path : `${steeringJson}\0${path}`);
+    check(steeringJson === undefined
+        ? wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains))
+        : wasm.path_steering_init_json(closed, rear));
+    check(wasm.acc_driver_init && wasm.acc_driver_init(targetSpeed, followingTime, minDistance, distance, ...vector(speedGains)));
+    let current = { targetSpeed, followingTime, minDistance, distance };
+    return {
+        // A value that is left out keeps its current value.
+        set({ targetSpeed: t = current.targetSpeed, followingTime: g = current.followingTime,
+            minDistance: m = current.minDistance, distance: d = current.distance }) {
+            check([t, g, m, d].every(Number.isFinite) && wasm.acc_driver_set(t, g, m, d));
+            current = { targetSpeed: t, followingTime: g, minDistance: m, distance: d };
+        },
+        reset(frame) {
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            check(wasm.acc_driver_reset());
+        },
+        advance(frame, time, dt) {
+            check(Number.isFinite(time) && Number.isFinite(dt));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            return drivingResult(Array.from(geometryResult(wasm, wasm.acc_driver_advance(time, dt))));
+        },
+    };
+}
+
+// ChAIDriver: pedals follow a commanded longitudinal acceleration. The caller
+// supplies the steering that CalculateSteering would return.
+// `gains` are [Kp, Ki, Kd]. `{ json }` reads the text of an AIDriver file instead (gains,
+// throttle threshold and steering map); `synchronize` then takes the steering from the map when
+// its last argument is left out.
+export async function createAiDriver(source, gains = [0, 0, 0]) {
+    const json = gains?.json;
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
+    if (json === undefined) {
+        check(wasm.ai_driver_init && wasm.ai_driver_init(...vector(gains)));
+    } else {
+        check(wasm.ai_driver_init_json && wasm.ai_driver_init_json());
+    }
+    return {
+        synchronize(time, longAcc, frontAngle, rearAngle, steering) {
+            if (steering === undefined) {
+                check(json !== undefined && [time, longAcc, frontAngle, rearAngle].every(Number.isFinite));
+                check(wasm.ai_driver_synchronize_mapped(time, longAcc, frontAngle, rearAngle));
+                return;
+            }
+            check([time, longAcc, frontAngle, rearAngle, steering].every(Number.isFinite));
+            check(wasm.ai_driver_synchronize(time, longAcc, frontAngle, rearAngle, steering));
+        },
+        // Replace the speed PID gains [Kp, Ki, Kd] and the throttle threshold (SetThresholdThrottle).
+        configure(newGains, threshold) {
+            check(Number.isFinite(threshold) && wasm.ai_driver_configure(...vector(newGains), threshold));
+        },
+        reset() { check(wasm.ai_driver_reset()); },
+        advance(frame, dt) {
+            check(Number.isFinite(dt));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            const d = geometryResult(wasm, wasm.ai_driver_advance(dt));
+            return { inputs: { steering: d[0], throttle: d[1], brake: d[2] }, targetSpeed: d[3] };
+        },
+    };
+}
+
+// ChHumanDriver. `json` is an optional HumanController.json text. The chassis
+// frame has no velocity; pass the speed and the world acceleration instead.
+export async function createHumanDriver(source, path, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["closed", "json", "roadWidth", "maxWheelAngle", "axleSpace"].includes(k)));
+    const { closed = false, json, roadWidth = 5, maxWheelAngle, axleSpace = 2.5 } = options;
+    check(typeof closed === "boolean" && [roadWidth, maxWheelAngle, axleSpace].every(Number.isFinite));
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = await geometryInput(source, json === undefined ? path : `${json}\0${path}`);
+    check(wasm.human_driver_init && wasm.human_driver_init(closed, json !== undefined, roadWidth, maxWheelAngle, axleSpace));
+    const set = (which, a, b = 0, c = 0) => check([a, b, c].every(Number.isFinite) && wasm.human_driver_set(which, a, b, c));
+    return {
+        setPreviewTime: t => set(0, t),
+        setLateralGains: (klat, kug) => set(1, klat, kug),
+        setLongitudinalGains: (klong, kplus, kminus) => set(2, klong, kplus, kminus),
+        setSpeedRange: (u0, umax) => set(3, u0, umax),
+        advance(frame, speed, acceleration, dt) {
+            check(Number.isFinite(speed) && Number.isFinite(dt));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame));
+            const d = Array.from(geometryResult(wasm, wasm.human_driver_advance(speed, ...vector(acceleration), dt)));
+            return { inputs: { steering: d[0], throttle: d[1], brake: d[2] }, sentinel: d.slice(3, 6), target: d.slice(6, 9) };
+        },
+        statistics: () => Object.fromEntries(["distance", "averageSpeed", "maxSpeed", "minSpeed", "maxLateralAcceleration",
+            "minLateralAcceleration"].map((name, i) => [name, wasm.human_driver_statistic(i)])),
     };
 }
 

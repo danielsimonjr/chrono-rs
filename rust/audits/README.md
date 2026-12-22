@@ -94,13 +94,19 @@ test evidence can still have an implementation.
 | [ChLinkForce.h](ChLinkForce.h.tsv) | 24 | 1 | 10 | 9 |
 | [ChLinkLimit.h](ChLinkLimit.h.tsv) | 40 | 2 | 12 | 3 |
 | [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 110 | 115 | 110 |
+| [ChLinkLockLinActuator.h](ChLinkLockLinActuator.h.tsv) | 12 | 5 | 5 | 5 |
+| [ChLinkLockPointSpline.h](ChLinkLockPointSpline.h.tsv) | 10 | 4 | 4 | 4 |
+| [ChLinkLockPulley.h](ChLinkLockPulley.h.tsv) | 34 | 24 | 24 | 24 |
+| [ChLinkLockTrajectory.h](ChLinkLockTrajectory.h.tsv) | 13 | 5 | 5 | 5 |
 | [ChLinkMarkers.h](ChLinkMarkers.h.tsv) | 32 | 25 | 25 | 25 |
 | [ChLinkMate.h](ChLinkMate.h.tsv) | 12 | 7 | 7 | 7 |
+| [ChLinkMotionImposed.h](ChLinkMotionImposed.h.tsv) | 15 | 8 | 8 | 8 |
 | [ChLinkMotorLinearForce.h](ChLinkMotorLinearForce.h.tsv) | 12 | 4 | 6 | 4 |
 | [ChLinkMotorLinearPosition.h](ChLinkMotorLinearPosition.h.tsv) | 14 | 6 | 7 | 6 |
 | [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 15 | 15 | 15 |
 | [ChLinkRevolute.h](ChLinkRevolute.h.tsv) | 24 | 6 | 11 | 7 |
+| [ChLinkRevoluteTranslational.h](ChLinkRevoluteTranslational.h.tsv) | 33 | 18 | 18 | 18 |
 | [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 51 | 51 | 51 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 12 | 16 | 11 |
@@ -146,6 +152,7 @@ test evidence can still have an implementation.
 | [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 7 | 7 | 7 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 6 | 6 |
+| [ChFilters.h](ChFilters.h.tsv) | 136 | 8 | 1 | 8 |
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 |
 | [ChIrrNodeShape.h](ChIrrNodeShape.h.tsv) | 5 | 3 | 3 | 3 |
@@ -163,6 +170,9 @@ test evidence can still have an implementation.
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 0 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
+| [ChAIDriver.h](ChAIDriver.h.tsv) | 8 | 1 | 1 | 0 |
+| [ChHumanDriver.h](ChHumanDriver.h.tsv) | 18 | 1 | 1 | 1 |
+| [ChPathFollowerACCDriver.h](ChPathFollowerACCDriver.h.tsv) | 13 | 2 | 4 | 2 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [ChAutomaticTransmissionSimpleMap.h](ChAutomaticTransmissionSimpleMap.h.tsv) | 15 | 9 | 9 | 9 |
 | [ChEngineSimple.h](ChEngineSimple.h.tsv) | 12 | 4 | 4 | 4 |
@@ -193,6 +203,8 @@ test evidence can still have an implementation.
 | [ChSingleTrackWheel.h](ChSingleTrackWheel.h.tsv) | 7 | 5 | 5 | 5 |
 | [DoubleTrackWheel.h](DoubleTrackWheel.h.tsv) | 11 | 2 | 2 | 2 |
 | [SingleTrackWheel.h](SingleTrackWheel.h.tsv) | 10 | 2 | 2 | 2 |
+| [ChAdaptiveSpeedController.h](ChAdaptiveSpeedController.h.tsv) | 12 | 5 | 5 | 5 |
+| [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 10 | 7 | 8 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
 | [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 2 | 2 | 2 |
 | [ChPac89Tire.h](ChPac89Tire.h.tsv) | 18 | 1 | 1 | 1 |
@@ -202,7 +214,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4898 | 1257 | 1321 | 1263 |
+| **All reviewed declarations** | 5250 | 1348 | 1404 | 1351 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

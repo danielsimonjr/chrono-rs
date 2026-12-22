@@ -2281,6 +2281,99 @@ follow the double lane change example. On a coupled shaft system,
 `shaftBodyState` distinguishes the Chrono reaction sign from the load
 applied to the body.
 
+### Time-domain filters and seat loggers
+
+These functions port `ChFilters.h`. Each filter works on one sample at a
+time and keeps its own history. A nonfinite input raises a `RangeError`
+and leaves the history unchanged.
+
+- `createFilter(source, kind, parameters)` builds one filter. The kinds are
+  `integral`, `derivative`, `pt1`, `pd1`, `pdt1`, `lowpass`, `highpass`,
+  `wk`, `wd`, `wf`, `absorbedPower`, `transition`, `transitionF3`,
+  `upwardStep` and `shockHorizontal`. The parameter names follow the C++
+  arguments (`step`, `ti`, `td`, `t1`, `gain`, `poles`, `fc`, `f3`, `f4`,
+  `q4`). Call `filter(u)` and `reset()`.
+- `createRunningAverage(source, span)` returns the mean of the last `span`
+  samples. `stdDev()` uses the stored samples only. `reset()` clears them.
+- `movingAverage(source, data, halfSpan)` smooths an array over
+  `2 * halfSpan + 1` points. The window shrinks at both ends.
+- `weightVertical(source, data)` applies the ISO 2631-5 vertical shock
+  weighting to a series sampled at 160 Hz.
+- `createMotionFilter(source, {order, vmax, amax, jmax, step})` limits the
+  velocity, acceleration and, for order 3, jerk of a set point.
+  `filter(position, velocity, acceleration)` returns the filtered state.
+- `createShockLogger(source, step)` collects seat accelerations.
+  `se()` gives the equivalent static spine stress and `legacyAz()` the
+  legacy vertical limit. `createSeatLogger` reports the ISO 2631-1 metrics.
+
+In Rust, use the `filters`, `shock` and `vibration` modules. The C++
+classes divide 0 by 0 for the crest factor and severity when the start ramp
+holds the input at zero. The Rust logger returns 0 in that case.
+
+### Steering controllers, speed controller and drivers
+
+These functions port `ChSteeringController.h`, `ChAdaptiveSpeedController.h`,
+`ChPathFollowerACCDriver.h`, `ChAIDriver.h` and `ChHumanDriver.h`. A frame
+has a position, a rotation and, where the controller needs it, a velocity in
+world axes. Lengths are in metres, speeds in m/s, angles in radians and times
+in seconds. A nonfinite input or a nonpositive step raises a `RangeError` and
+leaves the state unchanged. The Rust types return `None` or `false` in the same
+cases.
+
+- `createPathController(source, path, {type, ...})` builds the XT, SR,
+  Stanley or pure-pursuit controller (`type` is `xt`, `sr`, `stanley` or
+  `pp`). Call `reset(frame)` and `advance(frame, time, dt)`. The result has the
+  sentinel and target points, the error, the raw output and the clipped
+  steering. The options are `closed`, `rear`, `lookahead` and the gains and
+  limits of the type. In Rust, use `PathSteeringXt`, `PathSteeringSr`,
+  `PathSteeringStanley` and `PathSteeringPp` in `controller`.
+- `createAdaptiveSpeedController(source, {gains})` keeps a time gap to the
+  vehicle ahead. `advance(frame, {targetSpeed, followingTime, minDistance,
+  distance}, dt)` returns the unclamped output and the forward speed.
+- `createAccDriver(source, path, options)` joins the PID path steering and the
+  adaptive speed controller. `set({...})` changes the target speed, the time
+  gap, the minimum distance and the distance to the vehicle ahead.
+- `createClosedLoopDriver(source, path, {controller: {type, ...}})` uses
+  one of the four controllers above in place of the PID steering.
+- `createAiDriver(source, gains)` gives pedals from a commanded acceleration.
+  `synchronize(time, longAcc, frontAngle, rearAngle, steering)` takes the
+  steering from the caller. `configure(gains, threshold)` sets the speed PID.
+- `createHumanDriver(source, path, options)` steers and sets the speed from
+  a preview of the path and the road borders. `statistics()` returns the
+  distance, the average, maximum and minimum speed and the extreme lateral
+  accelerations. `advance(frame, speed, acceleration, dt)` takes the lateral
+  acceleration in chassis axes.
+
+Each constructor reads the JSON file of its C++ file constructor when you
+give the text as `json`: the steering controllers (`createPathController`,
+`createPathSteering`), the speed controller, the AI driver and the human
+driver. `createAccDriver` takes the text of the steering file as
+`steeringJson` and the gains of the speed file as numbers.
+
+The documented behaviour replaces these defects of the C++ classes. Each
+has an analytic test, and `rust/tests/control_defects.rs` reproduces each one
+through the compiled class (generator `src/tests/rust/control-defects.sh`, replays `rust/tests/control_defects.rs` and `rust/tests/control_defects.mjs`).
+
+- The pure-pursuit controller never tracks its target, and its angle is the
+  area of a cross product. The port tracks the target and uses the signed angle.
+- The SR reset clears the gains. The port keeps them.
+- A closed SR path that holds no projection of the sentinel loops for ever.
+  The port stops after one lap.
+- The XT heading error tests the length of a normalised velocity against
+  1 m/s. The port tests the horizontal speed.
+- The Stanley 30 s timer clears the last error but not the integral. The port
+  clears both.
+- The adaptive speed controller scales the distance in a way that contradicts
+  its comment, and it divides by a time gap of zero. The port follows the
+  comment and rejects a time gap that is not positive.
+- The longitudinal search of the human driver does not end on some closed
+  courses. The port stops after one pass over the path points.
+
+`ChPathFollowerDriverSR` passes its arguments to the wrong parameters of the SR
+controller, and `ChPathFollowerDriverPP` builds the defective pure-pursuit
+controller. The replay uses `ChClosedLoopDriver` with the intended controller.
+The port has no data collection, no POV-Ray path export and no file output.
+
 ### Assembly and attached mesh data
 
 Use `await createDescriptor(module)` or `SystemDescriptor::default()`
@@ -7929,6 +8022,68 @@ Speed, torque and angle motors already exist as `Drive::rotation`,
 `setBodyMeshForces(id, forces, indices)` replaces the force set. The
 [mesh replay](tests/body_mesh_load.rs) covers 24 steps with a changing set.
 These loads use checkpoint section `LL01`.
+
+### Linear actuator
+
+`world.addLinActuator(a, b, pointA, pointB, law, offset)` follows `ChLinkLockLinActuator`. Marker 1 is
+a point of body A and marker 2 a point of body B. The distance between the markers follows
+`law(t) + offset` metres, where the law is `{kind: "constant" | "ramp" | "sine", ...}` and `t`
+is the time at the start of the step. The default C++ offset is 0.1 m. The row is a rod
+whose end speed is `law'(t)`. Only C/dt is clamped at the recovery speed. In Rust, use
+`Joint::lin_actuator`. `world.linkMultipliers` and `world.linkReactions` return the multiplier
+and the world loads, as for the revolute-translational joint. The [replay](tests/joint_lin_actuator.rs)
+covers three scenes. C++ refuses a checkpoint of this link; Rust restarts exactly because
+the marker orientation does not enter the row.
+
+### Trajectory and point-on-spline links
+
+`world.addTrajectory(a, b, localA, line, law, modulo)` follows `ChLinkLockTrajectory`. Marker 1 is a point of
+body A in A's axes. Marker 2 is body B's frame. `line` is two points in B's axes (`ChLineSegment`), and `law`
+gives the parameter `s(t)`. C++ does not clamp `s`. With `modulo` it reduces `s` by one with `fmod`
+first. The rate of the line point is the central difference of C++ over 2e-4 s. In Rust, use `Joint::trajectory`.
+`world.addPointSpline(a, b, point, line, tolerance)` follows `ChLinkLockPointSpline`. Marker 1 is a world
+point on A. Marker 2 sits on the nearest point of the line, with X along the finite-difference tangent,
+and two rows hold marker 1 on the line (`Joint::point_spline`). The nearest-point search, the tangent
+and the axis choice copy `ChLine` and `ChVector3::GetDirectionAxesAsX`. Only a segment line is stored:
+`Joint` is `Copy`, so Bezier and path lines need a separate table (open). The
+[replay](tests/joint_marker_lines.rs) covers six scenes and the multipliers and loads of both links.
+
+### Imposed motion link
+
+`world.addMotionImposed(a, b, frameA, frameB, position, angles, sequence)` follows `ChLinkMotionImposed`. Each frame
+is a world pose `{position, rotation}` on its body. A moving frame M rides on frame B with the position laws
+`position` (three of constant, ramp or sine, metres in frame B axes) and the angle laws `angles` (radians, in the
+sequence `"cardan-xyz"` (the C++ default), `"cardan-zxy"`, `"cardan-zyx"` or `"euler-zxz"`). Six rows hold frame A on
+M: three position rows and three rows on the vector part of the relative quaternion, with the C++ Jacobians. The
+laws and their rates are taken at the start time of the step, as C++ does (`Joint::motion_imposed`). The position
+and rotation functions of the C++ link are open types, so only the scalar-law forms are exposed. The
+[replay](tests/joint_motion_imposed.rs) uses the shared helper `tests/common/link_replay.rs`.
+
+### Pulley link
+
+`world.addPulley(a, b, {pointA, axisA, pointB, axisB, radiusA, radiusB})` follows `ChLinkLockPulley` for an
+open belt. Each shaft is a world point and axis. The row sets the speeds of the two upper belt tangent points
+along the belt equal, and it places the tangent points again from the body poses at every step. C++ never
+holds the belt length: `ChLinkLockLock::UpdateTime` resets `deltaC.pos` to zero after `ChLinkLockPulley::Update`
+sets it, so the compiled link pulls the tangent points together at the recovery speed. The Rust link holds the
+length, as documented. The [replay](tests/joint_lock_pulley.rs) compares it with a C++ link that restores
+the length in `UpdateTime`. A step fails when the shafts are closer than the radius difference. The enforce-phase
+option is not supported (`Joint::pulley`).
+
+### Revolute-translational joint
+
+`world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`
+follows `ChLinkRevoluteTranslational`. The pivot and the axis belong to body A. The point and the two
+guide directions belong to body B. Four rows keep the guide directions perpendicular to the axis, the
+point in the plane of the pivot, and the connector at `distance` metres. Omit `distance` to keep the
+initial separation. In Rust, use `Joint::revolute_translational` (one frame) or
+`Joint::revolute_translational_at` (world points and directions).
+Each row clamps C/dt at the system recovery speed, 0.6 m/s unless set.
+C++ returns zero from `GetReaction1` and `GetReaction2`, because the
+reaction code is a TODO. `world.linkMultipliers(joint)` returns the four multipliers, divided by the
+step, and `world.linkReactions(joint)` returns the real world wrench on each body. The
+[replay](tests/joint_revolute_translational.rs) compares the multipliers with C++ in three scenes and checks the
+wrench against the momentum change.
 
 ### Section loads and display geometry
 
