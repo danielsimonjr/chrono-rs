@@ -131,6 +131,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     [b, ...rest].every(number)), "Invalid terrain type row");
             continue;
         }
+        if (name === "wheel-test-rig") {
+            // I (setup), S (step) and F (function) rows of numbers; -1e300 marks a missing motor.
+            const [kind, ...numbers] = fields;
+            assert.ok(/^[ISF]$/.test(kind) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid wheel test rig row");
+            continue;
+        }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
             // and the A rows hold actuation names, the empty name included.

@@ -711,3 +711,244 @@ pub extern "C" fn carrier_advance(participant: u32, dt: f64) -> usize {
             .map_or(0, carrier_output)
     })
 }
+
+// ChWheelTestRig logic (crate::wheel::WheelTestRig): one rig per instance.
+thread_local! {
+    static TEST_RIG: RefCell<Option<crate::wheel::WheelTestRig>> = const { RefCell::new(None) };
+}
+
+fn with_test_rig<T>(f: impl FnOnce(&mut crate::wheel::WheelTestRig) -> Option<T>) -> Option<T> {
+    TEST_RIG.with_borrow_mut(|r| r.as_mut().and_then(f))
+}
+
+/// A new ChWheelTestRig with gravity (m/s^2; NaN keeps the default of
+/// `compiled_quirks`), normal load (N), camber (rad), step (s), time delay
+/// (s), settling time (s, negative for the default) and the terrain
+/// (`terrain` 0 SCM, 1 RIGID, 2 CRG, 3 GRANULAR, 4 CRM, 5 NONE) with its
+/// patch size (m). Returns false, keeping the previous rig, for invalid input.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn wheel_test_rig_new(
+    compiled_quirks: bool,
+    gravity: f64,
+    normal_load: f64,
+    camber: f64,
+    step: f64,
+    time_delay: f64,
+    settling: f64,
+    terrain: u32,
+    length: f64,
+    width: f64,
+    depth: f64,
+) -> bool {
+    use crate::wheel::{TerrainPatchSize, WheelRigTerrain as T, WheelTestRig};
+    let kinds = [T::Scm, T::Rigid, T::Crg, T::Granular, T::Crm, T::None];
+    let Some(&kind) = kinds.get(terrain as usize) else {
+        return false;
+    };
+    let mut rig = WheelTestRig::new(compiled_quirks);
+    if !gravity.is_nan() {
+        rig.gravity = gravity;
+    }
+    let finite = [rig.gravity, normal_load, camber]
+        .iter()
+        .all(|v| v.is_finite());
+    if !finite || !(step.is_finite() && step > 0.) {
+        return false;
+    }
+    (rig.normal_load, rig.camber, rig.step_size) = (normal_load, camber, step);
+    let size = TerrainPatchSize {
+        length,
+        width,
+        depth,
+    };
+    if !rig.set_time_delay(time_delay)
+        || !rig.set_settling_time(settling)
+        || !rig.set_terrain(kind, size)
+    {
+        return false;
+    }
+    TEST_RIG.set(Some(rig));
+    true
+}
+
+/// A motion function of the rig: `which` 0 carrier speed, 1 wheel speed, 2
+/// slip angle; `kind` 0 constant `a`, 1 ChFunctionSine (amplitude `a`,
+/// frequency `b` in Hz, phase `c` in rad), 2 constant longitudinal slip `a`
+/// at base speed `b` (`which` ignored). Returns false, unchanged, for an
+/// invalid selector or value.
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_function(which: u32, kind: u32, a: f64, b: f64, c: f64) -> bool {
+    use crate::wheel::RigFunction;
+    use std::rc::Rc;
+    if ![a, b, c].iter().all(|v| v.is_finite()) || which > 2 {
+        return false;
+    }
+    let f: RigFunction = match kind {
+        0 => Rc::new(move |_: f64| a),
+        1 => Rc::new(move |t: f64| crate::functions::sine(t, a, b, c, 0.)[0]),
+        2 => {
+            return with_test_rig(|r| r.set_constant_longitudinal_slip(a, b).then_some(()))
+                .is_some()
+        }
+        _ => return false,
+    };
+    with_test_rig(|r| {
+        match which {
+            0 => r.set_long_speed_function(f),
+            1 => r.set_ang_speed_function(f),
+            _ => r.set_slip_angle_function(f),
+        }
+        Some(())
+    })
+    .is_some()
+}
+
+/// `CreateMechanism` sizes for a wheel of `wheel_mass` (kg) and radius (m)
+/// in an assembly of `assembly_mass` (kg): DATA receives the carrier, chassis
+/// and total mass (kg), the inertia (kg m^2), 1 if the load applies, the slip
+/// body and wheel positions (m) and the wheel rotation (w, x, y, z). Returns
+/// 15, or 0 without a rig.
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_mechanism(
+    wheel_mass: f64,
+    assembly_mass: f64,
+    radius: f64,
+) -> usize {
+    let Some(m) = with_test_rig(|r| Some(r.mechanism(wheel_mass, assembly_mass, radius))) else {
+        return 0;
+    };
+    let (s, w, q) = (m.slip_pos, m.wheel_pos, m.wheel_rot);
+    set_data(&[
+        m.carrier_mass,
+        m.chassis_mass,
+        m.total_mass,
+        m.inertia,
+        f64::from(u8::from(m.load_applied)),
+        s.x,
+        s.y,
+        s.z,
+        w.x,
+        w.y,
+        w.z,
+        q.w,
+        q.x,
+        q.y,
+        q.z,
+    ])
+}
+
+fn set_data(values: &[f64]) -> usize {
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend_from_slice(values);
+        out.len()
+    })
+}
+
+/// `Initialize(mode, drop_speed)` with the hub at (x, y, z) m and the wheel
+/// radius (m); `mode` 0 SUSPEND, 1 DROP, 2 TEST. False, unchanged, for an
+/// invalid input or a second call.
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_initialize(
+    mode: u32,
+    drop_speed: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    radius: f64,
+) -> bool {
+    use crate::wheel::WheelRigMode as M;
+    let Some(&mode) = [M::Suspend, M::Drop, M::Test].get(mode as usize) else {
+        return false;
+    };
+    with_test_rig(|r| {
+        r.initialize(mode, drop_speed, Vec3::new(x, y, z), radius)
+            .then_some(())
+    })
+    .is_some()
+}
+
+/// The phase logic of `Advance` at `time` (s) with the hub height `hub_z`
+/// (m): bit 0 the drop ended, bit 1 measurements started; -1 for an invalid
+/// input or an uninitialized rig, unchanged.
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_advance(time: f64, hub_z: f64) -> i32 {
+    with_test_rig(|r| r.advance(time, hub_z)).map_or(-1, |e| {
+        i32::from(e.drop_done) | (i32::from(e.output_enabled) << 1)
+    })
+}
+
+/// State at `time` (s) in DATA: output enabled, time delay, drop active,
+/// settling time, terrain height and offset, total mass, patch center X, then
+/// the carrier, wheel, slip angle and drop motor functions (NaN without the
+/// motor). Returns 12, or 0 without a rig.
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_state(time: f64) -> usize {
+    let Some(v) = with_test_rig(|r| {
+        let (h, off) = r.terrain_location();
+        let b = |x: bool| f64::from(u8::from(x));
+        Some([
+            b(r.output_enabled()),
+            r.time_delay(),
+            b(r.drop_active()),
+            r.settling_time(),
+            h,
+            off,
+            r.mass(),
+            r.patch_center_x(),
+            r.carrier_speed(time).unwrap_or(f64::NAN),
+            r.wheel_speed(time).unwrap_or(f64::NAN),
+            r.slip_angle_motion(time),
+            r.drop_motor_speed(time).unwrap_or(f64::NAN),
+        ])
+    }) else {
+        return 0;
+    };
+    set_data(&v)
+}
+
+/// `GetOutputChannels` and `PatchEndReached` from 24 doubles in INPUT: hub
+/// position, quaternion (w, x, y, z), velocity and local angular velocity,
+/// wheel force and moment, carrier motor force and wheel motor load (NaN
+/// without the motor), carrier position and speed, and the steering actuator
+/// coordinate (NaN without one). DATA receives the 21 channel values and the
+/// patch end flag. Returns 22, or 0 for another input length or no rig.
+#[no_mangle]
+pub extern "C" fn wheel_test_rig_channels() -> usize {
+    use crate::wheel::{HubState, RigOutputs};
+    let v: Vec<f64> = INPUT.with_borrow(|b| {
+        b.as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| f64::from_le_bytes(*c))
+            .collect()
+    });
+    let Ok(v) = <[f64; 24]>::try_from(v) else {
+        return 0;
+    };
+    let some = |x: f64| (!x.is_nan()).then_some(x);
+    let hub = HubState {
+        pos: Vec3::new(v[0], v[1], v[2]),
+        rot: crate::math::Quat::new(v[3], v[4], v[5], v[6]),
+        lin_vel: Vec3::new(v[7], v[8], v[9]),
+        ang_vel_local: Vec3::new(v[10], v[11], v[12]),
+    };
+    let out = RigOutputs {
+        wheel_force: Vec3::new(v[13], v[14], v[15]),
+        wheel_moment: Vec3::new(v[16], v[17], v[18]),
+        lin_motor_force: some(v[19]),
+        rot_motor_load: some(v[20]),
+        carrier_x: v[21],
+        carrier_speed: v[22],
+        steering_actuator: some(v[23]),
+    };
+    let Some(values) = with_test_rig(|r| {
+        let mut values: Vec<f64> = r.output_channels(&hub, &out).iter().map(|c| c.2).collect();
+        values.push(f64::from(u8::from(r.patch_end_reached(hub.pos.x))));
+        Some(values)
+    }) else {
+        return 0;
+    };
+    set_data(&values)
+}

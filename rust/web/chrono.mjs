@@ -18285,6 +18285,84 @@ export async function createCarrierRig(source, tireJSON, options = {}) {
     };
 }
 
+// ChWheelTestRig logic for a wheel without a suspension. Options: compiledQuirks
+// (gravity 9.8 as compiled, else the documented 9.81), gravity, normalLoad (N),
+// camber (rad), stepSize, timeDelay, settlingTime (s, negative for the default),
+// terrain ("SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"), patch
+// { length, width, depth } (m). Motion functions are { constant } or
+// { sine: [amplitude, frequencyHz, phase] }; constantSlip: [slip, baseSpeed].
+// The multibody model gives the hub state; the rig gives phases, motor
+// functions and the output channels.
+export async function createWheelTestRig(source, options = {}) {
+    const {
+        compiledQuirks = false, gravity = NaN, normalLoad = 1000, camber = 0, stepSize = 1e-3, timeDelay = 0,
+        settlingTime = -1, terrain = "NONE", patch = { length: 0, width: 0, depth: 0 },
+        longSpeed, angSpeed, slipAngle, constantSlip,
+    } = options;
+    const wasm = await instantiate(source);
+    const kind = ["SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"].indexOf(terrain);
+    check(kind >= 0 && typeof compiledQuirks === "boolean");
+    check(wasm.wheel_test_rig_new(compiledQuirks, gravity, normalLoad, camber, stepSize, timeDelay, settlingTime,
+        kind, patch.length, patch.width, patch.depth ?? 0));
+    const fun = (which, f) => {
+        if (f === undefined) return;
+        if (f.sine !== undefined) check(wasm.wheel_test_rig_function(which, 1, ...f.sine));
+        else check(wasm.wheel_test_rig_function(which, 0, f.constant, 0, 0));
+    };
+    fun(0, longSpeed);
+    fun(1, angSpeed);
+    fun(2, slipAngle);
+    if (constantSlip !== undefined) check(wasm.wheel_test_rig_function(0, 2, constantSlip[0], constantSlip[1], 0));
+    const data = n => Array.from(geometryResult(wasm, n));
+    const orNull = x => (Number.isNaN(x) ? null : x);
+    return {
+        /** { carrierMass, chassisMass, totalMass, inertia, loadApplied, slipPos, wheelPos, wheelRot } */
+        mechanism(wheelMass, assemblyMass, radius) {
+            const d = data(wasm.wheel_test_rig_mechanism(wheelMass, assemblyMass, radius));
+            return {
+                carrierMass: d[0], chassisMass: d[1], totalMass: d[2], inertia: d[3], loadApplied: d[4] === 1,
+                slipPos: d.slice(5, 8), wheelPos: d.slice(8, 11), wheelRot: d.slice(11, 15),
+            };
+        },
+        /** mode "SUSPEND", "DROP" or "TEST"; false for a second call or invalid input. */
+        initialize(mode, dropSpeed, hubPos, radius) {
+            const m = ["SUSPEND", "DROP", "TEST"].indexOf(mode);
+            check(m >= 0);
+            return wasm.wheel_test_rig_initialize(m, dropSpeed, ...hubPos, radius);
+        },
+        /** Phase logic at the start of Advance: { dropDone, outputEnabled }, null for invalid input. */
+        advance(time, hubZ) {
+            const e = wasm.wheel_test_rig_advance(time, hubZ);
+            return e < 0 ? null : { dropDone: (e & 1) !== 0, outputEnabled: (e & 2) !== 0 };
+        },
+        state(time) {
+            const d = data(wasm.wheel_test_rig_state(time));
+            return {
+                output: d[0] === 1, timeDelay: d[1], dropActive: d[2] === 1, settlingTime: d[3],
+                terrainHeight: d[4], terrainOffset: d[5], mass: d[6], patchCenterX: d[7],
+                carrierSpeed: orNull(d[8]), wheelSpeed: orNull(d[9]), slipAngle: d[10], dropSpeed: orNull(d[11]),
+            };
+        },
+        /** hub { pos, rot (w, x, y, z), linVel, angVelLocal }; outputs { wheelForce, wheelMoment, linMotorForce,
+         * rotMotorLoad, carrierX, carrierSpeed, steeringActuator } (null without the item).
+         * Returns { channels: 21 values of GetOutputChannels, patchEnd }. */
+        channels(hub, out) {
+            const n = x => (x === null || x === undefined ? NaN : x);
+            const v = [...hub.pos, ...hub.rot, ...hub.linVel, ...hub.angVelLocal, ...out.wheelForce, ...out.wheelMoment,
+                n(out.linMotorForce), n(out.rotMotorLoad), out.carrierX, out.carrierSpeed, n(out.steeringActuator)];
+            check(v.length === 24);
+            const bytes = new Uint8Array(new Float64Array(v).buffer);
+            const at = wasm.input_buffer(bytes.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+            const d = data(wasm.wheel_test_rig_channels());
+            check(d.length === 22);
+            return { channels: d.slice(0, 21), patchEnd: d[21] === 1 };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 async function wheelRig(source, tireJSON,
     {center, actuation, baseSpeed, slip, delay = 0.2, ramp = 0.5} = {}) {
     const mode = ["linear", "angular"].indexOf(actuation);

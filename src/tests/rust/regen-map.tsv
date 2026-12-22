@@ -717,4 +717,5 @@ vsg-perspective.csv	vsg-offscreen	?	-
 vsg-wave-pixels.csv	vsg-offscreen	?	-
 vsg-wave.csv	vsg-wave		cpp.csv
 wheel-carrier.csv	wheel-rig	--carrier	cpp.csv
+wheel-test-rig.csv	wheel-test-rig		wheel-test-rig.csv
 wheel-rig.csv	wheel-rig		cpp.csv
