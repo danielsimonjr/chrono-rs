@@ -86,6 +86,18 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid scalar constructor sample");
             continue;
         }
+        if (name === "synchrono-messages") {
+            const [label, index, kind] = fields;
+            assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^[a-z_]+$/.test(kind),
+                "Invalid SynChrono message row");
+            continue;
+        }
+        if (name === "ros-handlers") {
+            const [label, index, size] = fields;
+            assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),
+                "Invalid chrono_ros handler row");
+            continue;
+        }
         if (name === "core-casting") {
             const [from, to, kind] = fields;
             const tag = x => /^Ch[A-Za-z0-9_]+(?:<double>)?$/.test(x);
@@ -428,6 +440,38 @@ for (const path of [
     "src/chrono/physics/ChLinkMotorLinearForce.h",
     "src/chrono/physics/ChLinkMotorLinearPosition.h",
     "src/chrono/physics/ChLoadBodyMesh.h",
+    "src/chrono_synchrono/flatbuffer/message/SynMessageUtils.h",
+    "src/chrono_synchrono/flatbuffer/message/SynMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynWheeledVehicleMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynTrackedVehicleMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynCopterMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynSCMMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynSPATMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynApproachMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynMAPMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynEnvironmentMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynSimulationMessage.h",
+    "src/chrono_synchrono/flatbuffer/message/SynMessageFactory.h",
+    "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
+    "src/chrono_ros/handlers/ChROSClockHandler.h",
+    "src/chrono_ros/handlers/ChROSBodyHandler.h",
+    "src/chrono_ros/handlers/ChROSTFHandler.h",
+    "src/chrono_ros/handlers/sensor/ChROSAccelerometerHandler.h",
+    "src/chrono_ros/handlers/sensor/ChROSGyroscopeHandler.h",
+    "src/chrono_ros/handlers/sensor/ChROSMagnetometerHandler.h",
+    "src/chrono_ros/handlers/sensor/ChROSGPSHandler.h",
+    "src/chrono_ros/handlers/sensor/ChROSIMUHandler.h",
+    "src/chrono_ros/handlers/sensor/ChROSCameraHandler.h",
+    "src/chrono_ros/handlers/sensor/ChROSLidarHandler.h",
+    "src/chrono_ros/handlers/vehicle/ChROSDriverInputsHandler.h",
+    "src/chrono_ros/handlers/robot/ChROSRobotModelHandler.h",
+    "src/chrono_ros/handlers/robot/viper/ChROSViperDCMotorControlHandler.h",
+    "src/chrono_ros/core/ChROSQoSSpec.h",
+    "src/chrono_ros/core/ChROSCdr.h",
+    "src/chrono_ros/core/ChROSSchema.h",
+    "src/chrono_ros/core/ChROSMessageCodec.h",
+    "src/chrono_ros/ChROSHandler.h",
+    "src/chrono_ros/ChROSQoS.h",
     "src/chrono/physics/ChLinkRevoluteTranslational.h",
     "src/chrono/physics/ChLinkLockLinActuator.h",
     "src/chrono/physics/ChLinkLockTrajectory.h",

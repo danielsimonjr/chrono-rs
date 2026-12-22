@@ -15183,6 +15183,7 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
     function unpack(data, at) {
         const [node, agent, time, count] = data.slice(at, at + 4);
         if (node === -1) return { quit: true };
+        if (node === -2) return { quit: false };
         const chassis = synFrame(data, at + 4, true);
         const wheels = Array.from({ length: count }, (_, i) => synFrame(data, at + 4 + 27 * (i + 1), true));
         return { source: [node, agent], time, chassis, wheels };
@@ -15209,7 +15210,7 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
         for (let i = 0; i < data[0]; ++i) {
             const state = unpack(data, at);
             result.push(state);
-            at += 4 + (state.quit ? 0 : 27 * (1 + state.wheels.length));
+            at += 4 + (state.quit !== undefined ? 0 : 27 * (1 + state.wheels.length));
         }
         return result;
     }
@@ -15220,9 +15221,9 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
             let frames = 0;
             const data = [];
             for (const state of messages) {
-                if (state?.quit === true) {
+                if (typeof state?.quit === "boolean") {
                     check(Object.keys(state).length === 1);
-                    data.push(-1, -1, 0, 0);
+                    data.push(...(state.quit ? [-1, -1, 0, 0] : [-2, -2, 0, 0]));
                     continue;
                 }
                 check(state?.quit === undefined && Number.isFinite(state?.time) &&
@@ -15250,6 +15251,197 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
     };
 }
 
+// Every SynChrono message class as plain objects, in the JSON form of
+// rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
+// that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.
+export async function createSynMessages(source) {
+    const wasm = await instantiate(source);
+    function run(bytes, call) {
+        check(bytes instanceof Uint8Array && bytes.length <= 16 * 1024 * 1024);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0 || bytes.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+        const count = call();
+        check(count > 0);
+        return new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, count).slice();
+    }
+    return {
+        encode(messages) {
+            check(Array.isArray(messages));
+            return run(new TextEncoder().encode(JSON.stringify(messages)), () => wasm.syn_messages_from_json());
+        },
+        decode: packet => JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json()))),
+    };
+}
+
+/**
+ * A chrono_ros handler. `description` is JSON: { kind, rate, topic, frame, ... } (see wasm/ros_handlers.rs).
+ * `advance({ time, dt, ... }, payload)` returns { publications: [{ topic, type, reliable, latched, depth, bytes }], ... }.
+ * Publish each one with node.publish(topic, type, { reliable, latched, depth }, bytes).
+ */
+export async function createRosHandler(source, description) {
+    const wasm = await instantiate(source);
+    function call(json, payload = new Uint8Array(0), run) {
+        const text = new TextEncoder().encode(JSON.stringify(json));
+        const bytes = new Uint8Array(4 + text.length + payload.length);
+        new DataView(bytes.buffer).setUint32(0, text.length, true);
+        bytes.set(text, 4);
+        bytes.set(payload, 4 + text.length);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+        return run();
+    }
+    const id = call(description, undefined, () => wasm.ros_handler_open());
+    check(id !== 0);
+    return {
+        advance(input, payload) {
+            const length = call(input, payload, () => wasm.ros_handler_advance(id));
+            check(length > 0);
+            const bytes = new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, length).slice();
+            const jsonLength = new DataView(bytes.buffer).getUint32(0, true);
+            const result = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + jsonLength)));
+            let at = 4 + jsonLength;
+            for (const p of result.publications) {
+                p.bytes = bytes.slice(at, at + p.length);
+                at += p.length;
+            }
+            return result;
+        },
+        /** The CDR bytes of a sample of the subscribed topic (driver inputs, Viper commands). */
+        receive(bytes) {
+            const at = wasm.input_buffer(bytes.length) >>> 0;
+            check(at !== 0 || bytes.length === 0);
+            new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+            return wasm.ros_handler_receive(id) !== 0;
+        },
+        close: () => wasm.ros_handler_close(id),
+    };
+}
+export async function createNetNode(source, config) {
+    const wasm = await instantiate(source);
+    const { rank, founders = [], keepaliveMs = 0, timeoutMs = 0, maxFrame = 0 } = config;
+    check(Number.isInteger(rank) && rank >= 0 && rank < 2 ** 32 - 1 && Array.isArray(founders));
+    function put(bytes) {
+        check(bytes instanceof Uint8Array && bytes.length <= 16 * 1024 * 1024);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0 || bytes.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    }
+    const take = length => new Uint8Array(wasm.memory.buffer, wasm.net_bytes() >>> 0, length).slice();
+    const text = new TextEncoder();
+    const fail = code => {
+        throw Object.assign(new RangeError(`net error ${code}`), { code: -code });
+    };
+    put(new Uint8Array(new Uint32Array(founders).buffer));
+    const id = wasm.net_open(rank, keepaliveMs, timeoutMs, maxFrame);
+    check(id !== 0);
+    const word = (view, at) => view.getUint32(at, true);
+    function parseEvent(bytes) {
+        const view = new DataView(bytes.buffer);
+        switch (bytes[0]) {
+            case 0: return { kind: "peerJoined", peer: word(view, 1) };
+            case 1: return { kind: "peerLeft", peer: word(view, 1) };
+            case 2: return { kind: "admitted" };
+            case 3: return { kind: "message", from: word(view, 1), bytes: bytes.slice(5) };
+            default: {
+                const topicLength = view.getUint16(8, true);
+                const typeLength = view.getUint16(10, true);
+                const decoder = new TextDecoder();
+                return {
+                    kind: "topic", from: word(view, 1),
+                    reliable: (bytes[5] & 1) !== 0, latched: (bytes[5] & 2) !== 0, depth: view.getUint16(6, true),
+                    topic: decoder.decode(bytes.subarray(12, 12 + topicLength)),
+                    type: decoder.decode(bytes.subarray(12 + topicLength, 12 + topicLength + typeLength)),
+                    bytes: bytes.slice(12 + topicLength + typeLength),
+                };
+            }
+        }
+    }
+    const status = code => (code < 0 ? fail(code) : code);
+    return {
+        rank,
+        peerUp: (peer, now) => wasm.net_peer_up(id, peer, now),
+        peerDown: (peer, now) => wasm.net_peer_down(id, peer, now),
+        /** Returns 0, or a negative error code for a frame that the node refuses. */
+        frame(from, bytes, now) {
+            put(bytes);
+            return wasm.net_frame(id, from, now);
+        },
+        tick: now => wasm.net_tick(id, now),
+        join: () => wasm.net_join(id),
+        get admitted() {
+            return wasm.net_admitted(id);
+        },
+        transmit() {
+            const length = wasm.net_transmit(id);
+            if (length === 0) return null;
+            const bytes = take(length);
+            return { to: word(new DataView(bytes.buffer), 0), channel: bytes[4] === 1 ? "bestEffort" : "reliable", bytes: bytes.slice(5) };
+        },
+        nextClose: () => wasm.net_next_close(id),
+        event() {
+            const length = wasm.net_event(id);
+            return length === 0 ? null : parseEvent(take(length));
+        },
+        /** Throws a RangeError with `code` when the node cannot start a round now (7 busy, 6 not ready, 8 joining). */
+        startRound(payload) {
+            put(payload);
+            const index = wasm.net_start_round(id);
+            return index < 0 ? fail(index) : index;
+        },
+        round() {
+            const length = wasm.net_round(id);
+            if (length === 0) return null;
+            const bytes = take(length);
+            const view = new DataView(bytes.buffer);
+            const packets = [];
+            let at = 12;
+            for (let i = 0; i < word(view, 8); i++) {
+                const size = word(view, at + 4);
+                packets.push({ rank: word(view, at), bytes: bytes.slice(at + 8, at + 8 + size) });
+                at += 8 + size;
+            }
+            return { index: Number(view.getBigUint64(0, true)), packets };
+        },
+        send(to, bytes) {
+            put(bytes);
+            status(wasm.net_send(id, to));
+        },
+        broadcast(bytes) {
+            put(bytes);
+            return status(wasm.net_broadcast(id));
+        },
+        /** `qos`: { reliable, latched, depth } as ChROSQoS. Returns the number of subscribers that got it. */
+        publish(topic, type, qos, bytes) {
+            const t = text.encode(topic), y = text.encode(type);
+            const all = new Uint8Array(4 + t.length + y.length + bytes.length);
+            new DataView(all.buffer).setUint16(0, t.length, true);
+            new DataView(all.buffer).setUint16(2, y.length, true);
+            all.set(t, 4);
+            all.set(y, 4 + t.length);
+            all.set(bytes, 4 + t.length + y.length);
+            put(all);
+            return status(wasm.net_publish(id, (qos.reliable ? 1 : 0) | (qos.latched ? 2 : 0), qos.depth));
+        },
+        subscribe(topic, depth = 10) {
+            put(text.encode(topic));
+            status(wasm.net_subscribe(id, depth));
+        },
+        unsubscribe(topic) {
+            put(text.encode(topic));
+            wasm.net_unsubscribe(id);
+        },
+        subscribers(topic) {
+            put(text.encode(topic));
+            return wasm.net_subscribers(id);
+        },
+        members: () => Array.from(new Uint32Array(take(wasm.net_list(id, 0)).buffer)),
+        peers: () => Array.from(new Uint32Array(take(wasm.net_list(id, 1)).buffer)),
+        dropped: () => wasm.net_dropped(id),
+        close: () => wasm.net_close(id),
+    };
+}
 // Isolated in-process imposed-slip rig. Sample once, then advance the prescribed
 // +X spindle motion by dt seconds. Loads on the road are at the contact point.
 export async function createSlipRig(source, tireJSON, options) {
