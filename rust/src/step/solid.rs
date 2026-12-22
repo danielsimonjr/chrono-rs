@@ -250,6 +250,8 @@ impl Document<'_> {
                 let (x, y) = (self.vertex(a)?, self.vertex(b)?);
                 size = size.max(x.norm()).max(y.norm());
                 let curve = self.curve(curve, x, y)?;
+                // Projection of both vertices on a spline edge.
+                *budget = budget.checked_sub(4096)?;
                 let t = match &curve {
                     Curve::Line(..) => [0., 1.],
                     _ => {

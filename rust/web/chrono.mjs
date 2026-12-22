@@ -16461,7 +16461,8 @@ export async function dumpStep(source, text) {
     const wasm = await geometryInput(source, text);
     const count = wasm.dump_step();
     if (!count) throw new RangeError("Malformed or unsupported STEP assembly");
-    return String.fromCharCode(...geometryResult(wasm, count));
+    // ASCII codes; decoding avoids spreading thousands of arguments.
+    return new TextDecoder().decode(Uint8Array.from(geometryResult(wasm, count)));
 }
 
 // Select a solid-bearing leaf by parseStep index. Positions are in local

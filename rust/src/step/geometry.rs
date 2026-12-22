@@ -202,7 +202,8 @@ impl Surface {
 
     /// Closest parameters to p, near `hint` when given. Periodic values
     /// are returned in (-π, π] and unwrapped by the caller.
-    pub fn invert(&self, p: Vec3, hint: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    /// Each surface evaluation is charged to `work`.
+    pub fn invert(&self, p: Vec3, hint: Option<[f64; 2]>, work: &mut usize) -> Option<[f64; 2]> {
         let local = |f: &Frame| f.inverse_transform_point(p);
         let guess = match self {
             Self::Plane(f) => {
@@ -223,10 +224,10 @@ impl Surface {
             }
             _ => match hint {
                 Some(h) => h,
-                None => self.coarse(p)?,
+                None => self.coarse(p, work)?,
             },
         };
-        let mut uv = self.newton(p, guess)?;
+        let mut uv = self.newton(p, guess, work)?;
         if let (Some(h), [Some(period), _]) = (hint, self.periods()) {
             uv[0] += ((h[0] - uv[0]) / period).round() * period;
         }
@@ -237,8 +238,8 @@ impl Surface {
         let r = p - q;
         let skew = |t: Vec3| r.dot(t).abs() > 1e-6 * r.norm() * t.norm();
         if hint.is_some() && r.norm() > 1e-12 * (1. + p.norm()) && (skew(su) || skew(sv)) {
-            if let Some(start) = self.coarse(p) {
-                let alt = self.newton(p, start)?;
+            if let Some(start) = self.coarse(p, work) {
+                let alt = self.newton(p, start, work)?;
                 if (self.eval(alt[0], alt[1])?[0] - p).norm() < r.norm() {
                     uv = alt;
                 }
@@ -247,7 +248,7 @@ impl Surface {
         Some(uv)
     }
 
-    fn coarse(&self, p: Vec3) -> Option<[f64; 2]> {
+    fn coarse(&self, p: Vec3, work: &mut usize) -> Option<[f64; 2]> {
         let [lo, hi] = match self {
             Self::Spline(_) => [[0., 0.], [1., 1.]],
             Self::Extrusion(c, d) => {
@@ -265,6 +266,7 @@ impl Surface {
             _ => return None,
         };
         let n = 24;
+        *work = work.checked_sub((n + 1) * (n + 1))?;
         let mut best = (f64::INFINITY, lo);
         for i in 0..=n {
             for j in 0..=n {
@@ -282,9 +284,10 @@ impl Surface {
     }
 
     // Damped Gauss-Newton: a singular direction at a pole keeps its value.
-    fn newton(&self, p: Vec3, mut uv: [f64; 2]) -> Option<[f64; 2]> {
+    fn newton(&self, p: Vec3, mut uv: [f64; 2], work: &mut usize) -> Option<[f64; 2]> {
         let clamp = matches!(self, Self::Spline(_));
         for _ in 0..64 {
+            *work = work.checked_sub(1)?;
             let [s, su, sv] = self.eval(uv[0], uv[1])?;
             let r = p - s;
             let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));

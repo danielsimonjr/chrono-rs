@@ -27,8 +27,10 @@ struct Rules {
     outer: GaussLegendre,
 }
 
-/// Work bound: surface evaluations per document.
-pub(super) const BUDGET: usize = 200_000_000;
+/// Work bound per document: surface evaluations, including those of point
+/// inversion, and 4096 per projected spline vertex. The robot of
+/// demo_CAS_robot uses 44.5 million.
+pub(super) const BUDGET: usize = 100_000_000;
 
 fn scaled(m: &Measure, k: f64) -> Measure {
     Measure {
@@ -89,7 +91,7 @@ impl Face<'_> {
             let (mid, half) = ((w[0] + w[1]) / 2., (w[1] - w[0]) / 2.);
             for &[x, weight] in rule.points().iter().rev() {
                 let [p, dp] = trim.curve.eval(mid + half * x)?;
-                let raw = self.surface.invert(p, hint)?;
+                let raw = self.surface.invert(p, hint, self.budget)?;
                 let uv = hint.map_or(raw, |h| near(raw, h, periods));
                 let [s, su, sv] = self.eval(uv[0], uv[1])?;
                 if (s - p).norm() > tolerance {
@@ -184,12 +186,12 @@ pub(super) fn face(
             let first = edge.first()?.uv;
             let last = edge.last()?.uv;
             let mut a = near(
-                surface.invert(trim.curve.eval(t0)?[0], Some(first))?,
+                surface.invert(trim.curve.eval(t0)?[0], Some(first), f.budget)?,
                 first,
                 periods,
             );
             let mut b = near(
-                surface.invert(trim.curve.eval(t1)?[0], Some(last))?,
+                surface.invert(trim.curve.eval(t1)?[0], Some(last), f.budget)?,
                 last,
                 periods,
             );
@@ -353,6 +355,27 @@ mod tests {
         ]);
         near(v, TAU / 3.);
         near(c.z, 0.5);
+    }
+
+    #[test]
+    fn extruded_circle_and_revolved_line_are_cylinders() {
+        let (r, h) = (0.3, 1.25);
+        let side = |s: Surface| {
+            solid(&[
+                (s, vec![circle(r, 0., TAU), circle(r, h, -TAU)], true),
+                (Surface::Plane(at(0.)), vec![circle(r, 0., -TAU)], false),
+                (Surface::Plane(at(h)), vec![circle(r, h, TAU)], true),
+            ])
+        };
+        let extruded = Surface::Extrusion(Curve::Conic(at(0.), r, r), Vec3::new(0., 0., h));
+        let line = Curve::Line(Vec3::new(r, 0., 0.), Vec3::new(r, 0., h));
+        let revolved = Surface::Revolution(line, Vec3::ZERO, Vec3::Z);
+        for (v, c, zz, xx) in [side(extruded), side(revolved)] {
+            near(v, PI * r * r * h);
+            near(c.z, h / 2.);
+            near(zz, PI * r * r * h.powi(3) / 3.);
+            near(xx, PI * r.powi(4) * h / 4.);
+        }
     }
 
     #[test]

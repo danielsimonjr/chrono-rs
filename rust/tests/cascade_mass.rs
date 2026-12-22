@@ -1,6 +1,7 @@
 //! ChCascadeDoc::GetVolumeProperties on every scanned occurrence of
 //! assembly.stp and of the robot of demo_CAS_robot, from cascade-mass.sh.
 use chrono_rs::step;
+use std::sync::OnceLock;
 
 const FILES: [&str; 2] = [
     include_str!("../../data/cascade/assembly.stp"),
@@ -14,7 +15,7 @@ const DENSITY: f64 = 1000.;
 // where BRepGProp::SurfaceProperties also disagrees by 2% with OCCT's own
 // fine triangulation. Each value may differ from the adaptive one by twice
 // that spread, plus FLOOR relative to its scale (1 m for centroids). The
-// port's quadrature is converged to 5e-9 (doubling every rule), but the
+// port's quadrature is converged to 2e-8 (doubling every rule), but the
 // file declares an uncertainty of 1e-6 m and its edges lie up to that far
 // off their surfaces, so each kernel closes the shell differently: FLOOR is
 // a tenth of that uncertainty. A floor of 1e-8 fails on the centroid of
@@ -22,6 +23,12 @@ const DENSITY: f64 = 1000.;
 const SPREAD: f64 = 2.;
 const FLOOR: f64 = 1e-7;
 // The inertia bound uses the largest spread over the six tensor entries.
+
+// Both files parsed once: the robot takes about 40 s natively in release.
+fn shapes(file: usize) -> &'static [step::Shape] {
+    static SHAPES: OnceLock<[Vec<step::Shape>; 2]> = OnceLock::new();
+    &SHAPES.get_or_init(|| FILES.map(|f| step::parse(f).unwrap()))[file]
+}
 
 fn bound(default: f64, adaptive: f64, scale: f64) -> f64 {
     SPREAD * (default - adaptive).abs() + FLOOR * scale
@@ -35,8 +42,8 @@ fn volume_properties_against_cascade_doc() {
         .collect();
     assert_eq!(rows.len(), 43);
     let mut worst = [0f64; 3];
-    for (file, text) in FILES.iter().enumerate() {
-        let shapes = step::parse(text).unwrap();
+    for file in 0..FILES.len() {
+        let shapes = shapes(file);
         let rows: Vec<_> = rows.iter().filter(|r| r[0] == file as f64).collect();
         assert_eq!(rows.len(), shapes.len());
         for (s, r) in shapes.iter().zip(rows) {
@@ -97,8 +104,8 @@ fn volume_properties_against_cascade_doc() {
 fn cavity_is_removed() {
     // The base (IRB…-2) is a BREP_WITH_VOIDS: removing the void shell gives
     // OCCT's volume; adding it instead would exceed it by 3.5e-4 m³.
-    let shapes = step::parse(FILES[1]).unwrap();
-    let base = &shapes[step::find_named(&shapes, "Assem10/Assem4/IRB*", true, false).unwrap()[0].0];
+    let shapes = shapes(1);
+    let base = &shapes[step::find_named(shapes, "Assem10/Assem4/IRB*", true, false).unwrap()[0].0];
     assert!((base.volume - 0.16203235).abs() < 1e-6, "{}", base.volume);
 }
 
@@ -108,7 +115,7 @@ fn report_largest_differences() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    let shapes = step::parse(FILES[1]).unwrap();
+    let shapes = shapes(1);
     let (mut v, mut c, mut i) = (0f64, 0f64, 0f64);
     for (s, r) in shapes.iter().zip(rows.iter().filter(|r| r[0] == 1.)) {
         let p = s.mass_properties(DENSITY).unwrap();
