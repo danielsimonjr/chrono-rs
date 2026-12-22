@@ -158,10 +158,15 @@ export async function createRenderScene(source) {
          * takes fractions of the window. update applies the input of one image.
          */
         orbitCamera({ eye, target = [0, 0, 0], yUp = false, limits = [.6, 2000], rotateSpeed = -160, zoomSpeed = 1, moveSpeed = .003 }) {
-            write(vector(eye), vector(target), limits, [rotateSpeed, zoomSpeed, moveSpeed]);
-            check(wasm.camera_orbit(yUp));
+            const set = (eye, target) => {
+                write(vector(eye), vector(target), limits, [rotateSpeed, zoomSpeed, moveSpeed]);
+                check(wasm.camera_orbit(yUp));
+            };
+            set(eye, target);
             const event = (kind, a, b = 0) => check(wasm.camera_orbit_event(kind, a, b));
             return {
+                /** Start again from another position. */
+                set,
                 pointer: (x, y) => event(0, x, y),
                 button: (button, down) => event(1, button, Number(down)),
                 wheel: step => event(2, step),
@@ -265,6 +270,12 @@ export async function createRenderScene(source) {
         },
         /** A number in the format of the Chrono labels. */
         label: value => string(wasm.render_label(value)),
+        /** The CSS color of a color map at a fraction. */
+        color(name, fraction) {
+            const map = layout.colormaps.indexOf(name);
+            check(map >= 0 && Number.isFinite(fraction));
+            return "#" + wasm.colormap(map, fraction).toString(16).padStart(6, "0");
+        },
         /** Five texts for a color bar. */
         legend: (low, high, bimodal = false) => string(wasm.render_legend(low, high, bimodal)).split("\n"),
         /** A PNG file from RGBA8 pixels. */

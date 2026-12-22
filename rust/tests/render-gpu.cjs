@@ -11,6 +11,8 @@ const SIZE = [320, 240];
 // A rasterizer rounds vertices to a grid of 1/16 to 1/256 pixel, so pixels at an outline can
 // differ. Elsewhere the colors agree within this many levels of 255.
 const LEVELS = 2;
+// Smallest contrast of an outline. The grid of the line scene has 14 levels on its background.
+const OUTLINE = 12;
 
 /** Largest difference of the flat pixels, and the counts of different flat and edge pixels. */
 function compare(a, b) {
@@ -30,7 +32,7 @@ function compare(a, b) {
             contrast = Math.max(contrast, high - low);
         }
         // The difference cannot exceed the contrast around it.
-        if (contrast > 16) result.edge += difference > LEVELS;
+        if (contrast > OUTLINE) result.edge += difference > LEVELS;
         else {
             result.largest = Math.max(result.largest, difference);
             result.flat += difference > LEVELS;
