@@ -204,3 +204,52 @@ fn invalid_scm_specifications_are_refused() {
     assert!(t.advance(1e-3).is_err());
     assert!(t.system().is_none());
 }
+
+// The C++ SCM node does not apply the soil force to its free proxies in
+// co-simulation mode: between exchanges a proxy falls under gravity alone,
+// whatever the soil pushes, and the force is reported at its fallen position.
+#[test]
+fn scm_proxies_fall_freely_between_exchanges() {
+    let spec = include_str!("../../data/vehicle/cosim/terrain/scm_soft.json");
+    let fall = |step_size: f64, z: f64| {
+        let mut t = ScmTerrain::from_json(spec).unwrap();
+        t.step_size = step_size;
+        let setup = TerrainSetup {
+            wheeled: true,
+            interface: Some(InterfaceType::Body),
+            locations: vec![Vec3::new(2., 0., z)],
+            geometry: vec![rigid_tire_geometry()],
+            object_map: vec![0],
+            load_mass: vec![50.],
+        };
+        t.on_initialize(&setup).unwrap();
+        let state = BodyState {
+            pos: Vec3::new(2., 0., z),
+            ..BodyState::default()
+        };
+        t.update_rigid_proxy(0, &state);
+        t.advance(1e-3).unwrap();
+        t.rigid_force(0)
+    };
+    for z in [0.6, 0.46] {
+        for n in [1, 4] {
+            let f = fall(1e-3 / f64::from(n), z);
+            // Semi-implicit Euler from rest: n substeps of h fall g h^2 n (n + 1) / 2.
+            let h = 1e-3 / f64::from(n);
+            let drop = 9.81 * h * h * f64::from(n * (n + 1)) / 2.;
+            assert!(
+                (f.point.z - (z - drop)).abs() < 1e-12,
+                "z {z}, {n}: {:?}",
+                f.point
+            );
+        }
+    }
+    // At 0.46 m the tire is 1 cm in the soil: the force is upward.
+    assert!(fall(1e-3, 0.46).force.z > 0.);
+}
+
+fn rigid_tire_geometry() -> CosimGeometry {
+    let json = include_str!("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json");
+    let obj = include_str!("../../data/vehicle/cosim/tire/tire_coarse.obj");
+    RigidMeshTire::from_json(json, obj).unwrap().geometry()
+}

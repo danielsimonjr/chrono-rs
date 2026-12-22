@@ -408,3 +408,44 @@ fn invalid_rigs_and_specifications_are_refused() {
     assert!(t.system().is_none());
     assert!(t.advance(1e-3).is_err());
 }
+
+// A fixed proxy pressed 2 mm into the container at rest: Chrono never moves a
+// fixed body, so every substep sees the received pose and the force does not
+// depend on the number of substeps in one exchange.
+fn pressed_proxy(fixed: bool, step_size: f64) -> TerrainForce {
+    let mut t = RigidTerrain::new(6., 2.).unwrap();
+    t.fixed_proxies = fixed;
+    t.step_size = step_size;
+    let setup = TerrainSetup {
+        wheeled: true,
+        interface: Some(InterfaceType::Body),
+        locations: vec![Vec3::new(1., 0., 0.5)],
+        geometry: vec![BypassTire::new(10., 0.5, 0.2).unwrap().geometry()],
+        object_map: vec![0],
+        load_mass: vec![50.],
+    };
+    t.on_initialize(&setup).unwrap();
+    let state = BodyState {
+        pos: Vec3::new(1., 0., 0.498),
+        ..BodyState::default()
+    };
+    t.update_rigid_proxy(0, &state);
+    t.advance(1e-3).unwrap();
+    t.rigid_force(0)
+}
+
+#[test]
+fn fixed_proxies_keep_the_received_state_in_every_substep() {
+    let one = pressed_proxy(true, 1e-3);
+    assert!(one.force.z > 10., "{:?}", one.force);
+    let ten = pressed_proxy(true, 1e-4);
+    assert!(
+        (ten.force - one.force).norm() <= 1e-9 * one.force.norm(),
+        "{:?} vs {:?}",
+        ten.force,
+        one.force
+    );
+    // A free proxy is pushed out during the substeps and the force changes.
+    let free = pressed_proxy(false, 1e-4);
+    assert!((free.force - one.force).norm() > 1e-3 * one.force.norm());
+}
