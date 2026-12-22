@@ -24,11 +24,11 @@ for (const [index, name] of wrappers.entries()) {
     const mine = rows.filter(r => r[0] === String(index));
     // A row with step -1 marks a model whose first step the C++ solver refused.
     if (mine.some(r => r[1] === "-1")) {
-        await assert.rejects(parseMbsYaml(source, scene, catalog), { message: /^joint 'bushing': / });
+        await assert.rejects(parseMbsYaml(source, scene, catalog, { compiledQuirks: true }),
+            { message: /^joint 'bushing': / });
         continue;
     }
-    const sim = await parseMbsYaml(source, scene, catalog);
-    sim.setCompiledQuirks(true);
+    const sim = await parseMbsYaml(source, scene, catalog, { compiledQuirks: true });
     let next = 0, worst = 0;
     for (let step = 0; step <= 400; step++) {
         let state;
@@ -54,5 +54,15 @@ for (const [index, name] of wrappers.entries()) {
     }
     assert.equal(next, mine.length);
     console.log(`${name}: ${next} body samples, largest error ${worst}`);
+}
+// The documented build refuses an unknown joint type, which the C++ reads as LOCK.
+{
+    const scene = await read("mbs-build-synthetic.yaml");
+    const model = (await read("mbs-build-synthetic-model.yaml")).replace("type: LOCK", "type: WELD");
+    const catalog = { "mbs-build-synthetic-model.yaml": model,
+        "../../data/yaml/mbs/solver_nonstiff.yaml": await read("../../data/yaml/mbs/solver_nonstiff.yaml") };
+    await assert.rejects(parseMbsYaml(source, scene, catalog), /unknown joint type/);
+    await assert.rejects(parseMbsYaml(source, scene, catalog, { compiledQuirks: 1 }));
+    assert.equal((await parseMbsYaml(source, scene, catalog, { compiledQuirks: true })).bodies.length, 5);
 }
 console.log("mbs_yaml_build.mjs: ok");

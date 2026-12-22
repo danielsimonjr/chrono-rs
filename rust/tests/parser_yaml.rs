@@ -214,7 +214,7 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     use chrono_rs::mbs_yaml::Part;
     for (key, replacement, part) in [
         ("mass: 0.5", "mass: 1e-320", Part::Body),
-        ("name: rod", "name: slider", Part::Joint),
+        ("name: rod", "name: slider", Part::Input),
         ("body2: rod", "body2: none", Part::Joint),
         ("products: [0, 0, 0]", "products: [0.1, 0, 0]", Part::Body),
         (
@@ -253,8 +253,6 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     // yaml-cpp keeps the first of two equal keys.
     for (key, replacement) in [
         ("products: [0, 0, 0]", "products: [0, 0, 1e-500]"),
-        ("type: UNIVERSAL", "type: WELD"),
-        ("axis2: [0, 0, 1]", "axis2: [0, 1, 0]"),
         ("[1.0, 3.14]", "[1, 2, 3]"),
         ("mass: 0.5", "mass: 0.5\n      mass: 1.5"),
         ("mass: 0.5", "mass: 0.5\n      velocity: [0, 0, 0]"),
@@ -262,6 +260,26 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
     ] {
         let model = model_or_error(SCENE, &MODEL.replace(key, replacement), SOLVER);
         assert!(model.is_ok(), "{replacement}: {:?}", model.err());
+    }
+    // The schema forbids these and the C++ parser accepts them silently: an unknown
+    // joint type becomes LOCK and parallel universal axes give a frame that is not a
+    // rotation. The build refuses them unless it reproduces the compiled C++.
+    for (key, replacement) in [
+        ("type: UNIVERSAL", "type: WELD"),
+        ("axis2: [0, 0, 1]", "axis2: [0, 1, 0]"),
+    ] {
+        let bad = MODEL.replace(key, replacement);
+        assert_ne!(bad, MODEL);
+        let e = model_or_error(SCENE, &bad, SOLVER).expect_err(replacement);
+        assert_eq!(e.part, Part::Input, "{replacement}: {e}");
+        let catalog = BTreeMap::from([
+            ("model_slider_crank.yaml", bad.as_str()),
+            ("solver_nonstiff.yaml", SOLVER),
+        ]);
+        assert!(
+            Model::parse_with(SCENE, &catalog, true).is_ok(),
+            "{replacement}"
+        );
     }
     for (key, replacement, part) in [
         ("SMC", "NSC", Part::Contact),
@@ -432,18 +450,29 @@ fn universal_frame_uses_the_plane_of_the_two_directions() {
             );
         }
     }
+    // ChVector3::Normalize turns a zero direction into X, as in the C++ parser.
     for (key, bad) in [
         ("axis: [1, 0, 0]", "axis: [0, 0, 0]"),
         ("axis: [0, 1, 0]", "axis: [0, 0, 0]"),
-        ("axis1: [0, 1, 0]", "axis1: [0, 0, 0]"),
-        ("axis2: [0, 0, 1]", "axis2: [0, 0, 0]"),
-        ("axis2: [0, 0, 1]", "axis2: [0, -2, 0]"),
     ] {
-        // ChVector3::Normalize turns a zero direction into X, and a universal frame
-        // exists for parallel directions, as in the C++ parser.
         assert!(
             parse(SCENE, &MODEL.replace(key, bad), SOLVER).is_some(),
             "{bad}"
         );
+    }
+    // Universal directions without a plane: the C++ frame is not a rotation. Refused,
+    // unless the build reproduces the compiled C++.
+    for (key, bad) in [
+        ("axis1: [0, 1, 0]", "axis1: [0, 0, 0]"),
+        ("axis2: [0, 0, 1]", "axis2: [0, 0, 0]"),
+        ("axis2: [0, 0, 1]", "axis2: [0, -2, 0]"),
+    ] {
+        let model = MODEL.replace(key, bad);
+        assert!(parse(SCENE, &model, SOLVER).is_none(), "{bad}");
+        let catalog = BTreeMap::from([
+            ("model_slider_crank.yaml", model.as_str()),
+            ("solver_nonstiff.yaml", SOLVER),
+        ]);
+        assert!(Model::parse_with(SCENE, &catalog, true).is_ok(), "{bad}");
     }
 }

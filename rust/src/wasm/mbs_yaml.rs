@@ -14,7 +14,7 @@ fn xyz(v: Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
 }
 
-fn load() -> Result<usize, String> {
+fn load(compiled_quirks: bool) -> Result<usize, String> {
     let model = INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
             return Err("input too large".to_owned());
@@ -27,7 +27,7 @@ fn load() -> Result<usize, String> {
         if parts.len() != 2 {
             return Err("the catalog must hold the model and the solver file".to_owned());
         }
-        Model::parse(scene, &parts).map_err(|e| e.to_string())
+        Model::parse_with(scene, &parts, compiled_quirks).map_err(|e| e.to_string())
     })?;
     let d = &model.description;
     let mut names = model.name.clone();
@@ -98,13 +98,13 @@ fn load() -> Result<usize, String> {
     Ok(size)
 }
 
-/// Build the world of an MBS wrapper (`ChParserMbsYAML::CreateSystem` and `Populate`).
-/// On success INPUT holds newline-separated names and DATA the model report. On
+/// Build the world of an MBS wrapper (`ChParserMbsYAML::CreateSystem` and `Populate`),
+/// as documented or, with `compiled_quirks`, as the compiled C++ does. On success INPUT holds newline-separated names and DATA the model report. On
 /// failure the result is minus the byte length of the message of the refusal, which
 /// INPUT then holds.
 #[no_mangle]
-pub extern "C" fn parse_mbs_yaml() -> isize {
-    match load() {
+pub extern "C" fn parse_mbs_yaml(compiled_quirks: bool) -> isize {
+    match load(compiled_quirks) {
         Ok(size) => size as isize,
         Err(message) => {
             let size = message.len().max(1) as isize;
@@ -139,7 +139,8 @@ pub extern "C" fn mbs_yaml_set_actuation(motor: usize, value: f64) -> bool {
     })
 }
 
-/// Reproduce the compiled C++ (see `mbs_yaml::Model::compiled_quirks`).
+/// Reproduce the load lag of the compiled C++ at each step (see
+/// `mbs_yaml::Model::compiled_quirks`); the build-time choices are made by `parse_mbs_yaml`.
 #[no_mangle]
 pub extern "C" fn mbs_yaml_set_compiled_quirks(on: bool) -> bool {
     MODEL.with_borrow_mut(|slot| match slot.as_mut() {

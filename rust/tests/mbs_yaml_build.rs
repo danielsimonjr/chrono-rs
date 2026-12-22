@@ -42,7 +42,7 @@ fn text(path: &str) -> String {
     std::fs::read_to_string(format!("{root}{path}")).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// Build one wrapper of rust/tests with the files it names.
+/// Build one wrapper of rust/tests with the files it names, as the compiled C++ does.
 pub fn build(name: &str) -> Result<Model, chrono_rs::mbs_yaml::BuildError> {
     let scene = text(&format!("mbs-build-{name}.yaml"));
     let mut files = Vec::new();
@@ -60,11 +60,11 @@ pub fn build(name: &str) -> Result<Model, chrono_rs::mbs_yaml::BuildError> {
         .map(|(n, t)| (n.as_str(), t.as_str()))
         .collect();
     if name != "framed" {
-        return Model::parse(&scene, &catalog);
+        return Model::parse_with(&scene, &catalog, true);
     }
     let read = |file: &str| catalog.get(file).map(|t| (*t).to_owned());
     let d = MbsDescription::load(&scene, &read, ".", &|f| catalog.contains_key(f))?;
-    Model::build(d, model_frame(), "framed_")
+    Model::build_with(d, model_frame(), "framed_", true)
 }
 
 /// The external controllers of the reference: a cart load and a cart motor force.
@@ -123,8 +123,7 @@ fn models_move_as_the_cpp_parser_builds_them() {
         }
         let mut rows = mine.into_iter();
         let mut model = build(name).unwrap_or_else(|e| panic!("{name}: {e}"));
-        // The reference is the compiled C++: a controller load acts one step late.
-        model.compiled_quirks = true;
+        assert!(model.compiled_quirks);
         let (mut worst, mut worst_position) = (0f64, 0f64);
         let mut count = 0;
         for step in 0..=400 {
@@ -199,4 +198,43 @@ fn load_controller_timing() {
         let v = m.system().bodies()[0].velocity.x;
         assert!((v - if quirks { 4e-3 } else { 2e-3 }).abs() < 1e-15, "{v}");
     }
+}
+
+/// Initial velocities of a body whose mass center is 1 m along the X axis of its
+/// reference frame, which is turned 90 degrees about Z. The schema documents the
+/// velocity of the reference frame and the angular velocity in its axes; the compiled
+/// C++ sets both on the COM frame, whose axes are turned another 90 degrees about Z.
+#[test]
+fn initial_velocities_of_the_reference_frame() {
+    let scene = "chrono-version: 11.0\ntype: MBS\nmodel: m.yaml\nsolver: s.yaml\nsimulation:\n  end_time: 1\n  gravity: [0, 0, 0]\n";
+    let model = "chrono-version: 11.0\nmodel:\n  name: spin\n  angle_degrees: true\n  bodies:\n    - name: block\n      location: [0, 0, 0]\n      orientation: [90, 0, 0]\n      initial_linear_velocity: [0, 0, 1]\n      initial_angular_velocity: [2, 0, 0]\n      mass: 2\n      com:\n        location: [1, 0, 0]\n        orientation: [90, 0, 0]\n      inertia:\n        moments: [1, 1, 1]\n";
+    let solver = "chrono-version: 11.0\ncontact_method: SMC\nintegrator:\n  type: Euler_implicit_linearized\n  time_step: 1e-3\nsolver:\n  type: Barzilai_Borwein\n";
+    let catalog = BTreeMap::from([("m.yaml", model), ("s.yaml", solver)]);
+    let near = |a: Vec3, b: Vec3| (a - b).norm() < 1e-15;
+    // Documented: w = 2 along the reference X axis, which is global Y; the mass center
+    // at global (0, 1, 0) moves with v = (0, 0, 1) + w x (0, 1, 0).
+    let m = Model::parse(scene, &catalog).unwrap();
+    let b = &m.system().bodies()[0];
+    assert!(
+        near(b.angular_velocity, Vec3::new(0., 2., 0.)),
+        "{:?}",
+        b.angular_velocity
+    );
+    assert!(near(b.velocity, Vec3::new(0., 0., 1.)), "{:?}", b.velocity);
+    assert!(near(b.position, Vec3::new(0., 1., 0.)), "{:?}", b.position);
+    // Compiled: w = 2 along the COM X axis, which is global -X, and v of the COM.
+    let m = Model::parse_with(scene, &catalog, true).unwrap();
+    let b = &m.system().bodies()[0];
+    assert!(
+        near(b.angular_velocity, Vec3::new(-2., 0., 0.)),
+        "{:?}",
+        b.angular_velocity
+    );
+    assert!(near(b.velocity, Vec3::new(0., 0., 1.)), "{:?}", b.velocity);
+    // A spin about the axis through the mass center: the documented COM velocity has
+    // the term w x r.
+    let spun = model.replace("[2, 0, 0]", "[0, 0, 3]");
+    let catalog = BTreeMap::from([("m.yaml", spun.as_str()), ("s.yaml", solver)]);
+    let b = Model::parse(scene, &catalog).unwrap().system().bodies()[0].clone();
+    assert!(near(b.velocity, Vec3::new(-3., 0., 1.)), "{:?}", b.velocity);
 }

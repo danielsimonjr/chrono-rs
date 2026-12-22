@@ -252,7 +252,12 @@ pub struct Model {
     pub motors: Vec<BuiltMotor>,
     pub controllers: Vec<BuiltController>,
     pub description: MbsDescription,
-    /// Reproduce the compiled C++ instead of the documented behaviour. In
+    /// Reproduce the compiled C++ instead of the documented behaviour. Set when built
+    /// ([`Model::build_with`]): the build then accepts the silent fallbacks of
+    /// [`FALLBACKS`] and gives each body the initial velocities of its COM frame, as
+    /// `SetLinVel` and `SetAngVelLocal` on a `ChBodyAuxRef` do (ChParserMbsYAML.cpp:1266),
+    /// where the schema documents the velocity of the reference frame and the angular
+    /// velocity in reference axes. At each step it also reproduces the load lag: in
     /// `ChParserMbsYAML::DoStepDynamics` (ChParserMbsYAML.cpp:1814) a load controller sets
     /// the force of a `ChLoadBodyForce` after the loads were last updated, and
     /// `ChSystem::AdvanceDynamics` (ChSystem.cpp:1670) updates them again only for an
@@ -275,8 +280,21 @@ const RECOVERY_SPEED: f64 = 0.6;
 /// Names of built elements with their indexes in the lists of the system.
 type Named = Vec<(String, usize)>;
 
+/// Notes of the description for silent fallbacks of the C++ parser that change the
+/// built model and that the schema forbids: an unknown joint type becomes LOCK
+/// (ChParserMbsYAML.cpp:2216), parallel universal axes give a frame that is not a
+/// rotation (ChParserMbsYAML.cpp:2242), and of two parts or materials with one name
+/// the second is dropped. The build refuses them unless `compiled_quirks` is set.
+pub const FALLBACKS: [&str; 4] = [
+    "unknown joint type",
+    "parallel universal axes",
+    "repeated",
+    "duplicate material name",
+];
+
 struct Builder<'a> {
     d: &'a MbsDescription,
+    quirks: bool,
     frame: Frame,
     prefix: &'a str,
     ids: BTreeMap<String, usize>,
@@ -479,10 +497,14 @@ impl Builder<'_> {
                 }
             };
             body.fixed = b.fixed;
-            if !b.fixed {
-                // The initial linear velocity is in global axes: the model frame leaves it as written.
+            // The initial linear velocity is in global axes: the model frame leaves it as written.
+            if !b.fixed && self.quirks {
                 body.velocity = b.lin_vel;
                 body.angular_velocity = com.rotation.rotate(b.ang_vel);
+            } else if !b.fixed {
+                let w = reference.rotation.rotate(b.ang_vel);
+                body.angular_velocity = w;
+                body.velocity = b.lin_vel + w.cross(com.position - reference.position);
             }
             self.contact(name, b, &mut body)?;
             if body.validate().is_err() {
@@ -863,15 +885,47 @@ impl Model {
     /// file `scene`, take the model and solver files that it names from `catalog` (by exact
     /// name) and build the world in the model frame with no name prefix.
     pub fn parse(scene: &str, catalog: &BTreeMap<&str, &str>) -> Result<Self, BuildError> {
+        Self::parse_with(scene, catalog, false)
+    }
+
+    /// [`Model::parse`] with the choice of [`Model::compiled_quirks`].
+    pub fn parse_with(
+        scene: &str,
+        catalog: &BTreeMap<&str, &str>,
+        compiled_quirks: bool,
+    ) -> Result<Self, BuildError> {
         let read = |name: &str| catalog.get(name).map(|text| (*text).to_owned());
         let exists = |name: &str| catalog.contains_key(name);
         let d = MbsDescription::load(scene, &read, ".", &exists)?;
-        Self::build(d, Frame::IDENTITY, "")
+        Self::build_with(d, Frame::IDENTITY, "", compiled_quirks)
     }
 
     /// `CreateSystem` and `Populate(sys, model_frame, model_prefix)` for a description.
     /// The model frame places every body, joint, point and axis of the file.
     pub fn build(d: MbsDescription, model_frame: Frame, prefix: &str) -> Result<Self, BuildError> {
+        Self::build_with(d, model_frame, prefix, false)
+    }
+
+    /// [`Model::build`] with the choice of [`Model::compiled_quirks`].
+    pub fn build_with(
+        d: MbsDescription,
+        model_frame: Frame,
+        prefix: &str,
+        compiled_quirks: bool,
+    ) -> Result<Self, BuildError> {
+        if !compiled_quirks {
+            if let Some(note) = d
+                .notes
+                .iter()
+                .find(|n| FALLBACKS.iter().any(|f| n.contains(f)))
+            {
+                return refuse(
+                    Part::Input,
+                    "",
+                    format!("{note} (the C++ parser accepts it silently; see compiled_quirks)"),
+                );
+            }
+        }
         if let Some((name, _)) = d.fea_beams.first() {
             return refuse(
                 Part::FeaBeam,
@@ -896,6 +950,7 @@ impl Model {
         }
         let mut b = Builder {
             d: &d,
+            quirks: compiled_quirks,
             frame: model_frame,
             prefix,
             ids: BTreeMap::new(),
@@ -920,7 +975,7 @@ impl Model {
             rsdas,
             motors,
             controllers,
-            compiled_quirks: false,
+            compiled_quirks,
             timestep,
             end_time: d.sim.end_time,
             iterations,

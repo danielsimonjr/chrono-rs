@@ -17121,8 +17121,11 @@ export async function createShaftGearChain(source, options) {
 // Build the world of a Chrono MBS wrapper and its model/solver pair (ChParserMbsYAML
 // CreateSystem and Populate). Resolve exact filenames in memory. Each step consumes the
 // configured fixed interval. A part that cannot be built throws a RangeError that
-// names it.
-export async function parseMbsYaml(source, scene, catalog) {
+// names it. `options.compiledQuirks` builds and steps as the compiled C++ does (initial
+// velocities of the COM frame, silent fallbacks, the load lag) instead of as documented.
+export async function parseMbsYaml(source, scene, catalog, options = {}) {
+    const quirks = options?.compiledQuirks ?? false;
+    check(typeof quirks === "boolean");
     const bounded = text => typeof text === "string" && text.length <= 1024 * 1024;
     check(bounded(scene) && catalog && typeof catalog === "object" && !Array.isArray(catalog));
     const parts = Object.entries(catalog);
@@ -17131,7 +17134,7 @@ export async function parseMbsYaml(source, scene, catalog) {
     check(typeof wasm.parse_mbs_yaml === "function");
     writePartCatalog(wasm, scene, Object.fromEntries(parts));
     const text = size => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
-    const count = wasm.parse_mbs_yaml();
+    const count = wasm.parse_mbs_yaml(quirks);
     if (count < 0) throw new RangeError(text(-count));
     const data = geometryResult(wasm, count);
     const [nb, nj, nm, ns, nc, length, timeStep, endTime, maxIterations] = data;
@@ -17192,7 +17195,8 @@ export async function parseMbsYaml(source, scene, catalog) {
             const [x, y, z] = vector(load);
             check(i >= 0 && wasm.mbs_yaml_set_load(i, x, y, z));
         },
-        // Apply a controller load one step late, as the compiled ChParserMbsYAML does.
+        // Apply a controller load one step late, as the compiled ChParserMbsYAML does
+        // (the build-time choices follow options.compiledQuirks).
         setCompiledQuirks(on) {
             check(typeof on === "boolean" && wasm.mbs_yaml_set_compiled_quirks(on));
         },

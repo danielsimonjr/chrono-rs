@@ -602,6 +602,9 @@ fn joint_frame(a: &At, kind: JointType) -> Res<Frame> {
             let x = vec3_key(a, "axis1")?;
             let y = vec3_key(a, "axis2")?;
             let z = x.cross(y);
+            if !(z.norm() >= f64::MIN_POSITIVE) {
+                a.note("parallel universal axes: the joint frame is not a rotation");
+            }
             let y = z.cross(x);
             Quat::from_axes(unit_or_x(x), unit_or_x(y), unit_or_x(z))
         }
