@@ -427,6 +427,7 @@ models-parts.csv	models-parts		parts.csv
 models-powertrain-shift.csv	models-powertrain		shift.csv
 models-powertrain.csv	models-powertrain		powertrain.csv
 models-steering.csv	models-steering		steering.csv
+models-steering-turn.csv	models-steering-turn		turn.csv
 models-tires-deep.csv	models-tires		deep.csv
 models-tires-mount.csv	models-tires		mount.csv
 models-tires-right.csv	models-tires		right.csv

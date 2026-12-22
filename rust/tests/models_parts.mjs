@@ -100,35 +100,44 @@ for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json
     assert.ok(world.state(car.chassis.body).velocity.every(Number.isFinite), file);
 }
 
-// Steering direction. A C++ run (src/tests/rust/models-steering-turn.sh) of Sedan_Vehicle, CityBus_Vehicle and HMMWV_VehicleFull (Pitman arm)
-// on a fixed chassis without gravity, 1 s at each input, gives the mean yaw of the two front wheels
-// about Z: at +0.2 Sedan 0.12808, CityBus 0.13008 and HMMWV 0.10405 rad (a left turn), at -0.2
-// -0.12808, -0.14213 and -0.10405 rad. At full input the Sedan rack travels 0.08 m and its left tie
-// rod passes dead center, so the C++ result there depends on the path; it is not compared.
-// Tolerance, declared before the comparison: 10 % of the C++ value, for the free chassis here.
-const yawOf = q => {
-    const [w, x, y, z] = q;
-    return Math.atan2(2 * (x * y + w * z), 1 - 2 * (y * y + z * z));
-};
-const turns = { HMMWV: [0.10405, -0.10405], Sedan: [0.12808, -0.12808], CityBus: [0.13008, -0.14213] };
-for (const [file, prefix] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json", "HMMWV"],
-    ["sedan/vehicle/Sedan_Vehicle.json", "Sedan"], ["citybus/vehicle/CityBus_Vehicle.json", "CityBus"]]) {
+// Steering direction against models-steering-turn.csv (src/tests/rust/models-steering-turn.sh): the
+// yaw about Z of the two front spindles of Sedan_Vehicle (variant 0), CityBus_Vehicle (1) and
+// HMMWV_VehicleFull with a Pitman arm (2) after 1 s at each steering input, on a fixed chassis
+// without gravity; positive yaw turns left. Here each vehicle of data/vehicle is built from the
+// class descriptions on a free chassis without gravity, and the yaw is taken relative to the
+// chassis. The rack takes the correction clamp of 0.6 m/s that the C++ system applies by default
+// (ChSystem::max_penetration_recovery_speed); without it the Sedan rack steps at once and its left
+// wheel turns the other way at full input. Variants 3 and 4 (Pitman arm shafts, HMMWV rack) have no
+// vehicle file here and are not compared.
+// Tolerance, declared before the comparison: 1e-3 rad absolute, for the free chassis (measured 1.4e-4).
+const yawOf = ([w, x, y, z]) => Math.atan2(2 * (x * y + w * z), 1 - 2 * (y * y + z * z));
+const turnTolerance = 1e-3;
+const turns = (await readFile(new URL("models-steering-turn.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(turns.length, 25);
+let worstTurn = 0;
+for (const [variant, file, prefix] of [[0, "sedan/vehicle/Sedan_Vehicle.json", "Sedan"],
+    [1, "citybus/vehicle/CityBus_Vehicle.json", "CityBus"], [2, "hmmwv/vehicle/HMMWV_Vehicle_4WD.json", "HMMWV"]]) {
     const read = name => readFile(new URL(`../../data/vehicle/${name}`, import.meta.url), "utf8");
     const manifest = await read(file), parts = {};
     for (const [, name] of manifest.matchAll(/Input File"\s*:\s*"([^"]+)"/g)) {
         const part = name.match(/([^/]+)\.json$/)[1].replace(/_(Front|Rear)$/, "");
         parts[name] = names.has(part) ? models.json(part) : await read(name);
     }
-    for (const [k, input] of [0.2, -0.2].entries()) {
+    for (const [, input, left, right] of turns.filter(row => row[0] === variant)) {
         const system = await createShaftCoupledSystem(module, [0, 0, 0]);
         const { world } = system;
         const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 1] });
+        if (variant === 0) world.setRackSpeedLimit(car.steering.actuator, 0.6);
         world.setSteering(car.steering.actuator, input);
         for (let i = 0; i < 1000; i++) system.step(1e-3);
         const chassis = yawOf(world.state(car.chassis.body).orientation);
         const yaw = car.front.spindles.map(id => yawOf(world.state(id).orientation) - chassis);
-        const mean = 0.5 * (yaw[0] + yaw[1]), expected = turns[prefix][k];
-        assert.ok(Math.abs(mean - expected) < 0.1 * Math.abs(expected), `${prefix} steering ${input}: ${mean} against ${expected}`);
-        console.log(`${prefix} steering ${input}: mean front yaw ${mean.toFixed(5)} rad, C++ ${expected}`);
+        for (const [k, expected] of [left, right].entries()) {
+            const error = Math.abs(yaw[k] - expected);
+            worstTurn = Math.max(worstTurn, error);
+            assert.ok(error < turnTolerance, `${prefix} steering ${input} wheel ${k}: ${yaw[k]} against ${expected}`);
+        }
     }
 }
+console.log(`30 front wheel yaws, largest error ${worstTurn.toExponential(2)} rad`);
