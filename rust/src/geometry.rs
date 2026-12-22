@@ -166,6 +166,11 @@ mod rounded;
 mod solid_archive;
 pub use rounded::{RoundedBox, RoundedCylinder, RoundedProperties};
 mod scalar;
+
+pub(crate) fn scalar_point(frame: Frame) -> Option<impl Fn(Vec3) -> Vec3> {
+    let transform = scalar::Transform::new(frame)?;
+    Some(move |point| transform.world(point).widened())
+}
 mod separated;
 mod simplex;
 mod sweep;

@@ -1,7 +1,9 @@
 //! ChSystemSMC with two chains sharing one moving, pitchable M113 chassis.
-//! See src/tests/rust/track-drive.sh pair.csv, wheels.csv, suspension.csv and brakes.csv.
+//! See src/tests/rust/track-drive.sh pair.csv, wheels.csv, suspension.csv, brakes.csv and bds.csv.
 use chrono_rs::{
-    driveline::track::{M113Controls, M113TrackPair, M113WheelMounts, ShoeLoad, TrackBelt},
+    driveline::track::{
+        M113BdsControls, M113Controls, M113TrackPair, M113WheelMounts, ShoeLoad, TrackBelt,
+    },
     math::Vec3,
 };
 
@@ -83,7 +85,22 @@ fn steering_reversal_and_brake_reaction_on_suspended_chassis() {
     );
 }
 
+#[test]
+fn bds_shaft_brakes_and_limited_clutch() {
+    replay(
+        M113TrackPair::suspended([0.055; 2], [8.; 2])
+            .unwrap()
+            .with_bds()
+            .unwrap(),
+        include_str!("track-bds.csv"),
+        false,
+    );
+}
+
 fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
+    let bds = pair.bds().is_some();
+    let mut slipping = [0; 3];
+    let mut shaft_errors = [0_f64; 5];
     let mut opposing = 0;
     let mut rows = csv.lines();
     let supported = pair.wheels().is_some();
@@ -112,7 +129,9 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
             .collect();
         assert_eq!(
             row.len(),
-            if driven {
+            if bds {
+                383
+            } else if driven {
                 374
             } else if suspended {
                 363
@@ -123,7 +142,9 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
             }
         );
         assert_eq!(row[0], f64::from(step));
-        let shafts = if driven {
+        let shafts = if bds {
+            [0.; 2]
+        } else if driven {
             [row[9], row[42]]
         } else if step <= 24 {
             [600., 120.]
@@ -169,7 +190,63 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
         });
         let before = momentum(&pair);
         let terrain = [loads[0].as_slice(), loads[1].as_slice()];
-        if driven {
+        if bds {
+            let controls = M113BdsControls {
+                torque: row[363],
+                steering: row[364],
+                braking: row[365],
+                lock: row[366] == 1.,
+            };
+            let d = *pair.step_bds(DT, controls, GRAVITY, Some(terrain)).unwrap();
+            let mut verify = |i: usize, x: f64, g: usize| {
+                let delta = (x - row[i]).abs();
+                shaft_errors[g] = shaft_errors[g].max(delta);
+                assert!(
+                    delta < [1e-12, 5e-10, 1e-6, 2e-3][g],
+                    "step {step} col {i}: {x} vs {} delta {delta:e}",
+                    row[i]
+                );
+            };
+            verify(367, d.drive_angle, 0);
+            verify(368, d.drive_speed, 1);
+            verify(369, d.box_angle, 0);
+            verify(370, d.box_speed, 1);
+            verify(371, d.gearbox_torque, 2);
+            verify(372, d.sprocket_torques[0], 2);
+            verify(373, d.sprocket_torques[1], 2);
+            // The three stuck clutch rows are dependent. Their CFM of
+            // 5e-8 amplifies tiny differences in the saved lock angles.
+            // Check the resulting moment on each body to 1e-6 N m even
+            // when the three individual multipliers are less precise.
+            let clutches = [d.lock, d.brakes[0], d.brakes[1]];
+            let triple = clutches.iter().all(|c| !c.slipping);
+            for (k, c) in clutches.iter().enumerate() {
+                let j = 374 + 3 * k;
+                assert_eq!(c.modulation, row[j]);
+                assert_eq!(f64::from(c.slipping), row[j + 1], "step {step} clutch {k}");
+                slipping[k] += usize::from(c.slipping);
+                verify(j + 2, c.reaction, if triple { 3 } else { 2 });
+            }
+            let [lock, left, right] = [0, 1, 2].map(|k| clutches[k].reaction - row[376 + 3 * k]);
+            for delta in [left - lock, right + lock, left + right] {
+                shaft_errors[4] = shaft_errors[4].max(delta.abs());
+                assert!(
+                    delta.abs() < 1e-6,
+                    "step {step} clutch moment delta {delta:e}"
+                );
+            }
+            // The gearbox reacts against chassis pitch. Axle shafts
+            // spin about -Y and the differential box follows their mean.
+            let [left, right] = pair.tracks();
+            assert!((0.5 * d.drive_speed + d.box_speed + pair.chassis().speed).abs() < 1e-10);
+            assert!((2. * d.box_speed + left.speed + right.speed).abs() < 1e-10);
+            if (2..=3).contains(&step) {
+                assert!(!d.lock.slipping && d.lock.reaction < -2400.);
+            }
+            if step == 4 {
+                assert!(d.lock.slipping && d.lock.reaction == -100.);
+            }
+        } else if driven {
             let controls = M113Controls {
                 torque: row[363],
                 steering: row[364],
@@ -313,7 +390,11 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
         }
     }
     assert!(rows.next().is_none());
-    if driven {
+    if bds {
+        assert_eq!(slipping, [50, 37, 35]);
+        assert_eq!(contacts, [238, 252]);
+        println!("BDS peak angle, speed, torque, triple-lock multiplier and clutch moment errors {shaft_errors:?}");
+    } else if driven {
         assert_eq!(contacts, [208, 252]);
         assert_eq!(opposing, 9);
     } else {
@@ -323,7 +404,20 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
         assert_eq!(supports, [868, 284]);
         assert_eq!(
             wheel_counts,
-            [62, 76, 56, 80, 218, 628, 0, 0, 0, 0, 256, 628]
+            [
+                62,
+                76,
+                56,
+                80,
+                if bds { 216 } else { 218 },
+                628,
+                0,
+                0,
+                0,
+                0,
+                256,
+                628
+            ]
         );
     } else if supported {
         assert_eq!(supports, [720, 368]);
@@ -483,4 +577,80 @@ fn brakes_oppose_hub_motion_relative_to_the_moving_chassis() {
     }
     let second = rig.step_driven(DT, controls, Vec3::ZERO, None).unwrap();
     assert_eq!(second.brake_torques, [-10000.; 2]);
+}
+
+#[test]
+fn bds_refuses_bad_controls_and_rolls_back_overload_memory() {
+    let pair = M113TrackPair::new([0.055; 2], [8.; 2]).unwrap();
+    let mut rig = pair.clone().with_bds().unwrap();
+    let controls = M113BdsControls {
+        torque: 800.,
+        lock: true,
+        ..Default::default()
+    };
+    rig.step_bds(DT, controls, GRAVITY, None).unwrap();
+    let turn = M113BdsControls {
+        steering: 0.5,
+        ..controls
+    };
+    let mut fork = rig.clone();
+    let mut invalid = [ShoeLoad::default(); 64];
+    invalid[63].force = Vec3::Y;
+    assert!(rig
+        .step_bds(
+            DT,
+            turn,
+            GRAVITY,
+            Some([&[ShoeLoad::default(); 63], &invalid])
+        )
+        .is_none());
+    assert!(rig
+        .step_bds(
+            DT,
+            M113BdsControls {
+                torque: f64::NAN,
+                ..turn
+            },
+            GRAVITY,
+            None
+        )
+        .is_none());
+    assert!(rig
+        .step_bds(
+            DT,
+            M113BdsControls {
+                steering: 2.,
+                ..turn
+            },
+            GRAVITY,
+            None
+        )
+        .is_none());
+    assert!(rig
+        .step_bds(
+            DT,
+            M113BdsControls {
+                braking: -0.1,
+                ..turn
+            },
+            GRAVITY,
+            None
+        )
+        .is_none());
+    assert!(rig.step(DT, [0.; 2], GRAVITY).is_none());
+    assert!(rig
+        .step_driven(DT, M113Controls::default(), GRAVITY, None)
+        .is_none());
+    for _ in 0..4 {
+        assert_eq!(rig.bds(), fork.bds());
+        assert_eq!(rig.chassis(), fork.chassis());
+        assert_eq!(rig.tracks(), fork.tracks());
+        rig.step_bds(DT, turn, GRAVITY, None).unwrap();
+        fork.step_bds(DT, turn, GRAVITY, None).unwrap();
+    }
+    assert!(rig.with_bds().is_none());
+    let mut direct = pair;
+    assert!(direct.step_bds(DT, controls, GRAVITY, None).is_none());
+    direct.step(DT, [0.; 2], GRAVITY).unwrap();
+    assert!(direct.with_bds().is_none());
 }

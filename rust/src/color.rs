@@ -79,6 +79,18 @@ impl Color {
         )
     }
 
+    /// Opaque ToIrrlichtSColor truncates each valid component instead of rounding.
+    pub(crate) fn irrlicht_argb(self) -> Option<u32> {
+        if ![self.r, self.g, self.b]
+            .iter()
+            .all(|c| (0.0..=1.0).contains(c))
+        {
+            return None;
+        }
+        let byte = |x: f32| (x * 255.) as u32;
+        Some(0xff000000 | (byte(self.r) << 16) | (byte(self.g) << 8) | byte(self.b))
+    }
+
     /// Pack as 0xRRGGBB, rounding to the nearest byte per channel.
     pub fn rgb24(self) -> u32 {
         let byte = |x: f32| (x.clamp(0., 1.) * 255.).round() as u32;

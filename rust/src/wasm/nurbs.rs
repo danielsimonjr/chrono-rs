@@ -1,6 +1,8 @@
 //! One parametric curve per Wasm instance.
 use super::geometry::{DATA, INPUT};
 use crate::{
+    curve::BezierCurve,
+    line_bezier::LineBezier,
     line_poly::LinePoly,
     line_spline::{distance_pass, distance_samples, DistancePass, Line, LineBSpline},
     math::Vec3,
@@ -12,6 +14,7 @@ enum Curve {
     Rational(Nurbs),
     Polynomial(LineBSpline),
     Polyline(LinePoly),
+    Bezier(LineBezier),
 }
 
 impl Curve {
@@ -20,6 +23,7 @@ impl Curve {
             Self::Rational(n) => n,
             Self::Polynomial(p) => p,
             Self::Polyline(p) => p,
+            Self::Bezier(p) => p,
         }
     }
 }
@@ -80,6 +84,7 @@ pub extern "C" fn nurbs_sample(t: f64, tangent: bool) -> usize {
             Curve::Rational(n) => n.tangent(t),
             Curve::Polynomial(p) => p.tangent(t),
             Curve::Polyline(p) => p.tangent(t),
+            Curve::Bezier(p) => p.tangent(t),
         }
     });
     write_vector(value)
@@ -89,7 +94,7 @@ pub extern "C" fn nurbs_sample(t: f64, tangent: bool) -> usize {
 pub extern "C" fn nurbs_second_derivative(t: f64) -> usize {
     write_vector(CURVE.with_borrow(|curve| match curve.as_ref()? {
         Curve::Rational(n) => n.second_derivative(t),
-        Curve::Polynomial(_) | Curve::Polyline(_) => None,
+        Curve::Polynomial(_) | Curve::Polyline(_) | Curve::Bezier(_) => None,
     }))
 }
 
@@ -109,7 +114,7 @@ pub extern "C" fn nurbs_curvature(t: f64) -> f64 {
     CURVE
         .with_borrow(|curve| match curve.as_ref()? {
             Curve::Rational(n) => n.curvature(t),
-            Curve::Polynomial(_) | Curve::Polyline(_) => None,
+            Curve::Polynomial(_) | Curve::Polyline(_) | Curve::Bezier(_) => None,
         })
         .unwrap_or(f64::NAN)
 }
@@ -118,7 +123,7 @@ pub extern "C" fn nurbs_curvature(t: f64) -> f64 {
 pub extern "C" fn nurbs_project(x: f64, y: f64, z: f64, tolerance: f64) -> usize {
     let result = CURVE.with_borrow(|curve| match curve.as_ref()? {
         Curve::Rational(n) => n.project(Vec3::new(x, y, z), tolerance),
-        Curve::Polynomial(_) | Curve::Polyline(_) => None,
+        Curve::Polynomial(_) | Curve::Polyline(_) | Curve::Bezier(_) => None,
     });
     let Some(best) = result else {
         return 0;
@@ -144,7 +149,7 @@ pub extern "C" fn nurbs_length() -> f64 {
     CURVE
         .with_borrow(|curve| match curve.as_ref()? {
             Curve::Rational(n) => n.arc_length(),
-            Curve::Polynomial(_) | Curve::Polyline(_) => None,
+            Curve::Polynomial(_) | Curve::Polyline(_) | Curve::Bezier(_) => None,
         })
         .unwrap_or(f64::NAN)
 }
@@ -178,6 +183,22 @@ fn with_line<T>(f: impl FnOnce(&dyn Line) -> Option<T>) -> Option<T> {
     CURVE.with_borrow(|curve| match curve {
         Some(curve) => f(curve.line()),
         None => super::line_path::PATH.with_borrow(|path| f(path.as_ref()?)),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn line_irrlicht(count: usize, r: f32, g: f32, b: f32) -> usize {
+    let color = crate::color::Color::new(r, g, b);
+    let Some(view) = with_line(|line| line.irrlicht_line(count, color)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.push(f64::from(view.argb));
+        data.extend(view.bounds.into_iter().flatten().map(f64::from));
+        data.extend(view.positions.into_iter().flatten().map(f64::from));
+        data.extend(view.indices.into_iter().map(f64::from));
+        data.len()
     })
 }
 
@@ -352,4 +373,61 @@ pub extern "C" fn line_poly_archive() -> usize {
         INPUT.set(text.into_bytes());
         n
     })
+}
+
+// A path file, a standalone ChLineBezier archive or explicit control rows.
+#[no_mangle]
+pub extern "C" fn line_bezier_new(mode: u32, closed: bool) -> usize {
+    let line = match mode {
+        0 | 1 => INPUT.with_borrow(|bytes| {
+            let text = std::str::from_utf8(bytes).ok()?;
+            if mode == 0 {
+                LineBezier::parse(text)
+            } else {
+                LineBezier::from_archive(text)
+            }
+        }),
+        2 => DATA.with_borrow(|data| {
+            let (rows, end) = data.as_chunks::<9>();
+            if !end.is_empty() || rows.len() > 65536 {
+                return None;
+            }
+            let points = rows
+                .iter()
+                .map(|p| std::array::from_fn(|i| Vec3::new(p[i * 3], p[i * 3 + 1], p[i * 3 + 2])))
+                .collect();
+            BezierCurve::with_controls(points, closed).map(LineBezier::new)
+        }),
+        _ => None,
+    };
+    let Some(line) = line else {
+        return 0;
+    };
+    let n = line.complexity();
+    if n > 65536 {
+        return 0;
+    }
+    let bounds = line.knot_bounds();
+    CURVE.set(Some(Curve::Bezier(line)));
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.push(n as f64);
+        for v in [bounds.min, bounds.max] {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn line_bezier_archive() -> usize {
+    let Some(text) = CURVE.with_borrow(|curve| match curve {
+        Some(Curve::Bezier(p)) => p.to_archive(),
+        _ => None,
+    }) else {
+        return 0;
+    };
+    let len = text.len();
+    INPUT.set(text.into_bytes());
+    len
 }

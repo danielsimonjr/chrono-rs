@@ -6,6 +6,10 @@ mod accumulator;
 mod applied;
 pub use accumulator::BodyAccumulator;
 mod callbacks;
+mod collision_draw;
+pub use collision_draw::{
+    CollisionLine, VisualizationCallback, VIS_AABB, VIS_CONTACTS, VIS_SHAPES,
+};
 mod collision_bounds;
 mod contact;
 mod contact_work;
@@ -16,6 +20,7 @@ pub use manifolds::ContactManifold;
 mod impact;
 mod proximity;
 pub use callbacks::{BroadphaseCallback, NarrowphaseCallback};
+pub use proximity::AddProximityCallback;
 mod ray;
 pub use ray::{RayFilter, RayHit};
 mod mesh_step;
@@ -701,6 +706,7 @@ pub struct System {
     sweep: Sweep,
     proximity: proximity::Proximities,
     callbacks: callbacks::Callbacks,
+    visualization: Option<VisualizationCallback>,
     hits: Vec<Hit>,
     contact_loads: Vec<ContactLoad>,
     contact_moments: Vec<contact::Moments>,
@@ -756,6 +762,7 @@ impl System {
             sweep: Sweep::default(),
             proximity: proximity::Proximities::default(),
             callbacks: callbacks::Callbacks::default(),
+            visualization: None,
             hits: Vec::new(),
             contact_loads: Vec::new(),
             contact_moments: Vec::new(),
@@ -1898,7 +1905,7 @@ impl System {
 
 mod checkpoint;
 mod distance;
-pub use distance::DistanceRow;
+pub use distance::{DistanceLink, DistanceRow};
 mod explicit;
 mod residuals;
 mod solve;

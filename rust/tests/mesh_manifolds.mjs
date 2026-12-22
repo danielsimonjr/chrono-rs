@@ -55,3 +55,38 @@ for(const [i,line] of rows.entries()){
 assert.equal(rows.length,264);
 assert.deepEqual(totals,[626,282,442]);
 console.log("C++ dispatcher slots, witnesses and empty manifolds",totals);
+
+const debugRows=(await readFile(new URL("mesh-debug.csv",import.meta.url),"utf8")).trim().split("\n");
+let lineCount=0,peak=0;
+const lines=[];
+for(const [i,line] of debugRows.entries()){
+    const [mode,reverse,k,flags,n,...expected]=line.split(",").map(Number);
+    assert.equal(i,mode*10+reverse*5+k);
+    if(!k){
+        scene(mode,reverse);
+        assert.equal(world.visualize(7),0);
+        world.registerVisualizationCallback((from,to,color)=>lines.push(...from,...to,...color),.25);
+    }
+    const x=k/8-1;
+    world.setReferenceToWorld(1,{position:[x,-.625,z[k]]});
+    world.setReferenceToWorld(2-2*reverse,{position:[-x,.625,z[k+3]]});
+    assert.equal(world.visualize(flags),n,"visualization row "+i);
+    assert.equal(lines.length,n*9);
+    assert.equal(expected.length,lines.length);
+    for(let j=0;j<lines.length;j++){
+        const delta=Math.abs(lines[j]-expected[j]);
+        assert.ok(delta<=1e-6,"row "+i+" field "+j+" delta "+delta);
+        peak=Math.max(peak,delta);
+    }
+    lines.length=0;
+    lineCount+=n;
+    world.stepFiltered(1/2048,{broadphase:()=>false});
+}
+assert.equal(lineCount,832);
+assert.throws(()=>world.visualize(8),RangeError);
+assert.throws(()=>world.registerVisualizationCallback(1),RangeError);
+assert.throws(()=>world.collisionLines(1,Infinity),RangeError);
+assert.equal(world.collisionLines(2).length,36);
+world.registerVisualizationCallback(null);
+assert.equal(world.visualize(7),0);
+console.log("Debug lines and maximum component difference",lineCount,peak);

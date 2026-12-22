@@ -3,6 +3,7 @@ mod cosserat;
 mod euler;
 mod iga;
 mod parts;
+mod timoshenko;
 use super::geometry::DATA;
 use crate::{
     beam::{self, Beam, Displacement, Node, Reaction, Section},

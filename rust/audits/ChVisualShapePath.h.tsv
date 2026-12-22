@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapePath	29	rust/src/line_spline.rs DisplayLine	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — CPU snapshot of the Irrlicht line geometry.
+ChVisualShapePath()	31	missing	missing	missing — Requires initialized geometry.
+ChVisualShapePath(path)	32	rust/src/line_spline.rs Line::irrlicht_line	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Sampling takes place on the existing curve.
+~ChVisualShapePath()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+SetPathGeometry	36	missing	missing	missing — Sample another curve directly.
+GetPathGeometry	39	missing	missing	missing — Caller retains curve.
+GetNumRenderPoints	41	rust/src/line_spline.rs DisplayLine.positions	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Read back the vertex count.
+SetNumRenderPoints	42	rust/src/line_spline.rs Line::irrlicht_line	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Count argument per snapshot.
+GetThickness	44	missing	missing	missing — Thickness ignored in UpdateLine.
+SetThickness	45	missing	missing	missing — Thickness ignored in UpdateLine.
+GetBoundingBox	48	missing	missing	missing — Buffer bounds differ from geometry bounds.
+ArchiveOut	51	missing	missing	missing — Visual shape serialization.
+ArchiveIn	54	missing	missing	missing — Visual shape deserialization.

@@ -255,7 +255,11 @@ impl BezierCurve {
         CurveSample {
             segment,
             t,
-            position: a * u.powi(3) + b * (3.0 * t * u * u) + c * (3.0 * t * t * u) + d * t.powi(3),
+            // Match ChBezierCurve::Eval grouping before finite differencing.
+            position: a * (u * (u * u))
+                + b * (3.0 * t * (u * u))
+                + c * (3.0 * (t * t) * u)
+                + d * (t * (t * t)),
             derivative: (ab * (u * u) + bc * (2.0 * t * u) + cd * (t * t)) * 3.0,
             second_derivative: ((bc - ab) * u + (cd - bc) * t) * 6.0,
         }

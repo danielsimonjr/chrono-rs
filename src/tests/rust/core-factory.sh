@@ -101,6 +101,7 @@ int main(int argc, char** argv) {
     probe<ChLinkLock>("ChLinkLock");
     probe<ChLinkLockPrismatic>("ChLinkLockPrismatic");
     probe<ChLinkLockRevolute>("ChLinkLockRevolute");
+    probe<ChLinkLockSpherical>("ChLinkLockSpherical");
     probe<ChLinkMask>("ChLinkMask");
     probe<ChLinkMaskLF>("ChLinkMaskLF");
     probe<ChLinkMate>("ChLinkMate");

@@ -22,17 +22,38 @@ cat >"$tmp/reference.cpp" <<'CPP'
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 #include <iostream>
 #include <map>
+#include <stdexcept>
 using namespace chrono;
 using V=ChVector3d;
+using Pair=std::pair<ChCollisionModel*,ChCollisionModel*>;
+struct Watch : ChProximityContainer::AddProximityCallback, ChProximityContainer::ReportProximityCallback {
+    std::vector<std::pair<const ChCollisionModel*,const ChCollisionModel*>> added;
+    size_t visited=0;
+    void OnAddProximity(const ChCollisionModel& a,const ChCollisionModel& b) override {
+        added.emplace_back(&a,&b);
+    }
+    bool OnReportProximity(ChCollisionModel* a,ChCollisionModel* b) override {
+        auto [first,second]=added.at(visited++);
+        if(first!=a||second!=b) throw std::runtime_error("Different callback order");
+        return visited<2;
+    }
+};
 struct Pairs : ChProximityContainer {
+    std::vector<Pair> models;
+    Watch watch;
+    Pairs(){RegisterAddProximityCallback(&watch);}
     std::map<ChCollisionModel*,int> ids;
     std::vector<std::pair<int,int>> pairs;
-    void RemoveAllProximities() override { pairs.clear(); }
+    void RemoveAllProximities() override { pairs.clear();models.clear();watch.added.clear();watch.visited=0; }
     int GetNproximities() const override {return int(pairs.size());}
     void AddProximity(ChCollisionModel* a,ChCollisionModel* b) override {
+        if(add_proximity_callback) add_proximity_callback->OnAddProximity(*a,*b);
+        models.emplace_back(a,b);
         pairs.emplace_back(ids.at(a),ids.at(b));
     }
-    void ReportAllProximities(ReportProximityCallback* f) override {}
+    void ReportAllProximities(ReportProximityCallback* f) override {
+        for(auto [a,b]:models) if(!f->OnReportProximity(a,b)) break;
+    }
 };
 struct Scene {
     ChSystemNSC sys;
@@ -85,6 +106,9 @@ struct Scene {
         }
         sys.ComputeCollisions();
         sys.GetCollisionSystem()->ReportProximities(&found);
+        found.ReportAllProximities(&found.watch);
+        if(found.watch.added.size()!=found.pairs.size()||found.watch.visited!=std::min<size_t>(2,found.pairs.size()))
+            throw std::runtime_error("Unexpected callback count");
         std::cout<<mode<<','<<k<<','<<mask<<','<<found.GetNproximities();
         for(auto [i,j]:found.pairs) std::cout<<','<<i<<','<<j;
         std::cout<<'\n';

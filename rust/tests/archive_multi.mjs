@@ -26,7 +26,9 @@ function compare(state, id, restart, step, referenceRows = rows) {
 }
 const chain = (await read("archive-chain.csv")).trim().split("\n").map(row => row.split(",").map(Number));
 assert.equal(chain.length, 48);
-for (const [name, data, count, converged] of [["multi", rows, 5, 3], ["chain", chain, 4, 4]]) {
+const psor = (await read("archive-psor.csv")).trim().split("\n").map(row => row.split(",").map(Number));
+assert.equal(psor.length, 52);
+for (const [name, data, count, converged] of [["multi", rows, 5, 3], ["chain", chain, 4, 4], ["psor", psor, 5, 3]]) {
     for (let id = 0; id < count; id++) {
         const text = await read(`archive-${name}-${id}.json`);
         const original = JSON.parse(text).sys.solver;
@@ -38,7 +40,7 @@ for (const [name, data, count, converged] of [["multi", rows, 5, 3], ["chain", c
             compare(live.step(dt), id, 0, step, data);
             if (step !== 4) continue;
             if (id >= converged) {
-                // Short BB and APGD solves leave excessive velocity and spin errors.
+                // Short BB, APGD and PSOR solves leave excessive velocity and spin errors.
                 assert.throws(() => live.checkpointJson());
                 await assert.rejects(loadSystemCheckpoint(source, cpp));
                 continue;
@@ -124,4 +126,12 @@ for (const [file, load] of [["archive-chain-0.json", loadSystemArchive],
     const stale = JSON.parse(saved);
     stale.sys.assembly.bodies[2].m_csys_dt.pos.y = 0;
     await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(stale)));
+}
+
+for (const invalid of [
+    { m_max_iterations: 50001 }, { m_shlambda: 1.25 }, { m_omega: 2 }, { verbose: true },
+]) {
+    const doc = JSON.parse(await read("archive-psor-0.json"));
+    Object.assign(doc.sys.solver, invalid);
+    await assert.rejects(loadSystemArchive(source, JSON.stringify(doc)));
 }

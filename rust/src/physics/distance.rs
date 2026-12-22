@@ -2,9 +2,12 @@
 //! in world axes, angular columns are in the body's principal axes.
 use super::{Error, System};
 use crate::{
-    joints::{DistanceSample, Joint, Mode},
+    joints::{DistanceData, DistanceSample, Mode},
     math::{Frame, Quat, Vec3},
 };
+
+mod link;
+pub use link::DistanceLink;
 
 /// A signed distance gap and its sparse velocity Jacobian. Fixed bodies
 /// contribute to the current distance but have no columns.
@@ -78,20 +81,12 @@ impl System {
         self.joints
             .iter()
             .map(|joint| {
-                let (a, b, ra, rb, length, mode) = match *joint {
-                    Joint::Distance { a, b, length, mode } => {
-                        (a, b, Vec3::ZERO, Vec3::ZERO, length, mode)
-                    }
-                    Joint::DistanceAt {
-                        a,
-                        b,
-                        local_a,
-                        local_b,
-                        length,
-                        mode,
-                    } => (a, b, local_a, local_b, length, mode),
-                    _ => return Err(Error::ConstraintFailure),
-                };
+                let DistanceData {
+                    bodies: [a, b],
+                    local: [ra, rb],
+                    length,
+                    mode,
+                } = joint.distance_data().ok_or(Error::ConstraintFailure)?;
                 let (fa, fb) = (pose(a)?, pose(b)?);
                 let delta = fa.transform_point(ra) - fb.transform_point(rb);
                 let distance = delta.norm();

@@ -7,6 +7,8 @@
 //! Read initial angle, speed or torque motor assemblies, including displaced
 //! anchors and passive ChLinkMateGeneric and ChLinkRevolute hinges in grounded rotor trees. The marker
 //! Z axes on each moving body must be parallel, but can be oblique to inertia axes.
+//! ChLinkLockRevolute, ChLinkLockPrismatic and ChLinkLockSpherical accept
+//! fixed body markers. Spherical joints impose no spin-axis restriction.
 //! ChForce records can apply off-center forces and torques with independently
 //! modulated components, points and magnitudes in body or world axes.
 //! Nonstiff ChLinkRSDA springs can act in parallel with a motor or passive
@@ -271,7 +273,7 @@ impl<'a> Metadata<'a> {
         if let Some(lock) = links.iter().find(|o| {
             matches!(
                 o.string("_type"),
-                Some("ChLinkLockRevolute" | "ChLinkLockPrismatic")
+                Some("ChLinkLockRevolute" | "ChLinkLockPrismatic" | "ChLinkLockSpherical")
             )
         }) {
             require(
@@ -293,7 +295,12 @@ impl<'a> Metadata<'a> {
             !is_load_link(o)
                 && !matches!(
                     o.string("_type"),
-                    Some("ChLinkRevolute" | "ChLinkLockRevolute" | "ChLinkLockPrismatic")
+                    Some(
+                        "ChLinkRevolute"
+                            | "ChLinkLockRevolute"
+                            | "ChLinkLockPrismatic"
+                            | "ChLinkLockSpherical"
+                    )
                 )
         }) {
             require(mate, &["_version_ChLinkMateGeneric", "_version_ChLinkMate"])?;
@@ -461,6 +468,7 @@ enum Formulation {
     Revolute,
     Lock([u32; 2]),
     Prismatic([u32; 2]),
+    Spherical([u32; 2]),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -483,11 +491,17 @@ impl Link {
         matches!(self.formulation, Formulation::Prismatic(_))
     }
 
-    fn slots(links: &[Self]) -> [Vec<usize>; 3] {
-        let mut slots = [Vec::new(), Vec::new(), Vec::new()];
+    fn spherical(&self) -> bool {
+        matches!(self.formulation, Formulation::Spherical(_))
+    }
+
+    fn slots(links: &[Self]) -> [Vec<usize>; 4] {
+        let mut slots = std::array::from_fn(|_| Vec::new());
         for (i, link) in links.iter().enumerate() {
             let kind = if link.function.is_some() {
                 0
+            } else if link.spherical() {
+                3
             } else if link.slider() {
                 2
             } else {
@@ -539,7 +553,7 @@ impl Link {
         check_item(o, time)?;
         if matches!(
             o.string("_type")?,
-            "ChLinkLockRevolute" | "ChLinkLockPrismatic"
+            "ChLinkLockRevolute" | "ChLinkLockPrismatic" | "ChLinkLockSpherical"
         ) {
             return lock::read(o, indices, markers, functions, time);
         }
@@ -698,6 +712,7 @@ pub struct SystemArchive {
     motor_slots: Vec<usize>,
     hinge_slots: Vec<usize>,
     slider_slots: Vec<usize>,
+    spherical_slots: Vec<usize>,
     functions: Functions,
     loads: force::Loads,
     smc: Option<Smc>,
@@ -707,7 +722,10 @@ pub struct SystemArchive {
 impl SystemArchive {
     /// Read an initial JSON object named `sys`. Unsupported records,
     /// duplicate identities and unresolved references are errors.
-    /// Includes default PSOR and fixed-sweep PJacobi. PJacobi allows only
+    /// PSOR accepts at most 100,000 link sweeps per step, with the saved
+    /// omega, sharpness, tolerance and warm-start choice. The archive stores
+    /// no multipliers, so the first sweep after loading starts cold.
+    /// PJacobi allows only
     /// centered speed motors with up to 100,000 motor sweeps per step.
     /// BB and APGD accept up to 128 links and 10,000 link
     /// iterations per step. BB's maximum Armijo window is 1,000. ADMM
@@ -740,7 +758,9 @@ impl SystemArchive {
         // ADMM also constructs a dense block with six rows per motor.
         let count = model.links.len();
         let supported = match solver {
-            SystemSolver::Psor(s) => !s.verbose && s.solver == crate::solver::ChronoPsor::default(),
+            SystemSolver::Psor(s) => {
+                !s.verbose && s.solver.max_iterations.checked_mul(count)? <= 100_000
+            }
             SystemSolver::PJacobi(s) => {
                 s.solver.tolerance == 0.
                     && s.solver.max_iterations.checked_mul(count)? <= 100_000
@@ -846,7 +866,7 @@ impl SystemArchive {
         // Each free body has one fixed spin direction. Different trees
         // may share a fixed support without sharing an axis.
         let mut axes: Vec<Option<Vec3>> = vec![None; bodies.len()];
-        for link in &links {
+        for link in links.iter().filter(|l| !l.spherical()) {
             for (id, marker) in [link.first, link.second].into_iter().zip(link.local) {
                 if bodies[id].fixed {
                     continue;
@@ -885,7 +905,7 @@ impl SystemArchive {
         if source.to_archive()?.len() > MAX_BYTES {
             return None;
         }
-        let [motor_slots, hinge_slots, slider_slots] = Link::slots(&links);
+        let [motor_slots, hinge_slots, slider_slots, spherical_slots] = Link::slots(&links);
         Some(Self {
             source,
             time,
@@ -898,6 +918,7 @@ impl SystemArchive {
             motor_slots,
             hinge_slots,
             slider_slots,
+            spherical_slots,
             functions,
             loads,
             smc,
@@ -954,6 +975,29 @@ impl SystemArchive {
     pub fn slider_marker_ids(&self, index: usize) -> Option<[u32; 2]> {
         match self.links.get(*self.slider_slots.get(index)?)?.formulation {
             Formulation::Prismatic(ids) => Some(ids),
+            _ => None,
+        }
+    }
+
+    /// Number of ChLinkLockSpherical joints, indexed in archive order.
+    pub fn spherical_count(&self) -> usize {
+        self.spherical_slots.len()
+    }
+
+    /// Spherical joint, first body and second body archive IDs.
+    pub fn spherical_ids(&self, index: usize) -> Option<[u32; 3]> {
+        let s = self.links.get(*self.spherical_slots.get(index)?)?;
+        Some([s.id, self.ids[s.first], self.ids[s.second]])
+    }
+
+    /// First and second marker archive IDs, in joint endpoint order.
+    pub fn spherical_marker_ids(&self, index: usize) -> Option<[u32; 2]> {
+        match self
+            .links
+            .get(*self.spherical_slots.get(index)?)?
+            .formulation
+        {
+            Formulation::Spherical(ids) => Some(ids),
             _ => None,
         }
     }

@@ -303,7 +303,8 @@ impl System {
         self.linearized_hydraulic_step(dt, true, None, None)
     }
 
-    /// Full QR with local joint frames and zero-stroke lengths from
+    /// Full QR for spherical, direct revolute and unrestricted prismatic
+    /// joints, with local joint frames and zero-stroke lengths from
     /// [Self::hydraulic_markers]. Uses the ChLinkRevolute and ChLinkLock
     /// marker Jacobians, including the quaternion-rate transform.
     pub fn step_marker_hydraulics(

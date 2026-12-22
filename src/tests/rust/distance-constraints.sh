@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash distance-constraints.sh BUILD OUT [--solve|--projected]
+# Usage: bash distance-constraints.sh BUILD OUT [--solve|--projected|--links]
 # Per row model, stage, scale, clamp (-1 means off), interval, time, x,
 # v, trial velocity, multipliers, initial Qc and R, gap and scaled/clamped C,
 # Ct, Cq*v, Cq'*L, centered/forward bias, then Jacobian in column order.
@@ -9,6 +9,9 @@
 # --projected emits model, method, penalty flag, stage, dt, stabilization,
 # recovery, iteration limit, tolerance, warm flag, calls, iteration count,
 # incoming violation, t, x, v, a, gathered multipliers and link reactions.
+# --links emits model, stage, relative flag, auto flag, body pose x,
+# link mode, counts, imposed/current distance, violation, local and world
+# endpoints, relative link frames (position, WXYZ), original imposed length.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -281,8 +284,85 @@ void projected(int model, int method, bool penalty) {
     }
 }
 
+void links(int model) {
+    ChSystemNSC sys;
+    sys.SetNumThreads(1,1,1);
+    auto a = std::make_shared<ChBody>();
+    auto b = std::make_shared<ChBody>();
+    sys.AddBody(a);
+    sys.AddBody(b);
+    const bool relative = model%2;
+    const bool automatic = model<3;
+    if (model>0) {
+        a->SetPos({0.75,-0.5,0.25});
+        b->SetPos({-1.25,0.25,1.125});
+        a->SetRot(QuatFromAngleX(0.125)*QuatFromAngleZ(-0.875));
+        b->SetRot(QuatFromAngleY(-0.625)*QuatFromAngleZ(0.25));
+    }
+    auto original=std::make_shared<ChLinkDistance>();
+    // Parallel to the suggested frame Y axis when model==0.
+    ChVector3d p(0.125,-0.25,0.5), q(0.125,1.25,0.5);
+    original->Initialize(a,b,relative,p,q,automatic,2.75,
+                         static_cast<ChLinkDistance::Mode>(model%3));
+    sys.AddLink(original);
+    auto link=original;
+    ChState x(14,&sys);
+    ChStateDelta v(12,&sys);
+    for (int stage=0; stage<6; ++stage) {
+        if (stage==1) {
+            link->SetEndPoint1Rel({0.25,0.125,-0.25});
+            link->SetEndPoint2Abs({-0.5,0.375,1.25});
+        }
+        if (stage==2) {
+            a->SetPos({1.25,0.25,-0.125});
+            b->SetPos({-1.75,0.375,0.5});
+            a->SetRot(QuatFromAngleZ(-0.75)*QuatFromAngleX(0.5));
+            b->SetRot(QuatFromAngleX(-0.5)*QuatFromAngleY(0.625));
+        }
+        if (stage==3) {
+            link->SetEndPoint1Abs({0.25,-1.5,0.75});
+            link->SetEndPoint2Rel({0.125,0.25,-0.625});
+            link->SetMode(static_cast<ChLinkDistance::Mode>((model+1)%3));
+            link->SetImposedDistance(1.75);
+        }
+        if (stage==4) {
+            link=std::shared_ptr<ChLinkDistance>(original->Clone());
+            sys.AddLink(link);
+        }
+        if (stage==5) {
+            link->SetMode(static_cast<ChLinkDistance::Mode>((model+2)%3));
+            link->SetImposedDistance(3.125);
+            link->SetEndPoint1Rel({-0.375,0.625,0.5});
+        }
+        sys.Setup();
+        sys.Update(UpdateFlags::UPDATE_ALL);
+        double t=0.;
+        sys.StateGather(x,v,t);
+        std::cout << model << ',' << stage << ',' << relative << ',' << automatic;
+        emit(x);
+        std::cout << ',' << static_cast<int>(link->GetMode())
+                  << ',' << link->GetNumConstraintsBilateral() << ',' << link->GetNumConstraintsUnilateral()
+                  << ',' << link->GetImposedDistance() << ',' << link->GetCurrentDistance()
+                  << ',' << link->GetConstraintViolation()[0];
+        for (const auto& point : {link->GetEndPoint1Rel(),link->GetEndPoint2Rel(),
+                                  link->GetEndPoint1Abs(),link->GetEndPoint2Abs()})
+            std::cout << ',' << point.x() << ',' << point.y() << ',' << point.z();
+        for (const auto& frame : {link->GetFrame1Rel(),link->GetFrame2Rel()}) {
+            auto point = frame.GetPos();
+            std::cout << ',' << point.x() << ',' << point.y() << ',' << point.z();
+            emit(frame.GetRot().eigen());
+        }
+        std::cout << ',' << original->GetImposedDistance() << '\n';
+    }
+}
+
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--links") {
+        for (int model=0; model<6; ++model)
+            links(model);
+        return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "--projected") {
         for (int model : {0,1,2})
             for (int method=0; method<6; ++method)
@@ -310,6 +390,7 @@ case ${3:-} in
     "") file=distance-constraints ;;
     --solve) file=distance-solve ;;
     --projected) file=distance-projected ;;
+    --links) file=distance-links ;;
     *) exit 2 ;;
 esac
 OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$out/distance" "${3:-}" > "$out/$file.csv"

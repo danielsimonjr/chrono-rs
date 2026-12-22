@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# bash archive-multi.sh [--chain] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-multi.sh [--chain|--psor] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Two speed motors on one ground. BB, ADMM and APGD use one global solve.
 # 0..2 converge and restart. 3..4 intentionally stop BB and APGD early on
 # unequal inertias. Keep the raw snapshot to check rejection on restart.
 # With --chain the second motor is mounted on the first rotor.
 # Cases 0..1 PSOR, 2 ADMM, 3 BB. 1 and 2 use displaced markers.
 # 2 and 3 reverse the second link. All four restart after step 4.
+# --psor uses custom projected sweeps for the first three chains,
+# with warm start, relaxation, sharpness and convergence settings.
+# Cases 3 and 4 share a fixed ground and differ only in warm start.
+# Their two-sweep trajectories run without reloading the rejected snapshot.
 # Headerless rows: case, restart, step, time, then for each rotor
 # position XYZ, quaternion WXYZ, velocity XYZ, spin XYZ, signed motor torque.
 set -euo pipefail
@@ -14,6 +18,9 @@ last=4
 if [[ ${1:-} == --chain ]]; then
     mode=chain
     last=3
+    shift
+elif [[ ${1:-} == --psor ]]; then
+    mode=psor
     shift
 fi
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -73,7 +80,16 @@ void save(ChSystemNSC& sys, const std::string& path) {
     if (!file) throw std::runtime_error("failed export");
 }
 
-std::shared_ptr<ChIterativeSolverVI> settings(int id, bool chain) {
+std::shared_ptr<ChIterativeSolverVI> settings(int id, bool chain, bool psor) {
+    if (psor) {
+        auto sweep = std::make_shared<ChSolverPSOR>();
+        sweep->SetMaxIterations(id == 0 ? 96 : id < 3 ? 128 : 2);
+        sweep->SetTolerance(id == 1 ? 1e-13 : 0.);
+        sweep->SetOmega(id < 3 ? 1.125 : .75);
+        sweep->SetSharpnessLambda(id == 2 ? .875 : id < 3 ? 1. : .625);
+        sweep->EnableWarmStart(id == 1 || id == 2 || id == 4);
+        return sweep;
+    }
     if (chain) {
         if (id < 2) return std::make_shared<ChSolverPSOR>();
         id = id == 2 ? 1 : 0;  // warm ADMM or cold BB
@@ -101,12 +117,12 @@ std::shared_ptr<ChIterativeSolverVI> settings(int id, bool chain) {
     return solver;
 }
 
-void replay(const std::string& path, int id, const std::string& checkpoint, bool resume, bool rewritten, bool chain) {
+void replay(const std::string& path, int id, const std::string& checkpoint, bool resume, bool rewritten, bool chain, bool psor) {
     ChSystemNSC sys;
     load(sys, path);
     auto solver = std::dynamic_pointer_cast<ChIterativeSolverVI>(sys.GetSolver());
-    if (!solver || solver->GetType() != settings(id, chain)->GetType() ||
-        solver->GetMaxIterations() != settings(id, chain)->GetMaxIterations() || sys.GetChTime() != (resume ? 4 * dt : 0.))
+    if (!solver || solver->GetType() != settings(id, chain, psor)->GetType() ||
+        solver->GetMaxIterations() != settings(id, chain, psor)->GetMaxIterations() || sys.GetChTime() != (resume ? 4 * dt : 0.))
         throw std::runtime_error("solver or clock not restored");
     for (const auto& motor : sys.GetLinks()) {
         auto speed = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(motor);
@@ -176,18 +192,19 @@ void setup_multi(ChSystemNSC& sys, int id, const std::string& directory) {
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     const std::string mode = argv[3];
-    const bool chain = mode == "chain";
-    for (int id = 0; id < (chain ? 4 : 5); ++id) {
+    const bool psor = mode == "psor";
+    for (int id = 0; id < (mode == "chain" ? 4 : 5); ++id) {
+        const bool chain = mode == "chain" || (psor && id < 3);
         ChSystemNSC sys;
         if (chain) setup_chain(sys, id);
         else setup_multi(sys, id, argv[1]);
-        if (!chain || id >= 2) sys.SetSolver(settings(id, chain));
+        if (psor || !chain || id >= 2) sys.SetSolver(settings(id, chain, psor));
         const auto suffix = std::to_string(id) + ".json";
         const auto initial = argv[2] + ("/archive-" + mode + "-" + suffix);
         const auto checkpoint = "/archive-" + mode + "-resume-" + suffix;
         save(sys, initial);
-        replay(initial, id, argv[2] + checkpoint, false, false, chain);
-        if (chain || id < 3) replay((argc == 5 ? argv[4] : argv[2]) + checkpoint, id, "", true, argc == 5, chain);
+        replay(initial, id, argv[2] + checkpoint, false, false, chain, psor);
+        if (chain || id < 3) replay((argc == 5 ? argv[4] : argv[2]) + checkpoint, id, "", true, argc == 5, chain, psor);
     }
 }
 CPP

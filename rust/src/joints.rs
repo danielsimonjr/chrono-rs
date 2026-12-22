@@ -144,7 +144,52 @@ fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
     Some((first, second))
 }
 
+/// Common representation of center and off-center distance links.
+#[derive(Clone, Copy)]
+pub(crate) struct DistanceData {
+    pub bodies: [usize; 2],
+    pub local: [Vec3; 2],
+    pub length: f64,
+    pub mode: Mode,
+}
+
+impl DistanceData {
+    pub(crate) fn joint(self) -> Joint {
+        let [a, b] = self.bodies;
+        let [local_a, local_b] = self.local;
+        Joint::DistanceAt {
+            a,
+            b,
+            local_a,
+            local_b,
+            length: self.length,
+            mode: self.mode,
+        }
+    }
+}
+
 impl Joint {
+    pub(crate) fn distance_data(self) -> Option<DistanceData> {
+        let (a, b, local, length, mode) = match self {
+            Self::Distance { a, b, length, mode } => (a, b, [Vec3::ZERO; 2], length, mode),
+            Self::DistanceAt {
+                a,
+                b,
+                local_a,
+                local_b,
+                length,
+                mode,
+            } => (a, b, [local_a, local_b], length, mode),
+            _ => return None,
+        };
+        Some(DistanceData {
+            bodies: [a, b],
+            local,
+            length,
+            mode,
+        })
+    }
+
     /// Attach a rod or distance limit at two world-space points. Each
     /// attachment follows its own body. The target length is in metres.
     pub fn distance_at(
@@ -458,17 +503,11 @@ pub(crate) struct DistanceSample {
 
 impl DistanceSample {
     pub(crate) fn new(joint: Joint, bodies: &[Body], tension: f64) -> Self {
-        let (a, b, ra, rb) = match joint {
-            Joint::Distance { a, b, .. } => (a, b, Vec3::ZERO, Vec3::ZERO),
-            Joint::DistanceAt {
-                a,
-                b,
-                local_a,
-                local_b,
-                ..
-            } => (a, b, local_a, local_b),
-            _ => unreachable!(),
-        };
+        let DistanceData {
+            bodies: [a, b],
+            local: [ra, rb],
+            ..
+        } = joint.distance_data().expect("validated distance row");
         Self {
             tension,
             centers: [bodies[a].position, bodies[b].position],

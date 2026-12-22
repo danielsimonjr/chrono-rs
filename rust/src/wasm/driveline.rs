@@ -613,6 +613,52 @@ pub extern "C" fn track_pair_driven(
 }
 
 #[no_mangle]
+pub extern "C" fn track_pair_add_bds() -> bool {
+    PAIR.with_borrow_mut(|pair| {
+        let Some(updated) = pair.clone().and_then(track::M113TrackPair::with_bds) else {
+            return false;
+        };
+        *pair = Some(updated);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_step_bds(
+    dt: f64,
+    torque: f64,
+    steering: f64,
+    braking: f64,
+    lock: u32,
+    gx: f64,
+    gz: f64,
+    loaded: u32,
+) -> bool {
+    if lock > 1 {
+        return false;
+    }
+    let controls = track::M113BdsControls {
+        torque,
+        steering,
+        braking,
+        lock: lock != 0,
+    };
+    let g = crate::math::Vec3::new(gx, 0., gz);
+    PAIR.with_borrow_mut(|pair| {
+        let Some(pair) = pair else {
+            return false;
+        };
+        let data = pair_loads(pair, loaded);
+        let loads = match &data {
+            Some((values, n)) => Some([&values[..*n], &values[*n..]]),
+            None if loaded == 0 => None,
+            None => return false,
+        };
+        pair.step_bds(dt, controls, g, loads).is_some()
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn track_pair_state() -> usize {
     PAIR.with_borrow(|pair| {
         let Some(pair) = pair else {
@@ -664,6 +710,19 @@ pub extern "C" fn track_pair_state() -> usize {
                     for v in [c.position, c.velocity, c.chassis_force, c.wheel_force] {
                         data.extend([v.x, v.y, v.z]);
                     }
+                }
+            }
+            if let Some(s) = pair.bds() {
+                data.extend([
+                    s.drive_angle,
+                    s.drive_speed,
+                    s.box_angle,
+                    s.box_speed,
+                    s.gearbox_torque,
+                ]);
+                data.extend(s.sprocket_torques);
+                for c in [s.lock, s.brakes[0], s.brakes[1]] {
+                    data.extend([c.modulation, f64::from(c.slipping), c.reaction]);
                 }
             }
             data.len()

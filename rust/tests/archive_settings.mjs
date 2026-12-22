@@ -39,7 +39,7 @@ for (const [id, name] of names.entries()) {
     assert.deepEqual(JSON.parse(edited), original);
     assert.equal((await load(edited)).toJson(), edited);
     const executable = loadSystemArchive(source, JSON.stringify({ sys: original.sys }));
-    if (id < 3) (await executable).step(1 / 128);
+    if (id !== 3) (await executable).step(1 / 128);
     else await assert.rejects(executable);
     if (process.argv[3]) await writeFile(join(process.argv[3], file), edited);
 

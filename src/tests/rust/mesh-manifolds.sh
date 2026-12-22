@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash mesh-manifolds.sh BUILD OUT
+# bash mesh-manifolds.sh BUILD OUT [--debug]
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -17,6 +17,7 @@ cat >"$tmp/reference.cpp" <<'CPP'
 #include "chrono/collision/ChCollisionShapeSphere.h"
 #include "chrono/geometry/ChTriangleMeshConnected.h"
 #include <iostream>
+#include <iomanip>
 #include <map>
 #include <stdexcept>
 using namespace chrono;
@@ -38,7 +39,14 @@ struct Events : ChCollisionSystem::BroadphaseCallback, ChCollisionSystem::Narrow
     }
 };
 
-void run(int mode, bool reverse) {
+struct Draw : ChCollisionSystem::VisualizationCallback {
+    std::vector<double> lines;
+    void DrawLine(const V& a,const V& b,const ChColor& c) override {
+        lines.insert(lines.end(),{a.x(),a.y(),a.z(),b.x(),b.y(),b.z(),c.R,c.G,c.B});
+    }
+    double GetNormalScale() const override {return .25;}
+};
+void run(int mode, bool reverse, bool debug) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     sys.SetGravitationalAcceleration(VNULL);
@@ -72,22 +80,39 @@ void run(int mode, bool reverse) {
         events->ids[b->GetCollisionModel().get()]=i;
         sys.AddBody(b);
     }
-    for(int k=0;k<=32;++k){
+    auto draw=std::make_shared<Draw>();
+    if(debug) sys.GetCollisionSystem()->RegisterVisualizationCallback(draw);
+    for(int k=0;k<=(debug?4:32);++k){
         double x=(k<=16?k:32-k)*.125-1.;
         const double z[]={.1171875,.125,.12890625,.140625,.1875,.5,.125,.1171875};
         bodies[1]->SetPos({x,-.625,z[k%8]});
         bodies[2]->SetPos({-x,.625,z[(k+3)%8]});
         events->records.clear();
         sys.ComputeCollisions();
+        if(debug){
+            // The debug drawer ORs new nonzero flags into its mode.
+            const int flags[]={4,2,0,1,4};
+            draw->lines.clear();
+            sys.GetCollisionSystem()->Visualize(flags[k]);
+            std::cout<<mode<<','<<reverse<<','<<k<<','<<flags[k]<<','<<draw->lines.size()/9;
+            for(double x:draw->lines) std::cout<<','<<x;
+            std::cout<<'\n';
+            continue;
+        }
         std::cout<<mode<<','<<reverse<<','<<k<<','<<events->records.size();
         for(auto r:events->records) std::cout<<','<<r.a<<','<<r.b<<','<<r.points;
         std::cout<<'\n';
     }
 }
-int main(){
-    for(int mode=0;mode<4;++mode) for(bool reverse:{false,true}) run(mode,reverse);
+int main(int argc,char** argv){
+    std::cout<<std::setprecision(17);
+    for(int mode=0;mode<(argc==2?3:4);++mode) for(bool reverse:{false,true}) run(mode,reverse,argc==2);
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" \
     "$tmp/reference.cpp" -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
-"$tmp/reference" >"$out/mesh-manifolds.csv"
+case ${3:-} in
+    '') "$tmp/reference" > "$out/mesh-manifolds.csv" ;;
+    --debug) "$tmp/reference" --debug > "$out/mesh-debug.csv" ;;
+    *) exit 2 ;;
+esac

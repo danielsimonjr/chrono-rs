@@ -12,6 +12,7 @@ mod chain;
 pub mod cosserat;
 pub mod euler;
 mod inertia;
+pub mod timoshenko;
 pub use inertia::{SectionInertia, SupportLoad};
 
 use crate::{

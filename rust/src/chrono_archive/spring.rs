@@ -46,7 +46,7 @@ impl Spring {
         time: f64,
     ) -> Option<Vec<Self>> {
         let mut mounts = BTreeMap::new();
-        for link in links {
+        for link in links.iter().filter(|l| !l.spherical()) {
             let z = link.frame.rotation.rotate(Vec3::Z);
             mounts.insert([link.first, link.second], z);
             mounts.insert([link.second, link.first], z);

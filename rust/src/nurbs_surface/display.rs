@@ -104,11 +104,8 @@ impl NurbsSurface {
         color: Color,
     ) -> Option<DisplaySurface> {
         let [u, v] = resolution;
-        if ![color.r, color.g, color.b]
-            .iter()
-            .all(|c| (0.0..=1.0).contains(c))
-            || !resolution.iter().all(|n| (1..=65536).contains(n))
-        {
+        let argb = color.irrlicht_argb()?;
+        if !resolution.iter().all(|n| (1..=65536).contains(n)) {
             return None;
         }
         let nu = 4 * u;
@@ -177,9 +174,6 @@ impl NurbsSurface {
                 }
             }
         }
-        // ToIrrlichtSColor truncates; Color::rgb24 rounds.
-        let byte = |x: f32| (x * 255.) as u32;
-        let argb = 0xff000000 | (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b);
         Some(DisplaySurface {
             resolution,
             wireframe,

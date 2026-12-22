@@ -2082,6 +2082,20 @@ The edit algorithms are Rust extensions.
 - `createEmitter` accepts a moving box `collector` and reports the reaction
   and family counts. Dense packing with persistent contact is unverified.
 
+### Reading collision debug lines
+
+Call `world.collisionLines(flags, normalScale)` on a standalone rigid
+system to obtain `{from, to, color}` triples. Use 1 for triangle mesh
+outlines, 2 for world bounds and 4 for contact normals. Combine flags
+with bitwise OR. Normal scale defaults to 1. An outline request on a
+primitive currently fails. Use `System::collision_lines` in Rust.
+
+For persistent drawing, register a function with
+`world.registerVisualizationCallback((from, to, color) => ..., scale)`.
+Calling `world.visualize(flags)` adds nonzero modes to the active set
+and returns the number of lines. Zero skips a frame. Replace the
+callback to start a fresh set or pass `null` to unregister.
+
 ### Registering collision callbacks
 
 Call `world.contactManifolds()` for a snapshot of dispatcher slots
@@ -2129,7 +2143,10 @@ Expanded bounds can overlap even when the surfaces are separated. Use
 `world.proximities()` to read the last update and
 `world.reportProximities((a, b) => ...)` to scan it. Returning `false`
 stops the scan and the return count includes that pair.
-`world.clearProximities()` and checkpoint restore discard this history.
+Use `world.registerAddProximityCallback((a, b) => ...)` for ordered
+notifications on every successful update. Fresh queries do not notify.
+Pass `null` to unregister. `world.clearProximities()` and checkpoint
+restore discard report history. Restore also clears callbacks.
 Use `setCollisionFilter` to preserve filter edit order. Direct edits in
 Rust are reconciled in body order. Normal stepping does not sample this
 independent tree.

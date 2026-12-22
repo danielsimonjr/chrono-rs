@@ -6,7 +6,7 @@ Clone()	45	missing	missing	missing — ChLinkLock
 SetDisabled()	48	missing	missing	missing — ChLinkLock
 SetBroken()	51	missing	missing	missing — ChLinkLock
 GetMask()	54	missing	missing	missing — ChLinkLock
-SetupMarkers()	57	rust/src/chrono_archive/lock.rs lock::read	hingeMarkers, sliderMarkers	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Resolve fixed markers for revolute and prismatic only.
+SetupMarkers()	57	rust/src/chrono_archive/lock.rs lock::read	hingeMarkers, sliderMarkers, sphericalMarkers	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Resolve fixed markers for revolute, spherical and prismatic only.
 ForceX()	65	missing	missing	missing — ChLinkLock
 ForceY()	66	missing	missing	missing — ChLinkLock
 ForceZ()	67	missing	missing	missing — ChLinkLock
@@ -23,8 +23,8 @@ LimitRy()	85	missing	missing	missing — ChLinkLock
 LimitRz()	86	missing	missing	missing — ChLinkLock
 LimitD()	87	missing	missing	missing — ChLinkLock
 LimitRp()	88	missing	missing	missing — ChLinkLock
-GetNumConstraints()	92	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Five rows for the two supported lock masks internally.
-GetNumConstraintsBilateral()	95	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Five bilateral equations, no direct getter.
+GetNumConstraints()	92	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Three or five rows for the supported lock masks internally.
+GetNumConstraintsBilateral()	95	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Three or five bilateral equations, no direct getter.
 GetNumConstraintsUnilateral()	98	missing	missing	missing — ChLinkLock
 GetConstraintViolation()	103	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal XYZ or XY translation gaps and constrained quaternion residuals.
 GetConstraintViolationDt()	106	missing	missing	missing — ChLinkLock
@@ -37,20 +37,20 @@ GetQc()	129	missing	missing	missing — ChLinkLock
 GetCt()	132	missing	missing	missing — ChLinkLock
 GetReact()	135	missing	missing	missing — ChLinkLock
 UpdateTime()	140	missing	missing	missing — ChLinkLock
-UpdateState()	144	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Reconstruct the constrained rows from current poses in two masks only.
+UpdateState()	144	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Reconstruct the constrained rows from current poses in three masks only.
 UpdateForces()	147	missing	missing	missing — ChLinkLock
-UpdateCqw()	151	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Direct derivative rows in six coordinates per moving body.
-Update()	160	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Fixed-marker default revolute and prismatic locks only.
+UpdateCqw()	151	rust/src/chrono_archive/anchor.rs Anchor::append + rust/src/physics/hydraulic_implicit/anchors/markers.rs angular_rates	stepCommandedHydraulics	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs + rust/tests/hydraulic_rack.rs + rust/tests/hydraulic_rack.mjs — Derivative rows for archive joints and the hydraulic marker solver.
+Update()	160	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Fixed-marker default revolute, spherical and prismatic locks only.
 Lock()	165	missing	missing	missing — ChLinkLock
 SupportsCheckpoint()	169	missing	missing	missing — ChLinkLock
 ArchiveOut()	172	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Rewrite JSON without changing marker references or constraint identities.
-ArchiveIn()	175	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Only fixed body markers, standard revolute and prismatic masks, no distance force.
+ArchiveIn()	175	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Only fixed body markers, standard revolute, spherical and prismatic masks, no distance force.
 BuildLink()	256	missing	missing	missing — ChLinkLock
 BuildLinkType()	260	missing	missing	missing — ChLinkLock
 BuildLink(mask)	264	missing	missing	missing — ChLinkLock
 RebuildLink()	268	missing	missing	missing — ChLinkLock
 ChangeType()	272	missing	missing	missing — ChLinkLock
-IntStateScatterReactions()	276	rust/src/chrono_archive/anchor.rs Anchor::scatter	hingeReaction, sliderReaction	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — GetReaction2 wrench in the updated second marker frame including force moments.
+IntStateScatterReactions()	276	rust/src/chrono_archive/anchor.rs Anchor::scatter	hingeReaction, sliderReaction, sphericalReaction	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — GetReaction2 wrench in the updated second marker frame including force moments.
 IntStateGatherReactions()	278	rust/src/chrono_archive/anchor.rs Anchor::solve	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal warm-start gather of previous multipliers.
 IntLoadResidual_CqL()	280	missing	missing	missing — ChLinkLock
 IntLoadConstraint_C()	281	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Bias clamped by recovery speed on bilateral rows.
@@ -62,7 +62,7 @@ ConstraintsBiReset()	293	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_C()	294	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_Ct()	295	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_Qc()	296	missing	missing	missing — ChLinkLock
-LoadConstraintJacobians()	297	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal body Jacobians for the two supported masks.
+LoadConstraintJacobians()	297	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal body Jacobians for the three supported masks.
 ConstraintsFetch_react()	298	missing	missing	missing — ChLinkLock
 ChLinkLockLock()	314	missing	missing	missing — ChLinkLockLock
 ChLinkLockLock(copy)	315	missing	missing	missing — ChLinkLockLock
@@ -93,7 +93,7 @@ UpdateState()	380	missing	missing	missing — ChLinkLockLock
 ChLinkLockRevolute()	393	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Factory import for standard enabled revolute only.
 Clone()	396	missing	missing	missing — ChLinkLockRevolute
 Lock()	401	missing	missing	missing — ChLinkLockRevolute
-ChLinkLockSpherical()	408	missing	missing	missing — ChLinkLockSpherical
+ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only.
 Clone()	411	missing	missing	missing — ChLinkLockSpherical
 Lock()	416	missing	missing	missing — ChLinkLockSpherical
 ChLinkLockCylindrical()	423	missing	missing	missing — ChLinkLockCylindrical

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref|--marker|--revolute|--lock|--slider] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref|--marker|--revolute|--lock|--slider|--spherical] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
 # --tilted uses a common oblique marker axis, unequal principal inertias and
@@ -10,6 +10,8 @@
 # deformation, relative speed and torque on the second body.
 # --tsda adds an off-center nonstiff ChLinkTSDA to --spring, appending
 # length, deformation, length rate, signed force and both world endpoints.
+# --spherical substitutes ChLinkLockSpherical and omits the rotational
+# spring. The XYZ rows permit arbitrary spin of the free bob.
 # --slider substitutes ChLinkLockPrismatic for the revolute in --lock.
 # The marker Z axis is free in translation and all rotations are locked.
 # --lock substitutes ChLinkLockRevolute on its own pair of attached
@@ -33,7 +35,7 @@
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
 mode=hinge
-if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref || ${1:-} == --marker || ${1:-} == --revolute || ${1:-} == --lock || ${1:-} == --slider ]]; then
+if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref || ${1:-} == --marker || ${1:-} == --revolute || ${1:-} == --lock || ${1:-} == --slider || ${1:-} == --spherical ]]; then
     mode=${1#--}
     shift
 fi
@@ -128,7 +130,7 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
         else if (auto r = std::dynamic_pointer_cast<ChLinkRSDA>(link)) spring = r;
         else if (auto t = std::dynamic_pointer_cast<ChLinkTSDA>(link)) tsda = t;
     }
-    if (!hinge || hinge->GetNumConstraints() != 5 || sys.GetChTime() != (restart ? 4 * dt : 0.))
+    if (!hinge || hinge->GetNumConstraints() != (std::dynamic_pointer_cast<ChLinkLockSpherical>(hinge) ? 3 : 5) || sys.GetChTime() != (restart ? 4 * dt : 0.))
         throw std::runtime_error("hinge or clock not restored");
     if (id != 0) {
         if (!motor) throw std::runtime_error("missing motor");
@@ -271,7 +273,7 @@ void generate(int argc, char** argv) {
                 carrier->SetInertiaXX({1.5,1.625,1.375});
                 // A heavier carrier keeps the first abrupt speed command
                 // converged within the default 50 PSOR sweeps.
-                if (mode == "slider") {
+                if (mode == "slider" || mode == "spherical") {
                     carrier->SetMass(12.);
                     carrier->SetInertiaXX({3.,3.25,2.75});
                 }
@@ -313,7 +315,7 @@ void generate(int argc, char** argv) {
             const auto orientation = id == 2 ? QuatFromAngleX(.25) : QuatFromAngleY(.125);
             turning->ImposeRelativeTransform(ChFramed({-.25,.375,.125}, orientation));
         }
-        const bool axial = mode == "slider" || mode == "lock" || mode == "revolute" || mode == "marker" || mode == "tsda" || mode == "smc" || mode == "auxref";
+        const bool axial = mode == "spherical" || mode == "slider" || mode == "lock" || mode == "revolute" || mode == "marker" || mode == "tsda" || mode == "smc" || mode == "auxref";
         const bool rotational = axial || mode == "spring" || mode == "torque";
         if (mode == "loads" || rotational) {
             auto load = std::make_shared<ChForce>();
@@ -347,6 +349,8 @@ void generate(int argc, char** argv) {
             attach(torque);
         } else if (mode == "revolute") {
             attach(std::make_shared<ChLinkRevolute>());
+        } else if (mode == "spherical") {
+            attach(std::make_shared<ChLinkLockSpherical>());
         } else if (mode == "slider") {
             attach(std::make_shared<ChLinkLockPrismatic>());
         } else if (mode == "lock") {
@@ -355,7 +359,7 @@ void generate(int argc, char** argv) {
             attach(std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false));
         }
         std::shared_ptr<ChLinkRSDA> spring;
-        if (rotational) {
+        if (rotational && mode != "spherical") {
             spring = std::make_shared<ChLinkRSDA>();
             if (id == 2) spring->Initialize(ground, carrier, ChFrame<>(VNULL, axes));
             else spring->Initialize(id ? bob : carrier, id ? carrier : bob,

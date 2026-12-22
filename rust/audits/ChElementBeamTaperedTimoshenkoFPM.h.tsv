@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+ShapeFunctionGroupFPM	47	rust/src/beam/timoshenko.rs Station	station(eta)	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Returns both shape matrices as fields.
+ChElementBeamTaperedTimoshenkoFPM()	49	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Requires positive length, end sections, and quadrature order (JS default 4).
+~ChElementBeamTaperedTimoshenkoFPM()	51	missing	missing	missing — No mutable builder or pointer ownership interface.
+SetTaperedSection(...)	58	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Two immutable sections.
+GetTaperedSection()	63	rust/src/beam/timoshenko.rs Element::sections	missing	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Rust returns both ends. JS exposes interpolated properties at the endpoints.
+ShapeFunctionsTimoshenkoFPM(...)	69	rust/src/beam/timoshenko.rs Element::station	station(eta).shape and strainShape	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Solves 14-by-14 equilibrium and end constraints, including off-diagonal stiffness contributions.
+SetIntegrationPoints(...)	75	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Order fixed at construction from 1 to 10.
+GetIntegrationPoints()	77	rust/src/beam/timoshenko.rs Element::integration_points	integrationPoints	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Returns selected quadrature order.
+ComputeStiffnessMatrix()	85	rust/src/beam/timoshenko.rs Element::matrices	stiffness	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Local material stiffness, including rotated, offset and inclined section axes. No geometric stiffness.
+ComputeDampingMatrix()	100	rust/src/beam/timoshenko.rs Element::matrices	damping	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Transformed sectional damping plus mean alpha times consistent mass.
+ComputeConsistentMassMatrix()	108	rust/src/beam/timoshenko.rs Element::matrices	mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Integrates the centerline mass law via N matrices.
+ComputeMassMatrix()	112	rust/src/beam/timoshenko.rs Element::matrices	mass	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Only the consistent option.
+EvaluateSectionDisplacement(...)	118	rust/src/beam/timoshenko.rs Element::station	station(eta,local).displacement	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Translation and rotation in the corotated element frame. Input is the caller-supplied 12-entry state block.
+EvaluateSectionForceTorque(...)	125	rust/src/beam/timoshenko.rs Element::station	station(eta,local).wrench	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Elastic wrench transformed to element centerline. No additional imposed rotation.
+EvaluateSectionStrain(eta,vector)	129	missing	missing	missing — Original three-component overload is empty.
+EvaluateSectionStrain(eta,translation,rotation)	134	rust/src/beam/timoshenko.rs Element::station	station(eta,local).strain	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Six components in material axes including shear.
+ComputeNF(line)	140	missing	missing	missing — Upstream assigns 12 entries into a six-entry target slice and ignores U. No corresponding implementation.
+ComputeNF(volume)	152	missing	missing	missing — Delegates to the unsupported line load overload.
+SetupInitial(...)	165	rust/src/beam/timoshenko.rs Element::new, Element::matrices	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Length supplied directly and matrices built in local axes. No mesh, corotation update or geometric stiffness.

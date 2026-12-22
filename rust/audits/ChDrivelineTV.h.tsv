@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ~ChDrivelineTV()	37	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
-GetSprocketTorque()	40	rust/src/driveline/track/drive/pair.rs M113Drive::sprocket_torques	stepDriven().drive.sprocketTorques	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 before braking, opposite the signed shaft loads.
+GetSprocketTorque()	40	rust/src/driveline/track/drive/pair/bds.rs M113Bds::sprocket_torques	state().bds.sprocketTorques	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Differential torques on the sprockets exclude the clutch and both service brakes.
 GetSprocketSpeed()	43	rust/src/driveline/track/drive.rs TrackState::speed	state().speed	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Sprocket angular speed about +Y. Each signed axle shaft speed is the negative of this quantity.
 SetGyrationMode()	46	rust/src/driveline/track/drive/pair.rs M113Controls::gyration	stepDriven input gyration	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Per-step option. Inside sprocket torque changes sign beyond half steering.
-Initialize()	50	rust/src/driveline/track/drive/pair.rs M113TrackPair::new and suspended	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Constructs two single-pin M113 chains, coaxial gear shafts and a planar chassis together.
-LockDifferential()	56	missing	missing	missing — No locking switch for the simple drive. The original base method only logs a warning.
-ChDrivelineTV()	59	missing	missing	missing — Abstract named base. The paired rig uses a concrete M113 driveline.
-CombineDriverInputs()	61	rust/src/driveline/track/drive/pair.rs M113Controls::braking	stepDriven input braking	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — The simple driveline passes identical fractions to both service brakes.
+Initialize()	50	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::with_bds	createM113TrackPair with bds true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach at assembly. Gear spins can be nonzero while the drive and box start from rest.
+LockDifferential()	56	rust/src/driveline/track/drive/pair/bds.rs M113BdsControls::lock	stepBds input lock	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — BDS only. The direct-solver clutch sticks until two successive overloads of the same sign.
+ChDrivelineTV()	59	missing	missing	missing — No standalone abstract named driveline.
+CombineDriverInputs()	61	rust/src/driveline/track/drive/pair/bds.rs Bds::prepare	stepBds inputs braking and steering	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — BDS adds steering magnitude to the inside brake then clamps each modulation at one.

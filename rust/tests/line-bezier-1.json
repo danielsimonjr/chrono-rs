@@ -1,0 +1,90 @@
+{
+	"line"	:
+	{
+		"_version_ChLineBezier"	: 0,
+		"_version_N6chrono6ChLineE"	: 0,
+		"_version_N6chrono10ChGeometryE"	: 0,
+		"ChGeometry__Type"	: "LINE_BEZIER",
+		"closed"	: false,
+		"complexityU"	: 4,
+		"m_path"	:
+		{
+			"_object_ID"	: 1000000001,
+			"_version_N6chrono13ChBezierCurveE"	: 0,
+			"m_points"	:
+			[
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 2,
+					"y"	: 1,
+					"z"	: 0.25
+				},
+				{
+					"x"	: 1,
+					"y"	: 2,
+					"z"	: 0.5
+				},
+				{
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				}
+			],
+			"m_inCV"	:
+			[
+				{
+					"x"	: 0,
+					"y"	: 1,
+					"z"	: 2
+				},
+				{
+					"x"	: 1,
+					"y"	: -3,
+					"z"	: -2
+				},
+				{
+					"x"	: -2,
+					"y"	: 2,
+					"z"	: 0.75
+				},
+				{
+					"x"	: 0,
+					"y"	: 1,
+					"z"	: 2
+				}
+			],
+			"m_outCV"	:
+			[
+				{
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 5
+				},
+				{
+					"x"	: 4,
+					"y"	: 4,
+					"z"	: 0
+				},
+				{
+					"x"	: 1,
+					"y"	: 2,
+					"z"	: 3
+				},
+				{
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 5
+				}
+			],
+			"m_maxNumIters"	: 50,
+			"m_sqrDistTol"	: 1e-06,
+			"m_cosAngleTol"	: 1e-04,
+			"m_paramTol"	: 1e-05
+		}
+	}
+}
