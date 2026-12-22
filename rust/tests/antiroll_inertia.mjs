@@ -35,5 +35,24 @@ for (const row of rows) {
     });
     assert.throws(() => world.antirollInertia(bar, chassis, [NaN, 0, 0]), RangeError);
     assert.throws(() => world.antirollInertia({ ...bar, arms: [bar.arms[0], 999] }, chassis, location), RangeError);
+    // A handle past 2^32 wraps in the 32-bit export to another body: rejected.
+    for (const wrap of [bar.arms[1] + 2 ** 32, 4294967295, -1]) {
+        assert.throws(() => world.antirollInertia({ ...bar, arms: [bar.arms[0], wrap] }, chassis, location), RangeError);
+        if (wrap !== 4294967295) {
+            assert.throws(() => world.antirollInertia({ ...bar, hinges: [bar.hinges[0], wrap] }, chassis, location), RangeError);
+        }
+        assert.throws(() => world.antirollInertia(bar, wrap, location), RangeError);
+    }
+}
+// The raw export: the largest handles report nothing, and repeated calls
+// keep the memory of one instance bounded.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    const max = 4294967295;
+    assert.equal(raw.antiroll_inertia(max, max, max, max, max, max, max, 0, 0, 0), 0);
+    const start = raw.memory.buffer.byteLength;
+    for (let i = 0; i < 1000; ++i) assert.equal(raw.antiroll_inertia(0, 1, 0, 1, 2, 3, max, 0, 0, 0), 0);
+    assert.equal(raw.memory.buffer.byteLength, start);
+    assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
 }
 console.log(`antiroll-inertia: ${rows.length} poses, largest error ${worst}`);

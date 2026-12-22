@@ -3119,9 +3119,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // location given to addAntirollBar.
         antirollInertia(bar, chassis, location = [0, 0, 0]) {
             check([bar?.arms, bar?.hinges, bar?.droplinks].every(p => p?.length === 2));
-            const handles = [...bar.arms, ...bar.hinges, ...bar.droplinks].map(Number);
-            check(handles.every(Number.isInteger));
-            const n = wasm.antiroll_inertia(...handles, id(chassis), ...vector(location));
+            // The export takes 32-bit handles: a larger number would wrap to another body.
+            const arms = Array.from(bar.arms, Number).map(id);
+            const joints = [...bar.hinges, ...bar.droplinks].map(Number);
+            check(joints.every(h => Number.isInteger(h) && h >= 0 && h < 2 ** 32));
+            const n = wasm.antiroll_inertia(...arms, ...joints, id(chassis), ...vector(location));
             check(n === 13);
             const d = Array.from(geometryResult(wasm, n));
             return { mass: d[0], com: d.slice(1, 4), inertia: [d.slice(4, 7), d.slice(7, 10), d.slice(10, 13)] };
