@@ -37,6 +37,7 @@ use crate::ancf_core::solid::tensor_rule;
 use crate::ancf_core::Element;
 pub use crate::ancf_core::Error;
 pub use crate::hexa::Material;
+use crate::mbd_matrix::Matrix;
 pub use crate::plasticity::hencky::{Branch, ConeMatch, HardeningTable, HenckyPlasticity, Law};
 
 /// Mesh of `ChElementHexaANCF_3813_9` elements; its nodes have three or nine coordinates.
@@ -81,16 +82,6 @@ fn triple(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
         - a[2] * b[1] * c[0]
         - b[2] * c[1] * a[0]
         - c[2] * a[1] * b[0]
-}
-
-fn mul(a: &Mat33, b: &Mat33) -> Mat33 {
-    std::array::from_fn(|i| {
-        std::array::from_fn(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j])
-    })
-}
-
-fn transpose(a: &Mat33) -> Mat33 {
-    std::array::from_fn(|i| std::array::from_fn(|j| a[j][i]))
 }
 
 /// Inverse of a 3 x 3 matrix by cofactors, `None` when it is singular.
@@ -444,7 +435,7 @@ impl Hexa3813x9 {
         } else {
             [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
         };
-        let betri = mul(&mul(&def_f, &ccp), &transpose(&def_f));
+        let betri = (Matrix(def_f) * Matrix(ccp) * Matrix(def_f).transpose()).0;
         let (values, vectors) =
             crate::eigen3::symmetric_eigen(betri).ok_or(Error::NumericalFailure)?;
         let column = |c: usize| [vectors[0][c], vectors[1][c], vectors[2][c]];
@@ -483,7 +474,7 @@ impl Hexa3813x9 {
                         lambda[0] * mm[0][i][j] + lambda[1] * mm[1][i][j] + lambda[2] * mm[2][i][j]
                     })
                 });
-                let c = mul(&mul(&fi, &beup), &transpose(&fi));
+                let c = (Matrix(fi) * Matrix(beup) * Matrix(fi).transpose()).0;
                 point = PlasticPoint {
                     alpha: r.alpha,
                     ccp_inverse: std::array::from_fn(|k| c[k / 3][k % 3]),
