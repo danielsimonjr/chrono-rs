@@ -87,6 +87,7 @@ pub mod multicore_math;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;
 pub mod neighbors;
+pub mod net;
 pub mod newmark;
 pub mod noise;
 pub mod nonlinear;
