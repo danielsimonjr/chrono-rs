@@ -106,6 +106,13 @@ assert.throws(() => robot.update(0, [0, 0, 0]));
 assert.throws(() => robot.setLifting(0.1));
 await assert.rejects(createCuriosity(module, { ...meshes, balancer: "not a mesh" }, pose));
 await assert.rejects(createCuriosity(module, meshes, { ...pose, ramp: -1 }));
+// The mesh text of one rover is at most 8 MiB; seven copies of a 1.5 MiB mesh exceed it.
+const tetrahedra = Array.from({ length: 12000 }, (_, i) => {
+    const o = 4 * i;
+    return `v ${i} 0 0\nv ${i + 1} 0 0\nv ${i} 1 0\nv ${i} 0 1\nf ${o + 1} ${o + 3} ${o + 2}\nf ${o + 1} ${o + 2} ${o + 4}\nf ${o + 1} ${o + 4} ${o + 3}\nf ${o + 2} ${o + 3} ${o + 4}\n`;
+}).join("");
+assert.ok(7 * tetrahedra.length > 8 * 1024 * 1024 && tetrahedra.length < 8 * 1024 * 1024);
+await assert.rejects(createCuriosity(module, Object.fromEntries(Object.keys(meshes).map(k => [k, tetrahedra])), pose));
 await assert.rejects(createCuriosity(module, meshes, { ...pose, chassis: "rover" }));
 const direct = await createCuriosity(module, meshes, { drive: "direct" });
 direct.setDriveSpeed(2, 5);

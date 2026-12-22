@@ -1,9 +1,9 @@
 //! `Curiosity` and `Viper` exports. The input array holds the collision
 //! meshes separated by NUL bytes in the order of `robot::curiosity::Meshes`
-//! or `robot::viper::Meshes`. A drive mode code is 0 for direct control, 1
-//! for the speed driver and 2 for DC motor control. Part rows have 17 values
-//! and link rows 13: kind, body 1, body 2, frame position and rotation, and
-//! the second spring point. An update returns the value and two derivatives
+//! or `robot::viper::Meshes`, at most 8 MiB in all. A drive mode code is 0
+//! for direct control, 1 for the speed driver and 2 for DC motor control.
+//! Part rows have 17 values and link rows 13: kind, body 1, body 2, frame
+//! position and rotation, and the second spring point. An update returns the value and two derivatives
 //! of each drive motor function (speed motors only), the four steering
 //! angles, the four lift angles and the shaft loads.
 use super::geometry::{DATA, INPUT};
@@ -62,10 +62,19 @@ fn mode(code: u32, wheels: usize, ramp: f64, speed: f64) -> Option<DriveMode> {
     }
 }
 
-fn meshes() -> Option<Vec<String>> {
+/// Largest mesh input of one rover in bytes. The real meshes take 1.6 MiB;
+/// the mass integrals need about seven bytes of memory per input byte.
+const MAX_INPUT: usize = 8 << 20;
+
+/// Runs `build` on the NUL-separated mesh texts of the input array, borrowed
+/// in place. Returns `None` for input above [`MAX_INPUT`] or that is not UTF-8.
+fn with_meshes<T>(build: impl FnOnce(&[&str]) -> Option<T>) -> Option<T> {
     INPUT.with_borrow(|bytes| {
-        let text = std::str::from_utf8(bytes).ok()?;
-        Some(text.split('\0').map(str::to_string).collect())
+        if bytes.len() > MAX_INPUT {
+            return None;
+        }
+        let texts: Vec<&str> = std::str::from_utf8(bytes).ok()?.split('\0').collect();
+        build(&texts)
     })
 }
 
@@ -89,40 +98,37 @@ pub extern "C" fn curiosity_init(
     j: f64,
     k: f64,
 ) -> bool {
-    let Some(texts) = meshes() else {
-        return false;
-    };
-    let [rocker_left, rocker_right, bogie_left, bogie_right, balancer, bar_left, bar_right] =
-        texts.as_slice()
-    else {
-        return false;
-    };
-    let meshes = curiosity::Meshes {
-        rocker_left,
-        rocker_right,
-        bogie_left,
-        bogie_right,
-        balancer,
-        bar_left,
-        bar_right,
-    };
     let chassis = if scarecrow {
         Chassis::Scarecrow
     } else {
         Chassis::FullRover
     };
-    mode(drive, 6, ramp, speed)
-        .and_then(|mode| {
-            Curiosity::new(
-                &meshes,
-                chassis,
-                Vec3::new(x, y, z),
-                Quat::new(w, i, j, k),
-                mode,
-            )
-            .ok()
-        })
-        .is_some_and(|rover| store(Rover::Curiosity(rover), 6))
+    with_meshes(|texts| {
+        let [rocker_left, rocker_right, bogie_left, bogie_right, balancer, bar_left, bar_right] =
+            *texts
+        else {
+            return None;
+        };
+        let meshes = curiosity::Meshes {
+            rocker_left,
+            rocker_right,
+            bogie_left,
+            bogie_right,
+            balancer,
+            bar_left,
+            bar_right,
+        };
+        let mode = mode(drive, 6, ramp, speed)?;
+        Curiosity::new(
+            &meshes,
+            chassis,
+            Vec3::new(x, y, z),
+            Quat::new(w, i, j, k),
+            mode,
+        )
+        .ok()
+    })
+    .is_some_and(|rover| store(Rover::Curiosity(rover), 6))
 }
 
 #[no_mangle]
@@ -139,27 +145,26 @@ pub extern "C" fn viper_init(
     j: f64,
     k: f64,
 ) -> bool {
-    let Some(texts) = meshes() else {
-        return false;
-    };
-    let [chassis, wheel, upper_left, upper_right, lower_left, lower_right, upright_left, upright_right] =
-        texts.as_slice()
-    else {
-        return false;
-    };
-    let meshes = viper::Meshes {
-        chassis,
-        wheel,
-        upper_left,
-        upper_right,
-        lower_left,
-        lower_right,
-        upright_left,
-        upright_right,
-    };
-    mode(drive, 4, ramp, speed)
-        .and_then(|mode| Viper::new(&meshes, Vec3::new(x, y, z), Quat::new(w, i, j, k), mode).ok())
-        .is_some_and(|rover| store(Rover::Viper(rover), 4))
+    with_meshes(|texts| {
+        let [chassis, wheel, upper_left, upper_right, lower_left, lower_right, upright_left, upright_right] =
+            *texts
+        else {
+            return None;
+        };
+        let meshes = viper::Meshes {
+            chassis,
+            wheel,
+            upper_left,
+            upper_right,
+            lower_left,
+            lower_right,
+            upright_left,
+            upright_right,
+        };
+        let mode = mode(drive, 4, ramp, speed)?;
+        Viper::new(&meshes, Vec3::new(x, y, z), Quat::new(w, i, j, k), mode).ok()
+    })
+    .is_some_and(|rover| store(Rover::Viper(rover), 4))
 }
 
 #[no_mangle]
