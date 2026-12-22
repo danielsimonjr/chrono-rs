@@ -123,4 +123,24 @@ check("mesh Hencky against Green-Lagrange", await meshTip({ strain: "hencky", la
     new Uint8Array(raw.memory.buffer, at, values.byteLength).set(new Uint8Array(values.buffer));
     assert.notEqual(raw.ancf_hexa9_formulation(), 0);
 }
+// A mesh step that fails after the forces were evaluated leaves the plastic state unchanged: the next steps match those of a
+// mesh that never tried the failed step. Drucker-Prager is used because its return from a returned state is not idempotent.
+async function shearedBlock(tryFailedStep) {
+    const api = await createAncfHexa3813x9(wasm);
+    const mesh = api.mesh([0, 0, 0]);
+    const x0 = geometry[3].x0;
+    const ids = [];
+    for (let n = 0; n < 8; n++) {
+        const fixed = [0, 3, 4, 7].includes(n);
+        ids.push(mesh.addNode({ coordinates: x0.slice(3 * n, 3 * n + 3), velocity: fixed ? [0, 0, 0] : [0, 0, 0.5] }, fixed));
+    }
+    ids.push(mesh.addNode({ coordinates: x0.slice(24, 33) }));
+    mesh.addElement(ids, { lengthX: 0.2, lengthY: 0.2, lengthZ: 0.2, young: 1e8, poisson: 0.3, density: 2000 },
+                    { law: "druckerPrager", yieldStress: 2e4, hardeningSlope: 1e6, iterations: 30, tolerance: 1e-6, friction: 30, dilatancy: 10, cone: 1 });
+    for (let i = 0; i < 3; i++) mesh.step(1e-3);
+    if (tryFailedStep) assert.throws(() => mesh.step(1e300));
+    for (let i = 0; i < 3; i++) mesh.step(1e-3);
+    return mesh.state().nodes.flatMap(n => [...n.coordinates, ...n.velocity]);
+}
+assert.deepEqual(await shearedBlock(true), await shearedBlock(false));
 console.log(`fea-ancf-3813-9-plastic: ${stats.compared} values, worst relative error ${stats.worst}`);

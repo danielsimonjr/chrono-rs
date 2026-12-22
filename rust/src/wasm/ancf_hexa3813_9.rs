@@ -285,22 +285,30 @@ pub extern "C" fn ancf_hexa9_mesh_element() -> i32 {
     })
 }
 
-/// One linear static step from the current state.
-#[no_mangle]
-pub extern "C" fn ancf_hexa9_mesh_static() -> bool {
+/// Run `step` on the mesh. The force evaluation of a step stores the plastic state of each element before the step can
+/// still fail, so a failed step restores a copy taken before it.
+fn advance(step: impl FnOnce(&mut Mesh) -> Result<(), Error>) -> bool {
     MESH.with_borrow_mut(|slot| {
-        slot.as_mut()
-            .is_some_and(|m| m.solve_static_linear().is_ok())
+        let Some(m) = slot.as_mut() else { return false };
+        let saved = m.clone();
+        if step(m).is_ok() {
+            return true;
+        }
+        *m = saved;
+        false
     })
 }
 
-/// One step of the linearized implicit Euler integrator.
+/// One linear static step from the current state. A failure leaves the mesh unchanged.
+#[no_mangle]
+pub extern "C" fn ancf_hexa9_mesh_static() -> bool {
+    advance(Mesh::solve_static_linear)
+}
+
+/// One step of the linearized implicit Euler integrator. A failure leaves the mesh unchanged.
 #[no_mangle]
 pub extern "C" fn ancf_hexa9_mesh_step(dt: f64) -> bool {
-    MESH.with_borrow_mut(|slot| {
-        slot.as_mut()
-            .is_some_and(|m| m.step_chrono_implicit(dt).is_ok())
-    })
+    advance(|m| m.step_chrono_implicit(dt))
 }
 
 /// Input: the velocities (3 or 9). Sets the velocities of a node. Returns false on failure.
