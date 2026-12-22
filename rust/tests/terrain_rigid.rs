@@ -238,6 +238,21 @@ fn patch_count_and_mesh_faces_are_bounded() {
 }
 
 #[test]
+fn json_box_dimensions_are_length_then_width() {
+    // A 10 m by 2 m box rotated a quarter turn about Z: its length runs along Y.
+    let json = r#"{"Type": "Terrain", "Template": "RigidTerrain", "Name": "box",
+        "Patches": [{"Location": [1, 0, 0.5], "Orientation": [0.7071067811865476, 0, 0, 0.7071067811865476],
+        "Geometry": {"Dimensions": [10, 2, 1]}, "Contact Material": {"Coefficient of Friction": 0.7}}]}"#;
+    let t = Terrain::from_rigid_json(json, |_| None, |_| None).unwrap();
+    let hit = |x: f64, y: f64| t.find_point(Vec3::new(x, y, 3.0)).unwrap();
+    let top = hit(1.0, 4.9).unwrap();
+    assert_eq!((top.height, top.friction), (0.5, f64::from(0.7f32)));
+    assert!(hit(1.9, 0.0).is_some());
+    assert!(hit(2.1, 0.0).is_none());
+    assert!(hit(1.0, 5.1).is_none());
+}
+
+#[test]
 fn every_rigid_terrain_file_in_data_loads() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/terrain");
     let tri = || {
