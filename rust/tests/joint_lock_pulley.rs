@@ -17,8 +17,9 @@ use chrono_rs::{
     solver::ChronoPsor,
 };
 
-const DT: f64 = 5e-4;
-const G: f64 = -9.80665;
+#[path = "common/link_replay.rs"]
+mod link_replay;
+use link_replay::{DT, G};
 
 struct Scene {
     q: [Quat; 2],
@@ -114,114 +115,19 @@ fn build(s: &Scene, gravity: f64) -> System {
     world
 }
 
-fn tolerance(i: usize, expected: f64) -> f64 {
-    if i <= 1 {
-        0.
-    } else if i <= 28 {
-        3e-11
-    } else {
-        3e-11 * 2. / DT + 1e-11 * expected.abs()
-    }
-}
-
 #[test]
 fn replays_the_cpp_pulley_and_its_reactions() {
-    let mut rows = include_str!("joint-lock-pulley.csv").lines();
-    let (mut worst, mut worst_load) = (0_f64, 0_f64);
-    let mut failures = Vec::new();
-    for (scene, s) in scenes().iter().enumerate() {
-        let mut world = build(s, G);
-        assert!(world.link_reaction(0).is_none());
-        let mut replay: Option<System> = None;
-        for step in 1..=300 {
-            let incoming: Vec<(Vec3, Quat)> = (0..2)
-                .map(|i| {
-                    let b = world.body(i).unwrap();
-                    (b.velocity, b.orientation)
-                })
-                .collect();
-            world.step(DT).unwrap();
-            let reaction = world.link_reaction(0).unwrap().clone();
-            assert_eq!(reaction.multipliers.len(), 1);
-            if step == 150 {
-                let restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
-                assert!(restored.link_reaction(0).is_none());
-                replay = Some(restored);
-            } else if let Some(other) = &mut replay {
-                other.step(DT).unwrap();
-                assert_eq!(
-                    other.body(0).unwrap().moving_frame(),
-                    world.body(0).unwrap().moving_frame()
-                );
-                assert_eq!(other.link_reaction(0), Some(&reaction));
-            }
-            let mut loads = Vec::new();
-            for (i, &(v0, q0)) in incoming.iter().enumerate() {
-                let b = world.body(i).unwrap();
-                if b.fixed {
-                    loads.extend([Vec3::ZERO; 2]);
-                    continue;
-                }
-                let force = reaction.loads[i].force;
-                let torque = q0.conjugate().rotate(reaction.loads[i].center_torque);
-                let mass = b.mass();
-                let m_force = (b.velocity - v0) * (mass / DT) - Vec3::new(0., 0., G * mass);
-                assert!((force - m_force).norm() < 1e-8 * (1. + m_force.norm()));
-                loads.extend([force, torque]);
-            }
-            if step != 1 && step % 6 != 0 {
-                continue;
-            }
-            let mut values = vec![scene as f64, f64::from(step), world.time()];
-            for i in 0..2 {
-                let b = world.body(i).unwrap();
-                let q = b.orientation;
-                values.extend([b.position.x, b.position.y, b.position.z]);
-                values.extend([q.w, q.x, q.y, q.z]);
-                values.extend([b.velocity.x, b.velocity.y, b.velocity.z]);
-                values.extend([
-                    b.angular_velocity.x,
-                    b.angular_velocity.y,
-                    b.angular_velocity.z,
-                ]);
-            }
-            values.extend(reaction.multipliers.iter().copied());
-            for l in loads {
-                values.extend([l.x, l.y, l.z]);
-            }
-            let row: Vec<f64> = rows
-                .next()
-                .unwrap()
-                .split(',')
-                .map(|v| v.parse().unwrap())
-                .collect();
-            assert_eq!(row.len(), values.len());
-            let mut bad = Vec::new();
-            for (i, (actual, expected)) in values.into_iter().zip(row).enumerate() {
-                let error = (actual - expected).abs();
-                if (2..=28).contains(&i) {
-                    worst = worst.max(error);
-                } else if i > 28 {
-                    worst_load = worst_load.max(error);
-                }
-                if error > tolerance(i, expected) {
-                    bad.push(format!("field {i}: {actual} vs {expected}"));
-                }
-            }
-            if !bad.is_empty() {
-                failures.push(format!("scene {scene}, step {step}: {}", bad.join("; ")));
-            }
-        }
-    }
-    assert!(rows.next().is_none());
-    if std::env::var_os("REPORT_ERRORS").is_some() {
-        eprintln!("joint_lock_pulley native worst error: state {worst:e}, loads {worst_load:e}");
-        eprintln!("{} failing samples", failures.len());
-    }
-    assert!(
-        failures.is_empty(),
-        "{}",
-        failures[..failures.len().min(5)].join("\n")
+    link_replay::replay(
+        &link_replay::Spec {
+            name: "joint_lock_pulley",
+            csv: include_str!("joint-lock-pulley.csv"),
+            steps: 300,
+            restart: 150,
+            stride: 6,
+            multipliers: &[1],
+            state_tolerance: 3e-11,
+        },
+        scenes().iter().map(|s| build(s, G)),
     );
 }
 

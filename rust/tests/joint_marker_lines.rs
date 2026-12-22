@@ -6,14 +6,16 @@
 //! plus 1e-11 relative.
 use chrono_rs::{
     joints::{Joint, LineSegment, Solver},
+    line_spline::Line,
     math::{Quat, Vec3},
     physics::{Body, Nsc, System},
     shaft::MotorFunction,
     solver::ChronoPsor,
 };
 
-const DT: f64 = 5e-4;
-const G: f64 = -9.80665;
+#[path = "common/link_replay.rs"]
+mod link_replay;
+use link_replay::{DT, G};
 
 struct Scene {
     spline: bool,
@@ -195,111 +197,21 @@ fn build(s: &Scene) -> System {
     world
 }
 
-fn tolerance(i: usize, expected: f64) -> f64 {
-    if i <= 1 {
-        0.
-    } else if i <= 28 {
-        1e-11
-    } else {
-        1e-11 * 2. / DT + 1e-11 * expected.abs()
-    }
-}
-
 #[test]
 fn replays_the_cpp_lines_and_their_reactions() {
-    let mut rows = include_str!("joint-marker-lines.csv").lines();
-    let (mut worst, mut worst_load) = (0_f64, 0_f64);
-    for (scene, s) in scenes().iter().enumerate() {
-        let count = if s.spline { 2 } else { 3 };
-        let mut world = build(s);
-        assert!(world.link_reaction(0).is_none());
-        let mut replay: Option<System> = None;
-        for step in 1..=300 {
-            let incoming: Vec<(Vec3, Quat)> = (0..2)
-                .map(|i| {
-                    let b = world.body(i).unwrap();
-                    (b.velocity, b.orientation)
-                })
-                .collect();
-            world.step(DT).unwrap();
-            let reaction = world.link_reaction(0).unwrap().clone();
-            assert_eq!(reaction.multipliers.len(), count);
-            if step == 150 {
-                let restored = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
-                assert!(restored.link_reaction(0).is_none());
-                replay = Some(restored);
-            } else if let Some(other) = &mut replay {
-                other.step(DT).unwrap();
-                assert_eq!(
-                    other.body(0).unwrap().moving_frame(),
-                    world.body(0).unwrap().moving_frame()
-                );
-                assert_eq!(other.link_reaction(0), Some(&reaction));
-            }
-            let mut loads = Vec::new();
-            for (i, &(v0, q0)) in incoming.iter().enumerate() {
-                let b = world.body(i).unwrap();
-                let force = reaction.loads[i].force;
-                let torque = q0.conjugate().rotate(reaction.loads[i].center_torque);
-                if b.fixed {
-                    loads.extend([Vec3::ZERO; 2]);
-                    continue;
-                }
-                let mass = b.mass();
-                let m_force = (b.velocity - v0) * (mass / DT) - Vec3::new(0., 0., G * mass);
-                assert!((force - m_force).norm() < 1e-8 * (1. + m_force.norm()));
-                loads.extend([force, torque]);
-            }
-            if step != 1 && step % 6 != 0 {
-                continue;
-            }
-            let mut values = vec![scene as f64, f64::from(step), world.time()];
-            for i in 0..2 {
-                let b = world.body(i).unwrap();
-                let q = b.orientation;
-                values.extend([b.position.x, b.position.y, b.position.z]);
-                values.extend([q.w, q.x, q.y, q.z]);
-                values.extend([b.velocity.x, b.velocity.y, b.velocity.z]);
-                values.extend([
-                    b.angular_velocity.x,
-                    b.angular_velocity.y,
-                    b.angular_velocity.z,
-                ]);
-            }
-            values.extend(reaction.multipliers.iter().copied());
-            for l in loads {
-                values.extend([l.x, l.y, l.z]);
-            }
-            let row: Vec<f64> = rows
-                .next()
-                .unwrap()
-                .split(',')
-                .map(|v| v.parse().unwrap())
-                .collect();
-            assert_eq!(row.len(), values.len());
-            let mut bad = Vec::new();
-            for (i, (actual, expected)) in values.into_iter().zip(row).enumerate() {
-                let error = (actual - expected).abs();
-                if (2..=28).contains(&i) {
-                    worst = worst.max(error);
-                } else if i > 28 {
-                    worst_load = worst_load.max(error);
-                }
-                if error > tolerance(i, expected) {
-                    bad.push(format!("field {i}: {actual} vs {expected}"));
-                }
-            }
-            assert!(
-                bad.is_empty(),
-                "scene {scene}, step {step}: {}",
-                bad.join("; ")
-            );
-        }
-    }
-    assert!(rows.next().is_none());
-    if std::env::var_os("REPORT_ERRORS").is_some() {
-        eprintln!("joint_marker_lines native worst error: state {worst:e}, loads {worst_load:e}");
-    }
+    // Trajectory rows are three, point-on-spline rows two.
+    link_replay::replay(
+        &link_replay::Spec {
+            name: "joint_marker_lines",
+            csv: include_str!("joint-marker-lines.csv"),
+            steps: 300,
+            restart: 150,
+            stride: 6,
+            multipliers: &[3, 3, 3, 2, 2, 2],
+            state_tolerance: 1e-11,
+        },
+        scenes().iter().map(build),
+    );
 }
 
 #[test]
@@ -309,11 +221,12 @@ fn nearest_point_and_tangent_of_a_segment() {
         b: v(2., 0., 0.),
     };
     // Interior, before the start and beyond the end.
-    assert!((line.nearest(v(1., 0.3, 0.), 1e-6) - 0.5).abs() < 1e-6);
-    assert_eq!(line.nearest(v(-1., 0.3, 0.), 1e-6), 0.);
-    assert_eq!(line.nearest(v(5., 0.3, 0.), 1e-6), 1.);
-    assert!((line.tangent(0.25) - v(2., 0., 0.)).norm() < 1e-6);
-    assert!((line.tangent(0.75) - v(2., 0., 0.)).norm() < 1e-6);
+    let at = |p: Vec3| line.nearest(p, 1e-6).unwrap().parameter;
+    assert!((at(v(1., 0.3, 0.)) - 0.5).abs() < 1e-6);
+    assert_eq!(at(v(-1., 0.3, 0.)), 0.);
+    assert_eq!(at(v(5., 0.3, 0.)), 1.);
+    assert!((line.finite_tangent(0.25).unwrap() - v(2., 0., 0.)).norm() < 1e-6);
+    assert!((line.finite_tangent(0.75).unwrap() - v(2., 0., 0.)).norm() < 1e-6);
     // Unclamped evaluation extends the segment, as ChLineSegment does.
     assert!((line.evaluate(1.5) - v(3., 0., 0.)).norm() < 1e-15);
 }

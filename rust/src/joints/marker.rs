@@ -7,11 +7,12 @@
 //! C++ body 1 is A and C++ body 2 is B (the joint solver of the older lock
 //! joints names them the other way round).
 use super::{components, pair, row, Joint};
-use crate::{math::Vec3, physics::Body, shaft::MotorFunction, solver::Constraint};
+use crate::{
+    line_spline::Line, math::Vec3, physics::Body, shaft::MotorFunction, solver::Constraint,
+};
 
 /// A straight line in body axes with parameter u in [0, 1], as ChLineSegment.
-/// Evaluation, tangent and nearest-point search copy ChLine, including its
-/// finite-difference tangent, so the marker axes agree with C++ to rounding.
+/// It is `Copy` so that a [Joint] stays `Copy`; longer lines need a side table.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LineSegment {
     pub a: Vec3,
@@ -27,89 +28,21 @@ impl LineSegment {
     pub fn evaluate(self, u: f64) -> Vec3 {
         self.a * (1. - u) + self.b * u
     }
-
-    /// ChLine::GetTangent: a forward difference of 1e-8 in u, backward above 0.5.
-    pub fn tangent(self, u: f64) -> Vec3 {
-        let bdf = 10e-9;
-        let (low, high) = if u > 0.5 { (u - bdf, u) } else { (u, u + bdf) };
-        (self.evaluate(high) - self.evaluate(low)) * (1. / bdf)
-    }
-
-    /// ChLine::FindNearestLinePoint for an open line of complexity 2:
-    /// eight samples, then at most twelve bisection steps.
-    pub fn nearest(self, point: Vec3, tolerance: f64) -> f64 {
-        let points = 8.;
-        let (mut best_u, mut best) = (0., 9_999_999.);
-        for i in 0..=8 {
-            let mu = f64::from(i) / points;
-            let dist = (self.evaluate(mu) - point).norm();
-            if dist < best {
-                best = dist;
-                best_u = mu;
-            }
-        }
-        let mut step = 1. / points;
-        let mut nr_u = best_u;
-        let mut u1 = (nr_u - step).max(0.);
-        let mut vp1 = self.evaluate(u1);
-        let mut d1 = (vp1 - point).norm();
-        let mut u2 = (nr_u + step).min(1.);
-        let mut vp2 = self.evaluate(u2);
-        let mut d2 = (vp2 - point).norm();
-        let mut iters = 0;
-        loop {
-            iters += 1;
-            nr_u = nr_u.clamp(0., 1.);
-            let at = self.evaluate(nr_u);
-            let dist = (at - point).norm();
-            best_u = nr_u;
-            if d1 < d2 {
-                u2 = nr_u;
-                d2 = dist;
-                vp2 = at;
-                step /= 2.;
-                nr_u -= step;
-                if d1 < dist {
-                    best_u = u1;
-                }
-            } else {
-                u1 = nr_u;
-                d1 = dist;
-                vp1 = at;
-                step /= 2.;
-                nr_u += step;
-                if d2 < dist {
-                    best_u = u2;
-                }
-            }
-            if (vp1 - vp2).norm() <= tolerance || dist <= tolerance || iters > 11 {
-                return best_u;
-            }
-        }
-    }
 }
 
-/// Axes of Vx = direction and a suggested Y (ChVector3::GetDirectionAxesAsX).
-fn axes_as_x(direction: Vec3, suggested_y: Vec3) -> [Vec3; 3] {
-    let min = f64::MIN_POSITIVE;
-    let x = if direction.norm() < min {
-        Vec3::X
-    } else {
-        direction.normalized()
-    };
-    let mut suggested = [suggested_y.x, suggested_y.y, suggested_y.z];
-    let mut idx = 0;
-    loop {
-        let z = x.cross(Vec3::new(suggested[0], suggested[1], suggested[2]));
-        if z.norm() >= min {
-            let z = z.normalized();
-            return [x, z.cross(x), z];
-        }
-        if idx == 3 {
-            return [Vec3::X, Vec3::Y, Vec3::Z];
-        }
-        suggested[idx] += 1.;
-        idx += 1;
+/// The nearest-point search and the finite-difference tangent are the default
+/// methods of [Line]; the segment only supplies the curve.
+impl Line for LineSegment {
+    fn evaluate(&self, t: f64) -> Option<Vec3> {
+        Some(LineSegment::evaluate(*self, t))
+    }
+
+    fn complexity(&self) -> usize {
+        2
+    }
+
+    fn is_closed(&self) -> bool {
+        false
     }
 }
 
@@ -411,14 +344,17 @@ pub(super) fn append(
             )
         }
         MarkerRule::PointSpline { line, tolerance } => {
-            let u = line.nearest(second.point_to_local(p), tolerance);
+            let u = line
+                .nearest(second.point_to_local(p), tolerance)
+                .ok_or(())?
+                .parameter;
             let point = line.evaluate(u);
-            let direction = line.tangent(u).normalized();
+            let direction = line.finite_tangent(u).ok_or(())?.normalized();
             let ahead = (u + 1e-4).min(1.);
-            let direction2 = line.tangent(ahead).normalized();
+            let direction2 = line.finite_tangent(ahead).ok_or(())?.normalized();
             let normal = direction2.cross(direction);
             let local = if normal.norm() < 1e-7 {
-                axes_as_x(direction, -Vec3::Z)
+                direction.direction_axes_as_x(Some(-Vec3::Z)).ok_or(())?
             } else {
                 let normal = normal.normalized();
                 [direction, normal, direction.cross(normal).normalized()]
