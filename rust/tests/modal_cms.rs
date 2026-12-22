@@ -759,19 +759,16 @@ fn large_boundary_rotation_of_the_shell() {
     assert_eq!((a.state(), a.floating_frame().0), before);
 }
 
-// One step of the linearized implicit Euler method of Chrono (EULER_IMPLICIT_LINEARIZED) for
-// M a = f(x, v) with the tangent stiffness K = -df/dx and damping R = -df/dv:
-// (M + h R + h² K) dv = h f - h² K v, then v += dv and x += h v.
+// One step of the linearized implicit Euler method of Chrono (ChTimestepperEulerImplicitLinearized,
+// ChTimestepperImplicit.cpp:538-567) for M a = f(x, v) with the tangent stiffness K = -df/dx and
+// damping R = -df/dv: (M + h R + h² K) v_new = h f + M v, then x += h v_new. Returns v_new - v.
 fn implicit_euler_increment(m: &Mat, r: &Mat, k: &Mat, f: &[f64], v: &[f64], h: f64) -> Vec<f64> {
     let a = m.add(&r.scale(h)).add(&k.scale(h * h));
-    let kv = k.mul_vec(v);
-    let rhs: Vec<f64> = f
-        .iter()
-        .zip(&kv)
-        .map(|(f, kv)| h * f - h * h * kv)
-        .collect();
+    let mv = m.mul_vec(v);
+    let rhs: Vec<f64> = f.iter().zip(&mv).map(|(f, mv)| h * f + mv).collect();
     let rhs = Mat::from_rows(rhs.len(), 1, &rhs).unwrap();
-    a.solve(&rhs).unwrap().data().to_vec()
+    let v_new = a.solve(&rhs).unwrap();
+    v_new.data().iter().zip(v).map(|(a, b)| a - b).collect()
 }
 
 // The reduced beam of model 0 (5 Euler elements, both end nodes on the boundary, no constraint,
@@ -784,7 +781,7 @@ fn implicit_euler_increment(m: &Mat, r: &Mat, k: &Mat, f: &[f64], v: &[f64], h: 
 // frame changes them by about 1e-7 of their size.
 // - With all 24 modes of the internal items, the reduction is a change of coordinates of the full
 //   linear model. 1e-6 of the elastic amplitude is declared: the nonlinearity and the roundoff of
-//   positions of 1 m over 150 steps (about 1e-14 m). Measured: 2.4e-7.
+//   positions of 1 m over 150 steps (about 1e-14 m). Measured: 2.8e-7.
 // - With the 6 modes of Chrono's fixture, the initial velocity is the first free-free bending mode
 //   of the full model, which the Craig-Bampton basis approximates as a Rayleigh-Ritz basis does.
 //   1e-3 of the elastic amplitude is declared for the truncation. Measured: 2.1e-4.
@@ -941,4 +938,87 @@ fn reduced_beam_moves_as_the_full_model() {
             "{num_modes} modes: {worst:e} above {tol:e} of {amplitude:e}"
         );
     }
+}
+
+// One step of the linearized implicit Euler method on the reduced state, with the floating frame
+// found after the step. Rotations of the boundary items turn by h w in their own frame.
+fn reduced_step(a: &mut CmsAssembly, h: f64) {
+    let (nb, ni, nm) = (a.sizes().0, a.sizes().1, a.sizes().2);
+    let t = a.tangent_matrices(1., 1., 1.).unwrap();
+    let f = a.forces(Vec3::ZERO, &vec![0.; 6 * ni]).unwrap();
+    let (mut x, mut v) = a.state();
+    let dv = implicit_euler_increment(&t.mass, &t.damping, &t.stiffness, &f, &v, h);
+    v.iter_mut().zip(&dv).for_each(|(v, d)| *v += d);
+    for i in 0..nb {
+        for c in 0..3 {
+            x[7 * i + c] += h * v[6 * i + c];
+        }
+        let w = Vec3::new(v[6 * i + 3], v[6 * i + 4], v[6 * i + 5]) * h;
+        let q = Quat::new(x[7 * i + 3], x[7 * i + 4], x[7 * i + 5], x[7 * i + 6]);
+        let q = if w.norm() > 0. {
+            q * Quat::from_axis_angle(w.normalized(), w.norm())
+        } else {
+            q
+        };
+        let q = q.normalized();
+        x[7 * i + 3..7 * i + 7].copy_from_slice(&[q.w, q.x, q.y, q.z]);
+    }
+    for k in 0..nm {
+        x[7 * nb + k] += h * v[6 * nb + k];
+    }
+    a.set_state(&x, &v).unwrap();
+}
+
+// The reduced free beam of model 0 (6 modes) spins about the z axis through its center at 5 rad/s
+// through 0.5 rad, from the velocities of a rigid rotation. The floating frame turns with it, and
+// the quadratic velocity terms give the centripetal forces. Reference: the rigid rotation of the
+// initial node positions. The centrifugal stretch of the beam (m w² L² / (8 EA) = 1.3e-7 m) is far
+// below the error of the time integration, which converges: measured 1.9e-2, 2.7e-3, 3.9e-4,
+// 6.8e-5 and 1.8e-5 m for h = 0.8, 0.4, 0.2, 0.1 and 0.05 ms. Declared: at most 1e-4 m for
+// h = 0.1 ms, and an error at least 3 times smaller for h = 0.05 ms.
+#[test]
+fn reduced_beam_spins_as_a_rigid_body() {
+    let input = inputs().remove(0);
+    let settings = CmsSettings {
+        internal_nodes_update: true,
+        static_correction: false,
+        automatic_gravity: false,
+        ..input.settings
+    };
+    let solver = KrylovSchurSolver {
+        tolerance: 1e-12,
+        max_iterations: 500,
+    };
+    let (spin, angle) = (5., 0.5);
+    let center = Vec3::new(0.5, 0., 0.);
+    let x0 = input.model.positions.clone();
+    let run = |h: f64| -> f64 {
+        let mut a =
+            CmsAssembly::reduce(&input.model, settings, &CmsDamping::None, 6, &solver).unwrap();
+        let (x, mut v) = a.state();
+        for i in 0..2 {
+            let p = Vec3::new(x[7 * i], x[7 * i + 1], x[7 * i + 2]);
+            let u = Vec3::new(0., 0., spin).cross(p - center);
+            v[6 * i..6 * i + 6].copy_from_slice(&[u.x, u.y, u.z, 0., 0., spin]);
+        }
+        a.set_state(&x, &v).unwrap();
+        let steps = (angle / spin / h).round() as usize;
+        for _ in 0..steps {
+            reduced_step(&mut a, h);
+        }
+        let r = Quat::from_axis_angle(Vec3::Z, spin * h * steps as f64);
+        a.update_internal_state();
+        let full = a.full_state().0;
+        (0..6)
+            .map(|i| {
+                let p0 = Vec3::new(x0[7 * i], x0[7 * i + 1], x0[7 * i + 2]);
+                let p = center + r.rotate(p0 - center);
+                (Vec3::new(full[7 * i], full[7 * i + 1], full[7 * i + 2]) - p).norm()
+            })
+            .fold(0., f64::max)
+    };
+    let (coarse, fine) = (run(1e-4), run(5e-5));
+    eprintln!("spinning beam: error {coarse:.3e} m (h = 0.1 ms), {fine:.3e} m (h = 0.05 ms)");
+    assert!(coarse <= 1e-4, "{coarse:e}");
+    assert!(coarse >= 3. * fine, "{coarse:e} {fine:e}");
 }
