@@ -2,16 +2,23 @@
 //! `LoadFsiData` and `LoadSimData`, with the fluid type of `ChParserCfdYAML`.
 //!
 //! The wrapper names a multibody wrapper, read here into an [`MbsDescription`], and a
-//! fluid file, of which only the `type` (SPH or TDPF) is read: the fluid models are
-//! described by their own readers. FSI bodies keep their collision shapes, FSI meshes
-//! their BCE settings. Times are in seconds, gravity in m/s².
+//! fluid file, read by its own reader into a [`FluidModel`] ([`SphDescription`] or
+//! [`TdpfDescription`]), as `ChParserFsiYAML::LoadFile` constructs a `ChParserSphYAML` or
+//! a `ChParserTdpfYAML`. FSI bodies keep their collision shapes, FSI meshes their BCE
+//! settings. Times are in seconds, gravity in m/s².
+use super::build::{BuildError, Part};
 use super::description::{read_frame_acceleration, FrameAcceleration, MbsDescription};
+use super::description::{JointType, TsdaForce};
+use super::sph::{ReadOptions, SphDescription};
 use super::syntax::{tree, At, Context, YamlError};
+use super::tdpf::{ExcitationInterpolation, ExcitationMethod, RadiationMethod, TdpfDescription};
 use super::utils::{
     read_collision_geometry, read_vec3, BodyGeometry, FileHandler, GeometryContext, OutputSettings,
     Res, Rows, VisualSettings,
 };
 use crate::math::Vec3;
+use crate::tdpf::{Heave, HeaveConfig, HeaveModel};
+use std::f64::consts::TAU;
 
 /// `ChParserCfdYAML::FluidSystemType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +34,13 @@ impl FluidType {
             Self::Tdpf => "TDPF",
         }
     }
+}
+
+/// The fluid file of an FSI wrapper, read by the reader of its type.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FluidModel {
+    Sph(Box<SphDescription>),
+    Tdpf(Box<TdpfDescription>),
 }
 
 /// `fsi::NodeDirectionsMode`.
@@ -69,6 +83,7 @@ pub struct FsiDescription {
     pub mbs_file: String,
     pub fluid_file: String,
     pub fluid: FluidType,
+    pub fluid_model: FluidModel,
     pub mbs: MbsDescription,
     /// FSI bodies by multibody body name, with their collision shapes (material -1).
     pub bodies: Vec<(String, BodyGeometry)>,
@@ -128,6 +143,17 @@ impl FsiDescription {
         reference: &str,
         exists: &dyn Fn(&str) -> bool,
     ) -> Res<Self> {
+        Self::load_with(text, read, reference, exists, ReadOptions::default())
+    }
+
+    /// [`FsiDescription::load`] with the options of the fluid readers.
+    pub fn load_with(
+        text: &str,
+        read: &dyn Fn(&str) -> Option<String>,
+        reference: &str,
+        exists: &dyn Fn(&str) -> bool,
+        options: ReadOptions,
+    ) -> Res<Self> {
         let mut holder = MbsDescription::default();
         let mut out = None;
         holder.document("fsi", text, |_, a| {
@@ -145,6 +171,21 @@ impl FsiDescription {
             )?;
             let fluid_text = read(&fluid_file).ok_or_else(|| missing(&fluid_file))?;
             let fluid = read_fluid_type(&fluid_file, &fluid_text)?;
+            let fluid_read = |name: &str| read(&sibling(&fluid_file, name));
+            let fluid_model = match fluid {
+                FluidType::Sph => FluidModel::Sph(Box::new(SphDescription::load(
+                    &fluid_file,
+                    &fluid_text,
+                    &fluid_read,
+                    options,
+                )?)),
+                FluidType::Tdpf => FluidModel::Tdpf(Box::new(TdpfDescription::load(
+                    &fluid_file,
+                    &fluid_text,
+                    &fluid_read,
+                    options,
+                )?)),
+            };
             let mut d = Self {
                 name: "model".into(),
                 use_degrees: true,
@@ -152,6 +193,7 @@ impl FsiDescription {
                 mbs_file,
                 fluid_file,
                 fluid,
+                fluid_model,
                 mbs,
                 bodies: Vec::new(),
                 node_directions: NodeDirections::None,
@@ -299,5 +341,218 @@ impl FsiDescription {
         self.visual.rows("fsi.visual", &mut out);
         self.output.rows("fsi.output", &mut out);
         out
+    }
+}
+
+/// The `h5_file` of the hydrodynamic data that [`HeaveModel::sphere_5m`] embeds.
+pub const SPHERE_5M_H5: &str = "fsi-tdpf/sphere_5.0/sphere.h5";
+
+/// The gravity (m/s²) of `simulation_parameters/g` in [`SPHERE_5M_H5`], with which
+/// [`HeaveModel::sphere_5m`] scales its hydrostatic and excitation coefficients.
+pub const SPHERE_5M_GRAVITY: f64 = 9.81;
+
+fn fluid_refusal<T>(name: &str, reason: impl Into<String>) -> Result<T, BuildError> {
+    Err(BuildError {
+        part: Part::Fluid,
+        name: name.into(),
+        reason: reason.into(),
+    })
+}
+
+impl FsiDescription {
+    /// The settings of the one-axis heave model ([`Heave`]) that a TDPF wrapper describes:
+    /// one FSI body of the multibody model, guided along Z by a prismatic joint to a fixed
+    /// body, optionally with a linear TSDA damper along Z, in still water or a regular wave
+    /// of heading 0 from the hydrodynamic file of [`SPHERE_5M_H5`]. Position (m) and
+    /// velocity (m/s) are those of the center of mass, gravity (m/s²) that of the wrapper,
+    /// which also scales the hydrostatic loads (see [`FsiDescription::heave_model`]). The
+    /// body is stepped with the co-simulation step `step` of the wrapper, as
+    /// `ChFsiSystem::DoStepDynamics` advances the multibody system by one step of that
+    /// size; the integrator of the multibody solver file is not represented. These are
+    /// refused: another hydrodynamic file, reference points, a water depth, irregular
+    /// waves, radiation or excitation settings other than the unprocessed RIRF convolution
+    /// and the Cartesian frequency-domain excitation, FSI meshes, a frame acceleration, a
+    /// gravity that is not vertical and downward, a co-simulation step that is not positive,
+    /// a rotated FSI body, an initial velocity across Z or an initial angular velocity, and
+    /// every other multibody part.
+    pub fn heave_config(&self) -> Result<HeaveConfig, BuildError> {
+        let FluidModel::Tdpf(t) = &self.fluid_model else {
+            return fluid_refusal(&self.fluid_file, "not a TDPF fluid");
+        };
+        let f = &self.fluid_file;
+        if t.h5_file != SPHERE_5M_H5 {
+            return fluid_refusal(f, format!("only {SPHERE_5M_H5} is embedded"));
+        }
+        if !t.h5_reference_points.is_empty() {
+            return fluid_refusal(f, "reference points are not supported");
+        }
+        let s = &t.sea_state;
+        if !matches!(s.kind.as_str(), "none" | "regular") || s.direction_deg != 0. || s.depth != 0.
+        {
+            return fluid_refusal(
+                f,
+                "only still water or a regular wave of heading 0 at the file depth",
+            );
+        }
+        let r = &t.radiation;
+        if r.method != RadiationMethod::RirfConvolution
+            || r.truncation_time != 0.
+            || r.smoothing_type != "none"
+            || r.taper_enabled
+        {
+            return fluid_refusal(f, "only the unprocessed RIRF convolution is supported");
+        }
+        if t.excitation_method == ExcitationMethod::IrfConvolution
+            || t.excitation_interpolation != ExcitationInterpolation::Cartesian
+        {
+            return fluid_refusal(
+                f,
+                "only the Cartesian frequency-domain excitation is supported",
+            );
+        }
+        if !self.meshes.is_empty() || self.frame_acceleration.is_some() {
+            return fluid_refusal(
+                f,
+                "FSI meshes and a frame acceleration are not supported with TDPF",
+            );
+        }
+        let g = self.gravity;
+        if g.x != 0. || g.y != 0. || g.z > 0. || !g.z.is_finite() {
+            return fluid_refusal("gravity", "gravity must be vertical and downward");
+        }
+        if !(self.step > 0. && self.step.is_finite()) {
+            return fluid_refusal("time_step", "the co-simulation step must be positive");
+        }
+        let m = &self.mbs;
+        let [(name, _)] = self.bodies.as_slice() else {
+            return fluid_refusal("fsi_bodies", "exactly one FSI body is needed");
+        };
+        let refuse = |part: Part, what: &str, reason: &str| -> Result<HeaveConfig, BuildError> {
+            Err(BuildError {
+                part,
+                name: what.into(),
+                reason: reason.into(),
+            })
+        };
+        let Some((_, body)) = m.bodies.iter().find(|(n, _)| n == name) else {
+            return refuse(Part::Body, name, "no multibody body of that name");
+        };
+        if body.rot.rotate(Vec3::X) != Vec3::X
+            || body.rot.rotate(Vec3::Y) != Vec3::Y
+            || body.lin_vel.x != 0.
+            || body.lin_vel.y != 0.
+            || body.ang_vel != Vec3::ZERO
+        {
+            return refuse(
+                Part::Body,
+                name,
+                "the FSI body must start unrotated and move along Z only",
+            );
+        }
+        let fixed = |n: &str| m.bodies.iter().any(|(b, d)| b == n && d.fixed);
+        if body.fixed || m.bodies.iter().any(|(n, d)| n != name && !d.fixed) {
+            return refuse(
+                Part::Body,
+                name,
+                "the FSI body must be the only moving body",
+            );
+        }
+        let other = |a: &str, b: &str| (a == name && fixed(b)) || (b == name && fixed(a));
+        let guided = m.joints.iter().all(|(_, j)| {
+            let z = j.frame.rotation.rotate(Vec3::Z);
+            j.kind == JointType::Prismatic
+                && j.bushing.is_none()
+                && other(&j.body1, &j.body2)
+                && z.x == 0.
+                && z.y == 0.
+        });
+        if m.joints.len() != 1 || !guided {
+            return refuse(
+                Part::Joint,
+                name,
+                "one prismatic joint along Z to a fixed body is needed",
+            );
+        }
+        if !(m.constraints.is_empty()
+            && m.rsdas.is_empty()
+            && m.body_loads.is_empty()
+            && m.load_controllers.is_empty()
+            && m.motors.is_empty()
+            && m.fea_beams.is_empty())
+            || m.tsdas.len() > 1
+        {
+            return refuse(
+                Part::Body,
+                name,
+                "the heave model has no other multibody parts",
+            );
+        }
+        let mut damping = 0.;
+        if let Some((tname, tsda)) = m.tsdas.first() {
+            let (k, c, preload) = match tsda.force {
+                Some(TsdaForce::LinearSpringDamper { k, c, preload }) => (k, c, preload),
+                Some(TsdaForce::LinearDamper { c }) => (0., c, 0.),
+                _ => return refuse(Part::Tsda, tname, "only a linear damper is supported"),
+            };
+            let d = tsda.point2 - tsda.point1;
+            if k != 0.
+                || preload != 0.
+                || tsda.stops.is_some()
+                || !other(&tsda.body1, &tsda.body2)
+                || d.x != 0.
+                || d.y != 0.
+                || d.z == 0.
+            {
+                return refuse(
+                    Part::Tsda,
+                    tname,
+                    "only a vertical damper to a fixed body is supported",
+                );
+            }
+            damping = c;
+        }
+        let com = body.pos + body.rot.rotate(body.com.position);
+        let config = HeaveConfig {
+            mass: body.mass,
+            gravity: self.gravity.z,
+            position: com.z,
+            velocity: body.lin_vel.z,
+            damping,
+            amplitude: if s.kind == "regular" { s.amplitude } else { 0. },
+            period: if s.kind == "regular" {
+                TAU / s.omega
+            } else {
+                1.
+            },
+            phase: s.phase_rad,
+            ramp_duration: t.ramp_duration,
+        };
+        Ok(config)
+    }
+
+    /// The hydrodynamic data of [`SPHERE_5M_H5`] under the gravity of the wrapper. The FSI
+    /// parser passes its gravity to `ChFsiFluidSystemTDPF`, whose model builder gives it to
+    /// the SEA-Stack `HydrostaticsComponent`: the buoyancy is `rho (-g) V` and the
+    /// stiffness `rho |g| A`. The excitation keeps the `rho g` of the HDF5 file
+    /// ([`SPHERE_5M_GRAVITY`]), which the HDF5 reader applies, and the wave keeps the
+    /// gravity of the file. Both loads therefore scale by `-g_z / 9.81` here.
+    pub fn heave_model(&self) -> Result<HeaveModel, BuildError> {
+        let config = self.heave_config()?;
+        let scale = -config.gravity / SPHERE_5M_GRAVITY;
+        let mut model = HeaveModel::sphere_5m();
+        model.buoyancy *= scale;
+        model.stiffness *= scale;
+        Ok(model)
+    }
+
+    /// The running heave model of [`FsiDescription::heave_config`] and
+    /// [`FsiDescription::heave_model`]; step it with [`FsiDescription::step`] (s).
+    pub fn heave(&self) -> Result<Heave, BuildError> {
+        let config = self.heave_config()?;
+        Heave::new(self.heave_model()?, config).ok_or_else(|| BuildError {
+            part: Part::Fluid,
+            name: self.fluid_file.clone(),
+            reason: "invalid heave settings".into(),
+        })
     }
 }

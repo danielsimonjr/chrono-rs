@@ -73,6 +73,7 @@ pub extern "C" fn set_vector(id: usize, kind: u32, x: f64, y: f64, z: f64) -> bo
             4 if x > 0.0 && y > 0.0 && z > 0.0 => b.inertia = v,
             6 => b.acceleration = v,
             7 => b.angular_acceleration = v,
+            8 => b.position = v,
             _ => return false,
         }
         true
@@ -259,6 +260,7 @@ mod display;
 mod distribution;
 mod double;
 mod eigen3;
+mod element_load;
 mod emitter;
 mod explicit;
 mod ffrf;

@@ -1,0 +1,10 @@
+chrono-version: 11.0
+kernel:
+  kernel_type: WENDLAND
+integration:
+  integration_scheme: SYMPLECTIC
+  time_step: 1e-3
+particle_shifting:
+  shifting_method: DIFFUSION
+viscosity:
+  viscosity_method: ARTIFICIAL_UNILATERAL

@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+RotaryArm(const std::string& filename)	36	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Reads the file text.
+RotaryArm(const rapidjson::Document& d)	37	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Parsed document form.
+~RotaryArm()	38	rust/src/steering/rotary.rs drop	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Automatic cleanup.
+getPitmanArmMass()	40	rust/src/steering/rotary.rs RotarySpec::mass	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg.
+getPitmanArmRadius()	42	rust/src/steering/rotary.rs RotarySpec::radius	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Visualization radius.
+getPitmanArmInertiaMoments()	44	rust/src/steering/rotary.rs RotarySpec::inertia	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg m^2.
+getPitmanArmInertiaProducts()	45	rust/src/steering/rotary.rs RotarySpec::products	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg m^2.
+getLocation(PointId which)	47	rust/src/steering/rotary.rs RotarySpec pivot and draglink	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Hardpoints in the steering frame.
+getDirection(DirectionId which)	48	rust/src/steering/rotary.rs RotarySpec::axis	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Revolute direction.
+getMaxAngle()	50	rust/src/steering/rotary.rs RotarySpec::max_angle	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Read in degrees, stored in radians.
+Create(const rapidjson::Document& d)	53	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Type Steering, Template RotaryArm.
+m_pitmanArmMass	55	rust/src/steering/rotary.rs RotarySpec::mass	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getPitmanArmMass.
+m_pitmanArmRadius	57	rust/src/steering/rotary.rs RotarySpec::radius	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getPitmanArmRadius.
+m_maxAngle	59	rust/src/steering/rotary.rs RotarySpec::max_angle	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getMaxAngle.
+m_pitmanArmInertiaMoments	61	rust/src/steering/rotary.rs RotarySpec::inertia	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getPitmanArmInertiaMoments.
+m_pitmanArmInertiaProducts	62	rust/src/steering/rotary.rs RotarySpec::products	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getPitmanArmInertiaProducts.
+m_points	64	rust/src/steering/rotary.rs RotarySpec	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getLocation.
+m_dirs	65	rust/src/steering/rotary.rs RotarySpec	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getDirection.

@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+ChConstraintThree() : variables_a(nullptr), variables_b(nullptr), variables_c(nullptr)	41	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	missing — Abstract base; not compared.
+ChConstraintThree(const ChConstraintThree& other)	44	rust/src/solver.rs Constraint::clone	missing	missing — Derived Clone, not compared.
+virtual ~ChConstraintThree()	46	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+ChConstraintThree& operator=(const ChConstraintThree& other)	49	rust/src/solver.rs Constraint::clone	missing	missing — Derived Clone, not compared.
+virtual ChRowVectorRef Get_Cq_a() = 0	52	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, first-shaft Jacobian through the reactions.
+virtual ChRowVectorRef Get_Cq_b() = 0	54	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, second-shaft Jacobian through the reactions.
+virtual ChRowVectorRef Get_Cq_c() = 0	56	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, housing-body Jacobian through the reactions.
+virtual ChVectorRef Get_Eq_a() = 0	59	missing — M^-1 Cq' is not stored per row.	missing	missing — Not exposed.
+virtual ChVectorRef Get_Eq_b() = 0	61	missing — M^-1 Cq' is not stored per row.	missing	missing — Not exposed.
+virtual ChVectorRef Get_Eq_c() = 0	63	missing — M^-1 Cq' is not stored per row.	missing	missing — Not exposed.
+ChVariables* GetVariables_a()	66	rust/src/coupled/row.rs Coupling (first shaft index)	missing	missing — No variable query.
+ChVariables* GetVariables_b()	68	rust/src/coupled/row.rs Coupling (second shaft index)	missing	missing — No variable query.
+ChVariables* GetVariables_c()	70	rust/src/coupled/row.rs Coupling (housing body index)	missing	missing — No variable query.
+virtual void SetVariables(ChVariables* mvariables_a, ChVariables* mvariables_b, ChVariables* mvariables_c) = 0	74	rust/src/coupled.rs Couplings::add	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: shaft, shaft and body indices bound on construction.
+virtual void ArchiveOut(ChArchiveOut& archive_out) override	77	missing — No archive support.	missing	missing — No archive support.
+virtual void ArchiveIn(ChArchiveIn& archive_in) override	80	missing — No archive support.	missing	missing — No archive support.

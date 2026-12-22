@@ -30,6 +30,7 @@ use std::{collections::BTreeMap, ops::Range};
 
 const MAX_NODES: usize = 1 << 18;
 const MAX_TESTS: usize = 1 << 24;
+const MAX_DOMAINS: usize = 1024;
 
 /// Soil parameters sampled on the SCM lattice. Each index selects a full
 /// parameter record, starting with zero. Store indices in rows from low to
@@ -94,6 +95,28 @@ impl Material {
         let limit = self.cohesion + stress.pressure * self.friction_deg.to_radians().tan();
         let shear = limit * -(-displacement / self.janosi).exp_m1();
         (1. - self.area_ratio) * stress.shear + self.area_ratio * shear
+    }
+}
+
+/// Oriented box carried by a body that limits ray casting to the nodes
+/// below it, as `SCMTerrain::AddActiveDomain` in SCMTerrain.cpp. A node is
+/// cast when it lies inside the projection of the box onto the grid plane
+/// and its upward ray from 0.4 m below the surface meets the box. Rays at
+/// selected nodes still hit every selected body. Without domains every node
+/// below a selected body is cast.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActiveDomain {
+    /// Body that carries the box. It need not be selected for contact.
+    pub body: usize,
+    /// Box center in the body reference frame, in metres.
+    pub center: Vec3,
+    /// Full box dimensions in metres, each finite and nonnegative.
+    pub dimensions: Vec3,
+}
+
+impl ActiveDomain {
+    fn valid(self) -> bool {
+        self.center.is_finite() && self.dimensions.is_finite() && Vec3::ZERO.all_le(self.dimensions)
     }
 }
 
@@ -168,6 +191,8 @@ pub struct Grid {
     // behavior, which always returns +Z even after a rut has formed.
     initial: Option<Vec<f64>>,
     colliders: BTreeMap<usize, Collider>,
+    domains: Vec<ActiveDomain>,
+    compiled_quirks: bool,
     vertices: usize,
     triangles: usize,
     state: State,
@@ -223,6 +248,8 @@ impl Grid {
             erosion_nodes: 0,
             initial: None,
             colliders: BTreeMap::new(),
+            domains: Vec::new(),
+            compiled_quirks: false,
             vertices: 0,
             triangles: 0,
             state: State {
@@ -349,11 +376,53 @@ impl Grid {
         Some(())
     }
 
+    /// Add an active domain, keeping earlier ones. Returns false, with the
+    /// grid unchanged, for a nonfinite or negative box or a 1025th domain.
+    pub fn add_active_domain(&mut self, domain: ActiveDomain) -> bool {
+        if !domain.valid() || self.domains.len() >= MAX_DOMAINS {
+            return false;
+        }
+        self.domains.push(domain);
+        true
+    }
+
+    /// Remove every domain of one body and return how many were removed,
+    /// as `SCMTerrain::RemoveActiveDomain`. Removing the last domain casts
+    /// below every selected body again.
+    pub fn remove_active_domains(&mut self, body: usize) -> usize {
+        let before = self.domains.len();
+        self.domains.retain(|d| d.body != body);
+        before - self.domains.len()
+    }
+
+    /// Reproduce the compiled SCMLoader where it contradicts the contact
+    /// law. Off by default: a node without tangential speed gives no
+    /// tangential force. On: SCMTerrain.cpp normalizes the zero tangent with
+    /// ChVector3::Normalize, which returns world +X, so a node with
+    /// accumulated shear displacement pushes the body along +X at the full
+    /// Janosi shear stress while it is pressed straight down.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
+    }
+
+    /// Active domains in the order they were added.
+    pub fn active_domains(&self) -> &[ActiveDomain] {
+        &self.domains
+    }
+
     pub(crate) fn valid_for(&self, bodies: &[Body]) -> bool {
         // The body surface can change after the grid is installed. Include
         // implicit surfaces in the same aggregate limits as mesh overrides.
         let (mut vertices, mut triangles) = (self.vertices, self.triangles);
         !self.colliders.is_empty()
+            && self
+                .domains
+                .iter()
+                .all(|d| bodies.get(d.body).is_some_and(|b| b.validate().is_ok()))
             && self.colliders.iter().all(|(&id, collider)| {
                 let Some(body) = bodies.get(id) else {
                     return false;
@@ -434,15 +503,84 @@ impl Grid {
         ])
     }
 
+    // Nodes that SCMLoader casts with user domains: the index range of the
+    // projected box corners (UpdateActiveDomain), then the slab test of the
+    // ray from its lower end along the grid normal (RayOBBtest).
+    fn domain_nodes(&self, bodies: &[Body], remaining: &mut usize) -> Option<Option<Vec<bool>>> {
+        if self.domains.is_empty() {
+            return Some(None);
+        }
+        let mut selected = vec![false; self.state.cells.len()];
+        for d in &self.domains {
+            let pose = self.local_pose(bodies.get(d.body)?.collision_frame());
+            let half = d.dimensions * 0.5;
+            let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
+            for j in 0..8 {
+                let sign = |bit: usize| if j & bit == 0 { -1. } else { 1. };
+                let corner =
+                    d.center + Vec3::new(sign(1) * half.x, sign(2) * half.y, sign(4) * half.z);
+                let p = pose.transform_point(corner);
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+            if !lo.is_finite() || !hi.is_finite() {
+                return None;
+            }
+            let span = |lo: f64, hi: f64, base: f64, n: usize| {
+                let first = ((lo - base) / self.spacing).ceil().max(0.);
+                let last = ((hi - base) / self.spacing).floor().min((n - 1) as f64);
+                if first <= last {
+                    first as usize..last as usize + 1
+                } else {
+                    0..0
+                }
+            };
+            let xs = span(lo.x, hi.x, self.origin.x, self.columns);
+            let ys = span(lo.y, hi.y, self.origin.y, self.rows);
+            *remaining = remaining.checked_sub(xs.len().checked_mul(ys.len())?)?;
+            let inverse = pose.rotation.conjugate();
+            let dir = inverse.rotate(Vec3::Z);
+            let over = |c: f64| if c == 0. { 1e10 } else { 1. / c };
+            let over = Vec3::new(over(dir.x), over(dir.y), over(dir.z));
+            for row in ys {
+                for column in xs.clone() {
+                    let index = row * self.columns + column;
+                    let from = Vec3 {
+                        z: self.state.cells[index].level + 0.1 - 0.5,
+                        ..self.point(index)
+                    };
+                    let o = pose.inverse_transform_point(from) - d.center;
+                    let slab = |h: f64, o: f64, k: f64| {
+                        let (a, b) = ((-h - o) * k, (h - o) * k);
+                        (a.min(b), a.max(b))
+                    };
+                    let (x0, x1) = slab(half.x, o.x, over.x);
+                    let (y0, y1) = slab(half.y, o.y, over.y);
+                    let (z0, z1) = slab(half.z, o.z, over.z);
+                    let enter = x0.max(y0).max(z0);
+                    let exit = x1.min(y1).min(z1);
+                    if exit >= 0. && enter <= exit {
+                        selected[index] = true;
+                    }
+                }
+            }
+        }
+        Some(Some(selected))
+    }
+
     fn hits(&self, bodies: &[Body]) -> Option<Vec<Option<Hit>>> {
         let n = self.state.cells.len();
         let mut hits = vec![None; n];
         let mut nearest = vec![f64::INFINITY; n];
         let mut remaining = MAX_TESTS;
+        let selected = self.domain_nodes(bodies, &mut remaining)?;
         // Sorted IDs and strict comparisons give ties to the lowest body ID.
         for (&id, collider) in &self.colliders {
             let body = bodies.get(id)?;
             let mut consider = |index: usize, raw: f64, level: f64| {
+                if selected.as_ref().is_some_and(|s| !s[index]) {
+                    return;
+                }
                 // SCMLoader's default half-metre ray ends 10 cm above
                 // the current surface. Apply mesh margins after choosing
                 // the first intersection along the ray.
@@ -526,7 +664,8 @@ impl Grid {
                 )
             };
             let v = body.velocity + body.angular_velocity.cross(arm);
-            let (normal_speed, slip, tangent) = elevation::velocities(normal, v);
+            let (normal_speed, slip, tangent) =
+                elevation::velocities(normal, v, self.compiled_quirks);
             let patch = patches[hit.patch];
             let contact = Contact {
                 sinkage,

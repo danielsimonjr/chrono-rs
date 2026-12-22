@@ -139,6 +139,57 @@ fn replay(compiled_quirks: bool) -> (usize, f64) {
     (compared, worst)
 }
 
+/// Composite mass, COM and inertia of both beams in the subchassis frame
+/// (`src/tests/rust/vehicle-balancer-inertia.sh`), on the placements of
+/// vehicle-balancer.csv. The COM and the tensor are sums of products of
+/// metre-sized offsets and masses of 50 kg, so a few ulp of 300 kg m^2.
+const INERTIA_TOL: f64 = 1e-11;
+
+#[test]
+fn balancer_composite_inertia_matches_cpp() {
+    let poses: Vec<Vec<f64>> = include_str!("vehicle-balancer.csv")
+        .lines()
+        .step_by(2)
+        .map(|l| l.split(',').map(|s| s.parse().unwrap()).collect())
+        .collect();
+    let rows: Vec<Vec<f64>> = include_str!("vehicle-balancer-inertia.csv")
+        .lines()
+        .map(|l| l.split(',').map(|s| s.parse().unwrap()).collect())
+        .collect();
+    assert_eq!((rows.len(), poses.len()), (12, 12));
+    let mut worst = 0.0f64;
+    for (row, pose) in rows.iter().zip(&poses) {
+        assert_eq!(row[..3], pose[..3]);
+        let frame = Frame::new(
+            v(&pose[4..7]),
+            Quat::new(pose[7], pose[8], pose[9], pose[10]),
+        );
+        for compiled_quirks in [false, true] {
+            let mut world = System::default();
+            let chassis = ChassisSpec::from_json(FMTV)
+                .unwrap()
+                .install(&mut world, frame, row[2], false)
+                .unwrap();
+            let spec = BalancerSpec::from_json(if row[0] == 0. { MTV } else { SKEWED }).unwrap();
+            let balancer = spec
+                .install_with(&mut world, chassis, LOCATION, compiled_quirks)
+                .unwrap();
+            let total = balancer
+                .inertia_properties(&world, chassis, LOCATION)
+                .unwrap();
+            let mut actual = vec![total.mass, total.com.x, total.com.y, total.com.z];
+            actual.extend(total.inertia.iter().flatten());
+            for (j, (a, e)) in actual.iter().zip(&row[3..]).enumerate() {
+                let err = (a - e).abs();
+                assert!(err <= INERTIA_TOL, "row {row:?} field {j}: {a} vs {e}");
+                worst = worst.max(err);
+            }
+            assert_eq!(actual.len(), row.len() - 3);
+        }
+    }
+    println!("balancer inertia: 12 placements, largest error {worst:.3e}");
+}
+
 #[test]
 fn balancer_placement_matches_cpp_with_compiled_quirks() {
     let (rows, worst) = replay(true);
