@@ -14,9 +14,22 @@ fn write(values: impl IntoIterator<Item = f64>) -> usize {
     })
 }
 
+// Write the results, or nothing when one of them overflowed.
+fn write_finite(values: impl IntoIterator<Item = f64>) -> usize {
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(values);
+        if !data.iter().all(|x| x.is_finite()) {
+            data.clear();
+        }
+        data.len()
+    })
+}
+
 /// Kind 0 box (three lengths), 1 sphere (radius), 2 cylinder and 3 capsule
 /// (radius and height). Writes the volume, gyration diagonal, bounds,
-/// bounding sphere radius and, for a box, Evaluate(u, v, w).
+/// bounding sphere radius and, for a box, Evaluate(u, v, w). Returns 0 when
+/// a size is invalid or a result overflows.
 #[no_mangle]
 pub extern "C" fn solid_properties(
     kind: u32,
@@ -76,7 +89,7 @@ pub extern "C" fn solid_properties(
         _ => return 0,
     };
     let [g, lo, hi] = [gyration, bounds.min, bounds.max];
-    write([
+    write_finite([
         volume, g.x, g.y, g.z, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, radius, point.x, point.y,
         point.z,
     ])
@@ -98,7 +111,7 @@ fn int_box(v: &[f64]) -> Option<IntAabb> {
 }
 
 fn box_out(b: Aabb) -> usize {
-    write([
+    write_finite([
         b.min.x,
         b.min.y,
         b.min.z,
@@ -125,7 +138,8 @@ fn int_out(b: IntAabb) -> usize {
 /// 5 Inflate (box, vector), 6 center and size (box), 7 ChAABB(ChIntAABB,
 /// spacing), 8 integer union, 9 integer include, 10 InflateBoundingBox (box,
 /// geometry box, compiled flag). Box results end with the
-/// IsInverted flag; tests write one flag.
+/// IsInverted flag; tests write one flag. Returns 0 for a wrong operand count
+/// or a box corner that overflows.
 #[no_mangle]
 pub extern "C" fn aabb_query(op: u32) -> usize {
     // At most 13 operands: copy only a short list.

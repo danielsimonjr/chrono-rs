@@ -63,6 +63,12 @@ await assert.rejects(solidProperties(module, { type: "torus", radius: 1 }), Rang
 await assert.rejects(solidProperties(module, { type: "capsule", radius: 1, height: -1 }), RangeError);
 assert.throws(() => tools.fromGrid({ min: [0.5, 0, 0], max: [1, 1, 1] }, 1), RangeError);
 assert.throws(() => tools.transform(a, { rotation: [0, 0, 0, 0] }), RangeError);
+// Sizes whose results overflow are rejected instead of returning Infinity or NaN.
+await assert.rejects(solidProperties(module, { type: "box", lengths: [1e200, 1e200, 1e200] }), RangeError);
+await assert.rejects(solidProperties(module, { type: "sphere", radius: 1e200 }), RangeError);
+await assert.rejects(solidProperties(module, { type: "cylinder", radius: 1e300, height: 1e300 }), RangeError);
+await assert.rejects(solidProperties(module, { type: "capsule", radius: 1e300, height: 1e308 }), RangeError);
+assert.throws(() => tools.inflate({ min: [-1e308, 0, 0], max: [1, 1, 1] }, [1e308, 0, 0]), RangeError);
 {
     // A long operand list is rejected without a copy: the memory does not grow.
     const { exports: wasm } = await WebAssembly.instantiate(module);
