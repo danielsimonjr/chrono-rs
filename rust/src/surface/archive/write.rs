@@ -103,7 +103,11 @@ impl Output {
         for key in TYPES {
             write!(self, "\"{key}\":0,")?;
         }
-        self.write_str("\"ChGeometry__Type\":\"TRIANGLEMESH_CONNECTED\"")?;
+        write!(
+            self,
+            "\"ChGeometry__Type\":\"{}\"",
+            ConnectedAsset::TYPE_NAME
+        )?;
         let mut tag = Some(VERTEX);
         self.list("m_vertices", a.mesh.vertices(), |o, p| {
             o.tuple(XYZ, [p.x, p.y, p.z], tag.take())
@@ -165,6 +169,41 @@ impl ConnectedAsset {
             next_id: 1_000_000_000,
         };
         out.emit(self).ok()?;
+        Some(out.text)
+    }
+}
+
+impl super::super::TriangleSoup {
+    /// Write the ordered coordinates as a standalone GCC version-0
+    /// ChArchiveJSON value named `mesh`. Output is limited to 4 MiB.
+    pub fn to_archive(&self) -> Option<String> {
+        let mut out = Output {
+            text: String::new(),
+            color: None,
+            quat: None,
+            next_id: 0,
+        };
+        out.write_str("{\"mesh\":{").ok()?;
+        for tag in [super::SOUP, TYPES[1], TYPES[2]] {
+            write!(out, "\"{tag}\":0,").ok()?;
+        }
+        out.write_str("\"ChGeometry__Type\":\"TRIANGLEMESH_SOUP\"")
+            .ok()?;
+        let mut version = Some(VERTEX);
+        out.list("m_triangles", self.triangles(), |out, t| {
+            out.write_char('{')?;
+            if version.is_some() {
+                write!(out, "\"{}\":0,", super::TRI)?;
+            }
+            out.write_str("\"ChGeometry__Type\":\"TRIANGLE\"")?;
+            for (i, p) in t.0.iter().enumerate() {
+                write!(out, ",\"p{}\":", i + 1)?;
+                out.tuple(XYZ, [p.x, p.y, p.z], version.take())?;
+            }
+            out.write_char('}')
+        })
+        .ok()?;
+        out.write_str("}}").ok()?;
         Some(out.text)
     }
 }

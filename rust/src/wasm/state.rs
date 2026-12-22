@@ -62,3 +62,98 @@ pub extern "C" fn state_vector(
         }
     })
 }
+
+/// A gathered rigid state starts with time and the position width. The
+/// acceleration-only variant still includes time to support an empty world.
+#[no_mangle]
+pub extern "C" fn system_state_gather(acceleration: bool) -> usize {
+    super::WORLD.with_borrow(|world| {
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.push(world.time());
+            if acceleration {
+                let Ok(a) = world.state_gather_acceleration() else {
+                    return 0;
+                };
+                data.extend(a);
+            } else {
+                let Ok(state) = world.state_gather() else {
+                    return 0;
+                };
+                data.push(state.x.len() as f64);
+                data.extend(state.x);
+                data.extend(state.v);
+            }
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn system_state_scatter(mode: u32, width: usize, time: f64) -> bool {
+    super::WORLD.with_borrow_mut(|world| {
+        DATA.with_borrow(|data| {
+            let Some((values, rest)) = data.split_at_checked(width) else {
+                return false;
+            };
+            match mode {
+                0 => world.state_scatter(values, rest, time),
+                1 if rest.is_empty() => world.state_scatter_packed(values, time),
+                2 if rest.is_empty() => world.state_scatter_acceleration(values),
+                3 if rest.is_empty() => world.state_scatter_derivative(values),
+                _ => return false,
+            }
+            .is_ok()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn system_state_increment(width: usize) -> usize {
+    super::WORLD.with_borrow(|world| {
+        DATA.with_borrow_mut(|data| {
+            let Some((state, delta)) = data.split_at_checked(width) else {
+                return 0;
+            };
+            let Ok(layout) = world.state_layout() else {
+                return 0;
+            };
+            let Ok(result) = layout.increment(state, delta) else {
+                return 0;
+            };
+            *data = result;
+            data.len() + 1
+        })
+    })
+}
+
+/// Input is an initial residual followed by optional M*v operands.
+/// The lumped-mass variant also returns the updated error accumulator.
+#[no_mangle]
+pub extern "C" fn system_residual(op: u32, width: usize, scale: f64, error: f64) -> usize {
+    super::WORLD.with_borrow(|world| {
+        DATA.with_borrow_mut(|data| {
+            let Some((r, w)) = data.split_at_mut_checked(width) else {
+                return 0;
+            };
+            let result = match op {
+                0 if w.is_empty() => world.load_residual_f(r, scale),
+                1 if w.is_empty() => world.load_residual_f_applied(r, scale),
+                2 => world.load_residual_mv(r, w, scale),
+                3 if w.is_empty() => {
+                    let Ok(next_error) = world.load_lumped_mass_md(r, error, scale) else {
+                        return 0;
+                    };
+                    data.push(next_error);
+                    return data.len() + 1;
+                }
+                _ => return 0,
+            };
+            if result.is_err() {
+                return 0;
+            }
+            data.truncate(width);
+            data.len() + 1
+        })
+    })
+}

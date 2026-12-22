@@ -1,12 +1,13 @@
-//! M113 single-pin drive on a fixed chassis. Free chain, no ground,
-//! suspension, guide wheels, bending springs or gravity. Reflection symmetry
-//! about the shoe center plane leaves three degrees of freedom per shoe.
+//! M113 single-pin drive on a fixed chassis. No suspension, guide
+//! wheels or bending springs. External loads must retain reflection symmetry
+//! about the shoe center plane, leaving three degrees of freedom per shoe.
 use super::{
     components::{GEAR_MASS, GEAR_MOMENTS, SHOE_MASS, SHOE_MOMENTS},
     m113_sprocket_contacts, SinglePinSpec,
 };
 use crate::{
     dense::Cholesky,
+    geometry::Contact,
     math::{Frame, Quat, Vec3},
     physics::{
         smc::{surface_force, Surface},
@@ -18,6 +19,47 @@ const INERTIA: f64 = SHOE_MOMENTS.y;
 const HALF_PITCH: f64 = 0.077;
 
 const SHAFT_INERTIA: f64 = 0.4;
+
+/// One external terrain load, following Chrono Vehicle's TerrainForce.
+/// All vectors are world coordinates. Use a zero load for an unsupported shoe.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShoeLoad {
+    /// Force application point in metres on the chain center plane.
+    pub point: Vec3,
+    /// Force on the shoe in N (X and Z components).
+    pub force: Vec3,
+    /// Additional torque in N m (Y component).
+    pub moment: Vec3,
+}
+
+impl ShoeLoad {
+    fn torque(self, center: Vec3) -> Option<f64> {
+        if !self.point.is_finite()
+            || !self.force.is_finite()
+            || !self.moment.is_finite()
+            || self.force.y != 0.
+            || self.moment.x != 0.
+            || self.moment.z != 0.
+            || (self.force != Vec3::ZERO && (self.point.y - center.y).abs() > 1e-12)
+        {
+            return None;
+        }
+        let torque = self.moment.y + (self.point - center).cross(self.force).y;
+        torque.is_finite().then_some(torque)
+    }
+}
+
+/// Horizontal test belt at the start of one step. Its footprint is fixed in
+/// X and unbounded along Y. The caller advances the height for vertical travel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackBelt {
+    /// Inclusive world X bounds in metres, increasing order.
+    pub span: [f64; 2],
+    pub height: f64,
+    /// Surface velocity in m/s, with zero lateral component.
+    pub velocity: Vec3,
+    pub friction: f64,
+}
 
 /// Position and rates after the step, with the loads used for that step.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,6 +161,92 @@ impl M113Track {
     /// about +Y and continues to drive it backwards after zero speed.
     /// Failed steps leave poses, velocities and the previous reports intact.
     pub fn step(&mut self, dt: f64, shaft_load: f64) -> Option<&TrackState> {
+        self.integrate(dt, shaft_load, Vec3::ZERO, None)
+    }
+
+    /// Sample the four lower corners of each M113 single-pin pad against a
+    /// moving belt. Evaluate Chrono's default Hertz law independently at each
+    /// penetrating corner. Both surfaces use the pad's 10 MPa stiffness and
+    /// 0.75 restitution, with 1 kg belt contact mass and 0.1 m contact radius.
+    /// Return the resultant at each pad's bottom center for [Self::step_loaded].
+    /// This is an external terrain model, independent of the sprocket contacts.
+    pub fn belt_loads(&self, dt: f64, belt: TrackBelt) -> Option<Vec<ShoeLoad>> {
+        let [start, end] = belt.span;
+        if !dt.is_finite()
+            || dt <= 0.
+            || !start.is_finite()
+            || !end.is_finite()
+            || start >= end
+            || !belt.height.is_finite()
+            || !belt.velocity.is_finite()
+            || belt.velocity.y != 0.
+            || !(belt.friction as f32).is_finite()
+            || belt.friction < 0.
+        {
+            return None;
+        }
+        let mut support = surface(1., belt.friction);
+        let mut pad = surface(SHOE_MASS, 0.8);
+        support.hertz_material.young = 1e7;
+        pad.hertz_material.young = 1e7;
+        let mut loads = Vec::with_capacity(self.state.shoes.len());
+        for shoe in &self.state.shoes {
+            let mut load = ShoeLoad {
+                point: shoe.frame.transform_point(-0.03 * Vec3::Z),
+                ..ShoeLoad::default()
+            };
+            // M113_TrackShoeSinglePin.cpp box_bottom, center Z = -0.015 m.
+            for x in [-0.055, 0.055] {
+                for y in [-0.095, 0.095] {
+                    let p = shoe.frame.transform_point(Vec3::new(x, y, -0.03));
+                    if p.x < start || p.x > end || p.z >= belt.height {
+                        continue;
+                    }
+                    let c = Contact {
+                        point_a: Vec3::new(p.x, p.y, belt.height),
+                        point_b: p,
+                        normal: Vec3::Z,
+                        depth: p.z - belt.height,
+                        effective_radius: 0.1,
+                    };
+                    let v = shoe.velocity + Vec3::Y.cross(p - shoe.frame.position) * shoe.speed;
+                    let force =
+                        surface_force(Smc::default(), &support, &pad, c, v - belt.velocity, dt)?;
+                    load.force += force;
+                    // Equal left/right corner loads cancel roll and yaw.
+                    load.moment.y += (p - load.point).cross(force).y;
+                }
+            }
+            load.torque(shoe.frame.position)?;
+            loads.push(load);
+        }
+        Some(loads)
+    }
+
+    /// Advance with world-space gravity and one external load per shoe, in
+    /// assembly order. Like ChTrackAssembly::Synchronize, replace all terrain
+    /// loads on every call. [ShoeState::contact_force] counts sprocket contact
+    /// only. [TrackState::chassis_force] also includes the gear's weight.
+    pub fn step_loaded(
+        &mut self,
+        dt: f64,
+        shaft_load: f64,
+        gravity: Vec3,
+        loads: &[ShoeLoad],
+    ) -> Option<&TrackState> {
+        if !gravity.is_finite() || gravity.y != 0. || loads.len() != self.state.shoes.len() {
+            return None;
+        }
+        self.integrate(dt, shaft_load, gravity, Some(loads))
+    }
+
+    fn integrate(
+        &mut self,
+        dt: f64,
+        shaft_load: f64,
+        gravity: Vec3,
+        loads: Option<&[ShoeLoad]>,
+    ) -> Option<&TrackState> {
         let state = &self.state;
         let time = state.time + dt;
         if !time.is_finite() || time <= state.time || !shaft_load.is_finite() {
@@ -131,7 +259,7 @@ impl M113Track {
         let mut gear_torque = 0.;
         let mut contacts = 0;
         let mut shoes = state.shoes.clone();
-        for shoe in &mut shoes {
+        for (id, shoe) in shoes.iter_mut().enumerate() {
             shoe.contact_force = Vec3::ZERO;
             let mut torque = 0.;
             for hit in m113_sprocket_contacts(gear, shoe.frame, false)? {
@@ -150,7 +278,10 @@ impl M113Track {
                 shoe.contact_force += force;
                 torque += r_b.cross(force).y;
             }
-            shoe.velocity += shoe.contact_force * (dt / SHOE_MASS);
+            let external = loads.map(|values| values[id]).unwrap_or_default();
+            torque += external.torque(shoe.frame.position)?;
+            let force = shoe.contact_force + external.force + gravity * SHOE_MASS;
+            shoe.velocity += force * (dt / SHOE_MASS);
             shoe.speed += torque * dt / INERTIA;
         }
         // Eliminate the shaft-body equality: the shaft spins about -Y.
@@ -162,7 +293,8 @@ impl M113Track {
         }
         // GetReaction1 transforms the multiplier on marker 2 with the advanced
         // gear orientation. The actual pre-step tooth load remains gear_force.
-        let chassis_force = Quat::from_axis_angle(Vec3::Y, speed * dt).rotate(gear_force);
+        let chassis_force =
+            Quat::from_axis_angle(Vec3::Y, speed * dt).rotate(gear_force + gravity * GEAR_MASS);
         if !chassis_force.is_finite() {
             return None;
         }

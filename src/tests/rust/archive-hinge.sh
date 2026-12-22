@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
 # --tilted uses a common oblique marker axis, unequal principal inertias and
@@ -10,6 +10,9 @@
 # deformation, relative speed and torque on the second body.
 # --tsda adds an off-center nonstiff ChLinkTSDA to --spring, appending
 # length, deformation, length rate, signed force and both world endpoints.
+# --auxref replaces both reported bodies with ChBodyAuxRef in --tsda,
+# appending reference-frame pose, velocity, spin and linear/angular
+# acceleration for each (world axes). The simulated body states remain COMs.
 # --smc imports the same link types into ChSystemSMC. Six extra fields
 # probe the loaded system with a separate overlapping sphere pair (force
 # and torque on the upper sphere about its incoming center, world axes).
@@ -22,7 +25,7 @@
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
 mode=hinge
-if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc ]]; then
+if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref ]]; then
     mode=${1#--}
     shift
 fi
@@ -50,6 +53,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkMate.h"
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChBodyAuxRef.h"
 #include "chrono/physics/ChForce.h"
 #include "chrono/physics/ChLinkRSDA.h"
 #include "chrono/physics/ChLinkTSDA.h"
@@ -174,6 +178,18 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
             vec(probe.force);
             vec(probe.torque + Vcross(ChVector3d(0,0,-.5), probe.force));
         }
+        for (const auto& body : sys.GetBodies()) {
+            if (auto aux = std::dynamic_pointer_cast<ChBodyAuxRef>(body)) {
+                const auto& ref = aux->GetFrameRefToAbs();
+                vec(ref.GetPos());
+                auto q = ref.GetRot();
+                field(q.e0()); field(q.e1()); field(q.e2()); field(q.e3());
+                vec(ref.GetPosDt());
+                vec(ref.GetAngVelParent());
+                vec(ref.GetPosDt2());
+                vec(ref.GetAngAccParent());
+            }
+        }
         std::cout << '\n';
     }
 }
@@ -199,13 +215,22 @@ void generate(int argc, char** argv) {
             sys.SetSlipVelocityThreshold(id == 1 ? .1875 : .03125);
             sys.SetGravitationalAcceleration({.25,-6.5,1.});
         }
-        auto ground = std::make_shared<ChBody>();
+        const auto make_body = [&](bool use_ref, bool is_bob) -> std::shared_ptr<ChBody> {
+            if (!use_ref || mode != "auxref") return std::make_shared<ChBody>();
+            auto aux = std::make_shared<ChBodyAuxRef>();
+            const auto local = is_bob ? ChFramed({.125,-.25,.5}, QuatFromAngleY(-.35))
+                                      : ChFramed({-.25,.375,-.125}, QuatFromAngleX(.42));
+            aux->SetFrameRefToCOM(local);
+            aux->SetFrameCOMToAbs(ChFramed());
+            return aux;
+        };
+        auto ground = make_body(!id, false);
         ground->SetFixed(true);
         sys.AddBody(ground);
         auto carrier = ground;
         auto motor = std::make_shared<ChLinkMotorRotationSpeed>();
         if (id) {
-            carrier = std::make_shared<ChBody>();
+            carrier = make_body(true, false);
             carrier->SetPos({tilted && id == 2 ? 0. : .25,0.,0.});
             carrier->SetMass(tilted ? 6. : 4.);
             carrier->SetInertiaXX(ChVector3d(1.));
@@ -217,7 +242,7 @@ void generate(int argc, char** argv) {
             motor->Initialize(carrier, ground, ChFrame<>(VNULL, axes));
             motor->SetSpeedFunction(std::make_shared<ChFunctionRamp>(.5, -24.));
         }
-        auto bob = std::make_shared<ChBody>();
+        auto bob = make_body(true, true);
         const double pivot = id ? .75 : 0.;
         bob->SetPos({pivot + (tilted ? .375 : .5),0.,0.});
         bob->SetMass(1.);
@@ -227,7 +252,7 @@ void generate(int argc, char** argv) {
             bob->SetInertiaXX({.35,.45,.4});
         }
         sys.AddBody(bob);
-        const bool axial = mode == "tsda" || mode == "smc";
+        const bool axial = mode == "tsda" || mode == "smc" || mode == "auxref";
         const bool rotational = axial || mode == "spring" || mode == "torque";
         if (mode == "loads" || rotational) {
             auto load = std::make_shared<ChForce>();

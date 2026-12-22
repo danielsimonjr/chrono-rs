@@ -8,6 +8,8 @@ use super::euler::Shape;
 use crate::math::Vec3;
 use std::array::from_fn;
 
+pub mod iga;
+pub use iga::Iga;
 mod inertia;
 pub use inertia::{Inertia, InertiaOptions};
 mod mesh;

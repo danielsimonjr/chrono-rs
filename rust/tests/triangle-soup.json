@@ -1,0 +1,119 @@
+{
+	"mesh"	:
+	{
+		"_version_ChTriangleMeshSoup"	: 0,
+		"_version_N6chrono14ChTriangleMeshE"	: 0,
+		"_version_N6chrono10ChGeometryE"	: 0,
+		"ChGeometry__Type"	: "TRIANGLEMESH_SOUP",
+		"m_triangles"	:
+		[
+			{
+				"_version_ChTriangle"	: 0,
+				"ChGeometry__Type"	: "TRIANGLE",
+				"p1"	:
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: 0.25,
+					"y"	: -0.5,
+					"z"	: 1
+				},
+				"p2"	:
+				{
+					"x"	: 0.25,
+					"y"	: 1.5,
+					"z"	: 1
+				},
+				"p3"	:
+				{
+					"x"	: -1.75,
+					"y"	: -0.5,
+					"z"	: 1.25
+				}
+			},
+			{
+				"ChGeometry__Type"	: "TRIANGLE",
+				"p1"	:
+				{
+					"x"	: 0.25,
+					"y"	: 1.5,
+					"z"	: 1
+				},
+				"p2"	:
+				{
+					"x"	: -1.75,
+					"y"	: -0.5,
+					"z"	: 1.25
+				},
+				"p3"	:
+				{
+					"x"	: 0,
+					"y"	: -0.5,
+					"z"	: 1.25
+				}
+			},
+			{
+				"ChGeometry__Type"	: "TRIANGLE",
+				"p1"	:
+				{
+					"x"	: 0.25,
+					"y"	: -0.5,
+					"z"	: 1
+				},
+				"p2"	:
+				{
+					"x"	: 0.25,
+					"y"	: 0.5,
+					"z"	: 1
+				},
+				"p3"	:
+				{
+					"x"	: -1.75,
+					"y"	: 0.5,
+					"z"	: 1.25
+				}
+			},
+			{
+				"ChGeometry__Type"	: "TRIANGLE",
+				"p1"	:
+				{
+					"x"	: 0.25,
+					"y"	: -0.5,
+					"z"	: 1
+				},
+				"p2"	:
+				{
+					"x"	: -1.75,
+					"y"	: 0.5,
+					"z"	: 1.25
+				},
+				"p3"	:
+				{
+					"x"	: -1.75,
+					"y"	: -0.5,
+					"z"	: 1.25
+				}
+			},
+			{
+				"ChGeometry__Type"	: "TRIANGLE",
+				"p1"	:
+				{
+					"x"	: 0.125,
+					"y"	: -0.375,
+					"z"	: 0.6875
+				},
+				"p2"	:
+				{
+					"x"	: -1.75,
+					"y"	: 0.5,
+					"z"	: 1.25
+				},
+				"p3"	:
+				{
+					"x"	: -1.75,
+					"y"	: -0.5,
+					"z"	: 1.25
+				}
+			}
+		]
+	}
+}

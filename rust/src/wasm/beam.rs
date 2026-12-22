@@ -1,6 +1,7 @@
 mod ancf;
 mod cosserat;
 mod euler;
+mod iga;
 mod parts;
 use super::geometry::DATA;
 use crate::{

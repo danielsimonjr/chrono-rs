@@ -301,6 +301,12 @@ for (const path of [
     "src/chrono/collision/ChCollisionSystem.h",
     "src/chrono/timestepper/ChState.h",
     "src/chrono/physics/ChSystemSMC.h",
+    "src/chrono/physics/ChProximityContainer.h",
+    "src/chrono/physics/ChBodyAuxRef.h",
+    "src/chrono/fea/ChElementBeamIGA.h",
+    "src/chrono/geometry/ChTriangleMeshSoup.h",
+    "src/chrono/geometry/ChRoundedBox.h",
+    "src/chrono/geometry/ChRoundedCylinder.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

@@ -1,4 +1,4 @@
-//! ChBody records in a ChSystemNSC archive.
+//! COM records shared by ChBody and ChBodyAuxRef in NSC and SMC archives.
 
 use crate::{
     chrono_checkpoint::BodyState,
@@ -54,7 +54,7 @@ pub(super) fn save_vector(o: &mut Object, v: Vec3) -> Option<()> {
     o.set_number("z", v.z)
 }
 
-fn save_coordinates(o: &mut Object, v: Vec3, q: Quat) -> Option<()> {
+pub(super) fn save_coordinates(o: &mut Object, v: Vec3, q: Quat) -> Option<()> {
     save_vector(o.object_mut("pos")?, v)?;
     let rotation = o.object_mut("rot")?;
     rotation.set_number("e0", q.w)?;
@@ -109,7 +109,7 @@ pub(super) fn save_motion(
 
 // Derivative records contain quaternion derivatives, not rotations. A
 // stationary body has four zero entries here, including the scalar part.
-fn stationary(o: &Object) -> bool {
+pub(super) fn stationary(o: &Object) -> bool {
     coordinates(o) == Some((Vec3::ZERO, Quat::new(0., 0., 0., 0.)))
 }
 
@@ -186,6 +186,8 @@ pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
             "markers",
             "forces",
             "collision_model",
+            "ref_to_com",
+            "ref_to_abs",
             "gyro",
             "Xforce",
             "Xtorque",
@@ -204,7 +206,13 @@ pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
     // Names and integer tags are metadata. References use the object ID.
     o.string("m_name")?;
     o.signed("m_tag")?;
-    if o.string("_type")? != "ChBody"
+    let auxiliary = match o.string("_type")? {
+        "ChBody" => false,
+        "ChBodyAuxRef" => true,
+        _ => return None,
+    };
+    if o.contains("ref_to_com") != auxiliary
+        || o.contains("ref_to_abs") != auxiliary
         || o.id("_object_ID")? == 0
         || !time.is_finite()
         || time < 0.

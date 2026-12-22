@@ -10,6 +10,7 @@ mod contact;
 mod contact_work;
 mod hydraulic_implicit;
 mod impact;
+mod proximity;
 mod ray;
 pub use ray::{RayFilter, RayHit};
 mod mesh_step;
@@ -80,6 +81,8 @@ pub struct Body {
     // Unrounded ChFrameMoving state after a sliding contact. Public body
     // fields remain authoritative if the caller changes either value.
     pub(crate) rotation_state: Option<(Quat, Quat)>,
+    // Pose-only scatter keeps ChFrameMoving's previous second derivative.
+    scatter_qddot: Option<Quat>,
     /// Center acceleration in world axes (m/s²), updated on each accepted step.
     pub acceleration: Vec3,
     /// Angular acceleration in world axes (rad/s²) at the updated pose.
@@ -157,6 +160,7 @@ impl Body {
             reference_to_com: Frame::IDENTITY,
             angular_velocity: Vec3::ZERO,
             rotation_state: None,
+            scatter_qddot: None,
             acceleration: Vec3::ZERO,
             angular_acceleration: Vec3::ZERO,
             limit_speed: false,
@@ -690,6 +694,7 @@ pub struct System {
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Vec<Body>,
     sweep: Sweep,
+    proximity: proximity::Proximities,
     hits: Vec<Hit>,
     contact_loads: Vec<ContactLoad>,
     contact_moments: Vec<contact::Moments>,
@@ -743,6 +748,7 @@ impl System {
             time: 0.0,
             next: Vec::new(),
             sweep: Sweep::default(),
+            proximity: proximity::Proximities::default(),
             hits: Vec::new(),
             contact_loads: Vec::new(),
             contact_moments: Vec::new(),
@@ -1093,17 +1099,24 @@ impl System {
         if family >= 16 {
             return false;
         }
-        if let Some(tree) = self
-            .sweep
-            .mesh_tree
-            .as_mut()
-            .filter(|t| t.leaf_index(id).is_some())
+        let mut trees = [self.sweep.mesh_tree.as_mut(), self.proximity.tree.as_mut()];
+        // Reserve both edits before changing either history.
+        for tree in trees
+            .iter_mut()
+            .flatten()
+            .filter(|tree| tree.leaf_index(id).is_some())
         {
             if tree.filter_edits.len() >= crate::broadphase::MeshTree::MAX_FILTER_EDITS
                 || tree.filter_edits.try_reserve(1).is_err()
             {
                 return false;
             }
+        }
+        for tree in trees
+            .into_iter()
+            .flatten()
+            .filter(|tree| tree.leaf_index(id).is_some())
+        {
             tree.filter_edits.push((id, family, mask));
         }
         body.family = family;
@@ -1529,6 +1542,7 @@ impl System {
         for body in &mut self.next {
             body.validate()?;
             body.rotation_state = None;
+            body.scatter_qddot = None;
             body.orientation = body.orientation.normalized();
             if body.fixed {
                 body.velocity = Vec3::ZERO;
@@ -1812,6 +1826,9 @@ impl System {
 }
 
 mod checkpoint;
+mod residuals;
+mod state;
+pub use state::RigidState;
 
 #[cfg(test)]
 mod tests {

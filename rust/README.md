@@ -1733,6 +1733,18 @@ records load with zero rate.
 
 ### Packed position and velocity states
 
+For standalone rigid worlds, `world.stateGather()` and
+`world.stateScatter(...)` transfer active bodies in insertion order.
+Fixed bodies occupy no slots. Use COM positions, WXYZ rotations, world
+linear rates and local angular rates. The packed, acceleration and
+derivative scatter calls apply speed limits and validate before writing.
+Use the latest checkpoint reader for `QD02` records after pose changes.
+`loadResidualF` evaluates current loads, `loadResidualFApplied` isolates
+body loads and `loadResidualMv` and `loadLumpedMassMd` apply the mass
+operators. The queries leave queued loads intact. The examples in
+[system_state.mjs](tests/system_state.mjs) and
+[system_residuals.mjs](tests/system_residuals.mjs) show array layouts.
+
 Use `createStateLayout(module, {velocitySize, bodyOffsets})` to describe
 additive entries and rigid blocks. Each body offset indexes the velocity
 vector. A position block has XYZ and a quaternion in WXYZ order. Its
@@ -2067,6 +2079,20 @@ The edit algorithms are Rust extensions.
   A surface closer than the near limit can hide a farther object.
 - `createEmitter` accepts a moving box `collector` and reports the reaction
   and family counts. Dense packing with persistent contact is unverified.
+
+### Reporting overlapping bodies
+
+Call `world.collisionProximities()` for an independent query or use
+`world.updateProximities()` once per sample to retain broadphase history.
+Both return ordered pairs of body IDs, including overlapping fixed bodies.
+Expanded bounds can overlap even when the surfaces are separated. Use
+`world.proximities()` to read the last update and
+`world.reportProximities((a, b) => ...)` to scan it. Returning `false`
+stops the scan and the return count includes that pair.
+`world.clearProximities()` and checkpoint restore discard this history.
+Use `setCollisionFilter` to preserve filter edit order. Direct edits in
+Rust are reconciled in body order. Normal stepping does not sample this
+independent tree.
 
 ### Casting a segment through rigid bodies
 

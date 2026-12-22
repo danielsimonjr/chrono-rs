@@ -1,0 +1,51 @@
+name	line	rust	js	evidence
+ChElementBeamIGA()	44	rust/src/beam/cosserat/iga.rs Iga::new	createIgaBeam(source, definition)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Control count 2 to 20 and local knot window. Reference length, strain and curvature sampled at Gauss points.
+~ChElementBeamIGA()	46	missing	missing	missing — No raw ownership or lifetime hook.
+GetNumNodes()	53	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
+GetNumCoordsPosLevel()	54	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
+GetNodeNumCoordsPosLevel(...)	55	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
+GetNode(...)	57	missing	missing	missing — Caller supplies node values on each evaluation. No shared mutable node handles.
+GetNodes()	58	missing	missing	missing — Caller supplies node values on each evaluation. No shared mutable node handles.
+SetNodesCubic(...)	60	rust/src/beam/cosserat/iga.rs Iga::new	createIgaBeam(source, definition)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — For SetNodesCubic use four controls and explicitly select one Gauss point.
+SetNodesGenericOrder(...)	73	rust/src/beam/cosserat/iga.rs Iga::new	createIgaBeam(source, definition)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Control count 2 to 20 and local knot window. Reference length, strain and curvature sampled at Gauss points.
+SetIntegrationPoints(...)	78	rust/src/beam/cosserat/iga.rs Iga::new	createIgaBeam(source, definition)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — One shared integration order for bending and shear, 1 to 10.
+SetSection(...)	86	rust/src/beam/cosserat/iga.rs Iga::new	createIgaBeam(source, definition)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Section and inertia supplied on construction.
+GetSection()	88	rust/src/beam/cosserat/iga.rs Iga::section	missing	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Elastic section by shared reference. No model mutators.
+GetKnotSequence()	91	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Local knot window, domain between the two central knots.
+GetU1()	94	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Local knot window, domain between the two central knots.
+GetU2()	96	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Local knot window, domain between the two central knots.
+Update()	98	missing	missing	missing — No parent solver update hook.
+GetPlasticData()	104	rust/src/beam/cosserat/iga.rs Iga::checkpoint	beam.checkpoint()	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Only committed histories. No mutable point handles.
+GetStressN()	107	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes).points	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Total strain and section resultants before damping, descending Gauss parameter.
+GetStressM()	110	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes).points	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Total strain and section resultants before damping, descending Gauss parameter.
+GetStrainE()	114	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes).points	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Total strain and section resultants before damping, descending Gauss parameter.
+GetStrainK()	118	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes).points	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Total strain and section resultants before damping, descending Gauss parameter.
+GetStateBlock(...)	122	missing	missing	missing — No standalone state-vector packing API. Caller supplies explicit frames and rates.
+ComputeNodalMass()	132	missing	missing	missing — No global mass or tangent assembly yet.
+ComputeKRMmatricesGlobal(...)	136	missing	missing	missing — No global mass or tangent assembly yet.
+ComputeInternalForces(...)	143	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Generalized force from local stresses, viscous terms and optional lumped or consistent quadratic inertia. Uses incoming nodal rotations.
+ComputeInternalForces_impl(...)	145	rust/src/beam/cosserat/iga.rs Iga::trial	beam.trial(nodes)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Generalized force from local stresses, viscous terms and optional lumped or consistent quadratic inertia. Uses incoming nodal rotations.
+ComputeGravityForces(...)	152	missing	missing	missing — No global mass or tangent assembly yet.
+EvaluateSectionDisplacement(...)	163	missing	missing	missing — No operational upstream implementation in this header.
+EvaluateSectionPoint(...)	171	missing	missing	missing — No arbitrary station queries.
+EvaluateSectionFrame(...)	192	missing	missing	missing — No arbitrary station queries.
+EvaluateSectionForceTorque(...)	222	missing	missing	missing — No operational upstream implementation in this header.
+EvaluateSectionStrain(...)	226	missing	missing	missing — No operational upstream implementation in this header.
+SaveInternalState(...)	235	rust/src/beam/cosserat/iga.rs Iga::checkpoint	beam.checkpoint()	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Numeric entries of a committed state only.
+LoadInternalState(...)	238	rust/src/beam/cosserat/iga.rs Iga::restore	beam.restore(block)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — C++ checkpoint replay at unloaded state. Incoming current and prior histories must agree.
+EleDoIntegration()	240	rust/src/beam/cosserat/iga.rs Iga::advance	beam.advance(nodes)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Commit all Gauss-point histories after successful evaluation.
+GetLoadableNumCoordsPosLevel()	251	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
+GetLoadableNumCoordsVelLevel()	254	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
+LoadableGetStateBlockPosLevel(...)	257	missing	missing	missing — No standalone state-vector packing API. Caller supplies explicit frames and rates.
+LoadableGetStateBlockVelLevel(...)	265	missing	missing	missing — No standalone state-vector packing API. Caller supplies explicit frames and rates.
+LoadableStateIncrement(...)	273	missing	missing	missing — No solver variable bindings, constraints or increment dispatch.
+GetNumFieldCoords()	285	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
+GetNumSubBlocks()	288	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
+GetSubBlockOffset(...)	291	missing	missing	missing — No solver variable bindings, constraints or increment dispatch.
+GetSubBlockSize(...)	296	rust/src/beam/cosserat/iga.rs Iga::basis	beam.knots	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Degree plus one controls. Seven pose and six velocity coordinates per node. No runtime descriptor objects.
+IsSubBlockActive(...)	299	missing	missing	missing — No solver variable bindings, constraints or increment dispatch.
+LoadableGetVariables(...)	302	missing	missing	missing — No solver variable bindings, constraints or increment dispatch.
+ComputeNF(...)	312	missing	missing	missing — Distributed loads pending.
+ComputeNF(...)	324	missing	missing	missing — Distributed loads pending.
+GetDensity()	335	rust/src/beam/cosserat/iga.rs Iga::mass_per_length	beam.mass / beam.length	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Mass per unit length from the inertia law.
+SetupInitial(...)	358	rust/src/beam/cosserat/iga.rs Iga::new	createIgaBeam(source, definition)	rust/tests/iga_beam.rs + rust/tests/iga_beam.mjs — Control count 2 to 20 and local knot window. Reference length, strain and curvature sampled at Gauss points.

@@ -22,7 +22,7 @@ GetTimerCollisionNarrow()	100	missing	missing	missing — No equivalent collisio
 ResetTimers()	103	missing	missing	missing — No equivalent collision engine query or hook.
 SetNumThreads(nthreads)	107	missing	missing	missing — No equivalent collision engine query or hook.
 ReportContacts(container)	114	rust/src/physics.rs System::contact_reports	contactReports	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Last completed step, read-only.
-ReportProximities(container)	121	missing	missing	missing — No equivalent collision engine query or hook.
+ReportProximities(container)	121	rust/src/physics/proximity.rs System::update_proximities	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Explicit reporting tree sampled at current poses.
 class ChApi BroadphaseCallback	125	missing	missing	missing — No callback to edit or veto individual pairs.
 ~BroadphaseCallback()	127	missing	missing	missing — No callback to edit or veto individual pairs.
 OnBroadphase(modelA, modelB)	132	missing	missing	missing — No callback to edit or veto individual pairs.

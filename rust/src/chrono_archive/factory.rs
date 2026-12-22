@@ -61,6 +61,7 @@ impl ArchiveClass {
 pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::tagged("ChAssembly"),
     ArchiveClass::tagged("ChBody"),
+    ArchiveClass::tagged("ChBodyAuxRef"),
     ArchiveClass::tagged("ChForce"),
     ArchiveClass::new("ChFunctionConst"),
     ArchiveClass::new("ChFunctionConstAcc"),

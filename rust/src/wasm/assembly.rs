@@ -383,7 +383,7 @@ fn frame_components(data: &[f64]) -> Option<MovingFrame> {
     })
 }
 
-fn write_frame(result: MovingFrame, include_motion: bool) -> usize {
+pub(super) fn write_frame(result: MovingFrame, include_motion: bool) -> usize {
     if !result.is_finite() {
         return 0;
     }
@@ -1160,6 +1160,39 @@ pub extern "C" fn body_contact_wrench(id: usize) -> usize {
         };
         let (f, t, c) = (w.force, w.torque, w.couple);
         write_solver_values([f.x, f.y, f.z, t.x, t.y, t.z, c.x, c.y, c.z])
+    })
+}
+
+/// 0: fresh, 1: update the independent reporting tree, 2: last report,
+/// 3: clear the report and its tree. Output is adjacent body ID pairs.
+#[no_mangle]
+pub extern "C" fn collision_proximities(mode: u32) -> i32 {
+    WORLD.with_borrow_mut(|world| {
+        let fresh;
+        let pairs = match mode {
+            0 => {
+                let Ok(found) = world.collision_proximities() else {
+                    return -1;
+                };
+                fresh = found;
+                &fresh[..]
+            }
+            1 => match world.update_proximities() {
+                Ok(pairs) => pairs,
+                Err(_) => return -1,
+            },
+            2 => world.proximities(),
+            3 => {
+                world.clear_proximities();
+                return 0;
+            }
+            _ => return -1,
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(pairs.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
+            out.len() as i32
+        })
     })
 }
 

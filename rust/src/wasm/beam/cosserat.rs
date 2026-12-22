@@ -1,12 +1,12 @@
 use super::DATA;
 use crate::beam::{
-    cosserat::{Axes, Damping, Material, Section},
+    cosserat::{Axes, Damping, Inertia, Material, Plasticity, Section},
     euler::Shape,
 };
 use std::cell::RefCell;
 
 thread_local! {
-    static SECTION:RefCell<Option<Section>>=const{RefCell::new(None)};
+    pub(super) static SECTION:RefCell<Option<Section>>=const{RefCell::new(None)};
 }
 
 fn parse_damping(law: &[f64]) -> Option<Damping> {
@@ -153,15 +153,25 @@ pub extern "C" fn cosserat_vertex_stresses() -> usize {
     })
 }
 
+pub(super) fn read_inertia(kind: u32, properties: &[f64]) -> Option<Inertia> {
+    match (kind, properties) {
+        (0, &[rho, diameter]) => Inertia::solid(Shape::Circular { diameter }, rho),
+        (1, &[rho, width_y, width_z]) => {
+            Inertia::solid(Shape::Rectangular { width_y, width_z }, rho)
+        }
+        (2, &[rho, area, iyy, izz]) => Inertia::uniform(rho, area, iyy, izz),
+        (3, &[mu, y, z, yy, zz, yz]) => Inertia::from_reference(mu, [y, z], [yy, zz, yz]),
+        (4, &[mu, y, z, yy, zz, angle]) => Inertia::from_principal(mu, [y, z], [yy, zz, angle]),
+        _ => None,
+    }
+}
+
 // Geometry or mass properties followed by omega, angular acceleration
 // and linear acceleration. Flags request damping, stiffness and forward
 // differences respectively.
 #[no_mangle]
 pub extern "C" fn cosserat_inertia(kind: u32, flags: u32) -> usize {
-    use crate::{
-        beam::cosserat::{Inertia, InertiaOptions},
-        math::Vec3,
-    };
+    use crate::{beam::cosserat::InertiaOptions, math::Vec3};
     if flags > 7 {
         return 0;
     }
@@ -170,16 +180,7 @@ pub extern "C" fn cosserat_inertia(kind: u32, flags: u32) -> usize {
         else {
             return 0;
         };
-        let Some(model) = (match (kind, properties) {
-            (0, &[rho, diameter]) => Inertia::solid(Shape::Circular { diameter }, rho),
-            (1, &[rho, width_y, width_z]) => {
-                Inertia::solid(Shape::Rectangular { width_y, width_z }, rho)
-            }
-            (2, &[rho, area, iyy, izz]) => Inertia::uniform(rho, area, iyy, izz),
-            (3, &[mu, y, z, yy, zz, yz]) => Inertia::from_reference(mu, [y, z], [yy, zz, yz]),
-            (4, &[mu, y, z, yy, zz, angle]) => Inertia::from_principal(mu, [y, z], [yy, zz, angle]),
-            _ => None,
-        }) else {
+        let Some(model) = read_inertia(kind, properties) else {
             return 0;
         };
         let options = InertiaOptions {
@@ -211,12 +212,31 @@ pub extern "C" fn cosserat_inertia(kind: u32, flags: u32) -> usize {
     })
 }
 
+pub(super) fn read_plasticity(parameters: &[f64; 20]) -> Option<Plasticity> {
+    let (&[yield_limits, isotropic, kinematic], &[tolerance, budget]) =
+        parameters.as_slice().as_chunks::<6>()
+    else {
+        return None;
+    };
+    let law = Plasticity {
+        yield_limits,
+        isotropic,
+        kinematic,
+        tolerance,
+        max_iterations: budget as usize,
+    };
+    if budget.fract() != 0. || !law.is_valid() {
+        return None;
+    }
+    Some(law)
+}
+
 // Input is three hardening vectors, tolerance, iteration budget, and the
 // 13-entry history. Trial and tangent calls append six total strains.
 // The caller owns each history, allowing many points per elastic section.
 #[no_mangle]
 pub extern "C" fn cosserat_plastic(mode: u32) -> usize {
-    use crate::beam::cosserat::{PlasticState, Plasticity};
+    use crate::beam::cosserat::PlasticState;
     DATA.with_borrow_mut(|data| {
         let Some((parameters, rest)) = data.split_first_chunk::<20>() else {
             return 0;
@@ -224,21 +244,9 @@ pub extern "C" fn cosserat_plastic(mode: u32) -> usize {
         let Some((&block, tail)) = rest.split_first_chunk::<13>() else {
             return 0;
         };
-        let (&[yield_limits, isotropic, kinematic], &[tolerance, budget]) =
-            parameters.as_slice().as_chunks::<6>()
-        else {
+        let Some(law) = read_plasticity(parameters) else {
             return 0;
         };
-        let law = Plasticity {
-            yield_limits,
-            isotropic,
-            kinematic,
-            tolerance,
-            max_iterations: budget as usize,
-        };
-        if budget.fract() != 0. || !law.is_valid() {
-            return 0;
-        }
         let Some(state) = PlasticState::from_checkpoint(block) else {
             return 0;
         };

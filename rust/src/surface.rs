@@ -21,11 +21,15 @@ mod hull;
 pub use hull::{ConvexHull, HullPoints};
 mod import;
 pub use import::{ConnectedAsset, ObjReport, ObjSurface};
+mod soup;
+pub use soup::TriangleSoup;
 mod stl;
 mod triangle;
+mod wavefront;
 pub use triangle::{
     ClosestPoint, FacePoint, PlaneProjection, SurfaceIndex, Triangle, TriangleQuery,
 };
+pub use wavefront::ConnectedMeshBuilder;
 
 use crate::math::Vec3;
 use std::collections::BTreeMap;

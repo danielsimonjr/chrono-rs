@@ -160,6 +160,8 @@ mod pair;
 mod primitive_ray;
 pub(crate) mod ray;
 pub use primitive_ray::{primitive_ray, PrimitiveHit, RayPrimitive};
+mod rounded;
+pub use rounded::{RoundedBox, RoundedCylinder, RoundedProperties};
 mod scalar;
 mod separated;
 mod simplex;

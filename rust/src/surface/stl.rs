@@ -1,5 +1,5 @@
 //! Indexed STL import following ChTriangleMeshConnected::LoadSTLMesh.
-use super::{TriangleMesh, Vec3};
+use super::{Triangle, TriangleMesh, Vec3};
 use std::collections::BTreeMap;
 
 impl TriangleMesh {
@@ -7,6 +7,30 @@ impl TriangleMesh {
     /// including signed zeros. Face winding determines normals. The file's
     /// normals and per-facet binary attributes are not retained.
     pub fn from_stl(bytes: &[u8]) -> Result<Self, String> {
+        Builder::read(bytes)?.finish()
+    }
+}
+
+pub(super) fn triangles(bytes: &[u8]) -> Option<Vec<Triangle>> {
+    let mesh = Builder::read(bytes).ok()?;
+    Some(
+        mesh.faces
+            .into_iter()
+            .map(|face| Triangle(face.map(|i| mesh.vertices[i])))
+            .collect(),
+    )
+}
+
+pub(super) fn indexed(triangles: &[Triangle]) -> Option<TriangleMesh> {
+    let mut mesh = Builder::default();
+    for t in triangles {
+        mesh.facet(Vec3::ZERO, t.0).ok()?;
+    }
+    mesh.finish().ok()
+}
+
+impl Builder {
+    fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut mesh = Builder::default();
         // "solid" is legal in a binary header. Check the declared number
         // of fixed-length facet records before attempting text decoding.
@@ -19,7 +43,7 @@ impl TriangleMesh {
                     let mut point = || Vec3::new(scalar(), scalar(), scalar());
                     mesh.facet(point(), [point(), point(), point()])?;
                 }
-                return mesh.finish();
+                return Ok(mesh);
             }
         }
         let text =
@@ -28,7 +52,7 @@ impl TriangleMesh {
             return Err("invalid STL text or binary length".into());
         }
         mesh.ascii(text)?;
-        mesh.finish()
+        Ok(mesh)
     }
 }
 

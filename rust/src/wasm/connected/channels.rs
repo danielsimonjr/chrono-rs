@@ -1,5 +1,6 @@
 //! A mesh followed by length-prefixed channels. Archive reads additionally
 //! return the filename and property schemas, which are otherwise known to JS.
+mod wavefront;
 use super::INPUT;
 use super::{index, read_surface, surface_data, Matrix, Vec3, DATA, LIMIT};
 use crate::surface::{ConnectedAsset, MeshProperty, PropertyKind};
@@ -155,6 +156,34 @@ fn write(asset: ConnectedAsset, archive: bool) -> Option<usize> {
     }))
 }
 
+fn read_parts(mut src: &[f64], size: usize) -> Option<Vec<ConnectedAsset>> {
+    if !(1..=256).contains(&size) || src.len() > 1 << 22 {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut totals = [0; 5];
+    for _ in 0..size {
+        let part = read(&mut src)?;
+        for (total, n) in totals.iter_mut().zip([
+            part.mesh.vertices().len(),
+            part.mesh.faces().len(),
+            part.normals.len(),
+            part.uv.len(),
+            part.colors.len(),
+        ]) {
+            *total += n;
+            if *total > LIMIT {
+                return None;
+            }
+        }
+        parts.push(part);
+    }
+    if !src.is_empty() {
+        return None;
+    }
+    Some(parts)
+}
+
 #[no_mangle]
 pub extern "C" fn surface_channels(size: usize, transform: bool) -> usize {
     DATA.with_borrow(|data| {
@@ -175,27 +204,7 @@ pub extern "C" fn surface_channels(size: usize, transform: bool) -> usize {
                 Matrix([[a, b, c], [d, e, f], [g, h, i]]),
             );
         }
-        let mut parts = Vec::new();
-        let mut totals = [0; 5];
-        for _ in 0..size {
-            let part = read(&mut src)?;
-            for (total, n) in totals.iter_mut().zip([
-                part.mesh.vertices().len(),
-                part.mesh.faces().len(),
-                part.normals.len(),
-                part.uv.len(),
-                part.colors.len(),
-            ]) {
-                *total += n;
-                if *total > LIMIT {
-                    return None;
-                }
-            }
-            parts.push(part);
-        }
-        if !src.is_empty() {
-            return None;
-        }
+        let parts = read_parts(src, size)?;
         ConnectedAsset::merge(&parts)
     })
     .and_then(|asset| write(asset, false))

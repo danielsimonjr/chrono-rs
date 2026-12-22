@@ -23,6 +23,7 @@
 mod admm;
 mod anchor;
 mod apgd;
+mod auxref;
 mod bb;
 mod bezier;
 mod body;
@@ -172,7 +173,8 @@ impl<'a> Metadata<'a> {
         // produce JSON that ChArchiveInJSON cannot read.
         let sys = root.object("sys")?;
         let assembly = sys.object("assembly")?;
-        let body = assembly.objects("bodies")?.first()?;
+        let bodies = assembly.objects("bodies")?;
+        let body = bodies.first()?;
         let coordinates = body.object("m_csys")?;
         let variables = body.object("variables")?;
         let links = assembly.objects("links")?;
@@ -206,6 +208,12 @@ impl<'a> Metadata<'a> {
                 "_version_N6chrono7ChFrameIdEE",
             ],
         )?;
+        if let Some(aux) = bodies
+            .iter()
+            .find(|o| o.string("_type") == Some("ChBodyAuxRef"))
+        {
+            require(aux, &["_version_ChBodyAuxRef"])?;
+        }
         require(coordinates, &["_version_N6chrono10ChCoordsysIdEE"])?;
         require(
             coordinates.object("pos")?,
@@ -587,6 +595,7 @@ pub struct SystemArchive {
     time: f64,
     gravity: Vec3,
     bodies: Vec<Body>,
+    auxiliary: BTreeMap<usize, auxref::CachedAcceleration>,
     ids: Vec<u32>,
     links: Vec<Link>,
     motor_slots: Vec<usize>,
@@ -679,12 +688,19 @@ impl SystemArchive {
         let mut indices = BTreeMap::new();
         let mut ids = Vec::new();
         let mut bodies = Vec::new();
+        let mut auxiliary = BTreeMap::new();
         let mut offset = 0;
         for record in records {
             let id = record.id("_object_ID")?;
             indices.insert(id, bodies.len());
             ids.push(id);
-            let body = body(record, time)?;
+            let mut body = body(record, time)?;
+            if record.string("_type")? == "ChBodyAuxRef" {
+                auxiliary.insert(
+                    bodies.len(),
+                    auxref::CachedAcceleration::read(record, &mut body, time)?,
+                );
+            }
             if checkpoint
                 && record.object("variables")?.id("offset")? != velocity_offset(&body, &mut offset)
             {
@@ -764,6 +780,7 @@ impl SystemArchive {
             time,
             gravity,
             bodies,
+            auxiliary,
             ids,
             links,
             motor_slots,
@@ -984,7 +1001,7 @@ impl SystemArchive {
     /// command graph at the current time. Angle motor reactions also use
     /// the outgoing target after the clock advances.
     pub fn simulation(&self) -> Option<Simulation> {
-        let sim = Simulation::new(
+        let mut sim = Simulation::new(
             self.bodies.clone(),
             self.gravity,
             &self.links,
@@ -992,6 +1009,7 @@ impl SystemArchive {
             self.loads.clone(),
             self.solver,
         )?;
+        sim.auxiliary = self.auxiliary.clone();
         sim.at_time(self.time)?.with_archive(self.source.clone())
     }
 }
@@ -1011,13 +1029,14 @@ fn velocity_offset(body: &Body, next: &mut u32) -> u32 {
 // particular a later edit to the original archive cannot change its commands.
 fn checkpoint(
     source: &Object,
-    bodies: &[Body],
+    simulation: &Simulation,
     time: f64,
     dt: f64,
     steps: u32,
     angles: &[f64],
     loads: (&[force::Applied], &force::Loads),
 ) -> Option<String> {
+    let bodies = simulation.bodies();
     let mut document = source.clone();
     let sys = document.object_mut("sys")?;
     let gravity = vector(sys.object("G_acc")?)?;
@@ -1042,6 +1061,9 @@ fn checkpoint(
             velocity_offset(b, &mut offset),
             loads.0.get(index)?,
         )?;
+        if let Some(cache) = simulation.auxiliary.get(&index) {
+            cache.save(record, b)?;
+        }
     }
     let links = assembly.objects_mut("links")?;
     if links.iter().filter(|l| l.contains("m_func")).count() != angles.len() {

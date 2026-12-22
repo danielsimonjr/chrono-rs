@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+ChBodyAuxRef()	41	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — registered ChBodyAuxRef v0 in collision-free rotor systems.
+ChBodyAuxRef(const ChBodyAuxRef& other)	42	rust/src/physics.rs Body::clone	missing	missing — Partial field copy, no polymorphic copy constructor.
+~ChBodyAuxRef()	43	missing — automatic drop	missing	missing — Rust lifecycle only.
+virtual ChBodyAuxRef* Clone() const	46	rust/src/physics.rs Body::clone	missing	missing — No polymorphic Clone.
+void SetFrameRefToAbs(const ChFramed& frame)	50	rust/src/kinematics.rs Body::set_reference_to_world	setReferenceToWorld	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
+virtual const ChFrameMoving<>& GetFrameRefToAbs() const	54	rust/src/chrono_archive/simulation.rs Simulation::reference_frame	referenceFrame	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — reports cached acceleration. Body::reference_moving_frame recomputes it.
+void SetFrameCOMToAbs(const ChFramed& frame)	58	rust/src/kinematics.rs Body::{position,orientation}	missing	missing — Separate COM pose edits in the ordinary rigid world only.
+void SetFrameCOMToRef(const ChFramed& frame)	63	rust/src/kinematics.rs Body::set_com_to_reference	setComToReference	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh — no contained markers.
+ChFramed GetFrameCOMToRef() const	66	rust/src/kinematics.rs Body::reference_to_com.inverse()	missing	missing — Derived inverse, no dedicated getter.
+void SetFrameRefToCOM(const ChFramed& frame)	70	rust/src/kinematics.rs Body::set_reference_to_com	setReferenceToCom	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
+const ChFramed& GetFrameRefToCOM() const	73	rust/src/kinematics.rs Body::reference_to_com	referenceToCom	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs
+virtual void Update(double time, UpdateFlags update_flags)	77	rust/src/chrono_archive/simulation.rs Simulation::step	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — cache refreshed at scatter, no public UpdateFlags API or markers.
+virtual void ArchiveOut(ChArchiveOut& archive_out)	82	rust/src/chrono_archive.rs SystemArchive::to_json, Simulation::checkpoint_json	toJson, checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — JSON only.
+virtual void ArchiveIn(ChArchiveIn& archive_in)	85	rust/src/chrono_archive.rs SystemArchive::{parse,from_checkpoint}	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — JSON only.
+virtual void SetPos(const ChVector3<>& pos)	92	rust/src/kinematics.rs Body::position	missing	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
+virtual void SetRot(const ChMatrix33<>& R)	93	missing	missing	missing — No direct setter for this overload.
+virtual void SetRot(const ChQuaternion<>& q)	94	rust/src/kinematics.rs Body::orientation	setOrientation	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
+virtual void SetCoordsys(const ChCoordsysd& C)	95	missing	missing	missing — No direct setter for this overload.
+virtual void SetCoordsys(const ChVector3<>& v, const ChQuaternion<>& q)	96	missing	missing	missing — No direct setter for this overload.
+virtual void SetPosDt(const ChVector3<>& p_dt)	98	rust/src/kinematics.rs Body::velocity	setVelocity	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
+virtual void SetLinVel(const ChVector3<>& p_dt)	99	rust/src/kinematics.rs Body::velocity	setVelocity	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
+virtual void SetRotDt(const ChQuaternion<>& q_dt)	100	missing	missing	missing — No direct setter for this overload.
+virtual void SetAngVelLocal(const ChVector3<>& w)	101	missing	missing	missing — No direct setter for this overload.
+virtual void SetAngVelParent(const ChVector3<>& w)	102	rust/src/kinematics.rs Body::angular_velocity	setAngularVelocity	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
+virtual void SetCoordsysDt(const ChCoordsysd& csys_dt)	103	missing	missing	missing — No direct setter for this overload.
