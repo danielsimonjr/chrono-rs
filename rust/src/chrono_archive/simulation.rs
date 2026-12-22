@@ -53,6 +53,7 @@ pub struct Simulation {
     drives: Vec<usize>,
     motor_slots: Vec<usize>,
     hinge_slots: Vec<usize>,
+    slider_slots: Vec<usize>,
     functions: Functions,
     commands: Vec<u32>,
     angle_drives: Vec<(usize, AngleMotor)>,
@@ -154,7 +155,16 @@ impl Simulation {
                     return None;
                 }
             }
-            if Link::displaced(&m.local) {
+            if m.slider() {
+                // The slider locks all relative rotation but allows motion
+                // along marker Z even for guides centered on the body COMs.
+                let w1 = bodies[m.first].angular_velocity;
+                let w2 = bodies[m.second].angular_velocity;
+                if (w1 - w2).norm() > 1e-10 * w1.norm().max(w2.norm()).max(1.) {
+                    return None;
+                }
+            }
+            if m.slider() || Link::displaced(&m.local) {
                 m.check_orbit(bodies, dt, recovery_speed)?;
             } else {
                 // Centered links on a displaced carrier share its translation.
@@ -262,11 +272,11 @@ impl Simulation {
             drives.push(system.joints.len());
             system.joints.push(Joint::Drive(drive));
         }
-        let (motor_slots, hinge_slots) =
-            (0..links.len()).partition(|&i| links[i].function.is_some());
+        let [motor_slots, hinge_slots, slider_slots] = Link::slots(links);
         Some(Self {
             motor_slots,
             hinge_slots,
+            slider_slots,
             applied: vec![Applied::default(); system.bodies().len()],
             auxiliary: BTreeMap::new(),
             markers: Vec::new(),
@@ -582,6 +592,18 @@ impl Simulation {
     /// body XYZ about the center of mass. Excludes gravity and joint reactions.
     pub fn applied_load(&self, index: usize) -> Option<Wrench> {
         Some(self.applied.get(index)?.load)
+    }
+
+    /// ChLinkLockPrismatic reaction at marker 2 in its axes. The free Z
+    /// component of the force is zero. The torque includes the moment
+    /// from the transverse force acting at the displaced first marker.
+    pub fn slider_reaction(&self, index: usize) -> Option<Wrench> {
+        Some(
+            self.anchors
+                .as_ref()?
+                .get(*self.slider_slots.get(index)?)?
+                .reaction,
+        )
     }
 
     /// Passive hinge force and moment on body 2 about its marker, in that

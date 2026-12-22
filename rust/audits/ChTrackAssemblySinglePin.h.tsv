@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+ChTrackAssemblySinglePin()	45	rust/src/driveline/track/drive/pair.rs M113TrackPair::new and suspended	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Constructs two single-pin M113 chains, coaxial gear shafts and a planar chassis together.
+~ChTrackAssemblySinglePin()	49	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetTemplateName()	52	missing	missing	missing — No runtime template-name query.
+GetNumTrackShoes()	55	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes.length	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — The left and right chains hold 63 and 64 shoes, respectively.
+GetSprocket()	58	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks and M113Chassis::gear_positions	state().left and right	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Sprocket states embedded in each track.
+GetTrackShoe()	61	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Ordered shoe states for one planar chain, without mutable body handles.
+Assemble()	71	rust/src/driveline/track/single_pin.rs SinglePinSpec::assemble	singlePinTrack	rust/tests/track_single_pin.rs + rust/tests/track_single_pin.mjs — CCW and mirrored layouts, adjacent pins, final closure and fallback when a chain is too short.
+RemoveTrackShoes()	74	missing	missing	missing — No run-time removal of shoes.

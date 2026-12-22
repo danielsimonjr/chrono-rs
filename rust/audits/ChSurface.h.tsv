@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+class ChApi ChSurface	27	rust/src/nurbs_surface.rs NurbsSurface	createNurbsSurface	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Concrete NURBS specialization only.
+ChSurface()	29	missing	missing	missing — No standalone base-class construction.
+ChSurface(source)	30	rust/src/nurbs_surface.rs NurbsSurface::clone	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — NURBS patch copy retains the flag.
+~ChSurface()	31	missing	missing	missing — Managed lifetimes.
+Evaluate	39	rust/src/nurbs_surface.rs NurbsSurface::evaluate	createNurbsSurface.evaluate	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — NURBS specialization.
+GetNormal	43	rust/src/nurbs_surface/display.rs NurbsSurface::display_normal	createNurbsSurface.displayNormal	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — One-sided finite difference and +X singular fallback.
+IsClosedU	46	missing	missing	missing — Only open parameter domain supported.
+IsClosedV	49	missing	missing	missing — Only open parameter domain supported.
+GetManifoldDimension	53	missing	missing	missing — No runtime dimension getter.
+IsWireframe	56	rust/src/nurbs_surface.rs NurbsSurface::is_wireframe	createNurbsSurface.isWireframe	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Independent from visual shape.
+SetWireframe	59	rust/src/nurbs_surface.rs NurbsSurface::set_wireframe	createNurbsSurface.setWireframe	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Independent from visual shape.
+ArchiveOut	62	rust/src/nurbs_surface/archive.rs NurbsSurface::to_archive	createNurbsSurface.archive	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — As base of ChSurfaceNurbs.
+ArchiveIn	65	rust/src/nurbs_surface/archive.rs NurbsSurface::from_archive	readNurbsSurfaceArchive	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — As base of ChSurfaceNurbs.

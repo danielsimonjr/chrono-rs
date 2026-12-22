@@ -1,0 +1,130 @@
+{
+	"patch"	:
+	{
+		"_version_ChSurfaceNurbs"	: 0,
+		"_version_N6chrono9ChSurfaceE"	: 0,
+		"_version_N6chrono10ChGeometryE"	: 0,
+		"ChGeometry__Type"	: "NONE",
+		"wireframe"	: true,
+		"m_points"	:
+		{
+			"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+			"rows"	: 4,
+			"columns"	: 3,
+			"data"	:
+			[
+				{
+					"_version_N6chrono9ChVector3IdEE"	: 0,
+					"x"	: -1,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: -1,
+					"y"	: 0.25,
+					"z"	: 0
+				},
+				{
+					"x"	: -1,
+					"y"	: 0.5,
+					"z"	: 0
+				},
+				{
+					"x"	: -0.5,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 0.125,
+					"y"	: -0.625,
+					"z"	: 0.875
+				},
+				{
+					"x"	: -0.5,
+					"y"	: 0.5,
+					"z"	: 0.25
+				},
+				{
+					"x"	: 0,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 0,
+					"y"	: 0.25,
+					"z"	: 0.25
+				},
+				{
+					"x"	: 0,
+					"y"	: 0.5,
+					"z"	: 0.5
+				},
+				{
+					"x"	: 0.5,
+					"y"	: 0,
+					"z"	: 0
+				},
+				{
+					"x"	: 0.5,
+					"y"	: 0.25,
+					"z"	: 0.375
+				},
+				{
+					"x"	: 0.5,
+					"y"	: 0.5,
+					"z"	: 0.75
+				}
+			]
+		},
+		"m_weights"	:
+		{
+			"rows"	: 4,
+			"columns"	: 3,
+			"data"	:
+			[
+				0.5,
+				1,
+				1.5,
+				1,
+				4.25,
+				2,
+				1.5,
+				2,
+				2.5,
+				2,
+				2.5,
+				3
+			]
+		},
+		"m_knots_u"	:
+		{
+			"rows"	: 7,
+			"columns"	: 1,
+			"data"	:
+			[
+				-3,
+				-3,
+				-3,
+				-1,
+				1,
+				1,
+				1
+			]
+		},
+		"m_knots_v"	:
+		{
+			"rows"	: 5,
+			"columns"	: 1,
+			"data"	:
+			[
+				2,
+				2,
+				5,
+				8,
+				8
+			]
+		},
+		"m_p_u"	: 2,
+		"m_p_v"	: 1
+	}
+}

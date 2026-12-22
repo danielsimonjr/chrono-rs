@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref|--marker|--revolute|--lock] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref|--marker|--revolute|--lock|--slider] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
 # --tilted uses a common oblique marker axis, unequal principal inertias and
@@ -10,6 +10,8 @@
 # deformation, relative speed and torque on the second body.
 # --tsda adds an off-center nonstiff ChLinkTSDA to --spring, appending
 # length, deformation, length rate, signed force and both world endpoints.
+# --slider substitutes ChLinkLockPrismatic for the revolute in --lock.
+# The marker Z axis is free in translation and all rotations are locked.
 # --lock substitutes ChLinkLockRevolute on its own pair of attached
 # markers. Append local and absolute frame motion as in --marker.
 # --revolute uses the direct ChLinkRevolute constraint in --tsda.
@@ -31,7 +33,7 @@
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
 mode=hinge
-if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref || ${1:-} == --marker || ${1:-} == --revolute || ${1:-} == --lock ]]; then
+if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref || ${1:-} == --marker || ${1:-} == --revolute || ${1:-} == --lock || ${1:-} == --slider ]]; then
     mode=${1#--}
     shift
 fi
@@ -122,7 +124,7 @@ void replay(int id, const std::string& path, const std::string& save_at, bool re
         if (auto m = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(link)) motor = m;
         else if (auto h = std::dynamic_pointer_cast<ChLinkMateGeneric>(link)) hinge = h;
         else if (auto r = std::dynamic_pointer_cast<ChLinkRevolute>(link)) hinge = r;
-        else if (auto r = std::dynamic_pointer_cast<ChLinkLockRevolute>(link)) hinge = r;
+        else if (auto r = std::dynamic_pointer_cast<ChLinkLock>(link)) hinge = r;
         else if (auto r = std::dynamic_pointer_cast<ChLinkRSDA>(link)) spring = r;
         else if (auto t = std::dynamic_pointer_cast<ChLinkTSDA>(link)) tsda = t;
     }
@@ -267,6 +269,12 @@ void generate(int argc, char** argv) {
             if (tilted) {
                 carrier->SetRot(QuatFromAngleY(-.37));
                 carrier->SetInertiaXX({1.5,1.625,1.375});
+                // A heavier carrier keeps the first abrupt speed command
+                // converged within the default 50 PSOR sweeps.
+                if (mode == "slider") {
+                    carrier->SetMass(12.);
+                    carrier->SetInertiaXX({3.,3.25,2.75});
+                }
             }
             sys.AddBody(carrier);
             motor->Initialize(carrier, ground, ChFrame<>(VNULL, axes));
@@ -305,7 +313,7 @@ void generate(int argc, char** argv) {
             const auto orientation = id == 2 ? QuatFromAngleX(.25) : QuatFromAngleY(.125);
             turning->ImposeRelativeTransform(ChFramed({-.25,.375,.125}, orientation));
         }
-        const bool axial = mode == "lock" || mode == "revolute" || mode == "marker" || mode == "tsda" || mode == "smc" || mode == "auxref";
+        const bool axial = mode == "slider" || mode == "lock" || mode == "revolute" || mode == "marker" || mode == "tsda" || mode == "smc" || mode == "auxref";
         const bool rotational = axial || mode == "spring" || mode == "torque";
         if (mode == "loads" || rotational) {
             auto load = std::make_shared<ChForce>();
@@ -339,6 +347,8 @@ void generate(int argc, char** argv) {
             attach(torque);
         } else if (mode == "revolute") {
             attach(std::make_shared<ChLinkRevolute>());
+        } else if (mode == "slider") {
+            attach(std::make_shared<ChLinkLockPrismatic>());
         } else if (mode == "lock") {
             attach(std::make_shared<ChLinkLockRevolute>());
         } else {

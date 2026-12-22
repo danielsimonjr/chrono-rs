@@ -115,6 +115,16 @@ const LOCK_RESUME: [&str; 3] = [
     include_str!("archive-lock-resume-1.json"),
     include_str!("archive-lock-resume-2.json"),
 ];
+const SLIDER: [&str; 3] = [
+    include_str!("archive-slider-0.json"),
+    include_str!("archive-slider-1.json"),
+    include_str!("archive-slider-2.json"),
+];
+const SLIDER_RESUME: [&str; 3] = [
+    include_str!("archive-slider-resume-0.json"),
+    include_str!("archive-slider-resume-1.json"),
+    include_str!("archive-slider-resume-2.json"),
+];
 
 const TORQUE: [&str; 3] = [
     include_str!("archive-torque-0.json"),
@@ -132,6 +142,8 @@ fn reaction(sim: &Simulation, case: usize, name: &str) -> Wrench {
         sim.torque_motor_state(usize::from(case == 1))
             .unwrap()
             .reaction
+    } else if name == "slider" {
+        sim.slider_reaction(0).unwrap()
     } else {
         sim.hinge_reaction(0).unwrap()
     }
@@ -187,7 +199,7 @@ fn compare(
             "spring" => 53,
             "torque" => 56,
             "tsda" | "revolute" => 63,
-            "lock" => 139,
+            "lock" | "slider" => 139,
             "smc" => 69,
             "auxref" => 101,
             "marker" => 177,
@@ -227,7 +239,16 @@ fn compare(
     assert!(sim.applied_load(sim.bodies().len()).is_none());
     if matches!(
         name,
-        "loads" | "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
+        "loads"
+            | "spring"
+            | "torque"
+            | "tsda"
+            | "smc"
+            | "auxref"
+            | "marker"
+            | "revolute"
+            | "lock"
+            | "slider"
     ) {
         let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
         let (f, t) = (load.force, load.torque);
@@ -235,7 +256,7 @@ fn compare(
     }
     if matches!(
         name,
-        "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
+        "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock" | "slider"
     ) {
         let s = sim.spring_state(0).unwrap();
         values.extend([s.angle, s.deformation, s.speed, s.torque]);
@@ -248,7 +269,7 @@ fn compare(
     }
     if matches!(
         name,
-        "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
+        "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock" | "slider"
     ) {
         let s = sim.linear_spring_state(0).unwrap();
         values.extend([s.length, s.deformation, s.speed, s.force]);
@@ -274,8 +295,8 @@ fn compare(
             push_motion(sim.reference_frame(index).unwrap());
         }
     }
-    if matches!(name, "marker" | "lock") {
-        for i in 0..if name == "lock" { 2 } else { 3 } {
+    if matches!(name, "marker" | "lock" | "slider") {
+        for i in 0..if name == "marker" { 3 } else { 2 } {
             let (local, world) = sim.marker_frame(i).unwrap();
             push_motion(local);
             push_motion(world);
@@ -454,12 +475,24 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
             model.motor_count(),
             usize::from(case != 0) + usize::from(torque)
         );
-        assert_eq!(model.hinge_count(), usize::from(!torque));
+        let slider = name == "slider";
+        assert_eq!(model.hinge_count(), usize::from(!torque && !slider));
+        assert_eq!(model.slider_count(), usize::from(slider));
+        assert!(model.slider_ids(model.slider_count()).is_none());
+        assert!(model.slider_marker_ids(model.slider_count()).is_none());
         assert_eq!(
             model.spring_count(),
             usize::from(matches!(
                 name,
-                "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
+                "spring"
+                    | "torque"
+                    | "tsda"
+                    | "smc"
+                    | "auxref"
+                    | "marker"
+                    | "revolute"
+                    | "lock"
+                    | "slider"
             ))
         );
         assert!(model.spring_ids(model.spring_count()).is_none());
@@ -467,7 +500,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
             model.linear_spring_count(),
             usize::from(matches!(
                 name,
-                "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock"
+                "tsda" | "smc" | "auxref" | "marker" | "revolute" | "lock" | "slider"
             ))
         );
         assert!(model
@@ -478,6 +511,8 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
                 assert_eq!(m.motor_kind(index), Some(MotorKind::Torque));
                 let [id, a, b, _] = m.motor_ids(index).unwrap();
                 [id, a, b]
+            } else if slider {
+                m.slider_ids(0).unwrap()
             } else {
                 m.hinge_ids(0).unwrap()
             }
@@ -504,7 +539,8 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
                 .torque_motor_state(usize::from(torque && case == 2))
                 .is_none());
         }
-        assert!(sim.hinge_reaction(1).is_none());
+        assert!(sim.hinge_reaction(model.hinge_count()).is_none());
+        assert!(sim.slider_reaction(model.slider_count()).is_none());
         assert!(sim.spring_state(model.spring_count()).is_none());
         assert!(sim
             .linear_spring_state(model.linear_spring_count())
@@ -528,6 +564,7 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
                 assert!(SystemArchive::parse(checkpoint).is_none());
                 let restored = SystemArchive::from_checkpoint(checkpoint).unwrap();
                 assert_eq!(endpoints(&restored), ids);
+                assert_eq!(restored.slider_marker_ids(0), model.slider_marker_ids(0));
                 assert_eq!(restored.smc(), model.smc());
                 assert_eq!(restored.linear_spring_ids(0), model.linear_spring_ids(0));
                 let mut resumed = restored.simulation().unwrap();
@@ -1043,5 +1080,52 @@ fn lock_revolute_rejects_moving_reparented_or_nonstandard_constraints() {
         let invalid = raw.replacen(old, new, 1);
         assert_ne!(invalid, raw);
         assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
+    }
+}
+
+#[test]
+fn inclined_slider_with_free_travel_and_locked_rotation() {
+    replay(
+        "slider",
+        &SLIDER,
+        &SLIDER_RESUME,
+        include_str!("archive-slider.csv"),
+    );
+    for (case, text) in SLIDER.iter().enumerate() {
+        let model = SystemArchive::parse(text).unwrap();
+        let [id, a, b] = model.slider_ids(0).unwrap();
+        assert_eq!(model.item(id).unwrap().class.name, "ChLinkLockPrismatic");
+        let [m1, m2] = model.slider_marker_ids(0).unwrap();
+        let first = usize::from(case != 2);
+        assert_eq!(model.marker_ids(first), Some([m1, a]));
+        assert_eq!(model.marker_ids(1 - first), Some([m2, b]));
+        let mut sim = model.simulation().unwrap();
+        for _ in 0..8 {
+            sim.step(DT).unwrap();
+            assert!(sim.checkpoint_json().is_some());
+        }
+        let a = sim.marker_frame(first).unwrap().1;
+        let b = sim.marker_frame(1 - first).unwrap().1;
+        let gap = b
+            .frame
+            .rotation
+            .conjugate()
+            .rotate(a.frame.position - b.frame.position);
+        assert!(gap.z.abs() > 1e-6);
+        assert!(gap.x.hypot(gap.y) < 1e-4);
+        assert!((a.angular_velocity - b.angular_velocity).norm() < 1e-11);
+        let reaction = sim.slider_reaction(0).unwrap();
+        assert_eq!(reaction.force.z, 0.);
+        assert!(reaction.torque.z.abs() > 1e-3);
+    }
+    for (a, b) in [
+        ("PRISMATIC", "REVOLUTE"),
+        ("ChLinkLockPrismatic", "ChLinkLockRevolute"),
+        (r#""mode":"FREE""#, r#""mode":"LOCK""#),
+    ] {
+        let input = SLIDER[0].split_whitespace().collect::<String>();
+        let invalid = input.replacen(a, b, 1);
+        assert_ne!(invalid, input);
+        assert!(SystemArchive::parse(&invalid).is_none());
     }
 }

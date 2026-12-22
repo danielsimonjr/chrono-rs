@@ -51,7 +51,7 @@ for (const invalid of [
     assert.throws(invalid, RangeError);
     assert.deepEqual(sys.checkpoint(), clean);
 }
-sys.addDistance(0, 2, 2.5);
+sys.addDistance(0, 2, 2.5, "max");
 assert.throws(() => sys.stateSolve(y, 1, .1, true), RangeError);
 assert.equal(sys.time, 0);
 sys.reset();

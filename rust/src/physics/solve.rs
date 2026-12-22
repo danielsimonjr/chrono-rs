@@ -1,15 +1,21 @@
-//! Unconstrained ChIntegrableIIorder solves in rigid-body coordinates.
-//! Principal axes make the acceleration matrix diagonal, including under
-//! rotations. Springs and other explicit force laws enter through the RHS.
+//! Rigid ChIntegrableIIorder solves with optional bilateral distance links.
+//! Translational and principal-axis rotational inertia are diagonal. Coupled
+//! constraints are solved in one sparse system alongside these mass blocks.
 use super::{nonnegative, Error, System};
-use crate::solver::lumped_acceleration;
+use crate::{
+    joints::{Joint, Mode},
+    linear::CsrMatrix,
+    solver::lumped_acceleration,
+    timestepper::ConstraintPenalty,
+};
 
 impl System {
-    /// Require an empty constraint block and no coupled contact or actuator
-    /// state. A single collision shape has no possible body pair.
-    pub(super) fn check_free_solve(&self) -> Result<(), Error> {
-        if !self.joints.is_empty()
-            || !self.hydraulics.is_empty()
+    /// Unilateral distance limits require projection. Contact and actuator
+    /// solves are separate paths. A single shape has no possible body pair.
+    pub(super) fn check_rigid_solve(&self, projected: bool) -> Result<(), Error> {
+        if !self.joints.iter().all(|joint| {
+            matches!(joint, Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. } if projected || *mode == Mode::Rod)
+        }) || !self.hydraulics.is_empty()
             || !self.wheels.is_empty()
             || self.scm.is_some()
             || !self.contact_reports.is_empty()
@@ -31,28 +37,76 @@ impl System {
         Ok(())
     }
 
-    /// Solve (c_a M) dv = r with positive c_a, no stiffness/damping
-    /// Jacobian and no constraint rows. The current bodies are unchanged.
+    /// Mass-only correction with zero constraint RHS.
     pub fn state_solve_correction(&self, r: &[f64], c_a: f64) -> Result<Vec<f64>, Error> {
-        self.check_free_solve()?;
-        if r.len() != self.active_count() * 6 || !c_a.is_finite() || c_a <= 0. {
+        self.state_solve_correction_with_reactions(r, &vec![0.; self.joints.len()], c_a)
+            .map(|(dv, _)| dv)
+    }
+
+    pub(super) fn mass_diagonal(&self, r: &[f64], c_a: f64) -> Result<Vec<f64>, Error> {
+        if r.len() != self.active_count() * 6
+            || !c_a.is_finite()
+            || c_a <= 0.
+            || !r.iter().all(|q| q.is_finite())
+        {
             return Err(Error::InvalidBody);
         }
         let mut diagonal = vec![0.; r.len()];
         self.load_lumped_mass_md(&mut diagonal, 0., c_a)?;
-        lumped_acceleration(&diagonal, r).map_err(|_| Error::InvalidBody)
+        Ok(diagonal)
     }
 
-    fn free_acceleration(&self) -> Result<Vec<f64>, Error> {
-        let mut rhs = vec![0.; self.active_count() * 6];
-        self.load_residual_f(&mut rhs, 1.)?;
-        self.state_solve_correction(&rhs, 1.)
+    /// Solve c_a M dv - J' L = r and J dv = -Qc. Both return vectors are
+    /// in active descriptor order. No stiffness or damping Jacobian is used.
+    pub fn state_solve_correction_with_reactions(
+        &self,
+        r: &[f64],
+        qc: &[f64],
+        c_a: f64,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        self.check_rigid_solve(false)?;
+        if qc.len() != self.joints.len() || !qc.iter().all(|q| q.is_finite()) {
+            return Err(Error::ConstraintFailure);
+        }
+        let diagonal = self.mass_diagonal(r, c_a)?;
+        if qc.is_empty() {
+            return Ok((
+                lumped_acceleration(&diagonal, r).map_err(|_| Error::InvalidBody)?,
+                vec![],
+            ));
+        }
+        let n = r.len();
+        // Bound assembly and sparse fill. More rows than velocities imply
+        // a singular multiplier block, so reject before allocating it.
+        if qc.len() > n || n + qc.len() > 32768 {
+            return Err(Error::ConstraintFailure);
+        }
+        let mut entries: Vec<_> = diagonal
+            .into_iter()
+            .enumerate()
+            .map(|(i, m)| (i, i, m))
+            .collect();
+        for (i, row) in self.load_constraint_jacobians()?.iter().enumerate() {
+            for &(j, value) in &row.jacobian {
+                entries.extend([(n + i, j, value), (j, n + i, value)]);
+            }
+        }
+        let mut rhs = r.to_vec();
+        rhs.extend(qc.iter().map(|v| -v));
+        // The symmetric descriptor unknown is [dv, -L].
+        let mut solution = CsrMatrix::from_triplets(rhs.len(), entries)
+            .and_then(|m| m.factor_lu_with_limit(1_000_000))
+            .and_then(|lu| lu.solve(&rhs))
+            .map_err(|_| Error::ConstraintFailure)?;
+        let mut lambda = solution.split_off(n);
+        for l in &mut lambda {
+            *l = -*l;
+        }
+        Ok((solution, lambda))
     }
 
-    /// Compute acceleration from current loads. With scatter enabled the
-    /// supplied pose, velocities and time become current only on success.
-    /// This returns acceleration without storing it. For free bodies,
-    /// the input time step has no effect on the acceleration.
+    /// Compute acceleration without storing it. For free bodies the step
+    /// size has no effect. See state_solve_a_with_reactions for scatter.
     pub fn state_solve_a(
         &mut self,
         x: &[f64],
@@ -61,25 +115,89 @@ impl System {
         dt: f64,
         scatter: bool,
     ) -> Result<Vec<f64>, Error> {
-        self.check_free_solve()?;
+        self.state_solve_a_with_reactions(x, v, time, dt, scatter, None)
+            .map(|(a, _)| a)
+    }
+
+    /// Return acceleration and multipliers. With scatter enabled loads are
+    /// evaluated at the supplied state. Otherwise they use the current state.
+    /// A nonempty direct solve also restores x,v,time after evaluating bias,
+    /// as in ChIntegrableIIorder. Penalties select a lumped mass solve.
+    pub fn state_solve_a_with_reactions(
+        &mut self,
+        x: &[f64],
+        v: &[f64],
+        time: f64,
+        dt: f64,
+        scatter: bool,
+        penalty: Option<ConstraintPenalty>,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        self.rigid_acceleration((x, v, time), dt, scatter, penalty, false)
+    }
+
+    pub(super) fn rigid_acceleration(
+        &mut self,
+        (x, v, time): (&[f64], &[f64], f64),
+        dt: f64,
+        scatter: bool,
+        penalty: Option<ConstraintPenalty>,
+        defer_projection: bool,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        self.check_rigid_solve(defer_projection)?;
         let count = self.active_count();
         if x.len() != 7 * count
             || v.len() != 6 * count
             || !nonnegative(time)
             || !dt.is_finite()
+            || penalty.is_some_and(|p| !p.valid())
             || !x.iter().chain(v).all(|q| q.is_finite())
         {
             return Err(Error::InvalidBody);
         }
-        if !scatter {
-            return self.free_acceleration();
-        }
         let previous_time = self.time;
-        self.state_scatter(x, v, time)?;
-        // state_scatter leaves the prior bodies in next. The force and mass
-        // evaluations read the committed system without touching next.
-        let result = self.free_acceleration();
-        if result.is_err() {
+        let mut rhs = vec![0.; v.len()];
+        if !scatter {
+            self.load_residual_f(&mut rhs, 1.)?;
+        }
+        let restore = scatter || (penalty.is_none() && !self.joints.is_empty());
+        if restore {
+            self.state_scatter(x, v, time)?;
+        }
+        let result = (|| {
+            if scatter {
+                self.load_residual_f(&mut rhs, 1.)?;
+            }
+            let mut qc = vec![0.; self.joints.len()];
+            if defer_projection || penalty.is_some() {
+                // Chrono's acceleration penalty uses only Ck, even with Cr set.
+                if let Some(p) = penalty.filter(|_| !qc.is_empty()) {
+                    self.load_constraint_c(&mut qc, -p.stiffness, None)?;
+                    self.load_residual_cql(&mut rhs, &qc, 1.)?;
+                }
+                let diagonal = self.mass_diagonal(&rhs, 1.)?;
+                // ChSolverLumpedPSOR with zero iterations multiplies by
+                // inverse masses. The plain lumped solver divides instead.
+                let a = if defer_projection {
+                    let a: Vec<_> = rhs
+                        .iter()
+                        .zip(diagonal)
+                        .map(|(r, m)| r * m.recip())
+                        .collect();
+                    if !a.iter().all(|a| a.is_finite()) {
+                        return Err(Error::InvalidBody);
+                    }
+                    a
+                } else {
+                    lumped_acceleration(&diagonal, &rhs).map_err(|_| Error::InvalidBody)?
+                };
+                return Ok((a, qc));
+            }
+            self.distance_bias_at(&mut qc, 1., dt.abs() / 100., false, (x, v, time))?;
+            self.state_solve_correction_with_reactions(&rhs, &qc, 1.)
+        })();
+        // state_scatter leaves the prior bodies in next. The load and matrix
+        // evaluations above do not modify this buffer.
+        if restore && result.is_err() {
             std::mem::swap(&mut self.bodies, &mut self.next);
             self.time = previous_time;
         }

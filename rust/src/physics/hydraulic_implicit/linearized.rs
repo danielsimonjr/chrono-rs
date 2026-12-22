@@ -150,13 +150,25 @@ fn point(body: &Body, anchor: Vec3) -> (Vec3, Vec3) {
     (p, body.velocity + speed.vector() * 2.)
 }
 
-fn transfer(
-    m: &Mount,
-    bodies: &[Body],
-    loads: &mut [Rates],
-    dt: f64,
-    initial: f64,
-) -> Option<[f64; 3]> {
+/// Instantaneous output from one mounted actuator, including fixed supports.
+/// All vectors use world axes. The two torques are about the respective
+/// centers of mass. Positive axial force pushes the anchors apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HydraulicWrench {
+    pub body_a: usize,
+    pub body_b: usize,
+    pub point_a: Vec3,
+    pub point_b: Vec3,
+    pub force_a: Vec3,
+    pub force_b: Vec3,
+    pub torque_a: Vec3,
+    pub torque_b: Vec3,
+    pub axial_force: f64,
+    pub stroke: f64,
+    pub speed: f64,
+}
+
+fn wrench(m: &Mount, bodies: &[Body], initial: f64) -> Option<HydraulicWrench> {
     let a = bodies.get(m.a)?;
     let b = bodies.get(m.b)?;
     let (pa, va) = point(a, m.anchor_a);
@@ -169,19 +181,43 @@ fn transfer(
     let dir = d * length.recip();
     let speed = dir.dot(va - vb);
     let stroke = length - initial;
-    let f = dir
-        * m.actuator
-            .cylinder
-            .force([m.state.pressure[0], m.state.pressure[1]], stroke, speed)
-            .ok()?;
-    for (id, p, force) in [(m.a, pa, f), (m.b, pb, -f)] {
-        let body = &bodies[id];
-        let moment = (p - body.position).cross(force);
-        let torque = transform(rotation(body).conjugate(), moment);
+    let axial_force = m
+        .actuator
+        .cylinder
+        .force([m.state.pressure[0], m.state.pressure[1]], stroke, speed)
+        .ok()?;
+    let f = dir * axial_force;
+    let torque_a = (pa - a.position).cross(f);
+    let torque_b = (pb - b.position).cross(-f);
+    (f.is_finite() && torque_a.is_finite() && torque_b.is_finite()).then_some(HydraulicWrench {
+        body_a: m.a,
+        body_b: m.b,
+        point_a: pa,
+        point_b: pb,
+        force_a: f,
+        force_b: -f,
+        torque_a,
+        torque_b,
+        axial_force,
+        stroke,
+        speed,
+    })
+}
+
+fn transfer(
+    m: &Mount,
+    bodies: &[Body],
+    loads: &mut [Rates],
+    dt: f64,
+    initial: f64,
+) -> Option<[f64; 3]> {
+    let w = wrench(m, bodies, initial)?;
+    for (id, force, moment) in [(m.a, w.force_a, w.torque_a), (m.b, w.force_b, w.torque_b)] {
+        let torque = transform(rotation(&bodies[id]).conjugate(), moment);
         loads[id].linear += force * dt;
         loads[id].spin += torque * dt;
     }
-    Some([stroke, speed, m.command])
+    Some([w.stroke, w.speed, m.command])
 }
 
 // ChSolverSparseQR on a set of free bodies orders the scalar translations
@@ -237,6 +273,14 @@ fn body_momenta(bodies: &[Body], loads: &mut [Rates], unconstrained: bool) {
 }
 
 impl System {
+    /// Resolve one mounted cylinder independently of gravity, gyroscopic
+    /// loads, other actuators and joint reactions. Uses the reference
+    /// distance stored at mounting and the current scattered pose.
+    pub fn hydraulic_wrench(&self, id: usize) -> Option<HydraulicWrench> {
+        let mount = self.hydraulics.get(id)?;
+        wrench(mount, &self.bodies, mount.initial_length)
+    }
+
     /// One linearized implicit Euler step for free or fixed rigid bodies with
     /// mounted hydraulic actuators. Supports the same direct revolute and
     /// spherical joints as [Self::step_implicit_hydraulics]. Each constraint
@@ -248,7 +292,7 @@ impl System {
     /// difference pressure Jacobian is sensitive to sparse solver ordering,
     /// so pressure and reaction histories can differ from full-system QR.
     pub fn step_linearized_hydraulics(&mut self, dt: f64) -> Result<(), Error> {
-        self.linearized_hydraulic_step(dt, false, None)
+        self.linearized_hydraulic_step(dt, false, None, None)
     }
 
     /// As [Self::step_linearized_hydraulics], solving one full assembly
@@ -256,7 +300,7 @@ impl System {
     /// includes six rates per non-fixed body, three or four states per
     /// circuit and one multiplier per joint row. Requires full rank.
     pub fn step_sparse_qr_hydraulics(&mut self, dt: f64) -> Result<(), Error> {
-        self.linearized_hydraulic_step(dt, true, None)
+        self.linearized_hydraulic_step(dt, true, None, None)
     }
 
     /// Full QR with local joint frames and zero-stroke lengths from
@@ -268,7 +312,46 @@ impl System {
         markers: &HydraulicMarkers,
     ) -> Result<(), Error> {
         markers.check(self).ok_or(Error::ConstraintFailure)?;
-        self.linearized_hydraulic_step(dt, true, Some(markers))
+        self.linearized_hydraulic_step(dt, true, Some(markers), None)
+    }
+
+    /// Advance a marker-based assembly driven by one scalar law per
+    /// actuator. Sample at the incoming system time, as for a continuous
+    /// ChFunction installed before initialization. Only attachment motion
+    /// is delayed by the external-ODE update. Supply the laws each step,
+    /// including after restoring the checkpoint.
+    pub fn step_driven_hydraulics(
+        &mut self,
+        dt: f64,
+        markers: &HydraulicMarkers,
+        inputs: &[&dyn crate::functions::ScalarFunction],
+    ) -> Result<(), Error> {
+        if inputs.len() != self.hydraulics.len()
+            || inputs.len() > crate::linear::ORDERED_QR_LIMIT / 3
+        {
+            return Err(Error::InvalidHydraulic);
+        }
+        let commands = inputs
+            .iter()
+            .map(|input| input.value(self.time))
+            .collect::<Vec<_>>();
+        self.step_commanded_hydraulics(dt, markers, &commands)
+    }
+
+    /// [Self::step_driven_hydraulics] with the current-time law values
+    /// provided directly in actuator order. Each finite command saturates
+    /// at ±1. A failed solve also rolls back the input samples.
+    pub fn step_commanded_hydraulics(
+        &mut self,
+        dt: f64,
+        markers: &HydraulicMarkers,
+        commands: &[f64],
+    ) -> Result<(), Error> {
+        if commands.len() != self.hydraulics.len() || commands.iter().any(|v| !v.is_finite()) {
+            return Err(Error::InvalidHydraulic);
+        }
+        markers.check(self).ok_or(Error::ConstraintFailure)?;
+        self.linearized_hydraulic_step(dt, true, Some(markers), Some(commands))
     }
 
     fn linearized_hydraulic_step(
@@ -276,6 +359,7 @@ impl System {
         dt: f64,
         ordered: bool,
         markers: Option<&HydraulicMarkers>,
+        commands: Option<&[f64]>,
     ) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
@@ -316,6 +400,9 @@ impl System {
         self.trial_hydraulics.clone_from(&self.hydraulics);
         let mut samples = Vec::with_capacity(self.hydraulics.len());
         for (i, m) in self.trial_hydraulics.iter_mut().enumerate() {
+            if let Some(commands) = commands {
+                m.command = commands[i];
+            }
             let sample = transfer(
                 m,
                 &self.bodies,
@@ -325,11 +412,14 @@ impl System {
             )
             .ok_or(Error::InvalidHydraulic)?;
             samples.push(sample);
-            let previous = self
+            let mut previous = self
                 .hydraulic_samples
                 .get(i)
                 .copied()
                 .unwrap_or([0., 0., m.command]);
+            if commands.is_some() {
+                previous[2] = m.command;
+            }
             let (mut matrix, n) = circuit(m, previous, dt).ok_or(Error::InvalidHydraulic)?;
             if let Some(full) = &mut descriptor {
                 full.circuit(&matrix, n);

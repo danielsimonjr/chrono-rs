@@ -267,6 +267,7 @@ fn project_rows(dt: f64, bodies: &mut [Body], joints: &[Joint]) -> Option<Vec<Ve
 pub(super) fn project(
     dt: f64,
     gravity: Vec3,
+    brake: f64,
     chassis: &mut M113Chassis,
     rotors: &mut [M113Wheel],
     suspension: Option<&mut Suspension>,
@@ -333,6 +334,7 @@ pub(super) fn project(
         let arm = bodies[parent].arm(r.mount - origin);
         joints.push(Joint::new(&bodies, [parent, 1 + i], arm, Vec3::ZERO, false));
     }
+    bodies[0].apply(Vec3::ZERO, brake * dt);
     joints.extend(pivots);
     let reactions = project_rows(dt, &mut bodies, &joints)?;
     chassis.velocity = bodies[0].velocity;

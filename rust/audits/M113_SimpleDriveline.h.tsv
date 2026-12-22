@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+M113_SimpleDriveline()	36	rust/src/driveline/track/drive/pair.rs M113TrackPair::new and suspended	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Constructs two single-pin M113 chains, coaxial gear shafts and a planar chassis together.
+~M113_SimpleDriveline()	37	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetDifferentialMaxBias()	41	rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 max bias is fixed at 1. The standalone simple_split kernel accepts other ratios.

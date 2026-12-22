@@ -3,10 +3,11 @@
 
 use crate::{bspline::Basis, math::Vec3, nurbs::Nurbs};
 
+mod archive;
 mod display;
 pub use display::DisplaySurface;
 mod trim;
-pub use trim::SurfaceMesh;
+pub use trim::{AdaptiveSurface, SurfaceMesh};
 
 /// Parameter axis of a tensor-product spline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +24,7 @@ pub struct NurbsSurface {
     columns: usize,
     points: Vec<Vec3>,
     weights: Vec<f64>,
+    wireframe: bool,
 }
 
 /// Partial derivatives with respect to the normalized surface parameters.
@@ -33,6 +35,19 @@ pub struct SurfaceDerivatives {
     pub duu: Vec3,
     pub duv: Vec3,
     pub dvv: Vec3,
+}
+
+impl Default for NurbsSurface {
+    /// Chrono's bilinear square centered on the origin, side length 2.
+    fn default() -> Self {
+        let points = vec![
+            Vec3::new(-1., -1., 0.),
+            Vec3::new(-1., 1., 0.),
+            Vec3::new(1., -1., 0.),
+            Vec3::new(1., 1., 0.),
+        ];
+        Self::new([1, 1], [2, 2], points, [None, None], None).unwrap()
+    }
 }
 
 impl NurbsSurface {
@@ -71,7 +86,32 @@ impl NurbsSurface {
             columns: size[1],
             points,
             weights,
+            wireframe: false,
         })
+    }
+
+    /// The geometry archive flag is independent of the wireframe switch
+    /// on the visual shape passed to [Self::irrlicht_surface].
+    pub fn is_wireframe(&self) -> bool {
+        self.wireframe
+    }
+
+    pub fn set_wireframe(&mut self, wireframe: bool) {
+        self.wireframe = wireframe;
+    }
+
+    /// Convert a normalized coordinate to the selected knot domain.
+    /// As in Chrono, the affine map also accepts finite extrapolation.
+    pub fn to_knot(&self, axis: Axis, parameter: f64) -> Option<f64> {
+        self.basis(axis).curve_parameter(parameter, false)
+    }
+
+    /// Inverse of [Self::to_knot]. Surface evaluation itself requires
+    /// normalized input in the unit interval.
+    pub fn from_knot(&self, axis: Axis, knot: f64) -> Option<f64> {
+        let [a, b] = self.basis(axis).domain();
+        let t = (knot - a) / (b - a);
+        t.is_finite().then_some(t)
     }
 
     /// Grid dimensions in U,V order.
@@ -165,6 +205,7 @@ impl NurbsSurface {
             columns,
             points,
             weights,
+            wireframe: self.wireframe,
         })
     }
 

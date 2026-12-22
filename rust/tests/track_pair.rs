@@ -1,7 +1,7 @@
 //! ChSystemSMC with two chains sharing one moving, pitchable M113 chassis.
-//! See src/tests/rust/track-drive.sh pair.csv, wheels.csv and suspension.csv.
+//! See src/tests/rust/track-drive.sh pair.csv, wheels.csv, suspension.csv and brakes.csv.
 use chrono_rs::{
-    driveline::track::{M113TrackPair, M113WheelMounts, ShoeLoad, TrackBelt},
+    driveline::track::{M113Controls, M113TrackPair, M113WheelMounts, ShoeLoad, TrackBelt},
     math::Vec3,
 };
 
@@ -35,6 +35,7 @@ fn differential_shaft_loads_and_moving_belts() {
     replay(
         M113TrackPair::new([0.055; 2], [8.; 2]).unwrap(),
         include_str!("track-pair.csv"),
+        false,
     );
 }
 
@@ -51,7 +52,7 @@ fn both_sides_with_five_road_wheels_and_idler() {
         },
     ];
     let pair = M113TrackPair::with_wheels([0.055; 2], [8.; 2], mounts).unwrap();
-    replay(pair, include_str!("track-wheels.csv"));
+    replay(pair, include_str!("track-wheels.csv"), false);
 }
 
 #[test]
@@ -70,10 +71,20 @@ fn dynamic_arm_and_idler_carriers() {
     assert_eq!(pair.carriers(), before.carriers());
     assert_eq!(pair.wheels(), before.wheels());
     assert_eq!(pair.chassis(), before.chassis());
-    replay(pair, include_str!("track-suspension.csv"));
+    replay(pair, include_str!("track-suspension.csv"), false);
 }
 
-fn replay(mut pair: M113TrackPair, csv: &str) {
+#[test]
+fn steering_reversal_and_brake_reaction_on_suspended_chassis() {
+    replay(
+        M113TrackPair::suspended([0.055; 2], [8.; 2]).unwrap(),
+        include_str!("track-brakes.csv"),
+        true,
+    );
+}
+
+fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
+    let mut opposing = 0;
     let mut rows = csv.lines();
     let supported = pair.wheels().is_some();
     let suspended = pair.carriers().is_some();
@@ -101,7 +112,9 @@ fn replay(mut pair: M113TrackPair, csv: &str) {
             .collect();
         assert_eq!(
             row.len(),
-            if suspended {
+            if driven {
+                374
+            } else if suspended {
                 363
             } else if supported {
                 219
@@ -110,7 +123,9 @@ fn replay(mut pair: M113TrackPair, csv: &str) {
             }
         );
         assert_eq!(row[0], f64::from(step));
-        let shafts = if step <= 24 {
+        let shafts = if driven {
+            [row[9], row[42]]
+        } else if step <= 24 {
             [600., 120.]
         } else {
             [-200., 400.]
@@ -153,9 +168,33 @@ fn replay(mut pair: M113TrackPair, csv: &str) {
             loads
         });
         let before = momentum(&pair);
-        let chassis = *pair
-            .step_loaded(DT, shafts, GRAVITY, [&loads[0], &loads[1]])
-            .unwrap();
+        let terrain = [loads[0].as_slice(), loads[1].as_slice()];
+        if driven {
+            let controls = M113Controls {
+                torque: row[363],
+                steering: row[364],
+                braking: row[365],
+                gyration: row[366] == 1.,
+            };
+            let incoming = pair.tracks().map(|s| s.speed);
+            let drive = pair
+                .step_driven(DT, controls, GRAVITY, Some(terrain))
+                .unwrap();
+            assert!((drive.speed - row[367]).abs() < 5e-10);
+            for (k, speed) in incoming.iter().enumerate() {
+                let i = 368 + 3 * k;
+                assert!((speed - row[i]).abs() < 5e-10);
+                assert_eq!(drive.sprocket_torques[k], row[i + 1]);
+                assert_eq!(drive.sprocket_torques[k], -shafts[k]);
+                assert!((drive.brake_torques[k] - row[i + 2]).abs() < 1e-10);
+            }
+            if drive.brake_torques[0] * drive.brake_torques[1] < 0. {
+                opposing += 1;
+            }
+        } else {
+            pair.step_loaded(DT, shafts, GRAVITY, terrain).unwrap();
+        }
+        let chassis = *pair.chassis();
         // Tooth, shaft, pin and bearing impulses are internal. The planar
         // guide only blocks lateral translation and roll/yaw rotation.
         assert!((momentum(&pair) - before - external * DT).norm() < 1e-9);
@@ -274,7 +313,12 @@ fn replay(mut pair: M113TrackPair, csv: &str) {
         }
     }
     assert!(rows.next().is_none());
-    assert_eq!(contacts, if suspended { [180, 158] } else { [166, 152] });
+    if driven {
+        assert_eq!(contacts, [208, 252]);
+        assert_eq!(opposing, 9);
+    } else {
+        assert_eq!(contacts, if suspended { [180, 158] } else { [166, 152] });
+    }
     if suspended {
         assert_eq!(supports, [868, 284]);
         assert_eq!(
@@ -370,4 +414,73 @@ fn mounting_limits_and_wheel_rollback() {
     assert_eq!(rig.wheels(), old.wheels());
     assert_eq!(rig.tracks(), old.tracks());
     assert_eq!(rig.chassis(), old.chassis());
+}
+
+#[test]
+fn brake_couple_is_internal_and_bad_commands_do_not_advance() {
+    let mut rig = M113TrackPair::new([0.055; 2], [0.; 2]).unwrap();
+    let initial = rig.clone();
+    for (torque, steering, braking) in [
+        (f64::NAN, 0., 0.),
+        (0., 1.1, 0.),
+        (0., 0., -0.1),
+        (0., 0., 1.1),
+        (0., 0., f64::NAN),
+    ] {
+        let invalid = M113Controls {
+            torque,
+            steering,
+            braking,
+            gyration: false,
+        };
+        assert!(rig.step_driven(DT, invalid, Vec3::ZERO, None).is_none());
+    }
+    let controls = M113Controls {
+        braking: 0.5,
+        ..Default::default()
+    };
+    assert!(rig
+        .step_driven(
+            DT,
+            controls,
+            Vec3::ZERO,
+            Some([&[ShoeLoad::default(); 63], &[]])
+        )
+        .is_none());
+    assert_eq!(initial.chassis(), rig.chassis());
+    assert_eq!(initial.tracks(), rig.tracks());
+    let d = rig.step_driven(DT, controls, Vec3::ZERO, None).unwrap();
+    // At exactly zero relative speed the C++ brake uses marker +Z, or
+    // world -Y on the chassis. Include both axle inertias and orbital
+    // momentum of the two gears about the incoming chassis center.
+    assert_eq!(d.brake_torques, [-5000.; 2]);
+    let c = rig.chassis();
+    assert!(c.speed < 0.);
+    let mut angular = 27287.61 * c.speed;
+    for (k, gear) in rig.tracks().iter().enumerate() {
+        assert_eq!(gear.contacts, 0);
+        assert!((gear.speed * (0.883 + 0.4) - 5000. * DT).abs() < 1e-14);
+        let arm = initial.chassis().gear_positions[k] - initial.chassis().position;
+        angular += 1.283 * gear.speed + 27.68 * arm.cross(c.gear_velocities[k]).y;
+    }
+    assert!(angular.abs() < 1e-10);
+}
+
+#[test]
+fn brakes_oppose_hub_motion_relative_to_the_moving_chassis() {
+    let mut rig = M113TrackPair::new([0.055; 2], [1e-6; 2]).unwrap();
+    // Cancel the brake on each gear with drive torque, but let the
+    // returned brake moment accelerate the chassis past both gears.
+    let controls = M113Controls {
+        torque: 20000.,
+        braking: 1.,
+        ..Default::default()
+    };
+    let first = rig.step_driven(DT, controls, Vec3::ZERO, None).unwrap();
+    assert_eq!(first.brake_torques, [10000.; 2]);
+    for gear in rig.tracks() {
+        assert!(0. < gear.speed && gear.speed < rig.chassis().speed);
+    }
+    let second = rig.step_driven(DT, controls, Vec3::ZERO, None).unwrap();
+    assert_eq!(second.brake_torques, [-10000.; 2]);
 }

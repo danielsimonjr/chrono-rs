@@ -1,13 +1,17 @@
-//! ChLinkLockRevolute reads its frames indirectly through ChMarker pointers.
-//! The standard fixed-marker mask supplies the same five scalar residuals
-//! as the projected revolute mate. The archive shape is distinct.
+//! ChLinkLock subclasses read their frames through ChMarker pointers.
+//! The revolute locks translation and tilt. The prismatic exchanges
+//! the Z translation row for a Z rotation row.
 use super::{fields, marker::Marker, Formulation, Functions, Link, Object};
 use std::collections::BTreeMap;
 
-fn standard_mask(mask: &Object) -> Option<()> {
+fn standard_mask(mask: &Object, slider: bool) -> Option<()> {
     let constraints = mask.objects("constraints")?;
     // ChLinkMaskLF stores XYZ, then scalar-first quaternion components.
-    let modes = ["LOCK", "LOCK", "LOCK", "FREE", "LOCK", "LOCK", "FREE"];
+    let modes = if slider {
+        ["LOCK", "LOCK", "FREE", "FREE", "LOCK", "LOCK", "LOCK"]
+    } else {
+        ["LOCK", "LOCK", "LOCK", "FREE", "LOCK", "LOCK", "FREE"]
+    };
     if !fields(mask, &["constraints"]) || constraints.len() != modes.len() {
         return None;
     }
@@ -46,6 +50,7 @@ pub(super) fn read(
     functions: &Functions,
     time: f64,
 ) -> Option<Link> {
+    let slider = link.string("_type")? == "ChLinkLockPrismatic";
     if !fields(
         link,
         &[
@@ -71,13 +76,13 @@ pub(super) fn read(
     ) || link.boolean("disabled")?
         || !link.boolean("valid")?
         || link.boolean("broken")?
-        || link.string("link_type")? != "REVOLUTE"
+        || link.string("link_type")? != if slider { "PRISMATIC" } else { "REVOLUTE" }
         || link.number("d_restlength")? != 0.
         || link.object("force_D_ptr")?.id("_reference_ID")? != 0
     {
         return None;
     }
-    standard_mask(link.object("mask")?)?;
+    standard_mask(link.object("mask")?, slider)?;
     let endpoint = |key: &str, owner: &str| {
         let id = link.object(key)?.id("_reference_ID")?;
         let m = markers.iter().find(|m| m.id == id)?;
@@ -90,13 +95,18 @@ pub(super) fn read(
     let relative = b.world.frame.rotation.conjugate() * a.world.frame.rotation;
     if a.body == b.body
         || relative.x.hypot(relative.y) > 1e-12
-        || ((time == 0. || !Link::displaced(&local))
+        || (slider && relative.z.abs() > 1e-12)
+        || ((time == 0. || (!slider && !Link::displaced(&local)))
             && (a.world.frame.position - b.world.frame.position).norm() > 1e-12)
     {
         return None;
     }
     Some(Link {
-        formulation: Formulation::Lock([a.id, b.id]),
+        formulation: if slider {
+            Formulation::Prismatic([a.id, b.id])
+        } else {
+            Formulation::Lock([a.id, b.id])
+        },
         local,
         id: link.id("_object_ID")?,
         first: a.body,

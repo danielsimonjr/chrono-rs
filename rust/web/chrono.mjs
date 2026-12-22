@@ -355,18 +355,6 @@ function sliderControl(wasm, name, decode, width, stiffness) {
         return { solveCalls, lumpingError };
     }
 
-    function projectionSettings(options) {
-        check(isArchiveRecord(options));
-        const { stabilization = 0.8, maxRecoverySpeed = 0, solver = {}, ...extra } = options;
-        check(!Object.keys(extra).length && isArchiveRecord(solver));
-        check([stabilization, maxRecoverySpeed].every(Number.isFinite));
-        const { maxIterations = 50, tolerance = 0, omega = 1, sharpness = 1, warmStart = false,
-            ...unknown } = solver;
-        check(!Object.keys(unknown).length && typeof warmStart === "boolean");
-        checkSweepSettings(maxIterations, omega, sharpness, tolerance);
-        return [stabilization, maxRecoverySpeed, maxIterations, tolerance, omega, sharpness, +warmStart];
-    }
-
     // ChTimestepperExplicitProjected. The penalty argument belongs to
     // the inner predictor. Projection adds a lumped PSOR velocity solve.
     function stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", {
@@ -608,6 +596,18 @@ function sample(fn, size, ...args) {
     return result;
 }
 
+function projectionSettings(options) {
+    check(isArchiveRecord(options));
+    const { stabilization = 0.8, maxRecoverySpeed = 0, solver = {}, ...extra } = options;
+    check(!Object.keys(extra).length && isArchiveRecord(solver));
+    check([stabilization, maxRecoverySpeed].every(Number.isFinite));
+    const { maxIterations = 50, tolerance = 0, omega = 1, sharpness = 1, warmStart = false,
+        ...unknown } = solver;
+    check(!Object.keys(unknown).length && typeof warmStart === "boolean");
+    checkSweepSettings(maxIterations, omega, sharpness, tolerance);
+    return [stabilization, maxRecoverySpeed, maxIterations, tolerance, omega, sharpness, +warmStart];
+}
+
 // Generalized COM coordinates of active bodies, in insertion order. Angular
 // velocity and acceleration use body-local axes, unlike state(i).
 function rigidStateApi(wasm, counts) {
@@ -655,6 +655,18 @@ function rigidStateApi(wasm, counts) {
             const [solveCalls, lumpingError] = geometryResult(wasm, 2);
             return { solveCalls, lumpingError };
         },
+        stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", options = {}) {
+            check(isArchiveRecord(options));
+            const { penalty = null, ...projection } = options;
+            const method = explicitMethods.indexOf(timestepperType);
+            check(method >= 0 && Number.isFinite(dt));
+            const p = explicitPenalty(penalty);
+            const n = wasm.system_projected(dt, method, p?.stiffness ?? -1, p?.damping ?? 0,
+                ...projectionSettings(projection));
+            check(n === 4);
+            const [solveCalls, lumpingError, iterations, maxViolation] = geometryResult(wasm, n);
+            return { timestepperType: "CUSTOM", solveCalls, lumpingError, iterations, maxViolation };
+        },
         // Sparse distance rows in joint order. Only active body velocity columns appear.
         loadConstraintJacobians() {
             const data = geometryResult(wasm, wasm.system_distance_rows());
@@ -673,11 +685,28 @@ function rigidStateApi(wasm, counts) {
         loadResidualCqL: (r, lambda, scale) => distanceResidual(3, r, scale, lambda),
         loadConstraintBias: (qc, scale, interval = 0, lookAhead = false) =>
             distanceResidual(4, qc, scale, [], interval, lookAhead),
-        // Free rigid bodies and explicit force laws. With scatter disabled
-        // acceleration uses the current system, while dy/dt starts with input v.
+        // With scatter disabled, forces use the current system. Direct rod
+        // constraints restore supplied x,v,time after bias evaluation.
         stateSolveA: (x, v, time, dt, scatter = false) => solve(0, x, v, time, dt, scatter, 1),
         stateSolve: (y, time, dt, scatter = false) => solve(1, y, [], time, dt, scatter, 1),
         stateSolveCorrection: (r, massFactor) => solve(2, r, [], 0, 0, false, massFactor),
+        stateSolveAWithReactions(x, v, time, dt, scatter = false, options = {}) {
+            check(isArchiveRecord(options) && [time, dt].every(Number.isFinite) && typeof scatter === "boolean");
+            const { penalty = null, ...unknown } = options;
+            check(!Object.keys(unknown).length);
+            const p = explicitPenalty(penalty);
+            write(x, v);
+            const n = wasm.system_acceleration_reactions(x.length, time, dt, scatter, p?.stiffness ?? -1, p?.damping ?? 0);
+            check(n > 0);
+            const data = n === 1 ? new Float64Array() : geometryResult(wasm, n - 1);
+            return { acceleration: data.slice(0, v.length), multipliers: data.slice(v.length) };
+        },
+        stateSolveCorrectionWithReactions(r, qc, massFactor) {
+            const data = solve(3, r, qc, 0, 0, false, massFactor);
+            return { correction: data.slice(0, r.length), multipliers: data.slice(r.length) };
+        },
+        stateGatherReactions: () => solve(4, [], [], 0, 0, false, 1),
+        stateScatterReactions(lambda) { solve(5, lambda, [], 0, 0, false, 1); },
         // Preserve caller-owned vectors. The returned values include the input residual.
         loadResidualF: (r, scale) => residual(0, r, scale),
         loadResidualFApplied: (r, scale) => residual(1, r, scale),
@@ -916,6 +945,17 @@ function poseFields(frame) {
     check(!("rotation" in frame && "orientation" in frame));
     const { position = [0, 0, 0], rotation = [1, 0, 0, 0], orientation = rotation, ...rest } = frame;
     return { p: vector(position), q: vehicleRotation(orientation), rest };
+}
+
+function hydraulicMarkerData(dt, markers) {
+    const { joints, lengths } = markers ?? {};
+    check(Number.isFinite(dt) && dt > 0 && Array.isArray(joints) && joints.length <= 16
+        && Array.isArray(lengths) && lengths.length > 0 && lengths.length <= 42);
+    const pairs = Array.from(joints, pair => {
+        check(Array.isArray(pair) && pair.length === 2);
+        return [...markerFields(pair[0]), ...markerFields(pair[1])];
+    });
+    return { pairs, lengths: Array.from(lengths) };
 }
 
 function markerFields(frame) {
@@ -1258,36 +1298,72 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const discMethods = ["single", "four-points", "envelope"];
     let registeredPair = null, registeredPoint = null;
-    function runFiltered(dt, {broadphase, narrowphase, ...extra} = {}, edit) {
+    function reverseHit(hit) {
+        return {...hit, a:hit.b, b:hit.a, pointA:hit.pointB, pointB:hit.pointA,
+            normal:hit.normal.map(x=>-x)};
+    }
+    function manifoldData() {
+        const values=geometryResult(wasm,wasm.contact_manifolds());
+        const end=1+13*values[0];
+        const rows=values.subarray(1,end);
+        const hits=readContacts(rows.length,13,rows);
+        const groups=[];
+        for(let p=end;p<values.length;) {
+            const a=values[p++], b=values[p++], count=values[p++];
+            const indices=values.subarray(p,p+count);
+            p+=count;
+            const contacts=Array.from(indices,i=>hits[i].a===a ? hits[i] : reverseHit(hits[i]));
+            groups.push({a,b,indices,contacts});
+        }
+        return {rows,hits,groups};
+    }
+    function runFiltered(dt, {broadphase, narrowphase, ...extra} = {}, registered) {
         check(Number.isFinite(dt) && dt > 0 && !Object.keys(extra).length);
         check(broadphase === undefined || typeof broadphase === "function");
         check(narrowphase === undefined || typeof narrowphase === "function");
-        const time = wasm.time(), size = wasm.contact_geometry();
-        check(size >= 0 && size % 13 === 0);
-        const rows = size ? geometryResult(wasm, size) : [];
-        const hits = readContacts(size, 13, rows);
-        const decisions = new Map();
+        const time = wasm.time();
         const accept = result => {
             check(typeof result === "boolean");
             return result;
         };
-        const changes = edit ? new Float64Array(11 * hits.length) : [];
-        const mask = hits.map((hit, index) => {
+        if (registered) {
+            const {rows,hits,groups}=manifoldData();
+            const mask=new Float64Array(hits.length);
+            const changes=narrowphase ? new Float64Array(11*hits.length) : [];
+            for (const {a,b,indices,contacts} of groups) {
+                if (broadphase && !accept(broadphase(a,b))) continue;
+                for (const [k,hit] of contacts.entries()) {
+                    const index=indices[k];
+                    if (narrowphase) {
+                        const flip=hits[index].a!==a;
+                        if (!accept(narrowphase(hit))) continue;
+                        check(hit.a===a && hit.b===b && Number.isFinite(hit.depth)
+                            && Number.isFinite(hit.effectiveRadius));
+                        const row=flip ? reverseHit(hit) : hit;
+                        changes.set([row.depth,row.effectiveRadius,...vector(row.normal),
+                            ...vector(row.pointA),...vector(row.pointB)],11*index);
+                    }
+                    mask[index]=1;
+                }
+            }
+            writeVectors(wasm, wasm.mesh_values, rows, mask, changes);
+            check(wasm.step_filtered(dt, time, hits.length));
+            return;
+        }
+        const size=wasm.contact_geometry();
+        check(size >= 0 && size % 13 === 0);
+        const rows = size ? geometryResult(wasm, size) : [];
+        const hits = readContacts(size, 13, rows);
+        const decisions = new Map();
+        const mask = hits.map(hit => {
             const {a, b} = hit;
             const key = a < b ? a + "," + b : b + "," + a;
             if (!decisions.has(key)) {
                 decisions.set(key, !broadphase || accept(broadphase(a, b)));
             }
-            if (!decisions.get(key) || (narrowphase && !accept(narrowphase(hit)))) return 0;
-            if (edit) {
-                check(hit.a === a && hit.b === b && Number.isFinite(hit.depth)
-                    && Number.isFinite(hit.effectiveRadius));
-                changes.set([hit.depth, hit.effectiveRadius, ...vector(hit.normal),
-                    ...vector(hit.pointA), ...vector(hit.pointB)], 11 * index);
-            }
-            return 1;
+            return Number(decisions.get(key) && (!narrowphase || accept(narrowphase(hit))));
         });
-        writeVectors(wasm, wasm.mesh_values, rows, mask, changes);
+        writeVectors(wasm, wasm.mesh_values, rows, mask);
         check(wasm.step_filtered(dt, time, hits.length));
     }
     const reset = (g = [0, 0, 0]) => {
@@ -1306,7 +1382,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     runFiltered(dt, {
                         broadphase: registeredPair ?? undefined,
                         narrowphase: registeredPoint ?? undefined,
-                    }, Boolean(registeredPoint));
+                    }, true);
                 } else {
                     check(Number.isFinite(dt) && wasm.step(dt));
                 }
@@ -1337,15 +1413,20 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 return { joints, lengths: values.slice(14 * frames.length) };
             },
             stepMarkerHydraulics(dt, markers) {
-                const { joints, lengths } = markers ?? {};
-                check(Number.isFinite(dt) && dt > 0 && Array.isArray(joints) && joints.length <= 16
-                    && Array.isArray(lengths) && lengths.length > 0 && lengths.length <= 42);
-                const pairs = Array.from(joints, pair => {
-                    check(Array.isArray(pair) && pair.length === 2);
-                    return [...markerFields(pair[0]), ...markerFields(pair[1])];
-                });
+                const { pairs, lengths } = hydraulicMarkerData(dt, markers);
                 writeVectors(wasm, wasm.mesh_values, ...pairs, lengths);
                 check(wasm.hydraulic_step_markers?.(dt, pairs.length));
+            },
+            // One pure function of time or current sample per valve.
+            // Only the attachment kinematics come from the previous step.
+            stepCommandedHydraulics(dt, markers, inputs) {
+                const { pairs, lengths } = hydraulicMarkerData(dt, markers);
+                check(wasm.hydraulic_step_commanded && (Array.isArray(inputs) || ArrayBuffer.isView(inputs))
+                    && inputs.length === lengths.length);
+                const time = wasm.time();
+                const commands = Array.from(inputs, v => typeof v === "function" ? v(time) : v);
+                writeVectors(wasm, wasm.mesh_values, ...pairs, lengths, commands);
+                check(wasm.hydraulic_step_commanded(dt, pairs.length, time));
             },
             // Implicit Euler for hydraulic mounts, spherical and direct revolute joints.
             stepImplicitHydraulics(dt, maxIterations = 50, tolerance = 1e-8) {
@@ -1380,6 +1461,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             stepLoadedMeshGroupWithBalance(dt, maxContactStep, maxSteps) {
                 return advanceMeshGroup(wasm, wasm.loaded_mesh_group_balance_step,
                     dt, maxContactStep, maxSteps, true);
+            },
+            contactManifolds() {
+                return manifoldData().groups.map(({a,b,contacts})=>({a,b,contacts}));
             },
             registerBroadphaseCallback(callback) {
                 check(callback === null || typeof callback === "function");
@@ -1835,6 +1919,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const data = hydraulicInput(wasm);
             return { spool: data[22], pressure: Array.from(data.subarray(23, 26)),
                 stroke: data[26], speed: data[27], force: data[28] };
+        },
+        // World forces and moments from one cylinder, including fixed supports.
+        hydraulicWrench(handle) {
+            check(wasm.hydraulic_wrench?.(index(handle, 2 ** 31)) === 23);
+            const data = Array.from(geometryResult(wasm, 23));
+            const [bodyA, bodyB, axialForce, stroke, speed] = data;
+            const v = i => data.slice(i, i + 3);
+            return { bodyA, bodyB, axialForce, stroke, speed, pointA: v(5), pointB: v(8),
+                forceA: v(11), forceB: v(14), torqueA: v(17), torqueB: v(20) };
         },
         setMaterial(body, material = {}) {
             check(material && typeof material === "object" && !Array.isArray(material));
@@ -5306,20 +5399,27 @@ function cosseratInertiaFlags(options) {
     return +damping + 2*stiffness + 4*numerical;
 }
 
+function igaMaterial(definition) {
+    check(Object.prototype.toString.call(definition) === "[object Object]");
+    const {section, inertia, integrationPoints, plasticity, gyroscopic = true, lumpedMass = true, ...extra} = definition;
+    check(!Object.keys(extra).length && typeof gyroscopic === "boolean" && typeof lumpedMass === "boolean");
+    check(integrationPoints === undefined ||
+        (Number.isInteger(integrationPoints) && integrationPoints >= 1 && integrationPoints <= 10));
+    const {kind, properties} = cosseratInertiaInput(inertia);
+    const law = plasticity === undefined ? [] : cosseratPlasticLaw(plasticity);
+    const flags = 2*(plasticity !== undefined) + 4*gyroscopic + 8*lumpedMass;
+    return {section,law,properties,flags,kind,integrationPoints,plasticity};
+}
+
 function igaInput(definition, degree, points, up) {
     check(Object.prototype.toString.call(definition) === "[object Object]");
-    const {reference, section, inertia, knots, integrationPoints, plasticity,
-        gyroscopic = true, lumpedMass = true, ...extra} = definition;
-    check(!Object.keys(extra).length && typeof gyroscopic === "boolean" && typeof lumpedMass === "boolean");
+    const {reference, knots, ...material} = definition;
     const curve = points !== undefined;
     check(curve ? reference === undefined : up === undefined);
     const controls = curve ? points : reference;
     check(Array.isArray(controls) && controls.length >= 2 && controls.length <= (degree === undefined ? 20 : 128));
     const n = controls.length;
     if (degree !== undefined) check(degree < n);
-    check(integrationPoints === undefined ||
-        (Number.isInteger(integrationPoints) && integrationPoints >= 1 && integrationPoints <= 10));
-    const {kind, properties} = cosseratInertiaInput(inertia);
     function encode(nodes, moving) {
         check(Array.isArray(nodes) && nodes.length === n);
         const data = [];
@@ -5342,9 +5442,9 @@ function igaInput(definition, degree, points, up) {
         ? [...Array.from(points,vector).flat(), ...vector(up === undefined ? [0,1,0] : up)]
         : encode(reference, false);
     const window = knots === undefined ? [] : cosseratValues(knots, n+1+(degree ?? n-1));
-    const law = plasticity === undefined ? [] : cosseratPlasticLaw(plasticity);
-    const flags = +(knots !== undefined) + 2*(plasticity !== undefined) + 4*gyroscopic + 8*lumpedMass + 16*curve;
-    return {n,section,encode,frames,window,law,properties,flags,kind,integrationPoints,plasticity};
+    const input = igaMaterial(material);
+    const flags = input.flags + (knots === undefined ? 0 : 1) + 16*curve;
+    return {...input,n,encode,frames,window,flags};
 }
 
 // One ChElementBeamIGA span. The section, inertia and optional plasticity
@@ -5419,6 +5519,21 @@ export async function createIgaBeam(source, definition) {
     };
 }
 
+function beamStepInput(wasm, count, dt, supports, gravity, loads, wrench) {
+    check(Number.isFinite(dt) && Array.isArray(loads));
+    check(loads.length === 0 || loads.length === count);
+    check(Array.isArray(supports) && supports.length <= count);
+    const input = vector(gravity);
+    for (const motion of supports) {
+        check(motion && typeof motion === "object" && !Array.isArray(motion));
+        const {node, velocity = [0, 0, 0], spin = [0, 0, 0], ...rest} = motion;
+        check(Object.keys(rest).length === 0 && Number.isInteger(node) && node >= 0 && node < count);
+        input.push(node, ...vector(velocity), ...vector(spin));
+    }
+    for (const load of loads) input.push(...wrench(load));
+    writeVectors(wasm, wasm.mesh_values, input);
+}
+
 // Implicit linearized Euler for a complete IGA spline at rest. The section
 // inputs follow createIgaBeam. Supply degree, full control frames, optional
 // global knots, fixed node indices and positive force-difference step delta.
@@ -5471,8 +5586,27 @@ export async function createIgaMotion(source, definition) {
         const loads = Array.from({length:n}, (_,i) => beamWrench(data,start+6*i));
         return distributed ? loads : {loads, jacobian:data[0], volumeJacobian:data[1]};
     }
+    function advance(dt, supports, gravity, loads) {
+        beamStepInput(wasm, n, dt, supports, gravity, loads, wrench);
+        if (supports.length) {
+            check(typeof wasm.iga_motion_step_supported === "function");
+            check(wasm.iga_motion_step_supported(dt, delta, supports.length));
+        } else {
+            check(wasm.iga_motion_step(dt, delta));
+        }
+        return state();
+    }
     return {
         state, knots: Array.from(knots), spans: n-degree,
+        // Replace the entire span material and integration settings before the first step.
+        setSpan(index, material) {
+            location(index, 0);
+            check(typeof wasm.iga_motion_span === "function");
+            const input = igaMaterial(material);
+            installCosseratSection(wasm, input.section);
+            writeVectors(wasm, wasm.mesh_values, input.law, input.properties);
+            check(wasm.iga_motion_span(index, input.integrationPoints ?? 0, input.flags, input.kind));
+        },
         frame(index, eta) {
             location(index, eta);
             check(typeof wasm.iga_motion_frame === "function");
@@ -5489,12 +5623,19 @@ export async function createIgaMotion(source, definition) {
             return geometryResult(wasm, wasm.iga_motion_history(index));
         },
         step(dt, gravity = [0,0,-9.81], loads = []) {
-            check(Number.isFinite(dt) && Array.isArray(loads) && (!loads.length || loads.length === n));
-            const input = vector(gravity);
-            for (const load of loads) input.push(...wrench(load));
-            writeVectors(wasm, wasm.mesh_values, input);
-            check(wasm.iga_motion_step(dt,delta));
-            return state();
+            return advance(dt, [], gravity, loads);
+        },
+        // Each command specifies one clamp's world velocity and local
+        // spin for this step. Unlisted clamps brake at the current pose.
+        stepWithSupports(dt, supports, gravity = [0,0,-9.81], loads = []) {
+            return advance(dt, supports, gravity, loads);
+        },
+        supportPower(node) {
+            check(Number.isInteger(node) && node >= 0 && node < n);
+            check(typeof wasm.iga_motion_support_power === "function");
+            const power = wasm.iga_motion_support_power(node);
+            check(Number.isFinite(power));
+            return power;
         },
     };
 }
@@ -9764,7 +9905,10 @@ export async function compositeInertia(source, components) {
 }
 
 // Rational surface with normalized U,V and a control net indexed points[u][v].
-export async function createNurbsSurface(source, { degreeU, degreeV, points, knotsU, knotsV, weights }) {
+export async function createNurbsSurface(source, { degreeU, degreeV, points, knotsU, knotsV, weights, wireframe = false } = {
+    degreeU: 1, degreeV: 1, points: [[[-1,-1,0],[-1,1,0]],[[1,-1,0],[1,1,0]]],
+}) {
+    check(typeof wireframe === "boolean");
     for (const d of [degreeU, degreeV]) check(Number.isInteger(d) && d >= 1 && d <= 128);
     check(Array.isArray(points) && points.length > degreeU && Array.isArray(points[0]));
     const nu = points.length, nv = points[0].length;
@@ -9792,26 +9936,85 @@ export async function createNurbsSurface(source, { degreeU, degreeV, points, kno
     writeVectors(wasm, wasm.mesh_values, xyz, knotsU ?? [], knotsV ?? [], w);
     check(wasm.nurbs_surface_new(degreeU, degreeV, nu, nv,
         knotsU !== undefined, knotsV !== undefined, weights !== undefined));
+    if (wireframe) wasm.nurbs_surface_set_wireframe(true);
     return surfaceApi(wasm, module, degreeU, degreeV, nu, nv);
+}
+
+// A standalone ChArchiveOutJSON value under the "patch" key.
+export async function readNurbsSurfaceArchive(source, text) {
+    check(typeof text === "string" && text.length > 0 && text.length <= 16 * 1024 * 1024);
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    const wasm = await geometryInput(module, text);
+    const size = geometryResult(wasm, wasm.nurbs_surface_read());
+    return surfaceApi(wasm, module, ...size);
 }
 
 function surfaceApi(wasm, module, degreeU, degreeV, nu, nv) {
     async function child(len) {
         const data = geometryResult(wasm, len);
         const [du, dv, rows, cols] = data;
+        const wireframe = wasm.nurbs_surface_wireframe?.();
         check([du, dv, rows, cols].every(Number.isInteger) && rows > du && cols > dv);
         check(data.length === 6 + 4 * rows * cols + rows + cols + du + dv);
         const instance = await instantiate(module);
         writeVectors(instance, instance.mesh_values, data.subarray(4));
         check(instance.nurbs_surface_new(du, dv, rows, cols, true, true, true));
+        if (wireframe) instance.nurbs_surface_set_wireframe(true);
         return surfaceApi(instance, module, du, dv, rows, cols);
     }
     function sample(u, v, kind) {
         check(Number.isFinite(u) && Number.isFinite(v) && u >= 0 && u <= 1 && v >= 0 && v <= 1);
         return Array.from(geometryResult(wasm, wasm.nurbs_surface_query(u, v, kind)));
     }
+    function setLoops(loops) {
+        check(Array.isArray(loops));
+        const packed = [];
+        let count = 0;
+        for (const ring of loops) {
+            check(Array.isArray(ring) && ring.length >= 3 && count + ring.length <= 4096);
+            count += ring.length;
+            packed.push(ring.length);
+            for (const p of ring) {
+                check(p?.length === 2);
+                packed.push(p[0], p[1]);
+            }
+        }
+        writeVectors(wasm, wasm.mesh_values, packed);
+    }
+    function coordinate(axis, x, inverse) {
+        check((axis === "u" || axis === "v") && Number.isFinite(x));
+        const result = wasm.nurbs_surface_coordinate(axis === "v", x, inverse);
+        check(Number.isFinite(result));
+        return result;
+    }
     return {
         degreeU, degreeV, size: [nu, nv],
+        toKnot: (axis, x) => coordinate(axis, x, false),
+        fromKnot: (axis, x) => coordinate(axis, x, true),
+        displayNormal: (u, v) => sample(u, v, 3),
+        // This flag belongs to ChSurface. The visual shape has its own setting.
+        isWireframe: () => Boolean(wasm.nurbs_surface_wireframe()),
+        setWireframe(value) {
+            check(typeof value === "boolean");
+            wasm.nurbs_surface_set_wireframe(value);
+        },
+        definition() {
+            const data = geometryResult(wasm, wasm.nurbs_surface_definition());
+            const u = 4 + 3*nu*nv, v = u + nu + degreeU + 1, w = v + nv + degreeV + 1;
+            check(data.length === w + nu*nv);
+            const points = Array.from({length: nu}, (_, i) => Array.from({length: nv}, (_, j) => {
+                const p = 4 + 3*(i*nv + j);
+                return Array.from(data.subarray(p,p+3));
+            }));
+            const weights = Array.from({length: nu}, (_, i) => Array.from(data.subarray(w+i*nv,w+(i+1)*nv)));
+            return {degreeU, degreeV, points, weights, knotsU: data.slice(u,v), knotsV: data.slice(v,w),
+                wireframe: Boolean(wasm.nurbs_surface_wireframe())};
+        },
+        archive() {
+            const n = wasm.nurbs_surface_archive();
+            check(n > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, n));
+        },
         setControl(i, j, point, weight) {
             check(Number.isInteger(i) && i >= 0 && i < nu && Number.isInteger(j) && j >= 0 && j < nv);
             check(weight === undefined || (Number.isFinite(weight) && weight > 0));
@@ -9844,23 +10047,23 @@ function surfaceApi(wasm, module, degreeU, degreeV, nu, nv) {
             check((axis === "u" || axis === "v") && Number.isFinite(knot));
             return child(wasm.nurbs_surface_remove_knot(axis === "v", knot));
         },
+        // Tolerance applies to seven physical error probes per triangle.
+        // Fails if the requested mesh cannot be produced within the budget.
+        tessellateAdaptive({loops = [], tolerance, maxFaces = 65536, reverse = false}) {
+            check(Number.isFinite(tolerance) && tolerance > 0 && typeof reverse === "boolean");
+            check(Number.isInteger(maxFaces) && maxFaces >= 1 && maxFaces <= 65536);
+            setLoops(loops);
+            const out = geometryResult(wasm, wasm.nurbs_surface_adaptive(tolerance, maxFaces, reverse));
+            const data = out.subarray(0,-2);
+            return { ...surfaceData(data), uv: data.subarray(data.length - 2 * data[0]),
+                passes: out.at(-2), maxDeviation: out.at(-1) };
+        },
         // Polygon loops use normalized [u,v] pairs, outer boundary then holes.
         // As in parseObj, positions/indices are flat. uv and normals share the same indices.
         tessellate({ loops = [], levels = 3, reverse = false } = {}) {
-            check(typeof wasm.nurbs_surface_mesh === "function" && Array.isArray(loops));
+            check(typeof wasm.nurbs_surface_mesh === "function");
             check(Number.isInteger(levels) && levels >= 0 && levels <= 7 && typeof reverse === "boolean");
-            const packed = [];
-            let count = 0;
-            for (const ring of loops) {
-                check(Array.isArray(ring) && ring.length >= 3 && count + ring.length <= 4096);
-                count += ring.length;
-                packed.push(ring.length);
-                for (const p of ring) {
-                    check(p?.length === 2);
-                    packed.push(p[0], p[1]);
-                }
-            }
-            writeVectors(wasm, wasm.mesh_values, packed);
+            setLoops(loops);
             const data = geometryResult(wasm, wasm.nurbs_surface_mesh(levels, reverse));
             return { ...surfaceData(data), uv: data.subarray(data.length - 2 * data[0]) };
         },
@@ -11830,6 +12033,8 @@ async function systemArchive(source, text, checkpoint) {
     const markers = attachments(wasm.chrono_archive_markers, 2);
     const markerCount = markers.length;
     const hinges = attachments(wasm.chrono_archive_hinges);
+    const sliders = attachments(wasm.chrono_archive_sliders);
+    const sliderCount = sliders.length;
     const springs = attachments(wasm.chrono_archive_springs);
     const h = hinges.length;
     const ns = springs.length;
@@ -11855,7 +12060,7 @@ async function systemArchive(source, text, checkpoint) {
         return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
     }
     return {
-        bodyIds, motors, hinges, springs, linearSprings, markers,
+        bodyIds, motors, hinges, sliders, springs, linearSprings, markers,
         // Body order, then marker order. Local motion uses the COM frame.
         markerFrame(index) {
             check(Number.isInteger(index) && index >= 0 && index < markerCount);
@@ -11901,6 +12106,20 @@ async function systemArchive(source, text, checkpoint) {
         appliedLoad(index) {
             check(Number.isInteger(index) && index >= 0 && index < n);
             const row = geometryResult(wasm, wasm.chrono_archive_applied_load(index));
+            check(row.length === 6);
+            return { force: Array.from(row.subarray(0, 3)), torque: Array.from(row.subarray(3)) };
+        },
+        // ChLinkLockPrismatic guides allow axial motion. The reaction is
+        // reported at marker 2 in its axes, including the force moment.
+        sliderMarkers(index) {
+            check(Number.isInteger(index) && index >= 0 && index < sliderCount);
+            const row = geometryResult(wasm, wasm.chrono_archive_slider_markers(index));
+            check(row.length === 2);
+            return { first: row[0], second: row[1] };
+        },
+        sliderReaction(index) {
+            check(Number.isInteger(index) && index >= 0 && index < sliderCount);
+            const row = geometryResult(wasm, wasm.chrono_archive_slider_reaction(index));
             check(row.length === 6);
             return { force: Array.from(row.subarray(0, 3)), torque: Array.from(row.subarray(3)) };
         },
@@ -15460,16 +15679,18 @@ export async function createM113TrackPair(source, options = {}) {
         }
         return {time: left.time, chassis, left, right};
     }
-    function advance(dt, shafts, gravity, loads) {
+    function prepare(dt, gravity, loads) {
         const [gx, gy, gz] = vector(gravity);
         check(gy === 0 && Number.isFinite(dt) && dt > 0);
-        const torques = pair(shafts);
         if (loads !== undefined) {
             check(Array.isArray(loads) && loads.length === 2);
             writeVectors(wasm, wasm.mesh_values, ...trackLoadFields(loads[0], 63),
                 ...trackLoadFields(loads[1], 64));
         }
-        check(wasm.track_pair_step(dt, ...torques, gx, gz, loads !== undefined));
+        return [gx, gz, loads !== undefined];
+    }
+    function advance(dt, shafts, gravity, loads) {
+        check(wasm.track_pair_step(dt, ...pair(shafts), ...prepare(dt, gravity, loads)));
         return state();
     }
     reset();
@@ -15486,6 +15707,22 @@ export async function createM113TrackPair(source, options = {}) {
         stepLoaded(dt, shafts, gravity, loads) {
             check(loads !== undefined);
             return advance(dt, shafts, gravity, loads);
+        },
+        // The M113 simple driveline splits torque (N m) with unit bias.
+        // Positive steering reduces left drive. Gyration allows it to reverse.
+        // The brakes apply opposing torques to each gear and the chassis.
+        // Only the step result includes the drive data sampled before integration.
+        stepDriven(dt, controls = {}, gravity = [0, 0, -9.81], loads) {
+            check(controls && typeof controls === "object" && !Array.isArray(controls));
+            const {torque = 0, steering = 0, braking = 0, gyration = false, ...unknown} = controls;
+            check(!Object.keys(unknown).length && typeof gyration === "boolean"
+                && [torque, steering, braking].every(Number.isFinite));
+            const data = geometryResult(wasm, wasm.track_pair_driven(dt, torque, steering,
+                braking, gyration, ...prepare(dt, gravity, loads)));
+            check(data.length === 5);
+            const drive = {speed: data[0], sprocketTorques: [data[1], data[2]],
+                brakeTorques: [data[3], data[4]]};
+            return {...state(), drive};
         },
     };
 }
@@ -16182,18 +16419,7 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
         }));
     }
     function advance(dt, supports, gravity, loads) {
-        check(Number.isFinite(dt) && Array.isArray(loads));
-        check(loads.length === 0 || loads.length === count);
-        check(Array.isArray(supports) && supports.length <= count);
-        const input = vector(gravity);
-        for (const motion of supports) {
-            check(motion && typeof motion === "object" && !Array.isArray(motion));
-            const {node, velocity = [0, 0, 0], spin = [0, 0, 0], ...rest} = motion;
-            check(Object.keys(rest).length === 0);
-            input.push(node, ...vector(velocity), ...vector(spin));
-        }
-        for (const load of loads) input.push(...wrench(load));
-        writeVectors(wasm, wasm.mesh_values, input);
+        beamStepInput(wasm, count, dt, supports, gravity, loads, wrench);
         if (supports.length) {
             check(typeof wasm.euler_beam_step_supported === "function");
             check(wasm.euler_beam_step_supported(dt, supports.length));

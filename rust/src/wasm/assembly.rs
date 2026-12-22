@@ -1452,7 +1452,7 @@ pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
                     dt,
                     |_| {},
                     None,
-                    |hits| {
+                    |hits, _| {
                         if hits.len() != count
                             || !hits
                                 .iter()
@@ -1486,6 +1486,33 @@ pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
                     },
                 )
                 .is_ok()
+        })
+    })
+}
+
+/// Return the raw solver witnesses followed by dispatcher slot records
+/// (body A, body B, count, then indices into the witness list).
+#[no_mangle]
+pub extern "C" fn contact_manifolds() -> i32 {
+    WORLD.with_borrow_mut(|w| {
+        let Ok((hits, slots)) = w.contact_manifolds() else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            let len = 1 + 14 * hits.len() + 3 * slots.len();
+            out.clear();
+            if len > i32::MAX as usize || out.try_reserve(len).is_err() {
+                return -1;
+            }
+            out.push(hits.len() as f64);
+            for hit in hits {
+                write_hit(out, hit);
+            }
+            for slot in slots {
+                out.extend([slot.a as f64, slot.b as f64, slot.indices.len() as f64]);
+                out.extend(slot.indices.iter().map(|&i| i as f64));
+            }
+            len as i32
         })
     })
 }

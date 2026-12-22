@@ -1,13 +1,15 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! ChLinePoly paths. Each edge has equal parameter duration, including
 //! a closing edge if requested. Repeated points retain their intervals.
-use crate::{line_spline::Line, math::Vec3, vehicle_json::Object};
-use std::fmt::Write;
+use crate::{
+    line_spline::Line,
+    math::Vec3,
+    vehicle_json::{points, Object},
+};
 
 const POLY: &str = "_version_ChLinePoly";
 const LINE: &str = "_version_N6chrono6ChLineE";
 const GEO: &str = "_version_N6chrono10ChGeometryE";
-const VECTOR: &str = "_version_N6chrono9ChVector3IdEE";
 const KIND: &str = "ChGeometry__Type";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,34 +85,18 @@ impl LinePoly {
         if ps.len() > Self::MAX_POINTS {
             return None;
         }
-        let mut points = Vec::with_capacity(ps.len());
-        for (i, p) in ps.iter().enumerate() {
-            let valid = if i == 0 {
-                p.id(VECTOR)? == 0 && p.only_keys(&[VECTOR, "x", "y", "z"])
-            } else {
-                p.only_keys(&["x", "y", "z"])
-            };
-            if !valid {
-                return None;
-            }
-            points.push(Vec3::new(p.number("x")?, p.number("y")?, p.number("z")?));
-        }
+        let points = points::read(ps)?;
         Self::new(points, o.boolean("closed")?)
     }
 
     /// Write the default standalone ChLinePoly layout with GCC type tags.
     pub fn to_archive(&self) -> String {
         let mut out = format!(
-            r#"{{"line":{{"{POLY}":0,"{LINE}":0,"{GEO}":0,"{KIND}":"LINE_POLY","closed":{},"complexityU":2,"points":[{{"{VECTOR}":0,"#,
+            r#"{{"line":{{"{POLY}":0,"{LINE}":0,"{GEO}":0,"{KIND}":"LINE_POLY","closed":{},"complexityU":2,"points":"#,
             self.closed
         );
-        for (i, p) in self.points.iter().enumerate() {
-            if i != 0 {
-                out.push_str(",{");
-            }
-            write!(out, r#""x":{:?},"y":{:?},"z":{:?}}}"#, p.x, p.y, p.z).unwrap();
-        }
-        out.push_str(r#"],"degree":1}}"#);
+        points::write(&mut out, &self.points);
+        out.push_str(r#","degree":1}}"#);
         out
     }
 }

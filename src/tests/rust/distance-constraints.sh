@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Usage: bash distance-constraints.sh BUILD OUT
+# Usage: bash distance-constraints.sh BUILD OUT [--solve|--projected]
 # Per row model, stage, scale, clamp (-1 means off), interval, time, x,
 # v, trial velocity, multipliers, initial Qc and R, gap and scaled/clamped C,
 # Ct, Cq*v, Cq'*L, centered/forward bias, then Jacobian in column order.
+# --solve emits model, method, stage, dt, t, factor, x, v, a, rhs, Qc, dv,
+# correction multipliers, acceleration, multipliers, solver calls, end t,
+# end x, v, a, gathered multipliers and link reactions.
+# --projected emits model, method, penalty flag, stage, dt, stabilization,
+# recovery, iteration limit, tolerance, warm flag, calls, iteration count,
+# incoming violation, t, x, v, a, gathered multipliers and link reactions.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -16,6 +22,11 @@ cat > "$out/distance.cpp" <<'CPP'
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/solver/ChSolverLumped.h"
+#include "chrono/solver/ChSolverLumpedPSOR.h"
+#include "chrono/timestepper/ChTimestepperExplicit.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/physics/ChLinkDistance.h"
 
@@ -111,8 +122,180 @@ void rows(ChSystemNSC& sys, int model) {
     }
 }
 
-int main() {
+std::shared_ptr<ChTimestepperExplicit> explicit_stepper(int method, ChIntegrableIIorder* model) {
+    switch(method) {
+        case 0: return std::make_shared<ChTimestepperEulerExplicitIorder>(model);
+        case 1: return std::make_shared<ChTimestepperEulerExplicitIIorder>(model);
+        case 2: return std::make_shared<ChTimestepperEulerSemiImplicit>(model);
+        case 3: return std::make_shared<ChTimestepperRungeKutta>(model);
+        case 4: return std::make_shared<ChTimestepperHeun>(model);
+        default: return std::make_shared<ChTimestepperLeapfrog>(model);
+    }
+}
+
+
+void seed(ChSystemNSC& sys, ChState& x, ChStateDelta& v, ChStateDelta& a) {
+    double t = 0.125;
+    for (int i=0; i<2; ++i) {
+        x.segment<3>(7*i) = ChVector3d(-0.5+2.875*i, 0.5, 0.25*i-0.125).eigen();
+        auto q = QuatFromAngleY(0.3+0.4*i)*QuatFromAngleX(-0.1);
+        x.segment<4>(7*i+3) = q.eigen();
+    }
+    for (int i=0; i<12; ++i) {
+        v[i] = (i-6)*0.25+0.125;
+        a[i] = (i-5)*0.25;
+    }
+    auto flag = UpdateFlags::UPDATE_ALL;
+    sys.StateScatter(x,v,t,flag);
+    sys.StateScatterAcceleration(a);
+}
+
+void solve(int model, int method) {
+    ChSystemNSC sys;
+    sys.SetGravitationalAcceleration({0,0,0});
+    if (model)
+        sys.SetSolver(std::make_shared<ChSolverLumped>());
+    else
+        sys.SetSolver(std::make_shared<ChSolverSparseLU>());
+    initialize(sys,0);
+    auto stepper = explicit_stepper(method, &sys);
+    ChConstrParms penalty(20.,3.);
+    if (model)
+        stepper->SetConstraintsAsPenaltyON(20.,3.);
+    ChState x(&sys);
+    ChStateDelta v(&sys), a(&sys), dv(12,&sys);
+    sys.StateSetup(x,v,a);
+    seed(sys,x,v,a);
+    auto flag = UpdateFlags::UPDATE_ALL;
+    double t=0.125;
+    for (int stage=0; stage<6; ++stage) {
+        double dt = (1+stage%3)/256.;
+        double factor = 0.5 + stage*0.25;
+        ChVectorDynamic<> rhs(12), qc(3), lambda(3);
+        qc << 0.125, -0.25, 0.375;
+        for (int i=0; i<12; ++i)
+            rhs[i] = i*0.0625 - t;
+        sys.StateGather(x,v,t);
+        sys.StateGatherAcceleration(a);
+        std::cout << model << ',' << method << ',' << stage << ',' << dt << ',' << t << ',' << factor;
+        emit(x);
+        emit(v);
+        emit(a);
+        emit(rhs);
+        emit(qc);
+        dv.setZero(12,&sys);
+        lambda.setZero();
+        if (!model && !sys.StateSolveCorrection(dv,lambda,rhs,qc,factor,0,0,x,v,t,false,flag,true,true))
+            throw std::runtime_error("correction failed");
+        emit(dv);
+        emit(lambda);
+        if (!sys.StateSolveA(a,lambda,x,v,t,dt,stage%2,flag,model ? &penalty : nullptr))
+            throw std::runtime_error("acceleration failed");
+        emit(a);
+        emit(lambda);
+        auto before = sys.GetSolverSolveCount();
+        stepper->Advance(dt);
+        sys.StateGather(x,v,t);
+        sys.StateGatherAcceleration(a);
+        sys.StateGatherReactions(lambda);
+        std::cout << ',' << sys.GetSolverSolveCount()-before << ',' << t;
+        emit(x);
+        emit(v);
+        emit(a);
+        emit(lambda);
+        for (const auto& link : sys.GetLinks())
+            std::cout << ',' << link->GetReaction2().force.x();
+        std::cout << '\n';
+    }
+}
+
+// ChIntegrableIIorder::StateSolveA passes an uninitialized L_discarded to
+// the penalty solver. Even with zero iterations LumpedPSOR reads this as
+// a warm start. Give the inner predictor a defined zero seed. Leave the
+// outer projection's actual dt * L_expl warm start and both solves intact.
+class ProjectionSystem : public ChSystemNSC {
+  public:
+    bool StateSolveCorrection(ChStateDelta& dv, ChVectorDynamic<>& lambda,
+                              const ChVectorDynamic<>& r, const ChVectorDynamic<>& qc,
+                              double ca, double cv, double cx, const ChState& x,
+                              const ChStateDelta& v, double t, bool scatter,
+                              UpdateFlags flags, bool setup, bool analyze) override {
+        auto solver = std::dynamic_pointer_cast<ChSolverLumpedPSOR>(GetSolver());
+        if (solver && solver->GetMaxIterations()==0)
+            lambda.setZero();
+        return ChSystemNSC::StateSolveCorrection(dv, lambda, r, qc, ca, cv, cx,
+                                                 x, v, t, scatter, flags, setup, analyze);
+    }
+};
+
+void projected(int model, int method, bool penalty) {
+    ProjectionSystem sys;
+    sys.SetGravitationalAcceleration({0,0,0});
+    auto solver = std::make_shared<ChSolverLumpedPSOR>();
+    solver->SetOmega(0.95);
+    solver->SetSharpnessLambda(0.9);
+    sys.SetSolver(solver);
+    auto inner = explicit_stepper(method, &sys);
+    if (penalty)
+        inner->SetConstraintsAsPenaltyON(20.,3.);
+    auto stepper = std::make_shared<ChTimestepperExplicitProjected>(&sys,inner);
+    sys.SetTimestepper(stepper);
+    initialize(sys, model);
+    ChState x(&sys);
+    ChStateDelta v(&sys), a(&sys);
+    sys.StateSetup(x,v,a);
+    seed(sys,x,v,a);
+    double t=0.;
+    ChVectorDynamic<> lambda(3);
+    for (int stage=0; stage<5; ++stage) {
+        double dt = stage==0 ? 0. : (1+stage%3)/256.;
+        double stabilization = stage<2 ? 0.8 : stage==2 ? 0. : 0.625;
+        double recovery = stage<2 ? 0. : stage==2 ? 1. : 0.25;
+        int limit = stage<2 ? 1 : stage==2 ? 3 : stage==3 ? 8 : 100;
+        double tolerance = stage==4 ? 1e-6 : 0.;
+        bool warm = stage>=3;
+        solver->SetMaxIterations(limit);
+        solver->SetTolerance(tolerance);
+        solver->EnableWarmStart(warm);
+        stepper->SetStabilizationFactor(stabilization);
+        stepper->SetMaxPenetrationRecoverySpeed(recovery);
+        auto before = sys.GetSolverSolveCount();
+        if (stage)
+            stepper->Advance(dt);
+        sys.StateGather(x,v,t);
+        sys.StateGatherAcceleration(a);
+        sys.StateGatherReactions(lambda);
+        if (solver->GetMaxIterations()!=limit || !a.allFinite() || !lambda.allFinite())
+            throw std::runtime_error("failed projected step");
+        std::cout << model << ',' << method << ',' << penalty << ',' << stage << ',' << dt
+                  << ',' << stabilization << ',' << recovery << ',' << limit << ',' << tolerance << ',' << warm
+                  << ',' << sys.GetSolverSolveCount()-before << ',' << (stage ? solver->GetIterations() : 0)
+                  << ',' << (stage ? solver->GetError() : 0.) << ',' << t;
+        emit(x);
+        emit(v);
+        emit(a);
+        emit(lambda);
+        for (const auto& link : sys.GetLinks())
+            std::cout << ',' << link->GetReaction2().force.x();
+        std::cout << '\n';
+    }
+}
+
+int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
+    if (argc > 1 && std::string(argv[1]) == "--projected") {
+        for (int model : {0,1,2})
+            for (int method=0; method<6; ++method)
+                for (bool penalty : {false,true})
+                    projected(model,method,penalty);
+        return 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--solve") {
+        for (int model : {0,1})
+            for (int method=0; method<6; ++method)
+                solve(model,method);
+        return 0;
+    }
     for (int model : {0,1,2}) {
         ChSystemNSC sys;
         initialize(sys,model);
@@ -123,4 +306,10 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/distance.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/distance"
-OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$out/distance" > "$out/distance-constraints.csv"
+case ${3:-} in
+    "") file=distance-constraints ;;
+    --solve) file=distance-solve ;;
+    --projected) file=distance-projected ;;
+    *) exit 2 ;;
+esac
+OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$out/distance" "${3:-}" > "$out/$file.csv"

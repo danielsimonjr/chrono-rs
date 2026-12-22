@@ -4,6 +4,7 @@ use crate::math::Vec3;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+pub(crate) mod points;
 pub(crate) mod sparse;
 
 const MAX_OBJECT_DEPTH: usize = 16;

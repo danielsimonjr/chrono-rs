@@ -578,7 +578,22 @@ pub(super) fn detect(
     {
         return Err(Error::InvalidBody);
     }
-    sweep.order_manifolds(bodies, hits, &child_hits, previous, &active);
+    // Direct witnesses at the end of the list have implicit child ID 0.
+    // A sort can move an earlier compound witness into one of these slots.
+    if sweep.callbacks.is_some() && !child_hits.is_empty() {
+        child_hits.resize(hits.len(), 0);
+    }
+    sweep.order_manifolds(bodies, hits, &mut child_hits, previous, &active);
+    if sweep.callbacks.is_some() {
+        sweep.callbacks = Some(super::manifolds::collect(
+            sweep,
+            bodies,
+            hits,
+            &child_hits,
+            scalar_smc,
+            nsc && bullet,
+        ));
+    }
     // Retain separated anchors for the next collision pass. Filter only
     // after sorting so child IDs still line up with the manifold slots.
     if scalar_smc {
@@ -587,12 +602,14 @@ pub(super) fn detect(
     if nsc && bullet && hits.len() > 1 {
         // ChContactContainerNSC injects its three-row list first. Keep
         // the dispatcher's persistent slot order independent of material.
-        hits.sort_by_key(|hit| {
-            let resistance = bodies[hit.a].resistance.combine(bodies[hit.b].resistance);
-            resistance.rolling > 0. || resistance.spinning > 0.
-        });
+        hits.sort_by_key(|hit| resisted(bodies, hit));
     }
     Ok(active)
+}
+
+pub(super) fn resisted(bodies: &[Body], hit: &Hit) -> bool {
+    let resistance = bodies[hit.a].resistance.combine(bodies[hit.b].resistance);
+    resistance.rolling > 0. || resistance.spinning > 0.
 }
 
 #[cfg(test)]

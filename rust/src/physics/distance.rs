@@ -2,7 +2,7 @@
 //! in world axes, angular columns are in the body's principal axes.
 use super::{Error, System};
 use crate::{
-    joints::{Joint, Mode},
+    joints::{DistanceSample, Joint, Mode},
     math::{Frame, Quat, Vec3},
 };
 
@@ -17,6 +17,15 @@ pub struct DistanceRow {
 }
 
 impl DistanceRow {
+    pub(super) fn scaled_gap(&self, scale: f64, clamp: Option<f64>) -> f64 {
+        let term = scale * self.gap;
+        match clamp {
+            Some(cap) if self.mode == Mode::Rod => term.clamp(-cap, cap),
+            Some(cap) => term.max(-cap),
+            None => term,
+        }
+    }
+
     fn product(&self, v: &[f64]) -> f64 {
         self.jacobian.iter().map(|&(j, a)| v[j] * a).sum()
     }
@@ -144,17 +153,7 @@ impl System {
             return Err(Error::ConstraintFailure);
         }
         let rows = self.load_constraint_jacobians()?;
-        accumulate(
-            qc,
-            rows.iter().map(|row| {
-                let term = scale * row.gap;
-                match clamp {
-                    Some(cap) if row.mode == Mode::Rod => term.clamp(-cap, cap),
-                    Some(cap) => term.max(-cap),
-                    None => term,
-                }
-            }),
-        )
+        accumulate(qc, rows.iter().map(|row| row.scaled_gap(scale, clamp)))
     }
 
     /// The partial time derivative is zero for fixed-length rods and limits.
@@ -197,6 +196,40 @@ impl System {
         Ok(())
     }
 
+    /// Return multipliers in joint order. Reactions start at zero and are
+    /// not persisted by rigid-body checkpoints.
+    pub fn state_gather_reactions(&self) -> Result<Vec<f64>, Error> {
+        Ok(self
+            .load_constraint_jacobians()?
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let tension = self.distance_reaction(i).unwrap_or(0.);
+                if row.mode == Mode::MaxDistance {
+                    tension
+                } else {
+                    -tension
+                }
+            })
+            .collect())
+    }
+
+    /// ChLinkDistance stores the force on body B along B-to-A. Its sign
+    /// relative to L is reversed for rods and minimum-distance limits.
+    pub fn state_scatter_reactions(&mut self, lambda: &[f64]) -> Result<(), Error> {
+        self.validate_qc(lambda, 1.)?;
+        let rows = self.load_constraint_jacobians()?;
+        let mut next = Vec::with_capacity(lambda.len());
+        for (i, (&l, row)) in lambda.iter().zip(rows).enumerate() {
+            let tension = if row.mode == Mode::MaxDistance { l } else { -l };
+            let sample = DistanceSample::new(self.joints[i], &self.bodies, tension);
+            sample.loads().ok_or(Error::ConstraintFailure)?;
+            next.push((i, sample));
+        }
+        self.distance_reactions = next;
+        Ok(())
+    }
+
     /// Add c*d(Cq*v)/dt along constant generalized speeds. Perturbing a
     /// copy of x leaves the system and its speed or contact history intact.
     pub fn load_constraint_bias(
@@ -206,6 +239,24 @@ impl System {
         interval: f64,
         look_ahead: bool,
     ) -> Result<(), Error> {
+        let state = self.state_gather()?;
+        self.distance_bias_at(
+            qc,
+            scale,
+            interval,
+            look_ahead,
+            (&state.x, &state.v, state.time),
+        )
+    }
+
+    pub(super) fn distance_bias_at(
+        &self,
+        qc: &mut [f64],
+        scale: f64,
+        interval: f64,
+        look_ahead: bool,
+        (x, v, time): (&[f64], &[f64], f64),
+    ) -> Result<(), Error> {
         self.validate_qc(qc, scale)?;
         if !interval.is_finite() {
             return Err(Error::ConstraintFailure);
@@ -213,18 +264,16 @@ impl System {
         if qc.is_empty() {
             return Ok(());
         }
-        let state = self.state_gather()?;
         let layout = self.state_layout()?;
         let h = if interval > 0. { interval } else { 1e-6 };
-        let delta = (state.time + h.max(1e-12 * state.time.abs())) - state.time;
+        let delta = (time + h.max(1e-12 * time.abs())) - time;
         if !delta.is_finite() || delta <= 0. {
             return Err(Error::ConstraintFailure);
         }
         let residual = |k: f64| -> Result<Vec<f64>, Error> {
-            let v = &state.v;
             let step = v.iter().map(|w| w * (k * delta)).collect::<Vec<_>>();
             let pos = layout
-                .increment(&state.x, &step)
+                .increment(x, &step)
                 .map_err(|_| Error::ConstraintFailure)?;
             Ok(self
                 .distance_rows_at(&pos)?
