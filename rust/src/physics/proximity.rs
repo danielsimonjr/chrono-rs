@@ -9,8 +9,8 @@ pub type AddProximityCallback = std::sync::Arc<dyn Fn(usize, usize) + Send + Syn
 #[derive(Clone, Debug, Default)]
 pub(super) struct Proximities {
     pub(super) tree: Option<MeshTree>,
-    moving: Vec<(usize, usize)>,
-    pairs: Vec<(usize, usize)>,
+    pub(super) moving: Vec<(usize, usize)>,
+    pub(super) pairs: Vec<(usize, usize)>,
 }
 
 impl Proximities {
@@ -63,7 +63,7 @@ impl System {
     /// Advance an independent reporting tree once using current body poses
     /// and family filters. Call once per desired sample. This observes the
     /// same expanded bounds and staggered removal as the scalar broadphase.
-    /// Errors preserve the last report. Checkpoint restore starts fresh.
+    /// Errors preserve the last report. A checkpoint keeps the report and its tree, with the pending filter edits.
     pub fn update_proximities(&mut self) -> Result<&[(usize, usize)], Error> {
         let next = self.proximity.next(&self.bodies, self.nsc().is_some())?;
         self.proximity = next;

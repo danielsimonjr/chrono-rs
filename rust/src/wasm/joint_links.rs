@@ -3,7 +3,10 @@
 //! leaves the world unchanged on failure. Laws use the motion-law encoding
 //! of the motor exports: kind 0 constant, 1 ramp, 2 sine, then four values.
 
-use super::{geometry::index, Joint, Vec3, WORLD};
+use super::{
+    geometry::{index, DATA},
+    Joint, Vec3, WORLD,
+};
 use crate::{
     joints::{sequence_from_code, LineSegment},
     math::{Frame, Quat},
@@ -181,6 +184,133 @@ pub extern "C" fn pulley_joint(
         };
         world.joints.push(joint);
         true
+    })
+}
+
+/// ChLinkMotorRotationSpeed between `rotor` and `stator` at the world frame (position, then the unit quaternion w, x, y,
+/// z, Z along the motor axis), with the speed in rad/s and `SetAngleOffset` in radians.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn rotation_speed_joint(
+    rotor: usize,
+    stator: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    w: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+    offset: f64,
+) -> bool {
+    let frame = Frame::new(Vec3::new(x, y, z), Quat::new(w, qx, qy, qz));
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) =
+            Joint::rotation_speed(rotor, stator, frame, speed, offset, world.bodies())
+        else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
+/// Set the speed of a ChLinkMotorRotationSpeed in rad/s. False, changing nothing, for another joint or a non-finite
+/// speed.
+#[no_mangle]
+pub extern "C" fn set_rotation_speed(id: usize, speed: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        world
+            .joints
+            .get_mut(id)
+            .is_some_and(|j| j.set_rotation_speed(speed))
+    })
+}
+
+/// `GetMotorAngleDt` of a ChLinkMotorRotationSpeed in rad/s, or NaN for another joint.
+#[no_mangle]
+pub extern "C" fn rotation_speed_rate(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        (world.joints.get(id))
+            .and_then(|j| j.rotation_speed_rate(world.bodies()))
+            .unwrap_or(f64::NAN)
+    })
+}
+
+/// ChLinkLockGear. Shaft A is the world pose (position, then the unit quaternion w, x, y, z, Z along the shaft) on body
+/// A, shaft B likewise on body B. `flags`: 1 epicyclic, 2 enforce the phase, 4 set the phase at the first update.
+/// Angles in radians.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn lock_gear_joint(
+    a: usize,
+    b: usize,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    aw: f64,
+    aqx: f64,
+    aqy: f64,
+    aqz: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+    bw: f64,
+    bqx: f64,
+    bqy: f64,
+    bqz: f64,
+    ratio: f64,
+    pressure_angle: f64,
+    helix_angle: f64,
+    phase: f64,
+    flags: u32,
+) -> bool {
+    if flags > 7 {
+        return false;
+    }
+    let spec = crate::joints::GearSpec {
+        ratio,
+        pressure_angle,
+        helix_angle,
+        epicyclic: flags & 1 != 0,
+        enforce_phase: flags & 2 != 0,
+        phase,
+        automatic_phase: flags & 4 != 0,
+    };
+    let shaft_a = Frame::new(Vec3::new(ax, ay, az), Quat::new(aw, aqx, aqy, aqz));
+    let shaft_b = Frame::new(Vec3::new(bx, by, bz), Quat::new(bw, bqx, bqy, bqz));
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) = Joint::lock_gear(a, b, shaft_a, shaft_b, spec, world.bodies()) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
+/// The last update of a ChLinkLockGear: rotations a1, a2, radii r1, r2, world positions of markers 1 and 2, the world X
+/// axis of marker 2, shaft 1 in the axes of A and the phase (17 values), or 0 for another joint.
+#[no_mangle]
+pub extern "C" fn gear_report(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(r) = world
+            .joints
+            .get(id)
+            .and_then(|j| j.gear_report(world.bodies()))
+        else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(r.rotations);
+            data.extend(r.radii);
+            for v in [r.markers[0], r.markers[1], r.axis, r.shaft_a] {
+                data.extend([v.x, v.y, v.z]);
+            }
+            data.push(r.phase);
+            data.len()
+        })
     })
 }
 

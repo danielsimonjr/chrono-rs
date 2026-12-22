@@ -142,10 +142,17 @@ pub extern "C" fn adaptive_speed_advance(
 
 /// Make a ChDataDriver from the text in INPUT (`entries` false) or from the
 /// rows of time, steering, throttle, braking and clutch in DATA. `sorted`
-/// keeps the given order, as the C++ default does. Returns the entry count,
-/// or 0 with the previous driver kept. At most [MAX_DATA_ENTRIES] entries.
+/// keeps the given order, as the C++ default does. `compiled_quirks` reads
+/// text as Chrono on Linux does (see [DataDriver::parse_with]). Returns the
+/// entry count, or 0 with the previous driver kept. At most
+/// [MAX_DATA_ENTRIES] entries.
 #[no_mangle]
-pub extern "C" fn data_driver_init(entries: bool, automatic: bool, sorted: bool) -> usize {
+pub extern "C" fn data_driver_init(
+    entries: bool,
+    automatic: bool,
+    sorted: bool,
+    compiled_quirks: bool,
+) -> usize {
     let driver = if entries {
         DATA.with_borrow(|v| {
             let (rows, rest) = v.as_chunks::<5>();
@@ -167,7 +174,8 @@ pub extern "C" fn data_driver_init(entries: bool, automatic: bool, sorted: bool)
         })
     } else {
         INPUT.with_borrow(|bytes| {
-            DataDriver::parse(std::str::from_utf8(bytes).ok()?, automatic, sorted)
+            let text = std::str::from_utf8(bytes).ok()?;
+            DataDriver::parse_with(text, automatic, sorted, compiled_quirks)
         })
     };
     let Some(driver) = driver else { return 0 };

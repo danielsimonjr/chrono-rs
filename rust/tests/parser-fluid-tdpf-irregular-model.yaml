@@ -1,0 +1,31 @@
+chrono-version: 11.0
+model:
+  name: Irregular sea
+  angle_degrees: false
+  data_path:
+    type: RELATIVE
+    root: "../.."
+  h5_file: fsi-tdpf/oswec/oswec.h5
+  h5_reference_points:
+    - [0, 0, -3.9]
+    - [1.5, -2, 0.25]
+  waves:
+    type: Irregular
+    height: 2.5
+    period: 8
+    spectrum: pierson_moskowitz
+    gamma: 2.0
+    direction: 0.5
+    spreading:
+      type: cos2s
+      s: 8
+    frequency_min: 0.05
+    frequency_max: 0.5
+    nfrequencies: 100
+    discretization:
+      n_omega: 256
+      n_theta: 16
+    seed: 7
+    eta_file: waves/eta.csv
+    depth: 50
+    ramp_duration: 20

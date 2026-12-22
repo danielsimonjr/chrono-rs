@@ -16,7 +16,9 @@
 //! its initial 1.225 kg/m^3 while temperature and pressure change.
 //! `SetGroundAirDensity` ignores its argument and assigns `rho0 = rho`.
 //! Here the density is also constant, as compiled, and `set_ground_air_density`
-//! stores its argument as documented. Units are SI. Propeller speeds are in rad/s
+//! stores its argument as documented. The C++ never attaches the drag force to
+//! the chassis (`Copter.h:258-261`), so its drag is computed and does not act;
+//! here it acts unless `set_compiled_quirks(true)`. Units are SI. Propeller speeds are in rad/s
 //! in the motors and in rev/s in the thrust law.
 //!
 //! The C++ propeller motor is a `ChLinkMotorRotationSpeed`: six mate rows and
@@ -24,14 +26,9 @@
 //! is the motor angle, integrated as `aux_dt += h * speed` each step. The rz
 //! row holds the propeller at that angle (residual `C / h`, rate term
 //! `-speed / 2` on the half-angle quaternion component), so angle drift is
-//! corrected. Here the motor is a revolute joint and a velocity-only drive
-//! row, which enforces the speed but keeps no angle, so the stepped motion
-//! departs from the C++ once the propeller angle drifts. Matching it needs a
-//! rotation drive with that angle state, the rotational analog of
-//! `Drive::linear_tracked`.
+//! corrected. Here the motor is the same joint, `Joint::rotation_speed`.
 
 use crate::{
-    drive::Drive,
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
     physics::{Body, Nsc, System},
@@ -151,6 +148,7 @@ pub struct Copter {
     h0: f64,
     cd: f64,
     surface: f64,
+    compiled_quirks: bool,
 }
 
 impl Copter {
@@ -206,11 +204,11 @@ impl Copter {
             }
             let frame = Frame::new(at, rotation);
             let bodies = system.bodies();
-            let (prop_id, axis) = (i + 1, rotation.rotate(Vec3::Z));
-            joints.push(Joint::lock_revolute(prop_id, 0, frame, bodies).ok_or(CopterError::Spec)?);
-            let drive =
-                Drive::rotation(0, prop_id, axis, 0., None, bodies).ok_or(CopterError::Spec)?;
-            joints.push(Joint::Drive(drive));
+            let prop_id = i + 1;
+            joints.push(
+                Joint::rotation_speed(prop_id, 0, frame, 0., 0., bodies)
+                    .ok_or(CopterError::Spec)?,
+            );
             motors.push(joints.len() - 1);
             rotations.push(rotation);
         }
@@ -237,6 +235,7 @@ impl Copter {
             temp: 298.,
             temp0: 298.,
             h0,
+            compiled_quirks: false,
             cd: 0.,
             surface: 0.,
             spec,
@@ -321,8 +320,8 @@ impl Copter {
             let base = if incremental { self.fraction[i] } else { 0. };
             self.fraction[i] = (base + input).clamp(-1., 1.);
             let speed = self.fraction[i] * rps_max * TAU;
-            if let Some(Joint::Drive(drive)) = self.system.joints.get_mut(self.motors[i]) {
-                drive.set_speed(speed);
+            if let Some(motor) = self.system.joints.get_mut(self.motors[i]) {
+                motor.set_rotation_speed(speed);
             }
         }
         Ok(())
@@ -342,9 +341,10 @@ impl Copter {
 
     /// Measured speed of motor `i` in rad/s, as `GetMotorAngleDt`.
     pub fn motor_speed(&self, i: usize) -> Option<f64> {
-        let (chassis, prop) = (self.system.body(0)?, self.system.body(i + 1)?);
-        let axis = (prop.orientation * self.initial_rotation(i)?).rotate(Vec3::Z);
-        Some((prop.angular_velocity - chassis.angular_velocity).dot(axis))
+        self.system
+            .joints
+            .get(*self.motors.get(i)?)?
+            .rotation_speed_rate(self.system.bodies())
     }
 
     /// Thrust magnitudes in N, back torque magnitudes in N m and the drag
@@ -418,7 +418,7 @@ impl Copter {
                 prop.apply_torque(torque);
             }
         }
-        if let Some(chassis) = self.system.body_mut(0) {
+        if let Some(chassis) = self.system.body_mut(0).filter(|_| !self.compiled_quirks) {
             chassis.apply_force(self.baked_drag);
         }
         self.system.step(dt).map_err(|_| CopterError::Step)?;
@@ -436,6 +436,13 @@ impl Copter {
         }
         self.baked_drag = self.drag_direction * self.drag;
         Ok(())
+    }
+
+    /// With `true`, the drag acts as compiled: never. `Copter.h:258-261` builds the `ChForce` of the linear drag and
+    /// `Update` sets its magnitude and direction, but nothing calls `chassis->AddForce(lin_drag)`, so the force is
+    /// reported and not applied. The default `false` applies it to the chassis, as `SetLinearDragCoeff` documents.
+    pub fn set_compiled_quirks(&mut self, compiled: bool) {
+        self.compiled_quirks = compiled;
     }
 
     /// Simulation time in seconds.

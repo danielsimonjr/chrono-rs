@@ -4,8 +4,14 @@
 //! tables, and rendered as descriptions in the JSON schema of the matching
 //! template: the tires `FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`,
 //! `Pac02Tire` and `RigidTire` (`models-tires.sh`), and `EngineSimpleMap` and
-//! `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`), and `RigidChassis`,
-//! `Wheel` and `BrakeSimple` (`models-parts.sh`). The descriptions
+//! `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`), `RigidChassis`,
+//! `Wheel` and `BrakeSimple` (`models-parts.sh`), the drivelines
+//! `ShaftsDriveline2WD`, `ShaftsDriveline4WD` and `SimpleDriveline`
+//! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
+//! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
+//! (`models-wishbones.sh`), the `MultiLink` suspension
+//! (`models-multilink.sh`) and the `LeafspringAxle` of the CityBus rear
+//! (`models-leafsprings.sh`). The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; engine and
@@ -21,17 +27,31 @@
 //! The descriptions leave out what the C++ classes also hold: the chassis
 //! contact shapes and their material, the `use_mesh` option of the rigid tires,
 //! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
-//! and the visualization meshes. Suspensions, steering and drivelines have no
-//! description; the files of `data/vehicle` give them.
+//! and the visualization meshes. `HMMWV_PitmanArmShafts` has no JSON template:
+//! its description is the `PitmanArm` of its arm and link, with the arm limit
+//! (the steering wheel limit over the column gear ratio); the column is
+//! [crate::hmmwv::pitman_arm_shafts], which reads its arm from this table.
+//! Three suspension force laws have no key of the C++ JSON template and take
+//! port keys of [crate::tsda]: the linear stops of `Sedan_DoubleWishbone`
+//! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle`,
+//! which ends at 12500 N for 0.05 m, as "Bump Stop Curve Data" and "Rebound
+//! Stop Curve Data"; `HMMWV_ShockForce` (other damping rates outside 12.76 to
+//! 16.48 in) as its six constructor arguments. The C++ template ignores the
+//! stop tables and applies its default curve.
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object.
-const TABLES: [&str; 3] = [
+const TABLES: [&str; 8] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
+    include_str!("vehicle_models/drivelines.tsv"),
+    include_str!("vehicle_models/steering.tsv"),
+    include_str!("vehicle_models/wishbones.tsv"),
+    include_str!("vehicle_models/multilink.tsv"),
+    include_str!("vehicle_models/leafsprings.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -188,7 +208,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 28);
+        assert_eq!(names.len(), 44);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

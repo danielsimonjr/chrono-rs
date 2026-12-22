@@ -1,0 +1,28 @@
+citybus	CityBus_LeafspringAxle	Name	s	CityBus_LeafspringAxle
+citybus	CityBus_LeafspringAxle	Type	s	Suspension
+citybus	CityBus_LeafspringAxle	Template	s	LeafspringAxle
+citybus	CityBus_LeafspringAxle	Camber Angle (deg)	n	0
+citybus	CityBus_LeafspringAxle	Toe Angle (deg)	n	0
+citybus	CityBus_LeafspringAxle	Spindle|Mass	n	60.290499999999994
+citybus	CityBus_LeafspringAxle	Spindle|COM	v	0,0.93985999999999992,0
+citybus	CityBus_LeafspringAxle	Spindle|Inertia	v	0.27007519999999996,0.48229119999999998,0.27007519999999996
+citybus	CityBus_LeafspringAxle	Spindle|Radius	n	0.10000000000000001
+citybus	CityBus_LeafspringAxle	Spindle|Width	n	0.059999999999999998
+citybus	CityBus_LeafspringAxle	Axle Tube|Mass	n	508.39999999999998
+citybus	CityBus_LeafspringAxle	Axle Tube|COM	v	0,0,0
+citybus	CityBus_LeafspringAxle	Axle Tube|Inertia	v	145.69759999999999,0.50839999999999996,145.69759999999999
+citybus	CityBus_LeafspringAxle	Axle Tube|Radius	n	0.047600000000000003
+citybus	CityBus_LeafspringAxle	Spring|Location Chassis	v	0,0.51419999999999999,0.34760000000000002
+citybus	CityBus_LeafspringAxle	Spring|Location Axle	v	0,0.51419999999999999,0.047600000000000003
+citybus	CityBus_LeafspringAxle	Spring|Free Length	n	0.4621225507207084
+citybus	CityBus_LeafspringAxle	Spring|Spring Coefficient	n	710402.01005025127
+citybus	CityBus_LeafspringAxle	Spring|Minimum Length	n	0.30000000000000004
+citybus	CityBus_LeafspringAxle	Spring|Maximum Length	n	0.5
+citybus	CityBus_LeafspringAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+citybus	CityBus_LeafspringAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+citybus	CityBus_LeafspringAxle	Shock|Location Chassis	v	-0.36480000000000001,0.41930000000000001,0.32979999999999998
+citybus	CityBus_LeafspringAxle	Shock|Location Axle	v	-0.125,0.441,-0.050700000000000002
+citybus	CityBus_LeafspringAxle	Shock|Damping Coefficient	n	76070.351758793971
+citybus	CityBus_LeafspringAxle	Shock|Degressivity Compression	n	3
+citybus	CityBus_LeafspringAxle	Shock|Degressivity Expansion	n	1
+citybus	CityBus_LeafspringAxle	Axle|Inertia	n	2.6240000000000001
