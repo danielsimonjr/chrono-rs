@@ -34,7 +34,7 @@ const SOURCE: &str = include_str!("../shaders/dem.wgsl");
 /// their f64 inputs. Prescribed boundaries move in f64 and round to f32 once
 /// per step. Time is an f64 sum.
 ///
-/// Each step bins the grains in a hash grid with cells of one diameter, so
+/// Each step bins the grains in a hash grid with cells slightly wider than one diameter, so
 /// the work grows linearly with the number of grains. A grain can touch at
 /// most [MAX_PARTNERS](chrono_rs::dem::device::MAX_PARTNERS) others; a step
 /// with more fails without a change.

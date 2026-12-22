@@ -61,6 +61,7 @@ struct Parameters {
     meshCount: f32,
     faceCount: f32,
     meshRolling: f32,
+    cell: f32, // edge of a broadphase cell, slightly above one diameter
     meshes: array<Mesh, 64>,
 }
 
@@ -84,8 +85,9 @@ fn tableSize() -> u32 {
 }
 
 fn cellOf(x: vec3<f32>) -> vec3<i32> {
-    // The margin keeps two touching grains in adjacent cells despite rounding.
-    return vec3<i32>(floor((x - params.lower) / (2.002 * params.radius)));
+    // The host sizes the cell so that rounding never puts two touching
+    // grains two cells apart.
+    return vec3<i32>(floor((x - params.lower) / params.cell));
 }
 
 fn bucket(cell: vec3<i32>) -> u32 {
@@ -176,17 +178,20 @@ fn finite(v: vec3<f32>) -> bool {
     return all((bitcast<vec3<u32>>(v) & exponent) != exponent);
 }
 
-fn reject(i: u32) {
-    // The host checks position.w before committing any particle state.
+// The host checks position.w before committing any particle state: 1 for an
+// invalid value, 2 for a grain with too many partners. Later steps keep it.
+fn fail(i: u32, code: f32) {
     var failed: Particle;
-    failed.position.w = 1.0;
+    failed.position.w = code;
     outputParticles[i] = failed;
 }
 
+fn reject(i: u32) {
+    fail(i, 1.0);
+}
+
 fn rejectCrowded(i: u32) {
-    var failed: Particle;
-    failed.position.w = 2.0;
-    outputParticles[i] = failed;
+    fail(i, 2.0);
 }
 
 struct Contact {
@@ -514,7 +519,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let diameter = 2.0 * params.radius;
     let span = params.upper - params.lower;
     let positive = vec3<f32>(diameter, params.mass, params.stiffness);
-    if (!finite(x) || !finite(v) || !finite(spin) || particles[i].position.w != 0.0 ||
+    if (particles[i].position.w != 0.0) {
+        fail(i, particles[i].position.w);
+        return;
+    }
+    if (!finite(x) || !finite(v) || !finite(spin) ||
         !finite(positive) || any(positive <= vec3<f32>(0.0)) ||
         !finite(vec3<f32>(params.damping, params.dt, 0.0)) ||
         params.damping < 0.0 || params.dt <= 0.0 || !finite(params.gravity) ||

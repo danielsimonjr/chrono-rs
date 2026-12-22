@@ -453,6 +453,8 @@ fn a_far_box_keeps_the_resolution_of_its_size() {
     }
 }
 
+// Print the time per step. Every grain of the lattice keeps its six
+// neighbors, which the partner counts confirm.
 #[test]
 fn large_packings_scale_linearly() {
     let Some(gpu) = common::gpu() else { return };
@@ -460,14 +462,59 @@ fn large_packings_scale_linearly() {
         let mut grains = Dem::new(&gpu, lattice(side, 0.245)).unwrap();
         grains.run(1. / 4096., 1).unwrap();
         let start = std::time::Instant::now();
-        grains.run(1. / 4096., 64).unwrap();
-        let per_step = start.elapsed().as_secs_f64() / 64.;
+        grains.run(1. / 4096., 16).unwrap();
+        let per_step = start.elapsed().as_secs_f64() / 16.;
         println!(
             "{} grains: {:.3} ms per step",
             side * side * side,
             1e3 * per_step
         );
+        let contacts = grains.state().unwrap().contact_count();
+        assert_eq!(contacts, 3 * (side - 1) * side * side);
     }
+}
+
+// Grain 1 keeps a loaded spring with grain 2 while grain 0 arrives, touches
+// and leaves. The new partner takes the first slot of grain 1, so the spring
+// with grain 2 moves to the second slot and back, and must follow its
+// partner index.
+#[test]
+fn springs_follow_their_partner_when_slots_shift() {
+    let Some(gpu) = common::gpu() else { return };
+    let (min, max) = (v(-2., -2., 0.), v(2., 2., 3.));
+    let mut cpu = chrono_rs::dem::Dem::new(RADIUS, 0.5, 2000., 4., Vec3::ZERO, min, max).unwrap();
+    for (position, velocity) in [
+        (v(-0.31, 0., 1.), v(2., 0.01, 0.)),
+        (v(0., 0., 1.), v(0., -0.05, 0.)),
+        (v(0.24, 0., 1.), v(0., 0.05, 0.)),
+    ] {
+        cpu.add_particle(position, velocity).unwrap();
+    }
+    let friction = Friction {
+        coefficient: 0.5,
+        stiffness: 1000.,
+        damping: 2.,
+    };
+    assert!(cpu.set_multi_step_friction(friction));
+    let mut probe = cpu.clone();
+    let mut touched = false;
+    for _ in 0..96 {
+        probe.step(1. / 1024.).unwrap();
+        touched |= probe.contact_count() == 2;
+    }
+    assert!(
+        touched && probe.contact_count() == 1,
+        "grain 0 must arrive and leave"
+    );
+    let scene = Scene {
+        name: "partners",
+        cpu,
+        dt: 1. / 1024.,
+        batches: &[1, 31, 32, 32],
+        state: 1e-5,
+        load: 1e-4,
+    };
+    compare(&gpu, scene, 0);
 }
 
 // The unit tests of chrono_rs::dem::device cover each rejected value.
@@ -486,6 +533,8 @@ fn unusable_scenes_and_steps_are_rejected() {
     }
     let before = crowd.particles().to_vec();
     let mut crowd = Dem::new(&gpu, crowd).unwrap();
+    // Later steps of a batch keep the reason of the failure.
+    assert!(matches!(crowd.run(DT, 3), Err(Error::TooLarge(_))));
     assert!(matches!(crowd.run(DT, 1), Err(Error::TooLarge(_))));
     assert_eq!(crowd.particles(), &before[..]);
     // Without a history, the wall reactions exceed a storage binding.

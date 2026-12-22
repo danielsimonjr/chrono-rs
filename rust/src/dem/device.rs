@@ -629,6 +629,7 @@ impl Dem {
         data[MESH_COUNTS] = self.meshes.len() as f32;
         data[MESH_COUNTS + 1] = faces as f32;
         data[MESH_COUNTS + 2] = mesh_rolling;
+        data[MESH_COUNTS + 3] = cell(radius, low, high).ok_or(DeviceError::Range("box"))?;
         Ok(data)
     }
 
@@ -714,6 +715,28 @@ impl Dem {
             mass,
         ])
     }
+}
+
+// Edge of a broadphase cell. Two touching grains differ by less than one
+// diameter d along each axis. The cell index floor((x - lower) / h) of an
+// index near n carries an error of about 3 f32 ulp of n from the subtraction
+// and the division (WGSL allows 2.5 ulp for a division), so the difference of
+// two indices errs by up to x = 6 n 2^-23. With h = d (1 + m), touching grains
+// differ by less than 1 / (1 + m) cells, and stay in adjacent cells while
+// 1 / (1 + m) + x <= 1, that is m >= x / (1 - x). The margin doubles that
+// bound and has a floor of 1e-3. Boxes wider than 2^19 diameters are rejected:
+// there x = 0.375 and the cell already spans 2.2 diameters.
+fn cell(radius: f32, low: [f32; 3], high: [f32; 3]) -> Option<f32> {
+    let diameter = 2. * radius as f64;
+    let span = (0..3)
+        .map(|k| high[k] as f64 - low[k] as f64)
+        .fold(0., f64::max);
+    let cells = span / diameter;
+    if cells.is_nan() || cells > (1 << 19) as f64 {
+        return None;
+    }
+    let x = 6. * cells / (1 << 23) as f64;
+    positive(diameter * (1. + (2. * x / (1. - x)).max(1e-3)))
 }
 
 fn narrow(value: f64) -> Option<f32> {
@@ -889,6 +912,19 @@ mod tests {
         let again = Batch::new(&d, 0.25, 2).unwrap();
         assert_eq!(again.state, readback[..again.state.len()]);
         assert!((d.previous[0].linear - before.previous[0].linear).norm() < 1e-4);
+    }
+
+    #[test]
+    fn broadphase_cells_grow_with_the_box_and_have_a_limit() {
+        let low = [0f32; 3];
+        let size = |span: f32| cell(0.5, low, [span, 1., 1.]);
+        assert_eq!(size(10.), Some((1. + 1e-3) as f32));
+        // At 2^19 diameters the margin is 1.2 diameters.
+        let wide = size((1 << 19) as f32).unwrap();
+        assert!((wide - 2.2).abs() < 1e-6, "{wide}");
+        assert!(size(10.).unwrap() < size(1e5).unwrap());
+        assert_eq!(size((1 << 19) as f32 + 64.), None);
+        assert_eq!(size(f32::INFINITY), None);
     }
 
     #[test]

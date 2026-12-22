@@ -6212,8 +6212,9 @@ recording](gpu/tests/dem-browser.csv) from the same NVIDIA GPU differed by at
 most 7.5 × 10⁻⁹ in motion and 1.2 × 10⁻⁷ in loads. There is no comparison with
 the CUDA solvers.
 
-The granular kernel bins grains in a hash grid with cells of 1.001
-diameters and keeps one shear spring per partner, up to the twelve of
+The granular kernel bins grains in a hash grid with cells of at least 1.001
+diameters, widened with the box so that f32 rounding of the cell index
+cannot separate touching grains; boxes wider than 2¹⁹ diameters fail. It keeps one shear spring per partner, up to the twelve of
 `MAX_SPHERES_TOUCHED_BY_SPHERE`. A thirteenth partner fails the step, where
 CUDA aborts. On Mesa llvmpipe (LLVM 20.1.2, four threads) a step took 1.8 ms
 for 4,096 grains and 14.3 ms for 32,768. A packed lattice of 4,096 grains with
