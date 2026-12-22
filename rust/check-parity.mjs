@@ -130,6 +130,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (fields[0] === "1" && fields[3] === "8" && x === "-nan")), "Invalid dynamic sensor row");
             continue;
         }
+        if (name === "sensor-save") {
+            // Case, file name, size and the bytes of the file in hexadecimal.
+            const [id, file, size, bytes] = fields;
+            assert.ok(fields.length === 4 && /^\d$/.test(id) && /^[a-z_0-9]+\.(?:png|bin|csv)$/.test(file) &&
+                /^(?:[0-9a-f]{2})+$/.test(bytes) && bytes.length === 2 * Number(size), "Invalid saved file row");
+            continue;
+        }
         if (name.startsWith("optix-")) {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
@@ -566,6 +573,31 @@ for (const path of [
     "src/chrono_sensor/sensors/ChSensor.h",
     "src/chrono_sensor/filters/ChFilter.h",
     "src/chrono_sensor/filters/ChFilterAccess.h",
+    "src/chrono_sensor/filters/ChFilterSave.h",
+    "src/chrono_sensor/filters/ChFilterSavePtCloud.h",
+    "src/chrono_sensor/filters/ChFilterRadarSavePC.h",
+    "src/chrono_sensor/sensors/ChLidarSensor.h",
+    "src/chrono_sensor/sensors/ChRadarSensor.h",
+    "src/chrono_sensor/filters/ChFilterLidarNoise.h",
+    "src/chrono_sensor/filters/ChFilterLidarReduce.h",
+    "src/chrono_sensor/filters/ChFilterLidarIntensityClip.h",
+    "src/chrono_sensor/filters/ChFilterPCfromDepth.h",
+    "src/chrono_sensor/filters/ChFilterRadarProcess.h",
+    "src/chrono_sensor/filters/ChFilterRadarXYZReturn.h",
+    "src/chrono_sensor/sensors/ChCameraSensor.h",
+    "src/chrono_sensor/sensors/ChDepthCamera.h",
+    "src/chrono_sensor/sensors/ChNormalCamera.h",
+    "src/chrono_sensor/sensors/ChSegmentationCamera.h",
+    "src/chrono_sensor/sensors/ChPhysCameraSensor.h",
+    "src/chrono_sensor/filters/ChFilterCameraNoise.h",
+    "src/chrono_sensor/filters/ChFilterGrayscale.h",
+    "src/chrono_sensor/filters/ChFilterImageOps.h",
+    "src/chrono_sensor/filters/ChFilterCameraExposure.h",
+    "src/chrono_sensor/filters/ChFilterPhysCameraAggregator.h",
+    "src/chrono_sensor/filters/ChFilterPhysCameraDefocusBlur.h",
+    "src/chrono_sensor/filters/ChFilterPhysCameraExpsrToDV.h",
+    "src/chrono_sensor/filters/ChFilterPhysCameraNoise.h",
+    "src/chrono_sensor/filters/ChFilterPhysCameraVignetting.h",
     "src/chrono_sensor/sensors/ChNoiseModel.h",
     "src/chrono_sensor/sensors/ChGPSSensor.h",
     "src/chrono_sensor/sensors/ChIMUSensor.h",

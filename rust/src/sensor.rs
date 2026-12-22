@@ -7,6 +7,7 @@ pub mod dynamic;
 mod formulas;
 pub mod json;
 pub mod noise_model;
+pub mod save;
 
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;

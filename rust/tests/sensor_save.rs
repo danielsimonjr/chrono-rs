@@ -1,0 +1,100 @@
+//! Write the files of ChFilterSave, ChFilterSavePtCloud and
+//! ChFilterRadarSavePC from the generated buffers of sensor-save.sh and
+//! compare them byte for byte with the files of the compiled filters.
+use chrono_rs::sensor::save::{csv_rows, float_binary, frame_name, png, rgba16_binary};
+
+/// The byte pattern of the generator.
+pub fn pattern(width: usize, height: usize, channels: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(width * height * channels);
+    for y in 0..height {
+        for x in 0..width {
+            for c in 0..channels {
+                bytes.push(if (x / 16 + y / 10) % 3 == 0 {
+                    (200 + c) as u8
+                } else {
+                    ((x * 37 + y * 11 + c * 101 + (x / 8) * (y / 5) * 3) % 256) as u8
+                });
+            }
+        }
+    }
+    bytes
+}
+
+pub fn points() -> Vec<[f32; 4]> {
+    // The generator negates the integer index, so zero stays positive.
+    (0..6i16)
+        .map(|i| {
+            let f = f32::from(i);
+            [
+                f * 0.37 - 1.,
+                f * f * 1.5e-3,
+                f32::from(-i) * 123.456,
+                f / 7.,
+            ]
+        })
+        .collect()
+}
+
+pub fn radar() -> Vec<[f32; 8]> {
+    (0..3i16)
+        .map(|i| {
+            let f = f32::from(i);
+            [
+                f * 2.5,
+                f32::from(-i) * 1e-4,
+                1e7 * f,
+                0.5,
+                f32::from(-i) * 3.,
+                f / 3.,
+                12.75 * f,
+                f + 1.,
+            ]
+        })
+        .collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn save_filters_match_cpp() {
+    let rows: Vec<Vec<&str>> = include_str!("sensor-save.csv")
+        .lines()
+        .map(|l| l.split(',').collect())
+        .collect();
+    assert_eq!(rows.len(), 8);
+    let r8 = png(&pattern(37, 23, 1), 37, 23, 1, true).unwrap();
+    let words: Vec<u16> = pattern(5, 3, 8)
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| u16::from_le_bytes(b))
+        .collect();
+    let depths: Vec<f32> = pattern(7, 4, 4)
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| f32::from_le_bytes(b))
+        .collect();
+    let files = [
+        r8.clone(),
+        png(&pattern(150, 60, 4), 150, 60, 4, true).unwrap(),
+        png(&pattern(9, 7, 4), 9, 7, 4, true).unwrap(),
+        rgba16_binary(5, 3, &words).unwrap(),
+        float_binary(7, 4, &depths).unwrap(),
+        csv_rows(&points()).unwrap().into_bytes(),
+        csv_rows(&radar()).unwrap().into_bytes(),
+        r8,
+    ];
+    let names = ["png", "png", "png", "bin", "bin", "csv", "csv", "png"];
+    for row in &rows {
+        let case: usize = row[0].parse().unwrap();
+        let (file, extension) = (&files[case], names[case]);
+        let frame = u64::from(case == 7);
+        let prefix = if case == 6 { "radar_" } else { "" };
+        assert_eq!(row[1], frame_name(prefix, frame, extension), "case {case}");
+        assert_eq!(row[2].parse::<usize>().unwrap(), file.len(), "case {case}");
+        assert_eq!(row[3], hex(file), "case {case}");
+    }
+}

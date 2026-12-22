@@ -1,0 +1,86 @@
+name	line	rust	js	evidence
+using ChPhysCameraSensorBase = ChOptixSensor	45	missing: not needed	missing: not needed	missing: back-end alias of the OptiX base class. The Rust rays run on the CPU or as a WebGPU job selected at run time.
+using ChPhysCameraSensorBase = ChVulkanSensor	47	missing: not needed	missing: not needed	missing: back-end alias of the Vulkan base class. The Rust rays run on the CPU or as a WebGPU job selected at run time.
+using ChPhysCameraSensorBase = ChMetalSensor	49	missing: not needed	missing: not needed	missing: back-end alias of the Metal base class. The Rust rays run on the CPU or as a WebGPU job selected at run time.
+using ChPhysCameraSensorBase = ChSensor	51	missing: not needed	missing: not needed	missing: back-end alias of the plain base class. The Rust rays run on the CPU or as a WebGPU job selected at run time.
+class CH_SENSOR_API ChPhysCameraSensor	58	rust/src/rays/camera.rs ColorCamera + rust/src/image/physical.rs	raySensors colorCamera + createImageFilters defocus, vignette, expose, electronNoise, response	rust/tests/optix_camera.rs + rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — Sensor 7 of optix-camera.csv runs phys_cam_raygen.cu; the fourth channel holds the distance. Each filter is compared with its kernel. Rust does not compose the chain.
+ChPhysCameraSensor(	80	rust/src/rays/camera.rs ColorCamera::new	raySensors colorCamera	rust/tests/optix_camera.rs — Sensor 7 rendering. C++ derives hFOV = 2 atan(0.5 sensor_width / focal_length) (0.993 rad by default); Rust takes the field of view directly. Update rate and lag are not modelled.
+CameraLensModelType lens_model = CameraLensModelType::PINHOLE	86	rust/src/camera/lens.rs Lens::Pinhole	colorCamera lens "pinhole"	rust/tests/optix_camera.rs — Pinhole is also the JavaScript default. Pinhole and radial runs of the shaders match; the FOV lens of the shaders leaves the negative-x rays of the centre row straight, Rust bends them (the_fov_lens_is_symmetric_unlike_the_shaders in rust/tests/optix_sensors.rs).
+unsigned int supersample_factor = 1	87	rust/src/rays/camera.rs ColorCamera::factor	colorCamera factor	rust/tests/optix_camera.rs + rust/tests/ray_camera.mjs — factor squared samples per pixel, compared with the shaders. ColorCamera::new and JavaScript start at 1 like C++.
+bool use_diffuse_reflect = false	88	rust/src/rays/camera.rs ColorCamera::indirect	colorCamera indirect	rust/tests/optix_camera.rs + rust/tests/ray_camera.mjs — Runs with and without diffuse bounces match the shaders. Default false in Rust, JavaScript and C++.
+bool use_denoiser = false	89	missing: no denoiser; ColorPixel carries the albedo and normal inputs	missing: no denoiser	missing: no OptiX denoiser. rust/tests/optix_camera.rs compares the albedo and normal buffers only.
+bool use_defocus_blur = false	90	missing: no switch; the caller applies rust/src/image/physical.rs Defocus::apply	missing: call defocus	missing: the filter chain is not composed; each filter is a separate function.
+bool use_vignetting = false	91	missing: no switch; the caller applies rust/src/image/physical.rs vignette	missing: call vignette	missing: the filter chain is not composed; each filter is a separate function.
+bool use_aggregator = false	92	missing: no switch; the caller applies rust/src/image/physical.rs Exposure::apply	missing: call expose	missing: the filter chain is not composed; each filter is a separate function.
+bool use_noise = false	93	missing: no switch; the caller applies rust/src/image/physical.rs Electrons::apply	missing: call electronNoise	missing: the filter chain is not composed; each filter is a separate function.
+bool use_expsr_to_dv = false	94	missing: no switch; the caller applies rust/src/image/physical.rs Response::apply	missing: call response	missing: the filter chain is not composed; each filter is a separate function.
+Integrator integrator = Integrator::LEGACY	95	rust/src/rays/camera.rs Integrator (ColorCamera::integrator)	colorCamera integrator "legacy" or "path"	rust/tests/optix_camera.rs + rust/tests/ray_camera.mjs — Legacy and path runs match. VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT have no Rust variant.
+float gamma = 1.0f	96	rust/src/rays/camera.rs ColorCamera::gamma	colorCamera gamma = 1	rust/tests/optix_camera.rs — Default 1 matches this camera. Sensor 7 runs are compared with the shader.
+bool use_fog = false	97	rust/src/rays/camera.rs ColorCamera::fog	colorCamera fog = false	rust/tests/optix_camera.rs — phys_cam_raygen.cu sets use_fog true and ignores the option; the test forces fog for sensor 7. The Rust and JavaScript default false therefore differs from the C++ image.
+bool use_motion_blur = false	98	rust/src/rays/scene.rs Shot	raySensors advance({ exposure: true })	rust/tests/optix_camera.rs — Start and end poses with a time per sample are compared. C++ uses the exposure time 0.512 s as collection window when motion blur is on; Rust takes the window from the caller.
+~ChPhysCameraSensor()	102	missing: not needed	missing: not needed	missing: destructor; the Rust values are plain data dropped automatically.
+void SetRadialLensParameters(ChVector3f params)	108	rust/src/camera/lens.rs Lens::Radial	colorCamera lens "radial", radial [k1, k2, k3]	rust/tests/optix_camera.rs — Radial runs with k = (0.08, -0.02, 0.004) match camera_raygen.cu. Rust keeps the coefficients in the Lens value instead of a setter.
+void SetCtrlParameters(float aperture_num, float expsr_time, float ISO, float focal_length, float focus_dist)	116	missing: no composed sensor; set the fields of Defocus, Exposure, Electrons and Response in rust/src/image/physical.rs	missing: pass the values per filter call	missing: no composed sensor to test.
+void SetModelParameters(	125	missing: no composed sensor; set the fields of Defocus, Exposure, Electrons and Response in rust/src/image/physical.rs	missing: pass the values per filter call	missing: no composed sensor to test.
+float GetHFOV() const	133	missing: no accessor; the field of view is folded into the private projection	missing: no accessor	missing: no accessor to test.
+CameraLensModelType GetLensModelType() const	137	missing: no accessor; the lens is fixed when the camera is built	missing: no accessor	missing: no accessor to test.
+LensParams GetLensParameters() const	141	missing: no public accessor; rust/src/camera/lens.rs Projection::parameters is crate-private	missing: not needed	missing: no public accessor; the nine inverse coefficients are checked by the unit test inverse_matches_chrono_coefficients_and_undoes_mild_distortion in rust/src/camera/lens.rs.
+bool GetUseGI()	145	rust/src/rays/camera.rs ColorCamera::indirect	colorCamera indirect	rust/tests/optix_camera.rs + rust/tests/ray_camera.mjs — Runs with and without diffuse bounces match the shaders. Default false in Rust, JavaScript and C++.
+bool GetUseDenoiser()	149	missing: no denoiser	missing: no denoiser	missing: no denoiser.
+Integrator GetIntegrator()	153	rust/src/rays/camera.rs Integrator (ColorCamera::integrator)	colorCamera integrator "legacy" or "path"	rust/tests/optix_camera.rs + rust/tests/ray_camera.mjs — Legacy and path runs match. VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT have no Rust variant.
+float GetGamma()	159	rust/src/rays/camera.rs ColorCamera::gamma	colorCamera gamma	rust/tests/optix_camera.rs + rust/tests/ray_camera.mjs — Encodes v^(1/gamma); runs with 1 and 2.2 match. Rust rejects a gamma that is not positive.
+unsigned int GetSampleFactor()	163	rust/src/rays/camera.rs ColorCamera::factor	colorCamera factor	rust/tests/optix_camera.rs + rust/tests/ray_camera.mjs — factor squared samples per pixel, compared with the shaders. ColorCamera::new and JavaScript start at 1 like C++.
+bool GetUseFog()	167	rust/src/rays/camera.rs ColorCamera::fog	colorCamera fog	rust/tests/optix_camera.rs + rust/tests/ray_camera.mjs — Fog runs match the scene fog of the shaders. Default false in Rust, JavaScript and C++.
+ChMatrix33<float> GetCameraIntrinsicMatrix()	170	missing: no intrinsic matrix	missing: no intrinsic matrix	missing: C++ sets the focal length to (w/2) tan(hFOV/2), the reciprocal of the pinhole value (w/2) / tan(hFOV/2). A port must decide which to follow.
+ChVector3f GetCameraDistortionCoefficients()	173	missing: no accessor; the caller keeps the Lens value	missing: the caller keeps the radial option	missing: no accessor to test.
+float GetApertureNum()	177	rust/src/image/physical.rs Defocus::f_number, Exposure::f_number (public field; no composed sensor)	defocus/expose fNumber	rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — Used by the defocus and exposure comparisons. C++ default 1.6; JavaScript has no default.
+float GetExpsrTime()	181	rust/src/image/physical.rs Exposure::time, Electrons::time (public field; no composed sensor)	expose/electronNoise time	rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — Seconds. C++ default 0.512 s; JavaScript has no default.
+float GetISO()	185	rust/src/image/physical.rs Response::iso (public field; no composed sensor)	response iso = 1	rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — C++ default 100; the JavaScript default is 1.
+float GetFocalLength()	189	rust/src/image/physical.rs Defocus::focal_length, vignette focal_length (public field; no composed sensor)	defocus/vignette focalLength	rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — Metres. C++ default 0.012 m; JavaScript has no default.
+float GetFocusDistance()	193	rust/src/image/physical.rs Defocus::focus_distance (public field; no composed sensor)	defocus focusDistance	rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — Metres. C++ default 3 m. Rust rejects a focus distance not above the focal length.
+float GetSensorWidth()	197	rust/src/image/physical.rs vignette sensor_width (public field; no composed sensor)	vignette sensorWidth	rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — Metres. C++ default 0.013 m.
+float GetPixelSize()	201	rust/src/image/physical.rs Defocus::pixel_size, Exposure::pixel_size (public field; no composed sensor)	defocus/expose pixelSize	rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — Metres. C++ default 5.86e-6 m.
+float GetMaxSceneLightAmount()	205	rust/src/image/physical.rs Exposure::light (public field; no composed sensor)	expose light = 1	rust/tests/sensor_formulas.rs + rust/tests/sensor_formulas.mjs — C++ default 250 W; the JavaScript default is 1.
+PhysCameraGainParams GetGainParams()	209	missing: no gain struct; Defocus::gain, Defocus::bias, vignette gain, Exposure::gain and Response gains, biases and Curve hold the values	missing: per filter options	missing: no struct to test. C++ defaults: defocus 4 and 0, vignetting 2, aggregator 1e7, linear response with gains 1 and biases 0.
+PhysCameraNoiseParams GetNoiseParams()	213	missing: no noise struct; Electrons::dark_currents, gains and read_noise hold the values	missing: electronNoise options	missing: no struct to test. C++ defaults: dark currents 1 e/s, gains 0.1, read noise 0, FPN seed 1234; JavaScript defaults dark currents 0 and gains 1.
+void UpdateFilterParameters()	216	missing: not needed	missing: not needed	missing: the C++ body is empty.
+static LensParams CalcInvRadialModel(ChVector3f params)	220	rust/src/camera/lens.rs inverse_radial	missing: internal	rust/tests/optix_camera.rs + rust/tests/optix_sensors.rs — Radial images match the shaders that use the C++ coefficients. Rust derives the same nine coefficients by series inversion in f64; C++ rounds them to f32.
+float m_hFOV	223	rust/src/camera/lens.rs Projection tangent	missing: private state	missing: private state, see the public rows.
+unsigned int m_supersample_factor	224	rust/src/rays/camera.rs ColorCamera::factor	missing: private state	missing: private state, see the public rows.
+float m_gamma	225	rust/src/rays/camera.rs ColorCamera::gamma	missing: private state	missing: private state, see the public rows.
+CameraLensModelType m_lens_model_type	226	rust/src/camera/lens.rs Projection mapping	missing: private state	missing: private state, see the public rows.
+LensParams m_lens_parameters	227	rust/src/camera/lens.rs Projection mapping	missing: private state	missing: private state, see the public rows.
+float m_width	228	rust/src/rays/camera.rs ColorCamera width	missing: private state	missing: private state, see the public rows.
+float m_height	229	rust/src/rays/camera.rs ColorCamera height	missing: private state	missing: private state, see the public rows.
+ChVector3f m_distortion_params	230	missing: Lens::Radial carries the coefficients	missing: private state	missing: private state, see the public rows.
+Integrator m_integrator	231	rust/src/rays/camera.rs ColorCamera::integrator	missing: private state	missing: private state, see the public rows.
+bool m_use_gi	234	rust/src/rays/camera.rs ColorCamera::indirect	missing: private state	missing: private state, see the public rows.
+bool m_use_denoiser	235	missing: no denoiser	missing: private state	missing: private state, see the public rows.
+bool m_use_fog	236	rust/src/rays/camera.rs ColorCamera::fog	missing: private state	missing: private state, see the public rows.
+bool m_use_motion_blur	237	missing: the caller sets the Shot	missing: private state	missing: private state, see the public rows.
+bool m_use_defocus_blur	238	missing: no filter switches	missing: private state	missing: private state, see the public rows.
+bool m_use_vignetting	239	missing: no filter switches	missing: private state	missing: private state, see the public rows.
+bool m_use_aggregator	240	missing: no filter switches	missing: private state	missing: private state, see the public rows.
+bool m_use_noise	241	missing: no filter switches	missing: private state	missing: private state, see the public rows.
+bool m_use_expsr_to_dv	242	missing: no filter switches	missing: private state	missing: private state, see the public rows.
+float m_aperture_num	245	rust/src/image/physical.rs Defocus::f_number	missing: private state	missing: private state, see the public rows.
+float m_expsr_time	246	rust/src/image/physical.rs Exposure::time	missing: private state	missing: private state, see the public rows.
+float m_ISO	247	rust/src/image/physical.rs Response::iso	missing: private state	missing: private state, see the public rows.
+float m_focal_length	248	rust/src/image/physical.rs Defocus::focal_length	missing: private state	missing: private state, see the public rows.
+float m_focus_dist	249	rust/src/image/physical.rs Defocus::focus_distance	missing: private state	missing: private state, see the public rows.
+float m_sensor_width	252	rust/src/image/physical.rs vignette sensor_width	missing: private state	missing: private state, see the public rows.
+float m_pixel_size	253	rust/src/image/physical.rs Defocus::pixel_size	missing: private state	missing: private state, see the public rows.
+float m_max_scene_light_amount	254	rust/src/image/physical.rs Exposure::light	missing: private state	missing: private state, see the public rows.
+ChVector3f m_rgb_QE_vec	255	rust/src/image/physical.rs Exposure::efficiencies	missing: private state	missing: private state, see the public rows.
+ChVector3f m_expsr2dv_gain_vec	256	rust/src/image/physical.rs Response::gains	missing: private state	missing: private state, see the public rows.
+ChVector3f m_expsr2dv_bias_vec	257	rust/src/image/physical.rs Response::biases	missing: private state	missing: private state, see the public rows.
+ChVector3f m_noise_dark_current_vec	258	rust/src/image/physical.rs Electrons::dark_currents	missing: private state	missing: private state, see the public rows.
+ChVector3f m_noise_gain_vec	259	rust/src/image/physical.rs Electrons::gains	missing: private state	missing: private state, see the public rows.
+ChVector3f m_noise_STD_read_vec	260	rust/src/image/physical.rs Electrons::read_noise	missing: private state	missing: private state, see the public rows.
+PhysCameraGainParams m_gain_params	261	missing: no gain struct	missing: private state	missing: private state, see the public rows.
+PhysCameraNoiseParams m_noise_params	262	missing: no noise struct	missing: private state	missing: private state, see the public rows.
+std::shared_ptr<ChFilterPhysCameraDefocusBlur> m_defocus_blur_ptr	265	missing: not needed	missing: not needed	missing: shared pointer to a filter of the graph.
+std::shared_ptr<ChFilterPhysCameraVignetting> m_vignetting_ptr	266	missing: not needed	missing: not needed	missing: shared pointer to a filter of the graph.
+std::shared_ptr<ChFilterPhysCameraAggregator> m_aggregator_ptr	267	missing: not needed	missing: not needed	missing: shared pointer to a filter of the graph.
+std::shared_ptr<ChFilterPhysCameraNoise> m_noise_ptr	268	missing: not needed	missing: not needed	missing: shared pointer to a filter of the graph.
+std::shared_ptr<ChFilterPhysCameraExpsrToDV> m_expsr_to_dv_ptr	269	missing: not needed	missing: not needed	missing: shared pointer to a filter of the graph.

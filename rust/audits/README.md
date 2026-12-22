@@ -226,12 +226,37 @@ test evidence can still have an implementation.
 | [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChFilter.h](ChFilter.h.tsv) | 12 | 8 | 8 | 8 |
 | [ChFilterAccess.h](ChFilterAccess.h.tsv) | 14 | 0 | 2 | 0 |
+| [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 17 | 17 | 17 |
+| [ChFilterCameraNoise.h](ChFilterCameraNoise.h.tsv) | 30 | 14 | 20 | 20 |
 | [ChFilterGPSUpdate.h](ChFilterGPSUpdate.h.tsv) | 7 | 3 | 3 | 3 |
+| [ChFilterGrayscale.h](ChFilterGrayscale.h.tsv) | 9 | 6 | 6 | 6 |
 | [ChFilterIMUUpdate.h](ChFilterIMUUpdate.h.tsv) | 20 | 5 | 5 | 5 |
+| [ChFilterImageOps.h](ChFilterImageOps.h.tsv) | 70 | 57 | 58 | 58 |
+| [ChFilterLidarIntensityClip.h](ChFilterLidarIntensityClip.h.tsv) | 9 | 5 | 5 | 5 |
+| [ChFilterLidarNoise.h](ChFilterLidarNoise.h.tsv) | 15 | 5 | 5 | 5 |
+| [ChFilterLidarReduce.h](ChFilterLidarReduce.h.tsv) | 8 | 5 | 5 | 5 |
+| [ChFilterPCfromDepth.h](ChFilterPCfromDepth.h.tsv) | 11 | 8 | 8 | 8 |
+| [ChFilterPhysCameraAggregator.h](ChFilterPhysCameraAggregator.h.tsv) | 16 | 5 | 11 | 11 |
+| [ChFilterPhysCameraDefocusBlur.h](ChFilterPhysCameraDefocusBlur.h.tsv) | 17 | 6 | 12 | 12 |
+| [ChFilterPhysCameraExpsrToDV.h](ChFilterPhysCameraExpsrToDV.h.tsv) | 16 | 5 | 10 | 10 |
+| [ChFilterPhysCameraNoise.h](ChFilterPhysCameraNoise.h.tsv) | 17 | 6 | 12 | 12 |
+| [ChFilterPhysCameraVignetting.h](ChFilterPhysCameraVignetting.h.tsv) | 13 | 5 | 8 | 8 |
+| [ChFilterRadarProcess.h](ChFilterRadarProcess.h.tsv) | 12 | 9 | 9 | 9 |
+| [ChFilterRadarSavePC.h](ChFilterRadarSavePC.h.tsv) | 7 | 4 | 5 | 4 |
+| [ChFilterRadarXYZReturn.h](ChFilterRadarXYZReturn.h.tsv) | 11 | 8 | 10 | 8 |
+| [ChFilterSave.h](ChFilterSave.h.tsv) | 7 | 3 | 5 | 3 |
+| [ChFilterSavePtCloud.h](ChFilterSavePtCloud.h.tsv) | 7 | 4 | 5 | 4 |
 | [ChFilterTachometerUpdate.h](ChFilterTachometerUpdate.h.tsv) | 5 | 1 | 1 | 1 |
+| [ChCameraSensor.h](ChCameraSensor.h.tsv) | 43 | 15 | 25 | 25 |
+| [ChDepthCamera.h](ChDepthCamera.h.tsv) | 19 | 9 | 13 | 13 |
 | [ChGPSSensor.h](ChGPSSensor.h.tsv) | 7 | 0 | 4 | 0 |
 | [ChIMUSensor.h](ChIMUSensor.h.tsv) | 19 | 0 | 10 | 0 |
+| [ChLidarSensor.h](ChLidarSensor.h.tsv) | 38 | 11 | 16 | 11 |
 | [ChNoiseModel.h](ChNoiseModel.h.tsv) | 27 | 0 | 11 | 0 |
+| [ChNormalCamera.h](ChNormalCamera.h.tsv) | 15 | 8 | 11 | 11 |
+| [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 37 | 62 | 61 |
+| [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 11 | 11 | 11 |
+| [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 8 | 11 | 11 |
 | [ChSensor.h](ChSensor.h.tsv) | 33 | 8 | 14 | 10 |
 | [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 0 | 4 | 0 |
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 4 | 2 |
@@ -351,7 +376,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8301 | 2093 | 2351 | 2103 |
+| **All reviewed declarations** | 8829 | 2364 | 2711 | 2451 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChSensor	32	missing: not needed	missing: not needed	missing: forward declaration
+class CH_SENSOR_API ChFilterRadarProcess	39	rust/src/radar.rs process, Processed, Cluster	radar frame process (no test)	rust/tests/radar_process.rs — A function over a saved scan. The JavaScript wrapper is not called by any test.
+ChFilterRadarProcess(std::string name = "ChFilterRadarProcess")	43	rust/src/radar.rs process(returns, epsilon, min_neighbors)	process({epsilon = 1, minNeighbors = 1})	rust/tests/radar_process.rs — C++ hard-codes epsilon 1 m and one neighbor (ChFilterRadarProcess.cpp:91-92). JavaScript uses the same defaults; Rust requires both. The default filter name has no counterpart.
+virtual void Apply()	46	rust/src/radar.rs process	radar frame process (no test)	rust/tests/radar_process.rs — Same DBSCAN rule (other points, core-only members). C++ bins points by body, keeps 10% of a bin above 10000 points, outputs only clustered points with objectId replaced by the cluster number. Rust keeps all positive returns in scan order, noise with cluster 0, and numbers clusters by first member.
+virtual void Initialize(std::shared_ptr<ChSensor> pSensor, std::shared_ptr<SensorBuffer>& bufferInOut)	51	missing: not needed	missing: not needed	missing: graph checks and buffer sizing.
+std::shared_ptr<ChRadarSensor> m_radar	54	missing: not needed	missing: not needed	missing: smart-pointer back reference.
+std::shared_ptr<SensorDeviceRadarBuffer> m_buffer_in	55	missing: not needed	missing: not needed	missing: buffer plumbing.
+std::shared_ptr<SensorDeviceRadarXYZBuffer> m_buffer_out	56	missing: not needed	missing: not needed	missing: buffer plumbing; Rust returns Processed.
+CUstream m_cuda_stream	58	missing: not needed	missing: not needed	missing: CUDA stream handle.
+float m_hFOV	60	missing: not needed	missing: not needed	missing: each Rust return stores its own angles.
+float m_vFOV	61	missing: not needed	missing: not needed	missing: each Rust return stores its own angles.
+int m_scan_number = 0	62	missing: not needed	missing: not needed	missing: profiling counter.

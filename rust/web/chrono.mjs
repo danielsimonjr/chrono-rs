@@ -8939,6 +8939,30 @@ export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, spe
     };
 }
 
+// The file that a ChFilterSave, ChFilterSavePtCloud or ChFilterRadarSavePC
+// would write, as bytes. `kind` is "png" (bytes of 1 to 4 channels, `flip`
+// for the last row first), "rgba16" (Uint16Array), "depth" (Float32Array)
+// or "csv" (rows of numbers rounded to single precision).
+export async function encodeSensorFile(source, kind, data, { width = 0, height = 0, channels = 4, flip = false } = {}) {
+    const wasm = await instantiate(source);
+    const kinds = ["png", "rgba16", "depth", "csv"];
+    check(kinds.includes(kind) && typeof flip === "boolean");
+    check([width, height, channels].every(n => Number.isInteger(n) && n >= 0));
+    if (kind === "csv") {
+        check(Array.isArray(data) && data.every(r => r?.length === channels));
+        writeVectors(wasm, wasm.mesh_values, ...data);
+    } else {
+        const typed = kind === "png" ? data instanceof Uint8Array : kind === "rgba16"
+            ? data instanceof Uint16Array : data instanceof Float32Array;
+        check(typed);
+        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        writeBytes(wasm, bytes);
+    }
+    const size = wasm.sensor_save(kinds.indexOf(kind), width, height, channels, flip);
+    check(size > 0);
+    return readBytes(wasm, size);
+}
+
 // ChDynamicsManager with GPS, accelerometer, gyroscope, magnetometer and
 // tachometer sensors. Body states are { position, rotation (wxyz), velocity,
 // angularVelocity, acceleration, angularAcceleration } in world axes.

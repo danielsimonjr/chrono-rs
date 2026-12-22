@@ -8138,6 +8138,15 @@ Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(
 - The accelerometer reports the point acceleration in world axes plus the body-rotated opposite of gravity, as Chrono does. The gyroscope and tachometer use body axes and ignore the offset rotation.
 - `sensor::json::read_sensor_json(text, template, parent, offset, seed, time)` and `manager.addSensorJson(text, { parent, time, offset, seed, template })` read the GPS, accelerometer, gyroscope and magnetometer files of ChSensorUtilsJSON, such as `data/sensor/json/generic/GPS.json`. Noise means and deviations are rounded to single precision, as in Chrono. Chrono reads `Collection Window`; the shipped files say `Collection Time`, which neither code reads. The random walk has no JSON form. A `Filters` list may hold only the access filter of the sensor. `describe(id)` returns the stored settings.
 
+#### Saved sensor data
+
+`sensor::save` returns the files that ChFilterSave, ChFilterSavePtCloud and ChFilterRadarSavePC write, as bytes. In JavaScript, use `await encodeSensorFile(source, kind, data, { width, height, channels, flip })`.
+
+- `png(pixels, width, height, channels, flip)` writes 1 to 4 channel images exactly as stb_image_write does, including its row filter choice and deflate stream. The Vulkan back-end of Chrono writes the last row first (`flip`). The OptiX back-end does not.
+- `rgba16_binary` and `float_binary` write the `.bin` dumps: width, height, channel count and bit depth as little-endian `u16`, then the data.
+- `csv_rows` writes point clouds (x, y, z, intensity) and radar returns (position, velocity, amplitude, object id) in single precision with six significant digits and a comma after each value, as ChWriterCSV does.
+- `frame_name(path, n, extension)` gives `frame_<n>.<extension>` after the path.
+
 #### Finite LiDAR beams
 
 Run `node lidar-beam.mjs > lidar-beam.csv` to move a narrow panel at 5 m across a beam aimed at a wall 15 m away. The example compares all five return modes with direct ray intersections for rectangular and elliptical beams.

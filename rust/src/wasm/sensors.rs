@@ -848,6 +848,66 @@ pub extern "C" fn dynamics_describe(index: usize) -> i32 {
     n
 }
 
+/// The file of a save filter, written over INPUT. `kind` 0: PNG of the
+/// INPUT pixels with 1 to 4 channels (ChFilterSave), `flip` writes the last
+/// row first; 1: RGBA16 dump of INPUT as little-endian `u16`; 2: depth dump
+/// of INPUT as little-endian `f32`; 3: CSV of DATA in rows of `channels`
+/// single precision values (ChFilterSavePtCloud, ChFilterRadarSavePC).
+/// Returns the file size or -1.
+#[no_mangle]
+pub extern "C" fn sensor_save(
+    kind: u32,
+    width: usize,
+    height: usize,
+    channels: usize,
+    flip: bool,
+) -> i32 {
+    use crate::sensor::save;
+    let file = INPUT.with_borrow(|bytes| match kind {
+        0 => save::png(bytes, width, height, channels, flip),
+        1 => {
+            let words: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| u16::from_le_bytes(b))
+                .collect();
+            (bytes.len() % 2 == 0).then_some(())?;
+            save::rgba16_binary(width, height, &words)
+        }
+        2 => {
+            let floats: Vec<f32> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| f32::from_le_bytes(b))
+                .collect();
+            (bytes.len() % 4 == 0).then_some(())?;
+            save::float_binary(width, height, &floats)
+        }
+        3 => DATA.with_borrow(|d| {
+            (channels > 0 && d.len() % channels == 0).then_some(())?;
+            let mut text = crate::chrono_io::csv::CsvWriter::new(",")?;
+            for row in d.chunks_exact(channels) {
+                for &v in row {
+                    text.real32(v as f32)?;
+                }
+                text.endl()?;
+            }
+            Some(text.as_text().as_bytes().to_vec())
+        }),
+        _ => None,
+    });
+    match file.filter(|f| f.len() < i32::MAX as usize) {
+        Some(f) => {
+            let n = f.len() as i32;
+            INPUT.with_borrow_mut(|b| *b = f);
+            n
+        }
+        None => -1,
+    }
+}
+
 /// Run `UpdateSensors` at `time`. DATA holds 19 values per body: position,
 /// wxyz rotation, velocity, angular velocity, acceleration and angular
 /// acceleration, all in world axes.
