@@ -120,10 +120,10 @@ mod tests {
 
     fn assert_tangent_matches_differences(tetra: &Tetra, positions: [Vec3; 4]) {
         // Central differences with step 1e-5 m differ from the tangent by at
-        // most 4.8e-9 N/m (rotated) and 1.7e-8 N/m (mirrored) of entries up
-        // to 14 N/m: the h² truncation of the differences, not the polar
-        // tolerance 1e-6, whose replacement by 1e-15 leaves them unchanged.
-        // A step of 1e-6 m raises both to 2e-7 N/m through rounding.
+        // most 4.8e-9 N/m (rotated) and 1.7e-8 N/m (mirrored). A polar
+        // tolerance of 1e-15 instead of 1e-6 gives 3.5e-9 and 1.7e-8, so
+        // the deviation comes from the differences. Steps of 1e-4 and 1e-6
+        // m give larger deviations: 3.9e-7 and 2.0e-7 N/m (mirrored).
         const TOLERANCE: f64 = 5e-8;
         let (state, k) = tetra.corotated_tangent(positions).unwrap();
         assert_eq!(state.forces, tetra.corotated(positions).unwrap().forces);

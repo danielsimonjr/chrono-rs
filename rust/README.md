@@ -6070,9 +6070,10 @@ const push = loads.tetraPressure([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], 3
 - The pressure acts against the outward normal of the current positions,
   as `ChTetrahedronFace` documents. Its compiled normal follows the node
   order: outward on a left-handed element (negative
-  `det[p1 - p0, p2 - p0, p3 - p0]`), which is the order that
-  `ChMeshFileLoader` gives TetGen and Abaqus tetrahedra, and inward on a
-  right-handed one. `compiledQuirks: true` reproduces the node-order normal
+  `det[p1 - p0, p2 - p0, p3 - p0]`), and inward on a right-handed one.
+  `ChMeshFileLoader` exchanges two nodes of each TetGen and Abaqus
+  tetrahedron, which reverses the handedness of the file; all 450 TetGen
+  tetrahedra of `data/fea/beam.ele` become left-handed. `compiledQuirks: true` reproduces the node-order normal
   on both. On an element that a step turns inside out, the default normal
   turns with the geometry and the compiled one keeps the node order.
   The C++ constructor leaves the pressure uninitialized; Rust starts at 0.

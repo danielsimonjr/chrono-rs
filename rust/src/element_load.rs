@@ -132,8 +132,8 @@ pub struct Pressure {
     /// points into the element, against ChTetrahedronFace.h:30 and the
     /// outward normal that `ChLoadableUV::ComputeNormal` documents. Without
     /// the option the normal is turned away from the opposite node.
-    /// `ChMeshFileLoader` builds left-handed elements, on which both normals
-    /// agree until a step turns the element inside out.
+    /// `ChMeshFileLoader` builds TetGen elements left-handed; both normals
+    /// agree on them until a step turns the element inside out.
     pub compiled_quirks: bool,
 }
 

@@ -35,7 +35,7 @@ for (const row of rows) {
     } else if (row[0] === 1) {
         const positions = [0, 1, 2, 3].map(i => row.slice(4 + 3 * i, 7 + 3 * i));
         // The compiled normal follows the node order: outward on a left-handed
-        // element, as ChMeshFileLoader builds them, inward on a right-handed one.
+        // element, as ChMeshFileLoader builds TetGen ones, inward on a right-handed one.
         const rightHanded = handedness(positions) > 0;
         const scale = Math.min(1, Math.max(...positions.flat().map(Math.abs)) ** 2);
         handed[rightHanded ? 1 : 0]++;

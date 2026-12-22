@@ -55,7 +55,7 @@ fn tetra_gravity_and_face_pressure_match_chrono() {
                 let opposite = (0..4).find(|i| !ids.contains(i)).unwrap();
                 // The compiled normal of ChTetrahedronFace::ComputeNormal
                 // follows the node order: outward on a left-handed element,
-                // as ChMeshFileLoader builds them, and inward on a
+                // as ChMeshFileLoader builds TetGen ones, and inward on a
                 // right-handed one, where the outward default reverses it.
                 let right_handed = handedness(positions) > 0.;
                 // Loads scale with the face area: the tiny elements compare

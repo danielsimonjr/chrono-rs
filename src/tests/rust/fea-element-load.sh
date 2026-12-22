@@ -9,8 +9,8 @@
 # faces of the same element after a deformation, with orders 1 to 5, and then
 # on a second element over the same nodes in the order 0, 2, 1, 3. The first
 # element is right-handed (positive det[p1 - p0, p2 - p0, p3 - p0]); the
-# second is left-handed, as ChMeshFileLoader builds TetGen and Abaqus
-# tetrahedra. Positions list the nodes in element order. Q of a face lists
+# second is left-handed, as ChMeshFileLoader builds the TetGen tetrahedra of
+# data/fea/beam.ele. Positions list the nodes in element order. Q of a face lists
 # the face nodes in ChTetrahedronFace::GetNode order. Last, order 1 on the
 # undeformed element scaled by 1e-80 and 1e-100, where the squared length of
 # the face normal (ChVector3::Length) is subnormal or zero.
