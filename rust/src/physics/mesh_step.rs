@@ -452,6 +452,7 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
     ) -> Result<MeshPairStep, MeshStepError> {
+        self.step_failure = None;
         if self.bodies.len() != 2 {
             return Err(UnsupportedScene);
         }
@@ -531,6 +532,7 @@ impl System {
         max_contact_step: f64,
         max_steps: usize,
     ) -> Result<LoadedMeshBalance, MeshStepError> {
+        self.step_failure = None;
         if !(2..=16).contains(&self.bodies.len()) {
             return Err(UnsupportedScene);
         }
@@ -552,6 +554,7 @@ impl System {
         loaded: bool,
         balance: &mut [MeshBodyImpulse],
     ) -> Result<MeshGroupStep, MeshStepError> {
+        self.step_failure = None;
         let end = self.time + dt;
         if !end.is_finite()
             || end <= self.time

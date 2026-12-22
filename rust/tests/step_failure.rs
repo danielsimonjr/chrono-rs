@@ -3,7 +3,7 @@ use chrono_rs::{
     coupled::{Coupling, Couplings},
     joints::{Joint, Mode},
     math::{Quat, Vec3},
-    physics::{Body, Error, Nsc, StepFailure, System},
+    physics::{Body, Error, HydraulicMarkers, Nsc, StepFailure, System},
     shaft::{checkpoint::Train, Shaft},
     timestepper::{ExplicitStepper, Projection},
 };
@@ -134,12 +134,19 @@ fn the_cause_survives_the_dropped_copy_of_a_coupled_step() {
     assert_eq!(world.step_failure(), None);
 }
 
+fn foreign_markers() -> HydraulicMarkers {
+    HydraulicMarkers {
+        joints: Vec::new(),
+        lengths: vec![1.],
+    }
+}
+
 /// These steps have no named cause, so they must not show the one of an earlier step. A step that returns an error of another
 /// kind clears it too.
 #[test]
 fn other_steps_clear_the_cause() {
     type Step = fn(&mut System, f64) -> bool;
-    let steps: [(&str, Step); 5] = [
+    let steps: [(&str, Step); 10] = [
         ("explicit", |w, dt| {
             w.step_explicit(dt, ExplicitStepper::default()).is_ok()
         }),
@@ -155,6 +162,23 @@ fn other_steps_clear_the_cause() {
             w.step_linearized_hydraulics(dt).is_ok()
         }),
         ("ordinary", |w, dt| w.step(dt).is_ok()),
+        ("mesh group", |w, dt| w.step_mesh_group(dt, DT, 8).is_ok()),
+        ("loaded mesh group", |w, dt| {
+            w.step_loaded_mesh_group(dt, DT, 8).is_ok()
+        }),
+        // Three bodies are not a pair.
+        ("mesh pair", |w, dt| {
+            w.add_body(Body::new(1., Vec3::Y).unwrap());
+            w.step_mesh_pair(dt, DT, 8).is_ok()
+        }),
+        // Markers and commands of another assembly.
+        ("marker hydraulics", |w, dt| {
+            w.step_marker_hydraulics(dt, &foreign_markers()).is_ok()
+        }),
+        ("commanded hydraulics", |w, dt| {
+            w.step_commanded_hydraulics(dt, &foreign_markers(), &[1.])
+                .is_ok()
+        }),
     ];
     for (name, step) in steps {
         for dt in [DT, f64::NAN] {
