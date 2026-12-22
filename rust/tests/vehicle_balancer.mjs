@@ -114,4 +114,23 @@ for (const compiledQuirks of [false, true]) {
 }
 await assert.rejects(balancerInertia(module, FMTV, MTV, { location: [0, Infinity, 0] }), RangeError);
 await assert.rejects(balancerInertia(module, FMTV, MTV.replace('"Mass": 50', '"Mass": -50'), { location }), RangeError);
+// The raw export on one instance: repeated calls keep the memory bounded,
+// and a text without the NUL separator is rejected.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    const fill = text => {
+        const b = Buffer.from(text);
+        const p = raw.input_buffer(b.length);
+        new Uint8Array(raw.memory.buffer, p, b.length).set(b);
+    };
+    fill(`${FMTV}\0${MTV}`);
+    const call = () => raw.balancer_inertia(0, 0, 0, 1, 0, 0, 0, 0, ...location, false);
+    assert.equal(call(), 13);
+    const start = raw.memory.buffer.byteLength;
+    for (let i = 0; i < 200; ++i) assert.equal(call(), 13);
+    assert.equal(raw.memory.buffer.byteLength, start);
+    assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
+    fill(FMTV);
+    assert.equal(call(), 0);
+}
 console.log(`vehicle-balancer-inertia: 12 placements, largest error ${inertiaWorst}`);
