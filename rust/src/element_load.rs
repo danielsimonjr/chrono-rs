@@ -53,7 +53,7 @@ pub struct Gravity {
     /// Reproduce the compiled test `override < 0` (ChLoaderGravity.cpp:31),
     /// by which a density of exactly zero overrides the element density and
     /// gives no load. Without it, zero keeps the element density as the
-    /// header (ChLoaderGravity.h:31) states.
+    /// header (ChLoaderGravity.h:33) states.
     pub compiled_quirks: bool,
 }
 
@@ -118,7 +118,7 @@ impl Gravity {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pressure {
     /// `SetPressure`, Pa. The C++ constructor leaves it uninitialized
-    /// (ChLoaderPressure.h:30), so zero here is a choice.
+    /// (ChLoaderPressure.h:34-35), so zero here is a choice.
     pub pressure: f64,
     /// `SetIntegrationPoints`: the order of the triangle rule, 1 to 5.
     pub points: usize,
