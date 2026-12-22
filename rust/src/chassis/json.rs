@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 // ReadMaterialInfoJSON in ChUtilsJSON.cpp. The current rigid solvers
 // use Coulomb friction, restitution and normal penalty coefficients.
-fn material(input: &Object) -> Option<Material> {
+pub(crate) fn material(input: &Object) -> Option<Material> {
     if !input.only_keys(&[
         "Coefficient of Friction",
         "Coefficient of Restitution",

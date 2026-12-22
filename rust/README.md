@@ -1013,6 +1013,41 @@ array of groups to `writeFrameArchive(source, groups)`. Rust uses
 The writer allocates new Chrono IDs in first-use order. Forward references,
 external IDs and heterogeneous arrays are unsupported.
 
+### Archive formats and text writers
+
+`chrono_serialization::xml` converts between ChArchiveXML text and the JSON
+archive text, so every class that reads and writes JSON archives also reads and
+writes XML. `_type` and the ID members are attributes, and array elements are
+children named `0`, `1`, and so on. XML stores no scalar types: a text that reads
+as a number or `true` or `false` becomes one, unless its member is in
+`XmlOptions::string_keys`. An empty element is an empty array, or an empty
+object when its member is in `XmlOptions::empty_object_keys`. The writer escapes
+`&`, `<` and `>`, which C++ does not. A member name that is not an XML name,
+such as one with a space, is rejected. In JavaScript use `xmlArchiveToJson` and
+`jsonArchiveToXml`.
+
+`chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
+The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
+`char`, four bytes for `int`, `unsigned int`, `float` and enums, eight bytes for
+`double`, a `size_t` count before each array and a `size_t` length before each
+string. The width of `unsigned long` is four bytes on Windows and eight bytes on
+Linux and macOS: pass `LongWidth`. A stream has no names and no types, so each
+class needs a `Shape` with its member order and C++ types. The shapes that exist
+are ChVector2d, ChVector3d, ChQuaterniond, ChCoordsysd, ChFramed and
+ChFrameMovingd. Their streams equal the C++ bytes. Pointers, tracked objects and
+system classes are not encoded: use JSON or XML for them. A truncated stream,
+extra bytes, a nonfinite number, a count larger than the bytes left and a wrong
+class are rejected as a whole. In JavaScript use `writeMathArchiveBinary` and
+`readMathArchiveBinary`.
+
+`chrono_io::csv::CsvWriter` follows ChWriterCSV and `chrono_io::utils` writes the
+ChUtilsInputOutput text: body checkpoints, `WriteMeshPovray` and
+`WriteCurvePovray`. `chrono_postprocess::gnuplot::GnuPlot` builds the ChGnuPlot
+script. These types return text and never write files or start processes.
+`cxx_text` prints reals as `ostream` and `std::to_chars` print them. In
+JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
+`writeGnuPlot`. ChOutputHDF5 needs the native HDF5 library and has no Rust port.
+
 ### JSON motor archives
 
 `chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents
@@ -2739,6 +2774,35 @@ Run these examples from the extracted package.
 
 - `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
 - `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
+
+### Pac89, Pac02 and TMsimple tires
+
+The handling tires of Chrono mount on the same wheel and rigid terrain as the Fiala and TMeasy tires. The tire description is the text of a `Pac89Tire`, `Pac02Tire` or `TMsimpleTire` file. Its `Template` selects the model.
+
+```js
+const wheel = world.addHandlingWheel(spindle, rim, tireJSON, { side: "left" });
+world.setWheelRoad(wheel, [0, 0, 0], [0, 0, 1], 0.8);
+const load = world.wheelState(wheel);          // force and moment at the wheel center
+const slip = world.handlingKinematics(wheel);  // slip, radius, camber, loaded flag
+const bristles = world.handlingBristles(wheel); // Dahl tread deflection in metres
+```
+
+| Call | Result |
+| --- | --- |
+| `addHandlingWheel(spindle, wheelJSON, tireJSON, { offset, side, tir, compiledQuirks })` | Mount a tire on a new wheel. `side` is `"left"` or `"right"`. |
+| `fitHandling(wheel, tireJSON, { side, tir, compiledQuirks })` | Fit a tire to a bare wheel, for example a vehicle assembly rim. |
+| `handlingKinematics(wheel)` | Contact flag, loaded flag, depth, effective radius, spin, internal slip and angle, slip angle, camber and nominal slip. |
+| `handlingBristles(wheel)` | Committed longitudinal and lateral bristle deflection. |
+
+Native Rust provides `wheel::HandlingModel::from_json`, `System::add_handling_wheel(spindle, spec, offset, model, side)` and `System::fit_handling`. A `Pac02Tire` JSON file that names a TIR file needs the text of that file: pass it as `tir` in JavaScript, or as the loader of `HandlingModel::from_json_with` in Rust (the second argument is `compiled_quirks`). The reader follows the `ChPac02Tire` TIR parser, including its unit conversion and its fixed-length line buffer.
+
+- `compiledQuirks: true` reproduces the Pac02 library as built. Camber does not reach the force formulas, `[TIRE_CONDITIONS]` is ignored so the pressure terms and `QSY1` are zeroed, `PDX3` is not read from a TIR file, and the vertical force uses the state of the previous step.
+- `compiledQuirks: false` (the default) applies the documented behaviour: camber, the pressure terms and `PDX3` act, and the vertical force uses the present state.
+- A wheel with exactly zero vertical force gives no force instead of the division by zero of the C++ code. At zero slip the documented Pac02 mode leaves the friction ellipse out of the force; the compiled mode gives a NaN force and the wheel state is rejected.
+- The replays against the compiled C++ are `tests/tire_handling.{rs,mjs}` (sweeps of 346, 865 and 1903 rows for Pac89, TMsimple and Pac02) and `tests/tire_rigid.{rs,mjs}` (RigidTire). A rigid wheel needs the NSC contact method (`setNsc()`): the default penalty contact of the system has a stiffness of 1e4 N/m and does not hold a wheel at rest.
+- Mounted tires keep their bristle history in checkpoints.
+
+`addRigidWheel(spindle, wheelJSON, tireJSON, { offset, mesh, compiledQuirks })` mounts a `RigidTire`. The tire has no force law: it adds its mass and inertia to the spindle and gives the spindle a cylinder, or the triangle mesh in `mesh` (Wavefront text) when the description has a `Contact Mesh` section. The solver of the world then makes the wheel load, and `wheelState` reports zero force. The spindle takes collision family 1 and the contact material of the tire. A spindle that already has a collision shape is rejected. In Rust use `RigidTire::from_json(text, mesh_loader)` and `System::add_rigid_wheel(spindle, spec, offset, tire, mesh)`. The cylinder centre is `offset` along the spindle Y axis. `compiledQuirks: true` places it along the spindle Z axis, as `ChRigidTire` does in the library as built. A mesh moves by `offset` along Y only when the offset exceeds 1 mm.
 
 ### Rigid suspensions and pivoting axles
 

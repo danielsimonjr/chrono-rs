@@ -348,6 +348,11 @@ for (const path of [
     "src/chrono/fea/ChMaterialHexaANCF.h",
     "src/chrono/fea/ChBeamSectionTaperedTimoshenko.h",
     "src/chrono/assets/ChGlyphs.h",
+    "src/chrono/serialization/ChArchiveXML.h",
+    "src/chrono/serialization/ChArchiveBinary.h",
+    "src/chrono/input_output/ChWriterCSV.h",
+    "src/chrono/input_output/ChUtilsInputOutput.h",
+    "src/chrono_postprocess/ChGnuPlot.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
     "src/chrono_irrlicht/ChIrrNodeShape.h",
     "src/chrono_vehicle/ChPowertrainAssembly.h",
@@ -367,6 +372,14 @@ for (const path of [
     "src/chrono/physics/ChLinkMotorLinearForce.h",
     "src/chrono/physics/ChLinkMotorLinearPosition.h",
     "src/chrono/physics/ChLoadBodyMesh.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChTMsimpleTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChPac89Tire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/Pac89Tire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChPac02Tire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChRigidTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/RigidTire.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
