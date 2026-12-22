@@ -2223,11 +2223,15 @@ then discards them or falls back to MPR.
 
 The [C++ comparison](tests/collision_prims.rs) replays 1079 pairs in both
 orders with 962 contacts. With `compiledQuirks` it matches every value
-exactly. The default differs from Chrono in two places. For parallel
+exactly. The default differs from Chrono in three places. For parallel
 capsules with disjoint axes, the default uses the nearest cap of the
 second capsule. Chrono indexes that cap by the lateral offset. For a box
 and a triangle, the default normalizes the separating axis
-`[0, 1, 0] × edge` correctly. Both cases have unit tests.
+`[0, 1, 0] × edge` correctly. For two boxes whose witness points coincide
+at exact tangency, the default takes the separating axis as the normal.
+Chrono normalizes the roundoff difference. Each case has a unit test, and
+the table holds rows of the first and third case. The multicore sphere
+and box contacts of `multicore_contact` use these routines.
 
 ### Blender scene options
 

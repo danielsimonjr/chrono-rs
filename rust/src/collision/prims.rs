@@ -66,9 +66,10 @@ pub struct PrimsOptions {
     pub separation: f64,
     /// Curvature radius for edge and corner contacts.
     pub edge_radius: f64,
-    /// Reproduce two indexing defects of the C++ code (see the module tests):
-    /// the cap chosen on the second of two parallel disjoint capsules and the
-    /// length of the Y separating axis in the box and triangle overlap test.
+    /// Reproduce three defects of the C++ code (see the module tests): the
+    /// cap chosen on the second of two parallel disjoint capsules, the length
+    /// of the Y separating axis in the box and triangle overlap test, and the
+    /// normal of box contacts whose witness points coincide.
     pub compiled_quirks: bool,
 }
 
@@ -965,7 +966,11 @@ fn axis_pairs() -> [(usize, usize); 4] {
 }
 
 /// `box_box`: corner, edge-edge, face-face (up to 24) and face-edge contacts
-/// from the separating axis with the least overlap.
+/// from the separating axis with the least overlap. Two witness points that
+/// coincide to within 16 ulps of the largest coordinate or size have no
+/// direction; Chrono then divides by zero (ChNarrowphasePRIMS.cpp:790 and
+/// :820). Unless `quirks` is set, such a contact takes the separating axis
+/// as its normal and the projected witness difference as its depth.
 #[allow(clippy::too_many_arguments)]
 pub fn box_box(
     pos_t: Vec3,
@@ -976,6 +981,7 @@ pub fn box_box(
     h_o: Vec3,
     separation: f64,
     edge_radius: f64,
+    quirks: bool,
 ) -> Vec<PrimsContact> {
     let pos = rotate_t(pos_o - pos_t, rot_t);
     let rot = mult(inv(rot_t), rot_o);
@@ -999,13 +1005,26 @@ pub fn box_box(
     let t_in_o = |p: Vec3| rotate_t(p - pos, rot);
     let mut out = Vec::new();
     // Contact between two points along the penetration sign.
-    let segment = |out: &mut Vec<PrimsContact>, loc_t: Vec3, loc_o: Vec3, eff: f64| {
+    let between = |loc_t: Vec3, loc_o: Vec3, eff: f64| {
         let delta = pen * (loc_o - loc_t);
         let dist = delta.dot(delta).sqrt();
-        if pen == 1. && dist > separation {
+        let scale = loc_t
+            .norm_inf()
+            .max(loc_o.norm_inf())
+            .max(h_t.norm_inf())
+            .max(h_o.norm_inf());
+        if !quirks && dist <= 16. * f64::EPSILON * scale {
+            let n = rotate(-dir_t, rot_t);
+            return contact(n, loc_t, loc_o, (loc_o - loc_t).dot(n), eff);
+        }
+        contact(delta / dist, loc_t, loc_o, pen * dist, eff)
+    };
+    let segment = |out: &mut Vec<PrimsContact>, loc_t: Vec3, loc_o: Vec3, eff: f64| {
+        let delta = pen * (loc_o - loc_t);
+        if pen == 1. && delta.dot(delta).sqrt() > separation {
             return false;
         }
-        out.push(contact(delta / dist, loc_t, loc_o, pen * dist, eff));
+        out.push(between(loc_t, loc_o, eff));
         true
     };
     if code_t == 7 || code_o == 7 {
@@ -1020,15 +1039,9 @@ pub fn box_box(
         } else if is_face(code_t) {
             corner_t = snap_to_box_face(h_t, corner_t, code_t, o_in_t(corner_o));
         }
-        let pt_t = t_world(corner_t);
-        let pt_o = o_world(corner_o);
-        let delta = pen * (pt_o - pt_t);
-        let dist = delta.dot(delta).sqrt();
-        out.push(contact(
-            delta / dist,
-            pt_t,
-            pt_o,
-            pen * dist,
+        out.push(between(
+            t_world(corner_t),
+            o_world(corner_o),
             edge_radius / 2.,
         ));
         return out;
@@ -1485,9 +1498,10 @@ pub fn prims_collision(
                 er,
             )),
         ),
-        (S::Box { half: ha }, S::Box { half: hb }) => {
-            (true, box_box(pa, qa, ha, pb, qb, hb, sep, er))
-        }
+        (S::Box { half: ha }, S::Box { half: hb }) => (
+            true,
+            box_box(pa, qa, ha, pb, qb, hb, sep, er, options.compiled_quirks),
+        ),
         (S::Box { half }, S::Triangle(t)) => (
             false,
             triangle_box(pa, qa, half, t, sep, er, options.compiled_quirks),
@@ -1512,6 +1526,7 @@ pub fn prims_collision(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::PI;
 
     #[test]
     fn parallel_disjoint_capsules_use_the_nearest_caps() {
@@ -1601,7 +1616,8 @@ mod tests {
             Quat::IDENTITY,
             h,
             0.,
-            0.1
+            0.1,
+            false
         )
         .is_empty());
         let stacked = box_box(
@@ -1613,10 +1629,43 @@ mod tests {
             h,
             0.,
             0.1,
+            false,
         );
         assert_eq!(stacked.len(), 8);
         assert!(stacked
             .iter()
             .all(|c| (c.depth + 0.01).abs() < 1e-12 && c.normal.z.abs() == 1.));
+    }
+
+    #[test]
+    fn touching_edges_take_the_separating_axis() {
+        // Edges along x and y cross at z = 2 h with no gap: the witness
+        // points coincide up to roundoff.
+        let h = 0.25 * 2f64.sqrt();
+        let half = |x: f64, y: f64| Vec3::new(x, y, 0.25);
+        let qx = Quat::new((PI / 8.).cos(), (PI / 8.).sin(), 0., 0.);
+        let qy = Quat::new((PI / 8.).cos(), 0., (PI / 8.).sin(), 0.);
+        let run = |quirks| {
+            box_box(
+                Vec3::ZERO,
+                qx,
+                half(1., 0.25),
+                Vec3::new(0.1, 0.05, 2. * h),
+                qy,
+                half(0.25, 1.),
+                0.03,
+                0.1,
+                quirks,
+            )
+        };
+        let c = run(false);
+        assert_eq!(c.len(), 1);
+        assert!((c[0].normal - Vec3::Z).norm() < 1e-12, "{:?}", c[0]);
+        assert!(c[0].depth.abs() < 1e-15);
+        assert!((c[0].point_a - c[0].point_b).norm() < 1e-15);
+        let q = run(true);
+        assert_eq!(q.len(), 1);
+        // Chrono normalizes the roundoff difference, about (-0.70, 0.60, 0.40).
+        assert!(q[0].normal.z < 0.5 && (q[0].normal.norm() - 1.).abs() < 1e-12);
     }
 }

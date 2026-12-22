@@ -9,7 +9,7 @@ ChNarrowphase()	55	missing	missing	missing — No narrowphase object.
 ClearContacts()	59	missing	missing	missing — No stored contact batch.
 Process()	64	missing	missing	missing — No broadphase pair list to process.
 MPRCollision(shapeA,shapeB,envelope,normal,pointA,pointB,depth)	72	missing	missing	missing — No Minkowski portal refinement.
-PRIMSCollision(shapeA,shapeB,separation,ct_norm,ct_pt1,ct_pt2,ct_depth,ct_eff_rad,nC)	94	rust/src/collision/prims.rs prims_collision	collidePrimitives	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Return flag, count and every contact field match exactly. Two indexing defects are opt-in through compiled_quirks.
+PRIMSCollision(shapeA,shapeB,separation,ct_norm,ct_pt1,ct_pt2,ct_depth,ct_eff_rad,nC)	94	rust/src/collision/prims.rs prims_collision	collidePrimitives	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Return flag, count and every contact field match exactly. Three defects are opt-in through compiled_quirks.
 SetDefaultEdgeRadius(radius)	106	rust/src/collision/prims.rs PrimsOptions::edge_radius	collidePrimitives edgeRadius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Per call instead of a process-wide static. Rows use 0.05, 0.1 and 0.2.
 GetDefaultEdgeRadius()	109	rust/src/collision/prims.rs DEFAULT_EDGE_RADIUS	collidePrimitives edgeRadius default	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — 0.1 m.
 max_neighbors	111	missing	missing	missing — No particle narrowphase.

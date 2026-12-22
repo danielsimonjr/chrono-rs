@@ -15856,7 +15856,7 @@ async function systemArchive(source, text, checkpoint) {
 // half and sweep for "roundedBox", vertices for "triangle" (global, the pose
 // is ignored) and nothing for "other". Returns per pair {handled, contacts},
 // contacts as {normal, pointA, pointB, depth, effectiveRadius}, normals from
-// a to b. compiledQuirks reproduces two indexing defects of the C++ code.
+// a to b. compiledQuirks reproduces three defects of the C++ code.
 export async function collidePrimitives(source, pairs, {compiledQuirks = false} = {}) {
     const wasm = await instantiate(source);
     check(Array.isArray(pairs) && pairs.length <= 4096 && typeof compiledQuirks === "boolean");

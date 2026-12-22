@@ -44,11 +44,16 @@ function compare(results, start = 0) {
 const compiled = compare(await collidePrimitives(module, pairs, {compiledQuirks: true}));
 assert.equal(compiled.mismatches, 0);
 console.log(`largest difference ${compiled.worst}`);
-// The documented cap choice changes parallel disjoint capsule rows only.
 const documented = await collidePrimitives(module, pairs);
 const changed = documented.flatMap((r, i) => compare([r], i).mismatches ? [i] : []);
 assert.ok(changed.length > 0);
-for (const i of changed) assert.deepEqual([rows[i][3], rows[i][24]], [6, 6], `row ${i}`);
+// Parallel disjoint capsules, and box pairs whose witness points coincide.
+for (const i of changed) {
+    const r = rows[i];
+    const tangent = r[3] === 2 && r[24] === 2 && Array.from({length: r[46]}, (_, k) =>
+        Math.hypot(...[0, 1, 2].map(j => r[50 + 11 * k + j] - r[53 + 11 * k + j]))).some(d => d < 1e-15);
+    assert.ok((r[3] === 6 && r[24] === 6) || tangent, `row ${i}`);
+}
 
 // Rejections: unknown type, bad sizes, NaN, too many pairs, bad options.
 const ball = {type: "sphere", radius: 0.5};

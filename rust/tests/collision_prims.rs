@@ -104,19 +104,29 @@ fn every_pair_matches_cpp_as_compiled() {
 }
 
 #[test]
-fn documented_mode_differs_only_on_the_parallel_capsule_cap() {
-    // Parallel disjoint capsules with the second one above and pos.y <= 0:
-    // the C++ table takes the far cap of the second capsule.
-    let differing: Vec<_> = rows()
-        .into_iter()
-        .filter(|r| replay(r, false).is_err())
-        .map(|r| r[0] as usize)
-        .collect();
-    for &i in &differing {
-        let r = &rows()[i];
-        assert_eq!((r[3], r[24]), (6., 6.), "case {i}");
+fn documented_mode_differs_only_on_two_defects() {
+    // Parallel disjoint capsules: Chrono picks the cap of the second capsule
+    // by pos.y. Box pairs whose witness points coincide: Chrono normalizes
+    // roundoff. Everything else is identical.
+    let rows = rows();
+    let (mut caps, mut tangent) = (0, 0);
+    for r in rows.iter().filter(|r| replay(r, false).is_err()) {
+        match (r[3], r[24]) {
+            (6., 6.) => caps += 1,
+            (2., 2.) => {
+                let witness =
+                    |k: usize| v(&r[50 + 11 * k..53 + 11 * k]) - v(&r[53 + 11 * k..56 + 11 * k]);
+                assert!(
+                    (0..r[46] as usize).any(|k| witness(k).norm() < 1e-15),
+                    "case {}",
+                    r[0]
+                );
+                tangent += 1;
+            }
+            _ => panic!("case {}", r[0]),
+        }
     }
-    assert!(!differing.is_empty());
+    assert!(caps > 0 && tangent > 0);
 }
 
 #[test]
