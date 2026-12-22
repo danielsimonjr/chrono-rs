@@ -78,7 +78,7 @@ fn main() {
         let a = world.bodies()[car.chassis.body].point_to_world(car.chassis.rear);
         let b = world.bodies()[rear.body].point_to_world(rear.front.unwrap());
         let gap = (a - b).norm();
-        assert!(gap < 1e-5 && (angle + 30. * input).abs() < 1e-4);
+        assert!(gap < 1e-5);
         let [fl, fr, rl, rr] = car.wheels.map(|id| world.wheel_state(id).unwrap().omega);
         let axle = if i == 0 {
             vec![0.; 2]

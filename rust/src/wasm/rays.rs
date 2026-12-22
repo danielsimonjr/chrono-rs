@@ -353,7 +353,7 @@ fn begin(state: &mut State, job: Result<Job, Error>, request: Request) -> i32 {
         Ok(job) => {
             state.request = Some(request);
             publish(
-                &[job.rays, job.stride, job.chunk],
+                &[job.rays, job.stride, job.chunk, job.state, job.passes],
                 &[&job.parameters, &job.nodes, &job.objects, &job.table],
             )
         }
