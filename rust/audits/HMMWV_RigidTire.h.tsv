@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 HMMWV_RigidTire(const std::string& name, bool use_mesh = false)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the parameters of the constructed class.
 ~HMMWV_RigidTire()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
-GetRadius()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; parameters only, the rigid tire has no force law.
-GetWidth()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; parameters only, the rigid tire has no force law.
-GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; parameters only, the rigid tire has no force law.
-GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; parameters only, the rigid tire has no force law.
+GetRadius()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported by models-tires.sh; the tests only check that RigidTire::from_json accepts the description. No C++ value comparison yet.
+GetWidth()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported by models-tires.sh; the tests only check that RigidTire::from_json accepts the description. No C++ value comparison yet.
+GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported by models-tires.sh; the tests only check that RigidTire::from_json accepts the description. No C++ value comparison yet.
+GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported by models-tires.sh; the tests only check that RigidTire::from_json accepts the description. No C++ value comparison yet.
