@@ -978,8 +978,8 @@ impl CmsAssembly {
             }
         }
         let mut dg_dw = Mat::zeros(n, 3);
-        for k in 0..3 {
-            dg_dw.set_col(k, &self.n_red[k].mul_vec(v_loc));
+        for (k, n_k) in self.n_red.iter().enumerate() {
+            dg_dw.set_col(k, &n_k.mul_vec(v_loc));
         }
         let dg_dw = dg_dw.sub(&self.c_red.mul(&dww).add(&self.m_red.mul(&dh_dw)));
         let mut jac = self.n_red[0]
