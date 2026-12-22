@@ -72,7 +72,7 @@ console.log(system.time, system.state(bob).position);
 Each call to `createSystem` instantiates an independent world. A compiled `WebAssembly.Module` can be shared. Node.js can pass the result of `readFile` directly. Body indices start at zero and are reused after `reset(gravity)`. Discard old indices on reset.
 
 - `addBody({ mass, position, fixed, radius })` defaults to a unit mass at the origin with collision disabled. A positive radius enables sphere contacts. Use `box: [lengthX, lengthY, lengthZ]` instead for a centered cuboid with solid inertia. Box contact supports oriented boxes and external spheres, excluding spheres whose centers are embedded in the box. Sphere inertia defaults to unit principal moments independently of radius.
-- `setOrientation(id, [w, x, y, z])` normalizes the quaternion. Select projected Barzilai–Borwein with `setJointSolver("bb")` or use the default `"psor"`.
+- `setOrientation(id, [w, x, y, z])` normalizes the quaternion. Select projected Barzilai–Borwein with `setJointSolver("bb")` (or `"minres"`, the exact bilateral solve that stands for ChSolverMINRES) or use the default `"psor"`.
 - `state(id)` returns position, velocity, orientation in scalar-first quaternion order and angularVelocity. Use `setVelocity`, `setAngularVelocity` and `setInertia` with three-component arrays.
 - `setSpeedLimits(id, { enabled: true, linear: 2, angular: 3 })` limits the magnitudes of linear velocity in m/s and angular velocity in rad/s. `speedLimits(id)` returns all three settings. New bodies have limits disabled. Calling the setter enables them by default and replaces omitted thresholds with 0.5 m/s and 2π rad/s. Limits must be finite, nonnegative and representable at single precision. Zero stops the corresponding stored motion.
 - Call `clampSpeed(id)` to apply enabled limits immediately. Otherwise a step limits incoming velocities before computing loads and caps outgoing velocities after advancing the pose. Acceleration and constraints can therefore produce a displacement larger than the speed limit times the time step. Limits can remove energy and alter joint motion.
@@ -81,6 +81,7 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `addSpring(a, b, restLength, stiffness, damping)` connects centers. Spring constructors return an ID. Read `springState(id)` for length (m), extension velocity (m/s) and force (N, positive in compression). `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addDistanceAt(a, b, pointA, pointB, length, mode)` takes two world points at assembly and keeps each anchor fixed in its own body frame. `addGuide(id, axis)` constrains translation along a line through the current center.
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
+- The shared input buffers of the module (`input_buffer` for bytes and text, `mesh_values` for numbers, `render_bytes` for texture bytes) hold at most 64 MiB each; a larger input throws RangeError and leaves the buffer as it was ([wasm_buffers.mjs](tests/wasm_buffers.mjs)).
 
 ### Persistent force and torque accumulators
 
