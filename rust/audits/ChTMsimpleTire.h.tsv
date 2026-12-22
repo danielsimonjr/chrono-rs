@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+ChTMsimpleTire(const std::string& name)	53	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
+~ChTMsimpleTire()	55	rust/src/wheel/tmsimple.rs drop	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Automatic cleanup.
+GetTireMaxLoad(unsigned int li)	80	rust/src/wheel/tmsimple.rs max_load	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Load index table, variants 0, 3.
+SetVerticalStiffness(double Cz)	123	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Constant stiffness, variants 0, 2-4.
+SetVerticalStiffness(std::vector<double>& defl, std::vector<double>& frc)	130	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Fitted spring curve, variant 1, tolerance 1e-9.
+SetHorizontalCoefficients()	136	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Truck and passenger guesses.
+SetFrictionCoefficient(double coef)	139	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Coefficient of Friction entry.
+SetRollingResistanceCoefficient(double coef)	142	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Rolling Resistance Coefficient entry.
+WritePlots(const std::string& plFileName, const std::string& plTireFormat)	146	missing	missing	missing — Writes a plot file for a diagnostic program.
+CheckParameters()	152	rust/src/wheel/tmsimple.rs TMsimpleTire::check_parameters	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Invalid parameters are rejected.
+SetTMsimpleParams()	156	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameters come from the description.
+GetNormalStiffnessForce(double depth) const override final	159	rust/src/wheel/tmsimple.rs TMsimpleTire::vertical_force	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Force column of the sweep, including the bottoming range.
+GetNormalDampingForce(double depth, double velocity) const override final	162	rust/src/wheel/tmsimple.rs TMsimpleTire::vertical_force	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Fast unloading rows of the sweep.
+Initialize(std::shared_ptr<ChWheel> wheel)	226	rust/src/wheel.rs System::add_handling_wheel	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Mounting on a wheel.
+Synchronize(double time, const ChTerrain& terrain)	229	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Kinematics and depth of every row.
+Advance(double step)	234	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Forces and bristles of every row.
+GetInternalStates(ChVector2d& states)	237	rust/src/wheel.rs System::handling_bristles	handlingBristles	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Bristle columns.
+SetInternalStates(const ChVector2d& states)	243	rust/src/wheel/checkpoint.rs wheel record	checkpoint	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Checkpoint round trip.
+TMcombinedForces(double& fx, double& fy, double sx, double sy, double fz, double muscale)	248	rust/src/wheel/tmsimple.rs TMsimpleTire::combined	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Slip sweeps and the friction limits.
+CombinedCoulombForces(double& fx, double& fy, double fz, double muscale)	249	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Standstill and creep rows.

@@ -255,6 +255,7 @@ impl TMeasyModel {
                 bristles: old,
                 forward,
                 radius,
+                dpi: 0.,
             });
         }
         let scale = patch.friction.clamp(f64::from(0.1_f32), 1.) / tire.friction;
@@ -291,6 +292,7 @@ impl TMeasyModel {
             bristles: next,
             forward,
             radius,
+            dpi: 0.,
         })
     }
 }
@@ -457,7 +459,7 @@ fn combined(s: f64, slope: f64, sm: f64, fm: f64, ss: f64, fs: f64) -> f64 {
 }
 
 // ChTMeasyTire::GetTireMaxLoad lookup, kilograms per tire by load index.
-const LOADS: &[f64] = &[
+pub(super) const LOADS: &[f64] = &[
     45.0, 46.5, 47.5, 48.7, 50.0, 51.5, 53.0, 54.5, 56.0, 58.0, 60.0, 61.5, 63.0, 65.0, 67.0, 69.0,
     71.0, 73.0, 75.0, 77.5, 80.0, 82.5, 85.0, 87.5, 90.0, 92.5, 95.0, 97.5, 100.0, 103.0, 106.0,
     109.0, 112.0, 115.0, 118.0, 121.0, 125.0, 128.0, 132.0, 136.0, 140.0, 145.0, 150.0, 155.0,
