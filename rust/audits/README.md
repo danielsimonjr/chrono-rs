@@ -127,8 +127,14 @@ test evidence can still have an implementation.
 | [ChUtilsInputOutput.h](ChUtilsInputOutput.h.tsv) | 7 | 2 | 4 | 0 |
 | [ChWriterCSV.h](ChWriterCSV.h.tsv) | 16 | 1 | 1 | 0 |
 | [ChParticleEmitter.h](ChParticleEmitter.h.tsv) | 22 | 2 | 2 | 2 |
+| [ChParticleEventTrigger.h](ChParticleEventTrigger.h.tsv) | 21 | 5 | 6 | 4 |
+| [ChParticleProcessEvent.h](ChParticleProcessEvent.h.tsv) | 23 | 2 | 6 | 2 |
 | [ChParticleProcessor.h](ChParticleProcessor.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChParticleRemover.h](ChParticleRemover.h.tsv) | 5 | 1 | 1 | 1 |
+| [ChRandomParticleAlignment.h](ChRandomParticleAlignment.h.tsv) | 7 | 1 | 1 | 1 |
+| [ChRandomParticlePosition.h](ChRandomParticlePosition.h.tsv) | 14 | 5 | 5 | 5 |
+| [ChRandomParticleVelocity.h](ChRandomParticleVelocity.h.tsv) | 15 | 3 | 8 | 3 |
+| [ChRandomShapeCreator.h](ChRandomShapeCreator.h.tsv) | 57 | 31 | 34 | 30 |
 | [ChAssembly.h](ChAssembly.h.tsv) | 110 | 97 | 97 | 97 |
 | [ChBody.h](ChBody.h.tsv) | 19 | 0 | 0 | 0 |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 7 | 12 | 11 |
@@ -208,10 +214,18 @@ test evidence can still have an implementation.
 | [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 7 | 7 | 7 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 |
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 6 | 6 |
+| [ChConstants.h](ChConstants.h.tsv) | 14 | 13 | 14 | 13 |
+| [ChControllers.h](ChControllers.h.tsv) | 10 | 1 | 3 | 1 |
+| [ChConvexHull.h](ChConvexHull.h.tsv) | 9 | 2 | 2 | 2 |
 | [ChFilters.h](ChFilters.h.tsv) | 136 | 8 | 1 | 8 |
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 |
+| [ChUtils.h](ChUtils.h.tsv) | 9 | 8 | 9 | 9 |
 | [ChUtilsChaseCamera.h](ChUtilsChaseCamera.h.tsv) | 23 | 0 | 1 | 0 |
+| [ChUtilsGenerators.h](ChUtilsGenerators.h.tsv) | 38 | 38 | 38 | 38 |
+| [ChUtilsGeometry.h](ChUtilsGeometry.h.tsv) | 10 | 5 | 6 | 6 |
+| [ChUtilsSamplers.h](ChUtilsSamplers.h.tsv) | 45 | 19 | 31 | 18 |
+| [ChValidation.h](ChValidation.h.tsv) | 33 | 33 | 33 | 33 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 4 | 4 | 4 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 48 | 15 | 15 | 15 |
@@ -369,7 +383,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8694 | 2233 | 2515 | 2267 |
+| **All reviewed declarations** | 8999 | 2399 | 2711 | 2432 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

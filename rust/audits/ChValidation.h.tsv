@@ -1,0 +1,34 @@
+name	line	rust	js	evidence
+class ChApi ChValidation	42	missing — ChValidation not ported	missing	missing — no reference
+enum class NormType	45	missing — ChValidation not ported	missing	missing — no reference
+typedef std::vector<std::string> Headers	48	missing — ChValidation not ported	missing	missing — no reference
+typedef ChVectorDynamic<> DataVector	51	missing — ChValidation not ported	missing	missing — no reference
+typedef std::vector<DataVector> Data	54	missing — ChValidation not ported	missing	missing — no reference
+ChValidation()	56	missing — ChValidation not ported	missing	missing — no reference
+~ChValidation()	57	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+bool Process(const std::string& sim_filename, const std::string& ref_filename)	62	missing — ChValidation not ported	missing	missing — no reference
+bool Process(const Data& sim_data, const Data& ref_data)	69	missing — ChValidation not ported	missing	missing — no reference
+bool Process(const std::string& sim_filename)	75	missing — ChValidation not ported	missing	missing — no reference
+bool Process(const Data& sim_data)	79	missing — ChValidation not ported	missing	missing — no reference
+GetNumColumns()	83	missing — ChValidation not ported	missing	missing — no reference
+GetNumRows()	86	missing — ChValidation not ported	missing	missing — no reference
+GetHeadersSimData()	89	missing — ChValidation not ported	missing	missing — no reference
+GetSimData()	92	missing — ChValidation not ported	missing	missing — no reference
+GetHeadersRefData()	95	missing — ChValidation not ported	missing	missing — no reference
+GetRefData()	98	missing — ChValidation not ported	missing	missing — no reference
+GetL2norm(size_t col)	101	missing — ChValidation not ported	missing	missing — no reference
+GetRMSnorm(size_t col)	104	missing — ChValidation not ported	missing	missing — no reference
+GetINFnorm(size_t col)	107	missing — ChValidation not ported	missing	missing — no reference
+GetL2norms()	110	missing — ChValidation not ported	missing	missing — no reference
+GetRMSnorms()	113	missing — ChValidation not ported	missing	missing — no reference
+GetINFnorms()	116	missing — ChValidation not ported	missing	missing — no reference
+static Data CreateData(const std::vector<std::vector<double>>& columns)	121	missing — ChValidation not ported	missing	missing — no reference
+static Data ReadDataFile(const std::string& filename, Headers& headers)	125	missing — ChValidation not ported	missing	missing — no reference
+static bool Test(const std::string& sim_filename, const std::string& ref_filename, NormType norm_type, double tolerance, DataVector& norms)	133	missing — ChValidation not ported	missing	missing — no reference
+static bool Test(const Data& sim_data, const Data& ref_data, NormType norm_type, double tolerance, DataVector& norms)	142	missing — ChValidation not ported	missing	missing — no reference
+static bool Test(const std::string& sim_filename, NormType norm_type, double tolerance, DataVector& norms)	152	missing — ChValidation not ported	missing	missing — no reference
+static bool Test(const Data& sim_data, NormType norm_type, double tolerance, DataVector& norms)	157	missing — ChValidation not ported	missing	missing — no reference
+static std::string GetNormTypeAsString(NormType type)	160	missing — ChValidation not ported	missing	missing — no reference
+ChApi void SetValidationDataPath(const std::string& path)	183	missing — ChValidation not ported	missing	missing — no reference
+ChApi const std::string& GetValidationDataPath()	187	missing — ChValidation not ported	missing	missing — no reference
+ChApi std::string GetValidationDataFile(const std::string& filename)	192	missing — ChValidation not ported	missing	missing — no reference
