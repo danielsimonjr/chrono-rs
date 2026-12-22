@@ -947,9 +947,13 @@ pub extern "C" fn sensor_save(
     flip: bool,
 ) -> i32 {
     use crate::sensor::save;
-    let sizes =
-        INPUT.with_borrow(Vec::len) <= SAVE_BYTES && DATA.with_borrow(Vec::len) <= SAVE_VALUES;
-    if !sizes {
+    // Each kind checks the buffer that it reads.
+    let size = if kind == 3 {
+        DATA.with_borrow(Vec::len) <= SAVE_VALUES
+    } else {
+        INPUT.with_borrow(Vec::len) <= SAVE_BYTES
+    };
+    if !size {
         return -1;
     }
     let file = INPUT.with_borrow(|bytes| match kind {
