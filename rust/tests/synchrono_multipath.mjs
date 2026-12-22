@@ -43,6 +43,15 @@ assert.throws(() => c.setLookAheadDistance(Infinity));
 assert.throws(() => c.advance(pose, 0));
 assert.throws(() => c.advance({ position: [0, 0, 0], rotation: [0, 0, 0, 0] }, 0.1));
 assert.equal(c.lane(), 0);
+// Rear steering negates the output.
+const [front, back] = await Promise.all([false, true].map(rear =>
+    createSynMultiPath(wasm, [lane(0)], { lookahead: 5, gains: [0.5, 0.05, 0.1], rear })));
+const off = { position: [0, 1, 0], rotation: [1, 0, 0, 0] };
+front.reset(off);
+back.reset(off);
+const [a, b] = [front.advance(off, 0.1), back.advance(off, 0.1)];
+assert.ok(a.raw !== 0);
+assert.equal(b.raw, -a.raw);
 await assert.rejects(createSynMultiPath(wasm, [lane(0)], { lane: 1 }));
 await assert.rejects(createSynMultiPath(wasm, []));
 console.log(`synchrono-multipath (Wasm): ${rows.length} rows, largest relative error ${worst.toExponential(2)}`);

@@ -15910,7 +15910,7 @@ export async function createSynMultiPath(source, paths, options = {}) {
         return index;
     };
     paths.forEach(addPath);
-    check(wasm.syn_multipath_init(lane, lookahead, ...vector(gains)));
+    check(wasm.syn_multipath_init(lane, lookahead, ...vector(gains), rear));
     const writePose = pose => writeVectors(wasm, wasm.mesh_values, packArmPose(pose));
     let current = lane;
     return {
