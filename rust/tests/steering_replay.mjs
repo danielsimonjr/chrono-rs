@@ -9,12 +9,8 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const [ASSEMBLY, DT] = [1e-12, 1e-3];
-// Declared before the comparison: the bounds of the native replay of each family.
-const bounds = {
-    rack: { position: 1e-11, velocity: 1e-9 },
-    pitman: { position: 2e-6, velocity: 3e-3 },
-    rotary: { position: 2e-6, velocity: 3e-3 },
-};
+// Declared before the comparison: the bounds of the native replay.
+const bounds = { position: 1e-11, velocity: 1e-9 };
 const LOADS = [0, 400, -250, 600];
 const MOUNT = [0.9, 0.1, -0.05], MOUNT_ANGLE = 0.2;
 
@@ -74,16 +70,16 @@ async function stand(family, file) {
     // The frame of each Rust body differs from the Chrono frame by a constant rotation (principal axes of the inertia).
     const chrono = qmul(orientation, mountRotation);
     const offsets = ids.map(id => qmul(qconj(world.state(id).orientation), chrono));
-    return { system, world, steering, ids, offsets, family };
+    return { system, world, steering, ids, offsets };
 }
 
-function compareSample(row, { world, ids, offsets, family }, position_tolerance) {
+function compareSample(row, { world, ids, offsets }, position_tolerance) {
     ids.forEach((id, k) => {
         const b = row.slice(6 + 13 * k, 19 + 13 * k);
         const s = world.state(id);
         check("body position", norm(sub(s.position, b.slice(0, 3))), position_tolerance);
         check("body rotation", rotationError(qmul(s.orientation, offsets[k]), b.slice(3, 7)), position_tolerance);
-        const velocity = Math.max(bounds[family].velocity, position_tolerance);
+        const velocity = Math.max(bounds.velocity, position_tolerance);
         check("body velocity", norm(sub(s.velocity, b.slice(7, 10))), velocity);
         check("body angular velocity", norm(sub(s.angularVelocity, b.slice(10, 13))), velocity);
     });
@@ -116,7 +112,7 @@ async function replay(family, files) {
                 assert.equal(row[4], input);
                 assert.equal(row[5], load);
                 context = `${file} step ${row[2]} load ${load}`;
-                compareSample(row, s, bounds[family].position);
+                compareSample(row, s, bounds.position);
             }
         }
         assert.ok(samples.next().done);

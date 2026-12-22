@@ -18,15 +18,11 @@ use chrono_rs::{
 // Tolerances, declared before the comparison. Assembly values are closed form from the same hardpoints.
 const ASSEMBLY: f64 = 1e-12;
 // Under load Chrono solves the linearized implicit Euler system directly and Rust projects the velocity constraints with
-// Barzilai-Borwein. The rack follows Chrono to rounding. The arms rotate at up to 27 rad/s and the centre of the arm drifts
-// outward by half the squared rate times the radius times the squared step in each step; the bounds are the measured
-// differences of that drift (position in m, velocity in m/s and rad/s) rounded up, not closed-form limits.
-fn bounds(family: &str) -> (f64, f64) {
-    match family {
-        "rack" => (1e-11, 1e-9),
-        _ => (2e-6, 3e-3),
-    }
-}
+// Barzilai-Borwein to 1e-10. Both solve the same rows, so position (m, rad) and velocity (m/s, rad/s) agree to that limit.
+// The arms turn at up to 34 rad/s and their pivot gap reaches 3.9e-5 m. Position rows in world axes, in place of the axes
+// of the arm, miss the term omega x gap: 1.04e-6 m and 1.56e-3 m/s for the MAN 5t arm at steps 90 and 121.
+const POSITION: f64 = 1e-11;
+const VELOCITY: f64 = 1e-9;
 const DT: f64 = 1e-3;
 const LOADS: [f64; 4] = [0., 400., -250., 600.];
 const MOUNT: Vec3 = Vec3::new(0.9, 0.1, -0.05);
@@ -70,8 +66,6 @@ fn mount_frame() -> Frame {
 
 /// The steering bodies, the actuator and the rotation that takes the frame of each Rust body to the frame of the Chrono body.
 struct Stand {
-    position: f64,
-    velocity: f64,
     world: System,
     actuator: usize,
     bodies: Vec<usize>,
@@ -110,10 +104,7 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
         .iter()
         .map(|&id| world.bodies()[id].orientation.conjugate() * chrono)
         .collect();
-    let (position, velocity) = bounds(family);
     Some(Stand {
-        position,
-        velocity,
         world,
         actuator,
         bodies,
@@ -229,7 +220,7 @@ fn input_at(phase: usize, k: usize) -> f64 {
 
 fn compare_sample(row: &[f64], stand: &Stand, worst: &mut Worst, loaded: bool) {
     let (tolerance, velocity) = if loaded {
-        (stand.position, stand.velocity)
+        (POSITION, VELOCITY)
     } else {
         (ASSEMBLY, ASSEMBLY)
     };

@@ -92,7 +92,7 @@ fn rotated_parallelogram_closes_at_both_locks_and_during_reversal() {
     assert!(matches!(
         world.joints[steering.hinge],
         Joint::Anchored {
-            rotation: Rotation::Hinge { .. },
+            rotation: Rotation::LockRevolute { .. },
             ..
         }
     ));
@@ -152,8 +152,10 @@ fn rotated_parallelogram_closes_at_both_locks_and_during_reversal() {
         );
         near(joint - pivot, 0.129 * radial, 1e-6);
         near(tip - idler, 0.129 * radial, 2e-6);
-        // The start of the motion is clamped, then the setpoint rate jumps: the rod keeps its length to the same second-order error as the line above.
-        assert!(((tip - idler).norm() - 0.129).abs() < 2e-6);
+        // Each step removes the length error of the last one and moves the tip along the tangent, so the rod is too long by
+        // r (speed dt)^2 / 2. In step 2 the setpoint rate and the clamped correction add up to 3.94 rad/s: 1.0e-6 m.
+        let rod = 0.129 * (1. + (speed * dt).powi(2)).sqrt();
+        assert!(((tip - idler).norm() - rod).abs() < 1e-9);
         assert!((tip - idler).dot(axis).abs() < 1e-7);
     }
 }

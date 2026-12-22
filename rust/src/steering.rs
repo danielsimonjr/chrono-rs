@@ -4,7 +4,7 @@ pub use crate::drive::SteeringState;
 use crate::{
     drive::Drive,
     joints::Joint,
-    math::{Frame, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::{Body, System},
 };
 
@@ -36,6 +36,23 @@ fn moving_part(base: &Body, mount: Frame, com: Vec3, mass: f64, inertia: Vec3) -
     }
     body.validate().ok()?;
     Some(body)
+}
+
+/// The hinge rows of the ChLinkMotorRotationAngle that holds a steering arm: body 1 is the chassis and body 2 is the arm.
+/// Chrono writes the position rows in the axes of the arm, so they turn with it. A gap `g` between the two pivots then adds
+/// `omega x g` to the velocity of the arm, against rows in world axes. Z is the axis of the motor and X points from the
+/// pivot to `toward`, both in world coordinates.
+fn motor_hinge(
+    chassis: usize,
+    arm: usize,
+    pivot: Vec3,
+    axis: Vec3,
+    toward: Vec3,
+    bodies: &[Body],
+) -> Option<Joint> {
+    let [x, y, z] = axis.direction_axes_as_z(Some(toward - pivot))?;
+    let frame = Frame::new(pivot, Quat::from_axes(x, y, z));
+    Joint::lock_revolute(chassis, arm, frame, bodies)
 }
 
 /// Chrono RackPinion parameters in SI units.

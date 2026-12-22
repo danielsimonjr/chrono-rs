@@ -1,5 +1,5 @@
 //! ChPitmanArm linkage with a massless idler arm.
-use super::{mounting_frame, moving_part, Drive, Frame, Joint, System, Vec3};
+use super::{motor_hinge, mounting_frame, moving_part, Drive, Frame, Joint, System, Vec3};
 
 mod json;
 #[cfg(test)]
@@ -107,7 +107,8 @@ impl PitmanSpec {
         let bodies = trial.bodies();
         let axis = mount.rotation.rotate(self.axis.normalized());
         let pivot = mount.transform_point(self.pivot);
-        let hinge = Joint::revolute(chassis, arm, pivot, axis, bodies)?;
+        let com = mount.transform_point(self.arm.com);
+        let hinge = motor_hinge(chassis, arm, pivot, axis, com, bodies)?;
         // ChLinkMotorRotationAngle measures chassis relative to arm.
         // Our drive measures arm relative to chassis about the same axis.
         let motor = Drive::pitman(chassis, arm, axis, -self.max_angle, bodies)?;

@@ -3124,7 +3124,7 @@ Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]
 - Assembly: body count, total mass, each body's center, rotation and inertia tensor, and each joint's type, anchor and axis. The Pitman and rotary hinge is a rotation motor in Chrono; the linear actuator of the rack is the drive of the Rust rack.
 - 160 steps of 1 ms: the steering input ramps to 0.5, holds, ramps to full lock and returns, while 0, 400, −250 and 600 N act at a body point of the steering link. The tables hold the position, rotation, velocity and angular velocity of the link and of the Pitman arm at steps 1, 10 and 40 of each phase.
 
-The rack follows Chrono to 4e-13 m, 1e-13 rad and 3e-11 m/s. The Pitman and rotary arms follow it to 1.3e-6 m, 7e-8 rad, 1.9e-3 m/s and 1.2e-4 rad/s. The linear velocity and the position differ because the center of an arm drifts outward by half the squared rotation rate times the radius times the squared step, and the cause of the remaining difference is not isolated.
+The rack, the Pitman arms and the rotary arms follow Chrono to 5e-13 m, 5e-13 rad, 2e-10 m/s and 5e-10 rad/s. The position rows of an arm hinge turn with the arm, as in ChLinkMotorRotationAngle.
 
 A Pitman or rotary steering follows a `ChFunctionSetpoint`: in each step the arm holds the setpoint of the step plus the backward difference of the setpoint times the step, and the residual is removed at no more than 0.6 per second (`ChLinkMotorRotationAngle`). A rack follows a constant displacement, so its target is the position at the end of the step, and the correction is clamped by `set_rack_speed_limit(…, Some(0.6))`. Run the generator with `bash ref.sh src/tests/rust/steering-assembly.sh OUT [family]`.
 

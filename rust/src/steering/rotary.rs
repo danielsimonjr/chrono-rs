@@ -1,5 +1,5 @@
 //! Single-arm steering for suspensions with a drag link, following ChRotaryArm.
-use super::{mounting_frame, Drive, Frame, Joint, System, Vec3};
+use super::{motor_hinge, mounting_frame, Drive, Frame, Joint, System, Vec3};
 use crate::{composite::MassProperties, physics::Body, vehicle_json::Object};
 
 /// RotaryArm geometry and inertia in the steering mount's local coordinates.
@@ -97,7 +97,8 @@ impl RotarySpec {
         let link = trial.add_body(body);
         let axis = mount.rotation.rotate(self.axis.normalized());
         let pivot = mount.transform_point(self.pivot);
-        let joint = Joint::revolute(chassis, link, pivot, axis, trial.bodies())?;
+        let end = mount.transform_point(self.draglink);
+        let joint = motor_hinge(chassis, link, pivot, axis, end, trial.bodies())?;
         // Chrono's motor prescribes the chassis angle relative to the arm.
         let motor = Drive::angular_steering(chassis, link, axis, -self.max_angle, trial.bodies())?;
         let hinge = trial.joints.len();

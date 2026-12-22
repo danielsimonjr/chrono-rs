@@ -82,7 +82,8 @@ fn rear_axle_uses_rear_reference_and_inherits_motion() {
     else {
         panic!()
     };
-    assert_eq!((a, b), (car.chassis.body, rear.body));
+    // The front chassis carries the position rows, as body 2 of the Chrono motor.
+    assert_eq!((a, b), (rear.body, car.chassis.body));
     let pivot = frame.transform_point(Vec3::new(-1., 0., 0.1));
     near(world.body(a).unwrap().point_to_world(local_a), pivot);
     near(world.body(b).unwrap().point_to_world(local_b), pivot);
