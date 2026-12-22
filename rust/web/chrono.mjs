@@ -1735,6 +1735,68 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeText(wasm, tireJSON);
             check(wasm.wheel_fit_tmeasy(index(handle, 2 ** 31)));
         },
+        // Mount a Pac89, Pac02 or TMsimple tire (the JSON Template selects the
+        // model) on a wheel. A Pac02 description with a TIR Specification File
+        // needs the text of that file in `tir`. `side` ("left" or "right") picks
+        // the mirroring of an asymmetric Pac02 tire. `compiledQuirks` selects the Pac02
+        // library as built instead of the documented behaviour.
+        addHandlingWheel(spindle, wheelJSON, tireJSON, { offset = 0, side = "left", tir, compiledQuirks = false } = {}) {
+            id(spindle);
+            check(Number.isFinite(offset) && (side === "left" || side === "right"));
+            writeText(wasm, wheelJSON);
+            check(wasm.wheel_stage());
+            if (tir !== undefined) {
+                writeText(wasm, tir);
+                check(wasm.wheel_stage_tir());
+            }
+            writeText(wasm, tireJSON);
+            const handle = wasm.wheel_add_handling(spindle, offset, (side === "right") | (compiledQuirks ? 2 : 0));
+            check(handle >= 0);
+            return handle;
+        },
+        // Mount a RigidTire. The tire becomes a cylinder, or the triangle mesh given as
+        // Wavefront text in `mesh` when the description has a Contact Mesh section, on the
+        // spindle. The contact solver then makes the wheel load, so wheelState reports no
+        // force. `compiledQuirks` places the cylinder as the compiled C++ does.
+        addRigidWheel(spindle, wheelJSON, tireJSON, { offset = 0, mesh, compiledQuirks = false } = {}) {
+            id(spindle);
+            check(Number.isFinite(offset));
+            writeText(wasm, wheelJSON);
+            check(wasm.wheel_stage());
+            if (mesh !== undefined) {
+                writeText(wasm, mesh);
+                check(wasm.wheel_stage_mesh());
+            }
+            writeText(wasm, tireJSON);
+            const handle = wasm.wheel_add_rigid(spindle, offset, compiledQuirks ? 1 : 0);
+            check(handle >= 0);
+            return handle;
+        },
+        // Fit a handling tire to a bare wheel, e.g. a vehicle assembly rim.
+        fitHandling(handle, tireJSON, { side = "left", tir, compiledQuirks = false } = {}) {
+            check(side === "left" || side === "right");
+            if (tir !== undefined) {
+                writeText(wasm, tir);
+                check(wasm.wheel_stage_tir());
+            }
+            writeText(wasm, tireJSON);
+            check(wasm.wheel_fit_handling(index(handle, 2 ** 31), (side === "right") | (compiledQuirks ? 2 : 0)));
+        },
+        // Committed longitudinal and lateral bristle deflections of a handling tire, in metres.
+        handlingBristles(handle) {
+            check(wasm.wheel_handling_bristles(index(handle, 2 ** 31)) === 2);
+            return Array.from(geometryResult(wasm, 2));
+        },
+        // Slip, radius and camber of a handling tire at the current state, in
+        // radians and metres. `loaded` is false for an overlap without vertical load.
+        handlingKinematics(handle) {
+            const size = wasm.wheel_handling_kinematics(index(handle, 2 ** 31));
+            check(size === 10);
+            const [hit, loaded, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle, camber,
+                longitudinalSlip] = geometryResult(wasm, size);
+            return { inContact: hit === 1, loaded: loaded === 1, depth, effectiveRadius, omega, internalSlip,
+                internalAngle, slipAngle, camber, longitudinalSlip };
+        },
         // TMeasy vertical law in SI units. The spring coefficients multiply
         // depth and depth². Only the handling curves use maximumLoad.
         tmeasyVertical(handle) {
@@ -12550,6 +12612,121 @@ export async function writeMathArchive(source, name, kind, value) {
     const size = wasm.math_archive_write();
     check(size > 0);
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+}
+
+function exchangeText(wasm, size) {
+    check(Number.isInteger(size) && size > 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+}
+
+function exchangeNames(names) {
+    check(Array.isArray(names) && names.every(k => typeof k === "string" && !/[\t\n\r\0]/.test(k)));
+    return names.join("\t");
+}
+
+// Convert ChArchiveXML text to a JSON archive document. XML stores no types: a text that
+// reads as a number or a boolean becomes one, unless its member is in stringKeys. An empty
+// element is an empty array, or an empty object when its member is in emptyObjectKeys.
+export async function xmlArchiveToJson(source, xml, { stringKeys = ["m_name"], emptyObjectKeys = ["composition_strategy"] } = {}) {
+    check(typeof xml === "string" && xml.length > 0 && xml.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(xml));
+    const wasm = await geometryInput(source, `${exchangeNames(stringKeys)}\n${exchangeNames(emptyObjectKeys)}\n${xml}`);
+    check(typeof wasm.exchange_xml_to_json === "function");
+    return exchangeText(wasm, wasm.exchange_xml_to_json());
+}
+
+// Convert a JSON archive document to ChArchiveXML text. A member name that is not a valid
+// XML name, such as one with a space, is rejected.
+export async function jsonArchiveToXml(source, json) {
+    check(typeof json === "string" && json.length <= 4 * 1024 * 1024 && !/[\uD800-\uDFFF]/u.test(json));
+    const wasm = await geometryInput(source, json);
+    check(typeof wasm.exchange_json_to_xml === "function");
+    return exchangeText(wasm, wasm.exchange_json_to_xml());
+}
+
+const MATH_BINARY_KINDS = ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"];
+
+// Write a JSON math archive as a ChArchiveOutBinary stream (little endian, 64-bit size_t).
+// longBytes is the width of C++ unsigned long: 4 on Windows, 8 on Linux and macOS.
+export async function writeMathArchiveBinary(source, json, { longBytes = 4 } = {}) {
+    check(typeof json === "string" && (longBytes === 4 || longBytes === 8));
+    const wasm = await geometryInput(source, json);
+    check(typeof wasm.exchange_math_binary_write === "function");
+    const size = wasm.exchange_math_binary_write(longBytes);
+    check(size > 0);
+    return new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size).slice();
+}
+
+// Read one standalone math value from a ChArchiveOutBinary stream into a JSON math archive.
+// The stream has no names or types, so the caller supplies both.
+export async function readMathArchiveBinary(source, name, kind, bytes, { longBytes = 4 } = {}) {
+    check(typeof name === "string" && name.length > 0 && !name.includes("\0") && !/[\uD800-\uDFFF]/u.test(name));
+    check(MATH_BINARY_KINDS.includes(kind) && bytes instanceof Uint8Array && bytes.length > 0 && bytes.length <= 1024);
+    check(longBytes === 4 || longBytes === 8);
+    const wasm = await instantiate(source);
+    check(typeof wasm.exchange_math_binary_read === "function");
+    const head = new TextEncoder().encode(name);
+    const all = new Uint8Array(head.length + 1 + bytes.length);
+    all.set(head);
+    all.set(bytes, head.length + 1);
+    writeBytes(wasm, all);
+    return exchangeText(wasm, wasm.exchange_math_binary_read(MATH_BINARY_KINDS.indexOf(kind), longBytes));
+}
+
+// Build the script of ChGnuPlot. An operation is [name, ...arguments], for example
+// ["title", "Speed"], ["plot", "v", " with lines ", [0, 1], [2, 3]] or ["grid", true, 1, 0, 0, 0].
+// The result is text. Nothing starts gnuplot.
+export async function writeGnuPlot(source, operations) {
+    check(Array.isArray(operations) && operations.length > 0 && operations.length <= 100000);
+    const cell = a => {
+        if (Array.isArray(a)) { check(a.every(Number.isFinite)); return a.join(" "); }
+        if (typeof a === "boolean") return a ? "1" : "0";
+        if (typeof a === "number") { check(Number.isFinite(a)); return String(a); }
+        check(typeof a === "string" && !/[\t\n\r\0\uD800-\uDFFF]/u.test(a));
+        return a;
+    };
+    check(operations.every(op => Array.isArray(op) && typeof op[0] === "string"));
+    const wasm = await geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
+    check(typeof wasm.exchange_gnuplot === "function");
+    return exchangeText(wasm, wasm.exchange_gnuplot());
+}
+
+// Build the file text of ChWriterCSV. A cell is a number (real), {int: n}, a boolean or a string.
+// The header is written first. precision and format ("g", "f" or "e") follow the C++ stream.
+export async function writeCsv(source, { delimiter = ",", precision = 6, format = "g", header = "", rows }) {
+    check(Array.isArray(rows) && rows.length <= 1000000 && Number.isInteger(precision));
+    check([delimiter, header].every(s => typeof s === "string" && !/[\t\n\r\0\uD800-\uDFFF]/u.test(s)));
+    const cell = c => {
+        if (typeof c === "number") { check(Number.isFinite(c)); return `r${c}`; }
+        if (typeof c === "boolean") return c ? "b1" : "b0";
+        if (typeof c === "string") { check(!/[\t\n\r\0\uD800-\uDFFF]/u.test(c)); return `s${c}`; }
+        check(c && Number.isSafeInteger(c.int));
+        return `i${c.int}`;
+    };
+    check(rows.every(Array.isArray));
+    const text = [[delimiter, precision, format, header].join("\t"), ...rows.map(r => r.map(cell).join("\t"))].join("\n") + "\n";
+    const wasm = await geometryInput(source, text);
+    check(typeof wasm.exchange_csv === "function");
+    return exchangeText(wasm, wasm.exchange_csv());
+}
+
+// The PovRay include file of WriteCurvePovray for a Bezier curve in the ChBezierCurve text format.
+export async function writeCurvePovray(source, name, curveText, { radius = 0.03, color = [0.8, 0.8, 0.2] } = {}) {
+    check(typeof name === "string" && typeof curveText === "string" && Number.isFinite(radius));
+    check(Array.isArray(color) && color.length === 3 && color.every(Number.isFinite));
+    const wasm = await geometryInput(source, `${name}\n${curveText}`);
+    check(typeof wasm.exchange_curve_povray === "function");
+    return exchangeText(wasm, wasm.exchange_curve_povray(radius, ...color));
+}
+
+// The PovRay include file of WriteMeshPovray for Wavefront OBJ text. The mesh is moved to
+// position and rotation (WXYZ quaternion) before it is written.
+export async function writeMeshPovray(source, name, objText, { position = [0, 0, 0], rotation = [1, 0, 0, 0], color = [0.4, 0.4, 0.4] } = {}) {
+    check(typeof name === "string" && typeof objText === "string");
+    check(position.length === 3 && rotation.length === 4 && color.length === 3);
+    check([...position, ...rotation, ...color].every(Number.isFinite));
+    const wasm = await geometryInput(source, `${name}\n${objText}`);
+    check(typeof wasm.exchange_mesh_povray === "function");
+    return exchangeText(wasm, wasm.exchange_mesh_povray(...position, ...rotation, ...color));
 }
 
 // Load a ChArchiveJSON document. Edits affect its initial conditions and
