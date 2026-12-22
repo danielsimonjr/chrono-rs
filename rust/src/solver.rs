@@ -48,6 +48,10 @@ impl Constraint {
         &self.jacobian
     }
 
+    pub(crate) fn set_jacobian(&mut self, jacobian: Vec<(usize, f64)>) {
+        self.jacobian = jacobian;
+    }
+
     pub(crate) fn shifted(&self, offset: usize) -> Self {
         let mut row = self.clone();
         for (index, _) in &mut row.jacobian {
