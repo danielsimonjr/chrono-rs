@@ -176,6 +176,7 @@ pub mod urdf;
 pub mod utils_validation;
 pub mod variables;
 pub mod vehicle;
+pub mod vehicle_core;
 pub mod vehicle_cosim;
 mod vehicle_json;
 pub mod vehicle_models;

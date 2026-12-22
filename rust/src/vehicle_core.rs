@@ -1,0 +1,24 @@
+// Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
+//! Base classes of Chrono::Vehicle, from the headers directly in
+//! `src/chrono_vehicle`: the object tags of `ChSubsysDefs.h`, the inertia
+//! composition of `ChPart`, the world frame of `ChWorldFrame` and the default
+//! queries of `ChTerrain`.
+//!
+//! The derived subsystems live in [crate::chassis], [crate::wheeled],
+//! [crate::driveline], [crate::powertrain] and [crate::driver]. The enumerated
+//! part tags are [crate::driveline::track::part_tag] and the collision flags
+//! [crate::driveline::track::flag].
+//!
+//! Lengths are in m, masses in kg and inertias in kg m². Rotations are unit
+//! quaternions or proper rotation matrices.
+
+mod part;
+mod tag;
+mod terrain;
+mod world_frame;
+
+pub use crate::driveline::track::part_tag;
+pub use part::{transform_inertia_matrix, InertiaSum, PartInertia};
+pub use tag::{extract_part_tag, extract_vehicle_tag, generate_tag};
+pub use terrain::{BaseTerrain, DEFAULT_FRICTION};
+pub use world_frame::WorldFrame;

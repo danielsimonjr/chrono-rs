@@ -9575,6 +9575,72 @@ function sampleTerrain(wasm, query, x, y) {
     return { height, friction, normal };
 }
 
+// Base classes of Chrono::Vehicle: VehicleObjTag, ChPart inertia composition,
+// ChWorldFrame and the default ChTerrain queries. Lengths in m, masses in kg,
+// inertias in kg m², rotations as WXYZ quaternions or row-major matrices.
+const VEHICLE_CORE_MAX_PARTS = 1024;
+export async function createVehicleCore(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.vehicle_core === "function");
+    const run = (op, values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        return Array.from(geometryResult(wasm, wasm.vehicle_core(op)));
+    };
+    const tag16 = t => { check(Number.isInteger(t) && t >= 0 && t <= 0xffff); return t; };
+    const frame = f => {
+        check(f && typeof f === "object");
+        return [...quaternionTuple(f.position, 3), ...quaternionTuple(f.rotation, 4)];
+    };
+    const world = (options = {}) => {
+        check(options && typeof options === "object" && !Array.isArray(options) &&
+            Object.keys(options).every(k => ["yUp", "rotation", "compiledQuirks"].includes(k)));
+        const { yUp = false, rotation, compiledQuirks = false } = options;
+        check(typeof yUp === "boolean" && typeof compiledQuirks === "boolean" && !(yUp && rotation));
+        if (rotation !== undefined) return [2, Number(compiledQuirks), ...quaternionTuple(rotation, 9)];
+        return [Number(yUp), Number(compiledQuirks)];
+    };
+    return {
+        // VehicleObjTag::Generate, with the tags it decodes to.
+        generateTag(vehicleTag, partTag) {
+            const [tag, vehicle, part] = run(0, [tag16(vehicleTag), tag16(partTag)]);
+            return { tag, vehicle, part };
+        },
+        extractTag(tag) {
+            check(Number.isInteger(tag) && tag >= -0x80000000 && tag <= 0x7fffffff);
+            const [vehicle, part] = run(1, [tag]);
+            return { vehicle, part };
+        },
+        // ChPart::TransformInertiaMatrix, row-major result.
+        transformInertia(moments, products, vehicleRotation, bodyRotation) {
+            return run(2, [...quaternionTuple(moments, 3), ...quaternionTuple(products, 3),
+                ...quaternionTuple(vehicleRotation, 4), ...quaternionTuple(bodyRotation, 4)]);
+        },
+        // ChPart::AddMass and AddInertiaProperties over parts {mass, com, inertia, transform}:
+        // the totals after each part.
+        composeInertia(parts) {
+            check(Array.isArray(parts) && parts.length > 0 && parts.length <= VEHICLE_CORE_MAX_PARTS);
+            const values = parts.flatMap(p => [p.mass, ...frame(p.com), ...quaternionTuple(p.inertia, 9),
+                ...frame(p.transform)]);
+            const out = run(3, values);
+            return parts.map((_, i) => {
+                const r = out.slice(13 * i, 13 * i + 13);
+                return { mass: r[0], weightedCom: r.slice(1, 4), inertia: r.slice(4, 13) };
+            });
+        },
+        // ChWorldFrame (ISO by default, `yUp`, or `rotation` for Set) and the base
+        // ChTerrain at one location. `compiledQuirks` gives the C++ point (x, y, 0).
+        worldFrame(location, options) {
+            const r = run(4, [...world(options), ...quaternionTuple(location, 3)]);
+            return {
+                iso: r[0] === 1, quaternion: r.slice(1, 5), rotation: r.slice(5, 14),
+                vertical: r.slice(14, 17), forward: r.slice(17, 20), toISO: r.slice(20, 23),
+                fromISO: r.slice(23, 26), height: r[26], project: r.slice(27, 30),
+                terrain: { point: r.slice(30, 33), height: r[33], normal: r.slice(34, 37), friction: r[37] },
+            };
+        },
+    };
+}
+
 export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, speed = 0, friction = 0.8 } = {}) {
     const wasm = await instantiate(source);
     const scene = rigidApi(wasm, [0, 0, 0], { vehicleMounted: true });

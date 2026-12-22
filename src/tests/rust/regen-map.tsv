@@ -80,6 +80,8 @@ controller-steering.csv	controller-steering		cpp.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
+vehicle-part.csv	vehicle-part		cpp.csv
+vehicle-world-frame.csv	vehicle-world-frame		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv
 vehicle-balancer-stop.csv	vehicle-balancer-stop		cpp.csv
 vehicle-balancer-inertia.csv	vehicle-balancer-inertia		cpp.csv

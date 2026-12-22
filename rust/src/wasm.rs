@@ -349,6 +349,7 @@ mod terrain;
 mod tetra10_corot;
 mod triangle;
 mod turtlebot;
+mod vehicle_core;
 mod vehicle_cosim;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;

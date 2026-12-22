@@ -3330,6 +3330,15 @@ Rust callers use `chassis::ChassisSpec::from_json_with_parts(text, &parts)` with
 
 Run `node articulated.mjs chrono_rs.wasm articulated.bin > articulated.csv` with a new checkpoint filename. The sweep checks hitch alignment and conservation of the overall center of mass. From the repository root run `cargo run --locked --example articulated -- path/to/articulated.bin path/to/articulated.csv` to replay the last 61 samples.
 
+### Vehicle base classes
+
+`vehicle_core` holds the numbers of the base classes in `src/chrono_vehicle`. JavaScript reaches them through `await createVehicleCore(source)`.
+
+- Object tags: `generate_tag(vehicle, part)` puts the vehicle tag in the upper 16 bits and the part tag (`vehicle_core::part_tag`) in the lower 16 bits, as `VehicleObjTag::Generate` does. A vehicle tag of 0x8000 or more gives a negative tag. `extract_vehicle_tag` and `extract_part_tag` decode it. In JS use `generateTag(vehicle, part)` and `extractTag(tag)`.
+- Inertia: `transform_inertia_matrix(moments, products, vehicle_rot, body_rot)` is `ChPart::TransformInertiaMatrix`. `InertiaSum::add(&PartInertia { mass, com, inertia, transform })` adds a part's mass, its mass-weighted COM and its tensor about the global origin, as `AddMass` and `AddInertiaProperties` do. JS `composeInertia(parts)` returns the totals after each part. It takes at most 1024 parts.
+- World frame: `WorldFrame::iso()`, `WorldFrame::y_up()` and `WorldFrame::from_rotation(matrix)` replace the global `ChWorldFrame`. Each simulation holds one value. `from_rotation` is never ISO, even for the identity. It rejects a matrix that is not a proper rotation. JS `worldFrame(location, { yUp, rotation })` returns the frame data and the base terrain queries at `location`.
+- Base terrain: `BaseTerrain { world, compiled_quirks }` has height 0, the world vertical as normal and friction `DEFAULT_FRICTION` (the float 0.8). By default the point is the projection onto the horizontal plane of the world. With `compiled_quirks` it is the compiled `(x, y, 0)`. The two differ only outside an ISO world.
+
 ### Wheels, Fiala tires and rigid terrain
 
 Use a rigid system or the `world` of a shaft-coupled system. The wheel and tire arguments are the text of Chrono `Wheel` and `FialaTire` files. The package includes both HMMWV definitions.
