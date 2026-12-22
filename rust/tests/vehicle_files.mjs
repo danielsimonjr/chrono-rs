@@ -363,7 +363,10 @@ for (const file of manifests) {
             return Math.atan2(y, x);
         };
         const relative = yaw(model.rearChassis.body) - yaw(chassis.body);
-        assert.ok(Math.abs(relative + 0.001 * Math.PI / 6) < 1e-8);
+        // A constant function: one step of 1e-4 s removes at most 2 * 0.6 rad/s of the residual.
+        const half = 0.0005 * Math.PI / 6;
+        const expected = 2 * Math.min(Math.sin(half) / 1e-4, 0.6) * 1e-4 / Math.cos(half);
+        assert.ok(Math.abs(relative + expected) < 1e-8, `: yaw ${relative} expected ${-expected}`);
     }
     assert.deepEqual(replay.checkpoint(), sim.checkpoint(), file);
 }
@@ -821,7 +824,8 @@ for (const { file, text } of pitmanArms) {
     const { target, displacement, velocity } = world.steeringState(actuator);
     assert.ok(Math.abs(target + input * angle) < 1e-12, file);
     assert.ok(Math.abs(displacement - target) < 1e-7, file);
-    assert.ok(Math.abs(velocity - target / 0.01) < 1e-7, file);
+    // The motor of a ChLinkMotorRotationAngle removes the residual through the sine of its half angle: speed = 2 tan(target / 2) / dt from rest.
+    assert.ok(Math.abs(velocity - 2 * Math.tan(target / 2) / 0.01) < 1e-9, file);
     const [x, y] = world.directionToWorld(arm, [1, 0, 0]);
     assert.ok(Math.abs(Math.atan2(y, x) - target) < 1e-7, file);
 }
@@ -839,7 +843,7 @@ for (const { file, text } of rotaryArms) {
     const { target, displacement, velocity } = world.steeringState(actuator);
     assert.ok(Math.abs(target + 0.01 * arm["Maximum Angle (deg)"] * Math.PI / 180) < 1e-12, file);
     assert.ok(Math.abs(displacement - target) < 1e-7, file);
-    assert.ok(Math.abs(velocity - target / 0.01) < 1e-7, file);
+    assert.ok(Math.abs(velocity - 2 * Math.tan(target / 2) / 0.01) < 1e-9, file);
 }
 
 for (const { file, text, template } of [...threeLinks, ...semiArms]) {

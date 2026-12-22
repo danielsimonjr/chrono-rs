@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class CH_VSG_API ChForceNetworkVSG	46	rust/src/render/plugins.rs ForceNetwork	createRenderScene.forceNetwork	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Equal instances of 48 segments in four sets.
+enum class Mode	49	rust/src/render/plugins.rs NetworkSettings::lines	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option lines.
+ChForceNetworkVSG	55	rust/src/render/plugins.rs ForceNetwork::new	createRenderScene.forceNetwork	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Capacity and cylinder sides.
+void SetMode(Mode mode)	60	rust/src/render/plugins.rs NetworkSettings::lines	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option lines.
+Mode GetMode() const	63	rust/src/render/plugins.rs NetworkSettings::lines	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The caller holds the options.
+void SetColormap(ChColormap::Type type)	66	rust/src/render/plugins.rs Colors::Map	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option colormap.
+void SetColorRamp	69	rust/src/render/plugins.rs Colors::Ramp	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option ramp.
+bool UsesColormap() const	72	rust/src/render/plugins.rs NetworkSettings::colors	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The caller holds the options.
+ChColormap::Type GetColormapType() const	75	rust/src/render/plugins.rs NetworkSettings::colors	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The caller holds the options.
+void SetValueRange(double vmin, double vmax)	79	rust/src/render/plugins.rs NetworkSettings::range	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option range.
+ChVector2d GetValueRange() const	82	rust/src/render/plugins.rs NetworkSettings::range	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The caller holds the options.
+void SetRadius(double radius)	85	rust/src/render/plugins.rs NetworkSettings::radius	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option radius.
+void SetRadiusRange	88	rust/src/render/plugins.rs NetworkSettings::radius	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option radius with two values.
+void SetResolution(int num_divs)	92	rust/src/render/plugins.rs ForceNetwork::new	createRenderScene.forceNetwork	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Option divisions, from 3.
+void Initialize(ChVisualSystemVSG& vsys)	97	rust/src/render/plugins.rs ForceNetwork::new	createRenderScene.forceNetwork	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Adds two objects to the scene.
+void SetSegments	105	rust/src/render/plugins.rs ForceNetwork::set	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Values, colors and radii for each segment.
+void SetVisibility(bool visible)	108	rust/src/render/plugins.rs ForceNetwork::set_visible	createRenderScene.forceNetwork().visible	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Shows or hides the network.
+bool IsVisible() const	111	rust/src/render/plugins.rs ForceNetwork::set_visible	createRenderScene.forceNetwork().visible	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The object of the scene has the state.
+unsigned int GetCapacity() const	114	rust/src/render/plugins.rs ForceNetwork::new	createRenderScene.forceNetwork	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — The caller holds the capacity.
+unsigned int GetNumSegments() const	117	rust/src/render/plugins.rs ForceNetwork::counts	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Result shown.
+unsigned int GetNumDropped() const	120	rust/src/render/plugins.rs ForceNetwork::counts	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Result dropped.
+unsigned long long GetTotalDropped() const	123	rust/src/render/plugins.rs ForceNetwork::counts	createRenderScene.forceNetwork().set	rust/tests/vsg_plugins.rs + rust/tests/vsg_plugins.mjs — Result totalDropped.

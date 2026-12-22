@@ -53,14 +53,14 @@ impl Object {
         Self::document(text, Mode::Nested)
     }
 
-    /// Engine, transmission and tire maps also accept line comments, numeric lists and
-    /// two-column tables. The two strict document modes do not allow comments.
+    /// Engine, transmission and tire maps also accept numeric lists and
+    /// two-column tables. Every mode except archives skips comments.
     pub(crate) fn parse_tabulated(text: &str) -> Option<Self> {
         Self::document(text, Mode::Tabulated)
     }
 
     /// Suspension definitions mix hardpoint triples, scalar coefficients,
-    /// boolean flags, line comments, force curves and rectangular shock maps.
+    /// boolean flags, force curves and rectangular shock maps.
     /// Generic suspensions also contain component lists and sided body references.
     pub(crate) fn parse_suspension(text: &str) -> Option<Self> {
         Self::document(text, Mode::Suspension)
@@ -475,13 +475,12 @@ impl Input<'_> {
                     Value::Boolean(false)
                 }
                 _ if self.mode == Mode::Archive => {
-                    let start = self.rest;
-                    let value = self.number()?;
-                    let token = &start[..start.len() - self.rest.len()];
-                    if token.contains(['.', 'E', 'e']) {
-                        Value::Number(value)
-                    } else {
+                    let (token, integer) = self.token()?;
+                    let value = token.parse::<f64>().ok().filter(|v| v.is_finite())?;
+                    if integer {
                         Value::Integer(token.to_owned())
+                    } else {
+                        Value::Number(value)
                     }
                 }
                 _ => Value::Number(self.number()?),
@@ -603,18 +602,26 @@ impl Input<'_> {
         }
     }
 
+    // ReadFileJSON parses every vehicle file with kParseCommentsFlag: line
+    // and block comments may stand wherever whitespace may. ChArchiveInJSON
+    // uses the default flags. An unterminated block or a lone slash stays
+    // in place, so the next token check rejects the document.
     fn space(&mut self) {
         loop {
             self.rest = self.rest.trim_start_matches([' ', '\t', '\n', '\r']);
-            if !matches!(
-                self.mode,
-                Mode::Tabulated | Mode::Suspension | Mode::Vehicle
-            ) || !self.rest.starts_with("//")
-            {
+            if self.mode == Mode::Archive {
                 break;
             }
-            let end = self.rest.find(['\r', '\n']).unwrap_or(self.rest.len());
-            self.rest = &self.rest[end..];
+            if let Some(line) = self.rest.strip_prefix("//") {
+                self.rest = line.find('\n').map_or("", |end| &line[end..]);
+            } else if let Some(block) = self.rest.strip_prefix("/*") {
+                let Some(end) = block.find("*/") else {
+                    break;
+                };
+                self.rest = &block[end + 2..];
+            } else {
+                break;
+            }
         }
     }
 
@@ -623,86 +630,26 @@ impl Input<'_> {
         Some(())
     }
 
-    fn next(&mut self) -> Option<char> {
-        let mut chars = self.rest.chars();
-        let ch = chars.next()?;
-        self.rest = chars.as_str();
-        Some(ch)
-    }
-
-    fn hex4(&mut self) -> Option<u32> {
-        let mut code = 0;
-        for _ in 0..4 {
-            code = code * 16 + self.next()?.to_digit(16)?;
-        }
-        Some(code)
-    }
-
-    fn unicode_escape(&mut self) -> Option<char> {
-        let high = self.hex4()?;
-        if !(0xd800..=0xdbff).contains(&high) {
-            return char::from_u32(high);
-        }
-        self.take('\\')?;
-        self.take('u')?;
-        let low = self.hex4()?;
-        if !(0xdc00..=0xdfff).contains(&low) {
+    fn string(&mut self) -> Option<String> {
+        let (value, used) = crate::json::lex_string(self.rest)?;
+        // ChArchiveInJSON consumes NUL-terminated RapidJSON strings.
+        if self.mode == Mode::Archive && value.contains('\0') {
             return None;
         }
-        char::from_u32(0x10000 + ((high - 0xd800) << 10) + low - 0xdc00)
+        self.rest = &self.rest[used..];
+        Some(value)
     }
 
-    fn string(&mut self) -> Option<String> {
-        self.take('"')?;
-        let mut value = String::new();
-        loop {
-            value.push(match self.next()? {
-                '"' => {
-                    // ChArchiveInJSON consumes NUL-terminated RapidJSON strings.
-                    if self.mode == Mode::Archive && value.contains('\0') {
-                        return None;
-                    }
-                    return Some(value);
-                }
-                '\\' => match self.next()? {
-                    ch @ ('"' | '\\' | '/') => ch,
-                    'b' => '\u{8}',
-                    'f' => '\u{c}',
-                    'n' => '\n',
-                    'r' => '\r',
-                    't' => '\t',
-                    'u' => self.unicode_escape()?,
-                    _ => return None,
-                },
-                '\0'..='\u{1f}' => return None,
-                ch => ch,
-            });
-        }
-    }
-
-    fn digits(&mut self) -> Option<()> {
-        let before = self.rest.len();
-        self.rest = self.rest.trim_start_matches(|ch: char| ch.is_ascii_digit());
-        (self.rest.len() < before).then_some(())
+    // The integer flag marks a token without fraction or exponent.
+    fn token(&mut self) -> Option<(&str, bool)> {
+        let (used, integer) = crate::json::lex_number(self.rest)?;
+        let (token, rest) = self.rest.split_at(used);
+        self.rest = rest;
+        Some((token, integer))
     }
 
     fn number(&mut self) -> Option<f64> {
-        // Validate JSON grammar first, since f64 also accepts e.g. +1 or 1.
-        let start = self.rest;
-        self.take('-');
-        if self.take('0').is_none() {
-            self.digits()?;
-        }
-        if self.take('.').is_some() {
-            self.digits()?;
-        }
-        if self.take('e').is_some() || self.take('E').is_some() {
-            if self.take('-').is_none() {
-                self.take('+');
-            }
-            self.digits()?;
-        }
-        let value = start[..start.len() - self.rest.len()].parse::<f64>().ok()?;
+        let value = self.token()?.0.parse::<f64>().ok()?;
         value.is_finite().then_some(value)
     }
 }
@@ -965,15 +912,27 @@ mod tests {
 
     #[test]
     fn powertrain_comments_apply_between_tokens_only() {
-        let text = "// header\r\n{\"Name\":\"a//b\", // info\r \"map\": [[1, // y\n -3e2]]} // end";
+        let text =
+            "// header\r\n{\"Name\":\"a//b\", // info\r\n \"map\": [[1, // y\n -3e2]]} // end";
         let root = Object::parse_tabulated(text).unwrap();
+        // As in RapidJSON, only a line feed ends a line comment.
+        assert!(Object::parse_tabulated(&text.replace("\r\n \"map", "\r \"map")).is_none());
         assert_eq!(root.string("Name"), Some("a//b"));
         assert_eq!(root.pairs("map").unwrap(), &[[1., -300.]]);
         for strict in [Object::parse, Object::parse_nested] {
-            assert!(strict("{} // comment").is_none());
+            assert!(strict("{} // comment").is_some());
+            assert!(strict("{/* a */\"n\":/**/1} /* b */").is_some());
+            assert!(strict("{} /* open").is_none());
+            assert!(strict("{} / ").is_none());
             assert!(strict(r#"{"x":[[1,2]]}"#).is_none());
             assert!(strict(r#"{"x":[1,2]}"#).is_none());
         }
+        assert_eq!(
+            Object::parse_tabulated("{\"n\":/* a // b */ 2 /***/}")
+                .unwrap()
+                .number("n"),
+            Some(2.)
+        );
         assert!(Object::parse_tabulated("{\"n\":1e// comment\n2}").is_none());
         assert!(Object::parse_tabulated(r#"{"a":1,"\u0061":[2]}"#).is_none());
     }

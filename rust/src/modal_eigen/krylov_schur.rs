@@ -305,8 +305,8 @@ impl<'a> Decomposition<'a> {
                     }
                 }
                 self.q[j] = col;
-                for (i, h) in self.h[j].iter_mut().enumerate().take(j + 1) {
-                    *h = t.get(i, j);
+                for (i, value) in self.h[j].iter_mut().enumerate().take(j + 1) {
+                    *value = t.get(i, j);
                 }
             }
             let smallest_diagonal = (0..k)

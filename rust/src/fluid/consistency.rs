@@ -1,6 +1,7 @@
 //! Corrected WCSPH operators from SphForceWCSPH.cu. Chrono applies them
 //! only when both the gradient and Laplacian corrections are enabled.
 use super::{Error, Fluid, Model, Particle, Rate, Vec3};
+use crate::sph::cfd;
 
 impl Fluid {
     /// Enable consistent gradient and Laplacian discretization with the
@@ -23,78 +24,45 @@ impl Fluid {
 }
 
 type Matrix = [Vec3; 3];
-const IDENTITY: Matrix = [Vec3::X, Vec3::Y, Vec3::Z];
 
 fn product([x, y, z]: Matrix, v: Vec3) -> Vec3 {
     Vec3::new(x.dot(v), y.dot(v), z.dot(v))
 }
 
+fn flat(m: Matrix) -> cfd::Matrix {
+    [
+        m[0].x, m[0].y, m[0].z, m[1].x, m[1].y, m[1].z, m[2].x, m[2].y, m[2].z,
+    ]
+}
+
+fn rows(m: cfd::Matrix) -> Matrix {
+    [
+        Vec3::new(m[0], m[1], m[2]),
+        Vec3::new(m[3], m[4], m[5]),
+        Vec3::new(m[6], m[7], m[8]),
+    ]
+}
+
 // calc_G_Matrix inverts the first moment. Its rows are -Σ V₀ rᵢ ∇W.
-fn inverse([x, y, z]: Matrix) -> Option<Matrix> {
-    let a = y.cross(z);
-    let det = x.dot(a);
-    if !det.is_finite() {
-        return None;
-    }
-    if det.abs() <= 0.01 {
-        return Some(IDENTITY);
-    }
-    let b = z.cross(x);
-    let c = x.cross(y);
-    Some(
-        [
-            Vec3::new(a.x, b.x, c.x),
-            Vec3::new(a.y, b.y, c.y),
-            Vec3::new(a.z, b.z, c.z),
-        ]
-        .map(|row| row / det),
-    )
+fn inverse(moment: Matrix) -> Option<Matrix> {
+    let m = flat(moment);
+    m.iter()
+        .all(|x| x.is_finite())
+        .then(|| rows(cfd::invert_moment(&m)))
 }
 
 // The upstream operators and their determinant tests use float matrices
 // even when the moment integrals are evaluated in double precision.
 fn accepted(matrix: Matrix) -> Option<Matrix> {
-    let [[a, b, c], [d, e, f], [g, h, i]] = matrix.map(|v| [v.x as f32, v.y as f32, v.z as f32]);
-    let det = (a * e * i - a * f * h - b * d * i + b * f * g + c * d * h - c * e * g) as f64;
-    (det > 0.9 && det < 1.1)
-        .then(|| matrix.map(|v| Vec3::new(v.x as f32 as f64, v.y as f32 as f64, v.z as f32 as f64)))
+    let m = cfd::to_float(&flat(matrix));
+    let det = cfd::float_det(&m);
+    (det > 0.9 && det < 1.1).then(|| rows(m))
 }
 
-// Solve B L = -I for the six independent components of a symmetric L.
-// B itself is generally nonsymmetric. Use partial pivoting instead of
-// expanding its determinant. A singular stencil retains the pair rates.
-fn solve(mut b: [[f64; 6]; 6]) -> Option<Matrix> {
-    let mut rhs = [-1., 0., 0., -1., 0., -1.];
-    let scale = b.iter().flatten().fold(0_f64, |s, x| s.max(x.abs()));
-    for k in 0..6 {
-        let pivot = (k..6).max_by(|&i, &j| b[i][k].abs().total_cmp(&b[j][k].abs()))?;
-        b.swap(k, pivot);
-        rhs.swap(k, pivot);
-        if !b[k][k].is_finite() || b[k][k].abs() <= 6. * f64::EPSILON * scale {
-            return None;
-        }
-        let row = b[k];
-        for i in k + 1..6 {
-            let factor = b[i][k] / row[k];
-            for (v, coeff) in b[i][k + 1..].iter_mut().zip(&row[k + 1..]) {
-                *v -= factor * coeff;
-            }
-            rhs[i] -= factor * rhs[k];
-        }
-    }
-    for i in (0..6).rev() {
-        for j in i + 1..6 {
-            rhs[i] -= b[i][j] * rhs[j];
-        }
-        rhs[i] /= b[i][i];
-        if !rhs[i].is_finite() {
-            return None;
-        }
-    }
-    if rhs.iter().map(|x| x.abs()).sum::<f64>() > 100. {
-        return Some(IDENTITY);
-    }
-    let [xx, xy, xz, yy, yz, zz] = rhs;
+// Solve B L = -I for the six independent components of a symmetric L
+// (inv6xdelta_mn). A stencil without a solution retains the pair rates.
+fn solve(b: [[f64; 6]; 6]) -> Option<Matrix> {
+    let [xx, xy, xz, yy, yz, zz] = cfd::inv6xdelta_mn(b)?;
     Some([
         Vec3::new(xx, xy, xz),
         Vec3::new(xy, yy, yz),

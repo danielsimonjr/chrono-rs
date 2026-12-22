@@ -1,4 +1,6 @@
 //! Leaf-spring axle dynamics and the two UAZ steering layouts.
+#[path = "common/motor.rs"]
+mod motor;
 use chrono_rs::{
     axle::LeafSpec,
     coupled::Couplings,
@@ -241,16 +243,15 @@ fn uaz_rotary_arm_steers_both_wheels_through_either_knuckle() {
         for spring in front.springs.into_iter().chain(rear.springs) {
             assert!((world.spring_state(spring).unwrap().force - preload).abs() < 1e-6);
         }
+        let mut motor = motor::Motor::new(0.0001);
         for i in 1..=5 {
-            assert!(set_steering(
-                &mut world,
-                arm.actuator,
-                0.0002 * f64::from(i)
-            ));
+            let input = 0.0002 * f64::from(i);
+            assert!(set_steering(&mut world, arm.actuator, input));
             links.step(&mut world, &mut train, 0.0001).unwrap();
+            let state = steering_state(&world, arm.actuator).unwrap();
+            let expected = motor.step(-input * 12.5_f64.to_radians());
+            assert!((state.displacement - expected).abs() < 1e-9);
         }
-        let state = steering_state(&world, arm.actuator).unwrap();
-        assert!((state.displacement + 0.001 * 12.5_f64.to_radians()).abs() < 1e-7);
         let tube = world.body(front.tube).unwrap();
         for id in front.spindles {
             let y = tube.direction_to_local(world.body(id).unwrap().direction_to_world(Vec3::Y));

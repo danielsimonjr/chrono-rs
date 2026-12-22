@@ -228,6 +228,7 @@ impl System {
         max_iterations: usize,
         tolerance: f64,
     ) -> Result<usize, Error> {
+        self.step_failure = None;
         let time = self.time + dt;
         if !time.is_finite()
             || time <= self.time
