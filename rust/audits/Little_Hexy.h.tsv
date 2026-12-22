@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+Little_Hexy	31	rust/src/robot/copter.rs CopterSpec::little_hexy	createCopter	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — Mass, inertia, propeller data and the six positions of the C++ class.
+Little_Hexy(ChSystem& sys, const ChVector3d& cpos)	33	rust/src/robot/copter.rs Copter::little_hexy	createCopter	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — Six counterclockwise and clockwise propellers alternate.
+AddVisualizationAssets()	36	missing: visualization assets	missing	missing — Assets are not modeled.
+AddCollisionShapes(std::shared_ptr<ChContactMaterial> material)	40	missing: collision shapes	missing	missing — Collision is not modeled.
+Pitch_Down(double delta)	43	rust/src/robot/copter.rs Copter::control_incremental	controlIncremental	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — The input vector of the C++ is passed to control_incremental.
+Pitch_Up(double delta)	46	rust/src/robot/copter.rs Copter::control_incremental	controlIncremental	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — The input vector of the C++ is passed to control_incremental.
+Roll_Right(double delta)	49	rust/src/robot/copter.rs Copter::control_incremental	controlIncremental	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — The input vector of the C++ is passed to control_incremental.
+Roll_Left(double delta)	52	rust/src/robot/copter.rs Copter::control_incremental	controlIncremental	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — The input vector of the C++ is passed to control_incremental.
+Yaw_Right(double delta)	55	rust/src/robot/copter.rs Copter::control_incremental	controlIncremental	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — The input vector of the C++ is passed to control_incremental.
+Yaw_Left(double delta)	58	rust/src/robot/copter.rs Copter::control_incremental	controlIncremental	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — The input vector of the C++ is passed to control_incremental.
+Throttle(double delta)	62	rust/src/robot/copter.rs Copter::control_incremental	controlIncremental	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — Same input on all six propellers, replayed at steps 1 and 40.
+GetChassisMeshFilename()	66	missing: visualization assets	missing	missing — Assets are not modeled.
+GetPropellerMeshFilename()	70	missing: visualization assets	missing	missing — Assets are not modeled.
+getPosVect()	73	rust/src/robot/copter.rs CopterSpec::little_hexy	createCopter	rust/tests/robot_copter.rs + rust/tests/robot_copter.mjs — Six positions on a circle of 0.762 m at 0.279 m height.
