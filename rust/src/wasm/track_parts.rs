@@ -183,7 +183,8 @@ pub extern "C" fn track_rig_interactive() -> usize {
     let runs = script.as_chunks::<3>().0;
     let width = 7 + 2 * *posts as usize;
     let repeats: f64 = runs.iter().map(|&[_, count, _]| count.abs()).sum();
-    if width.saturating_mul(runs.len()) > 1 << 22 || !(repeats <= RIG_REPEAT_LIMIT) {
+    if width.saturating_mul(runs.len()) > 1 << 22 || repeats.is_nan() || repeats > RIG_REPEAT_LIMIT
+    {
         return 0;
     }
     let mut out = Vec::with_capacity(width * runs.len());
