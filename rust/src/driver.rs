@@ -1,7 +1,7 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Chrono vehicle inputs and path following, ported from
 //! `src/chrono_vehicle/driver/{ChDataDriver,ChPathFollowerDriver}.cpp` and
-//! `src/chrono_vehicle/utils/{ChSpeedController,ChSteeringController}.cpp`.
+//! `src/chrono_vehicle/utils/{ChSpeedController,ChSteeringController,ChVehiclePath}.cpp`.
 
 use crate::{
     controller::{PathSteering, SteeringController, SteeringSample},
@@ -13,9 +13,18 @@ use crate::{
 mod acc;
 mod ai;
 mod human;
+mod path;
+mod speed;
 pub use acc::{AccDriver, AdaptiveSpeedController};
 pub use ai::AiDriver;
 pub use human::{HumanDriver, HumanOutput};
+pub use path::{circle_path, double_lane_change_path, straight_line_path, MAX_PATH_KNOTS};
+pub use speed::SpeedController;
+
+/// Largest entry count of a [DataDriver] (10 MiB of entries). C++ reads any
+/// number; a larger set returns `None`, so that one WebAssembly call stays
+/// within its memory budget.
+pub const MAX_DATA_ENTRIES: usize = 1 << 18;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DriverInputs {
@@ -26,51 +35,126 @@ pub struct DriverInputs {
     pub clutch: f64,
 }
 
-impl DriverInputs {
-    fn valid(self) -> bool {
-        (-1.0..=1.0).contains(&self.steering)
-            && [self.throttle, self.brake, self.clutch]
-                .into_iter()
-                .all(|v| (0.0..=1.0).contains(&v))
-    }
-}
-
-/// Time series of normalized driver commands. Values outside the recorded
-/// interval are held at the nearest endpoint.
+/// ChDataDriver: a time series of driver commands. Values outside the
+/// recorded interval are held at the nearest endpoint. As in Chrono, the
+/// values are passed through without clamping; only non-finite values are
+/// rejected.
 #[derive(Clone, Debug)]
 pub struct DataDriver {
     samples: Vec<(f64, DriverInputs)>,
 }
 
-impl DataDriver {
-    /// Sort the data by time, keeping the given order of rows with equal
-    /// times, which form a step. Rejects empty sets and invalid inputs.
-    pub fn new(mut samples: Vec<(f64, DriverInputs)>) -> Option<Self> {
-        if samples.is_empty() || samples.iter().any(|(t, u)| !t.is_finite() || !u.valid()) {
+/// Read one number as `std::istream >> double` does in the "C" locale:
+/// skip white space, then take the longest prefix of the form
+/// `[+-]digits[.digits][(e|E)[+-]digits]`. A prefix without mantissa digits,
+/// an exponent marker without digits, or a value that overflows fails.
+fn istream_double(text: &str) -> Option<(f64, &str)> {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        from + bytes[from..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let integer = digits(end);
+    let mut mantissa = integer - end;
+    end = integer;
+    if bytes.get(end) == Some(&b'.') {
+        let fraction = digits(end + 1);
+        mantissa += fraction - end - 1;
+        end = fraction;
+    }
+    if mantissa == 0 {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let sign = end + 1 + usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let exponent = digits(sign);
+        if exponent == sign {
             return None;
         }
-        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        end = exponent;
+    }
+    let value: f64 = text[..end].parse().ok()?;
+    value.is_finite().then_some((value, &text[end..]))
+}
+
+impl DataDriver {
+    /// The entry constructor with `sorted = false`: sort by time, keeping the
+    /// given order of entries with equal times, which form a step. Rejects
+    /// an empty set (C++ Synchronize then reads past the end) and
+    /// non-finite values and more than [MAX_DATA_ENTRIES] entries.
+    pub fn new(samples: Vec<(f64, DriverInputs)>) -> Option<Self> {
+        Self::from_entries(samples, false)
+    }
+
+    /// The entry constructor. With `sorted` the entries keep their order, as
+    /// in Chrono, even when the times are not sorted: ChDataDriver documents
+    /// that unsorted times need `sorted = false`, and [DataDriver::sample]
+    /// then searches the entries as `std::lower_bound` does.
+    pub fn from_entries(mut samples: Vec<(f64, DriverInputs)>, sorted: bool) -> Option<Self> {
+        let finite = |(t, u): &(f64, DriverInputs)| {
+            [*t, u.steering, u.throttle, u.brake, u.clutch]
+                .iter()
+                .all(|v| v.is_finite())
+        };
+        if samples.is_empty() || samples.len() > MAX_DATA_ENTRIES || !samples.iter().all(finite) {
+            return None;
+        }
+        if !sorted {
+            samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         Some(Self { samples })
     }
 
-    /// Read whitespace-separated time, steering, throttle, brake and optional clutch.
-    pub fn parse(text: &str) -> Option<Self> {
+    /// The file constructor. Each line holds time, steering, throttle and
+    /// braking, and a clutch value unless the transmission is `automatic`;
+    /// text after these values is ignored. Empty lines are skipped. The first
+    /// line that does not hold these numbers ends the read, and the entries
+    /// before it are kept, as in Chrono. Without `sorted` the entries are
+    /// then sorted by time (stable); with `sorted`, the default of the C++
+    /// constructor, they keep the file order. Returns `None` when no entry was read, and stops with `None`
+    /// at an entry past [MAX_DATA_ENTRIES].
+    pub fn parse(text: &str, automatic: bool, sorted: bool) -> Option<Self> {
         let mut samples = Vec::new();
-        for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            let mut words = line.split_whitespace();
-            let time = words.next()?.parse().ok()?;
-            let controls = DriverInputs {
-                steering: words.next()?.parse().ok()?,
-                throttle: words.next()?.parse().ok()?,
-                brake: words.next()?.parse().ok()?,
-                clutch: words.next().unwrap_or("0").parse().ok()?,
-            };
-            if words.next().is_some() {
+        // std::getline splits at '\n' only, so a '\r' stays in the line.
+        for line in text.split_terminator('\n').filter(|line| !line.is_empty()) {
+            let mut rest = line;
+            let columns = if automatic { 4 } else { 5 };
+            let mut values = [0.0; 5];
+            let mut complete = true;
+            for value in values.iter_mut().take(columns) {
+                let Some((x, tail)) = istream_double(rest) else {
+                    complete = false;
+                    break;
+                };
+                (*value, rest) = (x, tail);
+            }
+            if !complete {
+                break;
+            }
+            if samples.len() == MAX_DATA_ENTRIES {
                 return None;
             }
-            samples.push((time, controls));
+            let [time, steering, throttle, brake, clutch] = values;
+            samples.push((
+                time,
+                DriverInputs {
+                    steering,
+                    throttle,
+                    brake,
+                    clutch,
+                },
+            ));
         }
-        Self::new(samples)
+        Self::from_entries(samples, sorted)
+    }
+
+    /// The recorded entries in time order.
+    pub fn entries(&self) -> &[(f64, DriverInputs)] {
+        &self.samples
     }
 
     /// ChDataDriver::Synchronize: hold the end rows, otherwise interpolate
@@ -87,34 +171,30 @@ impl DataDriver {
         if time >= last.0 {
             return Some(last.1);
         }
-        let i = self.samples.partition_point(|&(t, _)| t < time);
-        let (t0, a) = self.samples[i - 1];
-        let (t1, b) = self.samples[i];
+        // std::lower_bound step by step, so that entries kept unsorted give
+        // the C++ index. The end checks above keep `i` in 1..len - 1.
+        let (mut i, mut len) = (0, self.samples.len());
+        while len > 0 {
+            let half = len / 2;
+            if self.samples[i + half].0 < time {
+                i += half + 1;
+                len -= half + 1;
+            } else {
+                len = half;
+            }
+        }
+        let (t0, a) = *self.samples.get(i.checked_sub(1)?)?;
+        let (t1, b) = *self.samples.get(i)?;
         let fraction = (time - t0) / (t1 - t0);
         let lerp = |x: f64, y: f64| x + fraction * (y - x);
+        // The search ends past an entry earlier than `time` and on one that
+        // is not, so `t1 > t0` even for unsorted entries.
         Some(DriverInputs {
             steering: lerp(a.steering, b.steering),
             throttle: lerp(a.throttle, b.throttle),
             brake: lerp(a.brake, b.brake),
             clutch: lerp(a.clutch, b.clutch),
         })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Pid {
-    previous: f64,
-    integral: f64,
-}
-
-impl Pid {
-    // Backward difference and trapezoidal integration as in both Chrono controllers.
-    fn advance(&mut self, error: f64, dt: f64, [kp, ki, kd]: [f64; 3]) -> Option<f64> {
-        let derivative = (error - self.previous) / dt;
-        self.integral += (error + self.previous) * dt * 0.5;
-        self.previous = error;
-        let output = kp * error + ki * self.integral + kd * derivative;
-        output.is_finite().then(|| output.clamp(-1., 1.))
     }
 }
 
@@ -161,7 +241,7 @@ impl PathFollower {
     /// elapsed time at zero. The next pose reseeds the tracker.
     pub fn reset(&mut self) {
         self.driver.throttle = 0.;
-        self.driver.speed = Pid::default();
+        self.driver.speed.clear();
         self.time = 0.;
         self.seeded = false;
     }
@@ -274,8 +354,7 @@ pub struct DriverFeedback {
 #[derive(Clone, Debug)]
 pub struct ClosedLoopDriver {
     steering: SteeringController,
-    speed: Pid,
-    speed_gains: [f64; 3],
+    speed: SpeedController,
     target_speed: f64,
     throttle: f64,
     hold: f64,
@@ -292,18 +371,12 @@ impl ClosedLoopDriver {
         hold: f64,
         ramp: f64,
     ) -> Option<Self> {
-        if !target_speed.is_finite()
-            || !speed_gains.into_iter().all(f64::is_finite)
-            || hold < 0.
-            || ramp < 0.
-            || !(hold + ramp).is_finite()
-        {
+        if !target_speed.is_finite() || hold < 0. || ramp < 0. || !(hold + ramp).is_finite() {
             return None;
         }
         Some(Self {
             steering: steering.into(),
-            speed: Pid::default(),
-            speed_gains,
+            speed: SpeedController::new(speed_gains)?,
             target_speed,
             throttle: 0.,
             hold,
@@ -336,7 +409,7 @@ impl ClosedLoopDriver {
             return None;
         }
         self.steering.reset(reference)?;
-        self.speed = Pid::default();
+        self.speed.clear();
         Some(())
     }
 
@@ -358,7 +431,7 @@ impl ClosedLoopDriver {
         {
             return None;
         }
-        let forward_speed = reference.velocity.dot(q.normalized().rotate(Vec3::X));
+        let forward_speed = speed::forward_speed(&reference);
         if !forward_speed.is_finite() {
             return None;
         }
@@ -384,8 +457,10 @@ impl ClosedLoopDriver {
                 tracking: None,
             });
         }
-        let mut speed = self.speed;
-        let command = speed.advance(self.target_speed - forward_speed, dt, self.speed_gains)?;
+        let mut speed = self.speed.clone();
+        let command = speed
+            .advance_speed(forward_speed, self.target_speed, time, dt)?
+            .clamp(-1., 1.);
         let tracking = self.steering.advance(reference, time, dt)?;
         let inputs = pedals(
             self.target_speed,
@@ -459,9 +534,11 @@ mod tests {
 
     #[test]
     fn recorded_maneuver() {
-        let data = DataDriver::parse(include_str!(
-            "../../data/vehicle/generic/driver/Sample_Maneuver.txt"
-        ))
+        let data = DataDriver::parse(
+            include_str!("../../data/vehicle/generic/driver/Sample_Maneuver.txt"),
+            false,
+            true,
+        )
         .unwrap();
         assert_eq!(data.sample(-1.).unwrap(), DriverInputs::default());
         assert_eq!(
@@ -476,27 +553,62 @@ mod tests {
     }
 
     #[test]
-    fn unsorted_times_and_optional_clutch() {
-        let data = DataDriver::parse("2 1 0 1 1\n\n0 -1 1 0").unwrap();
+    fn unsorted_times_and_the_clutch_column() {
+        // An automatic transmission reads four columns and ignores the rest.
+        let data = DataDriver::parse("2 1 0 1 1\n\n0 -1 1 0", true, false).unwrap();
         assert_eq!(
             data.sample(1.).unwrap(),
             DriverInputs {
                 steering: 0.,
                 throttle: 0.5,
                 brake: 0.5,
-                clutch: 0.5
+                clutch: 0.
             }
         );
-        assert!(DataDriver::parse("0 0 0 0\n0 1 1 0\n0 0 1 1").is_some());
-        assert!(DataDriver::parse("0 0 NaN 1").is_none());
-        assert!(DataDriver::parse("").is_none());
+        // A manual transmission needs the fifth column: the short line ends the read.
+        assert_eq!(
+            DataDriver::parse("2 1 0 1 1\n\n0 -1 1 0", false, false)
+                .unwrap()
+                .entries()
+                .len(),
+            1
+        );
+        assert!(DataDriver::parse("0 0 0 0\n0 1 1 0\n0 0 1 1", false, false).is_none());
+        assert!(DataDriver::parse("0 0 NaN 1", true, false).is_none());
+        assert!(DataDriver::parse("", true, false).is_none());
+        assert!(DataDriver::new(vec![(
+            0.,
+            DriverInputs {
+                steering: f64::INFINITY,
+                ..DriverInputs::default()
+            }
+        )])
+        .is_none());
+    }
+
+    #[test]
+    fn istream_numbers() {
+        for (text, value, rest) in [
+            (" +1.5e2x", 150., "x"),
+            (".5 ", 0.5, " "),
+            ("5.", 5., ""),
+            ("\t-0", -0., ""),
+        ] {
+            assert_eq!(istream_double(text), Some((value, rest)), "{text}");
+        }
+        for text in [
+            "", "  ", ".", "+", "1e", "1e+", "e5", "inf", "nan", "1e999", "abc",
+        ] {
+            assert_eq!(istream_double(text), None, "{text}");
+        }
     }
 
     #[test]
     fn repeated_times_are_steps_as_in_cpp() {
         // ChDataDriver (sorted) on these rows, read after Synchronize(t):
         // steering, throttle and braking.
-        let data = DataDriver::parse("0 0 0.1 0\n1 0 0.3 0\n1 0.5 1 0\n2 0 0 0.7").unwrap();
+        let data =
+            DataDriver::parse("0 0 0.1 0\n1 0 0.3 0\n1 0.5 1 0\n2 0 0 0.7", true, false).unwrap();
         for (t, expected) in [
             (-1., [0., 0.1, 0.]),
             (0., [0., 0.1, 0.]),
@@ -509,16 +621,6 @@ mod tests {
             let u = data.sample(t).unwrap();
             assert_eq!([u.steering, u.throttle, u.brake], expected, "{t}");
         }
-    }
-
-    #[test]
-    fn pid_uses_backward_differences_and_trapezoids() {
-        let mut pid = Pid::default();
-        let gains = [0.1, 0.2, 0.05];
-        let first = pid.advance(1., 0.5, gains).unwrap();
-        let second = pid.advance(0.5, 0.5, gains).unwrap();
-        assert!((first - 0.25).abs() < 1e-14);
-        assert!((second - 0.125).abs() < 1e-14);
     }
 
     #[test]

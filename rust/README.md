@@ -2766,8 +2766,9 @@ column arrays.
 
 ### Steering controllers, speed controller and drivers
 
-These functions port `ChSteeringController.h`, `ChAdaptiveSpeedController.h`,
-`ChPathFollowerACCDriver.h`, `ChAIDriver.h` and `ChHumanDriver.h`. A frame
+These functions port `ChSteeringController.h`, `ChSpeedController.h`,
+`ChAdaptiveSpeedController.h`, `ChPathFollowerACCDriver.h`, `ChAIDriver.h`,
+`ChHumanDriver.h`, `ChDataDriver.h` and `ChVehiclePath.h`. A frame
 has a position, a rotation and, where the controller needs it, a velocity in
 world axes. Lengths are in metres, speeds in m/s, angles in radians and times
 in seconds. A nonfinite input or a nonpositive step raises a `RangeError` and
@@ -2781,6 +2782,32 @@ cases.
   steering. The options are `closed`, `rear`, `lookahead` and the gains and
   limits of the type. In Rust, use `PathSteeringXt`, `PathSteeringSr`,
   `PathSteeringStanley` and `PathSteeringPp` in `controller`.
+- `vehiclePath(source, kind, options)` builds the reference paths of
+  `ChVehiclePath.h` in the ISO world frame and returns the path API of
+  `parsePath`: `"straight"` (`start`, `end`, `intermediate` knots),
+  `"circle"` (`start`, `radius`, `run`, `left`, `turns`) and `"laneChange"`
+  (`start`, `ramp`, `width`, `length`, `run`, `left`). `toText()` gives the
+  text that `createPathSteering` reads. In Rust use `straight_line_path`,
+  `circle_path` and `double_lane_change_path` in `driver`. A line of zero
+  length is rejected (the C++ code divides by zero).
+- `createDataDriver(source, data, {automatic, sorted})` is `ChDataDriver`.
+  `data` is the text of a driver file or an array of `[time, steering,
+  throttle, braking, clutch]` rows. A file has four columns with an automatic
+  transmission and five otherwise. As in Chrono, the first line that does
+  not hold these numbers ends the read, the rows before it are kept, and the
+  values are not clamped. With `sorted` (default `true`, as in C++) the
+  entries keep their order; with `false` they are sorted by time, and equal
+  times keep their order (C++ `std::sort` does not keep it for more than 16
+  entries). `synchronize(time)` interpolates with the `std::lower_bound`
+  search and holds the end rows. At most 2^18 entries. In Rust use
+  `DataDriver::parse(text, automatic, sorted)` or
+  `DataDriver::from_entries(entries, sorted)`.
+- `createSpeedController(source, {gains})` is `ChSpeedControllerPID`.
+  `advance(frame, targetSpeed, time, step)` returns the unclamped output, the
+  forward speed, the error, its derivative and integral. With
+  `startDataCollection()` each advance appends the line of the C++ data file,
+  up to 2^17 lines, and `outputText()` returns that text. In Rust use `driver::SpeedController`;
+  the closed-loop, path-follower and AI drivers use it too.
 - `createAdaptiveSpeedController(source, {gains})` keeps a time gap to the
   vehicle ahead. `advance(frame, {targetSpeed, followingTime, minDistance,
   distance}, dt)` returns the unclamped output and the forward speed.
@@ -3524,6 +3551,27 @@ Two rules of the C++ class limit its use:
 `trailer-assembly.sh` builds a `WheeledTrailer` from its data file (`ultra_tow/UT_Trailer.json` and `utv_trailer/UTV_Trailer.json`), attaches it to a fixed, tilted `HMMWV_Chassis` and compares the assembled bodies, joints and spring-dampers, then 160 steps of 1 ms with 0, 2000, -1000 and 3500 N at each spindle of the first axle. A second table replaces the hitch connector by a fifth wheel. `TrailerSpec` in `rust/src/wheeled/trailer.rs` reads the manifest from text and a map of part texts, mounts the rear chassis at the connector of the front chassis and assembles the axles; `addTrailer` exposes it through Wasm. The replays run in `axle_replay.rs` and `axle_replay.mjs`.
 
 The assembly agrees to 1e-15. Under load the hitch trailer differs from Chrono by 6.8e-9 m at the spindle, 1.2e-9 m and 5.0e-9 rad at the trailer chassis and 4.7e-7 m/s in velocity; the fifth wheel agrees to 6.2e-10 m and 6.7e-10 rad. A hub brake is a torque element in Rust and a link in Chrono, so the comparison counts it and skips its anchor. A rear chassis whose reference frame is rotated away from the front chassis is rejected.
+
+### Balancer subchassis
+
+`BalancerSpec` in `rust/src/wheeled/balancer.rs` is `ChBalancer` read from a
+`Balancer` file: two walking beams hinged to the chassis, with a pitch stop.
+`placeBalancer(source, chassisJson, balancerJson, {position, rotation, speed,
+location, compiledQuirks})` places it on a chassis and returns both beams with
+their hinge point and axis. `vehicle-balancer.sh` compares the placement on
+three chassis poses, at rest and moving, to 2.2e-15. The compiled class
+creates the beams at rest on a moving chassis and applies the chassis rotation
+twice to the hinge axis; `install` keeps the beams moving with the chassis and
+the hinge in chassis axes, and `install_with(..., true)` or `compiledQuirks`
+gives the compiled result. The stop is a maximum distance between beam and
+chassis anchors on a chord of the beam, where Chrono limits the hinge rotation.
+Both bound sin(pitch / 2), so the stop angle is the same: `vehicle-balancer-stop.sh`
+swings a beam into each stop on a fixed chassis and agrees to 7.1e-16 in the
+rotation and 1.4e-13 rad/s in the pitch rate. The rows differ in scale (the
+chord is `size.x` times sin(pitch / 2)), so the recovery speed clamp acts
+differently: a beam that starts 0.3 rad past a 0.14 rad stop returns at a
+pitch rate 0.35 rad/s lower than in Chrono. On a free chassis the impact
+differs by up to 1e-2 rad/s.
 
 ### Rack-and-pinion steering
 
@@ -8603,7 +8651,7 @@ console.log(car.state());
 
 - World axes are Z up. Yaw is counterclockwise from +X in radians. Velocity and acceleration use vehicle axes X forward, Y left. Wheel speeds in rad/s and friction samples follow front left, front right, rear left, rear right order.
 - Supply `step(dt, { steering, throttle, brake })` for manual driving. Steering ranges from −1 to 1, positive left. Throttle and brake range from 0 to 1. Passing an empty object coasts. Omitting the object uses the active driver. A manual override pauses the path controller while recorded playback uses simulation time.
-- `follow` accepts optional `steeringGains` and `speedGains` triples in proportional, integral, derivative order. The follower is ChPathFollowerDriver: ChPathSteeringControllerPID with the tracker seeded from the first pose, and ChSpeedControllerPID. As in Chrono, once the lookahead point passes the end of an open path the steering error includes the along-track distance to the end knot, so stop or extend the path before then. Use `setTargetSpeed(metresPerSecond)` to change the goal. `playback(text)` accepts whitespace-separated rows of time, steering, throttle, brake and optional clutch. As in ChDataDriver, rows with a repeated time form a step: at that time the earlier row applies. The CVT ignores clutch input.
+- `follow` accepts optional `steeringGains` and `speedGains` triples in proportional, integral, derivative order. The follower is ChPathFollowerDriver: ChPathSteeringControllerPID with the tracker seeded from the first pose, and ChSpeedControllerPID. As in Chrono, once the lookahead point passes the end of an open path the steering error includes the along-track distance to the end knot, so stop or extend the path before then. Use `setTargetSpeed(metresPerSecond)` to change the goal. `playback(text)` reads a ChDataDriver file for an automatic transmission: whitespace-separated rows of time, steering, throttle and brake, with any further column ignored. As in ChDataDriver, the first line without these numbers ends the read, and rows with a repeated time form a step: at that time the earlier row applies. The CVT ignores clutch input.
 - `addPatch(center, length, width, friction, heading)` places a horizontal rectangle. `addHeightfield(center, length, width, friction, columns, heights)` adds vertex offsets in bottom-up rows with X varying fastest. `road(x,y)` samples the highest patch or the fallback road. By default only friction affects driving.
 - The model holds controls and friction over each requested step. Use small steps around turns and patch boundaries. The solver substeps wheel dynamics at up to 0.25 ms. The default model assumes static axle loads. Both modes omit grade forces and drag. Low-speed tire slip is regularized. The shaft speed uses wheel speed divided by the final ratio to match the torque reduction convention.
 - Call `car.enableSuspension()` to sample road heights under four wheels and use dynamic normal loads. The seven extra degrees of freedom cover heave, pitch, roll and wheel heights with linearized suspension rates. `car.suspension()` returns these coordinates, their rates and normal loads in newtons. Mounted scans follow chassis motion. Call `car.enableSuspension(false)` to restore planar operation.

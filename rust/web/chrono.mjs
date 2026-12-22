@@ -8194,6 +8194,48 @@ function shaftApi(wasm, coupled) {
 }
 
 // Rigid bodies and shafts share a clock, constraint solve and checkpoint.
+// ChBalancer placement on a chassis from its JSON text: the chassis reference
+// pose { position, rotation }, forward speed (m/s) and the balancer location
+// in chassis axes. Returns the left and right beams with position, rotation,
+// velocity, angular velocity, mass, inertia, hinge point and axis and the
+// pitch limits (rad). `compiledQuirks` reproduces the compiled class: beams
+// at rest and the chassis rotation applied twice to the hinge axis.
+export async function placeBalancer(source, chassisJson, balancerJson,
+    { position = [0, 0, 0], rotation = [1, 0, 0, 0], speed = 0, location, compiledQuirks = false } = {}) {
+    check([chassisJson, balancerJson].every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")));
+    check(Number.isFinite(speed) && typeof compiledQuirks === "boolean" && rotation?.length === 4 &&
+        Array.from(rotation).every(Number.isFinite) && Math.abs(Math.hypot(...rotation) - 1) <= 1e-9);
+    const wasm = await geometryInput(source, `${chassisJson}\0${balancerJson}`);
+    const n = wasm.balancer_place(...vector(position), ...rotation, speed, ...vector(location), compiledQuirks);
+    check(n === 50);
+    const d = Array.from(geometryResult(wasm, n));
+    return [0, 25].map(o => ({
+        position: d.slice(o, o + 3), rotation: d.slice(o + 3, o + 7), velocity: d.slice(o + 7, o + 10),
+        angularVelocity: d.slice(o + 10, o + 13), mass: d[o + 13], inertia: d.slice(o + 14, o + 17),
+        hingePoint: d.slice(o + 17, o + 20), hingeAxis: d.slice(o + 20, o + 23), pitchLimits: d.slice(o + 23, o + 25),
+    }));
+}
+
+// Swing the left beam of a ChBalancer into its pitch stop on a fixed chassis:
+// pitch `rate` (rad/s) about the chassis Y axis, then `steps` NSC steps of
+// `step` seconds under gravity along -Z (at most 4096). Returns per step the
+// beam rotation, angular velocity and position.
+export async function swingBalancer(source, chassisJson, balancerJson,
+    { position = [0, 0, 0], rotation = [1, 0, 0, 0], location, compiledQuirks = false, rate, steps, step } = {}) {
+    check([chassisJson, balancerJson].every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")));
+    check(typeof compiledQuirks === "boolean" && Number.isFinite(rate) && Number.isInteger(steps) &&
+        steps > 0 && steps <= 4096 && Number.isFinite(step) && step > 0 && rotation?.length === 4 &&
+        Array.from(rotation).every(Number.isFinite) && Math.abs(Math.hypot(...rotation) - 1) <= 1e-9);
+    const wasm = await geometryInput(source, `${chassisJson}\0${balancerJson}`);
+    const n = wasm.balancer_swing(...vector(position), ...rotation, ...vector(location), compiledQuirks, rate, steps, step);
+    check(n === 10 * steps);
+    const d = Array.from(geometryResult(wasm, n));
+    return Array.from({ length: steps }, (_, i) => ({
+        rotation: d.slice(10 * i, 10 * i + 4), angularVelocity: d.slice(10 * i + 4, 10 * i + 7),
+        position: d.slice(10 * i + 7, 10 * i + 10),
+    }));
+}
+
 // Both the coupling axis and the translation anchor are body-local.
 export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     const wasm = await instantiate(source);
@@ -9002,6 +9044,34 @@ export async function parsePath(source, text, closed = false) {
     const wasm = await geometryInput(source, text);
     check(typeof closed === "boolean" && wasm.parse_path(closed));
     return pathApi(wasm, closed, "curve");
+}
+
+// StraightLinePath, CirclePath and DoubleLaneChangePath of ChVehiclePath.cpp,
+// in the ISO world frame, as an open path with the API of parsePath.
+// kind "straight": { start, end, intermediate = 0 }
+// kind "circle": { start, radius, run, left = true, turns = 1 }
+// kind "laneChange": { start, ramp, width, length, run, left = true }
+const VEHICLE_PATHS = {
+    straight: { id: 0, keys: ["start", "end", "intermediate"] },
+    circle: { id: 1, keys: ["start", "radius", "run", "left", "turns"] },
+    laneChange: { id: 2, keys: ["start", "ramp", "width", "length", "run", "left"] },
+};
+
+export async function vehiclePath(source, kind, options) {
+    const spec = Object.hasOwn(VEHICLE_PATHS, kind) ? VEHICLE_PATHS[kind] : undefined;
+    check(spec && options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => spec.keys.includes(k)));
+    const { start, end = [0, 0, 0], intermediate = 0, radius = 0, run = 0, left = true, turns = 1,
+        ramp = 0, width = 0, length = 0 } = options;
+    check(typeof left === "boolean" && Number.isInteger(intermediate) && intermediate >= 0 &&
+        intermediate <= 0x7fffffff && Number.isInteger(turns) && Math.abs(turns) <= 0x7fffffff);
+    const [a, b, c, d, count] = spec.id === 0 ? [...vector(end), 0, intermediate]
+        : spec.id === 1 ? [radius, run, 0, 0, turns] : [ramp, width, length, run, 0];
+    check([a, b, c, d].every(Number.isFinite));
+    const wasm = await instantiate(source);
+    check(typeof wasm.vehicle_path === "function" &&
+        wasm.vehicle_path(spec.id, ...vector(start), a, b, c, d, left, count) > 0);
+    return pathApi(wasm, false, kind);
 }
 
 // The by-value JSON archive stores the full control polygon. ChBezierCurve
@@ -20323,6 +20393,83 @@ function drivingResult(d) {
         inputs: { steering: d[0], throttle: d[1], brake: d[2] }, forwardSpeed: d[3],
         tracking: d.length === 4 ? null : {
             sentinel: d.slice(4, 7), target: d.slice(7, 10), error: d[10], raw: d[11], steering: d[12],
+        },
+    };
+}
+
+// ChDataDriver from the text of a driver file, or from rows of [time,
+// steering, throttle, braking, clutch]. With `sorted` (the C++ default) the
+// entries keep their order; otherwise they are sorted by time (stable). The
+// file has four columns with an `automatic` transmission and five otherwise; the first bad line ends the read and the rows before it are kept.
+// At most 2^18 entries and 16 Mi characters of text. Values pass through
+// unclamped. `synchronize(time)` interpolates linearly and
+// holds the end rows.
+export async function createDataDriver(source, data, { automatic = false, sorted = true } = {}) {
+    check(typeof automatic === "boolean" && typeof sorted === "boolean");
+    let wasm, n;
+    if (typeof data === "string") {
+        check(data.length > 0 && data.length <= 16 * 1024 * 1024);
+        wasm = await geometryInput(source, data);
+        n = wasm.data_driver_init(false, automatic, sorted);
+    } else {
+        check(Array.isArray(data) && data.length > 0 && data.length <= 2 ** 18);
+        const values = new Float64Array(data.length * 5);
+        data.forEach((row, i) => {
+            check(row?.length === 5 && Array.from(row).every(Number.isFinite));
+            values.set(row, 5 * i);
+        });
+        wasm = await instantiate(source);
+        writeVectors(wasm, wasm.mesh_values, values);
+        n = wasm.data_driver_init(true, automatic, sorted);
+    }
+    check(n > 0);
+    return {
+        entries() {
+            const d = geometryResult(wasm, wasm.data_driver_entries());
+            return Array.from({ length: d.length / 5 }, (_, i) => Array.from(d.slice(5 * i, 5 * i + 5)));
+        },
+        synchronize(time) {
+            check(Number.isFinite(time));
+            const n = wasm.data_driver_sample(time);
+            check(n === 4);
+            const [steering, throttle, braking, clutch] = geometryResult(wasm, n);
+            return { steering, throttle, braking, clutch };
+        },
+    };
+}
+
+// ChSpeedControllerPID: PID on target speed minus the forward speed of a moving
+// frame ({ position, rotation, velocity }). `json` is the text of a speed
+// controller file; otherwise `gains` are [Kp, Ki, Kd]. `advance` returns the
+// unclamped output; `outputText` returns the WriteOutputFile text, or null
+// when data collection never started.
+export async function createSpeedController(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["gains", "json"].includes(k)));
+    const { gains = [0, 0, 0], json } = options;
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
+    check(typeof wasm.speed_pid_init === "function" && wasm.speed_pid_init(...vector(gains), json !== undefined));
+    const writeFrame = frame => writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+    return {
+        setGains(kp, ki, kd) { check([kp, ki, kd].every(Number.isFinite) && wasm.speed_pid_set(0, kp, ki, kd)); },
+        reset(frame) {
+            writeFrame(frame);
+            check(wasm.speed_pid_set(1, 0, 0, 0));
+        },
+        startDataCollection() { check(wasm.speed_pid_set(2, 0, 0, 0)); },
+        stopDataCollection() { check(wasm.speed_pid_set(3, 0, 0, 0)); },
+        advance(frame, targetSpeed, time, step) {
+            check([targetSpeed, time, step].every(Number.isFinite) && step > 0);
+            writeFrame(frame);
+            const n = wasm.speed_pid_advance(targetSpeed, time, step);
+            check(n === 6);
+            const [output, speed, error, derivative, integral, collecting] = geometryResult(wasm, n);
+            return { output, speed, error, derivative, integral, collecting: collecting === 1 };
+        },
+        outputText() {
+            const n = wasm.speed_pid_output();
+            return n === 0 ? null : n === 1 ? "" : pathString(wasm, n - 1);
         },
     };
 }
