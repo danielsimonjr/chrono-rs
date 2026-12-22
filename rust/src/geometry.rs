@@ -228,8 +228,15 @@ impl Aabb {
         self.max - self.min
     }
 
+    /// True when any axis is inverted, so the box contains no point.
     pub fn is_inverted(self) -> bool {
         self.min.x > self.max.x || self.min.y > self.max.y || self.min.z > self.max.z
+    }
+
+    /// ChAABB::IsInverted: `min > max`, which ChVector3 evaluates on all three
+    /// axes together. A box inverted on one or two axes is not inverted here.
+    pub fn is_inverted_all_axes(self) -> bool {
+        self.min.x > self.max.x && self.min.y > self.max.y && self.min.z > self.max.z
     }
 
     pub fn include(&mut self, point: Vec3) {
@@ -254,6 +261,23 @@ impl Aabb {
         }
     }
 
+    /// ChGeometry::InflateBoundingBox: grow this box to include the bounds
+    /// of a geometry, the union. With `compiled_quirks` the C++ result:
+    /// ChGeometry.cpp:56 takes the componentwise minimum for the maximum
+    /// corner too, so the maximum can shrink.
+    pub fn inflate_by(self, geometry: Self, compiled_quirks: bool) -> Self {
+        if !compiled_quirks {
+            return self.union(geometry);
+        }
+        let mut result = self.union(geometry);
+        result.max = Vec3::new(
+            self.max.x.min(geometry.max.x),
+            self.max.y.min(geometry.max.y),
+            self.max.z.min(geometry.max.z),
+        );
+        result
+    }
+
     pub fn inflate(self, amount: Vec3) -> Self {
         Self {
             min: self.min - amount,
@@ -272,10 +296,10 @@ impl Aabb {
     }
 
     /// Test a closed box against this half-open region, as in ChOverlapTestAABB.
+    /// A fully inverted box overlaps nothing; partly inverted boxes follow the
+    /// C++ comparisons axis by axis.
     pub fn overlaps(self, other: Self) -> bool {
-        !self.is_inverted()
-            && !other.is_inverted()
-            && self.min.x <= other.max.x
+        self.min.x <= other.max.x
             && other.min.x < self.max.x
             && self.min.y <= other.max.y
             && other.min.y < self.max.y
@@ -284,8 +308,10 @@ impl Aabb {
     }
 
     /// Enclose the rotated and translated box using Arvo's interval method.
+    /// As ChAABB::Transform, only a box inverted on all axes maps to the
+    /// default box; a partly inverted box is transformed interval by interval.
     pub fn transform(self, frame: Frame) -> Self {
-        if self.is_inverted() {
+        if self.is_inverted_all_axes() {
             return Self::default();
         }
         let mut result = Self {
@@ -305,6 +331,62 @@ impl Aabb {
             result.max += interval.max;
         }
         result
+    }
+}
+
+/// ChIntAABB: an integer box, for example of grid cells. The default box is
+/// inverted, from `i32::MAX` to `-i32::MAX`, as in C++.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IntAabb {
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+}
+
+impl Default for IntAabb {
+    fn default() -> Self {
+        Self {
+            min: [i32::MAX; 3],
+            max: [-i32::MAX; 3],
+        }
+    }
+}
+
+impl IntAabb {
+    /// ChIntAABB::Size: `max - min` per axis, or None on overflow.
+    pub fn size(self) -> Option<[i32; 3]> {
+        let [a, b, c] = [0, 1, 2].map(|i| self.max[i].checked_sub(self.min[i]));
+        Some([a?, b?, c?])
+    }
+
+    /// ChIntAABB::IsInverted, on all three axes together as ChAABB.
+    pub fn is_inverted(self) -> bool {
+        (0..3).all(|i| self.min[i] > self.max[i])
+    }
+
+    /// ChIntAABB `+`: the componentwise union.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            min: [0, 1, 2].map(|i| self.min[i].min(other.min[i])),
+            max: [0, 1, 2].map(|i| self.max[i].max(other.max[i])),
+        }
+    }
+
+    /// ChIntAABB `+=` with a point.
+    pub fn include(&mut self, point: [i32; 3]) {
+        *self = self.union(Self {
+            min: point,
+            max: point,
+        });
+    }
+
+    /// ChAABB(ChIntAABB, spacing): both corners scaled by the cell spacing.
+    pub fn scaled(self, spacing: f64) -> Option<Aabb> {
+        let corner = |c: [i32; 3]| Vec3::new(c[0].into(), c[1].into(), c[2].into()) * spacing;
+        let aabb = Aabb {
+            min: corner(self.min),
+            max: corner(self.max),
+        };
+        (spacing.is_finite() && aabb.min.is_finite() && aabb.max.is_finite()).then_some(aabb)
     }
 }
 
@@ -337,6 +419,11 @@ impl Sphere {
             min: splat(-self.radius),
             max: splat(self.radius),
         }
+    }
+
+    /// ChSphere::GetBoundingSphereRadius.
+    pub fn bounding_radius(self) -> f64 {
+        self.radius
     }
 }
 
@@ -371,6 +458,29 @@ impl Cuboid {
             min: self.lengths * -0.5,
             max: self.lengths * 0.5,
         }
+    }
+
+    /// ChBox::GetBoundingSphereRadius: half the diagonal.
+    pub fn bounding_radius(self) -> f64 {
+        self.lengths.norm() / 2.
+    }
+
+    /// ChBox::Evaluate: the point at parameters `uvw` in `[0,1]^3`, mapped
+    /// to the box from corner to corner. With `compiled_quirks` the C++
+    /// result: ChBox.cpp scales by the half lengths, so it covers only the
+    /// central half of each side. Parameters outside `[0,1]` extrapolate.
+    pub fn evaluate(self, uvw: Vec3, compiled_quirks: bool) -> Option<Vec3> {
+        let scale = if compiled_quirks {
+            self.lengths * 0.5
+        } else {
+            self.lengths
+        };
+        let p = Vec3::new(
+            scale.x * (uvw.x - 0.5),
+            scale.y * (uvw.y - 0.5),
+            scale.z * (uvw.z - 0.5),
+        );
+        p.is_finite().then_some(p)
     }
 
     /// Return a contact within the separation margin. As in Chrono, skip

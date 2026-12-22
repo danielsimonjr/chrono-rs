@@ -20159,6 +20159,54 @@ function roundedProperties(wasm, kind, uvw) {
     };
 }
 
+// ChBox, ChSphere, ChCylinder and ChCapsule: { type: "box", lengths } or { type, radius,
+// height }. `point` is ChBox::Evaluate(uvw) from corner to corner; `compiledQuirks`
+// gives the C++ result, which covers only the central half of each side.
+export async function solidProperties(source, { type, lengths = [0, 0, 0], radius = 0, height = 0,
+    uvw = [0.5, 0.5, 0.5], compiledQuirks = false }) {
+    const kind = ["box", "sphere", "cylinder", "capsule"].indexOf(type);
+    check(kind >= 0 && typeof compiledQuirks === "boolean");
+    const dims = kind === 0 ? vector(lengths) : [radius, height, 0];
+    const wasm = await instantiate(source);
+    const d = geometryResult(wasm, wasm.solid_properties(kind, ...dims, ...vector(uvw), compiledQuirks));
+    const xyz = i => Array.from(d.slice(i, i + 3));
+    return { volume: d[0], gyration: xyz(1), bounds: { min: xyz(4), max: xyz(7) }, boundingRadius: d[10],
+        point: kind === 0 ? xyz(11) : null };
+}
+
+// ChAABB, ChIntAABB and ChOverlapTestAABB. Boxes are { min, max }. isInverted
+// follows C++: all three axes inverted. Integer boxes take integer corners.
+export async function createAabbTools(source) {
+    const wasm = await instantiate(source);
+    const flat = b => [...vector(b.min), ...vector(b.max)];
+    function run(op, ...parts) {
+        writeVectors(wasm, wasm.mesh_values, parts.flat());
+        return geometryResult(wasm, wasm.aabb_query(op));
+    }
+    const box = d => ({ min: Array.from(d.slice(0, 3)), max: Array.from(d.slice(3, 6)), isInverted: Boolean(d[6]) });
+    return {
+        transform: (b, { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) =>
+            box(run(0, flat(b), vector(position), Array.from(rotation))),
+        contains: (b, point) => Boolean(run(1, flat(b), vector(point))[0]),
+        overlaps: (a, b) => Boolean(run(2, flat(a), flat(b))[0]),
+        union: (a, b) => box(run(3, flat(a), flat(b))),
+        include: (b, point) => box(run(4, flat(b), vector(point))),
+        inflate: (b, amount) => box(run(5, flat(b), vector(amount))),
+        centerSize(b) {
+            const d = run(6, flat(b));
+            return { center: Array.from(d.slice(0, 3)), size: Array.from(d.slice(3, 6)), isInverted: Boolean(d[6]) };
+        },
+        fromGrid: (b, spacing) => box(run(7, flat(b), [spacing])),
+        intUnion: (a, b) => box(run(8, flat(a), flat(b))),
+        intInclude: (b, point) => box(run(9, flat(b), vector(point))),
+        // ChGeometry::InflateBoundingBox; compiledQuirks keeps its Vmin on the max corner.
+        inflateBy(b, geometry, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return box(run(10, flat(b), flat(geometry), [Number(compiledQuirks)]));
+        },
+    };
+}
+
 // Point follows ChRoundedBox::Evaluate on the enclosing box.
 export async function roundedBoxProperties(source, lengths, sphereRadius, uvw = [0.5, 0.5, 0.5]) {
     const wasm = await instantiate(source);

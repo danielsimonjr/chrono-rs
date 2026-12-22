@@ -7792,6 +7792,16 @@ console.log(drive.evaluate(turn.duration / 2));
   `nearest(point, tolerance = 1e-4)` returns a parameter and convergence
   flag. Chrono searches path times from zero to one. Set the total
   duration to one to search the whole path.
+- `solidProperties(source, { type, lengths | radius, height, uvw, compiledQuirks })`
+  returns the volume, gyration, bounds and bounding radius of ChBox,
+  ChSphere, ChCylinder and ChCapsule (`Cuboid`, `Sphere`, `Cylinder` and
+  `Capsule` in Rust). `Cuboid::evaluate` maps `uvw` from corner to corner;
+  the compiled ChBox::Evaluate covers only the central half of each side.
+  `createAabbTools(source)` gives ChAABB union, include, inflate, transform,
+  ChOverlapTestAABB contains and overlaps, ChIntAABB (`IntAabb`) and
+  InflateBoundingBox (`Aabb::inflate_by`), whose compiled form keeps the
+  C++ minimum on the maximum corner. ChAABB::IsInverted requires all three
+  axes inverted (`Aabb::is_inverted_all_axes`).
 - `bspline::uniform_knots(count, degree, clamped, [start, end])` and
   `uniformKnots(source, { count, degree, clamped, start, end })` port
   ComputeKnotUniformMultipleEnds and ComputeKnotUniform. `Basis::rational`

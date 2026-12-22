@@ -36,6 +36,12 @@ impl Cylinder {
     }
 
     /// Tight world bounds from the projection of a disk and its axial sweep.
+    /// ChCylinder::GetBoundingSphereRadius: `sqrt(h^2 / 4 + r^2)`.
+    pub fn bounding_radius(self) -> f64 {
+        let (r, h) = (self.radius(), self.height());
+        (h * h / 4. + r * r).sqrt()
+    }
+
     pub fn bounds(self, frame: Frame) -> Aabb {
         let extent = |axis| {
             let local = frame.rotation.conjugate().rotate(axis);
