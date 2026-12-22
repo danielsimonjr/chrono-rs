@@ -11495,11 +11495,6 @@ export async function gaussPoints(source, domain, count) {
     });
 }
 
-// Corotational hexahedra ChElementHexaCorot_8 ("hexa8") and ChElementHexaCorot_20
-// ("hexa20"), with a hexahedron mesh. Each instance holds one element and one
-// mesh; creating another replaces it. Matrices are flat row-major arrays. Units
-// are metres, pascals, kg/m^3, newtons and seconds. The material is
-// {young, poisson, density, alpha = 0, beta = 0} with Rayleigh damping.
 // ChLoaderGravity and ChLoaderPressure on a ChElementTetraCorot_4 and its
 // ChTetrahedronFace faces (0..3, nodes [2,1,3], [3,0,2], [3,1,0], [0,1,2]).
 // Each call returns four [x, y, z] nodal loads in N. Gravity defaults follow
@@ -11536,6 +11531,11 @@ export async function createElementLoads(source) {
     };
 }
 
+// Corotational hexahedra ChElementHexaCorot_8 ("hexa8") and ChElementHexaCorot_20
+// ("hexa20"), with a hexahedron mesh. Each instance holds one element and one
+// mesh; creating another replaces it. Matrices are flat row-major arrays. Units
+// are metres, pascals, kg/m^3, newtons and seconds. The material is
+// {young, poisson, density, alpha = 0, beta = 0} with Rayleigh damping.
 export async function createHexahedra(source) {
     const wasm = await instantiate(source);
     const nodeCounts = { hexa8: 8, hexa20: 20 };
