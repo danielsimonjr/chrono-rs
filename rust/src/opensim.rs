@@ -614,3 +614,61 @@ impl Model {
         Some(world)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DECK: &str = include_str!("../tests/parser-opensim-actuators.osim");
+
+    // The deck with the twist reaction on the moving weight instead of the ground.
+    fn moving_deck() -> String {
+        DECK.replacen(
+            "<bodyB>ground</bodyB>\n        <torque_is_global>false",
+            "<bodyB>weight</bodyB>\n        <torque_is_global>false",
+            1,
+        )
+    }
+
+    // Force and torque on each body after `apply_actuators` with one active actuator.
+    fn loads(model: &Model, active: usize) -> Vec<(Vec3, Vec3)> {
+        let mut world = model.system().unwrap();
+        let mut excitations = vec![0.; model.actuators.len()];
+        excitations[active] = 1.;
+        assert!(model.apply_actuators(&mut world, &excitations));
+        world.bodies().iter().map(Body::accumulated_loads).collect()
+    }
+
+    fn near(a: Vec3, b: Vec3) {
+        assert!((a - b).norm() < 1e-13, "{a:?} vs {b:?}");
+    }
+
+    #[test]
+    fn torque_axes_follow_the_documented_and_the_compiled_frames() {
+        let mut model = Model::parse(&moving_deck()).unwrap();
+        let world = model.system().unwrap();
+        let (lever, weight) = (world.bodies()[1].orientation, world.bodies()[2].orientation);
+        assert!((lever.rotate(Vec3::Z) - Vec3::Z).norm() > 0.1);
+        let ActuatorLoad::Torque { torque: twist, .. } = model.actuators[2].load else {
+            panic!("twist is a torque actuator");
+        };
+        let ActuatorLoad::Torque { torque: spin, .. } = model.actuators[3].load else {
+            panic!("spin is a torque actuator");
+        };
+        // Documented: a local axis turns with body A, a global axis stays, and
+        // body B takes the opposite torque.
+        let l = loads(&model, 2);
+        near(l[1].1, lever.rotate(twist));
+        near(l[2].1, -lever.rotate(twist));
+        assert_eq!(l[0], (Vec3::ZERO, Vec3::ZERO));
+        near(loads(&model, 3)[2].1, spin);
+        // Compiled: the frame carried on body A starts world-aligned, so at
+        // assembly a local axis acts as a world axis and a global axis turns
+        // by the transpose of the body A rotation.
+        model.compiled_quirks = true;
+        let l = loads(&model, 2);
+        near(l[1].1, twist);
+        near(l[2].1, -twist);
+        near(loads(&model, 3)[2].1, weight.conjugate().rotate(spin));
+    }
+}

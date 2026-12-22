@@ -14,6 +14,23 @@ const CSV: &str = include_str!("parser-opensim-actuators.csv");
 // round-off of the load vectors carried through the 2048-sweep PSOR solves.
 const TOLERANCE: f64 = 1e-10;
 
+// Case 2: the twist and spin reactions act on the other moving body.
+fn deck(case: usize) -> String {
+    if case < 2 {
+        return DECK.to_string();
+    }
+    DECK.replacen(
+        "<bodyB>ground</bodyB>\n        <torque_is_global>false",
+        "<bodyB>weight</bodyB>\n        <torque_is_global>false",
+        1,
+    )
+    .replacen(
+        "<bodyB>ground</bodyB>\n        <torque_is_global>true",
+        "<bodyB>lever</bodyB>\n        <torque_is_global>true",
+        1,
+    )
+}
+
 fn excitations(case: usize, t: f64) -> [f64; 4] {
     if case == 0 {
         [0.5 + 20. * t, 0.75, -1. + 40. * t, 0.]
@@ -30,8 +47,8 @@ fn replays_actuated_motion() {
         .collect();
     let mut worst = 0f64;
     let mut samples = 0;
-    for case in 0..2 {
-        let mut model = Model::parse(DECK).unwrap();
+    for case in 0..3 {
+        let mut model = Model::parse(&deck(case)).unwrap();
         model.compiled_quirks = true;
         assert_eq!(
             model

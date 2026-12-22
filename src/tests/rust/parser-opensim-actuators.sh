@@ -4,7 +4,9 @@
 # point actuators with a local and a global force and point, torque actuators with a local
 # and a global axis. Case 0 sets excitations (push: ramp 0.5 + 20 t, pull: 0.75, twist:
 # ramp -1 + 40 t; spin keeps the zero modulation of inactive actuators) and takes 32 steps
-# of 0.002 s; case 1 activates all actuators at unit modulation and takes 16 steps.
+# of 0.002 s; case 1 activates all actuators at unit modulation and takes 16 steps; case 2 does
+# the same with the torque actuators between the two moving bodies (twist: lever on weight, spin:
+# weight on lever), so each torque has a reaction on a body that is not the ground.
 # Fields: case, step, body index, time, COM position XYZ and rotation WXYZ, world velocity
 # and angular velocity.
 set -euo pipefail
@@ -41,7 +43,7 @@ int main(int argc, char** argv) {
     ChParserOpenSim parser;
     parser.EnableCollision(false);
     parser.SetVisualizationType(ChParserOpenSim::VisType::NONE);
-    parser.ActivateActuators(which == 1);
+    parser.ActivateActuators(which != 0);
     parser.Parse(system, argv[2]);
     if (parser.GetReport().forces.size() != 4 || system.GetBodies().size() != 3)
         throw std::runtime_error("unexpected OpenSim assembly");
@@ -73,6 +75,10 @@ CPP
     "$root/src/chrono_parsers/ChParserOpenSim.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 deck="$here/../../../rust/tests/parser-opensim-actuators.osim"
-{ "$tmp/reference" 0 "$deck"; "$tmp/reference" 1 "$deck"; } | grep -E "^[01],[0-9]+,[0-2]," > "$out/cpp.csv"
+# Case 2: the bodyB of twist and spin become the other moving body.
+sed -e '/<TorqueActuator name="twist">/,/<\/TorqueActuator>/s|<bodyB>ground</bodyB>|<bodyB>weight</bodyB>|' \
+    -e '/<TorqueActuator name="spin">/,/<\/TorqueActuator>/s|<bodyB>ground</bodyB>|<bodyB>lever</bodyB>|' "$deck" > "$tmp/moving.osim"
+cmp -s "$deck" "$tmp/moving.osim" && exit 1
+{ "$tmp/reference" 0 "$deck"; "$tmp/reference" 1 "$deck"; "$tmp/reference" 2 "$tmp/moving.osim"; } | grep -E "^[012],[0-9]+,[0-2]," > "$out/cpp.csv"
 # The parser prints its progress on the standard output; keep the data rows.
-awk -F, 'NF != 17 || tolower($0) ~ /nan|inf/ {exit 1} END {if (NR != 150) exit 1}' "$out/cpp.csv"
+awk -F, 'NF != 17 || tolower($0) ~ /nan|inf/ {exit 1} END {if (NR != 201) exit 1}' "$out/cpp.csv"

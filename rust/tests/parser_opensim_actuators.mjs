@@ -8,12 +8,17 @@ const source = await WebAssembly.compile(await readFile(
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
 const rows = (await read("parser-opensim-actuators.csv")).trim().split("\n").map(line => line.split(",").map(Number));
 const deck = await read("parser-opensim-actuators.osim");
+// Case 2: the twist and spin reactions act on the other moving body.
+const moving = deck
+    .replace("<bodyB>ground</bodyB>\n        <torque_is_global>false", "<bodyB>weight</bodyB>\n        <torque_is_global>false")
+    .replace("<bodyB>ground</bodyB>\n        <torque_is_global>true", "<bodyB>lever</bodyB>\n        <torque_is_global>true");
+assert.notEqual(moving, deck);
 // The difference grows from 2.8e-13 after the first step to 4.9e-11 at step 32:
 // round-off of the load vectors carried through the 2048-sweep PSOR solves.
 const TOLERANCE = 1e-10;
 let worst = 0, samples = 0;
-for (const trial of [0, 1]) {
-    const { actuators, ignoredCoordinateActuators, applyActuators, world } = await parseOpenSim(source, deck);
+for (const trial of [0, 1, 2]) {
+    const { actuators, ignoredCoordinateActuators, applyActuators, world } = await parseOpenSim(source, trial === 2 ? moving : deck);
     assert.deepEqual(actuators, ["push", "pull", "twist", "spin"]);
     assert.deepEqual(ignoredCoordinateActuators, []);
     world.setChronoPsorSettings({ maxIterations: 2048 });

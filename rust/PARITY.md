@@ -222,7 +222,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [fmi-drive](tests/fmi-drive.csv) | 64 × 11 | Torque reversal and asymmetric wheel loads at 64 communication points | [Rust](tests/fmi_drive.rs) · [Wasm](tests/fmi_drive.mjs) | [Generator](../src/tests/rust/fmi-drive.sh) |
 | [irrlicht-paths](tests/irrlicht-paths.csv) | 101 × 41 | Headless wheel, spline follower and trajectory markers with analytic camera projection | [Rust](tests/irrlicht_paths.rs) · [Wasm](tests/irrlicht_paths.mjs) | [Generator](../src/tests/rust/irrlicht-paths.sh) |
 | [parser-opensim](tests/parser-opensim.csv) | 153 × 44 | Three OpenSim trees, reference frames, mass centers, joint poses and 16 steps | [Rust](tests/parser_opensim.rs) · [Wasm](tests/parser_opensim.mjs) | [Generator](../src/tests/rust/parser-opensim.sh) |
-| [parser-opensim-actuators](tests/parser-opensim-actuators.csv) | 150 × 17 | Point and torque actuators with local and global forces, points and axes on an offset universal lever with a welded weight: 32 steps with ramp, constant and zero excitations and 16 steps with activated actuators | [Rust](tests/parser_opensim_actuators.rs) · [Wasm](tests/parser_opensim_actuators.mjs) | [Generator](../src/tests/rust/parser-opensim-actuators.sh) |
+| [parser-opensim-actuators](tests/parser-opensim-actuators.csv) | 201 × 17 | Point and torque actuators with local and global forces, points and axes on an offset universal lever with a welded weight: 32 steps with ramp, constant and zero excitations, 16 steps with activated actuators, and 16 steps with the torque reactions on the moving bodies | [Rust](tests/parser_opensim_actuators.rs) · [Wasm](tests/parser_opensim_actuators.mjs) | [Generator](../src/tests/rust/parser-opensim-actuators.sh) |
 | [tdpf-heave](tests/tdpf-heave.csv) | 307 × 11/14 | Guided sphere under regular waves, still-water decay and ramped forcing | [Rust](tests/tdpf_heave.rs) · [Wasm](tests/tdpf_heave.mjs) | [Generator](../src/tests/rust/tdpf-heave.sh) |
 | [vsg-wave](tests/vsg-wave.csv) | 112 × 18 | Eight frames of CPU vertex positions, normals and colors including reset | [Rust](tests/vsg_wave.rs) · [Wasm](tests/vsg_wave.mjs) | [Generator](../src/tests/rust/vsg-wave.sh) |
 | [step-control](tests/step-control.csv) | 128 × 8 | Adaptive HHT retries, step growth, nonlinear spring response and Newton counts | [Rust](tests/step_control.rs) · [Wasm](tests/step_control.mjs) | [Generator](../src/tests/rust/step-control.sh) |
@@ -5929,7 +5929,9 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
   loads with `compiled_quirks`. The compiled C++ takes a local point in the
   center-of-mass frame (ChParserOpenSim.cpp:270), not the documented body
   frame, and turns a torque axis with the world-aligned frame that body A
-  carries from assembly (ChLoadsBody.cpp:303). The difference grows from
+  carries from assembly (ChLoadsBody.cpp:303); at assembly a global axis is
+  thus turned by the transpose of the body A rotation. A third case puts
+  the torque reactions on the moving bodies. The difference grows from
   2.8e-13 after one step to 4.9e-11 after 32 steps, within 1e-10.
 - `fmi-drive` compares the fixed-housing HMMWV shaft assembly with
   Chrono_core at 1 ms intervals. The standalone FMU replays the same
