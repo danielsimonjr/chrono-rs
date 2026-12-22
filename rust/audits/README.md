@@ -285,6 +285,15 @@ test evidence can still have an implementation.
 | [SynWheeledVehicleMessage.h](SynWheeledVehicleMessage.h.tsv) | 20 | 1 | 2 | 2 |
 | [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 2 | 2 | 3 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
+| [ChVehicleCosimBaseNode.h](ChVehicleCosimBaseNode.h.tsv) | 17 | 6 | 12 | 9 |
+| [ChVehicleCosimDBPRig.h](ChVehicleCosimDBPRig.h.tsv) | 18 | 0 | 12 | 0 |
+| [ChVehicleCosimOtherNode.h](ChVehicleCosimOtherNode.h.tsv) | 2 | 0 | 0 | 0 |
+| [ChVehicleCosimTerrainNode.h](ChVehicleCosimTerrainNode.h.tsv) | 11 | 0 | 6 | 1 |
+| [ChVehicleCosimTireNode.h](ChVehicleCosimTireNode.h.tsv) | 16 | 4 | 14 | 7 |
+| [ChVehicleCosimTrackedMBSNode.h](ChVehicleCosimTrackedMBSNode.h.tsv) | 10 | 0 | 10 | 10 |
+| [ChVehicleCosimWheeledMBSNode.h](ChVehicleCosimWheeledMBSNode.h.tsv) | 17 | 2 | 12 | 3 |
+| [ChVehicleCosimTireNodeBypass.h](ChVehicleCosimTireNodeBypass.h.tsv) | 3 | 0 | 3 | 3 |
+| [ChVehicleCosimTireNodeRigid.h](ChVehicleCosimTireNodeRigid.h.tsv) | 8 | 1 | 5 | 1 |
 | [ChAIDriver.h](ChAIDriver.h.tsv) | 8 | 1 | 1 | 0 |
 | [ChHumanDriver.h](ChHumanDriver.h.tsv) | 18 | 1 | 1 | 1 |
 | [ChPathFollowerACCDriver.h](ChPathFollowerACCDriver.h.tsv) | 13 | 2 | 4 | 2 |
@@ -390,7 +399,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8667 | 2149 | 2418 | 2160 |
+| **All reviewed declarations** | 8769 | 2162 | 2492 | 2194 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

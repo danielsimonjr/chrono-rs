@@ -172,6 +172,7 @@ pub mod tsda;
 pub mod urdf;
 pub mod variables;
 pub mod vehicle;
+pub mod vehicle_cosim;
 mod vehicle_json;
 pub mod vehicle_models;
 pub mod vibration;

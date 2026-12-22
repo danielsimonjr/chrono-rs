@@ -121,6 +121,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid description row");
             continue;
         }
+        if (name.startsWith("vehicle-cosim-")) {
+            // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
+            // and the A rows hold actuation names, the empty name included.
+            const [kind, ...values] = fields;
+            assert.ok(/^[A-Z]$/.test(kind) && values.every(x => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
+                (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),
@@ -556,6 +564,15 @@ for (const path of [
     "src/chrono_synchrono/flatbuffer/message/SynSimulationMessage.h",
     "src/chrono_synchrono/flatbuffer/message/SynMessageFactory.h",
     "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
+    "src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.h",
+    "src/chrono_vehicle/cosim/ChVehicleCosimWheeledMBSNode.h",
+    "src/chrono_vehicle/cosim/ChVehicleCosimTrackedMBSNode.h",
+    "src/chrono_vehicle/cosim/ChVehicleCosimTireNode.h",
+    "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
+    "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeRigid.h",
+    "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
+    "src/chrono_vehicle/cosim/ChVehicleCosimOtherNode.h",
+    "src/chrono_vehicle/cosim/ChVehicleCosimDBPRig.h",
     "src/chrono_synchrono/controller/SynControllerFunctions.h",
     "src/chrono_synchrono/agent/SynEnvironmentAgent.h",
     "src/chrono_synchrono/agent/SynAgentFactory.h",

@@ -5,6 +5,7 @@ use super::FialaTire;
 use crate::{
     math::Vec3,
     terrain::{DiscContact, DiscMethod, Terrain},
+    vehicle_cosim::{imposed_speeds, rig_slip, ImposedSlipActuation, RampToConstant},
 };
 
 /// Base speed at the end of the ramp.
@@ -84,9 +85,13 @@ impl SlipRig {
             return None;
         }
         let (speed, omega) = match actuation {
-            SlipActuation::Linear(v) if slip <= 0.95 => (v, v / (tire.radius * (1. - slip))),
+            SlipActuation::Linear(v) if slip <= 0.95 => {
+                imposed_speeds(ImposedSlipActuation::SetLinVel, v, slip, tire.radius)
+            }
             SlipActuation::Linear(_) => return None,
-            SlipActuation::Angular(w) => (w * tire.radius * (1. - slip), w),
+            SlipActuation::Angular(w) => {
+                imposed_speeds(ImposedSlipActuation::SetAngVel, w, slip, tire.radius)
+            }
         };
         if !speed.is_finite() || !omega.is_finite() || !(omega * tire.radius).is_finite() {
             return None;
@@ -123,17 +128,9 @@ impl SlipRig {
         Some(sample)
     }
 
+    // The motor functions of ChVehicleCosimDBPRigImposedSlip.
     fn commands(&self, time: f64) -> (f64, f64) {
-        let elapsed = time - self.delay;
-        let command = |target: f64| {
-            if elapsed <= 0. {
-                0.
-            } else if elapsed <= self.ramp {
-                target * (elapsed / self.ramp)
-            } else {
-                target
-            }
-        };
+        let command = |target| RampToConstant::new(target, self.delay, self.ramp).value(time);
         (command(self.speed), command(self.omega))
     }
 
@@ -145,11 +142,7 @@ impl SlipRig {
         omega: f64,
         heave: f64,
     ) -> Option<RigExchange> {
-        let slip = if self.omega.abs() > 1e-4 {
-            1. - self.speed / (self.omega * self.tire.radius)
-        } else {
-            0.
-        };
+        let slip = rig_slip(self.speed, self.omega, self.tire.radius);
         let velocity = Vec3::new(speed, 0., heave);
         let spin = Vec3::Y * omega;
         let contact = terrain
