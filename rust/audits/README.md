@@ -191,6 +191,8 @@ test evidence can still have an implementation.
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 36 | 36 | 36 |
+| [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 6 | 6 |
+| [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 9 | 9 | 9 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 0 |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
@@ -291,7 +293,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7125 | 1701 | 1912 | 1704 |
+| **All reviewed declarations** | 7169 | 1716 | 1927 | 1719 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -1,0 +1,13 @@
+chrono-version: 11.0
+type: VEHICLE
+model: "parser-vehicle-model.yaml"
+solver: "parser-mbs-solver.yaml"
+simulation:
+  end_time: 3
+  gravity: [0, 0, -9.81]
+output:
+  format: ASCII
+  mode: SERIES
+  fps: 20
+visualization:
+  type: PRIMITIVES

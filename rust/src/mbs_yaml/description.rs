@@ -544,11 +544,11 @@ fn insert<T>(list: &mut Vec<(String, T)>, name: String, value: T, at: &At, what:
     }
 }
 
-fn string_key(a: &At, key: &str) -> Res<String> {
+pub(super) fn string_key(a: &At, key: &str) -> Res<String> {
     a.must(key)?.string()
 }
 
-fn vec3_key(a: &At, key: &str) -> Res<Vec3> {
+pub(super) fn vec3_key(a: &At, key: &str) -> Res<Vec3> {
     read_vec3(&a.must(key)?)
 }
 
@@ -1035,7 +1035,7 @@ impl MbsDescription {
         Ok(d)
     }
 
-    fn document<T>(
+    pub(super) fn document<T>(
         &mut self,
         label: &str,
         text: &str,
@@ -1056,10 +1056,32 @@ impl MbsDescription {
 
     /// `ChParserMbsYAML::LoadSimData` and the file names of `LoadFile`.
     pub fn read_simulation(&mut self, text: &str) -> Res<(String, String)> {
-        self.document("simulation", text, |d, a| {
-            if a.must("type")?.upper()? != "MBS" {
-                return Err(a.error("the file is not of type MBS"));
+        self.read_wrapper("simulation", text, "MBS", |_, a| {
+            Ok((string_key(a, "model")?, string_key(a, "solver")?))
+        })
+    }
+
+    /// A wrapper file of the given `type`: `ChParserYAML::LoadSimData` (output, visualization
+    /// and the `simulation` block), then the keys of that kind through `rest`.
+    pub fn read_wrapper<T>(
+        &mut self,
+        label: &str,
+        text: &str,
+        kind: &str,
+        rest: impl FnOnce(&mut Self, &At) -> Res<T>,
+    ) -> Res<T> {
+        self.document(label, text, |d, a| {
+            if a.must("type")?.upper()? != kind {
+                return Err(a.error(format!("the file is not of type {kind}")));
             }
+            d.read_sim_data(a)?;
+            rest(d, a)
+        })
+    }
+
+    fn read_sim_data(&mut self, a: &At) -> Res<()> {
+        let d = self;
+        {
             if let Some(v) = a.opt("output") {
                 d.output = OutputSettings::read(&v)?;
             }
@@ -1106,8 +1128,8 @@ impl MbsDescription {
             let mut settings = visual.take().unwrap_or_default();
             settings.render = d.vis_type != VisualizationType::None;
             d.visual = settings;
-            Ok((string_key(a, "model")?, string_key(a, "solver")?))
-        })
+        }
+        Ok(())
     }
 
     /// `ChParserMbsYAML::LoadSolverData`.

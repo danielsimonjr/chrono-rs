@@ -305,6 +305,7 @@ fn motion_state(spatial: bool) -> usize {
 /// `!ignored,path` lines. The result is the byte length of INPUT, or 0 for bad input.
 fn describe() -> Option<String> {
     use crate::mbs_yaml::description::MbsDescription;
+    use crate::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
     INPUT.with_borrow(|input| {
         if input.len() > 4 * 1024 * 1024 {
             return None;
@@ -319,25 +320,36 @@ fn describe() -> Option<String> {
         let parts = read_parts(fields)?;
         let read = |name: &str| parts.get(name).map(|text| (*text).to_owned());
         let exists = |name: &str| parts.contains_key(name);
-        let mut model = MbsDescription::default();
+        // Rows, then the notes and the unread keys of the description.
         let result = match kind {
-            "wrapper" => MbsDescription::load(text, &read, reference, &exists),
-            "model" => model
-                .read_model(label, text, reference, &exists)
-                .map(|()| model),
-            "solver" => model.read_solver(label, text).map(|()| model),
+            "wrapper" => MbsDescription::load(text, &read, reference, &exists)
+                .map(|d| (d.rows(), d.notes, d.ignored)),
+            "model" => {
+                let mut d = MbsDescription::default();
+                d.read_model(label, text, reference, &exists)
+                    .map(|()| (d.rows(), d.notes, d.ignored))
+            }
+            "solver" => {
+                let mut d = MbsDescription::default();
+                d.read_solver(label, text)
+                    .map(|()| (d.rows(), d.notes, d.ignored))
+            }
+            "vehicle" => VehicleDescription::load(text, &read, reference, &exists)
+                .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
+            "wheelrig" => WheelRigDescription::load(text, &read, reference, &exists)
+                .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
             _ => return None,
         };
         Some(match result {
-            Ok(d) => {
+            Ok((rows, notes, ignored)) => {
                 let mut out = String::from("ok\n");
-                for (path, value) in d.rows().0 {
+                for (path, value) in rows.0 {
                     out.push_str(&format!("{path},{value}\n"));
                 }
-                for note in &d.notes {
+                for note in &notes {
                     out.push_str(&format!("!note,{note}\n"));
                 }
-                for path in &d.ignored {
+                for path in &ignored {
                     out.push_str(&format!("!ignored,{path}\n"));
                 }
                 out

@@ -290,6 +290,8 @@ for (const path of [
     "src/chrono/particlefactory/ChParticleRemover.h",
     "src/chrono/timestepper/ChTimestepperImplicit.h",
     "src/chrono_parsers/yaml/ChParserMbsYAML.h",
+    "src/chrono_parsers/yaml/ChParserVehicleYAML.h",
+    "src/chrono_parsers/yaml/ChParserWheelRigYAML.h",
     "src/chrono_postprocess/ChBlender.h",
     "src/chrono/utils/ChProfiler.h",
     "src/chrono_swig/interface/core/ChSystem.i",

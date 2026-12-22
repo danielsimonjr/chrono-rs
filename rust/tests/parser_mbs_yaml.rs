@@ -6,6 +6,7 @@
 //! Values copied from the file are bit-equal in practice; the bound is for the
 //! rotations that the parser derives with trigonometric functions.
 use chrono_rs::mbs_yaml::description::MbsDescription;
+use chrono_rs::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
 use std::collections::{BTreeMap, BTreeSet};
 
 const CSV: &str = include_str!("parser-mbs-yaml.csv");
@@ -31,6 +32,32 @@ files! {
     "data/yaml/mbs/solver_nonstiff.yaml" => "data/yaml/mbs/solver_nonstiff.yaml",
     "data/yaml/mbs/solver_stiff.yaml" => "data/yaml/mbs/solver_stiff.yaml",
     "data/yaml/fea/solver.yaml" => "data/yaml/fea/solver.yaml",
+    "data/yaml/vehicle/vehicle.yaml" => "data/yaml/vehicle/vehicle.yaml",
+    "data/yaml/vehicle/model_polaris.yaml" => "data/yaml/vehicle/model_polaris.yaml",
+    "data/yaml/vehicle/solver.yaml" => "data/yaml/vehicle/solver.yaml",
+    "data/yaml/vehicle/wheel_rig/wheel_rig_rigid.yaml" => "data/yaml/vehicle/wheel_rig/wheel_rig_rigid.yaml",
+    "data/yaml/vehicle/wheel_rig/wheel_rig_scm.yaml" => "data/yaml/vehicle/wheel_rig/wheel_rig_scm.yaml",
+    "data/yaml/vehicle/wheel_rig/wheel_rig_granular.yaml" => "data/yaml/vehicle/wheel_rig/wheel_rig_granular.yaml",
+    "data/yaml/vehicle/wheel_rig/wheel_rig_crm.yaml" => "data/yaml/vehicle/wheel_rig/wheel_rig_crm.yaml",
+    "data/yaml/vehicle/wheel_rig/viper_wheel_rig_crm.yaml" => "data/yaml/vehicle/wheel_rig/viper_wheel_rig_crm.yaml",
+    "data/yaml/vehicle/wheel_rig/wheel_suspension_rig_rigid.yaml" => "data/yaml/vehicle/wheel_rig/wheel_suspension_rig_rigid.yaml",
+    "data/yaml/vehicle/wheel_rig/wheel_suspension_rig_scm.yaml" => "data/yaml/vehicle/wheel_rig/wheel_suspension_rig_scm.yaml",
+    "data/yaml/vehicle/wheel_rig/wheel_suspension_rig_crm.yaml" => "data/yaml/vehicle/wheel_rig/wheel_suspension_rig_crm.yaml",
+    "data/yaml/vehicle/wheel_rig/rig_model_hmmwv_front_rigidmesh.yaml" => "data/yaml/vehicle/wheel_rig/rig_model_hmmwv_front_rigidmesh.yaml",
+    "data/yaml/vehicle/wheel_rig/rig_model_hmmwv_front_tmeasy.yaml" => "data/yaml/vehicle/wheel_rig/rig_model_hmmwv_front_tmeasy.yaml",
+    "data/yaml/vehicle/wheel_rig/rig_model_polaris_rigidmesh.yaml" => "data/yaml/vehicle/wheel_rig/rig_model_polaris_rigidmesh.yaml",
+    "data/yaml/vehicle/wheel_rig/rig_model_polaris_tmeasy.yaml" => "data/yaml/vehicle/wheel_rig/rig_model_polaris_tmeasy.yaml",
+    "data/yaml/vehicle/wheel_rig/rig_model_viper.yaml" => "data/yaml/vehicle/wheel_rig/rig_model_viper.yaml",
+    "data/yaml/vehicle/wheel_rig/rig_solver.yaml" => "data/yaml/vehicle/wheel_rig/rig_solver.yaml",
+    "data/yaml/vehicle/wheel_rig/terrain_rigid.yaml" => "data/yaml/vehicle/wheel_rig/terrain_rigid.yaml",
+    "data/yaml/vehicle/wheel_rig/terrain_scm.yaml" => "data/yaml/vehicle/wheel_rig/terrain_scm.yaml",
+    "data/yaml/vehicle/wheel_rig/terrain_granular.yaml" => "data/yaml/vehicle/wheel_rig/terrain_granular.yaml",
+    "data/yaml/vehicle/wheel_rig/terrain_crm.yaml" => "data/yaml/vehicle/wheel_rig/terrain_crm.yaml",
+    "rust/tests/parser-rig-sim.yaml" => "rust/tests/parser-rig-sim.yaml",
+    "rust/tests/parser-rig-model.yaml" => "rust/tests/parser-rig-model.yaml",
+    "rust/tests/parser-rig-terrain.yaml" => "rust/tests/parser-rig-terrain.yaml",
+    "rust/tests/parser-vehicle-sim.yaml" => "rust/tests/parser-vehicle-sim.yaml",
+    "rust/tests/parser-vehicle-model.yaml" => "rust/tests/parser-vehicle-model.yaml",
     "data/yaml/fsi/baffle_flow/mbs.yaml" => "data/yaml/fsi/baffle_flow/mbs.yaml",
     "data/yaml/fsi/baffle_flow/mbs_model.yaml" => "data/yaml/fsi/baffle_flow/mbs_model.yaml",
     "data/yaml/fsi/baffle_flow/mbs_solver.yaml" => "data/yaml/fsi/baffle_flow/mbs_solver.yaml",
@@ -118,9 +145,41 @@ fn describe(kind: &str, label: &str) -> Result<MbsDescription, String> {
     result.map_err(|e| e.to_string())
 }
 
+/// The member rows of one file, for every kind of file the reference loads.
+fn rows_of(kind: &str, label: &str) -> Result<Vec<(String, String)>, String> {
+    let folder = label.rsplit_once('/').map_or("", |(f, _)| f);
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    // The caller reads the files: the YAML files of the same folder come from the
+    // embedded list, the JSON files of the data folder from the disk.
+    let read = |name: &str| {
+        FILES
+            .iter()
+            .find(|(l, _)| *l == format!("{folder}/{name}"))
+            .map(|(_, t)| (*t).to_owned())
+            .or_else(|| std::fs::read_to_string(format!("{root}/{name}")).ok())
+    };
+    let exists = |name: &str| std::path::Path::new(&format!("{root}/{name}")).is_file();
+    match kind {
+        "vehicle" => VehicleDescription::load(text(label), &read, folder, &exists)
+            .map(|d| d.rows().0)
+            .map_err(|e| e.to_string()),
+        "wheelrig" => WheelRigDescription::load(text(label), &read, folder, &exists)
+            .map(|d| d.rows().0)
+            .map_err(|e| e.to_string()),
+        _ => describe(kind, label).map(|d| d.rows().0),
+    }
+}
+
 fn kind_of(label: &str) -> &'static str {
     let name = label.rsplit('/').next().unwrap();
-    if name.contains("solver") {
+    if name == "vehicle.yaml" || name.starts_with("parser-vehicle-sim") {
+        "vehicle"
+    } else if name.contains("wheel_rig")
+        || name.contains("wheel_suspension_rig")
+        || name.starts_with("parser-rig-sim")
+    {
+        "wheelrig"
+    } else if name.contains("solver") {
         "solver"
     } else if name.contains("model") {
         "model"
@@ -153,25 +212,32 @@ fn reference() -> BTreeMap<&'static str, Vec<(&'static str, &'static str)>> {
 #[test]
 fn every_file_matches_the_members_of_the_cpp_parser() {
     let reference = reference();
-    assert_eq!(reference.len(), FILES.len(), "one block per file");
+    // Support files (rig models, terrains) are read through a wrapper and have no block.
+    assert!(reference.keys().all(|l| FILES.iter().any(|(f, _)| f == l)));
+    assert!(reference.len() > 60, "{} files", reference.len());
     let mut compared = 0;
     for (label, rows) in &reference {
         let kind = kind_of(label);
         if rows.len() == 1 && rows[0].0 == "error" {
             assert!(
-                describe(kind, label).is_err(),
+                rows_of(kind, label).is_err(),
                 "{label}: the C++ rejects the file"
             );
             continue;
         }
-        let d = describe(kind, label).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let here = rows_of(kind, label).unwrap_or_else(|e| panic!("{label}: {e}"));
         let keep = |path: &str| match group(path) {
-            Group::Sim => kind == "wrapper",
+            Group::Sim => kind != "model" && kind != "solver",
             Group::Solver => kind != "model",
-            Group::Model => kind != "solver",
+            Group::Model => {
+                kind != "solver"
+                    && (!matches!(kind, "vehicle" | "wheelrig")
+                        || path.starts_with("vehicle.")
+                        || path.starts_with("rig."))
+            }
         };
         let mut ours: BTreeMap<String, String> =
-            d.rows().0.into_iter().filter(|(p, _)| keep(p)).collect();
+            here.into_iter().filter(|(p, _)| keep(p)).collect();
         // The reference library has no HDF5 writer. The C++ reader then turns an HDF5
         // request into no output, with the default mode and rate. The description keeps
         // the request of the file; apply the same rule to compare.

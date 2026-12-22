@@ -1,0 +1,15 @@
+chrono-version: 11.0
+model:
+  type: CUSTOM
+  name: Custom_wheel
+  angle_degrees: false
+  assembly: My_wheel
+  parameters:
+    radius: 0.3
+    shape:
+      width: 0.2
+      grousers: 12
+rig:
+  normal_load: 1800
+  camber_angle: 0.1
+solver: "parser-mbs-solver.yaml"

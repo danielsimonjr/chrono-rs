@@ -38,6 +38,10 @@ cat > reference.cpp <<'CPP'
 #define private public
 #define protected public
 #include "chrono_parsers/yaml/ChParserMbsYAML.h"
+#include "chrono_parsers/yaml/ChParserVehicleYAML.h"
+#include "chrono_parsers/yaml/ChParserWheelRigYAML.h"
+#include "chrono/functions/ChFunctionOperator.h"
+#include "chrono/core/ChDataPath.h"
 #include "chrono/utils/ChForceFunctors.h"
 #include "chrono/functions/ChFunctionConst.h"
 #include "chrono/functions/ChFunctionPoly.h"
@@ -526,15 +530,148 @@ static void dump(Rows& o, const ChParserMbsYAML& d, bool sim_loaded, bool model_
     }
 }
 
+static void rig_function(Rows& o, const std::string& p, const std::shared_ptr<ChFunction>& f) {
+    if (auto op = std::dynamic_pointer_cast<ChFunctionOperator>(f)) {
+        function(o, p, op->GetFirstOperandFunction());
+        o.n(p + ".scale", std::static_pointer_cast<ChFunctionConst>(op->GetSecondOperandFunction())->GetConstant());
+    } else {
+        function(o, p, f);
+        o.n(p + ".scale", 1);
+    }
+}
+
+static void flatten(const std::string& prefix, const YAML::Node& n, std::vector<std::pair<std::string, std::string>>& out) {
+    for (auto it = n.begin(); it != n.end(); ++it) {
+        auto key = it->first.as<std::string>();
+        if (it->second.IsScalar())
+            out.push_back({prefix + key, it->second.Scalar()});
+        else
+            flatten(prefix + key + ".", it->second, out);
+    }
+}
+
+static void dump_vehicle(Rows& o, const ChParserVehicleYAML& v) {
+    dump(o, v, true, false, true);
+    o.t("vehicle.name", v.m_name);
+    o.f("vehicle.use_degrees", v.m_use_degrees);
+    o.f("vehicle.files.relative", v.m_file_handler.m_type == ChYamlFileHandler::Type::REL);
+    o.t("vehicle.files.root", v.m_file_handler.m_relative_path);
+    o.t("vehicle.type", v.GetVehicleTypeAsString());
+    o.t("vehicle.vehicle_json", v.m_vehicle_json);
+    o.t("vehicle.engine_json", v.m_engine_json);
+    o.t("vehicle.transmission_json", v.m_transmission_json);
+    o.t("vehicle.tire_json", v.m_tire_json);
+    o.t("vehicle.terrain_json", v.m_terrain_json);
+    o.v3("vehicle.init_position", v.m_init_position);
+    o.n("vehicle.init_yaw", v.m_init_yaw);
+    o.v3("vehicle.chassis_point", v.m_chassis_point);
+    o.n("vehicle.chase_distance", v.m_chase_distance);
+    o.n("vehicle.chase_height", v.m_chase_height);
+}
+
+static void dump_rig(Rows& o, const ChParserWheelRigYAML& v) {
+    using T = vehicle::ChWheelTestRig::TerrainType;
+    dump(o, v, true, false, true);
+    o.t("rig.name", v.m_name);
+    o.f("rig.files.relative", v.m_file_handler.m_type == ChYamlFileHandler::Type::REL);
+    o.t("rig.files.root", v.m_file_handler.m_relative_path);
+    o.f("rig.custom", v.m_custom);
+    o.t("rig.assembly", v.m_assembly_name);
+    std::vector<std::pair<std::string, std::string>> params;
+    if (v.m_assembly_params.IsDefined() && v.m_assembly_params.IsMap())
+        flatten("", v.m_assembly_params, params);
+    o.n("rig.parameters.n", (double)params.size());
+    for (auto& kv : params)
+        o.t("rig.parameters." + kv.first, kv.second);
+    o.t("rig.wheel_json", v.m_wheel_json);
+    o.t("rig.tire_json", v.m_tire_json);
+    o.t("rig.suspension_json", v.m_suspension_json);
+    o.f("rig.set_collision_type", v.m_set_collision_type);
+    o.n("rig.collision_type", (double)(int)v.m_collision_type);
+    o.n("rig.normal_load", v.m_normal_load);
+    o.n("rig.camber_angle", v.m_camber_angle);
+    o.t("rig.terrain", v.m_terrain_type == T::SCM ? "SCM" : v.m_terrain_type == T::RIGID ? "RIGID" : v.m_terrain_type == T::GRANULAR ? "GRANULAR" : "NONE");
+    o.n("rig.patch.length", v.m_patch_size.length);
+    o.n("rig.patch.width", v.m_patch_size.width);
+    o.n("rig.patch.depth", v.m_patch_size.depth);
+    o.n("rig.rigid.friction", v.m_params_rigid.mu);
+    o.n("rig.rigid.restitution", v.m_params_rigid.cr);
+    o.n("rig.rigid.young_modulus", v.m_params_rigid.Y);
+    o.n("rig.scm.bekker_kphi", v.m_params_scm.Bekker_Kphi);
+    o.n("rig.scm.bekker_kc", v.m_params_scm.Bekker_Kc);
+    o.n("rig.scm.bekker_n", v.m_params_scm.Bekker_n);
+    o.n("rig.scm.mohr_cohesion", v.m_params_scm.Mohr_cohesion);
+    o.n("rig.scm.mohr_friction", v.m_params_scm.Mohr_friction);
+    o.n("rig.scm.janosi_shear", v.m_params_scm.Janosi_shear);
+    o.n("rig.scm.grid_spacing", v.m_params_scm.grid_spacing);
+    o.f("rig.scm.visualize_mesh", v.m_params_scm.vis_mesh);
+    o.n("rig.granular.radius", v.m_params_granular.radius);
+    o.n("rig.granular.density", v.m_params_granular.density);
+    o.n("rig.granular.friction", v.m_params_granular.friction);
+    o.n("rig.granular.cohesion", v.m_params_granular.cohesion);
+    o.n("rig.granular.young_modulus", v.m_params_granular.Young_modulus);
+    o.f("rig.test.degrees", v.m_test_degrees);
+    o.t("rig.test.mode", v.m_mode == vehicle::ChWheelTestRig::Mode::SUSPEND ? "SUSPEND" : v.m_mode == vehicle::ChWheelTestRig::Mode::DROP ? "DROP" : "TEST");
+    o.n("rig.test.drop_speed", v.m_drop_speed);
+    o.n("rig.test.time_delay", v.m_time_delay);
+    o.n("rig.test.settling_time", v.m_settling_time);
+    auto fun = [&](const char* key, const std::shared_ptr<ChFunction>& f) {
+        std::string p = std::string("rig.test.") + key;
+        o.f(p + ".present", f != nullptr);
+        if (f)
+            rig_function(o, p, f);
+    };
+    fun("long_speed", v.m_long_speed_fun);
+    fun("ang_speed", v.m_ang_speed_fun);
+    fun("slip_angle", v.m_slip_angle_fun);
+    o.t("rig.test.steering.input", v.m_steering_input == ChParserWheelRigYAML::SteeringInput::ANGLE ? "ANGLE" : v.m_steering_input == ChParserWheelRigYAML::SteeringInput::ACTUATOR ? "ACTUATOR" : "NONE");
+    o.f("rig.test.steering.present", v.m_steering_fun != nullptr);
+    if (v.m_steering_fun)
+        rig_function(o, "rig.test.steering.function", v.m_steering_fun);
+    o.f("rig.test.steering.feedback", v.m_steering_feedback);
+    o.n("rig.test.steering.time_constant", v.m_steering_time_constant);
+    o.f("rig.test.long_slip.present", v.m_long_slip);
+    o.n("rig.test.long_slip.value", v.m_long_slip_value);
+    o.n("rig.test.long_slip.base_speed", v.m_long_slip_base_speed);
+    o.t("rig.active_domain", v.m_active_domain == ChParserWheelRigYAML::ActiveDomain::AUTO ? "AUTO" : v.m_active_domain == ChParserWheelRigYAML::ActiveDomain::BOX ? "BOX" : "NONE");
+    o.v3("rig.active_domain_size", v.m_active_domain_size);
+    o.n("rig.step", v.m_rig_step);
+    o.f("rig.stop_at_patch_end", v.m_stop_at_patch_end);
+    o.v3("rig.camera_offset", v.m_camera_offset);
+    o.v3("rig.camera_target_offset", v.m_camera_target_offset);
+    o.t("rig.plots.output", v.m_plot_output == ChParserWheelRigYAML::PlotOutput::WINDOW ? "WINDOW" : v.m_plot_output == ChParserWheelRigYAML::PlotOutput::PNG ? "PNG" : "PDF");
+    o.f("rig.plots.measuring_only", v.m_plot_measuring_only);
+    o.n("rig.plots.n", (double)v.m_figures.size());
+    for (size_t i = 0; i < v.m_figures.size(); i++) {
+        const auto& f = v.m_figures[i];
+        std::string p = "rig.plots." + std::to_string(i);
+        o.t(p + ".x", f.x);
+        o.t(p + ".title", f.title);
+        o.f(p + ".set_range", f.set_range);
+        o.n(p + ".y_min", f.set_range ? f.y_min : 0);
+        o.n(p + ".y_max", f.set_range ? f.y_max : 0);
+        o.n(p + ".y.n", (double)f.y.size());
+        for (size_t j = 0; j < f.y.size(); j++)
+            o.t(p + ".y." + std::to_string(j), f.y[j]);
+    }
+}
+
 int main(int argc, char** argv) {
     // argv: output, then triples: kind label file. Kinds: wrapper, model, solver.
+    SetChronoDataPath("");
     std::ofstream out(argv[1]);
     for (int a = 2; a + 2 < argc + 0; a += 3) {
         std::string kind = argv[a], label = argv[a + 1], file = argv[a + 2];
         Rows rows;
         try {
             ChParserMbsYAML parser(false);
-            if (kind == "wrapper") {
+            if (kind == "vehicle") {
+                ChParserVehicleYAML v(file);
+                dump_vehicle(rows, v);
+            } else if (kind == "wheelrig") {
+                ChParserWheelRigYAML v(file);
+                dump_rig(rows, v);
+            } else if (kind == "wrapper") {
                 parser.LoadFile(file);
                 dump(rows, parser, true, true, true);
             } else if (kind == "model") {
@@ -560,8 +697,8 @@ CPP
 printf '#include "chrono/ChConfig.h"\n#ifndef CHRONO_HAS_YAML\n#define CHRONO_HAS_YAML\n#endif\n' > yaml_settings.h
 flags+=(-include "$PWD/yaml_settings.h")
 "$compiler" "${flags[@]}" -c "$root/src/chrono_parsers/yaml/ChParserYAML.cpp"
-"$compiler" "${flags[@]}" -c "$root/src/chrono_parsers/yaml/ChParserMbsYAML.cpp" reference.cpp
-"$compiler" *.o -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o reference
+"$compiler" "${flags[@]}" -c "$root/src/chrono_parsers/yaml/ChParserMbsYAML.cpp" "$root/src/chrono_parsers/yaml/ChParserVehicleYAML.cpp" "$root/src/chrono_parsers/yaml/ChParserWheelRigYAML.cpp" reference.cpp
+"$compiler" *.o -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o reference
 
 here="$root/data/yaml"
 tests="$(realpath "$(dirname "$0")/../../../rust/tests")"
@@ -579,6 +716,10 @@ for m in model_cables model_beams; do add model "data/yaml/fea/$m.yaml" "$here/f
 add solver data/yaml/mbs/solver_nonstiff.yaml "$here/mbs/solver_nonstiff.yaml"
 add solver data/yaml/mbs/solver_stiff.yaml "$here/mbs/solver_stiff.yaml"
 add solver data/yaml/fea/solver.yaml "$here/fea/solver.yaml"
+add vehicle data/yaml/vehicle/vehicle.yaml "data/yaml/vehicle/vehicle.yaml"
+for w in wheel_rig_rigid wheel_rig_scm wheel_rig_granular wheel_rig_crm viper_wheel_rig_crm wheel_suspension_rig_rigid wheel_suspension_rig_scm wheel_suspension_rig_crm; do
+    add wheelrig "data/yaml/vehicle/wheel_rig/$w.yaml" "data/yaml/vehicle/wheel_rig/$w.yaml"
+done
 for d in baffle_flow cylinder_drop dam_break flexible_cable flexible_cable_shaking_tank sphere_decay sphere_drop sphere_regular_waves wave_tank; do
     add wrapper "data/yaml/fsi/$d/mbs.yaml" "$here/fsi/$d/mbs.yaml"
     add model "data/yaml/fsi/$d/mbs_model.yaml" "$here/fsi/$d/mbs_model.yaml"
@@ -588,5 +729,5 @@ done
 while read -r kind name; do
     [ -n "$kind" ] && add "$kind" "rust/tests/$name" "$tests/$name"
 done < "$tests/parser-mbs-yaml.list"
-(cd run && "$tmp/reference" "$out/parser-mbs-yaml.csv" "${args[@]}")
+(cd "$root" && "$tmp/reference" "$out/parser-mbs-yaml.csv" "${args[@]}")
 test -s "$out/parser-mbs-yaml.csv"

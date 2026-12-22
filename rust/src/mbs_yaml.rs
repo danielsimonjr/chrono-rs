@@ -10,6 +10,7 @@ pub mod cable;
 pub mod description;
 mod syntax;
 pub mod utils;
+pub mod vehicle;
 pub use syntax::YamlError;
 
 use crate::drive::Drive;

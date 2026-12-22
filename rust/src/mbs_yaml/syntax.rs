@@ -638,6 +638,28 @@ impl<'a> At<'a> {
         })
     }
 
+    /// The entries of a mapping in file order; every key counts as read.
+    pub(crate) fn entries(&self) -> Vec<(String, At<'a>)> {
+        let Node::Map(entries) = self.node else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .map(|(key, child)| {
+                let path = format!("{}.{key}", self.path);
+                self.ctx.used.borrow_mut().insert(path.clone());
+                (
+                    key.clone(),
+                    At {
+                        node: child,
+                        path,
+                        ctx: self.ctx,
+                    },
+                )
+            })
+            .collect()
+    }
+
     /// All items of a sequence (`ChAssertAlways(node.IsSequence())`).
     pub(crate) fn items(&self) -> Result<Vec<At<'a>>, YamlError> {
         if !self.is_seq() {

@@ -7,3 +7,5 @@ solver parser-mbs-solver-gmres.yaml
 solver parser-mbs-solver-bad.yaml
 model parser-mbs-model-bad.yaml
 model parser-mbs-model-duplicate-point.yaml
+vehicle parser-vehicle-sim.yaml
+wheelrig parser-rig-sim.yaml
