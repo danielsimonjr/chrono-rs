@@ -7830,7 +7830,10 @@ console.log(drive.evaluate(turn.duration / 2));
   the compiled C++ results instead: ChLineArc::Length drops the wrap, the
   closing gap compares the first end with the last start, and
   SetSubLineDurationN, InsertSubLine and EraseSubLine write the shifted
-  schedule of the C++ loops. `endPoints()` gives GetEndA and GetEndB.
+  schedule of the C++ loops. Switching the quirks off rebuilds the end
+  times from the durations; it fails, with the path unchanged, while a
+  compiled edit has left a zero duration. `endPoints()` gives GetEndA and
+  GetEndB.
   `Piece::arc_degrees` and `degrees: true` take degrees as SetAngle1deg.
   `Piece::segment_frame` and `lineSegmentFrame(source, start, end)` give
   ChLineSegment::GetFrame: the midpoint with the direction as Z.
