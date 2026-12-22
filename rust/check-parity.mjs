@@ -100,6 +100,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono controller row");
             continue;
         }
+        if (name === "synchrono-zombies") {
+            // body rows carry the mesh names (file stems joined by ;) before the frames.
+            const [label, ...rest] = fields;
+            const numbers = label === "body" ? [...rest.slice(0, 3), ...rest.slice(4)] : rest;
+            assert.ok(/^(body|null)$/.test(label) && (label === "null" || /^[A-Za-z0-9_.;-]*$/.test(rest[3])) &&
+                numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid SynChrono zombie row");
+            continue;
+        }
         if (name === "parser-mbs-yaml") {
             const [file, path, ...value] = fields;
             assert.ok(/^(data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+\.yaml$/.test(file) &&
@@ -506,6 +514,7 @@ for (const path of [
     "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
     "src/chrono_synchrono/controller/SynControllerFunctions.h",
     "src/chrono_synchrono/agent/SynEnvironmentAgent.h",
+    "src/chrono_synchrono/agent/SynAgentFactory.h",
     "src/chrono_ros/handlers/ChROSClockHandler.h",
     "src/chrono_ros/handlers/ChROSBodyHandler.h",
     "src/chrono_ros/handlers/ChROSTFHandler.h",

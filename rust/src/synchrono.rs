@@ -10,6 +10,7 @@ pub mod manager;
 pub mod messages;
 mod messages_json;
 mod wire;
+pub mod zombie;
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat},

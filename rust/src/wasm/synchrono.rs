@@ -1,4 +1,5 @@
 use super::geometry::{DATA, INPUT};
+use crate::json::Value;
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
@@ -6,7 +7,7 @@ use crate::{
         decode_messages, encode_messages,
         environment::EnvironmentAgent,
         lanes::{self, LaneHit, LaneMatch},
-        manager::Agent,
+        manager::{Agent, Zombie},
         messages::{AgentKey, ApproachLane, MapState, Payload, SpatState},
         Message, VehicleState, WheeledChannel, WheeledReceiver,
     },
@@ -378,6 +379,104 @@ pub extern "C" fn syn_env_message(packet: bool) -> usize {
     };
     let n = bytes.len();
     INPUT.with(|slot| slot.replace(bytes));
+    n
+}
+
+thread_local! {
+    static ZOMBIES: RefCell<Vec<Zombie>> = const { RefCell::new(Vec::new()) };
+}
+
+fn input_packet() -> Option<Vec<crate::synchrono::messages::Envelope>> {
+    INPUT.with_borrow(|bytes| crate::synchrono::messages::decode_buffer(bytes).ok())
+}
+
+/// Clears the zombies, then creates one for each description in the packet
+/// of the input buffer, as SynChronoManager::Initialize does: a message
+/// that the factory refuses and a source that already has a zombie are
+/// skipped. Returns the zombie count, or -1 for a bad packet.
+#[no_mangle]
+pub extern "C" fn syn_zombies_create() -> i32 {
+    let Some(list) = input_packet() else {
+        return -1;
+    };
+    ZOMBIES.with_borrow_mut(|zombies| {
+        zombies.clear();
+        for message in &list {
+            if zombies.iter().all(|z| z.key != message.source) {
+                if let Ok(zombie) = Zombie::create(message) {
+                    zombies.push(zombie);
+                }
+            }
+        }
+        i32::try_from(zombies.len()).unwrap_or(-1)
+    })
+}
+
+/// SynChronoManager::DistributeMessages for the packet in the input buffer:
+/// each message goes to the zombie of its source. Returns the number of
+/// messages that changed a zombie, or -1 for a bad packet.
+#[no_mangle]
+pub extern "C" fn syn_zombies_synchronize() -> i32 {
+    let Some(list) = input_packet() else {
+        return -1;
+    };
+    ZOMBIES.with_borrow_mut(|zombies| {
+        let mut changed = 0;
+        for message in &list {
+            if let Some(z) = zombies.iter_mut().find(|z| z.key == message.source) {
+                changed += i32::from(z.synchronize(message));
+            }
+        }
+        changed
+    })
+}
+
+fn zombie_json(z: &Zombie) -> Value {
+    let int = |v: i64| Value::Int(v);
+    let floats = |v: &[f64]| Value::Array(v.iter().map(|&x| Value::Float(x)).collect());
+    let frame = |f: crate::math::Frame| {
+        let (p, q) = (f.position, f.rotation);
+        floats(&[p.x, p.y, p.z, q.w, q.x, q.y, q.z])
+    };
+    let bodies = z.bodies.iter().map(|b| {
+        let meshes = b
+            .meshes
+            .iter()
+            .map(|m| Value::Array(vec![Value::Str(m.file.clone()), Value::Str(m.name.clone())]));
+        Value::object(vec![
+            ("part", Value::Str(format!("{:?}", b.part).to_lowercase())),
+            ("index", int(b.index as i64)),
+            ("meshes", Value::Array(meshes.collect())),
+            ("mirrored", Value::Bool(b.mirrored)),
+            (
+                "comOffset",
+                floats(&[b.com_offset.x, b.com_offset.y, b.com_offset.z]),
+            ),
+            ("reference", frame(b.reference)),
+            ("com", frame(b.com)),
+        ])
+    });
+    let nodes = z.nodes.iter().map(|(&(x, y), &level)| {
+        Value::Array(vec![int(x.into()), int(y.into()), Value::Float(level)])
+    });
+    Value::object(vec![
+        (
+            "key",
+            Value::Array(vec![int(z.key.node.into()), int(z.key.agent.into())]),
+        ),
+        ("kind", Value::Str(format!("{:?}", z.kind).to_lowercase())),
+        ("bodies", Value::Array(bodies.collect())),
+        ("nodes", Value::Array(nodes.collect())),
+    ])
+}
+
+/// The zombies as JSON text in the byte buffer; returns the byte count.
+#[no_mangle]
+pub extern "C" fn syn_zombies_json() -> usize {
+    let text = ZOMBIES
+        .with_borrow(|zombies| Value::Array(zombies.iter().map(zombie_json).collect()).to_text());
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
     n
 }
 

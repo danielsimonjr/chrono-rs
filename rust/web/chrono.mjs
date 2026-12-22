@@ -15890,6 +15890,42 @@ export async function createSynEnvironment(source) {
     };
 }
 
+// SynChrono zombies (SynAgentFactory, InitializeZombie and SynchronizeZombie of
+// the wheeled, tracked, copter, SCM and environment agents) as plain data.
+// create(packet) makes one zombie per description of a size-prefixed packet,
+// synchronize(packet) gives each state to the zombie of its source, and
+// zombies() lists { key, kind, bodies, nodes }: each body has part, index,
+// meshes ([file, name]), mirrored, comOffset and the absolute reference and
+// com frames as [x, y, z, qw, qx, qy, qz]; nodes are SCM [x, y, level].
+export async function createSynZombies(source) {
+    const wasm = await instantiate(source);
+    function put(packet) {
+        check(packet instanceof Uint8Array && packet.length <= 16 * 1024 * 1024);
+        const at = wasm.input_buffer(packet.length) >>> 0;
+        check(at !== 0 || packet.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, packet.length).set(packet);
+    }
+    return {
+        create(packet) {
+            put(packet);
+            const n = wasm.syn_zombies_create();
+            check(n >= 0);
+            return n;
+        },
+        synchronize(packet) {
+            put(packet);
+            const n = wasm.syn_zombies_synchronize();
+            check(n >= 0);
+            return n;
+        },
+        zombies() {
+            const n = wasm.syn_zombies_json();
+            const text = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, n));
+            return JSON.parse(text);
+        },
+    };
+}
+
 // Every SynChrono message class as plain objects, in the JSON form of
 // rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
 // that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.
