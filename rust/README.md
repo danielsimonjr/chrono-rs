@@ -2576,7 +2576,8 @@ axis to reach both faces. The acceptance test uses the C++ fuzz and
 formulas, so the grid and HCP points equal the C++ points exactly. The
 Poisson sampler uses a local seeded generator, so its points differ from
 the C++ global engine. In JavaScript use `samplePoints(source, { sampler,
-center, volume, separation, seed })`.
+center, volume, separation, seed })`; one call accepts at most 2²⁰ grid or
+HCP sites and 2¹⁶ Poisson cells in the bounding box.
 
 ### Validating results against reference data
 

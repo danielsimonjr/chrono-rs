@@ -28,4 +28,12 @@ for (const bad of [{ volume: { box: [-1, 1, 1] }, separation: 0.1 }, { volume: {
     { sampler: "other", volume: { sphere: 1 }, separation: 0.1 }]) {
     await assert.rejects(() => samplePoints(module, bad));
 }
+// Sizes: 161³ grid sites reserved 100 MB for the points and 100 MB more for the
+// result. The bounds are 2²⁰ sites and 2¹⁶ Poisson cells.
+for (const big of [{ volume: { box: [1, 1, 1] }, separation: 1 / 80 },
+    { sampler: "hcp", volume: { sphere: 1 }, separation: 0.01 },
+    { sampler: "poisson", volume: { box: [1, 1, 1] }, separation: 0.01 }]) {
+    await assert.rejects(() => samplePoints(module, big), RangeError);
+}
+assert.equal((await samplePoints(module, { volume: { box: [1, 1, 1] }, separation: 1 / 49 })).length, 99 ** 3);
 console.log(`utils_samplers: ${cases} cases, ${points} points equal to C++`);
