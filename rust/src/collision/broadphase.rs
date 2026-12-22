@@ -186,9 +186,11 @@ pub fn grid_broadphase(
             [0, 1, 2].map(|i| ((diag[i] * f).min(i32::MAX as f64) as i64).max(1))
         }
     };
-    if bins.iter().any(|&b| b < 1)
-        || bins.iter().map(|&b| b as u64).product::<u64>() > MAX_GRID_BINS
-    {
+    // Three counts below 2^32 can exceed 64 bits: multiply with a check.
+    let count = bins
+        .iter()
+        .try_fold(1u64, |p, &b| p.checked_mul(u64::try_from(b).ok()?));
+    if bins.iter().any(|&b| b < 1) || count.is_none_or(|n| n > MAX_GRID_BINS) {
         return None;
     }
     let bins = bins.map(|b| b as u32);

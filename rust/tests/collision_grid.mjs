@@ -45,6 +45,12 @@ const bad = [
     {...s0, grid: {bins: [0, 1, 1]}},
     {...s0, grid: {density: -1}},
     {...s0, shapes: [{...s0.shapes[0], family: 1.5}, ...s0.shapes.slice(1)]},
+    // The bin product 2^22 * 2^22 * 2^20 wraps to zero in 64 bits.
+    {...s0, grid: {bins: [2 ** 22, 2 ** 22, 2 ** 20]}},
+    {...s0, grid: {bins: [2 ** 32 - 1, 2 ** 32 - 1, 2 ** 32 - 1]}},
+    {...s0, grid: {binSize: [1e-300, 1e-300, 1e-300]}},
+    {grid: {bins: [2 ** 22, 2 ** 22, 2 ** 20]}, bodies: [{active: true, collide: true}, {active: true, collide: true}],
+        shapes: [{body: 0, min: [0, 0, 0], max: [1e-9, 1e-9, 1e-9]}, {body: 1, min: [1, 1, 1], max: [1, 1, 1]}]},
 ];
 for (const b of bad) await assert.rejects(gridBroadphase(module, b), RangeError);
 assert.equal((await gridBroadphase(module, s0)).pairs.length, s0.expected[9]);

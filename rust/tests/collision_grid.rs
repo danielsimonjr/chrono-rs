@@ -129,4 +129,13 @@ fn rejected_inputs() {
         false
     )
     .is_none());
+    // Bin counts whose product exceeds 64 bits: 2^22 * 2^22 * 2^20 wraps to
+    // zero, and 2^31 - 1 bins per axis from a tiny bin size wrap as well.
+    for grid in [
+        GridType::FixedResolution([1 << 22, 1 << 22, 1 << 20]),
+        GridType::FixedResolution([u32::MAX; 3]),
+        GridType::FixedBinSize(Vec3::new(1e-300, 1e-300, 1e-300)),
+    ] {
+        assert!(grid_broadphase(&scene.shapes, &scene.bodies, grid, false).is_none());
+    }
 }
