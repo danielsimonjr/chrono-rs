@@ -9,8 +9,9 @@
 //! `ShaftsDriveline2WD`, `ShaftsDriveline4WD` and `SimpleDriveline`
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
-//! (`models-wishbones.sh`) and the `MultiLink` suspension
-//! (`models-multilink.sh`). The descriptions
+//! (`models-wishbones.sh`), the `MultiLink` suspension
+//! (`models-multilink.sh`) and the `LeafspringAxle` of the CityBus rear
+//! (`models-leafsprings.sh`). The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; engine and
@@ -33,13 +34,15 @@
 //! form: the linear bump stops of `Sedan_DoubleWishbone` (twice the spring
 //! rate, where the template applies its default stop curve) and the hydraulic
 //! bumps of `HMMWV_ShockForce` (other damping rates outside 12.76 to 16.48 in);
-//! the descriptions hold the stop lengths and the midstroke rates.
+//! the descriptions hold the stop lengths and the midstroke rates. The stop
+//! curve of `CityBus_LeafspringAxle` ends at 12500 N for 0.05 m, where the
+//! default curve of the template rises to 125000 N at 0.06 m.
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object.
-const TABLES: [&str; 7] = [
+const TABLES: [&str; 8] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -47,6 +50,7 @@ const TABLES: [&str; 7] = [
     include_str!("vehicle_models/steering.tsv"),
     include_str!("vehicle_models/wishbones.tsv"),
     include_str!("vehicle_models/multilink.tsv"),
+    include_str!("vehicle_models/leafsprings.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -203,7 +207,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 43);
+        assert_eq!(names.len(), 44);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

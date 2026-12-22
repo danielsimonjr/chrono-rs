@@ -57,15 +57,15 @@ for (const [n, row] of rows.entries()) {
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);
 
-// Parts whose class is in the table take its description; the others (the CityBus axles) come from
-// the data files. The Sedan file puts double wishbones on both axles, where Sedan_Vehicle has a
+// Parts whose class is in the table take its description; the others (the CityBus toe-bar front
+// axle) come from the data files. The Sedan file puts double wishbones on both axles, where Sedan_Vehicle has a
 // multi-link rear suspension.
 const names = new Set(models.classes().map(c => c.name));
 const torque = { HMMWV: 4000, Sedan: 2000, CityBus: 10000 };
 const classParts = {
     HMMWV: ["BrakeSimple", "Chassis", "DoubleWishboneFront", "DoubleWishboneRear", "Driveline4WD", "PitmanArm", "Wheel"],
     Sedan: ["BrakeSimple", "Chassis", "DoubleWishbone", "Driveline2WD", "RackPinion", "Wheel"],
-    CityBus: ["BrakeSimple", "Chassis", "Driveline2WD", "RotaryArm", "Wheel"],
+    CityBus: ["BrakeSimple", "Chassis", "Driveline2WD", "LeafspringAxle", "RotaryArm", "Wheel"],
 };
 for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json", "HMMWV", 4],
     ["sedan/vehicle/Sedan_Vehicle.json", "Sedan", 4], ["citybus/vehicle/CityBus_Vehicle.json", "CityBus", 6]]) {

@@ -797,6 +797,7 @@ for (const path of [
     "src/chrono_models/vehicle/citybus/CityBus_RotaryArm.h",
     "src/chrono_models/vehicle/sedan/Sedan_DoubleWishbone.h",
     "src/chrono_models/vehicle/sedan/Sedan_MultiLink.h",
+    "src/chrono_models/vehicle/citybus/CityBus_LeafspringAxle.h",
     "src/chrono_models/vehicle/hmmwv/suspension/HMMWV_DoubleWishbone.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArm.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArmShafts.h",
