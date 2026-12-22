@@ -20,8 +20,11 @@ pub struct ExposureCorrect {
     /// The mean of a channel takes only values strictly between 0.001 and
     /// 0.999. Without such a value the channel keeps its bytes. The kernel then
     /// divides zero by zero, and the minimum and maximum of CUDA turn the NaN
-    /// into 1, so the channel becomes 255 (`image_ops.cu:381-396`). `true`
-    /// gives that compiled result.
+    /// into 1, so the channel becomes 255 (`image_ops.cu:381-396`). A gain
+    /// `a + a1 m` of zero makes every byte the sigmoid of the offset, while the
+    /// kernel multiplies the infinite exposure of a byte 0 or 255 by zero and
+    /// writes 255 for the NaN (`image_ops.cu:398-408`). `true` gives these
+    /// compiled results.
     pub compiled_quirks: bool,
 }
 
@@ -70,7 +73,14 @@ impl ExposureCorrect {
                     continue;
                 }
                 let mean = sums[c] * count as f32 / counts[c] as f32;
-                let e = (a + self.a1 * mean) * exposure(pixel[c]) + (b + self.b1 * mean);
+                let gain = a + self.a1 * mean;
+                // A gain of zero leaves only the offset. The kernel multiplies
+                // the infinite exposure of a byte 0 or 255 by it, which gives NaN.
+                let e = if gain == 0. && !self.compiled_quirks {
+                    b + self.b1 * mean
+                } else {
+                    gain * exposure(pixel[c]) + (b + self.b1 * mean)
+                };
                 // The kernel divides in f64 and rounds once to f32. CUDA clamps
                 // with fminf and fmaxf, which take 1 for a NaN.
                 let p = (1. / (1. + f64::from((-e).exp()))) as f32;
@@ -137,9 +147,10 @@ mod tests {
     // With the gain zero, the kernel multiplies the exposure -inf of a black
     // byte and +inf of a white byte by zero. The NaN then becomes 1 in the
     // fminf and fmaxf of CUDA (image_ops.cu:398-408), so these bytes become
-    // 255, while each other byte becomes the sigmoid of the offset zero.
+    // 255 with the compiled quirks. The documented formula with the gain zero
+    // gives every byte the sigmoid of the offset, here 0.5.
     #[test]
-    fn a_gain_of_zero_turns_black_and_white_bytes_white() {
+    fn a_gain_of_zero_gives_the_sigmoid_of_the_offset() {
         let zero = ExposureCorrect {
             a0: 0.,
             a1: 0.,
@@ -149,7 +160,11 @@ mod tests {
             b2: 0.,
             ..filter()
         };
-        for compiled_quirks in [false, true] {
+        // The blue channel has no mean and keeps its bytes.
+        for (compiled_quirks, expected) in [
+            (false, [127, 127, 255, 3, 127, 127, 255, 4]),
+            (true, [255, 127, 255, 3, 127, 255, 255, 4]),
+        ] {
             let mut image = [0, 100, 255, 3, 100, 0, 255, 4];
             ExposureCorrect {
                 compiled_quirks,
@@ -157,7 +172,7 @@ mod tests {
             }
             .apply(&mut image)
             .unwrap();
-            assert_eq!(image, [255, 127, 255, 3, 127, 255, 255, 4]);
+            assert_eq!(image, expected, "{compiled_quirks}");
         }
     }
 
