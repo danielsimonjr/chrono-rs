@@ -1,11 +1,14 @@
 //! Terrain classes of `src/chrono_vehicle/terrain` that stand alone, one
 //! instance per module instance. Results go to the shared output buffer.
-use super::geometry::DATA;
-use crate::terrain::{RandomSurface, RandomSurfacePreset};
+use super::geometry::{DATA, INPUT};
+use crate::math::{Frame, Quat, Vec3};
+use crate::surface::ConnectedAsset;
+use crate::terrain::{RandomSurface, RandomSurfacePreset, Terrain};
 use std::cell::RefCell;
 
 thread_local! {
     static RANDOM_SURFACE: RefCell<Option<RandomSurface>> = const { RefCell::new(None) };
+    static RIGID: RefCell<Option<Terrain>> = const { RefCell::new(None) };
 }
 
 fn output(values: impl IntoIterator<Item = f64>) -> usize {
@@ -122,4 +125,123 @@ pub extern "C" fn random_surface_curves() -> usize {
         ))
     })
     .unwrap_or(0)
+}
+
+/// `FlatTerrain(height, friction)`, or an empty `RigidTerrain` with the
+/// float fallback friction 0.8: patches added later sit on this plane.
+#[no_mangle]
+pub extern "C" fn rigid_terrain_new(height: f64, friction: f64) -> bool {
+    let terrain = Terrain::flat(height, friction);
+    let ok = terrain.is_some();
+    if ok {
+        RIGID.set(terrain);
+    }
+    ok
+}
+
+fn with_rigid(f: impl FnOnce(&mut Terrain) -> Option<()>) -> bool {
+    RIGID.with_borrow_mut(|t| t.as_mut().and_then(f)).is_some()
+}
+
+fn pose(x: f64, y: f64, z: f64, qw: f64, qx: f64, qy: f64, qz: f64) -> Frame {
+    Frame {
+        position: Vec3::new(x, y, z),
+        rotation: Quat::new(qw, qx, qy, qz),
+    }
+}
+
+/// Box patch with its top face centre at the pose.
+#[no_mangle]
+pub extern "C" fn rigid_terrain_box(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    length: f64,
+    width: f64,
+    friction: f64,
+) -> bool {
+    with_rigid(|t| t.add_patch(pose(x, y, z, qw, qx, qy, qz), length, width, friction))
+}
+
+/// Mesh patch from the Wavefront text in the input buffer.
+#[no_mangle]
+pub extern "C" fn rigid_terrain_mesh(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    sweep: f64,
+    friction: f64,
+) -> bool {
+    let Some(asset) = INPUT.with_borrow(|bytes| {
+        ConnectedAsset::from_obj(std::str::from_utf8(bytes).ok()?, false, false).ok()
+    }) else {
+        return false;
+    };
+    with_rigid(|t| t.add_mesh_patch(pose(x, y, z, qw, qx, qy, qz), asset.mesh, sweep, friction))
+}
+
+/// Height-map patch from little-endian 16-bit gray levels in the input
+/// buffer, `columns` per image row, top row first.
+#[no_mangle]
+pub extern "C" fn rigid_terrain_height_map(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    columns: usize,
+    length: f64,
+    width: f64,
+    h_min: f64,
+    h_max: f64,
+    sweep: f64,
+    friction: f64,
+) -> bool {
+    let levels: Vec<u16> = INPUT.with_borrow(|bytes| {
+        bytes
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .collect()
+    });
+    let frame = pose(x, y, z, qw, qx, qy, qz);
+    with_rigid(|t| {
+        t.add_height_map_patch(
+            frame, columns, &levels, length, width, h_min, h_max, sweep, friction,
+        )
+    })
+}
+
+/// FindPoint flag, then height, point xyz, normal xyz and friction.
+#[no_mangle]
+pub extern "C" fn rigid_terrain_query(x: f64, y: f64, z: f64) -> usize {
+    RIGID
+        .with_borrow(|t| {
+            let t = t.as_ref()?;
+            let loc = Vec3::new(x, y, z);
+            let hit = t.find_point(loc)?.is_some();
+            let q = t.query(loc)?;
+            let (p, n) = (q.point, q.normal);
+            Some(output([
+                f64::from(u8::from(hit)),
+                q.height,
+                p.x,
+                p.y,
+                p.z,
+                n.x,
+                n.y,
+                n.z,
+                q.friction,
+            ]))
+        })
+        .unwrap_or(0)
 }

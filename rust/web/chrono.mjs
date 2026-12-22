@@ -8891,6 +8891,54 @@ export async function createSoilNode(source, options) {
     };
 }
 
+// FlatTerrain and RigidTerrain. Without patches the terrain is a plane at
+// `height`; RigidTerrain uses height 0 and the float friction 0.8, its miss
+// values. Patches take a pose { position, rotation (wxyz) }; frictions are
+// stored as given, so pass Math.fround values to mirror Chrono's floats.
+export async function createRigidTerrain(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["height", "friction"].includes(k)));
+    const { height = 0, friction = Math.fround(0.8) } = options;
+    const wasm = await instantiate(source);
+    check(wasm.rigid_terrain_new(height, friction));
+    const poseArguments = (pose = {}) => {
+        check(pose && typeof pose === "object" && !Array.isArray(pose));
+        const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = pose;
+        check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
+        return [...vector(position), ...rotation];
+    };
+    return {
+        // Box patch: the pose is the centre of its top face.
+        addBox(pose, length, width, friction = Math.fround(0.8)) {
+            check(wasm.rigid_terrain_box(...poseArguments(pose), length, width, friction));
+        },
+        // Wavefront text in patch coordinates, read in single precision as Chrono does.
+        addMesh(obj, pose, { sweep = 0, friction = Math.fround(0.8) } = {}) {
+            writeText(wasm, obj);
+            check(wasm.rigid_terrain_mesh(...poseArguments(pose), sweep, friction));
+        },
+        // Gray levels in reading order: a Uint16Array (STB 16-bit levels) or a
+        // Uint8Array, whose levels g read as 257 g. Black maps to hMin.
+        addHeightMap(levels, columns, pose, { length, width, hMin, hMax, sweep = 0, friction = Math.fround(0.8) }) {
+            check(levels instanceof Uint16Array || levels instanceof Uint8Array);
+            const wide = levels instanceof Uint16Array ? levels : Uint16Array.from(levels, g => 257 * g);
+            const bytes = new Uint8Array(wide.length * 2);
+            const view = new DataView(bytes.buffer);
+            wide.forEach((g, i) => view.setUint16(2 * i, g, true));
+            check(Number.isInteger(columns) && columns >= 2 && bytes.length > 0);
+            writeBytes(wasm, bytes);
+            check(wasm.rigid_terrain_height_map(...poseArguments(pose), columns, length, width, hMin, hMax, sweep,
+                friction));
+        },
+        // FindPoint and GetProperties below `location`, a world point.
+        query(location) {
+            const [hit, height, px, py, pz, nx, ny, nz, friction] =
+                geometryResult(wasm, wasm.rigid_terrain_query(...vector(location)));
+            return { hit: hit === 1, height, point: [px, py, pz], normal: [nx, ny, nz], friction };
+        },
+    };
+}
+
 // RandomSurfaceTerrain: an ISO 8608 lane from X = 0 to floor(length) on a
 // plane at `height`. `preset` is a SurfaceType name or index; otherwise give
 // `unevenness` (m^3, with `waviness`) or `iri` (mm/m). Lengths are metres.

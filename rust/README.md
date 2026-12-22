@@ -2934,6 +2934,24 @@ Run these examples from the extracted package.
 - `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
 - `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
 
+### Flat and rigid terrain patches
+
+`createRigidTerrain(source, {height, friction})` ports `FlatTerrain` and the patch queries of `RigidTerrain`. Without patches it is a plane at `height`; the defaults are RigidTerrain's miss values (height 0, float friction 0.8).
+
+```js
+const terrain = await createRigidTerrain(source);
+terrain.addBox({ position: [0, 0, 0] }, 20, 10, Math.fround(0.9));
+terrain.addMesh(objText, { position: [3, -2, 0.25], rotation: [0.98, 0, 0, 0.199] });
+terrain.addHeightMap(grayLevels, 64, { position: [40, 0, 0] }, { length: 30, width: 20, hMin: -0.5, hMax: 1.5 });
+const { hit, height, point, normal, friction } = terrain.query([12, 1, 5]);
+```
+
+- Each query returns `RigidTerrain::FindPoint` (`hit`) and `GetProperties`. The highest patch wins and the first wins a tie. Box patches intersect their top plane whatever the query height. Mesh and height-map patches cast a ray down from the query point through the same single-precision Bullet triangle test as Chrono, so a point below a mesh misses it.
+- `addMesh` reads Wavefront text in single precision, as Chrono's tinyobj loader does. `addHeightMap` takes gray levels in reading order: a `Uint16Array` as STB returns them, or a `Uint8Array` whose level `g` reads as `257 g`.
+- JSON patch files, point-cloud patches, friction functors, visual assets and collision bodies are not ported.
+
+Native Rust provides `terrain::Terrain::{add_patch, add_mesh_patch, add_height_map_patch, find_point, query}`. `Terrain::sample(x, y)` probes mesh patches from above their highest vertex. `rust/tests/terrain_rigid.{rs,mjs}` replay `src/tests/rust/terrain-rigid.sh`.
+
 ### Random road surfaces
 
 `createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.
