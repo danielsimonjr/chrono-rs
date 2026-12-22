@@ -1735,6 +1735,50 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeText(wasm, tireJSON);
             check(wasm.wheel_fit_tmeasy(index(handle, 2 ** 31)));
         },
+        // Mount a Pac89, Pac02 or TMsimple tire (the JSON Template selects the
+        // model) on a wheel. A Pac02 description with a TIR Specification File
+        // needs the text of that file in `tir`. `side` ("left" or "right") picks
+        // the mirroring of an asymmetric Pac02 tire. `compiled` selects the Pac02
+        // library as built instead of the documented behaviour.
+        addHandlingWheel(spindle, wheelJSON, tireJSON, { offset = 0, side = "left", tir, compiled = false } = {}) {
+            id(spindle);
+            check(Number.isFinite(offset) && (side === "left" || side === "right"));
+            writeText(wasm, wheelJSON);
+            check(wasm.wheel_stage());
+            if (tir !== undefined) {
+                writeText(wasm, tir);
+                check(wasm.wheel_stage_tir());
+            }
+            writeText(wasm, tireJSON);
+            const handle = wasm.wheel_add_handling(spindle, offset, (side === "right") | (compiled ? 2 : 0));
+            check(handle >= 0);
+            return handle;
+        },
+        // Fit a handling tire to a bare wheel, e.g. a vehicle assembly rim.
+        fitHandling(handle, tireJSON, { side = "left", tir, compiled = false } = {}) {
+            check(side === "left" || side === "right");
+            if (tir !== undefined) {
+                writeText(wasm, tir);
+                check(wasm.wheel_stage_tir());
+            }
+            writeText(wasm, tireJSON);
+            check(wasm.wheel_fit_handling(index(handle, 2 ** 31), (side === "right") | (compiled ? 2 : 0)));
+        },
+        // Committed longitudinal and lateral bristle deflections of a handling tire, in metres.
+        handlingBristles(handle) {
+            check(wasm.wheel_handling_bristles(index(handle, 2 ** 31)) === 2);
+            return Array.from(geometryResult(wasm, 2));
+        },
+        // Slip, radius and camber of a handling tire at the current state, in
+        // radians and metres. `loaded` is false for an overlap without vertical load.
+        handlingKinematics(handle) {
+            const size = wasm.wheel_handling_kinematics(index(handle, 2 ** 31));
+            check(size === 10);
+            const [hit, loaded, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle, camber,
+                longitudinalSlip] = geometryResult(wasm, size);
+            return { inContact: hit === 1, loaded: loaded === 1, depth, effectiveRadius, omega, internalSlip,
+                internalAngle, slipAngle, camber, longitudinalSlip };
+        },
         // TMeasy vertical law in SI units. The spring coefficients multiply
         // depth and depth². Only the handling curves use maximumLoad.
         tmeasyVertical(handle) {
