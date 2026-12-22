@@ -667,6 +667,11 @@ fn write_buffers(out: &mut String, s: &Series) {
     }
 }
 
+/// Most lines of an output program.
+pub const MAX_PROGRAM_LINES: usize = 1_000_000;
+/// Most component lists (`assembly` lines) in one frame of an output program.
+pub const MAX_ASSEMBLIES: usize = 65_536;
+
 /// Run an output program and return the text of the closed writer. One item per line,
 /// fields separated by commas (names cannot hold commas or line breaks):
 /// `assembly` starts a component list of the current frame;
@@ -679,9 +684,13 @@ fn write_buffers(out: &mut String, s: &Series) {
 /// `mesh,id,name`; `node,id,kind,values` with kind `unsupported`, `xyz` (6 values),
 /// `xyzd` (9) or `xyzrot` (13, rotation WXYZ after the velocity);
 /// `channel,name,units,value`; and `write,frame,time`, which writes the frame and starts
-/// a new one. Returns `None` for a malformed line, a node before its mesh or a write
-/// that [`AsciiOutput::write`] rejects.
+/// a new one. Returns `None` for a malformed line, a node before its mesh, a write that
+/// [`AsciiOutput::write`] rejects, more than [`MAX_PROGRAM_LINES`] lines or more than
+/// [`MAX_ASSEMBLIES`] component lists in one frame.
 pub fn output_from_program(program: &str, mode: Mode) -> Option<String> {
+    if program.lines().nth(MAX_PROGRAM_LINES).is_some() {
+        return None;
+    }
     fn numbers(fields: &[&str]) -> Option<Vec<f64>> {
         fields.iter().map(|s| s.parse().ok()).collect()
     }
@@ -707,10 +716,13 @@ pub fn output_from_program(program: &str, mode: Mode) -> Option<String> {
     let mut out = AsciiOutput::new(mode);
     let mut groups: Vec<Components> = Vec::new();
     let mut channels = Vec::new();
-    for line in program.lines().take(1_000_000) {
+    for line in program.lines() {
         let fields: Vec<&str> = line.split(',').collect();
         let (kind, rest) = fields.split_first()?;
         if *kind == "assembly" && rest.is_empty() {
+            if groups.len() == MAX_ASSEMBLIES {
+                return None;
+            }
             groups.push(Components::default());
             continue;
         }
@@ -876,6 +888,18 @@ pub fn output_from_program(program: &str, mode: Mode) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_programs_are_rejected_not_cut() {
+        // Lines past the limit were dropped and the rest written.
+        let long = "assembly\nwrite,0,0\n".repeat(MAX_PROGRAM_LINES / 2 + 1);
+        assert!(output_from_program(&long, Mode::Frames).is_none());
+        // One component list per `assembly` line: about 240 bytes from 9 bytes of text.
+        let lists = "assembly\n".repeat(MAX_ASSEMBLIES + 1);
+        assert!(output_from_program(&lists, Mode::Frames).is_none());
+        let at_limit = "assembly\n".repeat(MAX_ASSEMBLIES) + "write,0,0\n";
+        assert!(output_from_program(&at_limit, Mode::Frames).is_some());
+    }
 
     #[test]
     fn malformed_programs_are_rejected() {
