@@ -24,7 +24,8 @@ mod window;
 pub use beam::{Beam, BeamShape, ReturnMode};
 pub use window::{LidarWindow, WindowScan};
 
-fn ray(azimuth: f64, elevation: f64) -> Vec3 {
+/// Unit direction for an azimuth about +Z from +X and an elevation from the XY plane.
+pub(crate) fn ray(azimuth: f64, elevation: f64) -> Vec3 {
     let (s, c) = azimuth.sin_cos();
     let (z, xy) = elevation.sin_cos();
     Vec3::new(xy * c, xy * s, z)

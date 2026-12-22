@@ -2,7 +2,7 @@
 //! Angles in radians use X forward, Y left and Z up in the sensor frame.
 
 use crate::{
-    lidar::{Scene, MAX_RAYS},
+    lidar::{ray, Scene, MAX_RAYS},
     math::{Frame, Vec3},
     physics::System,
 };
@@ -10,12 +10,6 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 mod cluster;
 mod stats;
-
-fn direction(azimuth: f64, elevation: f64) -> Vec3 {
-    let (y, x) = azimuth.sin_cos();
-    let (z, xy) = elevation.sin_cos();
-    Vec3::new(xy * x, xy * y, z)
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Return {
@@ -58,7 +52,7 @@ impl Return {
     pub fn position(&self) -> Option<Vec3> {
         self.body?;
         self.valid()
-            .then(|| direction(self.azimuth, self.elevation) * self.range)
+            .then(|| ray(self.azimuth, self.elevation) * self.range)
     }
 }
 
@@ -183,7 +177,7 @@ impl Radar {
     fn ray(&self, column: usize, row: usize) -> (f64, f64, Vec3) {
         let azimuth = ((column as f64 + 0.5) / self.width as f64 - 0.5) * self.fov;
         let elevation = ((row as f64 + 0.5) / self.height as f64 - 0.5) * self.vertical_fov;
-        (azimuth, elevation, direction(azimuth, elevation))
+        (azimuth, elevation, ray(azimuth, elevation))
     }
 
     /// Unit direction through a pixel center, before sensor rotation.
