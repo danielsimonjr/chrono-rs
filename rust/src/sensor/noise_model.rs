@@ -205,9 +205,9 @@ impl NoiseModel {
     /// [NoiseModel::random_walks] that also accepts an update rate of zero,
     /// as compiled: Chrono divides by zero (ChNoiseModel.cpp:80 and 99), so
     /// the step is infinite and each call integrates one step over its whole
-    /// interval. An infinite or negative rate still returns None: the C++
-    /// loop never ends (ChNoiseModel.cpp:118). A NaN rate also returns None:
-    /// the C++ walk is NaN.
+    /// interval. An infinite or negative rate, negative zero included, still
+    /// returns None: the C++ loop never ends (ChNoiseModel.cpp:118). A NaN
+    /// rate also returns None: the C++ walk is NaN.
     pub fn random_walks_compiled(
         seed: u32,
         mean: f32,
@@ -216,7 +216,8 @@ impl NoiseModel {
         max_velocity: f64,
         max_acceleration: f64,
     ) -> Option<Self> {
-        if update_rate != 0. {
+        // A negative zero gives a step of minus infinity, which hangs in C++.
+        if update_rate != 0. || update_rate.is_sign_negative() {
             return Self::random_walks(
                 seed,
                 mean,
@@ -416,7 +417,7 @@ mod tests {
         assert!(NoiseModel::random_walks_default(1, 0., -1., 10.).is_none());
         assert!(NoiseModel::random_walks_default(1, 0., 1., 0.).is_none());
         assert!(NoiseModel::random_walks_default(1, 0., 1., 1e-45).is_none());
-        for rate in [f32::INFINITY, -10., f32::NAN] {
+        for rate in [f32::INFINITY, -10., f32::NAN, -0.] {
             assert!(NoiseModel::random_walks_default(1, 0., 1., rate).is_none());
             assert!(NoiseModel::random_walks_compiled(1, 0., 1., rate, 0.03, 0.005).is_none());
         }
