@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionConstAcc	36	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Stateless law; fixture kind 0.
+ChFunctionConstAcc()	38	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction sampled against C++ defaults: displacement 1, ramps 0.5 and 0.5, duration 1.
+ChFunctionConstAcc(double displacement, double acceleration1_end, double acceleration2_start, double duration)	39	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument order x, displacement, ramp ends, duration. Rejects a zero first ramp and a zero duration, which C++ accepts and divides by.
+ChFunctionConstAcc(const ChFunctionConstAcc& other)	40	missing	missing	missing — not needed: plain values are Copy.
+~ChFunctionConstAcc()	41	missing	missing	missing — not needed: automatic cleanup.
+Clone()	44	missing	missing	missing — not needed: plain values are Copy.
+GetType()	46	missing	missing	missing — No runtime ChFunction type discriminator; archive tags name the class.
+GetVal(double x)	48	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 0.
+GetDer(double x)	49	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 1.
+GetDer2(double x)	50	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 2.
+GetDer3(double x)	51	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 3.
+SetDuration(double duration)	54	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument. Not positive gives NaN.
+SetFirstAccelerationEnd(double acceleration1_end)	58	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument. C++ clamps it to the second ramp start; Rust rejects the inverted pair.
+SetSecondAccelerationStart(double acceleration2_start)	62	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument. C++ clamps it to the first ramp end; Rust rejects the inverted pair.
+SetDisplacement(double displacement)	66	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument.
+SetAccelerationPoints(double acceleration1_end, double acceleration2_start)	69	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Arguments. An inverted pair gives NaN, where C++ throws.
+GetDuration()	72	missing	missing	missing — The stateless law takes the duration as an argument.
+GetFirstAccelerationEnd()	75	missing	missing	missing — The stateless law takes it as an argument.
+GetSecondAccelerationStart()	78	missing	missing	missing — The stateless law takes it as an argument.
+GetDisplacement()	81	missing	missing	missing — The stateless law takes it as an argument.
+GetPositiveAccelerationCoeff()	84	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.
+GetNegativeAccelerationCoeff()	87	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.
+GetVelocityCoefficient()	90	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.
+ArchiveOut(ChArchiveOut& archive_out)	93	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Writes displacement, ramps and duration.
+ArchiveIn(ChArchiveIn& archive_in)	96	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Reads displacement, ramps and duration.

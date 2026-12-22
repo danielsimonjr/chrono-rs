@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionPosition	41	rust/src/position_law.rs PositionFunction	createPositionFunction	rust/tests/core_position.rs + rust/tests/core_position.mjs — Custom position law with the base finite differences.
+ChFunctionPosition()	43	rust/src/position_law.rs PositionFunction::new	createPositionFunction	rust/tests/core_position.rs + rust/tests/core_position.mjs — Wraps a position callback.
+ChFunctionPosition(const ChFunctionPosition& other)	44	rust/src/position_law.rs PositionFunction	missing	missing — Copy when the callback is Copy. No copy is compared.
+~ChFunctionPosition()	45	missing	missing	missing — not needed: owned values use normal lifetime management.
+Clone()	48	rust/src/position_law.rs PositionFunction	missing	missing — Copy when the callback is Copy. No clone is compared.
+GetPos(double s)	51	rust/src/position_law.rs PositionFunction::position	createPositionFunction.position	rust/tests/core_position.rs + rust/tests/core_position.mjs — Nonfinite input or output gives None.
+GetLinVel(double s)	56	rust/src/position_law.rs PositionFunction::evaluate	createPositionFunction.evaluate(t).velocity	rust/tests/core_position.rs + rust/tests/core_position.mjs — Forward difference with step 1e-4.
+GetLinAcc(double s)	61	rust/src/position_law.rs PositionFunction::evaluate	createPositionFunction.evaluate(t).acceleration	rust/tests/core_position.rs + rust/tests/core_position.mjs — Forward difference of the forward velocity, samples at t, t + h and t + 2h.
+Update(double t)	64	missing	missing	missing — not needed: the C++ base update does nothing.
+ArchiveOut(ChArchiveOut& archive_out)	67	rust/src/chrono_archive/sequence/positions.rs repair_version	loadSequenceArchive	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Base version entry of XYZ commands in sequence archives.
+ArchiveIn(ChArchiveIn& archive_in)	70	rust/src/chrono_archive/sequence/positions.rs repair_version	loadSequenceArchive	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Base version entry of XYZ commands in sequence archives.

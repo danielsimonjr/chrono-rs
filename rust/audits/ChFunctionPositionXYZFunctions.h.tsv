@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionPositionXYZFunctions	29	rust/src/position_law.rs PositionXYZ	createPositionXYZ	rust/tests/core_position.rs + rust/tests/core_position.mjs — Three scalar laws.
+ChFunctionPositionXYZFunctions()	31	rust/src/position_law.rs PositionXYZ::default	createPositionXYZ	rust/tests/core_position.rs + rust/tests/core_position.mjs — Three zero constants, as in C++.
+ChFunctionPositionXYZFunctions(const ChFunctionPositionXYZFunctions& other)	32	rust/src/position_law.rs PositionXYZ	missing	missing — Copy when the closures are Copy. No copy is compared.
+~ChFunctionPositionXYZFunctions()	33	missing	missing	missing — not needed: owned values use normal lifetime management.
+Clone()	36	rust/src/position_law.rs PositionXYZ	missing	missing — Copy when the closures are Copy. No clone is compared.
+SetFunctionX(std::shared_ptr<ChFunction> mx)	39	rust/src/position_law.rs PositionXYZ::new	createPositionXYZ options.x	rust/tests/core_position.rs + rust/tests/core_position.mjs — Replayed.
+GetFunctionX()	42	rust/src/chrono_archive/sequence/positions.rs SequenceArchive::position_ids	loadSequenceArchive.positionIds	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Archived component identities. The closure form has no getter.
+SetFunctionY(std::shared_ptr<ChFunction> my)	45	rust/src/position_law.rs PositionXYZ::new	createPositionXYZ options.y	rust/tests/core_position.rs + rust/tests/core_position.mjs — Replayed.
+GetFunctionY()	48	rust/src/chrono_archive/sequence/positions.rs SequenceArchive::position_ids	loadSequenceArchive.positionIds	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Archived component identities. The closure form has no getter.
+SetFunctionZ(std::shared_ptr<ChFunction> mz)	51	rust/src/position_law.rs PositionXYZ::new	createPositionXYZ options.z	rust/tests/core_position.rs + rust/tests/core_position.mjs — Replayed.
+GetFunctionZ()	54	rust/src/chrono_archive/sequence/positions.rs SequenceArchive::position_ids	loadSequenceArchive.positionIds	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Archived component identities. The closure form has no getter.
+GetPos(double s)	57	rust/src/position_law.rs PositionXYZ::position	createPositionXYZ.position	rust/tests/core_position.rs + rust/tests/core_position.mjs — Component values.
+GetLinVel(double s)	60	rust/src/position_law.rs PositionXYZ::evaluate	createPositionXYZ.evaluate(t).velocity	rust/tests/core_position.rs + rust/tests/core_position.mjs — Component first derivatives.
+GetLinAcc(double s)	63	rust/src/position_law.rs PositionXYZ::evaluate	createPositionXYZ.evaluate(t).acceleration	rust/tests/core_position.rs + rust/tests/core_position.mjs — Component second derivatives.
+ArchiveOut(ChArchiveOut& archive_out)	66	rust/src/chrono_archive/sequence.rs SequenceArchive::to_json	loadSequenceArchive	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Writes the concrete version entry that the C++ writer omits.
+ArchiveIn(ChArchiveIn& archive_in)	69	rust/src/chrono_archive/sequence.rs SequenceArchive::from_json	loadSequenceArchive	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Reads C++ archives without the concrete version entry.

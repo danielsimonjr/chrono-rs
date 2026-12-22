@@ -77,10 +77,39 @@ test evidence can still have an implementation.
 | [ChMaterialHexaANCF.h](ChMaterialHexaANCF.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChMaterialShellANCF.h](ChMaterialShellANCF.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 11 | 11 | 11 |
+| [ChFunction.h](ChFunction.h.tsv) | 22 | 1 | 1 | 1 |
+| [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 5 | 7 | 7 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
+| [ChFunctionConst.h](ChFunctionConst.h.tsv) | 15 | 5 | 7 | 5 |
+| [ChFunctionConstAcc.h](ChFunctionConstAcc.h.tsv) | 25 | 8 | 10 | 8 |
+| [ChFunctionConstJerk.h](ChFunctionConstJerk.h.tsv) | 24 | 7 | 9 | 9 |
+| [ChFunctionCycloidal.h](ChFunctionCycloidal.h.tsv) | 17 | 6 | 8 | 6 |
 | [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 4 | 6 | 4 |
+| [ChFunctionFillet3.h](ChFunctionFillet3.h.tsv) | 23 | 10 | 12 | 10 |
 | [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 4 | 6 | 4 |
+| [ChFunctionInterp.h](ChFunctionInterp.h.tsv) | 20 | 10 | 13 | 13 |
+| [ChFunctionLambda.h](ChFunctionLambda.h.tsv) | 9 | 6 | 6 | 6 |
+| [ChFunctionMirror.h](ChFunctionMirror.h.tsv) | 13 | 5 | 8 | 8 |
+| [ChFunctionOperator.h](ChFunctionOperator.h.tsv) | 26 | 3 | 3 | 3 |
+| [ChFunctionPoly.h](ChFunctionPoly.h.tsv) | 15 | 7 | 9 | 7 |
+| [ChFunctionPoly23.h](ChFunctionPoly23.h.tsv) | 22 | 7 | 9 | 7 |
+| [ChFunctionPoly345.h](ChFunctionPoly345.h.tsv) | 20 | 6 | 8 | 6 |
+| [ChFunctionPosition.h](ChFunctionPosition.h.tsv) | 11 | 2 | 4 | 4 |
+| [ChFunctionPositionLine.h](ChFunctionPositionLine.h.tsv) | 15 | 5 | 7 | 6 |
+| [ChFunctionPositionSetpoint.h](ChFunctionPositionSetpoint.h.tsv) | 20 | 3 | 5 | 3 |
+| [ChFunctionPositionXYZFunctions.h](ChFunctionPositionXYZFunctions.h.tsv) | 16 | 1 | 3 | 3 |
+| [ChFunctionRamp.h](ChFunctionRamp.h.tsv) | 17 | 6 | 8 | 6 |
+| [ChFunctionRepeat.h](ChFunctionRepeat.h.tsv) | 18 | 5 | 10 | 10 |
+| [ChFunctionRotation.h](ChFunctionRotation.h.tsv) | 11 | 5 | 6 | 5 |
+| [ChFunctionRotationABCFunctions.h](ChFunctionRotationABCFunctions.h.tsv) | 16 | 7 | 9 | 9 |
+| [ChFunctionRotationAxis.h](ChFunctionRotationAxis.h.tsv) | 14 | 2 | 4 | 4 |
+| [ChFunctionRotationBSpline.h](ChFunctionRotationBSpline.h.tsv) | 19 | 10 | 12 | 13 |
+| [ChFunctionRotationSQUAD.h](ChFunctionRotationSQUAD.h.tsv) | 19 | 10 | 12 | 13 |
+| [ChFunctionRotationSetpoint.h](ChFunctionRotationSetpoint.h.tsv) | 19 | 3 | 5 | 3 |
 | [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 3 | 7 | 4 |
+| [ChFunctionSetpoint.h](ChFunctionSetpoint.h.tsv) | 20 | 5 | 8 | 5 |
+| [ChFunctionSine.h](ChFunctionSine.h.tsv) | 23 | 9 | 12 | 9 |
+| [ChFunctionSineStep.h](ChFunctionSineStep.h.tsv) | 15 | 6 | 6 | 6 |
 | [ChCone.h](ChCone.h.tsv) | 21 | 3 | 3 | 3 |
 | [ChDelaunay2D.h](ChDelaunay2D.h.tsv) | 7 | 0 | 0 | 0 |
 | [ChEllipsoid.h](ChEllipsoid.h.tsv) | 22 | 3 | 3 | 3 |
@@ -340,7 +369,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8170 | 2068 | 2294 | 2072 |
+| **All reviewed declarations** | 8694 | 2233 | 2515 | 2267 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
