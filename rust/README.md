@@ -1462,9 +1462,11 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
   value, as `RS_Limb::Activate` sets it.
 - With `wheelMode: "angle"` the wheel speeds of the tables are integrated
   into wheel angles. The C++ writes those angles into the actuation vector
-  of the driver, so after the start-to-cycle change and each cycle restart
-  it integrates the last angle instead of the speed;
-  `setCompiledQuirks(true)` reproduces that.
+  of the driver, so after the start-to-cycle change, each cycle restart,
+  the end of a cycle table that does not repeat and in driving mode
+  (`setDriver({ drivingMode: true })` or `setDrivingMode`) it integrates
+  the last angle instead of the speed; `setCompiledQuirks(true)`
+  reproduces that.
 - The C++ `GetMass` crashes without the sled; `masses()` leaves the sled
   out. Tables are limited to 16 MiB of text and 65536 lines.
 - `step(dt)` runs `DoStepDynamics` in the air: the driver, the motor

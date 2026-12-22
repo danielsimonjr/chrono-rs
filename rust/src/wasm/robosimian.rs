@@ -125,9 +125,10 @@ pub extern "C" fn robosimian_masses() -> usize {
 }
 
 /// Attaches a driver of 32 motors from the tables of the input array, with
-/// the `Pose` and `Hold` durations in seconds.
+/// the `Pose` and `Hold` durations in seconds, in driving mode when
+/// `driving` is true.
 #[no_mangle]
-pub extern "C" fn robosimian_driver(repeat: bool, pose: f64, hold: f64) -> bool {
+pub extern "C" fn robosimian_driver(repeat: bool, driving: bool, pose: f64, hold: f64) -> bool {
     let Some(mut driver) = INPUT.with_borrow(|bytes| {
         if bytes.len() > MAX_TABLES || bytes.iter().filter(|&&b| b == b'\n').count() > MAX_LINES {
             return None;
@@ -149,6 +150,7 @@ pub extern "C" fn robosimian_driver(repeat: bool, pose: f64, hold: f64) -> bool 
     }) else {
         return false;
     };
+    driver.set_driving_mode(driving);
     driver.set_time_offsets(pose, hold)
         && with_robot(|robot| robot.set_driver(driver).ok()).is_some()
 }

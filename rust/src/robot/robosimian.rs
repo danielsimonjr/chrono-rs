@@ -401,7 +401,6 @@ pub struct RoboSimian {
     wheel_angles: [f64; 4],
     driver: Option<RobotActuation>,
     compiled_quirks: bool,
-    driven: bool,
     // The C++ actuation vector of the driver after the wheel angles were
     // written into it, read by the compiled quirk.
     written: Vec<f64>,
@@ -670,7 +669,6 @@ impl RoboSimian {
             wheel_angles: [0.; 4],
             driver: None,
             compiled_quirks: false,
-            driven: false,
             written: vec![0.; MOTORS],
         })
     }
@@ -878,7 +876,6 @@ impl RoboSimian {
             return Err(RoboSimianError::Actuation);
         }
         self.written = driver.actuation().to_vec();
-        self.driven = false;
         self.driver = Some(driver);
         Ok(())
     }
@@ -888,13 +885,13 @@ impl RoboSimian {
     /// angles into the actuation vector of the driver itself
     /// (`RoboSimian.cpp:591`). On an `Update` call that returns before it
     /// interpolates (the change from `Start` to `Cycle`, a restart of the
-    /// cycle table, the end of a cycle table that does not repeat, and every
-    /// call in driving mode after `Hold`), the vector still holds those
-    /// angles, and the next integration adds the last angle times the step
-    /// instead of the wheel speed. By default the wheel speed of the latest
-    /// table values is integrated. The quirk reproduces the two phase
-    /// changes and driving mode ([`Self::set_driving_mode`]); after the end
-    /// of a cycle table that does not repeat the default applies.
+    /// cycle table, every call after the end of a cycle table that does not
+    /// repeat, and every call in driving mode after `Hold`), the vector still
+    /// holds those angles, and the next integration adds the last angle times
+    /// the step instead of the wheel speed. By default the wheel speed of the
+    /// latest table values is integrated. The quirk reproduces all four
+    /// cases; driving mode is read from the driver, whether it was set before
+    /// or after [`Self::set_driver`].
     pub fn set_compiled_quirks(&mut self, quirks: bool) {
         self.compiled_quirks = quirks;
     }
@@ -918,7 +915,6 @@ impl RoboSimian {
             return false;
         };
         driver.set_driving_mode(driven);
-        self.driven = driven;
         true
     }
 
@@ -1030,7 +1026,9 @@ impl RoboSimian {
             .update(time)
             .map_err(|_| RoboSimianError::Actuation)?;
         let returned_early = !matches!(phase, Phase::Pose | Phase::Hold)
-            && (self.driven || matches!(change, Some((Phase::Start | Phase::Cycle, Phase::Cycle))));
+            && (driver.driving_mode()
+                || matches!(change, Some((Phase::Start | Phase::Cycle, Phase::Cycle)))
+                || (phase == Phase::Cycle && change.is_none() && driver.table_ended()));
         let mut values: Vec<f64> = if self.compiled_quirks && returned_early {
             self.written.clone()
         } else {

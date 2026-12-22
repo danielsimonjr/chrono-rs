@@ -14480,14 +14480,15 @@ export async function createRoboSimian(source, options = {}) {
             return { robot: r[0], limbs: Array.from(r.slice(1, 5)) };
         },
         // Tables are "time value..." texts of 32 motors; pose and hold in s.
-        async setDriver({ start, cycle, stop, repeat = true, pose = 1, hold = 0.5, ...extra }) {
+        // `drivingMode` sets ChRobotActuation::SetDrivingMode on the new driver.
+        async setDriver({ start, cycle, stop, repeat = true, pose = 1, hold = 0.5, drivingMode = false, ...extra }) {
             const text = t => check(t === undefined || (typeof t === "string" && t.length > 0 && !t.includes("\0")));
             text(start);
             text(stop);
             check(!Object.keys(extra).length && typeof cycle === "string" && cycle.length > 0 && !cycle.includes("\0") &&
-                typeof repeat === "boolean" && Number.isFinite(pose) && Number.isFinite(hold));
+                typeof repeat === "boolean" && typeof drivingMode === "boolean" && Number.isFinite(pose) && Number.isFinite(hold));
             writeText(wasm, [start ?? "", cycle, stop ?? ""].join("\0"));
-            check(wasm.robosimian_driver(repeat, pose, hold));
+            check(wasm.robosimian_driver(repeat, drivingMode, pose, hold));
         },
         setPhase(name) {
             check(ROBOT_PHASES.includes(name) && wasm.robosimian_phase(ROBOT_PHASES.indexOf(name)));

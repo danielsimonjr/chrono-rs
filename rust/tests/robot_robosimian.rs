@@ -183,6 +183,50 @@ fn driver_setpoints_match_the_cpp_over_all_phases() {
     }
     assert_eq!(samples, 1600);
     assert_eq!(phases, [true; 5]);
+    // Angle wheels with the compiled quirk where Update returns before it interpolates: every
+    // call after the end of a cycle table that does not repeat (variant 10), and every call
+    // after Hold of a driver that was in driving mode before it was attached (variant 11).
+    let short: String = CYCLE.lines().take(40).map(|l| format!("{l}\n")).collect();
+    for variant in [10., 11.] {
+        let mut robot = RoboSimian::new(
+            Vec3::new(0., 0., 1.),
+            Quat::IDENTITY,
+            true,
+            ActuationMode::Angle,
+        )
+        .unwrap();
+        let mut driver = if variant == 10. {
+            RobotActuation::new(MOTORS, None, &short, None, false).unwrap()
+        } else {
+            RobotActuation::new(MOTORS, Some(START), CYCLE, Some(STOP), true).unwrap()
+        };
+        driver.set_driving_mode(variant == 11.);
+        assert!(driver.set_time_offsets(0.1, 0.05));
+        robot.set_driver(driver).unwrap();
+        robot.set_compiled_quirks(true);
+        let rows = rows(3., variant);
+        assert_eq!(rows.len(), 120);
+        for row in rows {
+            robot.update_actuation(row[3], 0.005).unwrap();
+            let phase = robot.driver().unwrap().phase();
+            assert_eq!(phase.index() as f64, row[4], "phase at step {}", row[2]);
+            let actual: Vec<f64> = Limb::ALL
+                .iter()
+                .flat_map(|&limb| robot.motor_actuations(limb).into_iter().flatten())
+                .collect();
+            assert_eq!(actual.len(), row.len() - 5);
+            for (i, (a, b)) in actual.iter().zip(&row[5..]).enumerate() {
+                worst = worst.max((a - b).abs());
+                assert!(
+                    (a - b).abs() < DRIVER_TOLERANCE,
+                    "variant {variant} step {} value {i}: {a} vs {b}",
+                    row[2]
+                );
+            }
+            samples += 1;
+        }
+    }
+    assert_eq!(samples, 1840);
     println!("driver samples {samples}, largest error {worst:e}");
 }
 
