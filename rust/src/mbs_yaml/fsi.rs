@@ -140,7 +140,7 @@ impl FsiDescription {
             let mbs = MbsDescription::load(
                 &mbs_text,
                 &|name| read(&sibling(&mbs_file, name)),
-                &sibling(&mbs_file, "."),
+                sibling(&format!("{reference}/{mbs_file}"), "").trim_end_matches('/'),
                 &|name| exists(name),
             )?;
             let fluid_text = read(&fluid_file).ok_or_else(|| missing(&fluid_file))?;

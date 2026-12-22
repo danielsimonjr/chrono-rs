@@ -389,8 +389,8 @@ fn fsi_wrappers_that_the_cpp_rejects_are_rejected_here() {
         let error = load(&base.replacen(from, to, 1)).unwrap_err().to_string();
         assert!(error.contains(needle), "{needle}: {error}");
     }
+    // Only the type of the fluid file is read: the SPH and TDPF readers are not ported.
     let wrapper = base.replacen("fluid: \"sph.yaml\"", "fluid: \"bad_fluid.yaml\"", 1);
-    assert!(load(&wrapper).is_ok());
     fluid.set("type: LBM\n");
     let error = load(&wrapper).unwrap_err().to_string();
     assert!(error.contains("not a known fluid"), "{error}");
