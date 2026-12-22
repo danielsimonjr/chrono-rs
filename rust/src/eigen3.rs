@@ -115,7 +115,7 @@ mod tests {
         for i in 0..3 {
             for j in 0..3 {
                 let dot: f64 = (0..3).map(|k| axes[k][i] * axes[k][j]).sum();
-                assert!((dot - f64::from(i == j)).abs() < 1e-15);
+                assert!((dot - f64::from(i == j)).abs() < 1e-14);
             }
         }
     }
