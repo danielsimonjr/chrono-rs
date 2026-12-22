@@ -453,6 +453,50 @@ fn a_far_box_keeps_the_resolution_of_its_size() {
     }
 }
 
+// Mirroring a scene in X reverses the order in which a grain visits its
+// neighbor cells. Partners summed in index order still give the mirrored
+// result bit for bit; a sum in visiting order would not.
+#[test]
+fn a_mirrored_lattice_gives_the_mirrored_bits() {
+    let Some(gpu) = common::gpu() else { return };
+    let base = lattice(8, 0.245);
+    let flip = |u: Vec3| v(-u.x, u.y, u.z);
+    // The box of lattice(8, 0.245), symmetric in X.
+    let half = 0.5 * 0.245 * 8. + 0.25;
+    let (min, max) = (v(-half, -half, 0.), v(half, half, 2. * half));
+    let mut mirror =
+        chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., v(0., 0., -9.81), min, max).unwrap();
+    for p in base.particles() {
+        mirror
+            .add_particle(flip(p.position), flip(p.velocity))
+            .unwrap();
+    }
+    let friction = Friction {
+        coefficient: 0.5,
+        stiffness: 1e4,
+        damping: 10.,
+    };
+    assert!(mirror.set_multi_step_friction(friction));
+    let (mut a, mut b) = (
+        Dem::new(&gpu, base).unwrap(),
+        Dem::new(&gpu, mirror).unwrap(),
+    );
+    a.run(1. / 4096., 16).unwrap();
+    b.run(1. / 4096., 16).unwrap();
+    let (a, b) = (a.state().unwrap().clone(), b.state().unwrap().clone());
+    for i in 0..a.particles().len() {
+        let (p, q) = (a.particles()[i], b.particles()[i]);
+        assert_eq!(p.position, v(-q.position.x, q.position.y, q.position.z));
+        assert_eq!(p.velocity, v(-q.velocity.x, q.velocity.y, q.velocity.z));
+        // Angular velocity is an axial vector.
+        let (s, t) = (
+            a.angular_velocity(i).unwrap(),
+            b.angular_velocity(i).unwrap(),
+        );
+        assert_eq!(s, v(t.x, -t.y, -t.z));
+    }
+}
+
 // Print the time per step. Every grain of the lattice keeps its six
 // neighbors, which the partner counts confirm.
 #[test]
