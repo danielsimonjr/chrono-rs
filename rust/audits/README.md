@@ -332,6 +332,7 @@ test evidence can still have an implementation.
 | [Sedan_DoubleWishbone.h](Sedan_DoubleWishbone.h.tsv) | 25 | 1 | 1 | 1 |
 | [Sedan_Driveline2WD.h](Sedan_Driveline2WD.h.tsv) | 6 | 0 | 0 | 0 |
 | [Sedan_EngineSimpleMap.h](Sedan_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [Sedan_MultiLink.h](Sedan_MultiLink.h.tsv) | 24 | 0 | 0 | 0 |
 | [Sedan_Pac02Tire.h](Sedan_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
 | [Sedan_RackPinion.h](Sedan_RackPinion.h.tsv) | 9 | 0 | 0 | 0 |
 | [Sedan_RigidTire.h](Sedan_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
@@ -564,7 +565,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12491 | 3590 | 4277 | 3765 |
+| **All reviewed declarations** | 12515 | 3590 | 4277 | 3765 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

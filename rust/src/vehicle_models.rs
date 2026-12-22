@@ -8,8 +8,9 @@
 //! `Wheel` and `BrakeSimple` (`models-parts.sh`), the drivelines
 //! `ShaftsDriveline2WD`, `ShaftsDriveline4WD` and `SimpleDriveline`
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
-//! and `RotaryArm` (`models-steering.sh`) and the `DoubleWishbone` suspensions
-//! (`models-wishbones.sh`). The descriptions
+//! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
+//! (`models-wishbones.sh`) and the `MultiLink` suspension
+//! (`models-multilink.sh`). The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; engine and
@@ -38,13 +39,14 @@
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object.
-const TABLES: [&str; 6] = [
+const TABLES: [&str; 7] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
     include_str!("vehicle_models/drivelines.tsv"),
     include_str!("vehicle_models/steering.tsv"),
     include_str!("vehicle_models/wishbones.tsv"),
+    include_str!("vehicle_models/multilink.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -201,7 +203,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 42);
+        assert_eq!(names.len(), 43);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

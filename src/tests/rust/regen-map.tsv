@@ -419,6 +419,8 @@ modal-generic.csv	modal-generic		modal-generic.csv
 modal-cms.csv	modal-cms		modal-cms.csv
 modal-slew.csv	modal-slew		cpp.csv
 models-drivelines.csv	models-drivelines		drivelines.csv
+models-multilink-forces.csv	models-multilink		multilink-forces.csv
+models-multilink.csv	models-multilink		multilink.csv
 models-parts.csv	models-parts		parts.csv
 models-powertrain-shift.csv	models-powertrain		shift.csv
 models-powertrain.csv	models-powertrain		powertrain.csv

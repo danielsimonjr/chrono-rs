@@ -57,8 +57,9 @@ for (const [n, row] of rows.entries()) {
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);
 
-// Parts whose class is in the table take its description; the others (the Sedan multi-link and the
-// CityBus axles) come from the data files.
+// Parts whose class is in the table take its description; the others (the CityBus axles) come from
+// the data files. The Sedan file puts double wishbones on both axles, where Sedan_Vehicle has a
+// multi-link rear suspension.
 const names = new Set(models.classes().map(c => c.name));
 const torque = { HMMWV: 4000, Sedan: 2000, CityBus: 10000 };
 const classParts = {

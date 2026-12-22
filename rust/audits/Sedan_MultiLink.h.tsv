@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+Sedan_MultiLink(const std::string& name)	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — The description holds the values of the constructed class.
+~Sedan_MultiLink()	43	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Automatic cleanup.
+getSpindleMass()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getUpperArmMass()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getLateralMass()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getTrailingLinkMass()	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getUprightMass()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getSpindleRadius()	51	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getSpindleWidth()	52	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getUpperArmRadius()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getLateralRadius()	54	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getTrailingLinkRadius()	55	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getUprightRadius()	56	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getSpindleInertia()	58	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getUpperArmInertia()	59	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getLateralInertia()	60	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getTrailingLinkInertia()	61	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getUprightInertia()	62	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getAxleInertia()	64	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getSpringRestLength()	66	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getSpringForceFunctor()	67	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getShockForceFunctor()	68	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getLocation(PointId which)	71	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
+getDirection(DirectionId which)	72	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
