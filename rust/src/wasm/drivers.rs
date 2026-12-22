@@ -13,7 +13,7 @@ use crate::{
     driver::{
         circle_path, double_lane_change_path, straight_line_path, AccDriver,
         AdaptiveSpeedController, AiDriver, DataDriver, DriverFeedback, DriverInputs, HumanDriver,
-        SpeedController, MAX_DATA_ENTRIES,
+        InputKey, InputMode, InteractiveDriver, KeyboardMode, SpeedController, MAX_DATA_ENTRIES,
     },
     kinematics::MovingFrame,
     math::Vec3,
@@ -443,6 +443,103 @@ pub extern "C" fn ai_driver_advance(dt: f64) -> usize {
 
 fn d_target() -> f64 {
     AI.with_borrow(|d| d.as_ref().map_or(f64::NAN, AiDriver::target_speed))
+}
+
+/// The largest sum of repeat counts, and of the sub-steps of the advance runs, of
+/// one [interactive_driver_script] call.
+const INTERACTIVE_WORK_LIMIT: f64 = (1 << 24) as f64;
+
+/// Run an interactive driver (`ChInteractiveDriver`) from its defaults through a
+/// script in DATA: one triple of action, repeat count and argument per run. The
+/// actions are 0 increase throttle, 1 decrease throttle, 2 steering left, 3 steering
+/// right, 4 increase clutch, 5 decrease clutch, 6 steering center, 7 release pedals,
+/// 8 advance by the argument in s, 9 input mode (0 lock, 1 keyboard, 2 joystick),
+/// 10 keyboard mode (0 cumulative, 1 held), 11 default keyboard mode, 12 key state
+/// (key = argument / 2 in the order throttle, brake, steer left, steer right,
+/// clutch; pressed = argument % 2), 13 release all keys, 14 internal step in s,
+/// 15 gains (a, 2a, a/2, 3a for steering, throttle, braking, clutch) and
+/// 16 increments (same pattern). After each run DATA holds the input mode, the
+/// keyboard mode, the four targets and the four inputs. Return the count, or 0 when
+/// an input is rejected, the output would pass 2^22 numbers, or the repeat counts or
+/// the advance sub-steps add up to more than 2^24.
+#[no_mangle]
+pub extern "C" fn interactive_driver_script() -> usize {
+    let script = DATA.with_borrow_mut(std::mem::take);
+    let runs = script.as_chunks::<3>();
+    if !runs.1.is_empty() || runs.0.len().saturating_mul(10) > 1 << 22 {
+        return 0;
+    }
+    let mut d = InteractiveDriver::new();
+    let mut out = Vec::with_capacity(10 * runs.0.len());
+    let mut work = 0.;
+    for &[op, count, a] in runs.0 {
+        if !(0. ..=INTERACTIVE_WORK_LIMIT).contains(&count)
+            || count.fract() != 0.
+            || op.fract() != 0.
+        {
+            return 0;
+        }
+        work += count;
+        if op == 8. && a > 0. {
+            work += count * (a / d.step_size()).ceil();
+        }
+        if work.is_nan() || work > INTERACTIVE_WORK_LIMIT {
+            return 0;
+        }
+        for _ in 0..count as usize {
+            if interactive_action(&mut d, op, a).is_none() {
+                return 0;
+            }
+        }
+        let i = d.inputs();
+        out.extend([
+            d.input_mode() as usize as f64,
+            d.keyboard_mode() as usize as f64,
+        ]);
+        out.extend(d.targets());
+        out.extend([i.steering, i.throttle, i.brake, i.clutch]);
+    }
+    DATA.with_borrow_mut(|data| {
+        *data = out;
+        data.len()
+    })
+}
+
+fn interactive_action(d: &mut InteractiveDriver, op: f64, a: f64) -> Option<()> {
+    let code = |n: usize| (a.fract() == 0. && (0. ..n as f64).contains(&a)).then_some(a as usize);
+    match op as i64 {
+        0 => d.increase_throttle(),
+        1 => d.decrease_throttle(),
+        2 => d.steering_left(),
+        3 => d.steering_right(),
+        4 => d.increase_clutch(),
+        5 => d.decrease_clutch(),
+        6 => d.steering_center(),
+        7 => d.release_pedals(),
+        8 => d.advance(a)?,
+        9 => {
+            d.set_input_mode([InputMode::Lock, InputMode::Keyboard, InputMode::Joystick][code(3)?])
+        }
+        10 => d.set_keyboard_mode([KeyboardMode::Cumulative, KeyboardMode::Held][code(2)?]),
+        11 => d.set_default_keyboard_mode([KeyboardMode::Cumulative, KeyboardMode::Held][code(2)?]),
+        12 => {
+            let k = code(10)?;
+            let keys = [
+                InputKey::Throttle,
+                InputKey::Brake,
+                InputKey::SteerLeft,
+                InputKey::SteerRight,
+                InputKey::Clutch,
+            ];
+            d.set_key_state(keys[k / 2], k % 2 == 1);
+        }
+        13 => d.release_all_keys(),
+        14 => d.set_step_size(a)?,
+        15 => d.set_gains(a, 2. * a, a / 2., 3. * a)?,
+        16 => d.set_deltas(a, 2. * a, a / 2., 3. * a)?,
+        _ => return None,
+    }
+    Some(())
 }
 
 /// INPUT holds the path, or a JSON description, a NUL byte and the path when

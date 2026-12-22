@@ -552,6 +552,7 @@ test evidence can still have an implementation.
 | [ChAIDriver.h](ChAIDriver.h.tsv) | 8 | 1 | 1 | 0 |
 | [ChDataDriver.h](ChDataDriver.h.tsv) | 14 | 0 | 0 | 0 |
 | [ChHumanDriver.h](ChHumanDriver.h.tsv) | 18 | 1 | 1 | 1 |
+| [ChInteractiveDriver.h](ChInteractiveDriver.h.tsv) | 29 | 2 | 2 | 2 |
 | [ChPathFollowerACCDriver.h](ChPathFollowerACCDriver.h.tsv) | 13 | 2 | 4 | 2 |
 | [ChPathFollowerDriver.h](ChPathFollowerDriver.h.tsv) | 40 | 3 | 5 | 3 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
@@ -702,7 +703,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15014 | 4623 | 5458 | 4918 |
+| **All reviewed declarations** | 15043 | 4625 | 5460 | 4920 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

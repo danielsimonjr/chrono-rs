@@ -775,6 +775,7 @@ for (const path of [
     "src/chrono_vehicle/driver/ChPathFollowerACCDriver.h",
     "src/chrono_vehicle/driver/ChAIDriver.h",
     "src/chrono_vehicle/driver/ChHumanDriver.h",
+    "src/chrono_vehicle/driver/ChInteractiveDriver.h",
     "src/chrono/physics/ChLinkForce.h",
     "src/chrono/physics/ChLinkMotorLinearForce.h",
     "src/chrono/physics/ChLinkMotorLinearPosition.h",

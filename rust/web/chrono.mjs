@@ -21457,6 +21457,24 @@ export async function createAiDriver(source, gains = [0, 0, 0]) {
     };
 }
 
+// ChInteractiveDriver from its defaults through a script of runs { action, count, arg } (see
+// interactive_driver_script in rust/src/wasm/drivers.rs for the actions; 8 advances by arg seconds).
+// Each result holds the input mode ("lock", "keyboard", "joystick"), the keyboard mode ("cumulative",
+// "held"), the targets and the inputs { steering, throttle, braking, clutch }.
+export async function runInteractiveDriver(source, script) {
+    check(Array.isArray(script));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, script.flatMap(({ action, count = 1, arg = 0 }) => [action, count, arg]));
+    const d = geometryResult(wasm, wasm.interactive_driver_script());
+    check(d.length === 10 * script.length);
+    const pedals = v => ({ steering: v[0], throttle: v[1], braking: v[2], clutch: v[3] });
+    return script.map((_, i) => {
+        const r = Array.from(d.slice(10 * i, 10 * i + 10));
+        return { inputMode: ["lock", "keyboard", "joystick"][r[0]], keyboardMode: ["cumulative", "held"][r[1]],
+            targets: pedals(r.slice(2, 6)), inputs: pedals(r.slice(6, 10)), numbers: r };
+    });
+}
+
 // ChHumanDriver. `json` is an optional HumanController.json text. The chassis
 // frame has no velocity; pass the speed and the world acceleration instead.
 export async function createHumanDriver(source, path, options = {}) {

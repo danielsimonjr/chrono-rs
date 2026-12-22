@@ -4430,6 +4430,22 @@ message names the active post; the C++ message always names post 0, which
 `{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
 real class through the same script.
 
+### Interactive driver
+
+`driver::InteractiveDriver` is `ChInteractiveDriver`: key presses move a target for
+each input (steering in [-1, 1], throttle, braking and clutch in [0, 1]) and
+`advance` moves the inputs toward their targets with `input' = gain (target -
+input)`, integrated by explicit Euler sub-steps of at most the internal step and
+clamped as the setters of `ChDriver` clamp them. In the cumulative keyboard mode a
+press nudges a target by its increment (a throttle press also lowers the braking
+target by three braking increments; at zero throttle a release press raises it); in
+the held mode the targets follow `set_key_state`. The lock mode freezes the inputs
+and the joystick mode is refused, as Chrono refuses it without a joystick. An
+internal step that is not positive is rejected; Chrono's `Advance` loops forever
+with it. In JavaScript `runInteractiveDriver(source, script)` runs a script of key
+actions. `src/tests/rust/interactive-driver.sh` runs the real class; the replay
+matches every number exactly.
+
 ### Suspension test rig drivers
 
 `wheeled::SuspensionRigDataDriver` is `ChSuspensionTestRigDataDriver`: it reads a
