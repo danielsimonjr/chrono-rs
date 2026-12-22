@@ -52,6 +52,7 @@ pub mod gear;
 pub mod geometry;
 pub mod glyphs;
 pub mod harmonic;
+pub mod hexa;
 pub mod hmmwv;
 pub mod hydraulic;
 pub mod image;
