@@ -753,6 +753,22 @@ console.log(world.surfaceSettings(block), world.contacts());
 
 Rust callers can set `Body::material`, `family` and `mask` directly. Use `physics::Material::default()` to inherit all coefficients. `System::contacts()` returns a borrowed slice of `physics::Hit` records on success.
 
+### Contact material records and pair composites
+
+`physics::contact_material` holds the single-precision records of ChContactMaterialNSC, ChContactMaterialSMC and ChContactMaterialData, and the pair composites ChContactMaterialCompositeNSC and ChContactMaterialCompositeSMC. The defaults are those of the C++ constructors: friction 0.6, restitution 0.4, and for SMC a Young's modulus of 2e5 Pa, a Poisson ratio of 0.3, kn = kt = 2e5, gn = 40 and gt = 20.
+
+```js
+const pair = await combineContactMaterials(wasm, "smc", { youngModulus: 2e7, kn: 1e5 }, { poissonRatio: 0.25 });
+const custom = await combineContactMaterials(wasm, "nsc", { compliance: 1e-5 }, {}, { compliance: "min" });
+const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 });
+```
+
+- The default strategy takes the smaller friction, cohesion, restitution, damping factor and adhesion multiplier, adds the NSC compliances in series and averages the SMC stiffness and damping coefficients. `E` and `G` invert the summed surface compliances `(1 - nu^2) / E` and `2 (2 - nu)(1 + nu) / E`.
+- The SMC friction `mu` combines the static coefficients only.
+- The `laws` argument replaces the law of a group by `min`, `max`, `sum` or `mean`, as a derived ChContactMaterialCompositionStrategy would. In Rust, implement `CompositionStrategy` for any other law.
+- A negative or non-finite coefficient, a restitution above one, a Poisson ratio outside (-1, 0.5), a zero modulus and a composite that overflows single precision are rejected. ChContactMaterialData::CreateMaterial rejects data that makes such a material. The C++ stores these values.
+- The rigid solver's per-body `physics::Material` and `SmcMaterial` combine through the same strategy functions. [core_contact_material.rs](tests/core_contact_material.rs) and [its Wasm replay](tests/core_contact_material.mjs) compare 102 rows with the compiled classes with zero tolerance.
+
 ### Measuring contact forces and torques
 
 To measure the load on a fixed support, step the world and query the support body. Here a 1 kg ball hits a floor 0.25 m from its center at 2 m/s. With restitution 0.5 the impulse on the floor is −3 N·s along Z. Over a 1 ms step that gives a force of −3000 N and a moment of +750 N·m about Y.

@@ -60,13 +60,17 @@ impl ContactCompliance {
     }
 
     pub(crate) fn combine(self, other: Self) -> Option<Self> {
-        let sum = |a: f64, b: f64| f64::from(a as f32 + b as f32);
+        use super::contact_material::{CompositionStrategy, DefaultComposition};
+        let sum =
+            |a: f64, b: f64| f64::from(DefaultComposition.combine_compliance(a as f32, b as f32));
         let pair = Self {
             normal: sum(self.normal, other.normal),
             tangential: sum(self.tangential, other.tangential),
             rolling: sum(self.rolling, other.rolling),
             spinning: sum(self.spinning, other.spinning),
-            damping: f64::from(self.damping.min(other.damping) as f32),
+            damping: f64::from(
+                DefaultComposition.combine_damping(self.damping as f32, other.damping as f32),
+            ),
         };
         pair.valid().then_some(pair)
     }

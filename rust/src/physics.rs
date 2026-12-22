@@ -31,6 +31,7 @@ pub use mesh_step::{
 };
 pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
+pub mod contact_material;
 mod material;
 pub use material::{ContactCompliance, ContactResistance, Material};
 

@@ -13375,6 +13375,78 @@ export async function compositeInertia(source, components) {
         axes: matrix(16), orientation: result.slice(25, 29), referenceInertia: matrix(29) };
 }
 
+// ChContactMaterialNSC and ChContactMaterialSMC fields in the order of their
+// declarations; ChContactMaterialData fields mu, cr, Y, nu, kn, gn, kt, gt.
+const CONTACT_MATERIAL_FIELDS = {
+    nsc: ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution",
+        "cohesion", "dampingF", "compliance", "complianceT", "complianceRolling", "complianceSpinning"],
+    smc: ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution",
+        "youngModulus", "poissonRatio", "adhesion", "adhesionMultDMT", "adhesionSPerko", "kn", "kt", "gn", "gt"],
+    nscComposite: ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution",
+        "cohesion", "dampingF", "compliance", "complianceT", "complianceRolling", "complianceSpinning"],
+    smcComposite: ["E", "G", "mu", "muRoll", "muSpin", "cr", "adhesion", "adhesionMultDMT", "adhesionSPerko",
+        "kn", "kt", "gn", "gt"],
+    data: ["mu", "cr", "Y", "nu", "kn", "gn", "kt", "gt"],
+    laws: ["friction", "cohesion", "restitution", "damping", "compliance", "adhesionMultiplier",
+        "stiffnessCoefficient", "dampingCoefficient"],
+};
+const COMBINE_LAWS = ["min", "max", "sum", "mean"];
+const contactMethodCode = method => {
+    check(method === "nsc" || method === "smc");
+    return method === "nsc" ? 0 : 1;
+};
+const contactMaterialObject = (names, values) => Object.fromEntries(names.map((k, i) => [k, values[i]]));
+
+// DefaultMaterial("nsc" or "smc"): the C++ default coefficients.
+export async function defaultContactMaterial(source, method) {
+    const code = contactMethodCode(method);
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_default === "function");
+    const count = wasm.contact_material_default(code);
+    check(count === CONTACT_MATERIAL_FIELDS[method].length);
+    return contactMaterialObject(CONTACT_MATERIAL_FIELDS[method], geometryResult(wasm, count));
+}
+
+// ChContactMaterialData::CreateMaterial; omitted data fields keep their defaults.
+export async function createContactMaterial(source, method, data = {}) {
+    const code = contactMethodCode(method);
+    check(data && typeof data === "object" && !Array.isArray(data) &&
+        Object.keys(data).every(k => CONTACT_MATERIAL_FIELDS.data.includes(k)));
+    const defaults = { mu: 0.8, cr: 0.01, Y: 2e7, nu: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
+    const values = CONTACT_MATERIAL_FIELDS.data.map(k => data[k] ?? defaults[k]);
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_create === "function");
+    writeVectors(wasm, wasm.mesh_values, Object.keys(data).length === 0 ? [] : values);
+    const count = wasm.contact_material_create(code);
+    check(count === CONTACT_MATERIAL_FIELDS[method].length);
+    return contactMaterialObject(CONTACT_MATERIAL_FIELDS[method], geometryResult(wasm, count));
+}
+
+// ChContactMaterialCompositeNSC or ChContactMaterialCompositeSMC of two surfaces.
+// Omitted material fields keep the C++ defaults. `laws` replaces the law of a
+// coefficient group by "min", "max", "sum" or "mean", as a derived
+// ChContactMaterialCompositionStrategy would.
+export async function combineContactMaterials(source, method, a = {}, b = {}, laws = {}) {
+    const code = contactMethodCode(method);
+    const names = CONTACT_MATERIAL_FIELDS[method];
+    for (const m of [a, b, laws])
+        check(m && typeof m === "object" && !Array.isArray(m));
+    check([a, b].every(m => Object.keys(m).every(k => names.includes(k))));
+    check(Object.keys(laws).every(k => CONTACT_MATERIAL_FIELDS.laws.includes(k)) &&
+        Object.values(laws).every(v => COMBINE_LAWS.includes(v)));
+    const plain = ["min", "min", "min", "min", "sum", "min", "mean", "mean"];
+    const codes = CONTACT_MATERIAL_FIELDS.laws.map((k, i) => COMBINE_LAWS.indexOf(laws[k] ?? plain[i]));
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_composite === "function" && wasm.contact_material_default(code) > 0);
+    const defaults = geometryResult(wasm, names.length);
+    const values = m => names.map((k, i) => m[k] ?? defaults[i]);
+    writeVectors(wasm, wasm.mesh_values, codes, values(a), values(b));
+    const count = wasm.contact_material_composite(code);
+    const out = method === "nsc" ? CONTACT_MATERIAL_FIELDS.nscComposite : CONTACT_MATERIAL_FIELDS.smcComposite;
+    check(count === out.length);
+    return contactMaterialObject(out, geometryResult(wasm, count));
+}
+
 // Rational surface with normalized U,V and a control net indexed points[u][v].
 export async function createNurbsSurface(source, { degreeU, degreeV, points, knotsU, knotsV, weights, wireframe = false } = {
     degreeU: 1, degreeV: 1, points: [[[-1,-1,0],[-1,1,0]],[[1,-1,0],[1,1,0]]],

@@ -248,6 +248,7 @@ mod composite;
 mod connected;
 mod constant_jerk;
 mod constrained_hht;
+mod contact_material;
 mod contact_solver;
 mod controller;
 mod copter;

@@ -108,6 +108,7 @@ core-factory.csv	core-factory		cpp.csv
 core-frame.csv	core-frame		cpp.csv
 core-function.csv	core-function		cpp.csv
 core-gauss.csv	core-gauss		cpp.csv
+core-contact-material.csv	core-contact-material		cpp.csv
 core-inertia.csv	core-inertia		cpp.csv
 core-integral.csv	core-integral		cpp.csv
 core-jerk.csv	core-jerk		cpp.csv
