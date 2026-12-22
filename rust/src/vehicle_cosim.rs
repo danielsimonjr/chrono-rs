@@ -293,6 +293,7 @@ pub trait Participant {
 pub(crate) struct Script<K> {
     ops: VecDeque<(Op, Option<K>)>,
     waiting: Option<(Op, K)>,
+    aborted: bool,
 }
 
 impl<K: Clone> Default for Script<K> {
@@ -300,6 +301,7 @@ impl<K: Clone> Default for Script<K> {
         Self {
             ops: VecDeque::new(),
             waiting: None,
+            aborted: false,
         }
     }
 }
@@ -318,10 +320,25 @@ impl<K: Clone> Script<K> {
     }
 
     pub(crate) fn idle(&self) -> bool {
-        self.ops.is_empty() && self.waiting.is_none()
+        !self.aborted && self.ops.is_empty() && self.waiting.is_none()
+    }
+
+    /// Run the handler of an accepted input. A handler error is the
+    /// `MPI_Abort` of the C++ rank: the node drops its pending operations and
+    /// refuses every later call, so that no half-initialized state is used.
+    pub(crate) fn guard(&mut self, result: Result<(), CosimError>) -> Result<(), CosimError> {
+        if result.is_err() {
+            self.ops.clear();
+            self.waiting = None;
+            self.aborted = true;
+        }
+        result
     }
 
     pub(crate) fn poll(&mut self) -> Option<Op> {
+        if self.aborted {
+            return None;
+        }
         if let Some((op, _)) = &self.waiting {
             return Some(op.clone());
         }
@@ -335,6 +352,9 @@ impl<K: Clone> Script<K> {
     /// Check the input against the waiting operation and return its key. On
     /// error the operation stays posted.
     pub(crate) fn take(&mut self, input: &Input) -> Result<K, CosimError> {
+        if self.aborted {
+            return Err(CosimError::Phase("the node aborted on an earlier error"));
+        }
         let Some((op, key)) = &self.waiting else {
             return Err(CosimError::Phase("no receive is posted"));
         };

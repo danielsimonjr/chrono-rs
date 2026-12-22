@@ -277,6 +277,13 @@ impl<P: WheeledMbs> Participant for WheeledMbsNode<P> {
 
     fn deliver(&mut self, input: Input) -> Result<(), CosimError> {
         let key = self.script.take(&input)?;
+        let result = self.handle(key, input);
+        self.script.guard(result)
+    }
+}
+
+impl<P: WheeledMbs> WheeledMbsNode<P> {
+    fn handle(&mut self, key: MbsKey, input: Input) -> Result<(), CosimError> {
         let m = match input {
             Input::Message(m) => m,
             Input::Gathered(types) => {
@@ -503,6 +510,13 @@ impl<P: TrackedMbs> Participant for TrackedMbsNode<P> {
 
     fn deliver(&mut self, input: Input) -> Result<(), CosimError> {
         let key = self.script.take(&input)?;
+        let result = self.handle(key, input);
+        self.script.guard(result)
+    }
+}
+
+impl<P: TrackedMbs> TrackedMbsNode<P> {
+    fn handle(&mut self, key: TrackedKey, input: Input) -> Result<(), CosimError> {
         let m = match input {
             Input::Message(m) => m,
             Input::Gathered(types) => {
@@ -747,6 +761,13 @@ impl<P: Tire> Participant for TireNode<P> {
 
     fn deliver(&mut self, input: Input) -> Result<(), CosimError> {
         let key = self.script.take(&input)?;
+        let result = self.handle(key, input);
+        self.script.guard(result)
+    }
+}
+
+impl<P: Tire> TireNode<P> {
+    fn handle(&mut self, key: TireKey, input: Input) -> Result<(), CosimError> {
         let (me, tag) = (self.me(), self.step);
         let (mbs, terrain) = (MBS_NODE_RANK, TERRAIN_NODE_RANK);
         let m = match input {
@@ -1053,6 +1074,13 @@ impl<P: Terrain> Participant for TerrainNode<P> {
 
     fn deliver(&mut self, input: Input) -> Result<(), CosimError> {
         let key = self.script.take(&input)?;
+        let result = self.handle(key, input);
+        self.script.guard(result)
+    }
+}
+
+impl<P: Terrain> TerrainNode<P> {
+    fn handle(&mut self, key: TerrainKey, input: Input) -> Result<(), CosimError> {
         let (me, mbs, tag) = (TERRAIN_NODE_RANK, MBS_NODE_RANK, self.step);
         let m = match input {
             Input::Message(m) => m,
@@ -1227,6 +1255,15 @@ impl OtherNode {
     pub fn census(&self) -> Option<&Census> {
         self.census.as_ref()
     }
+
+    // The steps do nothing, but not during the census or after an abort.
+    fn ready(&self) -> Result<(), CosimError> {
+        if self.script.idle() && self.census.is_some() {
+            Ok(())
+        } else {
+            Err(CosimError::Phase("the other node is not initialized"))
+        }
+    }
 }
 
 impl Participant for OtherNode {
@@ -1244,19 +1281,20 @@ impl Participant for OtherNode {
         Ok(())
     }
     fn synchronize(&mut self, _step: i32, _time: f64) -> Result<(), CosimError> {
-        Ok(())
+        self.ready()
     }
     fn advance(&mut self, _step_size: f64) -> Result<(), CosimError> {
-        Ok(())
+        self.ready()
     }
     fn poll(&mut self) -> Option<Op> {
         self.script.poll()
     }
     fn deliver(&mut self, input: Input) -> Result<(), CosimError> {
         self.script.take(&input)?;
-        if let Input::Gathered(types) = input {
-            self.census = Some(Census::new(&types)?);
-        }
-        Ok(())
+        let result = match input {
+            Input::Gathered(types) => Census::new(&types).map(|c| self.census = Some(c)),
+            Input::Message(_) => Ok(()),
+        };
+        self.script.guard(result)
     }
 }

@@ -319,3 +319,43 @@ fn substeps_are_bounded() {
     mbs.step_size = 0.;
     assert!(mbs.advance(1e-3).is_err());
 }
+
+// The terrain refuses the MESH interface, as ChVehicleCosimTerrainNode aborts
+// on it. The node must then refuse every later call: before, the step
+// exchange indexed an empty list of contact forces and panicked.
+#[test]
+fn a_node_that_refused_an_input_stays_aborted() {
+    let mut terrain = TerrainNode::new(replay::TraceTerrain::default(), 4., 1.).unwrap();
+    terrain.initialize().unwrap();
+    assert_eq!(terrain.poll(), Some(Op::AllGather(2)));
+    terrain.deliver(Input::Gathered(vec![0, 2, 3])).unwrap();
+    while let Some(Op::Send(_)) = terrain.poll() {}
+    terrain
+        .deliver(Input::Message(Message::ints(0, 1, 0, &[1])))
+        .unwrap();
+    assert!(terrain.poll().is_some());
+    terrain
+        .deliver(Input::Message(Message::doubles(0, 1, 0, &[0., 0., 0.5])))
+        .unwrap();
+    assert!(terrain.poll().is_some());
+    let mesh = Message::chars(2, 1, 0, &[1]);
+    assert!(matches!(
+        terrain.deliver(Input::Message(mesh)),
+        Err(CosimError::Invalid(_))
+    ));
+    assert_eq!(terrain.poll(), None);
+    assert!(terrain.synchronize(1, 1e-3).is_err());
+    let state = Message::doubles(2, 1, 1, &[0.; 13]);
+    assert!(matches!(
+        terrain.deliver(Input::Message(state)),
+        Err(CosimError::Phase(_))
+    ));
+    assert!(terrain.advance(1e-3).is_err() && terrain.initialize().is_err());
+    // A refused census aborts the other node as well.
+    let mut other = OtherNode::new(2).unwrap();
+    other.initialize().unwrap();
+    assert!(other.poll().is_some());
+    assert!(other.deliver(Input::Gathered(vec![2, 2, 2])).is_err());
+    assert!(other.initialize().is_err() && other.poll().is_none());
+    assert!(other.synchronize(0, 0.).is_err() && other.advance(1e-3).is_err());
+}

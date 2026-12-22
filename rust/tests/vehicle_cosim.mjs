@@ -158,6 +158,28 @@ if (!isMainThread) {
     assert.equal(long.initialize(0.5, 1e-3), false);
     assert.ok(Number.isNaN(long.angVel) || long.angVel === 0);
     console.log("vehicle cosim dbp rigs ok");
+    // The terrain rank refuses the MESH interface and then every later call, instead of trapping.
+    const frame = (tag, datatype, values) => {
+        const payload = new Uint8Array(values.buffer);
+        const f = new Uint8Array(5 + payload.length);
+        new DataView(f.buffer).setInt32(0, tag, true);
+        f[4] = datatype;
+        f.set(payload, 5);
+        return f;
+    };
+    const terrain = await createCosimReplay(wasm, readFileSync(new URL("vehicle-cosim-bypass.csv", here), "utf8"), 1, { bypassTire: [37.6, 0.4699, 0.254] });
+    terrain.initialize();
+    assert.equal(terrain.poll().kind, "gather");
+    terrain.deliverGathered([0, 2, 3]);
+    while (terrain.poll()?.kind === "send");
+    terrain.deliver(0, frame(0, 0, new Int32Array([1])));
+    terrain.poll();
+    terrain.deliver(0, frame(0, 2, new Float64Array([0, 0, 0.5])));
+    terrain.poll();
+    assert.throws(() => terrain.deliver(2, frame(0, 3, new Uint8Array([1]))), e => e.code === -3);
+    assert.equal(terrain.poll(), null);
+    assert.throws(() => terrain.synchronize(1, 1e-3), e => e.code === -4);
+    assert.throws(() => terrain.deliver(2, frame(1, 2, new Float64Array(13))), e => e.code === -4);
     // An MBS node with a 1e-12 s integration step refuses a 1 s advance (10^12 substeps).
     const tiny = await createCosimReplay(wasm, readFileSync(new URL("vehicle-cosim-bypass.csv", here), "utf8"), 0, { bypassTire: [37.6, 0.4699, 0.254], stepSize: 1e-12 });
     assert.throws(() => tiny.advance(1), e => e.code === -3);
