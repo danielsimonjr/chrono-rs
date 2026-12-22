@@ -1,0 +1,43 @@
+name	line	rust	js	evidence
+class ChApi ChContactMaterialNSC : public ChContactMaterial	32	rust/src/physics/material.rs Material + ContactCompliance + ContactResistance + rust/src/physics.rs Body.cohesion_impulse	setMaterial, setContactCompliance, setContactResistance, setCohesionImpulse	rust/tests/nsc.rs + rust/tests/compliance.rs + rust/tests/compliance.mjs — Split into per-body fields.
+ChContactMaterialNSC()	34	rust/src/physics/material.rs ContactCompliance::default	missing	rust/src/physics/material.rs (unit tests) — Compliances, damping and cohesion default to 0 as in C++.
+ChContactMaterialNSC(const ChContactMaterialNSC& other)	35	rust/src/physics/material.rs ContactCompliance (Copy)	missing	missing — Copy semantics, nothing to test.
+~ChContactMaterialNSC()	36	missing	missing	missing — Plain value types.
+Clone() const override	39	rust/src/physics/material.rs ContactCompliance (Copy)	missing	missing — Copy semantics.
+GetContactMethod() const override	41	missing	missing	missing — Materials are method-neutral.
+GetCohesion()	44	rust/src/physics.rs Body.cohesion_impulse	cohesionImpulse	rust/tests/cohesion.rs + rust/tests/cohesion.mjs — Read back. Unit N s (impulse), not the N in the C++ doc.
+SetCohesion(float mval)	45	rust/src/physics.rs Body.cohesion_impulse	setCohesionImpulse	rust/tests/scalar_cohesion.rs + rust/tests/scalar_cohesion.mjs — Replays nsc-cohesion.sh; tensile limit per contact as the multiplier bound.
+GetDampingF()	49	rust/src/physics/material.rs ContactCompliance.damping	contactCompliance().damping	rust/tests/compliance.rs + rust/tests/compliance.mjs — Read back.
+SetDampingF(float mval)	50	rust/src/physics/material.rs ContactCompliance.damping	setContactCompliance({ damping })	rust/tests/compliance.rs + rust/tests/compliance.mjs — compression_matches_implicit_spring_damper_and_static_deflection.
+GetCompliance()	55	rust/src/physics/material.rs ContactCompliance.normal	contactCompliance().normal	rust/tests/compliance.rs + rust/tests/compliance.mjs — Read back.
+SetCompliance(float mval)	56	rust/src/physics/material.rs ContactCompliance.normal	setContactCompliance({ normal })	rust/tests/compliance.rs + rust/tests/compliance.mjs + rust/tests/scalar_compliance.rs + rust/tests/scalar_compliance.mjs — Static deflection and Bullet rows of nsc-compliance.sh.
+GetComplianceT()	60	rust/src/physics/material.rs ContactCompliance.tangential	contactCompliance().tangential	rust/tests/compliance.rs + rust/tests/compliance.mjs — Read back.
+SetComplianceT(float mval)	61	rust/src/physics/material.rs ContactCompliance.tangential	setContactCompliance({ tangential })	rust/src/joints/contact.rs (unit tests) — normal_compliance_controls_the_tangents_and_softens_the_impulse.
+GetComplianceRolling()	66	rust/src/physics/material.rs ContactCompliance.rolling	contactCompliance().rolling	rust/tests/compliance.rs + rust/tests/compliance.mjs — Read back.
+SetComplianceRolling(float mval)	67	rust/src/physics/material.rs ContactCompliance.rolling	setContactCompliance({ rolling })	rust/src/joints/contact.rs (unit tests) — compliant_settling_and_bounce_map_all_six_rows.
+GetComplianceSpinning()	72	rust/src/physics/material.rs ContactCompliance.spinning	contactCompliance().spinning	rust/tests/compliance.rs + rust/tests/compliance.mjs — Read back.
+SetComplianceSpinning(float mval)	73	rust/src/physics/material.rs ContactCompliance.spinning	setContactCompliance({ spinning })	rust/src/joints/contact.rs (unit tests) — compliant_settling_and_bounce_map_all_six_rows.
+ArchiveOut(ChArchiveOut& archive_out) override	76	rust/src/chrono_io/utils.rs ContactMaterial::Nsc	missing	rust/tests/exchange_text.rs — Eleven NSC fields in checkpoint text; no ChArchive class.
+ArchiveIn(ChArchiveIn& archive_in) override	79	rust/src/chrono_io/utils.rs read_body_shapes_checkpoint	missing	rust/tests/exchange_text.rs — Round trip.
+cohesion;	81	rust/src/physics.rs Body.cohesion_impulse	setCohesionImpulse	rust/tests/cohesion.rs + rust/tests/cohesion.mjs — Impulse units.
+dampingf;	82	rust/src/physics/material.rs ContactCompliance.damping	setContactCompliance	rust/tests/compliance.rs + rust/tests/compliance.mjs — Time constant in s.
+compliance;	83	rust/src/physics/material.rs ContactCompliance.normal	setContactCompliance	rust/tests/compliance.rs + rust/tests/compliance.mjs — m/N.
+complianceT;	84	rust/src/physics/material.rs ContactCompliance.tangential	setContactCompliance	rust/src/joints/contact.rs (unit tests) — m/N.
+complianceRoll;	85	rust/src/physics/material.rs ContactCompliance.rolling	setContactCompliance	rust/src/joints/contact.rs (unit tests) — rad/(N m).
+complianceSpin;	86	rust/src/physics/material.rs ContactCompliance.spinning	setContactCompliance	rust/src/joints/contact.rs (unit tests) — rad/(N m).
+class ChApi ChContactMaterialCompositeNSC : public ChContactMaterialComposite	92	rust/src/physics/material.rs Material::nsc + ContactCompliance::combine + ContactResistance::combine	missing	rust/src/physics/material.rs (unit tests) — Composition inline; no composite object.
+static_friction;	94	rust/src/physics/material.rs Material::nsc (friction)	missing	rust/src/physics/material.rs (unit tests) — Minimum.
+sliding_friction;	95	missing	missing	missing — No numeric effect in C++.
+rolling_friction;	96	rust/src/physics/material.rs ContactResistance::combine	missing	rust/tests/nsc.rs — Minimum.
+spinning_friction;	97	rust/src/physics/material.rs ContactResistance::combine	missing	rust/tests/nsc.rs — Minimum.
+restitution;	98	rust/src/physics/material.rs Material::nsc (restitution)	missing	rust/src/physics/material.rs (unit tests) — Minimum.
+cohesion;	99	rust/src/joints/contact.rs append (cohesion min as f32)	missing	rust/tests/cohesion.rs + rust/tests/cohesion.mjs — Minimum.
+dampingf;	100	rust/src/physics/material.rs ContactCompliance::combine (damping)	missing	rust/tests/compliance.rs + rust/tests/compliance.mjs — Minimum.
+compliance;	101	rust/src/physics/material.rs ContactCompliance::combine (normal)	missing	rust/tests/compliance.rs + rust/tests/compliance.mjs — Sum in f32.
+complianceT;	102	rust/src/physics/material.rs ContactCompliance::combine (tangential)	missing	rust/tests/compliance.rs + rust/tests/compliance.mjs — Sum in f32.
+complianceRoll;	103	rust/src/physics/material.rs ContactCompliance::combine (rolling)	missing	rust/src/joints/contact.rs (unit tests) — Sum in f32.
+complianceSpin;	104	rust/src/physics/material.rs ContactCompliance::combine (spinning)	missing	rust/src/joints/contact.rs (unit tests) — Sum in f32.
+ChContactMaterialCompositeNSC()	106	missing	missing	missing — No composite object.
+ChContactMaterialCompositeNSC(ChContactMaterialCompositionStrategy* strategy,	108	rust/src/physics/material.rs Material::nsc + ContactCompliance::combine	missing	rust/src/physics/material.rs (unit tests) + rust/tests/compliance.rs + rust/tests/compliance.mjs — Default strategy only.
+ArchiveOut(ChArchiveOut& archive_out) override	113	missing	missing	missing — Not archived.
+ArchiveIn(ChArchiveIn& archive_in) override	116	missing	missing	missing — Not archived.

@@ -1,0 +1,32 @@
+name	line	rust	js	evidence
+class ChApi ChContactNSC : public ChContact	28	rust/src/joints/contact.rs append	setNsc	rust/tests/nsc.rs + rust/src/joints/contact.rs (unit tests) — Three or six rows per contact.
+ChContactNSC()	30	missing	missing	missing — Rows are built by append.
+ChContactNSC(ChContactContainer* contact_container,	32	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Rows from a Hit, the combined material and the bounce threshold.
+~ChContactNSC()	40	missing	missing	missing — No explicit destruction.
+Reset(ChContactable* obj_A,	43	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Rebuilt from scratch each step; no reuse of reaction cache or previous compliance terms.
+GetContactForce() const override	51	rust/src/physics/contact.rs ContactReport.force	contactReports force	rust/tests/custom_contacts.rs — World axes, impulse divided by step.
+GetFriction()	54	rust/src/joints/contact.rs append (return value [mu, rolling, spinning])	missing	rust/src/joints/contact.rs (unit tests) — Returned triple checked in coupled_load_combines_witness_moment_and_direct_torque. Not public.
+SetFriction(double mf)	57	missing	missing	missing — No per-contact friction override.
+GetConstraintNx()	60	missing	missing	missing — Rows are not exposed as objects.
+GetConstraintTu()	61	missing	missing	missing — Rows are not exposed as objects.
+GetConstraintTv()	62	missing	missing	missing — Rows are not exposed as objects.
+ContIntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L) override	66	missing	missing	missing — Multipliers internal to the step.
+ContIntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override	67	missing	missing	missing — No reaction cache write-back.
+ContIntLoadResidual_CqL(const unsigned int off_L,	68	missing	missing	missing — No state-space contact interface.
+ContIntLoadConstraint_C(const unsigned int off_L,	72	rust/src/joints/contact.rs append (target)	missing	rust/src/joints/contact.rs (unit tests) + rust/tests/nsc.rs — Bounce when e*v exceeds threshold and depth < rebound*dt (coupled path); compliance qc = depth/(h+alpha) capped by recovery speed; cohesive gap clamped to 0.
+ContIntToDescriptor(const unsigned int off_L,	77	missing	missing	missing — No descriptor round trip.
+ContIntFromDescriptor(const unsigned int off_L, ChVectorDynamic<>& L) override	80	missing	missing	missing — No descriptor round trip.
+InjectConstraints(ChSystemDescriptor& descriptor) override	81	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — N, U, V order.
+ConstraintsBiReset() override	82	missing	missing	missing — Rows rebuilt each step.
+ConstraintsBiLoad_C(double factor = 1., double recovery_clamp = 0.1, bool do_clamp = false) override	83	rust/src/joints/contact.rs append (target)	missing	rust/src/joints/contact.rs (unit tests) — Same rule with h = dt.
+ConstraintsFetch_react(double factor) override	84	rust/src/physics/contact.rs ContactReport.force	contactReports force	rust/tests/custom_contacts.rs — Multipliers times 1/dt.
+Nx;	88	rust/src/joints/contact.rs append (normal row)	missing	rust/src/joints/contact.rs (unit tests) — Unilateral row with cohesion lower bound.
+Tu;	89	rust/src/joints/contact.rs append (first tangent row)	missing	rust/src/joints/contact.rs (unit tests) — Tangent from ChContact plane in coupled solvers.
+Tv;	90	rust/src/joints/contact.rs append (second tangent row)	missing	rust/src/joints/contact.rs (unit tests) — Tangent from ChContact plane in coupled solvers.
+reactions_cache;	92	missing	missing	missing — No persistent reaction cache; warm start not taken from manifolds.
+react_force;	93	rust/src/physics/contact.rs ContactReport.force	contactReports force	rust/tests/custom_contacts.rs — World axes.
+compliance;	95	rust/src/physics/material.rs ContactCompliance.normal	setContactCompliance	rust/tests/compliance.rs + rust/tests/compliance.mjs — Combined per contact.
+complianceT;	96	rust/src/physics/material.rs ContactCompliance.tangential	setContactCompliance	rust/src/joints/contact.rs (unit tests) — Combined per contact.
+restitution;	97	rust/src/physics.rs Nsc.restitution (combined by Material::nsc)	setNsc({ restitution }), setMaterial	rust/tests/nsc.rs — Minimum of the surfaces.
+dampingf;	98	rust/src/physics/material.rs ContactCompliance.damping	setContactCompliance	rust/tests/compliance.rs + rust/tests/compliance.mjs — Minimum of the surfaces.
+min_rebounce_speed;	100	rust/src/physics.rs Nsc.bounce_threshold	setNsc({ bounceThreshold })	rust/tests/nsc.rs — slow_impact_stops_without_rebounding_below_threshold.

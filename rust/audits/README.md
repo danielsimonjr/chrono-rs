@@ -226,7 +226,18 @@ test evidence can still have an implementation.
 | [ChAssembly.h](ChAssembly.h.tsv) | 110 | 97 | 97 | 97 |
 | [ChBody.h](ChBody.h.tsv) | 19 | 0 | 0 | 0 |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 7 | 12 | 11 |
+| [ChContact.h](ChContact.h.tsv) | 28 | 16 | 17 | 16 |
+| [ChContactContainer.h](ChContactContainer.h.tsv) | 23 | 11 | 14 | 13 |
+| [ChContactContainerNSC.h](ChContactContainerNSC.h.tsv) | 32 | 17 | 24 | 19 |
+| [ChContactContainerSMC.h](ChContactContainerSMC.h.tsv) | 23 | 12 | 16 | 15 |
 | [ChContactForcePhysicalSMC.h](ChContactForcePhysicalSMC.h.tsv) | 5 | 0 | 0 | 0 |
+| [ChContactMaterial.h](ChContactMaterial.h.tsv) | 58 | 15 | 42 | 29 |
+| [ChContactMaterialNSC.h](ChContactMaterialNSC.h.tsv) | 42 | 6 | 23 | 8 |
+| [ChContactMaterialSMC.h](ChContactMaterialSMC.h.tsv) | 51 | 9 | 25 | 11 |
+| [ChContactNSC.h](ChContactNSC.h.tsv) | 31 | 13 | 22 | 13 |
+| [ChContactNSCrolling.h](ChContactNSCrolling.h.tsv) | 29 | 13 | 21 | 13 |
+| [ChContactSMC.h](ChContactSMC.h.tsv) | 22 | 10 | 13 | 11 |
+| [ChContactable.h](ChContactable.h.tsv) | 29 | 20 | 25 | 21 |
 | [ChHydraulicActuator.h](ChHydraulicActuator.h.tsv) | 12 | 0 | 0 | 0 |
 | [ChLink.h](ChLink.h.tsv) | 2 | 0 | 0 | 0 |
 | [ChLinkDistance.h](ChLinkDistance.h.tsv) | 37 | 2 | 2 | 2 |
@@ -700,7 +711,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14985 | 4602 | 5445 | 4909 |
+| **All reviewed declarations** | 15353 | 4744 | 5687 | 5078 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
