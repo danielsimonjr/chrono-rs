@@ -438,6 +438,7 @@ for (const path of [
     "src/chrono/geometry/ChAABB.h",
     "src/chrono/geometry/ChGeometry.h",
     "src/chrono/geometry/ChVolume.h",
+    "src/chrono/geometry/ChLineCam.h",
     "src/chrono/assets/ChVisualShapeLine.h",
     "src/chrono/assets/ChVisualShapePath.h",
     "src/chrono/physics/ChAssembly.h",

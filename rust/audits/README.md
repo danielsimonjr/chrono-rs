@@ -95,6 +95,7 @@ test evidence can still have an implementation.
 | [ChLineArc.h](ChLineArc.h.tsv) | 19 | 4 | 5 | 4 |
 | [ChLineBSpline.h](ChLineBSpline.h.tsv) | 21 | 3 | 5 | 3 |
 | [ChLineBezier.h](ChLineBezier.h.tsv) | 14 | 4 | 4 | 4 |
+| [ChLineCam.h](ChLineCam.h.tsv) | 87 | 28 | 28 | 28 |
 | [ChLineNurbs.h](ChLineNurbs.h.tsv) | 22 | 3 | 3 | 3 |
 | [ChLinePath.h](ChLinePath.h.tsv) | 26 | 4 | 9 | 4 |
 | [ChLinePoly.h](ChLinePoly.h.tsv) | 16 | 2 | 2 | 2 |
@@ -353,7 +354,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8432 | 2144 | 2372 | 2148 |
+| **All reviewed declarations** | 8519 | 2172 | 2400 | 2176 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
