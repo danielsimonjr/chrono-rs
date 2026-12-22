@@ -62,9 +62,7 @@ impl TrailerSpec {
                 .then(|| resolve(object, "Input File", parts))?
         };
         let chassis = ChassisSpec::from_json_with_parts(part("Chassis")?, parts)?;
-        if chassis.front.is_none() {
-            return None;
-        }
+        chassis.front.as_ref()?;
         let connector = ConnectorSpec::from_json(part("Connector")?)?;
         let axles = root
             .objects("Axles")?

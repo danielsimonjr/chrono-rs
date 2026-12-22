@@ -608,7 +608,7 @@ impl Drive {
             let limit = global_limit.unwrap_or(ANGULAR_RECOVERY_SPEED);
             let speed = if rate == 0. && half.abs() < SMALL_RESIDUAL {
                 // A held setpoint with a residual below SMALL_RESIDUAL uses the first-order terms of the sine and the
-                // cosine. They differ from the exact law by a third-order term of the residual (below 1e-14 rad per step).
+                // cosine. They differ from the exact law by a third-order term of the residual (6.7e-13 rad per step at the limit).
                 // With the exact law the Hendrickson PRIMAXX vehicle (steering input 1e-4, step 1e-4 s, drive torque
                 // 10 Nm) overshoots the target by 1.3e-14 rad in step 1 and its step 2 then fails inside the joint solver;
                 // the cause there is not isolated.
