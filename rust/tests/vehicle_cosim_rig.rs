@@ -213,7 +213,7 @@ fn dbp_output_uses_the_format_of_printf() {
         (f64::NEG_INFINITY, "-inf"),
         (f64::NAN, "nan"),
     ] {
-        assert_eq!(scientific(x, 7), text);
+        assert_eq!(chrono_rs::cxx_text::scientific_point(x, 7), text);
     }
     assert_eq!(rig().output_line(1.), None, "uninitialized rig");
 }

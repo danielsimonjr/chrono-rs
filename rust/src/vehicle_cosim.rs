@@ -30,7 +30,7 @@ pub mod run;
 pub mod scm_terrain;
 
 pub use dbp::{
-    imposed_speeds, rig_slip, scientific, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
+    imposed_speeds, rig_slip, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
     RampToConstant,
 };
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};

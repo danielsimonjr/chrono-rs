@@ -403,31 +403,10 @@ impl DbpRig {
         ];
         let mut line = String::new();
         for x in values {
-            line.push_str(&scientific(x, 7));
+            line.push_str(&crate::cxx_text::scientific_point(x, 7));
             line.push_str("  ");
         }
         line.push('\n');
         Some(line)
     }
-}
-
-/// `x` as C `printf("%.*e")` and `std::scientific` write it: `digits`
-/// decimals and an exponent of at least two digits (`1.0000000e-03`);
-/// `inf`, `-inf` and `nan` (`-nan` with the sign bit set, as glibc).
-pub fn scientific(x: f64, digits: usize) -> String {
-    if x.is_nan() {
-        return if x.is_sign_negative() { "-nan" } else { "nan" }.to_string();
-    }
-    if x.is_infinite() {
-        return if x < 0. { "-inf" } else { "inf" }.to_string();
-    }
-    let s = format!("{x:.digits$e}");
-    let Some((mantissa, exponent)) = s.split_once('e') else {
-        return s;
-    };
-    let (sign, magnitude) = match exponent.strip_prefix('-') {
-        Some(m) => ('-', m),
-        None => ('+', exponent),
-    };
-    format!("{mantissa}e{sign}{magnitude:0>2}")
 }
