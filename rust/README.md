@@ -2283,6 +2283,50 @@ contact witnesses and grain energy. For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
+### Granular simulation units
+
+`createDemUnits(source, options)` and `dem::units::SimulationUnits` derive
+the scaled units of the C++ granular solver: the mass, time and length of
+one simulation unit in user units, the step, radius, gravity and contact
+coefficients in those units, and the partition of the box into an even
+number of subdomains of about 3.5 diameters. `local(position)` returns the
+owner subdomain and the integer offset inside it, and the float position
+that C++ reads back. Zero gravity and positions outside the box are
+rejected. `compiledQuirks` takes the wall compliance of the material law
+from the Poisson ratio of the spheres, as the compiled base class does.
+The Hertz length unit takes a cube root of its own, within 0.6 ulp and
+with the same bits on every platform and in Wasm. The `cbrt` of a C library
+can differ from it in the last bit, so the units of such a build differ by
+a few ulp; integer positions and counts stay equal.
+`local(position).query` gives the coordinates that the C++ height queries
+compare. On a solver, `particleRange(axis)` and `countAtOrAbove(axis,
+value)` answer `GetMaxParticleZ` and `GetNumParticleAboveZ` along any axis,
+and `contactCount()` the touching grain pairs of the last step.
+
+### Granular solver on WebGPU
+
+The WebGPU backend of `createDem` and `chrono_gpu::dem::Dem` bin the grains
+in a hash grid each step, so the cost grows linearly with the grain count.
+A grain keeps one tangential spring per partner, up to twelve partners as
+in the C++ solver; a step in which a grain touches more fails and leaves
+the state unchanged. Fixed grains never separate, so at most 256 of them
+may share one cell, as the C++ solver bounds the spheres of one subdomain;
+with more, a step on the CPU fails with `Crowded` and the GPU refuses the
+scene. A box away from the world origin is simulated
+relative to its centre. A grain position is an integer cell of the hash grid
+and an f32 offset inside it, as the C++ solver keeps integer positions inside
+subdomains, so contacts between grains and with the box faces keep the
+resolution of one cell in boxes that reach up to 2²³ cells from the
+device origin. Curved boundaries,
+planes, spheres and meshes see an f32 position in the frame of the box
+centre. With
+multi-step friction both copies of the shear history must fit in 64 MiB,
+which by the row size allows about 116,000 grains without boundaries.
+Through WebAssembly one call moves at most 16 MiB (the shear history, a
+batch or a readback), so that the Wasm memory stays below 96 MiB: up to
+87,381 grains without boundaries, 58,254 with multi-step friction and
+13,797 with 64 planes. A larger scene is refused before anything is packed.
+
 ### Matrix diagnostics and settings
 
 `SystemDescriptor::diagnostic` produces Chrono-compatible text. In
@@ -6465,9 +6509,9 @@ Run `node shear.mjs > shear.csv` to compare both friction laws after a small hor
 - Set a particle's optional `angularVelocity` to a world-space XYZ vector in rad/s and read it with `grains.angularVelocity(id)`. The default is zero. In Rust use `Dem::set_friction` with `dem::Friction`, `set_angular_velocity` and `angular_velocity`.
 - Slip includes rotation at the midpoint of each pair or the projection of a center onto a wall. A single step uses slip times the step duration for tangential displacement, following the coefficient-based law in `ChDemHelpers.cuh`. The Hertz-scaled tangential spring and damper force is limited by the friction coefficient times the magnitude of the normal force, taken after adhesion for triangle meshes and before attraction otherwise. Both particles use solid-sphere inertia. The default `mode: "single"` discards spring displacement after each step.
 - Set `friction: { mode: "multi", coefficient: 0.35, stiffness: 5000, damping: 30 }` for persistent contact springs. This requires positive tangential stiffness. Each step adds the slip increment to the previous displacement, projects it onto the current contact plane and adjusts it if the Coulomb limit clips the force. Separation clears the spring when the solver next evaluates contacts. Changing the law with Rust's `Dem::set_friction` or `Dem::set_multi_step_friction` also clears all springs.
-- Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode reserves two dense history buffers to allow a failed batch to roll back. Together these use `32 * n * (n + 6 + p)` bytes for `n` particles and `p` additional boundaries, capped at 64 MiB (1,445 particles without extra boundaries) and subject to device limits. Use Wasm for larger history-dependent simulations.
+- Rust and Wasm store only active contacts. With positive friction, WebGPU multi-step mode keeps two copies of a bounded history, so that a failed batch can roll back. Together they use `32 * n * (18 + p)` bytes for `n` particles and `p` additional boundaries. `createDem` refuses a scene whose history, batch or readback is larger than 16 MiB before it requests a device: 58,254 particles pass without extra boundaries. Use Wasm for larger history-dependent simulations.
 - Await each batch of 1–4096 steps before starting the next. `snapshot()` copies XYZ positions followed by XYZ velocities per particle. The default Wasm solver uses double precision and a neighbor grid. `wallForces()` returns XYZ reactions in newtons for the lower and upper X, Y and Z walls in sequence.
-- For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader evaluates all pairs in single precision, with quadratic work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
+- For WebGPU add `backend: "webgpu"` and optionally a `device` to the options. Serve both `dem-gpu.mjs` and `dem-shader.mjs` beside the wrapper on HTTPS or localhost. Wasm validates inputs. The shader works in single precision and finds the contacts in a hash grid, with linear work. Both backends report reactions on all boundaries. Initialization fails if WebGPU is unavailable. Disposal leaves a caller-provided device intact.
 - Run `node rust/tests/webgpu.cjs dist` with Playwright and Chromium to compare the two backends on a particle bed, spinning pairs, sliding contacts, adhesive walls, planes, cylinders, cones, boundary spheres, prescribed meshes and fixed grains with all four integrators. The test enables software rendering.
 
 #### The same kernels in browsers and native programs

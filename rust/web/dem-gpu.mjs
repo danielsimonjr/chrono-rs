@@ -19,7 +19,7 @@ export async function gpuSolver(host, providedDevice) {
     }
     try {
         const { limits, queue } = device;
-        const binding = Math.max(layout.state, layout.walls, layout.history);
+        const binding = Math.max(layout.state, layout.walls, layout.history, layout.grid);
         if (binding > limits.maxStorageBufferBindingSize
             || Math.max(binding, layout.readback) > limits.maxBufferSize
             || layout.groups > limits.maxComputeWorkgroupsPerDimension) {
@@ -31,21 +31,42 @@ export async function gpuSolver(host, providedDevice) {
             layout: pipeline.getBindGroupLayout(0),
             entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })),
         });
-        const pipeline = await build("main");
-        const spherePipeline = layout.prefix > layout.spheres ? await build("updateSpheres") : null;
+        // The kernels of one step in their order, with their workgroups and the
+        // bindings that they use. The last one over the grains integrates. With
+        // boundary spheres, updateSpheres is the last of all.
+        const grains = layout.groups, boundaries = layout.walls > layout.samples;
+        const spheres = layout.prefix > layout.spheres, meshes = layout.triangles > layout.meshLoads;
+        const kernels = [
+            ["countCells", grains, [0, 5]],
+            ["scanCells", 1, [0, 5]],
+            ["fillCells", grains, [0, 5]],
+            ["addContacts", grains, [0, 1, 2, 3, 4, 5]],
+            boundaries && ["addBoundaries", grains, [0, 1, 2, 3, 4]],
+            spheres && ["addSpheres", grains, [0, 1, 2, 3, 4]],
+            meshes && ["addMeshes", grains, [0, 1, 2, 3, 4]],
+            spheres && ["updateSpheres", 1, [0, 2, 4]],
+        ].filter(Boolean);
+        const pipelines = await Promise.all(kernels.map(([entry]) => build(entry)));
         const usage = GPUBufferUsage, storage = usage.STORAGE | usage.COPY_DST | usage.COPY_SRC;
         const states = [0, 1].map(() => allocate(layout.state, storage));
         const parameters = allocate(layout.parameters, usage.UNIFORM | usage.COPY_DST);
         const walls = allocate(layout.walls, storage);
         const readback = allocate(layout.readback, usage.MAP_READ | usage.COPY_DST);
+        // A new buffer is zero, which is the state that addContacts leaves behind.
+        const grid = allocate(layout.grid, storage);
         // Only the committed copy matters before the first run.
         const histories = Array.from({ length: layout.histories }, () => allocate(layout.history, storage));
         for (const copy of histories) queue.writeBuffer(copy, 0, history);
         queue.writeBuffer(walls, layout.triangles, triangles);
-        const bindings = histories.map(copy => states.map((state, i) => bind(pipeline,
-            [[0, state], [1, states[1 - i]], [2, parameters], [3, copy], [4, walls]])));
-        // The shader takes only the number of grains from the state.
-        const sphereBindings = spherePipeline && bind(spherePipeline, [[0, states[0]], [2, parameters], [4, walls]]);
+        // Each bind group belongs to a history copy and to a parity of the step.
+        const passes = kernels.map(([, groups, used], k) => ({
+            pipeline: pipelines[k],
+            groups,
+            bindings: histories.map(copy => states.map((state, i) => {
+                const all = [state, states[1 - i], parameters, copy, walls, grid];
+                return bind(pipelines[k], used.map(binding => [binding, all[binding]]));
+            })),
+        }));
 
         let trial = 0;
         async function run(dt, steps) {
@@ -62,21 +83,17 @@ export async function gpuSolver(host, providedDevice) {
                 if (start === 0 && histories.length === 2) {
                     encoder.copyBufferToBuffer(histories[1 - trial], 0, histories[trial], 0, layout.history);
                 }
-                const pass = encoder.beginComputePass();
-                function updateSpheres() {
-                    if (!spherePipeline) return;
-                    pass.setPipeline(spherePipeline);
-                    pass.setBindGroup(0, sphereBindings);
-                    pass.dispatchWorkgroups(1);
+                const compute = encoder.beginComputePass();
+                function dispatch({ pipeline, groups, bindings }, step) {
+                    compute.setPipeline(pipeline);
+                    compute.setBindGroup(0, bindings[trial][step % 2]);
+                    compute.dispatchWorkgroups(groups);
                 }
-                if (start === 0) updateSpheres();
+                if (start === 0 && spheres) dispatch(passes.at(-1), 0);
                 for (let i = start; i < end; i++) {
-                    pass.setPipeline(pipeline);
-                    pass.setBindGroup(0, bindings[trial][i % 2]);
-                    pass.dispatchWorkgroups(layout.groups);
-                    updateSpheres();
+                    for (const pass of passes) dispatch(pass, i);
                 }
-                pass.end();
+                compute.end();
                 if (end === steps) {
                     const loads = layout.triangles - layout.meshLoads;
                     encoder.copyBufferToBuffer(states[steps % 2], 0, readback, 0, layout.state);

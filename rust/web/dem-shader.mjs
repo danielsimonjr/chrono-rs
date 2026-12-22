@@ -2,13 +2,26 @@
 export const shader = /* wgsl */ `
 // One invocation per sphere. Read the old state for every contact and write
 // only our own next state, so the force sum needs no floating-point atomics.
-// Bind exactly 80 bytes per particle. The two state buffers must be distinct.
+// Bind exactly 96 bytes per particle. The two state buffers must be distinct.
+//
+// Each step bins the grains in a hash grid (countCells, scanCells, fillCells)
+// before the contacts. A cell has an edge just above one diameter, so the 27
+// cells around a grain hold every partner. A grain sorts its partners by index
+// and evaluates them in that order, which makes the result independent of the
+// order of the atomic writes. The broadphase in ChDemSMC.cuh bins grains into
+// subdomains of about 3.5 diameters for the same purpose.
+// A grain position is an integer broadphase cell, counted from the device
+// origin, and the offset from the lower corner of that cell. The cell plays
+// the role of the integer subdomain positions of ChDemSMC.cuh: pair
+// separations and box gaps keep the resolution of one cell at any distance
+// from the device origin.
 struct Particle {
-    position: vec4<f32>, // w is nonzero after a failed step
+    position: vec4<f32>, // offset in its cell; w is nonzero after a failed step
     velocity: vec4<f32>, // w is nonzero for a fixed grain
     spin: vec4<f32>,
     acceleration: vec4<f32>, // w is the dispatch index within this batch
-    angularAcceleration: vec4<f32>,
+    angularAcceleration: vec4<f32>, // w is the number of touching grains
+    cell: vec4<f32>, // integer cell index, exact below 2^24
 }
 
 struct Boundary {
@@ -54,7 +67,13 @@ struct Parameters {
     meshCount: f32,
     faceCount: f32,
     meshRolling: f32,
+    cell: f32, // edge of a broadphase cell: a power of two above one diameter
     meshes: array<Mesh, 64>,
+    // The corners of the box as cell indices and offsets.
+    lowerCell: vec4<f32>,
+    lowerOffset: vec4<f32>,
+    upperCell: vec4<f32>,
+    upperOffset: vec4<f32>,
 }
 
 @group(0) @binding(0) var<storage, read> particles: array<Particle>;
@@ -64,10 +83,150 @@ struct Parameters {
 // Ordinary wall rows, sphere states, sphere contributions, mesh contributions,
 // local triangles, then origins and clips by dispatch. All indices count vec4s.
 @group(0) @binding(4) var<storage, read_write> wallData: array<vec4<f32>>;
+// Hash table of T cells: the counts, T + 1 bucket starts, then the grains
+// sorted by cell. T is a power of two.
+@group(0) @binding(5) var<storage, read_write> grid: array<atomic<u32>>;
+
+// MAX_SPHERES_TOUCHED_BY_SPHERE in ChDemDefines.h. Each grain keeps one shear
+// slot per partner, with the partner index plus one in w.
+const PAIR_SLOTS = 12u;
+
+fn tableSize() -> u32 {
+    return (arrayLength(&grid) - 1u - arrayLength(&particles)) / 2u;
+}
+
+fn cellOf(k: u32) -> vec3<i32> {
+    return vec3<i32>(particles[k].cell.xyz);
+}
+
+// From grain j to the grain at cell home and offset. The cells of touching
+// grains differ by at most one, so the product and both differences are exact
+// or round once at the scale of a cell.
+fn separationTo(j: u32, home: vec3<f32>, offset: vec3<f32>) -> vec3<f32> {
+    return (home - particles[j].cell.xyz) * params.cell + (offset - particles[j].position.xyz);
+}
+
+fn bucket(cell: vec3<i32>) -> u32 {
+    let c = bitcast<vec3<u32>>(cell);
+    return ((c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u)) & (tableSize() - 1u);
+}
+
+@compute @workgroup_size(64)
+fn countCells(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < arrayLength(&particles)) {
+        atomicAdd(&grid[bucket(cellOf(id.x))], 1u);
+    }
+}
+
+var<workgroup> partial: array<u32, 256>;
+
+// Exclusive prefix sums of the counts into the bucket starts. The counts are
+// reset to zero for the ranks of fillCells.
+@compute @workgroup_size(256)
+fn scanCells(@builtin(local_invocation_index) t: u32) {
+    let table = tableSize();
+    let share = (table + 255u) / 256u;
+    let begin = min(t * share, table);
+    let end = min(begin + share, table);
+    var sum = 0u;
+    for (var k = begin; k < end; k++) {
+        sum += atomicLoad(&grid[k]);
+    }
+    partial[t] = sum;
+    workgroupBarrier();
+    if (t == 0u) {
+        var running = 0u;
+        for (var k = 0u; k < 256u; k++) {
+            let value = partial[k];
+            partial[k] = running;
+            running += value;
+        }
+    }
+    workgroupBarrier();
+    var running = partial[t];
+    for (var k = begin; k < end; k++) {
+        atomicStore(&grid[table + k], running);
+        running += atomicLoad(&grid[k]);
+        atomicStore(&grid[k], 0u);
+    }
+    if (t == 255u) {
+        atomicStore(&grid[2u * table], running);
+    }
+}
+
+@compute @workgroup_size(64)
+fn fillCells(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= arrayLength(&particles)) {
+        return;
+    }
+    let table = tableSize();
+    let b = bucket(cellOf(i));
+    let rank = atomicAdd(&grid[b], 1u);
+    atomicStore(&grid[2u * table + 1u + atomicLoad(&grid[table + b]) + rank], i);
+}
+
+fn boundaryCount() -> u32 {
+    return u32(params.planeCount + params.cylinderCount + params.coneCount);
+}
+
+// The box faces and the boundaries that give one reaction for each grain.
+fn wallCount() -> u32 {
+    return 6u + boundaryCount();
+}
+
+// The first shear slot of a grain: the partners, then the walls, spheres and
+// meshes.
+fn firstSlot(i: u32) -> u32 {
+    return i * (PAIR_SLOTS + wallCount() + u32(params.sphereCount + params.meshCount));
+}
+
+// The parts of wallData after the reactions of the walls.
+fn sphereStates() -> u32 {
+    return arrayLength(&particles) * wallCount();
+}
+
+fn sphereLoads() -> u32 {
+    return sphereStates() + 5u * u32(params.sphereCount);
+}
+
+fn meshLoads() -> u32 {
+    return sphereLoads() + 2u * arrayLength(&particles) * u32(params.sphereCount);
+}
+
+fn triangles() -> u32 {
+    return meshLoads() + 2u * arrayLength(&particles) * u32(params.meshCount);
+}
+
+fn samples() -> u32 {
+    return triangles() + 3u * u32(params.faceCount);
+}
+
+// The position in the device frame, for the curved boundaries and meshes. The
+// edge is a power of two, so the product is exact and the sum rounds once.
+fn devicePosition(i: u32) -> vec3<f32> {
+    return particles[i].cell.xyz * params.cell + particles[i].position.xyz;
+}
 
 fn clearContact(slot: u32) {
     if (params.friction.w > 0.0) {
         displacements[slot] = vec4<f32>(0.0);
+    }
+}
+
+fn loadShear(slot: u32) -> vec3<f32> {
+    if (params.friction.w > 0.0) {
+        return displacements[slot].xyz;
+    }
+    return vec3<f32>(0.0);
+}
+
+// Keep the spring of an active contact, and clear it on separation.
+fn storeShear(slot: u32, hit: Contact) {
+    if (hit.stored) {
+        displacements[slot] = vec4<f32>(hit.shear, 0.0);
+    } else if (!hit.touching) {
+        clearContact(slot);
     }
 }
 
@@ -77,11 +236,20 @@ fn finite(v: vec3<f32>) -> bool {
     return all((bitcast<vec3<u32>>(v) & exponent) != exponent);
 }
 
-fn reject(i: u32) {
-    // The host checks position.w before committing any particle state.
+// The host checks position.w before committing any particle state: 1 for an
+// invalid value, 2 for a grain with too many partners. Later steps keep it.
+fn fail(i: u32, code: f32) {
     var failed: Particle;
-    failed.position.w = 1.0;
+    failed.position.w = code;
     outputParticles[i] = failed;
+}
+
+fn reject(i: u32) {
+    fail(i, 1.0);
+}
+
+fn rejectCrowded(i: u32) {
+    fail(i, 2.0);
 }
 
 struct Contact {
@@ -89,6 +257,10 @@ struct Contact {
     torque: vec3<f32>,
     reactionTorque: vec3<f32>,
     invalid: bool,
+    // The new spring of multi-step friction, when stored is true.
+    shear: vec3<f32>,
+    stored: bool,
+    touching: bool,
 }
 
 struct Law {
@@ -103,12 +275,12 @@ struct Law {
 fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
            effectiveMass: f32, armLength: f32, slidingSpin: vec3<f32>, relativeSpin: vec3<f32>,
            surfaceRotation: vec3<f32>, rolling: f32, material: vec4<f32>, attraction: f32,
-           slot: u32, law: Law) -> Contact {
+           previous: vec3<f32>, law: Law) -> Contact {
     var result: Contact;
     if (overlap <= 0.0) {
-        clearContact(slot);
         return result;
     }
+    result.touching = true;
     // Only translation changes the gap. Projecting a spinning plane's surface
     // velocity here would leak float32 cancellation error into normal damping.
     let speed = dot(relativeVelocity, normal);
@@ -159,7 +331,7 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
         if (params.friction.w > 0.0) {
             // ChDemHelpers.cuh: transport the spring to the new tangent plane,
             // retaining static shear even when the current slip is zero.
-            var d = displacements[slot].xyz + slip * params.dt;
+            var d = previous + slip * params.dt;
             d -= normal * dot(normal, d);
             let drag = damping * slip;
             tangent = -scale * (kt * d + drag);
@@ -176,7 +348,8 @@ fn contact(normal: vec3<f32>, overlap: f32, relativeVelocity: vec3<f32>,
                 result.invalid = true;
                 return result;
             }
-            displacements[slot] = vec4<f32>(d, 0.0);
+            result.shear = d;
+            result.stored = true;
         } else if (slipSpeed > 0.0) {
             let gain = scale * (kt * params.dt + damping);
             tangent = -slip * min(gain, limit / slipSpeed);
@@ -267,6 +440,7 @@ fn meshContact(mesh: Mesh, triangles: u32, slot: u32,
     let first = triangles + 3u * u32(mesh.position.w);
     let end = first + 3u * u32(mesh.velocity.w);
     var activeContact = false;
+    var shear = loadShear(slot);
     // Every touching triangle contributes, including both sides of a seam.
     // One grain/mesh history slot advances in the original face order.
     for (var k = first; k < end; k += 3u) {
@@ -312,10 +486,13 @@ fn meshContact(mesh: Mesh, triangles: u32, slot: u32,
         }
         let hit = contact(normal, overlap, relative, mesh.spin.w, radius - 0.5 * overlap,
                           spin, mesh.spin.xyz - spin, vec3<f32>(0.0), params.meshRolling,
-                          params.wallMaterial, params.attraction.y, slot, law);
+                          params.wallMaterial, params.attraction.y, shear, law);
         if (hit.invalid) {
             result.invalid = true;
             return result;
+        }
+        if (hit.stored) {
+            shear = hit.shear;
         }
         activeContact = true;
         result.force += hit.force;
@@ -324,6 +501,8 @@ fn meshContact(mesh: Mesh, triangles: u32, slot: u32,
     }
     if (!activeContact) {
         clearContact(slot);
+    } else if (params.friction.w > 0.0) {
+        displacements[slot] = vec4<f32>(shear, 0.0);
     }
     return result;
 }
@@ -339,10 +518,8 @@ fn updateSpheres(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let count = arrayLength(&particles);
-    let prescribed = u32(params.planeCount + params.cylinderCount + params.coneCount);
-    let spec = params.boundaries[prescribed + j];
-    let states = count * (6u + prescribed);
-    let base = states + 5u * j;
+    let spec = params.boundaries[boundaryCount() + j];
+    let base = sphereStates() + 5u * j;
     if (wallData[base].w != 0.0) {
         return; // A failure flag survives all remaining dispatches.
     }
@@ -353,11 +530,10 @@ fn updateSpheres(@builtin(global_invocation_id) id: vec3<u32>) {
     var torque = wallData[base + 4u].xyz;
     let completed = wallData[base + 1u].w;
     if (completed > 0.0) {
-        let contributions = states + 5u * spheres;
         force = vec3<f32>(0.0);
         torque = vec3<f32>(0.0);
         for (var i = 0u; i < count; i++) {
-            let slot = contributions + 2u * (i * spheres + j);
+            let slot = sphereLoads() + 2u * (i * spheres + j);
             force += wallData[slot].xyz;
             torque += wallData[slot + 1u].xyz;
         }
@@ -379,114 +555,231 @@ fn updateSpheres(@builtin(global_invocation_id) id: vec3<u32>) {
     wallData[base + 4u] = vec4<f32>(torque, 0.0);
 }
 
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let i = id.x;
-    let count = arrayLength(&particles);
-    if (i >= count) {
+// One step evaluates each grain in short passes. addContacts finds the partners
+// and adds their contacts and those with the box faces. addBoundaries,
+// addSpheres and addMeshes follow for the parts that the scene has. The last
+// pass of the scene integrates.
+// The time of a shader compiler grows much faster than the size of a kernel,
+// and each call of contact is a full copy of its code, so a pass calls contact
+// at one place only. A single kernel with all of these loops also does not end
+// on Direct3D WARP, although its bytecode is correct on other adapters.
+//
+// Between the passes the next state of a grain holds its partial results:
+// - position.w: the failure code. The later passes skip a failed grain.
+// - acceleration: the sum of the forces.
+// - angularAcceleration: the sum of the torques. w is the number of partners.
+// Each pass continues the sums of the pass before it, so the additions have
+// one order: partners, box faces, boundaries, spheres, meshes.
+fn skips(i: u32) -> bool {
+    return i >= arrayLength(&particles) || outputParticles[i].position.w != 0.0;
+}
+
+// Integrate, or keep the sums when more parts of the scene follow.
+fn finish(i: u32, force: vec3<f32>, torque: vec3<f32>, found: f32, following: f32) {
+    if (following == 0.0) {
+        advance(i, force, torque, found);
         return;
     }
+    // An earlier batch can leave a failure code in this buffer.
+    outputParticles[i].position.w = 0.0;
+    outputParticles[i].acceleration = vec4<f32>(force, 0.0);
+    outputParticles[i].angularAcceleration = vec4<f32>(torque, found);
+}
 
-    let x = particles[i].position.xyz;
+// Check the grain, then add the contacts with the grains that touch it, in
+// increasing index order, and with the box faces.
+@compute @workgroup_size(64)
+fn addContacts(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (i >= arrayLength(&particles)) {
+        return;
+    }
+    // fillCells left the size of each bucket in its count. Only this pass uses
+    // the grid between fillCells and the next countCells, and it reads only
+    // the starts.
+    let own = cellOf(i);
+    atomicStore(&grid[bucket(own)], 0u);
+    if (particles[i].position.w != 0.0) {
+        fail(i, particles[i].position.w);
+        return;
+    }
+    let offset = particles[i].position.xyz;
+    let home = particles[i].cell.xyz;
     let v = particles[i].velocity.xyz;
     let spin = particles[i].spin.xyz;
-    let isFixed = particles[i].velocity.w != 0.0;
     let diameter = 2.0 * params.radius;
     let span = params.upper - params.lower;
     let positive = vec3<f32>(diameter, params.mass, params.stiffness);
-    if (!finite(x) || !finite(v) || !finite(spin) || particles[i].position.w != 0.0 ||
-        !finite(positive) || any(positive <= vec3<f32>(0.0)) ||
-        !finite(vec3<f32>(params.damping, params.dt, 0.0)) ||
+    if (!finite(devicePosition(i)) || !finite(offset) || !finite(home) ||
+        !finite(v) || !finite(spin) || !finite(positive) ||
+        any(positive <= vec3<f32>(0.0)) || !finite(vec3<f32>(params.damping, params.dt, 0.0)) ||
         params.damping < 0.0 || params.dt <= 0.0 || !finite(params.gravity) ||
         !finite(span) || any(span < vec3<f32>(diameter))) {
         reject(i);
         return;
     }
-    // Each invocation exclusively owns its ordered contacts in this row.
+    let isFixed = particles[i].velocity.w != 0.0;
+    // Two neighbor cells can share a bucket, so an index already in the list
+    // is skipped.
+    var partners: array<u32, 12>;
+    var found = 0u;
+    let table = tableSize();
+    for (var c = 0; c < 27; c++) {
+        let b = bucket(own + vec3<i32>(c % 3, c / 3 % 3, c / 9) - 1);
+        let end = atomicLoad(&grid[table + b + 1u]);
+        for (var e = atomicLoad(&grid[table + b]); e < end; e++) {
+            let j = atomicLoad(&grid[2u * table + 1u + e]);
+            // A grain that failed earlier in the batch holds a zero
+            // state and its failure code, not a position.
+            if (j == i || particles[j].position.w != 0.0 ||
+                (isFixed && particles[j].velocity.w != 0.0) ||
+                length(separationTo(j, home, offset)) >= diameter) {
+                continue;
+            }
+            var at = found;
+            var known = false;
+            for (var k = 0u; k < found; k++) {
+                if (partners[k] == j) {
+                    known = true;
+                }
+                if (partners[k] > j && at == found) {
+                    at = k;
+                }
+            }
+            if (known) {
+                continue;
+            }
+            if (found == PAIR_SLOTS) {
+                rejectCrowded(i);
+                return;
+            }
+            for (var k = found; k > at; k--) {
+                partners[k] = partners[k - 1u];
+            }
+            partners[at] = j;
+            found++;
+        }
+    }
+    let row = firstSlot(i);
+    // The springs of the previous step, matched by partner index.
+    var springs: array<vec4<f32>, 12>;
+    if (params.friction.w > 0.0) {
+        for (var k = 0u; k < PAIR_SLOTS; k++) {
+            springs[k] = displacements[row + k];
+        }
+    }
+    let walls = row + PAIR_SLOTS;
+    let reactions = i * wallCount();
+    var force = vec3<f32>(0.0);
+    var torque = vec3<f32>(0.0);
+    // The partners, then the lower and the upper face along each axis, in the
+    // order of the CPU.
+    for (var k = 0u; k < found + 6u; k++) {
+        let paired = k < found;
+        let side = k - found;
+        var j = 0u;
+        var normal: vec3<f32>;
+        var overlap: f32;
+        var armLength: f32;
+        var mass = params.mass;
+        var relative = v;
+        var slidingSpin = spin;
+        var relativeSpin = -spin;
+        var rolling = params.wallRolling;
+        var material = params.wallMaterial;
+        var attraction = params.attraction.y;
+        var previous = vec3<f32>(0.0);
+        if (paired) {
+            j = partners[k];
+            if (params.friction.w > 0.0) {
+                for (var m = 0u; m < PAIR_SLOTS; m++) {
+                    if (springs[m].w == f32(j + 1u)) {
+                        previous = springs[m].xyz;
+                    }
+                }
+            }
+            let separation = separationTo(j, home, offset);
+            let distanceToCenter = length(separation);
+            // Coincident centers still receive equal and opposite impulses.
+            normal = vec3<f32>(select(1.0, -1.0, i < j), 0.0, 0.0);
+            if (distanceToCenter > 0.0) {
+                normal = separation / distanceToCenter;
+            }
+            overlap = diameter - distanceToCenter;
+            armLength = 0.5 * distanceToCenter;
+            mass = 0.5 * params.mass;
+            relative = v - particles[j].velocity.xyz;
+            // Opposite contact arms make the spins add for sliding.
+            let otherSpin = particles[j].spin.xyz;
+            slidingSpin = spin + otherSpin;
+            relativeSpin = otherSpin - spin;
+            rolling = params.pairRolling;
+            material = params.pairMaterial;
+            attraction = params.attraction.x;
+        } else {
+            // Both gaps are exact near their face. The Direct3D compiler FXC
+            // rejects a write to inward[axis].
+            let axis = side / 2u;
+            let upper = side % 2u == 1u;
+            let inward = vec3<f32>(vec3<u32>(axis) == vec3<u32>(0u, 1u, 2u));
+            let low = (home - params.lowerCell.xyz) * params.cell + offset - params.lowerOffset.xyz;
+            let high = (params.upperCell.xyz - home) * params.cell + params.upperOffset.xyz - offset;
+            armLength = select(low, high, upper)[axis];
+            normal = select(inward, -inward, upper);
+            overlap = params.radius - armLength;
+            previous = loadShear(walls + side);
+        }
+        let hit = contact(normal, overlap, relative, mass, armLength, slidingSpin, relativeSpin,
+                          vec3<f32>(0.0), rolling, material, attraction, previous,
+                          Law(1.0, false, params.radius, 0.0, false));
+        if (hit.invalid) {
+            reject(i);
+            return;
+        }
+        if (!paired) {
+            storeShear(walls + side, hit);
+            // Every step writes each reaction, including zero without a
+            // contact. It is opposite the force on the grain.
+            wallData[reactions + side] = vec4<f32>(-hit.force, 0.0);
+        } else if (params.friction.w > 0.0) {
+            displacements[row + k] = vec4<f32>(hit.shear, f32(j + 1u));
+        }
+        force += hit.force;
+        torque += hit.torque;
+    }
+    for (var k = found; k < PAIR_SLOTS; k++) {
+        clearContact(row + k);
+    }
+    finish(i, force, torque, f32(found), f32(boundaryCount()) + params.sphereCount + params.meshCount);
+}
+
+// The planes, then the cylinders and the cones.
+@compute @workgroup_size(64)
+fn addBoundaries(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (skips(i)) {
+        return;
+    }
+    let x = devicePosition(i);
+    let v = particles[i].velocity.xyz;
+    let spin = particles[i].spin.xyz;
     let planeCount = u32(params.planeCount);
     let cylinderEnd = planeCount + u32(params.cylinderCount);
     let coneCount = u32(params.coneCount);
-    let boundaryCount = cylinderEnd + coneCount;
-    let sphereCount = u32(params.sphereCount);
-    let wallCount = 6u + boundaryCount;
-    let meshCount = u32(params.meshCount);
-    let row = i * (count + wallCount + sphereCount + meshCount);
-    let reactionRow = i * wallCount;
-    let batchStep = particles[i].acceleration.w;
-    let nextStep = select(0.0, batchStep + 1.0, boundaryCount > 0u);
-    let standard = Law(1.0, false, params.radius, 0.0, false);
-    var force = vec3<f32>(0.0);
-    var torque = vec3<f32>(0.0);
-    for (var j = 0u; j < count; j++) {
-        if (j == i || (isFixed && particles[j].velocity.w != 0.0)) {
-            continue;
-        }
-        let separation = x - particles[j].position.xyz;
-        let distanceToCenter = length(separation);
-        if (distanceToCenter >= diameter) {
-            clearContact(row + j);
-            continue;
-        }
-        // Coincident centers still receive equal and opposite impulses.
-        var normal = vec3<f32>(select(1.0, -1.0, i < j), 0.0, 0.0);
-        if (distanceToCenter > 0.0) {
-            normal = separation / distanceToCenter;
-        }
-        // Opposite contact arms make the spins add for sliding.
-        let otherSpin = particles[j].spin.xyz;
-        let pair = contact(normal, diameter - distanceToCenter,
-                           v - particles[j].velocity.xyz, 0.5 * params.mass,
-                           0.5 * distanceToCenter, spin + otherSpin, otherSpin - spin,
-                           vec3<f32>(0.0), params.pairRolling, params.pairMaterial, params.attraction.x, row + j, standard);
-        if (pair.invalid) {
-            reject(i);
-            return;
-        }
-        force += pair.force;
-        torque += pair.torque;
-    }
-
-    // Lower then upper wall along each axis, in the CPU accumulation order.
-    for (var axis = 0u; axis < 3u; axis++) {
-        // The Direct3D compiler FXC rejects a write to inward[axis].
-        let inward = vec3<f32>(vec3<u32>(axis) == vec3<u32>(0u, 1u, 2u));
-        let lowGap = x[axis] - params.lower[axis];
-        let highGap = params.upper[axis] - x[axis];
-        let wall = row + count + axis * 2u;
-        let low = contact(inward, params.radius - lowGap, v, params.mass, lowGap,
-                          spin, -spin, vec3<f32>(0.0),
-                          params.wallRolling, params.wallMaterial, params.attraction.y, wall, standard);
-        let high = contact(-inward, params.radius - highGap, v, params.mass, highGap,
-                           spin, -spin, vec3<f32>(0.0),
-                           params.wallRolling, params.wallMaterial, params.attraction.y, wall + 1u, standard);
-        if (low.invalid || high.invalid) {
-            reject(i);
-            return;
-        }
-        // Every dispatch overwrites all six slots, including zero loads for
-        // inactive walls. The reaction is opposite the force on the particle.
-        let side = reactionRow + 2u * axis;
-        wallData[side] = vec4<f32>(-low.force, 0.0);
-        wallData[side + 1u] = vec4<f32>(-high.force, 0.0);
-        force += low.force;
-        force += high.force;
-        torque += low.torque;
-        torque += high.torque;
-    }
-
+    let boundaries = boundaryCount();
     // Origins and cone clip heights are sampled before each translation.
-    let sphereStates = count * wallCount;
-    let contributions = sphereStates + 5u * sphereCount;
-    let meshResults = contributions + 2u * count * sphereCount;
-    let triangles = meshResults + 2u * count * meshCount;
-    let origins = triangles + 3u * u32(params.faceCount) + u32(batchStep) * (boundaryCount + coneCount);
-    for (var side = 6u; side < wallCount; side++) {
-        let index = side - 6u;
+    let origins = samples() + u32(particles[i].acceleration.w) * (boundaries + coneCount);
+    let row = firstSlot(i) + PAIR_SLOTS + 6u;
+    let reactions = i * wallCount() + 6u;
+    var force = outputParticles[i].acceleration.xyz;
+    var torque = outputParticles[i].angularAcceleration.xyz;
+    let found = outputParticles[i].angularAcceleration.w;
+    for (var index = 0u; index < boundaries; index++) {
         let boundary = params.boundaries[index];
         let shape = boundary.shape;
         let origin = origins + index;
-        let slot = row + count + side;
-        wallData[reactionRow + side] = vec4<f32>(0.0);
+        let slot = row + index;
+        wallData[reactions + index] = vec4<f32>(0.0);
         if (index >= cylinderEnd) {
             let clip = wallData[origin + coneCount].xy;
             if (x.z <= clip.x || x.z >= clip.y) {
@@ -502,7 +795,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         var normal: vec3<f32>;
         var gap: f32;
         var armLength: f32;
-        var law = standard;
+        var law = Law(1.0, false, params.radius, 0.0, false);
         var radial = vec3<f32>(1.0, 0.0, 0.0);
         if (index < planeCount) {
             normal = shape.xyz;
@@ -545,10 +838,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             reject(i);
             return;
         }
-        if (gap >= params.radius) {
-            clearContact(slot);
-            continue;
-        }
         let relative = v - boundary.velocity.xyz;
         var relativeSpin = -spin;
         var surfaceRotation = vec3<f32>(0.0);
@@ -560,36 +849,57 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         } else if (index < planeCount && params.friction.x > 0.0 && shape.w != 0.0) {
             surfaceRotation = shape.w * cross(normal, offset);
         }
+        if (gap >= params.radius) {
+            clearContact(slot);
+            continue;
+        }
         if (!finite(relative) || !finite(surfaceRotation)) {
             reject(i);
             return;
         }
         let hit = contact(normal, params.radius - gap, relative, params.mass, armLength,
                           spin, relativeSpin, surfaceRotation,
-                          params.wallRolling, params.wallMaterial, params.attraction.y, slot, law);
+                          params.wallRolling, params.wallMaterial, params.attraction.y, loadShear(slot), law);
         if (hit.invalid) {
             reject(i);
             return;
         }
-        wallData[reactionRow + side] = vec4<f32>(-hit.force, 0.0);
+        storeShear(slot, hit);
+        wallData[reactions + index] = vec4<f32>(-hit.force, 0.0);
         force += hit.force;
         torque += hit.torque;
     }
+    finish(i, force, torque, found, params.sphereCount + params.meshCount);
+}
 
-    // Sphere boundaries interact with grains only. The two contact arms
-    // partition the center distance in proportion to the respective radii.
-    for (var j = 0u; j < sphereCount; j++) {
-        let base = sphereStates + 5u * j;
-        let contribution = contributions + 2u * (i * sphereCount + j);
-        let slot = row + count + wallCount + j;
-        let spec = params.boundaries[boundaryCount + j];
+// Sphere boundaries interact with grains only. The two contact arms
+// partition the center distance in proportion to the respective radii.
+@compute @workgroup_size(64)
+fn addSpheres(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (skips(i)) {
+        return;
+    }
+    let x = devicePosition(i);
+    let v = particles[i].velocity.xyz;
+    let spin = particles[i].spin.xyz;
+    let spheres = u32(params.sphereCount);
+    let row = firstSlot(i) + PAIR_SLOTS + wallCount();
+    var force = outputParticles[i].acceleration.xyz;
+    var torque = outputParticles[i].angularAcceleration.xyz;
+    let found = outputParticles[i].angularAcceleration.w;
+    for (var j = 0u; j < spheres; j++) {
+        let base = sphereStates() + 5u * j;
+        let contribution = sphereLoads() + 2u * (i * spheres + j);
+        let slot = row + j;
+        let spec = params.boundaries[boundaryCount() + j];
         let radiusSum = params.radius + spec.shape.x;
         let delta = x - wallData[base].xyz;
         if (wallData[base].w != 0.0 || !finite(delta)) {
             reject(i);
             return;
         }
-        let extent = max(abs(delta.x), max(abs(delta.y), abs(delta.z)));
+        let extent = maxAbs(delta);
         var normal = vec3<f32>(1.0, 0.0, 0.0);
         var separation = 0.0;
         if (extent > 0.0) {
@@ -612,21 +922,36 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let law = Law(spec.shape.z, false, 0.5 * radiusSum, otherArm, false);
         let hit = contact(normal, radiusSum - separation, relative, spec.velocity.x, arm,
                           spin, otherSpin - spin, surfaceRotation, params.wallRolling,
-                          params.wallMaterial, params.attraction.y, slot, law);
+                          params.wallMaterial, params.attraction.y, loadShear(slot), law);
         if (hit.invalid || !finite(hit.force) || !finite(hit.reactionTorque)) {
             reject(i);
             return;
         }
+        storeShear(slot, hit);
         wallData[contribution] = vec4<f32>(-hit.force, 0.0);
         wallData[contribution + 1u] = vec4<f32>(hit.reactionTorque, 0.0);
         force += hit.force;
         torque += hit.torque;
     }
+    finish(i, force, torque, found, params.meshCount);
+}
 
-    for (var j = 0u; j < meshCount; j++) {
-        let contribution = meshResults + 2u * (i * meshCount + j);
-        let slot = row + count + wallCount + sphereCount + j;
-        let hit = meshContact(params.meshes[j], triangles, slot, x, v, spin);
+@compute @workgroup_size(64)
+fn addMeshes(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x;
+    if (skips(i)) {
+        return;
+    }
+    let x = devicePosition(i);
+    let meshes = u32(params.meshCount);
+    let row = firstSlot(i) + PAIR_SLOTS + wallCount() + u32(params.sphereCount);
+    var force = outputParticles[i].acceleration.xyz;
+    var torque = outputParticles[i].angularAcceleration.xyz;
+    let found = outputParticles[i].angularAcceleration.w;
+    for (var j = 0u; j < meshes; j++) {
+        let contribution = meshLoads() + 2u * (i * meshes + j);
+        let hit = meshContact(params.meshes[j], triangles(), row + j, x,
+                              particles[i].velocity.xyz, particles[i].spin.xyz);
         if (hit.invalid || !finite(hit.reactionTorque)) {
             reject(i);
             return;
@@ -636,18 +961,27 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         force += hit.force;
         torque += hit.torque;
     }
+    finish(i, force, torque, found, 0.0);
+}
 
+fn advance(i: u32, force: vec3<f32>, torque: vec3<f32>, found: f32) {
     if (!finite(force) || !finite(torque)) {
         reject(i);
         return;
     }
-    if (isFixed) {
+    let nextStep = select(0.0, particles[i].acceleration.w + 1.0, boundaryCount() > 0u);
+    if (particles[i].velocity.w != 0.0) {
         // Prescribed velocities and spins still drive slip at all contacts.
         var pinned = particles[i];
         pinned.acceleration.w = nextStep;
+        pinned.angularAcceleration.w = found;
         outputParticles[i] = pinned;
         return;
     }
+    let offset = particles[i].position.xyz;
+    let home = particles[i].cell.xyz;
+    let v = particles[i].velocity.xyz;
+    let spin = particles[i].spin.xyz;
     let acceleration = params.gravity + force / params.mass;
     var angularAcceleration = vec3<f32>(0.0);
     if (any(torque != vec3<f32>(0.0))) {
@@ -678,14 +1012,19 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let beta = 28.0 / 27.0;
         transport = v + params.dt * (beta * acceleration + (0.5 - beta) * particles[i].acceleration.xyz);
     }
-    let nextPosition = x + params.dt * transport;
-    if (!finite(acceleration) || !finite(angularAcceleration) ||
-        !finite(nextVelocity) || !finite(nextPosition) || !finite(nextSpin)) {
+    // Move the offset, then carry whole cells into the cell index.
+    let moved = offset + params.dt * transport;
+    let carry = floor(moved / params.cell);
+    let nextCell = home + carry;
+    let nextOffset = moved - carry * params.cell;
+    if (!finite(acceleration) || !finite(angularAcceleration) || !finite(nextVelocity) ||
+        !finite(moved) || !finite(nextOffset) || !finite(nextSpin) ||
+        any(abs(nextCell) >= vec3<f32>(16777216.0))) {
         reject(i);
         return;
     }
-    outputParticles[i] = Particle(vec4<f32>(nextPosition, 0.0), vec4<f32>(nextVelocity, 0.0),
+    outputParticles[i] = Particle(vec4<f32>(nextOffset, 0.0), vec4<f32>(nextVelocity, 0.0),
                                   vec4<f32>(nextSpin, 0.0), vec4<f32>(acceleration, nextStep),
-                                  vec4<f32>(angularAcceleration, 0.0));
+                                  vec4<f32>(angularAcceleration, found), vec4<f32>(nextCell, 0.0));
 }
 `;
