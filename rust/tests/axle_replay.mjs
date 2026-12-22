@@ -7,7 +7,8 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const [ASSEMBLY, POSITION, VELOCITY, FORCE, DT] = [1e-9, 1e-6, 1e-3, 0.1, 1e-3];
+const [ASSEMBLY, DT] = [1e-9, 1e-3];
+const bounds = { position: 1e-6, velocity: 1e-3, force: 0.1 };
 const LOADS = [0, 2000, -1000, 3500];
 
 const families = {
@@ -38,6 +39,7 @@ const families = {
     multilink: [null, null, "variant:univ-unit"],
     three: ["generic/suspension/ThreeLinkIRS.json", "hmmwv/suspension/HMMWV_ThreeLinkIRS.json", "Polaris/Polaris_Rear_TrailingArm.json"],
     semi: ["generic/suspension/SemiTrailingArm.json"],
+    unsolved: ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", null],
     arb: [
         "generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json",
@@ -52,11 +54,8 @@ const variants = {
 const tables = {
     rigid: "axle-rigid.csv", leaf: "axle-leaf.csv", sae: "axle-sae.csv", guided: "axle-guided.csv", truck: "axle-truck.csv",
     solid: "axle-solid.csv", generic: "axle-generic.csv", double: "axle-double.csv", strut: "axle-strut.csv",
-    single: "axle-single.csv", multilink: "axle-multilink.csv", three: "axle-three.csv", semi: "axle-semi.csv", arb: "axle-arb.csv",
+    single: "axle-single.csv", multilink: "axle-multilink.csv", three: "axle-three.csv", semi: "axle-semi.csv", unsolved: "axle-unsolved.csv", arb: "axle-arb.csv",
 };
-// Data files that Chrono solves and the Rust joint solver rejects (see axle_replay.rs).
-const unsolved = ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", "VW_microbus/json/van_SemiTrailingArm.json"];
-
 const methods = {
     RigidSuspension: "addRigidAxle", RigidPinnedAxle: "addRigidAxle",
     LeafspringAxle: "addLeafspringAxle", ToeBarLeafspringAxle: "addLeafspringAxle",
@@ -168,7 +167,7 @@ function compareSample(row, stand, tolerance) {
         const a = ours.slice(13 * side, 13 * side + 13), b = row.slice(5 + 13 * side, 18 + 13 * side);
         check("spindle position", Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), tolerance);
         check("spindle rotation", rotationError(a.slice(3, 7), b.slice(3, 7)), tolerance);
-        for (let k = 7; k < 13; k++) check("spindle velocity", Math.abs(a[k] - b[k]), Math.max(VELOCITY, tolerance));
+        for (let k = 7; k < 13; k++) check("spindle velocity", Math.abs(a[k] - b[k]), Math.max(bounds.velocity, tolerance));
     }
     for (let k = 0; k < 5; k++) check("track, toe, camber", Math.abs(ours[26 + k] - row[31 + k]), tolerance);
     const expected = Array.from({ length: row[36] }, (_, i) => row.slice(37 + 3 * i, 40 + 3 * i))
@@ -177,8 +176,8 @@ function compareSample(row, stand, tolerance) {
     assert.equal(actual.length, expected.length, `${context}: spring count`);
     actual.forEach((a, i) => {
         check("spring length", Math.abs(a[0] - expected[i][0]), tolerance);
-        check("spring velocity", Math.abs(a[1] - expected[i][1]), Math.max(VELOCITY, tolerance));
-        check("spring force", Math.abs(a[2] - expected[i][2]), FORCE);
+        check("spring velocity", Math.abs(a[1] - expected[i][1]), Math.max(bounds.velocity, tolerance));
+        check("spring force", Math.abs(a[2] - expected[i][2]), bounds.force);
     });
 }
 
@@ -201,7 +200,7 @@ async function replay(family, files, rotationTolerance = ASSEMBLY) {
         context = `${file} step 0`;
         compareSample(samples.next().value, s, ASSEMBLY);
         // The front wishbone of the HMMWV with an anti-roll bar reaches a dead centre of its droplink at step 33 (axle_replay.rs).
-        const steps = file.startsWith("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") ? 10 : 160;
+        const steps = file.startsWith("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") ? 10 : file.endsWith("_bushings.json") ? 1 : 160;
         let done = 0;
         for (const load of LOADS) {
             for (let k = 1; k <= 40 && done < steps; k++) {
@@ -211,7 +210,7 @@ async function replay(family, files, rotationTolerance = ASSEMBLY) {
                 const row = samples.next().value;
                 assert.equal(row[4], load);
                 context = `${file} step ${row[2]} load ${load}`;
-                compareSample(row, s, POSITION);
+                compareSample(row, s, bounds.position);
             }
         }
         assert.ok(steps < 160 || samples.next().done);
@@ -222,12 +221,15 @@ async function replay(family, files, rotationTolerance = ASSEMBLY) {
 let total = 0;
 for (const [family, files] of Object.entries(families)) total += await replay(family, files);
 
-// Rust reports ConstraintFailure for these two files within 40 gravity-only steps; Chrono completes all 160 steps.
-const table = (await readFile(new URL("axle-unsolved.csv", import.meta.url), "utf8")).trim().split("\n");
-assert.equal(table.at(-1).split(",")[0], String(unsolved.length - 1));
-for (const file of unsolved) {
-    const s = await stand(file);
-    assert.throws(() => { for (let k = 0; k < 40; k++) step(s, 0); }, file);
+// The VW van arm diverges in Chrono and in Rust alike (axle_replay.rs): both reach speeds above 20 m/s within 10 steps.
+{
+    const s = await stand("VW_microbus/json/van_SemiTrailingArm.json");
+    let fastest = 0;
+    for (let k = 0; k < 10; k++) {
+        step(s, 0);
+        for (const state of bodyStates(s.world)) fastest = Math.max(fastest, Math.hypot(...state.velocity));
+    }
+    assert.ok(fastest > 20, `van: fastest body ${fastest}`);
 }
 console.log(`Replayed ${total} rows of ${Object.keys(families).length} suspension families`);
 for (const [name, error] of Object.entries(worst)) console.log(`  ${name}: largest error ${error.toExponential(2)}`);

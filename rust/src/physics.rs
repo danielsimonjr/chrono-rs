@@ -315,6 +315,11 @@ impl Body {
         self.torque += torque;
     }
 
+    /// Force and torque accumulated for this step, both in world axes.
+    pub(crate) fn accumulated_loads(&self) -> (Vec3, Vec3) {
+        (self.force, self.torque)
+    }
+
     pub fn apply_force_at(&mut self, force: Vec3, world_point: Vec3) {
         self.apply_force(force);
         self.apply_torque((world_point - self.position).cross(force));
@@ -1686,8 +1691,23 @@ impl System {
         Ok(())
     }
 
+    // dt R + dt² K of the elastic bushings at the start of the step.
+    fn implicit_stiffness(&self, dt: f64) -> Option<crate::joints::implicit::Stiffness> {
+        let mut stiffness = crate::joints::implicit::Stiffness::default();
+        for mount in self.bushings.iter().filter(|m| m.yield_force.is_none()) {
+            let terms = mount.implicit_terms(&self.bodies, dt)?;
+            let fixed = [self.bodies[mount.a].fixed, self.bodies[mount.b].fixed];
+            stiffness.add([mount.a, mount.b], fixed, &terms);
+        }
+        (!stiffness.is_empty()).then_some(stiffness)
+    }
+
     /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
     /// fastest spring or contact oscillation. Errors leave the state unchanged.
+    /// When the world has elastic bushings and no contact, the bushings enter the
+    /// joint projection as linearised implicit terms (see `joints::implicit`), as
+    /// in Chrono's implicit Euler step. A step with contact, a plastic bushing or
+    /// more than 192 coupled degrees of freedom treats them as explicit forces.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         self.step_with_loads(dt, |_| {})
     }
@@ -1887,6 +1907,9 @@ impl System {
             let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
             body.advance(self.gravity, dt, spin)?;
         }
+        let stiffness = (!self.bushings.is_empty() && material.is_none())
+            .then(|| self.implicit_stiffness(dt))
+            .flatten();
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,
@@ -1895,7 +1918,7 @@ impl System {
             local_spins: &local_spins,
         });
         let projection = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
-            let reactions = crate::joints::project(
+            let reactions = crate::joints::project_stiff(
                 (
                     self.joint_solver,
                     crate::joints::SolverSettings {
@@ -1903,7 +1926,7 @@ impl System {
                         ..self.solver_settings
                     },
                 ),
-                (&self.joints, &self.reactions),
+                (&self.joints, &self.reactions, stiffness.as_ref()),
                 shafts,
                 contacts,
                 &self.bodies,

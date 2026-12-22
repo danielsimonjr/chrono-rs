@@ -552,10 +552,33 @@ pub(crate) struct Projection {
     pub bb_trace: Option<crate::solver::BbContactTrace>,
 }
 
-// Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift.
+/// [project_stiff] without stiff loads, for the contact tests.
+#[cfg(test)]
 pub(crate) fn project(
+    solver: (Solver, SolverSettings),
+    reactions: (&[Joint], &[f64]),
+    shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
+    contacts: Option<ContactStep<'_>>,
+    previous: &[Body],
+    bodies: &mut [Body],
+    dt: f64,
+) -> Result<Projection, ()> {
+    project_stiff(
+        solver,
+        (reactions.0, reactions.1, None),
+        shafts,
+        contacts,
+        previous,
+        bodies,
+        dt,
+    )
+}
+
+// Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift. The linearised implicit terms of stiff loads, when
+// given, are part of the system matrix of the step.
+pub(crate) fn project_stiff(
     (solver, mut settings): (Solver, SolverSettings),
-    (joints, previous_reactions): (&[Joint], &[f64]),
+    (joints, previous_reactions, stiffness): (&[Joint], &[f64], Option<&implicit::Stiffness>),
     mut shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     contacts: Option<ContactStep<'_>>,
     previous: &[Body],
@@ -856,7 +879,13 @@ pub(crate) fn project(
         );
         return Ok(result);
     }
-    let (velocity, stats) = if solver == Solver::Apgd {
+    // Stiff loads join the system matrix of the step, as in ChTimestepperEulerImplicitLinearized. Contacts keep the explicit load.
+    let frame = stiffness
+        .filter(|_| contacts.is_none() && !coupled)
+        .and_then(|stiffness| {
+            implicit::Frame::apply(stiffness, &mut inv, &mut free, &mut constraints)
+        });
+    let (mut velocity, stats) = if solver == Solver::Apgd {
         let result = settings
             .apgd
             .solve_rigid(&inv, &free, &mut constraints, contact_start, &friction)
@@ -968,6 +997,9 @@ pub(crate) fn project(
         };
         (velocity, stats)
     };
+    if let Some(frame) = frame {
+        frame.restore(&mut velocity, &mut constraints);
+    }
     if let Some(extra) = shafts {
         extra.finish(
             &velocity[6 * bodies.len()..],
@@ -1108,6 +1140,7 @@ mod checkpoint;
 pub(crate) mod contact;
 #[cfg(test)]
 mod distance_tests;
+pub(crate) mod implicit;
 mod prismatic;
 mod rev_sph;
 mod screw;

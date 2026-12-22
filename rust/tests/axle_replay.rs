@@ -473,6 +473,8 @@ fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &
 fn steps_of(file: &str) -> usize {
     if file.starts_with("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") {
         10
+    } else if file.ends_with("_bushings.json") {
+        1
     } else {
         4 * 40
     }
@@ -744,41 +746,6 @@ fn installation_rejects_invalid_input_and_leaves_the_system_unchanged() {
     assert!(SuspensionSpec::from_json("{}").is_none());
 }
 
-const UNSOLVED: [&str; 2] = [
-    "hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json",
-    "VW_microbus/json/van_SemiTrailingArm.json",
-];
-
-/// Chrono completes all 160 steps of these two data files. The Rust joint projection reports a constraint failure within
-/// 40 steps under gravity alone, so only the assembly is compared. The assertion turns the gap into a failure once fixed.
-#[test]
-fn rust_joint_projection_fails_on_two_files_that_chrono_solves() {
-    let table = rows(include_str!("axle-unsolved.csv"));
-    let mut worst = Worst::default();
-    for (case, file) in UNSOLVED.iter().enumerate() {
-        let rows: Vec<Vec<f64>> = table
-            .iter()
-            .filter(|r| r[0] as usize == case)
-            .cloned()
-            .collect();
-        assert_eq!(rows.iter().filter(|r| r[1] == 5.).count(), 13, "{file}");
-        let mut stand = stand(file, [4., -6.]).unwrap();
-        worst.context = file.to_string();
-        compare_assembly(&rows, &stand, &mut worst, file);
-        let failed = (1..=40).find_map(|k| {
-            stand
-                .links
-                .step(&mut stand.world, &mut stand.train, DT)
-                .err()
-                .map(|_| k)
-        });
-        assert!(
-            failed.is_some(),
-            "{file}: the Rust solver now completes 40 steps"
-        );
-    }
-}
-
 const SINGLE: [&str; 2] = [
     "gator/json/Gator_SingleWishboneFront.json",
     "variant:arm-level",
@@ -1004,4 +971,92 @@ fn hmmwv_front_with_antiroll_bar_passes_a_dead_centre_of_the_droplink() {
     assert!(alignment[10] > 0.5, "{}", alignment[10]);
     assert!(alignment[33] < 0.01, "{}", alignment[33]);
     assert!(alignment[..33].iter().all(|&c| c > alignment[33]));
+}
+
+const UNSOLVED: [&str; 2] = [
+    "hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json",
+    "VW_microbus/json/van_SemiTrailingArm.json",
+];
+
+/// Chrono integrates the bushings of a ChJoint implicitly (ChLoadBodyBodyBushing* are stiff loads, so the linearized implicit
+/// Euler step adds dt R + dt^2 K to the mass matrix). Rust treated them as explicit forces: with the stiff bushings of this data
+/// file the speeds grew by a factor of 40 per step and the projection failed at step 5. With the implicit terms the first step
+/// agrees with Chrono inside the family bounds (the replay stops there, see [steps_of]) and the 160 steps of the four load
+/// phases complete without a constraint failure. After step 1 the two codes drift apart (spindle 1e-5 m at step 40): the
+/// cause is not known.
+#[test]
+fn bushed_wishbone_follows_chrono_in_the_first_step() {
+    replay_cases(
+        "unsolved",
+        include_str!("axle-unsolved.csv"),
+        &UNSOLVED,
+        &[0],
+    );
+}
+
+#[test]
+fn bushed_wishbone_completes_the_load_phases() {
+    let mut stand = stand(UNSOLVED[0], [4., -6.]).unwrap();
+    let spindles = stand.axle.spindles();
+    for load in LOADS {
+        for _ in 0..40 {
+            for id in spindles {
+                stand
+                    .world
+                    .body_mut(id)
+                    .unwrap()
+                    .apply_force(Vec3::new(0., 0., load));
+            }
+            stand
+                .links
+                .step(&mut stand.world, &mut stand.train, DT)
+                .unwrap();
+        }
+    }
+    let speed = stand.world.body(spindles[0]).unwrap().velocity.norm();
+    assert!(speed < 10., "{speed}");
+}
+
+/// The VW van arm has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm and spindle. Both explicit force elements are
+/// unstable at a step of 1 ms (damping c dt / m above 2), and the initial spring force is 25 kN on a 1 kg spindle. Chrono keeps
+/// finite numbers (a spindle at 40 m/s at step 10) and Rust grows as fast, then fails in the projection at step 18. The two
+/// agree to 1e-9 m and 1e-9 m/s at step 1 and to 1e-7 m at step 2; after step 3 the trajectories are chaotic and not comparable.
+#[test]
+fn van_semi_trailing_arm_diverges_in_both_codes() {
+    let table = rows(include_str!("axle-unsolved.csv"));
+    let rows: Vec<Vec<f64>> = table.iter().filter(|r| r[0] == 1.).cloned().collect();
+    let mut stand = stand(UNSOLVED[1], [4., -6.]).unwrap();
+    let mut worst = Worst::default();
+    compare_assembly(&rows, &stand, &mut worst, UNSOLVED[1]);
+    let mut samples = rows.iter().filter(|r| r[1] == 5.).skip(1);
+    stand
+        .links
+        .step(&mut stand.world, &mut stand.train, DT)
+        .unwrap();
+    let (first, ours) = (samples.next().unwrap(), sample(&stand));
+    assert_eq!(first[2], 1.);
+    for k in 0..3 {
+        assert!((ours[k] - first[5 + k]).abs() < 1e-9);
+        assert!((ours[7 + k] - first[12 + k]).abs() < 1e-9);
+    }
+    let speed = |v: &[f64]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let tenth = samples.next().unwrap();
+    assert_eq!(tenth[2], 10.);
+    assert!(speed(&tenth[12..15]) > 20.);
+    let mut fastest = 0_f64;
+    for _ in 1..10 {
+        stand
+            .links
+            .step(&mut stand.world, &mut stand.train, DT)
+            .unwrap();
+        fastest = fastest.max(
+            stand
+                .world
+                .bodies()
+                .iter()
+                .map(|b| b.velocity.norm())
+                .fold(0., f64::max),
+        );
+    }
+    assert!(fastest > 20., "{fastest}");
 }
