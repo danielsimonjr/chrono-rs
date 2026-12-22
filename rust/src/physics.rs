@@ -559,6 +559,14 @@ impl SpringLink {
 }
 
 /// Non-smooth rigid contact parameters shared by all collision pairs.
+///
+/// [Nsc::default] is a choice of this crate. It differs from Chrono in four
+/// fields. ChContactMaterialNSC starts with friction 0.6 and restitution 0.4.
+/// ChSystemNSC documents a minimum bounce speed of 0.15 m/s, but
+/// ChContactContainerNSC never sets that member, so the C++ value is
+/// undefined until `SetMinBounceSpeed` is called. Chrono also corrects the
+/// whole gap in one step, which is `recovery = 1.0`. Its recovery speed limit
+/// of 0.6 m/s equals the default here. Set each field to replay a C++ scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nsc {
     /// Coulomb coefficient for both sticking and sliding.
@@ -682,7 +690,8 @@ pub struct System {
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
     link_reactions: Vec<(usize, crate::joints::LinkReaction)>,
-    /// Normal Hooke penalty coefficients in N/m and N s/m.
+    /// Normal Hooke penalty coefficients in N/m and N s/m. A new world uses
+    /// 10,000 N/m and 10 N s/m. Neither value is a Chrono system default.
     pub contact_stiffness: f64,
     pub contact_damping: f64,
     friction: f64,
@@ -728,6 +737,17 @@ impl Default for System {
 }
 
 impl System {
+    /// Create an empty world. Gravity is in m/s² in world axes.
+    ///
+    /// A new world uses the linear penalty contact law: normal stiffness
+    /// 10,000 N/m, normal damping 10 N s/m, no sliding friction and no
+    /// static friction. This law is neither ChSystemNSC nor ChSystemSMC.
+    /// ChSystemNSC starts with impulse contacts, and ChSystemSMC starts with
+    /// Hertz forces and the ChContactMaterialSMC coefficients (stiffness
+    /// 200,000 N/m, damping 40 N s/m). Call [Self::set_nsc] or [Self::set_smc]
+    /// to select one of the two Chrono laws, and set every coefficient
+    /// explicitly when you compare with a C++ scene. The joint solver is
+    /// [crate::joints::Solver::Psor].
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
