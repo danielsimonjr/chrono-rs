@@ -1287,12 +1287,23 @@ impl<'a> File<'a> {
             .zip(dims)
             .map(|(&s, &d)| s.div_ceil(d))
             .collect();
-        let place = |out: &mut Vec<u8>, origin: &[u64], stored: &[u8], mask: u32| -> Result<()> {
+        // Each chunk is decoded once, and edge chunks may extend past the data set, so
+        // the decoded bytes are limited to twice the data limit.
+        let mut origins = HashSet::new();
+        let mut decoded = 0usize;
+        let mut place = |out: &mut Vec<u8>, origin: &[u64], stored: &[u8], mask: u32| -> Result<()> {
             if origin.iter().zip(dims).any(|(o, d)| o % d != 0)
                 || origin.iter().zip(shape).any(|(o, s)| o >= s)
             {
                 return Err(Error::Format("chunk offset"));
             }
+            if !origins.insert(origin.to_vec()) {
+                return Err(Error::Format("chunk stored twice"));
+            }
+            decoded = decoded
+                .checked_add(chunk_bytes)
+                .filter(|&d| d <= 2 * MAX_DATA)
+                .ok_or(Error::Limit("decoded chunk bytes"))?;
             let data = self.unfilter(&dataset.filters, stored, mask, chunk_bytes)?;
             copy_chunk(out, &data, shape, dims, origin, size);
             Ok(())

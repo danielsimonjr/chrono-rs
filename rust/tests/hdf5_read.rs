@@ -428,3 +428,63 @@ fn group_link_names_stay_within_their_heap() {
     let f = File::parse(&bytes).unwrap();
     assert!(matches!(f.group("/"), Err(Error::Limit(_))));
 }
+
+/// A writer file whose data set `d` of `shape` doubles is chunked by `chunk` with a
+/// version 1 B-tree leaf of one entry per origin, every entry naming the same stored
+/// chunk of zeros.
+fn chunk_tree(shape: &[u64], chunk: &[u32], origins: &[Vec<u64>]) -> Vec<u8> {
+    let mut w = chrono_rs::hdf5::write::Writer::new();
+    let n: u64 = shape.iter().product();
+    w.create_f64("d", shape, &vec![0.; n as usize]).unwrap();
+    let mut bytes = w.finish();
+    let chunk_bytes = 8 * chunk.iter().map(|&c| c as usize).product::<usize>();
+    let stored = bytes.len() as u64;
+    bytes.resize(bytes.len() + chunk_bytes, 0);
+    let tree = bytes.len() as u64;
+    let mut layout = vec![3, 2, chunk.len() as u8 + 1];
+    layout.extend(tree.to_le_bytes());
+    for c in chunk.iter().chain([&8]) {
+        layout.extend(c.to_le_bytes());
+    }
+    layout.resize(24, 0);
+    let at = (0..bytes.len() - 10)
+        .find(|&i| bytes[i..i + 10] == [8, 0, 24, 0, 0, 0, 0, 0, 3, 1])
+        .unwrap();
+    bytes[at + 8..at + 32].copy_from_slice(&layout);
+    bytes.extend(b"TREE");
+    bytes.extend([1, 0]);
+    bytes.extend((origins.len() as u16).to_le_bytes());
+    bytes.extend([0xff; 16]);
+    for origin in origins.iter().chain([&vec![0; chunk.len()]]) {
+        bytes.extend((chunk_bytes as u32).to_le_bytes());
+        bytes.extend(0u32.to_le_bytes());
+        for o in origin.iter().chain([&0]) {
+            bytes.extend(o.to_le_bytes());
+        }
+        bytes.extend(stored.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn chunks_are_decoded_once_and_within_the_data_limit() {
+    // 2000 entries for the one chunk of a one-element data set: the 1 MiB chunk was
+    // copied 2000 times.
+    let bytes = chunk_tree(&[1], &[1 << 17], &vec![vec![0]; 2000]);
+    let f = File::parse(&bytes).unwrap();
+    let r = f.read(&f.dataset("d").unwrap());
+    assert!(matches!(r, Err(Error::Format(_))), "{r:?}");
+    // 2000 rows chunked by 1 x 2^17: every chunk is 1 MiB for 8 bytes of data, 2 GiB
+    // decoded for 16 KiB.
+    let origins: Vec<Vec<u64>> = (0..2000).map(|k| vec![k, 0]).collect();
+    let bytes = chunk_tree(&[2000, 1], &[1, 1 << 17], &origins);
+    let f = File::parse(&bytes).unwrap();
+    assert!(matches!(
+        f.read(&f.dataset("d").unwrap()),
+        Err(Error::Limit(_))
+    ));
+    // The same index with small chunks decodes.
+    let bytes = chunk_tree(&[2000, 1], &[1, 4], &origins);
+    let f = File::parse(&bytes).unwrap();
+    assert_eq!(f.read_f64("d").unwrap(), vec![0.; 2000]);
+}
