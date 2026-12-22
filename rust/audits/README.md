@@ -663,18 +663,23 @@ test evidence can still have an implementation.
 | [ChDeDionAxle.h](ChDeDionAxle.h.tsv) | 24 | 3 | 3 | 1 |
 | [ChDoubleWishbone.h](ChDoubleWishbone.h.tsv) | 27 | 3 | 3 | 1 |
 | [ChDoubleWishboneReduced.h](ChDoubleWishboneReduced.h.tsv) | 17 | 3 | 3 | 1 |
+| [ChGenericWheeledSuspension.h](ChGenericWheeledSuspension.h.tsv) | 29 | 5 | 26 | 29 |
 | [ChHendricksonPRIMAXX.h](ChHendricksonPRIMAXX.h.tsv) | 34 | 3 | 3 | 1 |
 | [ChLeafspringAxle.h](ChLeafspringAxle.h.tsv) | 19 | 3 | 3 | 1 |
 | [ChMacPhersonStrut.h](ChMacPhersonStrut.h.tsv) | 24 | 3 | 3 | 1 |
+| [ChMultiLink.h](ChMultiLink.h.tsv) | 21 | 6 | 9 | 10 |
 | [ChPushPipeAxle.h](ChPushPipeAxle.h.tsv) | 23 | 3 | 3 | 1 |
 | [ChRigidPanhardAxle.h](ChRigidPanhardAxle.h.tsv) | 27 | 3 | 3 | 1 |
 | [ChRigidPinnedAxle.h](ChRigidPinnedAxle.h.tsv) | 17 | 3 | 3 | 1 |
 | [ChRigidSuspension.h](ChRigidSuspension.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChSAELeafspringAxle.h](ChSAELeafspringAxle.h.tsv) | 31 | 3 | 3 | 1 |
 | [ChSAEToeBarLeafspringAxle.h](ChSAEToeBarLeafspringAxle.h.tsv) | 40 | 3 | 3 | 1 |
+| [ChSemiTrailingArm.h](ChSemiTrailingArm.h.tsv) | 21 | 6 | 9 | 10 |
+| [ChSingleWishbone.h](ChSingleWishbone.h.tsv) | 17 | 6 | 9 | 9 |
 | [ChSolidAxle.h](ChSolidAxle.h.tsv) | 40 | 3 | 3 | 1 |
 | [ChSolidBellcrankThreeLinkAxle.h](ChSolidBellcrankThreeLinkAxle.h.tsv) | 31 | 3 | 3 | 1 |
 | [ChSolidThreeLinkAxle.h](ChSolidThreeLinkAxle.h.tsv) | 23 | 3 | 3 | 1 |
+| [ChThreeLinkIRS.h](ChThreeLinkIRS.h.tsv) | 21 | 6 | 9 | 10 |
 | [ChToeBarDeDionAxle.h](ChToeBarDeDionAxle.h.tsv) | 34 | 3 | 3 | 1 |
 | [ChToeBarLeafspringAxle.h](ChToeBarLeafspringAxle.h.tsv) | 28 | 3 | 3 | 1 |
 | [ChToeBarPushPipeAxle.h](ChToeBarPushPipeAxle.h.tsv) | 32 | 3 | 3 | 1 |
@@ -727,7 +732,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15368 | 4649 | 5484 | 4958 |
+| **All reviewed declarations** | 15477 | 4678 | 5546 | 5026 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

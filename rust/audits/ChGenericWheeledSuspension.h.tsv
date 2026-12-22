@@ -1,0 +1,30 @@
+name	line	rust	js	evidence
+BodyIdentifier(	63	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+BodyIdentifier(	68	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+ChassisIdentifier(	78	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+SubchassisIdentifier(	83	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+SteeringIdentifier(	88	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+~ChGenericWheeledSuspension(	91	missing	missing	missing — C++ object lifetime.
+GetTemplateName(	94	missing (a name)	missing	missing — Changes no number.
+DefineBody(	97	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+DefineJoint(	110	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+DefineDistanceConstraint(	121	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+DefineTSDA(	130	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+DefineRSDA(	142	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+Construct(	156	rust/src/axle/generic.rs GenericSpec::install	addGenericAxle(chassis, json, location)	missing — not compared with the compiled class.
+AddVisualizationAssets(	166	missing (visualization is out of scope)	missing	missing — Changes no number.
+RemoveVisualizationAssets(	169	missing (visualization is out of scope)	missing	missing — Changes no number.
+GetTrack(	172	rust/src/axle/generic.rs GenericSpec::install, spindle separation	spindle states	missing — not compared with the compiled class.
+ReportSuspensionForce(	175	rust/src/physics.rs System::spring_state	world.springState	missing — not compared with the compiled class.
+ReportSuspensionTorque(	178	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+LogConstraintViolations(	181	missing (diagnostic output)	missing	missing — Not replayed.
+GetAntirollBody(	185	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+operator(	279	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+Name(	289	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+TransformPosition(	292	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+TransformDirection(	295	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+TransformRotation(	298	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+FindBody(	301	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+InitializeInertiaProperties(	303	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+UpdateInertiaProperties(	304	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+PopulateComponentList(	306	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.

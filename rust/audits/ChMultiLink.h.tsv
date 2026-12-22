@@ -1,0 +1,22 @@
+name	line	rust	js	evidence
+~ChMultiLink(	56	missing	missing	missing — C++ object lifetime.
+GetTemplateName(	59	missing (a name)	missing	missing — Changes no number.
+IsSteerable(	62	rust/src/axle/multi.rs MultiLinkSpec	missing	missing — not compared with the compiled class.
+IsIndependent(	65	rust/src/axle/multi.rs MultiLinkSpec	missing	missing — not compared with the compiled class.
+Construct(	73	rust/src/axle/multi.rs MultiLinkSpec::install	addMultiLink(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Bodies, joints and spring-dampers compared after assembly.
+AddVisualizationAssets(	84	missing (visualization is out of scope)	missing	missing — Changes no number.
+RemoveVisualizationAssets(	87	missing (visualization is out of scope)	missing	missing — Changes no number.
+GetTrack(	90	rust/src/axle/multi.rs MultiLinkSpec::install, spindle separation	spindle states	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Track compared through the spindle positions at assembly and over the load phases.
+GetSpring(	93	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+GetShock(	96	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+ReportSuspensionForce(	99	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+GetSpringForce(	102	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+GetSpringLength(	105	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+GetSpringDeformation(	108	rust/src/physics.rs System::spring_state	world.springState	missing — not compared with the compiled class; the length less the rest length is not read back.
+GetShockForce(	111	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+GetShockLength(	114	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+GetShockVelocity(	117	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+GetAntirollBody(	121	rust/src/axle/multi.rs MultiLinkSpec	missing	missing — not compared with the compiled class.
+LogConstraintViolations(	124	missing (diagnostic output)	missing	missing — Not replayed.
+LogHardpointLocations(	130	missing (diagnostic output)	missing	missing — Not replayed.
+ChMultiLink(	165	rust/src/axle/multi.rs MultiLinkSpec::install	addMultiLink(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The template value; the files of the template assembled on a tilted chassis against the real class.
