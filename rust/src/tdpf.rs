@@ -89,18 +89,12 @@ fn excitation_transfer(grid: &[[f64; 3]], omega: f64) -> Option<[f64; 2]> {
     {
         return None;
     }
-    let first = grid.first()?[0];
-    let last = grid.last()?[0];
-    let index = if grid.len() > 1 {
-        (omega.clamp(first, last) - first) / (last - first) * (grid.len() - 1) as f64
-    } else {
-        0.
-    };
-    let i = (index as usize).min(grid.len().saturating_sub(2));
-    let fraction = (index - i as f64).clamp(0., 1.);
+    grid.first()?;
+    let freq: Vec<f64> = grid.iter().map(|r| r[0]).collect();
+    let (i, j, fraction) = hydro::frequency_bracket(&freq, omega);
     let cartesian = |[_, m, p]: [f64; 3]| [m * p.cos(), -m * p.sin()];
     let a = cartesian(grid[i]);
-    let b = cartesian(grid[(i + 1).min(grid.len() - 1)]);
+    let b = cartesian(grid[j]);
     let transfer: [f64; 2] = std::array::from_fn(|j| a[j] + fraction * (b[j] - a[j]));
     transfer.iter().all(|x| x.is_finite()).then_some(transfer)
 }
@@ -232,12 +226,8 @@ impl Heave {
             return None;
         }
         // Trapezoid widths belong to the kernel grid, not the solver step.
-        let mut widths = vec![0.; kernel.len()];
-        for (i, pair) in kernel.windows(2).enumerate() {
-            let half = 0.5 * (pair[1][0] - pair[0][0]);
-            widths[i] += half;
-            widths[i + 1] += half;
-        }
+        let lags: Vec<f64> = kernel.iter().map(|r| r[0]).collect();
+        let widths = waves::widths(&lags);
         Some(Self {
             model,
             config,

@@ -323,18 +323,7 @@ fn transfer(
         let mut re = vec![0.; 6 * n];
         let mut im = vec![0.; 6 * n];
         for (ci, c) in components.iter().enumerate() {
-            let (mut f_lo, mut f_hi, mut f_frac) = (0, 0, 0.);
-            if nf > 1 {
-                let range = freq[nf - 1] - freq[0];
-                let idx = if range > 0. {
-                    (c.omega - freq[0]) / range * (nf - 1) as f64
-                } else {
-                    0.
-                };
-                f_lo = (idx.floor() as i64).clamp(0, nf as i64 - 2) as usize;
-                f_hi = f_lo + 1;
-                f_frac = (idx - f_lo as f64).clamp(0., 1.);
-            }
+            let (f_lo, f_hi, f_frac) = frequency_bracket(freq, c.omega);
             let (mut h_lo, mut h_hi, mut h_frac) = (0, 0, 0.);
             if nd > 1 {
                 let mut dir = c.direction % TAU;
@@ -403,6 +392,24 @@ fn transfer(
         im_all.push(im);
     }
     (re_all, im_all)
+}
+
+/// The frequency interval and fraction of `InterpolateExcitationTransfer` on an evenly
+/// spaced grid: the index from the end frequencies and the sample count, clamped to the
+/// grid, so that values outside it take the end samples. One sample is constant.
+pub(crate) fn frequency_bracket(freq: &[f64], omega: f64) -> (usize, usize, f64) {
+    let nf = freq.len();
+    if nf < 2 {
+        return (0, 0, 0.);
+    }
+    let range = freq[nf - 1] - freq[0];
+    let idx = if range > 0. {
+        (omega - freq[0]) / range * (nf - 1) as f64
+    } else {
+        0.
+    };
+    let lo = (idx.floor() as i64).clamp(0, nf as i64 - 2) as usize;
+    (lo, lo + 1, (idx - lo as f64).clamp(0., 1.))
 }
 
 /// True if the components have two headings whose cosine or sine differ by more than
