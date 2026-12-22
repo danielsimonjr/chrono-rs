@@ -75,7 +75,7 @@ test evidence can still have an implementation.
 | [ChMaterialBeamANCF.h](ChMaterialBeamANCF.h.tsv) | 10 | 0 | 0 | 0 |
 | [ChMaterialHexaANCF.h](ChMaterialHexaANCF.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChMaterialShellANCF.h](ChMaterialShellANCF.h.tsv) | 4 | 0 | 0 | 0 |
-| [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 11 | 11 | 11 |
+| [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 0 | 11 | 0 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
 | [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 4 | 6 | 4 |
 | [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 4 | 6 | 4 |
@@ -322,7 +322,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7750 | 1907 | 2119 | 1911 |
+| **All reviewed declarations** | 7750 | 1896 | 2119 | 1900 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

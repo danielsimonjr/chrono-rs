@@ -5503,7 +5503,14 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 ```
 
 - `Elasticity` has the isotropic, orthotropic (with the isotropic special case) and generic laws. `Material`
-  adds the density and a stiffness-proportional Rayleigh coefficient. Plasticity is not ported.
+  adds the density and a stiffness-proportional Rayleigh coefficient.
+- Chrono's `ChPlasticityReissner` is abstract and has no concrete model. In Rust a model implements the
+  `shell_reissner::Plasticity` trait (`return_mapping`, and optionally `tangent` and `create_data`) and is passed to
+  `Material::stress_with` and `Material::stiffness_with` with the `InternalData` of the point; without a model or data
+  these give the elastic results, as `ChMaterialShellReissner` does. The default tangent is Chrono's forward
+  difference with the step 1e-6 (`finite_difference_tangent`). `ChElementShellReissner4` never passes internal data
+  to its layers, so the element itself stays elastic, in Chrono and here. No model crosses the Wasm boundary: the
+  Wasm replay applies the test model in JavaScript on the elastic stress of the Wasm material.
 - The isotropic law has two branches in Chrono, chosen by `z_inf == -z_sup`. They disagree by a factor 2 on
   the transverse-shear and drilling stiffness and by the sign of the Poisson coupling of the curvatures. Both
   are reproduced as compiled. Build layers with a bottom level of `-t/2` carefully: a rounding error flips the branch.
