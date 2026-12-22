@@ -137,6 +137,14 @@ pub extern "C" fn line_path_set_duration(total: f64) -> bool {
     PATH.with_borrow_mut(|path| path.as_mut().is_some_and(|p| p.set_duration(total)))
 }
 
+/// Select the compiled ChLinePath and ChLineArc results; see `LinePath`.
+#[no_mangle]
+pub extern "C" fn line_path_set_compiled_quirks(quirks: bool) -> bool {
+    PATH.with_borrow_mut(|path| path.as_mut().is_some_and(|p| p.set_compiled_quirks(quirks)))
+}
+
+/// Fields 0-2: duration, length and continuity error. Fields 3-8: GetEndA
+/// and GetEndB.
 #[no_mangle]
 pub extern "C" fn line_path_info(field: u32) -> f64 {
     PATH.with_borrow(|path| match path {
@@ -144,9 +152,41 @@ pub extern "C" fn line_path_info(field: u32) -> f64 {
             0 => p.duration(),
             1 => p.length(),
             2 => p.continuity_max_error(),
+            3..=8 => p.end_points().map_or(f64::NAN, |ends| {
+                let e = ends[(field as usize - 3) / 3];
+                [e.x, e.y, e.z][(field as usize - 3) % 3]
+            }),
             _ => f64::NAN,
         },
         None => f64::NAN,
+    })
+}
+
+/// ChLineSegment::GetFrame: position, then the rotation matrix by rows.
+#[no_mangle]
+pub extern "C" fn line_segment_frame(
+    ax: f64,
+    ay: f64,
+    az: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+) -> usize {
+    let piece = Piece::Segment {
+        start: Vec3::new(ax, ay, az),
+        end: Vec3::new(bx, by, bz),
+    };
+    let Some(frame) = piece.segment_frame() else {
+        return 0;
+    };
+    let columns = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| frame.rotation.rotate(axis));
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([frame.position.x, frame.position.y, frame.position.z]);
+        for i in 0..3 {
+            data.extend(columns.iter().map(|c| [c.x, c.y, c.z][i]));
+        }
+        data.len()
     })
 }
 

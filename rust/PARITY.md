@@ -139,6 +139,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-profile](tests/core-profile.csv) | 60 × 11 | Fractional acceleration ramps and cubic fillets with zero-initialized Eigen matrices | [Rust](tests/core_profile.rs) · [Wasm](tests/core_profile.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-jerk](tests/core-jerk.csv) | 173 × 26 | Seven-phase motion, reached limits, end speeds and infeasibility | [Rust](tests/core_jerk.rs) · [Wasm](tests/core_jerk.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-path](tests/core-path.csv) | 60 × 12 | Timed segments and arcs, closed paths and joins | [Rust](tests/core_path.rs) · [Wasm](tests/core_path.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
+| [core-line-pieces](tests/core-line-pieces.csv) | 101 × 10/13/20 | ChLineArc wraps and lengths, ChLineSegment frames, compiled ChLinePath edits and closing gaps | [Rust](tests/core_line_pieces.rs) · [Wasm](tests/core_line_pieces.mjs) | [Generator](../src/tests/rust/core-line-pieces.sh) |
 | [core-squad](tests/core-squad.csv) | 60 × 12 | Signed quaternion interpolation, speed and acceleration | [Rust](tests/core_squad.rs) · [Wasm](tests/core_squad.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-angles](tests/core-angles.csv) | 96 × 12 | Driven rotations in four angle sequences and about a fixed axis | [Rust](tests/core_angles.rs) · [Wasm](tests/core_angles.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-setpoint](tests/core-setpoint.csv) | 70 × 25 | Scalar, position and rotation histories and override rates | [Rust](tests/core_setpoint.rs) · [Wasm](tests/core_setpoint.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
@@ -1104,7 +1105,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 4894 samples from
+The [core reference tables](#reference-replays) contain 4995 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -1393,6 +1394,7 @@ the C++ links when run in a full checkout.
 | [ChFunctionConstAcc.cpp](../src/chrono/functions/ChFunctionConstAcc.cpp) · [ChFunctionFillet3.cpp](../src/chrono/functions/ChFunctionFillet3.cpp) | [motion_profile](src/motion_profile.rs) | `createMotionProfiles` | [core-profile](tests/core-profile.csv) |
 | [ChFunctionConstJerk.cpp](../src/chrono/functions/ChFunctionConstJerk.cpp) | [constant_jerk](src/constant_jerk.rs) | `createConstantJerk` | [core-jerk](tests/core-jerk.csv) |
 | [ChLinePath.cpp](../src/chrono/geometry/ChLinePath.cpp) | [line_path](src/line_path.rs) | `createLinePath` | [core-path](tests/core-path.csv) |
+| [ChLineArc.cpp](../src/chrono/geometry/ChLineArc.cpp) · [ChLineSegment.cpp](../src/chrono/geometry/ChLineSegment.cpp) | [line_path](src/line_path.rs) | `createLinePath` · `lineSegmentFrame` | [core-line-pieces](tests/core-line-pieces.csv) |
 | [ChFunctionRotationSQUAD.cpp](../src/chrono/functions/ChFunctionRotationSQUAD.cpp) | [squad](src/squad.rs) | `createSquad` | [core-squad](tests/core-squad.csv) |
 | [ChFunctionRotationABCFunctions.cpp](../src/chrono/functions/ChFunctionRotationABCFunctions.cpp) · [ChFunctionRotationAxis.cpp](../src/chrono/functions/ChFunctionRotationAxis.cpp) | [rotation_law](src/rotation_law.rs) | `createRotationAngles` · `createRotationAxis` | [core-angles](tests/core-angles.csv) |
 | [ChFunctionSetpoint.cpp](../src/chrono/functions/ChFunctionSetpoint.cpp) · [ChFunctionPositionSetpoint.cpp](../src/chrono/functions/ChFunctionPositionSetpoint.cpp) · [ChFunctionRotationSetpoint.cpp](../src/chrono/functions/ChFunctionRotationSetpoint.cpp) | [setpoint](src/setpoint.rs) | `createSetpoint` | [core-setpoint](tests/core-setpoint.csv) |

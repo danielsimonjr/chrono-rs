@@ -84,8 +84,12 @@ test evidence can still have an implementation.
 | [ChCone.h](ChCone.h.tsv) | 21 | 3 | 3 | 3 |
 | [ChDelaunay2D.h](ChDelaunay2D.h.tsv) | 7 | 0 | 0 | 0 |
 | [ChEllipsoid.h](ChEllipsoid.h.tsv) | 22 | 3 | 3 | 3 |
+| [ChLine.h](ChLine.h.tsv) | 22 | 6 | 7 | 6 |
+| [ChLineArc.h](ChLineArc.h.tsv) | 19 | 4 | 5 | 4 |
 | [ChLineBezier.h](ChLineBezier.h.tsv) | 14 | 4 | 4 | 4 |
+| [ChLinePath.h](ChLinePath.h.tsv) | 26 | 4 | 9 | 4 |
 | [ChLinePoly.h](ChLinePoly.h.tsv) | 16 | 2 | 2 | 2 |
+| [ChLineSegment.h](ChLineSegment.h.tsv) | 15 | 4 | 5 | 4 |
 | [ChRoundedBox.h](ChRoundedBox.h.tsv) | 25 | 2 | 2 | 2 |
 | [ChRoundedCylinder.h](ChRoundedCylinder.h.tsv) | 22 | 3 | 3 | 3 |
 | [ChSurface.h](ChSurface.h.tsv) | 13 | 5 | 5 | 5 |
@@ -338,7 +342,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8126 | 2065 | 2281 | 2069 |
+| **All reviewed declarations** | 8208 | 2083 | 2307 | 2087 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class ChApi ChLine	29	rust/src/line_spline.rs Line	registerCurve	rust/tests/core_line.rs + rust/tests/core_line_pieces.rs — Trait shared by segments, arcs, paths, B-splines, NURBS, Bezier and polylines.
+ChLine()	31	rust/src/line_spline.rs Line::is_closed + Line::complexity	createLinePath	rust/tests/core_line_pieces.rs — Open with complexity 2 for segments, arcs and paths; each implementor states its own values.
+ChLine(source)	32	rust/src/line_path.rs Piece::Copy + LinePath::Clone	createLinePath	rust/tests/core_line_pieces.rs — Value copies; the rejection test compares a clone.
+~ChLine()	33	missing — Rust and JS lifetimes	missing — Rust and JS lifetimes	missing — Destructor plumbing; not needed in Rust.
+GetType	39	missing — Enum dispatch replaces the virtual tag	missing — JS objects carry no tag	missing — Rust types are named statically; not needed.
+Evaluate	44	rust/src/line_spline.rs Line::evaluate	createLinePath.evaluate	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs + rust/tests/core_line.rs — None for non-finite results.
+GetTangent	48	rust/src/line_spline.rs Line::finite_tangent	createLinePath.tangent	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs + rust/tests/core_path.rs — One-sided 1e-8 difference, unnormalized.
+IsClosed	51	rust/src/line_spline.rs Line::is_closed	createLinePath({closed})	rust/tests/core_path.rs + rust/tests/core_line_pieces.rs — Fixed at construction.
+SetClosed	52	rust/src/line_path.rs LinePath::new(closed)	createLinePath({closed})	rust/tests/core_line_pieces.rs + rust/tests/core_path.rs — Set when the path is built, not afterwards.
+GetComplexity	55	rust/src/line_spline.rs Line::complexity	missing — Not exposed	rust/tests/core_line.rs — B-spline complexity checked; segments, arcs and paths return 2.
+SetComplexity	56	missing — Complexity follows the curve type	missing — Not exposed	missing — Only meaningful for the base class; every Rust implementor derives it.
+GetManifoldDimension	60	missing — Constant 1 for every line	missing — Constant 1	missing — Not needed: a compile-time property of the trait.
+FindNearestLinePoint	63	rust/src/line_spline.rs Line::nearest	registerCurve nearest	rust/tests/core_line.rs + rust/tests/core_edits.rs + rust/tests/core_edits.mjs — approxU is unused in C++ and dropped.
+Length	66	rust/src/line_spline.rs Line::sampled_length	createLinePath.length	rust/tests/core_line.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Arcs and segments override with the analytic length.
+GetEndA	70	rust/src/line_path.rs LinePath::end_points	createLinePath.endPoints	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Evaluate(0) for primitives.
+GetEndB	74	rust/src/line_path.rs LinePath::end_points	createLinePath.endPoints	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Evaluate(1) for primitives; the last sub-line end for a closed path.
+CurveCurveDist	82	rust/src/line_spline.rs Line::curve_distance().mean	registerCurve curveDistance	rust/tests/curve_distance.rs + rust/tests/curve_distance.mjs
+CurveSegmentDist	87	rust/src/line_spline.rs Line::segment_distance().mean	registerCurve segmentDistance	rust/tests/curve_distance.rs + rust/tests/curve_distance.mjs
+CurveCurveDistMax	90	rust/src/line_spline.rs Line::curve_distance().maximum	registerCurve curveDistance	rust/tests/curve_distance.rs + rust/tests/curve_distance.mjs
+CurveSegmentDistMax	91	rust/src/line_spline.rs Line::segment_distance().maximum	registerCurve segmentDistance	rust/tests/curve_distance.rs + rust/tests/curve_distance.mjs
+ArchiveOut	94	missing — No line archive	missing — No line archive	missing — Lines are rebuilt from their parameters.
+ArchiveIn	97	missing — No line archive	missing — No line archive	missing — Lines are rebuilt from their parameters.

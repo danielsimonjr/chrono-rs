@@ -12666,9 +12666,22 @@ export async function createRotationAxis(source, options = {}) {
     });
 }
 
-// ChLinePath times use the sum of the piece durations. Arc angles are radians.
-export async function createLinePath(source, { pieces, closed = false }) {
-    check(typeof closed === "boolean" && Array.isArray(pieces) &&
+// ChLineSegment::GetFrame: the midpoint, with the segment direction as the Z axis.
+// The rotation is a row-major 3x3 matrix.
+export async function lineSegmentFrame(source, start, end) {
+    const wasm = await instantiate(source);
+    const out = geometryResult(wasm, wasm.line_segment_frame(...vector(start), ...vector(end)));
+    check(out.length === 12);
+    return { position: Array.from(out.subarray(0, 3)),
+        rotation: [0, 1, 2].map(i => Array.from(out.subarray(3 + 3 * i, 6 + 3 * i))) };
+}
+
+// ChLinePath times use the sum of the piece durations. Arc angles are radians, or
+// degrees with `degrees: true` as ChLineArc::SetAngle1deg. A single piece of
+// duration 1 is a standalone ChLineSegment or ChLineArc. `compiledQuirks` selects
+// the compiled C++ edits, arc length and closing gap (see LinePath in Rust).
+export async function createLinePath(source, { pieces, closed = false, compiledQuirks = false }) {
+    check(typeof closed === "boolean" && typeof compiledQuirks === "boolean" && Array.isArray(pieces) &&
         pieces.length >= 1 && pieces.length <= 100_000);
     function encode(piece) {
         const data = new Float64Array(13);
@@ -12693,12 +12706,13 @@ export async function createLinePath(source, { pieces, closed = false }) {
             return row;
         } else {
             check(type === "arc");
-            const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1,
-                angle1 = 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
-            check([radius, angle1, angle2].every(Number.isFinite) &&
+            const { center = [0, 0, 0], rotation = [1, 0, 0, 0], radius = 1, degrees = false,
+                angle1 = degrees ? 360 : 2 * Math.PI, angle2 = 0, counterclockwise = false } = piece;
+            check([radius, angle1, angle2].every(Number.isFinite) && typeof degrees === "boolean" &&
                 radius > 0 && typeof counterclockwise === "boolean");
+            const scale = degrees ? Math.PI / 180 : 1;
             data.set([1, duration, ...vector(center), ...vehicleRotation(rotation),
-                radius, angle1, angle2, Number(counterclockwise)]);
+                radius, angle1 * scale, angle2 * scale, Number(counterclockwise)]);
         }
         return data;
     }
@@ -12712,7 +12726,7 @@ export async function createLinePath(source, { pieces, closed = false }) {
     const validIndex = i => Number.isInteger(i) && i >= 0 && i < 100_000;
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, data);
-    check(wasm.line_path_new(closed));
+    check(wasm.line_path_new(closed) && wasm.line_path_set_compiled_quirks(compiledQuirks));
     function sample(t, tangent) {
         check(Number.isFinite(t));
         return Array.from(geometryResult(wasm, wasm.line_path_sample(t, tangent)));
@@ -12745,6 +12759,10 @@ export async function createLinePath(source, { pieces, closed = false }) {
             check(validIndex(i) && Number.isFinite(duration) && wasm.line_path_retime(i, duration));
         },
         continuityMaxError: () => wasm.line_path_info(2),
+        endPoints: () => [[3, 4, 5], [6, 7, 8]].map(f => f.map(i => wasm.line_path_info(i))),
+        setCompiledQuirks(flag) {
+            check(typeof flag === "boolean" && wasm.line_path_set_compiled_quirks(flag));
+        },
         setDuration(total) {
             check(Number.isFinite(total) && total > 0 && wasm.line_path_set_duration(total));
         },

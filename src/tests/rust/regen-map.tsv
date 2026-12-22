@@ -113,6 +113,7 @@ core-nurbs.csv	core-nurbs		cpp.csv
 core-operator.csv	core-operator		cpp.csv
 core-orientation.csv	core-orientation		cpp.csv
 core-path.csv	core-path		cpp.csv
+core-line-pieces.csv	core-line-pieces		cpp.csv
 core-planar.csv	core-planar		core-planar.csv
 core-position.csv	core-position		cpp.csv
 core-profile.csv	core-profile		cpp.csv

@@ -7775,7 +7775,7 @@ console.log(drive.evaluate(turn.duration / 2));
   `createSquad(source, { rotations, knots, closed })` interpolate signed
   unit quaternion controls with spherical quadrangles. Optional knots
   must increase strictly. Both support `orientation(t)` and `evaluate(t)`.
-- `line_path::LinePath` and `createLinePath(source, { pieces, closed })`
+- `line_path::LinePath` and `createLinePath(source, { pieces, closed, compiledQuirks })`
   chain up to 100,000 segments, arcs and B-splines. A segment has
   `type: "segment"`, `start` and `end`. An arc has `type: "arc"`, `center`,
   `rotation`, `radius`, `angle1`, `angle2` and `counterclockwise`.
@@ -7792,6 +7792,18 @@ console.log(drive.evaluate(turn.duration / 2));
   `nearest(point, tolerance = 1e-4)` returns a parameter and convergence
   flag. Chrono searches path times from zero to one. Set the total
   duration to one to search the whole path.
+- A single segment or arc of duration one is a standalone ChLineSegment
+  or ChLineArc; `Piece` also implements `Line` directly. An arc length
+  follows the swept angle after the direction wrap, and a closed path
+  measures its closing gap from the last end to the first start.
+  `LinePath::set_compiled_quirks(true)` and `compiledQuirks: true` select
+  the compiled C++ results instead: ChLineArc::Length drops the wrap, the
+  closing gap compares the first end with the last start, and
+  SetSubLineDurationN, InsertSubLine and EraseSubLine write the shifted
+  schedule of the C++ loops. `endPoints()` gives GetEndA and GetEndB.
+  `Piece::arc_degrees` and `degrees: true` take degrees as SetAngle1deg.
+  `Piece::segment_frame` and `lineSegmentFrame(source, start, end)` give
+  ChLineSegment::GetFrame: the midpoint with the direction as Z.
 - `setpoint` and `createSetpoint(source, kind)` support `"scalar"`,
   `"position"` and `"rotation"`. Use `set(value, time)` to update history,
   `setWithDerivatives(value, velocity, acceleration)` to supply rates and
