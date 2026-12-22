@@ -217,7 +217,9 @@ test evidence can still have an implementation.
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 2 | 2 | 2 |
 | [Copter.h](Copter.h.tsv) | 32 | 9 | 11 | 9 |
 | [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 4 | 4 |
+| [Curiosity.h](Curiosity.h.tsv) | 89 | 28 | 32 | 28 |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 26 | 26 | 26 |
+| [Viper.h](Viper.h.tsv) | 90 | 26 | 28 | 26 |
 | [CityBus_AutomaticTransmissionSimpleMap.h](CityBus_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [CityBus_BrakeSimple.h](CityBus_BrakeSimple.h.tsv) | 3 | 0 | 0 | 0 |
 | [CityBus_Chassis.h](CityBus_Chassis.h.tsv) | 3 | 0 | 0 | 0 |
@@ -255,6 +257,7 @@ test evidence can still have an implementation.
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
+| [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 11 | 11 | 11 |
 | [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 7 | 7 | 7 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 32 | 32 | 32 |
 | [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 6 | 6 |
@@ -417,7 +420,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 9202 | 2278 | 2620 | 2310 |
+| **All reviewed declarations** | 9405 | 2343 | 2691 | 2375 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

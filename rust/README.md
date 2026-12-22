@@ -1370,12 +1370,49 @@ console.log(state.left.speed, robot.parts()[0].mass, robot.links().length);
   center of mass and world inertia. `links()` lists the 40 links with their
   world frames.
 - `step(dt)` advances the robot with a PSOR solver and returns the wheel and
-  chassis motion. The replay against the C++ covers the assembly. The stepped
-  motion keeps a small difference from the C++, listed in the
-  [inventory](PARITY.md#simulation-modules-and-models).
+  chassis motion. `setSolverSweeps(n)` sets the PSOR sweeps (2000 by
+  default). The rigid joints are redundant, so an unconverged iterate depends
+  on the row formulation: at 2000 sweeps the C++ itself moves by 5e-4 when
+  the sweeps rise. Both converge to one result: at 80000 sweeps 64 steps
+  match the C++ to 2.2e-11. The replay uses 20000 sweeps, 2.3e-9 from that
+  result.
 - Collision shapes are not modeled.
 
 Native Rust provides `robot::turtlebot::Turtlebot`.
+
+### Curiosity and Viper rovers
+
+`createCuriosity` and `createViper` build the rovers of `Curiosity` and
+`Viper`: the bodies with their mass properties, the links with their world
+frames, and the driver `Update` of the C++ classes. Mesh parts take their
+mass from the collision meshes at the part density, with the polynomial
+surface integrals of the C++ mesh class.
+
+```js
+import { createViper } from "./chrono.mjs";
+
+const rover = await createViper(source, { chassis, wheel, upperLeft, upperRight, lowerLeft, lowerRight, uprightLeft, uprightRight },
+    { position: [0, 0, 0.5], drive: "speed", ramp: 1, speed: Math.PI });
+rover.setSteering(0.2);
+const command = rover.update(0.5);
+console.log(command.drive[0], command.steer, rover.parts().length, rover.links().length);
+```
+
+- Each mesh option holds the text of a file in `data/robot/viper/col` or
+  `data/robot/curiosity/col`, at most 4 MiB in all. Curiosity reads only
+  the rocker, bogie and differential meshes; its chassis, uprights and
+  wheels have fixed masses.
+- `drive` is `"speed"` (a ramp to `speed` over `ramp` seconds), `"direct"`
+  (`setDriveSpeed`) or `"dcMotor"`, which returns a load for each drive shaft
+  from the shaft speeds passed to `update`.
+- `update(time)` returns each drive setpoint with its two backward
+  derivatives, the steering angles after the limit (85 degrees for
+  Curiosity, 30 for Viper), the Viper lift angles and the shaft loads.
+- Curiosity steers its back wheels through the bogie motors. The C++
+  `SetSteering(angle, C_LB)` writes past its four-element array instead.
+- Stepping, terrain contact and collision shapes are not modeled.
+
+Native Rust provides `robot::curiosity::Curiosity` and `robot::viper::Viper`.
 
 ### Copter
 
@@ -7686,7 +7723,7 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 
 ### Model import and geometry
 
-- `opensim::Model::parse(xml)` and `await parseOpenSim(source, xml)` read parent-first OpenSim 30000 rigid trees in metres and newtons. The JS result includes `bodies`, `joints`, `gravity`, `ignoredCoordinateActuators` and a `world`. Pin, ball, universal and weld joints support initial offsets with zero initial speed. Moving bodies need diagonal positive inertia. Forces, active controls and additional constraints are outside this subset.
+- `opensim::Model::parse(xml)` and `await parseOpenSim(source, xml)` read parent-first OpenSim 30000 rigid trees in metres and newtons. The JS result includes `bodies`, `joints`, `gravity`, `ignoredCoordinateActuators` and a `world`. Pin, ball, universal and weld joints support initial offsets with zero initial speed. Moving bodies need diagonal positive inertia. `PointActuator` and `TorqueActuator` records become `actuators`; `Model::apply_actuators(world, excitations)` and `applyActuators(excitations, { compiledQuirks })` load them for the next step, one modulation per actuator. Without `compiledQuirks` a local point is in the body reference frame and a local axis in body A axes, as OpenSim documents. Active controls and additional constraints are outside this subset.
 - `step::parse(text)` and `await parseStep(source, text)` read bounded ASCII STEP files with rigid mapped occurrences. Each record gives the product path, parent index, world placement, volume in m³ and world center in metres. Assembly volumes sum the descendants, including repeated instances. Supported solids have planar line or circular edges, cylindrical sectors and full conical or toroidal bands. Unsupported geometry fails the import. This reader has no CAD kernel or tessellator.
 - `line.segmentDistance(other, samples)` returns `mean` and `maximum` for points sampled on the argument and projected onto the receiver. Rust calls this `segment_distance`. As in Chrono, the step is 1/N over the unit parameter interval. Repeated floating-point addition may produce an extra sample while the denominator remains N.
 

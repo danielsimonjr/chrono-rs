@@ -441,6 +441,7 @@ parser-cable-motion.csv	parser-cable	?	-
 parser-cable-spatial.csv	parser-cable	?	-
 parser-cable.csv	parser-cable	?	-
 parser-opensim.csv	parser-opensim		cpp.csv
+parser-opensim-actuators.csv	parser-opensim-actuators		cpp.csv
 parser-yaml.csv	parser-yaml	?	-
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 peri-fracture.csv	peri-fracture		peri-fracture.csv
@@ -475,6 +476,7 @@ psor-stack.csv	pjacobi-stack	--psor	cpp.csv
 quadric-solids.csv	quadric-solids		quadric-solids.csv
 rheonomic-static.csv	static-analysis	--rheonomic	rheonomic-static.csv
 robot-arm.csv	robot-arm		cpp.csv
+robot-curiosity.csv	robot-curiosity		cpp.csv
 robot-gravity.csv	robot-gravity	?	-
 robot-joints.csv	robot-joints		cpp.csv
 robot-numerical.csv	robot-numerical		cpp.csv
@@ -483,6 +485,7 @@ robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
 robot-torque.csv	robot-torque	?	-
+robot-viper.csv	robot-viper		cpp.csv
 ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv and ros-handlers.hex
 ros-imu.csv	ros-imu	?	-
 ros-vehicle.csv	ros-vehicle	?	-
