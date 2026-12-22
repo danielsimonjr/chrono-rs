@@ -281,3 +281,18 @@ fn unallocated_data_sets_stay_within_the_data_limit() {
     let f = File::parse(&bytes).unwrap();
     assert_eq!(f.read_f64("d").unwrap(), vec![0.; 1 << 20]);
 }
+
+#[test]
+fn string_references_are_resolved_in_linear_time() {
+    // 200000 references to the last of 20000 objects of one collection: scanning the
+    // collection for each reference takes 4e9 steps.
+    let bytes = string_references(200_000, 20_000, 1, 20_000);
+    let start = std::time::Instant::now();
+    let f = File::parse(&bytes).unwrap();
+    let value = f.read(&f.dataset("d").unwrap()).unwrap();
+    let strings = f.strings(&value).unwrap();
+    assert_eq!(strings.len(), 200_000);
+    assert!(strings.iter().all(|s| s == "x"));
+    let seconds = start.elapsed().as_secs_f64();
+    assert!(seconds < 2., "{seconds} s");
+}

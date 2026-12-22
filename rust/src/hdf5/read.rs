@@ -6,7 +6,9 @@
 //! outside the supported subset give [Error::Unsupported] with the structure's name.
 use super::inflate::inflate;
 use super::{Error, Result};
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// Largest decoded dataset, in bytes, and largest element count times 8, so that its
 /// conversion to `f64` is bounded too (16 MiB). One read of a hostile file then stays
@@ -569,7 +571,12 @@ pub struct File<'a> {
     length_size: usize,
     root: u64,
     superblock_version: u8,
+    /// Global heap collections indexed so far, and their total size.
+    heaps: RefCell<HashMap<u64, Rc<HeapObjects<'a>>>>,
+    indexed: Cell<usize>,
 }
+
+type HeapObjects<'a> = HashMap<u32, &'a [u8]>;
 
 const SIGNATURE: [u8; 8] = [0x89, b'H', b'D', b'F', b'\r', b'\n', 0x1a, b'\n'];
 
@@ -645,6 +652,8 @@ impl<'a> File<'a> {
             length_size,
             root,
             superblock_version: version,
+            heaps: RefCell::default(),
+            indexed: Cell::new(0),
         })
     }
 
@@ -1160,7 +1169,9 @@ impl<'a> File<'a> {
 
     /// Visit the heap bytes of each variable-length string reference. Many references
     /// may name one heap object, so the text of all of them together is limited to
-    /// [MAX_DATA] bytes.
+    /// [MAX_DATA] bytes. Each global heap collection is indexed once per [File], and the
+    /// indexed collections together may not be larger than the file, as they are when
+    /// they do not overlap.
     fn var_strings(&self, references: &[u8], mut visit: impl FnMut(&'a [u8])) -> Result<()> {
         let mut total = 0usize;
         for e in references.chunks_exact(8 + self.offset_size) {
@@ -1172,11 +1183,32 @@ impl<'a> File<'a> {
                 .checked_add(len as usize)
                 .filter(|&t| t <= MAX_DATA)
                 .ok_or(Error::Limit("variable-length string data"))?;
-            visit(if len == 0 {
-                &[][..]
-            } else {
-                self.heap_object(collection, index, len)?
-            });
+            if len == 0 {
+                visit(&[]);
+                continue;
+            }
+            let known = self.heaps.borrow().get(&collection).cloned();
+            let objects = match known {
+                Some(objects) => objects,
+                None => {
+                    let (objects, size) = self.heap_collection(collection)?;
+                    let indexed = self.indexed.get().saturating_add(size);
+                    if indexed > self.bytes.len() {
+                        return Err(Error::Limit("global heap collections"));
+                    }
+                    self.indexed.set(indexed);
+                    let objects = Rc::new(objects);
+                    self.heaps.borrow_mut().insert(collection, objects.clone());
+                    objects
+                }
+            };
+            let data = objects
+                .get(&index)
+                .ok_or(Error::Format("global heap object not found"))?;
+            visit(
+                data.get(..len as usize)
+                    .ok_or(Error::Format("global heap object shorter than its string"))?,
+            );
         }
         Ok(())
     }
@@ -1190,7 +1222,10 @@ impl<'a> File<'a> {
         Ok(value)
     }
 
-    fn heap_object(&self, collection: u64, index: u32, len: u32) -> Result<&'a [u8]> {
+    /// The objects of a global heap collection by index, and the collection size. The
+    /// scan stops at the free space (index 0) or at the first malformed object; the
+    /// first object of an index wins.
+    fn heap_collection(&self, collection: u64) -> Result<(HeapObjects<'a>, usize)> {
         let mut c = self.at(collection)?;
         if c.take(4)? != b"GCOL" || c.u8()? != 1 {
             return Err(Error::Signature("GCOL"));
@@ -1203,6 +1238,7 @@ impl<'a> File<'a> {
             data: c.data.get(..end).ok_or(Error::Truncated)?,
             pos: c.pos,
         };
+        let mut objects = HashMap::new();
         while h.remaining() >= 8 + self.length_size {
             let id = h.u16()?;
             h.skip(6)?;
@@ -1210,15 +1246,13 @@ impl<'a> File<'a> {
             if id == 0 {
                 break;
             }
-            let data = h.take(n)?;
-            if u32::from(id) == index {
-                return data
-                    .get(..len as usize)
-                    .ok_or(Error::Format("global heap object shorter than its string"));
+            let Ok(data) = h.take(n) else { break };
+            objects.entry(u32::from(id)).or_insert(data);
+            if h.skip((8 - n % 8) % 8).is_err() {
+                break;
             }
-            h.skip((8 - n % 8) % 8).ok();
         }
-        Err(Error::Format("global heap object not found"))
+        Ok((objects, size))
     }
 
     fn chunked(
