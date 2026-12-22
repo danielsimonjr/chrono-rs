@@ -135,11 +135,17 @@ fn walk(bytes: &[u8]) -> usize {
         }
         match f.get(&path) {
             Ok(Object::Group(g)) => {
+                for a in &g.attributes {
+                    let _ = (a.value.to_f64(), f.strings(&a.value));
+                }
                 for (name, _) in g.links.iter().take(64) {
                     stack.push((format!("{path}/{name}"), depth + 1));
                 }
             }
             Ok(Object::Dataset(d)) => {
+                for a in &d.attributes {
+                    let _ = (a.value.to_f64(), f.strings(&a.value));
+                }
                 if let Ok(v) = f.read(&d) {
                     read += 1;
                     let _ = (v.to_f64(), f.strings(&v));
@@ -153,9 +159,25 @@ fn walk(bytes: &[u8]) -> usize {
 
 #[test]
 fn truncated_and_mutated_files_are_refused_without_panic() {
-    for (bytes, _) in FILES {
-        assert!(walk(bytes) >= 14);
-        for n in (0..bytes.len()).step_by(97).chain([bytes.len() - 1]) {
+    // h5py files, then files written by libhdf5 through ChOutputHDF5 (compound
+    // records, global-heap strings) and the BEMIO sphere (2 MB, so truncated at 200
+    // points and mutated fewer times).
+    let corpus: [(&[u8], usize); 6] = [
+        (FILES[0].0, 14),
+        (FILES[1].0, 14),
+        (FILES[2].0, 14),
+        (include_bytes!("output-hdf5-cpp.FRAMES.h5"), 60),
+        (include_bytes!("output-hdf5-cpp.SERIES.h5"), 40),
+        (
+            include_bytes!("../../data/fsi-tdpf/sphere_5.0/sphere.h5"),
+            20,
+        ),
+    ];
+    for (bytes, count) in corpus {
+        assert!(walk(bytes) >= count);
+        let large = bytes.len() > 1 << 20;
+        let step = if large { bytes.len() / 200 } else { 97 };
+        for n in (0..bytes.len()).step_by(step).chain([bytes.len() - 1]) {
             walk(&bytes[..n]);
         }
         let mut state = 0x9e3779b97f4a7c15u64;
@@ -165,7 +187,7 @@ fn truncated_and_mutated_files_are_refused_without_panic() {
             state ^= state << 17;
             state
         };
-        for _ in 0..400 {
+        for _ in 0..if large { 40 } else { 400 } {
             let mut copy = bytes.to_vec();
             for _ in 0..1 + next() % 4 {
                 let at = (next() as usize) % copy.len().min(8192);
