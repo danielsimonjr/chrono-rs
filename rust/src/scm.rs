@@ -918,6 +918,12 @@ mod tests {
         assert_eq!(soils[0].1 + soils[1].1, stats.hits);
         assert!(stats.hits > 20);
         assert_eq!(copy.body_load(0), expected.loads[0]);
+        // The committed nodes carry the history of the law.
+        assert_eq!(expected.updates.len(), stats.active);
+        for &(i, cell) in &expected.updates {
+            assert_eq!(copy.node(i % 21, i / 21), Some(cell));
+            assert!(cell.history.yield_pressure > 0.);
+        }
         assert!(copy.body_load(0).force.z > 0.);
         assert_eq!(
             bodies[0].accumulated_loads(),
