@@ -92,6 +92,9 @@ test evidence can still have an implementation.
 | [ChTriangle.h](ChTriangle.h.tsv) | 25 | 5 | 5 | 5 |
 | [ChTriangleMeshConnected.h](ChTriangleMeshConnected.h.tsv) | 62 | 2 | 2 | 2 |
 | [ChTriangleMeshSoup.h](ChTriangleMeshSoup.h.tsv) | 18 | 0 | 0 | 0 |
+| [ChOutput.h](ChOutput.h.tsv) | 11 | 2 | 5 | 3 |
+| [ChOutputASCII.h](ChOutputASCII.h.tsv) | 3 | 0 | 0 | 0 |
+| [ChOutputHDF5.h](ChOutputHDF5.h.tsv) | 2 | 0 | 0 | 0 |
 | [ChUtilsHDF5.h](ChUtilsHDF5.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChUtilsInputOutput.h](ChUtilsInputOutput.h.tsv) | 7 | 2 | 4 | 0 |
 | [ChWriterCSV.h](ChWriterCSV.h.tsv) | 16 | 1 | 1 | 0 |
@@ -323,7 +326,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7753 | 1929 | 2141 | 1933 |
+| **All reviewed declarations** | 7769 | 1931 | 2146 | 1936 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

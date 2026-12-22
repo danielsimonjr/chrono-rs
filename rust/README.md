@@ -1070,6 +1070,21 @@ scalar or rank-1 dataset gives an empty result after a buffer overrun. Here such
 a dataset is a vector or a one-column matrix; `Quirks { compiled: true }` returns
 the empty C++ result. In JavaScript use `readHdf5(source, bytes, path, { kind })`.
 
+`hdf5::Writer` writes the files that libhdf5 1.10 writes by default: superblock
+0, symbol-table groups, contiguous datasets of doubles and of compound records,
+and double and variable-length string attributes. `chrono_io::output_ascii` and
+`chrono_io::output_hdf5` are ChOutputASCII and ChOutputHDF5 in `FRAMES` and
+`SERIES` mode. A `Components` record holds the values the C++ getters return,
+so any simulation can fill it. The text equals the C++ stream byte for byte;
+h5diff and h5py find the HDF5 files equal to those of the C++ library. C++
+writes every component set after the first into the first set's data set and
+writes four uninitialized padding bytes after each record identifier. Here each
+frame holds every set and the padding is zero; `compiled_quirks(true)` keeps the
+compiled data sets. A channel or component count that changes in `SERIES` mode
+is refused, where C++ aborts or reads past its buffers. Run
+`bash src/tests/rust/output-hdf5.sh BUILD OUT [RUST]`. In JavaScript use
+`createOutput(source, { format, mode })`, then `write` and `finish`.
+
 ### JSON motor archives
 
 `chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents

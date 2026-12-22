@@ -286,6 +286,7 @@ mod numerical_arm;
 mod nurbs;
 mod nurbs_surface;
 mod opensim;
+mod output;
 mod path_view;
 mod pose_trajectory;
 mod position_law;

@@ -418,6 +418,7 @@ nurbs-elevate.csv	nurbs-elevate		cpp.csv
 nurbs-projection.csv	nurbs-projection		cpp.csv
 nurbs-split.csv	nurbs-split		cpp.csv
 nurbs-trim.csv	nurbs-trim		cpp.csv
+output-hdf5.csv	output-hdf5		cpp.csv
 pardiso-direct.csv	pardiso-direct	?	-
 parser-adams.csv	parser-adams		cpp.csv
 parser-cable-motion.csv	parser-cable	?	-

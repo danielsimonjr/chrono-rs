@@ -7,9 +7,12 @@
 //! chunked datasets (version 1 B-tree, single-chunk, implicit and unpaged fixed-array
 //! chunk indexes), the deflate and shuffle filters, integer and IEEE float types of
 //! either byte order, fixed and variable-length strings, compound types and
-//! attributes. Everything else is refused with [Error::Unsupported], which names the structure.
+//! attributes. Everything else is refused with [Error::Unsupported], which names the
+//! structure. [write::Writer] produces the default libhdf5 1.10 layout that
+//! `ChOutputHDF5` writes.
 pub mod inflate;
 pub mod read;
+pub mod write;
 
 pub use read::{Attribute, Dataset, Datatype, File, Group, Member, Object, StringPadding, Value};
 

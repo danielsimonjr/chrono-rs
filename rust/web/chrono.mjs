@@ -14190,6 +14190,46 @@ export async function readHdf5(source, bytes, path, { kind = "dataset", compiled
     return { rows: data[0], columns: data[1], values: data.slice(2) };
 }
 
+// Open a ChOutputASCII (format "ascii") or ChOutputHDF5 ("hdf5") database in mode "frames"
+// or "series". write(frame, time, sets, channels) takes component sets such as
+// { bodies: [{ id, name, com: [19], ref: [19] }], shafts: [{ id, name, values: [4] }],
+// joints: [{ id, name, values: [12], violations }], couples: [{ id, name, shafts: [2], values: [5] }],
+// bushings: [{ id, name, values: [6] }], tsdas: [{ id, name, values: [9] }],
+// rsdas: [{ id, name, values: [3] }], linMotors / rotMotors: [{ id, name, values: [3] }],
+// meshNodes: [{ mesh, nodes: [{ id, values: [6], rot: [7], slope: [3] }]}] } (a frame is
+// position, quaternion, linear and angular velocity and acceleration; values are SI) and
+// channels [{ name, units, value }]; it returns false, changing nothing, when refused.
+// finish() gives the file text (ASCII) or bytes (HDF5). compiledQuirks reproduces the C++
+// HDF5 file of several component sets.
+export async function createOutput(source, { format = "hdf5", mode = "frames", compiledQuirks = false } = {}) {
+    const formats = ["ascii", "hdf5"], modes = ["frames", "series"];
+    check(formats.includes(format) && modes.includes(mode) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.output_init === "function" && wasm.output_init(formats.indexOf(format), modes.indexOf(mode), compiledQuirks));
+    // JSON has no NaN (sent as null) and JSON.stringify drops the sign of -0 (sent as -0.0).
+    const value = (_, v) => {
+        if (typeof v === "string") check(!v.includes("\0"));
+        if (typeof v !== "number") return v;
+        check(Number.isFinite(v) || Number.isNaN(v));
+        return Object.is(v, -0) ? "\0-0" : v;
+    };
+    return {
+        write(frame, time, sets, channels = []) {
+            check(Number.isInteger(frame) && Number.isFinite(time) && Array.isArray(sets) && Array.isArray(channels));
+            const json = JSON.stringify({ frame, time, sets, channels }, value).replaceAll('"\\u0000-0"', "-0.0");
+            writeBytes(wasm, new TextEncoder().encode(json));
+            return wasm.output_write() === 1;
+        },
+        finish() {
+            const n = wasm.output_finish() >>> 0;
+            if (n === 0 && format === "ascii") return "";
+            check(n > 0);
+            const bytes = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n).slice();
+            return format === "ascii" ? new TextDecoder().decode(bytes) : bytes;
+        },
+    };
+}
+
 // Build the script of ChGnuPlot. An operation is [name, ...arguments], for example
 // ["title", "Speed"], ["plot", "v", " with lines ", [0, 1], [2, 3]] or ["grid", true, 1, 0, 0, 0].
 // The result is text. Nothing starts gnuplot.

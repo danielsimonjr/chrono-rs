@@ -191,7 +191,8 @@ impl Quat {
         }
         let Self { w, x, y, z } = self;
         let (ww, xx, yy, zz) = (w * w, x * x, y * y, z * z);
-        let pitch_sin = 2. * (w * y - x * z);
+        // Chrono negates 2 (x z - w y), which keeps the sign of a zero pitch.
+        let pitch_sin = -(2. * (x * z - w * y));
         if pitch_sin.abs() > 1. + 8. * f64::EPSILON {
             return None;
         }
