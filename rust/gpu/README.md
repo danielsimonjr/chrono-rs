@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- |
 | Rectangular matrix products | `shaders/matrix.wgsl` | `chrono_gpu::matrix::rectangular` | `rust/web/matrix-gpu.mjs` | `chrono_rs::multicore_math::Rectangular` |
 | Granular dynamics | `shaders/dem.wgsl` | `chrono_gpu::dem::Dem` | `rust/web/dem-gpu.mjs` | `chrono_rs::dem::Dem` |
+| SPH fluid rates and shifting | `shaders/sph.wgsl` | `chrono_gpu::sph::Sph` | `rust/web/sph-gpu.mjs` | `chrono_rs::sph::cfd`, `chrono_rs::sph::shifting` |
 
 ```rust,no_run
 use chrono_gpu::{dem::Dem, Gpu, Options};

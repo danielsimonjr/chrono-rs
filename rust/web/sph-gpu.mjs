@@ -1,0 +1,88 @@
+// WebGPU driver of the SPH fluid rates and particle shifting. The Wasm module packs the state for
+// sph-shader.mjs, checks the f32 range and the readback, as described in rust/src/sph/device.rs.
+// rust/gpu/src/sph.rs records the same commands.
+import { shader } from "./sph-shader.mjs";
+
+// host is the object of createSph. parameters and markers follow cfdRates; shiftingParameters
+// follow shiftingVelocities (with d0 and dt) and may be omitted. neighbors is { start, list }.
+export async function gpuSph(host, parameters, shiftingParameters, markers, neighbors, providedDevice) {
+    const setup = host.gpuPack(parameters, shiftingParameters, markers, neighbors);
+    const device = providedDevice ?? await (await globalThis.navigator?.gpu?.requestAdapter())?.requestDevice();
+    if (!device) throw new Error("WebGPU unavailable. Use the wasm functions or provide a GPUDevice.");
+    const buffers = [];
+    function dispose() {
+        for (const buffer of buffers) buffer.destroy();
+        if (!providedDevice) device.destroy();
+    }
+    function allocate(size, usage) {
+        const buffer = device.createBuffer({ size, usage });
+        buffers.push(buffer);
+        return buffer;
+    }
+    try {
+        const { limits, queue } = device;
+        const n = setup.count, groups = Math.ceil(n / 64);
+        if (4 * Math.max(setup.neighbors.length, 8 * n) > limits.maxStorageBufferBindingSize
+            || groups > limits.maxComputeWorkgroupsPerDimension) {
+            throw new RangeError("SPH marker or neighbor count exceeds device limits");
+        }
+        const module = device.createShaderModule({ code: shader });
+        const build = entryPoint => device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint } });
+        const bind = (pipeline, entries) => device.createBindGroup({
+            layout: pipeline.getBindGroupLayout(0),
+            entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })),
+        });
+        const usage = GPUBufferUsage, output = usage.STORAGE | usage.COPY_DST | usage.COPY_SRC;
+        const upload = data => {
+            const buffer = allocate(data.byteLength, usage.STORAGE | usage.COPY_DST);
+            queue.writeBuffer(buffer, 0, data);
+            return buffer;
+        };
+        const uniform = allocate(setup.parameters.byteLength, usage.UNIFORM | usage.COPY_DST);
+        queue.writeBuffer(uniform, 0, setup.parameters);
+        const inputs = [setup.position, setup.velocity, setup.rhoPresMu, setup.neighbors].map(upload);
+        const rates = allocate(32 * n, output), shifts = allocate(16 * n, output);
+        const readback = allocate(32 * n, usage.MAP_READ | usage.COPY_DST);
+        const entries = [[0, uniform], ...inputs.map((b, i) => [i + 1, b]), [5, rates]];
+        const ratesPipeline = await build("cfdRates");
+        const ratesBindings = bind(ratesPipeline, entries);
+        const shiftPipeline = shiftingParameters ? await build("shifting") : null;
+        const shiftBindings = shiftPipeline && bind(shiftPipeline, [...entries, [6, shifts]]);
+        async function run(pipeline, bindings, source, floats) {
+            const encoder = device.createCommandEncoder();
+            const pass = encoder.beginComputePass();
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0, bindings);
+            pass.dispatchWorkgroups(groups);
+            pass.end();
+            encoder.copyBufferToBuffer(source, 0, readback, 0, 4 * floats);
+            queue.submit([encoder.finish()]);
+            await readback.mapAsync(GPUMapMode.READ, 0, 4 * floats);
+            try {
+                return new Float32Array(readback.getMappedRange(0, 4 * floats)).slice();
+            } finally {
+                readback.unmap();
+            }
+        }
+        // CfdCalcRHS_D for every marker, in the form of cfdRates.
+        async function computeRates() {
+            return host.gpuRates(await run(ratesPipeline, ratesBindings, rates, 8 * n), n);
+        }
+        // Calc_Shifting_D with the divergence of the last computeRates, or with the given
+        // divergence of each marker.
+        async function computeShifts(divergence) {
+            if (!shiftPipeline) throw new RangeError("No shifting parameters");
+            if (divergence) {
+                if (divergence.length !== n) throw new RangeError("One divergence per marker");
+                const aux = new Float32Array(4 * n);
+                divergence.forEach((d, i) => { aux[4 * i + 1] = d; });
+                queue.writeBuffer(rates, 16 * n, aux);
+            }
+            return host.gpuShifts(await run(shiftPipeline, shiftBindings, shifts, 4 * n), n);
+        }
+        return { rates: computeRates, shifts: computeShifts, dispose };
+    } catch (error) {
+        dispose();
+        throw error;
+    }
+}

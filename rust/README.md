@@ -49,7 +49,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the eleven files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the thirteen files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains, `sph-gpu.mjs` and `sph-shader.mjs` for SPH fluid rates and shifting, and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -6596,6 +6596,19 @@ without acceleration gets an infinite `accelerationStep`.
 compiled `diffusion_xsph` drops its XSPH term; the documented sum is the default and `compiledQuirks: true` gives the
 compiled result. `reinitializedDensities` gives the Shepard density that calcRho_kernel writes. Upstream the kernel
 only writes when its counter argument is zero, which the solver passes only if the re-initialisation interval is zero.
+On WebGPU, `gpuSph(sph, parameters, shiftingParameters, markers, neighbors, device)` from `sph-gpu.mjs` runs the
+same fluid rates and shifting in single precision (`sph-shader.mjs`, also the shader of `chrono_gpu::sph::Sph`):
+
+```js
+import { gpuSph } from "./sph-gpu.mjs";
+const gpu = await gpuSph(sph, parameters, { method: "ppst", d0: 0.02, dt: 1e-4 }, markers, { start, list });
+const rates = await gpu.rates();     // the form of cfdRates
+const shifts = await gpu.shifts();   // shifting with the divergence of the last rates
+gpu.dispose();
+```
+
+The Wasm module packs the buffers and checks the readback (`gpuPack`, `gpuRates`, `gpuShifts`). The consistent operators
+are not available on the GPU and are rejected. Expect an error of order 1e-5 of the largest rate of a state.
 `boundaryUpdate(method, problem, parameters, markers, { start, list })` runs the Adami or Holmes
 extrapolation on every boundary marker (`method` is `adami` or `holmes`, `problem` is `cfd` or `crm`) and returns the new
 velocity, density, pressure and stress of each marker. `boundarySupport` returns the kernel support sums that the Holmes

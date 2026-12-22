@@ -4814,6 +4814,55 @@ export async function createSph(source) {
             const n = shiftingWrite(wasm, { method: "ppst", ...parameters }, markers, neighbors);
             return Array.from(geometryResult(wasm, wasm.sph_density_reinit(n)));
         },
+        // Host half of rust/web/sph-gpu.mjs: the f32 buffers of sph.wgsl for a fluid state, with
+        // shifting parameters for the shifting kernel. Throws a RangeError for parameters or values
+        // without a usable f32 approximation, and for the consistent operators, which the GPU lacks.
+        gpuPack(parameters, shiftingParameters, markers, neighbors) {
+            const n = markers?.length;
+            check(Number.isInteger(n) && n > 0 && neighbors?.start?.length === n + 1 && neighbors?.list?.length > 0);
+            const { start, list } = neighbors;
+            const head = [...cfdBlock(parameters)];
+            if (shiftingParameters) {
+                const { method = "ppst", compiledQuirks = false } = shiftingParameters;
+                const codes = [SHIFTING_METHODS.indexOf(method) + 1, SPH_KERNELS.indexOf(parameters.kernel ?? "cubic")];
+                check(codes[0] > 0 && typeof compiledQuirks === "boolean");
+                const { xsphEps = 0.5, ppstPush = 3, ppstPull = 1, diffusionA = 1, afsm = 2.9, afst = 2, d0, dt } = shiftingParameters;
+                const { h, hMultiplier = 2, markerMass, minDistance = 0.01, periods = [0, 0, 0] } = parameters;
+                head.push(...codes, h, hMultiplier, d0, markerMass, minDistance, xsphEps, ppstPush, ppstPull, diffusionA, afsm, afst, dt,
+                    ...vector(periods), Number(compiledQuirks));
+                check(head.every(Number.isFinite));
+            }
+            const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure,
+                m.viscosity ?? 0, m.code, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            check([...start, ...list].every(Number.isInteger));
+            writeVectors(wasm, wasm.mesh_values, head, body, start, list);
+            const out = Float32Array.from(geometryResult(wasm, wasm.sph_gpu_pack(n, Boolean(shiftingParameters))));
+            const at = [32, 32 + 4 * n, 32 + 8 * n, 32 + 12 * n];
+            return {
+                count: n, parameters: out.slice(0, at[0]), position: out.slice(at[0], at[1]), velocity: out.slice(at[1], at[2]),
+                rhoPresMu: out.slice(at[2], at[3]), neighbors: out.slice(at[3]),
+            };
+        },
+        // Check a rates readback of sph.wgsl (8 count floats) and return the rates of cfdRates.
+        gpuRates(readback, count) {
+            check(readback?.length >= 8 * count);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 8 * count)));
+            const out = geometryResult(wasm, wasm.sph_gpu_rates(count));
+            return Array.from({ length: count }, (_, i) => {
+                const r = out.slice(i * 8, i * 8 + 8);
+                return {
+                    acceleration: Array.from(r.slice(0, 3)), densityRate: r[3], freeSurface: r[4] === 1,
+                    positionDivergence: r[5], courantStep: r[6], accelerationStep: r[7],
+                };
+            });
+        },
+        // Check a shifting readback of sph.wgsl (4 count floats) and return one velocity per marker.
+        gpuShifts(readback, count) {
+            check(readback?.length >= 4 * count);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 4 * count)));
+            const out = geometryResult(wasm, wasm.sph_gpu_shifts(count));
+            return Array.from({ length: count }, (_, i) => Array.from(out.slice(3 * i, 3 * i + 3)));
+        },
         // One explicit stress update (TauEulerStep).
         crmStressStep(parameters, { dt, closeToSurface = false, rateDiagonal, rateOffDiagonal, densityRate, tauDiagonal, tauOffDiagonal, density, pressure, consolidation }) {
             check(typeof closeToSurface === "boolean");

@@ -12,6 +12,7 @@ use crate::math::Vec3;
 pub mod boundary;
 pub mod cfd;
 pub mod crm;
+pub mod device;
 pub mod grid;
 pub mod shifting;
 
