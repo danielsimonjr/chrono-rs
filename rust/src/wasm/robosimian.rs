@@ -243,6 +243,12 @@ pub extern "C" fn robosimian_fixed(fixed: bool) -> bool {
     .is_some()
 }
 
+/// `Translate`: moves every body of the robot by (x, y, z) in m.
+#[no_mangle]
+pub extern "C" fn robosimian_translate(x: f64, y: f64, z: f64) -> bool {
+    with_robot(|robot| robot.translate(Vec3::new(x, y, z)).then_some(())).is_some()
+}
+
 /// Gravity of the robot system in m/s^2.
 #[no_mangle]
 pub extern "C" fn robosimian_gravity(x: f64, y: f64, z: f64) -> bool {

@@ -119,7 +119,16 @@ assert.equal(samples, 2006 + 800);
     assert.throws(() => robot.step(0));
     assert.throws(() => robot.step(Number.NaN));
     assert.throws(() => robot.setGravity([0, 0, Number.NaN]));
+    assert.throws(() => robot.translate([0, Number.NaN, 0]));
     assert.deepEqual(robot.state(), before);
+}
+
+{
+    // Translate moves every body by the shift.
+    const robot = await createRoboSimian(module);
+    const before = robot.state().bodies;
+    robot.translate([1, -2, 0.5]);
+    robot.state().bodies.forEach((b, i) => near(`translate ${i}`, b.com, before[i].com.map((v, k) => v + [1, -2, 0.5][k])));
 }
 
 // Contact material override and default materials, single-precision values widened exactly.

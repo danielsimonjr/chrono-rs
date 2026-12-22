@@ -665,6 +665,24 @@ impl RoboSimian {
         }
     }
 
+    /// `RoboSimian::Translate(shift)`: moves every body of the robot by
+    /// `shift` in m (`SetPos` on the chassis, the sled and the limb links),
+    /// keeping orientations and velocities. [`Self::parts`] and
+    /// [`Self::joints`] keep the assembly pose. Rejects a shift that is not
+    /// finite or that makes a position overflow, and changes nothing.
+    pub fn translate(&mut self, shift: Vec3) -> bool {
+        let bodies = self.system.bodies();
+        if !shift.is_finite() || !bodies.iter().all(|b| (b.position + shift).is_finite()) {
+            return false;
+        }
+        for i in 0..bodies.len() {
+            if let Some(body) = self.system.body_mut(i) {
+                body.position += shift;
+            }
+        }
+        true
+    }
+
     /// Gravity of the system in m/s^2, (0, 0, -9.81) by default. Rejects a
     /// vector that is not finite and changes nothing.
     pub fn set_gravity(&mut self, gravity: Vec3) -> bool {

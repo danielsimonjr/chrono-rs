@@ -39,14 +39,14 @@ GetMass()	337	rust/src/robot/robosimian.rs RoboSimian::limb_mass	masses()	rust/t
 GetWheelBody()	340	rust/src/robot/robosimian.rs RoboSimian::wheel_body	missing	rust/tests/robot_robosimian.rs — Wheel body index.
 GetWheelPos()	343	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
 GetWheelAngVelocity()	346	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetWheelAngle()	349	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetWheelOmega()	352	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorAngle()	356	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorOmega()	360	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorTorque()	364	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorAngles()	367	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorOmegas()	370	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorTorques()	373	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
+GetWheelAngle()	349	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor angle, index 7, against GetMotorAngles of the C++ flight.
+GetWheelOmega()	352	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — Wheel motor rate, index 7, against the relative wheel spin.
+GetMotorAngle()	356	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — By motor index 0 to 7 instead of the name.
+GetMotorOmega()	360	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — By motor index 0 to 7 instead of the name.
+GetMotorTorque()	364	missing: motor reactions	missing	missing — The drive reactions are not mapped to the ChLinkMotor torques.
+GetMotorAngles()	367	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Multi-turn angles against the C++ flight.
+GetMotorOmegas()	370	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — Relative rates about the parent joint frame.
+GetMotorTorques()	373	missing: motor reactions	missing	missing — The drive reactions are not mapped to the ChLinkMotor torques.
 GetMotorActuations()	376	rust/src/robot/robosimian.rs RoboSimian::motor_actuations	motors()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Setpoint values and rates over all driver phases.
 Activate()	379	rust/src/robot/robosimian.rs RoboSimian::activate	activate()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Negated setpoint of one motor.
 Activate(time, vals)	383	rust/src/robot/robosimian.rs RoboSimian::activate_limb	missing	rust/tests/robot_robosimian.rs — Eight setpoints at once.
@@ -75,11 +75,11 @@ GetLimb()	481	rust/src/robot/robosimian.rs RoboSimian::limb_first_body	missing	r
 GetWheelBody()	484	rust/src/robot/robosimian.rs RoboSimian::wheel_body	missing	rust/tests/robot_robosimian.rs — Wheel body index.
 GetWheelPos()	487	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
 GetWheelAngVelocity()	490	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetWheelAngle()	493	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetWheelOmega()	496	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorAngles()	499	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorOmegas()	502	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetMotorTorques()	505	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
+GetWheelAngle()	493	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor angle, index 7, against GetMotorAngles of the C++ flight.
+GetWheelOmega()	496	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — Wheel motor rate, index 7, against the relative wheel spin.
+GetMotorAngles()	499	rust/src/robot/robosimian.rs RoboSimian::motor_angles	motorAngles()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Multi-turn angles against the C++ flight.
+GetMotorOmegas()	502	rust/src/robot/robosimian.rs RoboSimian::motor_omegas	motorAngles()	rust/tests/robot_robosimian.rs — Relative rates about the parent joint frame.
+GetMotorTorques()	505	missing: motor reactions	missing	missing — The drive reactions are not mapped to the ChLinkMotor torques.
 GetChassisContactMaterial()	508	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
 GetSledContactMaterial()	511	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
 GetWheelContactMaterial()	514	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
@@ -88,7 +88,7 @@ GetLinkContactMaterial()	520	rust/src/robot/robosimian.rs default_contact_materi
 Initialize()	523	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chassis, sled and limbs at the base pose.
 Activate()	526	rust/src/robot/robosimian.rs RoboSimian::activate	activate()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Negated setpoint of one motor.
 DoStepDynamics()	530	rust/src/robot/robosimian.rs RoboSimian::step	step()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Driver update, activations and one step in the air; the driven replay holds for 60 steps, contact is not modeled.
-Translate()	533	missing: robot dynamics	missing	missing — Body motion is not modeled.
+Translate()	533	rust/src/robot/robosimian.rs RoboSimian::translate	translate()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Every body moves by the shift; the motion stays the same.
 Output()	536	missing: output files	missing	missing — Output files are not written.
 ReportContacts()	539	missing: contact reporting	missing	missing — Contact is not modeled.
 class CH_MODELS_API RS_DriverCallback	580	rust/src/robot/robosimian.rs DriverCallback	missing	rust/tests/robot_robosimian.rs — Cycle start, distance, duration and average speed.

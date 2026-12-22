@@ -423,6 +423,40 @@ fn free_robot_in_the_air_matches_the_converged_cpp_motion() {
 }
 
 #[test]
+fn translate_moves_the_whole_robot() {
+    // Uniform gravity: a translated robot falls as the original one, offset by the shift.
+    let make = || {
+        let mut r = driven(ActuationMode::Speed);
+        r.set_chassis_fixed(false);
+        r
+    };
+    let (mut moved, mut original) = (make(), make());
+    let shift = Vec3::new(1.25, -2.5, 0.75);
+    assert!(moved.translate(shift));
+    assert!(!moved.translate(Vec3::new(f64::NAN, 0., 0.)));
+    let mut far = make();
+    assert!(far.translate(Vec3::new(f64::MAX, 0., 0.)));
+    let at = far.system().bodies()[0].position;
+    assert!(!far.translate(Vec3::new(f64::MAX, 0., 0.)), "overflow");
+    assert_eq!(far.system().bodies()[0].position, at);
+    for _ in 0..30 {
+        moved.step(1e-3).unwrap();
+        original.step(1e-3).unwrap();
+    }
+    let pairs = moved
+        .system()
+        .bodies()
+        .iter()
+        .zip(original.system().bodies());
+    for (a, b) in pairs {
+        assert!((a.position - b.position - shift).norm() < 1e-12);
+        assert!((a.velocity - b.velocity).norm() < 1e-11);
+        assert!((a.angular_velocity - b.angular_velocity).norm() < 1e-11);
+    }
+    assert_eq!(moved.parts()[3].reference, original.parts()[3].reference);
+}
+
+#[test]
 fn rejected_step_keeps_the_state() {
     let mut robot = driven(ActuationMode::Speed);
     robot.step(1e-3).unwrap();

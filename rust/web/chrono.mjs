@@ -14547,6 +14547,10 @@ export async function createRoboSimian(source, options = {}) {
         setChassisFixed(on) {
             check(typeof on === "boolean" && wasm.robosimian_fixed(on));
         },
+        // Translate: move every body of the robot by `shift` in m.
+        translate(shift) {
+            check(shift?.length === 3 && wasm.robosimian_translate(...vector(shift)));
+        },
         setGravity(g) {
             check(g?.length === 3 && wasm.robosimian_gravity(...vector(g)));
         },

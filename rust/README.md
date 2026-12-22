@@ -1471,7 +1471,8 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
   out. Tables are limited to 16 MiB of text and 65536 lines.
 - `step(dt)` runs `DoStepDynamics` in the air: the driver, the motor
   functions and one step of the bodies, welds and joint motors, with gravity
-  along -z (`setGravity`, `setChassisFixed`). `state()` returns every body.
+  along -z (`setGravity`, `setChassisFixed`). `state()` returns every body;
+  `translate(shift)` moves them all, as `Translate` does.
   Without a driver 400 steps match the C++ to 1e-11. With the driving
   tables they do too, except near the fastest swing of the pose phase and
   at the change from Hold to Start, where they stay within 7.0e-10.
