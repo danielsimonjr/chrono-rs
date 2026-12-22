@@ -41,9 +41,9 @@ pub struct Options {
     pub tolerance: f64,
     /// Reproduce the compiled `ChPolarDecomposition::Compute`: it ignores
     /// `tolerance` and always iterates to [`COMPILED_TOLERANCE`]
-    /// (ChPolarDecomposition.h:104), and for a singular iterate it prints a
+    /// (ChPolarDecomposition.h:108), and for a singular iterate it prints a
     /// warning and returns `Q = M`, `S = sym(M^T M)` with `det = 0`
-    /// (ChPolarDecomposition.cpp:61). Without the option a singular matrix
+    /// (ChPolarDecomposition.cpp:69). Without the option a singular matrix
     /// is rejected.
     pub compiled_quirks: bool,
 }

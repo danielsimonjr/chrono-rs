@@ -1,7 +1,7 @@
 //! `ChElementTetraCorot_10::ComputeJacobian` and `ComputeMatrB` as compiled,
 //! for [`super::Corotational`] with `compiled_quirks`. The Jacobian writes
 //! `zeta - 1 / 4`, which is integer division in C++, so the corner terms
-//! lose their `-1/4` (ChElementTetraCorot_10.cpp:118-137); `ComputeMatrB`
+//! lose their `-1/4` (ChElementTetraCorot_10.cpp:118-141); `ComputeMatrB`
 //! doubles its result to compensate. Straight-edged elements come out right,
 //! but curved ones do not reproduce affine displacement fields. The B
 //! expressions below are a mechanical transcription of the C++ source.
