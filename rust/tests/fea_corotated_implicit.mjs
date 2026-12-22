@@ -34,9 +34,10 @@ for (const method of ["implicit", "chronoImplicit"]) {
         const supports = () => [0, 2, 3].map(i => mesh.node(i));
         const fixed = supports();
 
-        // Reject both an inverted incoming shape and a valid start whose
-        // solved velocity would put the free node through the opposite face.
-        for (const [extension, speed] of [[-2, v], [q, -64]]) {
+        // Reject both an overflowing incoming shape and a valid start whose
+        // solved velocity overflows. A step through the opposite face is
+        // accepted: ChElementTetraCorot_4 negates the reflection.
+        for (const [extension, speed] of [[1e200, v], [q, -1e200]]) {
             mesh.setPosition(1, tip(extension));
             mesh.setVelocity(1, axial(speed));
             const before = snapshot();

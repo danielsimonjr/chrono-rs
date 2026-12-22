@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+ChLinkNodeSlopeFrame	35	rust/src/mbs_yaml/cable/motion.rs Model	missing	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs + rust/tests/parser_cable_motion.rs + rust/tests/parser_cable_motion.mjs — Only inside the Chrono 11 cable wrapper; no general slope link of the FEA mesh.
+ChLinkNodeSlopeFrame()	37	missing	missing	missing — No link object.
+GetNumConstraintsBilateral()	48	rust/src/mbs_yaml/cable/motion.rs Model	missing	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs + rust/tests/parser_cable_motion.rs + rust/tests/parser_cable_motion.mjs — Two rows orthogonal to the clamped direction.
+GetConstraintViolation()	51	missing	missing	missing — No violation query.
+Initialize(node,body,dir)	60	rust/src/mbs_yaml/cable/motion.rs Model	missing	rust/tests/parser_cable.rs + rust/tests/parser_cable.mjs + rust/tests/parser_cable_motion.rs + rust/tests/parser_cable_motion.mjs — Direction from the cable geometry.
+GetConstrainedNode()	66	missing	missing	missing — No link object.
+GetDirection()	72	missing	missing	missing — No link object.
+SetDirectionInBodyCoords(dir_loc)	76	missing	missing	missing — No link object.
+SetDirectionInAbsoluteCoords(dir_abs)	80	missing	missing	missing — No link object.
+GetReactionOnNode()	83	missing	missing	missing — No reaction query.
+GetReactionOnBody()	86	missing	missing	missing — No reaction query.

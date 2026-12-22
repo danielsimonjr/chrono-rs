@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+ChConstraintThreeGeneric()	31	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	missing — Default row not compared.
+ChConstraintThreeGeneric(ChVariables* mvariables_a, ChVariables* mvariables_b, ChVariables* mvariables_c)	32	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: ChShaftsGearbox and ChShaftsGearboxAngled rows on a moving truss; reactions compared.
+ChConstraintThreeGeneric(const ChConstraintThreeGeneric& other)	33	rust/src/solver.rs Constraint::clone	missing	missing — Derived Clone, not compared.
+virtual ~ChConstraintThreeGeneric()	34	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ChConstraintThreeGeneric* Clone() const override	37	rust/src/solver.rs Constraint::clone	missing	missing — Derived Clone, not compared.
+ChConstraintThreeGeneric& operator=(const ChConstraintThreeGeneric& other)	40	rust/src/solver.rs Constraint::clone	missing	missing — Derived Clone, not compared.
+virtual ChRowVectorRef Get_Cq_a() override	43	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, Jacobian checked through shaft and housing reactions.
+virtual ChRowVectorRef Get_Cq_b() override	46	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, Jacobian checked through shaft and housing reactions.
+virtual ChRowVectorRef Get_Cq_c() override	49	rust/src/coupled/row.rs Coupling::row (gearbox: one Constraint over two shafts and the housing body)	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, (1 - ratio) times the shaft direction on the body side.
+virtual ChVectorRef Get_Eq_a() override	52	missing — M^-1 Cq' is not stored per row.	missing	missing — Not exposed.
+virtual ChVectorRef Get_Eq_b() override	54	missing — M^-1 Cq' is not stored per row.	missing	missing — Not exposed.
+virtual ChVectorRef Get_Eq_c() override	56	missing — M^-1 Cq' is not stored per row.	missing	missing — Not exposed.
+virtual void SetVariables(ChVariables* mvariables_a, ChVariables* mvariables_b, ChVariables* mvariables_c) override	59	rust/src/coupled.rs Couplings::add	createShaftCoupledSystem addGearbox	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indices bound on construction.
+virtual void UpdateAuxiliary() override	64	rust/src/solver.rs Constraint (solver diagonal set-up)	system.step	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, through each solve.
+virtual double ComputeJacobianTimesState() override	71	rust/src/solver.rs Constraint::residual (crate-internal)	system.step	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, through each solve.
+virtual void IncrementState(double deltal) override	80	rust/src/solver.rs Constraint::increment (crate-internal)	system.step	rust/tests/shaft_gearbox.rs + rust/tests/shaft_gearbox.mjs — Replays shaft-gearbox.sh: indirect, through each solve.
+virtual void AddJacobianTimesVectorInto(double& result, ChVectorConstRef vect) const override	84	missing — No product interface for coupled rows.	missing	missing — Not exposed.
+virtual void AddJacobianTransposedTimesScalarInto(ChVectorRef result, double l) const override	88	missing — No product interface for coupled rows.	missing	missing — Not exposed.
+virtual void PasteJacobianInto(ChSparseMatrix& mat,	93	missing — Coupled rows are never pasted into a sparse matrix.	missing	missing — Not exposed.
+virtual void PasteJacobianTransposedInto(ChSparseMatrix& mat,	98	missing — Coupled rows are never pasted into a sparse matrix.	missing	missing — Not exposed.
+virtual void ArchiveOut(ChArchiveOut& archive_out) override	103	missing — No archive support.	missing	missing — No archive support.
+virtual void ArchiveIn(ChArchiveIn& archive_in) override	106	missing — No archive support.	missing	missing — No archive support.

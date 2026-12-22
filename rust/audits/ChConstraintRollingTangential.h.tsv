@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+ChConstraintRollingTangential()	24	rust/src/solver.rs Constraint::bilateral (roll row after the spin row)	solveChronoPsor rows	rust/tests/pjacobi_resistance.rs + rust/tests/pjacobi_resistance.mjs — Replays pjacobi-resistance.sh: rolling tangent rows in PSOR and Jacobi.
+ChConstraintRollingTangential(const ChConstraintRollingTangential& other)	26	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
+virtual ~ChConstraintRollingTangential()	28	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ChConstraintRollingTangential* Clone() const override	31	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
+ChConstraintRollingTangential& operator=(const ChConstraintRollingTangential& other)	34	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
+virtual bool IsLinear() const override	37	missing — No query; rolling rows are known by position in the contact layout.	missing	missing — No query.
+virtual double Violation(double mc_i) override	40	rust/src/solver/pjacobi.rs ProjectedSweep sweep (roll rows add no violation)	solveChronoPsor recordViolation violationHistory	rust/tests/solver_sweep.rs + rust/tests/solver_sweep.mjs — Replays solver-sweep.sh: rolling scenes compare full violation histories.

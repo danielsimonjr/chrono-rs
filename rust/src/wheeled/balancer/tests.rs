@@ -176,3 +176,41 @@ fn invalid_mounts_and_second_side_overflow_are_atomic() {
     assert!(spec.install(&mut world, chassis, -spec.com).is_none());
     assert_eq!(world.checkpoint().unwrap(), before);
 }
+
+#[test]
+fn composite_inertia_in_the_subchassis_frame() {
+    let frame = Frame::new(
+        Vec3::new(5., -2., 1.),
+        Quat::from_axis_angle(Vec3::new(1., 2., -3.), 1.2),
+    );
+    let (mut world, chassis) = scene(frame, false);
+    let spec = BalancerSpec::from_json(BALANCER).unwrap();
+    let balancer = spec.install(&mut world, chassis, LOCATION).unwrap();
+    let total = balancer
+        .inertia_properties(&world, chassis, LOCATION)
+        .unwrap();
+    // Mirrored beams: the composite COM lies on the X-Z plane and each beam
+    // adds m y^2 about X and Z by the parallel axis theorem.
+    assert_eq!(total.mass, 2. * spec.mass);
+    near(total.com, Vec3::new(spec.com.x, 0., spec.com.z));
+    let shift = 2. * spec.mass * spec.com.y * spec.com.y;
+    let expected = [
+        [2. * spec.inertia.x + shift, 0., 0.],
+        [0., 2. * spec.inertia.y, 0.],
+        [0., 0., 2. * spec.inertia.z + shift],
+    ];
+    for (row, target) in total.inertia.iter().zip(expected) {
+        for (value, target) in row.iter().zip(target) {
+            assert!((value - target).abs() < 1e-9, "{value} vs {target}");
+        }
+    }
+    // An unknown handle or a nonfinite location is rejected.
+    assert!(balancer
+        .inertia_properties(&world, chassis, Vec3::X * f64::NAN)
+        .is_none());
+    let mut missing = balancer;
+    missing.beams[1] = 99;
+    assert!(missing
+        .inertia_properties(&world, chassis, LOCATION)
+        .is_none());
+}
