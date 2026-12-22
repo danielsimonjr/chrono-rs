@@ -45,7 +45,9 @@ for (const [id, c] of cases) {
 }
 assert.equal(compared, 63);
 // Rejections: ragged and non-finite columns, malformed text, one column only.
-for (const bad of [[[0, 1], [2]], [[0, 1], [2, NaN]], "t x\n0 a\n", "t x\n0 1\n\n", [[0, 1]]]) {
+// A header line of 4097 names (each name allocates a column) is rejected.
+for (const bad of [[[0, 1], [2]], [[0, 1], [2, NaN]], "t x\n0 a\n", "t x\n0 1\n\n", [[0, 1]],
+    "a ".repeat(4097) + "\n" + "0 ".repeat(4097)]) {
     await assert.rejects(() => validateData(module, bad));
 }
 console.log(`utils_validation: ${cases.size} cases, ${compared} norms equal to C++`);

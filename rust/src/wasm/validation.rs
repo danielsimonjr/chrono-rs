@@ -24,7 +24,10 @@ pub extern "C" fn validation_norms(columns: u32, sim_rows: u32, ref_rows: u32) -
         let Some(split) = split else {
             return 0;
         };
-        if columns < 2 || v.len() != split + columns * ref_rows {
+        let total = columns
+            .checked_mul(ref_rows)
+            .and_then(|n| n.checked_add(split));
+        if columns < 2 || total != Some(v.len()) {
             return 0;
         }
         let Some(sim) = table(&v[..split], columns, sim_rows) else {

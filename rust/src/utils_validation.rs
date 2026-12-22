@@ -25,6 +25,9 @@
 //! - The validation data path is not a global: use [`validation_data_file`] with the
 //!   prefix ([`DEFAULT_VALIDATION_DATA_PATH`] by default).
 
+/// Most columns of a data file read by [`Data::parse`].
+pub const MAX_COLUMNS: usize = 4096;
+
 /// The default of `utils::GetValidationDataPath`.
 pub const DEFAULT_VALIDATION_DATA_PATH: &str = "../data/";
 
@@ -119,14 +122,15 @@ impl Data {
         })
     }
 
-    /// `ChValidation::ReadDataFile` on the text of a file.
+    /// `ChValidation::ReadDataFile` on the text of a file. Rejects more than
+    /// [`MAX_COLUMNS`] headers.
     pub fn parse(text: &str) -> Option<Self> {
         let mut lines = text.lines().skip_while(|l| l.starts_with('#'));
-        let headers: Vec<String> = lines
-            .next()?
-            .split_ascii_whitespace()
-            .map(str::to_owned)
-            .collect();
+        let header = lines.next()?;
+        if header.split_ascii_whitespace().nth(MAX_COLUMNS).is_some() {
+            return None;
+        }
+        let headers: Vec<String> = header.split_ascii_whitespace().map(str::to_owned).collect();
         let mut columns = vec![Vec::new(); headers.len()];
         for line in lines {
             let mut values = line.split_ascii_whitespace();
@@ -296,6 +300,15 @@ mod tests {
             validation_data_file(DEFAULT_VALIDATION_DATA_PATH, "a.txt"),
             "../data/a.txt"
         );
+    }
+
+    #[test]
+    fn wide_headers_are_rejected() {
+        // Each header allocates a name and an empty column: about 60 bytes from 2.
+        let wide = "a ".repeat(MAX_COLUMNS + 1) + "\n";
+        assert!(Data::parse(&wide).is_none());
+        let at_limit = "a ".repeat(MAX_COLUMNS) + "\n" + &"0 ".repeat(MAX_COLUMNS);
+        assert_eq!(Data::parse(&at_limit).unwrap().columns().len(), MAX_COLUMNS);
     }
 
     #[test]
