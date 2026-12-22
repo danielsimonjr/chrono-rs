@@ -796,3 +796,31 @@ fn thin_and_self_intersecting_faces() {
     }
     eprintln!("bow tie {:?}", begin.elapsed());
 }
+
+// The can of `primitives` with its side face as a SURFACE_OF_REVOLUTION
+// of a line about Z: the same solid, meshed closed within the bound.
+#[test]
+fn surface_of_revolution() {
+    let text = primitives("m", 1.).replace(
+        &format!("#66 = CYLINDRICAL_SURFACE('',#46,{R:?});"),
+        &format!(
+            "#66 = SURFACE_OF_REVOLUTION('',#90,#91);
+#90 = LINE('',#92,#93);
+#92 = CARTESIAN_POINT('',({R:?},0.,0.));
+#93 = VECTOR('',#44,{H:?});
+#91 = AXIS1_PLACEMENT('',#40,#44);"
+        ),
+    );
+    assert!(text.contains("SURFACE_OF_REVOLUTION"));
+    let exact = std::f64::consts::PI * R * R * H;
+    let area = 2. * std::f64::consts::PI * R * (R + H);
+    for deflection in [1e-3, 1e-4] {
+        let mesh = mesh_of(&text, deflection).unwrap();
+        assert!(watertight(&mesh));
+        let error = (mesh.signed_volume() - exact).abs();
+        assert!(error <= area * deflection, "{error}");
+        for p in mesh.vertices() {
+            assert!(off_surface(false, *p) < 1e-15, "{p:?}");
+        }
+    }
+}
