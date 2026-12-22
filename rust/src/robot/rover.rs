@@ -264,7 +264,10 @@ impl RoverControl {
     /// `Update` of the rover at simulation time `time` with the current
     /// speed of each drive shaft in rad/s (`ChShaft::GetPosDt`), read only
     /// under DC motor control. Returns `None` and changes nothing for a time
-    /// or shaft speed that is not finite or a list of the wrong length.
+    /// or shaft speed that is not finite, a list of the wrong length, or a
+    /// drive speed or setpoint derivative that is not finite (a zero ramp at
+    /// a negative time, or two times too close), where the C++ stores the
+    /// infinite value.
     pub fn update(&mut self, time: f64, shaft_speeds: &[f64]) -> Option<RoverCommand> {
         let wheels = self.drive_speeds.len();
         if !time.is_finite()
@@ -274,6 +277,7 @@ impl RoverControl {
             return None;
         }
         let mut shaft_load = vec![0.; wheels];
+        let mut speeds = self.drive_speeds.clone();
         match &self.mode {
             DriveMode::Direct => {}
             DriveMode::Speed { ramp, speed } => {
@@ -282,7 +286,7 @@ impl RoverControl {
                 } else {
                     *speed
                 };
-                self.drive_speeds.fill(value);
+                speeds.fill(value);
             }
             DriveMode::DcMotor {
                 stall_torque,
@@ -296,7 +300,7 @@ impl RoverControl {
         let mut drive = Vec::new();
         if self.speed_motors() {
             let mut next = self.setpoints.clone();
-            for (setpoint, speed) in next.iter_mut().zip(&self.drive_speeds) {
+            for (setpoint, speed) in next.iter_mut().zip(&speeds) {
                 if !setpoint.set(*speed, time) {
                     return None;
                 }
@@ -304,6 +308,7 @@ impl RoverControl {
             }
             self.setpoints = next;
         }
+        self.drive_speeds = speeds;
         Some(RoverCommand {
             drive,
             steer: self
@@ -363,6 +368,23 @@ mod tests {
         assert_eq!(control, before);
         let mut speed = RoverControl::new(VIPER, DriveMode::Direct).unwrap();
         assert!(!speed.set_stall_torque(1., 0));
+    }
+
+    #[test]
+    fn rejected_update_leaves_the_driver_unchanged() {
+        // A zero ramp at a negative time gives an infinite speed, as the C++
+        // `speed * (time / ramp)` does; the update is rejected.
+        let mut control = RoverControl::new(
+            VIPER,
+            DriveMode::Speed {
+                ramp: 0.,
+                speed: 1.,
+            },
+        )
+        .unwrap();
+        let before = control.clone();
+        assert!(control.update(-1., &[0.; 4]).is_none());
+        assert_eq!(control, before);
     }
 
     #[test]
