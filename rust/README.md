@@ -153,6 +153,21 @@ const load = smooth.contactLoad(slider); // force [-1.375, 0, 66.5] N
 - `effectiveRadius` defaults to `null` for the radius reported by geometry. Supply a positive radius in metres to override it for force calculations only. Impacts can differ across collision backends that choose different radii.
 - In Rust use `System::set_smc(Some(settings))` with `physics::Smc`, `SmcModel` and `SmcAdhesion`. Assign `physics::SmcMaterial` to `Body::smc_material`. Checkpoints with custom settings or coefficients require an SMC-aware reader.
 
+### Loads between two nodes
+
+`createNodeLoads(source)` evaluates the node-to-node loads of ChLoadsNodeXYZ for node positions `[A, B]` and velocities `[A, B]` and returns `[load on A, load on B]` in N; in Rust use `loads::NodeSpring`, `loads::NodeBushing`, `loads::node_pair_loads` and `loads::node_force`.
+
+```js
+const node = await createNodeLoads(source);
+node.spring({ stiffness: 100, damping: 2, restLength: 1 }, [[3, 0, 0], [0, 0, 0]], [[1.5, 7, 0], [0, 0, 0]]); // [[-203, 0, 0], [203, 0, 0]]
+node.bushing({ laws: [{ type: "ramp", values: [1, -10] }], damping: [1, 2, 3] }, [[0.5, 9, 1], [0, 0, 0]]);
+node.force([1, -2, 3], { type: "ramp", values: [0.25, -0.75] }, 1.25); // ChLoadNodeXYZForceAbs::GetForce
+```
+
+- The spring acts along B→A with `-K (|r| - d0) - R (v · r̂)`. Coincident nodes push along +X, as `ChVector3::GetNormalized` does.
+- Each bushing law is a function of the displacement along its world axis (constant, ramp or sine), minus the damping times the relative velocity on that axis. The defaults are zero.
+- The table replays bit for bit natively and in Wasm. These are force evaluations: the node-to-body variants and stepping inside a mesh are not ported yet.
+
 ### Mass-independent smooth contact
 
 ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.

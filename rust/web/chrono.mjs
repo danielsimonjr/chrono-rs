@@ -12765,6 +12765,46 @@ export async function createSpring(source) {
     };
 }
 
+// The node-to-node loads of ChLoadsNodeXYZ. Positions are [A, B] in m and velocities [A, B] in m/s; each call
+// returns [load on A, load on B] in N. A law is {type: "constant"|"ramp"|"sine"|"sineStep", values: [...]} with the
+// ChFunctionConst, Ramp (intercept, slope), Sine (amplitude, Hz, phase, shift) or SineStep (x1, y1, x2, y2) values.
+// Bushing laws take the relative displacement along their axis as argument and accept constant, ramp and sine.
+const nodeLaws = ["constant", "ramp", "sine", "sineStep"];
+export async function createNodeLoads(source) {
+    const wasm = await instantiate(source);
+    const vector = v => (check(v?.length === 3 && Array.from(v).every(x => typeof x === "number")), Array.from(v));
+    const pair = p => (check(Array.isArray(p) && p.length === 2), [...vector(p[0]), ...vector(p[1])]);
+    const lawValues = (law, count) => {
+        const code = nodeLaws.indexOf(law?.type);
+        const values = Array.from(law?.values ?? []);
+        check(code >= 0 && values.length <= count && values.every(x => typeof x === "number"));
+        return [code, ...values, ...Array(count - values.length).fill(0)];
+    };
+    const evaluate = (kind, parameters, positions = [[0, 0, 0], [0, 0, 0]], velocities = [[0, 0, 0], [0, 0, 0]], time = 0) => {
+        check(parameters.length === 12 && typeof time === "number");
+        writeBytes(wasm, new Uint8Array(Float64Array.from([...parameters, ...pair(positions), ...pair(velocities), time]).buffer));
+        const d = geometryResult(wasm, wasm.node_load_evaluate(kind));
+        return [Array.from(d.slice(0, 3)), Array.from(d.slice(3, 6))];
+    };
+    return {
+        // ChLoadNodeXYZNodeXYZSpring: stiffness N/m, damping N·s/m, rest length m.
+        spring({ stiffness, damping = 0, restLength = 0 }, positions, velocities) {
+            return evaluate(0, [stiffness, damping, restLength, ...Array(9).fill(0)], positions, velocities);
+        },
+        // ChLoadNodeXYZNodeXYZBushing: three force laws of the displacement and the damping [x, y, z] in N·s/m.
+        bushing({ laws = [], damping = [0, 0, 0] }, positions, velocities) {
+            check(Array.isArray(laws) && laws.length <= 3);
+            const codes = [0, 1, 2].flatMap(i => lawValues(laws[i] ?? { type: "constant" }, 2));
+            check([codes[0], codes[3], codes[6]].every(c => c < 3));
+            return evaluate(1, [...codes, ...vector(damping)], positions, velocities);
+        },
+        // ChLoadNodeXYZForceAbs: GetForce at time t for the base force and modulation (default constant 1).
+        force(base, modulation = { type: "constant", values: [1] }, time = 0) {
+            return evaluate(2, [...vector(base), ...lawValues(modulation, 4), 0, 0, 0, 0], undefined, undefined, time)[0];
+        },
+    };
+}
+
 // Dynamic f64 matrices are {rows, columns, data} with flat row-major values.
 // ChMatrix JSON lacks a storage-order field. Pass "column" when the C++
 // destination or source uses Eigen::ColMajor, such as ChMatrixDynamic_col.
