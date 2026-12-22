@@ -425,9 +425,18 @@ mod tests {
             .add_height_map_patch(zero, 2, &[0; 4], 1., 1., 0., 1., 0., 0.5)
             .is_none());
         assert_eq!(save(&terrain), before);
-        for rotation in [Quat::new(2., 0., 0., 0.), Quat::new(0., 0., 0., 0.)] {
+        for rotation in [
+            Quat::new(2., 0., 0., 0.),
+            Quat::new(0., 0., 0., 0.),
+            Quat::new(1. + 1e-9, 0., 0., 0.),
+            Quat::new(0.6, 0.8, 1e-5, 0.),
+        ] {
             assert!(patch(rotation).is_none());
         }
+        // A rotation that one normalization leaves a few ulp off unit length
+        // loads, as the checkpoints of the earlier version do.
+        let unit = Frame::new(Vec3::ZERO, Quat::new(0.3, -0.5, 0.7, 0.1)).rotation;
+        assert!(patch(unit).is_some());
     }
 
     #[test]
