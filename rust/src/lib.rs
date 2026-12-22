@@ -24,6 +24,7 @@ pub mod chrono_io;
 pub mod chrono_postprocess;
 pub mod chrono_serialization;
 pub mod cms;
+pub mod collision;
 pub mod color;
 pub mod composite;
 pub mod constant_jerk;

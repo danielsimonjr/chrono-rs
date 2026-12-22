@@ -2205,6 +2205,30 @@ and an optional sphere batch. Supply only one box representation.
 In `boxContacts`, witness coordinates use incoming poses. Impulses
 act on the second listed box. The angular impulse excludes force arms.
 
+### Multicore primitive narrowphase
+
+`collidePrimitives(module, pairs, {compiledQuirks})` runs the PRIMS
+narrowphase of the multicore collision system on up to 4096 shape pairs.
+Natively, call `collision::prims::prims_collision`. Spheres pair with
+spheres, capsules, cylinders, rounded cylinders, boxes, rounded boxes and
+triangles. Capsules pair with capsules and boxes, and boxes pair with
+boxes and triangles. Box pairs yield up to 24 contacts. Each contact has a
+normal from the first shape to the second, a point on each shape, a signed
+depth (negative for penetration) and an effective curvature radius.
+`separation` reports gaps up to that distance. The multicore system passes
+twice the collision envelope. `edgeRadius`, default 0.1 m, sets the
+curvature at edges and corners. The box and triangle routine
+returns its contacts with `handled: false`, as in Chrono, whose dispatch
+then discards them or falls back to MPR.
+
+The [C++ comparison](tests/collision_prims.rs) replays 1079 pairs in both
+orders with 962 contacts. With `compiledQuirks` it matches every value
+exactly. The default differs from Chrono in two places. For parallel
+capsules with disjoint axes, the default uses the nearest cap of the
+second capsule. Chrono indexes that cap by the lateral offset. For a box
+and a triangle, the default normalizes the separating axis
+`[0, 1, 0] × edge` correctly. Both cases have unit tests.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

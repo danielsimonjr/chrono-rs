@@ -15849,6 +15849,57 @@ async function systemArchive(source, text, checkpoint) {
     };
 }
 
+// ChNarrowphase::PRIMSCollision of the multicore collision system. Each pair
+// is {a, b, separation = 0, edgeRadius = 0.1}; a shape is {type, position,
+// rotation = [w, x, y, z]} with radius for "sphere", radius and halfLength for
+// "capsule" and "cylinder", plus sweep for "roundedCylinder", half for "box",
+// half and sweep for "roundedBox", vertices for "triangle" (global, the pose
+// is ignored) and nothing for "other". Returns per pair {handled, contacts},
+// contacts as {normal, pointA, pointB, depth, effectiveRadius}, normals from
+// a to b. compiledQuirks reproduces two indexing defects of the C++ code.
+export async function collidePrimitives(source, pairs, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(pairs) && pairs.length <= 4096 && typeof compiledQuirks === "boolean");
+    const codes = {sphere: 0, other: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, triangle: 12};
+    const vec = v => {
+        check(Array.isArray(v) && v.length === 3);
+        return v;
+    };
+    const shape = s => {
+        check(s && Object.hasOwn(codes, s.type));
+        const r = s.radius ?? 0, h = s.halfLength ?? 0;
+        const dims = {sphere: [r, 0, 0], capsule: [r, h, 0], cylinder: [r, r, h], roundedCylinder: [r, r, h],
+            box: s.half, roundedBox: s.half, triangle: [0, 0, 0], other: [0, 0, 0]}[s.type];
+        const tri = s.type === "triangle" ? s.vertices : [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+        check(Array.isArray(tri) && tri.length === 3);
+        const rotation = s.rotation ?? [1, 0, 0, 0];
+        check(Array.isArray(rotation) && rotation.length === 4);
+        return [codes[s.type], ...vec(s.position ?? [0, 0, 0]), ...rotation, ...vec(dims), s.sweep ?? 0,
+            ...tri.flatMap(vec)];
+    };
+    const records = pairs.flatMap(p => {
+        check(p && typeof p === "object");
+        return [p.edgeRadius ?? 0.1, p.separation ?? 0, ...shape(p.a), ...shape(p.b)];
+    });
+    writeVectors(wasm, wasm.mesh_values, records);
+    const size = wasm.collision_prims(compiledQuirks);
+    check(size >= 0);
+    const out = size ? geometryResult(wasm, size) : new Float64Array();
+    const results = [];
+    for (let i = 0; i < out.length;) {
+        const handled = out[i] === 1, count = out[i + 1];
+        i += 2;
+        const contacts = [];
+        for (let k = 0; k < count; k++, i += 11) {
+            const c = out.subarray(i, i + 11);
+            contacts.push({normal: [...c.subarray(0, 3)], pointA: [...c.subarray(3, 6)], pointB: [...c.subarray(6, 9)],
+                depth: c[9], effectiveRadius: c[10]});
+        }
+        results.push({handled, contacts});
+    }
+    return results;
+}
+
 // Compact column-major Mat33 batches, with no SIMD padding. Each method
 // returns a flat Float64Array. normalEquations returns 11,21,31,22,32,33.
 // Chrono's inverse and inverseTranspose return zero for determinant <= 0.
