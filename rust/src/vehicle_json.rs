@@ -607,22 +607,8 @@ impl Input<'_> {
     // uses the default flags. An unterminated block or a lone slash stays
     // in place, so the next token check rejects the document.
     fn space(&mut self) {
-        loop {
-            self.rest = self.rest.trim_start_matches([' ', '\t', '\n', '\r']);
-            if self.mode == Mode::Archive {
-                break;
-            }
-            if let Some(line) = self.rest.strip_prefix("//") {
-                self.rest = line.find('\n').map_or("", |end| &line[end..]);
-            } else if let Some(block) = self.rest.strip_prefix("/*") {
-                let Some(end) = block.find("*/") else {
-                    break;
-                };
-                self.rest = &block[end + 2..];
-            } else {
-                break;
-            }
-        }
+        let skip = crate::json::space_len(self.rest.as_bytes(), self.mode != Mode::Archive);
+        self.rest = &self.rest[skip..];
     }
 
     fn take(&mut self, ch: char) -> Option<()> {

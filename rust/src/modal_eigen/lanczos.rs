@@ -11,6 +11,7 @@
 use super::{
     complex::C64, dense::symmetric_eigen, search::Mode, ModalError, ModalProblem, SparseMatrix,
 };
+use crate::noise::{Minstd0, MODULUS};
 
 // The shift-and-invert operator has zero eigenvalues for the constraints, where the eigenvalues of the
 // problem are infinite. Roundoff makes them small numbers: those below this fraction of the largest
@@ -38,18 +39,18 @@ pub(super) struct LanczosResult {
     pub num_missed: usize,
 }
 
-// Spectra's `SimpleRandom`: the minimal standard generator, values in (-0.5, 0.5).
-struct SimpleRandom(u64);
+// Spectra's `SimpleRandom`: the minimal standard generator (`minstd_rand0`), values in (-0.5, 0.5). Spectra keeps
+// the low 31 bits of the seed and starts a zero seed from one; the seeds here are small, where the engine of
+// `crate::noise` seeds the same.
+struct SimpleRandom(Minstd0);
 
 impl SimpleRandom {
-    fn new(seed: u64) -> Self {
-        let seed = seed & 0x7fff_ffff;
-        Self(if seed == 0 { 1 } else { seed })
+    fn new(seed: u32) -> Self {
+        Self(Minstd0::new(seed & 0x7fff_ffff))
     }
 
     fn next(&mut self) -> f64 {
-        self.0 = 16807 * self.0 % 2_147_483_647;
-        self.0 as f64 / 2_147_483_647. - 0.5
+        f64::from(self.0.next_u32()) / f64::from(MODULUS) - 0.5
     }
 
     fn vector(&mut self, n: usize) -> Vec<f64> {
@@ -256,7 +257,7 @@ fn run_lanczos(
     shift: f64,
     num_modes: usize,
     subspace_size: usize,
-    seed: u64,
+    seed: u32,
     min_norm: f64,
     settings: &Settings,
 ) -> Result<LanczosResult, ModalError> {
@@ -424,7 +425,7 @@ pub(super) fn find_eigenpairs(
             shift,
             1,
             check_size,
-            1000 + result.num_missed as u64,
+            1000 + result.num_missed as u32,
             ZERO_EIGENVALUE_TOLERANCE / nearest,
             settings,
         )?;
