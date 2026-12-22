@@ -561,6 +561,7 @@ solver-variables.csv	solver-variables		cpp.csv
 sph-boundary.csv	sph-boundary		sph-boundary.csv
 sph-cfd.csv	sph-cfd		sph-cfd.csv
 sph-crm.csv	sph-crm		sph-crm.csv
+sph-dynamics.csv	sph-dynamics		sph-dynamics.csv
 sph-kernels.csv	sph-kernels		sph-kernels.csv
 sph-shifting.csv	sph-shifting		sph-shifting.csv
 static-analysis.csv	static-analysis		static-analysis.csv

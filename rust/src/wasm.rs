@@ -311,6 +311,7 @@ mod sph;
 mod sph_boundary;
 mod sph_cfd;
 mod sph_crm;
+mod sph_dynamics;
 mod sph_gpu;
 mod sph_shifting;
 mod spherical_arm;

@@ -6596,6 +6596,11 @@ without acceleration gets an infinite `accelerationStep`.
 compiled `diffusion_xsph` drops its XSPH term; the documented sum is the default and `compiledQuirks: true` gives the
 compiled result. `reinitializedDensities` gives the Shepard density that calcRho_kernel writes. Upstream the kernel
 only writes when its counter argument is zero, which the solver passes only if the re-initialisation interval is zero.
+`fluidUpdate(kernel, settings, markers)` runs the per-marker kernels of SphFluidDynamics.cu: `activity` (active domains
+and the zombie test outside the fluid box), `euler` and `midpoint` (position, velocity and density with the equation of
+state), `inlet` and `periodicX`, `periodicY`, `periodicZ`. As compiled, the inlet kernel zeroes the pressure of every
+marker with x above `-inletX`.
+
 On WebGPU, `gpuSph(sph, parameters, shiftingParameters, markers, neighbors, device)` from `sph-gpu.mjs` runs the
 same fluid rates and shifting in single precision (`sph-shader.mjs`, also the shader of `chrono_gpu::sph::Sph`):
 

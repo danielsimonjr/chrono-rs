@@ -4863,6 +4863,38 @@ export async function createSph(source) {
             const out = geometryResult(wasm, wasm.sph_gpu_shifts(count));
             return Array.from({ length: count }, (_, i) => Array.from(out.slice(3 * i, 3 * i + 3)));
         },
+        // Per-marker kernels of SphFluidDynamics.cu: kernel is "activity" (UpdateActivityD), "euler" (EulerStep_D),
+        // "midpoint" (MidpointStep_D), "inlet" (ApplyInletBoundaryX_D) or "periodicX", "periodicY", "periodicZ".
+        // A marker has position, velocity, density, pressure, viscosity, code and, for the steps, xsph,
+        // acceleration, densityRate and activity. Active domains have inverted, activeMin, activeMax,
+        // extendedMin and extendedMax. Returns the updated fields of each marker.
+        fluidUpdate(kernel, {
+            eos = "tait", restDensity, soundSpeed, basePressure = 0, dt = 1, time = 0, freeFlowDuration = 0, periodic = [false, false, false],
+            origin = [0, 0, 0], size = [0, 0, 0], min = [0, 0, 0], max = [0, 0, 0], pressureJump = [0, 0, 0], inletVelocity = 0, inletX = 0,
+            activeDomains = null,
+        }, markers) {
+            const op = ["activity", "euler", "midpoint", "inlet", "periodicX", "periodicY", "periodicZ"].indexOf(kernel);
+            const code = ["tait", "isothermal"].indexOf(eos);
+            const n = markers?.length;
+            check(op >= 0 && code >= 0 && Number.isInteger(n) && n > 0 && periodic.length === 3 && periodic.every(p => typeof p === "boolean"));
+            const domains = activeDomains ?? [];
+            const settings = [code, restDensity, soundSpeed, basePressure, dt, time, Number(activeDomains !== null), freeFlowDuration,
+                ...periodic.map(Number), ...vector(origin), ...vector(size), ...vector(min), ...vector(max), ...vector(pressureJump), inletVelocity, inletX,
+                domains.length, ...domains.flatMap(d => [Number(Boolean(d.inverted)), ...vector(d.activeMin), ...vector(d.activeMax),
+                    ...vector(d.extendedMin), ...vector(d.extendedMax)])];
+            const body = markers.flatMap(m => [...vector(m.position), ...vector(m.velocity), m.density, m.pressure, m.viscosity ?? 0, m.code,
+                ...vector(m.xsph ?? [0, 0, 0]), ...vector(m.acceleration ?? [0, 0, 0]), m.densityRate ?? 0, m.activity ?? 1]);
+            writeVectors(wasm, wasm.mesh_values, settings, body);
+            const out = geometryResult(wasm, wasm.sph_dynamics(n, op));
+            const width = out.length / n;
+            return Array.from({ length: n }, (_, i) => {
+                const r = Array.from(out.slice(width * i, width * i + width));
+                if (op === 0) return { activity: r[0], extendedActivity: r[1], velocity: r.slice(2, 5) };
+                if (op <= 2) return { position: r.slice(0, 3), velocity: r.slice(3, 6), density: r[6], pressure: r[7] };
+                if (op === 3) return { position: r.slice(0, 3), velocity: r.slice(3, 6), pressure: r[6] };
+                return { position: r.slice(0, 3), pressure: r[3] };
+            });
+        },
         // One explicit stress update (TauEulerStep).
         crmStressStep(parameters, { dt, closeToSurface = false, rateDiagonal, rateOffDiagonal, densityRate, tauDiagonal, tauOffDiagonal, density, pressure, consolidation }) {
             check(typeof closeToSurface === "boolean");
