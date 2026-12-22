@@ -5,7 +5,7 @@
 # stand-in class that holds only the initial spacing d0 and the number of BCE layers:
 #   CreatePointsPlate, CreatePointsBoxContainer, CreatePointsBoxInterior/Exterior, CreatePointsSphereInterior/Exterior,
 #   CreatePointsCylinderInterior/Exterior, CreatePointsTruncatedConeInterior/Exterior, CreatePointsCylinderAnnulus,
-#   CreatePointsMesh, GetOrthogonalAxes, GetProjectedAxes, GetSegmentNormal, CreateFeaMesh1DBce, CreateFeaMesh2DBce.
+#   CreatePointsMesh (with its RepairDuplicateVertices pass), GetOrthogonalAxes, GetProjectedAxes, GetSegmentNormal, CreateFeaMesh1DBce, CreateFeaMesh2DBce.
 # The FEA meshes are stand-ins with the members that the two FEA functions read (node positions, contact segments
 # and triangles with their ownership flags, the node index map). The file itself cannot be included, because it
 # includes the CUDA data manager.
@@ -221,6 +221,10 @@ int main(int, char** argv) {
     }
     mesh(0.07, {{0.4, 0, 0}, {-0.4, 0, 0}, {0, 0.3, 0}, {0, -0.3, 0}, {0, 0, 0.35}, {0, 0, -0.35}},
          {{0, 2, 4}, {2, 1, 4}, {1, 3, 4}, {3, 0, 4}, {2, 0, 5}, {1, 2, 5}, {3, 1, 5}, {0, 3, 5}});
+    // RepairDuplicateVertices(1e-9): vertex 2 lies within 1e-9 of vertex 0, which comes first and replaces it, so the
+    // bounding box and the grid start 5e-10 off the corner.
+    mesh(0.07, {{-0.4 + 5e-10, 4e-10, -3e-10}, {0.4, 0, 0}, {-0.4, 0, 0}, {0, 0.3, 0}, {0, -0.3, 0}, {0, 0, 0.35}, {0, 0, -0.35}},
+         {{1, 3, 5}, {3, 2, 5}, {2, 4, 5}, {4, 1, 5}, {3, 1, 6}, {2, 3, 6}, {4, 2, 6}, {1, 4, 6}});
     // FEA meshes. Nodes are shared by pointer, as in a contact surface.
     auto nodes = [&](FsiMesh& m, std::vector<ChVector3d> p) {
         for (size_t i = 0; i < p.size(); ++i) {

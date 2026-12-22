@@ -814,13 +814,55 @@ fn unit(v: Vec3) -> Vec3 {
     }
 }
 
+/// Merge distance of RepairDuplicateVertices in CreatePointsMesh (m).
+const MERGE_DISTANCE: f64 = 1e-9;
+
+/// ChTriangleMeshConnected::RepairDuplicateVertices(1e-9): each vertex closer
+/// than 1e-9 m to a vertex already kept is replaced by the first such kept
+/// vertex. Returns the kept vertices and the kept index of every vertex. A
+/// hash grid of cells twice the merge distance replaces the upstream scan of
+/// all kept vertices; the first match in that scan is the smallest kept
+/// index, so the result is the same. `None` for a coordinate above 2e9 m,
+/// whose cell index would not fit.
+fn merge_vertices(vertices: &[Vec3]) -> Option<(Vec<Vec3>, Vec<usize>)> {
+    let cell = |v: Vec3| -> Option<[i64; 3]> {
+        let c = [v.x, v.y, v.z].map(|x| (x / (2.0 * MERGE_DISTANCE)).floor());
+        c.iter()
+            .all(|x| x.abs() < 1e18)
+            .then(|| c.map(|x| x as i64))
+    };
+    let mut cells: std::collections::HashMap<[i64; 3], Vec<usize>> = Default::default();
+    let mut kept: Vec<Vec3> = Vec::new();
+    let mut map = Vec::with_capacity(vertices.len());
+    for &v in vertices {
+        let c = cell(v)?;
+        let mut first = None::<usize>;
+        for d in 0..27 {
+            let key = [c[0] + d % 3 - 1, c[1] + d / 3 % 3 - 1, c[2] + d / 9 - 1];
+            for &j in cells.get(&key).into_iter().flatten() {
+                let e = v - kept[j];
+                if dot(e, e) < MERGE_DISTANCE * MERGE_DISTANCE && first.is_none_or(|f| j < f) {
+                    first = Some(j);
+                }
+            }
+        }
+        map.push(first.unwrap_or_else(|| {
+            kept.push(v);
+            cells.entry(c).or_default().push(kept.len() - 1);
+            kept.len() - 1
+        }));
+    }
+    Some((kept, map))
+}
+
 /// CreatePointsMesh: the points of a grid of the given spacing, from the
 /// minimum corner of the bounding box, that lie inside a closed triangle
 /// mesh. A point is inside when two rays from it (nudged by 1e-9 m) both
 /// cross the mesh an odd number of times (Moller-Trumbore, no culling).
 /// The grid coordinates accumulate `spacing` as the upstream loops do.
-/// Faces index `vertices`; duplicate vertices do not change the result, so the
-/// upstream RepairDuplicateVertices pass is not needed.
+/// Faces index `vertices`. As upstream, vertices within 1e-9 m of an earlier
+/// vertex are first merged into it (RepairDuplicateVertices), which can move
+/// the bounding box and the faces by up to 1e-9 m.
 pub fn mesh_interior(vertices: &[Vec3], faces: &[[usize; 3]], spacing: f64) -> Option<Vec<Vec3>> {
     if !(spacing.is_finite() && spacing > 0.0)
         || vertices.is_empty()
@@ -829,6 +871,8 @@ pub fn mesh_interior(vertices: &[Vec3], faces: &[[usize; 3]], spacing: f64) -> O
     {
         return None;
     }
+    let (vertices, map) = merge_vertices(vertices)?;
+    let faces: Vec<[usize; 3]> = faces.iter().map(|f| f.map(|i| map[i])).collect();
     let (lo, hi) = vertices.iter().fold(
         (Vec3::splat(f64::MAX), Vec3::splat(-f64::MAX)),
         |(lo, hi), &v| (lo.min(v), hi.max(v)),
@@ -875,7 +919,7 @@ pub fn mesh_interior(vertices: &[Vec3], faces: &[[usize; 3]], spacing: f64) -> O
             while z < hi.z {
                 let origin = Vec3::new(x + 1e-9, y + 1e-9, z + 1e-9);
                 let mut counter = [0u32; 2];
-                for f in faces {
+                for f in &faces {
                     let v1 = vertices[f[0]];
                     let e1 = vertices[f[1]] - v1;
                     let e2 = vertices[f[2]] - v1;

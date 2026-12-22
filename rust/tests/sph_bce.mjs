@@ -59,7 +59,7 @@ for (const [id, c] of cases) {
     actual.forEach((a, i) => a.forEach((x, k) => close(x, c.points[i][k], `case ${id} marker ${i} value ${k}`)));
     counted += actual.length;
 }
-assert.equal(cases.size, 107);
+assert.equal(cases.size, 108);
 
 // Rejections leave the last result in place; the largest accepted cloud and one above the limit.
 const throws = f => assert.throws(f);

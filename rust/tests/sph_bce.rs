@@ -1,7 +1,7 @@
 //! Replays sph-bce.csv, the BCE marker clouds of the real ChFsiFluidSystemSPH member functions
 //! (src/tests/rust/sph-bce.sh, 64-bit Real): CreatePointsPlate, BoxContainer, BoxInterior,
 //! BoxExterior, SphereInterior/Exterior, CylinderInterior/Exterior, TruncatedConeInterior/Exterior,
-//! CylinderAnnulus and CreatePointsMesh, polar and Cartesian, with one to three layers, and
+//! CylinderAnnulus and CreatePointsMesh (with a near-duplicate vertex), polar and Cartesian, with one to three layers, and
 //! CreateFeaMesh1DBce and CreateFeaMesh2DBce on a cable and a folded shell strip with mixed
 //! ownership, both cross-section patterns, all three normal patterns and averaged node directions.
 //!
@@ -150,7 +150,7 @@ fn bce_markers_match_the_upstream_generators() {
         };
         compare(id, &actual, &c.points);
     }
-    assert_eq!(seen, [62, 2, 19, 24]);
+    assert_eq!(seen, [62, 3, 19, 24]);
     println!("largest relative error {:e}", REPLAY.largest());
 }
 
