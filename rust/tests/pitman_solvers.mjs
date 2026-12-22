@@ -8,7 +8,7 @@ import { createSystem } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 // Declared before the comparison.
-const [POSITION, VELOCITY] = [1e-8, 5e-6];
+const [POSITION, VELOCITY] = [2e-12, 2e-10];
 const json = await readFile(new URL("../../data/vehicle/hmmwv/steering/HMMWV_PitmanArm.json", import.meta.url), "utf8");
 const rows = (await readFile(new URL("pitman-solvers.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(line => line.split(",").map(Number));
@@ -18,7 +18,7 @@ async function step(solver) {
     const world = await createSystem(module);
     world.setJointSolver(solver);
     const chassis = world.addBody({ mass: 2000, position: [0, 0, 0], fixed: true });
-    const arm = world.addPitmanArm(chassis, json, [1.24498, 0, 0.101322], [0.98699637, 0, 0.16074256, 0]);
+    const arm = world.addPitmanArm(chassis, json, [1.24498, 0, 0.101322], [0.9869963675381692, 0, 0.16074255959906542, 0]);
     world.setSteering(arm.actuator, 0.01);
     world.step(0.01);
     const s = world.steeringState(arm.actuator);

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/pitman-solvers.sh BUILD OUT   (shared Chrono_core and Chrono_vehicle)
 # One step of 10 ms of the HMMWV Pitman arm (ChPitmanArm read with ReadSteeringJSON from HMMWV_PitmanArm.json) on a
-# fixed chassis at the origin, mounted at (1.24498, 0, 0.101322) with the rotation (0.98699637, 0, 0.16074256, 0), no
+# fixed chassis at the origin, mounted at (1.24498, 0, 0.101322) with the unit rotation (0.9869963675381692, 0,
+# 0.16074255959906542, 0) (Chrono does not normalize it, Rust does), no
 # gravity, steering input 0.01, with the linearized implicit Euler step of ChSystemNSC and each of the solvers:
 #   0 ChSolverSparseQR, 1 ChSolverMINRES (default settings), 2 ChSolverAPGD (50 iterations), 3 ChSolverAPGD (1000),
 #   4 ChSolverPSOR (50), 5 ChSolverBB (50).
@@ -78,7 +79,7 @@ int main(int argc, char** argv) {
         auto steering = ReadSteeringJSON(argv[2]);
         new std::shared_ptr<ChSteering>(steering);
         new std::shared_ptr<ChChassis>(chassis);
-        steering->Initialize(chassis, ChVector3d(1.24498, 0, 0.101322), ChQuaternion<>(0.98699637, 0, 0.16074256, 0));
+        steering->Initialize(chassis, ChVector3d(1.24498, 0, 0.101322), ChQuaternion<>(0.9869963675381692, 0, 0.16074255959906542, 0));
         sys.Update();
         DriverInputs inputs;
         inputs.m_steering = 0.01;

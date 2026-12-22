@@ -9,14 +9,12 @@ use chrono_rs::{
     steering::{set_steering, steering_state, PitmanSpec},
 };
 
-// Tolerances, declared before the comparison. The exact solves differ from SparseQR and MINRES by up to 5.0e-9 m in
-// position and 2.6e-6 m/s or rad/s in velocity, and the PSOR sweeps by up to 5.3e-9 m and 2.6e-6. The gap does not come
-// from the motor step: it is the same with the steering input 0.01, 0.001 and 0.0001 (pitman-solvers.sh run with these
-// inputs). It is the motion of the steering link in the first step: Chrono gives the link an angular velocity of
-// 2.57e-6 rad/s about Y and 5e-7 m/s, which Rust does not, as when the step closes a small violation of the initial
-// assembly that Rust does not see in its rows. The motor angle agrees to 2e-10 rad.
-const POSITION: f64 = 1e-8;
-const VELOCITY: f64 = 5e-6;
+// Tolerances, declared before the comparison. ChSolverSparseQR and ChSolverMINRES agree to 3e-17. The Barzilai-Borwein
+// projection of `setJointSolver("minres")` stops 9.6e-13 m and 9.6e-11 m/s from that exact solve; ChronoPsor follows
+// ChSolverPSOR to 1.2e-16 m and 5.6e-14 m/s. The mounting rotation is a unit quaternion: Chrono uses a rotation of norm
+// 1 + 2.5e-9 as it is, Rust normalizes it, and the steps then differ by 5e-9 m and 2.6e-6 m/s whatever the solver.
+const POSITION: f64 = 2e-12;
+const VELOCITY: f64 = 2e-10;
 const STEERING: f64 = 0.01;
 const DT: f64 = 0.01;
 
@@ -30,7 +28,7 @@ fn step(solver: Solver) -> Option<Vec<f64>> {
     let chassis = world.add_body(chassis);
     let frame = Frame::new(
         Vec3::new(1.24498, 0., 0.101322),
-        Quat::new(0.98699637, 0., 0.16074256, 0.),
+        Quat::new(0.9869963675381692, 0., 0.16074255959906542, 0.),
     );
     let pitman = PitmanSpec::from_json(text)?.install(&mut world, chassis, frame)?;
     assert!(set_steering(&mut world, pitman.actuator, STEERING));
