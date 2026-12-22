@@ -1,7 +1,8 @@
-//! Replay ChLinkLockGear: eight scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
+//! Replay ChLinkLockGear: ten scenes of 80 steps of 1 ms (external spur gears with a shaft offset, an internal gear
 //! with pressure and helix angles and an automatic phase, bevel gears with outward shafts, spur gears with an enforced
 //! phase, bevel gears with shafts toward the apex whose shaft 1 moves at every step, internal bevel gears with a phase
-//! error above pi, spur gears whose rotation 1 crosses +pi, spur gears with a phase error above 45 degrees),
+//! error above pi, spur gears whose rotation 1 crosses +pi, spur gears with a phase error above 45 degrees, bevel and
+//! spur gears on either side of the shaft angle that separates them),
 //! each gear on a
 //! ChLinkLockRevolute to a fixed truss and driven by a torque that changes sign at step 41. The tolerance, declared
 //! before the comparison, is 1e-11 relative to the larger of one and the expected value; the C++ PSOR solver runs 2000
@@ -27,7 +28,7 @@ struct Scene {
     w1: f64,
 }
 
-fn scenes() -> [Scene; 8] {
+fn scenes() -> [Scene; 10] {
     let id = Quat::IDENTITY;
     let spec =
         |ratio, pressure_angle, helix_angle, epicyclic, enforce_phase, automatic_phase, phase| {
@@ -98,6 +99,20 @@ fn scenes() -> [Scene; 8] {
             spec: spec(1., 0.25, 0., false, true, false, -1.2),
             w1: 0.,
         },
+        Scene {
+            x2: Vec3::new(0.5, 0., -0.1),
+            shaft_rot2: Quat::from_axis_angle(Vec3::Y, 0.32),
+            shaft1: Vec3::ZERO,
+            spec: spec(0.8, 0.2, 0., false, false, false, 0.),
+            w1: 0.3,
+        },
+        Scene {
+            x2: Vec3::new(0.5, 0., 0.),
+            shaft_rot2: Quat::from_axis_angle(Vec3::Y, 0.24),
+            shaft1: Vec3::ZERO,
+            spec: spec(0.8, 0.2, 0., false, false, false, 0.),
+            w1: 0.3,
+        },
     ]
 }
 
@@ -149,10 +164,14 @@ fn replays_the_cpp_gears() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 640);
+    assert_eq!(rows.len(), 800);
     let mut worst = [0f64; 2];
     for (k, scene) in scenes().iter().enumerate() {
         let mut w = world(scene);
+        let phase = w.joints[2].gear_report(w.bodies()).unwrap().phase;
+        if scene.spec.automatic_phase {
+            assert_ne!(phase, scene.spec.phase);
+        }
         for v in rows.iter().filter(|v| v[0] as usize == k) {
             let step = v[1] as usize;
             let torque = if step <= 40 { 2. } else { -3. };
@@ -161,6 +180,8 @@ fn replays_the_cpp_gears() {
                 .apply_torque(Vec3::new(0., 0., torque));
             w.step(1e-3).unwrap();
             let report = w.joints[2].gear_report(w.bodies()).unwrap();
+            // SetPhaseAutomatically takes the phase of the first update only.
+            assert_eq!(report.phase, phase, "scene {k} step {step}");
             let marker2 = Quat::new(v[13], v[14], v[15], v[16]).rotate(Vec3::X);
             let mut actual = vec![w.time(), report.rotations[0], report.rotations[1]];
             actual.extend(report.radii);
@@ -235,6 +256,26 @@ fn bevel_shaft_settles_only_with_outward_axes() {
     );
 }
 
+// The update moves shaft 1 along its axis onto the plane of the contact point only when it is more than 0.1 mm away
+// (`ChLinkLockGear.cpp:340`).
+#[test]
+fn shaft_moves_only_beyond_a_tenth_of_a_millimetre() {
+    for (offset, moved) in [
+        (0.00009, false),
+        (0.00011, true),
+        (0.005, true),
+        (-0.005, true),
+    ] {
+        let scene = Scene {
+            shaft1: Vec3::new(0., 0., offset),
+            ..scenes().into_iter().next().unwrap()
+        };
+        let w = world(&scene);
+        let z = w.joints[2].gear_report(w.bodies()).unwrap().shaft_a.z;
+        assert_eq!(z, if moved { 0. } else { offset }, "{offset}");
+    }
+}
+
 #[test]
 fn rejects_invalid_gears_and_keeps_the_state_in_a_checkpoint() {
     let scene = &scenes()[0];
@@ -263,6 +304,24 @@ fn rejects_invalid_gears_and_keeps_the_state_in_a_checkpoint() {
             Joint::lock_gear(1, 2, frame(Vec3::ZERO), frame(scene.x2), spec, w.bodies()).is_none()
         );
     }
+    // A shaft along the line between the shafts and internal teeth of ratio one (`ChLinkLockGear.cpp:285` divides by
+    // zero) have no contact point.
+    let along = Frame::new(scene.x2, Quat::from_axis_angle(Vec3::Y, FRAC_PI_2));
+    assert!(Joint::lock_gear(1, 2, frame(Vec3::ZERO), along, scene.spec, w.bodies()).is_none());
+    let internal = GearSpec {
+        ratio: 1.,
+        epicyclic: true,
+        ..scene.spec
+    };
+    assert!(Joint::lock_gear(
+        1,
+        2,
+        frame(Vec3::ZERO),
+        frame(scene.x2),
+        internal,
+        w.bodies()
+    )
+    .is_none());
     // Coincident shafts have no interaxis.
     assert!(Joint::lock_gear(
         1,

@@ -9,7 +9,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("joint-lock-gear.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(",").map(Number));
-assert.equal(rows.length, 640);
+assert.equal(rows.length, 800);
 const id = [1, 0, 0, 0], yTurn = a => [Math.cos(a / 2), 0, Math.sin(a / 2), 0];
 const scenes = [
     { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0.05], w1: 1,
@@ -24,6 +24,8 @@ const scenes = [
           phase: -(2 * Math.PI - 0.3) } },
     { x2: [-0.6, 0.01, 0], rot2: id, shaft1: [0, 0, 0], w1: -3, gear: { ratio: 1, pressureAngle: 0.25 } },
     { x2: [0.6, 0, 0], rot2: id, shaft1: [0, 0, 0], w1: 0, gear: { ratio: 1, pressureAngle: 0.25, enforcePhase: true, phase: -1.2 } },
+    { x2: [0.5, 0, -0.1], rot2: yTurn(0.32), shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
+    { x2: [0.5, 0, 0], rot2: yTurn(0.24), shaft1: [0, 0, 0], w1: 0.3, gear: { ratio: 0.8, pressureAngle: 0.2 } },
 ];
 const rotate = (q, v) => {
     const [w, x, y, z] = q, [a, b, c] = v;
