@@ -1,5 +1,6 @@
 //! Spherical quadrangle interpolation following Chrono's ChFunctionRotationSQUAD.
 use crate::{
+    bspline::uniform_knots,
     math::Quat,
     rotation_spline::{from_rot_vec, rot_vec, RotationSample},
 };
@@ -59,10 +60,11 @@ impl Squad {
         if closed {
             rotations.push(rotations[0]);
         }
-        let knots = knots.filter(|_| !closed).unwrap_or_else(|| {
-            let last = rotations.len() - 1;
-            (0..=last).map(|i| i as f64 / last as f64).collect()
-        });
+        // One uniform knot per control: ComputeKnotUniform with degree 0.
+        let knots = match knots.filter(|_| !closed) {
+            Some(knots) => knots,
+            None => uniform_knots(rotations.len() - 1, 0, false, [0., 1.])?,
+        };
         Some(Self {
             controls: rotations,
             knots,

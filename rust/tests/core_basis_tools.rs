@@ -28,6 +28,15 @@ fn knot_vectors_match_chrono() {
 }
 
 #[test]
+fn degree_zero_knots_are_the_squad_spacing() {
+    // Squad takes one uniform knot per control, i / last, from uniform_knots.
+    for last in 1..300_usize {
+        let expected: Vec<f64> = (0..=last).map(|i| i as f64 / last as f64).collect();
+        assert_eq!(uniform_knots(last, 0, false, [0., 1.]).unwrap(), expected);
+    }
+}
+
+#[test]
 fn rational_bases_match_chrono() {
     let curves = [
         (
