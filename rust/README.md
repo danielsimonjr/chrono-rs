@@ -3256,8 +3256,12 @@ the hinge in chassis axes, and `install_with(..., true)` or `compiledQuirks`
 gives the compiled result. The stop is a maximum distance between beam and
 chassis anchors on a chord of the beam, where Chrono limits the hinge rotation.
 Both bound sin(pitch / 2), so the stop angle is the same: `vehicle-balancer-stop.sh`
-swings a beam into each stop and agrees to 7.1e-16 in the rotation and
-1.4e-13 rad/s in the pitch rate.
+swings a beam into each stop on a fixed chassis and agrees to 7.1e-16 in the
+rotation and 1.4e-13 rad/s in the pitch rate. The rows differ in scale (the
+chord is `size.x` times sin(pitch / 2)), so the recovery speed clamp acts
+differently: a beam that starts 0.3 rad past a 0.14 rad stop returns at a
+pitch rate 0.35 rad/s lower than in Chrono. On a free chassis the impact
+differs by up to 1e-2 rad/s.
 
 ### Rack-and-pinion steering
 
