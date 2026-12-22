@@ -1253,6 +1253,23 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         return [p, q];
     }
+    // ChSprocketDoublePin parameters: "m113" or the named fields, in metres.
+    function doublePinSprocketValues(sprocket) {
+        if (sprocket === "m113") return [10, 0.2715, 0.0223, 0.2371, 0.0464, 0.242, 0.02];
+        check(sprocket && typeof sprocket === "object");
+        const { teeth, outerRadius, arcRadius, arcCenterHeight, arcCenterOffset, assemblyRadius,
+            backlash, ...unknown } = sprocket;
+        check(!Object.keys(unknown).length);
+        return [teeth, outerRadius, arcRadius, arcCenterHeight, arcCenterOffset, assemblyRadius, backlash];
+    }
+    // ChTrackShoeDoublePin contact geometry: "m113" (one connector) or the named fields.
+    function doublePinShoeValues(shoe) {
+        if (shoe === "m113") return [0, 0.2781, 0.054, 0.02, 0.045, 0, 0.0375];
+        check(shoe && typeof shoe === "object");
+        const { topology, width, connectorLength, connectorRadius, guidePin, ...unknown } = shoe;
+        check(!Object.keys(unknown).length && (topology === "oneConnector" || topology === "twoConnectors"));
+        return [topology === "oneConnector" ? 0 : 1, width, connectorLength, connectorRadius, ...vector(guidePin)];
+    }
     function contactInput(first, second, third, a, b) {
         writeVectors(wasm, wasm.mesh_values, vector(first), vector(second), vector(third),
             ...manifoldPose(a), ...manifoldPose(b));
@@ -1664,6 +1681,164 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     angles: data.slice(j + 11, j + 13) };
             });
         },
+        // Read-only double-pin track layout. "left" and "right" select the M113
+        // one-connector tracks. A custom spec names count, topology
+        // ("oneConnector" or "twoConnectors"), teeth, sprocketRadius (assembly
+        // radius), idlerRadius, wheelRadius, shoeLength, connectorLength, width,
+        // height, sprocket, idler and roadWheels. Each shoe has the poses of its
+        // shoe and connector bodies and four pin locations. A positive
+        // missingDistance signals an open, undersized chain. A one-connector
+        // shoe repeats its connector as connectorRight.
+        doublePinTrack(spec) {
+            const model = spec === "left" ? 1 : spec === "right" ? 2 : 0;
+            if (!model) {
+                check(spec && typeof spec === "object");
+                const { count, topology, teeth, sprocketRadius, idlerRadius, wheelRadius, shoeLength,
+                    connectorLength, width, height, sprocket, idler, roadWheels, ...unknown } = spec;
+                check(!Object.keys(unknown).length && Array.isArray(roadWheels)
+                    && roadWheels.length >= 1 && roadWheels.length <= 4096
+                    && (topology === "oneConnector" || topology === "twoConnectors"));
+                writeVectors(wasm, wasm.mesh_values,
+                    [count, topology === "oneConnector" ? 0 : 1, teeth, sprocketRadius, idlerRadius,
+                        wheelRadius, shoeLength, connectorLength, width, height],
+                    vector(sprocket), vector(idler), ...Array.from(roadWheels, vector));
+            }
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin(model)));
+            const count = (data.length - 3) / 33;
+            check(Number.isInteger(count) && count > 0);
+            const body = j => ({ position: data.slice(j, j + 3), orientation: data.slice(j + 3, j + 7) });
+            const shoes = Array.from({ length: count }, (_, i) => {
+                const j = 3 + i * 33;
+                return { shoe: body(j), connectorLeft: body(j + 7), connectorRight: body(j + 14),
+                    pins: { shoeLeft: data.slice(j + 21, j + 24), shoeRight: data.slice(j + 24, j + 27),
+                        nextLeft: data.slice(j + 27, j + 30), nextRight: data.slice(j + 30, j + 33) } };
+            });
+            return { ccw: Boolean(data[0]), missingDistance: data[1], closureError: data[2], shoes };
+        },
+        // Joint kinds of Connect for a shoe: [shoe to connector, connector to next shoe].
+        // Without bushing data, only a one-connector shoe is valid and its first shoe
+        // uses a spherical and a universal joint. Others use revolutes.
+        doublePinJoints(topology, bushings, index) {
+            check(topology === "oneConnector" || topology === "twoConnectors");
+            check(typeof bushings === "boolean" && Number.isInteger(index) && index >= 0 && index < 2 ** 32);
+            const code = wasm.track_double_pin_joints(topology === "oneConnector" ? 0 : 1, Number(bushings), index);
+            if (code === 0) return null;
+            const kinds = ["revolute", "spherical", "universal"];
+            return [kinds[Math.floor((code - 1) / 3)], kinds[(code - 1) % 3]];
+        },
+        // Trailing arm of a Chrono Rotational- or TranslationalDamperSuspension
+        // file placed on a chassis pose at a suspension location in the chassis
+        // frame. The arm frame has x along the chassis and wheel pins.
+        trackDamperSuspension(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_damper_arm()));
+            check(d.length === 34);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            const translational = d[0] === 1;
+            return { template: translational ? "TranslationalDamperSuspension" : "RotationalDamperSuspension",
+                arm: pose(1), chassisPin: d.slice(8, 11), wheelPin: d.slice(11, 14), joint: pose(14),
+                shock: translational ? { chassis: d.slice(21, 24), arm: d.slice(24, 27), length: d[27] } : null,
+                armMass: d[28], armInertia: d.slice(29, 32), restAngle: d[32], preload: d[33] };
+        },
+        // Torque of the torsional spring and the shock load (torque, or force for a
+        // translational shock) at a carrier angle and the rates of the angle and the
+        // shock length. N·m, N, rad and rad/s.
+        trackDamperLoads(json, angle, angleRate = 0, shockRate = 0) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [angle, angleRate, shockRate]);
+            const [springTorque, shock] = geometryResult(wasm, wasm.track_damper_loads());
+            return { springTorque, shock };
+        },
+        // Carrier of a Chrono DistanceIdler or TranslationalIdler file placed on a
+        // chassis pose at an idler location in the chassis frame. The tensioner
+        // points are the arm and carrier points of a distance idler, and the chassis
+        // and carrier points of a translational idler.
+        trackIdler(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_idler_pose()));
+            check(d.length === 32);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            const distance = d[0] === 1;
+            return { template: distance ? "DistanceIdler" : "TranslationalIdler",
+                carrier: pose(1), wheel: d.slice(8, 11), joint: pose(11),
+                tensioner: { points: [d.slice(18, 21), d.slice(21, 24)], length: d[24],
+                    ...(distance ? { time: d[30], distance: d[31] } : { freeLength: d[30], preload: d[31] }) },
+                carrierMass: d[25], carrierInertia: d.slice(26, 29), pitchAngle: d[29] };
+        },
+        // Force of the spring tensioner of a translational idler at a length and a
+        // rate of length, in N, m and m/s. A positive force pushes the points apart.
+        trackIdlerTension(json, length, rate = 0) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [length, rate]);
+            const [force] = geometryResult(wasm, wasm.track_idler_tension());
+            return force;
+        },
+        // Target distance in m of the linear actuator of a distance idler at time t
+        // in s, ramping linearly from the assembled distance to the final distance.
+        trackIdlerExtension(json, initial, t) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [initial, t]);
+            const [distance] = geometryResult(wasm, wasm.track_idler_extension());
+            return distance;
+        },
+        // Track wheel of a Chrono DoubleTrackWheel or SingleTrackWheel file placed on
+        // a chassis pose at a wheel location in the chassis frame. The cylinders are
+        // the contact shapes in the world frame, with their axis along the local z axis
+        // of each pose.
+        trackWheel(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_wheel()));
+            check(d.length >= 25 && d.length === 25 + 9 * d[24]);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            return { template: d[0] === 1 ? "DoubleTrackWheel" : "SingleTrackWheel",
+                radius: d[1], width: d[2], gap: d[3], mass: d[4], inertia: d.slice(5, 8),
+                friction: d[8], restitution: d[9], wheel: pose(10), joint: pose(17),
+                cylinders: Array.from({ length: d[24] }, (_, n) =>
+                    ({ ...pose(25 + 9 * n), radius: d[32 + 9 * n], height: d[33 + 9 * n] })) };
+        },
+        // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
+        // An arc keeps the angles that Chrono stores, without wrapping.
+        doublePinSprocketProfile(sprocket = "m113") {
+            writeVectors(wasm, wasm.mesh_values, doublePinSprocketValues(sprocket));
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin_profile()));
+            check(data.length % 8 === 0);
+            return Array.from({ length: data.length / 8 }, (_, i) => {
+                const j = 8 * i;
+                return data[j] === 0
+                    ? { type: "segment", start: data.slice(j + 1, j + 4), end: data.slice(j + 4, j + 7) }
+                    : { type: "arc", origin: data.slice(j + 1, j + 4), radius: data[j + 4],
+                        angle1: data[j + 5], angle2: data[j + 6], counterclockwise: Boolean(data[j + 7]) };
+            });
+        },
+        // Raw SprocketDoublePinContactCB candidates in callback order. A is the gear.
+        // The right concave arc is tested between its true end points; Chrono's
+        // compiled callback never reports it (feature "arcRight"). bodies holds the
+        // poses of shoe, connectorLeft and, for two connectors, connectorRight.
+        doublePinSprocketContacts(sprocket, shoe, gear, bodies, lateral = true) {
+            check(typeof lateral === "boolean" && bodies && typeof bodies === "object");
+            const { shoe: shoeBody, connectorLeft, connectorRight = connectorLeft, ...unknown } = bodies;
+            check(!Object.keys(unknown).length);
+            writeVectors(wasm, wasm.mesh_values, doublePinSprocketValues(sprocket), doublePinShoeValues(shoe),
+                ...[gear, shoeBody, connectorLeft, connectorRight].flatMap(manifoldPose));
+            const data = Array.from(geometryResult(wasm, wasm.track_double_pin_contacts(lateral)));
+            check(data.length === 1 + 12 * data[0]);
+            const features = ["arcLeft", "arcRight", "segmentLeft", "segmentRight", "segmentBottom", "guidePin"];
+            return Array.from({ length: data[0] }, (_, i) => {
+                const j = 1 + 12 * i;
+                return { feature: features[data[j]], guide: data[j] === 5, depth: data[j + 1],
+                    effectiveRadius: data[j + 2], normal: data.slice(j + 3, j + 6),
+                    pointA: data.slice(j + 6, j + 9), pointB: data.slice(j + 9, j + 12) };
+            });
+        },
         // Local Z is the axis. Height spans the flat faces of a cylinder
         // or the centers of the two hemispheres of a capsule.
         // Explicit principal moments override any shape defaults. Mesh
@@ -1734,6 +1909,68 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         fitTMeasy(handle, tireJSON) {
             writeText(wasm, tireJSON);
             check(wasm.wheel_fit_tmeasy(index(handle, 2 ** 31)));
+        },
+        // Mount a Pac89, Pac02 or TMsimple tire (the JSON Template selects the
+        // model) on a wheel. A Pac02 description with a TIR Specification File
+        // needs the text of that file in `tir`. `side` ("left" or "right") picks
+        // the mirroring of an asymmetric Pac02 tire. `compiledQuirks` selects the Pac02
+        // library as built instead of the documented behaviour.
+        addHandlingWheel(spindle, wheelJSON, tireJSON, { offset = 0, side = "left", tir, compiledQuirks = false } = {}) {
+            id(spindle);
+            check(Number.isFinite(offset) && (side === "left" || side === "right"));
+            writeText(wasm, wheelJSON);
+            check(wasm.wheel_stage());
+            if (tir !== undefined) {
+                writeText(wasm, tir);
+                check(wasm.wheel_stage_tir());
+            }
+            writeText(wasm, tireJSON);
+            const handle = wasm.wheel_add_handling(spindle, offset, (side === "right") | (compiledQuirks ? 2 : 0));
+            check(handle >= 0);
+            return handle;
+        },
+        // Mount a RigidTire. The tire becomes a cylinder, or the triangle mesh given as
+        // Wavefront text in `mesh` when the description has a Contact Mesh section, on the
+        // spindle. The contact solver then makes the wheel load, so wheelState reports no
+        // force. `compiledQuirks` places the cylinder as the compiled C++ does.
+        addRigidWheel(spindle, wheelJSON, tireJSON, { offset = 0, mesh, compiledQuirks = false } = {}) {
+            id(spindle);
+            check(Number.isFinite(offset));
+            writeText(wasm, wheelJSON);
+            check(wasm.wheel_stage());
+            if (mesh !== undefined) {
+                writeText(wasm, mesh);
+                check(wasm.wheel_stage_mesh());
+            }
+            writeText(wasm, tireJSON);
+            const handle = wasm.wheel_add_rigid(spindle, offset, compiledQuirks ? 1 : 0);
+            check(handle >= 0);
+            return handle;
+        },
+        // Fit a handling tire to a bare wheel, e.g. a vehicle assembly rim.
+        fitHandling(handle, tireJSON, { side = "left", tir, compiledQuirks = false } = {}) {
+            check(side === "left" || side === "right");
+            if (tir !== undefined) {
+                writeText(wasm, tir);
+                check(wasm.wheel_stage_tir());
+            }
+            writeText(wasm, tireJSON);
+            check(wasm.wheel_fit_handling(index(handle, 2 ** 31), (side === "right") | (compiledQuirks ? 2 : 0)));
+        },
+        // Committed longitudinal and lateral bristle deflections of a handling tire, in metres.
+        handlingBristles(handle) {
+            check(wasm.wheel_handling_bristles(index(handle, 2 ** 31)) === 2);
+            return Array.from(geometryResult(wasm, 2));
+        },
+        // Slip, radius and camber of a handling tire at the current state, in
+        // radians and metres. `loaded` is false for an overlap without vertical load.
+        handlingKinematics(handle) {
+            const size = wasm.wheel_handling_kinematics(index(handle, 2 ** 31));
+            check(size === 10);
+            const [hit, loaded, depth, effectiveRadius, omega, internalSlip, internalAngle, slipAngle, camber,
+                longitudinalSlip] = geometryResult(wasm, size);
+            return { inContact: hit === 1, loaded: loaded === 1, depth, effectiveRadius, omega, internalSlip,
+                internalAngle, slipAngle, camber, longitudinalSlip };
         },
         // TMeasy vertical law in SI units. The spring coefficients multiply
         // depth and depth². Only the handling curves use maximumLoad.
@@ -2522,6 +2759,73 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // centerTorque includes the force moment about its center of mass.
         universalReactions(handle) {
             return anchorReactions(wasm.universal_reactions, handle);
+        },
+        // ChLinkRevoluteTranslational from world-space geometry. The pivot and
+        // the axis belong to A. The point, directionX and directionY belong to B.
+        // Omit distance to keep the initial separation along directionX.
+        addRevoluteTranslational(a, b, { pivot, axis, point, directionX, directionY, distance }) {
+            const given = distance !== undefined;
+            check(!given || Number.isFinite(distance));
+            check(wasm.revolute_translational_joint(id(a), id(b), given ? 1 : 0, given ? distance : 0,
+                ...vector(pivot), ...vector(axis), ...vector(point), ...vector(directionX),
+                ...vector(directionY)));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockLinActuator: the distance between a point on A and a point on B follows
+        // law(t) + offset metres. The law is {kind: "constant" | "ramp" | "sine", ...}.
+        // C++ defaults the offset to 0.1. Returns the joint handle.
+        addLinActuator(a, b, pointA, pointB, law, offset = 0.1) {
+            check(Number.isFinite(offset));
+            check(wasm.lin_actuator_joint(id(a), id(b), ...vector(pointA), ...vector(pointB),
+                ...modulationArguments(law), offset));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockTrajectory. localA is marker 1 in A's axes. The line runs between two
+        // points in B's axes, parameter s(t) = law(t), reduced modulo one when modulo is true.
+        addTrajectory(a, b, localA, line, law, modulo = false) {
+            check(line?.length === 2 && typeof modulo === "boolean");
+            check(wasm.trajectory_joint(id(a), id(b), ...vector(localA), ...vector(line[0]),
+                ...vector(line[1]), ...modulationArguments(law), modulo ? 1 : 0));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockPulley with the belt length held. Each shaft is a world point and a world axis
+        // (C++ shaft frame Z) on its body. The belt runs on the upper tangent of the two radii.
+        addPulley(a, b, { pointA, axisA, pointB, axisB, radiusA, radiusB }) {
+            check(Number.isFinite(radiusA) && Number.isFinite(radiusB));
+            check(wasm.pulley_joint(id(a), id(b), ...vector(pointA), ...vector(axisA),
+                ...vector(pointB), ...vector(axisB), radiusA, radiusB));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkMotionImposed. Each frame is a world pose {position, rotation: [w, x, y, z]} on its
+        // body. position and angles are three laws each (frame 2 axes, metres and radians), and
+        // sequence is "euler-zxz", "cardan-zxy", "cardan-zyx" or "cardan-xyz" (the C++ default).
+        addMotionImposed(a, b, frameA, frameB, position, angles, sequence = "cardan-xyz") {
+            const codes = { "euler-zxz": 0, "cardan-zxy": 1, "cardan-zyx": 2, "cardan-xyz": 3 };
+            check(position?.length === 3 && angles?.length === 3 && sequence in codes);
+            [...position, ...angles].forEach((law, slot) => check(wasm.motion_imposed_law(slot, ...modulationArguments(law))));
+            check(wasm.motion_imposed_joint(id(a), id(b), ...vector(frameA.position), ...frameA.rotation,
+                ...vector(frameB.position), ...frameB.rotation, codes[sequence]));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockPointSpline. point is marker 1 in world axes. The line runs between two
+        // points in B's axes. The tolerance is C++'s nearest-point tolerance (default 1e-6).
+        addPointSpline(a, b, point, line, tolerance = 1e-6) {
+            check(line?.length === 2 && Number.isFinite(tolerance));
+            check(wasm.point_spline_joint(id(a), id(b), ...vector(point), ...vector(line[0]),
+                ...vector(line[1]), tolerance));
+            return wasm.joint_count() - 1;
+        },
+        // Last step's multiplier of each row of a joint with its own rows,
+        // divided by the step (force per row, in the order of the C++ rows).
+        linkMultipliers(handle) {
+            const count = wasm.link_multipliers(index(handle, wasm.joint_count()));
+            check(count > 0);
+            return Array.from(geometryResult(wasm, count));
+        },
+        // World loads on A and B of a joint with its own rows. Each torque is
+        // about that body's anchor and centerTorque is about its mass center.
+        linkReactions(handle) {
+            return anchorReactions(wasm.link_reactions, handle);
         },
         addRevolutePrismatic(a, b, point, slide, hinge) {
             check(wasm.compound_joint(2, id(a), id(b), ...vector(point), ...vector(slide), ...vector(hinge)));
@@ -8721,6 +9025,106 @@ export async function createSeatLogger(source, dt = 0.001) {
     };
 }
 
+const FILTER_KINDS = {
+    integral: [0, "step", "ti"], derivative: [1, "step", "td"], pt1: [2, "step", "t1", "gain"],
+    pd1: [3, "step", "td1", "gain"], pdt1: [4, "step", "td1", "t1", "kp"],
+    lowpass: [5, "step", "poles", "fc"], highpass: [6, "step", "poles", "fc"],
+    wk: [7, "step"], wd: [8, "step"], wf: [9, "step"], absorbedPower: [10, "step"],
+    transition: [11, "step", "f4", "q4"], transitionF3: [12, "step", "f3", "f4", "q4"],
+    upwardStep: [13, "step", "f5", "f6", "q5", "q6"], shockHorizontal: [14],
+};
+const FILTER_DEFAULTS = { ti: 1, td: 1, t1: 1, gain: 1, td1: 1, kp: 1 };
+
+// ChFilters.h time-domain filters. `kind` names the class: integral, derivative,
+// pt1, pd1, pdt1, lowpass, highpass (ChButterworth*), wk, wd, wf (ISO 2631-1),
+// absorbedPower, transition, transitionF3, upwardStep (ISO 2631-1 stages) or
+// shockHorizontal (ISO 2631-5 Wxy at 160 Hz). Parameters follow the C++ Config
+// arguments by name; defaults are those of the C++ declarations.
+export async function createFilter(source, kind, parameters = {}) {
+    const spec = FILTER_KINDS[kind];
+    check(spec && parameters && typeof parameters === "object" && !Array.isArray(parameters));
+    check(Object.keys(parameters).every(k => spec.includes(k)));
+    const values = spec.slice(1).map(k => parameters[k] ?? FILTER_DEFAULTS[k]);
+    check(values.every(Number.isFinite));
+    const wasm = await instantiate(source);
+    check(wasm.filter_init && wasm.filter_init(spec[0], ...[...values, 0, 0, 0, 0, 0].slice(0, 5)));
+    return {
+        filter(u) {
+            check(Number.isFinite(u));
+            const y = wasm.filter_step(u);
+            check(!Number.isNaN(y));
+            return y;
+        },
+        reset() { check(wasm.filter_reset()); },
+    };
+}
+
+export async function createRunningAverage(source, span) {
+    check(Number.isInteger(span) && span > 0);
+    const wasm = await instantiate(source);
+    check(wasm.running_average_init && wasm.running_average_init(span));
+    return {
+        add(value) {
+            check(Number.isFinite(value));
+            return wasm.running_average_add(value);
+        },
+        stdDev: () => wasm.running_average_std(),
+        reset() { check(wasm.running_average_reset()); },
+    };
+}
+
+// ChMovingAverage: centered average over 2 * halfSpan + 1 points, shrinking at the ends.
+export async function movingAverage(source, data, halfSpan) {
+    check(Number.isInteger(halfSpan) && halfSpan >= 0 && data?.length > 0);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, Array.from(data));
+    return Array.from(geometryResult(wasm, wasm.moving_average_run(halfSpan)));
+}
+
+// ChISO2631_5_Wz on a 160 Hz series.
+export async function weightVertical(source, data) {
+    check(data?.length > 0);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, Array.from(data));
+    return Array.from(geometryResult(wasm, wasm.weight_vertical_run()));
+}
+
+// ChMotionFilterSecondOrder (order 2) and ChMotionFilterThirdOrder (order 3).
+export async function createMotionFilter(source, { order, vmax, amax, jmax = 1, step }) {
+    check(order === 2 || order === 3);
+    check([vmax, amax, jmax, step].every(Number.isFinite));
+    const wasm = await instantiate(source);
+    check(wasm.motion_filter_init && wasm.motion_filter_init(order, vmax, amax, jmax, step));
+    return {
+        filter(position, velocity = 0, acceleration = 0) {
+            check([position, velocity, acceleration].every(Number.isFinite));
+            const d = geometryResult(wasm, wasm.motion_filter_step(position, velocity, acceleration));
+            return { position: d[0], velocity: d[1], acceleration: d[2], jerk: d[3] };
+        },
+        reset() { check(wasm.motion_filter_reset()); },
+    };
+}
+
+// ChISO2631_Shock_SeatCushionLogger. Samples are seat accelerations in m/s^2.
+export async function createShockLogger(source, step = 0.001) {
+    check(Number.isFinite(step));
+    const wasm = await instantiate(source);
+    check(wasm.shock_init && wasm.shock_init(step));
+    return {
+        add(acceleration) { check(wasm.shock_add(...vector(acceleration))); },
+        reset() { check(wasm.shock_reset()); },
+        duration: () => wasm.shock_duration(),
+        se: () => wasm.shock_se(),
+        legacyAz: () => wasm.shock_legacy_az(),
+        weighted() {
+            const n = wasm.shock_weighted();
+            if (n === 0) return null;
+            const d = Array.from(geometryResult(wasm, n)), m = n / 3;
+            return [d.slice(0, m), d.slice(m, 2 * m), d.slice(2 * m)];
+        },
+    };
+}
+
 // Keep topology in its own instance so the solver can advance independently.
 // Returned arrays are copies of the reference mesh.
 export async function parseMesh(source, format, text, elements) {
@@ -9885,6 +10289,277 @@ export async function createHexahedra(source) {
                         nodes.push({ position: d.slice(i, i + 3), velocity: d.slice(i + 3, i + 6) });
                     }
                     return { time: d[0], nodes };
+                },
+            };
+        },
+    };
+}
+
+// Reissner shell ChElementShellReissner4 with layers of ChMaterialShellReissner. Each instance
+// holds one element and one mesh; creating another replaces it. Matrices are flat row-major
+// arrays; the 24 element degrees of freedom are the position and the rotation about the node
+// axes of the nodes A, B, C, D. Units are metres, pascals, kg/m^3, newtons and seconds.
+// A node is {position, rotation: [w, x, y, z], velocity = [0, 0, 0], angularVelocity = [0, 0, 0]},
+// the angular velocity in the node frame. A layer is {thickness, angle = 0, material} with a material
+// {type: "isotropic", young, poisson}, {type: "orthotropic", ex, ey, nuXY, gXY, gXZ, gYZ},
+// {type: "orthotropicIsotropic", young, poisson} or {type: "generic", matrix: [144 values]},
+// each with density, shearFactor = 1, torqueFactor = 0.1 and damping = 0 (Rayleigh beta).
+export async function createReissnerShell(source) {
+    const wasm = await instantiate(source);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const triple = (v, name) => (check(v?.length === 3 && Array.from(v).every(Number.isFinite), name), Array.from(v));
+    const nodeValues = ({ position, rotation, velocity = [0, 0, 0], angularVelocity = [0, 0, 0] }) => {
+        check(rotation?.length === 4);
+        return [...triple(position), ...Array.from(rotation), ...triple(velocity), ...triple(angularVelocity)];
+    };
+    const kinds = { isotropic: 0, orthotropic: 1, orthotropicIsotropic: 2, generic: 3 };
+    const materialValues = m => {
+        check(Object.hasOwn(kinds, m?.type));
+        const { density, shearFactor = 1, torqueFactor = 0.1, damping = 0 } = m;
+        const p = new Array(8).fill(0);
+        let extra = [];
+        if (m.type === "isotropic" || m.type === "orthotropicIsotropic") {
+            [p[0], p[2]] = [m.young, m.poisson];
+        } else if (m.type === "orthotropic") {
+            [p[0], p[1], p[2], p[3], p[4], p[5]] = [m.ex, m.ey, m.nuXY, m.gXY, m.gXZ, m.gYZ];
+        } else {
+            check(m.matrix?.length === 144);
+            extra = Array.from(m.matrix);
+        }
+        [p[6], p[7]] = [shearFactor, torqueFactor];
+        return { kind: kinds[m.type], p, density, damping, extra };
+    };
+    const layerValues = layers => {
+        check(Array.isArray(layers) && layers.length > 0);
+        return layers.flatMap(({ thickness, angle = 0, material }) => {
+            const { kind, p, density, damping, extra } = materialValues(material);
+            return [thickness, angle, kind, ...p, density, damping, ...extra];
+        });
+    };
+    const bottom = ({ zBottom } = {}) => (zBottom === undefined ? [0, 0] : (check(Number.isFinite(zBottom)), [1, zBottom]));
+    return {
+        // Stress, tangent matrix and damping of a layer between z levels zInf and zSup for a
+        // strain [eps_u, eps_v, kur_u, kur_v] (12 values) and a strain rate.
+        material(spec, { zInf, zSup, angle = 0, strain, rate = new Array(12).fill(0) }) {
+            check(strain?.length === 12 && rate?.length === 12 && [zInf, zSup, angle].every(Number.isFinite));
+            const { kind, p, density, damping, extra } = materialValues(spec);
+            write([...p, density, damping, zInf, zSup, angle, ...strain, ...rate, ...extra]);
+            const d = read(wasm.reissner_material(kind));
+            return {
+                stress: d.slice(0, 12),
+                stiffness: d.slice(12, 156),
+                dampingStress: d.slice(156, 168),
+                dampingMatrix: d.slice(168, 312),
+            };
+        },
+        element(reference, layers, options = {}) {
+            check(Array.isArray(reference) && reference.length === 4);
+            const [hasBottom, z] = bottom(options);
+            write([...reference.flatMap(nodeValues), ...layerValues(layers)]);
+            check(wasm.reissner_create(layers.length, hasBottom, z) === 0);
+            return {
+                properties() {
+                    const d = read(wasm.reissner_properties());
+                    return { thickness: d[0], density: d[1], lengthX: d[2], lengthY: d[3] };
+                },
+                // Evaluates and stores the state of the four nodes. Returns internal forces and the K, R, M matrices.
+                state(nodes) {
+                    check(Array.isArray(nodes) && nodes.length === 4);
+                    write(nodes.flatMap(nodeValues));
+                    const d = read(wasm.reissner_state());
+                    return {
+                        forces: d.slice(0, 24),
+                        stiffness: d.slice(24, 600),
+                        damping: d.slice(600, 1176),
+                        mass: d.slice(1176, 1752),
+                    };
+                },
+                krm(kFactor, rFactor, mFactor) {
+                    check([kFactor, rFactor, mFactor].every(Number.isFinite));
+                    return read(wasm.reissner_krm(kFactor, rFactor, mFactor));
+                },
+                shape(x, y) {
+                    check(Number.isFinite(x) && Number.isFinite(y));
+                    const d = read(wasm.reissner_shape(x, y));
+                    return { functions: d.slice(0, 4), derivativeX: d.slice(4, 8), derivativeY: d.slice(8, 12), normal: d.slice(12, 15) };
+                },
+                // Nodal load of a force and torque (6 values) at (u, v): the surface load and the volume load.
+                load(u, v, force) {
+                    check(Number.isFinite(u) && Number.isFinite(v) && force?.length === 6);
+                    write(force);
+                    const d = read(wasm.reissner_load(u, v));
+                    return { surface: { loads: d.slice(0, 24), determinant: d[24] }, volume: { loads: d.slice(25, 49), determinant: d[49] } };
+                },
+                strain(point) {
+                    check(Number.isInteger(point) && point >= 0 && point < 4);
+                    return read(wasm.reissner_strain(point));
+                },
+            };
+        },
+        mesh() {
+            check(wasm.reissner_mesh_new());
+            return {
+                addNode(node, fixed = false) {
+                    write(nodeValues(node));
+                    const id = wasm.reissner_mesh_node(fixed ? 1 : 0);
+                    check(id >= 0);
+                    return id;
+                },
+                // The element is set up on the current states of its nodes A, B, C, D.
+                addElement(nodes, layers, options = {}) {
+                    check(Array.isArray(nodes) && nodes.length === 4 && nodes.every(Number.isInteger));
+                    const [hasBottom, z] = bottom(options);
+                    write(layerValues(layers));
+                    const id = wasm.reissner_mesh_element(...nodes, layers.length, hasBottom, z);
+                    check(id >= 0);
+                    return id;
+                },
+                setLoad(node, force, torque = [0, 0, 0]) {
+                    check(Number.isInteger(node) && wasm.reissner_mesh_load(node, ...triple(force), ...triple(torque)));
+                },
+                setVelocity(node, velocity, angularVelocity) {
+                    check(Number.isInteger(node) && wasm.reissner_mesh_velocity(node, ...triple(velocity), ...triple(angularVelocity)));
+                },
+                solveStatic() {
+                    check(wasm.reissner_mesh_static());
+                },
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.reissner_mesh_step(dt));
+                },
+                state() {
+                    const d = read(wasm.reissner_mesh_state());
+                    const nodes = [];
+                    for (let i = 1; i + 12 < d.length; i += 13) {
+                        nodes.push({
+                            position: d.slice(i, i + 3),
+                            rotation: d.slice(i + 3, i + 7),
+                            velocity: d.slice(i + 7, i + 10),
+                            angularVelocity: d.slice(i + 10, i + 13),
+                        });
+                    }
+                    return { time: d[0], nodes };
+                },
+            };
+        },
+    };
+}
+
+// ANCF shell ChElementShellANCF_3423 with the layer material ChMaterialShellANCF. The 24
+// coordinates of an element are the position and slope vector of the nodes A, B, C and D.
+export async function createAncfShell(source) {
+    const wasm = await instantiate(source);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const list = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite)), Array.from(v));
+    // { type: "isotropic", density, young, poisson } or
+    // { type: "orthotropic", density, e: [Ex, Ey, Ez], nu: [nuXY, nuXZ, nuYZ], g: [Gxy, Gxz, Gyz] }
+    const materialValues = m => {
+        check(m?.type === "isotropic" || m?.type === "orthotropic");
+        if (m.type === "isotropic") return { kind: 0, density: m.density, values: [m.young, 0, 0, m.poisson, 0, 0, 0, 0, 0] };
+        return { kind: 1, density: m.density, values: [...list(m.e, 3), ...list(m.nu, 3), ...list(m.g, 3)] };
+    };
+    const layerValues = layers => {
+        check(Array.isArray(layers) && layers.length > 0);
+        return layers.flatMap(({ thickness, angle = 0, material }) => {
+            const { kind, density, values } = materialValues(material);
+            return [thickness, angle, kind, density, ...values];
+        });
+    };
+    const elementValues = (lengthX, lengthY, alpha, layers) => [lengthX, lengthY, alpha, ...layerValues(layers)];
+    return {
+        // The 6 x 6 matrix of elastic coefficients (strain order xx, yy, xy, zz, xz, yz).
+        material(spec) {
+            const { kind, density, values } = materialValues(spec);
+            write([density, ...values]);
+            return read(wasm.ancf_shell_material(kind));
+        },
+        // coordinates: the 24 reference coordinates; layers are listed from bottom to top.
+        element(coordinates, { lengthX, lengthY, alpha = 0, layers }) {
+            write([...list(coordinates, 24), ...elementValues(lengthX, lengthY, alpha, layers)]);
+            check(wasm.ancf_shell_create(layers.length) === 0);
+            return {
+                properties() {
+                    const d = read(wasm.ancf_shell_properties());
+                    return { density: d[0], thickness: d[1], lengthX: d[2], lengthY: d[3], layers: d[4] };
+                },
+                // Internal forces, K, R and M of a state, and the EAS parameters of the layers.
+                state(x, v = new Array(24).fill(0)) {
+                    write([...list(x, 24), ...list(v, 24)]);
+                    const d = read(wasm.ancf_shell_state());
+                    return {
+                        forces: d.slice(0, 24),
+                        stiffness: d.slice(24, 600),
+                        damping: d.slice(600, 1176),
+                        mass: d.slice(1176, 1752),
+                        eas: d.slice(1752),
+                    };
+                },
+                krm(k, r, m) {
+                    return read(wasm.ancf_shell_krm(k, r, m));
+                },
+                gravity(g) {
+                    return read(wasm.ancf_shell_gravity(...list(g, 3)));
+                },
+                shape(x, y, z = 0) {
+                    const d = read(wasm.ancf_shell_shape(x, y, z));
+                    return { n: d.slice(0, 8), nx: d.slice(8, 16), ny: d.slice(16, 24), nz: d.slice(24, 32), detJ0: d[32] };
+                },
+                // Generalised force of a force and moment at (u, v) of the mid-surface, or at (u, v, w) with volume.
+                load(x, u, v, f, { w = 0, volume = false } = {}) {
+                    write([...list(x, 24), ...list(f, 6)]);
+                    const d = read(wasm.ancf_shell_load(u, v, w, volume ? 1 : 0));
+                    return { generalizedForce: d.slice(0, 24), jacobian: d[24] };
+                },
+                normal(x, u, v) {
+                    write(list(x, 24));
+                    return read(wasm.ancf_shell_normal(u, v));
+                },
+                // Strain and stress of a layer at a point of the last evaluated state.
+                section(layer, point) {
+                    const d = read(wasm.ancf_shell_section(layer, ...list(point, 3)));
+                    return { strain: d.slice(0, 6), stress: d.slice(6, 12) };
+                },
+            };
+        },
+        mesh(gravity = [0, 0, 0]) {
+            check(wasm.ancf_shell_mesh_new(...list(gravity, 3)));
+            return {
+                addNode({ coordinates, velocity = new Array(6).fill(0), force = [0, 0, 0] }, fixed = false) {
+                    write([...list(coordinates, 6), ...list(velocity, 6), ...list(force, 3)]);
+                    const id = wasm.ancf_shell_mesh_node(fixed ? 1 : 0);
+                    check(id >= 0);
+                    return id;
+                },
+                setVelocity(id, velocity) {
+                    write(list(velocity, 6));
+                    check(wasm.ancf_shell_mesh_velocity(id));
+                },
+                // The element is set up on the current coordinates of its nodes A, B, C, D.
+                addElement(nodes, { lengthX, lengthY, alpha = 0, layers }) {
+                    check(Array.isArray(nodes) && nodes.length === 4 && nodes.every(Number.isInteger));
+                    write(elementValues(lengthX, lengthY, alpha, layers));
+                    const id = wasm.ancf_shell_mesh_element(...nodes, layers.length);
+                    check(id >= 0);
+                    return id;
+                },
+                solveStatic() {
+                    check(wasm.ancf_shell_mesh_static());
+                },
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.ancf_shell_mesh_step(dt));
+                },
+                state() {
+                    const d = read(wasm.ancf_shell_mesh_state());
+                    return { time: d[0], nodes: Array.from({ length: (d.length - 1) / 12 }, (_, i) => ({ coordinates: d.slice(1 + 12 * i, 7 + 12 * i), velocity: d.slice(7 + 12 * i, 13 + 12 * i) })) };
                 },
             };
         },
@@ -11803,6 +12478,188 @@ export async function createNumericalArm(source, frames) {
     };
 }
 
+// Copter<nop>: a chassis with propellers on speed motors. Thrust and back torque follow
+// Ct rho rps^2 Dp^4 and Cp rho rps^2 Dp^5 / 2 pi. The model "littleHexy" is Little_Hexy.
+export async function createCopter(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { model = "littleHexy", position = [0, 0, 0], gravity = -9.81, drag, air, ...unknown } = options;
+    check(!Object.keys(unknown).length && (model === "littleHexy" || Object.prototype.toString.call(model) === "[object Object]") &&
+        Number.isFinite(gravity));
+    const [x, y, z] = vector(position);
+    const wasm = await instantiate(source);
+    if (model === "littleHexy") {
+        check(wasm.copter_init(0, x, y, z, gravity));
+    } else {
+        const { chassisMass, chassisInertia, propeller, positions, clockwise, zUp = true } = model;
+        check(propeller && Array.isArray(positions) && positions.length > 0 && positions.length <= 64 &&
+            Array.isArray(clockwise) && clockwise.length === positions.length && typeof zUp === "boolean" &&
+            clockwise.every(c => typeof c === "boolean"));
+        const { mass, inertia, diameter, thrustCoeff, powerCoeff, maxRpm } = propeller;
+        const values = [chassisMass, ...vector(chassisInertia), mass, ...vector(inertia), diameter, thrustCoeff, powerCoeff,
+            maxRpm, Number(zUp), ...positions.flatMap((p, i) => [...vector(p), Number(clockwise[i])])];
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.copter_init(1, x, y, z, gravity));
+    }
+    if (drag !== undefined || air !== undefined) {
+        const { coefficient = 0, surface = 0 } = drag ?? {};
+        const { initialAltitude = 0, groundTemperature = 298, temperature = 298, groundPressure = 101325 } = air ?? {};
+        check(wasm.copter_air(coefficient, surface, initialAltitude, groundTemperature, temperature, groundPressure));
+    }
+    const control = (values, absolute) => {
+        check(Array.isArray(values));
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.copter_control(absolute));
+    };
+    return {
+        // Bodies (chassis first): mass, position, rotation, principal inertia; and the world frame of each motor.
+        model() {
+            const data = geometryResult(wasm, wasm.copter_model());
+            const n = (data.length / 18) | 0;
+            check(data.length === 11 * (n + 1) + 7 * n);
+            const bodies = Array.from({ length: n + 1 }, (_, i) => data.subarray(11 * i, 11 * i + 11)).map(r => ({
+                mass: r[0], position: Array.from(r.slice(1, 4)), rotation: Array.from(r.slice(4, 8)), inertia: Array.from(r.slice(8, 11)),
+            }));
+            const motors = Array.from({ length: n }, (_, i) => data.subarray(11 * (n + 1) + 7 * i, 11 * (n + 1) + 7 * i + 7))
+                .map(r => ({ position: Array.from(r.slice(0, 3)), rotation: Array.from(r.slice(3, 7)) }));
+            return { bodies, motors };
+        },
+        // Thrusts, back torques, air data and drag for given motor speeds, chassis velocity and position.
+        laws({ speeds, velocity, position }) {
+            check(Array.isArray(speeds));
+            const [vx, vy, vz] = vector(velocity), [px, py, pz] = vector(position);
+            writeVectors(wasm, wasm.mesh_values, speeds);
+            const n = speeds.length;
+            const r = geometryResult(wasm, wasm.copter_laws(vx, vy, vz, px, py, pz));
+            check(r.length === 3 * n + 5);
+            const at = k => Array.from(r.slice(k * n, (k + 1) * n));
+            return { fractions: at(0), thrusts: at(1), torques: at(2), altitude: r[3 * n], temperature: r[3 * n + 1],
+                pressure: r[3 * n + 2], density: r[3 * n + 3], drag: r[3 * n + 4] };
+        },
+        controlIncremental: values => control(values, false),
+        controlAbsolute: values => control(values, true),
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            const r = geometryResult(wasm, wasm.copter_step(dt));
+            const n = (r.length - 19) / 4;
+            check(Number.isInteger(n) && n > 0);
+            const at = k => Array.from(r.slice(1 + k * n, 1 + (k + 1) * n));
+            const t = 1 + 4 * n;
+            return {
+                time: r[0], fractions: at(0), thrusts: at(1), torques: at(2), speeds: at(3),
+                altitude: r[t], temperature: r[t + 1], pressure: r[t + 2], density: r[t + 3], drag: r[t + 4],
+                chassis: { position: Array.from(r.slice(t + 5, t + 8)), rotation: Array.from(r.slice(t + 8, t + 12)),
+                    speed: Array.from(r.slice(t + 12, t + 15)), angularVelocity: Array.from(r.slice(t + 15, t + 18)) },
+            };
+        },
+    };
+}
+
+const ROBOT_PHASES = ["pose", "hold", "start", "cycle", "stop"];
+
+// ChRobotActuation: Pose, Hold, Start, Cycle and Stop phases over text tables
+// of "time value..." lines. Every update returns the phase, the phase change
+// of the call ({ from, to } or null) and the actuation of each motor.
+export async function createRobotActuation(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { motors, start, cycle, stop, repeat = false, driven = false, offsets, ...unknown } = options;
+    const table = text => check(text === undefined || (typeof text === "string" && text.length > 0 &&
+        !text.includes("\0")));
+    table(start);
+    table(stop);
+    check(!Object.keys(unknown).length && Number.isInteger(motors) && motors > 0 && motors <= 65536 &&
+        typeof cycle === "string" && cycle.length > 0 && !cycle.includes("\0") &&
+        typeof repeat === "boolean" && typeof driven === "boolean" &&
+        (offsets === undefined || (Array.isArray(offsets) && offsets.length === 2)));
+    const wasm = await geometryInput(source, [start ?? "", cycle, stop ?? ""].join("\0"));
+    check(wasm.robot_actuation_init(motors, repeat));
+    if (offsets !== undefined) {
+        check(offsets.every(Number.isFinite) && wasm.robot_actuation_offsets(...offsets));
+    }
+    check(wasm.robot_actuation_driven(driven));
+    const phaseName = i => ROBOT_PHASES[i];
+    return {
+        update(time) {
+            check(Number.isFinite(time));
+            const out = geometryResult(wasm, wasm.robot_actuation_update(time));
+            return {
+                phase: phaseName(out[0]),
+                change: out[1] < 0 ? null : { from: phaseName(out[1]), to: phaseName(out[2]) },
+                actuation: Array.from(out.slice(3)),
+            };
+        },
+        setActuation(values) {
+            check(Array.isArray(values) && values.length === motors);
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.robot_actuation_set());
+        },
+        setPhase(name) {
+            check(ROBOT_PHASES.includes(name) && wasm.robot_actuation_phase(ROBOT_PHASES.indexOf(name)));
+        },
+        setDrivingMode(on) {
+            check(typeof on === "boolean" && wasm.robot_actuation_driven(on));
+        },
+    };
+}
+
+const TURTLEBOT_MESHES = ["chassis", "activeWheel", "passiveWheel", "rodShort", "rodLong", "plate1", "plate2", "plate3"];
+const TURTLEBOT_LINKS = ["lock", "revolute", "motor"];
+
+// TurtleBot: 26 bodies with mass properties from the eight OBJ meshes, 40 links and
+// two wheel speed motors. Meshes are the OBJ texts of data/robot/turtlebot.
+// The base pose is the chassis reference frame. Gravity acts along z.
+export async function createTurtlebot(source, meshes, options = {}) {
+    check(Object.prototype.toString.call(meshes) === "[object Object]" &&
+        Object.prototype.toString.call(options) === "[object Object]");
+    const { position = [0, 0, 0], rotation = [1, 0, 0, 0], gravity = -9.81, ...unknown } = options;
+    const texts = TURTLEBOT_MESHES.map(name => meshes[name]);
+    check(!Object.keys(unknown).length && Object.keys(meshes).length === 8 &&
+        texts.every(t => typeof t === "string" && t.length > 0 && !t.includes("\0")) &&
+        Number.isFinite(gravity) && position?.length === 3 && rotation?.length === 4);
+    const [x, y, z] = vector(position);
+    const q = Array.from(rotation);
+    check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    const wasm = await geometryInput(source, texts.join("\0"));
+    check(wasm.turtlebot_init(x, y, z, ...q, gravity));
+    const table = (count, width) => {
+        const data = geometryResult(wasm, count);
+        check(data.length % width === 0);
+        return Array.from({ length: data.length / width }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+    };
+    const side = name => {
+        check(name === "left" || name === "right");
+        return name === "left" ? 0 : 1;
+    };
+    return {
+        // Mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz).
+        parts() {
+            return table(wasm.turtlebot_parts(), 17).map(r => ({
+                mass: r[0], position: r.slice(1, 4), rotation: r.slice(4, 8), com: r.slice(8, 11), inertia: r.slice(11, 17),
+            }));
+        },
+        links() {
+            return table(wasm.turtlebot_links(), 10).map(r => ({
+                kind: TURTLEBOT_LINKS[r[0]], first: r[1], second: r[2], position: r.slice(3, 6), rotation: r.slice(6, 10),
+            }));
+        },
+        setMotorSpeed(speed, wheel) {
+            check(Number.isFinite(speed) && wasm.turtlebot_motor(speed, side(wheel)));
+        },
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            const r = geometryResult(wasm, wasm.turtlebot_step(dt));
+            return {
+                time: r[0],
+                left: { speed: Array.from(r.slice(1, 4)), angularVelocity: Array.from(r.slice(4, 7)) },
+                right: { speed: Array.from(r.slice(7, 10)), angularVelocity: Array.from(r.slice(10, 13)) },
+                chassis: {
+                    position: Array.from(r.slice(13, 16)), rotation: Array.from(r.slice(16, 20)),
+                    speed: Array.from(r.slice(20, 23)), angularVelocity: Array.from(r.slice(23, 26)),
+                },
+            };
+        },
+    };
+}
+
 // Chrono joint trajectories yield displacements relative to waypoint zero.
 // The sequence is unclamped and returns zero from its final boundary onward.
 export async function createJointTrajectory(source, options) {
@@ -13165,11 +14022,15 @@ export async function createLinkLimit(source) {
 // ChPathSteeringControllerPID on a Chrono 3-column or 9-column Bezier path.
 export async function createPathSteering(source, path, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options) &&
-        Object.keys(options).every(k => ["closed", "rear", "lookahead", "gains"].includes(k)));
-    const { closed = false, rear = false, lookahead = 5, gains = [0.5, 0, 0] } = options;
+        Object.keys(options).every(k => ["closed", "rear", "lookahead", "gains", "json"].includes(k)));
+    const { closed = false, rear = false, lookahead = 5, gains = [0.5, 0, 0], json } = options;
     check(typeof closed === "boolean" && typeof rear === "boolean" && Number.isFinite(lookahead));
-    const wasm = await geometryInput(source, path);
-    check(wasm.path_steering_init && wasm.path_steering_init(closed, rear, lookahead, ...vector(gains)));
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    // `json` is the text of a steering controller file: it replaces `gains` and `lookahead`.
+    const wasm = await geometryInput(source, json === undefined ? path : `${json}\0${path}`);
+    check(json === undefined
+        ? wasm.path_steering_init && wasm.path_steering_init(closed, rear, lookahead, ...vector(gains))
+        : wasm.path_steering_init_json && wasm.path_steering_init_json(closed, rear));
     const writePose = pose => writeVectors(wasm, wasm.mesh_values, packArmPose(pose));
     return {
         trackedSegment() {
@@ -13186,6 +14047,78 @@ export async function createPathSteering(source, path, options = {}) {
             check(Number.isFinite(dt) && dt > 0);
             writePose(pose);
             const out = geometryResult(wasm, wasm.path_steering_advance(dt));
+            return {
+                sentinel: Array.from(out.slice(0, 3)), target: Array.from(out.slice(3, 6)),
+                error: out[6], raw: out[7], steering: out[8],
+            };
+        },
+    };
+}
+
+// The other four path steering controllers of ChSteeringController.cpp.
+// `type` is "xt", "sr", "stanley" or "pp". A `json` text gives the controller
+// its file description; the numeric options then supply the vehicle limits.
+const PATH_CONTROLLER_TYPES = {
+    xt: { kind: 1, keys: ["gains", "maxWheelAngle"], defaults: { gains: [0.4, 1, 1, 1], maxWheelAngle: 0 } },
+    sr: { kind: 2, keys: ["gains", "previewTime", "maxWheelAngle", "axleSpace"],
+        defaults: { gains: [0.1, 0], previewTime: 0.5, maxWheelAngle: 0.5, axleSpace: 2.5 } },
+    stanley: { kind: 3, keys: ["gains", "deadZone", "maxWheelAngle"],
+        defaults: { gains: [0, 0, 0], deadZone: 0, maxWheelAngle: 0.5 } },
+    pp: { kind: 4, keys: ["gain", "startSpeed", "maxWheelAngle", "wheelBase"],
+        defaults: { gain: 0, startSpeed: 2, maxWheelAngle: 0.5, wheelBase: 2 } },
+};
+
+const fixed = (values, n) => {
+    check(values?.length === n);
+    const result = Array.from(values);
+    check(result.every(Number.isFinite));
+    return result;
+};
+
+function pathControllerParameters(options) {
+    check(options && typeof options === "object" && !Array.isArray(options));
+    const spec = PATH_CONTROLLER_TYPES[options.type];
+    check(spec && Object.keys(options).every(k => ["type", "json", "closed", "rear", "lookahead", ...spec.keys].includes(k)));
+    const { closed = false, rear = false, lookahead = 5, json } = options;
+    check(typeof closed === "boolean" && typeof rear === "boolean" && Number.isFinite(lookahead));
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const v = { ...spec.defaults, ...Object.fromEntries(spec.keys.filter(k => k in options).map(k => [k, options[k]])) };
+    const numbers = {
+        xt: () => [...fixed(v.gains, 4), v.maxWheelAngle],
+        sr: () => [...fixed(v.gains, 2), v.previewTime, v.maxWheelAngle, v.axleSpace],
+        stanley: () => [...fixed(v.gains, 3), v.deadZone, v.maxWheelAngle],
+        pp: () => [v.gain, v.startSpeed, v.maxWheelAngle, v.wheelBase],
+    }[options.type]();
+    const values = [lookahead, ...numbers, 0].slice(0, 6);
+    check(values.every(Number.isFinite));
+    return { spec, closed, rear, json, values };
+}
+
+function initPathController(wasm, text, options) {
+    const { spec, closed, rear, json, values } = pathControllerParameters(options);
+    writeVectors(wasm, wasm.mesh_values, values);
+    check(wasm.path_controller_init(spec.kind, closed, rear, json !== undefined));
+}
+
+export async function createPathController(source, path, options) {
+    const { json } = options ?? {};
+    const wasm = await geometryInput(source, json === undefined ? path : `${json}\0${path}`);
+    initPathController(wasm, path, options);
+    return {
+        trackedSegment() {
+            const index = wasm.path_controller_segment();
+            check(index >= 0);
+            return index;
+        },
+        reset(frame) {
+            writeVectors(wasm, wasm.mesh_values, packArmPose(frame));
+            check(wasm.path_controller_reset());
+        },
+        // `frame.velocity` is the world velocity of the reference origin.
+        advance(frame, time, dt) {
+            check(Number.isFinite(time) && Number.isFinite(dt) && dt > 0);
+            writeVectors(wasm, wasm.mesh_values, packArmPose(frame), vector(frame.velocity));
+            const out = geometryResult(wasm, wasm.path_controller_advance(time, dt));
             return {
                 sentinel: Array.from(out.slice(0, 3)), target: Array.from(out.slice(3, 6)),
                 error: out[6], raw: out[7], steering: out[8],
@@ -16836,13 +17769,18 @@ export async function createRosVehicle(source, {
 export async function createClosedLoopDriver(source, path, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options) &&
         Object.keys(options).every(k => ["closed", "rear", "lookahead", "steeringGains",
-            "speedGains", "targetSpeed", "hold", "ramp"].includes(k)));
+            "speedGains", "targetSpeed", "hold", "ramp", "controller"].includes(k)));
     const { closed = false, rear = false, lookahead = 5, targetSpeed,
-        steeringGains = [0.5, 0, 0], speedGains = [0.4, 0, 0], hold = 0, ramp = 0 } = options;
+        steeringGains = [0.5, 0, 0], speedGains = [0.4, 0, 0], hold = 0, ramp = 0, controller } = options;
     check(typeof closed === "boolean" && typeof rear === "boolean");
     check([lookahead, targetSpeed, hold, ramp].every(Number.isFinite));
-    const wasm = await geometryInput(source, path);
-    check(wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains)));
+    const wasm = await geometryInput(source, controller?.json === undefined ? path : `${controller.json}\0${path}`);
+    if (controller === undefined) {
+        check(wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains)));
+    } else {
+        // An XT, SR, Stanley or pure-pursuit controller replaces the PID steering.
+        initPathController(wasm, path, { closed, rear, lookahead, ...controller });
+    }
     check(wasm.closed_loop_init(targetSpeed, ...vector(speedGains), hold, ramp));
     function referencePose(frame) {
         check(frame && typeof frame === "object" && !("rotation" in frame && "orientation" in frame));
@@ -16871,6 +17809,150 @@ export async function createClosedLoopDriver(source, path, options = {}) {
                 },
             };
         },
+    };
+}
+
+function drivingFrame(frame) {
+    check(frame && typeof frame === "object" && !("rotation" in frame && "orientation" in frame));
+    const q = vehicleRotation(frame.orientation ?? frame.rotation);
+    check(Math.abs(Math.hypot(...q) - 1) <= 1e-9);
+    return [...vector(frame.position), ...q];
+}
+
+function drivingResult(d) {
+    return {
+        inputs: { steering: d[0], throttle: d[1], brake: d[2] }, forwardSpeed: d[3],
+        tracking: d.length === 4 ? null : {
+            sentinel: d.slice(4, 7), target: d.slice(7, 10), error: d[10], raw: d[11], steering: d[12],
+        },
+    };
+}
+
+// ChAdaptiveSpeedController: PID on the speed that the distance to the vehicle ahead allows.
+// `json` is the text of a speed-controller file; otherwise `gains` are [Kp, Ki, Kd].
+// `advance` returns the unclamped output (-1 below the minimum distance) and the forward speed.
+export async function createAdaptiveSpeedController(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["gains", "json"].includes(k)));
+    const { gains = [0, 0, 0], json } = options;
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
+    check(wasm.adaptive_speed_init && wasm.adaptive_speed_init(...vector(gains), json !== undefined));
+    return {
+        reset(frame) {
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            check(wasm.adaptive_speed_reset());
+        },
+        advance(frame, { targetSpeed, followingTime, minDistance, distance }, dt) {
+            check([targetSpeed, followingTime, minDistance, distance, dt].every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            const n = wasm.adaptive_speed_advance(targetSpeed, followingTime, minDistance, distance, dt);
+            check(n === 2);
+            const [output, speed] = geometryResult(wasm, n);
+            return { output, speed };
+        },
+    };
+}
+
+// ChPathFollowerACCDriver: PID path steering plus cruise control that keeps a
+// time gap. Distances are in metres, the time gap in seconds.
+export async function createAccDriver(source, path, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["closed", "rear", "lookahead", "steeringGains", "steeringJson", "speedGains",
+            "targetSpeed", "followingTime", "minDistance", "distance"].includes(k)));
+    const { closed = false, rear = false, lookahead = 5, steeringGains = [0.5, 0, 0], steeringJson, speedGains = [0.4, 0, 0],
+        targetSpeed, followingTime, minDistance, distance } = options;
+    check(typeof closed === "boolean" && typeof rear === "boolean");
+    check([lookahead, targetSpeed, followingTime, minDistance, distance].every(Number.isFinite));
+    check(steeringJson === undefined || (typeof steeringJson === "string" && steeringJson.length > 0 && !steeringJson.includes("\0")));
+    // `steeringJson` is the text of a PID steering file: it replaces `steeringGains` and `lookahead`.
+    const wasm = await geometryInput(source, steeringJson === undefined ? path : `${steeringJson}\0${path}`);
+    check(steeringJson === undefined
+        ? wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains))
+        : wasm.path_steering_init_json(closed, rear));
+    check(wasm.acc_driver_init && wasm.acc_driver_init(targetSpeed, followingTime, minDistance, distance, ...vector(speedGains)));
+    let current = { targetSpeed, followingTime, minDistance, distance };
+    return {
+        // A value that is left out keeps its current value.
+        set({ targetSpeed: t = current.targetSpeed, followingTime: g = current.followingTime,
+            minDistance: m = current.minDistance, distance: d = current.distance }) {
+            check([t, g, m, d].every(Number.isFinite) && wasm.acc_driver_set(t, g, m, d));
+            current = { targetSpeed: t, followingTime: g, minDistance: m, distance: d };
+        },
+        reset(frame) {
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            check(wasm.acc_driver_reset());
+        },
+        advance(frame, time, dt) {
+            check(Number.isFinite(time) && Number.isFinite(dt));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            return drivingResult(Array.from(geometryResult(wasm, wasm.acc_driver_advance(time, dt))));
+        },
+    };
+}
+
+// ChAIDriver: pedals follow a commanded longitudinal acceleration. The caller
+// supplies the steering that CalculateSteering would return.
+// `gains` are [Kp, Ki, Kd]. `{ json }` reads the text of an AIDriver file instead (gains,
+// throttle threshold and steering map); `synchronize` then takes the steering from the map when
+// its last argument is left out.
+export async function createAiDriver(source, gains = [0, 0, 0]) {
+    const json = gains?.json;
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = json === undefined ? await instantiate(source) : await geometryInput(source, json);
+    if (json === undefined) {
+        check(wasm.ai_driver_init && wasm.ai_driver_init(...vector(gains)));
+    } else {
+        check(wasm.ai_driver_init_json && wasm.ai_driver_init_json());
+    }
+    return {
+        synchronize(time, longAcc, frontAngle, rearAngle, steering) {
+            if (steering === undefined) {
+                check(json !== undefined && [time, longAcc, frontAngle, rearAngle].every(Number.isFinite));
+                check(wasm.ai_driver_synchronize_mapped(time, longAcc, frontAngle, rearAngle));
+                return;
+            }
+            check([time, longAcc, frontAngle, rearAngle, steering].every(Number.isFinite));
+            check(wasm.ai_driver_synchronize(time, longAcc, frontAngle, rearAngle, steering));
+        },
+        // Replace the speed PID gains [Kp, Ki, Kd] and the throttle threshold (SetThresholdThrottle).
+        configure(newGains, threshold) {
+            check(Number.isFinite(threshold) && wasm.ai_driver_configure(...vector(newGains), threshold));
+        },
+        reset() { check(wasm.ai_driver_reset()); },
+        advance(frame, dt) {
+            check(Number.isFinite(dt));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
+            const d = geometryResult(wasm, wasm.ai_driver_advance(dt));
+            return { inputs: { steering: d[0], throttle: d[1], brake: d[2] }, targetSpeed: d[3] };
+        },
+    };
+}
+
+// ChHumanDriver. `json` is an optional HumanController.json text. The chassis
+// frame has no velocity; pass the speed and the world acceleration instead.
+export async function createHumanDriver(source, path, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["closed", "json", "roadWidth", "maxWheelAngle", "axleSpace"].includes(k)));
+    const { closed = false, json, roadWidth = 5, maxWheelAngle, axleSpace = 2.5 } = options;
+    check(typeof closed === "boolean" && [roadWidth, maxWheelAngle, axleSpace].every(Number.isFinite));
+    check(json === undefined || (typeof json === "string" && json.length > 0 && !json.includes("\0")));
+    const wasm = await geometryInput(source, json === undefined ? path : `${json}\0${path}`);
+    check(wasm.human_driver_init && wasm.human_driver_init(closed, json !== undefined, roadWidth, maxWheelAngle, axleSpace));
+    const set = (which, a, b = 0, c = 0) => check([a, b, c].every(Number.isFinite) && wasm.human_driver_set(which, a, b, c));
+    return {
+        setPreviewTime: t => set(0, t),
+        setLateralGains: (klat, kug) => set(1, klat, kug),
+        setLongitudinalGains: (klong, kplus, kminus) => set(2, klong, kplus, kminus),
+        setSpeedRange: (u0, umax) => set(3, u0, umax),
+        advance(frame, speed, acceleration, dt) {
+            check(Number.isFinite(speed) && Number.isFinite(dt));
+            writeVectors(wasm, wasm.mesh_values, drivingFrame(frame));
+            const d = Array.from(geometryResult(wasm, wasm.human_driver_advance(speed, ...vector(acceleration), dt)));
+            return { inputs: { steering: d[0], throttle: d[1], brake: d[2] }, sentinel: d.slice(3, 6), target: d.slice(6, 9) };
+        },
+        statistics: () => Object.fromEntries(["distance", "averageSpeed", "maxSpeed", "minSpeed", "maxLateralAcceleration",
+            "minLateralAcceleration"].map((name, i) => [name, wasm.human_driver_statistic(i)])),
     };
 }
 
