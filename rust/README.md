@@ -12,6 +12,8 @@ To get just the Rust workspace, examples and data, download the `chrono-rust-sou
 
 On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, height maps, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
+`rust-toolchain.toml` sets the Rust version, its components and the WebAssembly target for every machine and for CI. rustup installs that version at the first build.
+
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
 ```sh
