@@ -15,6 +15,7 @@
 # The Rust tests embed and compare these fixtures byte for byte, and the parity
 # check splits them on LF.
 /rust/** text=auto eol=lf
+/data/** text=auto eol=lf
 *.sh   text eol=lf
 *.bat  text eol=crlf
 *.cmd  text eol=crlf
