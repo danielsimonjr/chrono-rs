@@ -92,7 +92,7 @@ for (const { code, r } of all) {
             assert.fail(`record ${code}`);
     }
 }
-assert.deepEqual([counts[1], counts[2], counts[3], counts[6], counts[7], counts[8], counts[9]], [9, 9, 65, 14, 8, 8, 1]);
+assert.deepEqual([counts[1], counts[2], counts[3], counts[6], counts[7], counts[8], counts[9]], [10, 10, 69, 14, 9, 9, 1]);
 const sorted = law => [...branches[law]].sort((a, b) => a - b);
 assert.deepEqual([sorted(0), sorted(1), sorted(2), sorted(3)], [[0], [0, 1], [0, 2, 3], [0, 2, 3, 4, 5]]);
 // Invalid settings are refused.

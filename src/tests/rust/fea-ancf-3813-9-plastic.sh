@@ -295,6 +295,13 @@ static std::vector<Case> Cases() {
         std::vector<Step> path = {{0., 0., 0., 0.}, {3., 6e-3, 0., 0.}};
         cases.push_back({1.0e8, 0.3, 2000., 0., 0.2, 0.2, 0.2, false, 1e-3, cap, path});
     }
+    // 9: Drucker-Prager with two iterations and a tolerance below rounding: the first Newton step leaves a residual of
+    // rounding size, the second subtracts the cumulative DGamma once more and stops on the signed test Yfunc1 < tol
+    {
+        Law dp{2, 2.0e4, 1.0e6, 2, 1e-30, 30., 10., 1, 1., {}, {}};
+        std::vector<Step> path = {{0., 0., 0., 0.}, {0., 0., -2e-3, 0.}, {1., 2e-3, -2e-3, 0.}, {2., 4e-3, -2e-3, 0.}};
+        cases.push_back({1.0e8, 0.3, 2000., 0., 0.2, 0.2, 0.2, false, 1e-3, dp, path});
+    }
     return cases;
 }
 

@@ -216,7 +216,7 @@ fn hencky_plasticity_matches_chrono() {
     }
     assert_eq!(
         (counts[1], counts[2], counts[3], counts[6], counts[7], counts[8], counts[9]),
-        (9, 9, 65, 14, 8, 8, 1)
+        (10, 10, 69, 14, 9, 9, 1)
     );
     // Every return of each law is exercised by the compiled reference.
     use Branch::*;
