@@ -155,7 +155,10 @@ impl Pressure {
     /// tetrahedron with current node positions `positions`, one force per
     /// element node; the node opposite the face gets none. The normal
     /// `ChTetrahedronFace::ComputeNormal` and `detJ`, twice the face area,
-    /// follow the current positions. A face of zero area gives no load.
+    /// follow the current positions. Both take the length of a vector as
+    /// `ChVector3::Length`, the square root of its squared length, so a face
+    /// whose edges are shorter than about 1e-77 m gives no load, as in C++.
+    /// A face so large that its squared normal overflows is rejected.
     /// Chrono applies the face load to the three face nodes in the order of
     /// [`TETRA_FACE_NODES`].
     pub fn tetra_face_forces(&self, positions: [Vec3; 4], face: usize) -> Result<[Vec3; 4], Error> {
@@ -166,10 +169,11 @@ impl Pressure {
         let rule = triangle_rule(self.points).ok_or(Error::InvalidRule)?;
         let [p0, p1, p2] = ids.map(|i| positions[i]);
         let cross = (p1 - p0).cross(p2 - p0);
-        let length = cross.norm();
-        // ChVector3::Normalize scales by the reciprocal and turns a vector
-        // shorter than the smallest normal double into (1, 0, 0); detJ
-        // then vanishes with the area.
+        // ChVector3::Length is sqrt(Dot), not hypot: the squared length of a
+        // tiny face underflows. ChVector3::Normalize scales by the reciprocal
+        // and turns a vector shorter than the smallest normal double into
+        // (1, 0, 0); detJ then vanishes with the area.
+        let length = cross.norm_squared().sqrt();
         let mut normal = if length < f64::MIN_POSITIVE {
             Vec3::X
         } else {
@@ -182,7 +186,7 @@ impl Pressure {
             normal = -normal;
         }
         let f = normal * -self.pressure;
-        let det = (p2 - p0).cross(p1 - p0).norm();
+        let det = (p2 - p0).cross(p1 - p0).norm_squared().sqrt();
         let mut q = [Vec3::ZERO; 4];
         for &[u, v, weight] in rule {
             let n = [1. - u - v, u, v];
@@ -266,9 +270,10 @@ mod tests {
     #[test]
     fn tiny_faces_keep_their_normal() {
         // ChVector3::Normalize falls back to (1, 0, 0) only below DBL_MIN.
-        // A face of area 5e-201 m² still has its own normal: 6 Pa push each
-        // node of the base by 1e-200 N along +Z.
-        let scale = 1e-100;
+        // A face of area 5e-21 m² still has its own normal: 6 Pa push each
+        // node of the base by 1e-20 N along +Z. Edges of 1e-100 m give no
+        // load, as the squared length underflows (fea-element-load.csv).
+        let scale = 1e-10;
         let tiny = [
             Vec3::ZERO,
             Vec3::X * scale,
@@ -281,8 +286,14 @@ mod tests {
         };
         let q = pressure.tetra_face_forces(tiny, 3).unwrap();
         for f in &q[..3] {
-            assert!((*f - Vec3::Z * 1e-200).norm() < 1e-214, "{f:?}");
+            assert!((*f - Vec3::Z * 1e-20).norm() < 1e-34, "{f:?}");
         }
+        // The squared normal of 1e80 m edges overflows: C++ gives NaN.
+        let huge = tiny.map(|p| p * 1e90);
+        assert_eq!(
+            pressure.tetra_face_forces(huge, 3),
+            Err(Error::InvalidInput)
+        );
     }
 
     #[test]

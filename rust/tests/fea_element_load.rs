@@ -58,6 +58,13 @@ fn tetra_gravity_and_face_pressure_match_chrono() {
                 // as ChMeshFileLoader builds them, and inward on a
                 // right-handed one, where the outward default reverses it.
                 let right_handed = handedness(positions) > 0.;
+                // Loads scale with the face area: the tiny elements compare
+                // relative to the squared size of the element.
+                let size = positions
+                    .iter()
+                    .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+                    .fold(0f64, f64::max);
+                let tolerance = TOLERANCE * size.powi(2).min(1.);
                 for quirks in [true, false] {
                     let pressure = Pressure {
                         pressure: row[3],
@@ -69,8 +76,8 @@ fn tetra_gravity_and_face_pressure_match_chrono() {
                     let sign = if right_handed && !quirks { -1. } else { 1. };
                     for (k, &i) in ids.iter().enumerate() {
                         let error = (q[i] * sign - xyz(row, 16 + 3 * k)).norm();
-                        largest = largest.max(error);
-                        assert!(error < TOLERANCE, "{row:?} {quirks}: node {i} {:?}", q[i]);
+                        largest = largest.max(error / size.powi(2).min(1.));
+                        assert!(error <= tolerance, "{row:?} {quirks}: node {i} {:?}", q[i]);
                     }
                     assert_eq!(q[opposite], Vec3::ZERO);
                 }
@@ -92,7 +99,7 @@ fn tetra_gravity_and_face_pressure_match_chrono() {
             }
         }
     }
-    assert_eq!((gravity_rows, pressure_rows), (30, [40, 40]));
+    assert_eq!((gravity_rows, pressure_rows), (30, [40, 48]));
     println!("largest error {largest:e}");
 }
 

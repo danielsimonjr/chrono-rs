@@ -6078,9 +6078,13 @@ const push = loads.tetraPressure([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], 3
   The C++ constructor leaves the pressure uninitialized; Rust starts at 0.
 - Orders outside 1 to 5 are rejected; C++ only asserts the table size.
 - [fea_element_load.rs](tests/fea_element_load.rs) and
-  [fea_element_load.mjs](tests/fea_element_load.mjs) replay 110 compiled
+  [fea_element_load.mjs](tests/fea_element_load.mjs) replay 118 compiled
   evaluations, pressure on a right-handed and a left-handed element with
-  both normals, with a largest error of 2.3e-16 N.
+  both normals and on two tiny elements, and match every value exactly.
+- Lengths are `sqrt(x² + y² + z²)` as `ChVector3::Length`, not `hypot`:
+  a face with edges below about 1e-77 m gets no load, as in C++, and a
+  face whose squared normal overflows (edges above about 1e77 m) is
+  rejected where C++ returns NaN.
 
 ### Corotational ten-node tetrahedron
 

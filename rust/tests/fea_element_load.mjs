@@ -13,10 +13,12 @@ const faces = [[2, 1, 3], [3, 0, 2], [3, 1, 0], [0, 1, 2]];
 // Closed-form sums of at most seven products.
 const tolerance = 1e-13;
 let largest = 0;
-const near = (actual, expected, label) => actual.forEach((x, i) => {
+// Loads scale with the face area: tiny elements compare relative to their
+// squared size.
+const near = (actual, expected, label, scale = 1) => actual.forEach((x, i) => {
     const error = Math.abs(x - expected[i]);
-    largest = Math.max(largest, error);
-    assert.ok(error < tolerance, `${label}: ${x} vs ${expected[i]}`);
+    largest = Math.max(largest, error / scale);
+    assert.ok(error <= tolerance * scale, `${label}: ${x} vs ${expected[i]}`);
 });
 const counts = [0, 0, 0];
 const handed = [0, 0];
@@ -35,21 +37,22 @@ for (const row of rows) {
         // The compiled normal follows the node order: outward on a left-handed
         // element, as ChMeshFileLoader builds them, inward on a right-handed one.
         const rightHanded = handedness(positions) > 0;
+        const scale = Math.min(1, Math.max(...positions.flat().map(Math.abs)) ** 2);
         handed[rightHanded ? 1 : 0]++;
         const opposite = [0, 1, 2, 3].find(i => !faces[row[1]].includes(i));
         for (const compiledQuirks of [true, false]) {
             const q = loads.tetraPressure(positions, row[1], row[3], { points: row[2], compiledQuirks });
             const sign = rightHanded && !compiledQuirks ? -1 : 1;
             near(faces[row[1]].flatMap(i => q[i]).map(x => sign * x), row.slice(16, 25),
-                `pressure ${row.slice(0, 4)} ${compiledQuirks}`);
+                `pressure ${row.slice(0, 4)} ${compiledQuirks}`, scale);
             assert.deepEqual(q[opposite], [0, 0, 0]);
         }
     } else {
         assert.deepEqual(row.slice(1), [1, 0, -9.8, 0, 1, 0]);
     }
 }
-assert.deepEqual(counts, [30, 80, 1]);
-assert.deepEqual(handed, [40, 40]);
+assert.deepEqual(counts, [30, 88, 1]);
+assert.deepEqual(handed, [40, 48]);
 
 // The documented zero density keeps the element density.
 const keep = rows.find(r => r[0] === 0 && r[2] === -1);

@@ -11,7 +11,9 @@
 # element is right-handed (positive det[p1 - p0, p2 - p0, p3 - p0]); the
 # second is left-handed, as ChMeshFileLoader builds TetGen and Abaqus
 # tetrahedra. Positions list the nodes in element order. Q of a face lists
-# the face nodes in ChTetrahedronFace::GetNode order.
+# the face nodes in ChTetrahedronFace::GetNode order. Last, order 1 on the
+# undeformed element scaled by 1e-80 and 1e-100, where the squared length of
+# the face normal (ChVector3::Length) is subnormal or zero.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -96,6 +98,25 @@ int main() {
                     print(loader->Q);
                     std::cout << '\n';
                 }
+
+    for (double scale : {1e-80, 1e-100}) {
+        std::array<std::shared_ptr<ChNodeFEAxyz>, 4> tiny_nodes;
+        for (int i = 0; i < 4; ++i)
+            tiny_nodes[i] = std::make_shared<ChNodeFEAxyz>(initial[i] * scale);
+        auto tiny = std::make_shared<ChElementTetraCorot_4>();
+        tiny->SetNodes(tiny_nodes[0], tiny_nodes[1], tiny_nodes[2], tiny_nodes[3]);
+        for (int face_id = 0; face_id < 4; ++face_id) {
+            auto loader = std::make_shared<ChLoaderPressure>(std::make_shared<ChTetrahedronFace>(tiny, static_cast<char>(face_id)));
+            loader->SetPressure(2.5);
+            loader->SetIntegrationPoints(1);
+            loader->ComputeQ(nullptr, nullptr);
+            std::cout << 1 << ',' << face_id << ',' << 1 << ',' << 2.5;
+            for (const auto& node : tiny_nodes)
+                std::cout << ',' << node->GetPos().x() << ',' << node->GetPos().y() << ',' << node->GetPos().z();
+            print(loader->Q);
+            std::cout << '\n';
+        }
+    }
 
     auto gravity = std::make_shared<ChLoaderGravity>(tetra);
     auto pressure = std::make_shared<ChLoaderPressure>(std::make_shared<ChTetrahedronFace>(tetra, 0));
