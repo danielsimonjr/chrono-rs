@@ -237,3 +237,114 @@ fn large_mesh_in_one_write() {
         assert!(h.finish().is_ok());
     }
 }
+
+#[test]
+fn series_values_of_each_kind() {
+    // 100 items of one kind fill the SERIES buffers after MAX_SERIES_VALUES / (1 + c *
+    // 100) records, c being the numbers a record keeps for one item: 2 per shaft
+    // (angle, speed), 12 per joint (two forces, two torques), 9 per TSDA, 3 per RSDA and
+    // 6, 9, 12 or 15 per FEA node. Couples, bushings and motors keep none.
+    let zero = Vec3::default();
+    let node = |rot: bool, slope: bool| NodeState {
+        id: 0,
+        pos: zero,
+        lin_vel: zero,
+        rot: rot.then(|| (Quat::new(1., 0., 0., 0.), zero)),
+        slope: slope.then_some(zero),
+    };
+    let nodes = |rot, slope| Components {
+        mesh_nodes: vec![MeshNodes {
+            mesh: "m".into(),
+            nodes: vec![node(rot, slope); 100],
+        }],
+        ..Components::default()
+    };
+    let motor = MotorState {
+        id: 0,
+        name: "m".into(),
+        pos: 0.,
+        vel: 0.,
+        load: 0.,
+    };
+    let kinds: [(Components, usize); 9] = [
+        (
+            Components {
+                shafts: vec![
+                    ShaftState {
+                        id: 0,
+                        name: "s".into(),
+                        pos: 0.,
+                        vel: 0.,
+                        acc: 0.,
+                        load: 0.,
+                    };
+                    100
+                ],
+                ..Components::default()
+            },
+            2,
+        ),
+        (
+            Components {
+                joints: vec![joint(0).joints[0].clone(); 100],
+                ..Components::default()
+            },
+            12,
+        ),
+        (
+            Components {
+                tsdas: vec![
+                    TsdaState {
+                        id: 0,
+                        name: "t".into(),
+                        point1: zero,
+                        point2: zero,
+                        length: 0.,
+                        velocity: 0.,
+                        force: 0.,
+                    };
+                    100
+                ],
+                ..Components::default()
+            },
+            9,
+        ),
+        (
+            Components {
+                rsdas: vec![
+                    RsdaState {
+                        id: 0,
+                        name: "r".into(),
+                        angle: 0.,
+                        velocity: 0.,
+                        torque: 0.,
+                    };
+                    100
+                ],
+                ..Components::default()
+            },
+            3,
+        ),
+        (nodes(false, false), 6),
+        (nodes(false, true), 9),
+        (nodes(true, false), 12),
+        (nodes(true, true), 15),
+        (
+            Components {
+                lin_motors: vec![motor.clone(); 100],
+                rot_motors: vec![motor; 100],
+                ..Components::default()
+            },
+            0,
+        ),
+    ];
+    for (set, c) in kinds {
+        let records = MAX_SERIES_VALUES / (1 + c * 100);
+        let mut a = OutputAscii::new(OutputMode::Series);
+        let mut n = 0;
+        while n <= records && a.write(0, 0., &[&set], &[]).is_ok() {
+            n += 1;
+        }
+        assert_eq!(n, records, "{c} numbers per item");
+    }
+}
