@@ -467,7 +467,19 @@ fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &
     }
 }
 
+/// Steps of the four load phases that the table covers for a data file. The front wishbone of the HMMWV with an anti-roll bar
+/// has no tire: its droplink reaches a dead centre at step 33 (see the test of the droplink), where a difference of 1e-8 m
+/// between two solvers grows by four orders of magnitude within two steps. The replay stops before it.
+fn steps_of(file: &str) -> usize {
+    if file.starts_with("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") {
+        10
+    } else {
+        4 * 40
+    }
+}
+
 fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file: &str) {
+    let steps = steps_of(file);
     let mut samples = rows.iter().filter(|r| r[1] == 5.);
     let check = |stand: &Stand, row: &Vec<f64>, worst: &mut Worst, tolerance: f64| {
         let ours = sample(stand);
@@ -518,8 +530,13 @@ fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file
     worst.context = format!("{file} step 0");
     check(stand, first, worst, ASSEMBLY);
     let spindles = stand.axle.spindles();
-    for load in LOADS {
+    let mut done = 0;
+    'phases: for load in LOADS {
         for k in 1..=40 {
+            if done == steps {
+                break 'phases;
+            }
+            done += 1;
             for id in spindles {
                 let load = if id == spindles[1] && file.contains('+') {
                     load * -0.5
@@ -544,7 +561,9 @@ fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file
             }
         }
     }
-    assert!(samples.next().is_none());
+    if steps == 4 * 40 {
+        assert!(samples.next().is_none());
+    }
 }
 
 fn replay(family: &str, csv: &str, files: &[&str]) {
@@ -924,4 +943,65 @@ fn semi_trailing_arm_matches_chrono_vehicle() {
         include_str!("axle-semi.csv"),
         &["generic/suspension/SemiTrailingArm.json"],
     );
+}
+
+const ARB: [&str; 3] = [
+    "generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json+generic/antirollbar/AntirollBarRSD.json",
+];
+
+#[test]
+fn antiroll_bar_matches_chrono_vehicle() {
+    replay("arb", include_str!("axle-arb.csv"), &ARB);
+}
+
+/// Cosine of the angle between a droplink and the direction in which the end of its anti-roll arm can move.
+fn droplink_alignment(stand: &Stand) -> f64 {
+    let bodies = stand.world.bodies();
+    stand
+        .world
+        .joints
+        .iter()
+        .find_map(|joint| match *joint {
+            Joint::DistanceAt {
+                a,
+                b,
+                local_a,
+                local_b,
+                length,
+                ..
+            } if length < 0.1 => {
+                let (pa, pb) = (
+                    world_point(&bodies[a], local_a),
+                    world_point(&bodies[b], local_b),
+                );
+                let (position, orientation) = pose();
+                let center = position + orientation.rotate(Vec3::new(1.4, 0., -0.1));
+                let tangent = orientation.rotate(Vec3::Y).cross(pa - center).normalized();
+                Some((pa - pb).normalized().dot(tangent).abs())
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Without a tire the HMMWV front suspension falls until its anti-roll droplink (0.04 m) lines up with a dead centre of the
+/// bar: the rod becomes perpendicular to the motion of the arm end at step 33 and the constraint row is nearly singular.
+/// There a state difference of 1e-8 m between two correct integrators grows to 2e-4 m within two steps, which is why the
+/// replay of that case ends at step 10. Chrono and Rust agree to 3e-8 m up to step 33 (measured with a table of every step).
+#[test]
+fn hmmwv_front_with_antiroll_bar_passes_a_dead_centre_of_the_droplink() {
+    let mut stand = stand(ARB[1], [4., -6.]).unwrap();
+    let mut alignment = vec![droplink_alignment(&stand)];
+    for _ in 0..40 {
+        stand
+            .links
+            .step(&mut stand.world, &mut stand.train, DT)
+            .unwrap();
+        alignment.push(droplink_alignment(&stand));
+    }
+    assert!(alignment[10] > 0.5, "{}", alignment[10]);
+    assert!(alignment[33] < 0.01, "{}", alignment[33]);
+    assert!(alignment[..33].iter().all(|&c| c > alignment[33]));
 }

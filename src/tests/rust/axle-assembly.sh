@@ -12,6 +12,7 @@
 #  5 sample: step, time, wheel load (N per spindle), then left and right spindle position, quaternion, velocity, angular
 #           velocity (13 values each), track, left and right toe and camber in the chassis frame, TSDA count, then
 #           (length, velocity, force) per TSDA in system order
+# A fourth argument "all-steps" samples every step instead of steps 1, 10 and 40 of each phase (diagnosis only).
 # Phases of 40 steps of 1 ms apply a vertical force at each spindle center: 0, 2000, -1000 and 3500 N.
 set -euo pipefail
 families=${3:-all}
@@ -232,7 +233,7 @@ int main(int argc, char** argv) {
                 sys.Update(UpdateFlags::UPDATE_ALL_NO_VISUAL);
                 sys.DoStepDynamics(1e-3);
                 ++step;
-                if (k == 1 || k == 10 || k == 40) sample(step, load);
+                if (k == 1 || k == 10 || k == 40 || std::getenv("AXLE_ALL_STEPS")) sample(step, load);
             }
         }
     }
@@ -241,6 +242,7 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$root/src/chrono_vehicle/ChVehicle.cpp" \
     -Wl,-rpath,"$build/lib" -o "$tmp/reference"
+[[ ${4:-} == all-steps ]] && export AXLE_ALL_STEPS=1
 for family in $families; do
     [[ -n ${FILES[$family]:-} ]] || { echo "unknown family: $family" >&2; exit 2; }
     files=()
