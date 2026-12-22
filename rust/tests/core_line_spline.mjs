@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createLineBSpline, createNurbs } from "../web/chrono.mjs";
+import { createBSplineBasis, createLineBSpline, createNurbs } from "../web/chrono.mjs";
 
 // Replays core-line-spline.csv: defaults, SetClosed, knot maps and layout of
 // ChLineBSpline and ChLineNurbs. 1e-12 relative to max(1, |value|).
@@ -28,8 +28,14 @@ for (const r of rows) {
     if (r[0] === 0) {
         const t = r[2];
         if (r[1] >= 4 && (t < 0 || t > 1)) {
-            // NURBS samples are defined on [0,1]; C++ extrapolates.
+            // NURBS samples are defined on [0,1]; C++ extrapolates. The rational
+            // basis of ChBasisToolsNurbs, summed as ChLineNurbs does, gives them.
             assert.throws(() => curve.evaluate(t), RangeError);
+            const def = r[1] === 4 ? { degree: 1, points: [[-1, 0, 0], [1, 0, 0]], knots: [0, 0, 1, 1], weights: [1, 1] } : arc;
+            const basis = await createBSplineBasis(module, { degree: def.degree, count: def.points.length, knots: def.knots });
+            const { first, rows: [R, dR] } = basis.rational(curve.knotFromU(t), def.weights, 1);
+            const sum = row => [0, 1, 2].map(k => row.reduce((a, x, i) => a + x * def.points[first + i][k], 0));
+            [...sum(R), ...sum(dR)].forEach((x, j) => near(x, r[3 + j]));
             continue;
         }
         [...curve.evaluate(t), ...curve.tangent(t)].forEach((x, j) => near(x, r[3 + j]));

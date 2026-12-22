@@ -73,10 +73,19 @@ fn matches_chrono() {
                 let (p, v) = match nurbs {
                     Some(c) => match (c.evaluate(t), c.tangent(t)) {
                         (Some(p), Some(v)) => (p, v),
-                        // NURBS samples are defined on [0,1]; C++ extrapolates.
+                        // Nurbs is defined on [0,1]; C++ extrapolates. The
+                        // C++ sum of ChLineNurbs over the rational basis of
+                        // ChBasisToolsNurbs reproduces those samples.
                         _ => {
                             assert!(!(0. ..=1.).contains(&t), "{r:?}");
-                            continue;
+                            let u = basis.knot_from_u(t).unwrap();
+                            let (first, rows) = basis.rational(u, c.weights(), 1).unwrap();
+                            let sum = |row: &[f64]| {
+                                row.iter()
+                                    .zip(&points[first..])
+                                    .fold(Vec3::ZERO, |a, (&r, &p)| a + p * r)
+                            };
+                            (sum(&rows[0]), sum(&rows[1]))
                         }
                     },
                     None => (b[id].evaluate(t).unwrap(), b[id].tangent(t).unwrap()),
