@@ -6214,7 +6214,10 @@ the CUDA solvers.
 
 The granular kernel bins grains in a hash grid with cells of at least 1.001
 diameters, widened with the box so that f32 rounding of the cell index
-cannot separate touching grains; boxes wider than 2¹⁹ diameters fail. It keeps one shear spring per partner, up to the twelve of
+cannot separate touching grains; boxes wider than 2¹⁹ diameters fail. That limit keeps the broadphase complete only:
+the C++ integer subdomain positions are not ported, so the f32 position error
+grows with the box half-width (measured 3.7 × 10⁻⁴, 6.5 × 10⁻³ and 0.31 m for
+16, 256 and 65,536 m from the f32 origin with 5 mm grains). It keeps one shear spring per partner, up to the twelve of
 `MAX_SPHERES_TOUCHED_BY_SPHERE`. A thirteenth partner fails the step, where
 CUDA aborts. On Mesa llvmpipe (LLVM 20.1.2, four threads) a step took 1.8 ms
 for 4,096 grains and 14.3 ms for 32,768. A packed lattice of 4,096 grains with

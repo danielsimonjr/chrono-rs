@@ -2231,9 +2231,12 @@ A grain keeps one tangential spring per partner, up to twelve partners as
 in the C++ solver; a step in which a grain touches more fails and leaves
 the state unchanged. A box away from the world origin is simulated
 relative to its centre, so f32 positions resolve the box size, not the
-distance from the origin. Boxes up to 2¹⁹ diameters per axis are accepted,
-and multi-step friction keeps both copies of the shear history within 64
-MiB, about 116,000 grains without boundaries.
+distance from the origin. Boxes up to 2¹⁹ diameters per axis are accepted, but
+that limit only keeps the broadphase complete: an f32 position resolves
+2⁻²⁴ of the half-width, so force accuracy falls as the box grows, and the
+integer subdomain positions of the C++ solver are not ported. With
+multi-step friction both copies of the shear history must fit in 64 MiB,
+which by the row size allows about 116,000 grains without boundaries.
 
 ### Matrix diagnostics and settings
 
