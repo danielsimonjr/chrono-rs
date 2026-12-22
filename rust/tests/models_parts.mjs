@@ -100,7 +100,7 @@ for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json
     assert.ok(world.state(car.chassis.body).velocity.every(Number.isFinite), file);
 }
 
-// Steering direction. A C++ run of Sedan_Vehicle, CityBus_Vehicle and HMMWV_VehicleFull (Pitman arm)
+// Steering direction. A C++ run (src/tests/rust/models-steering-turn.sh) of Sedan_Vehicle, CityBus_Vehicle and HMMWV_VehicleFull (Pitman arm)
 // on a fixed chassis without gravity, 1 s at each input, gives the mean yaw of the two front wheels
 // about Z: at +0.2 Sedan 0.12808, CityBus 0.13008 and HMMWV 0.10405 rad (a left turn), at -0.2
 // -0.12808, -0.14213 and -0.10405 rad. At full input the Sedan rack travels 0.08 m and its left tie
