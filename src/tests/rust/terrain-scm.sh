@@ -13,10 +13,21 @@
 #      sigma, yield sigma, kshear, tau (every node of GetModifiedNodes)
 #   3, scene, i, j, level, plastic sinkage, yield sigma, kshear (every
 #      recorded node after the last step)
+#   4, scene, step, i, j, level (scene 4: every modified node without load)
+#   5, scene, step, erosion nodes (scene 4)
+# In scene 4 the rows of kinds 1 and 2 hold only the nodes with sigma > 0.
 # Scene 0: a 20-sided wheel pressed, unloaded, lifted clear and pressed again.
 # Scene 1: a box with SCMContactableData and the wheel on a softer soil with
 #          Kc, n < 1 and damping: two patches.
 # Scene 2: the wheel on a patch placed by SetReferenceFrame (tilted, shifted).
+# Scene 3: two overlapping active domains that spin with the wheel and a
+#          yawed box ahead of it with a narrow domain, whose slab test
+#          rejects the corners of its projected range, and a domain below the
+#          ray origins, which rejects every node: only the box nodes inside
+#          the wheel domains or the narrow domain are cast.
+# Scene 4: bulldozing without erosion iterations under a yawing box that
+#          sinks while it slides: raised patch boundaries, the raised
+#          reference of nodes pressed later and the erosion domain count.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -144,6 +155,26 @@ Pose BoxPose(int k) {
     return p;
 }
 
+Pose GuestPose(int k) {
+    double t = k * kDt;
+    Pose p;
+    p.pos = ChVector3d(-0.1 + 0.5 * t, 0.07 + 0.03 * t, 0.05 - 0.001 * k);
+    p.vel = ChVector3d(0.5, 0.03, -0.1);
+    p.rot = QuatFromAngleZ(0.6);
+    p.angvel = VNULL;
+    return p;
+}
+
+Pose DozerPose(int k) {
+    double t = k * kDt;
+    Pose p;
+    p.pos = ChVector3d(-0.3 + 0.4 * t, 0.1 - 0.1 * t, 0.05 - 0.0008 * k);
+    p.vel = ChVector3d(0.4, -0.1, -0.08);
+    p.rot = QuatFromAngleZ(0.3 + 0.2 * t);
+    p.angvel = ChVector3d(0, 0, 0.2);
+    return p;
+}
+
 void Impose(std::shared_ptr<ChBody> b, const ChFrame<>& scm, const Pose& p) {
     b->SetRot(scm.GetRot() * p.rot);
     b->SetPos(scm.TransformPointLocalToParent(p.pos));
@@ -171,8 +202,22 @@ void Scene(int scene) {
     terrain.EnableRaycastGpuReference(true);
 
     std::vector<std::shared_ptr<ChBody>> bodies;
-    bodies.push_back(Add(sys, Wheel(0.3, 0.125, 20)));
-    terrain.AddActiveDomain(bodies[0], VNULL, ChVector3d(0.8, 0.5, 0.8));
+    if (scene == 4) {
+        terrain.EnableBulldozing(true);
+        terrain.SetBulldozingParameters(40, 1.2, 0, 2);
+        bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
+        terrain.AddActiveDomain(bodies[0], VNULL, ChVector3d(0.5, 0.4, 0.3));
+    } else
+        bodies.push_back(Add(sys, Wheel(0.3, 0.125, 20)));
+    if (scene == 3) {
+        terrain.AddActiveDomain(bodies[0], ChVector3d(0.12, 0, -0.1), ChVector3d(0.35, 0.3, 0.5));
+        terrain.AddActiveDomain(bodies[0], ChVector3d(-0.1, 0, 0), ChVector3d(0.2, 0.2, 0.2));
+        bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
+        terrain.AddActiveDomain(bodies[1], ChVector3d(0.05, 0, 0), ChVector3d(0.2, 0.06, 0.3));
+        terrain.AddActiveDomain(bodies[1], ChVector3d(0, 0, -0.6), ChVector3d(0.4, 0.3, 0.2));
+    } else if (scene != 4) {
+        terrain.AddActiveDomain(bodies[0], VNULL, ChVector3d(0.8, 0.5, 0.8));
+    }
     if (scene == 1) {
         bodies.push_back(Add(sys, Box(ChVector3d(0.15, 0.1, 0.05))));
         bodies[1]->SetUserData(chrono_types::make_shared<SCMContactableData>(0.4, 500, 25, 0.02));
@@ -181,9 +226,14 @@ void Scene(int scene) {
     terrain.Initialize(2.5, 1.5, kDelta);
 
     for (int k = 0; k < 60; k++) {
-        Impose(bodies[0], scm, WheelPose(k, scene == 1 ? 0.2 : -0.4, scene == 1 ? -0.3 : 0.05));
+        if (scene == 4)
+            Impose(bodies[0], scm, DozerPose(k));
+        else
+            Impose(bodies[0], scm, WheelPose(k, scene == 1 ? 0.2 : -0.4, scene == 1 ? -0.3 : 0.05));
         if (scene == 1)
             Impose(bodies[1], scm, BoxPose(k));
+        if (scene == 3)
+            Impose(bodies[1], scm, GuestPose(k));
         sys.DoStepDynamics(kDt);
         for (size_t b = 0; b < bodies.size(); b++) {
             ChVector3d f(0), t(0);
@@ -195,6 +245,23 @@ void Scene(int scene) {
         std::sort(nodes.begin(), nodes.end(), [](const SCMTerrain::NodeLevel& a, const SCMTerrain::NodeLevel& b) {
             return a.first.y() != b.first.y() ? a.first.y() < b.first.y() : a.first.x() < b.first.x();
         });
+        // Bulldozing lists a node once per change; keep one row per node and
+        // separate the nodes it raised from the loaded ones.
+        nodes.erase(std::unique(nodes.begin(), nodes.end(), [](const SCMTerrain::NodeLevel& a, const SCMTerrain::NodeLevel& b) {
+            return a.first == b.first;
+        }), nodes.end());
+        if (scene == 4) {
+            std::vector<SCMTerrain::NodeLevel> loaded;
+            for (auto& n : nodes) {
+                auto loc = scm.TransformPointLocalToParent(ChVector3d(n.first.x() * kDelta, n.first.y() * kDelta, 0));
+                if (terrain.GetNodeInfo(loc).sigma > 0)
+                    loaded.push_back(n);
+                else
+                    out << 4 << ',' << scene << ',' << k << ',' << n.first.x() << ',' << n.first.y() << ',' << n.second << '\n';
+            }
+            out << 5 << ',' << scene << ',' << k << ',' << terrain.GetNumErosionNodes() << '\n';
+            nodes = loaded;
+        }
         out << 1 << ',' << scene << ',' << k << ',' << terrain.GetNumRayHits() << ',' << terrain.GetNumContactPatches()
             << ',' << nodes.size() << '\n';
         for (auto& n : nodes) {
@@ -222,7 +289,7 @@ int main(int argc, char** argv) {
         throw std::runtime_error("usage: reference OUT");
     out.open(argv[1]);
     out << std::setprecision(17);
-    for (int scene = 0; scene < 3; scene++)
+    for (int scene = 0; scene < 5; scene++)
         Scene(scene);
     if (!out)
         throw std::runtime_error("cannot write the table");

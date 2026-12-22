@@ -13,8 +13,16 @@
 //! (an invalid empty height map in older archives) introduce a counted table
 //! of eight-f64 soils and a counted array of u32 indices in grid order.
 //! The original optional height map and collider records follow unchanged.
+//! Active domains follow the soil map: a zero u32 and u32::MAX (an
+//! unsatisfiable height map in older archives), a count and, for each
+//! domain, the body ID, the box center and the box dimensions.
 
-use super::{Bulldozing, Cell, Grid, Material, Mesh, SoilMap, SoilMovement, MAX_NODES};
+use super::{
+    ActiveDomain, Bulldozing, Cell, Grid, Material, Mesh, SoilMap, SoilMovement, MAX_DOMAINS,
+    MAX_NODES,
+};
+
+const DOMAINS: usize = u32::MAX as usize;
 use crate::{
     archive::{Reader, Writer},
     math::Frame,
@@ -164,6 +172,16 @@ impl Grid {
                 w.usize(index)?;
             }
         }
+        if !self.domains.is_empty() {
+            w.usize(0)?;
+            w.usize(DOMAINS)?;
+            w.usize(self.domains.len())?;
+            for d in &self.domains {
+                w.usize(d.body)?;
+                w.vec3(d.center)?;
+                w.vec3(d.dimensions)?;
+            }
+        }
         // A flat grid always starts with a positive collider count. A zero
         // introduces a single dense map, followed by the usual count. Save
         // terrain levels directly to avoid rounding through origin-relative Z.
@@ -252,8 +270,9 @@ impl Grid {
         let mut reference = None;
         let mut soil_map = None;
         let mut levels = None;
-        // Optional frame, soil and height sections must occur in that
-        // order, at most once each. Colliders have an ID and two flags.
+        let mut domains: Option<Vec<ActiveDomain>> = None;
+        // Optional frame, soil, domain and height sections occur at most
+        // once each, heights last. Colliders have an ID and two flags.
         let count = loop {
             let count = r.count(4 + 2)?;
             if count != 0 {
@@ -262,7 +281,25 @@ impl Grid {
             if levels.is_some() {
                 return None;
             }
-            let n = r.count(8)?;
+            let n = r.usize()?;
+            if n == DOMAINS {
+                let count = r.count(4 + 6 * 8)?;
+                if domains.is_some() || !(1..=MAX_DOMAINS).contains(&count) {
+                    return None;
+                }
+                let mut list = Vec::with_capacity(count);
+                for _ in 0..count {
+                    list.push(ActiveDomain {
+                        body: r.usize()?,
+                        center: r.vec3()?,
+                        dimensions: r.vec3()?,
+                    });
+                }
+                domains = Some(list);
+                continue;
+            }
+            // A height map has exactly one level per node (checked below
+            // before any allocation), so it needs no byte-count bound here.
             if n == 0 {
                 if soil_map.is_some() {
                     return None;
@@ -306,6 +343,11 @@ impl Grid {
         }
         if !grid.set_soil_map(soil_map) {
             return None;
+        }
+        for domain in domains.into_iter().flatten() {
+            if !grid.add_active_domain(domain) {
+                return None;
+            }
         }
         let mut previous = None;
         for _ in 0..count {

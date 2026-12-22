@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("terrain-scm.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 3076);
+assert.equal(rows.length, 9196);
 // Same declaration and reasons as terrain_scm.rs.
 const TOL = 1e-11;
 const DELTA = 0.0625, DT = 0.01, ENVELOPE = 0.0078125, NX = 20, NY = 12;
@@ -69,6 +69,17 @@ function boxPose(k) {
         mul(axis([0, 0, 1], 0.3 + 0.5 * t), axis([1, 0, 0], -0.04))];
 }
 
+function guestPose(k) {
+    const t = k * DT;
+    return [[-0.1 + 0.5 * t, 0.07 + 0.03 * t, 0.05 - 0.001 * k], [0.5, 0.03, -0.1], [0, 0, 0], axis([0, 0, 1], 0.6)];
+}
+
+function dozerPose(k) {
+    const t = k * DT;
+    return [[-0.3 + 0.4 * t, 0.1 - 0.1 * t, 0.05 - 0.0008 * k], [0.4, -0.1, -0.08], [0, 0, 0.2],
+        axis([0, 0, 1], 0.3 + 0.2 * t)];
+}
+
 const soils = [
     { kPhi: 2e5, kC: 0, n: 1.1, cohesion: 0, frictionDegrees: 30, janosi: 0.01, elastic: 4e7, damping: 3e4 },
     { kPhi: 3e5, kC: 5e4, n: 0.8, cohesion: 800, frictionDegrees: 25, janosi: 0.02, elastic: 2e7, damping: 2e4 },
@@ -79,19 +90,34 @@ const frames = [
 ];
 
 let nodes = 0;
-for (const scene of [0, 1, 2]) {
+for (const scene of [0, 1, 2, 3, 4]) {
     const world = await createSystem(module);
     const frame = frames[scene === 2 ? 1 : 0];
     const soil = soils[scene === 1 ? 1 : 0];
     const bodies = [world.addBody({ mass: 1000 })];
-    const items = [{ body: bodies[0], mesh: wheel(0.3, 0.125, 20) }];
+    const items = [{ body: bodies[0], mesh: scene === 4 ? cuboid([0.15, 0.1, 0.05]) : wheel(0.3, 0.125, 20) }];
+    let activeDomains = [{ body: bodies[0], dimensions: [0.8, 0.5, 0.8] }];
     if (scene === 1) {
         bodies.push(world.addBody({ mass: 1000 }));
         items.push({ body: bodies[1], mesh: cuboid([0.15, 0.1, 0.05]),
             material: { cohesion: 500, frictionDegrees: 25, janosi: 0.02, areaRatio: 0.4 } });
+        activeDomains.push({ body: bodies[1], dimensions: [0.5, 0.4, 0.3] });
+    } else if (scene === 4) {
+        activeDomains = [{ body: bodies[0], dimensions: [0.5, 0.4, 0.3] }];
+    } else if (scene === 3) {
+        bodies.push(world.addBody({ mass: 1000 }));
+        items.push({ body: bodies[1], mesh: cuboid([0.15, 0.1, 0.05]) });
+        activeDomains = [
+            { body: bodies[0], center: [0.12, 0, -0.1], dimensions: [0.35, 0.3, 0.5] },
+            { body: bodies[0], center: [-0.1, 0, 0], dimensions: [0.2, 0.2, 0.2] },
+            { body: bodies[1], center: [0.05, 0, 0], dimensions: [0.2, 0.06, 0.3] },
+            { body: bodies[1], center: [0, 0, -0.6], dimensions: [0.4, 0.3, 0.2] },
+        ];
     }
     world.setScm({ origin: [-NX * DELTA, -NY * DELTA, 0], columns: 2 * NX + 1, rows: 2 * NY + 1, spacing: DELTA,
-        soil, bodies: items, referenceFrame: frame });
+        soil, bodies: items, referenceFrame: frame, activeDomains,
+        ...(scene === 4 ? { bulldozing: { erosionAngleDegrees: 40, flowFactor: 1.2, iterations: 0, propagations: 2 } } : {}) });
+    const recorded = new Set();
     // Rotation first, then the velocities, as in the generator.
     const impose = (body, [pos, vel, angvel, rot]) => {
         world.setOrientation(body, mul(frame.rotation, rot));
@@ -103,8 +129,9 @@ for (const scene of [0, 1, 2]) {
     for (const r of rows.filter(r => r[1] === scene)) {
         if (r[0] !== 3 && r[2] !== k) {
             k = r[2];
-            impose(bodies[0], wheelPose(k, scene === 1 ? 0.2 : -0.4, scene === 1 ? -0.3 : 0.05));
+            impose(bodies[0], scene === 4 ? dozerPose(k) : wheelPose(k, scene === 1 ? 0.2 : -0.4, scene === 1 ? -0.3 : 0.05));
             if (scene === 1) impose(bodies[1], boxPose(k));
+            if (scene === 3) impose(bodies[1], guestPose(k));
             world.step(DT);
         }
         if (r[0] === 0) {
@@ -124,12 +151,63 @@ for (const scene of [0, 1, 2]) {
             [n.level, n.plasticSinkage + n.elasticSinkage, n.plasticSinkage, n.elasticSinkage, n.yieldPressure,
                 n.shearDisplacement].forEach((v, i) => scaled(what, v, r[[5, 6, 7, 8, 10, 11][i]]));
             nodes++;
+        } else if (r[0] === 4) {
+            const n = world.scmNode(r[3] + NX, r[4] + NY);
+            assert.ok(n.pressure <= 0);
+            scaled(`raised ${k}`, n.level, r[5]);
+        } else if (r[0] === 5) {
+            assert.equal(world.scmBulldozing().erosionNodes, r[3], `step ${k}`);
         } else {
+            recorded.add((r[2] + NX) + "," + (r[3] + NY));
             const n = world.scmNode(r[2] + NX, r[3] + NY);
             [n.level, n.plasticSinkage, n.yieldPressure, n.shearDisplacement]
                 .forEach((v, i) => scaled(`history ${scene}`, v, r[4 + i]));
         }
     }
+    for (let row = 0; row <= 2 * NY; row++) {
+        for (let column = 0; column <= 2 * NX; column++) {
+            if (recorded.has(column + "," + row)) continue;
+            const n = world.scmNode(column, row);
+            assert.deepEqual([n.level, n.plasticSinkage, n.yieldPressure, n.shearDisplacement], [0, 0, 0, 0]);
+        }
+    }
 }
 assert.equal(nodes, rows.filter(r => r[0] === 2).length);
 console.log(`terrain-scm: ${rows.length} rows, ${nodes} loaded nodes, largest scaled error ${worst.toExponential(3)}`);
+
+// Domain limits: 1024 boxes are accepted, a 1025th, a negative size or an
+// unknown body is refused, and a refusal keeps the installed grid.
+{
+    const world = await createSystem(module);
+    const body = world.addBody({ mass: 1 });
+    const base = { origin: [0, 0, 0], columns: 3, rows: 3, spacing: 0.1, bodies: [{ body, mesh: cuboid([0.1, 0.1, 0.1]) }] };
+    const box = { body, dimensions: [0.2, 0.2, 0.2] };
+    world.setScm({ ...base, activeDomains: Array(1024).fill(box) });
+    const saved = world.checkpoint();
+    for (const activeDomains of [Array(1025).fill(box), [], [{ ...box, dimensions: [0.2, -0.1, 0.2] }],
+        [{ ...box, center: [0, Infinity, 0] }], [{ ...box, extra: 1 }], [{ ...box, body: 5 }]]) {
+        assert.throws(() => world.setScm({ ...base, activeDomains }), RangeError);
+        assert.deepEqual(world.checkpoint(), saved);
+    }
+    world.restore(saved);
+    assert.deepEqual(world.checkpoint(), saved);
+}
+// The raw ABI checks the count before reading the boxes and stays small.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    assert.ok(wasm.reset(0, 0, 0));
+    assert.equal(wasm.add_body(1, 0, 0, 0, true, 1), 0);
+    const setRaw = tail => {
+        const data = [0, 0, 0, 1, 1024, 0, 1, 0, 20, 0.01, 4096, 0, 0, 0, 0, 0, 0, ...tail];
+        const offset = wasm.mesh_values(data.length) >>> 0;
+        new Float64Array(wasm.memory.buffer, offset, data.length).set(data);
+        return wasm.scm_set(1, 1, 1);
+    };
+    const boxes = n => [-3, n, ...Array(n).fill([0, 0, 0, 0, 1, 1, 1]).flat()];
+    assert.ok(setRaw(boxes(1024)));
+    for (const bad of [boxes(1025), [-3, 0], [-3, 2, ...boxes(1).slice(2)], [-3, 1.5, ...boxes(1).slice(2)],
+        [-3, 1, 0, 0, 0, 0, 1, -1, 1], [-3, 1, 2 ** 32, 0, 0, 0, 1, 1, 1]]) {
+        assert.equal(setRaw(bad), 0);
+    }
+    assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20);
+}

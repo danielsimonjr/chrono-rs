@@ -7,7 +7,7 @@
 use chrono_rs::{
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
-    scm::{Grid, Material, Mesh},
+    scm::{ActiveDomain, Bulldozing, Grid, Material, Mesh},
     soil::Soil,
 };
 use std::collections::BTreeMap;
@@ -122,6 +122,26 @@ fn box_pose(k: usize) -> Pose {
 type Pose = (Vec3, Vec3, Vec3, Quat);
 
 // Rotation first, then the velocities, as in the generator.
+fn guest_pose(k: usize) -> Pose {
+    let t = k as f64 * DT;
+    (
+        Vec3::new(-0.1 + 0.5 * t, 0.07 + 0.03 * t, 0.05 - 0.001 * k as f64),
+        Vec3::new(0.5, 0.03, -0.1),
+        Vec3::ZERO,
+        Quat::from_axis_angle(Vec3::Z, 0.6),
+    )
+}
+
+fn dozer_pose(k: usize) -> Pose {
+    let t = k as f64 * DT;
+    (
+        Vec3::new(-0.3 + 0.4 * t, 0.1 - 0.1 * t, 0.05 - 0.0008 * k as f64),
+        Vec3::new(0.4, -0.1, -0.08),
+        Vec3::new(0., 0., 0.2),
+        Quat::from_axis_angle(Vec3::Z, 0.3 + 0.2 * t),
+    )
+}
+
 fn impose(world: &mut System, id: usize, scm: Frame, (pos, vel, angvel, rot): Pose) {
     let body = world.body_mut(id).unwrap();
     body.orientation = scm.rotation * rot;
@@ -184,8 +204,46 @@ fn setup(scene: usize, grid_scale: f64) -> Run {
     .unwrap()
     .with_reference_frame(frame(scene))
     .unwrap();
-    grid.add_body(bodies[0], Some(wheel(0.3, 0.125, 20)), None)
-        .unwrap();
+    let blade = cuboid(Vec3::new(0.15, 0.1, 0.05));
+    if scene == 4 {
+        let settings = Bulldozing {
+            erosion_angle_deg: 40.,
+            flow_factor: 1.2,
+            iterations: 0,
+            propagations: 2,
+        };
+        grid = grid.with_bulldozing(settings).unwrap();
+    }
+    let shape = if scene == 4 {
+        blade
+    } else {
+        wheel(0.3, 0.125, 20)
+    };
+    grid.add_body(bodies[0], Some(shape), None).unwrap();
+    let domain = |body, center, dimensions| ActiveDomain {
+        body,
+        center,
+        dimensions,
+    };
+    let domains = if scene == 3 {
+        let id = world.add_body(Body::new(1000., Vec3::ZERO).unwrap());
+        grid.add_body(id, Some(cuboid(Vec3::new(0.15, 0.1, 0.05))), None)
+            .unwrap();
+        bodies.push(id);
+        vec![
+            domain(0, Vec3::new(0.12, 0., -0.1), Vec3::new(0.35, 0.3, 0.5)),
+            domain(0, Vec3::new(-0.1, 0., 0.), Vec3::splat(0.2)),
+            domain(id, Vec3::new(0.05, 0., 0.), Vec3::new(0.2, 0.06, 0.3)),
+            domain(id, Vec3::new(0., 0., -0.6), Vec3::new(0.4, 0.3, 0.2)),
+        ]
+    } else if scene == 4 {
+        vec![domain(0, Vec3::ZERO, Vec3::new(0.5, 0.4, 0.3))]
+    } else {
+        vec![domain(0, Vec3::ZERO, Vec3::new(0.8, 0.5, 0.8))]
+    };
+    for d in domains {
+        assert!(grid.add_active_domain(d));
+    }
     if scene == 1 {
         let id = world.add_body(Body::new(1000., Vec3::ZERO).unwrap());
         let material = Material {
@@ -196,6 +254,7 @@ fn setup(scene: usize, grid_scale: f64) -> Run {
         };
         grid.add_body(id, Some(cuboid(Vec3::new(0.15, 0.1, 0.05))), Some(material))
             .unwrap();
+        assert!(grid.add_active_domain(domain(id, Vec3::ZERO, Vec3::new(0.5, 0.4, 0.3))));
         bodies.push(id);
     }
     assert!(world.set_scm(Some(grid)));
@@ -209,9 +268,16 @@ fn step(run: &mut Run, scene: usize, k: usize) {
     } else {
         (-0.4, 0.05)
     };
-    impose(&mut run.world, run.bodies[0], scm, wheel_pose(k, x0, y0));
-    if scene == 1 {
-        impose(&mut run.world, run.bodies[1], scm, box_pose(k));
+    let pose = if scene == 4 {
+        dozer_pose(k)
+    } else {
+        wheel_pose(k, x0, y0)
+    };
+    impose(&mut run.world, run.bodies[0], scm, pose);
+    match scene {
+        1 => impose(&mut run.world, run.bodies[1], scm, box_pose(k)),
+        3 => impose(&mut run.world, run.bodies[1], scm, guest_pose(k)),
+        _ => {}
     }
     run.world.step(DT).unwrap();
 }
@@ -223,6 +289,7 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
     let mut checked = 0;
     let mut k = usize::MAX;
     let mut active = BTreeMap::new();
+    let mut recorded = std::collections::BTreeSet::new();
     for r in rows.iter().filter(|r| r[1] as usize == scene) {
         let kind = r[0] as usize;
         if kind != 3 && r[2] as usize != k {
@@ -289,8 +356,16 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
                 }
                 checked += 1;
             }
+            4 => {
+                let (c, w) = index(r[3], r[4]);
+                let cell = grid.node(c, w).unwrap();
+                assert!(cell.stress.pressure <= 0., "raised node {c} {w} is loaded");
+                worst = worst.max(close(&format!("raised {k} {c} {w}"), cell.level, r[5]));
+            }
+            5 => assert_eq!(grid.erosion_node_count(), r[3] as usize, "step {k}"),
             _ => {
                 let (c, w) = index(r[2], r[3]);
+                recorded.insert((c, w));
                 let cell = grid.node(c, w).unwrap();
                 for (a, e) in [
                     (cell.level, r[4]),
@@ -304,6 +379,17 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
         }
     }
     assert!(checked > 100, "scene {scene}: {checked} nodes");
+    // Every node that the C++ never recorded is untouched.
+    let grid = run.world.scm().unwrap();
+    let [columns, rows] = grid.dimensions();
+    for row in 0..rows {
+        for column in 0..columns {
+            if !recorded.contains(&(column, row)) {
+                let cell = grid.node(column, row).unwrap();
+                assert_eq!((cell.level, cell.history), (0., Default::default()));
+            }
+        }
+    }
     worst
 }
 
@@ -311,7 +397,7 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
 fn compiled_scm_terrain_matches_every_step_and_node() {
     let rows = rows();
     assert_eq!(rows.len(), include_str!("terrain-scm.csv").lines().count());
-    for scene in 0..3 {
+    for scene in 0..5 {
         let worst = replay(scene, &rows, 1.);
         println!("scene {scene}: largest scaled error {worst:.3e}");
     }
@@ -322,4 +408,82 @@ fn a_changed_soil_modulus_fails_the_replay() {
     let rows = rows();
     let failed = std::panic::catch_unwind(|| replay(0, &rows, 1. + 1e-6));
     assert!(failed.is_err());
+}
+
+#[test]
+fn invalid_domains_are_rejected_without_changing_the_grid() {
+    let mut grid = Grid::new(Vec3::ZERO, 3, 3, 0.1, soil(0)).unwrap();
+    let good = ActiveDomain {
+        body: 0,
+        center: Vec3::new(0.1, 0., 0.),
+        dimensions: Vec3::new(0.2, 0., 0.3),
+    };
+    for bad in [
+        Vec3::new(-1e-9, 1., 1.),
+        Vec3::new(f64::NAN, 1., 1.),
+        Vec3::new(1., f64::INFINITY, 1.),
+    ] {
+        assert!(!grid.add_active_domain(ActiveDomain {
+            dimensions: bad,
+            ..good
+        }));
+    }
+    assert!(!grid.add_active_domain(ActiveDomain {
+        center: Vec3::new(0., f64::NAN, 0.),
+        ..good
+    }));
+    assert!(grid.active_domains().is_empty());
+    for body in 0..1024 {
+        assert!(grid.add_active_domain(ActiveDomain { body, ..good }));
+    }
+    assert!(!grid.add_active_domain(good));
+    assert_eq!(grid.active_domains().len(), 1024);
+    assert_eq!(grid.remove_active_domains(7), 1);
+    assert_eq!(grid.remove_active_domains(7), 0);
+    assert_eq!(grid.active_domains().len(), 1023);
+}
+
+#[test]
+fn domains_survive_a_checkpoint_and_a_missing_body_rejects_the_grid() {
+    let mut run = setup(3, 1.);
+    for k in 0..5 {
+        step(&mut run, 3, k);
+    }
+    let bytes = run.world.checkpoint().unwrap();
+    let copy = System::from_checkpoint(&bytes).unwrap();
+    assert_eq!(
+        copy.scm().unwrap().active_domains(),
+        run.world.scm().unwrap().active_domains()
+    );
+    assert_eq!(copy.checkpoint().unwrap(), bytes);
+    // Without domains the same step casts below the whole box.
+    let mut open = copy.scm().unwrap().clone();
+    assert_eq!(open.remove_active_domains(0), 2);
+    assert_eq!(open.remove_active_domains(1), 2);
+    let mut free = System::from_checkpoint(&bytes).unwrap();
+    assert!(free.set_scm(Some(open)));
+    let mut later = Run {
+        world: copy,
+        bodies: run.bodies.clone(),
+    };
+    step(&mut later, 3, 5);
+    step(&mut run, 3, 5);
+    assert_eq!(later.world.checkpoint(), run.world.checkpoint());
+    let mut free = Run {
+        world: free,
+        bodies: run.bodies.clone(),
+    };
+    step(&mut free, 3, 5);
+    assert!(free.world.scm().unwrap().stats().hits > run.world.scm().unwrap().stats().hits);
+
+    // A domain on a body outside the world is refused; the grid stays.
+    let mut grid = run.world.scm().unwrap().clone();
+    assert!(grid.add_active_domain(ActiveDomain {
+        body: 2,
+        center: Vec3::ZERO,
+        dimensions: Vec3::splat(1.),
+    }));
+    let before = run.world.checkpoint();
+    assert!(!run.world.set_scm(Some(grid)));
+    assert_eq!(run.world.checkpoint(), before);
 }
