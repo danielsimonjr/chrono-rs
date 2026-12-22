@@ -308,6 +308,7 @@ mod quaternion_rate;
 mod rays;
 mod reissner;
 mod render;
+mod robosimian;
 mod robot_actuation;
 mod ros;
 mod ros_handlers;

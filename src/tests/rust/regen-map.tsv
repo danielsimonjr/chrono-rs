@@ -495,6 +495,7 @@ robot-gravity.csv	robot-gravity	?	-
 robot-joints.csv	robot-joints		cpp.csv
 robot-numerical.csv	robot-numerical		cpp.csv
 robot-pose.csv	robot-pose		cpp.csv
+robot-robosimian.csv	robot-robosimian		robot-robosimian.csv
 robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv

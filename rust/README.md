@@ -1439,6 +1439,39 @@ console.log(command.drive[0], command.steer, rover.parts().length, rover.links()
 
 Native Rust provides `robot::curiosity::Curiosity` and `robot::viper::Viper`.
 
+### RoboSimian
+
+`createRoboSimian` builds the quadruped of `RoboSimian`: the chassis, the
+optional sled and the ten bodies of each limb with their tabulated mass
+properties, the welds and joint motors with their world frames, and the
+driver part of `DoStepDynamics` over the 32-motor tables of
+`data/robot/robosimian/actuation`.
+
+```js
+import { createRoboSimian } from "./chrono.mjs";
+
+const robot = await createRoboSimian(source, { position: [0, 0, 1], sled: true, wheelMode: "speed" });
+await robot.setDriver({ start, cycle, stop, repeat: true, pose: 1, hold: 0.5 });
+const { phase, motors } = robot.update(0.25, 0.005);
+console.log(phase, motors[0], robot.masses().robot, robot.links().length);
+```
+
+- `update(time, step)` advances the `ChRobotActuation` phases and returns
+  the value and the two backward derivatives of each motor function, eight
+  per limb in FR, RR, RL, FL order. Each motor receives the negated table
+  value, as `RS_Limb::Activate` sets it.
+- With `wheelMode: "angle"` the wheel speeds of the tables are integrated
+  into wheel angles. The C++ writes those angles into the actuation vector
+  of the driver, so after the start-to-cycle change and each cycle restart
+  it integrates the last angle instead of the speed;
+  `setCompiledQuirks(true)` reproduces that.
+- The C++ `GetMass` crashes without the sled; `masses()` leaves the sled
+  out. Tables are limited to 16 MiB of text and 65536 lines.
+- Stepping, contact, the contact material override and collision shapes
+  are not modeled.
+
+Native Rust provides `robot::robosimian::RoboSimian`.
+
 ### Copter
 
 `createCopter` builds a multirotor of `Copter<nop>`: a chassis and one

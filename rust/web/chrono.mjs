@@ -14432,6 +14432,93 @@ export async function createRobotActuation(source, options) {
     };
 }
 
+const ROBOSIMIAN_LINKS = ["lock", null, "speedMotor", "angleMotor"];
+const ROBOSIMIAN_LIMBS = ["FR", "RR", "RL", "FL"];
+
+// RoboSimian: chassis, optional sled and four limbs of ten bodies each, the welds and the
+// joint motors, and the driver part of DoStepDynamics over ChRobotActuation tables.
+// `wheelMode` is "speed" (default) or "angle". Each update returns the phase, the phase change
+// and the value, rate and second derivative of the 32 motor functions, eight per limb.
+export async function createRoboSimian(source, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { position = [0, 0, 0], rotation = [1, 0, 0, 0], sled = true, wheelMode = "speed", ...unknown } = options;
+    check(!Object.keys(unknown).length && typeof sled === "boolean" && (wheelMode === "speed" || wheelMode === "angle") &&
+        position?.length === 3 && rotation?.length === 4);
+    const [x, y, z] = vector(position);
+    const q = Array.from(rotation);
+    check(q.every(Number.isFinite) && Math.hypot(...q) > 0);
+    const wasm = await instantiate(source);
+    check(wasm.robosimian_init(sled, wheelMode === "angle", x, y, z, ...q));
+    const table = (count, width) => {
+        const data = geometryResult(wasm, count);
+        check(data.length % width === 0);
+        return Array.from({ length: data.length / width }, (_, i) => Array.from(data.subarray(i * width, (i + 1) * width)));
+    };
+    const functions = r => Array.from({ length: 32 }, (_, i) => Array.from(r.slice(3 * i, 3 * i + 3)));
+    const limb = name => {
+        check(ROBOSIMIAN_LIMBS.includes(name));
+        return ROBOSIMIAN_LIMBS.indexOf(name);
+    };
+    return {
+        // Mass, reference frame, center of mass and world inertia (xx, yy, zz, xy, xz, yz).
+        parts() {
+            return table(wasm.robosimian_parts(), 17).map(r => ({
+                mass: r[0], position: r.slice(1, 4), rotation: r.slice(4, 8), com: r.slice(8, 11), inertia: r.slice(11, 17),
+            }));
+        },
+        // World frame of each link; Z is the joint axis.
+        links() {
+            return table(wasm.robosimian_links(), 10).map(r => ({
+                kind: ROBOSIMIAN_LINKS[r[0]], first: r[1], second: r[2], position: r.slice(3, 6), rotation: r.slice(6, 10),
+            }));
+        },
+        // Robot mass and the limb masses in FR, RR, RL, FL order, in kg.
+        masses() {
+            const r = geometryResult(wasm, wasm.robosimian_masses());
+            return { robot: r[0], limbs: Array.from(r.slice(1, 5)) };
+        },
+        // Tables are "time value..." texts of 32 motors; pose and hold in s.
+        async setDriver({ start, cycle, stop, repeat = true, pose = 1, hold = 0.5, ...extra }) {
+            const text = t => check(t === undefined || (typeof t === "string" && t.length > 0 && !t.includes("\0")));
+            text(start);
+            text(stop);
+            check(!Object.keys(extra).length && typeof cycle === "string" && cycle.length > 0 && !cycle.includes("\0") &&
+                typeof repeat === "boolean" && Number.isFinite(pose) && Number.isFinite(hold));
+            writeText(wasm, [start ?? "", cycle, stop ?? ""].join("\0"));
+            check(wasm.robosimian_driver(repeat, pose, hold));
+        },
+        setPhase(name) {
+            check(ROBOT_PHASES.includes(name) && wasm.robosimian_phase(ROBOT_PHASES.indexOf(name)));
+        },
+        setDrivingMode(on) {
+            check(typeof on === "boolean" && wasm.robosimian_driving_mode(on));
+        },
+        // Reproduce the C++ wheel angle after a driver call that returned early.
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.robosimian_quirks(on));
+        },
+        // RS_Limb::Activate: motor 0..7 (joint1..joint8) of limb "FR", "RR", "RL" or "FL".
+        activate(name, motor, time, value) {
+            check(Number.isInteger(motor) && Number.isFinite(time) && Number.isFinite(value) &&
+                wasm.robosimian_activate(limb(name), motor, time, value));
+        },
+        motors() {
+            return functions(geometryResult(wasm, wasm.robosimian_motors()));
+        },
+        // Driver Update at `time` (the time before a step of `step` s) and the limb activations.
+        update(time, step) {
+            check(Number.isFinite(time) && Number.isFinite(step) && step > 0);
+            const r = geometryResult(wasm, wasm.robosimian_update(time, step));
+            check(r.length === 99);
+            return {
+                phase: ROBOT_PHASES[r[0]],
+                change: r[1] < 0 ? null : { from: ROBOT_PHASES[r[1]], to: ROBOT_PHASES[r[2]] },
+                motors: functions(r.slice(3)),
+            };
+        },
+    };
+}
+
 const TURTLEBOT_MESHES = ["chassis", "activeWheel", "passiveWheel", "rodShort", "rodLong", "plate1", "plate2", "plate3"];
 const TURTLEBOT_LINKS = ["lock", "revolute", "motor"];
 
