@@ -279,6 +279,7 @@ for (const path of [
     "src/chrono/solver/ChKrylovSchurEig.h",
     "src/chrono/solver/ChGeneralizedEigenSolver.h",
     "src/chrono/solver/ChGeneralizedEigenSolverSym.h",
+    "src/chrono/solver/ChDirectSolverLScomplex.h",
     "src/chrono/solver/ChModeSearch.h",
     "src/chrono_vehicle/wheeled_vehicle/ChSpindle.h",
     "src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle/FMU_WheeledVehicle.h",

@@ -126,6 +126,7 @@ test evidence can still have an implementation.
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 9 | 9 | 9 |
 | [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 5 | 7 | 0 |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 2 | 2 | 0 |
+| [ChDirectSolverLScomplex.h](ChDirectSolverLScomplex.h.tsv) | 19 | 10 | 19 | 10 |
 | [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 2 | 3 | 2 |
 | [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 5 | 7 | 5 |
 | [ChIterativeSolverVI.h](ChIterativeSolverVI.h.tsv) | 18 | 5 | 5 | 5 |
@@ -184,7 +185,7 @@ test evidence can still have an implementation.
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4646 | 1171 | 1272 | 1187 |
+| **All reviewed declarations** | 4665 | 1181 | 1291 | 1197 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
