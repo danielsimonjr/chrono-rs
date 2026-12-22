@@ -1752,6 +1752,59 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [springTorque, shock] = geometryResult(wasm, wasm.track_damper_loads());
             return { springTorque, shock };
         },
+        // Carrier of a Chrono DistanceIdler or TranslationalIdler file placed on a
+        // chassis pose at an idler location in the chassis frame. The tensioner
+        // points are the arm and carrier points of a distance idler, and the chassis
+        // and carrier points of a translational idler.
+        trackIdler(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_idler_pose()));
+            check(d.length === 32);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            const distance = d[0] === 1;
+            return { template: distance ? "DistanceIdler" : "TranslationalIdler",
+                carrier: pose(1), wheel: d.slice(8, 11), joint: pose(11),
+                tensioner: { points: [d.slice(18, 21), d.slice(21, 24)], length: d[24],
+                    ...(distance ? { time: d[30], distance: d[31] } : { freeLength: d[30], preload: d[31] }) },
+                carrierMass: d[25], carrierInertia: d.slice(26, 29), pitchAngle: d[29] };
+        },
+        // Force of the spring tensioner of a translational idler at a length and a
+        // rate of length, in N, m and m/s. A positive force pushes the points apart.
+        trackIdlerTension(json, length, rate = 0) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [length, rate]);
+            const [force] = geometryResult(wasm, wasm.track_idler_tension());
+            return force;
+        },
+        // Target distance in m of the linear actuator of a distance idler at time t
+        // in s, ramping linearly from the assembled distance to the final distance.
+        trackIdlerExtension(json, initial, t) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, [initial, t]);
+            const [distance] = geometryResult(wasm, wasm.track_idler_extension());
+            return distance;
+        },
+        // Track wheel of a Chrono DoubleTrackWheel or SingleTrackWheel file placed on
+        // a chassis pose at a wheel location in the chassis frame. The cylinders are
+        // the contact shapes in the world frame, with their axis along the local z axis
+        // of each pose.
+        trackWheel(json, chassis, location) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, ...manifoldPose(chassis), vector(location));
+            const d = Array.from(geometryResult(wasm, wasm.track_wheel()));
+            check(d.length >= 25 && d.length === 25 + 9 * d[24]);
+            const pose = j => ({ position: d.slice(j, j + 3), orientation: d.slice(j + 3, j + 7) });
+            return { template: d[0] === 1 ? "DoubleTrackWheel" : "SingleTrackWheel",
+                radius: d[1], width: d[2], gap: d[3], mass: d[4], inertia: d.slice(5, 8),
+                friction: d[8], restitution: d[9], wheel: pose(10), joint: pose(17),
+                cylinders: Array.from({ length: d[24] }, (_, n) =>
+                    ({ ...pose(25 + 9 * n), radius: d[32 + 9 * n], height: d[33 + 9 * n] })) };
+        },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.
         doublePinSprocketProfile(sprocket = "m113") {

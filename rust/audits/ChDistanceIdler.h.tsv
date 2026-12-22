@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+ChDistanceIdler()	53	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
+~ChDistanceIdler()	54	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetTemplateName()	57	missing	missing	missing — No runtime template-name query.
+GetCarrierBody()	60	rust/src/driveline/track/idler.rs CarrierPose::carrier	trackIdler().carrier	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The carrier frame at the carrier centre of mass. No body object.
+GetTensioner()	63	rust/src/driveline/track/idler.rs Idler::actuator_distance	trackIdlerExtension()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The ramp target of the linear actuator. The actuator joint is not solved.
+AddVisualizationAssets()	77	missing	missing	missing — Visualization is out of scope.
+RemoveVisualizationAssets()	81	missing	missing	missing — Visualization is out of scope.
+LogConstraintViolations()	84	missing	missing	missing — No constraint report without a solved joint.
+InitializeInertiaProperties()	97	missing	missing	missing — The composite mass of carrier and wheel is not ported.
+UpdateInertiaProperties()	98	missing	missing	missing — The composite inertia of carrier and wheel is not ported.
+GetLocation()	102	rust/src/driveline/track/idler.rs Idler::carrier_pose	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The carrier, wheel, chassis and motor points placed in the chassis frame.
+GetCarrierMass()	105	rust/src/driveline/track/idler.rs Idler::carrier_mass	trackIdler().carrierMass	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierInertia()	107	rust/src/driveline/track/idler.rs Idler::carrier_inertia	trackIdler().carrierInertia	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierVisRadius()	109	rust/src/driveline/track/idler.rs Idler::carrier_vis_radius	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description and used for drawing only.
+GetTensionerExtensionTime()	112	rust/src/driveline/track/idler.rs Tensioner::Distance	trackIdler().tensioner.time	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Ramp time of the linear actuator.
+GetTensionerDistance()	115	rust/src/driveline/track/idler.rs Tensioner::Distance	trackIdler().tensioner.distance	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Final distance of the linear actuator.
+PopulateComponentList()	117	missing	missing	missing — No component registry for idler parts.

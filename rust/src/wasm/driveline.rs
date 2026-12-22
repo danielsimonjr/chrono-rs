@@ -502,6 +502,147 @@ pub extern "C" fn track_damper_loads() -> usize {
     })
 }
 
+/// Place the carrier of an idler. The text input is a Chrono DistanceIdler or
+/// TranslationalIdler file. The numbers are the chassis pose (xyz, wxyz) and the
+/// idler location in the chassis frame. Return 32 numbers: the distance flag,
+/// the carrier pose, the wheel centre, the joint pose, the two tensioner end
+/// points, their separation, the carrier mass and inertia, the pitch angle, then
+/// the ramp time and final distance (distance idler) or the free length and
+/// preload (translational idler).
+#[no_mangle]
+pub extern "C" fn track_idler_pose() -> usize {
+    let Some(idler) = read_json(track::Idler::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[x, y, z, w, i, j, k, lx, ly, lz] = data.as_slice() else {
+            return 0;
+        };
+        let Some(pose) = idler.carrier_pose(
+            super::geometry::pose([x, y, z, w, i, j, k]),
+            crate::math::Vec3::new(lx, ly, lz),
+        ) else {
+            return 0;
+        };
+        let (distance, a, b) = match idler.tensioner {
+            track::Tensioner::Distance { time, distance, .. } => (1., time, distance),
+            track::Tensioner::Spring {
+                free_length,
+                preload,
+                ..
+            } => (0., free_length, preload),
+        };
+        data.clear();
+        data.push(distance);
+        data.extend(super::geometry::fields(pose.carrier));
+        data.extend([pose.wheel.x, pose.wheel.y, pose.wheel.z]);
+        data.extend(super::geometry::fields(pose.joint));
+        for p in pose.tensioner {
+            data.extend([p.x, p.y, p.z]);
+        }
+        let inertia = idler.carrier_inertia;
+        data.extend([
+            pose.tensioner_length(),
+            idler.carrier_mass,
+            inertia.x,
+            inertia.y,
+            inertia.z,
+            idler.pitch_angle,
+            a,
+            b,
+        ]);
+        data.len()
+    })
+}
+
+/// Force of the spring tensioner of a translational idler. The numbers are the
+/// tensioner length in m and its rate in m/s. Return the force in N, or 0
+/// numbers for a distance idler.
+#[no_mangle]
+pub extern "C" fn track_idler_tension() -> usize {
+    let Some(idler) = read_json(track::Idler::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[length, rate] = data.as_slice() else {
+            return 0;
+        };
+        let Some(force) = idler.tension(length, rate) else {
+            return 0;
+        };
+        data.clear();
+        data.push(force);
+        1
+    })
+}
+
+/// Target distance of the linear actuator of a distance idler. The numbers are
+/// the assembled distance in m and the time in s. Return the distance in m, or 0
+/// numbers for a translational idler.
+#[no_mangle]
+pub extern "C" fn track_idler_extension() -> usize {
+    let Some(idler) = read_json(track::Idler::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[initial, time] = data.as_slice() else {
+            return 0;
+        };
+        let Some(distance) = idler.actuator_distance(initial, time) else {
+            return 0;
+        };
+        data.clear();
+        data.push(distance);
+        1
+    })
+}
+
+/// Place a track wheel. The text input is a Chrono DoubleTrackWheel or
+/// SingleTrackWheel file. The numbers are the chassis pose (xyz, wxyz) and the
+/// wheel location in the chassis frame. Return the double flag, radius, width,
+/// gap, mass, inertia (3), friction and restitution, the wheel pose (7), the
+/// joint pose (7), the cylinder count, then nine numbers per cylinder: the
+/// pose (7), radius and height, in the world frame.
+#[no_mangle]
+pub extern "C" fn track_wheel() -> usize {
+    let Some(wheel) = read_json(track::TrackWheel::from_json) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let &[x, y, z, w, i, j, k, lx, ly, lz] = data.as_slice() else {
+            return 0;
+        };
+        let Some(pose) = wheel.pose(
+            super::geometry::pose([x, y, z, w, i, j, k]),
+            crate::math::Vec3::new(lx, ly, lz),
+        ) else {
+            return 0;
+        };
+        data.clear();
+        let inertia = wheel.inertia;
+        data.extend([
+            f64::from(wheel.double),
+            wheel.radius,
+            wheel.width,
+            wheel.gap,
+            wheel.mass,
+            inertia.x,
+            inertia.y,
+            inertia.z,
+            wheel.material.friction.unwrap_or(0.),
+            wheel.material.restitution.unwrap_or(0.),
+        ]);
+        data.extend(super::geometry::fields(pose.wheel));
+        data.extend(super::geometry::fields(pose.joint));
+        data.push(pose.cylinders.len() as f64);
+        for c in &pose.cylinders {
+            data.extend(super::geometry::fields(c.frame));
+            data.extend([c.radius, c.height]);
+        }
+        data.len()
+    })
+}
+
 // Custom double-pin assembly: shoe count, topology (0 one connector, 1 two),
 // teeth, sprocket assembly radius, idler radius, road wheel radius, shoe length,
 // connector length, shoe width and shoe height, then the sprocket, idler and

@@ -3368,6 +3368,31 @@ its end values outside its range. An arm of zero length, or along the suspension
 Y axis, has no direction, and the call fails where Chrono substitutes the X axis.
 The arm and joint are not solved here, so the carrier angle is an input.
 
+### Track idlers and wheels
+
+`driveline::track::Idler::from_json` reads a Chrono DistanceIdler or
+TranslationalIdler file. `carrier_pose(chassis, location)` places the carrier,
+the wheel centre, the joint frame and the two tensioner points. A distance
+idler turns on a revolute pin, and `actuator_distance(initial, t)` ramps the
+linear actuator from its assembled length to the final distance in the ramp
+time. A translational idler slides on a prismatic joint, pitched from the X
+axis, and `tension(length, rate)` gives `preload - k (length - free) - c rate`,
+or the table form. A file mixes a spring coefficient with damper curve data
+only as a pair of coefficients or a pair of tables, as Chrono reads it.
+
+`driveline::track::TrackWheel::from_json` reads a DoubleTrackWheel or
+SingleTrackWheel file. `pose(chassis, location)` returns the wheel frame, the
+joint frame and the contact cylinders in world axes. A single wheel has one
+cylinder of the full width. A double wheel has two cylinders of width
+`(width - gap) / 2` at `+-(width + gap) / 4`. A gap that is not below the
+width is rejected.
+
+In JavaScript call `world.trackIdler(json, chassisPose, location)`,
+`world.trackIdlerTension(json, length, rate)`,
+`world.trackIdlerExtension(json, initial, t)` and
+`world.trackWheel(json, chassisPose, location)`. The joints and the idler
+wheel file name are not solved or read.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use

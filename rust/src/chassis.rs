@@ -15,7 +15,7 @@ use crate::{
 
 mod connector;
 pub use connector::{ConnectedChassis, ConnectorSpec};
-mod json;
+pub(crate) mod json;
 
 /// One resolved, zero-margin MESH in the chassis reference frame.
 #[derive(Clone, Debug, PartialEq)]
