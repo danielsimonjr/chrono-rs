@@ -50,6 +50,22 @@ impl Drive {
                 w.f64(target)?;
                 w.f64(recovery_speed)
             }
+            Kind::PositionLinear {
+                local_a,
+                local_b,
+                law,
+                recovery_speed,
+            } => {
+                w.u8(10)?;
+                w.vec3(local_a)?;
+                w.vec3(local_b)?;
+                let (kind, values) = law.packed();
+                w.u8(kind)?;
+                for value in values {
+                    w.f64(value)?;
+                }
+                w.f64(recovery_speed)
+            }
             Kind::Steering {
                 neutral,
                 travel,
@@ -216,6 +232,25 @@ impl Drive {
                     neutral,
                     travel,
                     input,
+                }
+            }
+            10 if speed == 0. && limit.is_none() => {
+                let local_a = r.vec3()?;
+                let local_b = r.vec3()?;
+                let kind = r.u8()?;
+                let law = crate::shaft::MotorFunction::unpack(
+                    kind,
+                    [r.f64()?, r.f64()?, r.f64()?, r.f64()?],
+                )?;
+                let recovery_speed = r.f64()?;
+                if recovery_speed < 0. || law.sample(0.).is_none() {
+                    return None;
+                }
+                Kind::PositionLinear {
+                    local_a,
+                    local_b,
+                    law,
+                    recovery_speed,
                 }
             }
             _ => return None,

@@ -7,7 +7,7 @@ use crate::{
 };
 
 impl Modulation {
-    fn write(self, w: &mut Writer) -> Option<()> {
+    pub(crate) fn write(self, w: &mut Writer) -> Option<()> {
         match self {
             Self::Constant(value) => {
                 w.u8(0)?;
@@ -45,7 +45,7 @@ impl Modulation {
         }
     }
 
-    fn read(r: &mut Reader<'_>) -> Option<Self> {
+    pub(crate) fn read(r: &mut Reader<'_>) -> Option<Self> {
         Some(match r.u8()? {
             0 => Self::Constant(r.f64()?),
             1 => Self::Ramp {
