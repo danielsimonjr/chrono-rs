@@ -1,0 +1,35 @@
+name	line	rust	js	evidence
+class ChApi ChLinkMask	27	rust/src/joints/motion_imposed.rs MotionImposedLink::mask ([bool; 6] of a mate)	missing	rust/src/joints/link.rs tests — Joint::mate with a full and a five-row mask.
+ChLinkMask()	30	missing	missing	missing — Masks are fixed arrays chosen by the joint kind.
+ChLinkMask(unsigned int mnconstr)	33	missing	missing	missing — No sized constraint container.
+ChLinkMask(const ChLinkMask& source)	36	rust/src/joints/motion_imposed.rs MotionImposedLink (Copy)	missing	missing — Value copy; no test.
+~ChLinkMask()	39	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+operator=(const ChLinkMask& other)	42	rust/src/joints/motion_imposed.rs MotionImposedLink (Copy)	missing	missing — Value copy; no test.
+SetTwoBodiesVariables(ChVariables* var1, ChVariables* var2)	46	missing	missing	missing — Rows address bodies by index.
+GetConstraint(unsigned int i)	49	missing	missing	missing — No per-row constraint objects.
+GetActiveConstraint(unsigned int mnum)	52	missing	missing	missing — No per-row constraint objects.
+AddConstraint(ChConstraintTwoBodies* aconstr)	56	missing	missing	missing — No owned constraint list.
+IsEqual(ChLinkMask& mask2)	59	rust/src/joints/motion_imposed.rs MotionImposedLink (PartialEq)	missing	missing — Derived equality; no test of masks alone.
+GetNumConstraints()	62	missing	missing	missing — No row count getter.
+SetNumConstraints(unsigned int newnconstr)	66	missing	missing	missing — Fixed arrays.
+GetNumConstraintsActive()	69	rust/src/joints/link.rs LinkReaction::multipliers (one entry per active row)	linkMultipliers	missing — No test asserts the row count.
+GetNumConstraintsBilateralActive()	72	missing	missing	missing — No row count getter.
+GetNumConstraintsUnilateralActive()	75	missing	missing	missing — No row count getter.
+SetAllDisabled(bool mdis)	79	missing	missing	missing — No disable flag.
+SetAllBroken(bool mdis)	83	missing	missing	missing — No breaking.
+ArchiveOut(ChArchiveOut& archive_out)	86	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json (keeps the archived mask)	checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — A saved ChLinkLockRevolute checkpoint parses again with its markers.
+ArchiveIn(ChArchiveIn& archive_in)	89	rust/src/chrono_archive/lock.rs standard_mask	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Seven ChConstraintTwoBodies rows with the fixed modes; a missing mask version is refused.
+class ChApi ChLinkMaskLF : public ChLinkMask	101	rust/src/chrono_archive/lock.rs standard_mask	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Read for ChLinkLockRevolute, ChLinkLockPrismatic and ChLinkLockSpherical only.
+ChLinkMaskLF()	105	missing	missing	missing — No standalone seven-row mask.
+ChLinkMaskLF(const ChLinkMaskLF& other)	106	missing	missing	missing — No standalone seven-row mask.
+operator=(const ChLinkMaskLF& other)	109	missing	missing	missing — No standalone seven-row mask.
+SetLockMask(bool x, bool y, bool z, bool e0, bool e1, bool e2, bool e3)	112	rust/src/chrono_archive/lock.rs standard_mask (expected mode table)	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Checks the archived modes against the three supported lock types; no setter.
+Constr_X()	115	missing	missing	missing — No per-row access.
+Constr_Y()	116	missing	missing	missing — No per-row access.
+Constr_Z()	117	missing	missing	missing — No per-row access.
+Constr_E0()	118	missing	missing	missing — No per-row access.
+Constr_E1()	119	missing	missing	missing — No per-row access.
+Constr_E2()	120	missing	missing	missing — No per-row access.
+Constr_E3()	121	missing	missing	missing — No per-row access.
+ArchiveOut(ChArchiveOut& archive_out)	124	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — The lock revolute checkpoint re-parses.
+ArchiveIn(ChArchiveIn& archive_in)	127	rust/src/chrono_archive/lock.rs standard_mask	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Mode, cfm_i and flag fields of every row checked.

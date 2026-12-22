@@ -239,11 +239,15 @@ test evidence can still have an implementation.
 | [ChContactSMC.h](ChContactSMC.h.tsv) | 22 | 10 | 13 | 11 |
 | [ChContactable.h](ChContactable.h.tsv) | 29 | 20 | 25 | 21 |
 | [ChHydraulicActuator.h](ChHydraulicActuator.h.tsv) | 12 | 0 | 0 | 0 |
+| [ChJoint.h](ChJoint.h.tsv) | 25 | 5 | 11 | 12 |
 | [ChLink.h](ChLink.h.tsv) | 2 | 0 | 0 | 0 |
+| [ChLinkBase.h](ChLinkBase.h.tsv) | 22 | 4 | 8 | 6 |
+| [ChLinkBushing.h](ChLinkBushing.h.tsv) | 12 | 12 | 12 | 12 |
 | [ChLinkDistance.h](ChLinkDistance.h.tsv) | 37 | 2 | 2 | 2 |
 | [ChLinkForce.h](ChLinkForce.h.tsv) | 24 | 1 | 10 | 9 |
 | [ChLinkLimit.h](ChLinkLimit.h.tsv) | 40 | 2 | 12 | 3 |
 | [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 110 | 115 | 110 |
+| [ChLinkLockBrake.h](ChLinkLockBrake.h.tsv) | 16 | 6 | 8 | 8 |
 | [ChLinkLockClearance.h](ChLinkLockClearance.h.tsv) | 26 | 18 | 18 | 18 |
 | [ChLinkLockGear.h](ChLinkLockGear.h.tsv) | 49 | 19 | 28 | 25 |
 | [ChLinkLockLinActuator.h](ChLinkLockLinActuator.h.tsv) | 12 | 5 | 5 | 5 |
@@ -252,18 +256,28 @@ test evidence can still have an implementation.
 | [ChLinkLockScrew.h](ChLinkLockScrew.h.tsv) | 12 | 2 | 6 | 4 |
 | [ChLinkLockTrajectory.h](ChLinkLockTrajectory.h.tsv) | 13 | 5 | 5 | 5 |
 | [ChLinkMarkers.h](ChLinkMarkers.h.tsv) | 32 | 25 | 25 | 25 |
+| [ChLinkMask.h](ChLinkMask.h.tsv) | 34 | 23 | 28 | 27 |
 | [ChLinkMate.h](ChLinkMate.h.tsv) | 12 | 7 | 7 | 7 |
 | [ChLinkMotionImposed.h](ChLinkMotionImposed.h.tsv) | 15 | 8 | 8 | 8 |
+| [ChLinkMotor.h](ChLinkMotor.h.tsv) | 10 | 2 | 4 | 4 |
+| [ChLinkMotorAll.h](ChLinkMotorAll.h.tsv) | 8 | 0 | 0 | 0 |
+| [ChLinkMotorLinear.h](ChLinkMotorLinear.h.tsv) | 15 | 5 | 5 | 6 |
 | [ChLinkMotorLinearDriveline.h](ChLinkMotorLinearDriveline.h.tsv) | 53 | 37 | 37 | 37 |
 | [ChLinkMotorLinearForce.h](ChLinkMotorLinearForce.h.tsv) | 12 | 4 | 6 | 4 |
 | [ChLinkMotorLinearPosition.h](ChLinkMotorLinearPosition.h.tsv) | 14 | 6 | 7 | 6 |
+| [ChLinkMotorLinearSpeed.h](ChLinkMotorLinearSpeed.h.tsv) | 22 | 6 | 8 | 8 |
+| [ChLinkMotorRotation.h](ChLinkMotorRotation.h.tsv) | 20 | 9 | 9 | 10 |
+| [ChLinkMotorRotationAngle.h](ChLinkMotorRotationAngle.h.tsv) | 16 | 4 | 6 | 7 |
 | [ChLinkMotorRotationDriveline.h](ChLinkMotorRotationDriveline.h.tsv) | 49 | 36 | 36 | 36 |
 | [ChLinkMotorRotationSpeed.h](ChLinkMotorRotationSpeed.h.tsv) | 19 | 4 | 11 | 6 |
 | [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 15 | 15 | 15 |
 | [ChLinkRevolute.h](ChLinkRevolute.h.tsv) | 24 | 6 | 11 | 7 |
+| [ChLinkRevoluteSpherical.h](ChLinkRevoluteSpherical.h.tsv) | 26 | 11 | 18 | 14 |
 | [ChLinkRevoluteTranslational.h](ChLinkRevoluteTranslational.h.tsv) | 33 | 18 | 18 | 18 |
 | [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 51 | 51 | 51 |
+| [ChLinkUniversal.h](ChLinkUniversal.h.tsv) | 17 | 3 | 8 | 6 |
+| [ChLinksAll.h](ChLinksAll.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 |
 | [ChLoader.h](ChLoader.h.tsv) | 4 | 1 | 2 | 1 |
 | [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 4 | 4 | 4 |
@@ -711,7 +725,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15353 | 4744 | 5687 | 5078 |
+| **All reviewed declarations** | 15613 | 4834 | 5812 | 5198 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
