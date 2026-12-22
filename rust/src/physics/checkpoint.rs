@@ -1870,7 +1870,7 @@ impl System {
             .bodies
             .iter()
             .enumerate()
-            .filter_map(|(id, body)| Some((id, body.rotation_state()?)));
+            .filter_map(|(id, body)| Some((id, kept_rotation(body)?)));
         let count = rotations.clone().count();
         if count != 0 {
             for byte in ROTATION_STATE_TAG {
@@ -2304,7 +2304,7 @@ impl System {
                 ROTATION_STATE_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 8 * 8, |r, body| {
                         body.rotation_state = Some((r.quat()?, r.quat()?));
-                        body.rotation_state()?;
+                        kept_rotation(body)?;
                         Some(())
                     })?;
                 }
@@ -2434,6 +2434,19 @@ impl System {
         }
         (r.done() && pending_fixed.is_empty()).then_some(system)
     }
+}
+
+/// The raw quaternion and its derivative that `body` would use if it were free.
+/// A fixed body keeps a valid pair until its next step, so unfixing it after a
+/// restore continues exactly like the original.
+fn kept_rotation(body: &Body) -> Option<(crate::math::Quat, crate::math::Quat)> {
+    body.rotation_state?;
+    if !body.fixed {
+        return body.rotation_state();
+    }
+    let mut free = body.clone();
+    free.fixed = false;
+    free.rotation_state()
 }
 
 #[cfg(test)]
@@ -6921,5 +6934,25 @@ mod tests {
         assert!(system.checkpoint().is_none());
         restored.bushings[1].local_b.rotation = Quat::new(0.0, 0.0, 0.0, 0.0);
         assert!(restored.checkpoint().is_none());
+    }
+
+    #[test]
+    fn a_fixed_body_keeps_its_quaternion_derivative_for_the_next_unfix() {
+        use crate::math::Quat;
+        let mut world = System::from_checkpoint(&legacy_bodies(3).finish()).unwrap();
+        let q = Quat::new(0., 1. + f64::EPSILON, 0., 0.);
+        let qdot = Quat::new(0., 0., 1., 0.);
+        let body = &mut world.bodies[0];
+        body.orientation = q.normalized();
+        body.angular_velocity = (2. * q.x) * Vec3::Z;
+        body.rotation_state = Some((q, qdot));
+        body.fixed = true;
+        let mut copy = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
+        for w in [&mut world, &mut copy] {
+            w.bodies[0].fixed = false;
+        }
+        assert_eq!(world.bodies[0].rotation_state(), Some((q, qdot)));
+        assert_eq!(copy.bodies[0].rotation_state(), Some((q, qdot)));
+        assert_eq!(copy.checkpoint().unwrap(), world.checkpoint().unwrap());
     }
 }
