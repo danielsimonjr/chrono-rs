@@ -81,4 +81,21 @@ assert.throws(() => drivers[13].synchronize(NaN), RangeError);
     assert.ok(raw.memory.buffer.byteLength <= 96 * 2 ** 20, `${raw.memory.buffer.byteLength} bytes`);
 }
 await assert.rejects(createDataDriver(module, Array(2 ** 18 + 1).fill([0, 0, 0, 0, 0])), RangeError);
+// The simple car accepts steering in [-1, 1] and pedals in [0, 1]: its
+// playback rejects other values when it reads the file, as before the
+// ChDataDriver port, instead of failing at every later step.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    const fill = text => {
+        const b = Buffer.from(text);
+        const p = raw.input_buffer(b.length);
+        new Uint8Array(raw.memory.buffer, p, b.length).set(b);
+    };
+    assert.ok(raw.car_init(0, 0, 0, 0, 0, 1));
+    const load = text => (fill(text), raw.car_driver(true, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    assert.ok(load("0 0 0.1 0\n1 0 0.2 0"));
+    assert.ok(!load("0 0 50 0\n1 0 0.2 0"));
+    assert.ok(!load("0 0 0.1 -3\n1 0 0.2 0"));
+    assert.ok(!load("0 1.5 0.1 0\n1 0 0.2 0"));
+}
 console.log(`vehicle-data-driver: ${rows.length} rows, largest error ${worst}`);

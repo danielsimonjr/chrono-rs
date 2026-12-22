@@ -79,10 +79,20 @@ pub extern "C" fn car_driver(
         };
         let driver = if playback {
             // The simple car has no clutch: read the four columns of a
-            // driver file for an automatic transmission, sorted by time.
+            // driver file for an automatic transmission, sorted by time. Its
+            // step takes steering in [-1, 1] and pedals in [0, 1], so other
+            // values are rejected here rather than at every step.
             let Some(d) = DataDriver::parse(text, true, false) else {
                 return false;
             };
+            let in_range = |(_, u): &(f64, crate::driver::DriverInputs)| {
+                (-1.0..=1.0).contains(&u.steering)
+                    && (0.0..=1.0).contains(&u.throttle)
+                    && (0.0..=1.0).contains(&u.brake)
+            };
+            if !d.entries().iter().all(in_range) {
+                return false;
+            }
             Driver::Playback(d)
         } else {
             let Some(path) = BezierCurve::parse(text, closed) else {
