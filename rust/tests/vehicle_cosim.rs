@@ -339,8 +339,8 @@ fn substeps_are_bounded() {
 }
 
 // The terrain refuses the MESH interface, as ChVehicleCosimTerrainNode aborts
-// on it. The node must then refuse every later call: before, the step
-// exchange indexed an empty list of contact forces and panicked.
+// on it. The node must then refuse every later call, so that no step
+// exchange runs on a half-initialized node.
 #[test]
 fn a_node_that_refused_an_input_stays_aborted() {
     let mut terrain = TerrainNode::new(replay::TraceTerrain::default(), 4., 1.).unwrap();
