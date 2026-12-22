@@ -1,0 +1,176 @@
+//! Replay of the C++ RigidTire on a fixed box floor. Generator:
+//! src/tests/rust/tire-rigid.sh, which describes the rows. The variants are a
+//! cylinder and a mesh (the prism of tire-rigid-prism.obj), each with the
+//! wheel offset 0 and 0.1 m.
+//!
+//! Tolerances, declared before the comparison:
+//! - mass and inertia: 1e-12, closed form;
+//! - deepest penetration of the mesh variants: 1e-7. Same triangles and same sweep sphere; the
+//!   C++ depth is 2.8e-8 m deeper than the exact one (the tolerance of the Bullet penetration depth);
+//! - deepest penetration of the cylinder variants: 1e-4. The C++ narrow phase
+//!   (Bullet) reports one witness point of the cylinder, 4e-5 m off the exact
+//!   lowest line, where the Rust cylinder dispatcher reports the exact depth;
+//! - free fall before the first contact: 1e-12;
+//! - rest height of the dropped wheel: 1e-4. The C++ wheel jitters by 1.1e-4 m
+//!   about its rest height; the Rust wheel stays within 2e-5 m of the C++ mean.
+//!
+//! Not replayed, with the numbers in the lane report: the number and place of
+//! the contact points (C++ gives one point under the cylinder and 16 points
+//! for the 12-sided prism, Rust two rim points and six points), contacts
+//! within the collision margin, and the dynamic mesh wheel, which the Rust
+//! PSOR solver stops with a constraint failure.
+use chrono_rs::{
+    math::Vec3,
+    physics::{Body, Nsc, System},
+    wheel::{RigidTire, WheelSpec},
+};
+
+const WHEEL: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
+const CYLINDER: &str = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_RigidTire.json");
+const MESH: &str = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_RigidMeshTire.json");
+const PRISM: &str = include_str!("tire-rigid-prism.obj");
+const ROWS: &str = include_str!("tire-rigid.csv");
+
+// The C++ scene: a fixed box floor with its top at z = 0, and a spindle of mass 10
+// that carries the HMMWV wheel and the tire. The contact method is NSC.
+fn scene(variant: usize, z: f64, gravity: f64) -> System {
+    let offset = [0., 0.1][variant % 2];
+    let (tire, mesh) = if variant < 2 {
+        let (mut t, m) = RigidTire::from_json(CYLINDER, |_| None).unwrap();
+        // The C++ places the cylinder with the offset along the spindle Z axis.
+        t.compiled_quirks = true;
+        (t, m)
+    } else {
+        RigidTire::from_json(MESH, |_| Some(PRISM.to_owned())).unwrap()
+    };
+    let mut world = System::new(Vec3::new(0., 0., -gravity));
+    assert!(world.set_nsc(Some(Nsc {
+        friction: 0.75,
+        restitution: 0.05,
+        bounce_threshold: 0.15,
+        ..Nsc::default()
+    })));
+    let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(20., 20., 1.)).unwrap();
+    floor.fixed = true;
+    world.add_body(floor);
+    let spindle = world.add_body(Body::new(10., Vec3::new(0., 0., z)).unwrap());
+    let rim = WheelSpec::from_json(WHEEL).unwrap();
+    world
+        .add_rigid_wheel(spindle, rim, offset, tire, mesh)
+        .unwrap();
+    world
+}
+
+fn parse(line: &str) -> (char, usize, Vec<f64>) {
+    let mut fields = line.split(',');
+    let part = fields.next().unwrap().chars().next().unwrap();
+    let variant = fields.next().unwrap().parse().unwrap();
+    (part, variant, fields.map(|v| v.parse().unwrap()).collect())
+}
+
+#[test]
+fn mass_properties_match_cpp() {
+    let mut count = 0;
+    for line in ROWS.lines().filter(|l| l.starts_with("M,")) {
+        let (_, variant, v) = parse(line);
+        let world = scene(variant, 0.467, 9.81);
+        let body = &world.bodies()[1];
+        assert!((body.mass() - v[0]).abs() < 1e-12, "variant {variant}");
+        for (a, e) in [body.inertia.x, body.inertia.y, body.inertia.z]
+            .iter()
+            .zip(&v[1..])
+        {
+            assert!((a - e).abs() < 1e-12, "variant {variant}: {a} against {e}");
+        }
+        count += 1;
+    }
+    assert_eq!(count, 4);
+}
+
+#[test]
+fn deepest_penetration_matches_cpp() {
+    let mut worst = [0_f64; 2];
+    let mut cases = 0;
+    // The rows of one case are consecutive. Keep the signed distance of the deepest contact.
+    let mut deepest: Vec<(usize, f64, f64)> = Vec::new();
+    for line in ROWS.lines().filter(|l| l.starts_with("A,")) {
+        let (_, variant, v) = parse(line);
+        let (lift, distance) = (v[0], v[12]);
+        match deepest.last_mut() {
+            Some(last) if last.0 == variant && last.1 == lift => last.2 = last.2.min(distance),
+            _ => deepest.push((variant, lift, distance)),
+        }
+    }
+    for (variant, lift, expected) in deepest {
+        // Only penetrating cases: a contact inside the margin is not a Rust hit.
+        if lift >= 0. {
+            continue;
+        }
+        let mut world = scene(variant, 0.467 + lift, 0.);
+        let rust = world
+            .contacts()
+            .unwrap()
+            .iter()
+            .map(|h| h.contact.depth)
+            .fold(f64::MAX, f64::min);
+        let (kind, tolerance) = if variant < 2 { (0, 1e-4) } else { (1, 1e-7) };
+        // A row with no contact has the distance 0: both sides must then have no contact.
+        if expected == 0. {
+            assert!(rust == f64::MAX, "variant {variant} lift {lift}: {rust}");
+            continue;
+        }
+        let err = (rust - expected).abs();
+        worst[kind] = worst[kind].max(err);
+        assert!(
+            err < tolerance,
+            "variant {variant} lift {lift}: depth {rust} against {expected}"
+        );
+        cases += 1;
+    }
+    assert!(cases >= 4, "{cases}");
+    eprintln!(
+        "deepest penetration: cylinder {:e}, mesh {:e}",
+        worst[0], worst[1]
+    );
+}
+
+#[test]
+fn dropped_cylinder_wheel_settles_at_the_cpp_rest_height() {
+    for variant in 0..2 {
+        let mut world = scene(variant, 0.487, 9.81);
+        let mut rest = Vec::new();
+        let mut worst_fall = 0_f64;
+        let mut worst_rest = 0_f64;
+        let mut step = 0;
+        for line in ROWS.lines().filter(|l| l.starts_with("B,")) {
+            let (_, v, row) = parse(line);
+            if v != variant {
+                continue;
+            }
+            while step < row[0] as usize {
+                world.step(1e-3).unwrap();
+                step += 1;
+            }
+            let z = world.bodies()[1].position.z;
+            if step <= 50 {
+                // Free fall: no contact yet.
+                worst_fall = worst_fall.max((z - row[3]).abs());
+                assert!((z - row[3]).abs() < 1e-12, "variant {variant} step {step}");
+            }
+            if step >= 1000 {
+                rest.push((z, row[3]));
+            }
+        }
+        let expected = rest.iter().map(|r| r.1).sum::<f64>() / rest.len() as f64;
+        for (z, _) in &rest {
+            worst_rest = worst_rest.max((z - expected).abs());
+            assert!(
+                (z - expected).abs() < 1e-4,
+                "variant {variant}: rest {z} against {expected}"
+            );
+        }
+        eprintln!(
+            "variant {variant}: free fall error {worst_fall:e}, rest height {expected:.6}, largest deviation {worst_rest:e}"
+        );
+    }
+}
