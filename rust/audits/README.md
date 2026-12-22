@@ -178,7 +178,15 @@ test evidence can still have an implementation.
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4567 | 1158 | 1222 | 1164 |
+| [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 2 | 2 | 2 |
+| [ChPac89Tire.h](ChPac89Tire.h.tsv) | 18 | 1 | 1 | 1 |
+| [ChRigidTire.h](ChRigidTire.h.tsv) | 17 | 5 | 5 | 5 |
+| [ChTMsimpleTire.h](ChTMsimpleTire.h.tsv) | 20 | 1 | 1 | 1 |
+| [Pac02Tire.h](Pac02Tire.h.tsv) | 7 | 2 | 2 | 2 |
+| [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
+| [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
+| [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
+| **All reviewed declarations** | 4686 | 1175 | 1239 | 1181 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
