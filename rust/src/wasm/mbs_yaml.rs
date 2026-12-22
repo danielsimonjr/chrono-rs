@@ -295,3 +295,74 @@ fn motion_state(spatial: bool) -> usize {
         })
     })
 }
+
+/// Read one multibody YAML document into the typed description and list it as rows.
+///
+/// INPUT holds `kind NUL reference NUL label NUL text`, followed by `NUL name NUL text`
+/// for every file that the document names. `kind` is `wrapper`, `model` or `solver`.
+/// A name in the catalog is a file that exists. On return INPUT holds `ok` or `error`
+/// on its first line, then one `path,value` row per line, then `!note,text` and
+/// `!ignored,path` lines. The result is the byte length of INPUT, or 0 for bad input.
+fn describe() -> Option<String> {
+    use crate::mbs_yaml::description::MbsDescription;
+    use crate::mbs_yaml::vehicle::{VehicleDescription, WheelRigDescription};
+    INPUT.with_borrow(|input| {
+        if input.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        let mut fields = std::str::from_utf8(input).ok()?.split('\0');
+        let (kind, reference, label, text) = (
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+        );
+        let parts = read_parts(fields)?;
+        let read = |name: &str| parts.get(name).map(|text| (*text).to_owned());
+        let exists = |name: &str| parts.contains_key(name);
+        // Rows, then the notes and the unread keys of the description.
+        let result = match kind {
+            "wrapper" => MbsDescription::load(text, &read, reference, &exists)
+                .map(|d| (d.rows(), d.notes, d.ignored)),
+            "model" => {
+                let mut d = MbsDescription::default();
+                d.read_model(label, text, reference, &exists)
+                    .map(|()| (d.rows(), d.notes, d.ignored))
+            }
+            "solver" => {
+                let mut d = MbsDescription::default();
+                d.read_solver(label, text)
+                    .map(|()| (d.rows(), d.notes, d.ignored))
+            }
+            "vehicle" => VehicleDescription::load(text, &read, reference, &exists)
+                .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
+            "wheelrig" => WheelRigDescription::load(text, &read, reference, &exists)
+                .map(|d| (d.rows(), d.mbs.notes, d.mbs.ignored)),
+            _ => return None,
+        };
+        Some(match result {
+            Ok((rows, notes, ignored)) => {
+                let mut out = String::from("ok\n");
+                for (path, value) in rows.0 {
+                    out.push_str(&format!("{path},{value}\n"));
+                }
+                for note in &notes {
+                    out.push_str(&format!("!note,{note}\n"));
+                }
+                for path in &ignored {
+                    out.push_str(&format!("!ignored,{path}\n"));
+                }
+                out
+            }
+            Err(e) => format!("error\n{e}\n"),
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn parse_mbs_description() -> usize {
+    let Some(text) = describe() else { return 0 };
+    let size = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    size
+}

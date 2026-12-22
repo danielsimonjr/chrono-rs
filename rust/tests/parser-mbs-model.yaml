@@ -1,0 +1,541 @@
+# Synthetic model: every entry type of ChParserMbsYAML, each force law, each function type.
+chrono-version: 11.0
+
+model:
+  name: All entries of the model
+  angle_degrees: true
+
+  data_path:
+    type: RELATIVE
+    root: "../.."
+
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+      visualization:
+        shapes:
+          - type: BOX
+            dimensions: [2, 1, 0.1]
+            location: [0, 0, -0.05]
+            orientation: [0, 0, 0]
+            color: [0.5, 0.5, 0.25]
+
+    - name: body_a
+      location: [1, 2, 3]
+      orientation: [10, 20, 30]
+      initial_linear_velocity: [0.1, -0.2, 0.3]
+      initial_angular_velocity: [1, 2, 3]
+      mass: 12.5
+      com:
+        location: [0.1, 0.2, 0.3]
+        orientation: [0.5, -0.5, 0.5, 0.5]
+      inertia:
+        moments: [1.5, 2.5, 3.5]
+        products: [0.01, 0.02, 0.03]
+      contact:
+        materials:
+          - name: soft
+            coefficient_of_friction: 0.3
+            coefficient_of_restitution: 0.1
+          - name: hard
+            coefficient_of_friction: 0.7
+            physical_properties:
+              Young_modulus: 1e8
+              Poisson_ratio: 0.25
+            coefficients:
+              normal_stiffness: 1e6
+              normal_damping: 100
+              tangential_stiffness: 2e6
+              tangential_damping: 50
+        shapes:
+          - type: SPHERE
+            material: soft
+            location: [0, 0, 0.1]
+            radius: 0.2
+          - type: BOX
+            material: hard
+            location: [0.1, 0, 0]
+            orientation: [15, 0, -45]
+            dimensions: [0.4, 0.3, 0.2]
+          - type: CYLINDER
+            material: soft
+            location: [0, 0.1, 0]
+            axis: [1, 1, 0]
+            radius: 0.05
+            length: 0.6
+          - type: TORUS
+            material: soft
+      visualization:
+        shapes:
+          - type: SPHERE
+            location: [0, 0, 0]
+            radius: 0.25
+            color: [1, 0, 0]
+          - type: BOX
+            location: [0, 0, 0]
+            orientation: [0, 90, 0]
+            dimensions: [0.1, 0.2, 0.3]
+          - type: CYLINDER
+            location: [0, 0, 0.5]
+            axis: [0, 0, 1]
+            radius: 0.1
+            length: 1
+            color: [0, 1, 0.5]
+
+    - name: body_b
+      location: [-1, 0.5, 0]
+      orientation: [0.9238795325112867, 0, 0.3826834323650898, 0]
+      mass: 3
+      inertia:
+        moments: [0.1, 0.2, 0.3]
+
+    - name: body_c
+      location: [0, 0, 1]
+      mass: 1
+      inertia:
+        moments: [1, 1, 1]
+
+    - name: body_a
+      location: [9, 9, 9]
+      mass: 99
+      inertia:
+        moments: [9, 9, 9]
+
+  joints:
+    - name: j_lock
+      type: lock
+      body1: ground
+      body2: body_a
+      location: [0, 0, 0]
+    - name: j_sph
+      type: SPHERICAL
+      body1: ground
+      body2: body_b
+      location: [-1, 0, 0]
+    - name: j_rev
+      type: REVOLUTE
+      body1: body_a
+      body2: body_b
+      location: [0, 1, 0]
+      axis: [0, 1, 1]
+    - name: j_pri
+      type: PRISMATIC
+      body1: body_a
+      body2: body_c
+      location: [0, 0, 1]
+      axis: [1, 0, 0]
+    - name: j_cyl
+      type: CYLINDRICAL
+      body1: body_b
+      body2: body_c
+      location: [0, 0, 0]
+      axis: [0, 0, -2]
+    - name: j_uni
+      type: UNIVERSAL
+      body1: body_b
+      body2: body_c
+      location: [1, 1, 1]
+      axis1: [1, 0, 0]
+      axis2: [0.2, 1, 0]
+    - name: j_line
+      type: POINT_LINE
+      body1: ground
+      body2: body_c
+      location: [0, 1, 1]
+      axis: [0, 0, 1]
+    - name: j_plane
+      type: POINT_PLANE
+      body1: ground
+      body2: body_c
+      location: [0, 2, 2]
+    - name: j_unknown
+      type: HELIX
+      body1: ground
+      body2: body_c
+      location: [0, 3, 3]
+    - name: bush_full
+      type: REVOLUTE
+      body1: ground
+      body2: body_c
+      location: [0, 0, 0]
+      axis: [0, 1, 0]
+      bushing_data:
+        stiffness_linear: 1e5
+        damping_linear: 1e3
+        stiffness_rotational: 2e5
+        damping_rotational: 2e3
+        DOF:
+          stiffness_linear: 10
+          damping_linear: 20
+          stiffness_rotational: 30
+          damping_rotational: 40
+    - name: bush_plain
+      type: SPHERICAL
+      body1: ground
+      body2: body_c
+      location: [0, 0, 0]
+      bushing_data:
+        stiffness_linear: 1
+        damping_linear: 2
+        stiffness_rotational: 3
+        damping_rotational: 4
+
+  constraints:
+    - name: dist
+      type: Distance
+      body1: ground
+      body2: body_a
+      point1: [0, 0, 2]
+      point2: [1, 2, 3]
+    - name: rev_sph
+      type: REVOLUTE-SPHERICAL
+      body1: ground
+      body2: body_a
+    - name: other
+      type: WELD
+      body1: ground
+      body2: body_a
+
+  tsdas:
+    - name: t_spring
+      body1: ground
+      body2: body_a
+      point1: [0, 0, 0]
+      point2: [1, 2, 3]
+      free_length: 2.5
+      spring_coefficient: 1000
+      preload: 5
+      minimum_length: 1
+      maximum_length: 4
+    - name: t_nl_spring
+      body1: ground
+      body2: body_a
+      point1: [0, 0, 0]
+      point2: [1, 2, 3]
+      free_length: 2
+      spring_curve_data: [[0.5, 30], [-0.5, -30], [0, 0]]
+      preload: -2
+      minimum_length: 0.5
+      maximum_length: 3.5
+    - name: t_damper
+      body1: ground
+      body2: body_b
+      point1: [0, 0, 0]
+      point2: [0, 0, 0]
+      damping_coefficient: 77
+    - name: t_degressive
+      body1: ground
+      body2: body_b
+      point1: [0, 0, 0]
+      point2: [0, 0, 0]
+      damping_coefficient: 500
+      degressivity_compression: 0.4
+      degressivity_expansion: 0.6
+    - name: t_nl_damper
+      body1: ground
+      body2: body_b
+      point1: [0, 0, 0]
+      point2: [0, 0, 0]
+      damping_curve_data: [[-1, -10], [0, 0], [1, 12]]
+    - name: t_spring_damper
+      body1: body_a
+      body2: body_b
+      point1: [0, 0, 0]
+      point2: [0, 0, 0]
+      free_length: 1.25
+      spring_coefficient: 250
+      damping_coefficient: 25
+      preload: 3
+      visualization:
+        type: spring
+        radius: 0.1
+        resolution: 30
+        turns: 8
+    - name: t_nl_spring_damper
+      body1: body_a
+      body2: body_c
+      point1: [0, 0, 0]
+      point2: [0, 0, 0]
+      free_length: 0.75
+      spring_curve_data: [[-1, -5], [1, 5]]
+      damping_curve_data: [[-2, -8], [2, 8]]
+      preload: 1
+      visualization:
+        type: SEGMENT
+    - name: t_map
+      body1: body_b
+      body2: body_c
+      point1: [0, 0, 0]
+      point2: [0, 0, 0]
+      free_length: 1
+      deformation: [-0.1, 0, 0.1]
+      map_data: [[-1, -3, 0, 3], [0, -2, 0, 2], [1, -1, 0, 1]]
+      preload: 0.5
+      minimum_length: 0.8
+      maximum_length: 1.2
+    - name: t_none
+      body1: body_b
+      body2: body_c
+      point1: [0, 0, 0]
+      point2: [0, 0, 0]
+      free_length: 4
+
+  rsdas:
+    - name: r_spring
+      body1: ground
+      body2: body_a
+      axis: [0, 0, 3]
+      location: [1, 1, 1]
+      free_angle: 30
+      spring_coefficient: 400
+      preload: 2
+    - name: r_nl_spring
+      body1: ground
+      body2: body_a
+      axis: [1, 0, 0]
+      free_angle: 10
+      spring_curve_data: [[0.2, 4], [-0.2, -4]]
+      preload: 1
+    - name: r_damper
+      body1: ground
+      body2: body_a
+      axis: [0, 1, 0]
+      damping_coefficient: 12
+    - name: r_nl_damper
+      body1: ground
+      body2: body_a
+      axis: [0, 1, 0]
+      damping_curve_data: [[-1, -2], [1, 2]]
+    - name: r_spring_damper
+      body1: ground
+      body2: body_a
+      axis: [0, 0, 1]
+      free_angle: -45
+      spring_coefficient: 10
+      damping_coefficient: 1
+      preload: 0.25
+    - name: r_nl_spring_damper
+      body1: ground
+      body2: body_a
+      axis: [0, 0, 1]
+      free_angle: 5
+      spring_curve_data: [[-1, -1], [1, 1]]
+      damping_curve_data: [[-3, -9], [3, 9]]
+    - name: r_none
+      body1: ground
+      body2: body_a
+      axis: [0, 0, 0]
+
+  body_loads:
+    - name: force_local
+      type: FORCE
+      body: body_a
+      load: [10, 0, -20]
+      local_load: false
+      point: [0.5, 0, 0]
+      local_point: true
+      modulation_function:
+        type: SINE
+        amplitude: 2
+        frequency: 3
+        phase: 90
+        shift: 0.5
+    - name: force_default
+      type: force
+      body: body_b
+      point: [0, 0, 0]
+      local_point: false
+    - name: torque_data
+      type: TORQUE
+      body: body_a
+      load: [0, 1, 0]
+      modulation_function:
+        type: DATA
+        data: [[1, 3], [0, 0], [2, 1]]
+        repeat:
+          start: 0
+          width: 3
+          shift: 0.5
+
+  load_controllers:
+    - name: ctrl_force
+      type: FORCE
+      body: body_a
+      local_load: false
+      point: [0, 0.5, 0]
+      local_point: false
+    - name: ctrl_torque
+      type: TORQUE
+      body: body_b
+
+  motors:
+    - name: m_rot_speed
+      type: ROTATION
+      body1: ground
+      body2: body_a
+      location: [0, 0, 0]
+      axis: [0, 0, 1]
+      actuation_type: SPEED
+      actuation_function:
+        type: DATA
+        data: [[0, 0], [1, 2], [2, 0]]
+        repeat:
+          start: 0
+          width: 2
+          shift: 0
+    - name: m_rot_pos
+      type: ROTATION
+      body1: ground
+      body2: body_b
+      location: [0, 0, 0]
+      axis: [0, 1, 0]
+      spindle: CYLINDRICAL
+      actuation_type: POSITION
+      actuation_function:
+        type: SINE
+        amplitude: 0.5
+        frequency: 2
+        phase: 45
+    - name: m_rot_force
+      type: ROTATION
+      body1: ground
+      body2: body_c
+      location: [0, 0, 0]
+      axis: [1, 0, 0]
+      spindle: FREE
+      actuation_type: FORCE
+      actuation_function:
+        type: CONSTANT
+        value: 4
+    - name: m_lin_pos
+      type: LINEAR
+      body1: ground
+      body2: body_a
+      location: [0, 0, 0]
+      axis: [1, 0, 0]
+      guide: FREE
+      actuation_type: POSITION
+      actuation_function:
+        type: POLYNOMIAL
+        coefficients: [1, 2, 3]
+    - name: m_lin_speed
+      type: LINEAR
+      body1: ground
+      body2: body_b
+      location: [0, 0, 0]
+      axis: [0, 1, 0]
+      guide: SPHERICAL
+      actuation_type: SPEED
+      actuation_function:
+        type: RAMP
+        slope: 0.5
+        intercept: 2
+    - name: m_lin_force
+      type: LINEAR
+      body1: ground
+      body2: body_c
+      location: [0, 0, 0]
+      axis: [0, 0, 1]
+      actuation_type: FORCE
+      actuation_function:
+        type: CONTROLLER
+        repeat:
+          start: 0
+          width: 1
+          shift: 0
+    - name: m_none
+      type: ROTATION
+      body1: ground
+      body2: body_c
+      location: [0, 0, 0]
+      axis: [0, 0, 1]
+      actuation_type: TORQUE
+      actuation_function:
+        type: RAMP
+        slope: 1
+
+  FEA:
+    beam_sections:
+      - name: thin
+        type: ANCF_CABLE
+        diameter: 0.01
+        Young_modulus: 1e8
+        density: 1000
+        Rayleigh_damping: 0.001
+      - name: thick
+        type: ANCF_CABLE
+        diameter: 0.0173
+        Young_modulus: 2.5e9
+        density: 7800
+        Rayleigh_damping: 0
+
+    materials:
+      - name: hexa
+        type: HEXA_ANCF
+
+    beams:
+      - name: cable1
+        type: ANCF_CABLE
+        num_elements: 6
+        start_point: [0, 0, 0]
+        end_point: [0.6, 0, 0]
+        section: thin
+        output_nodes: all
+        visualization:
+          data:
+            type: node_speed_norm
+            range: [0.0, 2.5]
+            colormap: copper
+            smooth_faces: false
+            wireframe: true
+          glyphs:
+            type: NODE_VECT_SPEED
+            size: 0.01
+            color: [0.25, 0.5, 0.75]
+      - name: cable2
+        type: IGA
+        num_elements: 4
+        start_point: [0, 1, 0]
+        end_point: [0, 1, 0.8]
+        section: thick
+        output_nodes: [1, 3, 5]
+        visualization:
+          data:
+            type: NODE_DISP_X
+            colormap: nonexistent
+      - name: cable3
+        type: TIMOSHENKO
+        num_elements: 2
+        start_point: [0, 2, 0]
+        end_point: [1, 2, 0]
+        section: thin
+      - name: cable4
+        type: ANCF_3243
+        num_elements: 3
+        start_point: [0, 3, 0]
+        end_point: [1, 3, 0]
+        material: hexa
+
+    constraints:
+      - name: c_frame
+        type: NODE_FRAME
+        node:
+          mesh: cable1
+          index: 1
+        body: ground
+      - name: c_slope
+        type: NODESLOPE_FRAME
+        node:
+          mesh: cable1
+          index: 7
+        body: body_a
+        body_direction: [0, 1, 0]
+      - name: c_node
+        type: NODE_NODE
+        node1:
+          mesh: cable1
+          index: 4
+        node2:
+          mesh: cable2
+          index: 2

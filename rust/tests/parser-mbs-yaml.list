@@ -1,0 +1,11 @@
+wrapper parser-mbs-sim.yaml
+model parser-mbs-model.yaml
+solver parser-mbs-solver.yaml
+solver parser-mbs-solver-direct.yaml
+solver parser-mbs-solver-pardiso.yaml
+solver parser-mbs-solver-gmres.yaml
+solver parser-mbs-solver-bad.yaml
+model parser-mbs-model-bad.yaml
+model parser-mbs-model-duplicate-point.yaml
+vehicle parser-vehicle-sim.yaml
+wheelrig parser-rig-sim.yaml

@@ -1,0 +1,16 @@
+chrono-version: 11.0
+model:
+  name: Marder_copy
+  angle_degrees: false
+  data_path:
+    type: ABSOLUTE
+  vehicle_json: "data/vehicle/Marder/vehicle/marder_sp_joints_shafts.json"
+  engine_json: "data/vehicle/Marder/powertrain/Marder_EngineSimple.json"
+  transmission_json: "data/vehicle/Marder/powertrain/Marder_AutomaticTransmissionSimpleMap.json"
+terrain_json: "data/vehicle/terrain/RigidPlane.json"
+initial_position: [1, 2, 0.9]
+initial_yaw: 90
+chase_camera:
+  chassis_point: [0, 0, 1]
+  chase_distance: 12.5
+  chase_height: 1.5

@@ -1,0 +1,13 @@
+chrono-version: 11.0
+contact_method: SMC
+integrator:
+  type: EULER_IMPLICIT
+  time_step: 0.01
+  rel_tolerance: 1e-3
+  max_iterations: 7.0
+  use_stepsize_control: true
+solver:
+  type: SPARSE_LU
+  lock_sparsity_pattern: true
+  use_sparsity_pattern_learner: false
+  max_iterations: 5

@@ -92,6 +92,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono message row");
             continue;
         }
+        if (name === "parser-mbs-yaml") {
+            const [file, path, ...value] = fields;
+            assert.ok(/^(data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+\.yaml$/.test(file) &&
+                (path === "error" ? value.join(",") === "1" : /^[A-Za-z0-9_.\[\]-]+$/.test(path)),
+                "Invalid description row");
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),
@@ -291,6 +298,8 @@ for (const path of [
     "src/chrono/particlefactory/ChParticleRemover.h",
     "src/chrono/timestepper/ChTimestepperImplicit.h",
     "src/chrono_parsers/yaml/ChParserMbsYAML.h",
+    "src/chrono_parsers/yaml/ChParserVehicleYAML.h",
+    "src/chrono_parsers/yaml/ChParserWheelRigYAML.h",
     "src/chrono_postprocess/ChBlender.h",
     "src/chrono/utils/ChProfiler.h",
     "src/chrono_swig/interface/core/ChSystem.i",
