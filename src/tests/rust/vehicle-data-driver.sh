@@ -6,7 +6,7 @@
 #   case, 2, entry count
 # Cases 0-8 read the texts below through the file constructor, with an
 # automatic (odd case) or a manual (even case) transmission attached to a
-# HMMWV vehicle; case 9 uses the entry constructor with sorted = false.
+# HMMWV vehicle; case 13 uses the entry constructor with sorted = false.
 # The texts must stay identical to TEXTS in rust/tests/vehicle_data_driver.rs.
 set -euo pipefail
 build=$(realpath "${1:?Provide shared Chrono build directory}")
@@ -62,6 +62,16 @@ static const char* TEXTS[] = {
     "0 0 0 0\n1 0.2 0.4 0\n1 0.6 0.8 0.2\n2 1 1 1\n",
     // 8 manual: an exponent without digits stops the read.
     "0 0 0 0 0\n1 0 1 0 1\n2 0 1e 0 0\n3 0 0 0 0\n",
+    // 9 automatic: "inf" is not a number for std::istream, so the read stops.
+    "0 0 0 0\n1 inf 0 0\n2 0 0 0\n",
+    // 10 manual: a hexadecimal value reads as 0, then "x1" stops the read.
+    "0 0 0 0 0\n1 0x1 0 0 0\n",
+    // 11 automatic: signs before a point, a point before an exponent, an
+    // underflow to zero, vertical tab and form feed as blanks.
+    "+.5 -.5e1 1.e-1 1e-400\n\v1\f 2 3 4\n",
+    // 12 manual: unsorted times, kept in file order (sorted = true) and
+    // searched with std::lower_bound.
+    "0 0 0 0 0\n2 1 1 1 1\n1 0.5 0.5 0.5 0.5\n3 1 0 0 0\n",
 };
 
 static void Entries(int c, const std::vector<ChDataDriver::Entry>& data) {
@@ -99,7 +109,7 @@ int main(int argc, char** argv) {
         engine, chrono_types::make_shared<ManualTransmissionShafts>(
                     GetVehicleDataFile("sedan/powertrain/Sedan_ManualTransmissionShafts.json")));
     std::cout.clear();
-    for (int c = 0; c < 9; ++c) {
+    for (int c = 0; c < 13; ++c) {
         static_cast<Access&>(vehicle).Set(c % 2 ? automatic : manual);
         const std::string file = dir + "/case" + std::to_string(c) + ".txt";
         std::ofstream(file, std::ios::binary) << TEXTS[c];
@@ -114,8 +124,8 @@ int main(int argc, char** argv) {
     std::vector<ChDataDriver::Entry> entries{
         {2, 0.5, 0.5, 0, 0}, {0, 0, 0, 1, 1}, {1, -0.5, 1, 0, 0}, {1, 0.25, 0.75, 0.25, 0.5}, {3, 1, 0, 0, 0.25}};
     ChDataDriver sorted(vehicle, entries, false);
-    Entries(9, sorted.m_data);
-    Samples(9, sorted);
+    Entries(13, sorted.m_data);
+    Samples(13, sorted);
 }
 CPP
 mkdir -p "$out/chrono_vehicle"

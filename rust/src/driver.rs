@@ -86,7 +86,15 @@ impl DataDriver {
     /// given order of entries with equal times, which form a step. Rejects
     /// an empty set (C++ Synchronize then reads past the end) and
     /// non-finite values and more than [MAX_DATA_ENTRIES] entries.
-    pub fn new(mut samples: Vec<(f64, DriverInputs)>) -> Option<Self> {
+    pub fn new(samples: Vec<(f64, DriverInputs)>) -> Option<Self> {
+        Self::from_entries(samples, false)
+    }
+
+    /// The entry constructor. With `sorted` the entries keep their order, as
+    /// in Chrono, even when the times are not sorted: ChDataDriver documents
+    /// that unsorted times need `sorted = false`, and [DataDriver::sample]
+    /// then searches the entries as `std::lower_bound` does.
+    pub fn from_entries(mut samples: Vec<(f64, DriverInputs)>, sorted: bool) -> Option<Self> {
         let finite = |(t, u): &(f64, DriverInputs)| {
             [*t, u.steering, u.throttle, u.brake, u.clutch]
                 .iter()
@@ -95,7 +103,9 @@ impl DataDriver {
         if samples.is_empty() || samples.len() > MAX_DATA_ENTRIES || !samples.iter().all(finite) {
             return None;
         }
-        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if !sorted {
+            samples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         Some(Self { samples })
     }
 
@@ -103,10 +113,11 @@ impl DataDriver {
     /// braking, and a clutch value unless the transmission is `automatic`;
     /// text after these values is ignored. Empty lines are skipped. The first
     /// line that does not hold these numbers ends the read, and the entries
-    /// before it are kept, as in Chrono. Entries are then sorted by time
-    /// (stable). Returns `None` when no entry was read, and stops with `None`
+    /// before it are kept, as in Chrono. Without `sorted` the entries are
+    /// then sorted by time (stable); with `sorted`, the default of the C++
+    /// constructor, they keep the file order. Returns `None` when no entry was read, and stops with `None`
     /// at an entry past [MAX_DATA_ENTRIES].
-    pub fn parse(text: &str, automatic: bool) -> Option<Self> {
+    pub fn parse(text: &str, automatic: bool, sorted: bool) -> Option<Self> {
         let mut samples = Vec::new();
         // std::getline splits at '\n' only, so a '\r' stays in the line.
         for line in text.split_terminator('\n').filter(|line| !line.is_empty()) {
@@ -138,7 +149,7 @@ impl DataDriver {
                 },
             ));
         }
-        Self::new(samples)
+        Self::from_entries(samples, sorted)
     }
 
     /// The recorded entries in time order.
@@ -160,11 +171,24 @@ impl DataDriver {
         if time >= last.0 {
             return Some(last.1);
         }
-        let i = self.samples.partition_point(|&(t, _)| t < time);
-        let (t0, a) = self.samples[i - 1];
-        let (t1, b) = self.samples[i];
+        // std::lower_bound step by step, so that entries kept unsorted give
+        // the C++ index. The end checks above keep `i` in 1..len - 1.
+        let (mut i, mut len) = (0, self.samples.len());
+        while len > 0 {
+            let half = len / 2;
+            if self.samples[i + half].0 < time {
+                i += half + 1;
+                len -= half + 1;
+            } else {
+                len = half;
+            }
+        }
+        let (t0, a) = *self.samples.get(i.checked_sub(1)?)?;
+        let (t1, b) = *self.samples.get(i)?;
         let fraction = (time - t0) / (t1 - t0);
         let lerp = |x: f64, y: f64| x + fraction * (y - x);
+        // The search ends past an entry earlier than `time` and on one that
+        // is not, so `t1 > t0` even for unsorted entries.
         Some(DriverInputs {
             steering: lerp(a.steering, b.steering),
             throttle: lerp(a.throttle, b.throttle),
@@ -513,6 +537,7 @@ mod tests {
         let data = DataDriver::parse(
             include_str!("../../data/vehicle/generic/driver/Sample_Maneuver.txt"),
             false,
+            true,
         )
         .unwrap();
         assert_eq!(data.sample(-1.).unwrap(), DriverInputs::default());
@@ -530,7 +555,7 @@ mod tests {
     #[test]
     fn unsorted_times_and_the_clutch_column() {
         // An automatic transmission reads four columns and ignores the rest.
-        let data = DataDriver::parse("2 1 0 1 1\n\n0 -1 1 0", true).unwrap();
+        let data = DataDriver::parse("2 1 0 1 1\n\n0 -1 1 0", true, false).unwrap();
         assert_eq!(
             data.sample(1.).unwrap(),
             DriverInputs {
@@ -542,15 +567,15 @@ mod tests {
         );
         // A manual transmission needs the fifth column: the short line ends the read.
         assert_eq!(
-            DataDriver::parse("2 1 0 1 1\n\n0 -1 1 0", false)
+            DataDriver::parse("2 1 0 1 1\n\n0 -1 1 0", false, false)
                 .unwrap()
                 .entries()
                 .len(),
             1
         );
-        assert!(DataDriver::parse("0 0 0 0\n0 1 1 0\n0 0 1 1", false).is_none());
-        assert!(DataDriver::parse("0 0 NaN 1", true).is_none());
-        assert!(DataDriver::parse("", true).is_none());
+        assert!(DataDriver::parse("0 0 0 0\n0 1 1 0\n0 0 1 1", false, false).is_none());
+        assert!(DataDriver::parse("0 0 NaN 1", true, false).is_none());
+        assert!(DataDriver::parse("", true, false).is_none());
         assert!(DataDriver::new(vec![(
             0.,
             DriverInputs {
@@ -582,7 +607,8 @@ mod tests {
     fn repeated_times_are_steps_as_in_cpp() {
         // ChDataDriver (sorted) on these rows, read after Synchronize(t):
         // steering, throttle and braking.
-        let data = DataDriver::parse("0 0 0.1 0\n1 0 0.3 0\n1 0.5 1 0\n2 0 0 0.7", true).unwrap();
+        let data =
+            DataDriver::parse("0 0 0.1 0\n1 0 0.3 0\n1 0.5 1 0\n2 0 0 0.7", true, false).unwrap();
         for (t, expected) in [
             (-1., [0., 0.1, 0.]),
             (0., [0., 0.1, 0.]),

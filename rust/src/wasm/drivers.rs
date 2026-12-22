@@ -141,11 +141,11 @@ pub extern "C" fn adaptive_speed_advance(
 }
 
 /// Make a ChDataDriver from the text in INPUT (`entries` false) or from the
-/// rows of time, steering, throttle, braking and clutch in DATA. Returns the
-/// entry count, or 0 with the previous driver kept. At most
-/// [MAX_DATA_ENTRIES] entries.
+/// rows of time, steering, throttle, braking and clutch in DATA. `sorted`
+/// keeps the given order, as the C++ default does. Returns the entry count,
+/// or 0 with the previous driver kept. At most [MAX_DATA_ENTRIES] entries.
 #[no_mangle]
-pub extern "C" fn data_driver_init(entries: bool, automatic: bool) -> usize {
+pub extern "C" fn data_driver_init(entries: bool, automatic: bool, sorted: bool) -> usize {
     let driver = if entries {
         DATA.with_borrow(|v| {
             let (rows, rest) = v.as_chunks::<5>();
@@ -163,10 +163,12 @@ pub extern "C" fn data_driver_init(entries: bool, automatic: bool) -> usize {
                     };
                     (time, inputs)
                 });
-            DataDriver::new(rows.collect())
+            DataDriver::from_entries(rows.collect(), sorted)
         })
     } else {
-        INPUT.with_borrow(|bytes| DataDriver::parse(std::str::from_utf8(bytes).ok()?, automatic))
+        INPUT.with_borrow(|bytes| {
+            DataDriver::parse(std::str::from_utf8(bytes).ok()?, automatic, sorted)
+        })
     };
     let Some(driver) = driver else { return 0 };
     let n = driver.entries().len();

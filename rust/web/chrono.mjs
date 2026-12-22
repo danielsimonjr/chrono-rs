@@ -19072,19 +19072,19 @@ function drivingResult(d) {
 }
 
 // ChDataDriver from the text of a driver file, or from rows of [time,
-// steering, throttle, braking, clutch] (the entry constructor with sorted =
-// false). The file has four columns with an `automatic` transmission and five
-// otherwise; the first bad line ends the read and the rows before it are kept.
+// steering, throttle, braking, clutch]. With `sorted` (the C++ default) the
+// entries keep their order; otherwise they are sorted by time (stable). The
+// file has four columns with an `automatic` transmission and five otherwise; the first bad line ends the read and the rows before it are kept.
 // At most 2^18 entries and 16 Mi characters of text. Values pass through
 // unclamped. `synchronize(time)` interpolates linearly and
 // holds the end rows.
-export async function createDataDriver(source, data, { automatic = false } = {}) {
-    check(typeof automatic === "boolean");
+export async function createDataDriver(source, data, { automatic = false, sorted = true } = {}) {
+    check(typeof automatic === "boolean" && typeof sorted === "boolean");
     let wasm, n;
     if (typeof data === "string") {
         check(data.length > 0 && data.length <= 16 * 1024 * 1024);
         wasm = await geometryInput(source, data);
-        n = wasm.data_driver_init(false, automatic);
+        n = wasm.data_driver_init(false, automatic, sorted);
     } else {
         check(Array.isArray(data) && data.length > 0 && data.length <= 2 ** 18);
         const values = new Float64Array(data.length * 5);
@@ -19094,7 +19094,7 @@ export async function createDataDriver(source, data, { automatic = false } = {})
         });
         wasm = await instantiate(source);
         writeVectors(wasm, wasm.mesh_values, values);
-        n = wasm.data_driver_init(true, automatic);
+        n = wasm.data_driver_init(true, automatic, sorted);
     }
     check(n > 0);
     return {
