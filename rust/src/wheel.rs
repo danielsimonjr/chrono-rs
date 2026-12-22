@@ -425,7 +425,6 @@ impl System {
         }
     }
 
-    // A Pac02 tire records the side of its wheel and the gravity of the system.
     /// Mount a RigidTire on the spindle: its mass and inertia are added, and
     /// its cylinder, or the contact `mesh` when given, becomes the collision
     /// shape of the spindle with the tire material. The rigid solvers then
@@ -454,6 +453,7 @@ impl System {
         }
     }
 
+    // A Pac02 tire records the side of its wheel and the gravity of the system.
     fn mounted_handling(&self, tire: impl Into<HandlingModel>, side: Side) -> Option<Tire> {
         let model = match tire.into() {
             HandlingModel::Pac02(t) => HandlingModel::from(t.mounted(side, self.gravity.norm())),
