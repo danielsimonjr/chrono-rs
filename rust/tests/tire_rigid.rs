@@ -14,11 +14,14 @@
 //! - rest height of the dropped wheel: 1e-4. The C++ wheel jitters by 1.1e-4 m
 //!   about its rest height; the Rust wheel stays within 2e-5 m of the C++ mean.
 //!
-//! Not replayed, with the numbers in the lane report: the number and place of
-//! the contact points (C++ gives one point under the cylinder and 16 points
-//! for the 12-sided prism, Rust two rim points and six points), contacts
-//! within the collision margin, and the dynamic mesh wheel, which the Rust
-//! PSOR solver stops with a constraint failure.
+//! Not replayed here: the number and place of the contact points (C++ gives
+//! one point under the cylinder and 16 points for the 12-sided prism, the
+//! default analytic contact mode of Rust two rim points and six points) and
+//! the contacts within the collision margin. Both follow from the contact
+//! mode: with the scalar mode, a coupled solver, the envelope 0.03 m and the
+//! margin 0.01 m the Rust contacts equal the C++ contacts (cylinder_floor.rs).
+//! The dropped mesh wheel settles at 0.474899 m with the default solver and at
+//! 0.474900 m with the Chrono PSOR solver, where the C++ wheel rests at 0.474900 m.
 use chrono_rs::{
     math::Vec3,
     physics::{Body, Nsc, System},
