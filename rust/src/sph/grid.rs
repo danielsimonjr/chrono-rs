@@ -159,13 +159,13 @@ impl Grid {
     }
 }
 
-/// Most markers of one neighbor search, and most cells of its grid: the cell
-/// arrays and the lists stay well below the memory of a 32-bit Wasm module.
+/// Most markers of one neighbor search. With [MAX_SEARCH_CELLS] and
+/// [MAX_SEARCH_PAIRS], one search holds at most about 76 MiB besides its input.
 pub const MAX_SEARCH_MARKERS: usize = 1 << 20;
 /// Most grid cells of one neighbor search.
-pub const MAX_SEARCH_CELLS: usize = 1 << 22;
+pub const MAX_SEARCH_CELLS: usize = 1 << 21;
 /// Most neighbor-list entries of one neighbor search.
-pub const MAX_SEARCH_PAIRS: usize = 1 << 24;
+pub const MAX_SEARCH_PAIRS: usize = 1 << 22;
 /// Most candidate distance tests of one neighbor search.
 pub const MAX_SEARCH_TESTS: usize = 1 << 28;
 
@@ -243,7 +243,8 @@ pub fn neighbor_search(
     neighbor_search_within(p, position, fluid, active, MAX_SEARCH_PAIRS)
 }
 
-/// [neighbor_search] with at most `max_pairs` list entries.
+/// [neighbor_search] with at most `max_pairs` list entries (at most
+/// [MAX_SEARCH_PAIRS]), the markers themselves included.
 pub fn neighbor_search_within(
     p: &SearchParams,
     position: &[Vec3],
@@ -321,8 +322,14 @@ pub fn neighbor_search_within(
     let mut start = Vec::with_capacity(n + 1);
     let mut list = Vec::new();
     let mut tests = 0usize;
+    // Every entry, the marker itself included, counts against the limit, so
+    // the list never grows past it.
+    let limit = max_pairs.min(MAX_SEARCH_PAIRS);
     for (index, &a) in sorted.iter().enumerate() {
         start.push(list.len() as u32);
+        if list.len() >= limit {
+            return Err(SearchError::InvalidInput);
+        }
         list.push(index as u32);
         let mut counted = false;
         let cell = g.position(a).ok_or(SearchError::InvalidInput)?;
@@ -350,7 +357,7 @@ pub fn neighbor_search_within(
                         let (d, _) =
                             periodic_distance(a, sorted[j as usize], periods, min_distance);
                         if d.x * d.x + d.y * d.y + d.z * d.z < squared {
-                            if list.len() >= max_pairs.min(MAX_SEARCH_PAIRS) {
+                            if list.len() >= limit {
                                 return Err(SearchError::InvalidInput);
                             }
                             list.push(j);

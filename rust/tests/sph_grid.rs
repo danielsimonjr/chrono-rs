@@ -12,6 +12,48 @@ use chrono_rs::{
     sph::grid::{neighbor_search, Grid, Neighbors, SearchError, SearchParams},
 };
 
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
+
+// Counts the bytes that each test thread holds, to bound the memory of one search.
+struct Counting;
+thread_local! {
+    static LIVE: Cell<usize> = const { Cell::new(0) };
+    static PEAK: Cell<usize> = const { Cell::new(0) };
+}
+fn grow(bytes: usize) {
+    let live = LIVE.with(|l| {
+        l.set(l.get() + bytes);
+        l.get()
+    });
+    PEAK.with(|p| p.set(p.get().max(live)));
+}
+fn shrink(bytes: usize) {
+    LIVE.with(|l| l.set(l.get().saturating_sub(bytes)));
+}
+// SAFETY: every call forwards to the system allocator with the same arguments.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        grow(layout.size());
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        shrink(layout.size());
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // The old and the new block coexist while the data moves.
+        grow(new_size);
+        let out = unsafe { System.realloc(ptr, layout, new_size) };
+        shrink(layout.size());
+        out
+    }
+}
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
 // Only the CSV helpers: every value of this replay is an integer.
 #[allow(dead_code)]
 #[path = "common/sph_replay.rs"]
@@ -203,4 +245,31 @@ fn piled_markers_exhaust_the_test_budget() {
         ),
         Err(SearchError::InvalidInput)
     );
+}
+
+/// One search at the limits (the most markers and cells, all markers piled up until the pair limit
+/// stops the search) holds less than 96 MiB besides its input.
+#[test]
+fn a_search_at_the_limits_stays_below_96_mib() {
+    use chrono_rs::sph::grid::{MAX_SEARCH_CELLS, MAX_SEARCH_MARKERS};
+    let (nx, ny) = (2048, (MAX_SEARCH_CELLS / 2048) as i32);
+    let cell = 0.04;
+    let p = SearchParams {
+        grid: Grid::new(Vec3::ZERO, Vec3::splat(cell), [nx, ny, 1], [false; 3]).unwrap(),
+        h: 0.02,
+        h_multiplier: 2.0,
+        eps_min_dis: 0.01,
+        box_dims: Vec3::new(cell * f64::from(nx), cell * f64::from(ny), cell),
+        compiled_quirks: false,
+    };
+    let n = MAX_SEARCH_MARKERS;
+    let position = vec![Vec3::splat(0.02); n];
+    let fluid = vec![true; n];
+    let active: Vec<u32> = (0..n as u32).collect();
+    let base = LIVE.with(Cell::get);
+    PEAK.with(|p| p.set(base));
+    let result = neighbor_search(&p, &position, &fluid, &active);
+    let used = PEAK.with(Cell::get) - base;
+    assert_eq!(result, Err(SearchError::InvalidInput));
+    assert!(used < 96 << 20, "{} MiB", used >> 20);
 }
