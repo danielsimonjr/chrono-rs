@@ -117,7 +117,7 @@ core-planar.csv	core-planar		core-planar.csv
 core-position.csv	core-position		cpp.csv
 core-profile.csv	core-profile		cpp.csv
 core-quadrature-points.csv	core-quadrature-values		points.csv
-core-quadrature-report.csv	core-quadrature	?	-
+core-quadrature-report.csv	core-quadrature		core-quadrature-report.csv
 core-quadrature-values.csv	core-quadrature-values		values.csv
 core-quadrature.csv	core-quadrature		cpp.csv
 core-quaternion-constants.csv	core-quaternion-ops		core-quaternion-constants.csv
@@ -348,7 +348,7 @@ mesh-connected.csv	mesh-connected		mesh-connected.csv
 mesh-debug.csv	mesh-manifolds	--debug	mesh-debug.csv
 mesh-direct-rounded.csv	mesh-direct-rounded		rounded.csv
 mesh-direct-special.csv	mesh-direct-special		special.csv
-mesh-edit.csv	mesh-edit	?	-
+mesh-edit.csv	mesh-edit		mesh-edit.csv
 mesh-filter.csv	mesh-filter		mesh-filter.csv
 mesh-free-seam.csv	mesh-free-slide		mesh-free-seam.csv
 mesh-free-slide.csv	mesh-free-slide		mesh-free-slide.csv
@@ -356,7 +356,7 @@ mesh-grazing.csv	mesh-grazing		cpp.csv
 mesh-group.csv	mesh-group		mesh-group.csv
 mesh-hull.csv	mesh-hull		mesh-hull.csv
 mesh-impact.csv	mesh-impact		mesh-impact.csv
-mesh-import.csv	mesh-import	?	-
+mesh-import.csv	mesh-import		mesh-import.csv
 mesh-manifolds.csv	mesh-manifolds		mesh-manifolds.csv
 mesh-mixed-boxes.csv	mesh-mixed-direct		boxes-anchors.csv
 mesh-mixed-cylinders.csv	mesh-mixed-direct		cylinders-anchors.csv
@@ -543,7 +543,7 @@ solver-bb-archive.csv	solver-bb-archive		cpp.csv
 solver-bb.csv	solver-bb		cpp.csv
 solver-blocks.csv	solver-blocks		cpp.csv
 solver-descriptor.csv	solver-descriptor		cpp.csv
-solver-dump.csv	solver-descriptor	?	-
+solver-dump.csv	solver-descriptor		dump.csv
 solver-edit.csv	solver-edit		cpp.csv
 solver-history.csv	solver-history		cpp.csv
 solver-insertion.csv	solver-insertion		cpp.csv

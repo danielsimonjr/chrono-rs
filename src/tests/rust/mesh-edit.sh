@@ -16,6 +16,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/mesh-edit.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/geometry/ChTriangleMeshConnected.h"
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <iomanip>
@@ -30,9 +31,11 @@ using Adjacency = std::vector<std::array<int,4>>;
 template <typename V>
 void xyz(const V& v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); }
 
-void dump(const std::string& file) {
+// A program that writes a text file on Windows ends each line with CR LF. Count the file as it is written on Linux.
+void dump(const std::string& file, bool text) {
     std::ifstream input(file, std::ios::binary);
     std::string bytes((std::istreambuf_iterator<char>(input)), {});
+    if (text) bytes.erase(std::remove(bytes.begin(), bytes.end(), '\r'), bytes.end());
     if (bytes.empty()) throw std::runtime_error("Missing geometry output");
     std::cout << ',' << bytes.size();
     for (unsigned char byte : bytes) std::cout << ',' << int(byte);
@@ -102,7 +105,7 @@ void run(int id, const std::string& dir) {
     auto obj=dir+"/split.obj", stl=dir+"/split.stl";
     if (!Mesh::WriteWavefront(obj,{merged}) || !Mesh::WriteSTL(stl,merged))
         throw std::runtime_error("Writer failed");
-    dump(obj); dump(stl);
+    dump(obj, true); dump(stl, false);
     std::cout << '\n';
 }
 
