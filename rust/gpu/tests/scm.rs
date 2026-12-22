@@ -11,14 +11,16 @@
 //! both sides read the same numbers and only the arithmetic of the shader
 //! differs. Tolerance: for each output kind, |gpu - cpu| <= 1e-5 times the
 //! largest |cpu| of that kind over the hits of a soil. Two terms set it.
-//! The Bekker power of WGSL (`pow`, exp2 of n log2 s) has a relative error
-//! of 3 + 2 |n log2 s| ulp of exp2 plus 3 ulp of log2 times |n log2 s|,
-//! below 3e-6 for these sinkages; measured, 4e-7. The plastic sinkage
+//! The Bekker power of WGSL (`pow`, exp2 of n log2 s) carries 3 + 2 |x|
+//! ulp of exp2 at x = n log2 s and 3 ulp of log2, carried through n: some
+//! 5e-6 at s = 2 mm by these rules; measured, 4e-7. The plastic sinkage
 //! s - p / E is rounded to f32, so the elastic sinkage s - (s - p / E) is off
-//! by half an f32 spacing of s, 2^-25 s, which is 2^-25 E s / p of the
-//! elastic sinkage p / E; measured, 2.6e-6 on the cohesive soil, where
-//! E s / p is near 100. `the_elastic_sinkage_error_is_half_an_f32_spacing_of_the_sinkage`
-//! shows that the bound fails when E s / p passes some 300.
+//! by half an f32 spacing of s, between 2^-25 s and 2^-24 s: up to
+//! 2^-24 E s / p of the elastic sinkage p / E. Measured, 2.6e-6 on the
+//! cohesive soil, where E s / p is near 100. The bound therefore holds while
+//! E s / p stays below some 170 (2^-24 x 170 = 1e-5);
+//! `the_elastic_sinkage_error_is_half_an_f32_spacing_of_the_sinkage` shows
+//! it failing far above.
 mod common;
 use chrono_gpu::scm::contact;
 use chrono_rs::soil::{Contact, Node, Soil, Stress};
@@ -256,11 +258,11 @@ fn a_pressed_and_sheared_plate_matches_the_f64_step() {
 
 /// The elastic sinkage is the difference of the sinkage and of the plastic
 /// sinkage, which the kernel rounds to f32. Its error is therefore half the
-/// f32 spacing of the sinkage, about 2^-25 s, and relative to the largest
-/// elastic sinkage p/E of a soil it is about 2^-25 s E / p. The bound 1e-5
-/// of `contact_matches_the_cpu` holds while E s / p stays below some 300
-/// (2^-25 x 300 = 9e-6). With E / k_phi = 50,000 and n = 1 the error is
-/// 2^-25 x 50,000 = 1.5e-3 of the largest elastic sinkage, and still within
+/// f32 spacing of the sinkage, 2^-25 s to 2^-24 s, and relative to the
+/// largest elastic sinkage p/E of a soil it is up to 2^-24 s E / p. The bound
+/// 1e-5 of `contact_matches_the_cpu` holds while E s / p stays below some
+/// 170. With E / k_phi = 50,000 and n = 1 the error is 1.5e-3 of the largest
+/// elastic sinkage (2^-25 x 50,000), and still within
 /// half an f32 spacing of each sinkage.
 #[test]
 fn the_elastic_sinkage_error_is_half_an_f32_spacing_of_the_sinkage() {

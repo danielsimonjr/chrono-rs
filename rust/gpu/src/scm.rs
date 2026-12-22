@@ -23,12 +23,13 @@ const SOURCE: &str = include_str!("../shaders/scm.wgsl");
 /// # Precision
 ///
 /// The kernel calculates in f32, and the inputs round to f32. The Bekker
-/// power `pow(sinkage, n)` of WGSL carries a relative error below 3e-6. The
-/// plastic sinkage is stored in f32, so the elastic sinkage and the elastic
-/// pressure are off by half an f32 spacing of the sinkage s: 2^-25 E s / p
-/// of their values, for the elastic modulus E and the pressure p.
-/// `tests/scm.rs` bounds each output by 1e-5 of the largest value of its
-/// kind (2.6e-6 measured on llvmpipe) for soils with E s / p below some 300;
+/// power `pow(sinkage, n)` of WGSL may carry some 5e-6 by the accuracy rules
+/// of WGSL (4e-7 measured). The plastic sinkage is stored in f32, so the
+/// elastic sinkage and the elastic pressure are off by half an f32 spacing of
+/// the sinkage s: up to 2^-24 E s / p of their values, for the elastic
+/// modulus E and the pressure p. `tests/scm.rs` bounds each output by 1e-5 of
+/// the largest value of its kind (2.6e-6 measured on llvmpipe) for soils
+/// with E s / p below some 170;
 /// a stiffer soil loses more digits of its elastic sinkage.
 pub fn contact(
     gpu: &Gpu,
