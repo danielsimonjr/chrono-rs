@@ -2138,6 +2138,8 @@ renderer.render({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0
 - Use `setParticles` to draw one object for each particle of a cloud.
 - `createRenderer` uses WebGPU, and WebGL2 where WebGPU is not available. `backend` selects one.
   Without a `canvas`, `render(settings, { read: true })` gives the pixels of an offscreen image.
+- `renderer.lost` is a promise of a message when the browser drops the GPU context. `render` throws
+  after that. Create a new renderer for the same scene on a new canvas to draw again.
 - `samples: 4` smooths outlines. The default is one sample, as in Chrono.
 - Lights are `sun` and a list of ambient, directional, point and spot `lights`. `sun: { shadows: true }`
   adds shadow maps.
