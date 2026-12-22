@@ -9,9 +9,6 @@ Each gap column counts entries marked `missing` in that field. They overlap.
 A gap can describe a C++ storage or lifetime interface. An entry without
 test evidence can still have an implementation.
 
-[yaml-schema-keys.md](yaml-schema-keys.md) lists the differences between the
-YAML schemas of `data/yaml/schema` and the keys that the C++ YAML parsers read.
-
 | Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence |
 | --- | ---: | ---: | ---: | ---: |
 | [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 7 | 7 | 7 |
