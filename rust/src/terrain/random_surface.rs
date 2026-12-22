@@ -228,6 +228,9 @@ impl RandomSurface {
     /// stored (the compiled class reads uninitialised members there). The
     /// FLAT preset keeps the previous RMS and IRI. The mesh and curves omit
     /// the height offset, and the curves swap sides and drop the last node.
+    /// The mesh is built from the current surface: the compiled
+    /// `GenerateMesh` returns early once a mesh exists, so a MESH
+    /// visualization or a collision mesh keeps the first surface's mesh.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.quirks = on;
     }
