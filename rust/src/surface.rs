@@ -71,9 +71,11 @@ pub struct TriangleMesh {
 fn vertex_index(token: &str, count: usize) -> Option<usize> {
     let mut fields = token.split('/');
     let index = fields.next()?.parse::<isize>().ok()?;
+    // tinyobj (parseTriple, fixIndex) rejects an empty or zero index in every field it reads: `i//` and `i/` fail,
+    // only the texture field of `i//k` may be empty.
     let valid = |s: &str| s.parse::<isize>().is_ok_and(|v| v != 0);
     match (fields.next(), fields.next(), fields.next()) {
-        (None, None, None) | (Some(""), Some(""), None) => (),
+        (None, None, None) => (),
         (Some(t), None, None) if valid(t) => (),
         (Some(t), Some(n), None) if (t.is_empty() || valid(t)) && valid(n) => (),
         _ => return None,
@@ -331,6 +333,26 @@ mod tests {
         ] {
             assert!(TriangleMesh::from_obj(&format!("{vertices}{face}")).is_err());
         }
+        // tinyobj rejects an empty or zero index in every field it reads; the importers share the check.
+        for face in [
+            "f 1// 2 3",
+            "f 1 2 3//",
+            "f 1/1/ 2 3",
+            "f 1/ 2 3",
+            "f 1/0 2 3",
+        ] {
+            let text = format!("{vertices}vt 0 0\nvn 0 0 1\n{face}");
+            assert!(TriangleMesh::from_obj(&text).is_err(), "{face}");
+            assert!(
+                ConnectedAsset::from_obj(&text, true, true).is_err(),
+                "{face}"
+            );
+            assert!(ObjReport::from_obj(&text, true, true).is_err(), "{face}");
+        }
+        // The texture field of i//k may be empty, as in tinyobj.
+        let text = format!("{vertices}vt 0 0\nvn 0 0 1\nf 1//1 2/1/1 3/1");
+        assert!(TriangleMesh::from_obj(&text).is_ok());
+        assert!(ConnectedAsset::from_obj(&text, true, true).is_ok());
         assert_eq!(
             TriangleMesh::from_obj("v NaN 1 2").unwrap_err(),
             Error::ObjLine(1)
