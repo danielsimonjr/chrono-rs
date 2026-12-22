@@ -11,6 +11,8 @@ const payload = world.addBody({ mass });
 const mount = world.addBushing(payload, base, {
     stiffness: [stiffness, 0, 0, 0, 0, 0],
     damping: [damping, 0, 0, 0, 0, 0],
+    // Without this option the damper acts twice in a step, as in Chrono.
+    consistentDamping: true,
 });
 
 // x = A sin(ωt) solves m x'' + c x' + k x = F sin(ωt + phase).
@@ -26,10 +28,11 @@ world.addLoad(payload, {
     modulation: { type: "sine", amplitude: 1, frequencyHz, phase },
 });
 
-const dt = 0.0001;
+// The implicit terms of the mount are first order in the step.
+const dt = 0.00002;
 let maxPositionError = 0, maxForceError = 0;
 console.log("time_s,drive_N,x_m,analytic_x_m,base_force_N,analytic_base_force_N");
-for (let i = 0; i <= 10000; i++) {
+for (let i = 0; i <= 50000; i++) {
     if (i) world.step(dt);
     const time = world.time;
     const x = world.state(payload).position[0];
@@ -38,7 +41,7 @@ for (let i = 0; i <= 10000; i++) {
     const expectedForce = stiffness * expectedX + damping * amplitude * omega * Math.cos(omega * time);
     maxPositionError = Math.max(maxPositionError, Math.abs(x - expectedX));
     maxForceError = Math.max(maxForceError, Math.abs(transmitted - expectedForce));
-    if (i % 50 === 0) {
+    if (i % 250 === 0) {
         const drive = force * Math.sin(omega * time + phase);
         console.log([time, drive, x, expectedX, transmitted, expectedForce].map(v => v.toFixed(10)).join(","));
     }

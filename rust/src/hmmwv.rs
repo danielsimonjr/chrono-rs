@@ -11,7 +11,7 @@ use crate::{
     physics::System,
     powertrain::{ShaftPowertrain, ShaftPowertrainSpec},
     shaft::checkpoint::Train,
-    steering::{PitmanArm, Rack, RackSpec},
+    steering::{ColumnSpec, PitmanArm, PitmanSpec, Rack, RackSpec},
     wheel::{FialaTire, WheelSpec},
     wheeled::{Axle, AxleSpec, Steering, SteeringSpec, SuspensionSpec, Vehicle, VehicleSpec},
 };
@@ -23,7 +23,26 @@ macro_rules! part {
     };
 }
 
-/// Reduced wishbones and a rack mounted as in HMMWV_VehicleReduced.cpp.
+/// Pitman arm and steering column of HMMWV_PitmanArmShafts and of mrole_PitmanArmShafts, which has the same numbers.
+/// Full lock is 780 degrees at the steering wheel and 30 degrees at the arm.
+pub fn pitman_arm_shafts(rigid_column: bool) -> Option<(PitmanSpec, ColumnSpec)> {
+    let mut arm = PitmanSpec::from_json(part!("steering/HMMWV_PitmanArm"))?;
+    // The data file rounds the mass of the class.
+    arm.link.mass = 3.6814844109;
+    let column = ColumnSpec {
+        ratio: 26.,
+        inertia: 0.05,
+        stiffness: (!rigid_column).then(|| 2_f64.to_degrees()),
+    };
+    Some((arm, column))
+}
+
+/// Reduced wishbones and a rack from the data/vehicle/hmmwv part files,
+/// mounted at the HMMWV_VehicleReduced.cpp locations. No C++ vehicle file
+/// uses these reduced suspension files, and their values differ from the
+/// chrono_models classes: the front shock damps at 60068 N·s/m where
+/// HMMWV_DoubleWishboneReducedFront uses 128.25 lbf·s/in (about 22460 N·s/m),
+/// and the JSON Fiala tire damps at 7500 N·s/m where HMMWV_FialaTire uses 75.
 /// Component IDs to retain alongside a [Couplings] checkpoint.
 /// Each four-element array is ordered front left, front right, rear left, rear right.
 #[derive(Clone, Copy, Debug, PartialEq)]

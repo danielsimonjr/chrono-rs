@@ -1,0 +1,69 @@
+hmmwv	HMMWV_Chassis	Name	s	HMMWV_Chassis
+hmmwv	HMMWV_Chassis	Type	s	Chassis
+hmmwv	HMMWV_Chassis	Template	s	RigidChassis
+hmmwv	HMMWV_Chassis	Components[]|Centroidal Frame|Location	v	0.056000000000000001,0,0.21299999999999999
+hmmwv	HMMWV_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+hmmwv	HMMWV_Chassis	Components[]|Mass	n	2086.52
+hmmwv	HMMWV_Chassis	Components[]|Moments of Inertia	v	1078.52,2955.6599999999999,3570.1999999999998
+hmmwv	HMMWV_Chassis	Components[]|Products of Inertia	v	0,0,0
+hmmwv	HMMWV_Chassis	Components[]|Void	b	false
+hmmwv	HMMWV_Chassis	Driver Position|Location	v	0.87,0.69999999999999996,1.05
+hmmwv	HMMWV_Chassis	Driver Position|Orientation	v	1,0,0,0
+hmmwv	HMMWV_Chassis	Rear Connector Location	v	-2.5,0,-0.25
+sedan	Sedan_Chassis	Name	s	Sedan_Chassis
+sedan	Sedan_Chassis	Type	s	Chassis
+sedan	Sedan_Chassis	Template	s	RigidChassis
+sedan	Sedan_Chassis	Components[]|Centroidal Frame|Location	v	0,0,0.20000000000000001
+sedan	Sedan_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+sedan	Sedan_Chassis	Components[]|Mass	n	1515
+sedan	Sedan_Chassis	Components[]|Moments of Inertia	v	222.80000000000001,944.10000000000002,1053.5
+sedan	Sedan_Chassis	Components[]|Products of Inertia	v	0,0,0
+sedan	Sedan_Chassis	Components[]|Void	b	false
+sedan	Sedan_Chassis	Driver Position|Location	v	1,0.40000000000000002,1.2
+sedan	Sedan_Chassis	Driver Position|Orientation	v	1,0,0,0
+sedan	Sedan_Chassis	Rear Connector Location	v	-2.5,0,-0.10000000000000001
+citybus	CityBus_Chassis	Name	s	CityBus_Chassis
+citybus	CityBus_Chassis	Type	s	Chassis
+citybus	CityBus_Chassis	Template	s	RigidChassis
+citybus	CityBus_Chassis	Components[]|Centroidal Frame|Location	v	-4,0,0.85999999999999999
+citybus	CityBus_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+citybus	CityBus_Chassis	Components[]|Mass	n	13000
+citybus	CityBus_Chassis	Components[]|Moments of Inertia	v	13500,13500,115100
+citybus	CityBus_Chassis	Components[]|Products of Inertia	v	0,0,0
+citybus	CityBus_Chassis	Components[]|Void	b	false
+citybus	CityBus_Chassis	Driver Position|Location	v	0,0.5,1.2
+citybus	CityBus_Chassis	Driver Position|Orientation	v	1,0,0,0
+citybus	CityBus_Chassis	Rear Connector Location	v	0,0,0
+hmmwv	HMMWV_Wheel	Name	s	HMMWV_Wheel
+hmmwv	HMMWV_Wheel	Type	s	Wheel
+hmmwv	HMMWV_Wheel	Template	s	Wheel
+hmmwv	HMMWV_Wheel	Mass	n	18.800000000000001
+hmmwv	HMMWV_Wheel	Inertia	v	0.46339999999999998,0.62429999999999997,0.46339999999999998
+hmmwv	HMMWV_Wheel	Visualization|Radius	n	0.26800000000000002
+hmmwv	HMMWV_Wheel	Visualization|Width	n	0.22
+sedan	Sedan_Wheel	Name	s	Sedan_Wheel
+sedan	Sedan_Wheel	Type	s	Wheel
+sedan	Sedan_Wheel	Template	s	Wheel
+sedan	Sedan_Wheel	Mass	n	13.199999999999999
+sedan	Sedan_Wheel	Inertia	v	0.23999999999999999,0.41999999999999998,0.23999999999999999
+sedan	Sedan_Wheel	Visualization|Radius	n	0.2286
+sedan	Sedan_Wheel	Visualization|Width	n	0.20499999999999999
+citybus	CityBus_Wheel	Name	s	CityBus_Wheel
+citybus	CityBus_Wheel	Type	s	Wheel
+citybus	CityBus_Wheel	Template	s	Wheel
+citybus	CityBus_Wheel	Mass	n	30
+citybus	CityBus_Wheel	Inertia	v	0.59999999999999998,0.63,0.59999999999999998
+citybus	CityBus_Wheel	Visualization|Radius	n	0.33365
+citybus	CityBus_Wheel	Visualization|Width	n	0.20499999999999999
+hmmwv	HMMWV_BrakeSimple	Name	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_BrakeSimple	Type	s	Brake
+hmmwv	HMMWV_BrakeSimple	Template	s	BrakeSimple
+hmmwv	HMMWV_BrakeSimple	Maximum Torque	n	4000
+sedan	Sedan_BrakeSimple	Name	s	Sedan_BrakeSimple
+sedan	Sedan_BrakeSimple	Type	s	Brake
+sedan	Sedan_BrakeSimple	Template	s	BrakeSimple
+sedan	Sedan_BrakeSimple	Maximum Torque	n	2000
+citybus	CityBus_BrakeSimple	Name	s	CityBus_BrakeSimple
+citybus	CityBus_BrakeSimple	Type	s	Brake
+citybus	CityBus_BrakeSimple	Template	s	BrakeSimple
+citybus	CityBus_BrakeSimple	Maximum Torque	n	10000

@@ -1,0 +1,10 @@
+# Wrapper for the mbs-yaml-build reference: free bodies placed with a model frame
+# (Populate with a frame and a name prefix), with loads and a load controller in
+# global axes, and the non-stiff solver file.
+chrono-version: 11.0
+type: MBS
+model: "mbs-build-framed-model.yaml"
+solver: "../../data/yaml/mbs/solver_nonstiff.yaml"
+simulation:
+  end_time: 1
+  gravity: [0.5, -1, -9.81]

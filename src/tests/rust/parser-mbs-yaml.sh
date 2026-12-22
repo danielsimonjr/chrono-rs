@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash parser-mbs-yaml.sh BUILD OUT (Chrono_core with FEA)
 # Loads every multibody YAML file of data/yaml/mbs and data/yaml/fea, and the
-# synthetic files of rust/tests, with the real ChParserMbsYAML, and writes the
+# synthetic files of rust/tests, with the real ChParserMbsYAML, and the FSI wrappers of
+# data/yaml/fsi with the ChParserFsiYAML readers, and writes the
 # parsed members of the parser as rows of
 #   file,path,value
 # to OUT/parser-mbs-yaml.csv. Numbers have 17 significant digits. A file that the
@@ -53,6 +54,7 @@ cat > reference.cpp <<'CPP'
 #include "chrono/fea/ChBeamSectionCableANCF.h"
 #undef private
 #undef protected
+#include "fsi_standin.h"
 
 using namespace chrono;
 using namespace chrono::parsers;
@@ -656,8 +658,55 @@ static void dump_rig(Rows& o, const ChParserWheelRigYAML& v) {
     }
 }
 
+static void dump_fsi(Rows& o, const FsiStandIn& d) {
+    o.t("fsi.name", d.m_name);
+    o.f("fsi.use_degrees", d.m_use_degrees);
+    o.f("fsi.files.relative", d.m_file_handler.m_type == ChYamlFileHandler::Type::REL);
+    o.t("fsi.files.root", d.m_file_handler.m_relative_path);
+    o.t("fsi.mbs.name", d.m_parserMBS->m_name);
+    o.t("fsi.fluid_type", d.m_sysCFD_type == CfdStandIn::FluidSystemType::SPH ? "SPH" : "TDPF");
+    using M = fsi::NodeDirectionsMode;
+    o.t("fsi.node_directions", d.m_node_directions == M::NONE ? "NONE" : d.m_node_directions == M::AVERAGE ? "AVERAGE" : "EXACT");
+    for (size_t i = 0; i < d.m_fsi_bodies.size(); i++) {
+        std::string p = "fsi.bodies[" + std::to_string(i) + "]";
+        o.t(p + ".name", d.m_fsi_bodies[i].name);
+        geometry(o, p + ".geometry", *d.m_fsi_bodies[i].geometry);
+    }
+    for (size_t i = 0; i < d.m_fsi_meshes.size(); i++) {
+        std::string p = "fsi.meshes[" + std::to_string(i) + "]";
+        const auto& m = d.m_fsi_meshes[i];
+        o.t(p + ".name", m.name);
+        o.t(p + ".bce_pattern_1D", m.bce_pattern_1D);
+        o.t(p + ".bce_pattern_2D", m.bce_pattern_2D);
+        o.f(p + ".remove_center", m.remove_center);
+        o.f(p + ".check_embedded", m.check_embedded);
+    }
+    o.n("fsi.sim.step", d.m_sim.step);
+    o.n("fsi.sim.end_time", d.m_sim.end_time);
+    o.v3("fsi.sim.gravity", d.m_sim.gravity);
+    o.f("fsi.sim.has_frame_acceleration", d.m_frame_acc != nullptr);
+    if (d.m_frame_acc) {
+        o.v3("fsi.sim.frame_acceleration.direction", d.m_frame_acc_dir);
+        function(o, "fsi.sim.frame_acceleration.function", d.m_frame_acc);
+    }
+    const auto& v = d.m_vis_settings;
+    o.f("fsi.visual.render", v.render);
+    o.n("fsi.visual.render_fps", v.render_fps);
+    o.t("fsi.visual.camera_vertical", v.camera_vertical == CameraVerticalDir::Y ? "Y" : "Z");
+    o.v3("fsi.visual.camera_location", v.camera_location);
+    o.v3("fsi.visual.camera_target", v.camera_target);
+    o.f("fsi.visual.enable_shadows", v.enable_shadows);
+    o.f("fsi.visual.write_images", v.write_images);
+    o.t("fsi.visual.image_type", v.image_type);
+    const auto& u = d.m_output_settings;
+    o.t("fsi.output.format", u.format == ChOutput::Format::ASCII ? "ASCII" : u.format == ChOutput::Format::HDF5 ? "HDF5" : "NONE");
+    o.t("fsi.output.mode", u.mode == ChOutput::Mode::SERIES ? "SERIES" : "FRAMES");
+    o.n("fsi.output.fps", u.fps);
+}
+
 int main(int argc, char** argv) {
-    // argv: output, then triples: kind label file. Kinds: wrapper, model, solver.
+    // argv: output, then triples: kind label file. Kinds: wrapper, model, solver,
+    // fsi, vehicle, wheelrig.
     SetChronoDataPath("");
     std::ofstream out(argv[1]);
     for (int a = 2; a + 2 < argc + 0; a += 3) {
@@ -665,7 +714,11 @@ int main(int argc, char** argv) {
         Rows rows;
         try {
             ChParserMbsYAML parser(false);
-            if (kind == "vehicle") {
+            if (kind == "fsi") {
+                FsiStandIn f;
+                f.LoadFile(file);
+                dump_fsi(rows, f);
+            } else if (kind == "vehicle") {
                 ChParserVehicleYAML v(file);
                 dump_vehicle(rows, v);
             } else if (kind == "wheelrig") {
@@ -693,11 +746,75 @@ int main(int argc, char** argv) {
 }
 CPP
 
+# ChParserFsiYAML and ChParserCfdYAML include Chrono::FSI headers. The stand-in keeps
+# the members that the readers fill, with the FSI enumerations as stand-ins, and
+# compiles the reader bodies cut from the parser sources. The SPH and TDPF parsers
+# are empty stand-ins: the fluid files are read by their own readers.
+cat > fsi_standin.h <<'CPP'
+#pragma once
+namespace chrono {
+namespace fsi {
+enum class NodeDirectionsMode { NONE, AVERAGE, EXACT };
+}
+namespace parsers {
+struct CfdStandIn {
+    enum class FluidSystemType { SPH, TDPF };
+    static FluidSystemType ReadFluidSystemType(const std::string& yaml_filename);
+};
+struct ChParserSphYAML {
+    ChParserSphYAML(const std::string&, bool) {}
+};
+struct ChParserTdpfYAML {
+    ChParserTdpfYAML(const std::string&, bool) {}
+};
+class FsiStandIn : public ChParserYAML {
+  public:
+    using ChParserCfdYAML = CfdStandIn;
+    struct FsiBody {
+        std::string name;
+        std::shared_ptr<utils::ChBodyGeometry> geometry;
+    };
+    struct FsiMesh {
+        std::string name;
+        std::string bce_pattern_1D;
+        std::string bce_pattern_2D;
+        bool remove_center;
+        bool check_embedded;
+    };
+    struct SimParams {
+        SimParams() : step(0), end_time(-1), gravity({0, 0, -9.8}) {}
+        void PrintInfo() const {}
+        double step;
+        double end_time;
+        ChVector3d gravity;
+    };
+    void LoadFile(const std::string& yaml_filename);
+    void LoadFsiData(const YAML::Node& yaml);
+    void LoadSimData(const YAML::Node& yaml) override;
+    std::shared_ptr<ChParserMbsYAML> m_parserMBS;
+    std::shared_ptr<void> m_parserCFD;
+    CfdStandIn::FluidSystemType m_sysCFD_type = CfdStandIn::FluidSystemType::SPH;
+    std::vector<FsiBody> m_fsi_bodies;
+    std::vector<FsiMesh> m_fsi_meshes;
+    fsi::NodeDirectionsMode m_node_directions = fsi::NodeDirectionsMode::NONE;
+    SimParams m_sim;
+};
+}  // namespace parsers
+}  // namespace chrono
+CPP
+{
+    printf '#include <filesystem>\n#include <iostream>\n#include "chrono/utils/ChUtils.h"\n#include "chrono_parsers/yaml/ChParserMbsYAML.h"\n#include "fsi_standin.h"\n'
+    printf '#define CHRONO_FSI_SPH\n#define CHRONO_FSI_TDPF\n#define CHRONO_FEA\nusing std::cout;\nusing std::cerr;\nusing std::endl;\nnamespace chrono {\nnamespace parsers {\n'
+    sed -n '/^void ChParserFsiYAML::LoadFile/,/^void ChParserFsiYAML::CreateFsiSystem/p' "$root/src/chrono_parsers/yaml/ChParserFsiYAML.cpp" | sed '$d' | sed 's/ChParserFsiYAML::/FsiStandIn::/g'
+    sed -n '/^ChParserCfdYAML::FluidSystemType ChParserCfdYAML::ReadFluidSystemType/,/^}/p' "$root/src/chrono_parsers/yaml/ChParserCfdYAML.cpp" | sed 's/ChParserCfdYAML::/CfdStandIn::/g'
+    printf '}  // namespace parsers\n}  // namespace chrono\n'
+} > fsi_standin.cpp
+grep -q 'FsiStandIn::LoadSimData' fsi_standin.cpp && grep -q 'CfdStandIn::ReadFluidSystemType' fsi_standin.cpp
 "$compiler" -std=c++17 -g0 -O0 -DNDEBUG -DYAML_CPP_STATIC_DEFINE -w -I"$yaml/include" -I"$yaml/src" -c "$yaml"/src/*.cpp
 printf '#include "chrono/ChConfig.h"\n#ifndef CHRONO_HAS_YAML\n#define CHRONO_HAS_YAML\n#endif\n' > yaml_settings.h
-flags+=(-include "$PWD/yaml_settings.h")
+flags+=(-include "$PWD/yaml_settings.h" -I"$PWD")
 "$compiler" "${flags[@]}" -c "$root/src/chrono_parsers/yaml/ChParserYAML.cpp"
-"$compiler" "${flags[@]}" -c "$root/src/chrono_parsers/yaml/ChParserMbsYAML.cpp" "$root/src/chrono_parsers/yaml/ChParserVehicleYAML.cpp" "$root/src/chrono_parsers/yaml/ChParserWheelRigYAML.cpp" reference.cpp
+"$compiler" "${flags[@]}" -c "$root/src/chrono_parsers/yaml/ChParserMbsYAML.cpp" "$root/src/chrono_parsers/yaml/ChParserVehicleYAML.cpp" "$root/src/chrono_parsers/yaml/ChParserWheelRigYAML.cpp" fsi_standin.cpp reference.cpp
 "$compiler" *.o -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o reference
 
 here="$root/data/yaml"
@@ -724,6 +841,9 @@ for d in baffle_flow cylinder_drop dam_break flexible_cable flexible_cable_shaki
     add wrapper "data/yaml/fsi/$d/mbs.yaml" "$here/fsi/$d/mbs.yaml"
     add model "data/yaml/fsi/$d/mbs_model.yaml" "$here/fsi/$d/mbs_model.yaml"
     add solver "data/yaml/fsi/$d/mbs_solver.yaml" "$here/fsi/$d/mbs_solver.yaml"
+done
+for f in baffle_flow/fsi_baffle_flow cylinder_drop/fsi_cylinder_drop dam_break/fsi_dam_break flexible_cable/fsi_flexible_cable_cfd flexible_cable/fsi_flexible_cable_crm flexible_cable_shaking_tank/fsi_flexible_cable_shaking_tank sphere_decay/fsi_sphere_decay sphere_drop/fsi_sphere_drop sphere_regular_waves/fsi_sphere_regular_waves wave_tank/fsi_wave_tank; do
+    add fsi "data/yaml/fsi/$f.yaml" "$here/fsi/$f.yaml"
 done
 # Synthetic files: every entry type, every force law, every function type.
 while read -r kind name; do

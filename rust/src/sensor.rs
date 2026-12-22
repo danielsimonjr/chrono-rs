@@ -3,8 +3,12 @@
 //! Local Cartesian coordinates are in metres. Like ChGPSUtils, this spherical
 //! approximation is for local motion away from the poles.
 
+mod formulas;
+
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;
+
+pub use formulas::Formulas;
 
 pub const EARTH_RADIUS: f64 = 6_371_000.0;
 

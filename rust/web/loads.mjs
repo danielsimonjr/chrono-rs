@@ -68,8 +68,9 @@ export function loadApi(wasm, id) {
 
         addBushing(a, b, {
             position = zero, rotation = identity, stiffness = zero6, damping = zero6,
-            neutralPosition = zero, neutralRotation = identity, preload = zero6, yieldForce,
+            neutralPosition = zero, neutralRotation = identity, preload = zero6, yieldForce, consistentDamping = false,
         } = {}) {
+            check(typeof consistentDamping === "boolean", "consistent damping flag");
             const data = new Float64Array(104);
             data[0] = id(a);
             data[1] = id(b);
@@ -84,6 +85,7 @@ export function loadApi(wasm, id) {
                 data[94] = 1;
                 data.set(numbers(yieldForce, 3, "yield force"), 95);
             }
+            data[98] = Number(consistentDamping);
             buffer().set(data);
             const handle = wasm.bushing_add();
             check(handle >= 0, "bushing");
