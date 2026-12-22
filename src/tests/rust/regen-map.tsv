@@ -432,6 +432,7 @@ models-leafsprings.csv	models-leafsprings		leafsprings.csv
 models-multilink-forces.csv	models-multilink		multilink-forces.csv
 models-multilink.csv	models-multilink		multilink.csv
 models-parts.csv	models-parts		parts.csv
+models-tracked.csv	models-tracked		tracked.csv
 models-powertrain-shift.csv	models-powertrain		shift.csv
 models-powertrain.csv	models-powertrain		powertrain.csv
 models-steering.csv	models-steering		steering.csv

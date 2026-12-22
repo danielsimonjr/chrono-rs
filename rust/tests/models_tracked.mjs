@@ -1,0 +1,135 @@
+// The tracked vehicle model classes of chrono_models/vehicle (M113 and Marder) against the descriptions that
+// createVehicleModels returns through Wasm: the same CSV as models_tracked.rs. Generator:
+// src/tests/rust/models-tracked.sh. Each description goes through the track exports of a system (trackShoe,
+// trackBandShoe, trackSprocket, trackAssembly, trackBrake, trackWheel, trackIdler with trackIdlerTension,
+// trackDamperSuspension with trackDamperLoads, trackedVehicle) and the chassis through addChassis; a part named
+// by an assembly or a vehicle is the description of that name. The wheel contact stiffness and damping and the
+// visualization radii of the idler carrier and the suspension arm have no Wasm getter and are compared natively
+// only.
+// Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem, createVehicleModels } from "../web/chrono.mjs";
+
+const TOLERANCE = 1e-12;
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const models = await createVehicleModels(module);
+const world = await createSystem(module);
+const names = models.classes().filter(c => c.vehicle === "m113" || c.vehicle === "marder").map(c => c.name);
+const rows = (await readFile(new URL("models-tracked.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rows.length, names.length);
+
+// Every description that a description names, and those that they name in turn.
+function catalog(json) {
+    const parts = {};
+    const pending = [json];
+    while (pending.length > 0) {
+        for (const [, name] of pending.pop().matchAll(/Input File"\s*:\s*"([^"]+)"/g)) {
+            if (parts[name] === undefined) {
+                parts[name] = models.json(name);
+                pending.push(parts[name]);
+            }
+        }
+    }
+    return parts;
+}
+
+const origin = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+let worst = 0, count = 0;
+const groups = new Array(10).fill(0);
+// Compare actual[i] with the CSV value at column index[i] of the group numbers.
+function compare(name, expected, actual, index = actual.map((_, i) => i)) {
+    actual.forEach((a, i) => {
+        const e = expected[index[i]];
+        assert.ok(e !== undefined, `${name} column ${index[i]}`);
+        const error = Math.abs(a - e) / Math.max(1, Math.abs(e));
+        worst = Math.max(worst, error);
+        assert.ok(error < TOLERANCE, `${name} column ${index[i]}: ${a} against ${e}`);
+        count++;
+    });
+}
+const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
+
+for (const [n, row] of rows.entries()) {
+    assert.equal(row[0], n);
+    const group = row[1], e = row.slice(2), name = names[n], json = models.json(name);
+    groups[group]++;
+    if (group === 0) {
+        const band = JSON.parse(json).Template === "TrackShoeBandBushing";
+        const numbers = band ? [2, ...world.trackBandShoe(json).numbers] : world.trackShoe(json).numbers;
+        if (!band) assert.equal(numbers.length, e.length, name);
+        compare(name, e, numbers.slice(0, e.length));
+    } else if (group === 1) {
+        const numbers = world.trackSprocket(json).numbers;
+        assert.equal(numbers.length, e.length, name);
+        compare(name, e, numbers);
+    } else if (group === 2) {
+        const numbers = world.trackAssembly(json, catalog(json)).numbers;
+        assert.equal(numbers.length, e.length, name);
+        compare(name, e, numbers);
+    } else if (group === 3) {
+        const b = world.trackBrake(json);
+        compare(name, e, [b.template === "TrackBrakeShafts" ? 1 : 0, b.maxTorque, b.inertia]);
+    } else if (group === 4) {
+        // Mass, inertia, radius, width, gap, friction and restitution.
+        const w = world.trackWheel(json, origin, [0, 0, 0]);
+        assert.equal(w.template, "DoubleTrackWheel");
+        compare(name, e, [w.mass, ...w.inertia, w.radius, w.width, w.gap, w.friction, w.restitution], range(0, 9));
+    } else if (group === 5) {
+        const i = world.trackIdler(json, origin, [0, 0, 0]);
+        assert.equal(i.template, "TranslationalIdler");
+        // Carrier mass and inertia, pitch angle, free length; with no pitch the carrier frame is the chassis
+        // frame, and the wheel and the tensioner points (chassis, carrier) are the points of the class.
+        assert.equal(e[5], 0, name);
+        compare(name, e, [i.carrierMass, ...i.carrierInertia, i.pitchAngle, ...i.wheel,
+            ...i.tensioner.points[0], ...i.tensioner.points[1], i.tensioner.freeLength],
+            [0, 1, 2, 3, 5, 9, 10, 11, 18, 19, 20, 15, 16, 17, 21]);
+        const forces = [];
+        for (const dl of [-0.1, 0, 0.05]) for (const rate of [-1, 0, 2])
+            forces.push(world.trackIdlerTension(json, e[21] + dl, rate));
+        compare(name, e, forces, range(22, 31));
+    } else if (group === 6) {
+        const s = world.trackDamperSuspension(json, origin, [0, 0, 0]);
+        assert.equal(s.template, "TranslationalDamperSuspension");
+        compare(name, e, [s.armMass, ...s.armInertia, s.restAngle, ...s.chassisPin, ...s.wheelPin,
+            ...s.shock.chassis, ...s.shock.arm], [0, 1, 2, 3, 5, ...range(9, 21)]);
+        const loads = [];
+        for (const angle of [-0.3, 0, 0.2]) for (const rate of [-1, 0, 2])
+            loads.push(world.trackDamperLoads(json, angle, rate, 0).springTorque);
+        for (const rate of [-0.5, 0, 0.8]) loads.push(world.trackDamperLoads(json, 0, 0, rate).shock);
+        compare(name, e, loads, range(21, 33));
+    } else if (group === 7) {
+        // The driveline of the first vehicle that names it.
+        const vehicle = names.find(v => JSON.parse(models.json(v)).Template === "TrackedVehicle"
+            && JSON.parse(models.json(v)).Driveline["Input File"] === name);
+        const d = world.trackedVehicle(models.json(vehicle), catalog(models.json(vehicle))).driveline;
+        compare(name, e, d.template === "SimpleTrackDriveline" ? [0, d.bias]
+            : [1, d.driveshaftInertia, d.boxInertia, d.ratio, d.lockingLimit]);
+    } else if (group === 8) {
+        const chassis = await createSystem(module, [0, 0, -9.81]);
+        chassis.addChassis(json);
+        const { mass, center, inertia } = chassis.massProperties();
+        const driver = JSON.parse(json)["Driver Position"];
+        compare(name, e, [mass, ...center, ...inertia.flat(), ...driver.Location, ...driver.Orientation]);
+    } else {
+        const v = world.trackedVehicle(json, catalog(json));
+        const side = s => [s.shoes, ...s.sprocket, ...s.idlerWheel];
+        compare(name, e, [...v.offsets, v.chassisMass, ...side(v.left), ...side(v.right)]);
+        assert.equal(e.length, 17);
+    }
+}
+assert.ok(groups.every(g => g > 0), groups.join(","));
+console.log(`tracked models: ${rows.length} descriptions, ${count} values, largest relative error ${worst.toExponential(2)}`);
+
+// Rejections: an unknown name, an assembly whose part is missing, a part of the other pin layout.
+assert.throws(() => models.json("M113_TrackAssemblySinglePin"), RangeError);
+const left = models.json("M113_TrackAssemblySinglePinLeft");
+const parts = catalog(left);
+const missing = { ...parts };
+delete missing.M113_Idler_Left;
+assert.throws(() => world.trackAssembly(left, missing));
+assert.throws(() => world.trackAssembly(left, { ...parts, M113_SprocketSinglePinLeft: models.json("M113_SprocketDoublePinLeft") }));
+assert.equal(world.trackAssembly(left, parts).shoes, 63);
+console.log("tracked model rejections: ok");

@@ -10,8 +10,10 @@
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
 //! (`models-wishbones.sh`), the `MultiLink` suspension
-//! (`models-multilink.sh`) and the `LeafspringAxle` of the CityBus rear
-//! (`models-leafsprings.sh`). The descriptions
+//! (`models-multilink.sh`), the `LeafspringAxle` of the CityBus rear
+//! (`models-leafsprings.sh`) and the tracked parts, track assemblies and
+//! vehicles of the M113 and Marder models (`models-tracked.sh`), whose `Input
+//! File` keys name other descriptions of the table. The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; engine and
@@ -42,8 +44,9 @@
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that
-/// ends in `[]` holds an array with one object.
-const TABLES: [&str; 8] = [
+/// ends in `[]` holds an array with one object; keys `name[0]`, `name[1]`, ...
+/// in order hold the objects of one array.
+const TABLES: [&str; 9] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -52,6 +55,7 @@ const TABLES: [&str; 8] = [
     include_str!("vehicle_models/wishbones.tsv"),
     include_str!("vehicle_models/multilink.tsv"),
     include_str!("vehicle_models/leafsprings.tsv"),
+    include_str!("vehicle_models/tracked.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -142,10 +146,34 @@ fn value(row: &Row) -> Option<String> {
     })
 }
 
+// How a key holds its value: plain, an array with one object (`name[]`) or
+// element `i` of an array of objects (`name[i]`, elements in order from 0). Any
+// other text in brackets is part of a plain key, as the units of `Mass [kg]`.
+fn split_key(key: &str) -> (&str, Option<Option<usize>>) {
+    let Some((name, index)) = key.strip_suffix(']').and_then(|h| h.rsplit_once('[')) else {
+        return (key, None);
+    };
+    if name.is_empty() {
+        return (key, None);
+    }
+    if index.is_empty() {
+        return (name, Some(None));
+    }
+    let digits =
+        index.bytes().all(|b| b.is_ascii_digit()) && (index == "0" || !index.starts_with('0'));
+    match index.parse() {
+        Ok(i) if digits => (name, Some(Some(i))),
+        _ => (key, None),
+    }
+}
+
 // Nested object of rows[first..last] at a key depth; rows of one object are contiguous.
 fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
-    let mut parts = Vec::new();
+    // Name, text and whether the text is an array of objects left open.
+    let mut parts: Vec<(&str, String, bool)> = Vec::new();
     let mut i = 0;
+    // The open array of objects: its name and the next index.
+    let mut open: Option<(&str, usize)> = None;
     while i < rows.len() {
         let key = *rows[i].0.get(depth)?;
         if key.contains(['"', '\\']) {
@@ -155,15 +183,9 @@ fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
             .iter()
             .take_while(|(path, _)| path.get(depth) == Some(&key))
             .count();
-        let (name, array) = match key.strip_suffix("[]") {
-            Some(name) if !name.is_empty() => (name, true),
-            _ => (key, false),
-        };
+        let (name, array) = split_key(key);
         let text = if rows[i].0.len() == depth + 1 {
-            if array {
-                return None;
-            }
-            if end != i + 1 {
+            if array.is_some() || end != i + 1 {
                 return None;
             }
             rows[i].1.clone()
@@ -171,20 +193,48 @@ fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
             if rows[i..end].iter().any(|(path, _)| path.len() == depth + 1) {
                 return None;
             }
-            let inner = object(&rows[i..end], depth + 1)?;
-            if array {
-                format!("[{inner}]")
-            } else {
-                inner
-            }
+            object(&rows[i..end], depth + 1)?
         };
-        if parts.iter().any(|(k, _)| *k == name) {
-            return None;
+        match array {
+            Some(Some(index)) => match open {
+                Some((open_name, next)) if open_name == name && next == index => {
+                    let (_, list, _) = parts.last_mut()?;
+                    list.push(',');
+                    list.push_str(&text);
+                    open = Some((name, index + 1));
+                    i = end;
+                    continue;
+                }
+                _ if index == 0 => {
+                    open = Some((name, 1));
+                    if parts.iter().any(|(k, _, _)| *k == name) {
+                        return None;
+                    }
+                    parts.push((name, format!("[{text}"), true));
+                    i = end;
+                    continue;
+                }
+                _ => return None,
+            },
+            _ => {
+                if parts.iter().any(|(k, _, _)| *k == name) {
+                    return None;
+                }
+                let text = if array.is_some() {
+                    format!("[{text}]")
+                } else {
+                    text
+                };
+                parts.push((name, text, false));
+            }
         }
-        parts.push((name, text));
+        open = None;
         i = end;
     }
-    let body: Vec<String> = parts.iter().map(|(k, v)| format!("\"{k}\":{v}")).collect();
+    let body: Vec<String> = parts
+        .iter()
+        .map(|(k, v, open)| format!("\"{k}\":{v}{}", if *open { "]" } else { "" }))
+        .collect();
     Some(format!("{{{}}}", body.join(",")))
 }
 
@@ -208,7 +258,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 44);
+        assert_eq!(names.len(), 100);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);
@@ -259,6 +309,29 @@ mod tests {
         assert_eq!(object(&[leaf("a[]|b")], 0).unwrap(), "{\"a\":[{\"b\":1}]}");
         assert_eq!(object(&[leaf("a[]")], 0), None);
         assert_eq!(object(&[leaf("a[]|b"), leaf("a|c")], 0), None);
+        // Arrays of several objects: consecutive indices from 0.
+        assert_eq!(
+            object(
+                &[leaf("a[0]|b"), leaf("a[0]|c"), leaf("a[1]|b"), leaf("d")],
+                0
+            )
+            .unwrap(),
+            "{\"a\":[{\"b\":1,\"c\":1},{\"b\":1}],\"d\":1}"
+        );
+        assert_eq!(object(&[leaf("a[1]|b")], 0), None);
+        assert_eq!(object(&[leaf("a[0]|b"), leaf("a[2]|b")], 0), None);
+        assert_eq!(
+            object(&[leaf("a[0]|b"), leaf("c"), leaf("a[1]|b")], 0),
+            None
+        );
+        assert_eq!(object(&[leaf("a[0]|b"), leaf("a|b")], 0), None);
+        assert_eq!(object(&[leaf("a[0]")], 0), None);
+        assert_eq!(
+            object(&[leaf("a[01]|b")], 0).unwrap(),
+            "{\"a[01]\":{\"b\":1}}"
+        );
+        assert_eq!(object(&[leaf("a [kg]")], 0).unwrap(), "{\"a [kg]\":1}");
+        assert_eq!(object(&[leaf("[0]|b")], 0).unwrap(), "{\"[0]\":{\"b\":1}}");
         assert_eq!(value(&row(b'b', "false")).unwrap(), "false");
         assert_eq!(value(&row(b'b', "no")), None);
     }
