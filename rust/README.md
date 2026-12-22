@@ -418,7 +418,8 @@ wraps and scatter the unknowns `[q; -lambda]`. Unset `maxIterations` and
 epsilon. `solver_krylov.rs` replays 504 C++ solves. The table also
 records how far C++ moves when the right-hand side moves by 4 units in
 the last place. The 375 rows where C++ moves at most 1e-12 agree within
-5.9e-13, with the same error, result and iteration count. The 42 other
+5.9e-13 with the same error and result, and with the same iteration count
+where the error is above 1e-9 or the right-hand side is zero. The 42 other
 finite rows stay within 26 times that C++ change. On singular systems
 the replay diverges as C++ does. The report keeps the Eigen estimate as
 `error` and adds `residual`, measured on the returned iterate. After 500

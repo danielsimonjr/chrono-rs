@@ -10,9 +10,11 @@ use super::LinearError;
 use crate::descriptor::SystemDescriptor;
 use LinearError::{InvalidInput, NumericalBreakdown};
 
-/// Largest iteration budget that one solve accepts.
+/// Largest iteration budget that a caller can set. The default, twice the
+/// dimension, is not limited.
 pub const ITERATIVE_LS_MAX_ITERATIONS: usize = 100_000;
 /// Largest number of stored GMRES Hessenberg entries, dimension × (restart + 1).
+/// BiCGSTAB and MINRES keep a fixed number of vectors and ignore it.
 /// 4 Mi doubles keep one solve below 32 MiB.
 pub const ITERATIVE_LS_MAX_BASIS: usize = 1 << 22;
 
@@ -112,9 +114,10 @@ pub fn inverse_diagonal(diagonal: &[f64], precondition: bool) -> Vec<f64> {
 
 impl IterativeLsOptions {
     fn checked(&self, n: usize) -> Result<(usize, f64), LinearError> {
+        // A budget that the caller sets is limited; the default follows n.
         let iterations = match self.max_iterations {
             None => n.checked_mul(2).ok_or(InvalidInput)?,
-            Some(0) => return Err(InvalidInput),
+            Some(i) if i == 0 || i > ITERATIVE_LS_MAX_ITERATIONS => return Err(InvalidInput),
             Some(i) => i,
         };
         let tolerance = match self.tolerance {
@@ -122,11 +125,12 @@ impl IterativeLsOptions {
             Some(t) if t.is_finite() && t > 0. => t,
             Some(_) => return Err(InvalidInput),
         };
+        // Only GMRES stores a basis; the other methods keep a few vectors.
         let basis = n.checked_mul(self.restart.checked_add(1).ok_or(InvalidInput)?);
+        let gmres = self.method == IterativeLsMethod::Gmres;
         if n == 0
-            || iterations > ITERATIVE_LS_MAX_ITERATIONS
             || self.restart == 0
-            || basis.is_none_or(|b| b > ITERATIVE_LS_MAX_BASIS)
+            || (gmres && basis.is_none_or(|b| b > ITERATIVE_LS_MAX_BASIS))
         {
             return Err(InvalidInput);
         }
@@ -628,5 +632,23 @@ mod tests {
         );
         let (x, r) = ok.solve_operator(&mut apply, &[2.], &[1.], None).unwrap();
         assert_eq!((x, r.iterations, r.converged), (vec![2.], 1, true));
+        // The basis limit applies to GMRES only: n (restart + 1) <= 4 Mi.
+        let n = ITERATIVE_LS_MAX_BASIS / 31 + 1;
+        let (b, d) = (vec![1.; n], vec![1.; n]);
+        assert_eq!(
+            ok.solve_operator(&mut apply, &b, &d, None),
+            Err(InvalidInput)
+        );
+        let short = IterativeLsOptions { restart: 30, ..ok };
+        let largest = ITERATIVE_LS_MAX_BASIS / 31;
+        assert!(short
+            .solve_operator(&mut apply, &b[..largest], &d[..largest], None)
+            .is_ok());
+        for method in [IterativeLsMethod::Bicgstab, IterativeLsMethod::Minres] {
+            let (x, r) = IterativeLsOptions { method, ..ok }
+                .solve_operator(&mut apply, &b, &d, None)
+                .unwrap();
+            assert!(r.converged && x.iter().all(|&v| (v - 1.).abs() < 1e-12));
+        }
     }
 }
