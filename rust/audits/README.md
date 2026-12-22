@@ -426,8 +426,12 @@ test evidence can still have an implementation.
 | [M113_Vehicle.h](M113_Vehicle.h.tsv) | 17 | 5 | 5 | 5 |
 | [M113_DrivelineBDS.h](M113_DrivelineBDS.h.tsv) | 6 | 1 | 1 | 1 |
 | [M113_SimpleDriveline.h](M113_SimpleDriveline.h.tsv) | 3 | 1 | 1 | 1 |
+| [M113_AutomaticTransmissionShafts.h](M113_AutomaticTransmissionShafts.h.tsv) | 11 | 1 | 1 | 1 |
+| [M113_AutomaticTransmissionSimple.h](M113_AutomaticTransmissionSimple.h.tsv) | 4 | 1 | 1 | 1 |
 | [M113_AutomaticTransmissionSimpleMap.h](M113_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 1 | 1 | 1 |
+| [M113_EngineShafts.h](M113_EngineShafts.h.tsv) | 6 | 1 | 1 | 1 |
 | [M113_EngineSimple.h](M113_EngineSimple.h.tsv) | 5 | 1 | 1 | 1 |
+| [M113_EngineSimpleMap.h](M113_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [M113_SprocketBand.h](M113_SprocketBand.h.tsv) | 24 | 7 | 7 | 7 |
 | [M113_SprocketDoublePin.h](M113_SprocketDoublePin.h.tsv) | 23 | 7 | 7 | 7 |
 | [M113_SprocketSinglePin.h](M113_SprocketSinglePin.h.tsv) | 22 | 7 | 7 | 7 |
@@ -453,6 +457,12 @@ test evidence can still have an implementation.
 | [Marder_TrackAssemblySinglePin.h](Marder_TrackAssemblySinglePin.h.tsv) | 5 | 0 | 0 | 0 |
 | [Marder_TrackShoeSinglePin.h](Marder_TrackShoeSinglePin.h.tsv) | 12 | 1 | 1 | 1 |
 | [Marder_Vehicle.h](Marder_Vehicle.h.tsv) | 6 | 2 | 2 | 2 |
+| [Marder_AutomaticTransmissionShafts.h](Marder_AutomaticTransmissionShafts.h.tsv) | 11 | 1 | 1 | 1 |
+| [Marder_AutomaticTransmissionSimple.h](Marder_AutomaticTransmissionSimple.h.tsv) | 4 | 1 | 1 | 1 |
+| [Marder_AutomaticTransmissionSimpleMap.h](Marder_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 1 | 1 | 1 |
+| [Marder_EngineShafts.h](Marder_EngineShafts.h.tsv) | 6 | 1 | 1 | 1 |
+| [Marder_EngineSimple.h](Marder_EngineSimple.h.tsv) | 5 | 1 | 1 | 1 |
+| [Marder_EngineSimpleMap.h](Marder_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [Sedan_AutomaticTransmissionSimpleMap.h](Sedan_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [Sedan_BrakeSimple.h](Sedan_BrakeSimple.h.tsv) | 3 | 0 | 0 | 0 |
 | [Sedan_Chassis.h](Sedan_Chassis.h.tsv) | 4 | 0 | 0 | 0 |
@@ -730,7 +740,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15393 | 4788 | 5617 | 5081 |
+| **All reviewed declarations** | 15450 | 4796 | 5625 | 5089 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

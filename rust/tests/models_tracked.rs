@@ -155,7 +155,12 @@ fn values(group: usize, text: &str) -> Vec<f64> {
 fn tracked() -> Vec<&'static str> {
     vehicle_models::classes()
         .into_iter()
-        .filter(|(vehicle, _)| matches!(*vehicle, "m113" | "marder"))
+        .filter(|(vehicle, class)| {
+            // The engines and transmissions have their own replay, models_tracked_powertrain.rs.
+            matches!(*vehicle, "m113" | "marder")
+                && !class.contains("Engine")
+                && !class.contains("Transmission")
+        })
         .map(|(_, class)| class)
         .collect()
 }

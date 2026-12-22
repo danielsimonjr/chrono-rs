@@ -13,7 +13,8 @@
 //! (`models-multilink.sh`), the `LeafspringAxle` of the CityBus rear
 //! (`models-leafsprings.sh`) and the tracked parts, track assemblies and
 //! vehicles of the M113 and Marder models (`models-tracked.sh`), whose `Input
-//! File` keys name other descriptions of the table. The descriptions
+//! File` keys name other descriptions of the table, and their engines and
+//! transmissions (`models-tracked-powertrain.sh`). The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; engine and
@@ -46,7 +47,7 @@
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object; keys `name[0]`, `name[1]`, ...
 /// in order hold the objects of one array.
-const TABLES: [&str; 9] = [
+const TABLES: [&str; 10] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -56,6 +57,7 @@ const TABLES: [&str; 9] = [
     include_str!("vehicle_models/multilink.tsv"),
     include_str!("vehicle_models/leafsprings.tsv"),
     include_str!("vehicle_models/tracked.tsv"),
+    include_str!("vehicle_models/tracked-powertrain.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -258,7 +260,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 100);
+        assert_eq!(names.len(), 112);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

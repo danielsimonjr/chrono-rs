@@ -16,7 +16,9 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
 const world = await createSystem(module);
-const names = models.classes().filter(c => c.vehicle === "m113" || c.vehicle === "marder").map(c => c.name);
+// The engines and transmissions have their own replay, models_tracked_powertrain.mjs.
+const names = models.classes().filter(c => (c.vehicle === "m113" || c.vehicle === "marder")
+    && !/Engine|Transmission/.test(c.name)).map(c => c.name);
 const rows = (await readFile(new URL("models-tracked.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, names.length);
