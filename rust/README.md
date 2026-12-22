@@ -2945,6 +2945,15 @@ In Rust parse the part with `axle::ThreeLinkSpec::from_json` or `axle::SemiSpec:
 
 Run `node three-link.mjs chrono_rs.wasm three-link.bin > three-link.csv` in the package to measure the bar twist and suspension forces. Run `cargo run --locked --example three_link -- path/to/three-link.bin path/to/three-link.csv` in the repository to check the results in native Rust.
 
+### Suspension replays against chrono_vehicle
+
+`axle-assembly.sh` loads each suspension data file with `ReadSuspensionJSON`, mounts it on a fixed chassis with a tilted pose and writes one table per family. `axle_replay.rs` and `axle_replay.mjs` read the same data file with `SuspensionSpec::from_json`, install it with `SuspensionSpec::install` and compare:
+
+- Assembly: body count, total mass, each body's center, rotation and principal moments, each joint's type, anchor and hinge axis, each rod length, and each spring-damper's anchors and rest length. The largest difference is 2e-15 in every family.
+- Four load phases of 40 steps with 0, 2000, −1000 and 3500 N at each wheel center: spindle position, rotation, velocity, track, toe, camber, and the length, rate and force of every spring-damper. The bounds are 1e-6 m, 1e-3 m/s and 0.1 N. The largest differences are 3e-7 m (bushed leaf axle) and 1.5e-2 N.
+
+Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]`. The browser replay compares body and spring states only, because the browser API does not report joints. Chrono caches the force of a `ChLoadBodyForce` until the next `Update`, so the generator calls `Update` after it sets the force. The family `unsolved` holds two data files. `HMMWV_DoubleWishboneFront_bushings.json` has stiff bushings, which Chrono integrates implicitly: the step solves `(M + dt R + dt² K) v = M v0 + dt f`, with `R` and `K` from forward differences of the bushing force. Rust applies the same terms (`joints/implicit.rs`) when the world has bushings and no contact. The replay agrees with Chrono in the first step and stops there, because the two codes drift apart afterwards (1e-5 m at step 40, cause not known). `van_SemiTrailingArm.json` has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm. Both codes diverge there after step 3, so only the first steps are comparable and a test checks that the speeds grow in Rust as in Chrono.
+
 ### Rack-and-pinion steering
 
 Mount a Chrono `RackPinion` steering link before attaching a reduced front suspension. The example uses the front suspension origin as the chassis origin. Both the rack position and its optional scalar-first quaternion are chassis-local.

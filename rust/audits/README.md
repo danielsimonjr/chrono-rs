@@ -190,6 +190,26 @@ test evidence can still have an implementation.
 | [ChAdaptiveSpeedController.h](ChAdaptiveSpeedController.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 10 | 7 | 8 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
+| [ChSuspension.h](ChSuspension.h.tsv) | 14 | 4 | 4 | 1 |
+| [ChDeDionAxle.h](ChDeDionAxle.h.tsv) | 24 | 3 | 3 | 1 |
+| [ChDoubleWishbone.h](ChDoubleWishbone.h.tsv) | 27 | 3 | 3 | 1 |
+| [ChDoubleWishboneReduced.h](ChDoubleWishboneReduced.h.tsv) | 17 | 3 | 3 | 1 |
+| [ChHendricksonPRIMAXX.h](ChHendricksonPRIMAXX.h.tsv) | 34 | 3 | 3 | 1 |
+| [ChLeafspringAxle.h](ChLeafspringAxle.h.tsv) | 19 | 3 | 3 | 1 |
+| [ChMacPhersonStrut.h](ChMacPhersonStrut.h.tsv) | 24 | 3 | 3 | 1 |
+| [ChPushPipeAxle.h](ChPushPipeAxle.h.tsv) | 23 | 3 | 3 | 1 |
+| [ChRigidPanhardAxle.h](ChRigidPanhardAxle.h.tsv) | 27 | 3 | 3 | 1 |
+| [ChRigidPinnedAxle.h](ChRigidPinnedAxle.h.tsv) | 17 | 3 | 3 | 1 |
+| [ChRigidSuspension.h](ChRigidSuspension.h.tsv) | 10 | 1 | 1 | 1 |
+| [ChSAELeafspringAxle.h](ChSAELeafspringAxle.h.tsv) | 31 | 3 | 3 | 1 |
+| [ChSAEToeBarLeafspringAxle.h](ChSAEToeBarLeafspringAxle.h.tsv) | 40 | 3 | 3 | 1 |
+| [ChSolidAxle.h](ChSolidAxle.h.tsv) | 40 | 3 | 3 | 1 |
+| [ChSolidBellcrankThreeLinkAxle.h](ChSolidBellcrankThreeLinkAxle.h.tsv) | 31 | 3 | 3 | 1 |
+| [ChSolidThreeLinkAxle.h](ChSolidThreeLinkAxle.h.tsv) | 23 | 3 | 3 | 1 |
+| [ChToeBarDeDionAxle.h](ChToeBarDeDionAxle.h.tsv) | 34 | 3 | 3 | 1 |
+| [ChToeBarLeafspringAxle.h](ChToeBarLeafspringAxle.h.tsv) | 28 | 3 | 3 | 1 |
+| [ChToeBarPushPipeAxle.h](ChToeBarPushPipeAxle.h.tsv) | 32 | 3 | 3 | 1 |
+| [ChToeBarRigidPanhardAxle.h](ChToeBarRigidPanhardAxle.h.tsv) | 36 | 3 | 3 | 1 |
 | [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 2 | 2 | 2 |
 | [ChPac89Tire.h](ChPac89Tire.h.tsv) | 18 | 1 | 1 | 1 |
 | [ChRigidTire.h](ChRigidTire.h.tsv) | 17 | 5 | 5 | 5 |
@@ -198,7 +218,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 5038 | 1266 | 1322 | 1269 |
+| **All reviewed declarations** | 5569 | 1325 | 1381 | 1289 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
