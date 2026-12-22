@@ -3145,6 +3145,54 @@ Run these examples from the extracted package.
 - `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
 - `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
 
+### SCM on WebGPU (design note)
+
+Chrono's `SCMTerrainGpu.cpp` and `SCMTerrainRaycastGpu.cpp` move two loops of `SCMLoader` to CUDA or HIP. A WebGPU port in `rust/gpu` would keep their contracts and replace the device code with WGSL; nothing of it is implemented yet.
+
+- **Ray cast** (`ComputeRayCastGpu`, `scm_raycast_kernel`). Inputs: per-body local meshes (vertices, faces, collision margins), uploaded again only when the set of candidate bodies changes, and one rigid transform plus world AABB per body per step. One workgroup handles one ray: each node of the active domain casts a segment along the SCM normal, the threads of the workgroup stride over the faces of every body whose AABB the segment overlaps, and a workgroup reduction keeps the smallest hit fraction with its point, normal and body slot. The CUDA kernel uses 256 threads per ray (`kThreadsPerRay`); in WGSL this is a compute shader with `@workgroup_size(256)`, storage buffers for queries, vertices, faces, transforms and results, and `var<workgroup>` arrays for the reduction. Nodes outside every body's footprint in the SCM plane are culled on the host before upload, as the C++ does.
+- **Contact forces** (`ComputeContactForcesGpu`, `scm_compute_forces_kernel` and `scm_reduce_body_forces_kernel`). The host packs one record per hit node (levels, plastic sinkage, shear history, yield stress, normal and tangent, speeds, body slot); one invocation per record evaluates the Bekker, Mohr-Coulomb and Janosi law of `scm_compute_one`; a second pass sums force and torque per body. CUDA uses `atomicAdd` on doubles. WGSL has only 32-bit integer atomics, so the reduction must be a deterministic segmented sum: sort or bucket the records by body slot on the host, then reduce each segment in a workgroup. This also makes the sum independent of scheduling, which the atomic version is not.
+- **Precision.** WGSL has no `f64` in core WebGPU. The C++ already defaults to FP32 kernels (`raycast_fp64` is opt-in) and reports 0–0.12 % per-wheel force differences against its CPU reference. A WebGPU port would be FP32 throughout, with node levels kept relative to the SCM frame to limit cancellation, and the CPU path (`scm::Grid`) as the reference.
+- **Formulation.** The header of `SCMTerrainRaycastGpu.cpp` records that its formulation does not reproduce Bullet's hits (5.5 cm against 4.3 cm sinkage on the Viper demo), that its CPU reference of the same algorithm agrees with the kernels to 0.09 %, and that the collision margin accounts for only 4.7 mm of the gap. A WebGPU port should therefore port the Bullet-faithful triangle test of `geometry::ray` (margin-inflated triangles in single precision, as replayed by `mesh-ray` and `terrain-rigid`) rather than the CUDA test, so that the CPU and GPU paths agree.
+- **State.** Bulldozing, erosion and the visualization mesh stay on the CPU, as in Chrono: only the hit records and per-node updates cross the boundary each step.
+
+### Flat and rigid terrain patches
+
+`createRigidTerrain(source, {height, friction})` ports `FlatTerrain` and the patch queries of `RigidTerrain`. Without patches it is a plane at `height`; the defaults are RigidTerrain's miss values (height 0, float friction 0.8).
+
+```js
+const terrain = await createRigidTerrain(source);
+terrain.addBox({ position: [0, 0, 0] }, 20, 10, Math.fround(0.9));
+terrain.addMesh(objText, { position: [3, -2, 0.25], rotation: [0.98, 0, 0, 0.199] });
+terrain.addHeightMap(grayLevels, 64, { position: [40, 0, 0] }, { length: 30, width: 20, hMin: -0.5, hMax: 1.5 });
+const { hit, height, point, normal, friction } = terrain.query([12, 1, 5]);
+```
+
+- Each query returns `RigidTerrain::FindPoint` (`hit`) and `GetProperties`. The highest patch wins and the first wins a tie. Box patches intersect their top plane whatever the query height. Mesh and height-map patches cast a ray down from the query point through the same single-precision Bullet triangle test as Chrono, so a point below a mesh misses it.
+- `addMesh` reads Wavefront text in single precision, as Chrono's tinyobj loader does. The reader is more lenient than tinyobj: a face corner with an empty normal index, such as `f 1 2 3//` or line 101 of `test_terrain_irregular.obj`, makes `CreateFromWavefrontFile` fail, and `RigidTerrain::AddPatch` then dereferences the null mesh; the port loads the face. `addHeightMap` takes gray levels in reading order: a `Uint16Array` as STB returns them, or a `Uint8Array` whose level `g` reads as `257 g`.
+- `loadJSON(json, meshes)` replaces the patches with a RigidTerrain JSON description; `meshes` maps each `Mesh Filename` to its Wavefront text. Height-map files are read only by native `Terrain::from_rigid_json`, which takes the decoded gray levels from a callback.
+- A terrain holds at most 4096 patches and 524288 mesh triangles. One mesh or height-map patch holds at most 65536 vertices and triangles, as every collision mesh of the port: a height map has at most 182 × 182 levels.
+- Point-cloud patches, unconnected mesh soups, friction functors, visual assets and collision bodies are not ported.
+
+Native Rust provides `terrain::Terrain::{add_patch, add_mesh_patch, add_height_map_patch, from_rigid_json, find_point, query}`. `Terrain::sample(x, y)` probes mesh patches from above their highest vertex. `rust/tests/terrain_rigid.{rs,mjs}` replay `src/tests/rust/terrain-rigid.sh`.
+
+### Random road surfaces
+
+`createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Length and width are limited to 1000 m: the cosine synthesis grows as the square of the length (2·10⁸ terms at 1000 m). Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.
+
+```js
+const road = await createRandomSurfaceTerrain(source, { length: 120, width: 4 });
+road.initialize({ preset: "ISO8608_C_CORR", trackWidth: 1.6 });
+const { height, normal } = road.query(42.5, -0.8);
+console.log(road.summary().rms); // RMS of the node heights of both tracks, metres
+```
+
+- `initialize` takes `{preset}` (a `SurfaceType` name or index), `{unevenness, waviness}` (m³, clamped to classes A to H) or `{iri}` (mm/m), with optional `trackWidth` and `correlation`. Correlation applies to classes A to E.
+- `mesh()` returns the `GenerateMesh` vertices, normals and faces, and `curves()` the boundary knots of the LINES visualization.
+- `mesh()` vertices and `curves()` knots include the height offset; the left curve lies on the +Y edge, with one knot per node.
+- Each generation starts a new spectrum, and FLAT clears the RMS and IRI. `compiledQuirks: true` (or `setCompiledQuirks(true)`) reproduces the compiled class instead: spectral lines accumulate across generations, the correlated unevenness overload uses the previously stored unevenness and waviness, FLAT keeps the old statistics, and the mesh and curves drop the offset (the curves also swap sides and drop the end node). With compiled quirks a generation that would pass 32768 spectral lines or 10⁸ cosine terms (lines × nodes) is rejected, so repeated calls stay bounded.
+
+Native Rust provides `terrain::RandomSurface`. `rust/tests/terrain_random_surface.{rs,mjs}` replay 40 terrains from `src/tests/rust/terrain-random-surface.sh`.
+
 ### Pac89, Pac02 and TMsimple tires
 
 The handling tires of Chrono mount on the same wheel and rigid terrain as the Fiala and TMeasy tires. The tire description is the text of a `Pac89Tire`, `Pac02Tire` or `TMsimpleTire` file. Its `Template` selects the model.

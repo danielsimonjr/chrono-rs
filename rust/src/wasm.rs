@@ -339,6 +339,7 @@ mod step;
 mod synchrono;
 mod tdpf;
 mod tensor;
+mod terrain;
 mod triangle;
 mod turtlebot;
 pub(crate) use mesh::projection_limit;
