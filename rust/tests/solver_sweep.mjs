@@ -29,11 +29,11 @@ function problem(scene) {
 }
 
 const cases = (await readFile(new URL("solver-sweep.csv", import.meta.url), "utf8")).trim().split("\n");
-assert.equal(cases.length, 96);
+assert.equal(cases.length, 144);
 for (const [i, line] of cases.entries()) {
     const [sequential, scene, warm, omega, sharpness, maxIterations, tolerance, iterations, ...expected] =
         line.split(",").map(Number);
-    assert.deepEqual([sequential, scene], [i % 2, Math.floor(i / 16)]);
+    assert.deepEqual([sequential, scene], [i % 2, Math.floor(i / 24)]);
     const { rows, friction } = problem(scene);
     const solve = sequential ? solveChronoPsor : solvePJacobi;
     const options = { omega, sharpness, warmStart: !!warm, maxIterations, tolerance, friction };

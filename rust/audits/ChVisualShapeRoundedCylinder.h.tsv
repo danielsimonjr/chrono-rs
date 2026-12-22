@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeRoundedCylinder	27	rust/src/render/model.rs Shape::RoundedCylinder	createRenderScene.shape roundedCylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers. A rim radius of zero stays finite.
+ChVisualShapeRoundedCylinder()	29	missing	missing	missing — No empty rounded cylinder.
+ChVisualShapeRoundedCylinder(double radius, double height, double sphere_radius)	30	rust/src/render/model.rs Shape::RoundedCylinder	createRenderScene.shape roundedCylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius, height and rim radius.
+ChVisualShapeRoundedCylinder(const ChRoundedCylinder& cyl)	31	missing	missing	missing — No geometry object argument.
+~ChVisualShapeRoundedCylinder()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	36	missing	missing	missing — No geometry object.
+GetRadius	39	rust/src/render/model.rs Shape::RoundedCylinder	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field radius.
+GetHeight	42	rust/src/render/model.rs Shape::RoundedCylinder	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field height.
+GetSphereRadius	45	rust/src/render/model.rs Shape::RoundedCylinder	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field rim.
+GetBoundingBox	48	missing	missing	missing — No shape bounds getter.
+ArchiveOut	51	missing	missing	missing — Visual asset serialization.
+ArchiveIn	54	missing	missing	missing — Visual asset deserialization.

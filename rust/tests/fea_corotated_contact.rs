@@ -95,23 +95,22 @@ fn motion(mesh: &Mesh) -> [(Vec3, Vec3); 4] {
 }
 
 #[test]
-fn contact_driven_inversion_rolls_back_mesh_and_plate_and_allows_retry() {
+fn contact_driven_overflow_rolls_back_mesh_and_plate_and_allows_retry() {
     let (mut mesh, mut plate) = setup();
     // The free predictor is valid. Only the projected impact drives the
     // base past the unloaded apex during this step.
     mesh.clone().step(DT).unwrap();
+    // An impact at 512 m/s drives the tetrahedron through inversion;
+    // ChElementTetraCorot_4 negates the reflection and continues.
     plate.velocity = Vec3::Z * 512.;
-    // The linear mode has no orientation guard. Confirm that this same
-    // collision actually drives the tetrahedron through inversion.
-    let mut linear = mesh.clone();
-    linear.set_corotated(false);
     step(
-        &mut linear,
+        &mut mesh.clone(),
         &mut plate.clone(),
         &mut RigidTriangleHistory::default(),
     )
     .unwrap();
-    assert!(linear.tetra_corotated(0).is_err());
+    // An overflowing impact is rejected.
+    plate.velocity = Vec3::Z * 1e300;
 
     let before = motion(&mesh);
     let initial_plate = plate.clone();

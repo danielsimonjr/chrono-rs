@@ -41,7 +41,7 @@ for (const [kind, ...row] of text.trim().split("\n").map(line => line.split(",")
     ][filter - 1]();
     const expected = v.slice(10);
     assert.equal(result.length, expected.length);
-    result.forEach((x, i) => i % 4 === 3 || !Number.isFinite(expected[i]) ||
+    result.forEach((x, i) => !Number.isFinite(expected[i]) ||
         assert.ok(Math.abs(x - expected[i]) <= 2e-6 * Math.max(Math.abs(expected[i]), 1), `filter ${filter} value ${i}: ${x} ${expected[i]}`));
     filtered++;
 }
@@ -56,6 +56,29 @@ assert.equal(filtered, 6);
     assert.throws(() => image.defocus(point, 9, 8, lens), RangeError);
     assert.throws(() => image.defocus(point, 9, 9, { ...lens, focusDistance: 0.01 }), RangeError);
     assert.throws(() => image.response(point, 9, 9, { curve: "log" }), RangeError);
+    assert.throws(() => image.defocus(point, 9, 9, { compiledQuirks: 1 }), RangeError);
+}
+{
+    // The defaults of the ChPhysCameraSensor constructor (ChPhysCameraSensor.cpp:68-115).
+    const rgbd = Float32Array.from({ length: 4 * 12 }, (_, i) => i % 4 === 3 ? 0.4 + i / 20 : 0.01 * (i + 1));
+    const same = (a, b) => assert.deepEqual([...a], [...b]);
+    const lens = { focalLength: 0.012, focusDistance: 3, fNumber: 1.6, pixelSize: 5.86e-6 };
+    same(image.defocus(rgbd, 4, 3), image.defocus(rgbd, 4, 3, { ...lens, gain: 4, bias: 0 }));
+    same(image.vignette(rgbd, 4, 3), image.vignette(rgbd, 4, 3, { focalLength: 0.012, sensorWidth: 0.013, gain: 2 }));
+    same(image.expose(rgbd, 4, 3), image.expose(rgbd, 4, 3,
+        { fNumber: 1.6, time: 0.512, pixelSize: 5.86e-6, light: 250, efficiencies: [1, 1, 1], gain: 1e7 }));
+    same(image.electronNoise(rgbd, 4, 3), image.electronNoise(rgbd, 4, 3,
+        { time: 0.512, darkCurrents: [1, 1, 1], gains: [0.1, 0.1, 0.1], readNoise: [0, 0, 0], seed: 1234 }));
+    const linear = image.response(rgbd, 4, 3);
+    same(linear, image.response(rgbd, 4, 3, { curve: "linear", iso: 100, gains: [1, 1, 1], biases: [0, 0, 0] }));
+    assert.ok(Math.abs(linear[0] - 100 * rgbd[0]) < 1e-5);
+    // The sigmoid sets the fourth channel to 1.
+    assert.equal(image.response(rgbd, 4, 3, { curve: "sigmoid" })[3], 1);
+    // A gain that shrinks the blur of a pixel 1 m away to one pixel: a copy, or the one tap of CUDA.
+    const near = Float32Array.of(0.25, 0.5, 1, 1);
+    same(image.defocus(near, 1, 1, { gain: 0.01 }), near);
+    const tap = image.defocus(near, 1, 1, { gain: 0.01, compiledQuirks: true });
+    for (let c = 0; c < 3; c++) assert.ok(Math.abs(tap[c] - 36 / (2 * Math.PI) * near[c]) < 1e-5);
 }
 assert.equal(compared, 8);
 assert.throws(() => image.grayscale(input, { formulas: "metal" }), RangeError);
@@ -90,4 +113,24 @@ for (let seed = 1; seed < 9; seed++) {
 }
 assert.ok(mirrored > 0);
 assert.throws(() => cloud("metal"), RangeError);
-console.log(`sensor formulas: ${compared + filtered} images, 5 return modes`);
+// ChFilterCameraExposureCorrect: bytes of the kernels, exactly. A red channel at 0 and 255 only has no
+// mean: it stays, or it becomes 255 with the compiled quirks.
+let corrected = 0, pending;
+for (const [kind, ...row] of text.trim().split("\n").map(line => line.split(",").map(Number))) {
+    if (kind === 9) {
+        const [a0, a1, a2, b0, b1, b2, time] = row;
+        pending = { options: { a0, a1, a2, b0, b1, b2, time }, rgba: Uint8Array.from(row.slice(9)) };
+    }
+    if (kind !== 10) continue;
+    const { options, rgba } = pending;
+    assert.deepEqual([...image.exposureCorrect(rgba, { ...options, compiledQuirks: true })], row);
+    const saturated = rgba.every((v, i) => i % 4 || v === 0 || v === 255);
+    image.exposureCorrect(rgba, options).forEach((v, i) =>
+        assert.equal(v, saturated && i % 4 === 0 ? rgba[i] : row[i], `${i}`));
+    corrected++;
+}
+assert.equal(corrected, 6);
+assert.throws(() => image.exposureCorrect(pending.rgba, { ...pending.options, time: NaN }), RangeError);
+assert.throws(() => image.exposureCorrect(pending.rgba, { ...pending.options, time: 0 }), RangeError);
+assert.throws(() => image.exposureCorrect(new Uint8Array(3), pending.options), RangeError);
+console.log(`sensor formulas: ${compared + filtered + corrected} images, 5 return modes`);

@@ -112,8 +112,9 @@ impl ThermalElement {
 
     /// Polar rotation of the supplied current coordinates relative to
     /// this cell's geometry, returned as three columns. This diagnostic
-    /// leaves the reference-frame scalar operators unchanged. Singular
-    /// and inverted deformations are rejected.
+    /// leaves the reference-frame scalar operators unchanged. A singular
+    /// deformation is rejected; a mirrored one gets the negated reflection,
+    /// as ChElementTetraCorot_4_P::UpdateRotation (ChElementTetraCorot_4.cpp:474-476).
     pub fn rotation(&self, positions: [Vec3; 4]) -> Result<[Vec3; 3], Error> {
         polar_rotation(vector_gradient(self.gradients, positions))
             .map_err(|_| Error::DegenerateTetra)

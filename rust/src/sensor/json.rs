@@ -80,10 +80,15 @@ pub fn noise_from_json(value: &Value, seed: u32) -> Result<NoiseModel, JsonError
     }
 }
 
+/// Longest sensor file that the readers parse, in bytes. The parsed tree
+/// takes about twenty times the text, so this bounds one call near 20 MiB.
+pub const MAX_TEXT: usize = 1 << 20;
+
 /// ReadSensorJSON for the GPS, accelerometer, gyroscope and magnetometer
 /// templates, or the typed reader of `template` when given. The sensor
 /// is built at simulation time `time` on body `parent` with the offset pose
-/// and the noise seed. `Lag` and `Collection Window` are optional. Like
+/// and the noise seed. Text longer than [MAX_TEXT] is rejected. `Lag` and
+/// `Collection Window` are optional. Like
 /// Chrono, the key `Collection Time` of the files in `data/sensor/json`
 /// is not read.
 pub fn read_sensor_json(
@@ -94,6 +99,9 @@ pub fn read_sensor_json(
     seed: u32,
     time: f64,
 ) -> Result<DynamicSensor, JsonError> {
+    if text.len() > MAX_TEXT {
+        return Err(JsonError::Invalid("text"));
+    }
     let d = Value::parse(text).ok_or(JsonError::Syntax)?;
     if d.get("Type").and_then(Value::as_str) != Some("Sensor") {
         return Err(JsonError::Invalid("Type"));
@@ -144,6 +152,9 @@ pub fn read_sensor_json(
 /// ray tracing back-end and throws without one; here they are always read.
 /// Returns the number of filters.
 pub fn check_filter_list_json(text: &str, kind: Kind) -> Result<usize, JsonError> {
+    if text.len() > MAX_TEXT {
+        return Err(JsonError::Invalid("text"));
+    }
     let d = Value::parse(text).ok_or(JsonError::Syntax)?;
     let filters = d
         .get("Filters")
@@ -209,6 +220,24 @@ mod tests {
         assert_eq!(
             read_sensor_json(&short, None, 0, Frame::IDENTITY, 1, 0.).err(),
             Some(JsonError::Invalid("GPS Reference"))
+        );
+        // Hostile files: a large flat array, deep nesting, overflowing numbers.
+        let flat = format!("{{\"Junk\":[{}1]}}", "1,".repeat(MAX_TEXT / 2));
+        let deep = "[".repeat(200_000);
+        let huge = GPS.replace("\"Lag\": 0.1", "\"Lag\": 1e999");
+        let rate = GPS.replace("\"Update Rate\": 10", "\"Update Rate\": \"10\"");
+        for (text, error) in [
+            (flat.as_str(), JsonError::Invalid("text")),
+            (deep.as_str(), JsonError::Syntax),
+            (huge.as_str(), JsonError::Syntax),
+            (rate.as_str(), JsonError::Invalid("Update Rate")),
+        ] {
+            let read = read_sensor_json(text, None, 0, Frame::IDENTITY, 1, 0.);
+            assert_eq!(read.err(), Some(error.clone()));
+        }
+        assert_eq!(
+            check_filter_list_json(&flat, gps.kind()),
+            Err(JsonError::Invalid("text"))
         );
         let camera = GPS.replace("\"GPS\"", "\"Camera\"");
         assert_eq!(

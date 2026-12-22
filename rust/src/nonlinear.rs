@@ -138,7 +138,7 @@ impl Network {
 
     /// Take an independent snapshot of a mesh containing axial bars, four-node
     /// tetrahedra, or both. Solids use lumped mass and small elastic strains
-    /// in the corotating frame. Inverted elements cause a numerical failure.
+    /// in the corotating frame. A flat element causes a numerical failure; a mirrored one gets the negated reflection of ChElementTetraCorot_4.
     /// The clock starts at zero with the current displacement, velocity,
     /// gravity and nodal forces.
     /// Each free node contributes three consecutive XYZ coordinates in mesh

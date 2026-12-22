@@ -201,8 +201,9 @@ fn closed_step_parts_and_occt_intersections() {
     let shapes = step::parse(FILE).unwrap();
     let mut checked = 0;
     for (index, s) in shapes.iter().enumerate().skip(1) {
-        let coarse = step::tessellate(FILE, index, 32).unwrap();
-        let mesh = step::tessellate(FILE, index, 128).unwrap();
+        let at = |d| step::Triangulate::new(d, false, 0.5).unwrap();
+        let coarse = step::tessellate(FILE, index, &at(2e-4)).unwrap();
+        let mesh = step::tessellate(FILE, index, &at(1e-5)).unwrap();
         assert!(mesh.is_closed() && coarse.is_closed());
         assert!(mesh.signed_volume() > 0.);
         assert!(mesh.faces().len() > coarse.faces().len());
@@ -247,7 +248,8 @@ fn closed_step_parts_and_occt_intersections() {
         }
     }
     assert_eq!(checked, 11);
-    for (index, n) in [(0, 64), (3, 64), (1, 7), (1, 257), (1, usize::MAX)] {
-        assert!(step::tessellate(FILE, index, n).is_none());
-    }
+    // The assembly root meshes both bodies; index 3 does not exist.
+    let settings = step::Triangulate::default();
+    assert!(step::tessellate(FILE, 0, &settings).unwrap().is_closed());
+    assert!(step::tessellate(FILE, 3, &settings).is_none());
 }

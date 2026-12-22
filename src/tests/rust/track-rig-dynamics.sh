@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Usage: bash track-rig-dynamics.sh BUILD OUT [ITERATIONS]
+# (shared Chrono_core and Chrono_vehicle; ITERATIONS overrides the 150 iterations of the BB solver)
+# Advance the real ChTrackTestRig of case 0 of track-test-rig.sh, with the Bullet collision system that
+# demo_VEH_TrackTestRig sets (case 0 there runs without one, so without any contact) (M113 single-pin left assembly with its 63 shoes,
+# the data driver, ride height 0.55 m, limit 0.15 m, delay 0.02 s, maximum torque 5000 N m, steps of 2 ms) and
+# print the state of every body and the contacts that the solver used.
+# Members that the rig keeps private are read with -fno-access-control.
+# Headerless cpp.csv, one record per line, the kind first:
+#   0, case, track flag, body count, post count, solver iterations, envelope, margin
+#   1, step, body, mass, Ixx, Iyy, Izz, Ixy, Ixz, Iyz, fixed, collide, family, px, py, pz, qw, qx, qy, qz, vx, vy, vz,
+#      wx, wy, wz (world angular velocity); step -1 is the state after Initialize, step s the state after step s.
+#   2, step, time before the step, throttle, axle load, axle speed, tensioner length, tensioner rate, tensioner force,
+#      solver iterations, solver error, contact count, then per post the setpoint, its rate and the motor force.
+#   3, step, body A, body B, pA xyz, pB xyz, normal xyz (first column of the contact plane), second and third columns,
+#      distance, effective radius, force in the contact plane xyz, torque in the contact plane xyz.
+# STEPS (default 1) steps are taken; contacts are listed for the steps in CONTACT_STEPS (default 0, all when
+# empty); bodies outside the system are -1. The committed table is the default: the state after Initialize
+# and one step from rest.
+set -euo pipefail
+build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
+mkdir -p "${2:?Provide the output directory}"
+out=$(realpath "$2")
+iterations=${3:-150}
+steps=${STEPS:-1}
+contact_steps=${CONTACT_STEPS:-0}
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../../.." && pwd)
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+abi=${CH_REF_ABI_FLAGS:-}
+cat > "$out/rig.cpp" <<'CPP'
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+#include "chrono/collision/ChCollisionModel.h"
+#include "chrono/collision/ChCollisionSystem.h"
+#include "chrono/physics/ChContactContainer.h"
+#include "chrono/solver/ChIterativeSolverVI.h"
+#include "chrono_vehicle/ChVehicleDataPath.h"
+#include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h"
+#include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigDataDriver.h"
+#include "chrono_vehicle/tracked_vehicle/idler/ChTranslationalIdler.h"
+
+using namespace chrono;
+using namespace chrono::vehicle;
+
+static int index_of(const std::vector<std::shared_ptr<ChBody>>& bodies, ChContactable* c) {
+    auto b = dynamic_cast<ChBody*>(c);
+    for (size_t i = 0; i < bodies.size(); i++)
+        if (bodies[i].get() == b)
+            return int(i);
+    return -1;
+}
+
+class Report : public ChContactContainer::ReportContactCallback {
+  public:
+    Report(std::ostream& csv, const std::vector<std::shared_ptr<ChBody>>& bodies, int step)
+        : m_csv(csv), m_bodies(bodies), m_step(step), count(0) {}
+    virtual bool OnReportContact(const ChVector3d& pA, const ChVector3d& pB, const ChMatrix33<>& plane,
+                                 double distance, double eff_radius, const ChVector3d& force,
+                                 const ChVector3d& torque, ChContactable* modA, ChContactable* modB,
+                                 int constraint_offset) override {
+        count++;
+        if (m_step < 0)
+            return true;
+        m_csv << 3 << ',' << m_step << ',' << index_of(m_bodies, modA) << ',' << index_of(m_bodies, modB);
+        for (const auto& v : {pA, pB, plane.GetAxisX(), plane.GetAxisY(), plane.GetAxisZ()})
+            m_csv << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        m_csv << ',' << distance << ',' << eff_radius;
+        for (const auto& v : {force, torque})
+            m_csv << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        m_csv << '\n';
+        return true;
+    }
+    std::ostream& m_csv;
+    const std::vector<std::shared_ptr<ChBody>>& m_bodies;
+    int m_step;
+    int count;
+};
+
+static void bodies_out(std::ostream& csv, const std::vector<std::shared_ptr<ChBody>>& bodies, int step) {
+    for (size_t i = 0; i < bodies.size(); i++) {
+        const auto& b = bodies[i];
+        const auto& J = b->GetInertia();
+        const auto p = b->GetPos();
+        const auto q = b->GetRot();
+        const auto v = b->GetPosDt();
+        const auto w = b->GetAngVelParent();
+        int family = -1;
+        if (b->GetCollisionModel())
+            family = b->GetCollisionModel()->GetFamily();
+        csv << 1 << ',' << step << ',' << i << ',' << b->GetMass() << ',' << J(0, 0) << ',' << J(1, 1) << ','
+            << J(2, 2) << ',' << J(0, 1) << ',' << J(0, 2) << ',' << J(1, 2) << ',' << int(b->IsFixed()) << ','
+            << int(b->IsCollisionEnabled()) << ',' << family << ',' << p.x() << ',' << p.y() << ',' << p.z() << ','
+            << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3() << ',' << v.x() << ',' << v.y() << ','
+            << v.z() << ',' << w.x() << ',' << w.y() << ',' << w.z() << '\n';
+    }
+}
+
+int main(int argc, char** argv) {
+    std::ofstream csv(argv[1]);
+    csv << std::setprecision(17);
+    SetVehicleDataPath(std::string(argv[2]) + "/vehicle/");
+    const int iterations = std::atoi(argv[3]);
+    const int steps = std::atoi(argv[4]);
+    std::set<int> contact_steps;
+    {
+        std::istringstream list(argv[5]);
+        int s;
+        while (list >> s)
+            contact_steps.insert(s);
+    }
+    ChTrackTestRig rig(GetVehicleDataFile("M113/track_assembly/M113_TrackAssemblySinglePin_Left.json"), true,
+                       ChContactMethod::NSC);
+    // As demo_VEH_TrackTestRig: Bullet collision detection (a ChSystem has none by default).
+    rig.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    auto driver = chrono_types::make_shared<ChTrackTestRigDataDriver>(GetVehicleDataFile("M113/test_rig/TTR_inputs.dat"));
+    rig.SetDriver(driver);
+    rig.SetInitialRideHeight(0.55);
+    rig.SetDisplacementLimit(0.15);
+    rig.SetDisplacementDelay(0.02);
+    rig.SetMaxTorque(5000);
+    rig.Initialize();
+    auto sys = rig.GetSystem();
+    sys->GetSolver()->AsIterative()->SetMaxIterations(iterations);
+    auto solver = std::dynamic_pointer_cast<ChIterativeSolverVI>(sys->GetSolver());
+    const auto& bodies = sys->GetBodies();
+    const size_t n = rig.m_post.size();
+    auto idler = std::dynamic_pointer_cast<ChTranslationalIdler>(rig.GetTrackAssembly()->GetIdler());
+    csv << 0 << ',' << 0 << ',' << 1 << ',' << bodies.size() << ',' << n << ',' << iterations << ','
+        << ChCollisionModel::GetDefaultSuggestedEnvelope() << ',' << ChCollisionModel::GetDefaultSuggestedMargin()
+        << '\n';
+    bodies_out(csv, bodies, -1);
+    auto axle = rig.GetTrackAssembly()->GetSprocket()->GetAxle();
+    for (int s = 0; s < steps; s++) {
+        const double time = rig.GetChTime();
+        rig.Advance(2e-3);
+        bodies_out(csv, bodies, s);
+        auto report = chrono_types::make_shared<Report>(csv, bodies, contact_steps.empty() || contact_steps.count(s) ? s : -1);
+        sys->GetContactContainer()->ReportAllContacts(report);
+        csv << 2 << ',' << s << ',' << time << ',' << rig.GetThrottleInput() << ',' << axle->GetAppliedLoad() << ','
+            << axle->GetPosDt() << ',' << idler->m_tensioner->GetLength() << ',' << idler->m_tensioner->GetVelocity()
+            << ',' << idler->m_tensioner->GetForce() << ',' << solver->GetIterations() << ',' << solver->GetError()
+            << ',' << report->count;
+        for (size_t i = 0; i < n; i++) {
+            auto f = rig.m_post_linact[i]->GetMotionFunction();
+            csv << ',' << f->GetVal(rig.GetChTime()) << ',' << f->GetDer(rig.GetChTime()) << ','
+                << rig.m_post_linact[i]->GetMotorForce();
+        }
+        csv << '\n';
+    }
+}
+CPP
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
+    -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
+    -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
+"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" > "$out/log.txt"

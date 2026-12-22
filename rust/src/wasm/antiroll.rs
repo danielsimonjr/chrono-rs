@@ -49,3 +49,38 @@ pub(super) fn write_bar(data: &mut Vec<f64>, bar: AntirollBar) {
         data.extend(pair.map(|id| id as f64));
     }
 }
+
+/// ChAntirollBarRSD composite inertia of a bar from [antiroll_add]: pass its
+/// six handles (arms, hinges, droplinks), the chassis body and the location
+/// given at installation. DATA receives the mass (kg), the center of mass
+/// (m) and the row-major inertia (kg m^2) in the bar frame. Returns 13, or 0
+/// for an unknown body or a nonfinite location.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn antiroll_inertia(
+    left: usize,
+    right: usize,
+    hinge_chassis: usize,
+    hinge_center: usize,
+    link_left: usize,
+    link_right: usize,
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> usize {
+    let bar = AntirollBar {
+        arms: [left, right],
+        hinges: [hinge_chassis, hinge_center],
+        droplinks: [link_left, link_right],
+    };
+    let total =
+        WORLD.with_borrow(|world| bar.inertia_properties(world, chassis, Vec3::new(x, y, z)));
+    let Some(total) = total else { return 0 };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([total.mass, total.com.x, total.com.y, total.com.z]);
+        data.extend(total.inertia.iter().flatten());
+        data.len()
+    })
+}

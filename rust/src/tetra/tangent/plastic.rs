@@ -188,8 +188,12 @@ mod tests {
             force += f;
             torque += p.cross(f);
         }
+        // The polar factor stops at Chrono's relative step 1e-6, so its
+        // orthogonality, and with it the torque balance, holds to about
+        // 1e-12 of the force scale rather than to the last digit.
+        let scale = response.forces.iter().map(|f| f.norm()).fold(0., f64::max);
         assert!(force.norm() < 1e-13);
-        assert!(torque.norm() < 1e-13);
+        assert!(torque.norm() < 1e-12 * scale, "{torque:?} {scale}");
     }
 
     #[test]

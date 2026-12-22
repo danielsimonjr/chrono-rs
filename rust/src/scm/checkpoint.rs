@@ -13,8 +13,18 @@
 //! (an invalid empty height map in older archives) introduce a counted table
 //! of eight-f64 soils and a counted array of u32 indices in grid order.
 //! The original optional height map and collider records follow unchanged.
+//! Active domains follow the soil map: a zero u32 and u32::MAX (an
+//! unsatisfiable height map in older archives), a count and, for each
+//! domain, the body ID, the box center and the box dimensions.
+//! A zero u32 and u32::MAX - 1 there enable the compiled quirks.
 
-use super::{Bulldozing, Cell, Grid, Material, Mesh, SoilMap, SoilMovement, MAX_NODES};
+use super::{
+    ActiveDomain, Bulldozing, Cell, Grid, Material, Mesh, SoilMap, SoilMovement, MAX_DOMAINS,
+    MAX_NODES,
+};
+
+const DOMAINS: usize = u32::MAX as usize;
+const QUIRKS: usize = DOMAINS - 1;
 use crate::{
     archive::{Reader, Writer},
     math::Frame,
@@ -164,6 +174,20 @@ impl Grid {
                 w.usize(index)?;
             }
         }
+        if self.compiled_quirks {
+            w.usize(0)?;
+            w.usize(QUIRKS)?;
+        }
+        if !self.domains.is_empty() {
+            w.usize(0)?;
+            w.usize(DOMAINS)?;
+            w.usize(self.domains.len())?;
+            for d in &self.domains {
+                w.usize(d.body)?;
+                w.vec3(d.center)?;
+                w.vec3(d.dimensions)?;
+            }
+        }
         // A flat grid always starts with a positive collider count. A zero
         // introduces a single dense map, followed by the usual count. Save
         // terrain levels directly to avoid rounding through origin-relative Z.
@@ -252,8 +276,10 @@ impl Grid {
         let mut reference = None;
         let mut soil_map = None;
         let mut levels = None;
-        // Optional frame, soil and height sections must occur in that
-        // order, at most once each. Colliders have an ID and two flags.
+        let mut domains: Option<Vec<ActiveDomain>> = None;
+        let mut quirks = false;
+        // Optional frame, soil, domain and height sections occur at most
+        // once each, heights last. Colliders have an ID and two flags.
         let count = loop {
             let count = r.count(4 + 2)?;
             if count != 0 {
@@ -262,7 +288,32 @@ impl Grid {
             if levels.is_some() {
                 return None;
             }
-            let n = r.count(8)?;
+            let n = r.usize()?;
+            if n == QUIRKS {
+                if quirks || domains.is_some() {
+                    return None;
+                }
+                quirks = true;
+                continue;
+            }
+            if n == DOMAINS {
+                let count = r.count(4 + 6 * 8)?;
+                if domains.is_some() || !(1..=MAX_DOMAINS).contains(&count) {
+                    return None;
+                }
+                let mut list = Vec::with_capacity(count);
+                for _ in 0..count {
+                    list.push(ActiveDomain {
+                        body: r.usize()?,
+                        center: r.vec3()?,
+                        dimensions: r.vec3()?,
+                    });
+                }
+                domains = Some(list);
+                continue;
+            }
+            // A height map has exactly one level per node (checked below
+            // before any allocation), so it needs no byte-count bound here.
             if n == 0 {
                 if soil_map.is_some() {
                     return None;
@@ -306,6 +357,12 @@ impl Grid {
         }
         if !grid.set_soil_map(soil_map) {
             return None;
+        }
+        grid.set_compiled_quirks(quirks);
+        for domain in domains.into_iter().flatten() {
+            if !grid.add_active_domain(domain) {
+                return None;
+            }
         }
         let mut previous = None;
         for _ in 0..count {
@@ -388,6 +445,78 @@ mod tests {
         let mut r = Reader::new(bytes, *b"GRID")?;
         let grid = Grid::read(&mut r)?;
         r.done().then_some(grid)
+    }
+
+    // A plain grid with one collider and the given optional sections.
+    fn with_sections(sections: impl Fn(&mut Writer) -> Option<()>) -> Option<Grid> {
+        let mut w = Writer::new(*b"GRID");
+        grid().write_parameters(&mut w)?;
+        sections(&mut w)?;
+        w.usize(1)?;
+        w.usize(0)?;
+        w.bool(false)?;
+        w.bool(false)?;
+        w.usize(0)?;
+        load(&w.finish())
+    }
+
+    fn quirks(w: &mut Writer) -> Option<()> {
+        w.usize(0)?;
+        w.usize(QUIRKS)
+    }
+
+    fn domains(w: &mut Writer, count: usize, written: usize, size: Vec3) -> Option<()> {
+        w.usize(0)?;
+        w.usize(DOMAINS)?;
+        w.usize(count)?;
+        for body in 0..written {
+            w.usize(body)?;
+            w.vec3(Vec3::new(0.5, 0., -0.25))?;
+            w.vec3(size)?;
+        }
+        Some(())
+    }
+
+    #[test]
+    fn domain_and_quirk_sections_round_trip_and_reject_malformed_input() {
+        let size = Vec3::new(0.25, 0.5, 1.);
+        let g = with_sections(|w| {
+            quirks(w)?;
+            domains(w, 2, 2, size)
+        })
+        .unwrap();
+        assert!(g.compiled_quirks());
+        assert_eq!(g.active_domains().len(), 2);
+        assert_eq!(g.active_domains()[1].body, 1);
+        let bytes = save(&g).unwrap();
+        assert_eq!(save(&load(&bytes).unwrap()).unwrap(), bytes);
+        assert!(!with_sections(|w| domains(w, 1, 1, size))
+            .unwrap()
+            .compiled_quirks());
+        let bad = Vec3::new(0.25, -0.5, 1.);
+        for sections in [
+            &(|w: &mut Writer| domains(w, 0, 0, size)) as &dyn Fn(&mut Writer) -> Option<()>,
+            &|w| domains(w, 1025, 1025, size),
+            &|w| domains(w, 1, 1, bad),
+            &|w| domains(w, 2, 1, size),
+            &|w| {
+                domains(w, 1, 1, size)?;
+                domains(w, 1, 1, size)
+            },
+            &|w| {
+                quirks(w)?;
+                quirks(w)
+            },
+            &|w| {
+                domains(w, 1, 1, size)?;
+                quirks(w)
+            },
+        ] {
+            assert!(with_sections(sections).is_none());
+        }
+        let mut cut = bytes.clone();
+        cut.truncate(bytes.len() / 2);
+        assert!(load(&cut).is_none());
     }
 
     fn settings() -> Bulldozing {

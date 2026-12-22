@@ -13,6 +13,8 @@
 #   7,seed,width,height,(r,g,b,distance)...              an image of the physics-based camera
 #   8,filter,parameters (10),(r,g,b,a)...                its image after one filter: 0 defocus, 1 vignette, 2 exposure,
 #                                                        3 noise, 4 gamma, 5 sigmoid and 6 linear response
+#   9,a0,a1,a2,b0,b1,b2,time,a,b,(r,g,b,a)...           an RGBA8 image before and after ChFilterCameraExposureCorrect
+#   10,(r,g,b,a)...                                      the image after the filter
 # formulas: 0 CUDA, 1 the other back-ends. mode: LidarReturnMode.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -33,6 +35,10 @@ cut_from() { awk -v p="$2" -v n="$3" 'index($0, p) { if (++k == n) on = 1 } on {
     done
 } > "$tmp/types.inc"
 for file in lidar_reduce lidar_noise camera_noise grayscale phys_cam_ops; do sed -n '/^__global__/,/^}/p' "$sensor/cuda/$file.cu"; done > "$tmp/kernels.inc"
+sed -n '/^__global__ void exposure_correct_kernel/,/^}/p' "$sensor/cuda/image_ops.cu" >> "$tmp/kernels.inc"
+# The gain and the offset of ChFilterCameraExposureCorrect::Initialize.
+grep -E '^ +m_[ab] = m_[ab]0 \* log2f' "$sensor/filters/ChFilterCameraExposure.cpp" > "$tmp/exposure.inc"
+[ "$(wc -l < "$tmp/exposure.inc")" = 2 ]
 sed -n '/^namespace {/,/^}  \/\/ namespace$/p' "$sensor/filters/ChFilterLidarReduce.cpp" > "$tmp/reduce.inc"
 cut_from filters/ChFilterLidarReduce.cpp 'void ChFilterLidarReduce::Apply()' 1 > "$tmp/apply.inc"
 cut_from filters/ChFilterLidarNoise.cpp 'void ChFilterLidarNoiseXYZI::Apply()' 1 >> "$tmp/apply.inc"
@@ -119,7 +125,12 @@ struct curandState_t {};
 using Rng = std::shared_ptr<curandState_t>;
 struct Index { int x; } blockDim{0}, blockIdx{0}, threadIdx{0};
 float curand_normal(curandState_t*) { return gaussian(); }
-float clamp(float v, float low, float high) { return std::max(low, std::min(v, high)); }
+// The minimum and the maximum of CUDA take the number of a pair with a NaN.
+float clamp(float v, float low, float high) { return std::fmax(low, std::fmin(v, high)); }
+// CUDA has exp for a float argument.
+inline float exp(float v) { return std::exp(v); }
+template <class T>
+T atomicAdd(T* address, T value) { T old = *address; *address += value; return old; }
 // The buffers of the physics-based camera hold half floats. f32 values show more digits of the formulas.
 using __half = float;
 inline float __half2float(__half v) { return v; }
@@ -258,6 +269,35 @@ int main(int, char** argv) {
         0, pixels, 8, 6, 11, {{0, .05f, .1f}, {0, -.1f, 0}, {1, .01f, .0004f}});
     image<cpu::ChFilterCameraNoiseConstNormal, cpu::ChFilterCameraNoisePixDep, cpu::ChFilterGrayscale>(
         1, pixels, 8, 6, 11, {{0, 5, 12}, {0, -20, 0}, {1, 30, 2}});
+    {   // ChFilterCameraExposureCorrect: one image with all values, and one with a saturated red channel.
+        struct Exposure { float m_a0, m_a1, m_a2, m_b0, m_b1, m_b2, m_expsr_time, m_a = 0, m_b = 0; };
+        std::vector<PixelRGBA8> saturated = pixels;
+        for (size_t i = 0; i < saturated.size(); i++) saturated[i].R = i % 3 ? 255 : 0;
+        const float sets[3][7] = {{.1f, -.2f, .9f, .05f, -.3f, .1f, .032f}, {1.2f, .3f, -.5f, -.2f, .1f, .4f, .008f}, {0, 0, 1, 0, 0, 0, 1}};
+        for (const auto& image : {pixels, saturated}) {
+            for (const auto& c : sets) {
+                Exposure e{c[0], c[1], c[2], c[3], c[4], c[5], c[6]};
+                {
+                    float &m_a = e.m_a, &m_b = e.m_b, &m_a0 = e.m_a0, &m_a2 = e.m_a2, &m_b0 = e.m_b0, &m_b2 = e.m_b2;
+                    float &m_expsr_time = e.m_expsr_time;
+#include "exposure.inc"
+                }
+                fprintf(out, "9");
+                for (float v : c) fprintf(out, ",%.9g", v);
+                fprintf(out, ",%.9g,%.9g", e.m_a, e.m_b);
+                end(image.data(), image.size());
+                std::vector<PixelRGBA8> result = image;
+                float means[3] = {0, 0, 0};
+                int counts[3] = {0, 0, 0};
+                auto* bytes = (unsigned char*)result.data();
+                const size_t n = result.size();
+                cuda::launch(int(n), [&] { cuda::exposure_correct_kernel_1(bytes, n, means, counts); });
+                cuda::launch(int(n), [&] { cuda::exposure_correct_kernel_2(bytes, n, e.m_a, e.m_a1, e.m_b, e.m_b1, means, counts); });
+                fprintf(out, "10");
+                end(result.data(), n);
+            }
+        }
+    }
     {   // Filters that exist in CUDA only.
         const int w = 16, h = 12;
         // One more row for the reads after the image.

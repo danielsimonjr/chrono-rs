@@ -154,7 +154,8 @@ fn rejected_steps_and_inverted_reset_keep_pressure_history_for_retry() {
     let load = [90., -30., 10.];
     assert_eq!(trial.step(0.1, &load), Err(LinearError::NoConvergence));
     assert_eq!(trial.state(), control.state());
-    assert!(trial.initialize(&[0., 0., -2.], &zero, &zero).is_err());
+    // The apex on the base vertex is singular.
+    assert!(trial.initialize(&[0., 0., -1.], &zero, &zero).is_err());
     assert_eq!(trial.solid_plastic_state(0), control.solid_plastic_state(0));
     for network in [&mut trial, &mut control] {
         network.step(1e-7, &load).unwrap();

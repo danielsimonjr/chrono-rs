@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionInfo	26	rust/src/driveline/track/contact.rs Collision	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Narrowphase record of the track collision manager. rust/src/physics/contact.rs Hit is the rigid contact record.
+modelA	28	rust/src/driveline/track/contact.rs Collision.body_a	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Body index, not a model.
+modelB	29	rust/src/driveline/track/contact.rs Collision.body_b	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Body index, not a model.
+shapeA	30	missing	missing	missing — One shape per body, so no shape reference.
+shapeB	31	missing	missing	missing — One shape per body, so no shape reference.
+vpA	32	rust/src/driveline/track/contact.rs Collision.point_a	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — World point on A.
+vpB	33	rust/src/driveline/track/contact.rs Collision.point_b	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — World point on B.
+vN	34	rust/src/driveline/track/contact.rs Collision.normal	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Unit normal from A to B.
+distance	35	rust/src/driveline/track/contact.rs Collision.distance	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Negative on penetration.
+eff_radius	36	rust/src/geometry.rs Contact.effective_radius	collidePrimitives effectiveRadius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Field of the geometry contact. The PRIMS contact has the same field.
+reaction_cache	37	missing	missing	missing — No reaction cache in contact records.
+ChCollisionInfo()	40	missing	missing	missing — No default record. Every field is given.
+ChCollisionInfo(other, swap)	43	rust/src/driveline/track/contact.rs Collision::swapped	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Copy, or swapped copy, exercised through the track collision manager.
+SwapModels	46	rust/src/driveline/track/contact.rs Collision::swapped	missing	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — Returns a swapped copy. Exercised through the track collision manager.
+SetDefaultEffectiveCurvatureRadius	55	missing	missing	missing — No process-wide default. rust/src/physics/smc.rs Smc.effective_radius overrides every SMC contact instead.
+GetDefaultEffectiveCurvatureRadius	58	missing	missing	missing — The 0.1 default is a literal in each contact routine, with no getter.

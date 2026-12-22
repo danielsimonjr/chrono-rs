@@ -1,0 +1,13 @@
+chrono-version: 11.0
+model:
+  physics_problem: water
+  geometry_type: polar
+  soil_properties:
+    rheology_model: plastic
+  wave_tank:
+    type: plunger
+    tank_dimensions: [2, 0.25, 0.5]
+    water_depth: 0.25
+    actuation_function:
+      type: RAMP
+      slope: 0.1

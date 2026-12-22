@@ -232,20 +232,23 @@ impl Grid {
 
 // Chrono resolves slip in the initial tangent plane. Avoid amplifying a
 // projection roundoff residual into a unit direction after prior shearing.
-pub(super) fn velocities(normal: Vec3, v: Vec3) -> (f64, f64, Vec3) {
-    if normal == Vec3::Z {
-        let slip = v.x.hypot(v.y);
-        let tangent = if slip > 0. {
-            Vec3::new(-v.x / slip, -v.y / slip, 0.)
-        } else {
-            Vec3::ZERO
-        };
-        return (v.z, slip, tangent);
-    }
+// With `quirks`, a tangential velocity shorter than the smallest normal
+// double takes the direction world +X, as ChVector3::Normalize gives
+// SCMLoader::ComputeInternalForces, and any longer one is normalized.
+pub(super) fn velocities(normal: Vec3, v: Vec3, quirks: bool) -> (f64, f64, Vec3) {
     let speed = v.dot(normal);
     let tangent = normal * speed - v;
     let slip = tangent.norm();
-    if slip <= 8. * f64::EPSILON * speed.abs() {
+    if quirks && slip < f64::MIN_POSITIVE {
+        return (speed, slip, Vec3::X);
+    }
+    // The projection on a vertical normal is exact, so each slip counts.
+    let rounding = if quirks || normal == Vec3::Z {
+        0.
+    } else {
+        8. * f64::EPSILON * speed.abs()
+    };
+    if slip <= rounding {
         (speed, 0., Vec3::ZERO)
     } else {
         (speed, slip, tangent / slip)

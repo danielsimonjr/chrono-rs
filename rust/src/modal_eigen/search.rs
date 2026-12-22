@@ -29,6 +29,24 @@ pub struct ModalSolution {
     pub eigenvectors: Vec<Vec<C64>>,
 }
 
+impl ModalSolution {
+    /// `SortRitzPairs`: order the eigenpairs by increasing magnitude of the eigenvalue,
+    /// keeping the order of equal magnitudes (a stable sort, NaN last).
+    pub(super) fn sort_by_magnitude(&mut self) {
+        let mut order: Vec<usize> = (0..self.eigenvalues.len()).collect();
+        order.sort_by(|&i, &j| {
+            self.eigenvalues[i]
+                .abs()
+                .total_cmp(&self.eigenvalues[j].abs())
+        });
+        self.eigenvalues = order.iter().map(|&i| self.eigenvalues[i]).collect();
+        self.eigenvectors = order
+            .iter()
+            .map(|&i| std::mem::take(&mut self.eigenvectors[i]))
+            .collect();
+    }
+}
+
 /// Mode of a system with constraints in the scaled coordinates of a [ModalProblem].
 #[derive(Clone, Debug)]
 pub(super) struct Mode {
@@ -158,15 +176,15 @@ pub(super) fn solve_modes(
     }
     search.setup()?;
     let modes = find_modes(search, requests, !positions_only)?;
-    let mut order: Vec<usize> = (0..modes.len()).collect();
-    order.sort_by(|&a, &b| modes[a].lambda.abs().total_cmp(&modes[b].lambda.abs()));
-    Ok(ModalSolution {
-        eigenvalues: order.iter().map(|&i| modes[i].lambda).collect(),
-        eigenvectors: order
+    let mut solution = ModalSolution {
+        eigenvalues: modes.iter().map(|m| m.lambda).collect(),
+        eigenvectors: modes
             .iter()
-            .map(|&i| search.eigenvector(&modes[i], positions_only))
+            .map(|m| search.eigenvector(m, positions_only))
             .collect(),
-    })
+    };
+    solution.sort_by_magnitude();
+    Ok(solution)
 }
 
 fn mass_dot(problem: &ModalProblem, a: &[C64], b: &[C64]) -> C64 {
@@ -888,5 +906,32 @@ impl LanczosSolver {
             Method::Lanczos { low_shift: 0. },
         )?;
         solve_modes(&mut search, requests, positions_only)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_by_magnitude_is_stable_with_nan_last() {
+        let values = [
+            C64::new(3., 0.),
+            C64::new(-1., 0.),
+            C64::new(f64::NAN, 0.),
+            C64::new(0., 1.),
+            C64::new(-0., 0.),
+            C64::new(1., 0.),
+        ];
+        let mut s = ModalSolution {
+            eigenvalues: values.to_vec(),
+            eigenvectors: (0..values.len())
+                .map(|i| vec![C64::real(i as f64)])
+                .collect(),
+        };
+        s.sort_by_magnitude();
+        let order: Vec<f64> = s.eigenvectors.iter().map(|v| v[0].re).collect();
+        assert_eq!(order, [4., 1., 3., 5., 0., 2.]);
+        assert!(s.eigenvalues[0].re.is_sign_negative() && s.eigenvalues[5].re.is_nan());
     }
 }

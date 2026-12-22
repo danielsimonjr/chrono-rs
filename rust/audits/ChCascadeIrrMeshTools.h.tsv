@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+static void FillIrrlichtMeshFromCascadeFace(irr::scene::IMesh* pMesh, const TopoDS_Face& F, irr::video::SColor clr)	34	missing: Irrlicht is not ported; the renderer takes step::tessellate meshes	missing: no Irrlicht	missing: Replaced by the WebGPU renderer.
+static void FillIrrlichtMeshFromCascade(irr::scene::IMesh* pMesh, const TopoDS_Shape& mshape, double deflection, bool relative_deflection, double angulardeflection, irr::video::SColor clr)	38	rust/src/step.rs tessellate with the same three settings	tessellateStep	rust/tests/cascade_mesh.rs — The mesh; colour and Irrlicht buffers are left to the renderer.

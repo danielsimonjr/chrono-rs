@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeCone	28	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex type cone	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Narrowphase input only. A body cannot carry a cone.
+ChCollisionShapeCone()	30	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeCone(material, radius, height)	31	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex type cone	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Base radius and half-height. No material.
+ChCollisionShapeCone(material, cone)	32	missing	missing	missing — No conversion from rust/src/geometry/quadric.rs Cone.
+~ChCollisionShapeCone()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	37	missing	missing	missing — The variant holds dimensions, not a solid object.
+GetRadius	40	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex radius	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field radius.
+GetHeight	43	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex halfHeight	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field half_height is half the height.
+GetBoundingBox	46	rust/src/geometry/quadric.rs Cone::properties().bounds	coneProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Solid type only. Local frame.
+ArchiveOut	49	missing	missing	missing — No collision shape archive output.
+ArchiveIn	52	missing	missing	missing — No collision shape archive input.
