@@ -445,6 +445,11 @@ mod tests {
         let mut d = follower();
         let command = d.advance(Vec3::new(51., 0.001, 0.), 0., 6., 0.01).unwrap();
         assert_eq!(command.steering, -1.);
+        // ChPathSteeringControllerPID with Kp 0.1, reset and advanced at the
+        // same pose. Its bisection stops at x = 49.9993896484375.
+        let mut d = PathFollower::new(path(), 10., 5., [0.1, 0., 0.], [0.4, 0., 0.]).unwrap();
+        let command = d.advance(Vec3::new(51., 0.001, 0.), 0., 6., 0.01).unwrap();
+        assert!((command.steering + 0.600_061_043_488_735_7).abs() < 1e-11);
     }
 
     #[test]
