@@ -132,4 +132,5 @@ contrib/docker/data/*
 
 # Cargo workspace
 /target/
+/rust/gpu/target/
 /dist-runtime/

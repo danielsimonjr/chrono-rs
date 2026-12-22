@@ -1,15 +1,18 @@
-use super::geometry::DATA;
+use super::geometry::{DATA, INPUT};
 use crate::{
     dem::{
+        device::{Batch, DeviceError, Setup},
         Cone, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane, Sphere, MAX_MESH_FACES,
         MAX_MESH_VERTICES,
     },
-    math::{Frame, Quat, Vec3},
+    math::{f32_from_bytes, f32_to_bytes, Frame, Quat, Vec3},
     surface::TriangleMesh,
 };
 use std::{cell::RefCell, sync::Arc};
 thread_local! {
     pub(super) static SYSTEM:RefCell<Option<Dem>>=const{RefCell::new(None)};
+    // The batch that the GPU works on.
+    static BATCH: RefCell<Option<Batch>> = const { RefCell::new(None) };
 }
 
 #[no_mangle]
@@ -598,6 +601,74 @@ pub extern "C" fn dem_run(dt: f64, count: usize) -> usize {
             _ => return 0,
         }
         export_particles(sim)
+    })
+}
+
+// Leave the text of a refusal in checkpoint_buffer. Return its negative size.
+fn refuse(error: DeviceError) -> i32 {
+    let text = error.to_string().into_bytes();
+    let len = text.len();
+    INPUT.with(|input| input.replace(text));
+    -(len as i32)
+}
+
+// Check the solver for a GPU. Publish the values of the layout and leave the
+// mesh triangles and the shear history as f32 bytes in checkpoint_buffer.
+#[no_mangle]
+pub extern "C" fn dem_device_setup() -> i32 {
+    SYSTEM.with_borrow(|s| {
+        let Some(sim) = s else { return 0 };
+        let setup = match Setup::new(sim) {
+            Ok(setup) => setup,
+            Err(error) => return refuse(error),
+        };
+        BATCH.with(|batch| batch.replace(None));
+        INPUT.with(|input| input.replace(f32_to_bytes([&setup.triangles, &setup.history])));
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(setup.layout.values().map(|v| v as f64));
+            out.len() as i32
+        })
+    })
+}
+
+// Leave the parameters, grains, spheres and samples of a batch as f32 bytes in
+// checkpoint_buffer. Return their total size.
+#[no_mangle]
+pub extern "C" fn dem_device_begin(dt: f64, steps: usize) -> i32 {
+    SYSTEM.with_borrow(|s| {
+        let Some(sim) = s else { return 0 };
+        let batch = match Batch::new(sim, dt, steps) {
+            Ok(batch) => batch,
+            Err(error) => return refuse(error),
+        };
+        let parts = [
+            &batch.parameters,
+            &batch.state,
+            &batch.spheres,
+            &batch.samples,
+        ];
+        let bytes = f32_to_bytes(parts);
+        let len = bytes.len();
+        INPUT.with(|input| input.replace(bytes));
+        BATCH.with(|slot| slot.replace(Some(batch)));
+        len as i32
+    })
+}
+
+// Apply the readback in input_buffer and publish the particles.
+#[no_mangle]
+pub extern "C" fn dem_device_finish() -> i32 {
+    let Some(batch) = BATCH.with(|slot| slot.take()) else {
+        return 0;
+    };
+    let readback = INPUT.with_borrow(|bytes| f32_from_bytes(bytes));
+    SYSTEM.with_borrow_mut(|s| {
+        let Some(sim) = s else { return 0 };
+        match batch.finish(sim, &readback) {
+            Ok(()) => export_particles(sim) as i32,
+            Err(error) => refuse(error),
+        }
     })
 }
 
