@@ -8,7 +8,8 @@ pub use mapped::Mapped;
 mod planar;
 mod single;
 pub use single::{
-    Coordsysf, Framef, IntVector, Mat3f, Quatf, Vec2b, Vec2f, Vec2i, Vec3b, Vec3f, Vec3i, Wrenchf,
+    f32_from_bytes, f32_to_bytes, Coordsysf, Framef, IntVector, Mat3f, Quatf, Vec2b, Vec2f, Vec2i,
+    Vec3b, Vec3f, Vec3i, Wrenchf,
 };
 pub(crate) mod stream;
 mod vector;

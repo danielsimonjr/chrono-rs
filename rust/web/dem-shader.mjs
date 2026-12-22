@@ -1,7 +1,8 @@
+// Generated from rust/gpu/shaders/dem.wgsl by rust/gpu/shaders.mjs. Do not edit.
+export const shader = /* wgsl */ `
 // One invocation per sphere. Read the old state for every contact and write
 // only our own next state, so the force sum needs no floating-point atomics.
 // Bind exactly 80 bytes per particle. The two state buffers must be distinct.
-export const shader = /* wgsl */ `
 struct Particle {
     position: vec4<f32>, // w is nonzero after a failed step
     velocity: vec4<f32>, // w is nonzero for a fixed grain
@@ -447,8 +448,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Lower then upper wall along each axis, in the CPU accumulation order.
     for (var axis = 0u; axis < 3u; axis++) {
-        var inward = vec3<f32>(0.0);
-        inward[axis] = 1.0;
+        // The Direct3D compiler FXC rejects a write to inward[axis].
+        let inward = vec3<f32>(vec3<u32>(axis) == vec3<u32>(0u, 1u, 2u));
         let lowGap = x[axis] - params.lower[axis];
         let highGap = params.upper[axis] - x[axis];
         let wall = row + count + axis * 2u;

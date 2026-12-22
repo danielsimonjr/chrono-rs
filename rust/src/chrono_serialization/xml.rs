@@ -53,15 +53,26 @@ mod tests {
         found
     }
 
+    /// True when a member name of the JSON text holds a space. Such a name is
+    /// not a valid XML name.
+    fn has_spaced_name(json: &str) -> bool {
+        let parts: Vec<&str> = json.split('"').collect();
+        parts
+            .windows(2)
+            .skip(1)
+            .step_by(2)
+            .any(|pair| pair[0].contains(' ') && pair[1].trim_start().starts_with(':'))
+    }
+
     #[test]
     fn every_json_archive_fixture_survives_xml() {
-        let (mut archives, mut skipped) = (0, Vec::new());
+        let mut archives = 0;
         for (name, json) in fixtures() {
             let Some(object) = Object::parse_archive(&json) else {
                 continue;
             };
             let Some(xml) = archive_xml::write(&object) else {
-                skipped.push(name);
+                assert!(has_spaced_name(&json), "{name} does not convert");
                 continue;
             };
             let back = archive_xml::read(&xml, &XmlOptions::default())
@@ -72,8 +83,6 @@ mod tests {
             archives += 1;
         }
         assert!(archives >= 200, "only {archives} archives converted");
-        // Only a member name with a space is not a valid XML name.
-        assert!(skipped.len() <= 2, "{skipped:?}");
     }
 
     #[test]

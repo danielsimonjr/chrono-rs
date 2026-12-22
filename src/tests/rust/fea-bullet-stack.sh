@@ -799,8 +799,10 @@ CPP
 "$out/stack" --margins > "$out/margins.csv"
 "$out/stack" --filtered > "$out/filtered.csv"
 # Removing only the excluded body's 19 columns must recover the original trajectory.
-awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}' \
-    "$out/filtered.csv" | cmp - "$out/cpp.csv"
+# A reference program built for Windows writes CR LF, so compare without the CR.
+tr -d '\r' < "$out/filtered.csv" |
+    awk -F, 'BEGIN {OFS=","} {for(i=NF-56; i<=NF-19; i++) $i=$(i+19); NF-=19; print}' |
+    cmp - <(tr -d '\r' < "$out/cpp.csv")
 "$out/stack" --live > "$out/live.csv"
 "$out/stack" --faces > "$out/faces.csv"
 "$out/stack" --face-live > "$out/face-live.csv"

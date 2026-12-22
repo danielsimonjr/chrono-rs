@@ -110,6 +110,73 @@ pub extern "C" fn universal_reaction(id: usize) -> usize {
     WORLD.with_borrow(|world| write_reaction(world.universal_reaction(id)))
 }
 
+/// Row multipliers of a joint with its own rows, divided by the step.
+/// Returns the number of values written to the data buffer, or zero.
+#[no_mangle]
+pub extern "C" fn link_multipliers(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(reaction) = world.link_reaction(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend_from_slice(&reaction.multipliers);
+            data.len()
+        })
+    })
+}
+
+/// World-space loads on the two bodies of a joint with its own rows, A first.
+#[no_mangle]
+pub extern "C" fn link_reactions(id: usize) -> usize {
+    WORLD.with_borrow(|world| write_anchors(world.link_reaction(id).map(|r| r.loads)))
+}
+
+/// ChLinkRevoluteTranslational from world-space geometry: pivot, axis Z,
+/// slider point, direction X and direction Y. A zero flag keeps the
+/// initial distance and a nonzero flag uses `distance` in metres.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn revolute_translational_joint(
+    a: usize,
+    b: usize,
+    flag: u32,
+    distance: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+    zx: f64,
+    zy: f64,
+    zz: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    xx: f64,
+    xy: f64,
+    xz: f64,
+    yx: f64,
+    yy: f64,
+    yz: f64,
+) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(joint) = Joint::revolute_translational_at(
+            a,
+            b,
+            Vec3::new(px, py, pz),
+            Vec3::new(zx, zy, zz),
+            Vec3::new(qx, qy, qz),
+            Vec3::new(xx, xy, xz),
+            Vec3::new(yx, yy, yz),
+            (flag != 0).then_some(distance),
+            world.bodies(),
+        ) else {
+            return false;
+        };
+        world.joints.push(joint);
+        true
+    })
+}
+
 /// World-space reactions on the two bodies of a universal joint, A first.
 #[no_mangle]
 pub extern "C" fn universal_reactions(id: usize) -> usize {

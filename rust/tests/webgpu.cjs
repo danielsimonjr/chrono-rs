@@ -1,25 +1,12 @@
 // Compare the optional GPU backend with Rust/Wasm on a secure local origin.
-// CHROMIUM_PATH and a directory containing the packaged demo are optional.
-const { chromium } = require("playwright");
-const path = require("node:path");
+// The first argument is the directory of the packaged demo, by default dist.
+const withPage = require("./webgpu-page.cjs");
 const assert = require("node:assert/strict");
 (async () => {
-    const browser = await chromium.launch({
-        executablePath: process.env.CHROMIUM_PATH,
-        args: ["--enable-unsafe-webgpu", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
-    });
-    try {
-        const page = await browser.newPage();
+    await withPage(process.argv[2] || "dist", async page => {
         const errors = [];
         page.on("pageerror", e => errors.push(e.message));
         page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
-        await page.route("http://localhost/**", route => {
-            const file = path.basename(new URL(route.request().url()).pathname);
-            if (!file) return route.fulfill({body:"DEM test",contentType:"text/html"});
-            return route.fulfill({path:path.join(process.argv[2] || "dist", file),
-                contentType: file.endsWith(".wasm") ? "application/wasm" : "text/javascript"});
-        });
-        await page.goto("http://localhost/");
         const result = await page.evaluate(async () => {
             const { createDem, createRectangularBatch } = await import("./chrono.mjs");
             const adapter = await navigator.gpu.requestAdapter();
@@ -950,6 +937,10 @@ const assert = require("node:assert/strict");
                         }
                         checkValues("Mixed mesh loads", boundaryLoads(gpu), boundaryLoads(cpu), 0.001);
                         checkValues("Grouped mesh loads", boundaryLoads(gpu), boundaryLoads(split));
+                        const witness = sim => [sim.particlesKineticEnergy(),
+                            ...sim.meshContacts(0, 0).flatMap(c => [c.face, c.overlap, ...c.point])];
+                        if (witness(cpu).length < 6) throw new Error("Missing mesh contact");
+                        checkValues("Mesh contacts and energy", witness(gpu), witness(cpu));
                         if (n === 2) {
                             const before = boundaryLoads(gpu), time = gpu.time;
                             const failed = await gpu.step(1e12, 2).then(() => false, () => true);
@@ -1028,7 +1019,5 @@ const assert = require("node:assert/strict");
         console.log(result);
         assert.ok(result.maxError < 0.0001);
         assert.deepEqual(errors, []);
-    } finally {
-        await browser.close();
-    }
+    });
 })();

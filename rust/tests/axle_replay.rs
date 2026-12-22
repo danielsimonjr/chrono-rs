@@ -1,0 +1,1064 @@
+//! Suspension assemblies replayed against the chrono_vehicle classes that axle-assembly.sh loads with ReadSuspensionJSON.
+//! Each case mounts one data file on a fixed, tilted chassis and compares the assembled bodies, joints and spring-dampers,
+//! then four load phases at the wheel centers. Row layout: see src/tests/rust/axle-assembly.sh.
+use chrono_rs::{
+    antiroll::AntirollBarSpec,
+    coupled::Couplings,
+    joints::{Joint, Rotation, Solver},
+    math::{Quat, Vec3},
+    physics::{Body, System},
+    shaft::checkpoint::Train,
+    wheeled::{Axle, SuspensionSpec},
+};
+
+// Tolerances, declared before the comparison. Assembly values are closed form from the same hardpoints.
+const ASSEMBLY: f64 = 1e-9;
+// The load phases integrate 160 steps of 1 ms. Chrono uses a direct solver on the linearized implicit Euler system and Rust
+// projects the velocity constraints with Barzilai-Borwein, so the bounds follow the largest differences measured over the
+// data files (3e-7 m, 1e-4 m/s and 1.5e-2 N, all for the bushed leaf spring axle) and are not closed-form limits.
+const POSITION: f64 = 1e-6;
+const VELOCITY: f64 = 1e-3;
+const FORCE: f64 = 0.1;
+const DT: f64 = 1e-3;
+const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
+
+/// Data files with one text replacement, named as in the VARIANT table of axle-assembly.sh: (name, source, old text, new text).
+const VARIANTS: [(&str, &str, &str, &str); 2] = [
+    (
+        "arm-level",
+        "gator/json/Gator_SingleWishboneFront.json",
+        "\"Location Upright\": [ 0, 0.48, -0.02 ]",
+        "\"Location Upright\": [ 0, 0.48, 0 ]",
+    ),
+    (
+        "univ-unit",
+        "generic/suspension/MultiLink.json",
+        "\"Universal Joint Axis Chassis\": [-0.272, 0.962, 0.0]",
+        "\"Universal Joint Axis Chassis\": [-0.28, 0.96, 0.0]",
+    ),
+];
+
+fn data(path: &str) -> String {
+    if let Some(name) = path.strip_prefix("variant:") {
+        let (_, source, old, new) = VARIANTS.iter().find(|v| v.0 == name).expect("variant");
+        let text = data(source);
+        assert!(text.contains(old), "{name}: nothing to replace");
+        return text.replace(old, new);
+    }
+    let file = format!("{}/../data/vehicle/{path}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"))
+}
+
+fn pose() -> (Vec3, Quat) {
+    (
+        Vec3::new(0.7, -0.4, 0.3),
+        Quat::from_axis_angle(Vec3::Z, 0.4)
+            * Quat::from_axis_angle(Vec3::Y, -0.05)
+            * Quat::from_axis_angle(Vec3::X, 0.05),
+    )
+}
+
+fn rotation_error(a: Quat, b: Quat) -> f64 {
+    2. * (a * b.conjugate()).vector().norm()
+}
+
+fn world_point(body: &Body, local: Vec3) -> Vec3 {
+    body.position + body.orientation.rotate(local)
+}
+
+/// Joint code, anchor, optional axis, second anchor and length of a distance rod.
+type Summary = (u8, Vec3, Option<Vec3>, Option<(Vec3, f64)>);
+
+fn joints(world: &System) -> Vec<Summary> {
+    let bodies = world.bodies();
+    let mut out = Vec::new();
+    for joint in &world.joints {
+        let entry = match *joint {
+            Joint::Anchored {
+                a,
+                local_a,
+                rotation,
+                ..
+            } => {
+                let body = &bodies[a];
+                let dir = |v: Vec3| body.orientation.rotate(v);
+                let (code, axis) = match rotation {
+                    Rotation::Free => (1, None),
+                    Rotation::Hinge { axis_a, .. } => (0, Some(dir(axis_a))),
+                    Rotation::LockRevolute { marker_a, .. } => {
+                        (0, Some(dir(marker_a.rotate(Vec3::Z))))
+                    }
+                    Rotation::Universal { .. } => (2, None),
+                    Rotation::Locked(_) => (7, None),
+                };
+                (code, world_point(body, local_a), axis, None)
+            }
+            Joint::Distance { a, b, length, .. } => (
+                3,
+                bodies[a].position,
+                None,
+                Some((bodies[b].position, length)),
+            ),
+            Joint::DistanceAt {
+                a,
+                b,
+                local_a,
+                local_b,
+                length,
+                ..
+            } => (
+                3,
+                world_point(&bodies[a], local_a),
+                None,
+                Some((world_point(&bodies[b], local_b), length)),
+            ),
+            Joint::Prismatic {
+                a, local_a, axis_a, ..
+            }
+            | Joint::LimitedPrismatic {
+                a, local_a, axis_a, ..
+            } => (
+                5,
+                world_point(&bodies[a], local_a),
+                Some(bodies[a].orientation.rotate(axis_a)),
+                None,
+            ),
+            Joint::Slide {
+                a,
+                local_a,
+                axis_a,
+                axis_b,
+                plane,
+                ..
+            } => (
+                match (plane, axis_b.is_some()) {
+                    (true, true) => 6,
+                    (false, true) => 4,
+                    (true, false) => 10,
+                    (false, false) => 11,
+                },
+                world_point(&bodies[a], local_a),
+                Some(bodies[a].orientation.rotate(axis_a)),
+                None,
+            ),
+            Joint::RevolutePrismatic {
+                a,
+                local_a,
+                hinge_a,
+                ..
+            } => (
+                8,
+                world_point(&bodies[a], local_a),
+                Some(bodies[a].orientation.rotate(hinge_a)),
+                None,
+            ),
+            Joint::RevoluteSpherical { a, local_a, .. } => {
+                (12, world_point(&bodies[a], local_a), None, None)
+            }
+            _ => continue,
+        };
+        out.push(entry);
+    }
+    out
+}
+
+fn rows(csv: &str) -> Vec<Vec<f64>> {
+    csv.lines()
+        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect()
+}
+
+/// Largest error per compared quantity. AXLE_REPLAY_REPORT=1 records instead of asserting.
+struct Worst {
+    entries: Vec<(&'static str, f64, f64, String)>,
+    context: String,
+    strict: bool,
+}
+
+impl Default for Worst {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            context: String::new(),
+            strict: std::env::var_os("AXLE_REPLAY_REPORT").is_none(),
+        }
+    }
+}
+
+impl Worst {
+    fn check(&mut self, name: &'static str, error: f64, tolerance: f64) {
+        assert!(
+            !self.strict || error <= tolerance,
+            "{}: {name}: error {error:e} above {tolerance:e}",
+            self.context
+        );
+        if !self.strict && matches!(name, "spindle position" | "spring force") {
+            eprintln!("    {} {name} {error:e}", self.context);
+        }
+        let context = &self.context;
+        match self.entries.iter_mut().find(|e| e.0 == name) {
+            Some(e) if error > e.1 => (e.1, e.3) = (error, context.clone()),
+            Some(_) => {}
+            None => self.entries.push((name, error, tolerance, context.clone())),
+        }
+    }
+}
+
+impl Worst {
+    fn print(&mut self, family: &str) {
+        eprintln!("{family} largest errors:");
+        for (name, error, tolerance, context) in self.entries.drain(..) {
+            eprintln!("  {name}: {error:e} (tolerance {tolerance:e}) at {context}");
+        }
+    }
+}
+
+struct Stand {
+    world: System,
+    train: Train,
+    links: Couplings,
+    axle: Axle,
+}
+
+/// A file name of the form "suspension.json+bar.json" also installs an anti-roll bar at (1.4, 0, -0.1) in chassis coordinates.
+fn stand(file: &str, spin: [f64; 2]) -> Option<Stand> {
+    let (file, bar) = file
+        .split_once('+')
+        .map_or((file, None), |(a, b)| (a, Some(b)));
+    let spec = SuspensionSpec::from_json(&data(file)).unwrap_or_else(|| panic!("{file}: not read"));
+    let (position, orientation) = pose();
+    let mut world = System::new(Vec3::new(0., 0., -9.81));
+    world.joint_solver = Solver::BarzilaiBorwein;
+    let mut chassis = Body::new(2000., position).unwrap();
+    chassis.orientation = orientation;
+    chassis.fixed = true;
+    let chassis = world.add_body(chassis);
+    let mut train = Train::default();
+    let mut links = Couplings::default();
+    let axle = spec.install(
+        &mut world,
+        &mut train,
+        &mut links,
+        chassis,
+        Vec3::new(1.3, 0., 0.05),
+        spin,
+        None,
+    )?;
+    if let Some(bar) = bar {
+        let bar = AntirollBarSpec::from_json(&data(bar))?;
+        bar.install(
+            &mut world,
+            chassis,
+            axle.antiroll_supports()?,
+            Vec3::new(1.4, 0., -0.1),
+        )?;
+    }
+    Some(Stand {
+        world,
+        train,
+        links,
+        axle,
+    })
+}
+
+/// Left and right spindle values, in the layout of a sample row after the load.
+fn sample(stand: &Stand) -> Vec<f64> {
+    let (position, orientation) = pose();
+    let mut values = Vec::new();
+    let (mut lateral, mut toe, mut camber) = ([0.; 2], [0.; 2], [0.; 2]);
+    for (side, id) in stand.axle.spindles().into_iter().enumerate() {
+        let b = stand.world.body(id).unwrap();
+        values.extend([b.position.x, b.position.y, b.position.z]);
+        values.extend([
+            b.orientation.w,
+            b.orientation.x,
+            b.orientation.y,
+            b.orientation.z,
+        ]);
+        values.extend([b.velocity.x, b.velocity.y, b.velocity.z]);
+        let w = b.angular_velocity;
+        values.extend([w.x, w.y, w.z]);
+        let axis = orientation
+            .conjugate()
+            .rotate(b.orientation.rotate(Vec3::Y));
+        toe[side] = (-axis.x).atan2(axis.y);
+        camber[side] = axis.z.asin();
+        lateral[side] = orientation.conjugate().rotate(b.position - position).y;
+    }
+    values.extend([
+        lateral[0] - lateral[1],
+        toe[0],
+        camber[0],
+        toe[1],
+        camber[1],
+    ]);
+    values
+}
+
+fn springs(world: &System) -> Vec<[f64; 3]> {
+    let mut list: Vec<[f64; 3]> = (0..world.spring_count())
+        .map(|i| {
+            let s = world.spring_state(i).unwrap();
+            [s.length, s.velocity, s.force]
+        })
+        .collect();
+    sort_springs(&mut list);
+    list
+}
+
+// Spring and damper elements are matched by length, then force, in both tables.
+fn sort_springs(list: &mut [[f64; 3]]) {
+    list.sort_by(|a, b| {
+        ((a[0] * 1e5).round(), a[2])
+            .partial_cmp(&((b[0] * 1e5).round(), b[2]))
+            .unwrap()
+    });
+}
+
+fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &str) {
+    let summary = rows.iter().find(|r| r[1] == 0.).unwrap();
+    let world = &stand.world;
+    // The fixed chassis is body 0.
+    assert_eq!(
+        summary[2] as usize,
+        world.bodies().len() - 1,
+        "{file}: bodies"
+    );
+    assert_eq!(summary[4] as usize, world.spring_count(), "{file}: TSDA");
+    assert_eq!(summary[5] as usize, world.torsion_count(), "{file}: RSDA");
+    let mass: f64 = world.bodies()[1..].iter().map(Body::mass).sum();
+    worst.check("mass", (mass - summary[6]).abs() / mass, 1e-12);
+    for (side, id) in stand.axle.shafts().into_iter().enumerate() {
+        let inertia = stand.train.shafts[id].inertia;
+        worst.check("axle inertia", (inertia - summary[8 + side]).abs(), 1e-14);
+    }
+
+    // Bodies match by mass and nearest center of mass.
+    let mut free: Vec<usize> = (1..world.bodies().len()).collect();
+    for row in rows.iter().filter(|r| r[1] == 1.) {
+        let p = Vec3::new(row[3], row[4], row[5]);
+        let q = Quat::new(row[6], row[7], row[8], row[9]).normalized();
+        let (slot, distance) = free
+            .iter()
+            .enumerate()
+            .filter(|(_, &i)| (world.bodies()[i].mass() - row[2]).abs() <= 1e-12 * row[2])
+            .map(|(k, &i)| (k, (world.bodies()[i].position - p).norm()))
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+            .unwrap_or_else(|| panic!("{file}: no body of mass {}", row[2]));
+        let body = &world.bodies()[free.swap_remove(slot)];
+        if !worst.strict {
+            eprintln!(
+                "body mass {} position {:e} rotation {:e}",
+                row[2],
+                distance,
+                rotation_error(body.orientation, q)
+            );
+        }
+        worst.check("body position", distance, ASSEMBLY);
+        worst.check(
+            "body rotation",
+            rotation_error(body.orientation, q),
+            ASSEMBLY,
+        );
+        if row[13..16].iter().all(|v| v.abs() < 1e-12) {
+            let local = [body.inertia.x, body.inertia.y, body.inertia.z];
+            for (a, b) in local.into_iter().zip(&row[10..13]) {
+                worst.check("body inertia", (a - b).abs() / b.abs(), 1e-9);
+            }
+        }
+    }
+
+    // Spring-dampers match by unordered end points and rest length. Linear coefficients are compared when Chrono has them.
+    let verbose = !worst.strict;
+    let mut free: Vec<usize> = (0..world.spring_count()).collect();
+    for row in rows.iter().filter(|r| r[1] == 3.) {
+        let ends = [
+            Vec3::new(row[2], row[3], row[4]),
+            Vec3::new(row[5], row[6], row[7]),
+        ];
+        let (slot, distance) = free
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| {
+                let s = world.spring(i).unwrap();
+                let a = world_point(&world.bodies()[s.a], s.local_a);
+                let b = world_point(&world.bodies()[s.b], s.local_b);
+                let straight = (a - ends[0]).norm().max((b - ends[1]).norm());
+                let swapped = (a - ends[1]).norm().max((b - ends[0]).norm());
+                if verbose {
+                    eprintln!(
+                        "spring {k}: anchors {:e} rest {:e} (rust {} chrono {})",
+                        straight.min(swapped),
+                        (s.rest_length - row[8]).abs(),
+                        s.rest_length,
+                        row[8]
+                    );
+                }
+                (k, straight.min(swapped) + (s.rest_length - row[8]).abs())
+            })
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+            .unwrap_or_else(|| panic!("{file}: no spring"));
+        let spring = world.spring(free.swap_remove(slot)).unwrap();
+        worst.check("spring anchors and rest length", distance, ASSEMBLY);
+        if row[9] != 0. || row[10] != 0. {
+            worst.check(
+                "spring coefficient",
+                (spring.stiffness - row[9]).abs(),
+                1e-9,
+            );
+            worst.check(
+                "damping coefficient",
+                (spring.damping - row[10]).abs(),
+                1e-9,
+            );
+        }
+    }
+
+    // Joints match by code and nearest anchor.
+    let mut ours = joints(world);
+    let theirs: Vec<&Vec<f64>> = rows.iter().filter(|r| r[1] == 2.).collect();
+    for code in [0u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
+        let a = ours.iter().filter(|j| j.0 == code).count();
+        let b = theirs.iter().filter(|r| r[2] as u8 == code).count();
+        assert_eq!(a, b, "{file}: joints of code {code}");
+    }
+    for row in theirs {
+        let code = row[2] as u8;
+        let p = Vec3::new(row[3], row[4], row[5]);
+        let (k, distance) = ours
+            .iter()
+            .enumerate()
+            .filter(|(_, j)| j.0 == code)
+            .map(|(k, j)| {
+                let mut d = (j.1 - p).norm();
+                if code == 3 {
+                    let end = Vec3::new(row[9], row[10], row[11]);
+                    let (q, _) = j.3.unwrap();
+                    // A rod is unordered.
+                    d = d
+                        .max((q - end).norm())
+                        .min((j.1 - end).norm().max((q - p).norm()));
+                }
+                // Hinges at one point are told apart by their axes.
+                if let (Some(axis), 0) = (j.2, code) {
+                    let z = Vec3::new(row[6], row[7], row[8]);
+                    d += 1. - axis.normalized().dot(z).abs();
+                }
+                (k, d)
+            })
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+            .unwrap();
+        let joint = ours.swap_remove(k);
+        if verbose {
+            eprintln!(
+                "joint code {code}: anchor error {distance:e} chrono {p:?} rust {:?} axis chrono {:?} rust {:?}",
+                joint.1,
+                [row[6], row[7], row[8]],
+                joint.2.map(|a| a.normalized())
+            );
+        }
+        worst.check("joint anchor", distance, ASSEMBLY);
+        if code == 3 {
+            worst.check("rod length", (joint.3.unwrap().1 - row[12]).abs(), ASSEMBLY);
+        } else if let (Some(axis), true) = (joint.2, code == 0) {
+            let z = Vec3::new(row[6], row[7], row[8]);
+            worst.check("hinge axis", 1. - axis.normalized().dot(z).abs(), 1e-12);
+        }
+    }
+}
+
+/// Steps of the four load phases that the table covers for a data file. The front wishbone of the HMMWV with an anti-roll bar
+/// has no tire: its droplink reaches a dead centre at step 33 (see the test of the droplink), where a difference of 1e-8 m
+/// between two solvers grows by four orders of magnitude within two steps. The replay stops before it.
+fn steps_of(file: &str) -> usize {
+    if file.starts_with("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") {
+        10
+    } else if file.ends_with("_bushings.json") {
+        1
+    } else {
+        4 * 40
+    }
+}
+
+fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file: &str) {
+    let steps = steps_of(file);
+    let mut samples = rows.iter().filter(|r| r[1] == 5.);
+    let check = |stand: &Stand, row: &Vec<f64>, worst: &mut Worst, tolerance: f64| {
+        let ours = sample(stand);
+        // 5 header values, then two spindles of 13 values, then five angles.
+        for side in 0..2 {
+            let (a, b) = (
+                &ours[13 * side..13 * side + 13],
+                &row[5 + 13 * side..18 + 13 * side],
+            );
+            let p = Vec3::new(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+            worst.check("spindle position", p.norm(), tolerance);
+            let q = |v: &[f64]| Quat::new(v[3], v[4], v[5], v[6]);
+            worst.check("spindle rotation", rotation_error(q(a), q(b)), tolerance);
+            for k in 7..13 {
+                worst.check(
+                    "spindle velocity",
+                    (a[k] - b[k]).abs(),
+                    VELOCITY.max(tolerance),
+                );
+            }
+        }
+        for k in 0..5 {
+            worst.check(
+                "track, toe, camber",
+                (ours[26 + k] - row[31 + k]).abs(),
+                tolerance,
+            );
+        }
+        let count = row[36] as usize;
+        let mut expected: Vec<[f64; 3]> = (0..count)
+            .map(|i| [row[37 + 3 * i], row[38 + 3 * i], row[39 + 3 * i]])
+            .collect();
+        sort_springs(&mut expected);
+        let actual = springs(&stand.world);
+        assert_eq!(actual.len(), count, "{file}: spring count");
+        for (a, b) in actual.iter().zip(&expected) {
+            worst.check("spring length", (a[0] - b[0]).abs(), tolerance);
+            worst.check(
+                "spring velocity",
+                (a[1] - b[1]).abs(),
+                VELOCITY.max(tolerance),
+            );
+            worst.check("spring force", (a[2] - b[2]).abs(), FORCE);
+        }
+    };
+    let first = samples.next().unwrap();
+    assert_eq!(first[2], 0.);
+    worst.context = format!("{file} step 0");
+    check(stand, first, worst, ASSEMBLY);
+    let spindles = stand.axle.spindles();
+    let mut done = 0;
+    'phases: for load in LOADS {
+        for k in 1..=40 {
+            if done == steps {
+                break 'phases;
+            }
+            done += 1;
+            for id in spindles {
+                let load = if id == spindles[1] && file.contains('+') {
+                    load * -0.5
+                } else {
+                    load
+                };
+                stand
+                    .world
+                    .body_mut(id)
+                    .unwrap()
+                    .apply_force(Vec3::new(0., 0., load));
+            }
+            stand
+                .links
+                .step(&mut stand.world, &mut stand.train, DT)
+                .unwrap_or_else(|e| panic!("{file} load {load} step {k}: {e:?}"));
+            if [1, 10, 40].contains(&k) {
+                let row = samples.next().unwrap();
+                assert_eq!(row[4], load);
+                worst.context = format!("{file} step {} load {load}", row[2]);
+                check(stand, row, worst, POSITION);
+            }
+        }
+    }
+    if steps == 4 * 40 {
+        assert!(samples.next().is_none());
+    }
+}
+
+fn replay(family: &str, csv: &str, files: &[&str]) {
+    replay_cases(family, csv, files, &(0..files.len()).collect::<Vec<_>>());
+}
+
+/// Replays the listed cases of a table. The others are data files that Chrono reads into a frame that is not a rotation.
+fn replay_cases(family: &str, csv: &str, files: &[&str], cases: &[usize]) {
+    let table = rows(csv);
+    let mut worst = Worst::default();
+    for (case, file) in files.iter().enumerate() {
+        if !cases.contains(&case) {
+            continue;
+        }
+        let rows: Vec<Vec<f64>> = table
+            .iter()
+            .filter(|r| r[0] as usize == case)
+            .cloned()
+            .collect();
+        assert!(!rows.is_empty(), "{file}: no reference rows");
+        let mut stand = stand(file, [4., -6.]).unwrap_or_else(|| panic!("{file}: not installed"));
+        worst.context = file.to_string();
+        compare_assembly(&rows, &stand, &mut worst, file);
+        compare_samples(&rows, &mut stand, &mut worst, file);
+        // Report mode lists the largest errors of each file separately.
+        if !worst.strict {
+            worst.print(family);
+        }
+    }
+    assert_eq!(table.last().unwrap()[0] as usize + 1, files.len());
+    eprintln!("{family}: {} rows", table.len());
+    worst.print(family);
+}
+
+const RIGID: [&str; 4] = [
+    "generic/suspension/RigidSuspension.json",
+    "generic/suspension/RigidPinnedAxle.json",
+    "articulated_chassis/ACV_RigidSuspension.json",
+    "gator/json/Gator_RigidSuspensionRear.json",
+];
+
+#[test]
+fn rigid_suspensions_match_chrono_vehicle() {
+    replay("rigid", include_str!("axle-rigid.csv"), &RIGID);
+}
+
+const LEAF: [&str; 8] = [
+    "citybus/suspension/CityBus_LeafspringAxle.json",
+    "uaz/suspension/UAZBUS_RearLeafspringAxle.json",
+    "ultra_tow/UT_LeafspringAxle.json",
+    "utv_trailer/UTV_LeafspringAxle.json",
+    "citybus/suspension/CityBus_ToeLeafspringAxle.json",
+    "mtv/suspension/FMTV_ToeBarLeafSpringAxle.json",
+    "uaz/suspension/UAZ469_FrontLeafspringAxle.json",
+    "uaz/suspension/UAZBUS_FrontLeafspringAxle.json",
+];
+
+#[test]
+fn leaf_suspensions_match_chrono_vehicle() {
+    replay("leaf", include_str!("axle-leaf.csv"), &LEAF);
+}
+
+const SAE: [&str; 2] = [
+    "uaz/suspension/UAZBUS_RearSAELeafspringAxle.json",
+    "uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json",
+];
+
+#[test]
+fn sae_suspensions_match_chrono_vehicle() {
+    replay("sae", include_str!("axle-sae.csv"), &SAE);
+}
+
+const GUIDED: [&str; 8] = [
+    "generic/suspension/DeDionAxle.json",
+    "generic/suspension/ToeBarDeDionAxle.json",
+    "duro/suspension/duro_dedion_axle.json",
+    "duro/suspension/duro_toebar_dedion.json",
+    "uaz/suspension/UAZBUS_RearPushPipeAxle.json",
+    "uaz/suspension/UAZBUS_FrontPushPipeAxle.json",
+    "gclass/suspension/G500_RearAxle.json",
+    "gclass/suspension/G500_FrontAxle.json",
+];
+
+#[test]
+fn guided_suspensions_match_chrono_vehicle() {
+    replay("guided", include_str!("axle-guided.csv"), &GUIDED);
+}
+
+const TRUCK: [&str; 7] = [
+    "MAN/suspension/MAN_5t_RearSolidThreeLinkAxle.json",
+    "MAN/suspension/MAN_7t_RearSolidThreeLinkAxle.json",
+    "truck/json/truck_RearSolidThreeLinkAxle.json",
+    "MAN/suspension/MAN_10t_Front1SolidThreeLinkAxle.json",
+    "MAN/suspension/MAN_10t_Front2SolidThreeLinkAxle.json",
+    "MAN/suspension/MAN_5t_FrontSolidThreeLinkAxle.json",
+    "truck/json/truck_FrontSolidThreeLinkAxle.json",
+];
+
+#[test]
+fn truck_suspensions_match_chrono_vehicle() {
+    replay("truck", include_str!("axle-truck.csv"), &TRUCK);
+}
+
+const SOLID: [&str; 1] = ["generic/suspension/SolidAxle.json"];
+
+#[test]
+fn solid_suspensions_match_chrono_vehicle() {
+    replay("solid", include_str!("axle-solid.csv"), &SOLID);
+}
+
+const GENERIC: [&str; 1] = ["generic/suspension/HendricksonPRIMAXX.json"];
+
+#[test]
+fn generic_suspensions_match_chrono_vehicle() {
+    replay("generic", include_str!("axle-generic.csv"), &GENERIC);
+}
+
+const DOUBLE: [&str; 7] = [
+    "generic/suspension/DoubleWishbone.json",
+    "generic/suspension/DoubleWishboneCurve.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneFront.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneRear.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json",
+];
+
+#[test]
+fn double_suspensions_match_chrono_vehicle() {
+    replay("double", include_str!("axle-double.csv"), &DOUBLE);
+}
+
+const STRUT: [&str; 1] = ["generic/suspension/MacPhersonStrut.json"];
+
+#[test]
+fn strut_suspensions_match_chrono_vehicle() {
+    replay("strut", include_str!("axle-strut.csv"), &STRUT);
+}
+
+#[test]
+fn installation_rejects_invalid_input_and_leaves_the_system_unchanged() {
+    let spec = SuspensionSpec::from_json(&data(RIGID[0])).unwrap();
+    let (mut world, mut train, mut links) = (
+        System::new(Vec3::ZERO),
+        Train::default(),
+        Couplings::default(),
+    );
+    let mut chassis = Body::new(100., Vec3::ZERO).unwrap();
+    chassis.fixed = true;
+    world.add_body(chassis);
+    let mut attempt = |chassis, location, spin, steering| {
+        let before = (world.bodies().len(), world.joints.len(), train.shafts.len());
+        let axle = spec.install(
+            &mut world, &mut train, &mut links, chassis, location, spin, steering,
+        );
+        assert!(axle.is_none());
+        assert_eq!(
+            before,
+            (world.bodies().len(), world.joints.len(), train.shafts.len())
+        );
+    };
+    attempt(1, Vec3::ZERO, [0.; 2], None);
+    attempt(0, Vec3::new(f64::NAN, 0., 0.), [0.; 2], None);
+    attempt(0, Vec3::ZERO, [f64::INFINITY, 0.], None);
+    // A rigid suspension has no steering connection.
+    attempt(0, Vec3::ZERO, [0.; 2], Some(0));
+    assert!(spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            0,
+            Vec3::ZERO,
+            [0.; 2],
+            None
+        )
+        .is_some());
+    assert!(SuspensionSpec::from_json("{}").is_none());
+}
+
+const SINGLE: [&str; 2] = [
+    "gator/json/Gator_SingleWishboneFront.json",
+    "variant:arm-level",
+];
+
+#[test]
+fn single_wishbone_matches_chrono_vehicle() {
+    replay_cases("single", include_str!("axle-single.csv"), &SINGLE, &[1]);
+}
+
+/// ChSingleWishbone.cpp:144-154 builds the control arm rotation from v = unit arm direction, u = v x up and w = u x v. For a
+/// slanted arm u and w are shorter than one, ChMatrix33::GetQuaternion returns a quaternion of length below one, and
+/// ChFrame::SetRot (documented as "must be already normalized") keeps it, so every marker that Chrono places in the arm frame
+/// is skewed. Rust builds the orthonormal frame that the source comment describes. This test reproduces the Chrono quaternion
+/// in closed form from the hardpoints, then shows the Chrono joint anchors at the arm pivot off the hardpoint while the Rust
+/// anchors sit on it. The unskewed variant of the same data file matches in single_wishbone_matches_chrono_vehicle.
+#[test]
+fn single_wishbone_arm_frame_of_chrono_is_not_a_rotation() {
+    let table = rows(include_str!("axle-single.csv"));
+    let table: Vec<_> = table.iter().filter(|r| r[0] == 0.).collect();
+    let stand = stand(SINGLE[0], [4., -6.]).unwrap();
+    let (position, orientation) = pose();
+    let point = |p: Vec3| position + orientation.rotate(Vec3::new(1.3, 0., 0.05) + p);
+    let (pivot, outer) = (
+        point(Vec3::new(0., 0.06, 0.)),
+        point(Vec3::new(0., 0.48, -0.02)),
+    );
+    let v = (outer - pivot).normalized();
+    let u = v.cross(orientation.rotate(Vec3::Z));
+    let w = u.cross(v);
+    let trace = u.x + v.y + w.z;
+    assert!(trace >= 0.);
+    let s = (trace + 1.).sqrt();
+    let q = [
+        0.5 * s,
+        (v.z - w.y) * 0.5 / s,
+        (w.x - u.z) * 0.5 / s,
+        (u.y - v.x) * 0.5 / s,
+    ];
+    let norm2: f64 = q.iter().map(|x| x * x).sum();
+    assert!((norm2 - 1.).abs() > 4e-4, "{norm2}");
+    // The left arm of Chrono is the heavy body nearest to the arm centre.
+    let centre = point(Vec3::new(0., 0.21, -0.01));
+    let arm = table
+        .iter()
+        .filter(|r| r[1] == 1. && r[2] == 4.)
+        .min_by(|a, b| {
+            let d = |r: &Vec<f64>| (Vec3::new(r[3], r[4], r[5]) - centre).norm();
+            d(a).partial_cmp(&d(b)).unwrap()
+        })
+        .unwrap();
+    for (a, b) in q.iter().zip(&arm[6..10]) {
+        assert!((a - b).abs() < 1e-12, "{a} {b}");
+    }
+    let ours = stand
+        .world
+        .bodies()
+        .iter()
+        .filter(|b| b.mass() == 4.)
+        .min_by(|a, b| {
+            (a.position - centre)
+                .norm()
+                .partial_cmp(&(b.position - centre).norm())
+                .unwrap()
+        })
+        .unwrap();
+    assert!((ours.orientation.norm() - 1.).abs() < 1e-15);
+    let unit = Quat::new(q[0], q[1], q[2], q[3]).normalized();
+    assert!(rotation_error(ours.orientation, unit) < 1e-4);
+    // Chrono: pivot anchor off the hardpoint. Rust: on it.
+    let nearest = |anchors: Vec<Vec3>| {
+        anchors
+            .into_iter()
+            .map(|p| (p - pivot).norm())
+            .fold(f64::MAX, f64::min)
+    };
+    let chrono = table
+        .iter()
+        .filter(|r| r[1] == 2. && r[2] == 0.)
+        .map(|r| Vec3::new(r[3], r[4], r[5]))
+        .collect();
+    let rust = joints(&stand.world)
+        .into_iter()
+        .filter(|j| j.0 == 0)
+        .map(|j| j.1)
+        .collect();
+    let (chrono, rust) = (nearest(chrono), nearest(rust));
+    assert!(
+        chrono > 1e-4 && rust < 1e-12,
+        "chrono {chrono:e} rust {rust:e}"
+    );
+}
+
+const MULTILINK: [&str; 3] = [
+    "generic/suspension/MultiLink.json",
+    "audi/json/audi_MultiLink.json",
+    "variant:univ-unit",
+];
+
+#[test]
+fn multilink_matches_chrono_vehicle() {
+    replay_cases(
+        "multilink",
+        include_str!("axle-multilink.csv"),
+        &MULTILINK,
+        &[2],
+    );
+}
+
+/// ChMultiLink.cpp:254-260 builds the frame of the trailing-link universal joint from the data axis (-0.272, 0.962, 0), whose
+/// length is 0.99971, and w = u x v. The quaternion of that matrix is shorter than one and ChFrame keeps it, so the joint
+/// frame of Chrono is skewed and Chrono removes the resulting constraint violation as a velocity in the first step. Rust uses
+/// unit axes. Both data files agree with Rust at assembly and differ in the velocity of the first gravity step by more than
+/// the load-phase bound; with a unit axis (variant:univ-unit) the whole replay agrees. The assertion turns into a failure when
+/// Chrono is fixed.
+#[test]
+fn multilink_data_with_a_non_unit_universal_axis_makes_chrono_skew_the_joint_frame() {
+    let table = rows(include_str!("axle-multilink.csv"));
+    for case in [0, 1] {
+        let file = MULTILINK[case];
+        let rows: Vec<Vec<f64>> = table
+            .iter()
+            .filter(|r| r[0] as usize == case)
+            .cloned()
+            .collect();
+        let mut stand = stand(file, [4., -6.]).unwrap();
+        let mut worst = Worst {
+            context: file.to_string(),
+            ..Worst::default()
+        };
+        compare_assembly(&rows, &stand, &mut worst, file);
+        stand
+            .links
+            .step(&mut stand.world, &mut stand.train, DT)
+            .unwrap();
+        let reference = rows.iter().find(|r| r[1] == 5. && r[2] == 1.).unwrap();
+        let ours = sample(&stand);
+        let gap = (0..2)
+            .flat_map(|side| (7..13).map(move |k| (side, k)))
+            .map(|(side, k)| (ours[13 * side + k] - reference[5 + 13 * side + k]).abs())
+            .fold(0., f64::max);
+        assert!((VELOCITY..0.1).contains(&gap), "{file}: velocity gap {gap}");
+    }
+    assert!(0.272f64.powi(2) + 0.962f64.powi(2) < 1. - 5e-4);
+}
+
+const THREE: [&str; 3] = [
+    "generic/suspension/ThreeLinkIRS.json",
+    "hmmwv/suspension/HMMWV_ThreeLinkIRS.json",
+    "Polaris/Polaris_Rear_TrailingArm.json",
+];
+
+#[test]
+fn three_link_suspensions_match_chrono_vehicle() {
+    replay("three", include_str!("axle-three.csv"), &THREE);
+}
+
+#[test]
+fn semi_trailing_arm_matches_chrono_vehicle() {
+    replay(
+        "semi",
+        include_str!("axle-semi.csv"),
+        &["generic/suspension/SemiTrailingArm.json"],
+    );
+}
+
+const ARB: [&str; 3] = [
+    "generic/suspension/DoubleWishbone.json+generic/antirollbar/AntirollBarRSD.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneFront.json+generic/antirollbar/AntirollBarRSD.json",
+    "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json+generic/antirollbar/AntirollBarRSD.json",
+];
+
+#[test]
+fn antiroll_bar_matches_chrono_vehicle() {
+    replay("arb", include_str!("axle-arb.csv"), &ARB);
+}
+
+/// Cosine of the angle between a droplink and the direction in which the end of its anti-roll arm can move.
+fn droplink_alignment(stand: &Stand) -> f64 {
+    let bodies = stand.world.bodies();
+    stand
+        .world
+        .joints
+        .iter()
+        .find_map(|joint| match *joint {
+            Joint::DistanceAt {
+                a,
+                b,
+                local_a,
+                local_b,
+                length,
+                ..
+            } if length < 0.1 => {
+                let (pa, pb) = (
+                    world_point(&bodies[a], local_a),
+                    world_point(&bodies[b], local_b),
+                );
+                let (position, orientation) = pose();
+                let center = position + orientation.rotate(Vec3::new(1.4, 0., -0.1));
+                let tangent = orientation.rotate(Vec3::Y).cross(pa - center).normalized();
+                Some((pa - pb).normalized().dot(tangent).abs())
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Without a tire the HMMWV front suspension falls until its anti-roll droplink (0.04 m) lines up with a dead centre of the
+/// bar: the rod becomes perpendicular to the motion of the arm end at step 33 and the constraint row is nearly singular.
+/// There a state difference of 1e-8 m between two correct integrators grows to 2e-4 m within two steps, which is why the
+/// replay of that case ends at step 10. Chrono and Rust agree to 3e-8 m up to step 33 (measured with a table of every step).
+#[test]
+fn hmmwv_front_with_antiroll_bar_passes_a_dead_centre_of_the_droplink() {
+    let mut stand = stand(ARB[1], [4., -6.]).unwrap();
+    let mut alignment = vec![droplink_alignment(&stand)];
+    for _ in 0..40 {
+        stand
+            .links
+            .step(&mut stand.world, &mut stand.train, DT)
+            .unwrap();
+        alignment.push(droplink_alignment(&stand));
+    }
+    assert!(alignment[10] > 0.5, "{}", alignment[10]);
+    assert!(alignment[33] < 0.01, "{}", alignment[33]);
+    assert!(alignment[..33].iter().all(|&c| c > alignment[33]));
+}
+
+const UNSOLVED: [&str; 2] = [
+    "hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json",
+    "VW_microbus/json/van_SemiTrailingArm.json",
+];
+
+/// Chrono integrates the bushings of a ChJoint implicitly (ChLoadBodyBodyBushing* are stiff loads, so the linearized implicit
+/// Euler step adds dt R + dt^2 K to the mass matrix). Rust treated them as explicit forces: with the stiff bushings of this data
+/// file the speeds grew by a factor of 40 per step and the projection failed at step 5. With the implicit terms the first step
+/// agrees with Chrono inside the family bounds (the replay stops there, see [steps_of]) and the 160 steps of the four load
+/// phases complete without a constraint failure. After step 1 the two codes drift apart (spindle 1.4e-5 m at step 50, spring
+/// force 3 N): the stiffness of a bushing is not symmetric from step 2 on (2e-3 to 4e-3 of its norm) and Rust factors only the
+/// symmetric part, with the rest at the velocity of the start of the step. That brought the velocity gap from 4.6e-3 to 4.4e-4
+/// m/s and the rotation gap from 6e-5 to 1e-5 rad, but not the position gap, whose cause is not known.
+#[test]
+fn bushed_wishbone_follows_chrono_in_the_first_step() {
+    replay_cases(
+        "unsolved",
+        include_str!("axle-unsolved.csv"),
+        &UNSOLVED,
+        &[0],
+    );
+}
+
+#[test]
+fn bushed_wishbone_completes_the_load_phases() {
+    let mut stand = stand(UNSOLVED[0], [4., -6.]).unwrap();
+    let spindles = stand.axle.spindles();
+    for load in LOADS {
+        for _ in 0..40 {
+            for id in spindles {
+                stand
+                    .world
+                    .body_mut(id)
+                    .unwrap()
+                    .apply_force(Vec3::new(0., 0., load));
+            }
+            stand
+                .links
+                .step(&mut stand.world, &mut stand.train, DT)
+                .unwrap();
+        }
+    }
+    let speed = stand.world.body(spindles[0]).unwrap().velocity.norm();
+    assert!(speed < 10., "{speed}");
+}
+
+/// The VW van arm has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm and spindle. Both explicit force elements are
+/// unstable at a step of 1 ms (damping c dt / m above 2), and the initial spring force is 25 kN on a 1 kg spindle. Chrono keeps
+/// finite numbers (a spindle at 40 m/s at step 10) and Rust grows as fast, then fails in the projection at step 18. The two
+/// agree to 1e-9 m and 1e-9 m/s at step 1 and to 1e-7 m at step 2; after step 3 the trajectories are chaotic and not comparable.
+#[test]
+fn van_semi_trailing_arm_diverges_in_both_codes() {
+    let table = rows(include_str!("axle-unsolved.csv"));
+    let rows: Vec<Vec<f64>> = table.iter().filter(|r| r[0] == 1.).cloned().collect();
+    let mut stand = stand(UNSOLVED[1], [4., -6.]).unwrap();
+    let mut worst = Worst::default();
+    compare_assembly(&rows, &stand, &mut worst, UNSOLVED[1]);
+    let mut samples = rows.iter().filter(|r| r[1] == 5.).skip(1);
+    stand
+        .links
+        .step(&mut stand.world, &mut stand.train, DT)
+        .unwrap();
+    let (first, ours) = (samples.next().unwrap(), sample(&stand));
+    assert_eq!(first[2], 1.);
+    for k in 0..3 {
+        assert!((ours[k] - first[5 + k]).abs() < 1e-9);
+        assert!((ours[7 + k] - first[12 + k]).abs() < 1e-9);
+    }
+    let speed = |v: &[f64]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let tenth = samples.next().unwrap();
+    assert_eq!(tenth[2], 10.);
+    assert!(speed(&tenth[12..15]) > 20.);
+    let mut fastest = 0_f64;
+    for _ in 1..10 {
+        stand
+            .links
+            .step(&mut stand.world, &mut stand.train, DT)
+            .unwrap();
+        fastest = fastest.max(
+            stand
+                .world
+                .bodies()
+                .iter()
+                .map(|b| b.velocity.norm())
+                .fold(0., f64::max),
+        );
+    }
+    assert!(fastest > 20., "{fastest}");
+}

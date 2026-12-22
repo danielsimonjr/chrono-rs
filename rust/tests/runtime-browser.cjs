@@ -6,7 +6,7 @@ const path = require("node:path");
 const { chromium } = require("playwright");
 
 const modules = ["chrono.mjs", "loads.mjs", "image.mjs", "chrono_rs.wasm"];
-const lazy = ["emitter.mjs", "dem-gpu.mjs", "dem-shader.mjs", "matrix-gpu.mjs"];
+const lazy = ["emitter.mjs", "dem-gpu.mjs", "dem-shader.mjs", "matrix-gpu.mjs", "matrix-shader.mjs"];
 const files = new Set([...modules, ...lazy]);
 const base = "http://runtime.test/examples/spring/";
 

@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+using ChROSQoS = core::QoSSpec	36	rust/src/net/node.rs Qos	createRosHandler(any).advance publications	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — Rust names the type Qos. Every Publication carries one. A JavaScript publication lists reliable, latched and depth.
+using ChROSReliability = core::Reliability	37	rust/src/net/node.rs Qos::reliable	createRosHandler(any).advance publications	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — A bool replaces the enum. True is Reliable. False is BestEffort. The robot model test reads true.
+using ChROSDurability = core::Durability	38	rust/src/net/node.rs Qos::latched	createRosHandler(any).advance publications	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — A bool replaces the enum. True is TransientLocal. False is Volatile. The robot model test reads true.
