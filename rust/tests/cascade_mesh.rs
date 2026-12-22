@@ -353,3 +353,363 @@ fn flipped_same_sense_gives_the_same_solid() {
     );
     assert!(step::tessellate(&wrong, 0, &settings).is_none());
 }
+
+// A STEP real: a decimal point before the exponent.
+fn real(x: f64) -> String {
+    let s = format!("{x:?}");
+    match s.split_once('e') {
+        Some((m, e)) if m.contains('.') => format!("{m}E{e}"),
+        Some((m, e)) => format!("{m}.E{e}"),
+        None => s,
+    }
+}
+
+// Small STEP texts written by hand: one product, metre units, entity ids
+// in order of creation.
+struct Text {
+    lines: Vec<String>,
+}
+
+impl Text {
+    fn new() -> Self {
+        Self { lines: vec![] }
+    }
+    fn add(&mut self, entity: String) -> usize {
+        self.lines.push(entity);
+        self.lines.len() + 100
+    }
+    fn point(&mut self, p: Vec3) -> usize {
+        let [x, y, z] = [p.x, p.y, p.z].map(real);
+        self.add(format!("CARTESIAN_POINT('',({x},{y},{z}))"))
+    }
+    fn direction(&mut self, d: Vec3) -> usize {
+        let [x, y, z] = [d.x, d.y, d.z].map(real);
+        self.add(format!("DIRECTION('',({x},{y},{z}))"))
+    }
+    fn axis(&mut self, o: Vec3, z: Vec3, x: Vec3) -> usize {
+        let (o, z, x) = (self.point(o), self.direction(z), self.direction(x));
+        self.add(format!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})"))
+    }
+    fn vertex(&mut self, p: Vec3) -> usize {
+        let p = self.point(p);
+        self.add(format!("VERTEX_POINT('',#{p})"))
+    }
+    fn line(&mut self, a: (usize, Vec3), b: (usize, Vec3)) -> usize {
+        let (p, d) = (self.point(a.1), self.direction((b.1 - a.1).normalized()));
+        let v = self.add(format!("VECTOR('',#{d},{})", real((b.1 - a.1).norm())));
+        let l = self.add(format!("LINE('',#{p},#{v})"));
+        self.add(format!("EDGE_CURVE('',#{},#{},#{l},.T.)", a.0, b.0))
+    }
+    // A loop of (edge, along) pairs, as a bound with its flag.
+    fn bound(&mut self, edges: &[(usize, bool)], outer: bool, flag: bool) -> usize {
+        let ids: Vec<String> = edges
+            .iter()
+            .map(|&(e, along)| {
+                let s = if along { ".T." } else { ".F." };
+                format!("#{}", self.add(format!("ORIENTED_EDGE('',*,*,#{e},{s})")))
+            })
+            .collect();
+        let l = self.add(format!("EDGE_LOOP('',({}))", ids.join(",")));
+        let kind = if outer {
+            "FACE_OUTER_BOUND"
+        } else {
+            "FACE_BOUND"
+        };
+        let f = if flag { ".T." } else { ".F." };
+        self.add(format!("{kind}('',#{l},{f})"))
+    }
+    fn face(&mut self, bounds: &[usize], surface: usize, same: bool) -> usize {
+        let b: Vec<String> = bounds.iter().map(|b| format!("#{b}")).collect();
+        let s = if same { ".T." } else { ".F." };
+        self.add(format!(
+            "ADVANCED_FACE('',({}),#{surface},{s})",
+            b.join(",")
+        ))
+    }
+    fn shell(&mut self, faces: &[usize]) -> usize {
+        let f: Vec<String> = faces.iter().map(|b| format!("#{b}")).collect();
+        self.add(format!("CLOSED_SHELL('',({}))", f.join(",")))
+    }
+    // Planar faces from vertex loops (first loop outer), each face facing
+    // the outward normal of its outer loop; `flip` reverses all loops of a
+    // shell (a shell facing inward).
+    // `reverse` writes each loop backwards under a FACE_BOUND flag .F.;
+    // `special` puts one face on another surface, same_sense .T..
+    fn polyhedron_with(
+        &mut self,
+        points: &[Vec3],
+        faces: &[Vec<Vec<usize>>],
+        flip: bool,
+        reverse: bool,
+    ) -> usize {
+        self.polyhedron_on(points, faces, flip, reverse, None)
+    }
+    fn polyhedron_on(
+        &mut self,
+        points: &[Vec3],
+        faces: &[Vec<Vec<usize>>],
+        flip: bool,
+        reverse: bool,
+        special: Option<(usize, usize)>,
+    ) -> usize {
+        let ids: Vec<usize> = points.iter().map(|&p| self.vertex(p)).collect();
+        let mut edges = BTreeMap::new();
+        let mut out = vec![];
+        for (index, face) in faces.iter().enumerate() {
+            let outer = &face[0];
+            let mut n = Vec3::ZERO;
+            for k in 0..outer.len() {
+                let (a, b) = (points[outer[k]], points[outer[(k + 1) % outer.len()]]);
+                n += a.cross(b);
+            }
+            let n = n.normalized() * if flip { -1. } else { 1. };
+            let x = (points[outer[1]] - points[outer[0]]).normalized();
+            let plane = self.axis(points[outer[0]], n, x);
+            let plane = match special {
+                Some((i, surface)) if i == index => surface,
+                _ => self.add(format!("PLANE('',#{plane})")),
+            };
+            let mut bounds = vec![];
+            for (k, ring) in face.iter().enumerate() {
+                let mut list = vec![];
+                for j in 0..ring.len() {
+                    let (a, b) = (ring[j], ring[(j + 1) % ring.len()]);
+                    let key = (a.min(b), a.max(b));
+                    let e = match edges.get(&key) {
+                        Some(&e) => e,
+                        None => {
+                            let e =
+                                self.line((ids[key.0], points[key.0]), (ids[key.1], points[key.1]));
+                            edges.insert(key, e);
+                            e
+                        }
+                    };
+                    list.push((e, (a < b) != flip));
+                }
+                if flip != reverse {
+                    list.reverse();
+                }
+                if reverse {
+                    for e in &mut list {
+                        e.1 = !e.1;
+                    }
+                }
+                bounds.push(self.bound(&list, k == 0, !reverse));
+            }
+            out.push(self.face(&bounds, plane, true));
+        }
+        self.shell(&out)
+    }
+    // The document with one product whose representation holds `items`.
+    fn finish(mut self, items: &[usize]) -> String {
+        let items: Vec<String> = items.iter().map(|b| format!("#{b}")).collect();
+        let items = items.join(",");
+        let mut text = String::from(
+            "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_CONTEXT('');
+#2 = PRODUCT_CONTEXT('',#1,'mechanical');
+#3 = PRODUCT('part','part','',(#2));
+#4 = PRODUCT_DEFINITION_FORMATION('','',#3);
+#5 = PRODUCT_DEFINITION_CONTEXT('',#1,'design');
+#6 = PRODUCT_DEFINITION('design','',#4,#5);
+#7 = PRODUCT_DEFINITION_SHAPE('','',#6);
+#8 = SHAPE_DEFINITION_REPRESENTATION(#7,#9);
+#20 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#25)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#21,#22,#23)) REPRESENTATION_CONTEXT('','') );
+#21 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.) );
+#22 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#23 = ( NAMED_UNIT(*) SOLID_ANGLE_UNIT() SI_UNIT($,.STERADIAN.) );
+#25 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-7),#21,'','');
+",
+        );
+        text += &format!("#9 = ADVANCED_BREP_SHAPE_REPRESENTATION('part',({items}),#20);\n");
+        for (k, l) in self.lines.drain(..).enumerate() {
+            text += &format!("#{} = {l};\n", k + 101);
+        }
+        text + "ENDSEC;\nEND-ISO-10303-21;\n"
+    }
+}
+
+fn cube(lo: f64, hi: f64) -> (Vec<Vec3>, Vec<Vec<Vec<usize>>>) {
+    let p = (0..8)
+        .map(|i| {
+            let c = |b: usize| if i >> b & 1 == 1 { hi } else { lo };
+            Vec3::new(c(0), c(1), c(2))
+        })
+        .collect();
+    // Outward loops (counter-clockwise seen from outside).
+    let f = [
+        [0, 2, 3, 1],
+        [4, 5, 7, 6],
+        [0, 1, 5, 4],
+        [2, 6, 7, 3],
+        [0, 4, 6, 2],
+        [1, 3, 7, 5],
+    ];
+    (p, f.iter().map(|r| vec![r.to_vec()]).collect())
+}
+
+fn mesh_of(text: &str, deflection: f64) -> Option<TriangleMesh> {
+    let settings = step::Triangulate::new(deflection, false, 0.5).unwrap();
+    step::tessellate(text, 0, &settings)
+}
+
+// A unit cube with a cube cavity: the outer shell, the void shell written
+// facing out or in, its ORIENTED_CLOSED_SHELL flag either way, and the
+// loops written reversed with FACE_BOUND .F.: one solid each time, closed,
+// its cavity facing inward.
+#[test]
+fn cavity_faces_inward_for_every_flag() {
+    for (flip, sense, reverse) in [
+        (false, true, false),
+        (true, true, false),
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let mut t = Text::new();
+        let (p, f) = cube(0., 1.);
+        let outer = t.polyhedron_with(&p, &f, false, reverse);
+        let (p, f) = cube(0.25, 0.75);
+        let inner = t.polyhedron_with(&p, &f, flip, reverse);
+        let s = if sense { ".T." } else { ".F." };
+        let void = t.add(format!("ORIENTED_CLOSED_SHELL('',*,#{inner},{s})"));
+        let solid = t.add(format!("BREP_WITH_VOIDS('',#{outer},(#{void}))"));
+        let text = t.finish(&[solid]);
+        let shapes = step::parse(&text).unwrap();
+        assert!(
+            (shapes[0].volume - 0.875).abs() < 1e-12,
+            "{}",
+            shapes[0].volume
+        );
+        let mesh = mesh_of(&text, 1e-3).unwrap();
+        assert!(watertight(&mesh), "{flip} {sense} {reverse}");
+        assert!((mesh.signed_volume() - 0.875).abs() < 1e-12);
+        // The triangles of the cavity, alone, enclose a negative volume.
+        let inside: Vec<[usize; 3]> = mesh
+            .faces()
+            .iter()
+            .filter(|f| {
+                f.iter()
+                    .all(|&i| (mesh.vertices()[i] - Vec3::splat(0.5)).norm() < 0.5)
+            })
+            .copied()
+            .collect();
+        assert_eq!(inside.len(), 12);
+        let cavity = TriangleMesh::new(mesh.vertices().to_vec(), inside).unwrap();
+        assert!((cavity.signed_volume() + 0.125).abs() < 1e-12);
+    }
+}
+
+// A box under a bicubic B-spline face z = h + a u v over the unit square
+// (control points (i/3, j/3, h + a ij/9), straight boundary lines): the
+// exact volume is h + a/4, and every probe lies within the deflection of
+// the surface.
+#[test]
+fn exact_bicubic_face() {
+    let (h, a) = (0.5, 0.8);
+    for deflection in [1e-2, 1e-3, 1e-4] {
+        let mut t = Text::new();
+        let rows: Vec<String> = (0..4)
+            .map(|i| {
+                let row: Vec<String> = (0..4)
+                    .map(|j| {
+                        let (u, v) = (i as f64 / 3., j as f64 / 3.);
+                        format!("#{}", t.point(Vec3::new(u, v, h + a * u * v)))
+                    })
+                    .collect();
+                format!("({})", row.join(","))
+            })
+            .collect();
+        let patch = t.add(format!(
+            "B_SPLINE_SURFACE_WITH_KNOTS('',3,3,({}),.UNSPECIFIED.,.F.,.F.,.F.,(4,4),(4,4),(0.,1.),(0.,1.),.UNSPECIFIED.)",
+            rows.join(",")
+        ));
+        let (mut p, f) = cube(0., 1.);
+        for (k, q) in p.iter_mut().enumerate() {
+            if k >= 4 {
+                q.z = h + a * q.x * q.y;
+            }
+        }
+        // Face 1 is the top, [4, 5, 7, 6].
+        let shell = t.polyhedron_on(&p, &f, false, false, Some((1, patch)));
+        let solid = t.add(format!("MANIFOLD_SOLID_BREP('',#{shell})"));
+        let text = t.finish(&[solid]);
+        let exact = h + a / 4.;
+        let shapes = step::parse(&text).unwrap();
+        assert!(
+            (shapes[0].volume - exact).abs() < 1e-12,
+            "{}",
+            shapes[0].volume
+        );
+        let mesh = mesh_of(&text, deflection).unwrap();
+        assert!(watertight(&mesh));
+        let area = mesh.area();
+        assert!((mesh.signed_volume() - exact).abs() <= area * deflection);
+        let v = mesh.vertices();
+        let mut chord = 0f64;
+        for f in mesh.faces() {
+            for w in [
+                [0.5, 0.5, 0.],
+                [0., 0.5, 0.5],
+                [0.5, 0., 0.5],
+                [1. / 3.; 3],
+                [0.1, 0.1, 0.8],
+            ] {
+                let q = v[f[0]] * w[0] + v[f[1]] * w[1] + v[f[2]] * w[2];
+                if q.z > h * 0.999 && q.x > 1e-9 && q.x < 1. - 1e-9 && q.y > 1e-9 && q.y < 1. - 1e-9
+                {
+                    // Vertical distance over the slope factor: the normal
+                    // distance to first order.
+                    let g = Vec3::new(-a * q.y, -a * q.x, 1.);
+                    chord = chord.max((q.z - h - a * q.x * q.y).abs() / g.norm());
+                }
+            }
+        }
+        for q in v.iter().filter(|q| q.z > 0.) {
+            assert!((q.z - h - a * q.x * q.y).abs() < 1e-12, "{q:?}");
+        }
+        assert!(chord <= deflection, "{deflection} {chord}");
+        eprintln!(
+            "bicubic {deflection} chord {chord:.3e} triangles {}",
+            mesh.faces().len()
+        );
+    }
+}
+
+// A wedge 1e-4 m thick at its edge and a prism over a bow tie: the thin
+// faces mesh closed; the self-intersecting loops are refused or closed.
+#[test]
+fn thin_and_self_intersecting_faces() {
+    let prism = |base: &[[f64; 2]]| {
+        let n = base.len();
+        let mut p = vec![];
+        for z in [0., 1.] {
+            p.extend(base.iter().map(|q| Vec3::new(q[0], q[1], z)));
+        }
+        let mut f = vec![vec![(0..n).rev().collect()], vec![(n..2 * n).collect()]];
+        for k in 0..n {
+            let j = (k + 1) % n;
+            f.push(vec![vec![k, j, n + j, n + k]]);
+        }
+        let mut t = Text::new();
+        let shell = t.polyhedron_with(&p, &f, false, false);
+        let solid = t.add(format!("MANIFOLD_SOLID_BREP('',#{shell})"));
+        t.finish(&[solid])
+    };
+    let thin = prism(&[[0., 0.], [1., 0.], [1., 1e-4]]);
+    let mesh = mesh_of(&thin, 1e-3).expect("thin wedge refused");
+    assert!(watertight(&mesh));
+    assert!((mesh.signed_volume() - 0.5e-4).abs() < 1e-15);
+    let bow = prism(&[[0., 0.], [1., 1.], [1., 0.], [0., 2.]]);
+    let begin = std::time::Instant::now();
+    if let Some(mesh) = mesh_of(&bow, 1e-3) {
+        assert!(watertight(&mesh));
+    }
+    eprintln!("bow tie {:?}", begin.elapsed());
+}
