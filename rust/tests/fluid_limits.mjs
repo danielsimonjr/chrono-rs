@@ -58,6 +58,15 @@ assert.deepEqual(snapshot(above, aboveBody), before);
 assert.ok(above.memory.buffer.byteLength < MEMORY, `above: ${mib(above)} MiB`);
 console.log(`2049 particles within one support radius refused at ${mib(above)} MiB`);
 
+// A seeded cloud that does not fit is refused whole: no particle of it is added.
+const seeded = (await WebAssembly.instantiate(module, {})).exports;
+assert.ok(seeded.fluid_init(0.02, 0.001, 1000, 10, 0.001, 0, -9.81, 0, 0, 0, 0));
+for (let i = 0; i < LIMIT - 4; i++) seeded.fluid_particle(i % 256, Math.floor(i / 256), 10, 0, 0, 0, 1000);
+assert.equal(seeded.seed_fluid(0, 0, 0, 0, 50, 1, 1, 1, 0.5, 0, 0, 0, 0, 1000), -1, "seed above the limit");
+assert.ok(Number.isNaN(seeded.fluid_read(LIMIT - 4, 0)), "a refused seed added particles");
+assert.equal(seeded.seed_fluid(0, 0, 0, 0, 50, 0.5, 0.5, 0.01, 0.5, 0, 0, 0, 0, 1000), 4, "seed that fits");
+assert.ok(Number.isFinite(seeded.fluid_read(LIMIT - 1, 0)));
+
 // A wave tank takes its walls from the shared number buffer, under the same marker limit.
 const tank = (await WebAssembly.instantiate(module, {})).exports;
 assert.ok(tank.fluid_init(0.02, 0.001, 1000, 10, 0.001, 0, -9.81, 0, 0, 0, 0));

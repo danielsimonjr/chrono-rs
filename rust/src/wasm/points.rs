@@ -79,11 +79,13 @@ pub extern "C" fn seed_fluid(
     let v = Vec3::new(vx, vy, vz);
     FLUID.with_borrow_mut(|f| {
         let Some(f) = f else { return -1 };
-        if !points.iter().all(|p| p.is_finite()) {
+        if !points.iter().all(|p| p.is_finite())
+            || points.len() > crate::fluid::MAX_PARTICLES - f.particles().len()
+        {
             return -1;
         }
-        // All particles have identical velocity and density, so validation
-        // cannot fail part way through a finite point cloud.
+        // All particles have identical velocity and density and the cloud
+        // fits the particle limit, so validation cannot fail part way.
         for p in &points {
             if f.add_particle(*p, v, density).is_none() {
                 return -1;
