@@ -3,14 +3,33 @@ use super::geometry::{fields, DATA, INPUT};
 use super::WORLD;
 use crate::math::Vec3;
 use crate::opensim::Model;
+use crate::physics::System;
 use std::cell::RefCell;
 
-// Largest OpenSim document, as the XML reader accepts.
-const MAX_BYTES: usize = 8 << 20;
+/// The world that an import installed: its number and the mass, inertia and fixed flag of each body, which a
+/// checkpoint of that world restores and a checkpoint of another world does not.
+struct Bound {
+    source: u64,
+    bodies: Vec<(f64, Vec3, bool)>,
+}
+
+impl Bound {
+    fn bodies(world: &System) -> Vec<(f64, Vec3, bool)> {
+        world
+            .bodies()
+            .iter()
+            .map(|b| (b.mass(), b.inertia, b.fixed))
+            .collect()
+    }
+
+    fn holds(&self, world: &System) -> bool {
+        self.source == super::world_source() && self.bodies == Self::bodies(world)
+    }
+}
 
 thread_local! {
-    // The last parsed model and the number of the world that its import installed.
-    static MODEL: RefCell<Option<(Model, u64)>> = const { RefCell::new(None) };
+    // The last parsed model and the world that its import installed. The XML reader refuses more than 8 MiB.
+    static MODEL: RefCell<Option<(Model, Bound)>> = const { RefCell::new(None) };
 }
 
 fn xyz(v: Vec3) -> [f64; 3] {
@@ -18,11 +37,7 @@ fn xyz(v: Vec3) -> [f64; 3] {
 }
 
 fn load() -> Option<usize> {
-    let model = INPUT.with_borrow(|input| {
-        (input.len() <= MAX_BYTES)
-            .then(|| Model::parse(std::str::from_utf8(input).ok()?))
-            .flatten()
-    })?;
+    let model = INPUT.with_borrow(|input| Model::parse(std::str::from_utf8(input).ok()?))?;
     let world = model.system()?;
     let n = model.bodies.len();
     let m = model.joints.len();
@@ -61,8 +76,9 @@ fn load() -> Option<usize> {
     out[2] = names.len() as f64;
     DATA.with(|slot| slot.replace(out));
     INPUT.with(|slot| slot.replace(names.into_bytes()));
+    let bodies = Bound::bodies(&world);
     let source = super::install_world(world);
-    MODEL.with(|slot| slot.replace(Some((model, source))));
+    MODEL.with(|slot| slot.replace(Some((model, Bound { source, bodies }))));
     Some(size)
 }
 
@@ -82,20 +98,19 @@ pub extern "C" fn opensim_actuator_count() -> usize {
 
 /// Place the actuator loads on the current world for its next step, with the
 /// modulations in the value array written by `mesh_values`. Only the world that
-/// the import installed takes them (or a checkpoint restored into it): after
-/// `reset` or another import the call fails.
+/// the import installed takes them (or a checkpoint of that world restored into
+/// it): after `reset`, another import or the restore of a checkpoint of another
+/// world, the call fails.
 #[no_mangle]
 pub extern "C" fn opensim_apply(compiled_quirks: bool) -> bool {
     MODEL.with_borrow_mut(|model| {
-        let Some((model, source)) = model.as_mut() else {
+        let Some((model, bound)) = model.as_mut() else {
             return false;
         };
-        if *source != super::world_source() {
-            return false;
-        }
         model.compiled_quirks = compiled_quirks;
         DATA.with_borrow(|values| {
-            WORLD.with_borrow_mut(|world| model.apply_actuators(world, values))
+            WORLD
+                .with_borrow_mut(|world| bound.holds(world) && model.apply_actuators(world, values))
         })
     })
 }

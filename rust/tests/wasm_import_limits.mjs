@@ -1,6 +1,7 @@
 // Inputs of the OpenSim and TurtleBot importers in Wasm. parse_opensim and turtlebot_init refuse more than 8 MiB of
 // text, the largest accepted inputs stay below 96 MiB of Wasm memory, and the actuators of an OpenSim model act only
-// on the world that its import installed: after reset (or another import) with the same body count they are refused.
+// on the world that its import installed: after reset (or another import) with the same body count, or after the
+// restore of a checkpoint of another world, they are refused.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseOpenSim } from "../web/chrono.mjs";
@@ -25,6 +26,14 @@ for (let i = 0; i < 3; i++) world.addBody({ mass: 1, position: [i, 0, 0] });
 assert.throws(() => applyActuators([1, 1, 1, 1]), RangeError);
 world.step(0.01);
 assert.deepEqual(world.state(1).velocity.map(v => Math.round(v * 1e12) / 1e12), [0, -0.0981, 0]);
+// A checkpoint of that other world, restored over a new import of the model, is refused too: its bodies are not the
+// bodies of the model.
+const other = world.checkpoint();
+const second = await parseOpenSim(module, deck);
+second.world.restore(other);
+assert.throws(() => second.applyActuators([1, 1, 1, 1]), RangeError);
+second.world.step(0.01);
+assert.deepEqual(second.world.state(1).velocity.map(v => Math.round(v * 1e12) / 1e12), [0, -0.1962, 0]);
 
 // Raw exports with one byte above the limit, then with the largest accepted inputs.
 async function raw() {
