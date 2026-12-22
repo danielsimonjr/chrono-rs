@@ -2368,6 +2368,50 @@ contact witnesses and grain energy. For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
+### Granular simulation units
+
+`createDemUnits(source, options)` and `dem::units::SimulationUnits` derive
+the scaled units of the C++ granular solver: the mass, time and length of
+one simulation unit in user units, the step, radius, gravity and contact
+coefficients in those units, and the partition of the box into an even
+number of subdomains of about 3.5 diameters. `local(position)` returns the
+owner subdomain and the integer offset inside it, and the float position
+that C++ reads back. Zero gravity and positions outside the box are
+rejected. `compiledQuirks` takes the wall compliance of the material law
+from the Poisson ratio of the spheres, as the compiled base class does.
+The Hertz length unit takes a cube root of its own, within 0.6 ulp and
+with the same bits on every platform and in Wasm. The `cbrt` of a C library
+can differ from it in the last bit, so the units of such a build differ by
+a few ulp; integer positions and counts stay equal.
+`local(position).query` gives the coordinates that the C++ height queries
+compare. On a solver, `particleRange(axis)` and `countAtOrAbove(axis,
+value)` answer `GetMaxParticleZ` and `GetNumParticleAboveZ` along any axis,
+and `contactCount()` the touching grain pairs of the last step.
+
+### Granular solver on WebGPU
+
+The WebGPU backend of `createDem` and `chrono_gpu::dem::Dem` bin the grains
+in a hash grid each step, so the cost grows linearly with the grain count.
+A grain keeps one tangential spring per partner, up to twelve partners as
+in the C++ solver; a step in which a grain touches more fails and leaves
+the state unchanged. Fixed grains never separate, so at most 256 of them
+may share one cell, as the C++ solver bounds the spheres of one subdomain;
+with more, a step on the CPU fails with `Crowded` and the GPU refuses the
+scene. A box away from the world origin is simulated
+relative to its centre. A grain position is an integer cell of the hash grid
+and an f32 offset inside it, as the C++ solver keeps integer positions inside
+subdomains, so contacts between grains and with the box faces keep the
+resolution of one cell in boxes that reach up to 2²³ cells from the
+device origin. Curved boundaries,
+planes, spheres and meshes see an f32 position in the frame of the box
+centre. With
+multi-step friction both copies of the shear history must fit in 64 MiB,
+which by the row size allows about 116,000 grains without boundaries.
+Through WebAssembly one call moves at most 16 MiB (the shear history, a
+batch or a readback), so that the Wasm memory stays below 96 MiB: up to
+87,381 grains without boundaries, 58,254 with multi-step friction and
+13,797 with 64 planes. A larger scene is refused before anything is packed.
+
 ### Matrix diagnostics and settings
 
 `SystemDescriptor::diagnostic` produces Chrono-compatible text. In
