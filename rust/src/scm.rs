@@ -163,6 +163,36 @@ struct State {
     stats: Stats,
 }
 
+/// A soil law over the hit nodes of one step: for `soil`, a step of `dt`
+/// seconds and each hit node with its contact, the new history and the
+/// stresses of each hit in the same order, as [Node::step] gives them, or
+/// None to reject the step. See [Grid::step_with].
+pub type SoilLaw<'a> =
+    dyn FnMut(&Soil, f64, &[(Node, Contact)]) -> Option<Vec<(Node, Stress)>> + 'a;
+
+// The f64 law of [Grid::trial]: Node::step for each hit.
+fn cpu_law(soil: &Soil, dt: f64, hits: &[(Node, Contact)]) -> Option<Vec<(Node, Stress)>> {
+    hits.iter()
+        .map(|&(mut node, contact)| {
+            let stress = node.step(soil, contact, dt).ok()?;
+            Some((node, stress))
+        })
+        .collect()
+}
+
+// A hit node of one step before the soil law, with the geometry that turns
+// its stresses into a body load.
+struct Pending {
+    node: usize,
+    body: usize,
+    level: f64,
+    cell: Cell,
+    contact: Contact,
+    normal: Vec3,
+    tangent: Vec3,
+    arm: Vec3,
+}
+
 // Contact history is sparse. Only the optional bulldozing pass needs a
 // second set of levels, because it can move soil outside the footprint.
 pub(crate) struct Trial {
@@ -621,6 +651,42 @@ impl Grid {
     }
 
     pub(crate) fn trial(&self, bodies: &mut [Body], dt: f64) -> Option<Trial> {
+        self.trial_with(bodies, dt, &mut cpu_law)
+    }
+
+    /// One step of the soil under `bodies`, outside a
+    /// [crate::physics::System], with `law` in place of [Node::step] for the
+    /// nodes that the bodies hit. The step finds the hits, calls `law` once
+    /// for each soil of the hit nodes, applies the soil force and torque to
+    /// each body with [Body::apply_force] and [Body::apply_torque], and
+    /// commits the new node history. `law` gets the soil, the step `dt` in
+    /// seconds and each hit node with its contact, and returns the new
+    /// history and the stresses of each hit in the same order, as
+    /// [Node::step] gives them; `chrono_gpu::scm::contact` is such a law.
+    /// A rejected step, a `law` that returns None or a result of the wrong
+    /// length leave the grid and the bodies unchanged.
+    pub fn step_with(
+        &mut self,
+        bodies: &mut [Body],
+        dt: f64,
+        law: &mut SoilLaw<'_>,
+    ) -> Option<Stats> {
+        let mut next = bodies.to_vec();
+        let trial = self.trial_with(&mut next, dt, law)?;
+        let stats = trial.stats;
+        self.commit(trial);
+        bodies.clone_from_slice(&next);
+        Some(stats)
+    }
+
+    /// Soil force and torque on body `id` during the last committed step,
+    /// in world axes about the body position; zero for a body without a
+    /// hit.
+    pub fn body_load(&self, id: usize) -> ContactLoad {
+        self.load(id)
+    }
+
+    fn trial_with(&self, bodies: &mut [Body], dt: f64, law: &mut SoilLaw<'_>) -> Option<Trial> {
         if !self.valid_for(bodies) {
             return None;
         }
@@ -632,11 +698,12 @@ impl Grid {
         };
         let mut loads = vec![ContactLoad::default(); bodies.len()];
         let mut updates = Vec::new();
+        let mut pending = Vec::new();
         let placement = self.placement();
         for (i, hit) in hits.iter().enumerate() {
             let Some(hit) = hit else { continue };
             stats.hits += 1;
-            let mut cell = self.state.cells[i];
+            let cell = self.state.cells[i];
             // Project the vertical hit offset onto the undeformed surface
             // normal. The evolving surface determines the next ray origin.
             let normal = self.normal(i, true)?;
@@ -676,10 +743,33 @@ impl Grid {
                 patch_area: patch.area,
                 patch_perimeter: patch.perimeter,
             };
-            // SCMLoader selects the soil after grouping connected hits.
-            // Neighbors across a soil boundary still share the patch width.
-            let mut stress = cell.history.step(self.node_soil(i), contact, dt).ok()?;
-            if let Some(m) = self.colliders[&hit.body].material {
+            pending.push(Pending {
+                node: i,
+                body: hit.body,
+                level: hit.level,
+                cell,
+                contact,
+                normal,
+                tangent,
+                arm,
+            });
+        }
+        // SCMLoader selects the soil after grouping connected hits.
+        // Neighbors across a soil boundary still share the patch width.
+        let results = self.evaluate(&pending, dt, law)?;
+        for (p, (history, mut stress)) in pending.into_iter().zip(results) {
+            let Pending {
+                node: i,
+                body,
+                level,
+                mut cell,
+                normal,
+                tangent,
+                arm,
+                ..
+            } = p;
+            cell.history = history;
+            if let Some(m) = self.colliders[&body].material {
                 stress.shear = m.blend(stress, cell.history.shear_displacement);
                 if !stress.shear.is_finite() {
                     return None;
@@ -687,9 +777,9 @@ impl Grid {
             }
             let force =
                 (normal * stress.pressure + tangent * stress.shear) * (self.spacing * self.spacing);
-            loads[hit.body].add(force, arm);
-            cell.body = Some(hit.body);
-            cell.level = hit.level;
+            loads[body].add(force, arm);
+            cell.body = Some(body);
+            cell.level = level;
             cell.stress = stress;
             updates.push((i, cell));
         }
@@ -721,6 +811,36 @@ impl Grid {
         })
     }
 
+    // The soil law of the pending hits, called once for each soil in the
+    // order of the soil indices; the results follow the order of `pending`.
+    fn evaluate(
+        &self,
+        pending: &[Pending],
+        dt: f64,
+        law: &mut SoilLaw<'_>,
+    ) -> Option<Vec<(Node, Stress)>> {
+        let soil_of = |i: usize| self.soil_map.as_ref().map_or(0, |m| m.indices[i]);
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (k, p) in pending.iter().enumerate() {
+            groups.entry(soil_of(p.node)).or_default().push(k);
+        }
+        let mut results = vec![(Node::default(), Stress::default()); pending.len()];
+        for members in groups.values() {
+            let hits: Vec<_> = members
+                .iter()
+                .map(|&k| (pending[k].cell.history, pending[k].contact))
+                .collect();
+            let out = law(self.node_soil(pending[members[0]].node), dt, &hits)?;
+            if out.len() != hits.len() {
+                return None;
+            }
+            for (&k, r) in members.iter().zip(out) {
+                results[k] = r;
+            }
+        }
+        Some(results)
+    }
+
     pub(crate) fn commit(&mut self, trial: Trial) {
         for i in self.state.active.drain(..) {
             let cell = &mut self.state.cells[i];
@@ -734,5 +854,97 @@ impl Grid {
         self.erosion_nodes = trial.erosion.map_or(0, |erosion| erosion.commit(self));
         self.state.loads = trial.loads;
         self.state.stats = trial.stats;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A 0.2 x 0.1 m plate pressed 2 cm into a grid of two soils that change
+    // at x = 0, sliding along +X.
+    fn scene() -> (Grid, Vec<Body>) {
+        let h = Vec3::new(0.1, 0.05, 0.05);
+        let s = |bit: usize, k: usize| if k & bit != 0 { 1. } else { -1. };
+        let vertices = (0..8)
+            .map(|k| Vec3::new(s(1, k) * h.x, s(2, k) * h.y, s(4, k) * h.z))
+            .collect();
+        let faces = vec![
+            [0, 2, 1],
+            [1, 2, 3],
+            [4, 5, 6],
+            [5, 7, 6],
+            [0, 1, 4],
+            [1, 5, 4],
+            [2, 6, 3],
+            [3, 6, 7],
+            [0, 4, 2],
+            [2, 4, 6],
+            [1, 3, 5],
+            [3, 7, 5],
+        ];
+        let plate = Mesh::new(vertices, faces, 0.).unwrap();
+        let mut grid = Grid::new(Vec3::new(-0.2, -0.1, 0.), 21, 11, 0.02, Soil::default()).unwrap();
+        let soft = Soil {
+            k_phi: 5e5,
+            ..Soil::default()
+        };
+        let indices = (0..21 * 11).map(|i| usize::from(i % 21 >= 10)).collect();
+        grid.set_soil_map(Some(
+            SoilMap::new(vec![Soil::default(), soft], indices).unwrap(),
+        ));
+        grid.add_body(0, Some(plate), None).unwrap();
+        let mut body = Body::new(5., Vec3::new(0.01, 0., 0.03)).unwrap();
+        body.velocity = Vec3::new(0.2, 0., -0.05);
+        (grid, vec![body])
+    }
+
+    #[test]
+    fn step_with_calls_the_law_once_per_soil_and_matches_the_f64_step() {
+        let (grid, mut bodies) = scene();
+        let mut reference = bodies.clone();
+        let expected = grid.trial(&mut reference, 1e-3).unwrap();
+        let mut copy = grid.clone();
+        let mut soils = Vec::new();
+        let stats = copy
+            .step_with(&mut bodies, 1e-3, &mut |soil, dt, hits| {
+                soils.push((soil.k_phi, hits.len()));
+                cpu_law(soil, dt, hits)
+            })
+            .unwrap();
+        assert_eq!(soils.len(), 2);
+        assert_eq!(soils[0].0, Soil::default().k_phi);
+        assert_eq!(soils[1].0, 5e5);
+        assert_eq!(soils[0].1 + soils[1].1, stats.hits);
+        assert!(stats.hits > 20);
+        assert_eq!(copy.body_load(0), expected.loads[0]);
+        assert!(copy.body_load(0).force.z > 0.);
+        assert_eq!(
+            bodies[0].accumulated_loads(),
+            reference[0].accumulated_loads()
+        );
+    }
+
+    #[test]
+    fn a_rejected_law_leaves_the_grid_and_the_bodies_unchanged() {
+        let (grid, bodies) = scene();
+        let fails: [&mut SoilLaw<'_>; 3] = [
+            &mut |_, _, _| None,
+            &mut |soil, dt, hits| cpu_law(soil, dt, &hits[1..]),
+            &mut |soil, dt, hits| {
+                let mut out = cpu_law(soil, dt, hits)?;
+                out.push(out[0]);
+                Some(out)
+            },
+        ];
+        for law in fails {
+            let (mut copy, mut moved) = (grid.clone(), bodies.clone());
+            assert!(copy.step_with(&mut moved, 1e-3, law).is_none());
+            assert_eq!(copy.node(10, 5), grid.node(10, 5));
+            assert_eq!(copy.stats(), grid.stats());
+            assert_eq!(moved[0].accumulated_loads(), bodies[0].accumulated_loads());
+        }
+        let (mut copy, mut moved) = (grid.clone(), bodies.clone());
+        assert!(copy.step_with(&mut moved, 0., &mut cpu_law).is_none());
     }
 }

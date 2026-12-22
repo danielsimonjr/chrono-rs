@@ -151,3 +151,86 @@ fn rejects_what_the_cpu_rejects() {
     let one = contact(&gpu, &soil, 1e-3, &[hit]).unwrap();
     assert_eq!(one.len(), 1);
 }
+
+/// A plate pressed into a flat grid while it slides along +X, stepped by
+/// [chrono_gpu::scm::step] and by the f64 path of the grid. Each step moves
+/// both plates by the same imposed motion. The hit nodes and the patches are
+/// the same on both sides; only the soil law of the hits runs in f32, and
+/// the history that it writes back is rounded to f32 for the next step.
+/// Tolerance: each force and torque component within 1e-5 of the largest
+/// component of its load, as for the stresses above.
+#[test]
+fn a_pressed_and_sheared_plate_matches_the_f64_step() {
+    use chrono_rs::{
+        math::Vec3,
+        physics::Body,
+        scm::{Grid, Mesh},
+    };
+    let Some(gpu) = common::gpu() else { return };
+    let h = Vec3::new(0.2, 0.15, 0.05);
+    let s = |bit: usize, k: usize| if k & bit != 0 { 1. } else { -1. };
+    let vertices = (0..8)
+        .map(|k| Vec3::new(s(1, k) * h.x, s(2, k) * h.y, s(4, k) * h.z))
+        .collect();
+    let faces = vec![
+        [0, 2, 1],
+        [1, 2, 3],
+        [4, 5, 6],
+        [5, 7, 6],
+        [0, 1, 4],
+        [1, 5, 4],
+        [2, 6, 3],
+        [3, 6, 7],
+        [0, 4, 2],
+        [2, 4, 6],
+        [1, 3, 5],
+        [3, 7, 5],
+    ];
+    let plate = Mesh::new(vertices, faces, 0.).unwrap();
+    let soil = Soil {
+        damping: 2e4,
+        ..Soil::default()
+    };
+    let mut grid = Grid::new(Vec3::new(-0.6, -0.4, 0.), 61, 41, 0.02, soil).unwrap();
+    grid.add_body(0, Some(plate), None).unwrap();
+    let mut gpu_grid = grid.clone();
+    let start = Body::new(50., Vec3::new(-0.1, 0.01, 0.045)).unwrap();
+    let (mut cpu_bodies, mut gpu_bodies) = (vec![start.clone()], vec![start]);
+    let dt = 2e-3;
+    let mut cpu_law = |soil: &Soil, dt: f64, hits: &[(Node, Contact)]| {
+        hits.iter()
+            .map(|&(mut node, c)| {
+                let stress = node.step(soil, c, dt).ok()?;
+                Some((node, stress))
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    let (mut worst, mut loaded) = (0f64, 0);
+    for k in 0..40 {
+        // Down at 0.1 m/s for 20 steps, then hold the depth and slide.
+        let v = if k < 20 {
+            Vec3::new(0.3, 0., -0.1)
+        } else {
+            Vec3::new(0.3, 0., 0.)
+        };
+        for b in cpu_bodies.iter_mut().chain(gpu_bodies.iter_mut()) {
+            b.velocity = v;
+            b.position += v * dt;
+        }
+        let a = grid.step_with(&mut cpu_bodies, dt, &mut cpu_law).unwrap();
+        let b = chrono_gpu::scm::step(&gpu, &mut gpu_grid, &mut gpu_bodies, dt).unwrap();
+        assert_eq!((a.hits, a.active), (b.hits, b.active), "step {k}");
+        let (e, g) = (grid.body_load(0), gpu_grid.body_load(0));
+        for (expected, actual) in [(e.force, g.force), (e.torque, g.torque)] {
+            let scale = expected.x.abs().max(expected.y.abs()).max(expected.z.abs());
+            let err = (actual - expected).norm() / scale.max(f64::MIN_POSITIVE);
+            assert!(err <= TOL, "step {k}: {actual:?} vs {expected:?}");
+            worst = worst.max(err);
+        }
+        if e.force.z > 0. && e.force.x.abs() > 0. {
+            loaded += 1;
+        }
+    }
+    assert!(loaded >= 30, "{loaded}");
+    println!("scm plate: 40 steps, largest relative load error {worst:e}");
+}

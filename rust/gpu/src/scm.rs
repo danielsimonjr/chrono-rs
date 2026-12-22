@@ -3,9 +3,13 @@
 //! `SCMLoader::ComputeContactForcesGpu`.
 
 use crate::{Error, Gpu, Kernel};
-use chrono_rs::soil::{
-    device::{self, OUTPUTS, PARAMETERS},
-    Contact, Node, Soil, Stress,
+use chrono_rs::{
+    physics::Body,
+    scm::{Grid, Stats},
+    soil::{
+        device::{self, OUTPUTS, PARAMETERS},
+        Contact, Node, Soil, Stress,
+    },
 };
 use wgpu::BufferUsages;
 
@@ -61,4 +65,24 @@ pub fn contact(
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, 4 * floats as u64)
     })?;
     Ok(device::unpack(&gpu.read(&readback, floats)?, hits)?)
+}
+
+/// One step of `grid` under `bodies`, `dt` seconds long, with [contact] as
+/// the soil law of the hit nodes: [Grid::step_with] runs the ray cast, the
+/// patches and the body loads in f64 on the CPU and sends the hits of each
+/// soil to the GPU. The loads are applied to `bodies`. A rejected step
+/// leaves `grid` and `bodies` unchanged; the error of the GPU, or
+/// [Error::InvalidInput] for a step that the grid rejects.
+pub fn step(gpu: &Gpu, grid: &mut Grid, bodies: &mut [Body], dt: f64) -> Result<Stats, Error> {
+    let mut failure = None;
+    let stats = grid.step_with(bodies, dt, &mut |soil, dt, hits| {
+        contact(gpu, soil, dt, hits)
+            .map_err(|e| failure = Some(e))
+            .ok()
+    });
+    match (stats, failure) {
+        (Some(stats), _) => Ok(stats),
+        (None, Some(e)) => Err(e),
+        (None, None) => Err(Error::InvalidInput("SCM step")),
+    }
 }
