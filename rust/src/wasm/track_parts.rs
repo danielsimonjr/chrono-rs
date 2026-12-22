@@ -265,17 +265,7 @@ pub extern "C" fn track_test_rig() -> usize {
     let [track, quirks, ride, limit, delay, torque, steps @ ..] = input.as_slice() else {
         return 0;
     };
-    let parts = parse(|text| {
-        let mut fields = text.split('\0');
-        let description = track::TrackAssemblyDescription::from_json(fields.next()?)?;
-        let rest: Vec<&str> = fields.collect();
-        let (pairs, odd) = rest.as_chunks::<2>();
-        let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
-        if !odd.is_empty() || files.len() != pairs.len() {
-            return None;
-        }
-        description.load(|name| files.get(name).map(|&text| text.to_owned()))
-    });
+    let parts = parse(catalog);
     let rig = parts.and_then(|parts| {
         let mut rig = track::TrackTestRig::new(&parts, *track != 0.)?;
         rig.compiled_quirks = *quirks != 0.;
@@ -322,6 +312,111 @@ pub extern "C" fn track_test_rig() -> usize {
             ]);
         }
     }
+    publish(out)
+}
+
+// An assembly file followed by pairs of file name and file text, all separated by NUL.
+fn catalog(text: &str) -> Option<track::TrackAssemblyParts> {
+    let mut fields = text.split('\0');
+    let description = track::TrackAssemblyDescription::from_json(fields.next()?)?;
+    let rest: Vec<&str> = fields.collect();
+    let (pairs, odd) = rest.as_chunks::<2>();
+    let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
+    if !odd.is_empty() || files.len() != pairs.len() {
+        return None;
+    }
+    description.load(|name| files.get(name).map(|&text| text.to_owned()))
+}
+
+/// Largest contact count of [track_rig_step].
+const MAX_RIG_CONTACTS: usize = 4_096;
+
+/// Build the solved track test rig ([track::RigDynamics]) of a single-pin assembly with
+/// its shoes, from the text input of [track_test_rig], and take one step from its
+/// initial state. The numbers are the ride height, the displacement limit, the delay,
+/// the maximum torque, the step in s, the axle shaft speed in rad/s, the post count n,
+/// the n setpoints in m, their n rates in m/s, the axle load in N·m, the contact count
+/// m (at most 4,096) and per contact the two body indices, the witness points on A and
+/// B, the unit normal from A to B, the signed distance and the effective radius (13
+/// numbers). Return per body its position, rotation (w, x, y, z), velocity and angular
+/// velocity in world axes (13 numbers), then the tensioner length, rate and force and
+/// the axle speed. Returns 0 for invalid input or a failed step.
+#[no_mangle]
+pub extern "C" fn track_rig_step() -> usize {
+    let input = DATA.with_borrow(|data| data.clone());
+    let [ride, limit, delay, torque, dt, speed, n, rest @ ..] = input.as_slice() else {
+        return 0;
+    };
+    if n.fract() != 0. || *n < 1. || *n > 4096. {
+        return 0;
+    }
+    let n = *n as usize;
+    if rest.len() < 2 * n + 2 {
+        return 0;
+    }
+    let (setpoints, rest) = rest.split_at(2 * n);
+    let [load, count, contacts @ ..] = rest else {
+        return 0;
+    };
+    if count.fract() != 0. || *count < 0. || *count > MAX_RIG_CONTACTS as f64 {
+        return 0;
+    }
+    if contacts.len() != 13 * *count as usize {
+        return 0;
+    }
+    let mut hits = Vec::with_capacity(*count as usize);
+    for c in contacts.as_chunks::<13>().0 {
+        let index = |v: f64| (v.fract() == 0. && (0. ..1e9).contains(&v)).then_some(v as usize);
+        let (Some(a), Some(b)) = (index(c[0]), index(c[1])) else {
+            return 0;
+        };
+        let v = |i: usize| crate::math::Vec3::new(c[i], c[i + 1], c[i + 2]);
+        hits.push(crate::physics::Hit {
+            a,
+            b,
+            contact: crate::geometry::Contact {
+                point_a: v(2),
+                point_b: v(5),
+                normal: v(8),
+                depth: c[11],
+                effective_radius: c[12],
+            },
+        });
+    }
+    let rig = parse(catalog).and_then(|parts| {
+        let mut rig = track::TrackTestRig::new(&parts, true)?;
+        rig.compiled_quirks = true;
+        rig.set_initial_ride_height(*ride)?;
+        rig.set_displacement_limit(*limit)?;
+        rig.set_displacement_delay(*delay)?;
+        rig.set_max_torque(*torque)?;
+        let mut rig = track::RigDynamics::new(&parts, rig, true)?;
+        (rig.posts.len() == n && speed.is_finite()).then_some(())?;
+        rig.train.shafts[0].speed = *speed;
+        let command = track::RigCommand {
+            setpoint: setpoints[..n].to_vec(),
+            setpoint_speed: setpoints[n..].to_vec(),
+            displacement: vec![0.; n],
+            throttle: 0.,
+            axle_load: *load,
+        };
+        rig.advance(*dt, &command, &hits)?;
+        Some(rig)
+    });
+    let Some(rig) = rig else {
+        return 0;
+    };
+    let mut out = Vec::with_capacity(13 * rig.world.bodies().len() + 4);
+    for b in rig.world.bodies() {
+        let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+        out.extend([
+            p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+        ]);
+    }
+    let Some(t) = rig.world.spring_state(rig.assembly.tensioner) else {
+        return 0;
+    };
+    out.extend([t.length, t.velocity, t.force, rig.train.shafts[0].speed]);
     publish(out)
 }
 

@@ -4237,6 +4237,23 @@ driver values, which `compiled_quirks` keeps. The rig dynamics are not part of i
 In JavaScript call `world.trackTestRig(json, parts, steps, options)`.
 `src/tests/rust/track-test-rig.sh` advances the real rig with its dynamics.
 
+`RigDynamics` is the solved rig. `SinglePinAssembly::install` builds a single-pin
+assembly in a `physics::System` in the body order of `ChTrackAssembly::Initialize`:
+the gear on its revolute with the axle shaft coupled about -Y, each trailing arm on
+its revolute with the torsional spring and the shock, the idler carrier on its
+prismatic guide with the tensioner, the wheels on their revolutes, and the shoes
+joined pin to pin (a spherical joint, a universal joint, then revolutes). The rig
+adds the fixed chassis, the posts on prismatic guides with position motors, and the
+solver of `ChVehicle`: `Solver::ChronoBb` (ChSolverBB, 150 iterations). The bodies have
+no collision shapes; the contacts of a step come from `System::set_custom_contacts`,
+the equivalent of a custom collision callback. `src/tests/rust/track-rig-dynamics.sh`
+runs the C++ rig with the Bullet collision system of `demo_VEH_TrackTestRig` (case 0 of
+`track-test-rig.sh` has none, so no contact). The construction matches every body to
+2.8e-17 m, and one step from rest with the 209 C++ contacts (at most 4,096 in Wasm) matches every body to
+1.2e-15 m, 6.6e-13 m/s and 4.2e-12 rad/s, though ChSolverBB stops far from convergence.
+From the second step the joints are displaced and the steps differ (see PARITY.md).
+In JavaScript call `world.trackRigStep(json, parts, options)`.
+
 `TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
 driver of the rig. `next_post` and `previous_post` cycle the active post;
 `increase_post`, `decrease_post`, `increase_throttle` and `decrease_throttle`

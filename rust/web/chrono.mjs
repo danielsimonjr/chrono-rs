@@ -2064,6 +2064,32 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             return { posts, offset: d[0], rideHeight: d[1], postRadius: d[2], commands };
         },
+        // Build the solved ChTrackTestRig of a single-pin assembly with its shoes (parts as for trackAssembly)
+        // and take one step of dt s from its initial state with the Chrono vehicle solver (ChSolverBB, 150
+        // iterations). options: rideHeight, limit, delay and maxTorque as for trackTestRig, axleSpeed in rad/s,
+        // the post setpoints in m and their rates in m/s, axleLoad in N·m, and the contacts of the step (at most
+        // 4,096), each { a, b, pointA, pointB, normal, distance, radius } with body indices, world witness
+        // points, the unit normal from A to B and the signed distance. Returns per body { position, rotation
+        // (w, x, y, z), velocity, angularVelocity } in world axes, the tensioner { length, rate, force } and the
+        // axle speed.
+        trackRigStep(json, parts, { rideHeight = -1, limit = 0, delay = 0, maxTorque = 0, dt, axleSpeed = 0,
+            setpoint, setpointSpeed, axleLoad = 0, contacts = [] }) {
+            check(Array.isArray(setpoint) && Array.isArray(setpointSpeed) && setpoint.length === setpointSpeed.length
+                && Array.isArray(contacts) && contacts.length <= 4096);
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, [rideHeight, limit, delay, maxTorque, dt, axleSpeed,
+                setpoint.length], setpoint, setpointSpeed, [axleLoad, contacts.length],
+                contacts.flatMap(c => [c.a, c.b, ...c.pointA, ...c.pointB, ...c.normal, c.distance, c.radius]));
+            const d = Array.from(geometryResult(wasm, wasm.track_rig_step()));
+            check((d.length - 4) % 13 === 0);
+            const bodies = Array.from({ length: (d.length - 4) / 13 }, (_, i) => {
+                const r = d.slice(13 * i, 13 * i + 13);
+                return { position: r.slice(0, 3), rotation: r.slice(3, 7), velocity: r.slice(7, 10),
+                    angularVelocity: r.slice(10, 13) };
+            });
+            const [length, rate, force, axle] = d.slice(-4);
+            return { bodies, tensioner: { length, rate, force }, axleSpeed: axle };
+        },
         // Run a ChTrackTestRigInteractiveDriver through a script of runs { action, count, arg }:
         // action 0 next post, 1 previous post, 2 increase post, 3 decrease post, 4 increase
         // throttle, 5 decrease throttle, 6 synchronize at time arg in s, 7 set the displacement
@@ -17767,7 +17793,7 @@ export async function createContactProjector(source, {
     const modes = ["normal", "sliding", "spinning"];
     const code = modes.indexOf(mode);
     check(code >= 0 && Number.isFinite(dt) && dt > 0 && Number.isFinite(alpha) && alpha >= 0);
-    check(Number.isFinite(recoverySpeed) && Array.isArray(contacts) && contacts.length <= 65536);
+    check(Number.isFinite(recoverySpeed) && Array.isArray(contacts) && contacts.length <= 4096);
     const data = new Float64Array(9 * contacts.length);
     const size = contacts.length * [1, 3, 6][code];
     for (let i = 0; i < contacts.length; i++) {
