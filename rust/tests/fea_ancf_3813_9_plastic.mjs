@@ -115,4 +115,12 @@ async function meshTip(formulation) {
 }
 const greenLagrange = await meshTip();
 check("mesh Hencky against Green-Lagrange", await meshTip({ strain: "hencky", law: "j2", yieldStress: 4e5 }), greenLagrange, 0, 1e-9);
+// A cap table whose length doubled overflows the address space is refused, not a trap of the instance.
+{
+    const raw = (await WebAssembly.instantiate(await WebAssembly.compile(wasm))).exports;
+    const values = Float64Array.from([4, 1e5, 1e6, 5, 1e-8, 30, 20, 2, 1.2, 2 ** 31]);
+    const at = raw.input_buffer(values.byteLength) >>> 0;
+    new Uint8Array(raw.memory.buffer, at, values.byteLength).set(new Uint8Array(values.buffer));
+    assert.notEqual(raw.ancf_hexa9_formulation(), 0);
+}
 console.log(`fea-ancf-3813-9-plastic: ${stats.compared} values, worst relative error ${stats.worst}`);

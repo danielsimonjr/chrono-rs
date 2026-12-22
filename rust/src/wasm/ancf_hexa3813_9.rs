@@ -53,7 +53,8 @@ fn formulation(v: &[f64]) -> Result<Formulation, Error> {
     let (head, rest) = v.split_at_checked(10).ok_or(Error::InvalidInput)?;
     let count = |x: f64| (x.fract() == 0. && x >= 0.).then_some(x as usize);
     let n = count(head[9]).ok_or(Error::InvalidInput)?;
-    if rest.len() != 2 * n {
+    // Compare without doubling n, which can overflow for a huge count.
+    if rest.len() % 2 != 0 || rest.len() / 2 != n {
         return Err(Error::InvalidInput);
     }
     let cone = match head[7] {
