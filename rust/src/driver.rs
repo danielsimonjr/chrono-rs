@@ -43,15 +43,13 @@ pub struct DataDriver {
 }
 
 impl DataDriver {
-    /// Sort the data, rejecting empty sets, duplicate times and invalid inputs.
+    /// Sort the data by time, keeping the given order of rows with equal
+    /// times, which form a step. Rejects empty sets and invalid inputs.
     pub fn new(mut samples: Vec<(f64, DriverInputs)>) -> Option<Self> {
         if samples.is_empty() || samples.iter().any(|(t, u)| !t.is_finite() || !u.valid()) {
             return None;
         }
-        samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        if samples.windows(2).any(|s| s[0].0 == s[1].0) {
-            return None;
-        }
+        samples.sort_by(|a, b| a.0.total_cmp(&b.0));
         Some(Self { samples })
     }
 
@@ -75,14 +73,21 @@ impl DataDriver {
         Self::new(samples)
     }
 
+    /// ChDataDriver::Synchronize: hold the end rows, otherwise interpolate
+    /// toward the first row at or after `time` (std::lower_bound), so a
+    /// repeated time reads the row before the step.
     pub fn sample(&self, time: f64) -> Option<DriverInputs> {
         if !time.is_finite() {
             return None;
         }
-        let i = self.samples.partition_point(|&(t, _)| t <= time);
-        if i == 0 || i == self.samples.len() {
-            return Some(self.samples[i.saturating_sub(1)].1);
+        let (first, last) = (self.samples.first()?, self.samples.last()?);
+        if time <= first.0 {
+            return Some(first.1);
         }
+        if time >= last.0 {
+            return Some(last.1);
+        }
+        let i = self.samples.partition_point(|&(t, _)| t < time);
         let (t0, a) = self.samples[i - 1];
         let (t1, b) = self.samples[i];
         let fraction = (time - t0) / (t1 - t0);
@@ -482,9 +487,28 @@ mod tests {
                 clutch: 0.5
             }
         );
-        assert!(DataDriver::parse("0 0 0 0\n0 1 1 0").is_none());
+        assert!(DataDriver::parse("0 0 0 0\n0 1 1 0\n0 0 1 1").is_some());
         assert!(DataDriver::parse("0 0 NaN 1").is_none());
         assert!(DataDriver::parse("").is_none());
+    }
+
+    #[test]
+    fn repeated_times_are_steps_as_in_cpp() {
+        // ChDataDriver (sorted) on these rows, read after Synchronize(t):
+        // steering, throttle and braking.
+        let data = DataDriver::parse("0 0 0.1 0\n1 0 0.3 0\n1 0.5 1 0\n2 0 0 0.7").unwrap();
+        for (t, expected) in [
+            (-1., [0., 0.1, 0.]),
+            (0., [0., 0.1, 0.]),
+            (0.5, [0., 0.2, 0.]),
+            (1., [0., 0.3, 0.]),
+            (1.5, [0.25, 0.5, 0.35]),
+            (2., [0., 0., 0.7]),
+            (3., [0., 0., 0.7]),
+        ] {
+            let u = data.sample(t).unwrap();
+            assert_eq!([u.steering, u.throttle, u.brake], expected, "{t}");
+        }
     }
 
     #[test]
