@@ -6,7 +6,7 @@ import { parseMbsYaml } from "../web/chrono.mjs";
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
-// Declared before comparing; see mbs_yaml_build.rs for the two velocity gaps.
+// Declared before comparing; see mbs_yaml_build.rs for the two velocity gaps and their causes.
 const TOLERANCE = 2e-11;
 const VELOCITY_GAPS = { cylindrical_joint: 5e-11, synthetic: 3e-9 };
 // The table also holds the framed model (index 6), which the reference places with a
