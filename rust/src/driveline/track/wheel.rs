@@ -9,7 +9,7 @@
 //! each frame is rotated a quarter turn about X so that the axis lies on the wheel
 //! Y axis.
 use crate::{
-    chassis::json::material,
+    chassis::contact_material as material,
     math::{Frame, Quat, Vec3},
     physics::Material,
     vehicle_json::Object,

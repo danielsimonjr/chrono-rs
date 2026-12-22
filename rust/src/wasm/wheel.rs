@@ -7,12 +7,14 @@ use super::{
 use crate::{
     math::{Frame, Quat, Vec3},
     terrain::{DiscMethod, Terrain},
-    wheel::{FialaTire, TMeasyModel, WheelSpec},
+    wheel::{FialaTire, HandlingModel, RigidTire, Side, TMeasyModel, WheelSpec},
 };
 use std::cell::RefCell;
 
 thread_local! {
     static WHEEL: RefCell<Option<WheelSpec>> = const { RefCell::new(None) };
+    static TIR: RefCell<Option<String>> = const { RefCell::new(None) };
+    static MESH: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn parse_input<T>(parse: impl FnOnce(&str) -> Option<T>) -> Option<T> {
@@ -79,6 +81,122 @@ pub extern "C" fn wheel_tmeasy_vertical(id: usize) -> usize {
                 v.bottom_stiffness,
             ]);
             out.len()
+        })
+    })
+}
+
+/// Stage the text of a TIR file for the next handling tire. The name inside a
+/// Pac02 description is ignored. The text is consumed by one add or fit call.
+#[no_mangle]
+pub extern "C" fn wheel_stage_tir() -> bool {
+    let text = parse_input(|text| Some(text.to_owned()));
+    let valid = text.is_some();
+    TIR.set(text);
+    valid
+}
+
+// Bit 0 of the flags mounts on the right side, bit 1 selects the Pac02 library
+// as compiled instead of the documented behaviour.
+fn handling_tire(flags: u32) -> Option<(HandlingModel, Side)> {
+    let tir = TIR.take();
+    let side = if flags & 1 == 0 {
+        Side::Left
+    } else {
+        Side::Right
+    };
+    let model = parse_input(|text| HandlingModel::from_json_with(text, flags & 2 != 0, |_| tir))?;
+    Some((model, side))
+}
+
+/// Stage the Wavefront text of the contact mesh of the next rigid tire. The file
+/// name inside the tire description is ignored. One add call consumes the text.
+#[no_mangle]
+pub extern "C" fn wheel_stage_mesh() -> bool {
+    let text = parse_input(|text| Some(text.to_owned()));
+    let valid = text.is_some();
+    MESH.set(text);
+    valid
+}
+
+/// Consume the pending wheel and mount a RigidTire. Bit 0 of the flags places
+/// the cylinder as the compiled C++ does.
+#[no_mangle]
+pub extern "C" fn wheel_add_rigid(spindle: usize, offset: f64, flags: u32) -> i32 {
+    let Some(spec) = WHEEL.take() else {
+        return -1;
+    };
+    let mesh = MESH.take();
+    let Some((mut tire, collision)) = parse_input(|text| RigidTire::from_json(text, |_| mesh))
+    else {
+        return -1;
+    };
+    tire.compiled_quirks = flags & 1 != 0;
+    WORLD.with_borrow_mut(|world| {
+        world
+            .add_rigid_wheel(spindle, spec, offset, tire, collision)
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(-1)
+    })
+}
+
+/// Consume the pending wheel and mount a Pac89, Pac02 or TMsimple tire.
+#[no_mangle]
+pub extern "C" fn wheel_add_handling(spindle: usize, offset: f64, flags: u32) -> i32 {
+    let Some(spec) = WHEEL.take() else {
+        return -1;
+    };
+    let Some((model, side)) = handling_tire(flags) else {
+        return -1;
+    };
+    WORLD.with_borrow_mut(|world| {
+        world
+            .add_handling_wheel(spindle, spec, offset, model, side)
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(-1)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_fit_handling(id: usize, flags: u32) -> bool {
+    let Some((model, side)) = handling_tire(flags) else {
+        return false;
+    };
+    WORLD.with_borrow_mut(|world| world.fit_handling(id, model, side).is_some())
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_handling_bristles(id: usize) -> usize {
+    let Some(b) = WORLD.with_borrow(|world| world.handling_bristles(id)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(b);
+    });
+    b.len()
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_handling_kinematics(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(s) = world.handling_kinematics(id) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                f64::from(s.in_contact),
+                f64::from(s.loaded),
+                s.depth,
+                s.effective_radius,
+                s.omega,
+                s.internal_slip,
+                s.internal_angle,
+                s.slip_angle,
+                s.camber,
+                s.longitudinal_slip,
+            ]);
+            data.len()
         })
     })
 }
