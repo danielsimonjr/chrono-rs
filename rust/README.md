@@ -2233,7 +2233,8 @@ the state unchanged. A box away from the world origin is simulated
 relative to its centre. A grain position is an integer cell of the hash grid
 and an f32 offset inside it, as the C++ solver keeps integer positions inside
 subdomains, so contacts between grains and with the box faces keep the
-resolution of one cell in boxes up to 2²³ cells wide. Curved boundaries,
+resolution of one cell in boxes that reach up to 2²³ cells from the
+device origin. Curved boundaries,
 planes, spheres and meshes see an f32 position in the frame of the box
 centre. With
 multi-step friction both copies of the shear history must fit in 64 MiB,

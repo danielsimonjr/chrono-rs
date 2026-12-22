@@ -6216,7 +6216,8 @@ The granular kernel bins grains in a hash grid with cells of the smallest
 power of two above 1.001 diameters. A grain position is an integer cell and an
 f32 offset inside it, in place of the integer subdomain positions of CUDA, so
 pair separations and the gaps to the box faces keep the resolution of one cell
-at any distance from the origin. Boxes wider than 2²³ cells fail. Curved
+at any distance from the origin. A box that reaches more than 2²³ cells
+from the device origin fails. Curved
 boundaries, planes, spheres and meshes still see an f32 position in the frame
 of the box centre. It keeps one shear spring per partner, up to the twelve of
 `MAX_SPHERES_TOUCHED_BY_SPHERE`. A thirteenth partner fails the step, where
