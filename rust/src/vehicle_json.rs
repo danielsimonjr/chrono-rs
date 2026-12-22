@@ -4,8 +4,8 @@ use crate::math::Vec3;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-pub(crate) mod archive_xml;
 pub(crate) mod archive_binary;
+pub(crate) mod archive_xml;
 pub(crate) mod points;
 pub(crate) mod sparse;
 

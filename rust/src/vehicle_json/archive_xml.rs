@@ -144,7 +144,7 @@ fn element(out: &mut String, name: &str, value: &Value, level: usize) -> Option<
         Value::Object(object) => object_element(out, name, object, level),
         Value::Objects(items) => {
             indent(out, level);
-            write!(out, "<{name}>\n").ok()?;
+            writeln!(out, "<{name}>").ok()?;
             for (i, item) in items.iter().enumerate() {
                 if level + 1 > MAX_DEPTH {
                     return None;
@@ -156,7 +156,7 @@ fn element(out: &mut String, name: &str, value: &Value, level: usize) -> Option<
         }
         Value::VehicleNumbers(values) => {
             indent(out, level);
-            write!(out, "<{name}>\n").ok()?;
+            writeln!(out, "<{name}>").ok()?;
             for (i, v) in values.iter().enumerate() {
                 if !v.is_finite() || out.len() > MAX_BYTES {
                     return None;
@@ -171,7 +171,7 @@ fn element(out: &mut String, name: &str, value: &Value, level: usize) -> Option<
         }
         Value::EmptyArray => {
             indent(out, level);
-            write!(out, "<{name}>\n").ok()?;
+            writeln!(out, "<{name}>").ok()?;
             close(out, level, name);
             Some(())
         }
