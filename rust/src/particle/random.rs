@@ -4,28 +4,31 @@
 //! family-balancing mode follows Chrono on GCC/libstdc++, including its
 //! right-to-left evaluation of vector and quaternion constructor arguments.
 
-use crate::math::{Quat, Vec3};
+use crate::{
+    math::{Quat, Vec3},
+    sampling::SplitMix64,
+};
 use std::f64::consts::TAU;
 
 /// Local random stream. Public construction selects SplitMix64. Cloning
 /// preserves the current state, including a family emitter’s MT19937 stream.
 #[derive(Clone, Debug)]
 pub struct Rng {
-    state: u64,
+    state: SplitMix64,
     chrono: Option<Box<crate::distribution::Random>>,
 }
 
 impl Rng {
     pub fn new(seed: u32) -> Self {
         Self {
-            state: u64::from(seed),
+            state: SplitMix64(u64::from(seed)),
             chrono: None,
         }
     }
 
     pub(super) fn chrono(seed: u32) -> Self {
         Self {
-            state: 0,
+            state: SplitMix64(0),
             chrono: Some(Box::new(crate::distribution::Random::new(seed))),
         }
     }
@@ -35,11 +38,7 @@ impl Rng {
         if let Some(rng) = &mut self.chrono {
             return rng.get();
         }
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+        self.state.unit()
     }
 
     fn speed(&mut self, min: f64, max: f64) -> Option<f64> {
@@ -175,6 +174,17 @@ impl Alignment {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_stream_is_the_shared_splitmix_of_the_samplers() {
+        for seed in [0, 7, u32::MAX] {
+            let mut rng = Rng::new(seed);
+            let mut shared = SplitMix64(u64::from(seed));
+            for _ in 0..16 {
+                assert_eq!(rng.uniform(), shared.unit());
+            }
+        }
+    }
 
     #[test]
     fn splitmix_sequence_and_replay() {
