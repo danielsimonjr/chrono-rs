@@ -9043,8 +9043,6 @@ function addDemBoundaries(wasm, planes, cylinders, cones, spheres) {
     check((wasm.dem_sphere_count?.() ?? 0) === spheres.length);
 }
 
-// The WebAssembly reference backend and the optional WebGPU backend share
-// validation, particle order and a transactional asynchronous batch API.
 const demUnitNames = ["mass", "time", "length", "velocity", "force", "torque", "step", "radius",
     "gravity", "cohesion", "adhesion", "normalStiffness", "tangentialStiffness", "normalDamping",
     "tangentialDamping", "young", "shear", "restitution", "rolling", "subdomainCount", "subdomains",
@@ -9092,6 +9090,8 @@ export async function createDemUnits(source, { radius, density, size, origin = [
     };
 }
 
+// The WebAssembly reference backend and the optional WebGPU backend share
+// validation, particle order and a transactional asynchronous batch API.
 export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
     min, max, particles, planes = [], cylinders = [], cones = [], spheres = [], meshes = [],
     material, wallMaterial = material, friction, rollingResistance,
