@@ -623,6 +623,13 @@ function rigidStateApi(wasm, counts) {
         write(first, ...tail);
         check(wasm.system_state_scatter(mode, first.length, time));
     }
+    function solve(op, first, second, time, dt, scatter, factor) {
+        check([time, dt, factor].every(Number.isFinite) && typeof scatter === "boolean");
+        write(first, second);
+        const count = wasm.system_state_solve(op, first.length, time, dt, scatter, factor);
+        check(count > 0);
+        return count === 1 ? new Float64Array() : geometryResult(wasm, count - 1);
+    }
     function residual(op, r, scale, right = [], error = 0) {
         check(Number.isFinite(scale) && Number.isFinite(error));
         write(r, right);
@@ -631,6 +638,21 @@ function rigidStateApi(wasm, counts) {
         return count === 1 ? new Float64Array() : geometryResult(wasm, count - 1);
     }
     return {
+        stepExplicit(dt, timestepperType = "EULER_EXPLICIT_II", options = {}) {
+            check(isArchiveRecord(options));
+            const { penalty = null, ...unknown } = options;
+            const method = explicitMethods.indexOf(timestepperType);
+            check(method >= 0 && !Object.keys(unknown).length && Number.isFinite(dt));
+            const p = explicitPenalty(penalty);
+            check(wasm.system_explicit(dt, method, p?.stiffness ?? -1, p?.damping ?? 0) === 2);
+            const [solveCalls, lumpingError] = geometryResult(wasm, 2);
+            return { solveCalls, lumpingError };
+        },
+        // Free rigid bodies and explicit force laws. With scatter disabled
+        // acceleration uses the current system, while dy/dt starts with input v.
+        stateSolveA: (x, v, time, dt, scatter = false) => solve(0, x, v, time, dt, scatter, 1),
+        stateSolve: (y, time, dt, scatter = false) => solve(1, y, [], time, dt, scatter, 1),
+        stateSolveCorrection: (r, massFactor) => solve(2, r, [], 0, 0, false, massFactor),
         // Preserve caller-owned vectors. The returned values include the input residual.
         loadResidualF: (r, scale) => residual(0, r, scale),
         loadResidualFApplied: (r, scale) => residual(1, r, scale),
@@ -1142,9 +1164,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         const data = geometryResult(wasm, count);
         return Array.from({length: count / 2}, (_, i) => [data[2*i], data[2*i+1]]);
     }
-    function readContacts(count, stride) {
+    function readContacts(count, stride, copy) {
         if (!count) return [];
-        const data = geometryResult(wasm, count);
+        const data = copy ?? geometryResult(wasm, count);
         const xyz = start => Array.from(data.subarray(start, start + 3));
         return Array.from({ length: count / stride }, (_, i) => {
             const k = i * stride;
@@ -1225,8 +1247,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             },
             // Linearized solve for hydraulic mounts, spherical and direct revolute joints.
             // Uses the previous input and cylinder kinematics.
-            stepLinearizedHydraulics(dt) {
-                check(Number.isFinite(dt) && dt > 0 && wasm.hydraulic_step_linearized?.(dt));
+            stepLinearizedHydraulics(dt, solver = "reduced") {
+                check(Number.isFinite(dt) && dt > 0 && (solver === "reduced" || solver === "sparse-qr"));
+                const advance = solver === "reduced" ? wasm.hydraulic_step_linearized : wasm.hydraulic_step_sparse_qr;
+                check(advance?.(dt));
             },
             // Implicit Euler for hydraulic mounts, spherical and direct revolute joints.
             stepImplicitHydraulics(dt, maxIterations = 50, tolerance = 1e-8) {
@@ -1261,6 +1285,30 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             stepLoadedMeshGroupWithBalance(dt, maxContactStep, maxSteps) {
                 return advanceMeshGroup(wasm, wasm.loaded_mesh_group_balance_step,
                     dt, maxContactStep, maxSteps, true);
+            },
+            stepFiltered(dt, {broadphase, narrowphase, ...extra} = {}) {
+                check(Number.isFinite(dt) && dt > 0 && !Object.keys(extra).length);
+                check(broadphase === undefined || typeof broadphase === "function");
+                check(narrowphase === undefined || typeof narrowphase === "function");
+                const time = wasm.time(), size = wasm.contact_geometry();
+                check(size >= 0 && size % 13 === 0);
+                const rows = size ? geometryResult(wasm, size) : [];
+                const hits = readContacts(size, 13, rows);
+                const decisions = new Map();
+                const accept = result => {
+                    check(typeof result === "boolean");
+                    return result;
+                };
+                const mask = hits.map(hit => {
+                    const {a, b} = hit;
+                    const key = a < b ? a + "," + b : b + "," + a;
+                    if (!decisions.has(key)) {
+                        decisions.set(key, !broadphase || accept(broadphase(a, b)));
+                    }
+                    return Number(decisions.get(key) && (!narrowphase || accept(narrowphase(hit))));
+                });
+                writeVectors(wasm, wasm.mesh_values, rows, mask);
+                check(wasm.step_filtered(dt, time, hits.length));
             },
             ...rigidStateApi(wasm, counts),
             checkpoint: () => saveCheckpoint(wasm, 0),
@@ -4379,6 +4427,19 @@ export async function factorSparse(source, { size, entries, maxEntries = 1000000
     };
 }
 
+// Full-rank square QR with Chrono's structural ordering, including explicit zeros.
+// columns[k] is the original column of pivot k. x is in original input order.
+export async function solveOrderedQr(source, { entries, rhs } = {}) {
+    const n = rhs?.length;
+    check(Number.isInteger(n) && n >= 1 && n <= 128 && Array.isArray(entries) && entries.length <= 65536);
+    const wasm = await instantiate(source);
+    const nnz = writeSparse(wasm, n, n, entries, rhs);
+    const count = sparseCount(wasm.sparse_ordered_qr?.(n, nnz));
+    check(count === 2 * n);
+    const result = geometryResult(wasm, count);
+    return { x: result.subarray(0, n), columns: Array.from(result.subarray(n)) };
+}
+
 // Reuse a sparse QR factorization for square or overdetermined systems.
 export async function factorSparseQr(source, { rows, columns, entries, maxEntries = 1000000 } = {}) {
     check(Number.isInteger(maxEntries) && maxEntries > 0 && maxEntries <= 1000000);
@@ -5145,13 +5206,17 @@ export async function createCosseratInertia(source, definition) {
             massCenter: Array.from(data.subarray(8,10)),
             transverseInertiaPerLength: Array.from(data.subarray(10,13))},
         evaluate(angularVelocity, angularAcceleration, acceleration, options = {}) {
-            check(Object.prototype.toString.call(options) === "[object Object]");
-            const {numerical = false, damping = true, stiffness = true, ...other} = options;
-            check(!Object.keys(other).length && [numerical,damping,stiffness].every(x => typeof x === "boolean"));
-            const flags = +damping + 2*stiffness + 4*numerical;
+            const flags = cosseratInertiaFlags(options);
             return beamInertiaResponse(run(angularVelocity, angularAcceleration, acceleration, flags).subarray(13));
         },
     };
+}
+
+function cosseratInertiaFlags(options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const {numerical = false, damping = true, stiffness = true, ...other} = options;
+    check(!Object.keys(other).length && [numerical,damping,stiffness].every(x => typeof x === "boolean"));
+    return +damping + 2*stiffness + 4*numerical;
 }
 
 // One ChElementBeamIGA span. The section, inertia and optional plasticity
@@ -5214,6 +5279,36 @@ export async function createIgaBeam(source, definition) {
     }
     return {
         length: info[0], mass: info[1], integrationPoints: count, knots: Array.from(info.subarray(3)),
+        nodalMass: info[1]/n,
+        gravity(nodes, acceleration) {
+            check(typeof wasm.iga_gravity === "function");
+            writeVectors(wasm, wasm.mesh_values, encode(nodes,true));
+            const data = geometryResult(wasm, wasm.iga_gravity(...vector(acceleration)));
+            check(data.length === 6*n);
+            return Array.from({length:n}, (_,i) => beamWrench(data,6*i));
+        },
+        // Row-major K*stiffness + R*damping + M*mass in world XYZ, local spin order.
+        krm(nodes, options = {}) {
+            check(typeof wasm.iga_krm === "function" && Object.prototype.toString.call(options) === "[object Object]");
+            const {stiffness = 0, damping = 0, mass = 1, delta = 1e-10, inertia = {},
+                accelerations, ...other} = options;
+            check(!Object.keys(other).length && [stiffness,damping,mass,delta].every(Number.isFinite));
+            const flags = cosseratInertiaFlags(inertia);
+            const input = encode(nodes,true);
+            if (accelerations !== undefined) {
+                check(Array.isArray(accelerations) && accelerations.length === n);
+                for (const a of accelerations) {
+                    check(Object.prototype.toString.call(a) === "[object Object]");
+                    const {linear,angular,...unknown} = a;
+                    check(!Object.keys(unknown).length);
+                    input.push(...vector(linear),...vector(angular));
+                }
+            }
+            writeVectors(wasm, wasm.mesh_values, input);
+            const data = geometryResult(wasm, wasm.iga_krm(stiffness,damping,mass,delta,flags));
+            check(data.length === 36*n*n);
+            return data;
+        },
         trial(nodes) { return evaluate(nodes, 0); },
         advance(nodes) { return evaluate(nodes, 1); },
         checkpoint() { return geometryResult(wasm, wasm.iga_checkpoint(0)); },
@@ -11521,15 +11616,18 @@ async function systemArchive(source, text, checkpoint) {
         check(Number.isInteger(id) && id > 0 && id <= 0x7fffffff);
         return id;
     }
-    function attachments(read) {
+    function attachments(read, width = 3) {
         const ids = read ? geometryResult(wasm, read()) : [0];
         const count = ids[0];
-        check(Number.isInteger(count) && count >= 0 && ids.length === 1 + 3 * count);
+        check(Number.isInteger(count) && count >= 0 && ids.length === 1 + width * count);
         return Array.from({ length: count }, (_, i) => {
-            const j = 1 + 3 * i;
+            const j = 1 + width * i;
+            if (width === 2) return { id: ids[j], body: ids[j + 1] };
             return { id: ids[j], first: ids[j + 1], second: ids[j + 2] };
         });
     }
+    const markers = attachments(wasm.chrono_archive_markers, 2);
+    const markerCount = markers.length;
     const hinges = attachments(wasm.chrono_archive_hinges);
     const springs = attachments(wasm.chrono_archive_springs);
     const h = hinges.length;
@@ -11556,7 +11654,15 @@ async function systemArchive(source, text, checkpoint) {
         return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, length));
     }
     return {
-        bodyIds, motors, hinges, springs, linearSprings,
+        bodyIds, motors, hinges, springs, linearSprings, markers,
+        // Body order, then marker order. Local motion uses the COM frame.
+        markerFrame(index) {
+            check(Number.isInteger(index) && index >= 0 && index < markerCount);
+            return {
+                local: frameResult(wasm, wasm.chrono_archive_marker_frame(index, true)),
+                world: frameResult(wasm, wasm.chrono_archive_marker_frame(index, false)),
+            };
+        },
         // ChBodyAuxRef keeps reference motion separate from the COM state.
         // Its acceleration cache precedes the final COM acceleration scatter.
         referenceFrame(index) {
@@ -14980,6 +15086,48 @@ export async function createProfiler(source, now = () => Math.trunc(performance.
     };
 }
 
+function readTrackState(data, count) {
+    check(data.length === 12 + count * 15);
+    const [time, angle, speed, shaftSpeed, contacts, gearTorque] = data;
+    const vec = (i, n = 3) => Array.from(data.subarray(i, i + n));
+    const shoes = Array.from({ length: count }, (_, i) => {
+        const j = 12 + i * 15;
+        return { position: vec(j), velocity: vec(j + 3), contactForce: vec(j + 6),
+            orientation: vec(j + 9, 4), speed: data[j + 13], tension: data[j + 14] };
+    });
+    return { time, angle, speed, shaftSpeed, contacts, gearTorque,
+        gearForce: vec(6), chassisForce: vec(9), shoes };
+}
+
+function trackBeltLoads(wasm, count, dt, belt, sample) {
+    check(belt && typeof belt === "object" && !Array.isArray(belt));
+    const { span, height, velocity = [0, 0, 0], friction = .8, ...extra } = belt;
+    check(!Object.keys(extra).length && span?.length === 2
+        && [dt, span[0], span[1], height, friction].every(Number.isFinite));
+    const [vx, vy, vz] = vector(velocity);
+    check(vy === 0);
+    const size = sample(dt, span[0], span[1], height, vx, vz, friction);
+    check(size === 9 * count);
+    const data = geometryResult(wasm, size);
+    const vec = i => Array.from(data.subarray(i, i + 3));
+    return Array.from({ length: count }, (_, i) => {
+        const j = i * 9;
+        return { point: vec(j), force: vec(j + 3), moment: vec(j + 6) };
+    });
+}
+
+function trackLoadFields(loads, count) {
+    check(Array.isArray(loads) && loads.length === count);
+    const fields = [];
+    for (const load of loads) {
+        check(load && typeof load === "object" && !Array.isArray(load));
+        const { point, force, moment = [0, 0, 0], ...extra } = load;
+        check(!Object.keys(extra).length);
+        fields.push(vector(point), vector(force), vector(moment));
+    }
+    return fields;
+}
+
 // One M113 chain on a fixed chassis, without road wheels or suspension.
 // The default step is in free flight. stepLoaded also takes gravity and
 // a world-space terrain load for every shoe in the current state.
@@ -14996,16 +15144,7 @@ export async function createM113Track(source, options = {}) {
     }
     function state() {
         const data = geometryResult(wasm, wasm.track_drive_state());
-        check(data.length === 12 + count * 15);
-        const [time, angle, speed, shaftSpeed, contacts, gearTorque] = data;
-        const vec = (i, n = 3) => Array.from(data.subarray(i, i + n));
-        const shoes = Array.from({ length: count }, (_, i) => {
-            const j = 12 + i * 15;
-            return { position: vec(j), velocity: vec(j + 3), contactForce: vec(j + 6),
-                orientation: vec(j + 9, 4), speed: data[j + 13], tension: data[j + 14] };
-        });
-        return { time, angle, speed, shaftSpeed, contacts, gearTorque,
-            gearForce: vec(6), chassisForce: vec(9), shoes };
+        return readTrackState(data, count);
     }
     reset();
     return {
@@ -15013,35 +15152,14 @@ export async function createM113Track(source, options = {}) {
         // Four samples per lower pad, using the specified incoming height.
         // Advance height between steps if the belt has vertical velocity.
         beltLoads(dt, belt) {
-            check(belt && typeof belt === "object" && !Array.isArray(belt));
-            const { span, height, velocity = [0, 0, 0], friction = .8, ...extra } = belt;
-            check(!Object.keys(extra).length && span?.length === 2
-                && [dt, span[0], span[1], height, friction].every(Number.isFinite));
-            const [vx, vy, vz] = vector(velocity);
-            check(vy === 0);
-            const size = wasm.track_belt_loads(dt, span[0], span[1], height, vx, vz, friction);
-            check(size === 9 * count);
-            const data = geometryResult(wasm, size);
-            const vec = i => Array.from(data.subarray(i, i + 3));
-            return Array.from({ length: count }, (_, i) => {
-                const j = i * 9;
-                return { point: vec(j), force: vec(j + 3), moment: vec(j + 6) };
-            });
+            return trackBeltLoads(wasm, count, dt, belt, wasm.track_belt_loads);
         },
         // External XZ loads at the shoe center plane, with extra Y moment.
         // shoe.contactForce still reports only the sprocket contribution.
         stepLoaded(dt, shaftLoad, gravity, loads) {
             const [gx, gy, gz] = vector(gravity);
-            check(gy === 0 && Number.isFinite(dt) && dt > 0 && Number.isFinite(shaftLoad)
-                && Array.isArray(loads) && loads.length === count);
-            const fields = [];
-            for (const load of loads) {
-                check(load && typeof load === "object" && !Array.isArray(load));
-                const { point, force, moment = [0, 0, 0], ...extra } = load;
-                check(!Object.keys(extra).length);
-                fields.push(vector(point), vector(force), vector(moment));
-            }
-            writeVectors(wasm, wasm.mesh_values, ...fields);
+            check(gy === 0 && Number.isFinite(dt) && dt > 0 && Number.isFinite(shaftLoad));
+            writeVectors(wasm, wasm.mesh_values, ...trackLoadFields(loads, count));
             check(wasm.track_drive_step_loaded(dt, shaftLoad, gx, gz));
             return state();
         },
@@ -15049,6 +15167,65 @@ export async function createM113Track(source, options = {}) {
             check(Number.isFinite(dt) && dt > 0 && Number.isFinite(shaftLoad)
                 && wasm.track_drive_step(dt, shaftLoad));
             return state();
+        },
+    };
+}
+
+// Two chains with coupled sprocket bearings on a translating and pitching
+// chassis. All paired inputs are [left, right]. As for createM113Track,
+// no road wheels, idlers or suspension support the chain.
+export async function createM113TrackPair(source, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options));
+    const { angles = [0, 0], speeds = [0, 0], ...extra } = options;
+    const pair = v => {
+        check(v?.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]));
+        return [v[0], v[1]];
+    };
+    check(!Object.keys(extra).length);
+    const initial = [...pair(angles), ...pair(speeds)];
+    const wasm = await instantiate(source);
+    function reset() {
+        check(wasm.track_pair_init?.(...initial));
+    }
+    function state() {
+        const data = geometryResult(wasm, wasm.track_pair_state());
+        check(data.length === 8 + 2 * 18 + 127 * 15);
+        const vectorAt = i => Array.from(data.subarray(i, i + 3));
+        const chassis = {position: vectorAt(2), velocity: vectorAt(5), pitch: data[0], speed: data[1]};
+        const track = (i, count) => ({
+            gearPosition: vectorAt(i), gearVelocity: vectorAt(i + 3),
+            ...readTrackState(data.subarray(i + 6, i + 18 + count * 15), count),
+        });
+        const left = track(8, 63);
+        const right = track(8 + 18 + 63 * 15, 64);
+        return {time: left.time, chassis, left, right};
+    }
+    function advance(dt, shafts, gravity, loads) {
+        const [gx, gy, gz] = vector(gravity);
+        check(gy === 0 && Number.isFinite(dt) && dt > 0);
+        const torques = pair(shafts);
+        if (loads !== undefined) {
+            check(Array.isArray(loads) && loads.length === 2);
+            writeVectors(wasm, wasm.mesh_values, ...trackLoadFields(loads[0], 63),
+                ...trackLoadFields(loads[1], 64));
+        }
+        check(wasm.track_pair_step(dt, ...torques, gx, gz, loads !== undefined));
+        return state();
+    }
+    reset();
+    return {
+        state, reset,
+        beltLoads(dt, belts) {
+            check(Array.isArray(belts) && belts.length === 2);
+            return [0, 1].map(i => trackBeltLoads(wasm, 63 + i, dt, belts[i],
+                (...args) => wasm.track_pair_belt_loads(i, ...args)));
+        },
+        step(dt, shafts = [0, 0], gravity = [0, 0, -9.81]) {
+            return advance(dt, shafts, gravity);
+        },
+        stepLoaded(dt, shafts, gravity, loads) {
+            check(loads !== undefined);
+            return advance(dt, shafts, gravity, loads);
         },
     };
 }
@@ -16227,4 +16404,43 @@ export async function roundedCylinderProperties(source, radius, height, sphereRa
 export async function readRoundedArchive(source, text, uvw = [0.5, 0.5, 0.5]) {
     check(typeof text === "string" && text.length <= 4096);
     return roundedProperties(await geometryInput(source, text), 2, uvw);
+}
+
+// Physical moments use the mass center. chronoGyration and chronoBarycenter
+// expose the original getter conventions independently of those values.
+function quadricProperties(wasm, kind, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const {segments = 0, bands = 0, ...other} = options;
+    check(Object.keys(other).length === 0);
+    check([segments, bands].every(n => Number.isInteger(n) && n >= 0 && n <= 65536));
+    const data = geometryResult(wasm, wasm.quadric_properties(kind, segments, bands));
+    const row = data.subarray(-25);
+    const xyz = i => Array.from(row.slice(i, i + 3));
+    const archive = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, row[24]));
+    return {
+        ...(row[0] === 0 ? {type: "cone", radius: row[1], height: row[2]}
+                        : {type: "ellipsoid", axes: xyz(1)}),
+        gyration: xyz(4), chronoGyration: xyz(7), center: xyz(10), chronoBarycenter: xyz(13),
+        bounds: {min: xyz(16), max: xyz(19)}, volume: row[22], boundingRadius: row[23],
+        mesh: segments ? surfaceData(data.subarray(0,-25)) : null, archive,
+    };
+}
+
+// Optional {segments} for the inscribed base polygon. Apex points along +Z.
+export async function coneProperties(source, radius, height, options = {}) {
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, [radius, height]);
+    return quadricProperties(wasm, 0, options);
+}
+
+// Axes are full lengths. Optional {segments,bands} for the latitude mesh.
+export async function ellipsoidProperties(source, axes, options = {}) {
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, vector(axes));
+    return quadricProperties(wasm, 1, options);
+}
+
+export async function readQuadricArchive(source, text, options = {}) {
+    check(typeof text === "string" && text.length <= 4096);
+    return quadricProperties(await geometryInput(source, text), 2, options);
 }

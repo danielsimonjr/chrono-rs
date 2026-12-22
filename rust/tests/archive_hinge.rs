@@ -83,6 +83,17 @@ const AUXREF_RESUME: [&str; 3] = [
     include_str!("archive-auxref-resume-2.json"),
 ];
 
+const MARKER: [&str; 3] = [
+    include_str!("archive-marker-0.json"),
+    include_str!("archive-marker-1.json"),
+    include_str!("archive-marker-2.json"),
+];
+const MARKER_RESUME: [&str; 3] = [
+    include_str!("archive-marker-resume-0.json"),
+    include_str!("archive-marker-resume-1.json"),
+    include_str!("archive-marker-resume-2.json"),
+];
+
 const TORQUE: [&str; 3] = [
     include_str!("archive-torque-0.json"),
     include_str!("archive-torque-1.json"),
@@ -156,6 +167,7 @@ fn compare(
             "tsda" => 63,
             "smc" => 69,
             "auxref" => 101,
+            "marker" => 177,
             _ => unreachable!(),
         }
     );
@@ -192,13 +204,16 @@ fn compare(
     assert!(sim.applied_load(sim.bodies().len()).is_none());
     if matches!(
         name,
-        "loads" | "spring" | "torque" | "tsda" | "smc" | "auxref"
+        "loads" | "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker"
     ) {
         let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
         let (f, t) = (load.force, load.torque);
         values.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
     }
-    if matches!(name, "spring" | "torque" | "tsda" | "smc" | "auxref") {
+    if matches!(
+        name,
+        "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker"
+    ) {
         let s = sim.spring_state(0).unwrap();
         values.extend([s.angle, s.deformation, s.speed, s.torque]);
     }
@@ -208,27 +223,36 @@ fn compare(
         assert_eq!(sim.torque(i), Some(motor.torque));
         values.extend([motor.torque, motor.angle, motor.speed]);
     }
-    if matches!(name, "tsda" | "smc" | "auxref") {
+    if matches!(name, "tsda" | "smc" | "auxref" | "marker") {
         let s = sim.linear_spring_state(0).unwrap();
         values.extend([s.length, s.deformation, s.speed, s.force]);
         for p in s.points {
             values.extend([p.x, p.y, p.z]);
         }
     }
+    let mut push_motion = |motion: chrono_rs::kinematics::MovingFrame| {
+        let p = motion.frame.position;
+        let q = motion.frame.rotation;
+        values.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        for v in [
+            motion.velocity,
+            motion.angular_velocity,
+            motion.acceleration,
+            motion.angular_acceleration,
+        ] {
+            values.extend([v.x, v.y, v.z]);
+        }
+    };
     if name == "auxref" {
         for index in sim.bodies().len() - 2..sim.bodies().len() {
-            let motion = sim.reference_frame(index).unwrap();
-            let p = motion.frame.position;
-            let q = motion.frame.rotation;
-            values.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
-            for v in [
-                motion.velocity,
-                motion.angular_velocity,
-                motion.acceleration,
-                motion.angular_acceleration,
-            ] {
-                values.extend([v.x, v.y, v.z]);
-            }
+            push_motion(sim.reference_frame(index).unwrap());
+        }
+    }
+    if name == "marker" {
+        for i in 0..3 {
+            let (local, world) = sim.marker_frame(i).unwrap();
+            push_motion(local);
+            push_motion(world);
         }
     }
     if let Some(settings) = settings {
@@ -409,13 +433,13 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
             model.spring_count(),
             usize::from(matches!(
                 name,
-                "spring" | "torque" | "tsda" | "smc" | "auxref"
+                "spring" | "torque" | "tsda" | "smc" | "auxref" | "marker"
             ))
         );
         assert!(model.spring_ids(model.spring_count()).is_none());
         assert_eq!(
             model.linear_spring_count(),
-            usize::from(matches!(name, "tsda" | "smc" | "auxref"))
+            usize::from(matches!(name, "tsda" | "smc" | "auxref" | "marker"))
         );
         assert!(model
             .linear_spring_ids(model.linear_spring_count())
@@ -807,4 +831,69 @@ fn auxiliary_frames_cannot_move_relative_to_the_com() {
         assert_ne!(raw, invalid, "{old}");
         assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
     }
+}
+
+#[test]
+fn body_markers_recover_shared_laws_and_moving_frames() {
+    replay(
+        "marker",
+        &MARKER,
+        &MARKER_RESUME,
+        include_str!("archive-marker.csv"),
+    );
+    let model = SystemArchive::parse(MARKER[0]).unwrap();
+    assert_eq!(model.marker_count(), 3);
+    for (i, id) in [1000000002, 1000000008, 1000000013].into_iter().enumerate() {
+        assert_eq!(
+            model.marker_ids(i),
+            Some([id, model.body_ids()[usize::from(i > 0)]])
+        );
+    }
+    assert_eq!(model.marker_ids(3), None);
+    let mut sim = model.simulation().unwrap();
+    assert_eq!(sim.marker_frame(3), None);
+    assert_eq!(sim.marker_frame(0).unwrap().0.velocity, Vec3::ZERO);
+    sim.step(DT).unwrap();
+    let carrier = sim.marker_frame(0).unwrap();
+    let bob = sim.marker_frame(2).unwrap();
+    assert_eq!(carrier.0.velocity.x, -0.625);
+    assert_eq!(bob.0.velocity.z, carrier.0.velocity.x);
+    assert!(bob.0.angular_velocity.y > 11.);
+    assert_eq!(sim.marker_frame(1).unwrap().0.velocity, Vec3::ZERO);
+    assert!(sim.step(-DT).is_none());
+    assert_eq!(sim.marker_frame(2), Some(bob));
+}
+
+#[test]
+fn reject_inconsistent_marker_owner_motion_or_rotation_rate() {
+    let raw = MARKER[0].split_whitespace().collect::<String>();
+    for (old, new) in [
+        (r#""_version_ChMarker":0,"#, ""),
+        (
+            r#""m_motion_type":"FUNCTIONS""#,
+            r#""m_motion_type":"EXTERNAL""#,
+        ),
+        (
+            r#""m_motion_axis":{"x":0,"y":0,"z":1}"#,
+            r#""m_motion_axis":{"x":0,"y":0,"z":0}"#,
+        ),
+        (
+            r#""m_body":{"_type":"ChBody","_reference_ID":1000000001}"#,
+            r#""m_body":{"_type":"ChBody","_reference_ID":1000000007}"#,
+        ),
+        (
+            r#""m_motion_Z":{"_type":"ChFunctionRamp","_reference_ID":1000000003}"#,
+            r#""m_motion_Z":{"_type":"ChFunctionRamp","_reference_ID":1000000004}"#,
+        ),
+    ] {
+        let invalid = raw.replacen(old, new, 1);
+        assert_ne!(invalid, raw);
+        assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
+    }
+    let saved = MARKER_RESUME[0].split_whitespace().collect::<String>();
+    let (before, after) = saved.split_once(r#""m_name":"carrier""#).unwrap();
+    let after = after.replacen(r#""e0":0,"#, r#""e0":1,"#, 1);
+    let broken = format!(r#"{before}"m_name":"carrier"{after}"#);
+    assert_ne!(broken, saved);
+    assert!(SystemArchive::from_checkpoint(&broken).is_none());
 }

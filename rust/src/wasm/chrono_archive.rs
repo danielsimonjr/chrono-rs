@@ -204,9 +204,27 @@ pub extern "C" fn chrono_archive_springs() -> usize {
     attachments(SystemArchive::spring_count, SystemArchive::spring_ids)
 }
 
-fn attachments(
+#[no_mangle]
+pub extern "C" fn chrono_archive_markers() -> usize {
+    attachments(SystemArchive::marker_count, SystemArchive::marker_ids)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_marker_frame(index: usize, local: bool) -> usize {
+    LOADED
+        .with_borrow_mut(|slot| {
+            let (relative, world) = slot.as_mut()?.simulation()?.marker_frame(index)?;
+            Some(super::assembly::write_frame(
+                if local { relative } else { world },
+                true,
+            ))
+        })
+        .unwrap_or(0)
+}
+
+fn attachments<const N: usize>(
     count: fn(&SystemArchive) -> usize,
-    ids: fn(&SystemArchive, usize) -> Option<[u32; 3]>,
+    ids: fn(&SystemArchive, usize) -> Option<[u32; N]>,
 ) -> usize {
     LOADED
         .with_borrow(|slot| {
@@ -214,7 +232,7 @@ fn attachments(
                 let archive = &slot.as_ref()?.archive;
                 let n = count(archive);
                 data.clear();
-                data.try_reserve_exact(1 + 3 * n).ok()?;
+                data.try_reserve_exact(1 + N * n).ok()?;
                 data.push(n as f64);
                 for i in 0..n {
                     data.extend(ids(archive, i)?.map(f64::from));

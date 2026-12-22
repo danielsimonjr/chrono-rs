@@ -325,6 +325,7 @@ pub extern "C" fn track_m113_contacts(lateral: u32) -> usize {
 }
 
 thread_local! {
+    static PAIR: RefCell<Option<track::M113TrackPair>> = const { RefCell::new(None) };
     static DRIVE: RefCell<Option<track::M113Track>> = const { RefCell::new(None) };
 }
 
@@ -370,15 +371,7 @@ pub extern "C" fn track_belt_loads(
         let Some(loads) = drive.as_ref().and_then(|d| d.belt_loads(dt, belt)) else {
             return 0;
         };
-        DATA.with_borrow_mut(|data| {
-            data.clear();
-            for load in loads {
-                for v in [load.point, load.force, load.moment] {
-                    data.extend([v.x, v.y, v.z]);
-                }
-            }
-            data.len()
-        })
+        export_loads(loads)
     })
 }
 
@@ -393,16 +386,7 @@ pub extern "C" fn track_drive_step_loaded(dt: f64, shaft_load: f64, gx: f64, gz:
             if data.len() != 9 * drive.state().shoes.len() {
                 return false;
             }
-            let loads: Vec<_> = data
-                .as_chunks::<9>()
-                .0
-                .iter()
-                .map(|&[x, y, z, fx, fy, fz, mx, my, mz]| track::ShoeLoad {
-                    point: Vec3::new(x, y, z),
-                    force: Vec3::new(fx, fy, fz),
-                    moment: Vec3::new(mx, my, mz),
-                })
-                .collect();
+            let loads = read_loads(data);
             drive
                 .step_loaded(dt, shaft_load, Vec3::new(gx, 0., gz), &loads)
                 .is_some()
@@ -419,23 +403,146 @@ pub extern "C" fn track_drive_state() -> usize {
         let s = drive.state();
         DATA.with_borrow_mut(|data| {
             data.clear();
-            data.extend([
-                s.time,
-                s.angle,
-                s.speed,
-                s.shaft_speed,
-                s.contacts as f64,
-                s.gear_torque,
-            ]);
-            for v in [s.gear_force, s.chassis_force] {
+            write_track(data, s);
+            data.len()
+        })
+    })
+}
+
+fn export_loads(loads: Vec<track::ShoeLoad>) -> usize {
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        for load in loads {
+            for v in [load.point, load.force, load.moment] {
                 data.extend([v.x, v.y, v.z]);
             }
-            for shoe in &s.shoes {
-                let q = shoe.frame.rotation;
-                for v in [shoe.frame.position, shoe.velocity, shoe.contact_force] {
+        }
+        data.len()
+    })
+}
+
+fn read_loads(data: &[f64]) -> Vec<track::ShoeLoad> {
+    use crate::math::Vec3;
+    data.as_chunks::<9>()
+        .0
+        .iter()
+        .map(|&[x, y, z, fx, fy, fz, mx, my, mz]| track::ShoeLoad {
+            point: Vec3::new(x, y, z),
+            force: Vec3::new(fx, fy, fz),
+            moment: Vec3::new(mx, my, mz),
+        })
+        .collect()
+}
+
+fn write_track(data: &mut Vec<f64>, s: &track::TrackState) {
+    data.extend([
+        s.time,
+        s.angle,
+        s.speed,
+        s.shaft_speed,
+        s.contacts as f64,
+        s.gear_torque,
+    ]);
+    for v in [s.gear_force, s.chassis_force] {
+        data.extend([v.x, v.y, v.z]);
+    }
+    for shoe in &s.shoes {
+        let q = shoe.frame.rotation;
+        for v in [shoe.frame.position, shoe.velocity, shoe.contact_force] {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.extend([q.w, q.x, q.y, q.z, shoe.speed, shoe.tension]);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_init(
+    left_angle: f64,
+    right_angle: f64,
+    left_speed: f64,
+    right_speed: f64,
+) -> bool {
+    let Some(pair) =
+        track::M113TrackPair::new([left_angle, right_angle], [left_speed, right_speed])
+    else {
+        return false;
+    };
+    PAIR.set(Some(pair));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_belt_loads(
+    side: usize,
+    dt: f64,
+    start: f64,
+    end: f64,
+    height: f64,
+    vx: f64,
+    vz: f64,
+    friction: f64,
+) -> usize {
+    let belt = track::TrackBelt {
+        span: [start, end],
+        height,
+        velocity: crate::math::Vec3::new(vx, 0., vz),
+        friction,
+    };
+    PAIR.with_borrow(|pair| {
+        let Some(loads) = pair.as_ref().and_then(|p| p.belt_loads(side, dt, belt)) else {
+            return 0;
+        };
+        export_loads(loads)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_step(
+    dt: f64,
+    left: f64,
+    right: f64,
+    gx: f64,
+    gz: f64,
+    loaded: u32,
+) -> bool {
+    let g = crate::math::Vec3::new(gx, 0., gz);
+    PAIR.with_borrow_mut(|pair| {
+        let Some(pair) = pair else {
+            return false;
+        };
+        if loaded == 0 {
+            return pair.step(dt, [left, right], g).is_some();
+        }
+        DATA.with_borrow(|data| {
+            let [n, m] = pair.tracks().map(|t| t.shoes.len());
+            if loaded != 1 || data.len() != 9 * (n + m) {
+                return false;
+            }
+            let loads = read_loads(data);
+            pair.step_loaded(dt, [left, right], g, [&loads[..n], &loads[n..]])
+                .is_some()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_state() -> usize {
+    PAIR.with_borrow(|pair| {
+        let Some(pair) = pair else {
+            return 0;
+        };
+        let c = pair.chassis();
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([c.pitch, c.speed]);
+            for v in [c.position, c.velocity] {
+                data.extend([v.x, v.y, v.z]);
+            }
+            for (k, s) in pair.tracks().into_iter().enumerate() {
+                for v in [c.gear_positions[k], c.gear_velocities[k]] {
                     data.extend([v.x, v.y, v.z]);
                 }
-                data.extend([q.w, q.x, q.y, q.z, shoe.speed, shoe.tension]);
+                write_track(data, s);
             }
             data.len()
         })

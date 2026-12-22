@@ -168,6 +168,8 @@ fn redundant_or_unsupported_joints_do_not_advance_the_circuit() {
         assert_eq!(world.checkpoint().unwrap(), saved);
         assert!(world.step_linearized_hydraulics(DT).is_err());
         assert_eq!(world.checkpoint().unwrap(), saved);
+        assert!(world.step_sparse_qr_hydraulics(DT).is_err());
+        assert_eq!(world.checkpoint().unwrap(), saved);
         world.joints.pop();
     }
     world.step_implicit_hydraulics(DT, 50, 1e-4).unwrap();
@@ -219,7 +221,12 @@ fn a_sixteenth_spherical_anchor_fits_the_48_row_limit() {
 
 // Linearized Euler uses the incoming actuator load in the momentum solve.
 // Reporting occurs after advancing the poses, pressures and valve state.
-fn linearized_step(world: &mut System, row: &[f64], replay: bool) {
+fn linearized_step(world: &mut System, row: &[f64], replay: bool, ordered: bool) {
+    let advance = if ordered {
+        System::step_sparse_qr_hydraulics
+    } else {
+        System::step_linearized_hydraulics
+    };
     assert!(world.set_hydraulic_command(0, row[2]));
     let ball = world.body_mut(2).unwrap();
     assert!(ball.empty_accumulator(0));
@@ -233,16 +240,16 @@ fn linearized_step(world: &mut System, row: &[f64], replay: bool) {
     // Keep the pending command and previous hydraulic sample across a
     // checkpoint just as the valve reverses. Reactions are transient.
     let saved = replay.then(|| world.checkpoint().unwrap());
-    world.step_linearized_hydraulics(DT).unwrap();
+    advance(world, DT).unwrap();
     if let Some(before) = saved {
         let after = world.checkpoint().unwrap();
         let values = measure(world);
-        assert!(world.step_linearized_hydraulics(f64::MAX).is_err());
+        assert!(advance(world, f64::MAX).is_err());
         assert_eq!(world.checkpoint().unwrap(), after);
         assert_eq!(measure(world), values);
         *world = System::from_checkpoint(&before).unwrap();
         assert!(world.hydraulic_joint_reaction(1).is_none());
-        world.step_linearized_hydraulics(DT).unwrap();
+        advance(world, DT).unwrap();
         assert_eq!(world.checkpoint().unwrap(), after);
         assert_eq!(measure(world), values);
     }
@@ -252,10 +259,13 @@ fn linearized_step(world: &mut System, row: &[f64], replay: bool) {
     let net = applied - world.hydraulic_joint_reaction(0).unwrap().force;
     let momentum_rate =
         world.body(1).unwrap().acceleration * 500. + world.body(2).unwrap().acceleration * 100.;
-    assert!(((net - momentum_rate) * DT).norm() < 1e-11);
+    // The full QR couples body momentum with megapascal-scale entries
+    // during roundoff. Chrono reaches 1.45e-9 N s on the same balance.
+    let tolerance = if ordered { 3e-9 } else { 1e-11 };
+    assert!(((net - momentum_rate) * DT).norm() < tolerance);
 }
 
-fn replay_linearized_crane(scatter: bool) {
+fn replay_linearized_crane(scatter: bool, ordered: bool) {
     let mut rows = include_str!("hydraulic-crane-linearized.csv").lines();
     for scene in 0..3 {
         let mut world = crane();
@@ -273,7 +283,10 @@ fn replay_linearized_crane(scatter: bool) {
             assert_eq!(row.len(), 61);
             assert_eq!(&row[..2], &[scene as f64, step as f64]);
             assert_eq!(row[4], 1.);
-            linearized_step(&mut world, &row, step == 17 && !scatter);
+            linearized_step(&mut world, &row, step == 17 && !scatter, ordered);
+            if ordered && step == 1 {
+                assert_eq!(world.hydraulic_state(0).unwrap().0.spool, row[5]);
+            }
             if scene == 2 && step == 1 {
                 let ball = world.body(2).unwrap();
                 let vy = ball.velocity.y - 0.3 * ball.angular_velocity.x;
@@ -291,15 +304,15 @@ fn replay_linearized_crane(scatter: bool) {
                 ));
             }
             assert!((world.time() - DT * step as f64).abs() < 1e-15);
-            // The sparse ordering of the full saddle-point matrix changes
-            // the 1e-8 pressure finite differences with an open valve.
+            // Sparse ordering and initial marker geometry both affect
+            // 1e-8 pressure finite differences with an open valve.
             let coupled = scene != 2 && !scatter && step > 1;
             for (i, value) in (5..).zip(measure(&world)) {
                 let (tight, drift) = match i {
                     5 => (1e-14, 5e-9),
-                    6 | 7 => (1e-4, 3.5e4),
-                    8 | 11..=17 | 30..=36 => (1e-13, 8e-6),
-                    9 | 18..=23 | 37..=42 => (1e-10, 3e-3),
+                    6 | 7 => (1e-4, if ordered { 5e4 } else { 3.5e4 }),
+                    8 | 11..=17 | 30..=36 => (1e-13, if ordered { 1.1e-5 } else { 8e-6 }),
+                    9 | 18..=23 | 37..=42 => (1e-10, if ordered { 4.5e-3 } else { 3e-3 }),
                     10 | 24..=29 | 43..=48 => (5e-7, 250.),
                     49..=51 | 55..=57 => (5e-6, 150.),
                     _ => (2e-6, 0.015),
@@ -318,12 +331,14 @@ fn replay_linearized_crane(scatter: bool) {
 
 #[test]
 fn linearized_crane_evolves_chambers_and_joints() {
-    replay_linearized_crane(false);
+    replay_linearized_crane(false, false);
+    replay_linearized_crane(false, true);
 }
 
 #[test]
 fn linearized_crane_with_supplied_pressures_isolates_constraint_response() {
-    replay_linearized_crane(true);
+    replay_linearized_crane(true, false);
+    replay_linearized_crane(true, true);
 }
 
 #[test]

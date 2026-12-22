@@ -15,7 +15,9 @@ mod single_pin;
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
-pub use drive::{M113Track, ShoeLoad, ShoeState, TrackBelt, TrackState};
+pub use drive::{
+    M113Chassis, M113Track, M113TrackPair, ShoeLoad, ShoeState, TrackBelt, TrackState,
+};
 pub use simple::{brake_inputs, simple_split};
 pub use single_pin::{
     m113_sprocket_contacts, m113_sprocket_profile, SinglePinLayout, SinglePinSpec, SprocketHit,

@@ -62,9 +62,14 @@ impl CachedAcceleration {
     // incoming raw q'' with outgoing q and q'. These three quaternions do
     // not satisfy the derivative constraints of a single instant.
     pub(super) fn advance(old: &Body, new: &Body) -> Option<Self> {
+        let cache = Self::rigid(old, new, new.reference_to_com)?;
+        cache.motion(new)?;
+        Some(cache)
+    }
+
+    fn rigid(old: &Body, new: &Body, local: super::Frame) -> Option<Self> {
         let second = old.moving_frame().quaternion_rate()?.dt2();
         let rate = new.moving_frame().quaternion_rate()?.dt();
-        let local = new.reference_to_com;
         let arm = Quat::from_scalar_vector(0., local.position);
         let cache = Self {
             linear: old.acceleration
@@ -72,8 +77,22 @@ impl CachedAcceleration {
                 + 2. * (rate * arm * rate.conjugate()).vector(),
             second: second * local.rotation,
         };
-        cache.motion(new)?;
         Some(cache)
+    }
+
+    // A moving marker also needs the relative and Coriolis accelerations.
+    pub(super) fn scatter(old: &Body, new: &Body, local: MovingFrame) -> Option<MovingFrame> {
+        let cache = Self::rigid(old, new, local.frame)?;
+        let mut world = new.moving_frame().to_world(local);
+        let rotate = |v| new.orientation.rotate(v);
+        world.acceleration = cache.linear
+            + rotate(local.acceleration)
+            + 2. * new.angular_velocity.cross(rotate(local.velocity));
+        world.angular_acceleration = 2.
+            * (cache.second * world.frame.rotation.conjugate()).vector()
+            + rotate(local.angular_acceleration)
+            + new.angular_velocity.cross(rotate(local.angular_velocity));
+        world.is_finite().then_some(world)
     }
 
     pub(super) fn save(self, record: &mut Object, body: &Body) -> Option<()> {

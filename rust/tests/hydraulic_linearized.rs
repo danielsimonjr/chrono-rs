@@ -57,7 +57,13 @@ fn sample(world: &System, two: bool) -> Vec<f64> {
     values
 }
 
-fn replay(mut world: System, rows: impl Iterator<Item = &'static str>, two: bool, throttle: bool) {
+fn replay(
+    mut world: System,
+    rows: impl Iterator<Item = &'static str>,
+    two: bool,
+    throttle: bool,
+    ordered: bool,
+) {
     let circuits = if two { 12 } else { 7 };
     let mut count = 0;
     for (k, line) in rows.enumerate() {
@@ -83,7 +89,11 @@ fn replay(mut world: System, rows: impl Iterator<Item = &'static str>, two: bool
             world = System::from_checkpoint(&bytes).unwrap();
             assert_eq!(world.checkpoint().unwrap(), bytes);
         }
-        world.step_linearized_hydraulics(DT).unwrap();
+        if ordered {
+            world.step_sparse_qr_hydraulics(DT).unwrap();
+        } else {
+            world.step_linearized_hydraulics(DT).unwrap();
+        }
         assert_eq!(world.time(), DT * step as f64);
         let values = sample(&world, two);
         assert_eq!(values.len(), row.len() - 3);
@@ -112,17 +122,41 @@ fn replay(mut world: System, rows: impl Iterator<Item = &'static str>, two: bool
 
 #[test]
 fn freely_evolving_hydraulics_follow_linearized_chrono() {
-    let mut rows = include_str!("hydraulic-applied.csv").lines();
-    for throttle in [false, true] {
-        replay(setup(throttle), rows.by_ref().take(24), false, throttle);
+    for ordered in [false, true] {
+        let mut rows = include_str!("hydraulic-applied.csv").lines();
+        for throttle in [false, true] {
+            replay(
+                setup(throttle),
+                rows.by_ref().take(24),
+                false,
+                throttle,
+                ordered,
+            );
+        }
+        assert!(rows.next().is_none());
+        replay(
+            triple(),
+            include_str!("hydraulic-linearized.csv").lines(),
+            true,
+            false,
+            ordered,
+        );
     }
-    assert!(rows.next().is_none());
-    replay(
-        triple(),
-        include_str!("hydraulic-linearized.csv").lines(),
-        true,
-        false,
-    );
+}
+
+#[test]
+fn full_descriptor_budget_is_independent_of_the_reduced_path() {
+    let mut world = setup(false);
+    for i in 2..=20 {
+        world.add_body(Body::new(1., Vec3::X * i as f64).unwrap());
+    }
+    // 21 moving bodies and three ODE unknowns take 129 slots.
+    let before = world.checkpoint().unwrap();
+    assert!(world.step_sparse_qr_hydraulics(DT).is_err());
+    assert_eq!(world.checkpoint().unwrap(), before);
+    world.step_linearized_hydraulics(DT).unwrap();
+    world.body_mut(20).unwrap().fixed = true;
+    world.step_sparse_qr_hydraulics(DT).unwrap();
 }
 
 fn history(bytes: &[u8]) -> Option<usize> {

@@ -157,3 +157,49 @@ pub extern "C" fn system_residual(op: u32, width: usize, scale: f64, error: f64)
         })
     })
 }
+
+/// Compatibility with StateSolveA, packed StateSolve, and the pure mass
+/// StateSolveCorrection branch. Width separates x and v in the first case.
+#[no_mangle]
+pub extern "C" fn system_state_solve(
+    op: u32,
+    width: usize,
+    time: f64,
+    dt: f64,
+    scatter: bool,
+    mass_factor: f64,
+) -> usize {
+    super::WORLD.with_borrow_mut(|world| {
+        DATA.with_borrow_mut(|data| {
+            let Some((state, rest)) = data.split_at_checked(width) else {
+                return 0;
+            };
+            let result = match op {
+                0 => world.state_solve_a(state, rest, time, dt, scatter),
+                1 if rest.is_empty() => world.state_solve(state, time, dt, scatter),
+                2 if rest.is_empty() => world.state_solve_correction(state, mass_factor),
+                _ => return 0,
+            };
+            let Ok(values) = result else {
+                return 0;
+            };
+            *data = values;
+            data.len() + 1
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn system_explicit(dt: f64, method: usize, stiffness: f64, damping: f64) -> usize {
+    let Some(stepper) = super::constrained_hht::explicit_stepper(method, stiffness, damping) else {
+        return 0;
+    };
+    let Ok(report) = super::WORLD.with_borrow_mut(|world| world.step_explicit(dt, stepper)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([report.solve_calls as f64, report.lumping_error]);
+        data.len()
+    })
+}

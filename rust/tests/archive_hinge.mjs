@@ -38,11 +38,11 @@ function advance(live, id, restart, step, rows, name) {
     }
     assert.deepEqual(live.appliedLoad(0), zero);
     assert.throws(() => live.appliedLoad(bodies.length));
-    if (["loads", "spring", "torque", "tsda", "smc", "auxref"].includes(name)) {
+    if (["loads", "spring", "torque", "tsda", "smc", "auxref", "marker"].includes(name)) {
         const applied = live.appliedLoad(bodies.length - 1);
         actual.push(...applied.force, ...applied.torque);
     }
-    if (["spring", "torque", "tsda", "smc", "auxref"].includes(name)) {
+    if (["spring", "torque", "tsda", "smc", "auxref", "marker"].includes(name)) {
         const { angle, deformation, speed, torque } = live.springState(0);
         actual.push(angle, deformation, speed, torque);
     }
@@ -52,7 +52,7 @@ function advance(live, id, restart, step, rows, name) {
         assert.equal(torques[index], motor.torque);
         actual.push(motor.torque, motor.angle, motor.speed);
     }
-    if (["tsda", "smc", "auxref"].includes(name)) {
+    if (["tsda", "smc", "auxref", "marker"].includes(name)) {
         const { length, deformation, speed, force, points } = live.linearSpringState(0);
         actual.push(length, deformation, speed, force, ...points[0], ...points[1]);
     }
@@ -64,8 +64,17 @@ function advance(live, id, restart, step, rows, name) {
             if (step === 1) assert.ok(ref.angularAcceleration.every(x => x === 0));
         }
     }
+    if (name === "marker") {
+        for (let i = 0; i < 3; ++i) {
+            const { local, world } = live.markerFrame(i);
+            for (const frame of [local, world]) {
+                actual.push(...frame.position, ...frame.orientation, ...frame.velocity,
+                    ...frame.angularVelocity, ...frame.acceleration, ...frame.angularAcceleration);
+            }
+        }
+    }
     if (name === "smc") actual.push(...sphereProbe(live.smc(), step));
-    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49, spring: 53, torque: 56, tsda: 63, smc: 69, auxref: 101}[name]);
+    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49, spring: 53, torque: 56, tsda: 63, smc: 69, auxref: 101, marker: 177}[name]);
     assert.equal(actual.length, row.length);
     actual.forEach((x, i) => assert.ok(Math.abs(x - row[i]) < 1e-10,
         `case ${id}, restart ${restart}, step ${step}, field ${i}: ${x} vs ${row[i]}`));
@@ -73,7 +82,7 @@ function advance(live, id, restart, step, rows, name) {
 for (const [name, csv] of [
     ["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"], ["loads", "archive-loads.csv"],
     ["spring", "archive-spring.csv"], ["torque", "archive-torque.csv"], ["tsda", "archive-tsda.csv"],
-    ["smc", "archive-smc.csv"], ["auxref", "archive-auxref.csv"],
+    ["smc", "archive-smc.csv"], ["auxref", "archive-auxref.csv"], ["marker", "archive-marker.csv"],
 ]) {
     const rows = (await read(csv)).trim().split("\n").map(row => row.split(",").map(Number));
     assert.equal(rows.length, 36);
@@ -83,6 +92,11 @@ for (const [name, csv] of [
         const raw = JSON.parse(text).sys.assembly.links;
         const mate = raw.find(link => link._type === "ChLinkMateGeneric");
         const live = await loadSystemArchive(source, text);
+        const owners = JSON.parse(text).sys.assembly.bodies;
+        assert.deepEqual(live.markers, owners.flatMap(body =>
+            body.markers.map(m => ({ id: m._object_ID, body: body._object_ID }))));
+        assert.throws(() => live.markerFrame(-1));
+        assert.throws(() => live.markerFrame(live.markers.length));
         if (name === "smc") {
             const settings = await loadSystemSettingsArchive(source, text);
             const law = live.smc();
@@ -126,7 +140,7 @@ for (const [name, csv] of [
         })));
         assert.throws(() => live.linearSpringState(-1));
         assert.throws(() => live.linearSpringState(axial.length));
-        if (["tsda", "smc", "auxref"].includes(name)) assert.equal(live.linearSpringState(0).force > 0, id !== 2);
+        if (["tsda", "smc", "auxref", "marker"].includes(name)) assert.equal(live.linearSpringState(0).force > 0, id !== 2);
         const springs = raw.filter(link => link._type === "ChLinkRSDA");
         assert.deepEqual(live.springs, springs.map(s => ({
             id: s._object_ID, first: s.m_body1._reference_ID, second: s.m_body2._reference_ID,
@@ -164,6 +178,7 @@ for (const [name, csv] of [
                 await assert.rejects(loadSystemArchive(source, checkpoint));
                 const restored = await loadSystemCheckpoint(source, checkpoint);
                 assert.deepEqual(restored.hinges, live.hinges);
+                assert.deepEqual(restored.markers, live.markers);
                 assert.deepEqual(restored.smc(), live.smc());
                 if (name === "auxref") {
                     const i = live.bodyIds.length - 1;
@@ -367,4 +382,15 @@ for (const change of [
     const obj = JSON.parse(await read("archive-auxref-resume-1.json"));
     change(obj.sys.assembly.bodies[1]);
     await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(obj)));
+}
+
+for (const edit of [
+    m => { m.m_body._reference_ID = 1000000007; },
+    m => { m.m_motion_type = "KEYFRAMED"; },
+    m => { m.m_motion_axis.z = 0; },
+    m => { m.m_csys_dt.rot.e0 = 1; },
+]) {
+    const doc = JSON.parse(await read("archive-marker-0.json"));
+    edit(doc.sys.assembly.bodies[0].markers[0]);
+    await assert.rejects(loadSystemArchive(source, JSON.stringify(doc)));
 }

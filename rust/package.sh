@@ -21,6 +21,11 @@ printf "\nlibccd (scalar intersection test)\n\n" >> "$out/LICENSE"
 cat rust/libccd-LICENSE >> "$out/LICENSE"
 printf "\nSEA-Stack (vertical potential-flow calculations)\n\n" >> "$out/LICENSE"
 cat rust/seastack-LICENSE >> "$out/LICENSE"
+# Keep the exact covered source available even for offline distributions.
+printf '\nEigen sparse QR and COLAMD\n\n' >> "$out/LICENSE"
+cat rust/MPL-2.0.txt >> "$out/LICENSE"
+printf '\nCovered Rust source (rust/src/linear/ordered.rs)\n\n' >> "$out/LICENSE"
+cat rust/src/linear/ordered.rs >> "$out/LICENSE"
 if [ "$runtime" = true ]; then
     # Static imports, plus the lazy particle emitter and WebGPU kernels.
     cp rust/web/chrono.mjs rust/web/loads.mjs rust/web/image.mjs \

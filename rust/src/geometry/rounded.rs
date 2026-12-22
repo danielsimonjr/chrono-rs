@@ -3,8 +3,9 @@
 //! All dimensions are outer dimensions, with the local center at the origin.
 //! Integrate at unit scale to avoid overflow in the fifth-order moments.
 
+use super::solid_archive::{archive, GEOMETRY, KIND, VECTOR};
 use super::{splat, Aabb, Cuboid, Cylinder};
-use crate::{math::Vec3, vehicle_json::Object};
+use crate::math::Vec3;
 use std::f64::consts::{PI, TAU};
 
 /// Unit-mass principal moments, local bounds and enclosing sphere radius.
@@ -252,14 +253,3 @@ impl RoundedCylinder {
 const BOX: &str = "_version_ChRoundedBox";
 const CYLINDER: &str = "_version_ChRoundedCylinder";
 const VOLUME: &str = "_version_N6chrono8ChVolumeE";
-const GEOMETRY: &str = "_version_N6chrono10ChGeometryE";
-const KIND: &str = "ChGeometry__Type";
-const VECTOR: &str = "_version_N6chrono9ChVector3IdEE";
-
-fn archive(text: &str) -> Option<Object> {
-    if text.len() > 4096 {
-        return None;
-    }
-    let root = Object::parse_archive(text)?;
-    (root.only_keys(&["solid"]) && root.object("solid")?.id(GEOMETRY)? == 0).then_some(root)
-}

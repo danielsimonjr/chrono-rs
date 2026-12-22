@@ -34,6 +34,7 @@ mod force;
 mod functions;
 mod hht;
 mod lumped;
+mod marker;
 mod math_archive;
 mod sequence;
 mod settings;
@@ -122,6 +123,15 @@ impl<'a> Metadata<'a> {
                 self.references.push((id, o.string("_type")?));
             }
         }
+        // ChBody archives markers before forces. The two lists may
+        // reference the same motion functions.
+        let body = matches!(o.string("_type"), Some("ChBody" | "ChBodyAuxRef"))
+            && o.contains("_object_ID");
+        if body {
+            for marker in o.objects("markers")? {
+                self.visit(marker)?;
+            }
+        }
         // ChForce writes move_x before f_x. Walking sorted member names
         // would encounter class versions and pointer definitions too late.
         let force = o.string("_type") == Some("ChForce") && o.contains("_object_ID");
@@ -131,7 +141,7 @@ impl<'a> Metadata<'a> {
             }
         }
         for key in o.keys() {
-            if force && force::LAWS.contains(&key) {
+            if (body && key == "markers") || (force && force::LAWS.contains(&key)) {
                 continue;
             }
             if key.starts_with("_version_") {
@@ -256,16 +266,21 @@ impl<'a> Metadata<'a> {
         )?;
         let mate = links.iter().find(|o| !is_load_link(o))?;
         require(mate, &["_version_ChLinkMateGeneric", "_version_ChLinkMate"])?;
-        let force = assembly
-            .objects("bodies")?
-            .iter()
-            .find_map(|b| b.objects("forces")?.first());
-        if let Some(record) = force {
-            require(record, &["_version_ChForce"])?;
-            require(
-                record.object("move_x")?,
-                &["_version_N6chrono10ChFunctionE"],
-            )?;
+        if let Some(marker) = bodies.iter().find_map(|b| b.objects("markers")?.first()) {
+            require(marker, &["_version_ChMarker"])?;
+        }
+        if let Some(force) = bodies.iter().find_map(|b| b.objects("forces")?.first()) {
+            require(force, &["_version_ChForce"])?;
+        }
+        let law = bodies.iter().find_map(|b| {
+            if let Some(marker) = b.objects("markers")?.first() {
+                marker.object("m_motion_X")
+            } else {
+                b.objects("forces")?.first()?.object("move_x")
+            }
+        });
+        if let Some(first) = law {
+            require(first, &["_version_N6chrono10ChFunctionE"])?;
         }
         if let Some(motor) = links.iter().find(|o| o.contains("m_func")) {
             require(
@@ -275,7 +290,7 @@ impl<'a> Metadata<'a> {
                     "_version_N6chrono11ChLinkMotorE",
                 ],
             )?;
-            if force.is_none() {
+            if law.is_none() {
                 require(motor.object("m_func")?, &["_version_N6chrono10ChFunctionE"])?;
             }
         }
@@ -596,6 +611,7 @@ pub struct SystemArchive {
     gravity: Vec3,
     bodies: Vec<Body>,
     auxiliary: BTreeMap<usize, auxref::CachedAcceleration>,
+    markers: Vec<marker::Marker>,
     ids: Vec<u32>,
     links: Vec<Link>,
     motor_slots: Vec<usize>,
@@ -709,7 +725,21 @@ impl SystemArchive {
             bodies.push(body);
         }
         let mut functions = Functions::default();
-        let mut loads = force::Loads::read(records, time, &mut functions)?;
+        let mut loads = force::Loads::default();
+        let mut markers = Vec::new();
+        for (i, record) in records.iter().enumerate() {
+            for item in record.objects("markers")? {
+                markers.push(marker::Marker::read(
+                    item,
+                    record,
+                    i,
+                    &bodies[i],
+                    time,
+                    &mut functions,
+                )?);
+            }
+            loads.read_body(i, record, time, &mut functions)?;
+        }
         let applied = loads.evaluate(&bodies, &functions, time)?;
         for ((record, body), state) in records.iter().zip(&bodies).zip(&applied) {
             state.validate(record, time, gravity * body.mass())?;
@@ -781,6 +811,7 @@ impl SystemArchive {
             gravity,
             bodies,
             auxiliary,
+            markers,
             ids,
             links,
             motor_slots,
@@ -864,6 +895,17 @@ impl SystemArchive {
             self.ids[spring.ends[0]],
             self.ids[spring.ends[1]],
         ])
+    }
+
+    /// Body-owned ChMarker objects, in body order followed by marker order.
+    pub fn marker_count(&self) -> usize {
+        self.markers.len()
+    }
+
+    /// Marker and owning body archive object IDs, respectively.
+    pub fn marker_ids(&self, index: usize) -> Option<[u32; 2]> {
+        let marker = self.markers.get(index)?;
+        Some([marker.id, self.ids[marker.body]])
     }
 
     fn item_slot(&self, id: u32) -> Option<(&'static str, usize)> {
@@ -1010,6 +1052,7 @@ impl SystemArchive {
             self.solver,
         )?;
         sim.auxiliary = self.auxiliary.clone();
+        sim.markers = self.markers.clone();
         sim.at_time(self.time)?.with_archive(self.source.clone())
     }
 }
@@ -1051,6 +1094,7 @@ fn checkpoint(
     }
     let mut offset = 0;
     let mut indices = BTreeMap::new();
+    let mut markers = simulation.markers.iter();
     for (index, (record, b)) in records.iter_mut().zip(bodies).enumerate() {
         indices.insert(record.id("_object_ID")?, index);
         body::save_motion(
@@ -1061,6 +1105,9 @@ fn checkpoint(
             velocity_offset(b, &mut offset),
             loads.0.get(index)?,
         )?;
+        for marker in record.objects_mut("markers")? {
+            markers.next()?.save(marker, time)?;
+        }
         if let Some(cache) = simulation.auxiliary.get(&index) {
             cache.save(record, b)?;
         }

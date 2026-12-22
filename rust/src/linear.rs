@@ -11,10 +11,12 @@ mod complex;
 mod gmres;
 mod krylov;
 mod lu;
+mod ordered;
 mod qr;
 pub use complex::ComplexLu;
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
 pub use lu::{DirectSolution, DirectSolver, FactorReport, SparseLu};
+pub use ordered::{solve_ordered_qr, OrderedSolution, ORDERED_QR_LIMIT};
 pub use qr::{LeastSquares, SparseQr};
 
 fn norm(values: &[f64]) -> f64 {

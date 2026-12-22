@@ -1,6 +1,6 @@
 //! Incremental connected geometry and ChTriangleMeshConnected::WriteWavefront.
 use super::{ConnectedAsset, Triangle, TriangleMesh, Vec3};
-use crate::default_float::general;
+use crate::math::stream::write_number;
 use std::fmt::Write;
 
 const LIMIT: usize = 1 << 16;
@@ -125,14 +125,12 @@ impl ConnectedAsset {
                     &part.normals
                 };
                 for p in points {
-                    writeln!(
-                        out,
-                        "{tag} {} {} {}",
-                        general(p.x),
-                        general(p.y),
-                        general(p.z)
-                    )
-                    .ok()?;
+                    out.push_str(tag);
+                    for x in [p.x, p.y, p.z] {
+                        out.push(' ');
+                        write_number(&mut out, x, 6).ok()?;
+                    }
+                    out.push('\n');
                 }
             }
         }

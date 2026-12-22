@@ -21,6 +21,7 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChBodyAuxRef.h"
 #include "chrono/physics/ChForce.h"
+#include "chrono/physics/ChMarker.h"
 #include "chrono/functions/ChFunctionConst.h"
 #include "chrono/functions/ChFunctionConstAcc.h"
 #include "chrono/functions/ChFunctionCycloidal.h"
@@ -99,6 +100,7 @@ int main(int argc, char** argv) {
     probe<ChLinkMotorRotationTorque>("ChLinkMotorRotationTorque");
     probe<ChLinkRSDA>("ChLinkRSDA");
     probe<ChLinkTSDA>("ChLinkTSDA");
+    probe<ChMarker>("ChMarker");
     probe<ChPhysicsItem>("ChPhysicsItem");
     probe<ChSolverADMM>("ChSolverADMM");
     probe<ChSolverAPGD>("ChSolverAPGD");

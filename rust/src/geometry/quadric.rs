@@ -1,0 +1,211 @@
+// Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
+//! Cone and ellipsoid geometry from ChCone.cpp and ChEllipsoid.cpp.
+//! Analytic centroidal moments and upstream getter values use separate fields.
+//! Optional parallel-ring tessellation builds a closed connected surface.
+use super::{
+    solid_archive::{archive, GEOMETRY, KIND, VECTOR},
+    Aabb, Cuboid, Cylinder,
+};
+use crate::{math::Vec3, surface::TriangleMesh};
+use std::f64::consts::{PI, TAU};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadricProperties {
+    pub volume: f64,
+    pub bounds: Aabb,
+    pub bounding_radius: f64,
+    /// Center of mass of the uniform solid in local coordinates.
+    pub center: Vec3,
+    /// Principal moments per unit mass about the physical center of mass.
+    pub gyration: Vec3,
+    /// ChCone and ChEllipsoid both return the local origin.
+    pub chrono_barycenter: Vec3,
+    /// ChCone uses the axis midpoint. ChEllipsoid::GetGyration passes
+    /// semiaxes to a formula for full axes, returning one quarter the moment.
+    pub chrono_gyration: Vec3,
+}
+
+impl QuadricProperties {
+    fn valid(&self) -> bool {
+        self.volume.is_finite()
+            && self.volume > 0.
+            && self.bounding_radius.is_finite()
+            && [self.gyration, self.chrono_gyration]
+                .iter()
+                .all(|m| m.is_finite() && m.x > 0. && m.y > 0. && m.z > 0.)
+    }
+}
+
+/// Local origin halfway up the axis. Base at negative Z, apex at positive Z.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cone(Cylinder);
+
+impl Cone {
+    pub fn new(radius: f64, height: f64) -> Option<Self> {
+        let cone = Self(Cylinder::new(radius, height)?);
+        cone.properties().valid().then_some(cone)
+    }
+
+    pub fn radius(self) -> f64 {
+        self.0.radius()
+    }
+    pub fn height(self) -> f64 {
+        self.0.height()
+    }
+
+    pub fn properties(self) -> QuadricProperties {
+        let (r, h) = (self.radius(), self.height());
+        let half = Vec3::new(r, r, h * 0.5);
+        let axial = 0.3 * r * r;
+        let centroidal = 0.15 * r * r + (3. / 80.) * h * h;
+        let midpoint = 0.15 * r * r + 0.1 * h * h;
+        QuadricProperties {
+            volume: (PI / 3.) * r * r * h,
+            center: Vec3::new(0., 0., -0.25 * h),
+            gyration: Vec3::new(centroidal, centroidal, axial),
+            bounds: Aabb {
+                min: -half,
+                max: half,
+            },
+            bounding_radius: r.hypot(h * 0.5),
+            chrono_barycenter: Vec3::ZERO,
+            chrono_gyration: Vec3::new(midpoint, midpoint, axial),
+        }
+    }
+
+    /// Closed polygonal base and side, with one shared apex and base center.
+    pub fn mesh(self, segments: usize) -> Option<TriangleMesh> {
+        let r = self.radius();
+        let half = self.height() * 0.5;
+        rings(segments, 2, half, |_, phi| {
+            Vec3::new(r * phi.cos(), r * phi.sin(), -half)
+        })
+    }
+
+    pub fn to_archive(self) -> String {
+        let (r, h) = (self.radius(), self.height());
+        format!(r#"{{"solid":{{"{CONE}":0,"{GEOMETRY}":0,"{KIND}":"CONE","r":{r},"h":{h}}}}}"#)
+    }
+
+    pub fn from_archive(text: &str) -> Option<Self> {
+        let root = archive(text)?;
+        let o = root.object("solid")?;
+        if !o.only_keys(&[CONE, GEOMETRY, KIND, "r", "h"])
+            || o.id(CONE)? != 0
+            || o.string(KIND)? != "CONE"
+        {
+            return None;
+        }
+        Self::new(o.number("r")?, o.number("h")?)
+    }
+}
+
+/// Ellipsoid specified by the three full axes as in ChEllipsoid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ellipsoid(Cuboid);
+
+impl Ellipsoid {
+    pub fn new(axes: Vec3) -> Option<Self> {
+        let shape = Self(Cuboid::new(axes)?);
+        shape.properties().valid().then_some(shape)
+    }
+
+    pub fn axes(self) -> Vec3 {
+        self.0.lengths()
+    }
+    pub fn semiaxes(self) -> Vec3 {
+        self.0.bounds().max
+    }
+
+    pub fn properties(self) -> QuadricProperties {
+        let Vec3 { x, y, z } = self.semiaxes();
+        let [xx, yy, zz] = [x, y, z].map(|q| 0.2 * q * q);
+        let gyration = Vec3::new(yy + zz, zz + xx, xx + yy);
+        QuadricProperties {
+            volume: (4. * PI / 3.) * x * y * z,
+            center: Vec3::ZERO,
+            gyration,
+            bounds: self.0.bounds(),
+            bounding_radius: x.max(y).max(z),
+            chrono_barycenter: Vec3::ZERO,
+            chrono_gyration: gyration * 0.25,
+        }
+    }
+
+    /// Closed latitude mesh with shared poles and no duplicated seam.
+    pub fn mesh(self, segments: usize, bands: usize) -> Option<TriangleMesh> {
+        let r = self.semiaxes();
+        rings(segments, bands, r.z, |theta, phi| {
+            Vec3::new(
+                r.x * phi.cos() * theta.cos(),
+                r.y * phi.sin() * theta.cos(),
+                r.z * theta.sin(),
+            )
+        })
+    }
+
+    pub fn to_archive(self) -> String {
+        let Vec3 { x, y, z } = self.semiaxes();
+        format!(
+            r#"{{"solid":{{"{ELLIPSOID}":0,"{GEOMETRY}":0,"{KIND}":"ELLIPSOID","rad":{{"{VECTOR}":0,"x":{x},"y":{y},"z":{z}}}}}}}"#
+        )
+    }
+
+    pub fn from_archive(text: &str) -> Option<Self> {
+        let root = archive(text)?;
+        let o = root.object("solid")?;
+        let r = o.object("rad")?;
+        if !o.only_keys(&[ELLIPSOID, GEOMETRY, KIND, "rad"])
+            || o.id(ELLIPSOID)? != 0
+            || o.string(KIND)? != "ELLIPSOID"
+            || !r.only_keys(&[VECTOR, "x", "y", "z"])
+            || r.id(VECTOR)? != 0
+        {
+            return None;
+        }
+        Self::new(Vec3::new(r.number("x")?, r.number("y")?, r.number("z")?) * 2.)
+    }
+}
+
+const CONE: &str = "_version_ChCone";
+const ELLIPSOID: &str = "_version_ChEllipsoid";
+
+// Every latitude strip except the polar caps contributes two triangles
+// per segment. Bound the product before computing allocation sizes.
+fn rings(
+    segments: usize,
+    bands: usize,
+    half: f64,
+    point: impl Fn(f64, f64) -> Vec3,
+) -> Option<TriangleMesh> {
+    if segments < 3 || bands < 2 {
+        return None;
+    }
+    let n = segments.checked_mul(bands - 1)?;
+    if n > 1 << 15 {
+        return None;
+    }
+    let mut vertices = Vec::with_capacity(n + 2);
+    let mut faces = Vec::with_capacity(n * 2);
+    vertices.push(Vec3::new(0., 0., -half));
+    for k in 1..bands {
+        let theta = PI * (k as f64 / bands as f64 - 0.5);
+        for j in 0..segments {
+            vertices.push(point(theta, TAU * j as f64 / segments as f64));
+        }
+    }
+    let top = vertices.len();
+    vertices.push(Vec3::new(0., 0., half));
+    for j in 0..segments {
+        let mut a = 1 + j;
+        let mut b = 1 + (j + 1) % segments;
+        faces.push([0, b, a]);
+        for _ in 2..bands {
+            faces.extend([[a, b, a + segments], [b, b + segments, a + segments]]);
+            a += segments;
+            b += segments;
+        }
+        faces.push([a, b, top]);
+    }
+    TriangleMesh::new(vertices, faces).ok()
+}
