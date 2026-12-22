@@ -79,8 +79,7 @@ void ChFunctionFillet3::SetWidth(double width) {
 }
 
 void ChFunctionFillet3::Setup() {
-    // The entries that are not assigned below must be zero: a dynamic Eigen matrix leaves its coefficients uninitialized.
-    ChMatrixDynamic<> ma = ChMatrixDynamic<>::Zero(4, 4);
+    ChMatrixDynamic<> ma(4, 4);
     ChMatrixDynamic<> mb(4, 1);
     ChMatrixDynamic<> mx(4, 1);
 
