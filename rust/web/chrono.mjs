@@ -9410,14 +9410,14 @@ export async function encodeSensorFile(source, kind, data, { width = 0, height =
     const kinds = ["png", "rgba16", "depth", "csv"];
     check(kinds.includes(kind) && typeof flip === "boolean");
     check([width, height, channels].every(n => Number.isInteger(n) && n >= 0));
-    // The limits of the export: 8 MiB of image and 2^20 values of a CSV file.
+    // The limits of the export: 4 MiB of image in at most 2^20 rows of a PNG file, and 2^20 values of a CSV file.
     if (kind === "csv") {
         check(Array.isArray(data) && data.length * channels <= 2 ** 20 && data.every(r => r?.length === channels));
         writeVectors(wasm, wasm.mesh_values, data.flat());
     } else {
         const typed = kind === "png" ? data instanceof Uint8Array : kind === "rgba16"
             ? data instanceof Uint16Array : data instanceof Float32Array;
-        check(typed && data.byteLength <= 2 ** 23);
+        check(typed && data.byteLength <= 2 ** 22 && (kind !== "png" || height <= 2 ** 20));
         const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
         writeBytes(wasm, bytes);
     }

@@ -8767,7 +8767,7 @@ Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(
 - `rgba16_binary` and `float_binary` write the `.bin` dumps: width, height, channel count and bit depth as little-endian `u16`, then the data.
 - `csv_rows` writes point clouds (x, y, z, intensity) and radar returns (position, velocity, amplitude, object id) in single precision with six significant digits and a comma after each value, as ChWriterCSV does.
 - `frame_name(path, n, extension)` gives `frame_<n>.<extension>` after the path.
-- One call of `encodeSensorFile` takes at most 8 MiB of image (2048 × 1024 RGBA8) or 2²⁰ CSV values, which keeps the Wasm memory below 96 MiB.
+- One call of `encodeSensorFile` takes at most 4 MiB of image (1024 × 1024 RGBA8) in at most 2²⁰ rows for a PNG file, or 2²⁰ CSV values, which keeps the Wasm memory below 96 MiB over repeated calls.
 
 #### Finite LiDAR beams
 

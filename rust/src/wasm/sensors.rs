@@ -924,8 +924,13 @@ pub extern "C" fn dynamics_describe(index: usize) -> i32 {
     n
 }
 
-/// The largest image in bytes that [sensor_save] encodes: 2048 x 1024 RGBA8.
-pub const SAVE_BYTES: usize = 1 << 23;
+/// The largest image in bytes that [sensor_save] encodes: 1024 x 1024 RGBA8.
+/// The encoder holds the image, the filtered rows, the compressed data and the
+/// file at once, and the allocator does not reuse all of it on the next call.
+pub const SAVE_BYTES: usize = 1 << 22;
+/// The most rows of a PNG image of [sensor_save]. A filter byte starts each
+/// row, so a taller image of [SAVE_BYTES] would double the filtered data.
+pub const SAVE_ROWS: usize = 1 << 20;
 /// The largest number of values of a CSV file of [sensor_save]: 2^18 points of
 /// four values. Each value takes 8 bytes in DATA and up to 14 in the text.
 pub const SAVE_VALUES: usize = 1 << 20;
@@ -936,8 +941,8 @@ pub const SAVE_VALUES: usize = 1 << 20;
 /// of INPUT as little-endian `f32`; 3: CSV of DATA in rows of `channels`
 /// single precision values (ChFilterSavePtCloud, ChFilterRadarSavePC).
 /// Returns the file size or -1, with INPUT unchanged. INPUT holds at most
-/// [SAVE_BYTES] and DATA at most [SAVE_VALUES], so that one call stays below
-/// 96 MiB of Wasm memory.
+/// [SAVE_BYTES] in at most [SAVE_ROWS] rows and DATA at most [SAVE_VALUES], so
+/// that repeated calls stay below 96 MiB of Wasm memory.
 #[no_mangle]
 pub extern "C" fn sensor_save(
     kind: u32,
@@ -951,7 +956,7 @@ pub extern "C" fn sensor_save(
     let size = if kind == 3 {
         DATA.with_borrow(Vec::len) <= SAVE_VALUES
     } else {
-        INPUT.with_borrow(Vec::len) <= SAVE_BYTES
+        INPUT.with_borrow(Vec::len) <= SAVE_BYTES && (kind != 0 || height <= SAVE_ROWS)
     };
     if !size {
         return -1;
