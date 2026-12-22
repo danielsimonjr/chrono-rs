@@ -246,6 +246,7 @@ mod eigen3;
 mod emitter;
 mod explicit;
 mod ffrf;
+mod filters;
 mod fluid;
 mod fmi2;
 mod function_analysis;
@@ -518,6 +519,7 @@ pub extern "C" fn mesh_self_contacts(nv: usize, nt: usize, sweep_radius: f64) ->
 
 mod dem;
 mod driveline;
+mod drivers;
 mod driving;
 mod exchange;
 mod profiler;
