@@ -80,7 +80,8 @@ fn replay(row: &[f64], quirks: bool) -> Result<f64, String> {
             .flat_map(|p| [p.x, p.y, p.z])
             .chain([c.depth, c.effective_radius]);
         for (j, (g, w)) in got.zip(e).enumerate() {
-            if (g - w).abs() > TOL {
+            // A NaN on either side fails.
+            if (g - w).abs().is_nan() || (g - w).abs() > TOL {
                 return Err(format!("contact {k} field {j}: {g} vs {w}"));
             }
             worst = worst.max((g - w).abs());
