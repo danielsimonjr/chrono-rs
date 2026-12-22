@@ -272,4 +272,20 @@ fn invalid_plastic_state_and_checkpoint_are_refused() {
         Err(Error::NumericalFailure)
     );
     assert_eq!(e.plastic_state(), &[PlasticPoint::default(); 8]);
+    // A non-finite hardening variable is refused as well.
+    let mut bad = [PlasticPoint::default(); 8];
+    bad[5].alpha = f64::INFINITY;
+    assert_eq!(e.set_plastic_state(&bad), Err(Error::InvalidInput));
+    assert_eq!(e.plastic_state(), &[PlasticPoint::default(); 8]);
+    // A stretch of 1 % yields; selecting a formulation returns the state to the stress-free one.
+    let stretched: Vec<f64> = x
+        .iter()
+        .enumerate()
+        .map(|(k, v)| if k < 24 && k % 3 == 0 { v * 1.01 } else { *v })
+        .collect();
+    e.internal_forces(&stretched, &[0.; 33]).unwrap();
+    assert_ne!(e.plastic_state(), &[PlasticPoint::default(); 8]);
+    let formulation = e.formulation().clone();
+    let e = e.with_formulation(formulation);
+    assert_eq!(e.plastic_state(), &[PlasticPoint::default(); 8]);
 }
