@@ -473,8 +473,6 @@ fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &
 fn steps_of(file: &str) -> usize {
     if file.starts_with("hmmwv/suspension/HMMWV_DoubleWishboneFront.json+") {
         10
-    } else if file.ends_with("_bushings.json") {
-        1
     } else {
         4 * 40
     }
@@ -978,45 +976,18 @@ const UNSOLVED: [&str; 2] = [
     "VW_microbus/json/van_SemiTrailingArm.json",
 ];
 
-/// Chrono integrates the bushings of a ChJoint implicitly (ChLoadBodyBodyBushing* are stiff loads, so the linearized implicit
-/// Euler step adds dt R + dt^2 K to the mass matrix). Rust treated them as explicit forces: with the stiff bushings of this data
-/// file the speeds grew by a factor of 40 per step and the projection failed at step 5. With the implicit terms the first step
-/// agrees with Chrono inside the family bounds (the replay stops there, see [steps_of]) and the 160 steps of the four load
-/// phases complete without a constraint failure. After step 1 the two codes drift apart (spindle 1.4e-5 m at step 50, spring
-/// force 3 N): the stiffness of a bushing is not symmetric from step 2 on (2e-3 to 4e-3 of its norm) and Rust factors only the
-/// symmetric part, with the rest at the velocity of the start of the step. That brought the velocity gap from 4.6e-3 to 4.4e-4
-/// m/s and the rotation gap from 6e-5 to 1e-5 rad, but not the position gap, whose cause is not known.
+/// Chrono integrates the bushings of a ChJoint implicitly: ChLoadBodyBodyBushing* are stiff loads, so the linearized implicit
+/// Euler step adds dt R + dt^2 K to the mass matrix, and ChSolverSparseQR solves the full unsymmetric system. Rust solves the
+/// same system (joints/implicit.rs). As explicit forces, the stiff bushings of this file make the speeds grow by a factor of 40
+/// per step.
 #[test]
-fn bushed_wishbone_follows_chrono_in_the_first_step() {
+fn bushed_wishbone_follows_chrono() {
     replay_cases(
         "unsolved",
         include_str!("axle-unsolved.csv"),
         &UNSOLVED,
         &[0],
     );
-}
-
-#[test]
-fn bushed_wishbone_completes_the_load_phases() {
-    let mut stand = stand(UNSOLVED[0], [4., -6.]).unwrap();
-    let spindles = stand.axle.spindles();
-    for load in LOADS {
-        for _ in 0..40 {
-            for id in spindles {
-                stand
-                    .world
-                    .body_mut(id)
-                    .unwrap()
-                    .apply_force(Vec3::new(0., 0., load));
-            }
-            stand
-                .links
-                .step(&mut stand.world, &mut stand.train, DT)
-                .unwrap();
-        }
-    }
-    let speed = stand.world.body(spindles[0]).unwrap().velocity.norm();
-    assert!(speed < 10., "{speed}");
 }
 
 /// The VW van arm has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm and spindle. Both explicit force elements are

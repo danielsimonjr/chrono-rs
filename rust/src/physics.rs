@@ -1704,23 +1704,27 @@ impl System {
         Ok(())
     }
 
-    // dt R + dt² K of the elastic bushings at the start of the step.
-    fn implicit_stiffness(&self, dt: f64) -> Option<crate::joints::implicit::Stiffness> {
+    // dt R + dt² K of the bushings at the start of the step.
+    fn implicit_stiffness(
+        &self,
+        dt: f64,
+    ) -> Result<Option<crate::joints::implicit::Stiffness>, Error> {
         let mut stiffness = crate::joints::implicit::Stiffness::default();
-        for mount in self.bushings.iter().filter(|m| m.yield_force.is_none()) {
-            let terms = mount.implicit_terms(&self.bodies, dt)?;
+        for mount in &self.bushings {
+            let terms = mount
+                .implicit_terms(&self.bodies, dt)
+                .ok_or(Error::InvalidBody)?;
             let fixed = [self.bodies[mount.a].fixed, self.bodies[mount.b].fixed];
             stiffness.add([mount.a, mount.b], fixed, &terms);
         }
-        (!stiffness.is_empty()).then_some(stiffness)
+        Ok((!stiffness.is_empty()).then_some(stiffness))
     }
 
     /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
     /// fastest spring or contact oscillation. Errors leave the state unchanged.
-    /// When the world has elastic bushings and no contact, the bushings enter the
-    /// joint projection as linearised implicit terms (see `joints::implicit`), as
-    /// in Chrono's implicit Euler step. A step with contact, a plastic bushing or
-    /// more than 192 coupled degrees of freedom treats them as explicit forces.
+    /// Bushings enter the system matrix of the step as linearised implicit terms
+    /// (see `joints::implicit`), as in Chrono's implicit Euler step, with joints,
+    /// shafts and contacts alike.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         self.step_with_loads(dt, |_| {})
     }
@@ -1920,9 +1924,7 @@ impl System {
             let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
             body.advance(self.gravity, dt, spin)?;
         }
-        let stiffness = (!self.bushings.is_empty() && material.is_none())
-            .then(|| self.implicit_stiffness(dt))
-            .flatten();
+        let stiffness = self.implicit_stiffness(dt)?;
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,
@@ -1930,7 +1932,11 @@ impl System {
             reactions: &mut self.trial_contact_reactions,
             local_spins: &local_spins,
         });
-        let projection = if !self.joints.is_empty() || contacts.is_some() || shafts.is_some() {
+        let projection = if !self.joints.is_empty()
+            || contacts.is_some()
+            || shafts.is_some()
+            || stiffness.is_some()
+        {
             let reactions = crate::joints::project_stiff(
                 (
                     self.joint_solver,

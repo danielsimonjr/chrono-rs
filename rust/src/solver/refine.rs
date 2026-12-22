@@ -1,8 +1,9 @@
 //! Active-set correction after a projected solve stalls on a small joint or shaft assembly.
 //! Start with the projected impulses and update which rows are at a bound.
 //! Free rows enforce equality, including compliance on the Schur diagonal.
+//! Rows with their own response column (stiff loads) give a Schur matrix without symmetry.
 use super::{initialize, Constraint};
-use crate::dense::Cholesky;
+use crate::dense::{solve_general, Cholesky};
 
 // Four solid axles alone contribute 296 rows, before steering and
 // driveline constraints. Bound each dense f64 matrix to 2 MiB without
@@ -41,7 +42,7 @@ pub(crate) fn refine(
             .iter()
             .enumerate()
             .filter(|(i, _)| !active[*i])
-            .map(|(i, &(diagonal, _))| (i, diagonal.sqrt()))
+            .map(|(i, &(diagonal, _))| (i, diagonal.abs().sqrt()))
             .collect();
         if !unknown.is_empty() {
             let values = free_step(
@@ -128,26 +129,41 @@ fn free_step(
     let n = unknown.len();
     // Scale to a unit diagonal before factoring. Bodies and shafts
     // can have very different inertias, especially across reductions.
+    let symmetric = unknown
+        .iter()
+        .all(|&(id, _)| constraints[id].response.is_none());
     let mut matrix = vec![0.; n * n];
     let mut rhs = Vec::with_capacity(n);
     let mut delta = vec![0.; velocity.len()];
     for (i, &(id, scale)) in unknown.iter().enumerate() {
         let c = &constraints[id];
         rhs.push(-c.residual(velocity, impulse[id]).ok()? / scale);
-        matrix[i * n + i] = 1.;
         c.increment(&mut delta, inverse, 1. / scale).ok()?;
-        for (j, &(other, weight)) in unknown[..i].iter().enumerate() {
-            let dot: f64 = constraints[other]
+        let dot = |other: usize| -> f64 {
+            constraints[other]
                 .jacobian
                 .iter()
                 .map(|&(k, x)| x * delta[k])
-                .sum();
-            matrix[i * n + j] = dot / weight;
-            matrix[j * n + i] = dot / weight;
+                .sum()
+        };
+        if symmetric {
+            matrix[i * n + i] = 1.;
+            for (j, &(other, weight)) in unknown[..i].iter().enumerate() {
+                let value = dot(other) / weight;
+                matrix[i * n + j] = value;
+                matrix[j * n + i] = value;
+            }
+        } else {
+            for (j, &(other, weight)) in unknown.iter().enumerate() {
+                matrix[j * n + i] = dot(other) / weight;
+            }
+            matrix[i * n + i] += c.compliance / (scale * scale);
         }
-        for &(k, _) in &c.jacobian {
-            delta[k] = 0.;
-        }
+        c.clear_increment(&mut delta);
+    }
+    if !symmetric {
+        // Redundant rows are consistent up to rounding. The caller checks every row.
+        return solve_general(&matrix, &rhs, n);
     }
     let max_scale = unknown.iter().map(|&(_, scale)| scale).fold(0., f64::max);
     correction(&matrix, &rhs, tolerance / max_scale)
@@ -188,6 +204,49 @@ fn correction(matrix: &[f64], rhs: &[f64], scaled_tolerance: f64) -> Option<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Rows of a system matrix H = [[2, 1], [-1, 2]] with H⁻¹ = [[2, -1], [1, 2]] / 5.
+    fn unsymmetric(rows: &mut [Constraint]) {
+        for row in rows {
+            let mut j = [0.; 2];
+            row.jacobian.iter().for_each(|&(i, v)| j[i] = v);
+            let column = [(2. * j[0] - j[1]) / 5., (j[0] + 2. * j[1]) / 5.];
+            let diagonal = j[0] * column[0] + j[1] * column[1];
+            row.set_response(vec![(0, column[0]), (1, column[1])], diagonal);
+        }
+    }
+
+    #[test]
+    fn rows_with_a_response_solve_the_unsymmetric_system() {
+        // One row v0 - v1 = 1 from v = (3, 4): H⁻¹ (1, -1) = (0.6, -0.2), so λ = 2 / 0.8.
+        let mut rows = [Constraint::bilateral(vec![(0, 1.), (1, -1.)], -1.)];
+        unsymmetric(&mut rows);
+        let v = refine(&[9., 9.], &[3., 4.], &mut rows, 1e-12).unwrap();
+        assert!((rows[0].lambda - 2.5).abs() < 1e-14);
+        assert!((v[0] - 4.5).abs() < 1e-14 && (v[1] - 3.5).abs() < 1e-14);
+        // Two rows that fix both velocities, then a redundant copy of the first row.
+        let mut rows = [
+            Constraint::bilateral(vec![(0, 1.)], -1.),
+            Constraint::bilateral(vec![(1, 1.)], -2.),
+            Constraint::bilateral(vec![(0, 1.)], -1.),
+        ];
+        unsymmetric(&mut rows);
+        let v = refine(&[9., 9.], &[3., 4.], &mut rows, 1e-12).unwrap();
+        assert!((v[0] - 1.).abs() < 1e-12 && (v[1] - 2.).abs() < 1e-12);
+        // H (v - v0) = (2 (-2) + (-2), 2 + 2 (-2)) = (-6, -2).
+        assert!((rows[0].lambda + rows[2].lambda + 6.).abs() < 1e-11);
+        assert!((rows[1].lambda + 2.).abs() < 1e-11);
+        // A limit that stays open and one that closes: λ1 = 1 / 0.4 and H⁻¹ (0, 1) = (-0.2, 0.4).
+        let mut rows = [
+            Constraint::unilateral(vec![(0, 1.)], -1.),
+            Constraint::unilateral(vec![(1, 1.)], -5.),
+        ];
+        unsymmetric(&mut rows);
+        let v = refine(&[9., 9.], &[3., 4.], &mut rows, 1e-12).unwrap();
+        assert_eq!(rows[0].lambda, 0.);
+        assert!((rows[1].lambda - 2.5).abs() < 1e-14);
+        assert!((v[0] - 2.5).abs() < 1e-14 && (v[1] - 5.).abs() < 1e-14);
+    }
 
     #[test]
     fn large_joint_systems_have_a_separate_bounded_correction_budget() {

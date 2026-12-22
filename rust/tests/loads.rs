@@ -6,6 +6,38 @@ use chrono_rs::{
     physics::{Body, Error, System},
 };
 
+/// One mass on a damper: Chrono takes the momentum of the damper at the start and at the end velocity, a consistent damper only
+/// at the end velocity.
+#[test]
+fn a_consistent_damper_acts_once() {
+    let (mass, c, k, dt) = (2., 300., 5e4, 1e-3);
+    for once in [false, true] {
+        let mut world = System::default();
+        let mut base = Body::new(1., Vec3::ZERO).unwrap();
+        base.fixed = true;
+        world.add_body(base);
+        let mut body = Body::new(mass, Vec3::X).unwrap();
+        body.velocity = Vec3::X * 0.5;
+        world.add_body(body);
+        let (mut stiffness, mut damping) = ([[0.; 6]; 6], [[0.; 6]; 6]);
+        (stiffness[0][0], damping[0][0]) = (k, c);
+        let frame = Frame::new(Vec3::X, chrono_rs::math::Quat::IDENTITY);
+        let mut mount = Bushing::new(1, 0, frame, stiffness, damping, world.bodies()).unwrap();
+        mount.consistent_damping = once;
+        world.add_bushing(mount).unwrap();
+        let (mut x, mut v) = (0., 0.5);
+        for _ in 0..50 {
+            let start = if once { 0. } else { c * v };
+            v = (mass * v - dt * (k * x + start)) / (mass + dt * c + dt * dt * k);
+            x += dt * v;
+            world.step(dt).unwrap();
+            let body = world.body(1).unwrap();
+            assert!((body.velocity.x - v).abs() < 1e-7, "{once}");
+            assert!((body.position.x - 1. - x).abs() < 1e-9, "{once}");
+        }
+    }
+}
+
 #[test]
 fn failed_projection_does_not_commit_yield_or_consume_pending_force() {
     let mut world = System::default();

@@ -6,6 +6,15 @@ use crate::{
     physics::Body,
 };
 
+/// Terms of a bushing in the system matrix of an implicit step, on twelve degrees of freedom: per body, the world velocity and
+/// the angular velocity in the body frame.
+pub(crate) struct ImplicitTerms {
+    /// `dt R + dt² K`.
+    pub matrix: [[f64; 12]; 12],
+    /// `dt R v0` for a damper that acts once, otherwise zero.
+    pub momentum: [f64; 12],
+}
+
 fn valid_frame(frame: Frame) -> bool {
     frame.position.is_finite() && (frame.rotation.norm() - 1.0).abs() <= 1e-10
 }
@@ -43,6 +52,7 @@ impl Bushing {
             preload: [0.; 6],
             yield_force: None,
             plastic: Vec3::ZERO,
+            consistent_damping: false,
         };
         mount.valid(bodies).then_some(mount)
     }
@@ -149,13 +159,10 @@ impl Bushing {
 
     /// The matrix `dt R + dt² K` that ChTimestepperEulerImplicitLinearized adds to the mass matrix, with `R = -dQ/dv` and
     /// `K = -dQ/dx` of the generalized force `Q` on the two bodies, by forward differences of 1e-8 as in
-    /// ChLoadCustomMultiple::ComputeJacobian. The twelve degrees of freedom are, per body, the world velocity and the angular
-    /// velocity in the body frame. A plastic bushing has no such matrix.
-    pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<[[f64; 12]; 12]> {
+    /// ChLoadCustomMultiple::ComputeJacobian. A plastic bushing is stiff too (ChLoadBodyBodyBushingPlastic inherits IsStiff): at
+    /// its yield limit, a further displacement does not change the force.
+    pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<ImplicitTerms> {
         const DELTA: f64 = 1e-8;
-        if self.yield_force.is_some() {
-            return None;
-        }
         let pair = [bodies.get(self.a)?.clone(), bodies.get(self.b)?.clone()];
         let local = Self {
             a: 0,
@@ -178,8 +185,9 @@ impl Bushing {
             q.iter().all(|v| v.is_finite()).then_some(q)
         };
         let base = generalized(&pair)?;
-        let mut columns = [[0.; 12]; 12];
-        for (j, column) in columns.iter_mut().enumerate() {
+        let mut matrix = [[0.; 12]; 12];
+        let mut momentum = [0.; 12];
+        for j in 0..12 {
             let (k, axis) = (j / 6, j % 6);
             let unit = [Vec3::X, Vec3::Y, Vec3::Z][axis % 3];
             for (rate, weight) in [(false, dt * dt), (true, dt)] {
@@ -201,18 +209,24 @@ impl Bushing {
                     }
                 }
                 let moved = generalized(&work)?;
-                for (i, value) in column.iter_mut().enumerate() {
-                    *value -= weight * (moved[i] - base[i]) / DELTA;
+                let start = if axis < 3 {
+                    pair[k].velocity
+                } else {
+                    pair[k]
+                        .orientation
+                        .conjugate()
+                        .rotate(pair[k].angular_velocity)
+                };
+                for (i, row) in matrix.iter_mut().enumerate() {
+                    let term = weight * (moved[i] - base[i]) / DELTA;
+                    row[j] -= term;
+                    if rate && self.consistent_damping {
+                        momentum[i] -= term * start.dot(unit);
+                    }
                 }
             }
         }
-        let mut terms = [[0.; 12]; 12];
-        for (j, column) in columns.iter().enumerate() {
-            for (i, &value) in column.iter().enumerate() {
-                terms[i][j] = value;
-            }
-        }
-        Some(terms)
+        Some(ImplicitTerms { matrix, momentum })
     }
 
     /// Return trial plastic deformation for the caller to commit after a successful step.

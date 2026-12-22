@@ -2148,6 +2148,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value));
             return value;
         },
+        // Sphere collider around the center of mass, in metres. Zero removes it.
+        // A body with another collider rejects a radius.
+        setCollisionRadius(body, radius) {
+            check(Number.isFinite(radius) && wasm.set_collision_radius?.(id(body), radius));
+        },
         // Extra contact detection distance in metres, active only in NSC mode.
         setCollisionEnvelope(body, length) {
             check(Number.isFinite(length) && wasm.set_collision_envelope?.(id(body), length));

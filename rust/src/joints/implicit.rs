@@ -1,28 +1,37 @@
 //! Linearised implicit Euler terms of stiff loads, as ChTimestepperEulerImplicitLinearized applies them to
-//! ChLoadBodyBodyBushing*: the velocity after the step solves `(M + dt R + dt² K) v = M v0 + dt f` under the constraints, with
-//! `R = -dQ/dv` and `K = -dQ/dx` of the load. The projection solvers keep a diagonal inverse mass. With `H = L Lᵀ` the change of
-//! variables `y = Lᵀ v` turns the system matrix into the identity, the free velocity into `L⁻¹ M v_free` and every constraint row
-//! `J` into `J L⁻ᵀ`, so the same solvers handle the coupled block. The multipliers are the same in both variables. The matrix of a bushing
-//! is not symmetric: the factorization takes its symmetric part and the antisymmetric part acts on the velocity of the start of
-//! the step (one pass). The terms apply only to steps without NSC contact and to blocks of at most 192 degrees of freedom; other
-//! steps keep the bushing as an explicit force.
-use crate::{dense::Cholesky, solver::Constraint};
+//! ChLoadBodyBodyBushing*: the velocity after the step solves `H v = M v0 + dt f + Jᵀ λ` under the constraints, with the
+//! system matrix `H = M + dt R + dt² K`, `R = -dQ/dv` and `K = -dQ/dx` of the load. `H` is not symmetric.
+//!
+//! The solution is the one of a direct solver of Chrono (ChSolverSparseLU, ChSolverSparseQR) and, with contacts, of
+//! ChSolverADMM. The other solvers of Chrono refuse a system with `K` or `R`. A sparse LU factorization of `H` gives each row
+//! its response column `H⁻¹ Jᵀ`, which is `Eq` of ChConstraint. The bilateral rows then leave the system by a direct solution.
+//! Only limits, bounded rows and contacts remain for the solver of the world, with columns that contain the joints.
+use crate::{dense::solve_general, linear::CsrMatrix, loads::ImplicitTerms, solver::Constraint};
 use std::collections::BTreeMap;
 
-/// Largest block of coupled degrees of freedom, the limit of the dense factorization.
-const MAX_DOF: usize = 192;
+/// Largest dense matrix of bilateral rows, as for the refinement of joint systems. More rows stay in the iterative solution.
+const MAX_ROWS: usize = 512;
+/// Accepted velocity residual of an eliminated row, as for the contact solution of the step.
+const RESIDUAL: f64 = 1e-7;
 
 /// `dt R + dt² K` of the stiff loads of one step, as sparse entries between degrees of freedom of the projection (six per body:
 /// world velocity, then angular velocity in the frame of the body at the start of the step).
 #[derive(Default)]
 pub(crate) struct Stiffness {
     entries: BTreeMap<(usize, usize), f64>,
+    /// Momentum of the loads on a degree of freedom, beside the force of the start of the step.
+    momentum: BTreeMap<usize, f64>,
 }
 
 impl Stiffness {
-    /// Add the 12 × 12 terms of a load between the bodies `ids`. Fixed bodies carry no degrees of freedom.
-    pub(crate) fn add(&mut self, ids: [usize; 2], fixed: [bool; 2], terms: &[[f64; 12]; 12]) {
-        for (i, row) in terms.iter().enumerate() {
+    /// Add the terms of a load between the bodies `ids`. Fixed bodies carry no degrees of freedom.
+    pub(crate) fn add(&mut self, ids: [usize; 2], fixed: [bool; 2], terms: &ImplicitTerms) {
+        for (i, &value) in terms.momentum.iter().enumerate() {
+            if !fixed[i / 6] && value != 0. {
+                *self.momentum.entry(6 * ids[i / 6] + i % 6).or_insert(0.) += value;
+            }
+        }
+        for (i, row) in terms.matrix.iter().enumerate() {
             for (j, &value) in row.iter().enumerate() {
                 if !fixed[i / 6] && !fixed[j / 6] {
                     let key = (6 * ids[i / 6] + i % 6, 6 * ids[j / 6] + j % 6);
@@ -35,151 +44,299 @@ impl Stiffness {
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
-}
 
-/// The change of variables of one projection. `restore` undoes it.
-pub(super) struct Frame {
-    dofs: Vec<usize>,
-    factor: Cholesky,
-    saved: Vec<(usize, Vec<(usize, f64)>)>,
-}
-
-impl Frame {
-    /// Transform the free velocity, the inverse masses and the rows. Returns None, leaving all inputs unchanged, when the block is
-    /// too large or not positive definite: the caller then keeps the explicit load.
-    pub(super) fn apply(
-        stiffness: &Stiffness,
-        inverse: &mut [f64],
+    /// Put the loads into the system matrix: replace the free velocity by `H⁻¹ M v_free` and give each row on a stiff degree of
+    /// freedom its response column. Returns None when `H` is singular or a value is not finite.
+    fn respond(
+        &self,
+        inverse: &[f64],
         free: &mut [f64],
-        start: &[f64],
         constraints: &mut [Constraint],
-    ) -> Option<Self> {
-        let mut dofs: Vec<usize> = stiffness
-            .entries
-            .keys()
-            .flat_map(|&(i, j)| [i, j])
-            .collect();
-        dofs.sort_unstable();
-        dofs.dedup();
+    ) -> Option<()> {
+        const NONE: usize = usize::MAX;
+        let mut slot = vec![NONE; inverse.len()];
+        for &(i, j) in self.entries.keys() {
+            *slot.get_mut(i)? = 0;
+            *slot.get_mut(j)? = 0;
+        }
+        let mut dofs = Vec::new();
+        for (dof, slot) in slot.iter_mut().enumerate().filter(|(_, s)| **s != NONE) {
+            *slot = dofs.len();
+            dofs.push(dof);
+        }
         let n = dofs.len();
-        if n == 0 || n > MAX_DOF || dofs.iter().any(|&d| d >= inverse.len()) {
-            return None;
-        }
-        let slot = |dof: usize| dofs.binary_search(&dof).ok();
         let mass: Vec<f64> = dofs.iter().map(|&d| 1. / inverse[d]).collect();
-        if !mass.iter().all(|m| m.is_finite() && *m > 0.) {
-            return None;
-        }
-        let mut matrix = vec![0.; n * n];
-        let mut skew = vec![0.; n * n];
-        for (&(i, j), &value) in &stiffness.entries {
-            let (i, j) = (slot(i)?, slot(j)?);
-            matrix[i * n + j] += 0.5 * value;
-            matrix[j * n + i] += 0.5 * value;
-            skew[i * n + j] += 0.5 * value;
-            skew[j * n + i] -= 0.5 * value;
-        }
-        for (i, m) in mass.iter().enumerate() {
-            matrix[i * n + i] += m;
-        }
-        let factor = Cholesky::new(&matrix).ok()?;
-        // Chrono solves the full matrix. The factorization takes its symmetric part, and the antisymmetric part acts on the
-        // velocity of the start of the step, which the new velocity differs from by one step of acceleration.
-        let rhs: Vec<f64> = dofs
+        let loads = self
+            .entries
             .iter()
-            .enumerate()
-            .zip(&mass)
-            .map(|((i, &d), m)| {
-                let lag: f64 = dofs
-                    .iter()
-                    .enumerate()
-                    .map(|(j, &e)| skew[i * n + j] * start.get(e).copied().unwrap_or(0.))
-                    .sum();
-                m * free[d] - lag
-            })
-            .collect();
-        let y = forward(factor.lower(), &rhs);
-        if !y.iter().all(|v| v.is_finite()) {
+            .map(|(&(i, j), &v)| (slot[i], slot[j], v));
+        let diagonal = mass.iter().enumerate().map(|(i, &m)| (i, i, m));
+        let factors = CsrMatrix::from_triplets(n, loads.chain(diagonal))
+            .and_then(|h| h.factor_lu())
+            .ok()?;
+        let mut momentum: Vec<f64> = dofs.iter().zip(&mass).map(|(&d, m)| m * free[d]).collect();
+        for (&dof, value) in &self.momentum {
+            momentum[slot[dof]] += value;
+        }
+        let velocity = factors.solve(&momentum).ok()?;
+        for row in constraints.iter_mut() {
+            let mut load = vec![0.; n];
+            let mut column = Vec::with_capacity(n);
+            let (mut touched, mut schur) = (false, 0.);
+            for &(dof, value) in row.jacobian() {
+                if slot[dof] == NONE {
+                    column.push((dof, value * inverse[dof]));
+                    schur += value * inverse[dof] * value;
+                } else {
+                    load[slot[dof]] = value;
+                    touched = true;
+                }
+            }
+            if !touched {
+                continue;
+            }
+            let response = factors.solve(&load).ok()?;
+            schur += load.iter().zip(&response).map(|(j, x)| j * x).sum::<f64>();
+            let stiff = dofs.iter().zip(response).filter(|&(_, x)| x != 0.);
+            column.extend(stiff.map(|(&d, x)| (d, x)));
+            row.set_response(column, schur);
+        }
+        for (d, v) in dofs.into_iter().zip(velocity) {
+            free[d] = v;
+        }
+        Some(())
+    }
+
+    /// Put the loads into the system matrix and solve the bilateral rows among the first `scalar` rows. `free` becomes the
+    /// velocity without impulses of the remaining rows. Returns None when `H` is singular.
+    pub(super) fn reduce(
+        &self,
+        inverse: &[f64],
+        free: &mut [f64],
+        constraints: &mut [Constraint],
+        scalar: usize,
+    ) -> Option<Reduced> {
+        self.respond(inverse, free, constraints)?;
+        Some(
+            Reduced::eliminate(inverse, free, constraints, scalar).unwrap_or_else(|| Reduced {
+                rows: constraints.to_vec(),
+                scalar,
+                kept: (0..constraints.len()).collect(),
+                ..Reduced::default()
+            }),
+        )
+    }
+}
+
+/// The rows that remain after the direct solution of the bilateral rows.
+#[derive(Default)]
+pub(super) struct Reduced {
+    pub(super) rows: Vec<Constraint>,
+    /// Number of scalar rows, before the contact rows.
+    pub(super) scalar: usize,
+    // Row numbers in the full system.
+    kept: Vec<usize>,
+    removed: Vec<usize>,
+    // Impulse of each removed row without the remaining rows, then per unit impulse of each remaining row.
+    gain: Vec<f64>,
+}
+
+impl Reduced {
+    fn eliminate(
+        inverse: &[f64],
+        free: &mut [f64],
+        constraints: &[Constraint],
+        scalar: usize,
+    ) -> Option<Self> {
+        let (removed, kept): (Vec<usize>, Vec<usize>) =
+            (0..constraints.len()).partition(|&i| i < scalar && constraints[i].is_bilateral());
+        let (n, m) = (removed.len(), kept.len() + 1);
+        if n > MAX_ROWS {
             return None;
         }
-        let mut saved = Vec::new();
-        let mut rows = Vec::new();
-        for (index, row) in constraints.iter().enumerate() {
-            let mut column = vec![0.; n];
-            let mut touched = false;
-            let mut rest = Vec::new();
-            for &(dof, value) in row.jacobian() {
-                match slot(dof) {
-                    Some(k) => {
-                        column[k] += value;
-                        touched = true;
-                    }
-                    None => rest.push((dof, value)),
-                }
+        let column = |i: usize| -> Option<Vec<f64>> {
+            let mut v = vec![0.; free.len()];
+            constraints[i].increment(&mut v, inverse, 1.).ok()?;
+            Some(v)
+        };
+        let product = |i: usize, v: &[f64]| -> f64 {
+            let row = constraints[i].jacobian();
+            row.iter().map(|&(k, x)| x * v[k]).sum()
+        };
+        let own = removed
+            .iter()
+            .map(|&i| column(i))
+            .collect::<Option<Vec<_>>>()?;
+        let mut other = kept
+            .iter()
+            .map(|&i| column(i))
+            .collect::<Option<Vec<_>>>()?;
+        let scale: Vec<f64> = removed
+            .iter()
+            .zip(&own)
+            .map(|(&i, v)| (product(i, v) + constraints[i].compliance).abs().sqrt())
+            .collect();
+        let mut gain = Vec::new();
+        if n > 0 {
+            if scale.contains(&0.) {
+                return None;
             }
-            if touched {
-                let z = forward(factor.lower(), &column);
-                if !z.iter().all(|v| v.is_finite()) {
-                    return None;
-                }
-                rest.extend(
-                    dofs.iter()
-                        .zip(&z)
-                        .filter(|(_, v)| **v != 0.)
-                        .map(|(&d, &v)| (d, v)),
-                );
-                saved.push((index, row.jacobian().to_vec()));
-                rows.push((index, rest));
+            let mut matrix = Vec::with_capacity(n * n);
+            let mut rhs = Vec::with_capacity(n * m);
+            for (row, (&i, s)) in removed.iter().zip(&scale).enumerate() {
+                matrix.extend(own.iter().zip(&scale).map(|(v, t)| product(i, v) / (s * t)));
+                matrix[row * n + row] += constraints[i].compliance / (s * s);
+                rhs.push(-constraints[i].residual(free, 0.).ok()? / s);
+                rhs.extend(other.iter().map(|v| -product(i, v) / s));
+            }
+            gain = solve_general(&matrix, &rhs, n)?;
+            for (values, s) in gain.chunks_exact_mut(m).zip(&scale) {
+                values.iter_mut().for_each(|v| *v /= s);
             }
         }
-        for (index, row) in rows {
-            constraints[index].set_jacobian(row);
+        let mut velocity = free.to_vec();
+        for (v, values) in own.iter().zip(gain.chunks_exact(m)) {
+            let add = |to: &mut [f64], x: f64| {
+                if x != 0. {
+                    to.iter_mut().zip(v).for_each(|(a, b)| *a += x * b);
+                }
+            };
+            add(&mut velocity, values[0]);
+            for (to, &x) in other.iter_mut().zip(&values[1..]) {
+                add(to, x);
+            }
         }
-        for (&d, &value) in dofs.iter().zip(&y) {
-            free[d] = value;
-            inverse[d] = 1.;
+        for (k, &i) in removed.iter().enumerate() {
+            let residual = constraints[i].residual(&velocity, gain[k * m]).ok()?;
+            if residual.abs() > RESIDUAL {
+                return None;
+            }
         }
+        let mut rows = Vec::with_capacity(kept.len());
+        for (&i, v) in kept.iter().zip(other) {
+            let mut row = constraints[i].clone();
+            let diagonal = product(i, &v);
+            let column = v
+                .into_iter()
+                .enumerate()
+                .filter(|&(_, x)| x != 0.)
+                .collect();
+            row.set_response(column, diagonal);
+            rows.push(row);
+        }
+        free.copy_from_slice(&velocity);
         Some(Self {
-            dofs,
-            factor,
-            saved,
+            rows,
+            scalar: kept.iter().filter(|&&i| i < scalar).count(),
+            kept,
+            removed,
+            gain,
         })
     }
 
-    /// Return the rows to their own variables and the velocity from `y` to `v = L⁻ᵀ y`.
-    pub(super) fn restore(self, velocity: &mut [f64], constraints: &mut [Constraint]) {
-        let y: Vec<f64> = self.dofs.iter().map(|&d| velocity[d]).collect();
-        for (&d, v) in self.dofs.iter().zip(backward(self.factor.lower(), &y)) {
-            velocity[d] = v;
+    /// Write the impulses of all rows into the full system.
+    pub(super) fn finish(self, constraints: &mut [Constraint]) {
+        for (&i, row) in self.kept.iter().zip(&self.rows) {
+            constraints[i].lambda = row.lambda;
         }
-        for (index, row) in self.saved {
-            constraints[index].set_jacobian(row);
+        let m = self.kept.len() + 1;
+        for (&i, gain) in self.removed.iter().zip(self.gain.chunks_exact(m)) {
+            let sum: f64 = gain[1..]
+                .iter()
+                .zip(&self.rows)
+                .map(|(x, row)| x * row.lambda)
+                .sum();
+            constraints[i].lambda = gain[0] + sum;
         }
     }
 }
 
-/// Solve `L x = rhs` for a lower triangle stored by rows.
-fn forward(l: &[f64], rhs: &[f64]) -> Vec<f64> {
-    let n = rhs.len();
-    let mut x = rhs.to_vec();
-    for i in 0..n {
-        for j in 0..i {
-            x[i] -= l[i * n + j] * x[j];
-        }
-        x[i] /= l[i * n + i];
-    }
-    x
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Solve `Lᵀ x = rhs`.
-fn backward(l: &[f64], rhs: &[f64]) -> Vec<f64> {
-    let n = rhs.len();
-    let mut x = rhs.to_vec();
-    for i in (0..n).rev() {
-        for j in i + 1..n {
-            x[i] -= l[j * n + i] * x[j];
-        }
-        x[i] /= l[i * n + i];
+    const NO_TERMS: ImplicitTerms = ImplicitTerms {
+        matrix: [[0.; 12]; 12],
+        momentum: [0.; 12],
+    };
+
+    // Two bodies of unit mass, coupled by an unsymmetric block on the first axis of each body.
+    fn coupled() -> Stiffness {
+        let mut terms = NO_TERMS;
+        let m = &mut terms.matrix;
+        (m[0][0], m[0][6], m[6][0], m[6][6]) = (1., 1., -1., 1.);
+        let mut stiffness = Stiffness::default();
+        stiffness.add([0, 1], [false; 2], &terms);
+        stiffness
     }
-    x
+
+    #[test]
+    fn free_velocity_and_rows_use_the_unsymmetric_matrix() {
+        // H = [[2, 1], [-1, 2]] on the degrees of freedom 0 and 6, so H⁻¹ (5, 10) = (0, 5) and H⁻¹ (1, 0) = (0.4, 0.2).
+        let inverse = [1.; 12];
+        let mut free = [0.; 12];
+        (free[0], free[1], free[6]) = (5., 7., 10.);
+        let mut rows = [
+            Constraint::bilateral(vec![(0, 1.), (1, 1.)], 0.),
+            Constraint::bilateral(vec![(1, 1.), (7, 2.)], 0.),
+        ];
+        coupled().respond(&inverse, &mut free, &mut rows).unwrap();
+        for (d, e) in [(0, 0.), (1, 7.), (6, 5.)] {
+            assert!((free[d] - e).abs() < 1e-14, "{d}: {}", free[d]);
+        }
+        let v = crate::solver::refine(&inverse, &free, &mut rows, 1e-12).unwrap();
+        assert!((v[0] + v[1]).abs() < 1e-12 && (v[1] + 2. * v[7]).abs() < 1e-12);
+        assert!((v[0] - 0.4 * rows[0].lambda).abs() < 1e-12);
+        assert!((v[6] - 5. - 0.2 * rows[0].lambda).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_singular_matrix_is_reported_and_fixed_bodies_have_no_entries() {
+        let mut terms = NO_TERMS;
+        terms.matrix[0][0] = -1.;
+        let mut stiffness = Stiffness::default();
+        stiffness.add([0, 1], [true, false], &terms);
+        assert!(stiffness.entries.values().all(|v| *v == 0.));
+        let mut stiffness = Stiffness::default();
+        stiffness.add([0, 1], [false; 2], &terms);
+        let mut free = [1.; 12];
+        assert!(stiffness.reduce(&[1.; 12], &mut free, &mut [], 0).is_none());
+        assert_eq!(free, [1.; 12]);
+    }
+
+    #[test]
+    fn eliminated_rows_and_a_limit_agree_with_the_full_solution() {
+        let rows = [
+            Constraint::bilateral(vec![(0, 1.), (1, 1.)], 0.5),
+            Constraint::unilateral(vec![(6, 1.), (1, -0.5)], -9.),
+            Constraint::bilateral(vec![(1, 1.), (7, 2.)], 0.),
+            // A copy of the first row.
+            Constraint::bilateral(vec![(0, 2.), (1, 2.)], 1.),
+        ];
+        let inverse = [1.; 12];
+        let mut free = [0.; 12];
+        (free[0], free[1], free[6]) = (5., 7., 10.);
+        let (mut full, mut start) = (rows.clone(), free);
+        coupled().respond(&inverse, &mut start, &mut full).unwrap();
+        let expected = crate::solver::refine(&inverse, &start, &mut full, 1e-12).unwrap();
+
+        let mut rows = rows;
+        let mut reduced = coupled().reduce(&inverse, &mut free, &mut rows, 4).unwrap();
+        assert_eq!((reduced.rows.len(), reduced.scalar), (1, 1));
+        let v = crate::solver::refine(&inverse, &free, &mut reduced.rows, 1e-12).unwrap();
+        reduced.finish(&mut rows);
+        assert!(rows[1].lambda > 0.);
+        for (a, b) in v.iter().zip(&expected) {
+            assert!((a - b).abs() < 1e-12, "{v:?} {expected:?}");
+        }
+        for (i, (row, other)) in rows.iter().zip(&full).enumerate() {
+            assert!(row.residual(&v, 0.).unwrap() >= -1e-12);
+            // The impulse of the copied row is not unique, but the sum of the two is.
+            if i == 1 || i == 2 {
+                assert!((row.lambda - other.lambda).abs() < 1e-12);
+            }
+        }
+        let sum = |r: &[Constraint]| r[0].lambda + 2. * r[3].lambda;
+        assert!((sum(&rows) - sum(&full)).abs() < 1e-12);
+    }
 }

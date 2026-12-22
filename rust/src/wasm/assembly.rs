@@ -1032,6 +1032,22 @@ pub extern "C" fn set_collision_envelope(id: usize, length: f64) -> bool {
     })
 }
 
+/// Sphere collider about the center of mass. Zero removes it. A body with another collider keeps its shape.
+#[no_mangle]
+pub extern "C" fn set_collision_radius(id: usize, radius: f64) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(body) = world.body_mut(id) else {
+            return false;
+        };
+        let old = std::mem::replace(&mut body.radius, radius);
+        let valid = body.validate().is_ok();
+        if !valid {
+            body.radius = old;
+        }
+        valid
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn collision_envelope(id: usize) -> f64 {
     WORLD.with_borrow(|world| {

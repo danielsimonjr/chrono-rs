@@ -610,7 +610,7 @@ pub(crate) fn project_stiff(
         drives: vec![0.; joints.len()],
         ..Projection::default()
     };
-    if joints.is_empty() && contacts.is_none() && shafts.is_none() {
+    if joints.is_empty() && contacts.is_none() && shafts.is_none() && stiffness.is_none() {
         return Ok(result);
     }
     let mut inv = Vec::with_capacity(6 * bodies.len());
@@ -937,7 +937,7 @@ pub(crate) fn project_stiff(
             friction.push(coefficients);
         }
     }
-    if constraints.is_empty() {
+    if constraints.is_empty() && stiffness.is_none() {
         result.distances.extend(
             distances
                 .into_iter()
@@ -945,34 +945,30 @@ pub(crate) fn project_stiff(
         );
         return Ok(result);
     }
-    // Stiff loads join the system matrix of the step, as in ChTimestepperEulerImplicitLinearized. Contacts keep the explicit load.
-    let frame = stiffness
-        .filter(|_| contacts.is_none() && !coupled)
-        .and_then(|stiffness| {
-            // Velocity at the start of the step in the variables of `free`, for the antisymmetric part of the stiffness.
-            let start: Vec<f64> = bodies
-                .iter()
-                .zip(previous)
-                .flat_map(|(body, old)| {
-                    let w = old
-                        .frame()
-                        .rotation
-                        .conjugate()
-                        .rotate(old.angular_velocity);
-                    let v = old.velocity;
-                    if body.fixed {
-                        [0.; 6]
-                    } else {
-                        [v.x, v.y, v.z, w.x, w.y, w.z]
-                    }
-                })
-                .collect();
-            implicit::Frame::apply(stiffness, &mut inv, &mut free, &start, &mut constraints)
-        });
-    let (mut velocity, stats) = if solver == Solver::Apgd {
+    // Stiff loads join the system matrix of the step, as in ChTimestepperEulerImplicitLinearized. The solver of the world then
+    // finds the impulses of the limits and contacts only.
+    let mut reduced = match stiffness {
+        Some(stiffness) => Some(
+            stiffness
+                .reduce(&inv, &mut free, &mut constraints, contact_start)
+                .ok_or(())?,
+        ),
+        None => None,
+    };
+    let (rows, first_contact) = match &mut reduced {
+        Some(reduced) => (&mut reduced.rows, reduced.scalar),
+        None => (&mut constraints, contact_start),
+    };
+    if stiffness.is_some() && solver == Solver::Apgd && !rows.is_empty() {
+        // The line search of the accelerated descent needs a symmetric matrix. Chrono refuses this combination too.
+        return Err(());
+    }
+    let (velocity, stats) = if rows.is_empty() {
+        (free, None)
+    } else if solver == Solver::Apgd {
         let result = settings
             .apgd
-            .solve_rigid(&inv, &free, &mut constraints, contact_start, &friction)
+            .solve_rigid(&inv, &free, rows, first_contact, &friction)
             .map_err(|_| ())?;
         let stats = ApgdSolveStats {
             iterations: result.iterations,
@@ -982,21 +978,13 @@ pub(crate) fn project_stiff(
         (result.velocity, Some(SolveStats::Apgd(stats)))
     } else if matches!(solver, Solver::PJacobi | Solver::ChronoPsor) {
         let result = if solver == Solver::ChronoPsor {
-            settings.chrono_psor.solve_resistance(
-                &inv,
-                &free,
-                &mut constraints,
-                contact_start,
-                &friction,
-            )
+            settings
+                .chrono_psor
+                .solve_resistance(&inv, &free, rows, first_contact, &friction)
         } else {
-            settings.jacobi.solve_resistance(
-                &inv,
-                &free,
-                &mut constraints,
-                contact_start,
-                &friction,
-            )
+            settings
+                .jacobi
+                .solve_resistance(&inv, &free, rows, first_contact, &friction)
         }
         .map_err(|_| ())?;
         let stats = JacobiSolveStats {
@@ -1024,8 +1012,8 @@ pub(crate) fn project_stiff(
             .solve_contacts_traced(
                 &inv,
                 &free,
-                &mut constraints,
-                contact_start,
+                rows,
+                first_contact,
                 &friction,
                 result.bb_trace.as_mut(),
             )
@@ -1033,8 +1021,8 @@ pub(crate) fn project_stiff(
             crate::solver::coulomb::solve_resistance(
                 &inv,
                 &free,
-                &mut constraints,
-                contact_start,
+                rows,
+                first_contact,
                 &friction,
                 1e-9,
                 4096,
@@ -1046,7 +1034,7 @@ pub(crate) fn project_stiff(
                 max_iterations: if shafts.is_some() { 4096 } else { 768 },
                 ..Psor::default()
             }
-            .solve(&inv, &free, &mut constraints)
+            .solve(&inv, &free, rows)
         } else {
             Bb {
                 tolerance: if settings.bb_iterations.is_some() {
@@ -1057,7 +1045,7 @@ pub(crate) fn project_stiff(
                 max_iterations: settings.bb_iterations.unwrap_or(256),
                 ..Bb::default()
             }
-            .solve(&inv, &free, &mut constraints)
+            .solve(&inv, &free, rows)
         }
         .map_err(|_| ())?;
         let stats = coupled.then_some(SolveStats::Bb(ContactSolveStats {
@@ -1075,14 +1063,14 @@ pub(crate) fn project_stiff(
             solution.velocity
         } else if contacts.is_none() {
             // Refine near-redundant linkage and shaft rows only.
-            crate::solver::refine(&inv, &free, &mut constraints, VELOCITY_TOLERANCE).ok_or(())?
+            crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE).ok_or(())?
         } else {
             return Err(());
         };
         (velocity, stats)
     };
-    if let Some(frame) = frame {
-        frame.restore(&mut velocity, &mut constraints);
+    if let Some(reduced) = reduced {
+        reduced.finish(&mut constraints);
     }
     if let Some(extra) = shafts {
         extra.finish(
