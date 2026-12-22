@@ -47,8 +47,11 @@ fn corotated_tetra_response_after_relaxation_matches_chrono() {
             for (offset, actual) in response.enumerate() {
                 let column = 26 + offset;
                 let expected = row[column];
+                // The largest error is 2.3e-13 for values up to 1720; a
+                // polar decomposition to 1e-15 instead of Chrono's 1e-6
+                // departs by 1.7e-11.
                 assert!(
-                    (actual - expected).abs() < 1e-9,
+                    (actual - expected).abs() < 1e-11,
                     "case {case}, phase {phase}, column {column}: {actual} vs {expected}"
                 );
             }

@@ -31,9 +31,11 @@ for (const [kind, name] of cases.entries()) {
         const { strain, stress, forces } = mesh.tetraCorotated(0);
         assert.deepEqual([strain.length, stress.length, ...forces.map(f => f.length)], [6, 6, 3, 3, 3, 3]);
         // Engineering strains and stresses are local, nodal forces are world XYZ.
+        // The largest error is 2.3e-13 for values up to 1720; a polar
+        // decomposition to 1e-15 instead of Chrono's 1e-6 departs by 1.7e-11.
         [...strain, ...stress, ...forces.flat()].forEach((value, i) => {
             const expected = row[26 + i];
-            assert.ok(Math.abs(value - expected) < 1e-9,
+            assert.ok(Math.abs(value - expected) < 1e-11,
                 `${label}, column ${26 + i}: ${value} vs ${expected}`);
         });
         assert.equal(mesh.time, 0);

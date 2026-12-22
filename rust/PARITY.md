@@ -5108,7 +5108,8 @@ two inverted motions follow `UpdateRotation`, which negates the reflection
 of the polar factor (ChElementTetraCorot_4.cpp:179-181) and so gives the
 forces of a compressed element. Each of the 21 states checks six strain
 components, six stresses and twelve world force components against
-`ChElementTetraCorot_4` with absolute tolerance 1e-9.
+`ChElementTetraCorot_4` with absolute tolerance 1e-11; the largest
+error is 2.3e-13.
 
 The live element keeps the setup gradients for polar rotation and
 subtracts the updated nodal references when computing displacement.
