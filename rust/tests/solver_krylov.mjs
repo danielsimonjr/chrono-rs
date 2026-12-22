@@ -188,6 +188,9 @@ console.log(`${exact} rows within ${worst}, ${loose} rounding-limited, ${diverge
     assert.ok(wasm.descriptor_iterative_ls(0, 31, -1, 0, 31) > 0);
     const grown = wasm.memory.buffer.byteLength;
     assert.ok(grown < 96 << 20 && grown - bytes > 30 << 20, `${bytes} ${grown}`);
+    // Repeated calls reuse the freed workspace.
+    for (let i = 0; i < 3; i++) assert.ok(wasm.descriptor_iterative_ls(0, 31, -1, 0, 31) > 0);
+    assert.equal(wasm.memory.buffer.byteLength, grown);
 }
 {
     // One coordinate admits restart 4 Mi - 1 under the basis check. The
