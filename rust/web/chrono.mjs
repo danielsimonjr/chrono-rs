@@ -12845,6 +12845,13 @@ export async function createSetpoint(source, kind = "scalar") {
             const index = modes.indexOf(mode);
             check(index >= 0 && wasm.setpoint_set_mode(code, index));
         },
+        ...(code === 1 ? {
+            // true: the position is P + V ds + A ds² as the compiled C++ GetPos; the
+            // default P + V ds + A ds² / 2 has the sampled velocity as its derivative.
+            setCompiledQuirks(on) {
+                check(typeof on === "boolean" && wasm.setpoint_compiled_quirks(code, on));
+            },
+        } : {}),
         ...(code === 0 ? {
             update(x, callback) {
                 check(Number.isFinite(x) && typeof callback === "function");

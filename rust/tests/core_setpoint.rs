@@ -23,7 +23,9 @@ fn check(actual: &[f64], expected: &[f64], line: usize) {
 #[test]
 fn scalar_position_and_local_rotation_match_chrono() {
     let mut scalar = Setpoint::default();
+    // The table holds the compiled GetPos (no factor one half on the quadratic term).
     let mut position = PositionSetpoint::default();
+    position.compiled_quirks = true;
     let mut rotation = RotationSetpoint::default();
     let mut counts = [0; 3];
     for (i, line) in include_str!("core-setpoint.csv").lines().enumerate() {
@@ -116,6 +118,11 @@ fn invalid_updates_and_overflow_preserve_the_full_history() {
     assert!(position.set(Vec3::Y, 1.));
     assert_eq!(
         position.sample(2.),
+        Some((2.5 * Vec3::Y, 2. * Vec3::Y, Vec3::Y))
+    );
+    position.compiled_quirks = true;
+    assert_eq!(
+        position.sample(2.),
         Some((3. * Vec3::Y, 2. * Vec3::Y, Vec3::Y))
     );
 
@@ -134,4 +141,39 @@ fn invalid_updates_and_overflow_preserve_the_full_history() {
         rotation.sample(1.).unwrap().1,
         -std::f64::consts::PI * Vec3::X
     );
+}
+
+/// ChFunctionPositionSetpoint documents GetLinVel and GetLinAcc as the rates of GetPos.
+/// The compiled GetPos (`ChFunctionPositionSetpoint.cpp:96`) adds `A ds²`, whose
+/// derivative `2 A ds` is not the `A ds` of GetLinVel (`:102`); GetLinAcc returns `A`,
+/// the derivative of GetLinVel. The default therefore adds `A ds² / 2`;
+/// `compiled_quirks` gives the C++ position.
+#[test]
+fn position_rates_are_the_derivatives_of_the_position() {
+    let mut p = PositionSetpoint::default();
+    assert!(p.set_mode(SetpointMode::SecondOrderHold));
+    for (s, x) in [(0.1, 0.3), (0.2, 0.5), (0.3, 1.1)] {
+        assert!(p.set(Vec3::new(x, -2. * x, x * x), s));
+    }
+    let h = 1e-5;
+    for s in [0.3, 0.35, 0.5] {
+        let (_, v, a) = p.sample(s).unwrap();
+        let (pa, va, _) = p.sample(s - h).unwrap();
+        let (pb, vb, _) = p.sample(s + h).unwrap();
+        assert!(((pb - pa) / (2. * h) - v).norm() < 1e-8, "{s}");
+        assert!(((vb - va) / (2. * h) - a).norm() < 1e-8, "{s}");
+    }
+    let (p0, v0, a0) = p.sample(0.3).unwrap();
+    let ds = 0.2;
+    let (half, _, _) = p.sample(0.3 + ds).unwrap();
+    assert!((half - (p0 + v0 * ds + a0 * (0.5 * ds * ds))).norm() < 1e-12);
+    let mut compiled = p;
+    compiled.compiled_quirks = true;
+    let (full, v, a) = compiled.sample(0.3 + ds).unwrap();
+    assert!((full - (p0 + v0 * ds + a0 * (ds * ds))).norm() < 1e-12);
+    assert_eq!((v, a), (v0 + a0 * ds, a0));
+    // The option survives a reset and new samples.
+    assert!(compiled.reset(0.));
+    assert!(compiled.set(Vec3::new(1., 0., 0.), 0.5));
+    assert!(compiled.compiled_quirks);
 }
