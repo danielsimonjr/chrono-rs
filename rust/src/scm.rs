@@ -663,8 +663,10 @@ impl Grid {
     /// seconds and each hit node with its contact, and returns the new
     /// history and the stresses of each hit in the same order, as
     /// [Node::step] gives them; `chrono_gpu::scm::contact` is such a law.
-    /// A rejected step, a `law` that returns None or a result of the wrong
-    /// length leave the grid and the bodies unchanged.
+    /// A rejected step, a `law` that returns None, a result of the wrong
+    /// length or a history that [Node::step] would refuse (a value that is
+    /// not finite, a negative yield pressure or shear travel) leave the grid
+    /// and the bodies unchanged.
     pub fn step_with(
         &mut self,
         bodies: &mut [Body],
@@ -831,7 +833,18 @@ impl Grid {
                 .map(|&k| (pending[k].cell.history, pending[k].contact))
                 .collect();
             let out = law(self.node_soil(pending[members[0]].node), dt, &hits)?;
-            if out.len() != hits.len() {
+            // A history that Node::step refuses would stop every later step.
+            let valid = |(n, s): &(Node, Stress)| {
+                n.plastic_sinkage.is_finite()
+                    && n.yield_pressure.is_finite()
+                    && n.yield_pressure >= 0.
+                    && n.shear_displacement.is_finite()
+                    && n.shear_displacement >= 0.
+                    && [s.pressure, s.shear, s.elastic_sinkage, s.plastic_flow]
+                        .iter()
+                        .all(|v| v.is_finite())
+            };
+            if out.len() != hits.len() || !out.iter().all(valid) {
                 return None;
             }
             for (&k, r) in members.iter().zip(out) {
@@ -934,7 +947,29 @@ mod tests {
     #[test]
     fn a_rejected_law_leaves_the_grid_and_the_bodies_unchanged() {
         let (grid, bodies) = scene();
-        let fails: [&mut SoilLaw<'_>; 3] = [
+        // A history that Node::step would refuse on the next step, with no
+        // load in this one.
+        let poisoned = |node: Node| {
+            move |_: &Soil, _: f64, hits: &[(Node, Contact)]| {
+                Some(vec![(node, Stress::default()); hits.len()])
+            }
+        };
+        let mut nan = poisoned(Node {
+            plastic_sinkage: f64::NAN,
+            ..Node::default()
+        });
+        let mut negative = poisoned(Node {
+            yield_pressure: -1.,
+            ..Node::default()
+        });
+        let mut travel = poisoned(Node {
+            shear_displacement: f64::INFINITY,
+            ..Node::default()
+        });
+        let fails: [&mut SoilLaw<'_>; 6] = [
+            &mut nan,
+            &mut negative,
+            &mut travel,
             &mut |_, _, _| None,
             &mut |soil, dt, hits| cpu_law(soil, dt, &hits[1..]),
             &mut |soil, dt, hits| {
