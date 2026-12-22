@@ -1,8 +1,10 @@
-// Size limits of the SPH boundary in a wasm32 instance: one fluid holds at most 2^16 particles, one coupling at most
-// 2^16 boundary markers (bce::MAX_MARKERS) and one neighbor search at most 2^21 pairs, so the largest accepted scene
-// steps below 96 MiB. A request above a limit is refused and leaves the fluid, the markers and the clock as they were.
+// Size limits of the SPH boundary in a wasm32 instance: one fluid holds at most 2^16 particles, one rigid or flexible
+// coupling at most 2^16 boundary markers (bce::MAX_MARKERS) and one neighbor search, of the fluid or of the DEM grains,
+// at most 2^21 pairs, so the largest accepted scene steps below 96 MiB. A request above a limit is refused and leaves
+// the fluid, the grains, the markers and the clock as they were.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createFlexibleSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -79,4 +81,27 @@ for (const [count, ok] of [[LIMIT, true], [LIMIT + 1, false]]) {
     assert.ok(tank.memory.buffer.byteLength < MEMORY, `tank: ${mib(tank)} MiB`);
 }
 console.log(`wave tank: ${LIMIT} walls accepted, one more refused, ${mib(tank)} MiB`);
+
+// DEM grains share the neighbor search: 2048 grains within one diameter step, 2049 are refused unchanged.
+for (const [count, ok] of [[2048, true], [2049, false]]) {
+    const dem = (await WebAssembly.instantiate(module, {})).exports;
+    assert.ok(dem.dem_init(0.01, 0.001, 1e5, 0.1, 0, -9.81, 0, -1, -1, -1, 1, 1, 1));
+    for (let i = 0; i < count; i++) assert.ok(dem.dem_add(i * 1e-7, 0, 0, 0, 0, 0));
+    const energy = dem.dem_kinetic_energy();
+    assert.equal(dem.dem_run(1e-6, 1) > 0, ok, `${count} grains`);
+    assert.equal(dem.dem_time() > 0, ok);
+    if (!ok) assert.equal(dem.dem_kinetic_energy(), energy);
+    assert.ok(dem.memory.buffer.byteLength < MEMORY, `${count} grains: ${mib(dem)} MiB`);
+    console.log(`DEM: ${count} grains within one diameter ${ok ? "stepped" : "refused"} at ${mib(dem)} MiB`);
+}
+
+// A flexible coupling holds the same number of markers as a rigid one.
+const flex = await createFlexibleSystem(module, { h: 0.02, mass: 0.001, restDensity: 1000, soundSpeed: 10, viscosity: 0.001 });
+for (const p of [[0, 0, 1], [1, 0, 1], [0, 1, 1]]) flex.addNode(p, true);
+flex.addTriangle([0, 1, 2], { density: 60, thickness: 0.1, young: 1000, poisson: 0 });
+for (let i = 0; i < LIMIT; i++) flex.attachMarker(0, [1, 0, 0]);
+assert.throws(() => flex.attachMarker(0, [1, 0, 0]), RangeError);
+flex.addParticle([0, 0, 0]);
+flex.step(1e-6);
+console.log(`flexible coupling: ${LIMIT} markers accepted, one more refused`);
 console.log("fluid_limits.mjs: all checks passed");
