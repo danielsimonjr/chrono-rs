@@ -434,6 +434,76 @@ mod tests {
     }
 
     #[test]
+    fn cone_over_a_twisted_bilinear_patch() {
+        // Planar triangles join the origin to the edges of a generic
+        // bilinear patch. About the origin the triangles carry no flux, so
+        // the moments are those of the patch: a direct 8 x 8 Gauss surface
+        // integral, exact for these polynomials, is the reference. The
+        // second-moment integrand has degree 4 in V and needs 3 nodes.
+        let p = [
+            Vec3::new(0.2, -0.1, 1.0),
+            Vec3::new(-0.3, 0.9, 1.3),
+            Vec3::new(1.1, 0.05, 0.8),
+            Vec3::new(0.9, 1.2, 1.6),
+        ];
+        let net = NurbsSurface::new([1, 1], [2, 2], p.to_vec(), [None, None], None).unwrap();
+        let s = |u: f64, v: f64| {
+            let at = p[0] * ((1. - u) * (1. - v))
+                + p[1] * ((1. - u) * v)
+                + p[2] * (u * (1. - v))
+                + p[3] * (u * v);
+            let su = (p[2] - p[0]) * (1. - v) + (p[3] - p[1]) * v;
+            let sv = (p[1] - p[0]) * (1. - u) + (p[3] - p[2]) * u;
+            (at, su.cross(sv))
+        };
+        let rule = GaussLegendre::new(8).unwrap();
+        let (mut volume, mut first, mut zz, mut xx) = (0., Vec3::ZERO, 0., 0.);
+        for &[x, w] in rule.points() {
+            for &[y, z] in rule.points() {
+                let (at, n) = s(0.5 + 0.5 * x, 0.5 + 0.5 * y);
+                let g = at.dot(n) * w * z / 4.;
+                volume += g / 3.;
+                first += at * (g / 4.);
+                zz += at.z * at.z * g / 5.;
+                xx += at.x * at.x * g / 5.;
+            }
+        }
+        let side = |a: Vec3, b: Vec3| {
+            let x = a.normalized();
+            let y = (b - x * b.dot(x)).normalized();
+            let ring = vec![vec![line(b, a), line(a, Vec3::ZERO), line(Vec3::ZERO, b)]];
+            (
+                Surface::Plane(Frame::new(Vec3::ZERO, Quat::from_axes(x, y, x.cross(y)))),
+                ring,
+                true,
+            )
+        };
+        let (v, cg, z2, x2) = solid(&[
+            (
+                Surface::Spline(net),
+                vec![vec![
+                    line(p[0], p[2]),
+                    line(p[2], p[3]),
+                    line(p[3], p[1]),
+                    line(p[1], p[0]),
+                ]],
+                true,
+            ),
+            side(p[0], p[2]),
+            side(p[2], p[3]),
+            side(p[3], p[1]),
+            side(p[1], p[0]),
+        ]);
+        assert!(volume > 0.);
+        near(v, volume);
+        near(cg.x, first.x / volume);
+        near(cg.y, first.y / volume);
+        near(cg.z, first.z / volume);
+        near(z2, zz);
+        near(x2, xx);
+    }
+
+    #[test]
     fn rational_spline_wedge_in_both_orders() {
         // A quarter cylinder whose side is a rational quadratic arc swept
         // along Z, with the arc along U and then along V: a swapped index,
@@ -459,7 +529,16 @@ mod tests {
                     .collect();
                 (net, vec![1., w, 1., 1., w, 1.], [1, 2], [2, 3])
             };
-            let s = NurbsSurface::new(degrees, size, net, [None, None], Some(weights)).unwrap();
+            // Knot domains of width 2.5 and 0.75: derivatives carry the
+            // chain rule to normalized parameters.
+            let arc_knots = vec![1., 1., 1., 3.5, 3.5, 3.5];
+            let rise_knots = vec![-2., -2., -1.25, -1.25];
+            let knots = if arc_along_u {
+                [Some(arc_knots), Some(rise_knots)]
+            } else {
+                [Some(rise_knots), Some(arc_knots)]
+            };
+            let s = NurbsSurface::new(degrees, size, net, knots, Some(weights)).unwrap();
             // Counterclockwise about the outward normal in either order:
             // the patch normal points inward when the arc runs along V.
             let ring = vec![
