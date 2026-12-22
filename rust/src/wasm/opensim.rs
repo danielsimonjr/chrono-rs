@@ -81,6 +81,8 @@ pub extern "C" fn opensim_apply(compiled_quirks: bool) -> bool {
             return false;
         };
         model.compiled_quirks = compiled_quirks;
-        DATA.with_borrow(|values| WORLD.with_borrow_mut(|world| model.apply_actuators(world, values)))
+        DATA.with_borrow(|values| {
+            WORLD.with_borrow_mut(|world| model.apply_actuators(world, values))
+        })
     })
 }

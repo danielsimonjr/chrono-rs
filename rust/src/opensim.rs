@@ -414,7 +414,14 @@ impl Model {
                 }
                 let load = match f.name.as_str() {
                     "PointActuator" => {
-                        let keys = ["body", "point", "point_is_global", "direction", "force_is_global", "optimal_force"];
+                        let keys = [
+                            "body",
+                            "point",
+                            "point_is_global",
+                            "direction",
+                            "force_is_global",
+                            "optimal_force",
+                        ];
                         fields(f, &keys)?;
                         if f.children.len() != keys.len() {
                             return None;
@@ -428,7 +435,13 @@ impl Model {
                         }
                     }
                     "TorqueActuator" => {
-                        let keys = ["bodyA", "bodyB", "torque_is_global", "axis", "optimal_force"];
+                        let keys = [
+                            "bodyA",
+                            "bodyB",
+                            "torque_is_global",
+                            "axis",
+                            "optimal_force",
+                        ];
                         fields(f, &keys)?;
                         if f.children.len() != keys.len() {
                             return None;
@@ -464,7 +477,9 @@ impl Model {
                     _ => return None,
                 };
                 let finite = match load {
-                    ActuatorLoad::Point { point, force, .. } => point.is_finite() && force.is_finite(),
+                    ActuatorLoad::Point { point, force, .. } => {
+                        point.is_finite() && force.is_finite()
+                    }
                     ActuatorLoad::Torque { torque, .. } => torque.is_finite(),
                 };
                 if !finite {
@@ -507,7 +522,11 @@ impl Model {
                 } => {
                     let b = &bodies[body];
                     let com = Frame::new(b.position, b.orientation);
-                    let force = if force_global { force } else { com.rotation.rotate(force) } * scale;
+                    let force = if force_global {
+                        force
+                    } else {
+                        com.rotation.rotate(force)
+                    } * scale;
                     let at = if point_global {
                         point
                     } else if self.compiled_quirks {
@@ -530,7 +549,11 @@ impl Model {
                         // its pose at assembly: R(t) R0^T, applied to the local axis,
                         // or to R(t)^T times a global one.
                         let carried = now * self.bodies[body_a].reference.rotation.conjugate();
-                        carried.rotate(if global { now.conjugate().rotate(torque) } else { torque })
+                        carried.rotate(if global {
+                            now.conjugate().rotate(torque)
+                        } else {
+                            torque
+                        })
                     } else if global {
                         torque
                     } else {
