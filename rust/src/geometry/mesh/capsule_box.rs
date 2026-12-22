@@ -1,37 +1,13 @@
 //! Scalar port of Chrono's cbtCapsuleBoxCollisionAlgorithm and the slab
 //! intersection in ChCollisionUtilsBullet.cpp. The capsule is always A.
 use crate::geometry::scalar::{Transform, V};
-use crate::geometry::ScalarContact;
+use crate::geometry::{
+    bullet_queries::{clip, snap},
+    ScalarContact,
+};
 use crate::math::Frame;
 
 const PARALLEL: f32 = 1e-5;
-
-// Clip a surface segment against the three pairs of box faces. Return
-// parameters along the segment, also used to sample the capsule axis.
-fn clip(center: V, axis: V, half: V, length: f32) -> Option<[f32; 2]> {
-    let mut lo = -1e18_f32;
-    let mut hi = 1e18_f32;
-    for (c, a, h) in [
-        (center.0, axis.0, half.0),
-        (center.1, axis.1, half.1),
-        (center.2, axis.2, half.2),
-    ] {
-        if a.abs() < PARALLEL {
-            if c.abs() > h {
-                return None;
-            }
-        } else {
-            let t1 = (-h - c) / a;
-            let t2 = (h - c) / a;
-            lo = lo.max(t1.min(t2));
-            hi = hi.min(t1.max(t2));
-            if lo > hi {
-                return None;
-            }
-        }
-    }
-    (lo <= length && hi >= -length).then_some([lo.max(-length), hi.min(length)])
-}
 
 pub(super) fn detect(
     [capsule, cuboid]: [Frame; 2],
@@ -68,7 +44,7 @@ pub(super) fn detect(
         }
         let offset = normal.cross(axis).cross(axis) * radius;
         for origin in [center + offset, center - offset] {
-            if let Some(pair) = clip(origin, axis, half, half_height) {
+            if let Some(pair) = clip(origin, axis, half, half_height, PARALLEL) {
                 params[count..count + 2].copy_from_slice(&pair);
                 count += 2;
             }
@@ -85,11 +61,7 @@ pub(super) fn detect(
         }
         last = t;
         let p = center + axis * t;
-        let q = V(
-            p.0.clamp(-half.0, half.0),
-            p.1.clamp(-half.1, half.1),
-            p.2.clamp(-half.2, half.2),
-        );
+        let q = snap(half, p).0;
         let delta = p - q;
         let d2 = delta.sq();
         // Tangency is excluded, as are interior and near-coincident

@@ -34,6 +34,7 @@ const TAG: [u8; 4] = *b"RIGD";
 const LOAD_TAG: [u8; 4] = *b"LD01";
 const NSC_TAG: [u8; 4] = *b"NS01";
 const BODY_TAG: [u8; 4] = *b"BM01";
+const HYDRAULIC_SAMPLES_TAG: [u8; 4] = *b"HY02";
 const HYDRAULIC_TAG: [u8; 4] = *b"HY01";
 const WHEEL_TAG: [u8; 4] = *b"WH01";
 const TERRAIN_TAG: [u8; 4] = *b"TR01";
@@ -1648,6 +1649,17 @@ impl System {
                 mount.write(&mut w)?;
             }
         }
+        if !self.hydraulic_samples.is_empty() {
+            for byte in HYDRAULIC_SAMPLES_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(self.hydraulic_samples.len())?;
+            for sample in &self.hydraulic_samples {
+                for &x in sample {
+                    w.f64(x)?;
+                }
+            }
+        }
         if !self.wheels.is_empty() {
             for byte in WHEEL_TAG {
                 w.u8(byte)?;
@@ -1976,6 +1988,7 @@ impl System {
             NSC_TAG,
             BODY_TAG,
             HYDRAULIC_TAG,
+            HYDRAULIC_SAMPLES_TAG,
             WHEEL_TAG,
             TERRAIN_TAG,
             TSDA_TAG,
@@ -2072,6 +2085,19 @@ impl System {
                     }
                     for _ in 0..count {
                         system.hydraulics.push(Mount::read(&mut r, &system.bodies)?);
+                    }
+                }
+                HYDRAULIC_SAMPLES_TAG => {
+                    let count = r.count(24)?;
+                    if count == 0 || count != system.hydraulics.len() {
+                        return None;
+                    }
+                    for m in &system.hydraulics {
+                        let sample = [r.f64()?, r.f64()?, r.f64()?];
+                        m.actuator
+                            .evaluate(m.state, sample[0], sample[1], sample[2])
+                            .ok()?;
+                        system.hydraulic_samples.push(sample);
                     }
                 }
                 TERRAIN_TAG => {

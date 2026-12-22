@@ -1,5 +1,6 @@
 //! Mesh and rigid body worlds have separate clocks and lifetimes.
 mod incremental;
+mod rheonomic;
 use super::geometry::{index, read_geometry, DATA};
 use crate::{
     fea::{

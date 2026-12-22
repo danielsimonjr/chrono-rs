@@ -35,8 +35,10 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionSine.h"
 #include "chrono/physics/ChLinkMate.h"
 #include "chrono/physics/ChLinkRSDA.h"
+#include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/physics/ChLinkMotorRotationAngle.h"
 #include "chrono/physics/ChLinkMotorRotationSpeed.h"
+#include "chrono/physics/ChLinkMotorRotationTorque.h"
 #include "chrono/physics/ChPhysicsItem.h"
 #include "chrono/solver/ChSolverADMM.h"
 #include "chrono/solver/ChSolverAPGD.h"
@@ -91,7 +93,9 @@ int main(int argc, char** argv) {
     probe<ChLinkMateGeneric>("ChLinkMateGeneric");
     probe<ChLinkMotorRotationAngle>("ChLinkMotorRotationAngle");
     probe<ChLinkMotorRotationSpeed>("ChLinkMotorRotationSpeed");
+    probe<ChLinkMotorRotationTorque>("ChLinkMotorRotationTorque");
     probe<ChLinkRSDA>("ChLinkRSDA");
+    probe<ChLinkTSDA>("ChLinkTSDA");
     probe<ChPhysicsItem>("ChPhysicsItem");
     probe<ChSolverADMM>("ChSolverADMM");
     probe<ChSolverAPGD>("ChSolverAPGD");

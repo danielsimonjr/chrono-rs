@@ -7,7 +7,7 @@ use super::{
 use crate::{
     math::{Frame, Quat, Vec3},
     terrain::{DiscMethod, Terrain},
-    wheel::{FialaTire, TMeasyTire, WheelSpec},
+    wheel::{FialaTire, TMeasyModel, WheelSpec},
 };
 use std::cell::RefCell;
 
@@ -42,7 +42,7 @@ pub extern "C" fn wheel_add(spindle: usize, offset: f64, has_tire: u32) -> i32 {
                 if let Some(tire) = FialaTire::from_json(text) {
                     world.add_wheel(spindle, spec, offset, Some(tire))
                 } else {
-                    world.add_tmeasy_wheel(spindle, spec, offset, TMeasyTire::from_json(text)?)
+                    world.add_tmeasy_wheel(spindle, spec, offset, TMeasyModel::from_json(text)?)
                 }
             }),
             _ => None,
@@ -53,10 +53,34 @@ pub extern "C" fn wheel_add(spindle: usize, offset: f64, has_tire: u32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn wheel_fit_tmeasy(id: usize) -> bool {
-    let Some(tire) = parse_input(TMeasyTire::from_json) else {
+    let Some(tire) = parse_input(TMeasyModel::from_json) else {
         return false;
     };
     WORLD.with_borrow_mut(|world| world.fit_tmeasy(id, tire).is_some())
+}
+
+#[no_mangle]
+pub extern "C" fn wheel_tmeasy_vertical(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(model) = world.tmeasy_model(id) else {
+            return 0;
+        };
+        let v = model.vertical();
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                f64::from(model.is_full()),
+                v.nominal_load,
+                v.maximum_load,
+                v.stiffness[0],
+                v.stiffness[1],
+                v.damping,
+                v.bottom_radius,
+                v.bottom_stiffness,
+            ]);
+            out.len()
+        })
+    })
 }
 
 #[no_mangle]

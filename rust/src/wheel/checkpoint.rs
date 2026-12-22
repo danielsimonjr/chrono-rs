@@ -1,6 +1,6 @@
 //! Wheel mass properties are already part of the serialized spindle.
 //! Recreate only the mounts and tire parameters on restore.
-use super::{DiscMethod, FialaTire, TMeasyState, TMeasyTire, Terrain, Tire, Wheel};
+use super::{DiscMethod, FialaTire, TMeasyModel, TMeasyState, TMeasyTire, Terrain, Tire, Wheel};
 use crate::{
     archive::{Reader, Writer},
     physics::Body,
@@ -10,6 +10,9 @@ use crate::{
 // Bit 4 appends one f64 only when TMeasy retained a compressed radius.
 // Old records and unloaded wheels start with the tire's free radius.
 const RADIUS: u8 = 0x10;
+// Bit 5 appends five vertical coefficients and 13 pairs of measured
+// handling values after the existing TMeasy record, including any radius.
+const FULL: u8 = 0x20;
 
 impl Wheel {
     pub(crate) const MIN_BYTES: usize = 4 + 8 + 1;
@@ -23,11 +26,13 @@ impl Wheel {
             None => 0,
             Some(Tire::Fiala(_)) => 1,
             Some(Tire::TMeasy(t, old)) => {
-                if old.radius == t.radius {
-                    2
+                let radius = if old.radius == t.design.radius {
+                    0
                 } else {
-                    2 | RADIUS
-                }
+                    RADIUS
+                };
+                let full = if t.is_full() { FULL } else { 0 };
+                2 | radius | full
             }
         };
         let method = match self.method {
@@ -43,7 +48,8 @@ impl Wheel {
             }
             let t = match tire {
                 Tire::Fiala(t) => t,
-                Tire::TMeasy(t, old) => {
+                Tire::TMeasy(model, old) => {
+                    let t = &model.design;
                     w.f64(t.mass)?;
                     w.vec3(t.inertia)?;
                     for x in [
@@ -63,7 +69,7 @@ impl Wheel {
                     if kind & RADIUS != 0 {
                         w.f64(old.radius)?;
                     }
-                    return Some(());
+                    return model.write_parameters(w);
                 }
             };
             w.f64(t.mass)?;
@@ -97,10 +103,11 @@ impl Wheel {
         let offset = r.f64()?;
         let tag = r.u8()?;
         let saved_radius = tag & RADIUS != 0;
-        if saved_radius && (tag & 3) != 2 {
+        if tag & (FULL | RADIUS) != 0 && (tag & 3) != 2 {
             return None;
         }
-        let method = match (tag & !RADIUS) >> 2 {
+        let full = tag & FULL != 0;
+        let method = match (tag & !(FULL | RADIUS)) >> 2 {
             0 => DiscMethod::Single,
             1 => DiscMethod::FourPoints,
             2 => DiscMethod::Envelope,
@@ -142,7 +149,12 @@ impl Wheel {
                 if radius <= 0. || radius > t.radius {
                     return None;
                 }
-                wheel.tire = Some(Tire::TMeasy(t, TMeasyState { bristles, radius }));
+                let model = if full {
+                    TMeasyModel::read_parameters(t, r)?
+                } else {
+                    t.into()
+                };
+                wheel.tire = Some(Tire::TMeasy(model, TMeasyState { bristles, radius }));
                 return Some(wheel);
             }
             let mut tire = FialaTire {

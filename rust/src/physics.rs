@@ -9,6 +9,8 @@ mod contact;
 mod contact_work;
 mod hydraulic_implicit;
 mod impact;
+mod ray;
+pub use ray::{RayFilter, RayHit};
 mod mesh_step;
 pub use impact::{ImpactWitness, MeshImpactPrediction};
 pub use mesh_step::{
@@ -681,6 +683,8 @@ pub struct System {
     pub(crate) wheel_terrain: crate::terrain::Terrain,
     pub(crate) hydraulics: Vec<Mount>,
     trial_hydraulics: Vec<Mount>,
+    // Previous incoming [stroke, speed, command] for each linearized circuit.
+    hydraulic_samples: Vec<[f64; 3]>,
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Vec<Body>,
@@ -734,6 +738,7 @@ impl System {
             wheel_terrain: crate::terrain::Terrain::default(),
             hydraulics: Vec::new(),
             trial_hydraulics: Vec::new(),
+            hydraulic_samples: Vec::new(),
             time: 0.0,
             next: Vec::new(),
             sweep: Sweep::default(),
@@ -1001,6 +1006,7 @@ impl System {
         state: State,
     ) -> Option<usize> {
         let mount = Mount::new(a, b, anchor_a, anchor_b, actuator, state, &self.bodies)?;
+        self.hydraulic_samples.clear();
         self.hydraulics.push(mount);
         Some(self.hydraulics.len() - 1)
     }
@@ -1032,6 +1038,7 @@ impl System {
             return false;
         }
         mount.state = state;
+        self.hydraulic_samples.clear();
         true
     }
 
@@ -1781,6 +1788,7 @@ impl System {
             }
         }
         self.reactions = projection.drives;
+        self.hydraulic_samples.clear();
         self.hydraulic_reactions.clear();
         self.prismatic_reactions = projection.sliders;
         self.distance_reactions = projection.distances;

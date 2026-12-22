@@ -278,7 +278,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [mesh-refine](tests/mesh-refine.csv) | 9 × 30/48/49/53/65/102/137/207 | Conforming longest-edge propagation under Euclidean and anisotropic metrics | [Rust](tests/mesh_refine.rs) · [Wasm](tests/mesh_refine.mjs) | [Generator](../src/tests/rust/mesh-refine.sh) |
 | [shaft-torque](tests/shaft-torque.csv) | 192 × 27 | Explicit spring, damper and motor torques across parameter changes | [Rust](tests/shaft_torque.rs) · [Wasm](tests/shaft_torque.mjs) | [Generator](../src/tests/rust/shaft-torque.sh) |
 | [core-sequence-live](tests/core-sequence-live.csv) | 144 × 21 | Node times and continuity offsets before and after callback changes and setup | [Rust](tests/core_sequence_live.rs) · [Wasm](tests/core_sequence_live.mjs) | [Generator](../src/tests/rust/core-sequence-live.sh) |
-| [core-factory](tests/core-factory.csv) | 31 × 12 | Registered class tags, versions and construction and archive traits | [Rust](tests/core_factory.rs) · [Wasm](tests/core_factory.mjs) | [Generator](../src/tests/rust/core-factory.sh) |
+| [core-factory](tests/core-factory.csv) | 33 × 12 | Registered class tags, versions and construction and archive traits | [Rust](tests/core_factory.rs) · [Wasm](tests/core_factory.mjs) | [Generator](../src/tests/rust/core-factory.sh) |
 | [core-factory-samples](tests/core-factory-samples.csv) | 10 × 4 | Sampled functions before and after editing a shared ramp | [Rust](tests/core_factory.rs) · [Wasm](tests/core_factory.mjs) | [Generator](../src/tests/rust/core-factory.sh) |
 | [core-sequence-splice](tests/core-sequence-splice.csv) | 160 × 22 | Callback indices, residual offsets and cached endpoints after inserting and removing nodes | [Rust](tests/core_sequence_splice.rs) · [Wasm](tests/core_sequence_splice.mjs) | [Generator](../src/tests/rust/core-sequence-splice.sh) |
 | [core-timer](tests/core-timer.csv) | 22 × 8 | Running and stopped intervals and step deadlines with a deterministic C++ clock | [Rust](tests/core_timer.rs) · [Wasm](tests/core_timer.mjs) | [Generator](../src/tests/rust/core-timer.sh) |
@@ -446,6 +446,18 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [static-analysis](tests/static-analysis.csv) | 90 × 28 | Loaded tetrahedron with optional node links under linear and nonlinear static analysis | [Rust](tests/static_analysis.rs) · [Wasm](tests/static_analysis.mjs) | [Generator](../src/tests/rust/static-analysis.sh) |
 | [incremental-static](tests/incremental-static.csv) | 52 × 25 | Scaled loads, multiplier history, step reduction and nonconvergence across 52 increments | [Rust](tests/incremental_static.rs) · [Wasm](tests/incremental_static.mjs) | [Generator](../src/tests/rust/static-analysis.sh) |
 | [vehicle-ramp](tests/vehicle-ramp.csv) | 47 × 108 | Asymmetric road step, lift-off and tire slip at four wheels through braking and recovery | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_lane.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
+| [archive-torque](tests/archive-torque.csv) | 36 × 56 | Torque motor commands, spindle reactions and checkpointed rotation | [Rust](tests/archive_hinge.rs) · [Wasm](tests/archive_hinge.mjs) | [Generator](../src/tests/rust/archive-hinge.sh) |
+| [archive-tsda](tests/archive-tsda.csv) | 36 × 63 | Axial springs between moving body points with archived force and torque loads | [Rust](tests/archive_hinge.rs) · [Wasm](tests/archive_hinge.mjs) | [Generator](../src/tests/rust/archive-hinge.sh) |
+| [automatic-static](tests/automatic-static.csv) | 20 × 29 | Velocity and acceleration recovery from prescribed constraint time derivatives | [Rust](tests/automatic_static.rs) · [Wasm](tests/automatic_static.mjs) | [Generator](../src/tests/rust/automatic-static.sh) |
+| [rheonomic-static](tests/rheonomic-static.csv) | 90 × 30 | Static equilibrium with imposed motion and inertia on free and linked tetrahedra | [Rust](tests/rheonomic_static.rs) · [Wasm](tests/rheonomic_static.mjs) | [Generator](../src/tests/rust/static-analysis.sh) |
+| [bullet-queries](tests/bullet-queries.csv) | 72 × 32 | Point, line and segment tests against box, plane and cylinder features | [Rust](tests/bullet_queries.rs) · [Wasm](tests/bullet_queries.mjs) | [Generator](../src/tests/rust/bullet-queries.sh) |
+| [cosserat-section](tests/cosserat-section.csv) | 48 × 98/134 | Section forces and moments with eccentric axes, coupling and damping | [Rust](tests/cosserat_section.rs) · [Wasm](tests/cosserat_section.mjs) | [Generator](../src/tests/rust/cosserat-section.sh) |
+| [cosserat-mesh](tests/cosserat-mesh.csv) | 48 × 14 | Cross-sectional stress and stiffness from graded triangular elements | [Rust](tests/cosserat_section.rs) · [Wasm](tests/cosserat_section.mjs) | [Generator](../src/tests/rust/cosserat-section.sh) |
+| [hydraulic-linearized](tests/hydraulic-linearized.csv) | 24 × 72 | Two interacting circuits using linearized implicit Euler and delayed valve input | [Rust](tests/hydraulic_linearized.rs) · [Wasm](tests/hydraulic_linearized.mjs) | [Generator](../src/tests/rust/hydraulic-linearized.sh) |
+| [mesh-bullet-hull](tests/mesh-bullet-hull.csv) | 46 × 54/60/78/81/84/90/102/114/126/138/150/162/165/186/234/270/414/426/522/546/582/597/690/726 | Bullet order and mass on 41 measured clouds, thin shapes and degenerate inputs | [Rust](tests/mesh_bullet_hull.rs) · [Wasm](tests/mesh_bullet_hull.mjs) | [Generator](../src/tests/rust/mesh-bullet-hull.sh) |
+| [mesh-ray](tests/mesh-ray.csv) | 1085 × 18 | Rotated cubes, exact shared edges, envelopes, family masks and individual body selection | [Rust](tests/mesh_ray.rs) · [Wasm](tests/mesh_ray.mjs) | [Generator](../src/tests/rust/mesh-ray.sh) |
+| [primitive-ray](tests/primitive-ray.csv) | 528 × 26 | Segment entry into spheres, boxes, cylinders and capsules with scalar interpolation | [Rust](tests/primitive_ray.rs) · [Wasm](tests/primitive_ray.mjs) | [Generator](../src/tests/rust/primitive-ray.sh) |
+| [tire-full](tests/tire-full.csv) | 144 × 22 | Measured and fitted TMeasy spring curves and full handling parameters | [Rust](tests/tire_full.rs) · [Wasm](tests/tire_full.mjs) | [Generator](../src/tests/rust/tire-full.sh) |
 
 ## P0 verification
 
@@ -475,11 +487,11 @@ Each row refers to a directory under `src/chrono`. Cross-cutting areas have mult
 | physics, bodies and joints | Partial P0 | Dynamics | `physics`, `joints`, `loads`, [revolute comparisons](#direct-and-lock-revolute-joints), `joint_prismatic.rs`, `joint_universal.rs`, `universal_swing.rs`, `vehicle_steering.rs`, `joint_loop.rs` | Compare mounted hydraulic actuator loads after updating body poses and speeds. |
 | collision, physics contact | Partial P0 | Geometry | [Mesh pairs](#mesh-pair-reference-check), [sliding and release](#rigid-mesh-slide-and-release), [free meshes](#moving-meshes-at-a-shared-edge), `fea_smc`, `fea_smc_laws`, `mesh_contact.rs`, `nsc.rs`, [rotating impact](#impact-at-a-shared-vertex), `triangle_sweep.rs`, `mesh_sweep.rs`, `rotating_sweep.rs`, `rotating_mesh_sweep.rs`, `mesh_impact.rs`, `mesh_response.rs`, `mesh_group.rs`, `mesh_connected.rs`, `mesh_edit.rs`, `mesh_refine.rs` | Measure mesh loads when more than one probe face crosses a shared edge. |
 | solver | Partial P0 | Solvers | `solver`, `linear`, `solver_descriptor.rs`, `solver_schur.rs`, `solver_lumped_archive.rs`, `sparsity`, sparse LU and QR, [PSOR stacks](#sequential-projected-sor-in-a-spinning-mesh-stack), [Jacobi](#projected-jacobi-with-a-spinning-mesh-stack), [APGD](#sequential-apgd-rigid-contacts), `solver_stack.rs`, `solver_admm.rs`, `solver_mixed.rs`, `solver_precondition.rs`, `solver_blocks.rs`, `solver_steps.rs`, `solver_remap.rs`, `solver_history.rs`, `solver_archive.rs`, `solver_bb.rs`, `solver_bb_archive.rs`, `solver_apgd_archive.rs` | Compare mixed descriptor solutions with dense mass blocks and grouped contact constraints. |
-| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Verify static equilibrium with prescribed velocities and centrifugal inertia. |
-| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs` | Follow archived torque motors through direction reversal and restart. |
-| physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_drive.rs`, `shaft_body.rs`, `shaft_power.rs`, `shaft_branch.rs`, `shaft_clutch.rs`, `shaft_gearbox.rs`, `shaft_motion.rs`, `shaft_phase.rs`, `shaft_torque.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Compare linearized hydraulic integration with evolving pressure and spool states. |
-| geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs`, `nurbs_split.rs` | Compare Bullet hull reconstruction and mass on nearly coplanar vehicle points. |
-| fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `beam_sections.rs`, `beam_spin.rs`, `beam_transient.rs`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Compare section stresses and moments under coupled transverse shear and bending. |
+| timestepper | Partial P0 | Solvers | [Constrained HHT](#constrained-hht-refinement), `step_control.rs`, `slider_control.rs`, `slider_assembly.rs`, `newmark`, `hht.rs`, `transient_accuracy.rs` and implicit Euler for coupled mesh systems. Standalone `physics::System` uses semi-implicit Euler. | Verify block-wise increments and differences for body and nodal states. |
+| input_output, serialization | Partial P0 | Exchange | [JSON motor archives and restarts](#system-archive-exchange), [ASCII component exchange](#component-checkpoint-exchange), `archive`, `checkpoint.rs` example, `checkpoint.mjs`, `grains.mjs` and `archive_anchor.rs`, `archive_anchor_restart.rs`, `archive_profiles.rs`, `archive_math.rs` | Verify smooth contact system archives and force law metadata. |
+| physics, shafts and hydraulics | Partial P1 | Core | `shaft`, `coupled`, `hydraulic`, `shaft_chain.rs`, `shaft_drive.rs`, `shaft_body.rs`, `shaft_power.rs`, `shaft_branch.rs`, `shaft_clutch.rs`, `shaft_gearbox.rs`, `shaft_motion.rs`, `shaft_phase.rs`, `shaft_torque.rs`, `shaft_gear.rs`, `gearbox.rs`, `hydraulic.rs` | Verify linearized hydraulic integration on a hinged crane with a spherical payload. |
+| geometry | Partial P1 | Geometry | `geometry`, `curve`, `mesh_inertia.rs`, [splines and surfaces](#core-source-map), `nurbs_projection.rs` and `curve_distance.rs`, `nurbs_split.rs` | Compare local and world collision bounds as a compound moves. |
+| fea, structures | Partial P1 | Continuum | `gauss_rule` and `core_gauss.rs`, `beam`, `beam_sections.rs`, `beam_spin.rs`, `beam_transient.rs`, `shell`, `tetra`, `tetra10`, `truss`, `fea_static_bodies`, `fea_dynamic_bodies`, `fea_gravity` and [triangle contact loads](#triangle-contact-loads) | Verify inertia tensors and inertial tangents of rotated Cosserat sections. |
 | fea, materials and fields | Partial P1 | Continuum | `plasticity`, `field`, `mesh_io`, `field_thermal.rs`, `field_plasticity.rs`, `field_boundary.rs`, `field_curved.rs`, `thermal_prescribed.rs`, `thermal_implicit.rs`, `thermal_element.rs`, [electrode comparison](#electrode-comparison) | Extend thermal expansion to hexahedra and deformation-dependent heat flow. Check mesh plastic unloading. |
 | particlefactory | Partial P1 | Core | `particle`, `emission.mjs`, `moving_emitter.rs` and `mixed_emitter.rs` | Compare dense piles, persistent manifolds and recycling of mixed nonspherical families. |
 | utils | Partial P1 | Core | `controller`, `driver`, `sampling`, `driving.rs`, `controller_steering.rs` and `controller_loop.rs`, `vehicle_feedback.rs`, `core_planar.rs` | Check scheduling inside nested regions and parallel solver reductions. Extend the steering controller beyond the test lane. |
@@ -492,8 +504,8 @@ Paths in this and the following table are under `src`.
 
 | C++ area | Status | Track | Existing Rust evidence | Next gap and acceptance check |
 | --- | --- | --- | --- | --- |
-| chrono_vehicle, wheeled assembly and driver | Partial P0 | Dynamics | `wheeled`, `axle`, `steering`, `vehicle_files.mjs`, `hmmwv_full.rs`, `vehicle_steering.rs` for a fixed front assembly and `vehicle_free.rs` for two moving axles, Fiala contact and a powered rear differential with a modulated lock | Check full-parameter tire response and compare it with estimated tire data. |
-| chrono_vehicle, tires and terrain | Partial P1 | Dynamics | `wheel`, `tire`, `terrain`, `scm`, `tire_tmeasy.rs`, `tire_methods.rs`, `tire_sweep.rs`, `scm_frame.rs` | Verify wheel locking during closed-loop braking on a moving chassis. |
+| chrono_vehicle, wheeled assembly and driver | Partial P0 | Dynamics | `wheeled`, `axle`, `steering`, `vehicle_files.mjs`, `hmmwv_full.rs`, `vehicle_steering.rs` for a fixed front assembly and `vehicle_free.rs` for two moving axles, Fiala contact and a powered rear differential with a modulated lock | Check force recovery on a moving chassis after a curved obstacle. |
+| chrono_vehicle, tires and terrain | Partial P1 | Dynamics | `wheel`, `tire`, `terrain`, `scm`, `tire_tmeasy.rs`, `tire_methods.rs`, `tire_sweep.rs`, `scm_frame.rs` | Check a molded road obstacle, including tire slip reported during flight. |
 | chrono_vehicle, tracked assembly | Partial P1 | Dynamics | `driveline`, `track.rs`, `track_single_pin.rs` and `track_sprocket.rs` | Couple both chains to a moving chassis with gravity, rolling supports and terrain. |
 | chrono_models/vehicle | Partial P1 | Dynamics | `hmmwv`, `gator.rs`, `uaz.rs`, `walking_beam.rs` and [M113 components](tests/m113_components.rs) | Compare static wheel loads and moving track contact. Check other vehicle configurations separately. |
 | chrono_models/robot | Partial P1 | Dynamics | [Industrial robot comparisons](#industrial-robot-comparisons) cover trajectories, forward and inverse kinematics, SCARA gravity loads and six-axis torques under reversal and tool loading. Generic RoboSimian URDF tests use `robot_dynamics.rs`, `robot.mjs` and `landing.mjs`. | Compare loaded moving-base arms and extend beyond the industrial robot family. |
@@ -541,6 +553,38 @@ index. These checks validate the inventory structure and file paths.
 The numerical comparisons run separately in Cargo and Node.js.
 
 ## Hydraulic, beam and mesh comparisons
+
+[Mesh rays](tests/mesh_ray.rs) reproduce the original rotated cube
+and 201 diagonal shared-edge casts. In 1,085 cases there are 783 hits,
+including envelope, family and model selection tests. Traversal visits
+the second child first. Reversing that priority can change the selected
+normal at a shared edge. The scalar slab test also determines which faces
+are candidates at an exact vertex. [Primitive rays](tests/primitive_ray.rs)
+exercise 528 segments including 411 hits. Their convex casts use Bullet's
+finite convergence threshold. All comparisons use fresh bounds.
+
+The [linearized step](tests/hydraulic_linearized.rs) replays both original
+24-step circuits and a third 24-step case with two circuits sharing a
+moving body. Only the commands are supplied. Spool, pressure, position,
+linear velocity and angular velocity matched across all 72 reference
+steps on the tested builds. The pressure Jacobian uses a 10⁻⁸ increment,
+so this result can depend on the floating-point operation order.
+
+The [rotating equilibrium](tests/automatic_static.rs) reference uses a
+subclass that supplies only the constraint time derivative. Chrono
+computes the velocity, acceleration and equilibrium updates. Of 20
+endpoints 12 converged and eight reached their iteration limit.
+
+For [graded sections](tests/cosserat_section.rs) the reference tangent
+uses six unit strains through the original stress routine. This avoids
+a dimension mismatch in the C++ base class finite differences. These
+tests cover constitutive behavior without a beam time integrator.
+
+The [full tire comparison](tests/tire_full.rs) normalizes the VW file's
+vertical damping key before C++ import. Both spellings are accepted by
+Rust. Six airborne records retain C++ nominal slip from a previous contact
+frame. The Rust contact kinematics query defines that slip as zero.
+
 
 The [edge traversal](tests/mesh_vehicle_impact.rs) starts one small
 swept triangle near the midpoint of the first edge of the largest face
@@ -678,7 +722,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 4863 samples from
+The [core reference tables](#reference-replays) contain 4865 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -762,7 +806,7 @@ zero-width ordinary nodes and adjacent cubic transitions.
 [Clock tests](tests/core_timer.rs) replace only the C++ high-resolution clock
 with a scripted source. Both builds check the accumulated and instantaneous
 time and all clock reads up to and including the start of the next step.
-[Class lookup](tests/core_factory.rs) covers 31 registered tags and a
+[Class lookup](tests/core_factory.rs) covers 33 registered tags and a
 shared function round trip. The [declaration audit](audits/ChClassFactory.h.tsv)
 identifies unimplemented construction and casting operations.
 [Class views](tests/core_casting.rs) check all 77 direct registrations

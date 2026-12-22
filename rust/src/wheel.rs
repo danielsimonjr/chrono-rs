@@ -17,7 +17,7 @@ pub use fiala::FialaTire;
 pub use rig::{
     CarrierRig, CarrierState, RigExchange, RigParticipant, RigState, SlipActuation, SlipRig,
 };
-pub use tmeasy::{TMeasyKinematics, TMeasyTire};
+pub use tmeasy::{TMeasyKinematics, TMeasyModel, TMeasyTire, TMeasyVertical};
 
 /// Only committed after the complete mechanical step succeeds.
 #[derive(Clone, Copy, Debug)]
@@ -118,7 +118,7 @@ pub(crate) struct Wheel {
 #[derive(Clone, Debug)]
 enum Tire {
     Fiala(FialaTire),
-    TMeasy(TMeasyTire, TMeasyState),
+    TMeasy(TMeasyModel, TMeasyState),
 }
 
 impl Wheel {
@@ -159,7 +159,7 @@ impl Wheel {
         };
         let (radius, width) = match tire {
             Tire::Fiala(t) => (t.radius, t.patch.width),
-            Tire::TMeasy(t, _) => (t.radius, t.width),
+            Tire::TMeasy(t, _) => (t.design.radius, t.design.width),
         };
         let patch = self
             .road
@@ -203,7 +203,7 @@ impl Wheel {
                 old.bristles,
                 dt,
             )?),
-            (Tire::TMeasy(tire, _), None) => Some(TMeasyState::unloaded(tire)),
+            (Tire::TMeasy(tire, _), None) => Some(TMeasyState::unloaded(&tire.design)),
         };
         Some((state, next))
     }
@@ -341,39 +341,46 @@ impl System {
         self.mount(spindle, spec, offset, tire.map(Tire::Fiala))
     }
 
-    /// Mount a load-estimated TMeasy tire with initially unstressed tread.
+    /// Mount an estimated or fully parameterized TMeasy tire with initially unstressed tread.
     /// The bristle integration interval equals the accepted system step.
     pub fn add_tmeasy_wheel(
         &mut self,
         spindle: usize,
         spec: WheelSpec,
         offset: f64,
-        tire: TMeasyTire,
+        tire: impl Into<TMeasyModel>,
     ) -> Option<usize> {
+        let tire = tire.into();
         if !spec.valid() || !offset.is_finite() || !tire.valid() {
             return None;
         }
-        self.mount(
-            spindle,
-            spec,
-            offset,
-            Some(Tire::TMeasy(tire, TMeasyState::unloaded(&tire))),
-        )
+        let state = TMeasyState::unloaded(&tire.design);
+        self.mount(spindle, spec, offset, Some(Tire::TMeasy(tire, state)))
     }
 
     /// Fit a bare rim, e.g. on a vehicle assembled from a manifest.
     /// Adding tire inertia to an already fitted wheel is rejected.
-    pub fn fit_tmeasy(&mut self, id: usize, tire: TMeasyTire) -> Option<()> {
+    pub fn fit_tmeasy(&mut self, id: usize, tire: impl Into<TMeasyModel>) -> Option<()> {
+        let tire = tire.into();
         let mut wheel = self.wheels.get(id)?.clone();
         if !tire.valid() || wheel.tire.is_some() {
             return None;
         }
-        wheel.tire = Some(Tire::TMeasy(tire, TMeasyState::unloaded(&tire)));
+        let design = tire.design;
+        wheel.tire = Some(Tire::TMeasy(tire, TMeasyState::unloaded(&design)));
         wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
         self.body_mut(wheel.spindle)?
-            .add_mass_properties(tire.mass, tire.inertia)?;
+            .add_mass_properties(design.mass, design.inertia)?;
         self.wheels[id] = wheel;
         Some(())
+    }
+
+    /// Tire parameters for a mounted TMeasy tire, independent of its rolling state.
+    pub fn tmeasy_model(&self, id: usize) -> Option<&TMeasyModel> {
+        match self.wheels.get(id)?.tire.as_ref()? {
+            Tire::TMeasy(tire, _) => Some(tire),
+            Tire::Fiala(_) => None,
+        }
     }
 
     /// Committed longitudinal and lateral tread deflections, in metres.
@@ -401,7 +408,9 @@ impl System {
         wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
         let (mass, inertia) = match &wheel.tire {
             Some(Tire::Fiala(t)) => (spec.mass + t.mass, spec.inertia + t.inertia),
-            Some(Tire::TMeasy(t, _)) => (spec.mass + t.mass, spec.inertia + t.inertia),
+            Some(Tire::TMeasy(t, _)) => {
+                (spec.mass + t.design.mass, spec.inertia + t.design.inertia)
+            }
             None => (spec.mass, spec.inertia),
         };
         self.body_mut(spindle)?.add_mass_properties(mass, inertia)?;
@@ -512,12 +521,12 @@ impl System {
         let (state, patch) = wheel.probe(self.bodies(), &self.wheel_terrain)?;
         let Some(hit) = patch else {
             return Some(TMeasyKinematics {
-                effective_radius: tire.radius,
+                effective_radius: tire.design.radius,
                 ..Default::default()
             });
         };
         let axes = contact_axes(state.orientation.rotate(Vec3::Y), hit, wheel.method);
-        tire.kinematics(&state, hit, axes, old.radius)
+        tire.design.kinematics(&state, hit, axes, old.radius)
     }
 
     /// Compare ChTire::CalculateKinematics with the mounted Fiala force law.

@@ -4,13 +4,15 @@
 //! [AdmmArchive], [ApgdArchive], [BbArchive], [ProjectedSweepArchive] and [LumpedArchive]
 //! store solver settings separately from simulation state. See also the HHT timestepper archive.
 //!
-//! Read initial angle or speed motor assemblies, including displaced
+//! Read initial angle, speed or torque motor assemblies, including displaced
 //! anchors and passive revolute mates in grounded rotor trees. The marker
 //! Z axes on each moving body must be parallel, but can be oblique to inertia axes.
 //! ChForce records can apply off-center forces and torques with independently
 //! modulated components, points and magnitudes in body or world axes.
 //! Nonstiff ChLinkRSDA springs can act in parallel with a motor or passive
 //! mate on the same axis. Each step must turn less than pi radians.
+//! Nonstiff ChLinkTSDA links apply built-in axial loads at body-local points.
+//! Their endpoints must remain distinct.
 //! Resume these assemblies from a completed step.
 //! Object identities and shared command functions survive export. A simulation
 //! is independent of the saved assembly. Use [SystemArchive::to_json] to
@@ -35,6 +37,7 @@ mod settings;
 mod simulation;
 mod spring;
 mod sweep;
+mod tsda;
 mod vi;
 
 use self::{
@@ -58,10 +61,11 @@ pub use lumped::{LumpedArchive, LumpedPsorArchive};
 pub use math_archive::{FrameArchive, FrameGroup, MathArchive, MathValue};
 pub use sequence::SequenceArchive;
 pub use settings::{SystemSettingsArchive, SystemSolver};
-pub use simulation::Simulation;
+pub use simulation::{Simulation, TorqueMotorState};
 pub use spring::SpringState;
 use std::collections::{BTreeMap, BTreeSet};
 pub use sweep::{ChronoPsorArchive, PJacobiArchive, ProjectedSweepArchive};
+pub use tsda::LinearSpringState;
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ID: u32 = i32::MAX as u32;
@@ -216,9 +220,15 @@ impl<'a> Metadata<'a> {
             variables.object("inertia")?,
             &["_version_N6chrono26ChMatrix_dense_version_tagE"],
         )?;
-        // Speed and angle motors share the base classes, but Chrono writes
+        // Rotation motors share the base classes, but Chrono writes
         // each concrete version at the first instance of that type.
-        for class in ["ChLinkMotorRotationSpeed", "ChLinkMotorRotationAngle"] {
+        for class in [
+            "ChLinkRSDA",
+            "ChLinkTSDA",
+            "ChLinkMotorRotationSpeed",
+            "ChLinkMotorRotationAngle",
+            "ChLinkMotorRotationTorque",
+        ] {
             if let Some(link) = links.iter().find(|o| o.string("_type") == Some(class)) {
                 require(link, &[&format!("_version_{class}")])?;
             }
@@ -230,11 +240,8 @@ impl<'a> Metadata<'a> {
                 "_version_N6chrono10ChLinkBaseE",
             ],
         )?;
-        let mate = links.iter().find(|o| !spring::is_spring(o))?;
+        let mate = links.iter().find(|o| !is_load_link(o))?;
         require(mate, &["_version_ChLinkMateGeneric", "_version_ChLinkMate"])?;
-        if let Some(o) = links.iter().find(|o| spring::is_spring(o)) {
-            require(o, &["_version_ChLinkRSDA"])?;
-        }
         let force = assembly
             .objects("bodies")?
             .iter()
@@ -284,6 +291,10 @@ impl<'a> Metadata<'a> {
 fn fields(o: &Object, allowed: &[&str]) -> bool {
     o.keys()
         .all(|k| k.starts_with("_version_") || allowed.contains(&k))
+}
+
+fn is_load_link(o: &Object) -> bool {
+    matches!(o.string("_type"), Some("ChLinkRSDA" | "ChLinkTSDA"))
 }
 
 fn check_item(o: &Object, time: f64) -> Option<()> {
@@ -369,6 +380,8 @@ pub enum MotorKind {
     Speed,
     /// Relative angle in radians, before adding the archived offset.
     Angle,
+    /// Applied torque on body 1 about marker 2's Z axis, in N m.
+    Torque,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -389,6 +402,7 @@ struct Link {
     function: Option<u32>,
     frame: Frame,
     angle: Option<AngleMotor>,
+    torque_drive: bool,
 }
 
 impl Link {
@@ -432,6 +446,7 @@ impl Link {
     ) -> Option<Self> {
         check_item(o, time)?;
         let hinge = o.string("_type")? == "ChLinkMateGeneric";
+        let torque_drive = o.string("_type")? == "ChLinkMotorRotationTorque";
         if !fields(
             o,
             &[
@@ -463,7 +478,7 @@ impl Link {
         ) || o.boolean("disabled")?
             || !o.boolean("valid")?
             || o.boolean("broken")?
-            || o.boolean("c_rz")? == hinge
+            || o.boolean("c_rz")? == (hinge || torque_drive)
             || !["c_x", "c_y", "c_z", "c_rx", "c_ry"]
                 .iter()
                 .all(|k| o.boolean(k) == Some(true))
@@ -496,10 +511,15 @@ impl Link {
                 local: [local_a, local_b],
                 function: None,
                 angle: None,
+                torque_drive: false,
             });
         }
         let angle = o.number("mrot")?;
-        let offset = o.number("rot_offset")?;
+        let offset = if torque_drive {
+            0.
+        } else {
+            o.number("rot_offset")?
+        };
         if !angle.is_finite() || (time == 0. && angle != 0.) || !offset.is_finite() {
             return None;
         }
@@ -508,6 +528,11 @@ impl Link {
                 if (offset != 0. && offset != angle) || !o.boolean("avoid_angle_drift")? {
                     return None;
                 }
+                None
+            }
+            "ChLinkMotorRotationTorque"
+                if !o.contains("rot_offset") && !o.contains("avoid_angle_drift") =>
+            {
                 None
             }
             // Angle motors store a command offset, never a drift correction.
@@ -534,6 +559,7 @@ impl Link {
             local: [local_a, local_b],
             function: Some(functions.read(o.object("m_func")?)?),
             angle: angle_motor,
+            torque_drive,
         })
     }
 }
@@ -603,7 +629,10 @@ impl SystemArchive {
                 s.solver.tolerance == 0.
                     && s.solver.max_iterations.checked_mul(count)? <= 100_000
                     && model.links.iter().all(|m| {
-                        m.function.is_some() && m.angle.is_none() && !Link::displaced(&m.local)
+                        m.function.is_some()
+                            && m.angle.is_none()
+                            && !m.torque_drive
+                            && !Link::displaced(&m.local)
                     })
             }
             SystemSolver::Admm(s) => {
@@ -634,10 +663,7 @@ impl SystemArchive {
         let assembly = sys.object("assembly")?;
         let records = assembly.objects("bodies")?;
         let link_records = assembly.objects("links")?;
-        let links: Vec<_> = link_records
-            .iter()
-            .filter(|o| !spring::is_spring(o))
-            .collect();
+        let links: Vec<_> = link_records.iter().filter(|o| !is_load_link(o)).collect();
         if records.len() < 2 || links.is_empty() || links.len() >= records.len() {
             return None;
         }
@@ -668,6 +694,18 @@ impl SystemArchive {
             .map(|o| Link::read(o, &indices, &bodies, &mut functions, time))
             .collect::<Option<Vec<_>>>()?;
         loads.springs = spring::Spring::read_all(link_records, &indices, &links, &bodies, time)?;
+        loads.linear_springs = link_records
+            .iter()
+            .filter(|o| o.string("_type") == Some("ChLinkTSDA"))
+            .map(|o| tsda::LinearSpring::read(o, &indices, &bodies, time))
+            .collect::<Option<_>>()?;
+        // Torque getters evaluate the current command even before a step.
+        let torque_ids: Vec<_> = links
+            .iter()
+            .filter(|m| m.torque_drive)
+            .filter_map(|m| m.function)
+            .collect();
+        functions.commands(&torque_ids, time)?;
         // Each free body has one fixed spin direction. Different trees
         // may share a fixed support without sharing an axis.
         let mut axes: Vec<Option<Vec3>> = vec![None; bodies.len()];
@@ -699,12 +737,8 @@ impl SystemArchive {
                 .object_mut("sys")?
                 .object_mut("assembly")?
                 .objects_mut("links")?;
-            for (link, motor) in records
-                .iter_mut()
-                .filter(|o| !spring::is_spring(o))
-                .zip(&links)
-            {
-                if motor.function.is_some() && motor.angle.is_none() {
+            for (link, motor) in records.iter_mut().filter(|o| !is_load_link(o)).zip(&links) {
+                if motor.function.is_some() && motor.angle.is_none() && !motor.torque_drive {
                     link.set_number("rot_offset", link.number("mrot")?)?;
                 }
             }
@@ -744,18 +778,14 @@ impl SystemArchive {
     }
     /// Return the command type in motor order, skipping passive mates.
     pub fn motor_kind(&self, index: usize) -> Option<MotorKind> {
-        Some(
-            if self
-                .links
-                .get(*self.motor_slots.get(index)?)?
-                .angle
-                .is_some()
-            {
-                MotorKind::Angle
-            } else {
-                MotorKind::Speed
-            },
-        )
+        let link = self.links.get(*self.motor_slots.get(index)?)?;
+        Some(if link.angle.is_some() {
+            MotorKind::Angle
+        } else if link.torque_drive {
+            MotorKind::Torque
+        } else {
+            MotorKind::Speed
+        })
     }
     /// Motor ID, first body ID, second body ID and command function ID.
     pub fn motor_ids(&self, index: usize) -> Option<[u32; 4]> {
@@ -780,6 +810,21 @@ impl SystemArchive {
     /// Spring link ID followed by its two body IDs, in attachment order.
     pub fn spring_ids(&self, index: usize) -> Option<[u32; 3]> {
         let spring = self.loads.springs.get(index)?;
+        Some([
+            spring.id,
+            self.ids[spring.ends[0]],
+            self.ids[spring.ends[1]],
+        ])
+    }
+
+    /// Number of nonstiff translational spring-damper-actuators in link order.
+    pub fn linear_spring_count(&self) -> usize {
+        self.loads.linear_springs.len()
+    }
+
+    /// ChLinkTSDA ID followed by its two body IDs, in attachment order.
+    pub fn linear_spring_ids(&self, index: usize) -> Option<[u32; 3]> {
+        let spring = self.loads.linear_springs.get(index)?;
         Some([
             spring.id,
             self.ids[spring.ends[0]],
@@ -954,7 +999,7 @@ fn checkpoint(
     dt: f64,
     steps: u32,
     angles: &[f64],
-    loads: (&[force::Applied], &[spring::Spring]),
+    loads: (&[force::Applied], &force::Loads),
 ) -> Option<String> {
     let mut document = source.clone();
     let sys = document.object_mut("sys")?;
@@ -986,10 +1031,13 @@ fn checkpoint(
         return None;
     }
     let mut angles = angles.iter();
-    let mut springs = loads.1.iter();
+    let mut springs = loads.1.springs.iter();
+    let mut linear_springs = loads.1.linear_springs.iter();
     for link in links.iter_mut() {
         if spring::is_spring(link) {
             springs.next()?.save(link)?;
+        } else if link.string("_type") == Some("ChLinkTSDA") {
+            linear_springs.next()?.save(link, bodies)?;
         }
         if !link.contains("m_func") {
             link.set_number("ChTime", time)?;

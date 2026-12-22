@@ -1030,7 +1030,7 @@ pub(crate) fn project(
 }
 
 mod checkpoint;
-mod contact;
+pub(crate) mod contact;
 #[cfg(test)]
 mod distance_tests;
 mod prismatic;

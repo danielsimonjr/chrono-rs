@@ -101,6 +101,37 @@ impl Valve {
         Ok(rate)
     }
 
+    // In the finite-difference Jacobian for an absolute-state solve the
+    // laminar limit must be evaluated before multiplying by the drop.
+    pub(crate) fn linearized_flows(
+        &self,
+        spool: f64,
+        pressure: [f64; 2],
+        pump: f64,
+        tank: f64,
+    ) -> Result<[f64; 2], String> {
+        let mut q = self.flows(spool, pressure, pump, tank)?;
+        if spool.abs() >= self.dead_zone {
+            let [a, b] = pressure;
+            let drops = if spool >= 0. {
+                [pump - a, b - tank]
+            } else {
+                [a - tank, pump - b]
+            };
+            let limit = (self.nominal_flow / self.nominal_drop.sqrt()) * spool * self.limit.sqrt();
+            for (i, drop) in drops.into_iter().enumerate() {
+                if drop.abs() < self.limit {
+                    q[i] = if i == 1 && spool >= 0. {
+                        (drop / self.limit) * limit
+                    } else {
+                        limit * drop / self.limit
+                    };
+                }
+            }
+        }
+        Ok(q)
+    }
+
     /// Flows in m³/s, positive into the piston chamber and out of the rod
     /// chamber, respectively. All pressures are in Pa. Either path can reverse
     /// if its pressure difference changes sign.
@@ -133,6 +164,18 @@ impl Valve {
 }
 
 impl Throttle {
+    // Keep ChHydraulicThrottleValve's linear branch operation order for
+    // the absolute-state finite-difference Jacobian.
+    pub(crate) fn linearized_flow(&self, p1: f64, p2: f64) -> Result<f64, String> {
+        let flow = self.flow(p1, p2)?;
+        if (p1 - p2).abs() > self.limit {
+            return Ok(flow);
+        }
+        let area = PI * self.diameter * self.diameter / 4.;
+        let limit = self.discharge * area * (2. / self.density).sqrt() * self.limit.sqrt();
+        Ok(limit * (p1 - p2) / self.limit)
+    }
+
     /// Volume flow (m³/s) from port 1 to port 2 for pressures in Pa.
     pub fn flow(&self, p1: f64, p2: f64) -> Result<f64, String> {
         if ![self.diameter, self.density, self.limit, self.discharge]

@@ -5,11 +5,13 @@ use crate::math::{Frame, Vec3};
 use std::f64::consts::PI;
 
 mod box_detector;
+pub mod bullet_queries;
 mod capsule;
 mod capsule_box;
 mod capsule_pair;
 mod convex;
 mod cylinder;
+mod hull;
 mod intersection;
 mod manifold;
 
@@ -155,6 +157,9 @@ impl ChildHistory {
 }
 mod mesh;
 mod pair;
+mod primitive_ray;
+pub(crate) mod ray;
+pub use primitive_ray::{primitive_ray, PrimitiveHit, RayPrimitive};
 mod scalar;
 mod separated;
 mod simplex;

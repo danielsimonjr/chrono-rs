@@ -1,5 +1,8 @@
 //! ChStaticNonLinearAnalysisIncremental with user-defined nodal loads.
-use super::{AnalysisError, Error, LinearError, Mesh, StaticAnalysis, StaticTolerance, Vec3};
+use super::{
+    equilibrium::Finish, AnalysisError, Error, LinearError, Mesh, StaticAnalysis, StaticTolerance,
+    Vec3,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IncrementalSettings {
@@ -184,12 +187,6 @@ impl IncrementalRun {
         *mesh = self.trial;
         Ok(self.report)
     }
-}
-
-pub(super) enum Finish<'a, 'b> {
-    Strict,
-    Retain,
-    Increment(&'a mut LineSearch<'b>),
 }
 
 pub(super) struct LineSearch<'a> {

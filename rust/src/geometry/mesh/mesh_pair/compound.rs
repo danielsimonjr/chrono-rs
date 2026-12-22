@@ -66,6 +66,33 @@ fn build(mesh: &CollisionMesh, ma: [f32; 2], remaining: &mut usize) -> Option<Ve
     Some(tree)
 }
 
+impl CollisionMesh {
+    // cbtDbvt::rayTest visits child 1 first. The first hit at a tied
+    // scalar fraction determines the normal at a crease or a vertex.
+    pub(in crate::geometry) fn ray_faces(
+        &self,
+        margins: [f32; 2],
+        intersects: impl Fn(Aabb) -> bool,
+    ) -> Option<Vec<usize>> {
+        if self.faces().len() == 1 {
+            return Some(vec![0]);
+        }
+        let mut remaining = 1 << 24;
+        let tree = build(self, margins, &mut remaining)?;
+        let mut stack = vec![0];
+        let mut faces = Vec::new();
+        while let Some(i) = stack.pop() {
+            if intersects(tree[i].bounds) {
+                match tree[i].kind {
+                    Kind::Branch(left) => stack.extend([left, left + 1]),
+                    Kind::Face(id) => faces.push(id),
+                }
+            }
+        }
+        Some(faces)
+    }
+}
+
 // Each deformable face is a separate Bullet proxy. collideTV visits
 // child 1 first. Inserting a leaf splits an existing leaf without changing
 // the relative traversal order of any previously inserted faces.

@@ -32,6 +32,7 @@ fn resume(text: &str, step: i32, case: usize, initial: &str) -> Simulation {
         match model.motor_kind(i).unwrap() {
             MotorKind::Speed => assert_eq!(saved_offsets[i], angles[i]),
             MotorKind::Angle => assert_eq!(saved_offsets[i], offsets[i]),
+            MotorKind::Torque => unreachable!("these fixtures prescribe angle or speed"),
         }
         if case == 3 || (case == 1 && model.motor_kind(i) == Some(MotorKind::Speed)) {
             assert!(angles[i] < -std::f64::consts::TAU);

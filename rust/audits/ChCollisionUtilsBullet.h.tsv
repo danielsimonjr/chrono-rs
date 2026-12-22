@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi cbtVector3CH	33	rust/src/geometry/scalar.rs V	createBulletQueries	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Internal single-precision values.
+cbtVector3CH(p)	35	rust/src/geometry/scalar.rs V::narrow	createBulletQueries implicit	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Per-coordinate narrow on entry.
+ProjectPointOnLine	42	rust/src/geometry/bullet_queries.rs project_line	projectLine	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Infinite line with unit direction.
+DistancePointToLine	48	rust/src/geometry/bullet_queries.rs project_line	projectLine distance	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Norm after projection.
+SnapPointToBox	65	rust/src/geometry/bullet_queries.rs point_box	pointBox point and mask	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Tests all eight snap masks.
+PointInsideBox	70	rust/src/geometry/bullet_queries.rs point_box	pointBox inside	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Inclusive boundaries.
+FindClosestBoxFace	77	rust/src/geometry/bullet_queries.rs point_box	pointBox face	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Tests all six signed faces and ties.
+IntersectSegmentBox	84	rust/src/geometry/bullet_queries.rs segment_box	segmentBox	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Reuses capsule slab test, signed interval.
+IntersectLinePlane	97	rust/src/geometry/bullet_queries.rs line_plane	linePlane	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Strict parallelism tolerance.
+IntersectSegmentCylinder	113	rust/src/geometry/bullet_queries.rs segment_cylinder	segmentCylinder	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Axis-aligned, tangency, cap clipping and oblique inputs.
+class ChApi ChConvexHullLibraryWrapper	126	rust/src/geometry/hull.rs HullPoints	bulletConvexHull	rust/tests/mesh_bullet_hull.rs + rust/tests/mesh_bullet_hull.mjs — Opt-in single precision approximation with a closed surface.
+ComputeHull(points,trimesh)	131	rust/src/geometry/hull.rs HullPoints::bullet_mesh and bullet_solid	bulletConvexHull	rust/tests/mesh_bullet_hull.rs + rust/tests/mesh_bullet_hull.mjs — 46 original C++ triangle lists and two ChBodyEasy constructors. Returns a new mesh.

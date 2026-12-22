@@ -1,5 +1,5 @@
 //! ChLinkMateGeneric and ChLinkMotorRotation rows for displaced markers and archived solvers.
-//! Motors contribute six rows and passive revolute mates contribute five.
+//! Speed and angle motors contribute six rows. Torque drives and hinges use five.
 //! A moving carrier contributes to every incident link, so its reaction
 //! changes the velocity seen by the next link.
 
@@ -17,6 +17,7 @@ pub(super) struct Anchor {
     reactions: [f64; 6],
     pub(super) phase: f64,
     pub reaction: Wrench,
+    pub applied_torque: Option<f64>,
 }
 
 pub(super) struct Command {
@@ -90,6 +91,7 @@ impl Anchor {
             reactions: [0.; 6],
             phase: 0.,
             reaction: Wrench::default(),
+            applied_torque: None,
         }
     }
 
@@ -97,8 +99,29 @@ impl Anchor {
         self.link.function.is_some()
     }
 
+    pub fn torque_function(&self) -> Option<u32> {
+        self.link.function.filter(|_| self.link.torque_drive)
+    }
+
+    // ChLinkMotorRotationTorque::IntLoadResidual_F applies a pure couple
+    // along marker 2's world Z. The opposite loads are in local body axes.
+    pub fn apply_torque(&self, bodies: &[Body], loads: &mut [Wrench]) -> Option<()> {
+        if let Some(value) = self.applied_torque {
+            let m = &self.link;
+            let a = &bodies[m.first];
+            let b = &bodies[m.second];
+            let torque = (b.orientation * m.local[1].rotation).rotate(Vec3::Z) * value;
+            loads[m.first].torque += a.orientation.conjugate().rotate(torque);
+            loads[m.second].torque -= b.orientation.conjugate().rotate(torque);
+            if !loads[m.first].torque.is_finite() || !loads[m.second].torque.is_finite() {
+                return None;
+            }
+        }
+        Some(())
+    }
+
     fn width(&self) -> usize {
-        if self.driven() {
+        if self.driven() && !self.link.torque_drive {
             6
         } else {
             5
@@ -117,7 +140,14 @@ impl Anchor {
         targets: &mut impl Iterator<Item = (f64, f64)>,
         dt: f64,
     ) -> Option<Command> {
-        let command = if let Some(angle) = self.link.angle {
+        let command = if self.link.torque_drive {
+            // No shadow rotation and no prescribed angular velocity.
+            Command {
+                incoming: 0.,
+                outgoing: 0.,
+                rate: 0.,
+            }
+        } else if let Some(angle) = self.link.angle {
             let (rate, end) = targets.next()?;
             Command {
                 incoming: value + angle.offset,
@@ -219,7 +249,7 @@ impl Anchor {
         dt: f64,
     ) -> Option<()> {
         let (a, b, q) = self.markers(bodies, command.incoming);
-        if self.driven() && q.w.abs() <= 1e-12 {
+        if self.width() == 6 && q.w.abs() <= 1e-12 {
             return None;
         }
         let [first, second] = [self.link.first, self.link.second];
@@ -363,7 +393,21 @@ impl Anchor {
         let force = linear / dt;
         let torque = (gap.cross(linear) + project(q, couple)) / dt;
         self.reaction = Wrench { force, torque };
-        self.phase = command.outgoing;
+        if self.link.torque_drive {
+            // Track the nearest turn of the unconstrained relative angle.
+            let delta = self.relative_speed(bodies) * dt;
+            if delta.abs() >= std::f64::consts::PI {
+                return None;
+            }
+            self.phase += delta;
+            let residual = q * Quat::from_axis_angle(Vec3::Z, -self.phase);
+            self.phase += 2. * residual.z.atan2(residual.w);
+            if !self.phase.is_finite() {
+                return None;
+            }
+        } else {
+            self.phase = command.outgoing;
+        }
         (force.is_finite() && torque.is_finite()).then_some(())
     }
 }

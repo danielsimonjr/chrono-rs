@@ -71,6 +71,7 @@ pub extern "C" fn chrono_archive_motor_kind(index: usize) -> i32 {
     match LOADED.with_borrow(|slot| slot.as_ref()?.archive.motor_kind(index)) {
         Some(MotorKind::Speed) => 0,
         Some(MotorKind::Angle) => 1,
+        Some(MotorKind::Torque) => 2,
         None => -1,
     }
 }
@@ -195,6 +196,57 @@ fn attachments(
                 data.push(n as f64);
                 for i in 0..n {
                     data.extend(ids(archive, i)?.map(f64::from));
+                }
+                Some(data.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_torque_motor_state(i: usize) -> usize {
+    LOADED
+        .with_borrow_mut(|slot| {
+            let state = slot.as_mut()?.simulation()?.torque_motor_state(i)?;
+            let f = state.reaction.force;
+            let t = state.reaction.torque;
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                data.extend([
+                    state.angle,
+                    state.speed,
+                    state.torque,
+                    f.x,
+                    f.y,
+                    f.z,
+                    t.x,
+                    t.y,
+                    t.z,
+                ]);
+                Some(data.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_linear_springs() -> usize {
+    attachments(
+        SystemArchive::linear_spring_count,
+        SystemArchive::linear_spring_ids,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_linear_spring_state(i: usize) -> usize {
+    LOADED
+        .with_borrow_mut(|slot| {
+            let state = slot.as_mut()?.simulation()?.linear_spring_state(i)?;
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                data.extend([state.length, state.deformation, state.speed, state.force]);
+                for p in state.points {
+                    data.extend([p.x, p.y, p.z]);
                 }
                 Some(data.len())
             })

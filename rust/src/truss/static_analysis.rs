@@ -110,7 +110,7 @@ impl Mesh {
         }
         let (iterations, converged, reactions) = self.run_equilibrium(
             analysis,
-            super::incremental::Finish::Retain,
+            super::equilibrium::Finish::Retain,
             links,
             &[],
             &[],

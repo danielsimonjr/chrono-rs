@@ -8,14 +8,17 @@ const source = await WebAssembly.compile(await readFile(
 const read = file => readFile(new URL(file, import.meta.url), "utf8");
 const dt = 1 / 128;
 const zero = { force: [0, 0, 0], torque: [0, 0, 0] };
+const torqueIndex = id => Number(id === 1);
+const reaction = (sim, name, id) => name === "torque"
+    ? sim.torqueMotorState(torqueIndex(id)).reaction : sim.hingeReaction(0);
 function advance(live, id, restart, step, rows, name) {
     const row = rows[12 * id + (restart ? step + 3 : step - 1)];
     const { time, bodies, torques } = live.step(dt);
-    const { force, torque } = live.hingeReaction(0);
-    assert.equal(torques.length, id ? 1 : 0);
+    const { force, torque } = reaction(live, name, id);
+    assert.equal(torques.length, Number(id !== 0) + Number(name === "torque"));
     const actual = [id, restart, step, time];
     for (const b of bodies.slice(-2)) actual.push(...b.position, ...b.rotation, ...b.velocity, ...b.angularVelocity);
-    actual.push(torques[0] ?? 0, ...force, ...torque);
+    actual.push(id ? torques[Number(name === "torque" && id === 2)] : 0, ...force, ...torque);
     if (name !== "hinge") {
         // Compare the actual serialized body-axis gyro against C++ omega × I omega.
         const saved = JSON.parse(live.checkpointJson()).sys.assembly.bodies;
@@ -23,20 +26,30 @@ function advance(live, id, restart, step, rows, name) {
     }
     assert.deepEqual(live.appliedLoad(0), zero);
     assert.throws(() => live.appliedLoad(bodies.length));
-    if (name === "loads" || name === "spring") {
+    if (["loads", "spring", "torque", "tsda"].includes(name)) {
         const applied = live.appliedLoad(bodies.length - 1);
         actual.push(...applied.force, ...applied.torque);
     }
-    if (name === "spring") {
+    if (["spring", "torque", "tsda"].includes(name)) {
         const { angle, deformation, speed, torque } = live.springState(0);
         actual.push(angle, deformation, speed, torque);
     }
-    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49, spring: 53}[name]);
+    if (name === "torque") {
+        const index = torqueIndex(id);
+        const motor = live.torqueMotorState(index);
+        assert.equal(torques[index], motor.torque);
+        actual.push(motor.torque, motor.angle, motor.speed);
+    }
+    if (name === "tsda") {
+        const { length, deformation, speed, force, points } = live.linearSpringState(0);
+        actual.push(length, deformation, speed, force, ...points[0], ...points[1]);
+    }
+    assert.equal(row.length, {hinge: 37, tilted: 43, loads: 49, spring: 53, torque: 56, tsda: 63}[name]);
     assert.equal(actual.length, row.length);
     actual.forEach((x, i) => assert.ok(Math.abs(x - row[i]) < 1e-10,
         `case ${id}, restart ${restart}, step ${step}, field ${i}: ${x} vs ${row[i]}`));
 }
-for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"], ["loads", "archive-loads.csv"], ["spring", "archive-spring.csv"]]) {
+for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-tilted.csv"], ["loads", "archive-loads.csv"], ["spring", "archive-spring.csv"], ["torque", "archive-torque.csv"], ["tsda", "archive-tsda.csv"]]) {
     const rows = (await read(file)).trim().split("\n").map(row => row.split(",").map(Number));
     assert.equal(rows.length, 36);
     for (let id = 0; id < 3; ++id) {
@@ -45,9 +58,16 @@ for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-
         const raw = JSON.parse(text).sys.assembly.links;
         const mate = raw.find(link => link._type === "ChLinkMateGeneric");
         const live = await loadSystemArchive(source, text);
-        assert.deepEqual(live.hinges, [{
+        assert.deepEqual(live.hinges, name === "torque" ? [] : [{
             id: mate._object_ID, first: mate.m_body1._reference_ID, second: mate.m_body2._reference_ID,
         }]);
+        const axial = raw.filter(link => link._type === "ChLinkTSDA");
+        assert.deepEqual(live.linearSprings, axial.map(s => ({
+            id: s._object_ID, first: s.m_body1._reference_ID, second: s.m_body2._reference_ID,
+        })));
+        assert.throws(() => live.linearSpringState(-1));
+        assert.throws(() => live.linearSpringState(axial.length));
+        if (name === "tsda") assert.equal(live.linearSpringState(0).force > 0, id !== 2);
         const springs = raw.filter(link => link._type === "ChLinkRSDA");
         assert.deepEqual(live.springs, springs.map(s => ({
             id: s._object_ID, first: s.m_body1._reference_ID, second: s.m_body2._reference_ID,
@@ -57,32 +77,41 @@ for (const [name, file] of [["hinge", "archive-hinge.csv"], ["tilted", "archive-
         if (name === "spring" && id === 2) {
             assert.ok(Math.abs(live.springState(0).angle + 2 * Math.PI) < 1e-13);
         }
-        assert.equal(live.motors.length, id ? 1 : 0);
+        const motors = raw.filter(link => link.m_func);
+        assert.deepEqual(live.motors.map(m => m.id), motors.map(m => m._object_ID));
         if (id) {
-            assert.equal(live.motorKind(0), "speed");
-            assert.equal(live.motors[0].id, raw.find(link => link.m_func)._object_ID);
+            const speed = Number(name === "torque" && id === 2);
+            assert.equal(live.motorKind(speed), "speed");
+            assert.throws(() => live.torqueMotorState(speed));
+        }
+        if (name === "torque") {
+            assert.equal(live.motorKind(torqueIndex(id)), "torque");
+            assert.equal(live.torqueMotorState(torqueIndex(id)).torque, 1.5);
+            assert.throws(() => live.hingeReaction(0));
         }
         assert.throws(() => live.hingeReaction(-1));
         assert.throws(() => live.hingeReaction(1));
-        assert.deepEqual(live.hingeReaction(0), zero);
+        assert.deepEqual(reaction(live, name, id), zero);
         for (let step = 1; step <= 8; ++step) {
             advance(live, id, 0, step, rows, name);
             if (step !== 4) continue;
             const saved = live.checkpointJson();
             if (process.argv[3]) await writeFile(join(process.argv[3], file), saved);
-            const expected = live.hingeReaction(0);
+            const expected = reaction(live, name, id);
             assert.throws(() => live.step(-dt));
-            assert.deepEqual(live.hingeReaction(0), expected);
+            assert.deepEqual(reaction(live, name, id), expected);
             assert.equal(live.checkpointJson(), saved);
             for (const checkpoint of [await read(file), saved]) {
                 await assert.rejects(loadSystemArchive(source, checkpoint));
                 const restored = await loadSystemCheckpoint(source, checkpoint);
                 assert.deepEqual(restored.hinges, live.hinges);
+                if (name === "torque") assert.equal(restored.torqueMotorState(torqueIndex(id)).torque, -0.5);
                 assert.deepEqual(restored.springs, live.springs);
-                assert.deepEqual(restored.hingeReaction(0), zero);
+                assert.deepEqual(restored.linearSprings, live.linearSprings);
+                assert.deepEqual(reaction(restored, name, id), zero);
                 for (let k = 5; k <= 8; ++k) advance(restored, id, 1, k, rows, name);
                 restored.reset();
-                assert.deepEqual(restored.hingeReaction(0), zero);
+                assert.deepEqual(reaction(restored, name, id), zero);
                 advance(restored, id, 1, 5, rows, name);
             }
         }
@@ -196,4 +225,53 @@ for (const change of [
     const obj = JSON.parse(await read("archive-spring-resume-1.json"));
     change(obj.sys.assembly.links.find(link => link._type === "ChLinkRSDA"));
     await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(obj)));
+}
+
+for (const edit of [{ c_rz: true }, { c_y: false }, { avoid_angle_drift: false },
+    { rot_offset: 0 }, { mrot: 0.2 }]) {
+    const doc = JSON.parse(await read("archive-torque-resume-2.json"));
+    Object.assign(doc.sys.assembly.links[0], edit);
+    await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(doc)));
+}
+// The outgoing command can fail despite a valid incoming residual.
+{
+    const obj = JSON.parse(await read("archive-torque-0.json"));
+    const drive = obj.sys.assembly.links.find(link => link._type === "ChLinkMotorRotationTorque");
+    drive.m_func.m_ang_coeff = 1e308;
+    const live = await loadSystemArchive(source, JSON.stringify(obj));
+    const before = live.torqueMotorState(0);
+    assert.throws(() => live.step(2));
+    assert.deepEqual(live.torqueMotorState(0), before);
+    assert.throws(() => live.checkpointJson());
+}
+
+for (const change of [
+    s => s.m_stiff = true,
+    s => s.m_body2 = s.m_body1,
+    s => s.m_aloc1.z += 0.5,
+    s => s.m_length_dt += 0.25,
+    s => s.m_length += 0.25,
+    s => s.m_rest_length = -1,
+]) {
+    const obj = JSON.parse(await read("archive-tsda-resume-1.json"));
+    change(obj.sys.assembly.links.find(link => link._type === "ChLinkTSDA"));
+    await assert.rejects(loadSystemCheckpoint(source, JSON.stringify(obj)));
+}
+
+// The first load is finite. Only the outgoing damping term overflows.
+{
+    const obj = JSON.parse(await read("archive-tsda-0.json"));
+    const spring = obj.sys.assembly.links[0];
+    spring.m_f = 32000;
+    const reference = await loadSystemArchive(source, JSON.stringify(obj));
+    reference.step(dt);
+    assert.ok(reference.linearSpringState(0).speed > 2);
+    spring.m_r = 1.79e308;
+    const live = await loadSystemArchive(source, JSON.stringify(obj));
+    const initial = live.linearSpringState(0);
+    assert.equal(initial.speed, 0);
+    assert.throws(() => live.step(dt));
+    assert.deepEqual(live.linearSpringState(0), initial);
+    assert.deepEqual(live.hingeReaction(0), zero);
+    assert.throws(() => live.checkpointJson());
 }
