@@ -1294,6 +1294,13 @@ impl System {
         self.springs.len()
     }
 
+    /// Anchors, rest length and linear coefficients of a translational spring,
+    /// by insertion order. A spring with a force law keeps the geometry here
+    /// and the coefficients of its linear fallback.
+    pub fn spring(&self, id: usize) -> Option<&Spring> {
+        self.springs.get(id).map(|link| &link.geometry)
+    }
+
     /// Sample a translational spring by zero-based insertion order without applying loads.
     /// Fixed anchors are stationary. Coincident anchors have no defined axis,
     /// so their speed and force are zero. Unknown IDs or invalid states return None.

@@ -1,0 +1,199 @@
+// Replay the chrono_vehicle suspension tables of axle-assembly.sh through WebAssembly.
+// The native test (axle_replay.rs) also checks joints, spring anchors and inertia; the browser API reports body states
+// and spring states only, so this file compares those and the spindle motion over the four load phases.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createShaftCoupledSystem } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const [ASSEMBLY, POSITION, VELOCITY, FORCE, DT] = [1e-9, 1e-6, 1e-3, 0.1, 1e-3];
+const LOADS = [0, 2000, -1000, 3500];
+
+const families = {
+    rigid: ["generic/suspension/RigidSuspension.json", "generic/suspension/RigidPinnedAxle.json",
+        "articulated_chassis/ACV_RigidSuspension.json", "gator/json/Gator_RigidSuspensionRear.json"],
+    leaf: ["citybus/suspension/CityBus_LeafspringAxle.json", "uaz/suspension/UAZBUS_RearLeafspringAxle.json",
+        "ultra_tow/UT_LeafspringAxle.json", "utv_trailer/UTV_LeafspringAxle.json",
+        "citybus/suspension/CityBus_ToeLeafspringAxle.json", "mtv/suspension/FMTV_ToeBarLeafSpringAxle.json",
+        "uaz/suspension/UAZ469_FrontLeafspringAxle.json", "uaz/suspension/UAZBUS_FrontLeafspringAxle.json"],
+    sae: ["uaz/suspension/UAZBUS_RearSAELeafspringAxle.json", "uaz/suspension/UAZBUS_FrontSAELeafspringAxle.json"],
+    guided: ["generic/suspension/DeDionAxle.json", "generic/suspension/ToeBarDeDionAxle.json",
+        "duro/suspension/duro_dedion_axle.json", "duro/suspension/duro_toebar_dedion.json",
+        "uaz/suspension/UAZBUS_RearPushPipeAxle.json", "uaz/suspension/UAZBUS_FrontPushPipeAxle.json",
+        "gclass/suspension/G500_RearAxle.json", "gclass/suspension/G500_FrontAxle.json"],
+    truck: ["MAN/suspension/MAN_5t_RearSolidThreeLinkAxle.json", "MAN/suspension/MAN_7t_RearSolidThreeLinkAxle.json",
+        "truck/json/truck_RearSolidThreeLinkAxle.json", "MAN/suspension/MAN_10t_Front1SolidThreeLinkAxle.json",
+        "MAN/suspension/MAN_10t_Front2SolidThreeLinkAxle.json", "MAN/suspension/MAN_5t_FrontSolidThreeLinkAxle.json",
+        "truck/json/truck_FrontSolidThreeLinkAxle.json"],
+    solid: ["generic/suspension/SolidAxle.json"],
+    generic: ["generic/suspension/HendricksonPRIMAXX.json"],
+    double: ["generic/suspension/DoubleWishbone.json", "generic/suspension/DoubleWishboneCurve.json",
+        "hmmwv/suspension/HMMWV_DoubleWishboneFront.json", "hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json",
+        "hmmwv/suspension/HMMWV_DoubleWishboneRear.json", "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json",
+        "hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json"],
+    strut: ["generic/suspension/MacPhersonStrut.json"],
+};
+const tables = {
+    rigid: "axle-rigid.csv", leaf: "axle-leaf.csv", sae: "axle-sae.csv", guided: "axle-guided.csv", truck: "axle-truck.csv",
+    solid: "axle-solid.csv", generic: "axle-generic.csv", double: "axle-double.csv", strut: "axle-strut.csv",
+};
+// Data files that Chrono solves and the Rust joint solver rejects (see axle_replay.rs).
+const unsolved = ["hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json", "VW_microbus/json/van_SemiTrailingArm.json"];
+
+const methods = {
+    RigidSuspension: "addRigidAxle", RigidPinnedAxle: "addRigidAxle",
+    LeafspringAxle: "addLeafspringAxle", ToeBarLeafspringAxle: "addLeafspringAxle",
+    SAELeafspringAxle: "addSaeAxle", SAEToeBarLeafspringAxle: "addSaeAxle",
+    DeDionAxle: "addGuidedAxle", ToeBarDeDionAxle: "addGuidedAxle", PushPipeAxle: "addGuidedAxle",
+    ToeBarPushPipeAxle: "addGuidedAxle", RigidPanhardAxle: "addGuidedAxle", ToeBarRigidPanhardAxle: "addGuidedAxle",
+    SolidThreeLinkAxle: "addTruckAxle", SolidBellcrankThreeLinkAxle: "addTruckAxle", SolidAxle: "addSolidAxle",
+    GenericWheeledSuspension: "addGenericAxle", HendricksonPRIMAXX: "addGenericAxle",
+    DoubleWishbone: "addDoubleWishbone", DoubleWishboneReduced: "addReducedAxle", SingleWishbone: "addSingleWishbone",
+    MacPhersonStrut: "addMacPhersonStrut", MultiLink: "addMultiLink", ThreeLinkIRS: "addThreeLinkIRS",
+    SemiTrailingArm: "addSemiTrailingArm",
+};
+
+const qmul = (a, b) => [
+    a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+    a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
+const qaxis = (axis, angle) => [Math.cos(angle / 2), ...axis.map(v => v * Math.sin(angle / 2))];
+const qconj = q => [q[0], -q[1], -q[2], -q[3]];
+const qrot = (q, v) => qmul(qmul(q, [0, ...v]), qconj(q)).slice(1);
+const rotationError = (a, b) => {
+    const d = qmul(a, qconj(b));
+    return 2 * Math.hypot(d[1], d[2], d[3]);
+};
+const position = [0.7, -0.4, 0.3];
+const orientation = qmul(qmul(qaxis([0, 0, 1], 0.4), qaxis([0, 1, 0], -0.05)), qaxis([1, 0, 0], 0.05));
+
+const worst = {};
+let context = "";
+function check(name, error, tolerance) {
+    assert.ok(error <= tolerance, `${context}: ${name}: error ${error} above ${tolerance}`);
+    worst[name] = Math.max(worst[name] ?? 0, error);
+}
+
+async function stand(file) {
+    const json = await readFile(new URL("../../data/vehicle/" + file, import.meta.url), "utf8");
+    const template = json.match(/"Template"\s*:\s*"([^"]+)"/)[1];
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const { world } = system;
+    world.setJointSolver("bb");
+    const chassis = world.addBody({ mass: 2000, position, fixed: true });
+    world.setOrientation(chassis, orientation);
+    const axle = system[methods[template]](chassis, json, [1.3, 0, 0.05], [4, -6]);
+    return { system, world, axle };
+}
+
+// Bodies and spring-dampers are listed until the handle is out of range.
+function count(read) {
+    let n = 0;
+    for (;;) {
+        try { read(n); } catch (error) { assert.ok(error instanceof RangeError); return n; }
+        n++;
+    }
+}
+const bodyStates = world => Array.from({ length: count(i => world.state(i)) }, (_, i) => world.state(i));
+const springs = world => Array.from({ length: count(i => world.springState(i)) }, (_, i) => {
+    const s = world.springState(i);
+    return [s.length, s.velocity, s.force];
+}).sort((a, b) => Math.round(a[0] * 1e5) - Math.round(b[0] * 1e5) || a[2] - b[2]);
+
+function compareAssembly(rows, { world }, rotationTolerance) {
+    const summary = rows.find(r => r[1] === 0);
+    const states = bodyStates(world).slice(1);
+    assert.equal(states.length, summary[2], `${context}: bodies`);
+    assert.equal(count(i => world.springState(i)), summary[4], `${context}: TSDA`);
+    const free = states.slice();
+    for (const row of rows.filter(r => r[1] === 1)) {
+        const [p, q0] = [row.slice(3, 6), row.slice(6, 10)];
+        const norm = Math.hypot(...q0), q = q0.map(v => v / norm);
+        let best = 0, cost = Infinity;
+        free.forEach((s, k) => {
+            const c = Math.hypot(...s.position.map((v, j) => v - p[j])) + rotationError(s.orientation, q);
+            if (c < cost) [best, cost] = [k, c];
+        });
+        const [s] = free.splice(best, 1);
+        check("body position", Math.hypot(...s.position.map((v, j) => v - p[j])), ASSEMBLY);
+        check("body rotation", rotationError(s.orientation, q), rotationTolerance);
+    }
+}
+
+function sample({ world, axle }) {
+    const values = [], lateral = [], toe = [], camber = [];
+    axle.spindles.forEach((id, side) => {
+        const s = world.state(id);
+        values.push(...s.position, ...s.orientation, ...s.velocity, ...s.angularVelocity);
+        const a = qrot(qconj(orientation), qrot(s.orientation, [0, 1, 0]));
+        toe.push(Math.atan2(-a[0], a[1]));
+        camber.push(Math.asin(a[2]));
+        lateral.push(qrot(qconj(orientation), s.position.map((v, j) => v - position[j]))[1]);
+    });
+    return [...values, lateral[0] - lateral[1], toe[0], camber[0], toe[1], camber[1]];
+}
+
+function compareSample(row, stand, tolerance) {
+    const ours = sample(stand);
+    for (let side = 0; side < 2; side++) {
+        const a = ours.slice(13 * side, 13 * side + 13), b = row.slice(5 + 13 * side, 18 + 13 * side);
+        check("spindle position", Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), tolerance);
+        check("spindle rotation", rotationError(a.slice(3, 7), b.slice(3, 7)), tolerance);
+        for (let k = 7; k < 13; k++) check("spindle velocity", Math.abs(a[k] - b[k]), Math.max(VELOCITY, tolerance));
+    }
+    for (let k = 0; k < 5; k++) check("track, toe, camber", Math.abs(ours[26 + k] - row[31 + k]), tolerance);
+    const expected = Array.from({ length: row[36] }, (_, i) => row.slice(37 + 3 * i, 40 + 3 * i))
+        .sort((a, b) => Math.round(a[0] * 1e5) - Math.round(b[0] * 1e5) || a[2] - b[2]);
+    const actual = springs(stand.world);
+    assert.equal(actual.length, expected.length, `${context}: spring count`);
+    actual.forEach((a, i) => {
+        check("spring length", Math.abs(a[0] - expected[i][0]), tolerance);
+        check("spring velocity", Math.abs(a[1] - expected[i][1]), Math.max(VELOCITY, tolerance));
+        check("spring force", Math.abs(a[2] - expected[i][2]), FORCE);
+    });
+}
+
+function step(stand, load) {
+    for (const id of stand.axle.spindles) stand.world.applyForce(id, [0, 0, load]);
+    stand.system.step(DT);
+}
+
+async function replay(family, files, rotationTolerance = ASSEMBLY) {
+    const table = (await readFile(new URL(tables[family], import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(table.at(-1)[0] + 1, files.length);
+    for (const [index, file] of files.entries()) {
+        const rows = table.filter(r => r[0] === index);
+        const s = await stand(file);
+        context = file;
+        compareAssembly(rows, s, rotationTolerance);
+        const samples = rows.filter(r => r[1] === 5)[Symbol.iterator]();
+        context = `${file} step 0`;
+        compareSample(samples.next().value, s, ASSEMBLY);
+        for (const load of LOADS) {
+            for (let k = 1; k <= 40; k++) {
+                step(s, load);
+                if (![1, 10, 40].includes(k)) continue;
+                const row = samples.next().value;
+                assert.equal(row[4], load);
+                context = `${file} step ${row[2]} load ${load}`;
+                compareSample(row, s, POSITION);
+            }
+        }
+        assert.ok(samples.next().done);
+    }
+    return table.length;
+}
+
+let total = 0;
+for (const [family, files] of Object.entries(families)) total += await replay(family, files);
+
+// Rust reports ConstraintFailure for these two files within 40 gravity-only steps; Chrono completes all 160 steps.
+const table = (await readFile(new URL("axle-unsolved.csv", import.meta.url), "utf8")).trim().split("\n");
+assert.equal(table.at(-1).split(",")[0], String(unsolved.length - 1));
+for (const file of unsolved) {
+    const s = await stand(file);
+    assert.throws(() => { for (let k = 0; k < 40; k++) step(s, 0); }, file);
+}
+console.log(`Replayed ${total} rows of ${Object.keys(families).length} suspension families`);
+for (const [name, error] of Object.entries(worst)) console.log(`  ${name}: largest error ${error.toExponential(2)}`);
