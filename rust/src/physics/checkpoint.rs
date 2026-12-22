@@ -2553,24 +2553,42 @@ impl System {
             match tag {
                 PROXIMITY_TAG => {
                     let stale = StaleTree::read(&mut r)?;
-                    let n = system.bodies.len();
+                    // The order of the tree and the report each name a pair of distinct leaves once, so neither
+                    // holds more than n (n - 1) / 2 pairs for n leaves. Widen before multiplying on Wasm.
+                    let leaves = stale.body_ids.len() as u64;
+                    let limit = leaves * leaves.saturating_sub(1) / 2;
+                    let key = |(a, b): (usize, usize)| (a.min(b), a.max(b));
                     let mut lists = [Vec::new(), Vec::new()];
                     for list in &mut lists {
                         let count = r.count(8)?;
+                        if count as u64 > limit {
+                            return None;
+                        }
                         list.try_reserve_exact(count).ok()?;
+                        let mut seen = std::collections::BTreeSet::new();
                         for _ in 0..count {
-                            let (a, b) = (r.usize()?, r.usize()?);
-                            if a >= n || b >= n || a == b {
+                            let pair = (r.usize()?, r.usize()?);
+                            if pair.0 == pair.1 || !seen.insert(key(pair)) {
                                 return None;
                             }
-                            list.push((a, b));
+                            list.push(pair);
                         }
                     }
                     let [moving, pairs] = lists;
                     let tree = stale.restore(&system.bodies, moving.len())?;
-                    if pairs
-                        .iter()
-                        .any(|&(a, b)| tree.leaf_index(a).is_none() || tree.leaf_index(b).is_none())
+                    // An update reports the pairs of the order and of the fixed slots, each once.
+                    let mut held: std::collections::BTreeSet<_> =
+                        moving.iter().copied().map(key).collect();
+                    let leaf = |&(a, b): &(usize, usize)| {
+                        tree.leaf_index(a).is_some() && tree.leaf_index(b).is_some()
+                    };
+                    if !moving.iter().all(leaf)
+                        || !tree
+                            .fixed_slots
+                            .iter()
+                            .all(|&(_, a, b)| held.insert(key((a, b))))
+                        || pairs.len() != held.len()
+                        || !pairs.iter().all(|&pair| held.contains(&key(pair)))
                     {
                         return None;
                     }
@@ -7682,6 +7700,73 @@ mod tests {
         assert_eq!(world.bodies[0].rotation_state(), Some((q, qdot)));
         assert_eq!(copy.bodies[0].rotation_state(), Some((q, qdot)));
         assert_eq!(copy.checkpoint().unwrap(), world.checkpoint().unwrap());
+    }
+
+    /// A checkpoint of three overlapping-or-near spheres and one body without a collider, with the proximity record
+    /// rewritten to hold `order` and `pairs`.
+    fn proximity_record(order: &[(u32, u32)], pairs: &[(u32, u32)]) -> (System, Vec<u8>) {
+        let mut live = System::new(Vec3::ZERO);
+        for (x, radius) in [(0., 0.4), (0.5, 0.4), (3., 0.4), (9., 0.)] {
+            let mut body = Body::new(1., Vec3::new(x, 0., 0.)).unwrap();
+            body.radius = radius;
+            live.add_body(body);
+        }
+        live.update_proximities().unwrap();
+        let bytes = live.checkpoint().unwrap();
+        let content = &bytes[..bytes.len() - 4];
+        let at = content
+            .windows(4)
+            .rposition(|w| w == PROXIMITY_TAG)
+            .unwrap()
+            + 4;
+        let mut edited = content[..at].to_vec();
+        let mut tree = Writer::new(TAG);
+        StaleTree::of(live.proximity.tree.as_ref().unwrap())
+            .write(&mut tree)
+            .unwrap();
+        let tree = tree.finish();
+        let header = Writer::new(TAG).finish().len() - 4;
+        edited.extend(&tree[header..tree.len() - 4]);
+        for list in [order, pairs] {
+            edited.extend(u32::try_from(list.len()).unwrap().to_le_bytes());
+            for &(a, b) in list {
+                edited.extend(a.to_le_bytes());
+                edited.extend(b.to_le_bytes());
+            }
+        }
+        edited.extend(crate::archive::crc32(&edited).to_le_bytes());
+        (live, edited)
+    }
+
+    #[test]
+    fn rejects_a_proximity_record_that_no_update_can_make() {
+        let (live, same) = proximity_record(&[(1, 0)], &[(0, 1)]);
+        assert_eq!(live.proximity.moving, [(1, 0)]);
+        assert_eq!(same, live.checkpoint().unwrap());
+        let restored = System::from_checkpoint(&same).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), same);
+        let many: Vec<_> = (0..1000).map(|_| (1, 0)).collect();
+        for (order, pairs) in [
+            // A repeated pair in either list: the restored world would report it twice.
+            (vec![(1, 0), (1, 0)], vec![(0, 1)]),
+            (vec![(1, 0), (0, 1)], vec![(0, 1)]),
+            (vec![(1, 0)], vec![(0, 1), (0, 1)]),
+            // Reported pairs that the order of the tree does not hold, or an order pair not reported.
+            (vec![(1, 0)], vec![(1, 2)]),
+            (vec![(1, 0)], vec![]),
+            (vec![(1, 0), (2, 0)], vec![(0, 1)]),
+            // A body without a collider is no leaf of the tree.
+            (vec![(1, 0), (3, 0)], vec![(0, 1), (0, 3)]),
+            // More pairs than the three leaves can form.
+            (many.clone(), vec![(0, 1)]),
+        ] {
+            let (_, bytes) = proximity_record(&order, &pairs);
+            assert!(
+                System::from_checkpoint(&bytes).is_none(),
+                "{:?} {pairs:?}",
+                &order[..order.len().min(3)]
+            );
+        }
     }
 
     #[test]
