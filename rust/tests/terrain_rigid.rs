@@ -186,6 +186,38 @@ fn rejects_bad_patches_and_queries_without_mutation() {
 }
 
 #[test]
+fn patch_count_and_mesh_faces_are_bounded() {
+    let frame = Frame::new(Vec3::ZERO, Quat::IDENTITY);
+    let mut t = Terrain::flat(0.0, 0.8).unwrap();
+    // 181 × 181 levels give 64800 faces, under the collision-mesh limit.
+    let levels = vec![0u16; 181 * 181];
+    let mut maps = 0;
+    while maps < 20
+        && t.add_height_map_patch(frame, 181, &levels, 10.0, 10.0, 0.0, 1.0, 0.0, 0.8)
+            .is_some()
+    {
+        maps += 1;
+    }
+    assert_eq!(maps * 64800, 518_400);
+    assert!(maps * 64800 <= Terrain::MAX_MESH_FACES);
+    // 183 × 183 levels give 66248 faces: rejected before the mesh is built.
+    let big = vec![0u16; 183 * 183];
+    let mut u = Terrain::default();
+    assert!(u
+        .add_height_map_patch(frame, 183, &big, 10.0, 10.0, 0.0, 1.0, 0.0, 0.8)
+        .is_none());
+    assert!(u
+        .add_height_map_patch(frame, usize::MAX, &[0; 4], 1.0, 1.0, 0.0, 1.0, 0.0, 0.8)
+        .is_none());
+    let mut boxes = 0;
+    while boxes < 5000 && t.add_patch(frame, 1.0, 1.0, 0.8).is_some() {
+        boxes += 1;
+    }
+    assert_eq!(maps + boxes, Terrain::MAX_PATCHES);
+    assert!(t.add_plane(Vec3::ZERO, Vec3::Z, 0.8).is_none());
+}
+
+#[test]
 fn every_rigid_terrain_file_in_data_loads() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/terrain");
     let tri = || {

@@ -73,3 +73,26 @@ assert.deepEqual(t.query([1, 2, 3]), { hit: false, height: 0, point: [1, 2, 0], 
 t.addHeightMap(new Uint8Array([255, 255, 255, 255]), 2, {}, { length: 2, width: 2, hMin: 0, hMax: 1 });
 assert.ok(Math.abs(t.query([0.2, 0.1, 5]).height - 1) < 1e-6);
 assert.equal(t.query([0.2, 0.1, 0.5]).hit, false);
+
+// Bounded memory: an oversized map is rejected before its mesh is built, and
+// repeated patches stop at the patch and mesh-face limits.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const put = bytes => {
+        const at = w.input_buffer(bytes.length);
+        new Uint8Array(w.memory.buffer, at, bytes.length).set(bytes);
+    };
+    assert.ok(w.rigid_terrain_new(0, f(0.8)));
+    put(new Uint8Array(2 * 4096 * 4096));
+    assert.ok(!w.rigid_terrain_height_map(0, 0, 0, 1, 0, 0, 0, 4096, 10, 10, 0, 1, 0, 0.8));
+    assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20, `${w.memory.buffer.byteLength} bytes`);
+    const n = 181;
+    put(new Uint8Array(2 * n * n));
+    let maps = 0;
+    while (maps < 20 && w.rigid_terrain_height_map(maps, 0, 0, 1, 0, 0, 0, n, 10, 10, 0, 1, 0, 0.8)) maps++;
+    assert.equal(maps, 8);
+    let boxes = 0;
+    while (boxes < 5000 && w.rigid_terrain_box(boxes, 0, 0, 1, 0, 0, 0, 1, 1, 0.8)) boxes++;
+    assert.equal(maps + boxes, 4096);
+    assert.ok(w.memory.buffer.byteLength < 2 * 96 * 2 ** 20, `${w.memory.buffer.byteLength} bytes`);
+}

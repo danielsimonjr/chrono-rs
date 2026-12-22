@@ -1,6 +1,7 @@
 //! Terrain classes of `src/chrono_vehicle/terrain` that stand alone, one
 //! instance per module instance. Results go to the shared output buffer.
 use super::geometry::{DATA, INPUT};
+use crate::geometry::CollisionMesh;
 use crate::math::{Frame, Quat, Vec3};
 use crate::surface::ConnectedAsset;
 use crate::terrain::{RandomSurface, RandomSurfacePreset, Terrain};
@@ -165,7 +166,12 @@ pub extern "C" fn rigid_terrain_json() -> bool {
         }
         let mesh = |name: &str| {
             let obj = files.chunks(2).find(|pair| pair[0] == name)?[1];
-            Some(ConnectedAsset::from_obj(obj, false, false).ok()?.mesh)
+            let limit = CollisionMesh::MAX_ELEMENTS;
+            Some(
+                ConnectedAsset::read_obj(obj, false, false, limit)
+                    .ok()?
+                    .mesh,
+            )
         };
         Terrain::from_rigid_json(json, mesh, |_| None)
     });
@@ -207,7 +213,8 @@ pub extern "C" fn rigid_terrain_mesh(
     friction: f64,
 ) -> bool {
     let Some(asset) = INPUT.with_borrow(|bytes| {
-        ConnectedAsset::from_obj(std::str::from_utf8(bytes).ok()?, false, false).ok()
+        let text = std::str::from_utf8(bytes).ok()?;
+        ConnectedAsset::read_obj(text, false, false, CollisionMesh::MAX_ELEMENTS).ok()
     }) else {
         return false;
     };
@@ -215,7 +222,8 @@ pub extern "C" fn rigid_terrain_mesh(
 }
 
 /// Height-map patch from little-endian 16-bit gray levels in the input
-/// buffer, `columns` per image row, top row first.
+/// buffer, `columns` per image row, top row first. Inputs above the
+/// collision-mesh element limit are rejected before they are copied.
 #[no_mangle]
 pub extern "C" fn rigid_terrain_height_map(
     x: f64,
@@ -233,12 +241,17 @@ pub extern "C" fn rigid_terrain_height_map(
     sweep: f64,
     friction: f64,
 ) -> bool {
-    let levels: Vec<u16> = INPUT.with_borrow(|bytes| {
-        bytes
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-            .collect()
-    });
+    let Some(levels) = INPUT.with_borrow(|bytes| {
+        (bytes.len() / 2 <= CollisionMesh::MAX_ELEMENTS).then(|| {
+            let (pairs, _) = bytes.as_chunks::<2>();
+            pairs
+                .iter()
+                .map(|&b| u16::from_le_bytes(b))
+                .collect::<Vec<u16>>()
+        })
+    }) else {
+        return false;
+    };
     let frame = pose(x, y, z, qw, qx, qy, qz);
     with_rigid(|t| {
         t.add_height_map_patch(

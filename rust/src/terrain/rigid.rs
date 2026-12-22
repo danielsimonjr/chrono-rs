@@ -42,6 +42,10 @@ impl MeshPatch {
         self.top
     }
 
+    pub(super) fn faces(&self) -> usize {
+        self.mesh.faces().len()
+    }
+
     /// Checkpoint body after the patch tag: pose, sweep, ray radius and the
     /// patch-local triangles.
     pub(super) fn write(&self, w: &mut Writer) -> Option<()> {
@@ -106,6 +110,8 @@ impl Terrain {
             || sweep < 0.0
             || !valid_friction(friction)
             || !radius.is_finite()
+            || radius < 0.0
+            || !self.has_room(surface.faces().len())
         {
             return None;
         }
@@ -157,6 +163,10 @@ impl Terrain {
     /// order (top row first), as `STB::Gray` returns them: an 8-bit image
     /// level `g` reads as `257 g`. Black maps to `h_min`, white to `h_max`.
     /// The image spans `length` along patch X and `width` along patch Y.
+    /// This is the RigidTerrain behaviour; [Terrain::add_heightfield] is a
+    /// port-only bilinear grid in f64. Images with more than
+    /// [CollisionMesh::MAX_ELEMENTS] pixels or triangles are rejected before
+    /// the mesh is built.
     #[allow(clippy::too_many_arguments)]
     pub fn add_height_map_patch(
         &mut self,
@@ -170,9 +180,13 @@ impl Terrain {
         sweep: f64,
         friction: f64,
     ) -> Option<()> {
+        let faces = |rows: usize| 2 * (columns - 1) * (rows - 1);
         if columns < 2
             || !levels.len().is_multiple_of(columns)
             || levels.len() / columns < 2
+            || levels.len() > CollisionMesh::MAX_ELEMENTS
+            || faces(levels.len() / columns) > CollisionMesh::MAX_ELEMENTS
+            || !self.has_room(faces(levels.len() / columns))
             || !valid_size(length, width)
             || !h_min.is_finite()
             || !h_max.is_finite()

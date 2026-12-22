@@ -122,6 +122,9 @@ impl Terrain {
                 }
                 _ => return None,
             };
+            if !terrain.has_room(0) {
+                return None;
+            }
             terrain.patches.push((surface, friction));
         }
         Some(terrain)

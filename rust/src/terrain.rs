@@ -144,6 +144,25 @@ fn valid_size(length: f64, width: f64) -> bool {
 }
 
 impl Terrain {
+    /// Most patches of one terrain. Each query visits every patch.
+    pub const MAX_PATCHES: usize = 4096;
+    /// Most triangles over all mesh and height-map patches: eight collision
+    /// meshes at their element limit, about 55 MB.
+    pub const MAX_MESH_FACES: usize = 1 << 19;
+
+    /// True when one more patch with `faces` mesh triangles fits.
+    fn has_room(&self, faces: usize) -> bool {
+        let used: usize = self
+            .patches
+            .iter()
+            .map(|(p, _)| match p {
+                Surface::Mesh(m) => m.faces(),
+                _ => 0,
+            })
+            .sum();
+        self.patches.len() < Self::MAX_PATCHES && faces <= Self::MAX_MESH_FACES - used
+    }
+
     /// Set the elevation and friction returned outside all patches.
     pub fn flat(height: f64, friction: f64) -> Option<Self> {
         (height.is_finite() && valid_friction(friction)).then_some(Self {
@@ -153,9 +172,15 @@ impl Terrain {
         })
     }
 
-    /// Infinite plane passing through a point, with an upward normal.
+    /// Infinite plane passing through a point, with an upward normal. Every
+    /// `add_*` call fails once the terrain holds [Terrain::MAX_PATCHES]
+    /// patches or the mesh patches hold [Terrain::MAX_MESH_FACES] triangles.
     pub fn add_plane(&mut self, point: Vec3, normal: Vec3, friction: f64) -> Option<()> {
-        if !point.is_finite() || !normal.is_finite() || !valid_friction(friction) {
+        if !point.is_finite()
+            || !normal.is_finite()
+            || !valid_friction(friction)
+            || !self.has_room(0)
+        {
             return None;
         }
         let normal = normal.normalized();
@@ -181,6 +206,7 @@ impl Terrain {
             || frame.rotation.norm() < f64::MIN_POSITIVE
             || !valid_size(length * 0.5, width * 0.5)
             || !valid_friction(friction)
+            || !self.has_room(0)
         {
             return None;
         }
@@ -199,7 +225,9 @@ impl Terrain {
         Some(())
     }
 
-    /// Axis-aligned grid of vertex elevations relative to center.z. Heights
+    /// Axis-aligned grid of vertex elevations relative to center.z. This is
+    /// a port-only f64 sampler; [Terrain::add_height_map_patch] is the
+    /// RigidTerrain height map, a triangle mesh hit by the Bullet ray. Heights
     /// start at the lower-left corner (-X,-Y), X varying fastest, with at
     /// least two rows and columns. Reverse image rows before importing.
     pub fn add_heightfield(
@@ -220,6 +248,7 @@ impl Terrain {
             || length / (cols - 1) as f64 == 0.0
             || width / (heights.len() / cols - 1) as f64 == 0.0
             || heights.iter().any(|&z| !(center.z + z).is_finite())
+            || !self.has_room(0)
         {
             return None;
         }
