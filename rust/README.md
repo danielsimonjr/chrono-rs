@@ -4311,6 +4311,34 @@ driver values, which `compiled_quirks` keeps. The rig dynamics are not part of i
 In JavaScript call `world.trackTestRig(json, parts, steps, options)`.
 `src/tests/rust/track-test-rig.sh` advances the real rig with its dynamics.
 
+`RigDynamics` is the solved rig. `SinglePinAssembly::install` builds a single-pin
+assembly in a `physics::System` in the body order of `ChTrackAssembly::Initialize`:
+the gear on its revolute with the axle shaft coupled about -Y, each trailing arm on
+its revolute with the torsional spring and the shock, the idler carrier on its
+prismatic guide with the tensioner, the wheels on their revolutes, and the shoes
+joined pin to pin (a spherical joint, a universal joint, then revolutes). As in
+`ChLinkLockPrismatic`, the guide of the idler turns with the carrier (marker 2). The rig
+adds the fixed chassis, the posts on prismatic guides with position motors, and the
+solver of `ChVehicle`: `Solver::ChronoBb` (ChSolverBB, 150 iterations, also in steps
+without contacts). The bodies have no collision shapes; the contacts of a step come from
+`System::set_custom_contacts`, the equivalent of a custom collision callback (like those
+contacts, they skip the broadphase and narrowphase callbacks).
+`src/tests/rust/track-rig-dynamics.sh` runs the C++ rig with the Bullet collision system
+of `demo_VEH_TrackTestRig` (case 0 of `track-test-rig.sh` has none, so no contact). The
+construction matches every body to 2.8e-17 m, and one step from rest with the 209 C++
+contacts matches every body to 1.2e-15 m, 6.6e-13 m/s and 4.2e-12 rad/s, though ChSolverBB
+stops far from convergence. `src/tests/rust/track-rig-moving.sh` takes three steps in a
+row, with shoes that bounce on the wheels: after step 1 the rig matches to 4.1e-8 m/s and
+7.0e-7 rad/s, after step 2 to 1.9e-6 m/s and 2.9e-5 rad/s. The largest errors of steps 1 and 2 are on
+shoes 0 and 1, the shoes of the spherical and universal joints (the `ChLinkLockSpherical`
+of shoe 0 is built in world axes without the -omega_2 x C term of `ChLinkLock`; that this
+is the cause is not shown). Step 3 does not match: from the exact C++ state after step 2
+it differs by 0.12 m/s, because the normal forces of the four contacts between the idler
+wheel and shoe 49 differ by up to 6,100 N; with zero restitution the same step differs by
+3.2e-5 m/s. The cause is open.
+In JavaScript call `world.trackRigStep(json, parts, options)`: up to 64 steps in a row with
+up to 4,096 contacts in all.
+
 `TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
 driver of the rig. `next_post` and `previous_post` cycle the active post;
 `increase_post`, `decrease_post`, `increase_throttle` and `decrease_throttle`
