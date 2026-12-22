@@ -5,7 +5,7 @@ mod common;
 mod scenes;
 use chrono_gpu::{dem::Dem, Error, Gpu};
 use chrono_rs::{
-    dem::{Cone, Friction, Integrator, Plane},
+    dem::{Cone, Friction, Integrator, Plane, Sphere},
     math::{Frame, Quat, Vec3},
 };
 use scenes::{v, Scene, DT, GAP, RADIUS};
@@ -707,6 +707,66 @@ fn large_packings_scale_linearly() {
         let contacts = grains.state().unwrap().contact_count();
         assert_eq!(contacts, 3 * (side - 1) * side * side);
     }
+}
+
+// The passes of a step add the contacts of one grain in turn. This free grain
+// touches a partner, a box face, a plane, a sphere and a mesh together, so a
+// pass that loses the sums of the pass before it changes the motion.
+#[test]
+fn one_grain_keeps_the_loads_of_every_pass() {
+    let Some(gpu) = common::gpu() else { return };
+    let mut cpu = scenes::solver(2048., 8., Vec3::ZERO);
+    assert!(cpu.set_multi_step_friction(Friction {
+        coefficient: 0.8,
+        stiffness: 128.,
+        damping: 0.,
+    }));
+    cpu.add_plane(Plane {
+        position: Vec3::Z,
+        normal: Vec3::Z,
+        velocity: Vec3::ZERO,
+        spin: 0.,
+    })
+    .unwrap();
+    let at = v(GAP - 2., 0.125, 1. + GAP);
+    cpu.add_sphere(Sphere {
+        center: at - v(0., 0.375 + GAP, 0.),
+        radius: 0.375,
+        mass: 1.5,
+        velocity: Vec3::ZERO,
+        angular_velocity: Vec3::ZERO,
+        outward: false,
+        fixed: true,
+    })
+    .unwrap();
+    let mut plate = scenes::plate(Vec3::ZERO);
+    plate.frame.position = v(-2.25, -0.125, 1.);
+    cpu.add_mesh(plate).unwrap();
+    for (offset, velocity, spin) in [
+        (0., v(0.25, 0.125, -0.125), v(1., 2., 3.)),
+        (RADIUS + GAP, v(-0.125, 0., 0.25), v(-2., 1., 0.)),
+    ] {
+        cpu = scenes::grain(cpu, at + v(0., offset, 0.), velocity, spin, false);
+    }
+    let mut probe = cpu.clone();
+    probe.step(1. / 4096.).unwrap();
+    assert_eq!(probe.contact_count(), 1);
+    let loads = [
+        probe.wall_forces()[0],
+        probe.plane_forces()[0],
+        probe.sphere_forces()[0],
+        probe.mesh_forces()[0],
+    ];
+    assert!(loads.iter().all(|f| f.norm() > 1.), "{loads:?}");
+    let scene = Scene {
+        name: "every pass",
+        cpu,
+        dt: 1. / 4096.,
+        batches: &[1, 2, 4],
+        state: 1e-5,
+        load: 1e-3,
+    };
+    compare(&gpu, scene, 0);
 }
 
 // Grain 1 keeps a loaded spring with grain 2 while grain 0 arrives, touches
