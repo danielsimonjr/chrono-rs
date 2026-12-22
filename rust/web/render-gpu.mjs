@@ -33,15 +33,23 @@ export async function createRenderer(scene, { canvas, backend = "auto", samples 
 
     const { viewFloats } = scene.layout;
     let vertices = 0, indices = 0, textures = 0, all = true;
+    // A lost context ignores all commands, so an image would stay blank without an error.
+    let gone, disposed = false;
+    const lost = new Promise(resolve => driver.lost.then(message => {
+        if (!disposed) resolve(gone = message);
+    }));
 
     return {
         backend: driver.name,
         adapter: driver.adapter,
+        /** A promise of a message when the GPU context is lost. Create a new renderer on a new canvas then. Not after `dispose`. */
+        lost,
         /**
          * Draw one image. SETTINGS are those of scene.pack. With READ the result is a promise of
-         * { width, height, data } with RGBA8 pixels, the top row first.
+         * { width, height, data } with RGBA8 pixels, the top row first. Throws after `lost`.
          */
         render(settings, { read = false } = {}) {
+            if (gone) throw new Error(`the GPU context is lost: ${gone}`);
             const { width, height } = settings;
             const clear = scene.pack(settings);
             // A view of the packed data is valid until the next call of the scene, so upload it at once.
@@ -87,7 +95,10 @@ export async function createRenderer(scene, { canvas, backend = "auto", samples 
             return driver.draw({ width, height, clear, draws, shadowDraws, maps, cascades, size, viewStride: 4 * stride, read });
         },
         /** Release all GPU resources. */
-        dispose: () => driver.dispose(),
+        dispose() {
+            disposed = true;
+            driver.dispose();
+        },
     };
 }
 
@@ -225,6 +236,7 @@ async function webgpu(layout, { canvas, samples, srgb, device }) {
     return {
         name: "webgpu",
         adapter,
+        lost: device.lost.then(({ message, reason }) => message || reason),
         reserve(name, size) {
             if (store[name]?.size >= size) return false;
             const old = store[name];
@@ -442,6 +454,8 @@ function webgl2(layout, { canvas, samples, srgb }) {
     return {
         name: "webgl2",
         adapter: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+        lost: new Promise(resolve => surface.addEventListener("webglcontextlost",
+            event => resolve(event.statusMessage || "WebGL context lost"), { once: true })),
         reserve(name, size) {
             if (sizes[name] >= size) return false;
             if (store[name]) gl.deleteBuffer(store[name]);
