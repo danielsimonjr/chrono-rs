@@ -448,21 +448,25 @@ pub extern "C" fn multi_axle_vehicle_add(
     )
 }
 
-/// Chassis and ChBalancer of [balancer_place] from INPUT, or None.
+/// Chassis and ChBalancer of [balancer_place] from INPUT, or None. The
+/// rotation must be a unit quaternion: it is checked before [Frame::new]
+/// normalizes it.
 fn place_balancer(
     bytes: &[u8],
-    frame: Frame,
+    position: Vec3,
+    rotation: Quat,
     speed: f64,
     location: Vec3,
     compiled_quirks: bool,
 ) -> Option<(System, crate::chassis::Chassis, BalancerSpec, Balancer)> {
+    if (rotation.norm() - 1.).abs() > 1e-9 || !rotation.is_finite() {
+        return None;
+    }
+    let frame = Frame::new(position, rotation);
     let text = std::str::from_utf8(bytes).ok()?;
     let (chassis, balancer) = text.split_once('\0')?;
     let spec = BalancerSpec::from_json(balancer)?;
     let mut world = System::default();
-    if (frame.rotation.norm() - 1.).abs() > 1e-9 || !frame.rotation.is_finite() {
-        return None;
-    }
     let chassis = crate::chassis::ChassisSpec::from_json(chassis)?
         .install(&mut world, frame, speed, false)?;
     let placed = spec.install_with(&mut world, chassis, location, compiled_quirks)?;
@@ -494,7 +498,8 @@ pub extern "C" fn balancer_place(
     let placed = INPUT.with_borrow(|bytes| {
         let (world, _, spec, placed) = place_balancer(
             bytes,
-            Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz)),
+            Vec3::new(x, y, z),
+            Quat::new(qw, qx, qy, qz),
             speed,
             Vec3::new(lx, ly, lz),
             compiled_quirks,
@@ -561,7 +566,8 @@ pub extern "C" fn balancer_inertia(
     let total = INPUT.with_borrow(|bytes| {
         let (world, chassis, _, placed) = place_balancer(
             bytes,
-            Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz)),
+            Vec3::new(x, y, z),
+            Quat::new(qw, qx, qy, qz),
             speed,
             location,
             compiled_quirks,
