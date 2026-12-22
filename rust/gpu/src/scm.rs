@@ -23,8 +23,9 @@ const SOURCE: &str = include_str!("../shaders/scm.wgsl");
 /// # Precision
 ///
 /// The kernel calculates in f32, and the inputs round to f32. The Bekker
-/// power `pow(sinkage, n)` of WGSL may carry some 5e-6 by the accuracy rules
-/// of WGSL (4e-7 measured). The plastic sinkage is stored in f32, so the
+/// power `pow(sinkage, n)` of WGSL carried 4e-7 in the tests; its a-priori
+/// bound was not checked against the WGSL specification. The plastic
+/// sinkage is stored in f32, so the
 /// elastic sinkage and the elastic pressure are off by half an f32 spacing of
 /// the sinkage s: up to 2^-24 E s / p of their values, for the elastic
 /// modulus E and the pressure p. `tests/scm.rs` bounds each output by 1e-5 of

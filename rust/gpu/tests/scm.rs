@@ -11,9 +11,9 @@
 //! both sides read the same numbers and only the arithmetic of the shader
 //! differs. Tolerance: for each output kind, |gpu - cpu| <= 1e-5 times the
 //! largest |cpu| of that kind over the hits of a soil. Two terms set it.
-//! The Bekker power of WGSL (`pow`, exp2 of n log2 s) carries 3 + 2 |x|
-//! ulp of exp2 at x = n log2 s and 3 ulp of log2, carried through n: some
-//! 5e-6 at s = 2 mm by these rules; measured, 4e-7. The plastic sinkage
+//! The Bekker power of WGSL (`pow`, exp2 of n log2 s): measured, 4e-7 of
+//! the pressure; an a-priori bound was not checked against the accuracy
+//! table of the WGSL specification. The plastic sinkage
 //! s - p / E is rounded to f32, so the elastic sinkage s - (s - p / E) is off
 //! by half an f32 spacing of s, between 2^-25 s and 2^-24 s: up to
 //! 2^-24 E s / p of the elastic sinkage p / E. Measured, 2.6e-6 on the
