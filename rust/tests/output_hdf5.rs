@@ -373,6 +373,23 @@ fn invalid_writes_leave_the_database_unchanged() {
         value: 0.,
     };
     assert!(h.write(5, 0., &sets, &[slash]).is_err());
+    // A link name longer than the writer accepts (4096 bytes) is refused before the
+    // frame group is created, for a channel and for the data set of a mesh.
+    let long = Channel {
+        name: "c".repeat(4097),
+        units: String::new(),
+        value: 0.,
+    };
+    assert!(h.write(6, 0., &sets, &[long]).is_err());
+    let mut mesh = f
+        .sets
+        .iter()
+        .find(|c| c.mesh_nodes.iter().any(|m| !m.nodes.is_empty()))
+        .expect("a set with FEA nodes")
+        .clone();
+    let with_nodes = mesh.mesh_nodes.iter_mut().find(|m| !m.nodes.is_empty());
+    with_nodes.expect("a mesh with nodes").mesh = "m".repeat(4090);
+    assert!(h.write(7, 0., &[&mesh], &[]).is_err());
     assert_eq!(h, before);
 
     let mut s = OutputHdf5::new(OutputMode::Series);

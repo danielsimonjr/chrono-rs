@@ -15,7 +15,7 @@
 //! its end. Here every set's records are kept by default; [OutputHdf5::compiled_quirks]
 //! reproduces the overwrite and refuses the shorter set.
 use super::output::{Channel, Components, OutputError, OutputMode, Series};
-use crate::hdf5::write::Writer;
+use crate::hdf5::write::{check_name, Writer};
 use crate::hdf5::Error;
 
 /// An HDF5 output database. [OutputHdf5::finish] returns the file bytes.
@@ -253,10 +253,13 @@ impl OutputHdf5 {
             }
             datasets.push((name, names, rows));
         }
+        for (name, ..) in &datasets {
+            check_name(name)?;
+        }
         let mut seen = std::collections::HashSet::new();
         if channels
             .iter()
-            .any(|c| !valid_name(&c.name) || !seen.insert(c.name.as_str()))
+            .any(|c| check_name(&c.name).is_err() || !seen.insert(c.name.as_str()))
         {
             return Err(Error::Format("channel name").into());
         }

@@ -55,7 +55,8 @@ pub struct Writer {
     root: GroupNode,
 }
 
-fn check_name(name: &str) -> Result<()> {
+/// A link name that the writer accepts: 1 to 4096 bytes, not `.`, without `/` or NUL.
+pub(crate) fn check_name(name: &str) -> Result<()> {
     if name.is_empty() || name == "." || name.contains(['/', '\0']) || name.len() > 4096 {
         return Err(Error::Format("link name"));
     }
