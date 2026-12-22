@@ -948,4 +948,61 @@ mod tests {
             );
         }
     }
+
+    /// A cantilever of ten bricks under a tip load against Timoshenko beam theory. With Poisson's ratio zero the
+    /// clamp adds no transverse constraint, and the quadratic bubbles of the central node let each brick bend. The
+    /// tolerance of 2 % of the tip deflection is set before the comparison; it covers the shear-lag of the clamped
+    /// face and of the loaded corners, which beam theory ignores.
+    #[test]
+    fn a_cantilever_under_a_tip_load_follows_beam_theory() {
+        let (length, b, h, young, load, count) = (1.0, 0.1, 0.1, 2.0e9, 1.0e3, 10);
+        let a = length / count as f64;
+        let m = Material::new(young, 0., 0.).unwrap();
+        for formulation in [Formulation::GreenLagrange, Formulation::Hencky(None)] {
+            let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+            // Four nodes per cross-section at x = i a: (y, z) = (0, 0), (b, 0), (b, h), (0, h).
+            let section = |i: usize| -> [[f64; 3]; 4] {
+                let x = i as f64 * a;
+                [[x, 0., 0.], [x, b, 0.], [x, b, h], [x, 0., h]]
+            };
+            let mut ids = vec![];
+            for i in 0..=count {
+                let row: Vec<usize> = section(i)
+                    .iter()
+                    .map(|p| mesh.add_node(p, &[0.; 3], i == 0).unwrap())
+                    .collect();
+                ids.push(row);
+            }
+            for row in &ids[count] {
+                mesh.set_force(*row, [0., 0., -load / 4.]).unwrap();
+            }
+            for i in 0..count {
+                let (l, r) = (&ids[i], &ids[i + 1]);
+                // Corners A..D at z = 0 counter-clockwise, then E..H above them.
+                let corners = [l[0], r[0], r[1], l[1], l[3], r[3], r[2], l[2]];
+                let mut nodes = corners.to_vec();
+                nodes.push(mesh.add_node(&[0.; 9], &[0.; 9], false).unwrap());
+                let reference = mesh.gather(&nodes).unwrap();
+                let e = Hexa3813x9::new(&reference, [a, b, h], &m, 0.)
+                    .unwrap()
+                    .with_formulation(formulation.clone());
+                mesh.add_element(&nodes, e).unwrap();
+            }
+            mesh.solve_static_linear().unwrap();
+            let inertia = b * h.powi(3) / 12.;
+            let shear = young / 2.;
+            let want = load * length.powi(3) / (3. * young * inertia)
+                + load * length / (5. / 6. * shear * b * h);
+            let deflection: f64 = ids[count]
+                .iter()
+                .zip(section(count))
+                .map(|(&n, p)| p[2] - mesh.node(n).unwrap().0[2])
+                .sum::<f64>()
+                / 4.;
+            assert!(
+                (deflection - want).abs() < 0.02 * want,
+                "{formulation:?}: tip deflection {deflection} against {want}"
+            );
+        }
+    }
 }
