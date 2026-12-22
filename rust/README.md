@@ -5148,6 +5148,29 @@ const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);  
 const mesh = shell.mesh([0, 0, -9.81]);                                          // nodes with 9 coordinates
 ```
 
+### ANCF beams
+
+`createAncfBeam3243` wraps `ChElementBeamANCF_3243` (two nodes with the position and three gradients, 24 coordinates)
+and `createAncfBeam3333` wraps `ChElementBeamANCF_3333` (nodes A, B and the middle node with the position and two
+gradients, 27 coordinates). Both use the material `ChMaterialBeamANCF`, which splits the elastic coefficients into a
+diagonal part integrated on a full rule and a block for the Poisson effect integrated on a reduced rule, so each
+element is a `Solid` of `ancf_core::solid` with two integration groups. The `method` option works as for the shells.
+Line and volume loads, the section point and velocity and the axis tangent are available.
+
+The material takes the shear correction factors `shearFactorY` and `shearFactorZ`. Chrono pairs them with the
+shear moduli of `D0` the other way round than its documentation and than its own `Calc_E_eps`; this port follows
+the documentation, so the results differ from Chrono only when the two factors differ. Chrono divides by zero for a
+material whose `k` is zero (an isotropic one with `nu = 0.5`); this port refuses it.
+
+```js
+const beam = await createAncfBeam3243(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3, shearFactorY: 0.83, shearFactorZ: 0.83 };
+const e = beam.element(reference, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 0.03, alpha: 0.01, method: "pre", material: steel });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 24 coordinates, row-major 24 x 24 matrices
+const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0, 0, 0]);
+const { d0, dv } = beam.material(steel);                                          // matrices of the material
+```
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.

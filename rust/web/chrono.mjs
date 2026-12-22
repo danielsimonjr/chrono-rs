@@ -10015,6 +10015,31 @@ const ancfLayerValues = layers => {
         return [thickness, angle, kind, density, ...values];
     });
 };
+// The 13 values of a ChMaterialBeamANCF: kind, density, three moduli, three Poisson ratios, three shear moduli and the
+// shear correction factors along the local y and z axes (shearFactorY, shearFactorZ).
+const ancfBeamMaterialValues = m => {
+    const { kind, density, values } = ancfMaterialValues(m);
+    check(Number.isFinite(m.shearFactorY) && Number.isFinite(m.shearFactorZ));
+    return [kind, density, ...values, m.shearFactorY, m.shearFactorZ];
+};
+const ANCF_BEAM_3243 = {
+    id: 3243,
+    coordinates: 24,
+    nodeDofs: 12,
+    nodes: 2,
+    layers: () => 0,
+    // lengthX, thicknessY, thicknessZ, alpha (structural damping) and the material.
+    values: ({ lengthX, thicknessY, thicknessZ, alpha = 0, material }) => [lengthX, thicknessY, thicknessZ, alpha, ...ancfBeamMaterialValues(material)],
+};
+const ANCF_BEAM_3333 = {
+    id: 3333,
+    coordinates: 27,
+    nodeDofs: 9,
+    nodes: 3,
+    layers: () => 0,
+    // thicknessY, thicknessZ, alpha (structural damping) and the material.
+    values: ({ thicknessY, thicknessZ, alpha = 0, material }) => [thicknessY, thicknessZ, alpha, ...ancfBeamMaterialValues(material)],
+};
 const ANCF_SHELL_3833 = {
     id: 3833,
     coordinates: 72,
@@ -10083,6 +10108,17 @@ async function ancfSolidApi(source, kind) {
                     write(ancfList(x, n));
                     return read(wasm.ancf_solid_point(...ancfList(point, 3)));
                 },
+                // Line form of the load of the beams at xi: the generalised force and the length factor.
+                lineLoad(x, xi, f) {
+                    write([...ancfList(x, n), ...ancfList(f, 6)]);
+                    const d = read(wasm.ancf_solid_line_load(xi));
+                    return { generalizedForce: d.slice(0, n), jacobian: d[n] };
+                },
+                // Unit tangent of the axis of a beam at xi.
+                tangent(x, xi) {
+                    write(ancfList(x, n));
+                    return read(wasm.ancf_solid_tangent(xi));
+                },
                 normal(x, xi, eta) {
                     write(ancfList(x, n));
                     return read(wasm.ancf_solid_normal(xi, eta));
@@ -10099,6 +10135,12 @@ async function ancfSolidApi(source, kind) {
                     return { stress: d.slice(0, 9), vonMises: d[9] };
                 },
             };
+        },
+        // The matrices of a beam material: D0 (6), Dv (3 x 3), E_eps and E_eps_Nu (6 x 6, row-major).
+        material(m) {
+            write(ancfBeamMaterialValues(m));
+            const d = read(wasm.ancf_beam_material());
+            return { d0: d.slice(0, 6), dv: d.slice(6, 15), eEps: d.slice(15, 51), eEpsNu: d.slice(51, 87) };
         },
         mesh(gravity = [0, 0, 0]) {
             check(wasm.ancf_solid_mesh_new(kind.nodeDofs, ...ancfList(gravity, 3)));
@@ -18404,4 +18446,17 @@ export async function createIrrlichtMesh(source) {
             return render(asset,modified,true,false,false,true);
         },
     };
+}
+
+// ANCF beam ChElementBeamANCF_3243: two nodes with position and three gradients (24 coordinates).
+// element(coordinates, { lengthX, thicknessY, thicknessZ, alpha, method, material }), mesh(gravity) and
+// material({ type, density, young, poisson | e, nu, g, shearFactorY, shearFactorZ }).
+export async function createAncfBeam3243(source) {
+    return ancfSolidApi(source, ANCF_BEAM_3243);
+}
+
+// ANCF beam ChElementBeamANCF_3333: three nodes (A, B, then the middle node) with position and two gradients
+// (27 coordinates). element(coordinates, { thicknessY, thicknessZ, alpha, method, material }), mesh(gravity) and material(...).
+export async function createAncfBeam3333(source) {
+    return ancfSolidApi(source, ANCF_BEAM_3333);
 }

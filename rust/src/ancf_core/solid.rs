@@ -630,6 +630,22 @@ impl Solid {
         Ok(r.map(|a| a / len))
     }
 
+    /// Unit tangent `normalize(e S_xi)` of the axis at `(xi, 0, 0)` (`ComputeTangent` of the beams) for the
+    /// coordinates `x`.
+    pub fn tangent(&self, x: &[f64], xi: f64) -> Result<[f64; 3], Error> {
+        if x.len() != self.size() || !x.iter().chain(&[xi]).all(|a| a.is_finite()) {
+            return Err(Error::InvalidInput);
+        }
+        let sh = self.kit.shape(xi, 0., 0., self.whole);
+        let r: [f64; 3] =
+            std::array::from_fn(|c| (0..sh.d.len()).map(|i| x[3 * i + c] * sh.d[i][0]).sum());
+        let len = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+        if !len.is_finite() || len == 0. {
+            return Err(Error::Degenerate);
+        }
+        Ok(r.map(|a| a / len))
+    }
+
     /// Generalised force `Qi = N' F` of a force and a moment (`f`, six values in global axes) at the
     /// point `(xi, eta, zeta)` of the element (`ComputeNF`), and the determinant `det J` of the
     /// current Jacobian (`surface`: the length of the cross product of its first two columns).
@@ -639,6 +655,27 @@ impl Solid {
         point: [f64; 3],
         f: &[f64; 6],
         surface: bool,
+    ) -> Result<(Vec<f64>, f64), Error> {
+        let measure = if surface {
+            Measure::Surface
+        } else {
+            Measure::Volume
+        };
+        self.load_measured(x, point, f, measure)
+    }
+
+    /// The line form of `ComputeNF` of the beams at `(xi, 0, 0)`: the generalised force and the length of the
+    /// first column of the current Jacobian.
+    pub fn line_load(&self, x: &[f64], xi: f64, f: &[f64; 6]) -> Result<(Vec<f64>, f64), Error> {
+        self.load_measured(x, [xi, 0., 0.], f, Measure::Line)
+    }
+
+    fn load_measured(
+        &self,
+        x: &[f64],
+        point: [f64; 3],
+        f: &[f64; 6],
+        measure: Measure,
     ) -> Result<(Vec<f64>, f64), Error> {
         if x.len() != self.size() || !x.iter().chain(f).chain(&point).all(|a| a.is_finite()) {
             return Err(Error::InvalidInput);
@@ -664,20 +701,30 @@ impl Solid {
             qi[3 * i + 1] += m[2] * ga[i] - m[0] * gc[i];
             qi[3 * i + 2] += m[0] * gb[i] - m[1] * ga[i];
         }
-        let det = if surface {
-            let a = [j[0][0], j[1][0], j[2][0]];
-            let b = [j[0][1], j[1][1], j[2][1]];
-            let cr = [
-                a[1] * b[2] - a[2] * b[1],
-                a[2] * b[0] - a[0] * b[2],
-                a[0] * b[1] - a[1] * b[0],
-            ];
-            (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt()
-        } else {
-            det3(&j)
+        let a = [j[0][0], j[1][0], j[2][0]];
+        let det = match measure {
+            Measure::Surface => {
+                let b = [j[0][1], j[1][1], j[2][1]];
+                let cr = [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0],
+                ];
+                (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt()
+            }
+            Measure::Line => (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt(),
+            Measure::Volume => det3(&j),
         };
         Ok((qi, det))
     }
+}
+
+/// The factor of a load: the volume, area or length of the parametric point.
+#[derive(Clone, Copy)]
+enum Measure {
+    Volume,
+    Surface,
+    Line,
 }
 
 impl MeshElement for Solid {
