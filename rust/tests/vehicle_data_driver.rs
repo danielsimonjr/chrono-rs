@@ -2,7 +2,7 @@
 //! constructor with manual and automatic transmissions, a read that stops at
 //! the first bad line, values outside the pedal ranges, CRLF endings and the
 //! entry constructor with unsorted, repeated times.
-use chrono_rs::driver::{DataDriver, DriverInputs};
+use chrono_rs::driver::{DataDriver, DriverInputs, MAX_DATA_ENTRIES};
 
 /// Linear interpolation of values below 10: a few ulps.
 const TOL: f64 = 1e-14;
@@ -101,4 +101,17 @@ fn invalid_data_is_rejected() {
     assert!(DataDriver::new(Vec::new()).is_none());
     let driver = DataDriver::new(entries()).unwrap();
     assert!(driver.sample(f64::NAN).is_none());
+}
+
+#[test]
+fn entry_count_is_bounded() {
+    // One more entry than MAX_DATA_ENTRIES is rejected, from a file or from
+    // entries; the read stops at the first entry past the limit.
+    let line = "0 0 0 0\n";
+    let full = line.repeat(MAX_DATA_ENTRIES);
+    let driver = DataDriver::parse(&full, true).unwrap();
+    assert_eq!(driver.entries().len(), MAX_DATA_ENTRIES);
+    assert!(DataDriver::parse(&(full + line), true).is_none());
+    let one = entries()[0];
+    assert!(DataDriver::new(vec![one; MAX_DATA_ENTRIES + 1]).is_none());
 }

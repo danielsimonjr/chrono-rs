@@ -21,6 +21,11 @@ pub use human::{HumanDriver, HumanOutput};
 pub use path::{circle_path, double_lane_change_path, straight_line_path, MAX_PATH_KNOTS};
 pub use speed::SpeedController;
 
+/// Largest entry count of a [DataDriver] (10 MiB of entries). C++ reads any
+/// number; a larger set returns `None`, so that one WebAssembly call stays
+/// within its memory budget.
+pub const MAX_DATA_ENTRIES: usize = 1 << 18;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DriverInputs {
     /// Normalized steering between -1 and 1, positive to the left.
@@ -80,14 +85,14 @@ impl DataDriver {
     /// The entry constructor with `sorted = false`: sort by time, keeping the
     /// given order of entries with equal times, which form a step. Rejects
     /// an empty set (C++ Synchronize then reads past the end) and
-    /// non-finite values.
+    /// non-finite values and more than [MAX_DATA_ENTRIES] entries.
     pub fn new(mut samples: Vec<(f64, DriverInputs)>) -> Option<Self> {
         let finite = |(t, u): &(f64, DriverInputs)| {
             [*t, u.steering, u.throttle, u.brake, u.clutch]
                 .iter()
                 .all(|v| v.is_finite())
         };
-        if samples.is_empty() || !samples.iter().all(finite) {
+        if samples.is_empty() || samples.len() > MAX_DATA_ENTRIES || !samples.iter().all(finite) {
             return None;
         }
         samples.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -99,7 +104,8 @@ impl DataDriver {
     /// text after these values is ignored. Empty lines are skipped. The first
     /// line that does not hold these numbers ends the read, and the entries
     /// before it are kept, as in Chrono. Entries are then sorted by time
-    /// (stable). Returns `None` when no entry was read.
+    /// (stable). Returns `None` when no entry was read, and stops with `None`
+    /// at an entry past [MAX_DATA_ENTRIES].
     pub fn parse(text: &str, automatic: bool) -> Option<Self> {
         let mut samples = Vec::new();
         // std::getline splits at '\n' only, so a '\r' stays in the line.
@@ -117,6 +123,9 @@ impl DataDriver {
             }
             if !complete {
                 break;
+            }
+            if samples.len() == MAX_DATA_ENTRIES {
+                return None;
             }
             let [time, steering, throttle, brake, clutch] = values;
             samples.push((

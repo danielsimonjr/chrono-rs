@@ -19075,17 +19075,18 @@ function drivingResult(d) {
 // steering, throttle, braking, clutch] (the entry constructor with sorted =
 // false). The file has four columns with an `automatic` transmission and five
 // otherwise; the first bad line ends the read and the rows before it are kept.
-// Values pass through unclamped. `synchronize(time)` interpolates linearly and
+// At most 2^18 entries and 16 Mi characters of text. Values pass through
+// unclamped. `synchronize(time)` interpolates linearly and
 // holds the end rows.
 export async function createDataDriver(source, data, { automatic = false } = {}) {
     check(typeof automatic === "boolean");
     let wasm, n;
     if (typeof data === "string") {
-        check(data.length > 0 && data.length <= 64 * 1024 * 1024);
+        check(data.length > 0 && data.length <= 16 * 1024 * 1024);
         wasm = await geometryInput(source, data);
         n = wasm.data_driver_init(false, automatic);
     } else {
-        check(Array.isArray(data) && data.length > 0 && data.length <= 0x1fffffff / 5);
+        check(Array.isArray(data) && data.length > 0 && data.length <= 2 ** 18);
         const values = new Float64Array(data.length * 5);
         data.forEach((row, i) => {
             check(row?.length === 5 && Array.from(row).every(Number.isFinite));

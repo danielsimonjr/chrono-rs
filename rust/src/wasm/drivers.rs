@@ -13,7 +13,7 @@ use crate::{
     driver::{
         circle_path, double_lane_change_path, straight_line_path, AccDriver,
         AdaptiveSpeedController, AiDriver, DataDriver, DriverFeedback, DriverInputs, HumanDriver,
-        SpeedController,
+        SpeedController, MAX_DATA_ENTRIES,
     },
     kinematics::MovingFrame,
     math::Vec3,
@@ -142,13 +142,14 @@ pub extern "C" fn adaptive_speed_advance(
 
 /// Make a ChDataDriver from the text in INPUT (`entries` false) or from the
 /// rows of time, steering, throttle, braking and clutch in DATA. Returns the
-/// entry count, or 0 with the previous driver kept.
+/// entry count, or 0 with the previous driver kept. At most
+/// [MAX_DATA_ENTRIES] entries.
 #[no_mangle]
 pub extern "C" fn data_driver_init(entries: bool, automatic: bool) -> usize {
     let driver = if entries {
         DATA.with_borrow(|v| {
             let (rows, rest) = v.as_chunks::<5>();
-            if !rest.is_empty() {
+            if !rest.is_empty() || rows.len() > MAX_DATA_ENTRIES {
                 return None;
             }
             let rows = rows

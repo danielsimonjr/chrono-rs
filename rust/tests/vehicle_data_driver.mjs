@@ -60,4 +60,21 @@ await assert.rejects(createDataDriver(module, [[0, 0, NaN, 0, 0]]), RangeError);
 await assert.rejects(createDataDriver(module, [[0, 0, 0, 0]]), RangeError);
 await assert.rejects(createDataDriver(module, []), RangeError);
 assert.throws(() => drivers[9].synchronize(NaN), RangeError);
+// A file of short lines past 2^18 entries is rejected, and two drivers at
+// the limit stay under the 96 MiB budget of one call.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    const fill = text => {
+        const b = Buffer.from(text);
+        const p = raw.input_buffer(b.length);
+        new Uint8Array(raw.memory.buffer, p, b.length).set(b);
+    };
+    fill("0 0 0 0\n".repeat(2 ** 18 + 1));
+    assert.equal(raw.data_driver_init(false, true), 0);
+    fill("0 0 0 0\n".repeat(2 ** 18));
+    for (let i = 0; i < 2; ++i) assert.equal(raw.data_driver_init(false, true), 2 ** 18);
+    assert.equal(raw.data_driver_entries(), 5 * 2 ** 18);
+    assert.ok(raw.memory.buffer.byteLength <= 96 * 2 ** 20, `${raw.memory.buffer.byteLength} bytes`);
+}
+await assert.rejects(createDataDriver(module, Array(2 ** 18 + 1).fill([0, 0, 0, 0, 0])), RangeError);
 console.log(`vehicle-data-driver: ${rows.length} rows, largest error ${worst}`);
