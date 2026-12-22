@@ -62,11 +62,7 @@ fn chassis_files_match_the_real_classes() {
         let q = driver.rotation;
         let front = spec.front.unwrap_or(chrono_rs::math::Vec3::ZERO);
         let mut actual = vec![p.mass, p.com.x, p.com.y, p.com.z];
-        for row in 0..3 {
-            for col in 0..3 {
-                actual.push(i[row][col]);
-            }
-        }
+        actual.extend(i.iter().flatten());
         actual.extend([
             driver.position.x,
             driver.position.y,
