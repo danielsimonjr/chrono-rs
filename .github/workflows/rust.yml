@@ -276,8 +276,26 @@ jobs:
         with:
           name: chrono-wasm
           path: dist/
+  net:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/net
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Native WebRTC links over loopback
+        run: cargo test --locked
+      - name: Build the native peer for the browser test
+        run: cargo build --locked --example net_peer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: net-peer
+          path: rust/net/target/debug/examples/net_peer
   browser:
-    needs: test
+    needs: [test, net]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -307,3 +325,12 @@ jobs:
           chmod +x relay/net_relay
           export CHROMIUM_PATH="$(command -v google-chrome)"
           node rust/tests/net-browser.cjs dist-runtime relay/net_relay
+      - uses: actions/download-artifact@v4
+        with:
+          name: net-peer
+          path: peer
+      - name: Run a native WebRTC peer and a browser page
+        run: |
+          chmod +x relay/net_relay peer/net_peer
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node rust/net/tests/native-browser.cjs dist-runtime relay/net_relay peer/net_peer

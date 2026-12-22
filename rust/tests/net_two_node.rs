@@ -1,61 +1,17 @@
 //! Two simulations that each own a vehicle and exchange its state every round.
 //! The final states over each transport must be bit-equal to a run in one
 //! process with no transport: in-process threads, and two processes that talk
-//! through the WebSocket relay. (WebRTC runs the same simulation in
-//! rust/net/tests, and Web Workers in rust/tests/net_workers.mjs.)
+//! through the WebSocket relay. (WebRTC runs the same simulation from
+//! rust/net/tests with the same file, and Web Workers in rust/tests/net_workers.mjs.)
 use chrono_rs::net::relay::{Relay, RelayConfig, WebSocketLink};
-use chrono_rs::net::{Config, LocalHub, Runner};
+use chrono_rs::net::LocalHub;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const DT: f64 = 0.01;
-const K: f64 = 4.0;
-const C: f64 = 0.1;
-const ROUNDS: usize = 200;
-const START: [(f64, f64); 2] = [(0.0, 0.5), (1.0, -0.25)];
-
-type State = (f64, f64);
-
-fn step(me: State, other: State) -> State {
-    let v = me.1 + DT * (K * (other.0 - me.0) - C * me.1);
-    (me.0 + DT * v, v)
-}
-
-fn pack(s: State) -> Vec<u8> {
-    [s.0, s.1].iter().flat_map(|v| v.to_le_bytes()).collect()
-}
-
-fn unpack(bytes: &[u8]) -> State {
-    let f = |i: usize| f64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap());
-    (f(0), f(1))
-}
-
-fn reference() -> [State; 2] {
-    let mut s = START;
-    for _ in 0..ROUNDS {
-        s = [step(s[0], s[1]), step(s[1], s[0])];
-    }
-    s
-}
-
-fn bits(s: State) -> (u64, u64) {
-    (s.0.to_bits(), s.1.to_bits())
-}
-
-fn run<L: chrono_rs::net::Link>(link: L, rank: u32) -> State {
-    let mut runner = Runner::new(link, Config::new(rank, vec![0, 1])).unwrap();
-    let mut s = START[rank as usize];
-    for _ in 0..ROUNDS {
-        let round = runner
-            .all_gather(&pack(s), Duration::from_secs(30))
-            .unwrap();
-        let other = round.packets.iter().find(|(r, _)| *r != rank).unwrap();
-        s = step(s, unpack(&other.1));
-    }
-    std::thread::sleep(Duration::from_millis(200));
-    s
-}
+#[path = "common/net_two_node.rs"]
+mod sim;
+use sim::{bits, reference, run, State};
 
 #[test]
 fn threads_over_a_hub_reach_the_states_of_the_run_without_a_transport() {
