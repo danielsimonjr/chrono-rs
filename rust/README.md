@@ -1990,6 +1990,12 @@ Spectra for the iteration; here a thick-restart Lanczos method with full
 reorthogonalization replaces it, so compare eigenvalues, residuals and
 subspaces, not iterates.
 
+In Wasm, `undampedModes`, `lanczosModes` and `dampedModes` accept an
+eigenproblem of at most 400 unknowns (`size + constraints`, or
+`2 size + constraints` when damped), at most 100 modes over all requests
+and at most 10⁶ iterations; the largest accepted problems with factors
+that fill in take a few seconds ([modal_generic.mjs](tests/modal_generic.mjs)).
+
 ### Generic eigenvalue problems
 
 `modal.genericModes({ size, a, b }, options)` finds the `numModes`

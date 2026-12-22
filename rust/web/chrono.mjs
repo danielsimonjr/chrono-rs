@@ -6144,6 +6144,8 @@ export async function createModalEigen(source) {
         // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
         // request [count, frequency]. Eigenvalues and vectors are [re, im] pairs; a vector holds
         // the positions and, unless positionsOnly, the multipliers. By increasing |lambda|.
+        // Kinds 2 to 4: at most 400 unknowns (size + constraints, 2 size + constraints damped), at
+        // most 100 modes over all requests and 1e6 iterations.
         undampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
             check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
