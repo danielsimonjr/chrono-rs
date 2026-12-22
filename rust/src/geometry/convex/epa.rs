@@ -4,6 +4,16 @@
 use super::{Contact, Cylinder, Frame, Vec3, EDGE_RADIUS, EPS};
 use crate::math::Quat;
 
+// Largest difference between the depth of a hit and the bounds of the depth,
+// in units of the larger shape.
+const AGREEMENT: f64 = 1e-10;
+
+// Support points on a flat face are coplanar. Rounding alone then decides
+// which facets a new point can see, and a wrong choice breaks the polytope.
+// A ball of this radius swept over the difference puts these points on a
+// curved surface.
+const SWEEP: f64 = 1. / 64.;
+
 #[derive(Clone, Copy)]
 pub(super) enum Shape {
     Cylinder(f64, f64),
@@ -75,13 +85,27 @@ impl Shape {
         }
         hi
     }
+
+    fn outside(self, p: Vec3) -> f64 {
+        match self {
+            Self::Cylinder(r, h) => (p.x.hypot(p.y) - r).max(p.z.abs() - h),
+            Self::Capsule(r, h) => p.x.hypot(p.y).hypot((p.z.abs() - h).max(0.)) - r,
+            Self::Box(h) => (p.x.abs() - h.x).max(p.y.abs() - h.y).max(p.z.abs() - h.z),
+        }
+    }
 }
 
+#[derive(Clone, Copy)]
 struct Pair {
     a: Shape,
     b: Shape,
     rotation: Quat,
     offset: Vec3,
+    // Radius of a ball swept over the Minkowski difference. It adds the same
+    // length to the support distance in every direction, so the direction of
+    // the minimum does not change. Contact depths and witnesses always
+    // describe the shapes themselves, without the ball.
+    margin: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -92,13 +116,33 @@ struct Vertex {
 }
 
 impl Pair {
+    fn local_b(&self, p: Vec3) -> Vec3 {
+        self.rotation.conjugate().rotate(p - self.offset)
+    }
+
+    // The swept ball and the interpolation on a thin facet can leave a small
+    // offset between the witnesses, normal to the contact direction. Move the
+    // witness that stays closer to its shape.
+    fn aligned(&self, mut hit: Contact) -> Contact {
+        let b = hit.point_a + hit.normal * hit.depth;
+        if (hit.point_b - b).norm() <= AGREEMENT {
+            return hit;
+        }
+        let a = hit.point_b - hit.normal * hit.depth;
+        if self.a.outside(a) < self.b.outside(self.local_b(b)) {
+            hit.point_a = a;
+        } else {
+            hit.point_b = b;
+        }
+        hit
+    }
+
     fn boundary(&self, mut hit: Contact) -> Contact {
         let inv = self.rotation.conjugate();
         let da = self.a.exit(hit.point_a, hit.normal);
-        let db = self.b.exit(
-            inv.rotate(hit.point_b - self.offset),
-            inv.rotate(-hit.normal),
-        );
+        let db = self
+            .b
+            .exit(self.local_b(hit.point_b), inv.rotate(-hit.normal));
         hit.point_a += hit.normal * da;
         hit.point_b -= hit.normal * db;
         hit.depth -= da + db;
@@ -133,7 +177,7 @@ impl Pair {
             let depth = (b - a).dot(n);
             if b.z.abs() <= ha
                 && cosine * sign <= EPS
-                && depth < -EPS
+                && depth < self.margin - EPS
                 && (b - a - depth * n).norm() <= 8. * EPS
             {
                 return Some(Contact {
@@ -149,13 +193,15 @@ impl Pair {
         None
     }
 
-    fn fallback(&self, hit: Contact, upper: f64) -> Contact {
+    // A contact of a side with a side, a rim or a cap in closed form.
+    fn side(&self, hit: Contact, upper: f64) -> Option<Contact> {
         let inv = self.rotation.conjugate();
         let other = Pair {
             a: self.b,
             b: self.a,
             rotation: inv,
             offset: inv.rotate(-self.offset),
+            margin: self.margin,
         };
         let mut best = self.barrels().map(|(c, _)| c);
         for sign in [-1., 1.] {
@@ -173,12 +219,9 @@ impl Pair {
         }
         // Every sampled support plane supplies an upper bound. A side
         // solution deeper than that cannot be the minimum translation.
-        if let Some(side) = best {
-            if -side.depth <= upper + 8. * EPS && side.depth <= hit.depth + 8. * EPS {
-                return side;
-            }
-        }
-        self.boundary(hit)
+        best.filter(|side| {
+            self.margin - side.depth <= upper + 8. * EPS && side.depth <= hit.depth + 8. * EPS
+        })
     }
 
     // A common perpendicular of the two centerlines can give the exact
@@ -223,7 +266,10 @@ impl Pair {
         let a = self.a.support(n);
         let local = self.rotation.conjugate().rotate(-n);
         let b = self.offset + self.rotation.rotate(self.b.support(local));
-        let p = a - b;
+        let mut p = a - b;
+        if self.margin > 0. {
+            p += n * self.margin;
+        }
         (p.dot(n) > EPS).then_some(Vertex { a, b, p })
     }
 
@@ -276,7 +322,7 @@ impl Face {
         })
     }
 
-    fn contact(self, vertices: &[Vertex]) -> Option<Contact> {
+    fn contact(self, vertices: &[Vertex], margin: f64) -> Option<Contact> {
         let [p, q, r] = self.ids.map(|i| vertices[i]);
         let normal = self.normal;
         let foot = normal * self.distance;
@@ -295,7 +341,7 @@ impl Face {
         }
         Some(Contact {
             normal,
-            depth: -self.distance,
+            depth: margin - self.distance,
             point_a: p.a * alpha + q.a * beta + r.a * gamma,
             point_b: p.b * alpha + q.b * beta + r.b * gamma,
             effective_radius: EDGE_RADIUS,
@@ -303,93 +349,157 @@ impl Face {
     }
 }
 
+// The best hit of one expansion. The polytope lies inside the difference, so
+// its nearest facet gives a lower bound of the depth. Each support distance
+// is an upper bound.
+struct Search {
+    hit: Contact,
+    // Support distance along the normal of the hit, less its depth.
+    gap: f64,
+    // Least support distance of all sampled directions.
+    bound: f64,
+    // All steps were used. The polytope is sound but too coarse.
+    exhausted: bool,
+}
+
+impl Search {
+    fn agrees(&self, margin: f64) -> bool {
+        self.gap <= AGREEMENT && margin - self.hit.depth <= self.bound + AGREEMENT
+    }
+}
+
+impl Pair {
+    // Return no result for separated shapes.
+    fn grow(&self, steps: usize) -> Option<Search> {
+        let mut vertices = Vec::from(self.seed()?);
+        let inside = vertices.iter().fold(Vec3::ZERO, |sum, v| sum + v.p * 0.25);
+        let mut faces = Vec::new();
+        for ids in [[0, 1, 2], [1, 2, 3], [2, 3, 0], [3, 0, 1]] {
+            faces.push(Face::new(ids, &vertices, inside)?);
+        }
+        let mut horizon = Vec::new();
+        let mut enclosed: Option<Contact> = None;
+        let mut bound = f64::INFINITY;
+        let mut best_gap = f64::INFINITY;
+        let mut exhausted = true;
+        'grow: for _ in 0..steps {
+            let closest = *faces
+                .iter()
+                .min_by(|a, b| a.distance.total_cmp(&b.distance))?;
+            // Adding a support point cannot shrink the inscribed sphere.
+            // A smaller bound indicates a sliver facet with a spurious normal.
+            if enclosed.is_some_and(|h| closest.distance + 8. * EPS < self.margin - h.depth) {
+                exhausted = false;
+                break;
+            }
+            let vertex = self.support(closest.normal)?;
+            let upper = vertex.p.dot(closest.normal);
+            bound = bound.min(upper);
+            if closest.distance > EPS {
+                // For coplanar triangles the perpendicular foot can lie on a
+                // neighboring facet instead of the first minimum in the list.
+                if let Some(hit) = closest.contact(&vertices, self.margin).or_else(|| {
+                    faces
+                        .iter()
+                        .filter(|f| f.distance <= closest.distance + EPS)
+                        .find_map(|f| f.contact(&vertices, self.margin))
+                }) {
+                    let gap = self.support(hit.normal)?.p.dot(hit.normal) + hit.depth - self.margin;
+                    if gap < best_gap {
+                        best_gap = gap;
+                        enclosed = Some(hit);
+                    }
+                    if gap <= 1e-12 {
+                        exhausted = false;
+                        break;
+                    }
+                }
+            } else if upper - closest.distance <= EPS {
+                return None;
+            }
+            // Cancel opposite edges shared by two visible triangles. The
+            // unpaired edges form the boundary of the cap that is replaced.
+            horizon.clear();
+            faces.retain(|f| {
+                let [i, j, k] = f.ids;
+                if f.normal.dot(vertex.p - vertices[i].p) <= 0. {
+                    return true;
+                }
+                for (a, b) in [(i, j), (j, k), (k, i)] {
+                    if let Some(pos) = horizon.iter().position(|&e| e == (b, a)) {
+                        horizon.swap_remove(pos);
+                    } else {
+                        horizon.push((a, b));
+                    }
+                }
+                false
+            });
+            // A triangular convex hull with V vertices has at most 2V-4
+            // faces. Reject a broken horizon before it can grow unbounded.
+            if horizon.is_empty() || faces.len() + horizon.len() > 2 * vertices.len() - 2 {
+                exhausted = false;
+                break;
+            }
+            let id = vertices.len();
+            vertices.push(vertex);
+            for &(i, j) in &horizon {
+                let Some(face) = Face::new([i, j, id], &vertices, inside) else {
+                    exhausted = false;
+                    break 'grow;
+                };
+                faces.push(face);
+            }
+        }
+        // Only use an approximate witness once a hull has proven overlap.
+        enclosed.map(|hit| Search {
+            hit,
+            gap: best_gap,
+            bound,
+            exhausted,
+        })
+    }
+
+    // Nearly concentric cylinders can need many indistinguishable facets.
+    // Their closed forms are exact, and any other hit must agree with the
+    // bounds.
+    fn settle(&self, search: &Search) -> Option<Contact> {
+        let agrees = search.agrees(self.margin);
+        if agrees && search.gap <= 1e-12 {
+            return Some(search.hit);
+        }
+        if agrees || search.exhausted {
+            if let Some(side) = self.side(search.hit, search.bound) {
+                return Some(side);
+            }
+        }
+        agrees.then(|| self.boundary(search.hit))
+    }
+}
+
 fn expand(pair: &Pair) -> Option<Contact> {
-    let barrels = pair.barrels();
-    if let Some((hit, certified)) = barrels {
-        if hit.depth >= -EPS {
+    if let Some((hit, certified)) = pair.barrels() {
+        if hit.depth >= pair.margin - EPS {
             return None;
         }
         if certified {
             return Some(hit);
         }
     }
-    let mut vertices = Vec::from(pair.seed()?);
-    let inside = vertices.iter().fold(Vec3::ZERO, |sum, v| sum + v.p * 0.25);
-    let mut faces = Vec::new();
-    for ids in [[0, 1, 2], [1, 2, 3], [2, 3, 0], [3, 0, 1]] {
-        faces.push(Face::new(ids, &vertices, inside)?);
-    }
-    let mut horizon = Vec::new();
-    let mut enclosed: Option<Contact> = None;
-    let mut bound = f64::INFINITY;
-    let mut best_gap = f64::INFINITY;
-    for _ in 0..128 {
-        let closest = *faces
-            .iter()
-            .min_by(|a, b| a.distance.total_cmp(&b.distance))?;
-        // Adding a support point cannot shrink the inscribed sphere.
-        // A smaller bound indicates a sliver facet with a spurious normal.
-        if enclosed.is_some_and(|h| closest.distance + 8. * EPS < -h.depth) {
-            break;
+    let first = pair.grow(128)?;
+    let hit = pair.settle(&first).unwrap_or_else(|| {
+        // The search ended before the depth agreed with its bounds.
+        let swept = Pair {
+            margin: pair.margin + SWEEP,
+            ..*pair
+        };
+        match swept.grow(512) {
+            Some(second) if second.gap < first.gap => swept
+                .settle(&second)
+                .unwrap_or_else(|| swept.boundary(second.hit)),
+            _ => pair.boundary(first.hit),
         }
-        let vertex = pair.support(closest.normal)?;
-        let upper = vertex.p.dot(closest.normal);
-        bound = bound.min(upper);
-        if closest.distance > EPS {
-            // For coplanar triangles the perpendicular foot can lie on a
-            // neighboring facet instead of the first minimum in the list.
-            if let Some(hit) = closest.contact(&vertices).or_else(|| {
-                faces
-                    .iter()
-                    .filter(|f| f.distance <= closest.distance + EPS)
-                    .find_map(|f| f.contact(&vertices))
-            }) {
-                let gap = pair.support(hit.normal)?.p.dot(hit.normal) + hit.depth;
-                if gap <= 1e-12 {
-                    return Some(hit);
-                }
-                if gap < best_gap {
-                    best_gap = gap;
-                    enclosed = Some(hit);
-                }
-            }
-        } else if upper - closest.distance <= EPS {
-            return None;
-        }
-        // Cancel opposite edges shared by two visible triangles. The
-        // unpaired edges form the boundary of the cap that is replaced.
-        horizon.clear();
-        faces.retain(|f| {
-            let [i, j, k] = f.ids;
-            if f.normal.dot(vertex.p - vertices[i].p) <= 0. {
-                return true;
-            }
-            for (a, b) in [(i, j), (j, k), (k, i)] {
-                if let Some(pos) = horizon.iter().position(|&e| e == (b, a)) {
-                    horizon.swap_remove(pos);
-                } else {
-                    horizon.push((a, b));
-                }
-            }
-            false
-        });
-        // A triangular convex hull with V vertices has at most 2V-4
-        // faces. Reject a broken horizon before it can grow unbounded.
-        if horizon.is_empty() || faces.len() + horizon.len() > 2 * vertices.len() - 2 {
-            break;
-        }
-        let id = vertices.len();
-        vertices.push(vertex);
-        for &(i, j) in &horizon {
-            let Some(face) = Face::new([i, j, id], &vertices, inside) else {
-                return enclosed.map(|hit| pair.fallback(hit, bound));
-            };
-            faces.push(face);
-        }
-    }
-    // Only use an approximate witness once a hull has proven overlap.
-    // Nearly concentric cylinders can need many indistinguishable facets.
-    enclosed.map(|hit| pair.fallback(hit, bound))
+    });
+    Some(pair.aligned(hit))
 }
 
 pub(super) fn contacts(cylinder: Cylinder, a: Frame, other: Shape, b: Frame) -> Vec<Contact> {
@@ -407,6 +517,7 @@ pub(super) fn contacts(cylinder: Cylinder, a: Frame, other: Shape, b: Frame) -> 
         b: other.scaled(scale),
         rotation: (inv * b.rotation).normalized(),
         offset: inv.rotate(delta),
+        margin: 0.,
     };
     let Some(mut hit) = expand(&pair) else {
         return Vec::new();
