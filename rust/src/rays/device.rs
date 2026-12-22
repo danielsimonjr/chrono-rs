@@ -31,6 +31,9 @@ pub const GROUP: usize = 64;
 // Offsets of the parameters that a driver or a sensor changes, in words.
 /// The first ray of a submission.
 pub const FIRST: usize = 1;
+/// Words of the state buffer before the state of the first ray. The first one
+/// counts the rays that are complete, the second one the passes.
+pub const HEADER: usize = 4;
 const SAMPLES: usize = 3;
 
 // Rows of the camera table before the lights, and rows of a light.
@@ -43,6 +46,11 @@ const DEPTH: usize = 24;
 // Rays in one submission. The operating system resets a GPU that works on a
 // submission for some seconds.
 const CHUNK: usize = 1 << 18;
+
+// Words of a pixel in the state of the color camera: 14 rows, then a stack of 16 rays.
+const WALK: usize = 4 * 14 + 16 * 16;
+// Passes of the color camera in one submission.
+const PASSES: usize = 16;
 
 // Values of a ray in the image of `surfaces`.
 const SIGHT: usize = 6;
@@ -186,12 +194,13 @@ impl Atlas {
 /// One image: the parts of the buffers that change, and the dispatch.
 #[derive(Clone, Debug, Default)]
 pub struct Job {
-    /// Entry point of the shader.
+    /// Entry point of the shader. With a [Job::state], the driver runs `trace` and
+    /// this entry point in turn until all rays of the chunk are complete.
     pub entry: &'static str,
     /// Bindings of the entry point: [Job::parameters], [Setup::nodes], objects,
     /// triangles, corners, materials, table, image and [Setup::texels] are 0 to 8.
-    /// An automatic layout holds the texels only for `camera`, `lidar` and
-    /// `surfaces`, because all of them read normal maps.
+    /// The state of the rays is 9. `trace` has only 0, 1, 2, 3, 6 and 9 in its
+    /// automatic layout, and an entry point with a state has no nodes.
     pub parameters: Words,
     /// Nodes of the scene, for the start of the node buffer.
     pub nodes: Words,
@@ -203,6 +212,11 @@ pub struct Job {
     /// Rays in one submission, a multiple of [GROUP]. Set the parameter
     /// [FIRST] before each one.
     pub chunk: usize,
+    /// Words that each ray of a chunk keeps between two passes, after [HEADER].
+    /// Clear the buffer before each chunk. Zero for an entry point without passes.
+    pub state: usize,
+    /// Passes in one submission. Read the number of complete rays after it.
+    pub passes: usize,
 }
 
 const NODE: usize = 8;
@@ -398,6 +412,7 @@ impl Job {
             rays: grid.width * grid.height * grid.samples,
             stride,
             chunk: CHUNK,
+            passes: 1,
             ..Self::default()
         };
         for &id in &scene.tree.order {
@@ -692,10 +707,16 @@ pub fn color(
         far: 1e16,
         seed,
     };
-    let mut job = Job::new(setup, scene, shot, "camera", grid, PIXEL)?;
+    let entry = match camera.integrator {
+        Integrator::Legacy => "legacy",
+        Integrator::Path => "path",
+    };
+    let mut job = Job::new(setup, scene, shot, entry, grid, PIXEL)?;
     // One ray of the job is a pixel. The shader takes the samples of a pixel.
     job.parameters.0[SAMPLES] = u32::try_from(samples).map_err(|_| Error::Size("ray count"))?;
-    job.chunk = (CHUNK / 16 / samples).next_multiple_of(GROUP);
+    job.chunk = CHUNK / 16;
+    job.state = WALK;
+    job.passes = PASSES;
     job.table = lighting_table(camera, lighting, &lamps, shot.start.position)?;
     Ok(job)
 }
@@ -733,8 +754,7 @@ fn lighting_table(
     table.floats([tangent, fov, 0.], "lens")?;
     table.floats(inverse, "lens")?;
     table.0.extend([0; 3]);
-    let path = u32::from(camera.integrator == Integrator::Path);
-    let flags = [path, camera.indirect.into(), camera.fog.into()];
+    let flags = [0, camera.indirect.into(), camera.fog.into()];
     table.0.extend(flags);
     table.index(lamps.len(), "light count")?;
     table.0.extend([lighting.max_depth, 0, 0, 0]);
