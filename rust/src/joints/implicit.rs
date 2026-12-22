@@ -14,6 +14,9 @@ const MAX_ROWS: usize = 512;
 /// Accepted velocity residual of an eliminated row, as for the contact solution of the step.
 const RESIDUAL: f64 = 1e-7;
 
+/// Velocity per unit impulse of a row, as (degree of freedom, value).
+type Column = Vec<(usize, f64)>;
+
 /// `dt R + dt² K` of the stiff loads of one step, as sparse entries between degrees of freedom of the projection (six per body:
 /// world velocity, then angular velocity in the frame of the body at the start of the step).
 #[derive(Default)]
@@ -156,7 +159,9 @@ pub(super) struct Reduced {
     // Row numbers in the full system.
     kept: Vec<usize>,
     removed: Vec<usize>,
-    // Impulse of each removed row without the remaining rows, then per unit impulse of each remaining row.
+    // Positions in `rows` of the remaining rows that load a removed row.
+    coupled: Vec<usize>,
+    // Impulse of each removed row without the remaining rows, then per unit impulse of each coupled row.
     gain: Vec<f64>,
 }
 
@@ -169,44 +174,66 @@ impl Reduced {
     ) -> Option<Self> {
         let (removed, kept): (Vec<usize>, Vec<usize>) =
             (0..constraints.len()).partition(|&i| i < scalar && constraints[i].is_bilateral());
-        let (n, m) = (removed.len(), kept.len() + 1);
+        let n = removed.len();
         if n > MAX_ROWS {
             return None;
         }
-        let column = |i: usize| -> Option<Vec<f64>> {
-            let mut v = vec![0.; free.len()];
-            constraints[i].increment(&mut v, inverse, 1.).ok()?;
-            Some(v)
-        };
         let product = |i: usize, v: &[f64]| -> f64 {
             let row = constraints[i].jacobian();
             row.iter().map(|&(k, x)| x * v[k]).sum()
         };
-        let own = removed
+        // Velocity per unit impulse. A row that moves no degree of freedom of a removed row keeps its column.
+        let own: Vec<Column> = removed
             .iter()
-            .map(|&i| column(i))
-            .collect::<Option<Vec<_>>>()?;
-        let mut other = kept
-            .iter()
-            .map(|&i| column(i))
-            .collect::<Option<Vec<_>>>()?;
-        let scale: Vec<f64> = removed
-            .iter()
-            .zip(&own)
-            .map(|(&i, v)| (product(i, v) + constraints[i].compliance).abs().sqrt())
+            .map(|&i| constraints[i].column(inverse))
             .collect();
+        let mut moved = vec![false; free.len()];
+        for &i in &removed {
+            constraints[i]
+                .jacobian()
+                .iter()
+                .for_each(|&(k, _)| moved[k] = true);
+        }
+        let mut coupled = Vec::new();
+        let mut other = Vec::new();
+        for (at, &i) in kept.iter().enumerate() {
+            let column = constraints[i].column(inverse);
+            if column.iter().any(|&(k, x)| x != 0. && moved[k]) {
+                coupled.push(at);
+                other.push(column);
+            }
+        }
+        let m = coupled.len() + 1;
+        // Always zero between two uses.
+        let mut work = vec![0.; free.len()];
+        let mut scale = Vec::with_capacity(n);
+        let mut matrix = vec![0.; n * n];
+        for (j, (&i, column)) in removed.iter().zip(&own).enumerate() {
+            column.iter().for_each(|&(k, x)| work[k] = x);
+            for (row, &i) in removed.iter().enumerate() {
+                matrix[row * n + j] = product(i, &work);
+            }
+            column.iter().for_each(|&(k, _)| work[k] = 0.);
+            matrix[j * n + j] += constraints[i].compliance;
+            scale.push(matrix[j * n + j].abs().sqrt());
+        }
         let mut gain = Vec::new();
         if n > 0 {
             if scale.contains(&0.) {
                 return None;
             }
-            let mut matrix = Vec::with_capacity(n * n);
-            let mut rhs = Vec::with_capacity(n * m);
+            let mut rhs = vec![0.; n * m];
             for (row, (&i, s)) in removed.iter().zip(&scale).enumerate() {
-                matrix.extend(own.iter().zip(&scale).map(|(v, t)| product(i, v) / (s * t)));
-                matrix[row * n + row] += constraints[i].compliance / (s * s);
-                rhs.push(-constraints[i].residual(free, 0.).ok()? / s);
-                rhs.extend(other.iter().map(|v| -product(i, v) / s));
+                let line = matrix[row * n..(row + 1) * n].iter_mut();
+                line.zip(&scale).for_each(|(v, t)| *v /= s * t);
+                rhs[row * m] = -constraints[i].residual(free, 0.).ok()? / s;
+            }
+            for (j, column) in other.iter().enumerate() {
+                column.iter().for_each(|&(k, x)| work[k] = x);
+                for (row, (&i, s)) in removed.iter().zip(&scale).enumerate() {
+                    rhs[row * m + j + 1] = -product(i, &work) / s;
+                }
+                column.iter().for_each(|&(k, _)| work[k] = 0.);
             }
             gain = solve_general(&matrix, &rhs, n)?;
             for (values, s) in gain.chunks_exact_mut(m).zip(&scale) {
@@ -214,15 +241,9 @@ impl Reduced {
             }
         }
         let mut velocity = free.to_vec();
-        for (v, values) in own.iter().zip(gain.chunks_exact(m)) {
-            let add = |to: &mut [f64], x: f64| {
-                if x != 0. {
-                    to.iter_mut().zip(v).for_each(|(a, b)| *a += x * b);
-                }
-            };
-            add(&mut velocity, values[0]);
-            for (to, &x) in other.iter_mut().zip(&values[1..]) {
-                add(to, x);
+        for (column, values) in own.iter().zip(gain.chunks_exact(m)) {
+            for &(k, x) in column {
+                velocity[k] += values[0] * x;
             }
         }
         for (k, &i) in removed.iter().enumerate() {
@@ -231,17 +252,35 @@ impl Reduced {
                 return None;
             }
         }
-        let mut rows = Vec::with_capacity(kept.len());
-        for (&i, v) in kept.iter().zip(other) {
-            let mut row = constraints[i].clone();
-            let diagonal = product(i, &v);
-            let column = v
-                .into_iter()
-                .enumerate()
-                .filter(|&(_, x)| x != 0.)
-                .collect();
-            row.set_response(column, diagonal);
-            rows.push(row);
+        let mut rows: Vec<_> = kept.iter().map(|&i| constraints[i].clone()).collect();
+        let mut touched = vec![false; free.len()];
+        for (j, (&at, column)) in coupled.iter().zip(&other).enumerate() {
+            let i = kept[at];
+            let mut used = Vec::new();
+            let mut add = |column: &Column, factor: f64| {
+                for &(k, x) in column {
+                    if !touched[k] {
+                        touched[k] = true;
+                        used.push(k);
+                    }
+                    work[k] += factor * x;
+                }
+            };
+            add(column, 1.);
+            let factors = gain.iter().skip(j + 1).step_by(m);
+            for (column, &factor) in own.iter().zip(factors) {
+                if factor != 0. {
+                    add(column, factor);
+                }
+            }
+            let diagonal = product(i, &work);
+            used.sort_unstable();
+            let sparse = used.iter().map(|&k| (k, work[k]));
+            let sparse = sparse.filter(|&(_, x)| x != 0.).collect();
+            for k in used {
+                (work[k], touched[k]) = (0., false);
+            }
+            rows[at].set_response(sparse, diagonal);
         }
         free.copy_from_slice(&velocity);
         Some(Self {
@@ -249,6 +288,7 @@ impl Reduced {
             scalar: kept.iter().filter(|&&i| i < scalar).count(),
             kept,
             removed,
+            coupled,
             gain,
         })
     }
@@ -258,12 +298,12 @@ impl Reduced {
         for (&i, row) in self.kept.iter().zip(&self.rows) {
             constraints[i].lambda = row.lambda;
         }
-        let m = self.kept.len() + 1;
+        let m = self.coupled.len() + 1;
         for (&i, gain) in self.removed.iter().zip(self.gain.chunks_exact(m)) {
             let sum: f64 = gain[1..]
                 .iter()
-                .zip(&self.rows)
-                .map(|(x, row)| x * row.lambda)
+                .zip(&self.coupled)
+                .map(|(x, &at)| x * self.rows[at].lambda)
                 .sum();
             constraints[i].lambda = gain[0] + sum;
         }
@@ -273,6 +313,7 @@ impl Reduced {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::solver::refine;
 
     const NO_TERMS: ImplicitTerms = ImplicitTerms {
         matrix: [[0.; 12]; 12],
@@ -303,7 +344,7 @@ mod tests {
         for (d, e) in [(0, 0.), (1, 7.), (6, 5.)] {
             assert!((free[d] - e).abs() < 1e-14, "{d}: {}", free[d]);
         }
-        let v = crate::solver::refine(&inverse, &free, &mut rows, 1e-12).unwrap();
+        let v = refine(&inverse, &free, &mut rows, 1e-12).unwrap();
         assert!((v[0] + v[1]).abs() < 1e-12 && (v[1] + 2. * v[7]).abs() < 1e-12);
         assert!((v[0] - 0.4 * rows[0].lambda).abs() < 1e-12);
         assert!((v[6] - 5. - 0.2 * rows[0].lambda).abs() < 1e-12);
@@ -337,12 +378,12 @@ mod tests {
         (free[0], free[1], free[6]) = (5., 7., 10.);
         let (mut full, mut start) = (rows.clone(), free);
         coupled().respond(&inverse, &mut start, &mut full).unwrap();
-        let expected = crate::solver::refine(&inverse, &start, &mut full, 1e-12).unwrap();
+        let expected = refine(&inverse, &start, &mut full, 1e-12).unwrap();
 
         let mut rows = rows;
         let mut reduced = coupled().reduce(&inverse, &mut free, &mut rows, 4).unwrap();
         assert_eq!((reduced.rows.len(), reduced.scalar), (1, 1));
-        let v = crate::solver::refine(&inverse, &free, &mut reduced.rows, 1e-12).unwrap();
+        let v = refine(&inverse, &free, &mut reduced.rows, 1e-12).unwrap();
         reduced.finish(&mut rows);
         assert!(rows[1].lambda > 0.);
         for (a, b) in v.iter().zip(&expected) {
@@ -393,5 +434,24 @@ mod tests {
         let order = stiffness.order();
         assert_eq!(order.len(), 50);
         assert!(order[48..].contains(&0), "{order:?}");
+    }
+
+    /// Contacts of loose bodies beside a mount and a joint stay as they are, without dense columns.
+    #[test]
+    fn rows_apart_from_the_joints_keep_their_columns() {
+        const LOOSE: usize = 20;
+        let n = 6 * (3 + LOOSE);
+        let inverse = vec![1.; n];
+        // A joint on the free body 2, then one row per loose body, then a limit on the bushed body 0.
+        let mut rows = vec![Constraint::bilateral(vec![(12, 1.)], 0.)];
+        rows.extend((3..3 + LOOSE).map(|b| Constraint::unilateral(vec![(6 * b, 1.)], 0.)));
+        rows.push(Constraint::unilateral(vec![(0, 1.), (12, -1.)], 0.));
+        let scalar = rows.len();
+        let reduced = coupled()
+            .reduce(&inverse, &mut vec![1.; n], &mut rows, scalar)
+            .unwrap();
+        assert_eq!(reduced.rows.len(), LOOSE + 1);
+        assert_eq!(reduced.coupled, [LOOSE]);
+        assert_eq!(reduced.gain.len(), 2);
     }
 }

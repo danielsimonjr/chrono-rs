@@ -70,6 +70,17 @@ impl Constraint {
         self.response = Some(Box::new(Response { column, diagonal }));
     }
 
+    /// Velocity change per unit impulse, as (degree of freedom, value).
+    pub(crate) fn column(&self, inverse_mass: &[f64]) -> Vec<(usize, f64)> {
+        match &self.response {
+            Some(response) => response.column.clone(),
+            None => {
+                let mass = |&(i, j): &(usize, f64)| (i, inverse_mass[i] * j);
+                self.jacobian.iter().map(mass).collect()
+            }
+        }
+    }
+
     pub(crate) fn shifted(&self, offset: usize) -> Self {
         let mut row = self.clone();
         for (index, _) in &mut row.jacobian {
