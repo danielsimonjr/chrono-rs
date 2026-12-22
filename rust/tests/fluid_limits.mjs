@@ -25,9 +25,9 @@ async function scene(dense) {
         const at = i < dense ? [1000 + i * 1e-5, 0, 0] : [i % 256, Math.floor(i / 256), 10];
         assert.equal(wasm.fluid_particle(...at, 0, 0, 0, 1000), i);
     }
-    // 7281 layers of a 3 x 3 plate hold 65529 markers; seven single markers fill the coupling.
-    assert.equal(wasm.attach_shape(body, 0, 2, 2, 0, 1, 7281, false, false, 0, 0, 0), LIMIT - 7);
-    for (let i = 0; i < 7; i++) assert.ok(wasm.attach_marker(body, i, 0, -20));
+    // One layer of a 255 x 257 plate holds 65535 markers; one single marker fills the coupling.
+    assert.equal(wasm.attach_shape(body, 0, 254, 256, 0, 1, 1, false, false, 0, 0, 0), LIMIT - 1);
+    assert.ok(wasm.attach_marker(body, 0, 0, -20));
     return [wasm, body];
 }
 
