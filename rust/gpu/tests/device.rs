@@ -41,7 +41,9 @@ fn sum_matches_the_cpu() {
 
 #[test]
 fn failures_return_errors_and_keep_the_device() {
-    let Some(gpu) = common::gpu() else { return };
+    // Use a separate device, because the last fault goes to any thread.
+    let Some(_) = common::gpu() else { return };
+    let gpu = Gpu::new(Options::from_env().unwrap()).unwrap();
     let invalid = |source| gpu.pipeline(Kernel { source, ..SUM });
     for source in ["fn main( {", "@compute @workgroup_size(512) fn main() {}"] {
         assert!(matches!(invalid(source), Err(Error::Validation(_))));
@@ -67,6 +69,15 @@ fn failures_return_errors_and_keep_the_device() {
         gpu.write(&input, 8, &[0.; 4]),
         Err(Error::Validation(_))
     ));
+    // An error outside a scope reaches the next one instead of a panic.
+    let device = gpu.device();
+    let _ = device.create_buffer(&chrono_gpu::wgpu::BufferDescriptor {
+        label: None,
+        size: beyond,
+        usage: BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    assert!(gpu.scope(|| ()).is_err());
     // Every failure above leaves the device ready for work.
     assert_eq!(sum(&gpu, &[1., 2., 3.], 1.), Ok(6.));
 }
@@ -79,4 +90,26 @@ fn an_empty_search_reports_no_adapter() {
     };
     let error = Gpu::new(options).unwrap_err();
     assert!(matches!(error, Error::NoAdapter(_)), "{error}");
+}
+
+// A poll in one thread can take the readback callback of another thread and
+// call it after the other thread has finished its own poll.
+#[test]
+fn threads_share_a_device() {
+    let Some(gpu) = common::gpu() else { return };
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let gpu = gpu.clone();
+            scope.spawn(move || {
+                let usage = BufferUsages::MAP_READ | BufferUsages::COPY_DST;
+                let buffer = gpu.buffer(16, usage).unwrap();
+                for round in 0..200 {
+                    let data = [thread as f32, round as f32, 0., 1.];
+                    gpu.write(&buffer, 0, &data).unwrap();
+                    gpu.submit(|_| {}).unwrap();
+                    assert_eq!(gpu.read(&buffer, 4).unwrap(), data);
+                }
+            });
+        }
+    });
 }

@@ -8,6 +8,7 @@
 
 mod contact;
 mod curved;
+pub mod device;
 mod integration;
 mod material;
 mod mesh;
@@ -311,6 +312,16 @@ impl Dem {
         true
     }
 
+    // Pair cohesion and boundary adhesion of one overlap (N).
+    fn attraction_forces(&self) -> [f64; 2] {
+        if self.attraction == [0.; 2] {
+            return [0.; 2];
+        }
+        let weight = self.mass * self.gravity.norm();
+        self.attraction
+            .map(|ratio| if ratio == 0. { 0. } else { ratio * weight })
+    }
+
     /// Set a particle's world-space angular velocity (rad/s).
     pub fn set_angular_velocity(&mut self, id: usize, spin: Vec3) -> bool {
         let Some(value) = self.spins.get_mut(id) else {
@@ -380,6 +391,7 @@ impl Dem {
         }
         let radius = self.radius;
         let diameter = 2. * radius;
+        let attraction = self.attraction_forces();
         self.trial_spheres.clear();
         for (i, sphere) in self.spheres.iter().enumerate() {
             self.trial_spheres.push(sphere.advance(
@@ -405,13 +417,6 @@ impl Dem {
         // Rebuild from active contacts only. Separation drops an entry and
         // a rejected step leaves the previous history intact.
         let mut next_history = BTreeMap::new();
-        let [cohesion, adhesion] = if self.attraction == [0.; 2] {
-            [0.; 2]
-        } else {
-            let weight = self.mass * self.gravity.norm();
-            self.attraction
-                .map(|ratio| if ratio == 0. { 0. } else { ratio * weight })
-        };
         let mut solver = ContactSolver {
             radius,
             mass: self.mass,
@@ -421,7 +426,7 @@ impl Dem {
             multi_step: self.multi_step,
             rolling: self.rolling,
             mesh_rolling: self.mesh_rolling.unwrap_or(self.rolling[1]),
-            attraction: [cohesion, adhesion],
+            attraction,
             materials: self
                 .effective
                 .zip(self.materials)
@@ -553,7 +558,7 @@ impl Dem {
                     self.mass,
                     self.effective.map(|laws| laws[1]),
                     [self.stiffness, self.damping],
-                    adhesion,
+                    attraction[1],
                 )?;
                 force += load;
                 *reaction -= load;
@@ -644,15 +649,7 @@ impl Dem {
         self.history = next_history;
         self.time = time;
         self.wall_forces = reactions;
-        for plane in &mut self.planes {
-            plane.position += dt * plane.velocity;
-        }
-        for cylinder in &mut self.cylinders {
-            cylinder.center += dt * cylinder.velocity;
-        }
-        for cone in &mut self.cones {
-            *cone = cone.translated(dt);
-        }
+        translate(&mut self.planes, &mut self.cylinders, &mut self.cones, dt);
         self.plane_forces.copy_from_slice(planes);
         self.cylinder_forces.copy_from_slice(cylinders);
         self.cone_forces.copy_from_slice(cones);
@@ -663,6 +660,19 @@ impl Dem {
         std::mem::swap(&mut self.spheres, &mut self.trial_spheres);
         std::mem::swap(&mut self.particles, &mut self.next);
         Ok(())
+    }
+}
+
+// Move the prescribed boundaries through one step.
+fn translate(planes: &mut [Plane], cylinders: &mut [Cylinder], cones: &mut [Cone], dt: f64) {
+    for plane in planes {
+        plane.position += dt * plane.velocity;
+    }
+    for cylinder in cylinders {
+        cylinder.center += dt * cylinder.velocity;
+    }
+    for cone in cones {
+        *cone = cone.translated(dt);
     }
 }
 

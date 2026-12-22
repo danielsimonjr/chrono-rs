@@ -18,14 +18,10 @@ pub fn rectangular(
     left: &[f32],
     right: &[f32],
 ) -> Result<Vec<f32>, Error> {
-    let (a, b, c) = op.widths();
-    let count = left.len() / a;
-    if !left.len().is_multiple_of(a) || right.len() != count * b {
-        return Err(Error::InvalidInput("matrix batch length"));
-    }
-    if !left.iter().chain(right).all(|v| v.is_finite()) {
-        return Err(Error::InvalidInput("nonfinite matrix entry"));
-    }
+    let count = op.records(left, right).ok_or(Error::InvalidInput(
+        "matrix batch length or nonfinite entry",
+    ))?;
+    let (_, _, c) = op.widths();
     if count == 0 {
         return Ok(Vec::new());
     }

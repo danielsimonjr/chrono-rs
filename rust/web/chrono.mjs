@@ -805,7 +805,10 @@ export async function createSystem(source, gravity = [0, 0, 0]) {
 }
 
 function saveCheckpoint(wasm, kind) {
-    const size = wasm.checkpoint_save(kind);
+    return readBytes(wasm, wasm.checkpoint_save(kind));
+}
+
+function readBytes(wasm, size) {
     check(size > 0);
     const offset = wasm.checkpoint_buffer() >>> 0;
     return new Uint8Array(wasm.memory.buffer, offset, size).slice();
@@ -8195,8 +8198,7 @@ function writeMeshMotion(wasm, motion, ...geometry) {
         motion.velocity, motion.angularVelocity, ...geometry);
 }
 
-function addDemMeshes(wasm, meshes, useGpu) {
-    const gpuMeshes = [];
+function addDemMeshes(wasm, meshes) {
     let vertices = 0, triangles = 0;
     for (const [id, mesh] of meshes.entries()) {
         check(mesh && typeof mesh === "object" && !Array.isArray(mesh));
@@ -8213,13 +8215,48 @@ function addDemMeshes(wasm, meshes, useGpu) {
         const faces = Uint32Array.from(indices, i => index(i, nv));
         writeMeshMotion(wasm, motion, xyz, faces);
         check(wasm.dem_add_mesh?.(nv, nt, mass) === id);
-        if (useGpu) {
-            const { position, rotation, velocity, angularVelocity } = demMesh(wasm, id);
-            gpuMeshes.push({ positions: xyz, indices: faces, mass, position, rotation, velocity, angularVelocity });
-        }
     }
     check((wasm.dem_mesh_count?.() ?? 0) === meshes.length);
-    return gpuMeshes;
+}
+
+// The part of the WebGPU backend in the Wasm module: the buffer layout, the
+// contents of the buffers and the update of the solver from a readback.
+function demHost(wasm) {
+    let layout;
+    // A negative size announces the text of an error.
+    function accept(size) {
+        if (size < 0) throw new RangeError(new TextDecoder().decode(readBytes(wasm, -size)));
+        return size;
+    }
+    // Consecutive parts of the byte buffer. The last one has no fixed size.
+    function parts(size, ...sizes) {
+        const bytes = readBytes(wasm, size);
+        let start = 0;
+        const list = sizes.map(length => bytes.subarray(start, start += length));
+        return [...list, bytes.subarray(start)];
+    }
+    return {
+        setup() {
+            const count = accept(wasm.dem_device_setup?.());
+            const [state, parameters, history, histories, walls, spheres, prefix, meshLoads,
+                triangles, samples, readback, groups, chunk] = geometryResult(wasm, count);
+            layout = { state, parameters, history, histories, walls, spheres, prefix, meshLoads,
+                triangles, samples, readback, groups, chunk };
+            const size = samples - triangles;
+            const total = size + (histories === 2 ? history : 0);
+            const [faces, shear] = total ? parts(total, size) : [new Uint8Array(), new Uint8Array()];
+            return { layout, triangles: faces, history: shear };
+        },
+        begin(dt, steps) {
+            const { parameters, state, spheres, prefix } = layout;
+            const list = parts(accept(wasm.dem_device_begin(dt, steps)), parameters, state, prefix - spheres);
+            return { parameters: list[0], state: list[1], spheres: list[2], samples: list[3] };
+        },
+        finish(readback) {
+            writeBytes(wasm, readback);
+            return geometryResult(wasm, accept(wasm.dem_device_finish()));
+        },
+    };
 }
 
 function addDemBoundaries(wasm, planes, cylinders, cones, spheres) {
@@ -8284,7 +8321,6 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
     if (method !== 0) {
         check(typeof wasm.dem_integrator === "function" && wasm.dem_set_integrator?.(method));
     }
-    let materialParameters;
     if (material !== undefined) {
         if (friction !== undefined) {
             check(Number.isFinite(friction?.coefficient));
@@ -8292,9 +8328,7 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
             check(friction.mode === undefined || friction.mode === "multi");
         }
         const coefficient = friction?.coefficient ?? 0;
-        const count = wasm.dem_material(...demMaterial(material), ...demMaterial(wallMaterial), coefficient);
-        materialParameters = geometryResult(wasm, count);
-        friction = { coefficient, mode: "multi" };
+        check(wasm.dem_material(...demMaterial(material), ...demMaterial(wallMaterial), coefficient) > 0);
     } else if (friction !== undefined) {
         check(friction !== null && typeof friction === "object");
         const { coefficient, stiffness, damping, mode = "single" } = friction;
@@ -8302,7 +8336,6 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         check([coefficient, stiffness, damping].every(Number.isFinite));
         const configure = mode === "multi" ? wasm.dem_multi_friction : wasm.dem_friction;
         check(configure(coefficient, stiffness, damping));
-        friction = { coefficient, stiffness, damping, mode };
     }
     if (rollingResistance !== undefined) {
         check(rollingResistance !== null && typeof rollingResistance === "object" && !Array.isArray(rollingResistance));
@@ -8310,16 +8343,13 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         check([pair, wall].every(value => Number.isFinite(value) && value >= 0));
         check(wasm.dem_rolling(pair, wall));
         if (mesh !== undefined) check(Number.isFinite(mesh) && mesh >= 0 && wasm.dem_mesh_rolling?.(mesh));
-        rollingResistance = { pair, wall, mesh };
     }
     if (cohesionRatio || adhesionRatio) {
         check(typeof wasm.dem_attraction === "function" && wasm.dem_attraction(cohesionRatio, adhesionRatio));
     }
     addDemBoundaries(wasm, planes, cylinders, cones, spheres);
-    const gpuMeshes = addDemMeshes(wasm, meshes, backend === "webgpu");
+    addDemMeshes(wasm, meshes);
     const data = new Float64Array(particles.length * 6);
-    const spins = backend === "webgpu" ? new Float64Array(particles.length * 3) : null;
-    const fixed = backend === "webgpu" ? new Uint8Array(particles.length) : null;
     for (const [i, particle] of particles.entries()) {
         check(particle && typeof particle === "object");
         const { fixed: pinned = false } = particle;
@@ -8327,29 +8357,16 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         const p = vector(particle.position);
         const v = vector(particle.velocity ?? [0, 0, 0]);
         check(wasm.dem_add(...p, ...v));
-        if (pinned) {
-            check(typeof wasm.dem_is_fixed === "function" && wasm.dem_set_fixed?.(i, 1));
-            if (fixed) fixed[i] = 1;
-        }
+        if (pinned) check(typeof wasm.dem_is_fixed === "function" && wasm.dem_set_fixed?.(i, 1));
         if (particle.angularVelocity !== undefined) {
             const spin = vector(particle.angularVelocity);
             check(wasm.dem_set_spin(i, ...spin));
-            spins?.set(spin, i * 3);
         }
         data.set([...p, ...v], i * 6);
     }
     let gpu = null;
     if (backend === "webgpu") {
-        // Snapshot Rust's validated geometry and normalized plane directions before awaiting the GPU.
-        const shapes = (list, read) => list.map((_, id) => {
-            const { force, torque, ...shape } = read(wasm, id);
-            return shape;
-        });
-        const options = { radius, mass, stiffness, damping, gravity, min, max, friction, spins, rollingResistance,
-            cohesionRatio, adhesionRatio, materialParameters, integrator: method, fixed,
-            planes: shapes(planes, demPlane), cylinders: shapes(cylinders, demCylinder),
-            cones: shapes(cones, demCone), spheres: shapes(spheres, demSphere), meshes: gpuMeshes };
-        gpu = await (await import("./dem-gpu.mjs")).gpuSolver(options, data, device);
+        gpu = await (await import("./dem-gpu.mjs")).gpuSolver(demHost(wasm), device);
     }
     return demApi(wasm, gpu, data);
 }
@@ -8377,43 +8394,34 @@ function demApi(wasm, gpu, data) {
         get planeCount() { return planeCount; },
         plane(id) {
             index(id, planeCount);
-            return gpu ? gpu.plane(id) : demPlane(wasm, id);
+            return demPlane(wasm, id);
         },
         get cylinderCount() { return cylinderCount; },
         cylinder(id) {
             index(id, cylinderCount);
-            return gpu ? gpu.cylinder(id) : demCylinder(wasm, id);
+            return demCylinder(wasm, id);
         },
         get coneCount() { return coneCount; },
         cone(id) {
             index(id, coneCount);
-            return gpu ? gpu.cone(id) : demCone(wasm, id);
+            return demCone(wasm, id);
         },
         get sphereCount() { return sphereCount; },
         sphere(id) {
             index(id, sphereCount);
-            return gpu ? gpu.sphere(id) : demSphere(wasm, id);
+            return demSphere(wasm, id);
         },
         get meshCount() { return meshCount; },
         mesh(id) {
             index(id, meshCount);
-            return gpu ? gpu.mesh(id) : demMesh(wasm, id);
+            return demMesh(wasm, id);
         },
         setMeshMotion(id, values) {
             index(id, meshCount);
             const motion = demMeshMotion(values);
             check(!busy && !disposed);
-            if (gpu) {
-                // Match the native quaternion validation. Only the active
-                // backend commits the new motion after all its checks pass.
-                const length = Math.hypot(...motion.rotation);
-                check(Number.isFinite(length) && length >= 2 ** -1022);
-                if (Math.abs(length - 1) > 1e-14) motion.rotation = motion.rotation.map(x => x / length);
-                gpu.setMeshMotion(id, motion);
-            } else {
-                writeMeshMotion(wasm, motion);
-                check(wasm.dem_set_mesh_motion?.(id));
-            }
+            writeMeshMotion(wasm, motion);
+            check(wasm.dem_set_mesh_motion?.(id));
         },
         get time() { return time; },
         isFixed(id) {
@@ -8428,7 +8436,7 @@ function demApi(wasm, gpu, data) {
         },
         // Current CPU state, independent of the last completed step's mesh reactions.
         meshContacts(particle, mesh) {
-            check(!gpu && !busy && !disposed);
+            check(!busy && !disposed);
             const count = wasm.dem_mesh_contacts(index(particle, data.length / 6), index(mesh, meshCount));
             check(count >= 0);
             if (!count) return [];
@@ -8441,22 +8449,23 @@ function demApi(wasm, gpu, data) {
             return hits;
         },
         particlesKineticEnergy() {
-            check(!gpu && !busy && !disposed);
+            check(!busy && !disposed);
             const energy = wasm.dem_kinetic_energy();
             check(Number.isFinite(energy));
             return energy;
         },
         angularVelocity(id) {
             index(id, data.length / 6);
-            return gpu ? gpu.angularVelocity(id) : Array.from(geometryResult(wasm, wasm.dem_spin(id)));
+            return Array.from(geometryResult(wasm, wasm.dem_spin(id)));
         },
         snapshot() { return data.slice(); },
         checkpoint() {
+            // The shear history of the WebGPU backend stays on the device.
             check(!gpu && !busy && !disposed);
             return saveCheckpoint(wasm, 2);
         },
         wallForces() {
-            return gpu ? gpu.wallForces() : geometryResult(wasm, wasm.dem_reactions());
+            return geometryResult(wasm, wasm.dem_reactions());
         },
         async step(dt, steps = 1) {
             check(!busy && !disposed && Number.isInteger(steps) && steps >= 1 && steps <= 4096);
@@ -8465,7 +8474,7 @@ function demApi(wasm, gpu, data) {
             try {
                 if (gpu) {
                     data = await gpu.run(dt, steps);
-                    time += dt * steps;
+                    time = wasm.dem_time();
                 } else {
                     const size = wasm.dem_run(dt, steps);
                     // A native checkpoint can contain boundaries but no grains.

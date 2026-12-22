@@ -1,5 +1,9 @@
 //! Device setup, buffers, cached pipelines, error scopes and readback.
 
+use chrono_rs::{
+    dem::device::DeviceError,
+    math::{f32_from_bytes, f32_to_bytes},
+};
 use std::{
     collections::HashMap,
     fmt,
@@ -100,6 +104,17 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl From<DeviceError> for Error {
+    fn from(error: DeviceError) -> Self {
+        match error {
+            DeviceError::Range(what) | DeviceError::Size(what) => Self::InvalidInput(what),
+            DeviceError::Step => Self::InvalidInput("DEM step duration or count"),
+            DeviceError::History => Self::TooLarge("DEM shear history above 64 MiB"),
+            DeviceError::NonFinite => Self::NonFinite,
+        }
+    }
+}
+
 impl From<wgpu::Error> for Error {
     fn from(error: wgpu::Error) -> Self {
         match error {
@@ -117,13 +132,13 @@ pub struct Kernel {
     pub entry: &'static str,
 }
 
-/// An open device with its queue and compiled pipelines.
-#[derive(Debug)]
+/// An open device with its queue and compiled pipelines. Clones share all three.
+#[derive(Clone, Debug)]
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
-    pipelines: Mutex<HashMap<Kernel, wgpu::ComputePipeline>>,
+    pipelines: Arc<Mutex<HashMap<Kernel, wgpu::ComputePipeline>>>,
     // The first failure that no error scope covers, such as a device reset.
     fault: Arc<Mutex<Option<Error>>>,
 }
@@ -165,7 +180,7 @@ impl Gpu {
             device,
             queue,
             info: adapter.get_info(),
-            pipelines: Mutex::default(),
+            pipelines: Arc::default(),
             fault,
         })
     }
@@ -208,10 +223,12 @@ impl Gpu {
         }
     }
 
+    // Report other faults once. A lost device stays lost.
     fn check(&self) -> Result<(), Error> {
-        match &*lock(&self.fault) {
-            Some(error) => Err(error.clone()),
-            None => Ok(()),
+        let mut fault = lock(&self.fault);
+        match &*fault {
+            Some(Error::Lost(why)) => Err(Error::Lost(why.clone())),
+            _ => fault.take().map_or(Ok(()), Err),
         }
     }
 
@@ -237,7 +254,10 @@ impl Gpu {
 
     /// Queue a write that precedes the next submission. The offset is in bytes.
     pub fn write(&self, buffer: &wgpu::Buffer, offset: u64, data: &[f32]) -> Result<(), Error> {
-        self.scope(|| self.queue.write_buffer(buffer, offset, &bytes(data)))
+        self.scope(|| {
+            self.queue
+                .write_buffer(buffer, offset, &f32_to_bytes([data]))
+        })
     }
 
     /// Compile a kernel once per device.
@@ -331,14 +351,16 @@ impl Gpu {
             })
         })?;
         self.wait()?;
-        match receive.try_recv() {
+        // The mapping is complete, but a poll in another thread can still hold
+        // the callback. It either calls the callback or drops it.
+        match receive.recv() {
             Ok(Ok(())) => {}
             Ok(Err(error)) => return Err(Error::Validation(error.to_string())),
             Err(_) => return Err(Error::Lost("the readback did not complete".into())),
         }
         let floats = buffer
             .get_mapped_range(..size)
-            .map(|view| floats(&view))
+            .map(|view| f32_from_bytes(&view))
             .map_err(|e| Error::Validation(e.to_string()));
         buffer.unmap();
         floats
@@ -363,19 +385,6 @@ impl Gpu {
 // The data behind each lock stays valid when a holder panics.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-// WebGPU buffers are little-endian on every host.
-fn bytes(data: &[f32]) -> Vec<u8> {
-    data.iter().flat_map(|v| v.to_le_bytes()).collect()
-}
-
-fn floats(data: &[u8]) -> Vec<f32> {
-    data.as_chunks()
-        .0
-        .iter()
-        .map(|&b| f32::from_le_bytes(b))
-        .collect()
 }
 
 struct Unpark(Thread);

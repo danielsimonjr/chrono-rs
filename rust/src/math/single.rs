@@ -16,6 +16,21 @@ pub struct Quatf(pub [f32; 4]);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mat3f(pub [[f32; 3]; 3]);
 
+/// Little-endian bytes of consecutive parts, the layout of a GPU buffer.
+pub fn f32_to_bytes(parts: impl IntoIterator<Item = impl AsRef<[f32]>>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for part in parts {
+        bytes.extend(part.as_ref().iter().flat_map(|v| v.to_le_bytes()));
+    }
+    bytes
+}
+
+/// Inverse of [f32_to_bytes]. Ignores an incomplete last value.
+pub fn f32_from_bytes(bytes: &[u8]) -> Vec<f32> {
+    let (values, _) = bytes.as_chunks();
+    values.iter().map(|&b| f32::from_le_bytes(b)).collect()
+}
+
 impl From<Vec3> for Vec3f {
     fn from(v: Vec3) -> Self {
         Self([v.x as f32, v.y as f32, v.z as f32])

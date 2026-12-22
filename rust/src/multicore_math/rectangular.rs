@@ -35,6 +35,17 @@ impl Rectangular {
         }
     }
 
+    /// The number of records in a batch with matching lengths and finite
+    /// entries.
+    pub fn records<T: Copy + Into<f64>>(self, left: &[T], right: &[T]) -> Option<usize> {
+        let (a, b, _) = self.widths();
+        let count = left.len() / a;
+        (left.len().is_multiple_of(a)
+            && count.checked_mul(b)? == right.len()
+            && left.iter().chain(right).all(|&x| x.into().is_finite()))
+        .then_some(count)
+    }
+
     pub fn apply(self, left: &[f64], right: &[f64]) -> Option<Vec<f64>> {
         self.products(left, right)
     }
@@ -49,14 +60,7 @@ impl Rectangular {
         T: Copy + Into<f64> + Add<Output = T> + Mul<Output = T>,
     {
         let (a, b, c) = self.widths();
-        let count = left.len() / a;
-        if !left.len().is_multiple_of(a)
-            || count.checked_mul(b)? != right.len()
-            || !left.iter().chain(right).all(|&x| x.into().is_finite())
-        {
-            return None;
-        }
-
+        let count = self.records(left, right)?;
         let mut result = Vec::new();
         result.try_reserve_exact(count.checked_mul(c)?).ok()?;
         for (l, r) in left.chunks(a).zip(right.chunks(b)) {
