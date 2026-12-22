@@ -37,7 +37,7 @@ function options(kind, run) {
             return { path: circle, type: "sr", closed: true, gains: [0.02, 1], previewTime: 0.5, maxWheelAngle: 0.6, axleSpace: 2.8 };
         case 4:
             return run === 11 ? { path, type: "stanley", json: STANLEY_JSON, maxWheelAngle: 0.5 }
-                : { path, type: "stanley", lookahead: 4, rear: run === 1, gains: [0.8, 0.05, 0.2],
+                : { path, type: "stanley", lookahead: 4, rear: run === 1, gains: [0.8, run === 3 ? 0 : 0.05, 0.2],
                     deadZone: run === 1 ? 0.3 : 0, maxWheelAngle: 0.5 };
         case 5:
             return run === 11 ? { path, type: "pp", json: PP_JSON, maxWheelAngle: 0.5, wheelBase: 2.8 }

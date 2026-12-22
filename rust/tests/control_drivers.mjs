@@ -145,6 +145,16 @@ assert.throws(() => plain.configure([0, 0, 0], Number.NaN), RangeError);
 assert.throws(() => plain.configure([0, 0], 0.2), RangeError);
 assert.throws(() => plain.synchronize(1, 0, 0, 0), RangeError);
 await assert.rejects(createAccDriver(module, path, { steeringJson: "{}", targetSpeed: 5, followingTime: 2, minDistance: 0, distance: 5 }), RangeError);
+// A call to set() with one value keeps the others.
+const cruise = await createAccDriver(module, path, { targetSpeed: 5, followingTime: 2, minDistance: 0, distance: 5 });
+cruise.set({ targetSpeed: 6 });
+cruise.set({ distance: 9 });
+assert.throws(() => cruise.set({ followingTime: 0 }), RangeError);
+const probe = { position: [0, 0, 0], rotation: [1, 0, 0, 0], velocity: [0, 0, 0] };
+cruise.reset(probe);
+const held = (await createAccDriver(module, path, { targetSpeed: 6, followingTime: 2, minDistance: 0, distance: 9 }));
+held.reset(probe);
+assert.deepEqual(cruise.advance(probe, 0, 0.1), held.advance(probe, 0, 0.1));
 await assert.rejects(createAccDriver(module, path, { targetSpeed: 5, followingTime: 0, minDistance: 0, distance: 5 }), RangeError);
 await assert.rejects(createHumanDriver(module, path, { maxWheelAngle: 0 }), RangeError);
 await assert.rejects(createHumanDriver(module, path, { maxWheelAngle: 0.5, json: "{\"Preview Time\": \"x\"}" }), RangeError);

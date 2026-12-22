@@ -21,9 +21,9 @@
 //!   already normalised velocity, so the 1 m/s test depends on rounding and a
 //!   standing vehicle takes world +X as its heading. Here the horizontal
 //!   speed is tested first: below 1 m/s the chassis heading is used.
-//! * The Stanley integral is not cleared by the 30 s timer in the C++ code,
-//!   although the header says it is. That behaviour is kept: only the last
-//!   error is cleared.
+//! * The Stanley 30 s timer clears the last error but not the integral in the
+//!   C++ code, although the header says that the integral is reset every 30 s
+//!   to avoid wind-up. Here the timer clears both.
 
 use super::steering::{PathSteering, SteeringSample};
 use crate::{
@@ -680,16 +680,17 @@ impl PathSteeringStanley {
         if !(output.is_finite() && integral.is_finite()) {
             return None;
         }
+        // The timer resets the error history and the integral against wind-up.
         let mut timer = self.timer - step;
-        let mut last = err;
+        let (mut last, mut kept) = (err, integral);
         if timer <= 0. {
             timer = STANLEY_TIMER;
-            last = 0.;
+            (last, kept) = (0., 0.);
         }
         self.base.segment = hit.segment;
         self.delay = Some(delay);
         self.delta = delta;
-        self.integral = integral;
+        self.integral = kept;
         self.err = last;
         self.timer = timer;
         Some(self.base.sample(sentinel, hit.position, err, output))
@@ -1024,7 +1025,7 @@ mod tests {
     }
 
     #[test]
-    fn stanley_dead_zone_and_integral_survive_the_timer() {
+    fn stanley_timer_clears_the_error_history_and_the_integral() {
         let mut c = PathSteeringStanley::new(line(), 0.5).unwrap();
         c.set_look_ahead_distance(5.);
         c.set_dead_zone(0.1);
@@ -1044,10 +1045,14 @@ mod tests {
         assert!(c.err != 0. && c.integral < 0.);
         let integral = c.integral;
         c.advance(off, 0., 1.).unwrap();
-        // The 30 s timer clears the last error only, as in the compiled code.
-        assert_eq!(c.err, 0.);
-        assert!(c.integral < integral);
+        // The 30 s timer clears the last error and the integral, as the header says.
+        assert!(integral < 0.);
+        assert_eq!((c.err, c.integral), (0., 0.));
         assert_eq!(c.timer, STANLEY_TIMER);
+        // The next step integrates from zero: half a step of the new error.
+        let next = c.advance(off, 0., 1.).unwrap();
+        assert!((c.integral - next.error / 2.).abs() < 1e-12 && c.integral < 0.);
+        assert!(next.raw.is_finite());
     }
 
     #[test]

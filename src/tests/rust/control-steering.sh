@@ -207,8 +207,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Stanley: 75 steps of 0.5 s cross the 30 s integral timer. Run 2 resets at step 40. Run 11 reads a JSON file.
-    for (int run : {0, 1, 2, 11}) {
+    // Stanley. Runs 0, 1, 2 and 11 stop before the 30 s timer, which the compiled class does not use to clear the
+    // integral (see the header). Run 2 resets at step 40, run 11 reads a JSON file. Run 3 has no integral gain and
+    // crosses the timer with 75 steps of 0.5 s.
+    for (int run : {0, 1, 2, 3, 11}) {
         std::unique_ptr<ChPathSteeringControllerStanley> c;
         if (run == 11) {
             c.reset(new ChPathSteeringControllerStanley(stanley_json, dlc, .5));
@@ -216,11 +218,11 @@ int main(int argc, char** argv) {
             c.reset(new ChPathSteeringControllerStanley(dlc, .5));
             c->SetLookAheadDistance(4);
             c->SetRearSteering(run == 1);
-            c->SetGains(.8, .05, .2);
+            c->SetGains(.8, run == 3 ? 0 : .05, .2);
             if (run == 1) c->SetDeadZone(.3);
         }
         const double dt = .5;
-        for (int i = 0; i <= 75; i++) {
+        for (int i = 0; i <= (run == 3 ? 75 : 58); i++) {
             const double t = i * dt;
             auto f = DlcPose(i % 61, t, 5 + .02 * i, run == 1, .6);
             const bool reset = i == 0 || (run == 2 && i == 40);

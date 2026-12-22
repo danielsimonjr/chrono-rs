@@ -16784,9 +16784,13 @@ export async function createAccDriver(source, path, options = {}) {
         ? wasm.path_steering_init(closed, rear, lookahead, ...vector(steeringGains))
         : wasm.path_steering_init_json(closed, rear));
     check(wasm.acc_driver_init && wasm.acc_driver_init(targetSpeed, followingTime, minDistance, distance, ...vector(speedGains)));
+    let current = { targetSpeed, followingTime, minDistance, distance };
     return {
-        set({ targetSpeed: t = targetSpeed, followingTime: g = followingTime, minDistance: m = minDistance, distance: d = distance }) {
+        // A value that is left out keeps its current value.
+        set({ targetSpeed: t = current.targetSpeed, followingTime: g = current.followingTime,
+            minDistance: m = current.minDistance, distance: d = current.distance }) {
             check([t, g, m, d].every(Number.isFinite) && wasm.acc_driver_set(t, g, m, d));
+            current = { targetSpeed: t, followingTime: g, minDistance: m, distance: d };
         },
         reset(frame) {
             writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));

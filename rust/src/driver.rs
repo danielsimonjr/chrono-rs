@@ -315,8 +315,9 @@ pub struct DriverFeedback {
     pub tracking: Option<SteeringSample>,
 }
 
-/// Full-frame ChClosedLoopDriver with ChSpeedControllerPID and
-/// ChPathSteeringControllerPID. The caller supplies absolute simulation
+/// Full-frame ChClosedLoopDriver with ChSpeedControllerPID and any one of the
+/// path steering controllers (PID, XT, SR, Stanley or pure pursuit). The
+/// caller supplies absolute simulation
 /// time and a moving chassis reference frame, e.g. via
 /// [crate::chassis::Chassis::reference_moving_frame]. Keep the controller
 /// alongside the simulation when restoring a vehicle checkpoint.

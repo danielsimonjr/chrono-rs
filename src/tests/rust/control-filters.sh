@@ -25,9 +25,9 @@ setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
-# Eigen sizes aligned allocations from the instruction set. The generator must use the flags of
-# the Chrono build, or the heap fails when Chrono memory is freed here. Override when they differ.
-abi=${CH_REF_ABI_FLAGS:--march=native -DEIGEN_DONT_PARALLELIZE -D_ENABLE_EXTENDED_ALIGNED_STORAGE}
+# Flags of the library build: empty for the generic build, which has no -march flag. Eigen sizes aligned
+# allocations from the instruction set, so a library built with other flags needs the same flags here.
+abi=${CH_REF_ABI_FLAGS:-}
 cat > "$out/filters.cpp" <<'CPP'
 #include <cmath>
 #include <iomanip>

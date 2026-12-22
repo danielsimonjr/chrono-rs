@@ -108,7 +108,8 @@ fn make(kind: u32, run: u32) -> Controller {
         ),
         (4, run) => {
             let mut c = PathSteeringStanley::new(dlc(), 0.5).unwrap();
-            assert!(c.set_look_ahead_distance(4.) && c.set_gains(0.8, 0.05, 0.2));
+            let integral = if run == 3 { 0. } else { 0.05 };
+            assert!(c.set_look_ahead_distance(4.) && c.set_gains(0.8, integral, 0.2));
             c.set_rear_steering(run == 1);
             if run == 1 {
                 assert!(c.set_dead_zone(0.3));
