@@ -614,12 +614,63 @@ pub extern "C" fn track_pair_driven(
 
 #[no_mangle]
 pub extern "C" fn track_pair_add_bds() -> bool {
+    attach_driveline(track::M113TrackPair::with_bds)
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_add_powertrain() -> bool {
+    attach_driveline(track::M113TrackPair::with_powertrain)
+}
+
+fn attach_driveline(attach: fn(track::M113TrackPair) -> Option<track::M113TrackPair>) -> bool {
     PAIR.with_borrow_mut(|pair| {
-        let Some(updated) = pair.clone().and_then(track::M113TrackPair::with_bds) else {
+        let Some(updated) = pair.clone().and_then(attach) else {
             return false;
         };
         *pair = Some(updated);
         true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_disconnect_bds() -> bool {
+    PAIR.with_borrow_mut(|pair| {
+        pair.as_mut()
+            .is_some_and(track::M113TrackPair::disconnect_bds)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_step_powered(
+    dt: f64,
+    throttle: f64,
+    steering: f64,
+    braking: f64,
+    lock: u32,
+    mode: i32,
+    gx: f64,
+    gz: f64,
+    loaded: u32,
+) -> bool {
+    use crate::powertrain::DriveMode;
+    if lock > 1 {
+        return false;
+    }
+    let driver = track::M113Driver {
+        throttle,
+        steering,
+        braking,
+        lock: lock != 0,
+        mode: match mode {
+            -1 => DriveMode::Reverse,
+            0 => DriveMode::Neutral,
+            1 => DriveMode::Forward,
+            _ => return false,
+        },
+    };
+    let g = crate::math::Vec3::new(gx, 0., gz);
+    advance_shafts(loaded, |pair, loads| {
+        pair.step_powered(dt, driver, g, loads).is_some()
     })
 }
 
@@ -644,6 +695,15 @@ pub extern "C" fn track_pair_step_bds(
         lock: lock != 0,
     };
     let g = crate::math::Vec3::new(gx, 0., gz);
+    advance_shafts(loaded, |pair, loads| {
+        pair.step_bds(dt, controls, g, loads).is_some()
+    })
+}
+
+fn advance_shafts(
+    loaded: u32,
+    run: impl FnOnce(&mut track::M113TrackPair, Option<[&[track::ShoeLoad]; 2]>) -> bool,
+) -> bool {
     PAIR.with_borrow_mut(|pair| {
         let Some(pair) = pair else {
             return false;
@@ -654,7 +714,7 @@ pub extern "C" fn track_pair_step_bds(
             None if loaded == 0 => None,
             None => return false,
         };
-        pair.step_bds(dt, controls, g, loads).is_some()
+        run(pair, loads)
     })
 }
 
@@ -724,6 +784,18 @@ pub extern "C" fn track_pair_state() -> usize {
                 for c in [s.lock, s.brakes[0], s.brakes[1]] {
                     data.extend([c.modulation, f64::from(c.slipping), c.reaction]);
                 }
+                data.push(f64::from(pair.bds_disconnected()));
+            }
+            if let Some(p) = pair.powertrain() {
+                data.extend([
+                    f64::from(p.gear),
+                    p.ratio,
+                    p.engine_speed,
+                    p.engine_torque,
+                    p.motor_speed,
+                    p.shaft_torque,
+                    p.applied_torque,
+                ]);
             }
             data.len()
         })

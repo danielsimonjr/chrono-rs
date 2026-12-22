@@ -1,10 +1,12 @@
 //! ChSystemSMC with two chains sharing one moving, pitchable M113 chassis.
-//! See src/tests/rust/track-drive.sh pair.csv, wheels.csv, suspension.csv, brakes.csv and bds.csv.
+//! See src/tests/rust/track-drive.sh pair.csv, wheels.csv, suspension.csv, brakes.csv, bds.csv and powertrain.csv.
 use chrono_rs::{
     driveline::track::{
-        M113BdsControls, M113Controls, M113TrackPair, M113WheelMounts, ShoeLoad, TrackBelt,
+        M113BdsControls, M113Controls, M113Driver, M113TrackPair, M113WheelMounts, ShoeLoad,
+        TrackBelt,
     },
     math::Vec3,
+    powertrain::{ConfiguredPowertrain, DriveMode},
 };
 
 const DT: f64 = 0.000125;
@@ -97,8 +99,21 @@ fn bds_shaft_brakes_and_limited_clutch() {
     );
 }
 
+#[test]
+fn powered_automatic_shifts_and_differential_disconnect() {
+    replay(
+        M113TrackPair::suspended([0.055; 2], [44.; 2])
+            .unwrap()
+            .with_powertrain()
+            .unwrap(),
+        include_str!("track-powertrain.csv"),
+        false,
+    );
+}
+
 fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
     let bds = pair.bds().is_some();
+    let powered = pair.powertrain().is_some();
     let mut slipping = [0; 3];
     let mut shaft_errors = [0_f64; 5];
     let mut opposing = 0;
@@ -129,7 +144,9 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
             .collect();
         assert_eq!(
             row.len(),
-            if bds {
+            if powered {
+                392
+            } else if bds {
                 383
             } else if driven {
                 374
@@ -197,7 +214,49 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
                 braking: row[365],
                 lock: row[366] == 1.,
             };
-            let d = *pair.step_bds(DT, controls, GRAVITY, Some(terrain)).unwrap();
+            if powered {
+                let driver = M113Driver {
+                    throttle: row[383],
+                    mode: match row[384] {
+                        -1. => DriveMode::Reverse,
+                        0. => DriveMode::Neutral,
+                        1. => DriveMode::Forward,
+                        _ => unreachable!(),
+                    },
+                    steering: controls.steering,
+                    braking: controls.braking,
+                    lock: controls.lock,
+                };
+                if step == 49 {
+                    assert!(pair.disconnect_bds());
+                }
+                let old = *pair.powertrain().unwrap();
+                let p = pair
+                    .step_powered(DT, driver, GRAVITY, Some(terrain))
+                    .unwrap();
+                assert_eq!(p.applied_torque, old.shaft_torque);
+                assert_eq!(p.engine_speed, old.motor_speed);
+                assert_eq!(
+                    p.gear,
+                    match step {
+                        3..=10 => 2,
+                        25..=28 => 0,
+                        29..=40 => -1,
+                        _ => 1,
+                    }
+                );
+                assert_eq!(p.ratio, row[386]);
+                assert_eq!(p.applied_torque, row[363]);
+                assert_eq!(p.engine_torque, row[388]);
+                assert_eq!(p.shaft_torque, row[390]);
+                assert_eq!(f64::from(p.gear), row[385]);
+                assert!((p.engine_speed - row[387]).abs() < 1e-9);
+                assert!((p.motor_speed - row[389]).abs() < 1e-9);
+                assert_eq!(f64::from(pair.bds_disconnected()), row[391]);
+            } else {
+                pair.step_bds(DT, controls, GRAVITY, Some(terrain)).unwrap();
+            }
+            let d = *pair.bds().unwrap();
             let mut verify = |i: usize, x: f64, g: usize| {
                 let delta = (x - row[i]).abs();
                 shaft_errors[g] = shaft_errors[g].max(delta);
@@ -239,11 +298,19 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
             // spin about -Y and the differential box follows their mean.
             let [left, right] = pair.tracks();
             assert!((0.5 * d.drive_speed + d.box_speed + pair.chassis().speed).abs() < 1e-10);
-            assert!((2. * d.box_speed + left.speed + right.speed).abs() < 1e-10);
-            if (2..=3).contains(&step) {
+            let drift = (2. * d.box_speed + left.speed + right.speed).abs();
+            if pair.bds_disconnected() {
+                assert!(drift > 1e-3);
+                assert_eq!(pair.transmitted_torques(), Some([0.; 2]));
+                assert!(d.sprocket_torques[0] > 920.);
+            } else {
+                assert!(drift < 1e-10);
+                assert_eq!(pair.transmitted_torques(), Some(d.sprocket_torques));
+            }
+            if !powered && (2..=3).contains(&step) {
                 assert!(!d.lock.slipping && d.lock.reaction < -2400.);
             }
-            if step == 4 {
+            if !powered && step == 4 {
                 assert!(d.lock.slipping && d.lock.reaction == -100.);
             }
         } else if driven {
@@ -391,8 +458,8 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
     }
     assert!(rows.next().is_none());
     if bds {
-        assert_eq!(slipping, [50, 37, 35]);
-        assert_eq!(contacts, [238, 252]);
+        assert_eq!(slipping, if powered { [56, 62, 62] } else { [50, 37, 35] });
+        assert_eq!(contacts, if powered { [208, 208] } else { [238, 252] });
         println!("BDS peak angle, speed, torque, triple-lock multiplier and clutch moment errors {shaft_errors:?}");
     } else if driven {
         assert_eq!(contacts, [208, 252]);
@@ -400,7 +467,13 @@ fn replay(mut pair: M113TrackPair, csv: &str, driven: bool) {
     } else {
         assert_eq!(contacts, if suspended { [180, 158] } else { [166, 152] });
     }
-    if suspended {
+    if powered {
+        assert_eq!(supports, [874, 284]);
+        assert_eq!(
+            wheel_counts,
+            [66, 78, 58, 82, 222, 628, 0, 0, 0, 0, 256, 628]
+        );
+    } else if suspended {
         assert_eq!(supports, [868, 284]);
         assert_eq!(
             wheel_counts,
@@ -653,4 +726,81 @@ fn bds_refuses_bad_controls_and_rolls_back_overload_memory() {
     assert!(direct.step_bds(DT, controls, GRAVITY, None).is_none());
     direct.step(DT, [0.; 2], GRAVITY).unwrap();
     assert!(direct.with_bds().is_none());
+}
+
+#[test]
+fn bad_powered_step_preserves_both_synchronization_delays() {
+    let mut base = M113TrackPair::new([0.055; 2], [44.; 2]).unwrap();
+    assert!(!base.disconnect_bds());
+    assert_eq!(base.transmitted_torques(), None);
+    let mut rig = base.with_powertrain().unwrap();
+    let driver = M113Driver {
+        throttle: 1.,
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            rig.step_powered(DT, driver, GRAVITY, None)
+                .unwrap()
+                .applied_torque,
+            0.
+        );
+    }
+    let mut reference = rig.clone();
+    for throttle in [-0.01, 1.1, f64::NAN] {
+        assert!(rig
+            .step_powered(DT, M113Driver { throttle, ..driver }, GRAVITY, None)
+            .is_none());
+    }
+    assert!(rig
+        .step_bds(DT, Default::default(), GRAVITY, None)
+        .is_none());
+    assert!(rig
+        .step_powered(
+            DT,
+            M113Driver {
+                mode: DriveMode::Reverse,
+                ..driver
+            },
+            GRAVITY,
+            Some([&[ShoeLoad::default(); 63], &[]])
+        )
+        .is_none());
+    for _ in 0..3 {
+        let p = rig.step_powered(DT, driver, GRAVITY, None).unwrap();
+        assert!(p.applied_torque > 0.);
+        assert_eq!(
+            p,
+            reference.step_powered(DT, driver, GRAVITY, None).unwrap()
+        );
+        assert_eq!(rig.bds(), reference.bds());
+        assert_eq!(rig.tracks(), reference.tracks());
+    }
+    assert!(rig.disconnect_bds() && rig.disconnect_bds());
+    assert!(rig.with_powertrain().is_none());
+}
+
+#[test]
+fn m113_engine_power_limit_and_transmission_end_gears() {
+    let mut power = ConfiguredPowertrain::m113();
+    for expected in [1, 2, 3, 4, 4] {
+        let step = power.synchronize(500., 1., DriveMode::Forward).unwrap();
+        assert_eq!(power.gear(), expected);
+        if expected == 1 {
+            assert_eq!(step.motor_torque, 445.);
+            assert_eq!(step.shaft_torque, 0.);
+        }
+        if expected == 2 {
+            assert!((step.motor_torque - 156000. * 0.24 / 500.).abs() < 1e-12);
+        }
+    }
+    power.reset();
+    power.synchronize(2500., 0.5, DriveMode::Forward).unwrap();
+    assert_eq!(
+        power
+            .synchronize(0., 1., DriveMode::Forward)
+            .unwrap()
+            .motor_torque,
+        0.
+    );
 }

@@ -1,5 +1,6 @@
 //! A mesh followed by length-prefixed channels. Archive reads additionally
 //! return the filename and property schemas, which are otherwise known to JS.
+mod display;
 mod wavefront;
 use super::INPUT;
 use super::{index, read_surface, surface_data, Matrix, Vec3, DATA, LIMIT};

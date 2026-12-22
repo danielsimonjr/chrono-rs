@@ -62,6 +62,42 @@ pub extern "C" fn hydraulic_joint_reaction(id: usize) -> usize {
     WORLD.with_borrow(|world| write_reaction(world.hydraulic_joint_reaction(id)))
 }
 
+/// Flags 1 and 2 enable lower and upper limits respectively.
+#[no_mangle]
+pub extern "C" fn set_prismatic_limits(id: usize, flags: u32, min: f64, max: f64) -> bool {
+    flags <= 3
+        && WORLD.with_borrow_mut(|world| {
+            world.set_prismatic_limits(
+                id,
+                (flags & 1 != 0).then_some(min),
+                (flags & 2 != 0).then_some(max),
+            )
+        })
+}
+
+/// Returns the enabled bit mask and two finite slots, or -1 on failure.
+#[no_mangle]
+pub extern "C" fn prismatic_limits(id: usize) -> i32 {
+    let Some([min, max]) = WORLD.with_borrow(|world| world.prismatic_limits(id)) else {
+        return -1;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([min.unwrap_or_default(), max.unwrap_or_default()]);
+    });
+    i32::from(min.is_some()) | (i32::from(max.is_some()) << 1)
+}
+
+#[no_mangle]
+pub extern "C" fn prismatic_travel(id: usize) -> f64 {
+    WORLD.with_borrow(|world| world.prismatic_travel(id).unwrap_or(f64::NAN))
+}
+
+#[no_mangle]
+pub extern "C" fn prismatic_violation(id: usize) -> f64 {
+    WORLD.with_borrow(|world| world.prismatic_violation(id).unwrap_or(f64::NAN))
+}
+
 /// World wrench on guide A about its anchor, in force then torque order.
 #[no_mangle]
 pub extern "C" fn prismatic_reaction(id: usize) -> usize {

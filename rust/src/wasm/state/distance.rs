@@ -1,4 +1,5 @@
 //! Standalone link initialization, geometry and edits.
+mod archive;
 use super::DATA;
 use crate::{joints::Mode, math::Vec3, wasm::WORLD};
 

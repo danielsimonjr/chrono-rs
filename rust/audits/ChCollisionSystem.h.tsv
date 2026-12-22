@@ -48,7 +48,7 @@ GetNormalScale()	187	rust/src/physics/collision_draw.rs VisualizationCallback::n
 RegisterVisualizationCallback(callback)	191	rust/src/physics/collision_draw.rs System::register_visualization_callback	registerVisualizationCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — One line callback, display flags clear on replacement.
 enum VisualizationModes	196	rust/src/physics/collision_draw.rs VIS_SHAPES, VIS_AABB, VIS_CONTACTS	visualize	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Bit flags 1, 2, 4.
 VIS_None	197	rust/src/physics/collision_draw.rs System::visualize	visualize	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Zero skips a frame without resetting registered flags.
-VIS_Shapes	198	rust/src/physics/collision_draw.rs VIS_SHAPES	collisionLines	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Triangle mesh wireframes. Primitive outlines unsupported.
+VIS_Shapes	198	rust/src/physics/collision_draw.rs VIS_SHAPES	collisionLines	rust/tests/primitive_debug.rs + rust/tests/primitive_debug.mjs — Sphere, box, capsule and cylinder outlines. Triangle meshes use the paired mesh_manifolds tests.
 VIS_Aabb	199	rust/src/physics/collision_draw.rs VIS_AABB	collisionLines	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — 12 edges per scalar AABB with contact breaking threshold.
 VIS_Contacts	200	rust/src/physics/collision_draw.rs VIS_CONTACTS	collisionLines	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Reported witnesses. No separated internal Bullet points.
 VIS_MAX_MODES	201	missing	missing	missing — Visual models and contact exports are separate from the debug drawing callback.

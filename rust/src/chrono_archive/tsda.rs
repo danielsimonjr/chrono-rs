@@ -90,13 +90,16 @@ impl LinearSpring {
         let automatic = o.boolean("m_auto_rest_length")?;
         let state = spring.state(bodies)?;
         let close = |x: f64, y: f64| (x - y).abs() <= 1e-10 * y.abs().max(1.);
+        // Initialize stores the length but leaves the rate at zero
+        // until Update first evaluates the moving endpoints.
+        let saved_rate = o.number("m_length_dt")?;
         if spring.ends[0] == spring.ends[1]
             || spring.stiffness < 0.
             || spring.damping < 0.
             || spring.rest < 0.
             || (automatic && time == 0. && !close(spring.rest, state.length))
             || !close(o.number("m_length")?, state.length)
-            || !close(o.number("m_length_dt")?, state.speed)
+            || !(close(saved_rate, state.speed) || (time == 0. && saved_rate == 0.))
         {
             return None;
         }

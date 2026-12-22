@@ -6,7 +6,13 @@ const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("tapered-fpm.csv", import.meta.url),"utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+const lumpedCsv = await readFile(new URL("tapered-lumped.csv", import.meta.url),"utf8");
+const lumpedRows = lumpedCsv.trim().split("\n").map(line => line.split(",").map(Number));
+const framesCsv = await readFile(new URL("tapered-frames.csv", import.meta.url),"utf8");
+const frames = framesCsv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(frames.length,8);
 assert.equal(rows.length,3);
+assert.equal(lumpedRows.length,3);
 for (const [id,row] of rows.entries()) {
     assert.equal(row.length,1968);
     const [trial,length,integrationPoints] = row;
@@ -42,6 +48,54 @@ for (const [id,row] of rows.entries()) {
         }
     }
     assert.equal(i,row.length);
+
+    const v = lumpedRows[id];
+    assert.equal(v.length,573);
+    assert.equal(v[0],trial);
+    function check(values,offset,scale=1) {
+        values.flat().forEach((actual,index) => {
+            const expected = scale*v[offset+index];
+            assert.ok(Math.abs(actual-expected)<1e-11,[trial,offset+index,actual,expected].join(", "));
+        });
+    }
+    const laws = sections.map((section,j) => {
+        const offset = 1+52*j;
+        const [massPerLength,yy,zz,yz,rotation,qy,qz,y,z,artificialInertia] = v.slice(offset,offset+10);
+        return {...section,artificialInertia,mass:{massPerLength,moments:[yy,zz,yz],rotation,
+            firstMoments:[qy,qz],center:[y,z]}};
+    });
+    const loaded = await createTaperedTimoshenko(source,{length,integrationPoints,sections:laws,lumpedMass:true});
+    assert.equal(beam.lumpedMass,false);
+    assert.equal(loaded.lumpedMass,true);
+    assert.deepEqual(loaded.stiffness,beam.stiffness);
+    for (const [j,ref] of loaded.massReferences.entries()) {
+        const offset = 1+52*j;
+        check(loaded.station(2*j-1).mass,offset+10);
+        check([...ref.moments,ref.rotation,...ref.firstMoments],offset+46);
+        assert.deepEqual(ref.center,laws[j].mass.center);
+    }
+    check(loaded.averageStiffness,105);
+    check(loaded.geometricStiffness,141);
+    check(loaded.damping,285);
+    check(loaded.mass,429,length/2);
+
+    for (const x of frames.filter(x => x[0] === trial)) {
+        assert.equal(x.length,125);
+        const model = x[1] ? loaded : beam;
+        const vec = (offset,n=3) => x.slice(offset,offset+n);
+        const pose = index => ({position:vec(index),rotation:vec(index+3,4)});
+        const moving = index => ({...pose(index),velocity:vec(index+7),angularVelocity:vec(index+10),
+            acceleration:vec(index+13),angularAcceleration:vec(index+16)});
+        const state = model.response([pose(3),pose(10)],[moving(25),moving(44)],
+            {offsets:[vec(17,4),vec(21,4)],corotate:Boolean(x[2])});
+        const actual = [state.referenceRotation,state.rotation,state.displacement,state.velocity,
+            state.acceleration,...state.internal.flatMap(load => [load.force,load.torque]),
+            model.station(.25,state.displacement).wrench].flat();
+        assert.equal(actual.length,62);
+        actual.forEach((value,k) => {
+            assert.ok(Math.abs(value-x[63+k])<1e-10,[trial,63+k,value,x[63+k]].join(", "));
+        });
+    }
 }
 
 const diagonal = d => d.map((v,i) => d.map((_,j) => i===j ? v : 0));
@@ -93,3 +147,43 @@ for (const packet of [rows[0].slice(3,168),rows[0].slice(3,170),Array(166).fill(
 }
 write(rigid);
 assert.equal(raw.tapered_station(0),270);
+
+const ref = {massPerLength:2,moments:[.025,.04,0]};
+const lumped = await createTaperedTimoshenko(source,{...input,lumpedMass:true,sections:[section,{...section,mass:ref}]});
+assert.equal(lumped.mass[4][4],.025+.004);
+assert.equal(lumped.mass[10][10],lumped.mass[4][4]);
+assert.equal(lumped.massReferences[0],null);
+await assert.rejects(createTaperedTimoshenko(source,{...input,lumpedMass:1}),RangeError);
+for (const bad of [{massPerLength:0},{moments:[1,1,2]},{moments:[1,1]},{center:[1]},
+    {rotation:NaN},{firstMoments:[1,Infinity]},{firstMoments:[3,0]},{typo:0}]) {
+    const sections = [section,{...section,mass:{...ref,...bad}}];
+    await assert.rejects(createTaperedTimoshenko(source,{length:2,sections}),RangeError);
+}
+for (const lumpedMass of [true,false]) {
+    const sections = [section,{...section,artificialInertia:lumpedMass ? -1 : .1}];
+    await assert.rejects(createTaperedTimoshenko(source,{length:2,sections,lumpedMass}),RangeError);
+}
+for (const malformed of [Array(8).fill(0),Array(9).fill(0),Array(10).fill(0),Array(9).fill(Infinity)]) {
+    write(malformed);
+    assert.equal(raw.tapered_mass_reference(),0);
+}
+write(rows[0].slice(3,169));
+assert.equal(raw.tapered_fpm_lumped(2,4),0);
+assert.equal(raw.tapered_averages(),180);
+
+const rest = [{},{position:[2,0,0]}];
+const pulled = [{},{position:[2.25,0,0]}];
+const response = uniform.response(rest,pulled);
+assert.ok(Math.abs(response.tension-500)<1e-11);
+assert.ok(Math.abs(response.internal[1].force[0]+500)<1e-11);
+for (const args of [[rest,rest,{corotate:null}],[rest,rest,{offsets:[[1,0,0,0]]}],
+    [rest,rest,{extra:true}],[rest,[{},{}]],[rest,[{angularVelocity:[0,NaN,0]},pulled[1]]],
+    [rest,[{rotation:[0,0,0,2]},pulled[1]]],[pulled,rest],[rest,[]]]) {
+    assert.throws(() => uniform.response(...args),RangeError);
+}
+assert.deepEqual(uniform.response(rest,pulled),response);
+const packet = [...frames[0].slice(3,63),0,0,.002,0,0,.002];
+write(packet);
+assert.equal(raw.tapered_response(0,2),0);
+assert.equal(raw.tapered_response(0,1),57);
+assert.equal(raw.tapered_response(0,1),0);

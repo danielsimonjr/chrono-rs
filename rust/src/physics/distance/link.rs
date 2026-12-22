@@ -31,7 +31,7 @@ impl DistanceLink {
 }
 
 impl System {
-    fn distance_bodies(&self, [a, b]: [usize; 2]) -> Result<[&Body; 2], Error> {
+    pub(super) fn distance_bodies(&self, [a, b]: [usize; 2]) -> Result<[&Body; 2], Error> {
         let first = self.body(a).ok_or(Error::ConstraintFailure)?;
         let second = self.body(b).ok_or(Error::ConstraintFailure)?;
         if a == b || (first.fixed && second.fixed) {

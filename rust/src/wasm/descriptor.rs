@@ -1,4 +1,5 @@
 //! One descriptor snapshot per Wasm instance.
+mod distance;
 use super::geometry::{index, DATA, INPUT};
 use crate::{
     descriptor::{DescriptorRow, KrmBlock, MatrixPart, ProjectionRule, SystemDescriptor},

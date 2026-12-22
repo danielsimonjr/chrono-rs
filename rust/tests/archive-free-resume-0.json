@@ -1,0 +1,305 @@
+{
+	"sys"	:
+	{
+		"_version_ChSystemNSC"	: 0,
+		"_version_N6chrono8ChSystemE"	: 0,
+		"assembly"	:
+		{
+			"_version_ChAssembly"	: 0,
+			"_version_ChPhysicsItem"	: 0,
+			"_version_N6chrono5ChObjE"	: 0,
+			"m_name"	: "_obj_1",
+			"m_tag"	: -1,
+			"ChTime"	: 0.0625,
+			"visual_model"	:
+			{
+				"_reference_ID"	: 0
+			},
+			"cameras"	:
+			[
+			],
+			"bodies"	:
+			[
+				{
+					"_type"	: "ChBody",
+					"_object_ID"	: 1000000001,
+					"_version_ChBody"	: 0,
+					"m_name"	: "_obj_3",
+					"m_tag"	: -1,
+					"ChTime"	: 0.0625,
+					"visual_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"cameras"	:
+					[
+					],
+					"_version_N6chrono11ChBodyFrameE"	: 0,
+					"_version_N6chrono13ChFrameMovingIdEE"	: 0,
+					"_version_N6chrono7ChFrameIdEE"	: 0,
+					"m_csys"	:
+					{
+						"_version_N6chrono10ChCoordsysIdEE"	: 0,
+						"pos"	:
+						{
+							"_version_N6chrono9ChVector3IdEE"	: 0,
+							"x"	: 0.00054931640625,
+							"y"	: 0.0111236572265625,
+							"z"	: -0.00439453125
+						},
+						"rot"	:
+						{
+							"_version_N6chrono12ChQuaternionIdEE"	: 0,
+							"e0"	: 0.974798059297961,
+							"e1"	: 0.1219286704909087,
+							"e2"	: 0.1859077178950648,
+							"e3"	: -0.018451648389704912
+						}
+					},
+					"m_csys_dt"	:
+					{
+						"pos"	:
+						{
+							"x"	: 0.015625,
+							"y"	: 0.302734375,
+							"z"	: -0.125
+						},
+						"rot"	:
+						{
+							"e0"	: -0.0005612109243960314,
+							"e1"	: -0.01545458021761334,
+							"e2"	: 0.026077847021845325,
+							"e3"	: 0.13097199976504462
+						}
+					},
+					"m_csys_dtdt"	:
+					{
+						"pos"	:
+						{
+							"x"	: 0.25,
+							"y"	: 4.1875,
+							"z"	: -2
+						},
+						"rot"	:
+						{
+							"e0"	: -0.02401353836790459,
+							"e1"	: -0.22421135092991978,
+							"e2"	: 0.35894829870434247,
+							"e3"	: 1.84579684397361
+						}
+					},
+					"fixed"	: false,
+					"collide"	: false,
+					"limit_speed"	: false,
+					"disable_gyrotorque"	: false,
+					"is_sleeping"	: false,
+					"allow_sleeping"	: true,
+					"candidate_sleeping"	: false,
+					"markers"	:
+					[
+					],
+					"forces"	:
+					[
+						{
+							"_type"	: "ChForce",
+							"_object_ID"	: 1000000002,
+							"_version_ChForce"	: 0,
+							"m_name"	: "_obj_4",
+							"m_tag"	: -1,
+							"ChTime"	: 0.0625,
+							"visual_model"	:
+							{
+								"_reference_ID"	: 0
+							},
+							"cameras"	:
+							[
+							],
+							"force_type"	: "FORCE",
+							"reference_frame_type"	: "BODY",
+							"alignment_frame_type"	: "WORLD_DIR",
+							"app_point_rel"	:
+							{
+								"x"	: 0.375,
+								"y"	: -0.25,
+								"z"	: 0.125
+							},
+							"app_point_abs"	:
+							{
+								"x"	: 0.3737888276853003,
+								"y"	: -0.2583337071913026,
+								"z"	: -0.08706856575390931
+							},
+							"move_x"	:
+							{
+								"_type"	: "ChFunctionConst",
+								"_object_ID"	: 1000000003,
+								"_version_ChFunctionConst"	: 0,
+								"_version_N6chrono10ChFunctionE"	: 0,
+								"m_constant"	: 0
+							},
+							"move_y"	:
+							{
+								"_type"	: "ChFunctionConst",
+								"_object_ID"	: 1000000004,
+								"m_constant"	: 0
+							},
+							"move_z"	:
+							{
+								"_type"	: "ChFunctionConst",
+								"_object_ID"	: 1000000005,
+								"m_constant"	: 0
+							},
+							"restpos"	:
+							{
+								"x"	: 0.375,
+								"y"	: -0.25,
+								"z"	: 0.125
+							},
+							"f_x"	:
+							{
+								"_type"	: "ChFunctionConst",
+								"_object_ID"	: 1000000006,
+								"m_constant"	: 0
+							},
+							"f_y"	:
+							{
+								"_type"	: "ChFunctionConst",
+								"_object_ID"	: 1000000007,
+								"m_constant"	: 0
+							},
+							"f_z"	:
+							{
+								"_type"	: "ChFunctionConst",
+								"_object_ID"	: 1000000008,
+								"m_constant"	: 0
+							},
+							"force_magnitude"	: 12,
+							"f_time"	:
+							{
+								"_type"	: "ChFunctionRamp",
+								"_object_ID"	: 1000000009,
+								"_version_ChFunctionRamp"	: 0,
+								"m_y0"	: 1,
+								"m_ang_coeff"	: -4
+							},
+							"vreldir"	:
+							{
+								"x"	: 0.009361699671622939,
+								"y"	: 0.9695858719680444,
+								"z"	: -0.24457227042170113
+							},
+							"vdir"	:
+							{
+								"x"	: 0,
+								"y"	: 1,
+								"z"	: 0
+							}
+						}
+					],
+					"collision_model"	:
+					{
+						"_reference_ID"	: 0
+					},
+					"gyro"	:
+					{
+						"x"	: 0.005011355319767423,
+						"y"	: 0.009686465250604966,
+						"z"	: -0.0016412142683794903
+					},
+					"Xforce"	:
+					{
+						"x"	: 0.5,
+						"y"	: 8,
+						"z"	: -4
+					},
+					"Xtorque"	:
+					{
+						"x"	: -0.5404964975152224,
+						"y"	: 0.8359633248038171,
+						"z"	: 3.2934161421533013
+					},
+					"variables"	:
+					{
+						"_version_ChVariablesBodyOwnMass"	: 0,
+						"_version_N6chrono11ChVariablesE"	: 0,
+						"ndof"	: 6,
+						"disabled"	: false,
+						"offset"	: 0,
+						"mass"	: 2,
+						"inertia"	:
+						{
+							"_version_N6chrono26ChMatrix_dense_version_tagE"	: 1,
+							"rows"	: 3,
+							"columns"	: 3,
+							"data"	:
+							[
+								0.5,
+								0,
+								0,
+								0,
+								0.75,
+								0,
+								0,
+								0,
+								1
+							]
+						}
+					},
+					"max_speed"	: 0.5,
+					"max_wvel"	: 6.2831855,
+					"sleep_time"	: 0.6,
+					"sleep_minspeed"	: 0.1,
+					"sleep_minwvel"	: 0.04,
+					"sleep_starttime"	: 0
+				}
+			],
+			"shafts"	:
+			[
+			],
+			"links"	:
+			[
+			],
+			"meshes"	:
+			[
+			],
+			"other_physics_items"	:
+			[
+			]
+		},
+		"G_acc"	:
+		{
+			"x"	: 0.25,
+			"y"	: -0.5,
+			"z"	: -2
+		},
+		"ch_time"	: 0.0625,
+		"step"	: 0.0078125,
+		"stepcount"	: 8,
+		"write_matrix"	: false,
+		"use_sleeping"	: false,
+		"descriptor"	:
+		{
+			"_type"	: "ChSystemDescriptor",
+			"_object_ID"	: 1000000010,
+			"_version_ChSystemDescriptor"	: 0
+		},
+		"solver"	:
+		{
+			"_type"	: "ChSolverPSOR",
+			"_object_ID"	: 1000000011,
+			"_version_N6chrono19ChIterativeSolverVIE"	: 0,
+			"_version_N6chrono8ChSolverE"	: 0,
+			"solver_type"	: "PSOR",
+			"verbose"	: false,
+			"m_max_iterations"	: 50,
+			"m_warm_start"	: false,
+			"m_tolerance"	: 0,
+			"m_omega"	: 1,
+			"m_shlambda"	: 1
+		},
+		"max_penetration_recovery_speed"	: 0.6,
+		"composition_strategy"	:
+		{
+		}
+	}
+}

@@ -7,7 +7,7 @@ use crate::{
 };
 use std::sync::Arc;
 
-/// Draw the mesh triangle wireframes.
+/// Draw mesh and primitive wireframes.
 pub const VIS_SHAPES: u8 = 1;
 /// Draw world bounds including the scalar breaking threshold.
 pub const VIS_AABB: u8 = 2;
@@ -116,7 +116,7 @@ impl System {
     /// Draw a fresh query with an explicit bit mask. Contact normals start
     /// at the scalar witness on model B and point towards A. Mesh outlines
     /// use the reference frame, without sweep padding. Primitive outlines
-    /// are unsupported. All rigid models can draw bounds and contacts.
+    /// include the active collision envelope and preserve REF orientation.
     pub fn collision_lines(
         &mut self,
         flags: u8,
@@ -147,12 +147,25 @@ impl System {
                     continue;
                 };
                 if flags & VIS_SHAPES != 0 {
-                    let mesh = b.mesh.as_ref().ok_or(Error::InvalidBody)?;
-                    let point = scalar_point(b.collision_frame()).ok_or(Error::InvalidBody)?;
                     let white = Vec3::new(1., 1., 1.);
-                    for face in mesh.faces().iter().rev() {
-                        let [a, b, c] = face.map(|i| point(mesh.vertices()[i]));
-                        for (start, end) in [(a, b), (b, c), (c, a)] {
+                    let frame = b.collision_frame();
+                    if let Some(mesh) = &b.mesh {
+                        let point = scalar_point(frame).ok_or(Error::InvalidBody)?;
+                        for face in mesh.faces().iter().rev() {
+                            let [a, b, c] = face.map(|i| point(mesh.vertices()[i]));
+                            for (start, end) in [(a, b), (b, c), (c, a)] {
+                                append(&mut out, start, end, white)?;
+                            }
+                        }
+                    } else {
+                        // The optimized sphere contact frame omits rotation.
+                        // Its meridians still rotate with the reference frame.
+                        let (shape, _) = b.primitive().ok_or(Error::InvalidBody)?;
+                        let env = b.active_envelope(self.nsc().is_some()) as f32;
+                        let edges = shape
+                            .wireframe(frame, env, b.scalar_margin() as f32)
+                            .ok_or(Error::InvalidBody)?;
+                        for [start, end] in edges {
                             append(&mut out, start, end, white)?;
                         }
                     }

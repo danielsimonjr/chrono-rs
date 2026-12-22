@@ -908,9 +908,7 @@ impl System {
     /// moment is reported about both the updated anchor and mass center.
     /// Available after a successful step, cleared on checkpoint restore.
     pub fn prismatic_reactions(&self, id: usize) -> Option<[crate::joints::AnchorReaction; 2]> {
-        let crate::joints::Joint::Prismatic { .. } = self.joints.get(id)? else {
-            return None;
-        };
+        self.prismatic_limits(id)?;
         let slot = self
             .prismatic_reactions
             .binary_search_by_key(&id, |entry| entry.0)

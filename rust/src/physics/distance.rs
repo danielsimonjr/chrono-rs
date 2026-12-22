@@ -6,6 +6,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
 };
 
+mod descriptor;
 mod link;
 pub use link::DistanceLink;
 
@@ -47,6 +48,48 @@ fn accumulate(result: &mut [f64], terms: impl Iterator<Item = f64>) -> Result<()
     Ok(())
 }
 
+/// Keep both six-DOF sides for ChSystemDescriptor, even when one side
+/// is a disabled support. Active Jacobian products skip disabled sides.
+struct LinkBlocks {
+    distance: f64,
+    gap: f64,
+    jacobian: [[f64; 6]; 2],
+}
+
+impl DistanceData {
+    fn blocks(&self, frames: [Frame; 2]) -> Result<LinkBlocks, Error> {
+        let [fa, fb] = frames;
+        let [ra, rb] = self.local;
+        let delta = fa.transform_point(ra) - fb.transform_point(rb);
+        let distance = delta.norm();
+        if self.bodies[0] == self.bodies[1]
+            || !self.length.is_finite()
+            || self.length <= 0.
+            || !distance.is_finite()
+        {
+            return Err(Error::ConstraintFailure);
+        }
+        let sign = if self.mode == Mode::MaxDistance {
+            -1.
+        } else {
+            1.
+        };
+        let normal = delta.normalized() * sign;
+        let side = |frame: Frame, arm: Vec3, n: Vec3| -> Result<[f64; 6], Error> {
+            let moment = arm.cross(frame.rotation.conjugate().rotate(n));
+            if !moment.is_finite() {
+                return Err(Error::ConstraintFailure);
+            }
+            Ok([n.x, n.y, n.z, moment.x, moment.y, moment.z])
+        };
+        Ok(LinkBlocks {
+            distance,
+            gap: sign * (distance - self.length),
+            jacobian: [side(fa, ra, normal)?, side(fb, rb, -normal)?],
+        })
+    }
+}
+
 impl System {
     fn distance_rows_at(&self, x: &[f64]) -> Result<Vec<DistanceRow>, Error> {
         let mut next = 0;
@@ -81,41 +124,23 @@ impl System {
         self.joints
             .iter()
             .map(|joint| {
-                let DistanceData {
-                    bodies: [a, b],
-                    local: [ra, rb],
-                    length,
-                    mode,
-                } = joint.distance_data().ok_or(Error::ConstraintFailure)?;
-                let (fa, fb) = (pose(a)?, pose(b)?);
-                let delta = fa.transform_point(ra) - fb.transform_point(rb);
-                let distance = delta.norm();
-                if a == b
-                    || !length.is_finite()
-                    || length <= 0.
-                    || !distance.is_finite()
-                    || (offsets[a].is_none() && offsets[b].is_none())
-                {
+                let data = joint.distance_data().ok_or(Error::ConstraintFailure)?;
+                let [a, b] = data.bodies;
+                let blocks = data.blocks([pose(a)?, pose(b)?])?;
+                if offsets[a].is_none() && offsets[b].is_none() {
                     return Err(Error::ConstraintFailure);
                 }
-                let sign = if mode == Mode::MaxDistance { -1. } else { 1. };
-                let normal = delta.normalized() * sign;
                 let mut jacobian = Vec::with_capacity(12);
-                for (id, frame, arm, n) in [(a, fa, ra, normal), (b, fb, rb, -normal)] {
+                for (id, terms) in data.bodies.into_iter().zip(blocks.jacobian) {
                     if let Some(row) = offsets[id] {
-                        let moment = arm.cross(frame.rotation.conjugate().rotate(n));
-                        if !moment.is_finite() {
-                            return Err(Error::ConstraintFailure);
-                        }
-                        let terms = [n.x, n.y, n.z, moment.x, moment.y, moment.z];
                         jacobian
                             .extend(terms.into_iter().enumerate().map(|(j, v)| (row * 6 + j, v)));
                     }
                 }
                 Ok(DistanceRow {
-                    mode,
-                    distance,
-                    gap: sign * (distance - length),
+                    mode: data.mode,
+                    distance: blocks.distance,
+                    gap: blocks.gap,
                     jacobian,
                 })
             })

@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+SetNodeAreferenceRot(...)	81	rust/src/beam/timoshenko/corotation.rs Binding::offsets	response(...,{offsets})	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — End A quaternion.
+SetNodeBreferenceRot(...)	86	rust/src/beam/timoshenko/corotation.rs Binding::offsets	response(...,{offsets})	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — End B quaternion.
+GetAbsoluteRotation()	94	rust/src/beam/timoshenko/corotation.rs Corotated::response	response(...).rotation	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Current element axes without independent imposed rotations.
+GetRefRotation()	97	rust/src/beam/timoshenko/corotation.rs Corotated::reference_rotation	response(...).referenceRotation	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Axes of the undeformed element.
+SetDisableCorotate(...)	101	rust/src/beam/timoshenko/corotation.rs Binding::corotate	response(...,{corotate:false})	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Hold reference axes in the fixed-axis benchmark.
+UpdateRotation()	145	rust/src/beam/timoshenko/corotation.rs Corotated::response	response	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Chord and average offset-corrected nodal Y.
+GetStateBlock(...)	152	rust/src/beam/timoshenko/corotation.rs Corotated::response	response(...).displacement	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Local displacements and relative angle-axis rotations.
+GetFieldDt(...)	158	rust/src/beam/timoshenko/corotation.rs Corotated::response	response(...).velocity	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Absolute linear and angular rates projected into element frame.
+GetFieldDt2(...)	165	rust/src/beam/timoshenko/corotation.rs Corotated::response	response(...).acceleration	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Absolute linear and angular accelerations projected into element frame.
+ComputeGeometricStiffnessMatrix()	192	rust/src/beam/timoshenko.rs Element::geometric_stiffness	geometricStiffness	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Per unit tension, including rotated and offset axes.
+GetKRMmatricesLocal(...)	211	rust/src/beam/timoshenko.rs Element::matrices and Element::geometric_stiffness	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Four local matrices supplied separately for FPM. Multiply raw C++ lumped mass by L/2 to match physical units.
+ComputeInternalForces(Fi)	216	rust/src/beam/timoshenko/corotation.rs Corotated::response	response(...).internal	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Stiffness, damping, gyroscopic and centrifugal terms. World nodal forces and local torques.

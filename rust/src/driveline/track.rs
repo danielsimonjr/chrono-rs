@@ -17,8 +17,8 @@ pub use components::{
 };
 pub use drive::{
     M113Bds, M113BdsControls, M113Carrier, M113Chassis, M113Clutch, M113Controls, M113Drive,
-    M113Track, M113TrackPair, M113Wheel, M113WheelMounts, ShoeLoad, ShoeState, TrackBelt,
-    TrackState,
+    M113Driver, M113Powertrain, M113Track, M113TrackPair, M113Wheel, M113WheelMounts, ShoeLoad,
+    ShoeState, TrackBelt, TrackState,
 };
 pub use simple::{brake_inputs, simple_split};
 pub use single_pin::{

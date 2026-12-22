@@ -1,0 +1,41 @@
+name	line	rust	js	evidence
+ChLinkLimit()	30	missing	missing	missing — ChLinkLimit
+ChLinkLimit(copy)	31	missing	missing	missing — ChLinkLimit
+~ChLinkLimit()	32	missing	missing	missing — ChLinkLimit
+Clone()	34	missing	missing	missing — ChLinkLimit
+IsActive()	36	rust/src/joints/prismatic.rs prismatic_limits	world.prismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Any enabled hard stop on the slide.
+SetActive()	37	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Install or remove hard stops. Re-enabling requires the original bounds.
+IsPenalty()	39	missing	missing	missing — ChLinkLimit
+SetPenalty()	40	missing	missing	missing — ChLinkLimit
+GetMax()	42	rust/src/joints/prismatic.rs prismatic_limits	world.prismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Read the enabled upper travel limit in metres.
+GetMin()	43	rust/src/joints/prismatic.rs prismatic_limits	world.prismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Read the enabled lower travel limit in metres.
+GetMaxCushion()	44	missing	missing	missing — ChLinkLimit
+GetMinCushion()	45	missing	missing	missing — ChLinkLimit
+GetSpringCoefficientMax()	46	missing	missing	missing — ChLinkLimit
+GetSpringCoefficientMin()	47	missing	missing	missing — ChLinkLimit
+GetDampingCoefficientMax()	48	missing	missing	missing — ChLinkLimit
+GetDampingCoefficientMin()	49	missing	missing	missing — ChLinkLimit
+GetPolarAngleMax()	50	missing	missing	missing — ChLinkLimit
+SetMax()	52	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Install an upper hard stop optionally paired with a lower stop. Inverted ranges rejected atomically.
+SetMin()	53	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Install a lower hard stop optionally paired with an upper stop. Inverted ranges rejected atomically.
+SetMaxCushion()	54	missing	missing	missing — ChLinkLimit
+SetMinCushion()	55	missing	missing	missing — ChLinkLimit
+SetSpringCoefficientMax()	56	missing	missing	missing — ChLinkLimit
+SetSpringCoefficientMin()	57	missing	missing	missing — ChLinkLimit
+SetDampingCoefficientMax()	58	missing	missing	missing — ChLinkLimit
+SetDampingCoefficientMin()	59	missing	missing	missing — ChLinkLimit
+SetSpringModulationMax()	61	missing	missing	missing — ChLinkLimit
+SetSpringModulationMin()	62	missing	missing	missing — ChLinkLimit
+SetDamperModulationMax()	63	missing	missing	missing — ChLinkLimit
+SetDamperModulationMin()	64	missing	missing	missing — ChLinkLimit
+SetPolarAngleModulationMax()	65	missing	missing	missing — ChLinkLimit
+GetSpringModulationMax()	67	missing	missing	missing — ChLinkLimit
+GetSpringModulationMin()	68	missing	missing	missing — ChLinkLimit
+GetDamperModulationMax()	69	missing	missing	missing — ChLinkLimit
+GetDamperModulationMin()	70	missing	missing	missing — ChLinkLimit
+GetPolarAngleModulationMax()	71	missing	missing	missing — ChLinkLimit
+GetViolation()	74	rust/src/joints/prismatic.rs prismatic_violation	world.prismaticViolation	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Signed violation at current slider travel only. Zero when disabled.
+GetForceTorque()	76	missing	missing	missing — ChLinkLimit
+GetPolarForce()	77	missing	missing	missing — ChLinkLimit
+ArchiveOut()	80	missing	missing	missing — ChLinkLimit
+ArchiveIn()	83	missing	missing	missing — ChLinkLimit

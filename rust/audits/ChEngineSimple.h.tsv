@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+~ChEngineSimple()	35	missing	missing	missing — No separate destruction API for a C++ owned component.
+GetTemplateName()	38	missing	missing	missing — No template string lookup.
+GetMotorSpeed()	41	rust/src/driveline/track/drive/pair/powered.rs M113Powertrain::engine_speed	state().powertrain.engineSpeed	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Engine sees the preceding motor speed from the transmission.
+GetOutputMotorshaftTorque()	45	rust/src/driveline/track/drive/pair/powered.rs M113Powertrain::engine_torque	state().powertrain.engineTorque	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Simple engine torque sampled before the transmission update.
+ChEngineSimple()	48	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::with_powertrain	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach the 445 N·m M113 engine and four-speed map transmission to brake differential steering at assembly.
+GetMaxTorque()	51	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Hardcoded M113 engine limit 445 N·m. No getter.
+GetMaxPower()	54	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Hardcoded M113 engine power 156000 W. Upper branch checked by native m113_engine_power_limit_and_transmission_end_gears.
+GetMaxSpeed()	57	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Hardcoded M113 cutoff 10000 rad/s. Checked by native m113_engine_power_limit_and_transmission_end_gears.
+Initialize()	61	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::with_powertrain	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach the 445 N·m M113 engine and four-speed map transmission to brake differential steering at assembly.
+Synchronize()	65	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::step_powered	stepPowered	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Exchange previous speed and torque once per step. Checked through forward shifts, neutral and reversal.
+Advance()	72	missing	missing	missing — The C++ method is a no-op. No separate advance call.
+PopulateComponentList()	74	missing	missing	missing — No component-list population or output interface.

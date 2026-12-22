@@ -34,7 +34,9 @@ pub struct M113Bds {
     pub box_speed: f64,
     /// Angled gearbox reaction on the chassis about Y.
     pub gearbox_torque: f64,
-    /// Differential torques alone, excluding locking and brake clutches.
+    /// ChTrackDrivelineBDS::GetSprocketTorque, excluding the clutches.
+    /// This retains the last reading after disconnection. Use
+    /// [M113TrackPair::transmitted_torques] for the applied component.
     pub sprocket_torques: [f64; 2],
     /// First shaft is the left axle, positive about -Y.
     pub lock: M113Clutch,
@@ -46,6 +48,7 @@ pub struct M113Bds {
 pub(super) struct Bds {
     pub state: M113Bds,
     clutches: [ClutchControl; 3],
+    disconnected: bool,
     // The two axle angles are measured from zero at assembly and use
     // the opposite sign to the gears. Both brake shafts follow pitch.
     axles: [f64; 2],
@@ -72,11 +75,51 @@ impl M113TrackPair {
         self.bds.as_ref().map(|b| &b.state)
     }
 
+    /// Disable the planetary constraint permanently. The driveshaft and
+    /// differential box continue to spin. The lock and brakes remain active.
+    /// Returns false if this rig does not have brake differential steering.
+    pub fn disconnect_bds(&mut self) -> bool {
+        let Some(bds) = &mut self.bds else {
+            return false;
+        };
+        bds.disconnected = true;
+        true
+    }
+
+    pub fn bds_disconnected(&self) -> bool {
+        self.bds.is_some_and(|bds| bds.disconnected)
+    }
+
+    /// Differential torques on the sprockets in N·m, excluding both brakes
+    /// and the cross-axle clutch. Zero after disconnect, even when Chrono's
+    /// last reported reaction was nonzero.
+    pub fn transmitted_torques(&self) -> Option<[f64; 2]> {
+        let bds = self.bds.as_ref()?;
+        Some(if bds.disconnected {
+            [0.; 2]
+        } else {
+            bds.state.sprocket_torques
+        })
+    }
+
     /// Advance both tracks and their coupled shafts in one direct solve.
     /// Positive steering increases the left brake, negative the right.
     /// A locked clutch can transmit more than its limit for two consecutive
     /// steps before slipping. Failure preserves the clutch history as well.
     pub fn step_bds(
+        &mut self,
+        dt: f64,
+        controls: M113BdsControls,
+        gravity: Vec3,
+        loads: Option<[&[ShoeLoad]; 2]>,
+    ) -> Option<&M113Bds> {
+        if self.engine.is_some() {
+            return None;
+        }
+        self.advance_bds(dt, controls, gravity, loads)
+    }
+
+    pub(super) fn advance_bds(
         &mut self,
         dt: f64,
         controls: M113BdsControls,
@@ -113,6 +156,13 @@ pub(super) struct ShaftRow {
 }
 
 impl Bds {
+    // Keep a unit diagonal in inactive slots so row numbers stay constant.
+    const INACTIVE: ShaftRow = ShaftRow {
+        coefficients: [0.; 5],
+        target: 0.,
+        compliance: 1.,
+    };
+
     fn prepare(&mut self, dt: f64, command: M113BdsControls, pair: &M113TrackPair) -> Option<()> {
         let [l, r] = brake_inputs(command.steering, command.braking)?;
         if !command.torque.is_finite() {
@@ -167,6 +217,7 @@ impl Bds {
                 compliance: 0.,
             },
             // Planetary with ordinary ratio -1 and phase drift correction.
+            1 if self.disconnected => Self::INACTIVE,
             1 => ShaftRow {
                 coefficients: [0., 1., 1., 0., 2.],
                 target: target(2. * self.state.box_angle - self.axles[0] - self.axles[1]),
@@ -183,11 +234,7 @@ impl Bds {
                         compliance: 1e-8 * (1. / 0.4 + 1. / 0.4),
                     }
                 } else {
-                    ShaftRow {
-                        coefficients: [0.; 5],
-                        target: 0.,
-                        compliance: 1.,
-                    }
+                    Self::INACTIVE
                 }
             }
         })
@@ -203,7 +250,11 @@ impl Bds {
         s.drive_angle += drive * dt;
         s.box_angle += carrier * dt;
         s.gearbox_torque = -impulses[0] / dt;
-        s.sprocket_torques = [impulses[1] / dt; 2];
+        // ChShaftsPlanetary skips IntFromDescriptor while disabled,
+        // preserving the previously reported multiplier.
+        if !self.disconnected {
+            s.sprocket_torques = [impulses[1] / dt; 2];
+        }
         let [left, right] = &mut s.brakes;
         for (i, out) in [&mut s.lock, left, right].into_iter().enumerate() {
             let ctrl = &mut self.clutches[i];

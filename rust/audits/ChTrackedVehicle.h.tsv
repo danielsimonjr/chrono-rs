@@ -1,0 +1,53 @@
+name	line	rust	js	evidence
+~ChTrackedVehicle()	44	missing	missing	missing — No separate destruction API for a C++ owned component.
+GetTemplateName()	47	missing	missing	missing — No template string lookup.
+GetTrackAssembly()	50	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left and state().right	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Read-only state of both M113 single-pin chains.
+GetDriveline()	53	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::bds	state().bds	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Optional M113 shaft driveline state. No general polymorphic driveline object.
+GetNumTrackSuspensions()	56	rust/src/driveline/track/drive/pair.rs M113TrackPair::carriers	state().left.carriers and state().right.carriers	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — On the suspended model each side has five arms and one idler carrier.
+GetNumTrackShoes()	59	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left.shoes and state().right.shoes	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — All 63 left and 64 right shoe poses and rates. Whole value snapshots replace individual C++ pointers.
+GetTrackShoe()	62	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left.shoes and state().right.shoes	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — All 63 left and 64 right shoe poses and rates. Whole value snapshots replace individual C++ pointers.
+GetTrackShoeState()	67	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left.shoes and state().right.shoes	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — All 63 left and 64 right shoe poses and rates. Whole value snapshots replace individual C++ pointers.
+GetTrackShoeStates()	71	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left.shoes and state().right.shoes	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — All 63 left and 64 right shoe poses and rates. Whole value snapshots replace individual C++ pointers.
+SetSprocketVisualizationType()	74	missing	missing	missing — No visualization selection on the portable track rig.
+SetIdlerVisualizationType()	77	missing	missing	missing — No visualization selection on the portable track rig.
+SetSuspensionVisualizationType()	80	missing	missing	missing — No visualization selection on the portable track rig.
+SetIdlerWheelVisualizationType()	83	missing	missing	missing — No visualization selection on the portable track rig.
+SetRoadWheelVisualizationType()	86	missing	missing	missing — No visualization selection on the portable track rig.
+SetRollerVisualizationType()	89	missing	missing	missing — No visualization selection on the portable track rig.
+SetTrackShoeVisualizationType()	92	missing	missing	missing — No visualization selection on the portable track rig.
+SetSprocketCollide()	95	missing	missing	missing — No runtime contact-family flag control on this rig.
+SetIdlerCollide()	98	missing	missing	missing — No runtime contact-family flag control on this rig.
+SetRoadWheelCollide()	101	missing	missing	missing — No runtime contact-family flag control on this rig.
+SetRollerCollide()	104	missing	missing	missing — No runtime contact-family flag control on this rig.
+SetTrackShoeCollide()	107	missing	missing	missing — No runtime contact-family flag control on this rig.
+EnableCollision()	114	missing	missing	missing — No runtime contact-family flag control on this rig.
+SetChassisVehicleCollide()	120	missing	missing	missing — No runtime contact-family flag control on this rig.
+EnableCustomContact()	126	missing	missing	missing — The rig accepts per-shoe loads. No contact-callback registration.
+MonitorContacts()	130	missing	missing	missing — No runtime contact-family flag control on this rig.
+SetRenderContactNormals()	133	missing	missing	missing — No visualization selection on the portable track rig.
+SetRenderContactForces()	136	missing	missing	missing — No visualization selection on the portable track rig.
+SetContactCollection()	140	missing	missing	missing — No runtime contact-family flag control on this rig.
+IsPartInContact()	143	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks and wheels	state().left.contacts and state().left.wheels	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Per-side sprocket and wheel contact counts, not the full collision flag taxonomy.
+GetSprocketResistiveTorque()	147	missing	missing	missing — Only net contact moment about the pre-step center, no contact-manager resistance estimate.
+WriteContacts()	152	missing	missing	missing — No diagnostic logging or file output through this interface.
+SetTrackAssemblyOutput()	156	missing	missing	missing — No diagnostic logging or file output through this interface.
+Initialize()	162	rust/src/driveline/track/drive/pair.rs M113TrackPair::new	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 single-pin rig starts at the nominal chassis pose. Initial gear angles and speeds may vary.
+InitializeInertiaProperties()	168	missing	missing	missing — No assembled vehicle mass and inertia getter.
+Synchronize()	173	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::step_powered	stepPowered	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Exchange previous speed and torque once per step. Checked through forward shifts, neutral and reversal.
+Synchronize()	180	missing	missing	missing — No general terrain object interface.
+Synchronize()	188	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::step_powered	stepPowered with loads	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — One force, moment and point per shoe combined with brakes, delayed powertrain and BDS inputs.
+Advance()	197	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::step_powered	stepPowered	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Exchange previous speed and torque once per step. Checked through forward shifts, neutral and reversal.
+LockDifferential()	200	rust/src/driveline/track/drive/pair/bds.rs M113BdsControls::lock	stepBds or stepPowered lock	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Per-step M113 locking clutch demand.
+DisconnectDriveline()	204	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::disconnect_bds	disconnectBds	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Disable the planetary permanently, retaining the last C++ reaction. Transmitted torque drops to zero.
+LogConstraintViolations()	207	missing	missing	missing — No diagnostic logging or file output through this interface.
+LogSubsystemTypes()	210	missing	missing	missing — No diagnostic logging or file output through this interface.
+GetBodyList()	213	missing	missing	missing — No global body pointer list.
+ExportComponentList()	217	missing	missing	missing — No component-list population or output interface.
+ExportComponentList()	221	missing	missing	missing — No component-list population or output interface.
+ChTrackedVehicle()	225	rust/src/driveline/track/drive/pair.rs M113TrackPair::new	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 single-pin rig starts at the nominal chassis pose. Initial gear angles and speeds may vary.
+ChTrackedVehicle()	230	missing	missing	missing — No attachment to an externally owned C++ system.
+UpdateInertiaProperties()	236	missing	missing	missing — No moving whole-vehicle inertia summary.
+InitializeOutput()	239	missing	missing	missing — No diagnostic logging or file output through this interface.
+WriteOutput()	242	missing	missing	missing — No diagnostic logging or file output through this interface.
+SaveCheckpoint()	245	missing	missing	missing — No coupled rig checkpoint writer.
+LoadCheckpoint()	248	missing	missing	missing — No coupled rig checkpoint loader.

@@ -2085,10 +2085,11 @@ The edit algorithms are Rust extensions.
 ### Reading collision debug lines
 
 Call `world.collisionLines(flags, normalScale)` on a standalone rigid
-system to obtain `{from, to, color}` triples. Use 1 for triangle mesh
-outlines, 2 for world bounds and 4 for contact normals. Combine flags
-with bitwise OR. Normal scale defaults to 1. An outline request on a
-primitive currently fails. Use `System::collision_lines` in Rust.
+system to obtain `{from, to, color}` triples. Use 1 for outlines, 2 for world bounds and 4
+for contact normals. Combine flags with bitwise OR. Normal scale defaults
+to 1. Use `System::collision_lines` in Rust. Sphere, box, capsule and
+cylinder outlines include the active envelope. Triangle mesh outlines
+show each original face without sweep padding.
 
 For persistent drawing, register a function with
 `world.registerVisualizationCallback((from, to, color) => ..., scale)`.
@@ -7690,3 +7691,38 @@ For the planar tracked rig, create an M113 pair with
 `{suspension:true}` and call `pair.stepDriven(dt, controls, gravity, loads)`.
 The [track replay](tests/track_pair.mjs) demonstrates per-shoe forces,
 steering, brake torque and chassis feedback.
+
+For engine and shift control, create the pair with `{powertrain:true}`.
+Call `pair.stepPowered(dt, {throttle, steering, braking, lock, mode}, gravity, loads)`.
+The mode is `"forward"`, `"neutral"` or `"reverse"`. The first two steps
+apply zero drive torque. After `pair.disconnectBds()`, read
+`pair.state().bds.transmittedTorques` for current transmission output.
+The reported `sprocketTorques` holds the last reading.
+
+### Slider stops, distance links and moving archives
+
+Use `world.setPrismaticLimits(id, {min, max})` to set stops in metres
+from the initial slide pose. Either bound can be omitted. Pass `null`
+to remove both. Query `prismaticTravel(id)` for signed travel and
+`prismaticViolation(id)` for signed excess. The rigid solver supports
+shaft coupling. The [guide example](tests/joint_prismatic_limits.mjs)
+also covers checkpoints. Limited sliders need a reader supporting tag 10.
+
+Use `world.descriptor()` to transfer active degrees of freedom and
+distance rows, as in the [descriptor replay](tests/distance_descriptor.mjs).
+[Standalone distance links](tests/distance_archive.mjs) use external body
+IDs. Keep the ID map alongside the link JSON. For imported systems with
+no constraint links or only spherical constraints, PSOR accepts initial
+linear velocity and quaternion rates tangent to the stored rotation.
+See [floating assemblies](tests/archive_free.mjs).
+
+### Section loads and display geometry
+
+`createTaperedTimoshenko` accepts a section mass matrix or a mass
+reference with moments, offsets and orientation. The [section example](tests/tapered_fpm.mjs)
+shows `lumpedMass` and `response` at two moving ends.
+
+For CPU display buffers, see [glyphs](tests/irrlicht_glyphs.mjs) and
+[connected meshes](tests/irrlicht_mesh.mjs). Call `view.load(asset, options)`
+for the complete mesh. With fixed connectivity, `view.update(asset, modified)`
+updates the requested vertices.

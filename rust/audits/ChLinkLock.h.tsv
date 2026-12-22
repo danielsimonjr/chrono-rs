@@ -17,7 +17,7 @@ ForceD()	71	missing	missing	missing — ChLinkLock
 ForceRp()	72	missing	missing	missing — ChLinkLock
 LimitX()	81	missing	missing	missing — ChLinkLock
 LimitY()	82	missing	missing	missing — ChLinkLock
-LimitZ()	83	missing	missing	missing — ChLinkLock
+LimitZ()	83	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Prismatic hard stops along local Z with guide reactions and a shaft-driven rack. No penalty spring or cushion.
 LimitRx()	84	missing	missing	missing — ChLinkLock
 LimitRy()	85	missing	missing	missing — ChLinkLock
 LimitRz()	86	missing	missing	missing — ChLinkLock

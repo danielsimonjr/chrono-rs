@@ -55,6 +55,19 @@ pub enum Joint {
         axis_a: Vec3,
         relative: Quat,
     },
+    /// A prismatic guide with one or two unilateral Z stops. Signed travel
+    /// is measured from the assembled markers along A's positive slide axis.
+    /// Use [crate::physics::System::set_prismatic_limits] to set or remove stops.
+    LimitedPrismatic {
+        a: usize,
+        b: usize,
+        local_a: Vec3,
+        local_b: Vec3,
+        axis_a: Vec3,
+        relative: Quat,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
     /// ChLinkLockScrew. One positive turn of B about A's axis advances
     /// the anchor on B by the signed lead in metres.
     Screw {
@@ -715,10 +728,6 @@ pub(crate) fn project(
                 // prescribed velocity (Ct) and friction bounds are separate.
                 continue;
             }
-            Joint::Prismatic { .. } if settings.recovery_speed.is_some() => {
-                let (basis, marker) = prismatic::append(joint, previous, dt, &mut constraints)?;
-                sliders.push((index, start, basis, Some(marker)));
-            }
             Joint::Prismatic {
                 a,
                 b,
@@ -726,7 +735,7 @@ pub(crate) fn project(
                 local_b,
                 axis_a,
                 relative,
-            } => {
+            } if settings.recovery_speed.is_none() => {
                 let (first, second) = pair(a, b, previous).ok_or(())?;
                 if !axis_a.is_finite() || axis_a.norm() < f64::MIN_POSITIVE {
                     return Err(());
@@ -756,6 +765,25 @@ pub(crate) fn project(
                     dt,
                     &mut constraints,
                 )?;
+            }
+            Joint::LimitedPrismatic { .. } | Joint::Prismatic { .. } => {
+                // The five lock rows use the same marker and default
+                // ChSystem recovery clamp as the axial stop rows.
+                let (basis, marker) = prismatic::append(joint, previous, dt, &mut constraints)?;
+                sliders.push((index, start, basis, Some(marker)));
+                let speed = settings.recovery_speed.unwrap_or(0.6);
+                for (i, c) in constraints[start..].iter_mut().enumerate() {
+                    if !c.bias.is_finite() {
+                        return Err(());
+                    }
+                    // A distant stop must retain all positive slack.
+                    c.bias = if i < 5 {
+                        c.bias.clamp(-speed, speed)
+                    } else {
+                        c.bias.max(-speed)
+                    };
+                }
+                continue;
             }
             Joint::Guide { body, origin, axis } => {
                 let offset = initial(body)? - origin;
@@ -1011,7 +1039,7 @@ pub(crate) fn project(
             local_b,
             relative,
             ..
-        } = joints[index]
+        } = joints[index].without_stops()
         else {
             unreachable!()
         };
@@ -1020,7 +1048,7 @@ pub(crate) fn project(
         // reported pose. The marker formulation applies force at B's
         // marker, whereas the eliminated rows act at its mass center.
         let rotation = bodies[a].frame().rotation * previous[a].frame().rotation.conjugate();
-        let force = rotation.rotate(-(rows[0].lambda * u + rows[1].lambda * v) / dt);
+        let transverse = rotation.rotate(-(rows[0].lambda * u + rows[1].lambda * v) / dt);
         let pa = bodies[a].point_to_world(local_a);
         let pb = bodies[b].point_to_world(local_b);
         let lambda = Vec3::new(rows[2].lambda, rows[3].lambda, rows[4].lambda);
@@ -1033,7 +1061,12 @@ pub(crate) fn project(
             }
             None => (rotation.rotate(-lambda / dt), bodies[b].position),
         };
-        let at = |point: Vec3| couple + (origin - point).cross(force);
+        // ChLinkLock adds the axial stop load to the force at marker 2
+        // after forming its reaction torque from the five lock rows.
+        let axial = prismatic::stop_force(joints[index], bodies, &constraints[start + 5..], dt);
+        let force = transverse + axial;
+        let at =
+            |point: Vec3| couple + (origin - point).cross(transverse) + (pa - point).cross(axial);
         result.sliders.push((
             index,
             [

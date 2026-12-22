@@ -2,9 +2,15 @@
 //! Local operators of Chrono's tapered Timoshenko fully populated matrix
 //! (FPM) element. Six coordinates per end, translation then rotation.
 //! The caller supplies the displacement in the corotated element frame.
-//! Mass is consistent, including any couplings in the centerline mass law.
+//! Consistent mass includes all couplings in the centerline mass law.
+//! Lumped mass uses the Rayleigh end blocks scaled by half the length.
 use crate::{dense::Cholesky, linear::CsrMatrix, mbd_matrix::Matrix, quadrature::GaussLegendre};
 use std::array::from_fn;
+
+mod corotation;
+pub use corotation::{Binding, Corotated, Response};
+mod mass;
+pub use mass::{Lumping, MassReference};
 
 type Law = Matrix<6, 6>;
 type Block = Matrix<12, 12>;
@@ -223,6 +229,36 @@ impl Element {
     /// Integrate Bᵀ K B, Bᵀ R B and Nᵀ M N. Input mass is already at the
     /// centerline. Only material stiffness and damping use the end transform.
     pub fn matrices(&self) -> Option<Matrices> {
+        self.integrate(None)
+    }
+
+    /// Local geometric stiffness per unit tensile force, including the
+    /// inclined centroid and shear axis transforms at both ends.
+    pub fn geometric_stiffness(&self) -> Option<Block> {
+        let base = Matrix(super::euler::geometric(self.length, [0.; 2]));
+        let kg = self.transform.transpose() * base * self.transform;
+        finite(&kg).then_some(kg)
+    }
+
+    /// Tapered stiffness average from ComputeAverageFPM. Diagonal terms
+    /// use three (axial, torsion) or five terms in a geometric progression.
+    /// For the arithmetic midpoint use station(0, ...).stiffness.
+    pub fn average_stiffness(&self) -> Option<Law> {
+        let [a, b] = self.ends.map(|s| s.stiffness.0);
+        let mut average = Matrix(from_fn(|i| from_fn(|j| blend(0.)(a[i][j], b[i][j]))));
+        for i in 0..6 {
+            let (x, y) = (a[i][i], b[i][i]);
+            let mean = (x * y).sqrt();
+            average.0[i][i] = if matches!(i, 0 | 3) {
+                (x + mean + y) / 3.
+            } else {
+                (x + (x * x * x * y).sqrt().sqrt() + mean + (x * y * y * y).sqrt().sqrt() + y) / 5.
+            };
+        }
+        finite(&average).then_some(average)
+    }
+
+    fn integrate(&self, lumped: Option<Block>) -> Option<Matrices> {
         let mut blocks = [Matrix([[0.; 12]; 12]); 3];
         for &[eta, w] in GaussLegendre::new(self.order)?.points() {
             let (k, r, m) = self.laws(eta)?;
@@ -230,7 +266,11 @@ impl Element {
             for (block, part) in blocks.iter_mut().zip([
                 b.transpose() * k * b,
                 b.transpose() * r * b,
-                n.transpose() * m * n,
+                if lumped.is_some() {
+                    Matrix([[0.; 12]; 12])
+                } else {
+                    n.transpose() * m * n
+                },
             ]) {
                 for (value, x) in block
                     .0
@@ -247,7 +287,8 @@ impl Element {
                 *x *= 0.5 * self.length;
             }
         }
-        let [k, r, mass] = blocks;
+        let [k, r, integrated] = blocks;
+        let mass = lumped.unwrap_or(integrated);
         let t = self.transform;
         let stiffness = t.transpose() * k * t;
         let mut damping = t.transpose() * r * t;

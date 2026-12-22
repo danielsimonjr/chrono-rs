@@ -138,7 +138,7 @@ fn positive_float(o: &Object, key: &str) -> Option<f32> {
 // EulerImplicitLinearized scatters (v_new - v_old) / dt as acceleration.
 // ChFrameMoving::SetAngAccLocal writes the corresponding quaternion second
 // derivative, whose radial component is -|q'|² even at constant spin.
-fn restore_motion(o: &Object, body: &mut Body, orientation: Quat) -> Option<()> {
+fn restore_motion(o: &Object, body: &mut Body, orientation: Quat, initial: bool) -> Option<()> {
     let (velocity, orientation_rate) = coordinates(o.object("m_csys_dt")?)?;
     let (acceleration, second) = coordinates(o.object("m_csys_dtdt")?)?;
     let state = BodyState {
@@ -148,6 +148,11 @@ fn restore_motion(o: &Object, body: &mut Body, orientation: Quat) -> Option<()> 
         orientation_rate,
     };
     state.apply(body)?;
+    // SetAngVelParent/Local changes q' only. A fresh ChBody still has
+    // zero q'' until ChSystem performs an acceleration scatter.
+    if initial {
+        return stationary(o.object("m_csys_dtdt")?).then_some(());
+    }
     let local_second = orientation.conjugate() * second;
     let speed_sq = orientation_rate.norm().powi(2);
     let scale = 1.0_f64.max(second.norm()).max(speed_sq);
@@ -244,9 +249,7 @@ pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
         positive_float(o, key)?;
     }
     let fixed = o.boolean("fixed")?;
-    if (time == 0. || fixed)
-        && (!stationary(o.object("m_csys_dt")?) || !stationary(o.object("m_csys_dtdt")?))
-    {
+    if fixed && (!stationary(o.object("m_csys_dt")?) || !stationary(o.object("m_csys_dtdt")?)) {
         return None;
     }
 
@@ -263,8 +266,8 @@ pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
     let (position, orientation) = coordinates(o.object("m_csys")?)?;
     let mut body = Body::new(variables.number("mass")?, position).ok()?;
     body.fixed = fixed;
-    if time > 0. && !fixed {
-        restore_motion(o, &mut body, orientation)?;
+    if !fixed {
+        restore_motion(o, &mut body, orientation, time == 0.)?;
     } else {
         if (orientation.norm() - 1.).abs() > 1e-12 {
             return None;
@@ -276,9 +279,11 @@ pub(super) fn body(o: &Object, time: f64) -> Option<Body> {
     body.max_angular_speed = positive_float(o, "max_wvel")?;
     let saved_gyro = vector(o.object("gyro")?)?;
     let expected_gyro = gyro(&body);
+    // The cache is zero before the first ChBody::Update, even with
+    // nonzero initial spin. A completed step must carry the actual gyro.
+    let fresh = time == 0. && saved_gyro == Vec3::ZERO;
     if !expected_gyro.norm().is_finite()
-        || (time == 0. && saved_gyro != Vec3::ZERO)
-        || (saved_gyro - expected_gyro).norm() > 1e-12 * expected_gyro.norm().max(1.)
+        || (!fresh && (saved_gyro - expected_gyro).norm() > 1e-12 * expected_gyro.norm().max(1.))
     {
         return None;
     }
