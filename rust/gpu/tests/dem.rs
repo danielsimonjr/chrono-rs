@@ -5,7 +5,7 @@ mod common;
 mod scenes;
 use chrono_gpu::{dem::Dem, Error, Gpu};
 use chrono_rs::{
-    dem::{Cone, Integrator, Plane},
+    dem::{Cone, Friction, Integrator, Plane},
     math::{Frame, Quat, Vec3},
 };
 use scenes::{v, Scene, DT, GAP, RADIUS};
@@ -284,14 +284,21 @@ fn boundary_rounding_does_not_create_forces() {
 #[test]
 fn mesh_faces_edges_and_motion() {
     let Some(gpu) = common::gpu() else { return };
-    // Both sides of a face, an edge, a corner and an exact touch.
-    for offset in [
+    // Both sides of a face, a vertex and an exact touch, then the outside of
+    // the edges and corners. These reach every region of both triangles.
+    let mut offsets = vec![
         v(0.25, 0.125, GAP),
         v(0.25, 0.125, -GAP),
-        v(0.25, -3. / 64., 4. / 64.),
         Vec3::ZERO,
         v(0.25, 0.125, -RADIUS),
-    ] {
+    ];
+    let (low, middle, high) = (-3. / 64., 0.25, 0.5 + 3. / 64.);
+    for x in [low, middle, high] {
+        for y in [low, middle, high] {
+            offsets.push(v(x, y, 4. / 64.));
+        }
+    }
+    for offset in offsets {
         let mut cpu = scenes::solver(2048., 0., Vec3::ZERO);
         cpu = scenes::grain(cpu, Vec3::Z + offset, Vec3::ZERO, Vec3::ZERO, true);
         cpu.add_mesh(scenes::plate(Vec3::ZERO)).unwrap();
@@ -303,37 +310,47 @@ fn mesh_faces_edges_and_motion() {
         assert!(largest(&actual, &expected) < 2e-4, "{offset:?}");
     }
 
-    // A cyclic rotation turns the plate, given by a scaled quaternion.
-    let mut cpu = scenes::solver(2048., 8., -8. * Vec3::Z);
-    assert!(cpu.set_attraction(0., 1.) && cpu.set_mesh_rolling_resistance(Some(1. / 64.)));
-    let position = v(0.25 + GAP, -0.375, 1.125);
-    cpu = scenes::grain(cpu, position, Vec3::ZERO, Vec3::Z, false);
-    cpu.add_mesh(scenes::plate(Vec3::ZERO)).unwrap();
-    let mut d = Dem::new(&gpu, cpu.clone()).unwrap();
-    let frame = Frame {
-        position: v(0.25, -0.5, 1.),
-        rotation: Quat::new(2., 2., 2., 2.),
-    };
-    let (velocity, spin) = (v(0.75, 0.5, 0.), 2. * Vec3::Z);
-    assert!(cpu.set_mesh_motion(0, frame, velocity, spin));
-    assert!(d.set_mesh_motion(0, frame, velocity, spin));
-    for _ in 0..3 {
-        cpu.step(DT / 4.).unwrap();
-        d.step(DT / 4.).unwrap();
-        let (actual, expected) = (state!(d.state().unwrap()), state!(&cpu));
-        assert!(largest(&actual[0], &expected[0]) < 1e-5);
-        assert!(largest(&actual[1], &expected[1]) < 5e-4);
-        assert!(actual[1][6].norm() > 1.);
-    }
+    for sliding in [false, true] {
+        // A cyclic rotation turns the plate, given by a scaled quaternion.
+        let mut cpu = scenes::solver(2048., 8., -8. * Vec3::Z);
+        assert!(cpu.set_attraction(0., 1.) && cpu.set_mesh_rolling_resistance(Some(1. / 64.)));
+        let position = v(0.25 + GAP, -0.375, 1.125);
+        if sliding {
+            // The torque acts at the full radius, not at the overlap midpoint.
+            assert!(cpu.set_multi_step_friction(Friction {
+                coefficient: 0.6,
+                stiffness: 128.,
+                damping: 0.,
+            }));
+        }
+        cpu = scenes::grain(cpu, position, Vec3::ZERO, Vec3::Z, false);
+        cpu.add_mesh(scenes::plate(Vec3::ZERO)).unwrap();
+        let mut d = Dem::new(&gpu, cpu.clone()).unwrap();
+        let frame = Frame {
+            position: v(0.25, -0.5, 1.),
+            rotation: Quat::new(2., 2., 2., 2.),
+        };
+        let (velocity, spin) = (v(0.75, 0.5, 0.), 2. * Vec3::Z);
+        assert!(cpu.set_mesh_motion(0, frame, velocity, spin));
+        assert!(d.set_mesh_motion(0, frame, velocity, spin));
+        for _ in 0..3 {
+            cpu.step(DT / 4.).unwrap();
+            d.step(DT / 4.).unwrap();
+            let (actual, expected) = (state!(d.state().unwrap()), state!(&cpu));
+            assert!(largest(&actual[0], &expected[0]) < 1e-5);
+            assert!(largest(&actual[1], &expected[1]) < 5e-4);
+            assert!(actual[1][6].norm() > 1.);
+        }
 
-    // A motion outside the f32 range fails the next run, without a change.
-    let time = d.time();
-    assert!(d.set_mesh_motion(0, frame, 1e40 * Vec3::X, spin));
-    assert!(matches!(d.step(DT), Err(Error::InvalidInput(_))));
-    assert_eq!(d.time(), time);
-    assert!(!d.set_mesh_motion(1, frame, velocity, spin));
-    assert!(d.set_mesh_motion(0, frame, velocity, spin));
-    d.step(DT).unwrap();
+        // A motion outside the f32 range fails the next run, without a change.
+        let time = d.time();
+        assert!(d.set_mesh_motion(0, frame, 1e40 * Vec3::X, spin));
+        assert!(matches!(d.step(DT), Err(Error::InvalidInput(_))));
+        assert_eq!(d.time(), time);
+        assert!(!d.set_mesh_motion(1, frame, velocity, spin));
+        assert!(d.set_mesh_motion(0, frame, velocity, spin));
+        d.step(DT).unwrap();
+    }
 }
 
 // The unit tests of chrono_rs::dem::device cover each rejected value.
