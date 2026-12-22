@@ -242,8 +242,7 @@ impl SimulationUnits {
         // partitionBD: an even count of subdomains of about 3.5 diameters.
         let scale = 2.0 * radius as f64 * SPHERES_PER_SUBDOMAIN;
         for axis in 0..3 {
-            let mut count = integer((size[axis] as f64 / scale).ceil())?;
-            count += count & 1;
+            let count = even(integer((size[axis] as f64 / scale).ceil())?)?;
             let edge = integer((size[axis] as f64 / (count as f64 * length)).ceil())?;
             if edge > i32::MAX as u32 {
                 return None;
@@ -474,6 +473,13 @@ fn two_product(a: f64, b: f64) -> (f64, f64) {
     (p, ((ah * bh - p) + ah * bl + al * bh) + al * bl)
 }
 
+// The next even count (`if (nSDs_X & 1) nSDs_X++;` in partitionBD), if it
+// fits. Box edges and radii of f32 cannot give an odd count of u32::MAX, but
+// the check costs nothing.
+fn even(count: u32) -> Option<u32> {
+    count.checked_add(count & 1)
+}
+
 // A nonnegative value that C++ converts to `unsigned int`.
 fn integer(value: f64) -> Option<u32> {
     (value >= 0. && value < u32::MAX as f64 + 1.).then_some(value as u32)
@@ -620,6 +626,15 @@ mod tests {
             assert!(within(x.abs(), y.abs(), 3, 5), "{x:e} gives {y:e}");
             tested += 1;
         }
+    }
+
+    #[test]
+    fn an_odd_count_rounds_up_to_even_unless_it_overflows() {
+        assert_eq!(even(0), Some(0));
+        assert_eq!(even(3), Some(4));
+        assert_eq!(even(4), Some(4));
+        assert_eq!(even(u32::MAX - 1), Some(u32::MAX - 1));
+        assert_eq!(even(u32::MAX), None);
     }
 
     #[test]
