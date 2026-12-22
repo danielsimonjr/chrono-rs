@@ -41,7 +41,7 @@ const SPROCKETS: [&str; 10] = [
     "M113/sprocket/M113_SprocketBand_Left.json",
     "M113/sprocket/M113_SprocketBand_Right.json",
 ];
-const ASSEMBLIES: [&str; 14] = [
+const ASSEMBLIES: [&str; 16] = [
     "M113/track_assembly/M113_TrackAssemblySinglePin_Left.json",
     "M113/track_assembly/M113_TrackAssemblySinglePin_Right.json",
     "M113/track_assembly/M113_TrackAssemblyDoublePin_Left.json",
@@ -56,6 +56,8 @@ const ASSEMBLIES: [&str; 14] = [
     "Marder/track_assembly/assembly_sp_bushings_simple_1.json",
     "Marder/track_assembly/assembly_sp_joints_shafts_0.json",
     "Marder/track_assembly/assembly_sp_joints_shafts_1.json",
+    "M113/track_assembly/M113_TrackAssemblyBandBushing_Left.json",
+    "M113/track_assembly/M113_TrackAssemblyBandBushing_Right.json",
 ];
 
 fn data(path: &str) -> String {
@@ -236,7 +238,7 @@ fn collision_shapes_of_every_type_are_read_in_chrono_order() {
             { "Type": "MESH", "Filename": "a.obj", "Location": [0, 1, 0], "Contact Radius": 0.01, "Material Index": 0 },"#,
     );
     let shoe = TrackShoe::from_json(&text).unwrap();
-    let n = shoe.contact().to_numbers();
+    let n = shoe.contact().unwrap().to_numbers();
     // Three materials, nine shapes: sphere, five boxes' worth in file order, cylinder, hull, mesh.
     assert_eq!(n[0], 3.);
     assert_eq!(n[13], 9.);
@@ -390,7 +392,7 @@ fn assembly_rejects_bad_descriptions_and_parts() {
     for bad in [
         String::new(),
         "{}".into(),
-        mutate(&text, "TrackAssemblySinglePin", "TrackAssemblyBandBushing"),
+        mutate(&text, "TrackAssemblySinglePin", "TrackAssemblyBandANCF"),
         mutate(&text, "Number Shoes", "Shoes"),
         mutate(
             &text,
@@ -429,6 +431,10 @@ fn assembly_rejects_bad_descriptions_and_parts() {
     }
     // A part that is missing, of the wrong layout, or of the wrong kind.
     assert!(description.load(|_| None).is_none());
+    // A band chain with the pin sprocket and shoe of the file loads nothing.
+    let band_chain = mutate(&text, "TrackAssemblySinglePin", "TrackAssemblyBandBushing");
+    let band = TrackAssemblyDescription::from_json(&band_chain).unwrap();
+    assert!(band.load(|name| Some(data(name))).is_none());
     let single_sprocket = SPROCKETS[0];
     let double_sprocket = data(SPROCKETS[2]);
     assert!(description

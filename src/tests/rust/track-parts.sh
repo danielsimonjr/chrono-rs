@@ -40,6 +40,7 @@ cat > "$out/parts.cpp" <<'CPP'
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 #include "chrono/input_output/ChUtilsJSON.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
@@ -48,6 +49,7 @@ cat > "$out/parts.cpp" <<'CPP'
 #include "chrono_vehicle/tracked_vehicle/sprocket/SprocketBand.h"
 #include "chrono_vehicle/tracked_vehicle/sprocket/SprocketDoublePin.h"
 #include "chrono_vehicle/tracked_vehicle/sprocket/SprocketSinglePin.h"
+#include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblyBandBushing.h"
 #include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblyDoublePin.h"
 #include "chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblySinglePin.h"
 #include "chrono_vehicle/tracked_vehicle/track_shoe/TrackShoeDoublePin.h"
@@ -172,17 +174,22 @@ static void Assembly(int file, const std::string& path, int kind) {
     Head(2, file);
     Put(kind); Put(a.GetNumTrackShoes()); Put(a.GetTrackSuspensions().size()); Put(a.GetNumRollers());
     Vec(a.GetSprocketLocation()); Vec(a.GetIdlerLocation());
-    if (auto f = a.GetTorqueFunctor()) {
-        ChLinkRSDA link;
-        Put(1); Put(f->evaluate(0, 0, -1, 0, link)); Put(f->evaluate(0, 0, 0, -1, link));
+    // Only the pin assemblies are segmented; a band assembly has no functor and no bushing data.
+    if constexpr (std::is_base_of<ChTrackAssemblySegmented, A>::value) {
+        if (auto f = a.GetTorqueFunctor()) {
+            ChLinkRSDA link;
+            Put(1); Put(f->evaluate(0, 0, -1, 0, link)); Put(f->evaluate(0, 0, 0, -1, link));
+        } else {
+            Put(0); Put(0); Put(0);
+        }
+        if (auto b = a.GetBushingData()) {
+            Put(1); Put(b->K_lin); Put(b->D_lin); Put(b->K_rot); Put(b->D_rot);
+            Put(b->K_lin_dof); Put(b->D_lin_dof); Put(b->K_rot_dof); Put(b->D_rot_dof);
+        } else {
+            for (int i = 0; i < 9; i++) Put(0);
+        }
     } else {
-        Put(0); Put(0); Put(0);
-    }
-    if (auto b = a.GetBushingData()) {
-        Put(1); Put(b->K_lin); Put(b->D_lin); Put(b->K_rot); Put(b->D_rot);
-        Put(b->K_lin_dof); Put(b->D_lin_dof); Put(b->K_rot_dof); Put(b->D_rot_dof);
-    } else {
-        for (int i = 0; i < 9; i++) Put(0);
+        for (int i = 0; i < 12; i++) Put(0);
     }
     for (size_t i = 0; i < a.GetTrackSuspensions().size(); i++) Vec(a.GetRoadWhelAssemblyLocation(int(i)));
     for (size_t i = 0; i < a.GetNumRollers(); i++) Vec(a.GetRollerLocation(int(i)));
@@ -247,6 +254,10 @@ int main(int argc, char** argv) {
         else
             Assembly<TrackAssemblyDoublePin>(int(i), assemblies[i].first, 1);
     }
+    const std::vector<std::string> band_assemblies = {"M113/track_assembly/M113_TrackAssemblyBandBushing_Left.json",
+                                                       "M113/track_assembly/M113_TrackAssemblyBandBushing_Right.json"};
+    for (size_t i = 0; i < band_assemblies.size(); i++)
+        Assembly<TrackAssemblyBandBushing>(int(assemblies.size() + i), band_assemblies[i], 2);
 }
 CPP
 mkdir -p "$out/chrono_vehicle"

@@ -8,6 +8,7 @@
 //! visualisation section is not read. Chrono ignores a shape of unknown type;
 //! this reader rejects it. Chrono does not check the range of a material index
 //! in a release build; this reader does.
+use super::band::BandShoe;
 use super::{DoublePinShoe, DoublePinTopology};
 use crate::{
     chassis::contact_material,
@@ -379,6 +380,9 @@ impl ShoeContact {
 pub enum TrackShoe {
     SinglePin(SinglePinShoe),
     DoublePin(DoublePinShoeSpec),
+    /// A band shoe. Only a band assembly builds this variant: [TrackShoe::from_json]
+    /// reads the two pin layouts.
+    Band(Box<BandShoe>),
 }
 
 impl TrackShoe {
@@ -399,6 +403,7 @@ impl TrackShoe {
         match self {
             Self::SinglePin(s) => s.height,
             Self::DoublePin(s) => s.height,
+            Self::Band(s) => s.shoe_height,
         }
     }
 
@@ -406,13 +411,17 @@ impl TrackShoe {
         match self {
             Self::SinglePin(s) => s.mass,
             Self::DoublePin(s) => s.mass,
+            Self::Band(s) => s.tread_mass + s.web_mass,
         }
     }
 
-    pub fn contact(&self) -> &ShoeContact {
+    /// The contact shapes of a pin shoe. A band shoe has none: its contact boxes come
+    /// from [BandShoe::contact_boxes].
+    pub fn contact(&self) -> Option<&ShoeContact> {
         match self {
-            Self::SinglePin(s) => &s.contact,
-            Self::DoublePin(s) => &s.contact,
+            Self::SinglePin(s) => Some(&s.contact),
+            Self::DoublePin(s) => Some(&s.contact),
+            Self::Band(_) => None,
         }
     }
 
@@ -422,11 +431,17 @@ impl TrackShoe {
     /// material (4). A double pin follows with the topology (0 one connector, 1
     /// two), shoe width, shoe length, connector length, radius, width, mass,
     /// connector inertia (3) and the connector material (4). The contact numbers
-    /// of [ShoeContact::to_numbers] come last.
+    /// of [ShoeContact::to_numbers] come last. A band shoe is the kind 2 followed by
+    /// the numbers of [BandShoe::to_numbers].
     pub fn to_numbers(&self) -> Vec<f64> {
         let v3 = |v: Vec3| [v.x, v.y, v.z];
         let mut out = Vec::new();
         match self {
+            Self::Band(s) => {
+                out.push(2.);
+                out.extend(s.to_numbers());
+                return out;
+            }
             Self::SinglePin(s) => {
                 out.extend([0., s.height, s.mass]);
                 out.extend(v3(s.inertia));
@@ -451,7 +466,7 @@ impl TrackShoe {
                 out.extend(material_numbers(&s.connector_material));
             }
         }
-        out.extend(self.contact().to_numbers());
+        out.extend(self.contact().into_iter().flat_map(ShoeContact::to_numbers));
         out
     }
 }

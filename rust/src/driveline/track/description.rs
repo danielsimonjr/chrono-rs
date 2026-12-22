@@ -1,5 +1,6 @@
-//! JSON readers of ChTrackAssemblySinglePin (TrackAssemblySinglePin) and
-//! ChTrackAssemblyDoublePin (TrackAssemblyDoublePin).
+//! JSON readers of ChTrackAssemblySinglePin (TrackAssemblySinglePin),
+//! ChTrackAssemblyDoublePin (TrackAssemblyDoublePin) and ChTrackAssemblyBandBushing
+//! (TrackAssemblyBandBushing).
 //!
 //! An assembly description names the part files of a track and gives the
 //! location of the sprocket, the idler, each suspension and each roller in the
@@ -9,6 +10,7 @@
 //! [TrackAssemblyParts] turns the parts into the specifications of the chain
 //! assembly. The `Output` flags only select what Chrono writes to its output
 //! files; the reader checks their type and drops them.
+use super::band::BandShoe;
 use super::{
     shoe::{index, positive},
     DamperSuspension, DoublePinSpec, Idler, SinglePinSpec, SprocketProfile, TrackShoe,
@@ -70,6 +72,7 @@ impl BushingData {
 pub enum ChainKind {
     SinglePin,
     DoublePin,
+    BandBushing,
 }
 
 /// A part file and its location in the assembly frame in m.
@@ -141,6 +144,7 @@ impl TrackAssemblyDescription {
         let chain = match fields.part()? {
             ("TrackAssembly", "TrackAssemblySinglePin") => ChainKind::SinglePin,
             ("TrackAssembly", "TrackAssemblyDoublePin") => ChainKind::DoublePin,
+            ("TrackAssembly", "TrackAssemblyBandBushing") => ChainKind::BandBushing,
             _ => return None,
         };
         let brake = fields.object("Brake")?;
@@ -176,7 +180,9 @@ impl TrackAssemblyDescription {
         };
         let shoes = fields.object("Track Shoes")?;
         flag(shoes, "Output")?;
-        let rsda = if shoes.contains("RSDA Data") {
+        // A band assembly ignores both blocks, as Chrono does.
+        let pins = chain != ChainKind::BandBushing;
+        let rsda = if pins && shoes.contains("RSDA Data") {
             let data = shoes.object("RSDA Data")?;
             let pair = [
                 data.number("Stiffness Rotational")?,
@@ -188,7 +194,7 @@ impl TrackAssemblyDescription {
         } else {
             None
         };
-        let bushing = if shoes.contains("Bushing Data") {
+        let bushing = if pins && shoes.contains("Bushing Data") {
             Some(BushingData::from_object(shoes.object("Bushing Data")?)?)
         } else {
             None
@@ -215,14 +221,28 @@ impl TrackAssemblyDescription {
     /// sprocket and the shoe have the same pin layout as the assembly.
     pub fn load(&self, mut read: impl FnMut(&str) -> Option<String>) -> Option<TrackAssemblyParts> {
         let sprocket = TrackSprocket::from_json(&read(&self.sprocket.file)?)?;
-        let shoe = TrackShoe::from_json(&read(&self.shoes.file)?)?;
-        let single = self.chain == ChainKind::SinglePin;
-        let pins = match sprocket.profile {
-            SprocketProfile::SinglePin { .. } => Some(true),
-            SprocketProfile::DoublePin { .. } => Some(false),
-            SprocketProfile::Band { .. } => None,
+        let shoe_text = read(&self.shoes.file)?;
+        let shoe = match self.chain {
+            ChainKind::BandBushing => TrackShoe::Band(Box::new(BandShoe::from_json(&shoe_text)?)),
+            _ => TrackShoe::from_json(&shoe_text)?,
         };
-        if pins != Some(single) || single != matches!(shoe, TrackShoe::SinglePin(_)) {
+        let matches = matches!(
+            (self.chain, &sprocket.profile, &shoe),
+            (
+                ChainKind::SinglePin,
+                SprocketProfile::SinglePin { .. },
+                TrackShoe::SinglePin(_)
+            ) | (
+                ChainKind::DoublePin,
+                SprocketProfile::DoublePin { .. },
+                TrackShoe::DoublePin(_)
+            ) | (
+                ChainKind::BandBushing,
+                SprocketProfile::Band { .. },
+                TrackShoe::Band(_)
+            )
+        );
+        if !matches {
             return None;
         }
         let brake = TrackBrake::from_json(&read(&self.brake)?)?;
@@ -314,7 +334,8 @@ pub struct TrackAssemblyParts {
 }
 
 impl TrackAssemblyParts {
-    /// The assembly as numbers: the kind (0 single pin, 1 double pin), shoe
+    /// The assembly as numbers: the kind (0 single pin, 1 double pin, 2 band
+    /// bushing), shoe
     /// count, suspension count, roller count, sprocket location (3), idler
     /// location (3), the RSDA flag with its stiffness and damping, the bushing
     /// flag with K_lin, D_lin, K_rot, D_rot and the four values of the `DOF`
@@ -325,7 +346,11 @@ impl TrackAssemblyParts {
         let d = &self.description;
         let v3 = |v: Vec3| [v.x, v.y, v.z];
         let mut out = vec![
-            f64::from(d.chain == ChainKind::DoublePin),
+            match d.chain {
+                ChainKind::SinglePin => 0.,
+                ChainKind::DoublePin => 1.,
+                ChainKind::BandBushing => 2.,
+            },
             d.shoes.count as f64,
             d.suspensions.len() as f64,
             d.rollers.len() as f64,

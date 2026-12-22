@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+ChTrackTestRigRoadDriver(	46	rust/src/driveline/track/test_rig.rs TestRigRoadDriver::from_text	trackRigRoad()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The file text replaces the file name. File input is the caller's job. Both M113 and M113_RS profiles.
+~ChTrackTestRigRoadDriver()	50	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+Ended()	53	rust/src/driveline/track/test_rig.rs TestRigRoadDriver::inputs	trackRigRoad().ended	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Set when every post is past the last position, and cleared again for an earlier time.
+Initialize(	57	rust/src/driveline/track/test_rig.rs TestRigRoadDriver::from_text	trackRigRoad()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Reads the profile and builds the spline. An empty profile and a profile that does not increase are rejected where Chrono reads an empty vector.
+Synchronize(	60	rust/src/driveline/track/test_rig.rs TestRigRoadDriver::synchronize	trackRigRoad()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — 192 calls at speeds 1, 2.5 and -1 m/s, with delays 0 and 1 s.
+GetInfoMessage()	63	missing	missing	missing — Text for the user interface of the rig.

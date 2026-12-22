@@ -7,6 +7,7 @@ use crate::{
     shaft::{checkpoint::Train, Link},
 };
 
+mod band;
 mod components;
 mod damper;
 mod description;
@@ -14,11 +15,13 @@ mod double_pin;
 mod drive;
 mod idler;
 mod json;
-mod simple;
 mod shoe;
+mod simple;
 mod single_pin;
 mod sprocket;
+mod test_rig;
 mod wheel;
+pub use band::{BandBox, BandShoe, BendingSpring, ToothArc, ToothArcs};
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
@@ -45,6 +48,7 @@ pub use single_pin::{
     SprocketTooth,
 };
 pub use sprocket::{SprocketProfile, TrackSprocket};
+pub use test_rig::{RigInputs, TestRigDataDriver, TestRigRoadDriver};
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};
 
 /// Read the differential torque bias for [simple_split] from a Chrono

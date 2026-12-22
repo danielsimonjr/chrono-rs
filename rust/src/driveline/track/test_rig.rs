@@ -1,0 +1,249 @@
+//! The two input drivers of the track test rig: `ChTrackTestRigDataDriver` and
+//! `ChTrackTestRigRoadDriver`.
+//!
+//! A driver turns a time into the displacement and speed of each post and a
+//! throttle. The data driver reads a table of time, one displacement per post and
+//! the throttle, and interpolates each column with a cubic spline. The road driver
+//! reads a road profile of position and height and moves it past the posts at a
+//! constant speed. Both read the text of the file; file access is the caller's job.
+//!
+//! Differences from Chrono, all on inputs for which Chrono reads an empty
+//! container or compares unordered values:
+//! * An empty table, and a table with two rows of the same time, are rejected.
+//!   Chrono calls `front()` on an empty vector, and sorts equal times in an
+//!   unspecified order.
+//! * A road profile whose positions do not increase is rejected.
+//! * A number must be plain decimal text: `inf`, `nan` and letters are rejected.
+
+use crate::cubic_spline::CubicSpline;
+
+/// The first `count` numbers of a line, or `None` when the line has fewer.
+fn numbers(line: &str, count: usize) -> Option<Vec<f64>> {
+    let mut tokens = line.split_whitespace();
+    (0..count)
+        .map(|_| {
+            let token = tokens.next()?;
+            token
+                .chars()
+                .all(|c| c.is_ascii_digit() || "+-.eE".contains(c))
+                .then(|| token.parse::<f64>().ok())
+                .flatten()
+                .filter(|v| v.is_finite())
+        })
+        .collect()
+}
+
+/// The rows of a table with `count` numbers per row. Reading stops at the first
+/// row that does not have them, as the stream loop of Chrono does.
+fn rows(text: &str, count: usize) -> Vec<Vec<f64>> {
+    text.lines()
+        .map_while(|line| numbers(line, count))
+        .collect()
+}
+
+/// What a driver reports after a call to `synchronize`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigInputs {
+    /// Displacement of each post in m.
+    pub displacement: Vec<f64>,
+    /// Speed of each post in m/s.
+    pub speed: Vec<f64>,
+    /// Throttle in [0, 1].
+    pub throttle: f64,
+    /// Time of the last call in s.
+    pub time: f64,
+    /// Whether the input data has run out.
+    pub ended: bool,
+}
+
+impl RigInputs {
+    fn new(posts: usize) -> Self {
+        Self {
+            displacement: vec![0.; posts],
+            speed: vec![0.; posts],
+            throttle: 0.,
+            time: 0.,
+            ended: false,
+        }
+    }
+
+    /// Whether the time of the last call is past `delay`, as `Started` of Chrono.
+    pub fn started(&self, delay: f64) -> bool {
+        self.time > delay
+    }
+
+    /// The inputs as numbers: the time, the started flag for `delay`, the ended
+    /// flag, the throttle, the displacement of each post and the speed of each post.
+    pub fn to_numbers(&self, delay: f64) -> Vec<f64> {
+        let mut out = vec![
+            self.time,
+            f64::from(self.started(delay)),
+            f64::from(self.ended),
+            self.throttle,
+        ];
+        out.extend(&self.displacement);
+        out.extend(&self.speed);
+        out
+    }
+}
+
+/// `ChTrackTestRigDataDriver`.
+#[derive(Clone, Debug)]
+pub struct TestRigDataDriver {
+    displacement: Vec<CubicSpline>,
+    throttle: CubicSpline,
+    last_time: f64,
+    last_displacement: Vec<f64>,
+    last_throttle: f64,
+    delay: f64,
+    inputs: RigInputs,
+}
+
+impl TestRigDataDriver {
+    /// Read a table of time, `posts` displacements and the throttle. The rows are
+    /// sorted by time. A spline starts one second before the first row at zero
+    /// displacement and zero throttle. `delay` is the time before the driver acts.
+    pub fn from_text(text: &str, posts: usize, delay: f64) -> Option<Self> {
+        if posts == 0 || !delay.is_finite() {
+            return None;
+        }
+        let mut table = rows(text, posts + 2);
+        table.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let first = table.first()?[0];
+        let mut times = vec![first - 1.];
+        times.extend(table.iter().map(|r| r[0]));
+        let column = |c: usize| {
+            let mut values = vec![0.];
+            values.extend(table.iter().map(|r| r[c]));
+            CubicSpline::new(&times, &values)
+        };
+        let displacement = (1..=posts).map(column).collect::<Option<Vec<_>>>()?;
+        let last = table.last()?;
+        Some(Self {
+            displacement,
+            throttle: column(posts + 1)?,
+            last_time: last[0],
+            last_displacement: last[1..=posts].to_vec(),
+            last_throttle: last[posts + 1],
+            delay,
+            inputs: RigInputs::new(posts),
+        })
+    }
+
+    /// Set the inputs for `time`. Before the delay all inputs are zero. After the
+    /// last row of the table the displacements and the throttle keep their last
+    /// values, the speeds are zero and the driver has ended for good.
+    pub fn synchronize(&mut self, time: f64) -> Option<()> {
+        if !time.is_finite() {
+            return None;
+        }
+        let inputs = &mut self.inputs;
+        inputs.time = time;
+        if time < self.delay {
+            inputs.displacement.fill(0.);
+            inputs.speed.fill(0.);
+            inputs.throttle = 0.;
+            return Some(());
+        }
+        let time = time - self.delay;
+        if time > self.last_time {
+            inputs.ended = true;
+            inputs.displacement.clone_from(&self.last_displacement);
+            inputs.throttle = self.last_throttle;
+            inputs.speed.fill(0.);
+            return Some(());
+        }
+        for (i, spline) in self.displacement.iter().enumerate() {
+            let [value, speed, _] = spline.evaluate(time)?;
+            inputs.displacement[i] = value;
+            inputs.speed[i] = speed;
+        }
+        inputs.throttle = self.throttle.evaluate(time)?[0].clamp(0., 1.);
+        Some(())
+    }
+
+    pub fn inputs(&self) -> &RigInputs {
+        &self.inputs
+    }
+
+    pub fn delay(&self) -> f64 {
+        self.delay
+    }
+}
+
+/// `ChTrackTestRigRoadDriver`.
+#[derive(Clone, Debug)]
+pub struct TestRigRoadDriver {
+    road: CubicSpline,
+    min: f64,
+    max: f64,
+    speed: f64,
+    locations: Vec<f64>,
+    delay: f64,
+    inputs: RigInputs,
+}
+
+impl TestRigRoadDriver {
+    /// Read a table of road position and height, with `locations` the position of
+    /// each post along the road at time zero and `speed` the speed of the road.
+    pub fn from_text(text: &str, speed: f64, locations: &[f64], delay: f64) -> Option<Self> {
+        if locations.is_empty()
+            || !speed.is_finite()
+            || !delay.is_finite()
+            || !locations.iter().all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let table = rows(text, 2);
+        let (x, z): (Vec<f64>, Vec<f64>) = table.iter().map(|r| (r[0], r[1])).unzip();
+        Some(Self {
+            road: CubicSpline::new(&x, &z)?,
+            min: *x.first()?,
+            max: *x.last()?,
+            speed,
+            locations: locations.to_vec(),
+            delay,
+            inputs: RigInputs::new(locations.len()),
+        })
+    }
+
+    /// Set the inputs for `time`. The displacements are zero outside the profile.
+    /// A speed keeps its last value until its post is inside the profile again,
+    /// and the throttle is always zero. The driver has ended when every post is
+    /// past the last position of the profile.
+    pub fn synchronize(&mut self, time: f64) -> Option<()> {
+        if !time.is_finite() {
+            return None;
+        }
+        let inputs = &mut self.inputs;
+        inputs.time = time;
+        inputs.displacement.fill(0.);
+        inputs.throttle = 0.;
+        if time < self.delay {
+            return Some(());
+        }
+        let time = time - self.delay;
+        inputs.ended = true;
+        for (i, location) in self.locations.iter().enumerate() {
+            let x = time * self.speed + location;
+            if x < self.max {
+                inputs.ended = false;
+            }
+            if x <= self.min || x >= self.max {
+                continue;
+            }
+            let [value, slope, _] = self.road.evaluate(x)?;
+            inputs.displacement[i] = value;
+            inputs.speed[i] = slope;
+        }
+        Some(())
+    }
+
+    pub fn inputs(&self) -> &RigInputs {
+        &self.inputs
+    }
+
+    pub fn delay(&self) -> f64 {
+        self.delay
+    }
+}

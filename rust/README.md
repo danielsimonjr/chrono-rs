@@ -3709,10 +3709,59 @@ Chrono release: a suspension file names its road wheel, and `TrackWheel`
 reads it. Every `to_numbers` method returns the flat list that the generator
 `src/tests/rust/track-parts.sh` prints for the real C++ object.
 
+`TrackAssemblyDescription::from_json` also reads a TrackAssemblyBandBushing file;
+`load` then expects a TrackShoeBandBushing shoe and a SprocketBand sprocket.
+
 In JavaScript call `world.trackShoe(json)`, `world.trackSprocket(json)`,
 `world.trackBrake(json)` and `world.trackAssembly(json, parts)`, where `parts` maps each file name that the
 assembly names, and each file that those files name in turn, to its text. The
 visualisation sections and the `Output` flags are checked and dropped.
+
+
+### Band track parts
+
+`driveline::track::BandShoe::from_json` reads a TrackShoeBandBushing file: belt
+width, tread and web mass properties, tooth sizes, the web segments, the guide
+pin, the bushing data and the four contact materials. `tooth_arcs` gives the
+centres and angles of the two concave tooth flanks, `profile_points` the nine
+outline points with their normals and `contact_boxes` the three contact boxes of
+the tread, guide pin and web. Where the tooth arc radius cannot join the base and
+tip points of a flank, Chrono returns NaN from `CalcCircleCenter`; the Rust
+functions return `None`. `TrackSprocket::band_profile` builds the outline of a
+SprocketBand gear: for each tooth the two concave arcs, the tip segment and the
+arc along the outer radius, and `None` when a tooth does not fit the gear.
+`BendingSpring::torque` is the spring of a segmented track: Chrono maps an angle
+below -pi to its opposite, and the Rust method wraps it by 2 pi as the comment
+of Chrono says. The ANCF band shoe, the band sprocket contact callback and the
+band track assembly motion are not ported: the web mesh needs
+ChElementShellANCF_3833 for the eight-node shoe and the node constraints of the
+mesh for both shoes.
+
+In JavaScript call `world.trackBandShoe(json)`, `world.trackBandProfile(json)`
+and `world.trackBendingTorque(stiffness, damping, preload, angle, rate)`. The
+generator `src/tests/rust/track-band.sh` runs the real classes: the shoe and the
+sprocket come from the real file constructors, the tooth arc and contact lines
+are copied from `ChTrackShoeBand.cpp` by `sed`, and the bending spring is the
+real functor.
+
+
+### Track test rig drivers
+
+`driveline::track::TestRigDataDriver` is `ChTrackTestRigDataDriver`: it reads a
+table of time, one displacement for each post and the throttle, sorts it by time,
+and interpolates each column with a cubic spline that starts one second before the
+first row at zero. `TestRigRoadDriver` is `ChTrackTestRigRoadDriver`: it reads a
+road profile and moves it past the posts at a constant speed. `synchronize` sets
+the inputs for a time, and `inputs` returns the displacement and speed of each
+post, the throttle and the started and ended flags. Chrono reads an empty
+container for an empty table, a table with equal times or a profile that does not
+increase; the Rust constructors reject these. The rig itself, with its posts and
+actuators on a moving track assembly, is not ported.
+
+In JavaScript call `world.trackRigData(text, posts, delay, times)` and
+`world.trackRigRoad(text, speed, delay, locations, times)`. The generator
+`src/tests/rust/track-rig.sh` runs the real classes on the rig files of the
+M113 and M113_RS vehicles.
 
 ### Wheel and track hub brakes
 

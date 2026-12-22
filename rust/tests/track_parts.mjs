@@ -33,7 +33,8 @@ const ASSEMBLIES = ["M113/track_assembly/M113_TrackAssemblySinglePin_Left.json",
     "M113_RS/track_assembly/M113_TrackAssemblySinglePin_Translational_Right.json",
     "Marder/track_assembly/assembly_sp_bushings_shafts_0.json", "Marder/track_assembly/assembly_sp_bushings_shafts_1.json",
     "Marder/track_assembly/assembly_sp_bushings_simple_0.json", "Marder/track_assembly/assembly_sp_bushings_simple_1.json",
-    "Marder/track_assembly/assembly_sp_joints_shafts_0.json", "Marder/track_assembly/assembly_sp_joints_shafts_1.json"];
+    "Marder/track_assembly/assembly_sp_joints_shafts_0.json", "Marder/track_assembly/assembly_sp_joints_shafts_1.json",
+    "M113/track_assembly/M113_TrackAssemblyBandBushing_Left.json", "M113/track_assembly/M113_TrackAssemblyBandBushing_Right.json"];
 
 // Every file that an assembly names, and every file that those files name in turn.
 async function catalog(path, parts = {}) {
@@ -75,7 +76,7 @@ for (const [group, file, ...expected] of rows) {
         compare([expected[0], brake.maxTorque, brake.inertia], expected, context);
     } else {
         const assembly = world.trackAssembly(await data(ASSEMBLIES[file]), await catalog(ASSEMBLIES[file]));
-        assert.equal(assembly.template, expected[0] === 1 ? "TrackAssemblyDoublePin" : "TrackAssemblySinglePin");
+        assert.equal(assembly.template, ["TrackAssemblySinglePin", "TrackAssemblyDoublePin", "TrackAssemblyBandBushing"][expected[0]]);
         compare(assembly.numbers, expected, context);
     }
     count[group]++;
