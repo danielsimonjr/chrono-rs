@@ -7,7 +7,11 @@
 //! The speed command is sampled at the beginning of each fixed step.
 //! The Rust time stepper uses its existing explicit spring forces.
 pub mod cable;
+pub mod description;
 mod syntax;
+pub mod utils;
+pub mod vehicle;
+pub use syntax::YamlError;
 
 use crate::drive::Drive;
 use crate::function_operator::Operator;

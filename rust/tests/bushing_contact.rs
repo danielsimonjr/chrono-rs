@@ -4,12 +4,12 @@
 use chrono_rs::{
     coupled::Couplings,
     geometry::Cuboid,
-    joints::{Joint, Solver},
+    joints::{Joint, Mode, Solver},
     loads::Bushing,
     math::{Frame, Quat, Vec3},
     physics::{BbContactSettings, Body, Nsc, StepFailure, System},
     shaft::checkpoint::Train,
-    solver::{Apgd, ChronoPsor, PJacobi},
+    solver::{Apgd, ChronoPsor, PJacobi, SolveError},
     wheeled::SuspensionSpec,
 };
 
@@ -417,4 +417,249 @@ fn many_joints_beside_a_bushing_change_nothing() {
         world.body(1).unwrap().position
     };
     assert!((run(172) - run(0)).norm() < 1e-15);
+}
+
+const SOLVERS: [Solver; 5] = [
+    Solver::Psor,
+    Solver::BarzilaiBorwein,
+    Solver::BarzilaiBorweinContact,
+    Solver::PJacobi,
+    Solver::ChronoPsor,
+];
+
+/// A post welded to the ground, with a load on a bushing. `gap` is the space between the ball of the post and the floor.
+fn post(gap: f64, solver: Solver) -> System {
+    let mut world = world(0.5, solver);
+    floor(&mut world, 0.);
+    let mut body = Body::new(5., Vec3::Z * (0.5 + gap)).unwrap();
+    (body.radius, body.collision_envelope) = (0.5, ENVELOPE);
+    body.orientation = Quat::from_axis_angle(Vec3::new(1., 2., 3.).normalized(), 0.7);
+    let post = world.add_body(body);
+    let load = world.add_body(Body::new(3., Vec3::new(0.3, 0.2, 0.9)).unwrap());
+    let weld = Joint::weld(0, post, world.bodies()).unwrap();
+    world.joints.push(weld);
+    let link = bushing(post, load, 1e6, 1e3, &world);
+    world.add_bushing(link).unwrap();
+    world
+}
+
+/// The weld holds the direction of the contact, so the contact row has no effect on the motion. After the solution of the
+/// joints its effective mass is rounding noise of either sign.
+#[test]
+fn a_contact_on_a_welded_body_stays_without_load() {
+    for solver in SOLVERS {
+        for gap in [0., 1e-3] {
+            let mut world = post(gap, solver);
+            for _ in 0..50 {
+                world.step(DT).unwrap();
+                assert_eq!(world.contact_reports().len(), 1);
+                assert!(world.contact_load(1).unwrap().force.norm() < 1e-6);
+            }
+            let moved = world.body(1).unwrap().position - Vec3::Z * (0.5 + gap);
+            assert!(moved.norm() < 1e-9, "{solver:?} {moved:?}");
+            // The load hangs on the bushing. The weld carries it.
+            assert!(world.body(2).unwrap().velocity.norm() < 0.1);
+        }
+    }
+    // An overlap that the weld does not let go has no solution.
+    let mut world = post(-1e-4, Solver::Psor);
+    assert!(world.step(DT).is_err());
+    assert_eq!(world.step_failure(), Some(StepFailure::ContactNotConverged));
+}
+
+/// A stop between two bodies that a weld holds together, beside a bushing.
+#[test]
+fn a_limit_on_a_welded_body_stays_without_load() {
+    for solver in SOLVERS {
+        // The two sweeps of Chrono accept their last iterate. The other solvers refuse a stop that the weld keeps violated.
+        let sweeps = matches!(solver, Solver::PJacobi | Solver::ChronoPsor);
+        for (length, holds) in [(0.5, true), (1., true), (1. + 1e-9, sweeps)] {
+            let mut world = System::new(Vec3::Z * -9.81);
+            world.joint_solver = solver;
+            let mut base = Body::new(1., Vec3::ZERO).unwrap();
+            base.fixed = true;
+            world.add_body(base);
+            world.add_body(Body::new(2., Vec3::Z).unwrap());
+            world.add_body(Body::new(3., Vec3::new(1., 0., 1.)).unwrap());
+            let weld = Joint::weld(0, 1, world.bodies()).unwrap();
+            world.joints.push(weld);
+            world.joints.push(Joint::Distance {
+                a: 0,
+                b: 1,
+                length,
+                mode: Mode::MinDistance,
+            });
+            let link = bushing(1, 2, 1e6, 1e3, &world);
+            world.add_bushing(link).unwrap();
+            for _ in 0..20 {
+                let done = world.step(DT);
+                assert_eq!(done.is_ok(), holds, "{solver:?} {length}");
+                if !holds {
+                    assert_eq!(world.step_failure(), Some(StepFailure::NoSolution));
+                    break;
+                }
+                if length <= 1. {
+                    assert_eq!(world.distance_reaction(1), Some(0.));
+                }
+            }
+        }
+    }
+}
+
+/// A mount with a negative stiffness can make the effective mass of a limit negative. No sweep solves such a row.
+#[test]
+fn a_limit_on_an_unstable_mount_is_an_error() {
+    for solver in SOLVERS {
+        let mut world = System::default();
+        world.joint_solver = solver;
+        let mut base = Body::new(1., Vec3::ZERO).unwrap();
+        base.fixed = true;
+        world.add_body(base);
+        world.add_body(Body::new(1., Vec3::X).unwrap());
+        let link = bushing(0, 1, -5e6, 0., &world);
+        world.add_bushing(link).unwrap();
+        world.joints.push(Joint::Distance {
+            a: 0,
+            b: 1,
+            length: 1.1,
+            mode: Mode::MaxDistance,
+        });
+        assert!(world.step(DT).is_err());
+        let cause = StepFailure::Solver(SolveError::SingularConstraint(0));
+        assert_eq!(world.step_failure(), Some(cause), "{solver:?}");
+    }
+}
+
+/// Numbers in [-1, 1).
+fn noise(state: &mut u64) -> f64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    (*state >> 11) as f64 / (1_u64 << 52) as f64 - 1.
+}
+
+/// A frame on four bushed balls above the floor, with a hinged arm. A load on a bushing of the arm has a rope and a stop to the
+/// ground (joints 1 and 2).
+fn random_scene(seed: u64, solver: Solver) -> System {
+    let state = &mut (0x9E37_79B9_7F4A_7C15 ^ (seed * 7919));
+    let mut n = || noise(state);
+    let mut world = world(0.6, solver);
+    floor(&mut world, 0.);
+    let mut top = Body::new(20., Vec3::Z * 0.6).unwrap();
+    top.inertia = Vec3::new(1.2, 1.7, 2.6);
+    top.velocity = Vec3::new(n(), n(), n() - 1.);
+    top.angular_velocity = Vec3::new(n(), n(), n());
+    let speed = top.velocity;
+    let top = world.add_body(top);
+    for k in 0..4 {
+        let at = Vec3::new([0.4, -0.4][k % 2], [0.3, -0.3][k / 2], 0.12 + 0.02 * n());
+        let mut foot = Body::new(2. + n(), at).unwrap();
+        foot.inertia = Vec3::new(0.01, 0.012, 0.014);
+        (foot.radius, foot.collision_envelope, foot.velocity) = (0.1, ENVELOPE, speed);
+        let foot = world.add_body(foot);
+        let link = bushing(top, foot, 10_f64.powf(5.5 + n()), 1e3, &world);
+        world.add_bushing(link).unwrap();
+    }
+    let arm = world.add_body(Body::new(3., Vec3::Z).unwrap());
+    let hinge = Joint::revolute(top, arm, Vec3::Z * 0.8, Vec3::X, world.bodies()).unwrap();
+    world.joints.push(hinge);
+    let load = world.add_body(Body::new(4., Vec3::new(0., 0.3, 1.2)).unwrap());
+    let link = bushing(arm, load, 1e6, 500., &world);
+    world.add_bushing(link).unwrap();
+    let start = Vec3::new(0., 0.3, 1.7).norm();
+    for (mode, length) in [
+        (Mode::MaxDistance, 1.1 + 0.02 * n()),
+        (Mode::MinDistance, 0.98),
+    ] {
+        world.joints.push(Joint::Distance {
+            a: 0,
+            b: load,
+            length: length * start,
+            mode,
+        });
+    }
+    world
+}
+
+/// Bushings, a joint, limits and contacts together: a rope only pulls, a stop and a contact only push, friction stays in its
+/// cone, and the solvers with the cone of Chrono agree.
+#[test]
+fn random_worlds_keep_the_signs_of_limits_and_contacts() {
+    let (mut stops, mut touches) = (0, 0);
+    for seed in 0..6 {
+        let mut reference: Option<Vec3> = None;
+        for solver in [
+            Solver::Psor,
+            Solver::BarzilaiBorweinContact,
+            Solver::ChronoPsor,
+        ] {
+            let mut world = random_scene(seed, solver);
+            for step in 0..150 {
+                world
+                    .step(DT)
+                    .unwrap_or_else(|_| panic!("{seed} {step} {:?}", world.step_failure()));
+                for r in world.contact_reports() {
+                    let normal = r.force.dot(r.hit.contact.normal);
+                    let slide = (r.force - r.hit.contact.normal * normal).norm();
+                    assert!(normal >= 0. && slide <= 0.6 * normal + 1e-9);
+                    touches += usize::from(normal > 0.);
+                }
+                let [rope, stop] = [1, 2].map(|id| world.distance_reaction(id).unwrap());
+                assert!(rope >= 0. && stop <= 0., "{rope} {stop}");
+                stops += usize::from(stop < 0.);
+            }
+            let position = world.body(1).unwrap().position;
+            if solver == Solver::BarzilaiBorweinContact {
+                reference = Some(position);
+            } else if let Some(reference) = reference {
+                assert!((position - reference).norm() < 1e-6, "{seed}");
+            }
+        }
+    }
+    assert!(stops > 20 && touches > 1000, "{stops} {touches}");
+}
+
+/// A step that fails changes no byte of the saved world. A saved world continues with the same bits.
+#[test]
+fn failed_steps_and_restarts_keep_every_byte() {
+    let mut world = random_scene(1, Solver::Psor);
+    let mut mount = world.bushing(0).unwrap().clone();
+    mount.consistent_damping = true;
+    for i in 0..3 {
+        for j in 3..6 {
+            (mount.stiffness[i][j], mount.stiffness[j][i]) = (0., 0.);
+        }
+    }
+    mount.yield_force = Some(Vec3::new(300., 300., 300.));
+    world.add_bushing(mount).unwrap();
+    for _ in 0..60 {
+        world.step(DT).unwrap();
+    }
+    let saved = world.checkpoint().unwrap();
+    let mut copy = System::from_checkpoint(&saved).unwrap();
+    let mut refused = world.clone();
+    refused.joint_solver = Solver::Apgd;
+    let before = refused.checkpoint();
+    assert!(refused.step(DT).is_err());
+    assert_eq!(refused.step_failure(), Some(StepFailure::UnsupportedSolver));
+    assert_eq!(refused.checkpoint(), before);
+    let mut torn = world.clone();
+    // The recovery speed has a limit, so the two rods must ask for opposite signs.
+    for length in [0.1, 2.] {
+        torn.joints.push(Joint::Distance {
+            a: 6,
+            b: 7,
+            length,
+            mode: Mode::Rod,
+        });
+    }
+    let before = torn.checkpoint();
+    assert!(torn.step(DT).is_err());
+    assert_eq!(torn.checkpoint(), before);
+    for _ in 0..60 {
+        world.step(DT).unwrap();
+        copy.step(DT).unwrap();
+    }
+    assert_eq!(copy.checkpoint(), world.checkpoint());
+    assert!(world.bushing(5).unwrap().plastic.norm() > 0.);
 }

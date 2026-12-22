@@ -4,7 +4,9 @@
 // the case over its states; the mesh solves use 1e-8, and the static solution allows twice the difference of the two
 // methods of Chrono in the fixture when that is larger (the static solve may amplify rounding of the Jacobian).
 // Chrono pairs the shear correction factors with D0 the other way round than its documentation (see the
-// native test); the element cases use equal factors.
+// native test). The element fixtures replay the compiled class and build their materials with
+// shearPairing: "chrono"; their case 4 has different factors. Analytic tests apply a pure Green-Lagrange shear to a
+// straight beam and compare the stress with the pairing that is selected.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createAncfBeam3243, createAncfBeam3333 } from "../web/chrono.mjs";
@@ -16,7 +18,7 @@ const MESH_TOLERANCE = 1e-8;
 const METHODS = ["continuous", "pre"];
 
 // A record 1 of a case or of the material file after the code: kind, rho, E[3], nu[3], G[3], k1, k2.
-const materialOf = r => ({ ...spec(r[0], r[1], r.slice(2, 5), r.slice(5, 8), r.slice(8, 11)), shearFactorY: r[11], shearFactorZ: r[12] });
+const materialOf = (r, shearPairing = "documented") => ({ ...spec(r[0], r[1], r.slice(2, 5), r.slice(5, 8), r.slice(8, 11)), shearFactorY: r[11], shearFactorZ: r[12], shearPairing });
 
 async function replayMaterial() {
     const api = await createAncfBeam3243(wasm);
@@ -39,6 +41,7 @@ async function replayMaterial() {
             different++;
             assert.notEqual(m.d0[4], r[17]);
         } else check("D0 equals Chrono", m.d0, r.slice(13, 19), 0, TOLERANCE);
+        check("D0 with the chrono pairing", api.material(materialOf(r, "chrono")).d0, r.slice(13, 19), 0, TOLERANCE);
         check("Dv", m.dv, r.slice(19, 28), 0, TOLERANCE);
         check("E_eps", m.eEps, r.slice(28, 64), 0, TOLERANCE);
         check("E_eps_Nu", m.eEpsNu, r.slice(64, 100), 0, TOLERANCE);
@@ -57,7 +60,7 @@ async function replayElements(url, n, create) {
             scale[r[0]] = maxAbs(scale[r[0]] ?? 0, r.slice(3 + 2 * n, 3 + 3 * n));
             states[`${r[0]},${r[1]},${r[2]}`] = [r.slice(3, 3 + n), r.slice(3 + n, 3 + 2 * n)];
         }
-        if (code === 1) materials[r[0]] = materialOf(r.slice(1));
+        if (code === 1) materials[r[0]] = materialOf(r.slice(1), "chrono");
     }
     const w = probe(n);
     const elements = {};
@@ -211,7 +214,49 @@ async function rejections() {
     assert.throws(() => api.mesh().addElement([0], spec));
 }
 
+// Coordinates of a straight beam after the affine map f (rows): positions f p, slopes the columns of f.
+const affine = (nodes, gradientX, f) => nodes.flatMap(p => {
+    const column = c => [f[0][c], f[1][c], f[2][c]];
+    return [...f.map(row => row[0] * p[0] + row[1] * p[1] + row[2] * p[2]), ...(gradientX ? column(0) : []), ...column(1), ...column(2)];
+});
+// The symmetric stretch whose Green-Lagrange strain is a pure shear e in the plane of the axes i and j.
+const pureShear = (i, j, e) => {
+    const [u1, u2] = [Math.sqrt(1 + 2 * e), Math.sqrt(1 - 2 * e)];
+    const f = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    f[i][i] = f[j][j] = (u1 + u2) / 2;
+    f[i][j] = f[j][i] = (u1 - u2) / 2;
+    return f;
+};
+
+async function pureShearStress() {
+    const g = [5.0e6, 3.0e6, 2.0e6];
+    const [k1, k2, e] = [0.6, 0.9, 0.01];
+    const base = { type: "orthotropic", density: 1500, e: [3.0e7, 1.0e7, 1.0e7], nu: [0.3, 0.25, 0.2], g, shearFactorY: k1, shearFactorZ: k2 };
+    const identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    // [plane, stress index, documented factor, compiled factor]
+    const planes = [[[0, 1], 1, g[0] * k1, g[0] * k2], [[0, 2], 2, g[1] * k2, g[1] * k1], [[1, 2], 5, g[2], g[2]]];
+    const beams = [
+        ["3243", await createAncfBeam3243(wasm), [[0, 0, 0], [0.8, 0, 0]], true, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 0.03 }],
+        ["3333", await createAncfBeam3333(wasm), [[0, 0, 0], [0.8, 0, 0], [0.4, 0, 0]], false, { thicknessY: 0.05, thicknessZ: 0.03 }],
+    ];
+    for (const [name, api, nodes, gradientX, dims] of beams) {
+        for (const [pairing, choose] of [["documented", 2], ["chrono", 3]]) {
+            const element = api.element(affine(nodes, gradientX, identity), { ...dims, alpha: 0, material: { ...base, shearPairing: pairing } });
+            for (const [[i, j], index, ...factors] of planes) {
+                const state = affine(nodes, gradientX, pureShear(i, j, e));
+                const strain = element.strain(state, [0.1, -0.2, 0.3]);
+                strain.forEach((v, k) => assert.ok(Math.abs(v - (k === 3 * i + j || k === 3 * j + i ? e : 0)) < 1e-12, `${name} strain ${k}`));
+                const { stress } = element.stress(state, state.map(() => 0), 0, [0.1, -0.2, 0.3]);
+                const want = 2 * factors[choose - 2] * e;
+                assert.ok(Math.abs(stress[index] - want) < 1e-9 * want, `${name} plane ${i}${j} ${pairing}: ${stress[index]} against ${want}`);
+                stress.forEach((v, k) => assert.ok(k === 3 * i + j || k === 3 * j + i || Math.abs(v) < 1e-6, `${name} component ${k}`));
+            }
+        }
+    }
+}
+
 await replayMaterial();
+await pureShearStress();
 await replayClass({ element: new URL("fea-ancf-beam-3243-element.csv", import.meta.url), mesh: new URL("fea-ancf-beam-3243-mesh.csv", import.meta.url) }, 24, 12, () => createAncfBeam3243(wasm), h => ({ lengthX: h[0], thicknessY: h[1], thicknessZ: h[2] }));
 await replayClass({ element: new URL("fea-ancf-beam-3333-element.csv", import.meta.url), mesh: new URL("fea-ancf-beam-3333-mesh.csv", import.meta.url) }, 27, 9, () => createAncfBeam3333(wasm), h => ({ thicknessY: h[1], thicknessZ: h[2] }));
 await rejections();

@@ -230,6 +230,9 @@ std::vector<Geometry> Cases<T3243>() {
                      Ortho(1500., Vec(3.0e7, 1.0e7, 1.0e7), Vec(0.3, 0.25, 0.2), Vec(4.0e6, 3.0e6, 2.5e6), 0.7, 0.7)});
     cases.push_back(straight(0.5, 0.02, Iso(800., 5.0e6, 0.35, 0.9, 0.9), 0.02, 0.04));  // 2: straight, damped
     cases.push_back(straight(0.8, 5e-11, Iso(1000., 2.0e7, 0.3, 0.83, 0.83), 0.05, 0.03));  // 3: damping below the threshold
+    // 4: curved and twisted, orthotropic with different shear correction factors (the D0 pairing of Chrono matters)
+    cases.push_back({cases[1].x0, 0.79, 0.04, 0.025, 0.01,
+                     Ortho(1500., Vec(3.0e7, 1.0e7, 1.0e7), Vec(0.3, 0.25, 0.2), Vec(4.0e6, 3.0e6, 2.5e6), 0.6, 0.9)});
     return cases;
 }
 
@@ -248,6 +251,9 @@ std::vector<Geometry> Cases<T3333>() {
                      Ortho(1500., Vec(3.0e7, 1.0e7, 1.0e7), Vec(0.3, 0.25, 0.2), Vec(4.0e6, 3.0e6, 2.5e6), 0.7, 0.7)});
     cases.push_back(straight(0.5, 0.02, Iso(800., 5.0e6, 0.35, 0.9, 0.9), 0.02, 0.04));
     cases.push_back(straight(0.8, 5e-11, Iso(1000., 2.0e7, 0.3, 0.83, 0.83), 0.05, 0.03));
+    // 4: curved and twisted, orthotropic with different shear correction factors (the D0 pairing of Chrono matters)
+    cases.push_back({cases[1].x0, 0.79, 0.04, 0.025, 0.01,
+                     Ortho(1500., Vec(3.0e7, 1.0e7, 1.0e7), Vec(0.3, 0.25, 0.2), Vec(4.0e6, 3.0e6, 2.5e6), 0.6, 0.9)});
     return cases;
 }
 

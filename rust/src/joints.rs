@@ -1210,7 +1210,7 @@ pub(crate) fn project_stiff(
             joints[rows.index],
             previous,
             bodies,
-            &constraints[rows.start..],
+            &constraints,
             dt,
         )
         .map_err(|()| StepFailure::NotFinite)?;

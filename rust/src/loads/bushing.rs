@@ -160,7 +160,9 @@ impl Bushing {
     /// The matrix `dt R + dt² K` that ChTimestepperEulerImplicitLinearized adds to the mass matrix, with `R = -dQ/dv` and
     /// `K = -dQ/dx` of the generalized force `Q` on the two bodies, by forward differences of 1e-8 as in
     /// ChLoadCustomMultiple::ComputeJacobian. A plastic bushing is stiff too (ChLoadBodyBodyBushingPlastic inherits IsStiff): at
-    /// its yield limit, a further displacement does not change the force.
+    /// its yield limit, a further displacement does not change the force. All differences here start from one plastic history.
+    /// ChLoadBodyBodyBushingPlastic moves its history in each evaluation, so its matrix at the yield limit depends on the order of
+    /// the evaluations. Without damping, two free bodies then gain energy in C++ and not here.
     pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<ImplicitTerms> {
         const DELTA: f64 = 1e-8;
         let pair = [bodies.get(self.a)?.clone(), bodies.get(self.b)?.clone()];

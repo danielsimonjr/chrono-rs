@@ -1,0 +1,58 @@
+chrono-version: 11.0
+type: WHEEL_RIG
+rig: "parser-rig-model.yaml"
+terrain: "parser-rig-terrain.yaml"
+test:
+  angle_degrees: true
+  mode: DROP
+  drop_speed: 0.25
+  time_delay: 0.5
+  settling_time: 0.75
+  normal_load: 2500
+  longitudinal_speed:
+    type: CONSTANT
+    value: 1.5
+  angular_speed:
+    type: CONSTANT
+    value: 0.4
+  slip_angle:
+    type: SINE
+    amplitude: 5
+    frequency: 0.2
+  steering:
+    input: ACTUATOR
+    function:
+      type: CONSTANT
+      value: 0.01
+    feedback:
+      enabled: true
+      time_constant: 0.1
+  longitudinal_slip:
+    value: 0.2
+    base_speed: 2
+coupling:
+  crm:
+    active_domain:
+      type: BOX
+      size: [1, 2, 3]
+simulation:
+  time_step: 1e-3
+  end_time: 5
+  stop_at_patch_end: true
+  gravity: [0, 0, -9.81]
+plots:
+  output: PDF
+  measuring_only: false
+  figures:
+    - wheel_force_x
+    - y: [wheel_force_y, wheel_force_z]
+      x: slip_angle
+      title: Lateral force
+      y_range: [-1, 2.5]
+    - y: drive_torque
+visualization:
+  type: PRIMITIVES
+  camera:
+    vertical: Z
+    offset: [3, 3, 2]
+    target_offset: [0, 1, -1]

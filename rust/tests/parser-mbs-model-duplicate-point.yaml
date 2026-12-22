@@ -1,0 +1,20 @@
+chrono-version: 11.0
+model:
+  name: Repeated curve point
+  bodies:
+    - name: a
+      location: [0, 0, 0]
+      fixed: true
+    - name: b
+      location: [1, 0, 0]
+      mass: 1
+      inertia:
+        moments: [1, 1, 1]
+  tsdas:
+    - name: s
+      body1: a
+      body2: b
+      point1: [0, 0, 0]
+      point2: [1, 0, 0]
+      free_length: 1
+      spring_curve_data: [[0, 0], [1, 2], [1, 3]]

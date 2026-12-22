@@ -38,6 +38,26 @@ fn a_consistent_damper_acts_once() {
     }
 }
 
+/// A step sets the velocity of a fixed body to zero. The damper terms must use the same zero as the damper force.
+#[test]
+fn a_velocity_stored_in_a_fixed_body_moves_nothing() {
+    for once in [false, true] {
+        let mut world = System::default();
+        let mut base = Body::new(1., Vec3::ZERO).unwrap();
+        (base.fixed, base.velocity) = (true, Vec3::X * 10.);
+        world.add_body(base);
+        world.add_body(Body::new(1., Vec3::X).unwrap());
+        let mut damping = [[0.; 6]; 6];
+        damping[0][0] = 100.;
+        let frame = Frame::new(Vec3::X, chrono_rs::math::Quat::IDENTITY);
+        let mut mount = Bushing::new(1, 0, frame, damping, damping, world.bodies()).unwrap();
+        mount.consistent_damping = once;
+        world.add_bushing(mount).unwrap();
+        world.step(1e-3).unwrap();
+        assert_eq!(world.body(1).unwrap().velocity, Vec3::ZERO, "{once}");
+    }
+}
+
 #[test]
 fn failed_projection_does_not_commit_yield_or_consume_pending_force() {
     let mut world = System::default();

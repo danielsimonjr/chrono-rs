@@ -70,6 +70,48 @@ impl Constraint {
         self.response = Some(Box::new(Response { column, diagonal }));
     }
 
+    /// Velocity change per unit impulse, as (degree of freedom, value).
+    pub(crate) fn column(&self, inverse_mass: &[f64]) -> Vec<(usize, f64)> {
+        match &self.response {
+            Some(response) => response.column.clone(),
+            None => {
+                let mass = |&(i, j): &(usize, f64)| (i, inverse_mass[i] * j);
+                self.jacobian.iter().map(mass).collect()
+            }
+        }
+    }
+
+    /// This row when other rows hold its direction, so that no impulse changes its `residual`: an equal row without a
+    /// Jacobian. A row with two finite bounds gets the impulse of the bound that it reaches. `diagonal` is a positive step
+    /// size for the solvers. Returns None when a one-sided row is violated by more than `tolerance`.
+    pub(crate) fn held(&self, residual: f64, diagonal: f64, tolerance: f64) -> Option<Self> {
+        let bias = if residual.abs() <= tolerance {
+            0.
+        } else {
+            residual
+        };
+        let mut row = Self {
+            jacobian: Vec::new(),
+            bias,
+            ..self.clone()
+        };
+        match (self.lower.is_finite(), self.upper.is_finite()) {
+            (true, true) => {
+                let impulse = match bias {
+                    0. => self.project(0.),
+                    _ if bias > 0. => self.lower,
+                    _ => self.upper,
+                };
+                (row.lower, row.upper) = (impulse, impulse);
+            }
+            (true, false) if bias < 0. => return None,
+            (false, true) if bias > 0. => return None,
+            _ => {}
+        }
+        row.set_response(Vec::new(), diagonal);
+        Some(row)
+    }
+
     pub(crate) fn shifted(&self, offset: usize) -> Self {
         let mut row = self.clone();
         for (index, _) in &mut row.jacobian {
@@ -133,7 +175,7 @@ impl Constraint {
         Ok(())
     }
 
-    fn project(&self, lambda: f64) -> f64 {
+    pub(crate) fn project(&self, lambda: f64) -> f64 {
         lambda.clamp(self.lower, self.upper)
     }
 
@@ -286,7 +328,7 @@ fn average_contact_diagonals(rows: &mut [(f64, f64)], joint_rows: usize) -> Resu
     {
         let start = joint_rows + 3 * group;
         let average = finite((block[0].0 + block[1].0 + block[2].0) * (1. / 3.))?;
-        if average == 0. {
+        if average <= 0. {
             return Err(SolveError::SingularConstraint(start));
         }
         for (diagonal, _) in block {
@@ -366,8 +408,9 @@ fn assemble_rows<const LUMPED: bool>(
                 diagonal = finite(diagonal + term)?;
             }
         }
-        // Grouped Jacobi contacts check the averaged diagonal instead.
-        if k < scalar_rows && diagonal == 0.0 {
+        // Grouped Jacobi contacts check the averaged diagonal instead. A response
+        // column of an indefinite system matrix can give a negative one.
+        if k < scalar_rows && diagonal <= 0.0 {
             return Err(SolveError::SingularConstraint(k));
         }
         let lambda = if warm_start { c.lambda } else { 0.0 };

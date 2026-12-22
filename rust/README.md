@@ -12,6 +12,8 @@ To get just the Rust workspace, examples and data, download the `chrono-rust-sou
 
 On Linux, run `sh rust/check-portable.sh` after installing the Wasm target to check the standalone build. It copies the Rust library, embedded assets and JavaScript entry points into a temporary directory. Cargo builds both targets offline with an empty cache and C++, CMake and CUDA tools disabled. It checks native runtime dependencies with `readelf`, verifies the Wasm import list and checks a falling sphere, a color camera, deformable terrain, height maps, periodic flow, adaptive stepping, consistent gradients and Laplacians, density correction, particle diagnostics, particle shifting, fluid stabilization, granular attraction, moving planes, curved boundaries and triangle meshes in Node.js. This check uses GNU core utilities, binutils and the normal Rust host linker.
 
+`rust-toolchain.toml` sets the Rust version, its components and the WebAssembly target for every machine and for CI. rustup installs that version at the first build.
+
 From the repository root, with Rust installed through rustup and Node.js 20 or newer available, run
 
 ```sh
@@ -5620,7 +5622,9 @@ Line and volume loads, the section point and velocity and the axis tangent are a
 
 The material takes the shear correction factors `shearFactorY` and `shearFactorZ`. Chrono pairs them with the
 shear moduli of `D0` the other way round than its documentation and than its own `Calc_E_eps`; this port follows
-the documentation, so the results differ from Chrono only when the two factors differ. Chrono divides by zero for a
+the documentation by default, so the results differ from Chrono only when the two factors differ. The material option
+`shearPairing: "chrono"` (Rust: `MaterialBeamAncf::with_shear_pairing(ShearPairing::Chrono)`) reproduces the compiled
+class: `D0(4) = G_xz k1` and `D0(5) = G_xy k2`. Chrono divides by zero for a
 material whose `k` is zero (an isotropic one with `nu = 0.5`); this port refuses it.
 
 ```js
@@ -5630,6 +5634,40 @@ const e = beam.element(reference, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 
 const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 24 coordinates, row-major 24 x 24 matrices
 const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0, 0, 0]);
 const { d0, dv } = beam.material(steel);                                          // matrices of the material
+```
+
+### ANCF bricks
+
+`createAncfHexa3843` wraps `ChElementHexaANCF_3843`: eight nodes (A, B, C, D of the bottom layer and E, F, G, H above
+them, counter-clockwise) with the position and three position gradients each (96 coordinates, twelve per node). The
+material is `ChMaterialHexaANCF` (see `ancfMaterial`), the element lengths `lengthX`, `lengthY` and `lengthZ` scale the
+gradient shape functions, and the `method` option works as for the shells. The element is a `Solid` of
+`ancf_core::solid` with one integration group on a 4 x 4 x 4 rule. Chrono has only the volume form of the load and no
+sections, so `stress(x, v, 0, point)` takes the single section 0.
+
+```js
+const brick = await createAncfHexa3843(source);
+const rubber = { type: "isotropic", density: 1000, young: 1e7, poisson: 0.3 };
+const e = brick.element(reference, { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, alpha: 0.01, method: "pre", material: rubber });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);          // 96 coordinates, row-major 96 x 96 matrices
+const { generalizedForce, jacobian } = e.load(coordinates, [0.2, 0.1, 0], [0, 0, -1, 0, 0, 0], { volume: true });
+const mesh = brick.mesh([0, 0, -9.81]);                                                  // nodes with 12 coordinates
+```
+
+`createAncfHexa3813` wraps `ChElementHexaANCF_3813`: the same eight-node brick with three position coordinates per
+node (24 coordinates), trilinear shape functions and the isotropic material `ChContinuumElastic`. Nine enhanced-assumed-strain
+parameters belong to the element and carry from one force evaluation to the next, as `m_stock_alpha_EAS` does (`setEas`
+writes them, `state` reports them). The stress law is linear elastic or Mooney-Rivlin (`law: { type: "mooneyRivlin", c1, c2 }`);
+the Mooney-Rivlin tangent is a forward difference as in Chrono. The element is not a `Solid`: it implements `ancf_core::Element`
+and runs in `ancf_core::Mesh`. The enhanced-strain iteration stops after 100 steps with an error where Chrono loops for ever.
+
+```js
+const hexa = await createAncfHexa3813(source);
+const spec = { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, young: 1e7, poisson: 0.3, density: 1000, beta: 0.002, law: { type: "linear" } };
+const e = hexa.element(reference, spec);                                         // 24 reference coordinates
+const { forces, stiffness, damping, eas } = e.state(coordinates, velocities);    // row-major 24 x 24 matrices, 9 parameters
+const mass = e.krm(0, 0, 1);                                                     // available before the first state
+const mesh = hexa.mesh([0, 0, -9.81]);                                           // nodes with 3 coordinates
 ```
 
 ### Heat flow and electrostatics
@@ -7278,6 +7316,8 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 - `line.segmentDistance(other, samples)` returns `mean` and `maximum` for points sampled on the argument and projected onto the receiver. Rust calls this `segment_distance`. As in Chrono, the step is 1/N over the unit parameter interval. Repeated floating-point addition may produce an extra sample while the denominator remains N.
 
 - `mbs_yaml::Model::parse(wrapper, &catalog)` or `await parseMbsYaml(source, wrapper, catalog)` loads the supported slider-crank profile. Supply an in-memory catalog mapping the two filenames to model and solver text. Use `step()` for one configured step and `speed(t)` to sample the motor command. The JS `state()` exposes poses and motor response. This reader only covers the validated nonstiff profile.
+- `mbs_yaml::description::MbsDescription::load(wrapper, &read, reference, &exists)` or `await describeMbsYaml(source, "wrapper", label, text, catalog, reference)` reads a whole Chrono 11 multibody specification into typed values in SI units: bodies with contact and visual geometry, every joint kind with bushings, constraints, TSDA and RSDA force laws, body loads, load controllers, motors with their functions, solver and integrator settings, output and visualization settings, and FEA beams, sections and constraints. `read_model` and `read_solver` (JS kinds `"model"` and `"solver"`) read one file. The caller reads files: `read` answers each name that a file mentions and `exists` answers for each mesh. The description builds no world. A list in it keeps file order, and a repeated name keeps its first entry as the C++ map does. The result reports `notes` for the fallbacks that the C++ applies without a message (an unknown joint, visualization, colormap, glyph, output or motor-actuation name, a contact shape of unknown type, an unsupported spring law) and `ignored` for keys that the C++ never reads. Types and ranges that yaml-cpp rejects are errors, as are the entries that the C++ throws on (beam types Euler, Cosserat and Timoshenko, shells, node-to-face constraints). A body that is not fixed and has no `mass` key, a duplicate curve point and an unknown contact method fail. The [replay](tests/parser_mbs_yaml.rs) compares 9,811 values from the real parsers on 62 files. `data/yaml/fea/model_beams.yaml` uses an older schema (`FEA_beams`, `TYMOSHENKO`): the C++ never reads those keys, so the description lists them in `ignored`.
+- `mbs_yaml::vehicle::VehicleDescription::load(wrapper, &read, reference, &exists)` and `WheelRigDescription::load` (JS kinds `"vehicle"` and `"wheelrig"` of `describeMbsYaml`) read the Chrono::Vehicle files: the vehicle wrapper with its model file (the JSON files of the vehicle, engine, transmission, tire and terrain, the vehicle type from the `Template` of the vehicle JSON, the initial pose and the chase camera) and the wheel rig wrapper with its rig, terrain and solver files (a JSON-based or custom wheel assembly with its parameters, the tire collision type, normal load and camber, rigid, SCM and granular terrain with the patch size, the test mode, speed, slip-angle and steering functions, constant slip, the active domain and the plot figures). The caller supplies the files, and `exists` answers for each JSON file by its resolved name. The vehicle JSON may carry comments, as the C++ reader allows. A terrain of type SPH, which the rig uses for CRM, is refused with a named error: reading it needs the SPH description, and the reference build has no CRM support, so no C++ value exists for it.
 
 ### Structural and mechanical models
 

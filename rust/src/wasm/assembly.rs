@@ -1556,6 +1556,7 @@ fn write_hit(out: &mut Vec<f64>, hit: &crate::physics::Hit) {
 #[no_mangle]
 pub extern "C" fn step_filtered(dt: f64, time: f64, count: usize) -> bool {
     WORLD.with_borrow_mut(|world| {
+        world.step_failure = None;
         DATA.with_borrow(|data| {
             let editing = count.checked_mul(25) == Some(data.len());
             if world.time() != time || (!editing && count.checked_mul(14) != Some(data.len())) {

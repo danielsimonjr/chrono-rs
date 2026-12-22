@@ -127,3 +127,24 @@ for (const [index, build] of [() => table(0.5), () => table(0), axle, plastic].e
     assert.equal(done, index === 3 ? 200 : 400);
     console.log(`case ${index}: ${Object.entries(worst).map(([name, e]) => `${name} ${e.toExponential(2)}`).join(", ")}`);
 }
+
+// A stop between two bodies that a weld holds together, beside a bushing: its row has no effect on the motion. The native tests
+// (a_limit_on_a_welded_body_stays_without_load, a_limit_on_an_unstable_mount_is_an_error) use the same scenes.
+{
+    const world = await createSystem(module, [0, 0, -9.81]);
+    const base = world.addBody({ fixed: true });
+    const held = world.addBody({ mass: 2, position: [0, 0, 1] });
+    const load = world.addBody({ mass: 3, position: [1, 0, 1] });
+    world.addWeld(base, held);
+    world.addDistance(base, held, 0.5, "min");
+    world.addBushing(held, load, { position: [1, 0, 1], stiffness: [1e6, 1e6, 1e6, 0, 0, 0], damping: [1e3, 1e3, 1e3, 0, 0, 0] });
+    for (let i = 0; i < 20; i++) world.step(DT);
+    assert.ok(distance(world.state(held).position, [0, 0, 1]) < 1e-9);
+
+    const unstable = await createSystem(module, [0, 0, 0]);
+    const wall = unstable.addBody({ fixed: true });
+    const body = unstable.addBody({ mass: 1, position: [1, 0, 0] });
+    unstable.addBushing(wall, body, { position: [1, 0, 0], stiffness: [-5e6, -5e6, -5e6, 0, 0, 0] });
+    unstable.addDistance(wall, body, 1.1, "max");
+    assert.throws(() => unstable.step(DT), /solver row 0 has no positive effective mass/);
+}

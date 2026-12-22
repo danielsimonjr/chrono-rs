@@ -1726,17 +1726,16 @@ impl System {
         Ok(())
     }
 
-    // dt R + dt² K of the bushings at the start of the step.
+    // dt R + dt² K of the bushings at the start of the step, on the bodies that made the forces of the bushings.
     fn implicit_stiffness(
         &self,
+        bodies: &[Body],
         dt: f64,
     ) -> Result<Option<crate::joints::implicit::Stiffness>, Error> {
         let mut stiffness = crate::joints::implicit::Stiffness::default();
         for mount in &self.bushings {
-            let terms = mount
-                .implicit_terms(&self.bodies, dt)
-                .ok_or(Error::InvalidBody)?;
-            let fixed = [self.bodies[mount.a].fixed, self.bodies[mount.b].fixed];
+            let terms = mount.implicit_terms(bodies, dt).ok_or(Error::InvalidBody)?;
+            let fixed = [bodies[mount.a].fixed, bodies[mount.b].fixed];
             stiffness.add([mount.a, mount.b], fixed, &terms);
         }
         Ok((!stiffness.is_empty()).then_some(stiffness))
@@ -1958,11 +1957,11 @@ impl System {
             }
             local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
+        let stiffness = self.implicit_stiffness(&self.next, dt)?;
         for (id, body) in self.next.iter_mut().enumerate() {
             let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
             body.advance(self.gravity, dt, spin)?;
         }
-        let stiffness = self.implicit_stiffness(dt)?;
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
             hits: &self.hits,

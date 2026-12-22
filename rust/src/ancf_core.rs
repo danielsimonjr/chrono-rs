@@ -206,6 +206,12 @@ pub trait Element {
     fn krm(&self, k: f64, r: f64, m: f64) -> Result<Vec<f64>, Error>;
     /// Generalised gravity force for the acceleration `g`.
     fn gravity_forces(&self, g: [f64; 3]) -> Result<Vec<f64>, Error>;
+    /// Coordinates of the node in the slot `slot` of the element. Every slot has `node_dofs` coordinates unless
+    /// the element overrides this method (an element with a node of another size needs a mesh from
+    /// [`Mesh::new_mixed`]).
+    fn slot_dofs(&self, _slot: usize) -> usize {
+        self.node_dofs()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -231,7 +237,21 @@ pub struct Mesh<E: Element> {
 impl<E: Element> Mesh<E> {
     /// An empty mesh whose nodes have `node_dofs` coordinates each and which feels `gravity`.
     pub fn new(node_dofs: usize, gravity: [f64; 3]) -> Result<Self, Error> {
-        if node_dofs < 3 || !gravity.iter().all(|g| g.is_finite()) {
+        if node_dofs < 3 {
+            return Err(Error::InvalidInput);
+        }
+        Self::with_node_dofs(node_dofs, gravity)
+    }
+
+    /// An empty mesh whose nodes may have different numbers of coordinates (at least three, the position first):
+    /// each node keeps the size of the coordinates it is added with, and the elements say which size each of
+    /// their slots needs ([`Element::slot_dofs`]).
+    pub fn new_mixed(gravity: [f64; 3]) -> Result<Self, Error> {
+        Self::with_node_dofs(0, gravity)
+    }
+
+    fn with_node_dofs(node_dofs: usize, gravity: [f64; 3]) -> Result<Self, Error> {
+        if !gravity.iter().all(|g| g.is_finite()) {
             return Err(Error::InvalidInput);
         }
         Ok(Self {
@@ -263,10 +283,16 @@ impl<E: Element> Mesh<E> {
         self.nodes.get(id).map(|n| (n.x.as_slice(), n.v.as_slice()))
     }
 
-    /// Add a node with coordinates `x` and velocities `v` (`node_dofs` each).
+    /// Add a node with coordinates `x` and velocities `v` (`node_dofs` each; any equal number of at least three in
+    /// a mixed mesh).
     pub fn add_node(&mut self, x: &[f64], v: &[f64], fixed: bool) -> Result<usize, Error> {
         let finite = x.iter().chain(v).all(|a| a.is_finite());
-        if x.len() != self.node_dofs || v.len() != self.node_dofs || !finite {
+        let size_ok = if self.node_dofs == 0 {
+            x.len() >= 3
+        } else {
+            x.len() == self.node_dofs
+        };
+        if !size_ok || v.len() != x.len() || !finite {
             return Err(Error::InvalidInput);
         }
         self.nodes.push(MeshNode {
@@ -287,11 +313,10 @@ impl<E: Element> Mesh<E> {
         Ok(out)
     }
 
-    /// Set the velocities of a node (`node_dofs` values).
+    /// Set the velocities of a node (as many values as the node has coordinates).
     pub fn set_velocity(&mut self, id: usize, v: &[f64]) -> Result<(), Error> {
-        let dofs = self.node_dofs;
         let node = self.nodes.get_mut(id).ok_or(Error::InvalidInput)?;
-        if v.len() != dofs || !v.iter().all(|a| a.is_finite()) {
+        if v.len() != node.x.len() || !v.iter().all(|a| a.is_finite()) {
             return Err(Error::InvalidInput);
         }
         node.v.copy_from_slice(v);
@@ -301,7 +326,15 @@ impl<E: Element> Mesh<E> {
     /// Add an element on the nodes `ids`.
     pub fn add_element(&mut self, ids: &[usize], element: E) -> Result<usize, Error> {
         let known = ids.iter().all(|&i| i < self.nodes.len());
-        if ids.len() != element.node_count() || element.node_dofs() != self.node_dofs || !known {
+        let uniform = self.node_dofs == 0 || element.node_dofs() == self.node_dofs;
+        if ids.len() != element.node_count() || !uniform || !known {
+            return Err(Error::InvalidInput);
+        }
+        let fits = ids
+            .iter()
+            .enumerate()
+            .all(|(slot, &id)| self.nodes[id].x.len() == element.slot_dofs(slot));
+        if !fits {
             return Err(Error::InvalidInput);
         }
         self.elements.push((ids.to_vec(), element));
@@ -325,8 +358,8 @@ impl<E: Element> Mesh<E> {
             .iter()
             .map(|n| {
                 (!n.fixed).then(|| {
-                    size += self.node_dofs;
-                    size - self.node_dofs
+                    size += n.x.len();
+                    size - n.x.len()
                 })
             })
             .collect();
@@ -347,7 +380,6 @@ impl<E: Element> Mesh<E> {
     /// gravity and applied node forces. Caches the element states.
     fn forces(&mut self, offsets: &[Option<usize>], size: usize) -> Result<Vec<f64>, Error> {
         let mut f = vec![0.; size];
-        let dofs = self.node_dofs;
         let gravity = self.gravity;
         let states: Vec<_> = self
             .elements
@@ -357,12 +389,15 @@ impl<E: Element> Mesh<E> {
         for ((ids, element), (x, v)) in self.elements.iter_mut().zip(states) {
             let internal = element.internal_forces(&x, &v)?;
             let weight = element.gravity_forces(gravity)?;
-            for (slot, &id) in ids.iter().enumerate() {
+            let mut local = 0;
+            for &id in ids.iter() {
+                let len = self.nodes[id].x.len();
                 if let Some(o) = offsets[id] {
-                    for j in 0..dofs {
-                        f[o + j] += internal[slot * dofs + j] + weight[slot * dofs + j];
+                    for j in 0..len {
+                        f[o + j] += internal[local + j] + weight[local + j];
                     }
                 }
+                local += len;
             }
         }
         for (node, offset) in self.nodes.iter().zip(offsets) {
@@ -385,21 +420,27 @@ impl<E: Element> Mesh<E> {
         size: usize,
         factors: [f64; 3],
     ) -> Result<Vec<f64>, Error> {
-        let dofs = self.node_dofs;
         let mut h = vec![0.; size * size];
         for (ids, element) in &self.elements {
             let local = element.krm(factors[0], factors[1], factors[2])?;
-            let n = ids.len() * dofs;
+            let lens: Vec<usize> = ids.iter().map(|&id| self.nodes[id].x.len()).collect();
+            let n: usize = lens.iter().sum();
+            let mut la = 0;
             for (a, &ia) in ids.iter().enumerate() {
-                let Some(oa) = offsets[ia] else { continue };
-                for (b, &ib) in ids.iter().enumerate() {
-                    let Some(ob) = offsets[ib] else { continue };
-                    for i in 0..dofs {
-                        for j in 0..dofs {
-                            h[(oa + i) * size + ob + j] += local[(a * dofs + i) * n + b * dofs + j];
+                let mut lb = 0;
+                if let Some(oa) = offsets[ia] {
+                    for (b, &ib) in ids.iter().enumerate() {
+                        if let Some(ob) = offsets[ib] {
+                            for i in 0..lens[a] {
+                                for j in 0..lens[b] {
+                                    h[(oa + i) * size + ob + j] += local[(la + i) * n + lb + j];
+                                }
+                            }
                         }
+                        lb += lens[b];
                     }
                 }
+                la += lens[a];
             }
         }
         Ok(h)
@@ -431,7 +472,6 @@ impl<E: Element> Mesh<E> {
             return Err(Error::InvalidInput);
         }
         let (offsets, size) = self.offsets();
-        let dofs = self.node_dofs;
         if size == 0 || self.elements.is_empty() {
             return Err(Error::InvalidInput);
         }
@@ -440,7 +480,7 @@ impl<E: Element> Mesh<E> {
         let mut v0 = vec![0.; size];
         for (node, offset) in self.nodes.iter().zip(&offsets) {
             if let Some(o) = offset {
-                v0[*o..*o + dofs].copy_from_slice(&node.v);
+                v0[*o..*o + node.v.len()].copy_from_slice(&node.v);
             }
         }
         let rhs: Vec<f64> = (0..size)
@@ -450,7 +490,7 @@ impl<E: Element> Mesh<E> {
         let v = solve_dense(h, rhs, size)?;
         for (node, offset) in self.nodes.iter_mut().zip(&offsets) {
             if let Some(o) = offset {
-                for j in 0..dofs {
+                for j in 0..node.x.len() {
                     node.v[j] = v[*o + j];
                     node.x[j] += dt * v[*o + j];
                 }
