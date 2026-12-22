@@ -31,10 +31,23 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <sstream>
 #include <string>
 #include "tire-handling-rig.h"
-#include "chrono_vehicle/ChVehicleDataPath.h"
-#include "chrono_vehicle/wheeled_vehicle/tire/Pac89Tire.h"
-#include "chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.h"
-#include "chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h"
+// The vehicle library is not linked: the sources of the classes under test and of their
+// bases are compiled into this program, as in tire-tmeasy.sh.
+#include "chrono_vehicle/ChPart.cpp"
+#include "chrono_vehicle/ChSubsysDefs.cpp"
+#include "chrono_vehicle/ChVehicleDataPath.cpp"
+#include "chrono_vehicle/ChWorldFrame.cpp"
+#include "chrono_vehicle/ChTerrain.cpp"
+#include "chrono_vehicle/wheeled_vehicle/ChSpindle.cpp"
+#include "chrono_vehicle/wheeled_vehicle/ChWheel.cpp"
+#include "chrono_vehicle/wheeled_vehicle/ChTire.cpp"
+#include "chrono_vehicle/wheeled_vehicle/tire/ChForceElementTire.cpp"
+#include "chrono_vehicle/wheeled_vehicle/tire/ChPac89Tire.cpp"
+#include "chrono_vehicle/wheeled_vehicle/tire/Pac89Tire.cpp"
+#include "chrono_vehicle/wheeled_vehicle/tire/ChPac02Tire.cpp"
+#include "chrono_vehicle/wheeled_vehicle/tire/Pac02Tire.cpp"
+#include "chrono_vehicle/wheeled_vehicle/tire/ChTMsimpleTire.cpp"
+#include "chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.cpp"
 #include "chrono_thirdparty/rapidjson/document.h"
 
 using namespace chrono;
@@ -230,5 +243,5 @@ int main(int, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$here" -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
-    -L"$build/lib" -L"$build/bin" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out/pac89.csv" "$out/tmsimple.csv" "$out/pac02.csv" "$data"
