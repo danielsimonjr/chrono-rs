@@ -27,6 +27,7 @@ pub mod rigid_terrain;
 pub mod rigid_tire;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
+pub mod scm_terrain;
 
 pub use dbp::{
     imposed_speeds, rig_slip, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
@@ -41,6 +42,7 @@ pub use nodes::{
 pub use rig::{RigBody, TestRig};
 pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
+pub use scm_terrain::ScmTerrain;
 
 use crate::math::{Quat, Vec3};
 use std::collections::VecDeque;

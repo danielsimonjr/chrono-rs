@@ -281,7 +281,7 @@ fn tire_surface(body: &mut Body, m: &ContactMaterial) {
 
 /// The proxy body of one tire geometry: a single triangle mesh, cylinder or
 /// sphere (the shapes of the rigid, flexible and bypass tire nodes).
-fn proxy_body(setup: &TerrainSetup, i: usize, radius: f64) -> Result<Body, CosimError> {
+pub(super) fn proxy_body(setup: &TerrainSetup, i: usize, radius: f64) -> Result<Body, CosimError> {
     let bad = CosimError::Invalid("unsupported proxy geometry");
     let shape = *setup.object_map.get(i).ok_or(bad.clone())?;
     let g = setup.geometry.get(shape).ok_or(bad.clone())?;

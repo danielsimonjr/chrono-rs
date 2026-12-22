@@ -19,6 +19,7 @@ use super::nodes::{BypassTire, Terrain, TerrainSetup, Tire, WheeledMbs};
 use super::rig::TestRig;
 use super::rigid_terrain::RigidTerrain;
 use super::rigid_tire::RigidMeshTire;
+use super::scm_terrain::ScmTerrain;
 use super::{
     BodyState, CosimError, InterfaceType, MeshContact, MeshState, OtherNode, Participant, Rank,
     TerrainForce, TerrainNode, TireNode, WheeledMbsNode, MBS_NODE_RANK, TERRAIN_NODE_RANK,
@@ -452,6 +453,8 @@ pub enum RigReplayNode {
     Terrain(Recorder<TerrainNode<TraceTerrain>>),
     /// The terrain rank with the physics of `ChVehicleCosimTerrainNodeRigid`.
     RigidTerrain(Recorder<TerrainNode<RigidTerrain>>),
+    /// The terrain rank with the physics of `ChVehicleCosimTerrainNodeSCM`.
+    ScmTerrain(Box<Recorder<TerrainNode<ScmTerrain>>>),
     Tire(Recorder<TireNode<ReplayTire>>),
     /// `ChVehicleCosimOtherNode` on an extra terrain rank.
     Other(Recorder<OtherNode>),
@@ -568,6 +571,7 @@ impl RigReplayNode {
             Self::Rig(n) => n,
             Self::Terrain(n) => n,
             Self::RigidTerrain(n) => n,
+            Self::ScmTerrain(n) => n.as_ref(),
             Self::Tire(n) => n,
             Self::Other(n) => n,
         }
@@ -579,6 +583,7 @@ impl RigReplayNode {
             Self::Rig(n) => n,
             Self::Terrain(n) => n,
             Self::RigidTerrain(n) => n,
+            Self::ScmTerrain(n) => n.as_mut(),
             Self::Tire(n) => n,
             Self::Other(n) => n,
         }
@@ -590,6 +595,7 @@ impl RigReplayNode {
             Self::Rig(n) => &n.traffic,
             Self::Terrain(n) => &n.traffic,
             Self::RigidTerrain(n) => &n.traffic,
+            Self::ScmTerrain(n) => &n.traffic,
             Self::Tire(n) => &n.traffic,
             Self::Other(n) => &n.traffic,
         }
