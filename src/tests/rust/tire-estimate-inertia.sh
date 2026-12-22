@@ -4,8 +4,9 @@
 # tire: width (mm), aspect ratio (%), rim diameter (in), mass (kg), tread to
 # sidewall thickness factor, then the estimated Ixx, Iyy, Izz (kg m^2).
 # The tires cover passenger, truck and small tires, a zero rim, masses from
-# 0.2 kg to near the solid section and factors 1 to 3. Masses beyond the
-# solid section are left out: the C++ search does not end for them.
+# 0.2 kg to near the solid section and factors 1 to 3. The last tire (180 kg)
+# is heavier than its solid section: the C++ search runs on through negative
+# volumes to a sidewall thicker than the section.
 set -euo pipefail
 build=$(realpath "${1:?Provide shared Chrono build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -27,7 +28,7 @@ int main() {
     const double tires[][4] = {
         {205, 55, 16, 9.0},   {225, 45, 17, 10.5}, {175, 65, 14, 7.0},  {315, 80, 22.5, 70.0},
         {385, 65, 22.5, 75.0}, {37 * 25.4 / 1.0, 12.5 / 37 * 100, 16.5, 60.0}, {120, 70, 12, 3.0},
-        {60, 100, 0, 0.2},    {255, 85, 16, 25.0},  {205, 55, 16, 0.5},  {315, 80, 22.5, 100.0},
+        {60, 100, 0, 0.2},    {255, 85, 16, 25.0},  {205, 55, 16, 0.5},  {315, 80, 22.5, 100.0}, {315, 80, 22.5, 180.0},
     };
     const double factors[] = {1.0, 2.0, 2.5, 3.0};
     for (const auto& t : tires) {

@@ -3317,12 +3317,15 @@ thickness grows in steps of 1 µm until the tread and both sidewalls reach the
 mass. Chrono computes the spin inertia of the tread with the inner radius
 r - 2t while its mass and tipping inertia use r - factor·t; the documented
 mode uses the factor in all three, and `compiled_quirks` gives the compiled
-moments. A mass that a solid tire of that size cannot reach, where the C++
-search does not end, and a width above 5000 mm are rejected.
+moments. The documented mode rejects a mass that a solid tire of that size
+cannot reach; Chrono's search then runs on through negative volumes (315 mm,
+80 %, 22.5 in and 180 kg give a sidewall thicker than the section and, with
+factor 1, a negative spin inertia), which `compiled_quirks` reproduces up to
+a 10 m sidewall. Widths above 5000 mm are rejected.
 `estimateTireInertia(source, {width, aspectRatio, rimDiameter, mass,
 thicknessFactor, compiledQuirks})` exposes it. `tire-estimate-inertia.sh`
-compares 44 tires with factors 1 to 3 exactly in the compiled mode and with
-the default factor in both modes.
+compares 48 tires with factors 1 to 3 exactly in the compiled mode and,
+where the mass is reachable, with the default factor in both modes.
 
 ### Pac89, Pac02 and TMsimple tires
 

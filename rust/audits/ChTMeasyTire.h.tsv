@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChTMeasyTire(const std::string& name)	66	rust/src/wheel/tmeasy.rs TMeasyModel	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — The name is not stored; defaults vnum 0.01, transition 1 to 3 m/s, mu_0 0.8 and rolling resistance 0.01 (full form) are compared on the replays.
+ChTMeasyTire(const std::string& name)	66	rust/src/wheel/tmeasy.rs TMeasyModel	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — The name is not stored. Defaults vnum 0.01, blend 1 to 3 m/s and mu_0 0.8 are used by the replays; the full-form rolling resistance default 0.01 is read in rust/src/wheel/tmeasy/full.rs but no table omits the key.
 virtual ~ChTMeasyTire()	68	rust/src/wheel/tmeasy.rs drop	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Automatic cleanup.
 GetTemplateName()	71	rust/src/wheel/tmeasy.rs TMeasyTire::from_json Template TMeasyTire	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Another template is rejected.
 GetRadius()	74	rust/src/wheel/tmeasy.rs TMeasyKinematics::effective_radius	tmeasyKinematics	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Effective rolling radius R_eff, compared each step.
@@ -19,7 +19,7 @@ SetFrictionCoefficient(double coef)	149	rust/src/wheel/tmeasy.rs TMeasyTire::fri
 SetRollingResistanceCoefficient(double coef)	152	rust/src/wheel/tmeasy.rs TMeasyTire::rolling_resistance	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — My = -rr Fz R0 tanh(omega).
 WritePlots(const std::string& plFileName, const std::string& plTireFormat)	156	missing: gnuplot file output is not ported	missing	missing: Diagnostic plot only.
 GetDeflection()	159	rust/src/wheel/tmeasy.rs TMeasyKinematics::depth	tmeasyKinematics	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Geometric deflection in m.
-CheckParameters()	162	rust/src/wheel/tmeasy/full.rs TMeasyModel::valid	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs — The port rejects the parameter sets that CheckParameters reports, at mount time.
+CheckParameters()	162	rust/src/wheel/tmeasy/full.rs TMeasyModel::valid	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs — The port validates positive, finite parameters at mount time; the individual CheckParameters messages are not compared.
 SetTMeasyParams() = 0	166	rust/src/wheel/tmeasy/full.rs TMeasyModel::from_json	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The HMMWV, Sedan and CityBus classes are read from the compiled classes.
 GetNormalStiffnessForce(double depth)	169	rust/src/wheel/tmeasy.rs TMeasyModel::contact	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs — d1 depth + d2 depth^2 plus the bottoming spring.
 GetNormalDampingForce(double depth, double velocity)	172	rust/src/wheel/tmeasy.rs TMeasyModel::contact	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs — dz times the normal velocity.

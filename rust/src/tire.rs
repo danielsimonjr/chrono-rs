@@ -146,6 +146,10 @@ pub fn hmmwv_contact(depth: f64, vx: f64, vy: f64, vz: f64, omega: f64, mu: f64)
 /// then takes at most 2.5 million steps of 1 µm.
 pub const MAX_ESTIMATE_WIDTH_MM: f64 = 5000.;
 
+/// Largest sidewall thickness, in m, that [estimate_inertia] searches with
+/// `compiled_quirks` (ten million steps of 1 µm).
+pub const MAX_QUIRK_THICKNESS: f64 = 10.;
+
 /// ChTire::EstimateInertia: principal moments of inertia (kg·m², spin axis
 /// Y) of a rubber tire of density 1050 kg/m³ from its width (mm), aspect
 /// ratio (percent of the width), rim diameter (inch) and mass (kg). The
@@ -160,9 +164,13 @@ pub const MAX_ESTIMATE_WIDTH_MM: f64 = 5000.;
 ///
 /// Returns None for nonfinite or nonpositive width, aspect ratio, mass or
 /// factor, a negative rim diameter, a width above [MAX_ESTIMATE_WIDTH_MM],
-/// and a mass that a solid tire of this size cannot reach: the search stops
-/// when the sidewalls meet or the tread fills the section, where Chrono's
-/// loop does not end or uses negative volumes.
+/// and, in the documented mode, a mass that a solid tire of this size cannot
+/// reach: the search stops when the sidewalls meet or the tread fills the
+/// section. Chrono's loop (ChTire.cpp:503) runs on through negative tread
+/// and sidewall volumes until the cubic terms reach the mass, e.g. 315 mm,
+/// 80 %, 22.5 in and 180 kg give a sidewall thicker than the section;
+/// `compiled_quirks` reproduces that result, up to a thickness of
+/// [MAX_QUIRK_THICKNESS] m.
 pub fn estimate_inertia(
     tire_width: f64,
     aspect_ratio: f64,
@@ -204,7 +212,8 @@ pub fn estimate_inertia(
     let (mut t, mut m_test) = (0., 0.);
     while tire_mass - m_test > 0. {
         t += 1e-6;
-        if 2. * t >= width || f * t >= section || t >= section {
+        let unphysical = 2. * t >= width || f * t >= section || t >= section;
+        if (unphysical && !compiled_quirks) || t > MAX_QUIRK_THICKNESS {
             return None;
         }
         m_test = RHO
@@ -249,7 +258,7 @@ mod tests {
             (315., 80., 22.5, 70., 0.),
             (315., 80., 22.5, f64::NAN, 2.),
             (MAX_ESTIMATE_WIDTH_MM * 1.01, 80., 22.5, 70., 2.),
-            // Heavier than the solid section: Chrono loops without end.
+            // Heavier than the solid section: rejected in the documented mode.
             (315., 80., 22.5, 5000., 2.),
         ] {
             assert!(estimate_inertia(bad.0, bad.1, bad.2, bad.3, bad.4, false).is_none());

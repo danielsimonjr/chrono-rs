@@ -7,7 +7,7 @@ double depth	53	rust/src/wheel.rs WheelState::depth	wheelState	rust/tests/tire_m
 virtual ~ChForceElementTire()	56	rust/src/wheel.rs drop	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Automatic cleanup.
 ReportTireForce(ChTerrain* terrain)	60	rust/src/wheel.rs WheelState::force and moment	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Force at the contact point transported to the wheel center, world axes.
 ReportTireForceLocal(ChTerrain* terrain, ChCoordsys<>& tire_frame)	66	missing: no contact frame report	missing	missing: See ChTire.h.
-ReportTireContactData()	70	rust/src/wheel.rs System::fiala_kinematics and tmeasy_kinematics	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — in_contact, depth and the contact frame velocities.
+ReportTireContactData()	70	rust/src/wheel.rs System::fiala_kinematics and tmeasy_kinematics	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — in_contact and the slip quantities; depth comes from wheelState, the contact frame velocity and normal force are not reported separately.
 SetVerbose(bool verbose)	73	missing: no console output	missing	missing: Diagnostic printing only.
 WriteCheckpoint(ChCheckpoint::Format format, const std::string& filename)	76	rust/src/wheel/checkpoint.rs write	addWheel	rust/tests/tire_braking.rs — Internal states inside the System checkpoint.
 ReadCheckpoint(ChCheckpoint::Format format, const std::string& filename)	79	rust/src/wheel/checkpoint.rs read	addWheel	rust/tests/tire_braking.rs — Restarts reproduce the original run.
