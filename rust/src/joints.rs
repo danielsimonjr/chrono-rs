@@ -345,6 +345,8 @@ pub enum Solver {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SolverSettings {
     pub recovery_speed: Option<f64>,
+    /// Simulation time at the start of the step, in seconds. Set by the system.
+    pub time: f64,
     pub bb_iterations: Option<usize>,
     pub bb_contact: crate::physics::BbContactSettings,
     pub jacobi: crate::solver::PJacobi,
@@ -716,6 +718,7 @@ pub(crate) fn project(
                 drive.append(
                     previous,
                     prior,
+                    settings.time,
                     dt,
                     settings.recovery_speed,
                     &mut constraints,

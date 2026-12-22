@@ -7742,6 +7742,41 @@ no constraint links or only spherical constraints, PSOR accepts initial
 linear velocity and quaternion rates tangent to the stored rotation.
 See [floating assemblies](tests/archive_free.mjs).
 
+### Link forces, linear motors and mesh loads
+
+`createLinkForce` follows `ChLinkForce`. A term returns
+`F * Fmod(t) - K * Kmod(x) * x - R * Rmod(x) * x_dt` for a coordinate `x`.
+An inactive term returns zero. `createLinkLimit` follows `ChLinkLimit`.
+It holds the bounds, the cushions and the penalty law. The setters keep
+the C++ order rules: `set("max", v)` can move the minimum and the cushions.
+`evaluate(x, xDt, polar)` returns the violation, the cushion force and
+the conical limit terms. Like C++, the cushion force ignores the active flag.
+A modulation is `{kind: "constant" | "ramp" | "sine" | "sineStep", ...}`.
+The [sampled replay](tests/link_force.mjs) covers 180 force samples and 1,656 limit samples.
+
+Add the terms to a prismatic joint with `world.addSlideLoad(joint)` and the
+`setSlideForce`, `setSlideLimit` and modulation setters. In Rust, use
+`System::add_slide_load(joint, LinkForce, LinkLimit)`. The load acts at the
+slider marker with equal and opposite forces, as `ChLinkLockPrismatic`
+does with `ForceZ` and `LimitZ`. Hard stops stay with
+`setPrismaticLimits`. The [Rust transient replay](tests/link_force_prismatic.rs)
+covers four scenes with a fixed and a moving guide.
+
+`world.addLinearMotorForce(guide, slider, point, axis, law)` follows
+`ChLinkMotorLinearForce`. `world.addLinearPositionMotor(a, b, point, axis, law)`
+follows `ChLinkMotorLinearPosition` with a free guide. Both need a separate
+prismatic joint for the guide, as the speed-motor fixtures do. The
+position motor tracks `law(t)` metres and fixes the offset into the law.
+The [motor replay](tests/motor_linear.rs) covers four scenes.
+Speed, torque and angle motors already exist as `Drive::rotation`,
+`Drive::linear_tracked` and the archive motors; see the audits.
+
+`world.addBodyMesh(body, vertices, triangles)` follows `ChLoadBodyMesh`.
+`bodyMeshState(id)` returns vertex positions and velocities in world axes.
+`setBodyMeshForces(id, forces, indices)` replaces the force set. The
+[mesh replay](tests/body_mesh_load.rs) covers 24 steps with a changing set.
+These loads use checkpoint section `LL01`.
+
 ### Section loads and display geometry
 
 `createTaperedTimoshenko` accepts a section mass matrix or a mass

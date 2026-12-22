@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+ChLoadBodyMesh(std::shared_ptr<ChBody> body, const ChTriangleMeshConnected& mesh)	32	rust/src/physics.rs System::add_body_mesh	world.addBodyMesh	rust/tests/body_mesh_load.rs — Mesh given as vertices in the body frame and triangle indices.
+~ChLoadBodyMesh()	34	missing	missing	missing — Rust and Wasm own load lifetimes.
+SupportsCheckpoint() const	37	rust/src/loads/link.rs LinkLoad::write	world.checkpoint	rust/tests/body_mesh_load.rs — Restart at steps 3 and 17 inside a force set.
+Clone() const	40	missing	missing	missing — No virtual clone API.
+OutputSimpleMesh(std::vector<ChVector3d>& vert_pos, std::vector<ChVector3d>& vert_vel, std::vector<ChVector3i>& triangles)	48	rust/src/physics.rs System::mesh_state	world.bodyMeshState; world.bodyMeshTriangles	rust/tests/body_mesh_load.rs — 24 steps of vertex positions and velocities. Triangles are read from the load list.
+InputSimpleForces(const std::vector<ChVector3d> vert_forces, const std::vector<int> vert_indices)	56	rust/src/physics.rs System::set_mesh_forces	world.setBodyMeshForces	rust/tests/body_mesh_load.rs — The set replaces the previous one, including an empty set. A length mismatch is rejected; C++ only asserts.
+SetContactMesh(const ChTriangleMeshConnected& mesh)	61	missing	missing	missing — Rust fixes the mesh when the load is created. Add a new load to change it.
+GetContactMesh()	64	rust/src/physics.rs System::link_loads	world.bodyMeshTriangles	rust/tests/body_mesh_load.rs — Read-only view of the stored mesh.
+GetForces()	68	rust/src/physics.rs System::link_loads	missing	rust/tests/body_mesh_load.rs — Stored (vertex, force) pairs. No JavaScript getter.
+LoadGetNumCoordsPosLevel()	72	missing	missing	missing — Solver coordinate bookkeeping of the C++ load interface. Forces enter as body wrenches.
+LoadGetNumCoordsVelLevel()	73	missing	missing	missing — Same.
+LoadGetStateBlock_x(ChState& mD)	74	missing	missing	missing — Same.
+LoadGetStateBlock_w(ChStateDelta& mD)	75	missing	missing	missing — Same.
+LoadStateIncrement(const ChState& x, const ChStateDelta& dw, ChState& x_new)	76	missing	missing	missing — Same.
+LoadGetNumFieldCoords()	79	missing	missing	missing — Same.
+ComputeQ(ChState* state_x, ChStateDelta* state_w)	82	rust/src/loads/link.rs LinkLoad::apply	world.step	rust/tests/body_mesh_load.rs — Force at the vertex with its moment about the body centre.
+ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	88	missing	missing	missing — Constant world forces have no stiffness. IsStiff is false.
+IsStiff()	92	missing	missing	missing — Always false.
+CreateJacobianMatrices()	94	missing	missing	missing — No Jacobian is built.
+LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	95	rust/src/loads/link.rs LinkLoad::apply	world.step	rust/tests/body_mesh_load.rs — Same wrench as the C++ residual.
+LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	96	missing	missing	missing — Empty in C++.
+LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, double c)	97	missing	missing	missing — Empty in C++.
+InjectKRMMatrices(ChSystemDescriptor& descriptor)	98	missing	missing	missing — No stiffness blocks.
+LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	99	missing	missing	missing — No stiffness blocks.
