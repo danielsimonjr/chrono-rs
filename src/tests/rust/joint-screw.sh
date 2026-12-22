@@ -5,7 +5,9 @@
 # Scene 0 starts at rest with a right-handed 0.4 m lead on world Z. Scene 1
 # has a left-handed lead and spins backwards. Scene 2 tilts the axis and
 # spins fast enough to cross both quaternion branches of UpdateState several
-# times. Headerless cpp.csv: scene,step,time,position[3],rotation[wxyz],
+# times. Scene 3 twists the nut 2 mrad about the axis after Initialize, so
+# the coupling row starts with an error of lead * 2e-3 / 2 pi that the
+# solver removes. Headerless cpp.csv: scene,step,time,position[3],rotation[wxyz],
 # velocity[3],angular velocity[3], all in world axes.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -23,7 +25,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 using namespace chrono;
-void run(int scene, const ChQuaterniond& rotation, ChVector3d point, double lead, double spin) {
+void run(int scene, const ChQuaterniond& rotation, ChVector3d point, double lead, double spin, double twist = 0) {
     constexpr double dt = 5e-4;
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration({0, 0, -9.80665});
@@ -47,6 +49,8 @@ void run(int scene, const ChQuaterniond& rotation, ChVector3d point, double lead
     screw->SetThread(lead);
     screw->Initialize(nut, base, ChFramed(point, rotation));
     sys.AddLink(screw);
+    if (twist != 0)
+        nut->SetRot(QuatFromAngleAxis(twist, axis) * rotation);
     for (int step = 1; step <= 1000; ++step) {
         if (!sys.DoStepDynamics(dt)) throw std::runtime_error("integration failed");
         if (step != 1 && step % 20 != 0) continue;
@@ -65,6 +69,7 @@ int main() {
     run(0, QUNIT, VNULL, 0.4, 0);
     run(1, QUNIT, ChVector3d(0.5, -1, 2), -0.4, -3);
     run(2, QuatFromAngleX(CH_PI / 6), ChVector3d(1, 2, 3), 0.25, 20);
+    run(3, QuatFromAngleY(CH_PI / 4), ChVector3d(-1, 0.5, 0), 0.3, 2, 2e-3);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

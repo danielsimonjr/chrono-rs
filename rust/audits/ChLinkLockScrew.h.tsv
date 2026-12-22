@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
-ChLinkLockScrew()	30	rust/src/joints/screw.rs Joint::screw	world.addScrew	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Three scenes, 153 rows, both handednesses and both quaternion branches. No 0.05 m default thread: the lead is a required argument.
+ChLinkLockScrew()	30	rust/src/joints/screw.rs Joint::screw	world.addScrew	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Four scenes, 204 rows, both handednesses, both quaternion branches and a start off the thread. No 0.05 m default thread: the lead is a required argument.
 ChLinkLockScrew(const ChLinkLockScrew& other)	31	rust/src/joints.rs Joint (Copy)	missing	rust/tests/joint_screw.rs — Joint is a plain value. Wasm keeps joints inside the world.
 ~ChLinkLockScrew()	32	missing	missing	missing — The world owns its joints. Not needed in Rust.
 Clone() const	35	rust/src/joints.rs Joint (Copy)	missing	rust/tests/joint_screw.rs — No polymorphic copy. Rust copies the enum value.
-UpdateState()	40	rust/src/joints/screw.rs rows and twist	world.step	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Axial row z = tau * angle with the thread-modulus correction, compared through 1,000 steps per scene.
+UpdateState()	40	rust/src/joints/screw.rs rows and twist	world.step	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Axial row z = tau * angle with the thread-modulus correction, compared through 1,000 steps per scene. Rust uses the exact gradient of the coupling error. C++ takes the angular part from the quaternion row of ChLinkLock (ChLinkLockScrew.cpp:76-77, 104-105), so after a 2 mrad twist (scene 3) the correcting impulse splits 2.4e-6 differently and the results differ by up to 6.35e-7.
 GetTransmissionRatio() const	42	rust/src/joints.rs Joint::Screw { lead } / 2π	missing	rust/tests/joint_screw.rs — The stored value is the lead per turn. JavaScript does not read it back.
 SetTransmissionRatio(double mset)	43	rust/src/joints/screw.rs Joint::screw(lead = 2π mset)	world.addScrew(lead)	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Set at creation. A zero, subnormal or nonfinite lead is rejected.
 GetThread() const	44	rust/src/joints.rs Joint::Screw { lead }	missing	rust/tests/joint_screw.rs — Signed travel in metres per positive turn.
