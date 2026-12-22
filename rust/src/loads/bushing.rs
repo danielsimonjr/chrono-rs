@@ -147,6 +147,74 @@ impl Bushing {
         ))
     }
 
+    /// The matrix `dt R + dt² K` that ChTimestepperEulerImplicitLinearized adds to the mass matrix, with `R = -dQ/dv` and
+    /// `K = -dQ/dx` of the generalized force `Q` on the two bodies, by forward differences of 1e-8 as in
+    /// ChLoadCustomMultiple::ComputeJacobian. The twelve degrees of freedom are, per body, the world velocity and the angular
+    /// velocity in the body frame. A plastic bushing has no such matrix.
+    pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<[[f64; 12]; 12]> {
+        const DELTA: f64 = 1e-8;
+        if self.yield_force.is_some() {
+            return None;
+        }
+        let pair = [bodies.get(self.a)?.clone(), bodies.get(self.b)?.clone()];
+        let local = Self {
+            a: 0,
+            b: 1,
+            ..self.clone()
+        };
+        let generalized = |bodies: &[Body; 2]| -> Option<[f64; 12]> {
+            let mut work = bodies.clone();
+            for body in &mut work {
+                body.clear_loads();
+            }
+            local.apply(&mut work)?;
+            let mut q = [0.; 12];
+            for (k, body) in work.iter().enumerate() {
+                let (force, torque) = body.accumulated_loads();
+                let torque = body.orientation.conjugate().rotate(torque);
+                q[6 * k..6 * k + 6]
+                    .copy_from_slice(&[force.x, force.y, force.z, torque.x, torque.y, torque.z]);
+            }
+            q.iter().all(|v| v.is_finite()).then_some(q)
+        };
+        let base = generalized(&pair)?;
+        let mut columns = [[0.; 12]; 12];
+        for (j, column) in columns.iter_mut().enumerate() {
+            let (k, axis) = (j / 6, j % 6);
+            let unit = [Vec3::X, Vec3::Y, Vec3::Z][axis % 3];
+            for (rate, weight) in [(false, dt * dt), (true, dt)] {
+                let mut work = pair.clone();
+                let body = &mut work[k];
+                match (axis < 3, rate) {
+                    (true, false) => body.position += unit * DELTA,
+                    (false, false) => {
+                        // Chrono's velocity state holds the angular velocity in the body frame, which stays fixed.
+                        let local = body.orientation.conjugate().rotate(body.angular_velocity);
+                        body.orientation = (body.orientation
+                            * crate::math::Quat::from_axis_angle(unit, DELTA))
+                        .normalized();
+                        body.angular_velocity = body.orientation.rotate(local);
+                    }
+                    (true, true) => body.velocity += unit * DELTA,
+                    (false, true) => {
+                        body.angular_velocity += body.orientation.rotate(unit) * DELTA;
+                    }
+                }
+                let moved = generalized(&work)?;
+                for (i, value) in column.iter_mut().enumerate() {
+                    *value -= weight * (moved[i] - base[i]) / DELTA;
+                }
+            }
+        }
+        let mut terms = [[0.; 12]; 12];
+        for (j, column) in columns.iter().enumerate() {
+            for (i, &value) in column.iter().enumerate() {
+                terms[i][j] = value;
+            }
+        }
+        Some(terms)
+    }
+
     /// Return trial plastic deformation for the caller to commit after a successful step.
     pub(crate) fn apply(&self, bodies: &mut [Body]) -> Option<Vec3> {
         let (response, plastic, a, b) = self.trial(bodies)?;

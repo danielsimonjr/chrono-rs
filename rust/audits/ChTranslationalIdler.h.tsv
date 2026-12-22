@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+ChTranslationalIdler()	53	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
+~ChTranslationalIdler()	54	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetTemplateName()	57	missing	missing	missing — No runtime template-name query.
+GetCarrierBody()	60	rust/src/driveline/track/idler.rs CarrierPose::carrier	trackIdler().carrier	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The carrier frame at the carrier centre of mass. No body object.
+GetTensioner()	63	rust/src/driveline/track/idler.rs Idler::tension	trackIdlerTension()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The spring-damper force of the tensioner. The joint and the link are not solved.
+AddVisualizationAssets()	77	missing	missing	missing — Visualization is out of scope.
+RemoveVisualizationAssets()	81	missing	missing	missing — Visualization is out of scope.
+LogConstraintViolations()	84	missing	missing	missing — No constraint report without a solved joint.
+InitializeInertiaProperties()	97	missing	missing	missing — The composite mass of carrier and wheel is not ported.
+UpdateInertiaProperties()	98	missing	missing	missing — The composite inertia of carrier and wheel is not ported.
+GetLocation()	102	rust/src/driveline/track/idler.rs Idler::carrier_pose	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The carrier, wheel, chassis and tensioner points placed in the chassis frame.
+GetCarrierMass()	105	rust/src/driveline/track/idler.rs Idler::carrier_mass	trackIdler().carrierMass	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierInertia()	107	rust/src/driveline/track/idler.rs Idler::carrier_inertia	trackIdler().carrierInertia	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierVisRadius()	109	rust/src/driveline/track/idler.rs Idler::carrier_vis_radius	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description and used for drawing only.
+GetPrismaticPitchAngle()	112	rust/src/driveline/track/idler.rs Idler::pitch_angle	trackIdler().pitchAngle	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Sets the joint axis of the carrier.
+GetTensionerForceCallback()	115	rust/src/driveline/track/idler.rs Idler::tension	trackIdlerTension()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Linear and tabulated spring-damper, against Chrono's LinearSpringDamperForce and NonlinearSpringDamperForce.
+GetTensionerFreeLength()	118	rust/src/driveline/track/idler.rs Tensioner::Spring	trackIdler().tensioner.freeLength	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+PopulateComponentList()	120	missing	missing	missing — No component registry for idler parts.

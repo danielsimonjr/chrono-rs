@@ -5,6 +5,7 @@
 //! once, so symmetric force updates can be performed in a single pass.
 
 mod periodic;
+pub(crate) use periodic::image;
 pub use periodic::PeriodicDomain;
 
 use crate::math::Vec3;

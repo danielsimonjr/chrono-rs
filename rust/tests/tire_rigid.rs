@@ -11,14 +11,19 @@
 //!   (Bullet) reports one witness point of the cylinder, 4e-5 m off the exact
 //!   lowest line, where the Rust cylinder dispatcher reports the exact depth;
 //! - free fall before the first contact: 1e-12;
-//! - rest height of the dropped wheel: 1e-4. The C++ wheel jitters by 1.1e-4 m
-//!   about its rest height; the Rust wheel stays within 2e-5 m of the C++ mean.
+//! - rest height of the dropped wheel, all four variants with the default
+//!   solver: 1e-4. The C++ wheel jitters by 1.1e-4 m
+//!   about its rest height; the Rust wheel stays within 4.4e-5 m (cylinder) and
+//!   1e-6 m (mesh) of the C++ mean.
 //!
-//! Not replayed, with the numbers in the lane report: the number and place of
-//! the contact points (C++ gives one point under the cylinder and 16 points
-//! for the 12-sided prism, Rust two rim points and six points), contacts
-//! within the collision margin, and the dynamic mesh wheel, which the Rust
-//! PSOR solver stops with a constraint failure.
+//! Not replayed here: the number and place of the contact points (C++ gives
+//! one point under the cylinder and 16 points for the 12-sided prism, the
+//! default analytic contact mode of Rust two rim points and six points) and
+//! the contacts within the collision margin. Both follow from the contact
+//! mode: with the scalar mode, a coupled solver, the envelope 0.03 m and the
+//! margin 0.01 m the Rust contacts equal the C++ contacts (cylinder_floor.rs).
+//! The dropped mesh wheel settles at 0.474899 m with the default solver and at
+//! 0.474900 m with the Chrono PSOR solver, where the C++ wheel rests at 0.474900 m.
 use chrono_rs::{
     math::Vec3,
     physics::{Body, Nsc, System},
@@ -135,9 +140,10 @@ fn deepest_penetration_matches_cpp() {
 }
 
 #[test]
-fn dropped_cylinder_wheel_settles_at_the_cpp_rest_height() {
-    for variant in 0..2 {
+fn dropped_wheel_settles_at_the_cpp_rest_height() {
+    for variant in 0..4 {
         let mut world = scene(variant, 0.487, 9.81);
+        let free_fall = if variant < 2 { 50 } else { 35 };
         let mut rest = Vec::new();
         let mut worst_fall = 0_f64;
         let mut worst_rest = 0_f64;
@@ -152,8 +158,9 @@ fn dropped_cylinder_wheel_settles_at_the_cpp_rest_height() {
                 step += 1;
             }
             let z = world.bodies()[1].position.z;
-            if step <= 50 {
-                // Free fall: no contact yet.
+            // Free fall: no contact yet. The mesh rests 7.9 mm higher than the
+            // cylinder and touches the floor 14 steps earlier.
+            if step <= free_fall {
                 worst_fall = worst_fall.max((z - row[3]).abs());
                 assert!((z - row[3]).abs() < 1e-12, "variant {variant} step {step}");
             }

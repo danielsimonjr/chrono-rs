@@ -52,7 +52,7 @@ fn transform(k: &[f64], l: &[f64], n: usize) -> Result<Vec<f64>, LinearError> {
 
 // Cyclic symmetric Jacobi sweeps. Store eigenvectors as rows for contiguous
 // access when rotating a pair or back-substituting an individual mode.
-fn diagonalize(a: &mut [f64], n: usize) -> Result<Vec<f64>, LinearError> {
+pub(crate) fn diagonalize(a: &mut [f64], n: usize) -> Result<Vec<f64>, LinearError> {
     let mut vectors = vec![0.0; a.len()];
     for i in 0..n {
         vectors[i * n + i] = 1.0;

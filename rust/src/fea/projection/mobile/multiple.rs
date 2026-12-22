@@ -4,7 +4,7 @@ use super::{
     RigidContact, RigidMesh, RigidTriangle, StackLaws, SurfaceCompliance, SurfaceMaterial,
     SurfaceProperties, SurfaceResistance, TriangleContact, Vec3, NO_EDGES,
 };
-use crate::geometry;
+use crate::{geometry, rotation_spline::from_rot_vec};
 use std::collections::BTreeSet;
 
 /// Joint projection results in callback order within each family.
@@ -793,7 +793,7 @@ impl Mesh {
         for (i, (body, &driven)) in bodies.iter().zip(kinematic).enumerate() {
             if driven && (body.velocity != Vec3::ZERO || body.angular_velocity != Vec3::ZERO) {
                 let position = body.position + body.velocity * dt;
-                let rotation = body.rotation * super::increment(body.angular_velocity * dt);
+                let rotation = body.rotation * from_rot_vec(body.angular_velocity * dt);
                 if !position.is_finite()
                     || !rotation.is_finite()
                     || (rotation.norm() - 1.).abs() > 1e-10
