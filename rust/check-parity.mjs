@@ -446,6 +446,7 @@ for (const path of [
     "src/chrono_models/robot/viper/Viper.h",
     "src/chrono_models/robot/copters/Copter.h",
     "src/chrono_models/robot/copters/Little_Hexy.h",
+    "src/chrono_parsers/ChParserOpenSim.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
     "src/chrono_irrlicht/ChIrrNodeShape.h",
     "src/chrono_vehicle/ChPowertrainAssembly.h",
