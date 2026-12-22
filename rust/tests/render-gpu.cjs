@@ -23,15 +23,17 @@ function compare(a, b) {
         let difference = 0, contrast = 0;
         for (let c = 0; c < 3; c++) {
             difference = Math.max(difference, Math.abs(at(a, x, y, c) - at(b, x, y, c)));
-            let low = 255, high = 0;
-            for (let v = Math.max(0, y - 1); v <= Math.min(height - 1, y + 1); v++)
-                for (let u = Math.max(0, x - 1); u <= Math.min(width - 1, x + 1); u++) {
-                    low = Math.min(low, at(a, u, v, c), at(b, u, v, c));
-                    high = Math.max(high, at(a, u, v, c), at(b, u, v, c));
-                }
-            contrast = Math.max(contrast, high - low);
+            // The contrast inside one image. A surface with another color in the second image is not an outline.
+            for (const p of [a, b]) {
+                let low = 255, high = 0;
+                for (let v = Math.max(0, y - 1); v <= Math.min(height - 1, y + 1); v++)
+                    for (let u = Math.max(0, x - 1); u <= Math.min(width - 1, x + 1); u++) {
+                        low = Math.min(low, at(p, u, v, c));
+                        high = Math.max(high, at(p, u, v, c));
+                    }
+                contrast = Math.max(contrast, high - low);
+            }
         }
-        // The difference cannot exceed the contrast around it.
         if (contrast > OUTLINE) result.edge += difference > LEVELS;
         else {
             result.largest = Math.max(result.largest, difference);
