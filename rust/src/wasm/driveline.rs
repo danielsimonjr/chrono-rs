@@ -472,6 +472,48 @@ pub extern "C" fn track_pair_init(
 }
 
 #[no_mangle]
+pub extern "C" fn track_pair_suspended_init(
+    left_angle: f64,
+    right_angle: f64,
+    left_speed: f64,
+    right_speed: f64,
+) -> bool {
+    let Some(pair) =
+        track::M113TrackPair::suspended([left_angle, right_angle], [left_speed, right_speed])
+    else {
+        return false;
+    };
+    PAIR.set(Some(pair));
+    true
+}
+
+/// Input is five arm angles and the idler position for each side.
+#[no_mangle]
+pub extern "C" fn track_pair_wheels_init(
+    left_angle: f64,
+    right_angle: f64,
+    left_speed: f64,
+    right_speed: f64,
+) -> bool {
+    let Some(pair) = DATA.with_borrow(|data| {
+        let values: &[f64; 12] = data.as_slice().try_into().ok()?;
+        let mounts = [0, 6].map(|k| track::M113WheelMounts {
+            arm_angles: std::array::from_fn(|j| values[k + j]),
+            idler_position: values[k + 5],
+        });
+        track::M113TrackPair::with_wheels(
+            [left_angle, right_angle],
+            [left_speed, right_speed],
+            mounts,
+        )
+    }) else {
+        return false;
+    };
+    PAIR.set(Some(pair));
+    true
+}
+
+#[no_mangle]
 pub extern "C" fn track_pair_belt_loads(
     side: usize,
     dt: f64,
@@ -543,6 +585,41 @@ pub extern "C" fn track_pair_state() -> usize {
                     data.extend([v.x, v.y, v.z]);
                 }
                 write_track(data, s);
+            }
+            if let Some(wheels) = pair.wheels() {
+                for w in wheels.as_flattened() {
+                    data.extend([
+                        w.mass,
+                        w.inertia,
+                        w.radius,
+                        w.angle,
+                        w.speed,
+                        w.contacts as f64,
+                        w.contact_torque,
+                    ]);
+                    for v in [
+                        w.mount,
+                        w.position,
+                        w.velocity,
+                        w.contact_force,
+                        w.chassis_force,
+                    ] {
+                        data.extend([v.x, v.y, v.z]);
+                    }
+                }
+            }
+            if let Some(carriers) = pair.carriers() {
+                for c in carriers.as_flattened() {
+                    data.extend([c.mass, c.inertia, c.angle, c.speed, c.spring_torque]);
+                    if let Some(axial) = c.axial {
+                        data.extend([axial.length, axial.velocity, axial.force]);
+                    } else {
+                        data.extend([0.; 3]);
+                    }
+                    for v in [c.position, c.velocity, c.chassis_force, c.wheel_force] {
+                        data.extend([v.x, v.y, v.z]);
+                    }
+                }
             }
             data.len()
         })

@@ -40,10 +40,19 @@ fn scene(reverse: bool) -> System {
 
 #[test]
 fn persistent_edge_contacts_with_pair_and_point_vetoes() {
+    replay(include_str!("mesh-filter.csv"), false);
+    replay(include_str!("mesh-callback.csv"), true);
+}
+
+fn replay(rows: &str, edit: bool) {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    };
     let mut peaks = [0_f64; 5];
     let mut totals = [0; 3];
     let mut world = System::default();
-    for (index, line) in include_str!("mesh-filter.csv").lines().enumerate() {
+    for (index, line) in rows.lines().enumerate() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
         assert_eq!(row.len(), 37);
         let reverse = (index / 12) % 2 == 1;
@@ -60,22 +69,45 @@ fn persistent_edge_contacts_with_pair_and_point_vetoes() {
         if index % 12 == 0 {
             world = scene(reverse);
         }
-        let role = |id: usize| if reverse { 2 - id } else { id };
+        let role = move |id: usize| if reverse { 2 - id } else { id };
         let mut broad = 0;
         let mut narrow = 0;
-        world
-            .step_filtered(
-                1. / 2048.,
-                |a, b| {
-                    broad += 1;
-                    mode & 1 == 0 || role(a).max(role(b)) != 2
-                },
-                |hit| {
-                    narrow += 1;
-                    mode & 2 == 0 || hit.contact.point_a.y + hit.contact.point_b.y > 0.
-                },
-            )
-            .unwrap();
+        if edit {
+            let pairs = Arc::new(AtomicUsize::new(0));
+            let points = Arc::new(AtomicUsize::new(0));
+            let counter = pairs.clone();
+            world.register_broadphase_callback(Some(Arc::new(move |a, b| {
+                counter.fetch_add(1, Relaxed);
+                mode & 1 == 0 || role(a).max(role(b)) != 2
+            })));
+            let counter = points.clone();
+            world.register_narrowphase_callback(Some(Arc::new(move |_, _, c| {
+                counter.fetch_add(1, Relaxed);
+                let upper = c.point_a.y + c.point_b.y > 0.;
+                let shift = if upper { 0.03125 } else { -0.0625 };
+                c.point_a.x += shift;
+                c.point_b.x += shift;
+                c.depth = -1. / 1048576.;
+                mode & 2 == 0 || upper
+            })));
+            world.step(1. / 2048.).unwrap();
+            broad = pairs.load(Relaxed);
+            narrow = points.load(Relaxed);
+        } else {
+            world
+                .step_filtered(
+                    1. / 2048.,
+                    |a, b| {
+                        broad += 1;
+                        mode & 1 == 0 || role(a).max(role(b)) != 2
+                    },
+                    |hit| {
+                        narrow += 1;
+                        mode & 2 == 0 || hit.contact.point_a.y + hit.contact.point_b.y > 0.
+                    },
+                )
+                .unwrap();
+        }
         for (k, count) in [broad, narrow, world.contact_reports().len()]
             .into_iter()
             .enumerate()
@@ -127,4 +159,41 @@ fn veto_changes_only_the_solver_and_reports() {
         .is_err());
     assert_eq!(world.time(), t);
     assert_eq!(world.contact_reports().len(), 4);
+}
+
+#[test]
+fn callback_lifetime_and_invalid_geometry() {
+    use std::sync::Arc;
+    let mut world = scene(false);
+    let dt = 1. / 2048.;
+    world.register_broadphase_callback(Some(Arc::new(|_, _| false)));
+    assert!(world.broadphase_callback().is_some());
+    for _ in 0..2 {
+        world.step(dt).unwrap();
+        assert!(world.contact_reports().is_empty());
+    }
+    world.register_broadphase_callback(None);
+    assert!(world.broadphase_callback().is_none());
+    world.step(dt).unwrap();
+    let before = world.contact_reports().to_vec();
+    assert_eq!(before.len(), 4);
+    let t = world.time();
+    for kind in 0..4 {
+        world.register_narrowphase_callback(Some(Arc::new(move |_, _, c| {
+            match kind {
+                0 => c.normal = Vec3::ZERO,
+                1 => c.depth = f64::NAN,
+                2 => c.effective_radius = -1.,
+                _ => c.point_b.x = f64::INFINITY,
+            }
+            true
+        })));
+        assert!(world.narrowphase_callback().is_some());
+        assert!(world.step(dt).is_err());
+        assert_eq!(world.time(), t);
+        assert_eq!(world.contact_reports(), before);
+    }
+    world.register_narrowphase_callback(None);
+    assert!(world.narrowphase_callback().is_none());
+    world.step(dt).unwrap();
 }

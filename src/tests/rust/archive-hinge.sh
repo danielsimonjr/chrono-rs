@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref|--marker] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
+# bash archive-hinge.sh [--tilted|--loads|--spring|--torque|--tsda|--smc|--auxref|--marker|--revolute|--lock] BUILD OUT [REWRITTEN_CHECKPOINT_DIR]
 # Passive XYZ + RX + RY ChLinkMateGeneric with both link orientations.
 # 0 pendulum, 1 driven carrier, 2 driven carrier with passive link added first.
 # --tilted uses a common oblique marker axis, unequal principal inertias and
@@ -10,6 +10,10 @@
 # deformation, relative speed and torque on the second body.
 # --tsda adds an off-center nonstiff ChLinkTSDA to --spring, appending
 # length, deformation, length rate, signed force and both world endpoints.
+# --lock substitutes ChLinkLockRevolute on its own pair of attached
+# markers. Append local and absolute frame motion as in --marker.
+# --revolute uses the direct ChLinkRevolute constraint in --tsda.
+# Rebind each restored joint to the decoded bodies before stepping (see load).
 # --marker extends --tsda with three body markers. Each adds a local
 # and absolute frame in body/marker order with the same fields as --auxref.
 # --auxref replaces both reported bodies with ChBodyAuxRef in --tsda,
@@ -27,7 +31,7 @@
 # driver torque (zero in case 0), GetReaction2 force and torque in marker 2.
 set -euo pipefail
 mode=hinge
-if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref || ${1:-} == --marker ]]; then
+if [[ ${1:-} == --tilted || ${1:-} == --loads || ${1:-} == --spring || ${1:-} == --torque || ${1:-} == --tsda || ${1:-} == --smc || ${1:-} == --auxref || ${1:-} == --marker || ${1:-} == --revolute || ${1:-} == --lock ]]; then
     mode=${1#--}
     shift
 fi
@@ -53,6 +57,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChLinkMotorRotationTorque.h"
 #include "chrono/serialization/ChArchiveJSON.h"
 #include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkRevolute.h"
+#include "chrono/physics/ChLinkLock.h"
 #include "chrono/functions/ChFunctionRamp.h"
 #include "chrono/physics/ChBody.h"
 #include "chrono/physics/ChBodyAuxRef.h"
@@ -77,6 +83,20 @@ void load(System& sys, const std::string& path) {
     if (!file) throw std::runtime_error("missing input " + path);
     ChArchiveInJSON archive(file);
     archive >> CHNVP(sys);
+    // ChLinkRevolute::ArchiveIn reads the local frames and body pointers,
+    // but does not bind the constraint variables or set the three skew
+    // matrices. Rebuild these runtime caches from the serialized data.
+    auto body = [&](ChBodyFrame* owner) {
+        for (auto& b : sys.GetBodies())
+            if (b.get() == owner) return b;
+        throw std::runtime_error("unknown hinge endpoint");
+    };
+    for (auto& link : sys.GetLinks()) {
+        if (auto r = std::dynamic_pointer_cast<ChLinkRevolute>(link)) {
+            r->Initialize(body(r->GetBody1()), body(r->GetBody2()), true,
+                          r->GetFrame1Rel(), r->GetFrame2Rel());
+        }
+    }
 }
 
 template<class System>
@@ -94,13 +114,15 @@ template<class System>
 void replay(int id, const std::string& path, const std::string& save_at, bool restart, bool rewritten, bool tilted) {
     System sys;
     load(sys, path);
-    std::shared_ptr<ChLinkMateGeneric> hinge;
+    std::shared_ptr<ChLink> hinge;
     std::shared_ptr<ChLinkMotorRotationSpeed> motor;
     std::shared_ptr<ChLinkRSDA> spring;
     std::shared_ptr<ChLinkTSDA> tsda;
     for (const auto& link : sys.GetLinks()) {
         if (auto m = std::dynamic_pointer_cast<ChLinkMotorRotationSpeed>(link)) motor = m;
         else if (auto h = std::dynamic_pointer_cast<ChLinkMateGeneric>(link)) hinge = h;
+        else if (auto r = std::dynamic_pointer_cast<ChLinkRevolute>(link)) hinge = r;
+        else if (auto r = std::dynamic_pointer_cast<ChLinkLockRevolute>(link)) hinge = r;
         else if (auto r = std::dynamic_pointer_cast<ChLinkRSDA>(link)) spring = r;
         else if (auto t = std::dynamic_pointer_cast<ChLinkTSDA>(link)) tsda = t;
     }
@@ -283,7 +305,7 @@ void generate(int argc, char** argv) {
             const auto orientation = id == 2 ? QuatFromAngleX(.25) : QuatFromAngleY(.125);
             turning->ImposeRelativeTransform(ChFramed({-.25,.375,.125}, orientation));
         }
-        const bool axial = mode == "marker" || mode == "tsda" || mode == "smc" || mode == "auxref";
+        const bool axial = mode == "lock" || mode == "revolute" || mode == "marker" || mode == "tsda" || mode == "smc" || mode == "auxref";
         const bool rotational = axial || mode == "spring" || mode == "torque";
         if (mode == "loads" || rotational) {
             auto load = std::make_shared<ChForce>();
@@ -305,15 +327,23 @@ void generate(int argc, char** argv) {
                 torque->SetForceMagnitude(-.75);
             }
         }
-        std::shared_ptr<ChLinkMateGeneric> hinge;
+        std::shared_ptr<ChLink> hinge;
+        auto attach = [&](auto joint) {
+            joint->Initialize(id == 2 ? carrier : bob, id == 2 ? bob : carrier,
+                              ChFrame<>(ChVector3d(pivot,0.,0.), axes));
+            hinge = joint;
+        };
         if (mode == "torque") {
             auto torque = std::make_shared<ChLinkMotorRotationTorque>();
             torque->SetTorqueFunction(std::make_shared<ChFunctionRamp>(1.5, -64.));
-            hinge = torque;
+            attach(torque);
+        } else if (mode == "revolute") {
+            attach(std::make_shared<ChLinkRevolute>());
+        } else if (mode == "lock") {
+            attach(std::make_shared<ChLinkLockRevolute>());
         } else {
-            hinge = std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false);
+            attach(std::make_shared<ChLinkMateGeneric>(true,true,true,true,true,false));
         }
-        hinge->Initialize(id == 2 ? carrier : bob, id == 2 ? bob : carrier, ChFrame<>(ChVector3d(pivot,0.,0.), axes));
         std::shared_ptr<ChLinkRSDA> spring;
         if (rotational) {
             spring = std::make_shared<ChLinkRSDA>();

@@ -1,6 +1,7 @@
 ChAssembly,0,1,1,0,0,1,0,1,1,1,1
 ChBody,0,1,1,0,0,1,0,1,1,1,1
 ChBodyAuxRef,0,1,1,0,0,1,0,1,1,1,1
+ChConstraintTwoBodies,0,1,1,0,0,1,0,1,0,0,0
 ChForce,0,1,1,0,0,1,0,1,1,1,1
 ChFunctionConst,0,1,1,0,0,1,0,1,0,0,0
 ChFunctionConstAcc,0,1,1,0,0,1,0,1,0,0,0
@@ -15,12 +16,17 @@ ChFunctionRamp,0,1,1,0,0,1,0,1,0,0,0
 ChFunctionRotationAxis,0,1,1,0,0,1,0,1,0,0,0
 ChFunctionSequence,0,1,1,0,0,1,0,1,0,0,0
 ChFunctionSine,0,1,1,0,0,1,0,1,0,0,0
+ChLinkLock,0,1,1,0,0,1,0,1,1,1,1
+ChLinkLockRevolute,0,1,1,0,0,1,0,1,1,1,1
+ChLinkMask,0,1,1,0,0,1,0,1,0,0,0
+ChLinkMaskLF,0,1,1,0,0,1,0,1,0,0,0
 ChLinkMate,0,1,0,1,0,1,0,1,1,1,1
 ChLinkMateGeneric,0,1,1,0,0,1,0,1,1,1,1
 ChLinkMotorRotationAngle,0,1,1,0,0,1,0,1,1,1,1
 ChLinkMotorRotationSpeed,0,1,1,0,0,1,0,1,1,1,1
 ChLinkMotorRotationTorque,0,1,1,0,0,1,0,1,1,1,1
 ChLinkRSDA,0,1,1,0,0,1,0,1,1,1,1
+ChLinkRevolute,0,1,1,0,0,1,0,1,1,1,1
 ChLinkTSDA,0,1,1,0,0,1,0,1,1,1,1
 ChMarker,0,1,1,0,0,1,0,1,1,1,1
 ChPhysicsItem,0,1,1,0,0,1,0,1,1,1,1

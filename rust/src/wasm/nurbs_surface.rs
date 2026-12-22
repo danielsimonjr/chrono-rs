@@ -1,4 +1,4 @@
-//! One immutable U-major NURBS patch per Wasm instance.
+//! One editable U-major NURBS patch per Wasm instance.
 use super::geometry::DATA;
 use crate::{math::Vec3, nurbs_surface::NurbsSurface};
 use std::cell::RefCell;
@@ -158,6 +158,49 @@ pub extern "C" fn nurbs_surface_mesh(levels: usize, reverse: bool) -> usize {
     super::geometry::surface_data_with_normals(&patch.mesh, &patch.normals);
     DATA.with_borrow_mut(|data| {
         data.extend(patch.uv.into_iter().flatten());
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_control(
+    i: usize,
+    j: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    replace_weight: bool,
+    weight: f64,
+) -> bool {
+    PATCH.with_borrow_mut(|patch| {
+        patch.as_mut().is_some_and(|p| {
+            p.set_control(i, j, Vec3::new(x, y, z), replace_weight.then_some(weight))
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_irrlicht(
+    u: usize,
+    v: usize,
+    wire: bool,
+    r: f32,
+    g: f32,
+    b: f32,
+) -> usize {
+    let color = crate::color::Color::new(r, g, b);
+    let Some(view) =
+        PATCH.with_borrow(|patch| patch.as_ref()?.irrlicht_surface([u, v], wire, color))
+    else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([view.positions.len() as f64, f64::from(view.argb)]);
+        data.extend(view.bounds.into_iter().flatten().map(f64::from));
+        data.extend(view.positions.into_iter().flatten().map(f64::from));
+        data.extend(view.normals.into_iter().flatten().map(f64::from));
+        data.extend(view.indices.into_iter().map(f64::from));
         data.len()
     })
 }

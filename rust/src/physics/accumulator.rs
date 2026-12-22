@@ -79,6 +79,20 @@ impl Body {
         self.add_wrench(index, force, q.conjugate().rotate(arm.cross(force)))
     }
 
+    /// Apply a body-local force at a body-local point using the stored
+    /// ChFrame rotation matrix. This keeps the original scatter quaternion
+    /// for assemblies sensitive to load rounding, e.g. hydraulic Jacobians.
+    pub fn accumulate_frame_force(&mut self, index: usize, force: Vec3, point: Vec3) -> bool {
+        if !self.orientation.norm().is_normal() {
+            return false;
+        }
+        let rotation = crate::joints::contact::rotation(self);
+        let basis = crate::mbd_matrix::Matrix(crate::rotation::raw_quat_matrix(rotation));
+        let force = basis * force;
+        let moment = (basis * point).cross(force);
+        self.add_wrench(index, force, basis.transpose() * moment)
+    }
+
     /// Add a pure torque in body axes if local is true, world axes otherwise.
     pub fn accumulate_torque(&mut self, index: usize, torque: Vec3, local: bool) -> bool {
         let torque = if local {

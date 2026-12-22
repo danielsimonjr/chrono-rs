@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# bash hydraulic-crane.sh BUILD OUT [--linearized|--descriptor]
+# bash hydraulic-crane.sh BUILD OUT [--linearized|--descriptor|--markers]
 # Hydraulic crane geometry and actuator from demo_MBS_hydraulic_crane.cpp.
 # Apply a shorter reversal program, then repeat with a transverse payload force.
 set -euo pipefail
-[[ $# == 2 || ($# == 3 && ($3 == --linearized || $3 == --descriptor)) ]] || exit 2
+[[ $# == 2 || ($# == 3 && ($3 == --linearized || $3 == --descriptor || $3 == --markers)) ]] || exit 2
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
@@ -51,7 +51,7 @@ void dump(ChSolverSparseQR& solver, int scene, int step) {
                   << solver.x()(i) << ',' << qr.colsPermutation().indices()(i) << '\n';
 }
 
-void run(int scene, bool linearized, bool descriptor) {
+void run(int scene, bool linearized, bool descriptor, bool markers = false) {
     constexpr double dt = 5e-4;
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration({0,0,-9.8});
@@ -81,7 +81,10 @@ void run(int scene, bool linearized, bool descriptor) {
     if (scene != 4)
         sys.AddLink(pin);
     auto sphere = std::make_shared<ChLinkLockSpherical>();
-    sphere->Initialize(boom,ball,ChFrame<>(2*center,QUNIT));
+    // Rotating the marker basis by 45 degrees makes
+    // the per-axis correction clamp act on both horizontal components.
+    const auto axes = markers ? QuatFromAngleZ(CH_PI / 4) : QUNIT;
+    sphere->Initialize(boom,ball,ChFrame<>(2*center,axes));
     if (scene == 3)
         ball->SetFixed(true);
     else
@@ -105,7 +108,7 @@ void run(int scene, bool linearized, bool descriptor) {
         ball->SetPos(ball->GetPos() + ChVector3d(0,.0001,0));
     }
     auto slot = ball->AddAccumulator();
-    for (int step=1;step<=40;++step) {
+    for (int step=1;step<=(markers ? 8 : 40);++step) {
         const double command = scene == 2 ? 0 : step<=16 ? .6 : step<=36 ? -1 : 0;
         input->SetConstant(command);
         const double side = (scene == 1 || scene == 2) ? (step<=20 ? 128. : -96.) : 0;
@@ -150,6 +153,10 @@ void run(int scene, bool linearized, bool descriptor) {
 int main(int argc, char** argv) {
     std::cout << std::setprecision(17);
     const bool descriptor = argc > 1 && std::string(argv[1]) == "--descriptor";
+    if (argc > 1 && std::string(argv[1]) == "--markers") {
+        run(2, true, false, true);
+        return 0;
+    }
     // Full pin/spherical crane, pin alone, spherical alone.
     const int scenes = descriptor ? 5 : argc > 1 ? 3 : 2;
     for (int i=0; i<scenes; ++i)

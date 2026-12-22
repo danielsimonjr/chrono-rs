@@ -3,6 +3,8 @@
 
 use crate::{bspline::Basis, math::Vec3, nurbs::Nurbs};
 
+mod display;
+pub use display::DisplaySurface;
 mod trim;
 pub use trim::SurfaceMesh;
 

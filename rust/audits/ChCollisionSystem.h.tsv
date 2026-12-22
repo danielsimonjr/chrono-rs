@@ -23,16 +23,16 @@ ResetTimers()	103	missing	missing	missing — No equivalent collision engine que
 SetNumThreads(nthreads)	107	missing	missing	missing — No equivalent collision engine query or hook.
 ReportContacts(container)	114	rust/src/physics.rs System::contact_reports	contactReports	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Last completed step, read-only.
 ReportProximities(container)	121	rust/src/physics/proximity.rs System::update_proximities	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Explicit reporting tree sampled at current poses.
-class ChApi BroadphaseCallback	125	rust/src/physics.rs System::step_filtered	stepFiltered	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — First witness for each distinct contacting body pair, no empty manifolds.
-~BroadphaseCallback()	127	missing	missing	missing — Per-step closures have no persistent registration or polymorphic lifetime.
-OnBroadphase(modelA, modelB)	132	rust/src/physics.rs System::step_filtered	stepFiltered	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — First witness for each distinct contacting body pair, no empty manifolds.
-RegisterBroadphaseCallback(callback)	138	missing	missing	missing — Per-step closures have no persistent registration or polymorphic lifetime.
-GetBroadphaseCallback()	141	missing	missing	missing — Per-step closures have no persistent registration or polymorphic lifetime.
-class ChApi NarrowphaseCallback	145	rust/src/physics.rs System::step_filtered	stepFiltered	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Per-witness veto on accepted pairs, no in-place geometry changes.
-~NarrowphaseCallback()	147	missing	missing	missing — Per-step closures have no persistent registration or polymorphic lifetime.
-OnNarrowphase(cinfo)	151	rust/src/physics.rs System::step_filtered	stepFiltered	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Per-witness veto on accepted pairs, no in-place geometry changes.
-RegisterNarrowphaseCallback(callback)	155	missing	missing	missing — Per-step closures have no persistent registration or polymorphic lifetime.
-GetNarrowphaseCallback()	158	missing	missing	missing — Per-step closures have no persistent registration or polymorphic lifetime.
+class ChApi BroadphaseCallback	125	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — First witness for each distinct contacting pair, no empty manifolds.
+~BroadphaseCallback()	127	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Release when replaced or unregistered. Native clones share callbacks.
+OnBroadphase(modelA, modelB)	132	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — First witness for each distinct contacting pair, no empty manifolds.
+RegisterBroadphaseCallback(callback)	138	rust/src/physics/callbacks.rs System::register_broadphase_callback	registerBroadphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — First witness for each distinct contacting pair, no empty manifolds.
+GetBroadphaseCallback()	141	rust/src/physics/callbacks.rs System::broadphase_callback	getBroadphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — First witness for each distinct contacting pair, no empty manifolds.
+class ChApi NarrowphaseCallback	145	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
+~NarrowphaseCallback()	147	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Release when replaced or unregistered. Native clones share callbacks.
+OnNarrowphase(cinfo)	151	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
+RegisterNarrowphaseCallback(callback)	155	rust/src/physics/callbacks.rs System::register_narrowphase_callback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
+GetNarrowphaseCallback()	158	rust/src/physics/callbacks.rs System::narrowphase_callback	getNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
 struct ChRayhitResult	161	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — Rigid shapes only. Equal distances retain the first body in insertion order.
 hit	162	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — None or null on a miss.
 abs_hitPoint	163	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — World witness after subtracting the envelope.

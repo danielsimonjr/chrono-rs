@@ -256,3 +256,71 @@ pub extern "C" fn hydraulic_step_linearized(dt: f64) -> bool {
 pub extern "C" fn hydraulic_step_sparse_qr(dt: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.step_sparse_qr_hydraulics(dt).is_ok())
 }
+
+fn marker_pose(values: &[f64]) -> crate::math::Frame {
+    crate::math::Frame {
+        position: Vec3::new(values[0], values[1], values[2]),
+        rotation: crate::math::Quat::new(values[3], values[4], values[5], values[6]),
+    }
+}
+
+/// Convert one XYZ+WXYZ world frame per joint into two local frames,
+/// followed by one reference length per actuator.
+#[no_mangle]
+pub extern "C" fn hydraulic_markers() -> usize {
+    WORLD.with_borrow(|world| {
+        DATA.with_borrow_mut(|data| {
+            if world.joints.len() > 16
+                || world.hydraulics.len() > 42
+                || world.hydraulics.is_empty()
+                || data.len() != 7 * world.joints.len()
+            {
+                return 0;
+            }
+            let frames = data
+                .as_chunks::<7>()
+                .0
+                .iter()
+                .map(|r| marker_pose(r))
+                .collect::<Vec<_>>();
+            let Ok(markers) = world.hydraulic_markers(&frames) else {
+                return 0;
+            };
+            data.clear();
+            for frame in markers.joints.into_iter().flatten() {
+                let p = frame.position;
+                let q = frame.rotation;
+                data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            }
+            data.extend(markers.lengths);
+            data.len()
+        })
+    })
+}
+
+/// Reuse the marker geometry returned by hydraulic_markers.
+#[no_mangle]
+pub extern "C" fn hydraulic_step_markers(dt: f64, joint_count: usize) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        DATA.with_borrow(|data| {
+            if world.joints.len() > 16
+                || world.hydraulics.len() > 42
+                || joint_count != world.joints.len()
+                || data.len() != 14 * world.joints.len() + world.hydraulics.len()
+            {
+                return false;
+            }
+            let (pairs, lengths) = data.split_at(14 * world.joints.len());
+            let markers = crate::physics::HydraulicMarkers {
+                joints: pairs
+                    .as_chunks::<14>()
+                    .0
+                    .iter()
+                    .map(|r| [marker_pose(&r[..7]), marker_pose(&r[7..])])
+                    .collect(),
+                lengths: lengths.to_vec(),
+            };
+            world.step_marker_hydraulics(dt, &markers).is_ok()
+        })
+    })
+}

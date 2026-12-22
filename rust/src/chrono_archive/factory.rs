@@ -52,7 +52,11 @@ impl ArchiveClass {
     pub(super) fn writes_version(&self) -> bool {
         !matches!(
             self.name,
-            "ChFunctionCycloidal" | "ChSolverAPGD" | "ChSolverPJacobi" | "ChSolverPSOR"
+            "ChFunctionCycloidal"
+                | "ChLinkLockRevolute"
+                | "ChSolverAPGD"
+                | "ChSolverPJacobi"
+                | "ChSolverPSOR"
         )
     }
 }
@@ -62,6 +66,7 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::tagged("ChAssembly"),
     ArchiveClass::tagged("ChBody"),
     ArchiveClass::tagged("ChBodyAuxRef"),
+    ArchiveClass::new("ChConstraintTwoBodies"),
     ArchiveClass::tagged("ChForce"),
     ArchiveClass::new("ChFunctionConst"),
     ArchiveClass::new("ChFunctionConstAcc"),
@@ -76,6 +81,10 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::new("ChFunctionRotationAxis"),
     ArchiveClass::new("ChFunctionSequence"),
     ArchiveClass::new("ChFunctionSine"),
+    ArchiveClass::tagged("ChLinkLock"),
+    ArchiveClass::tagged("ChLinkLockRevolute"),
+    ArchiveClass::new("ChLinkMask"),
+    ArchiveClass::new("ChLinkMaskLF"),
     ArchiveClass {
         is_abstract: true,
         default_constructible: false,
@@ -86,6 +95,7 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::tagged("ChLinkMotorRotationSpeed"),
     ArchiveClass::tagged("ChLinkMotorRotationTorque"),
     ArchiveClass::tagged("ChLinkRSDA"),
+    ArchiveClass::tagged("ChLinkRevolute"),
     ArchiveClass::tagged("ChLinkTSDA"),
     ArchiveClass::tagged("ChMarker"),
     ArchiveClass::tagged("ChPhysicsItem"),

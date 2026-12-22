@@ -140,11 +140,13 @@ const linearCsv = await readFile(new URL("hydraulic-crane-linearized.csv", impor
 const linearRows = linearCsv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(linearRows.length, 120);
 
-function linearizedStep(world, row, replay, solver) {
+function linearizedStep(world, row, replay, solver, markers) {
+    const step = size => markers ? world.stepMarkerHydraulics(size, markers) : world.stepLinearizedHydraulics(size, solver);
     const localSide = [0, row[3], 0];
     world.setHydraulicCommand(0, row[2]);
     world.emptyAccumulator(2, 0);
-    world.accumulateForce(2, 0, localSide, zero, true);
+    if (markers) world.accumulateFrameForce(2, 0, localSide, zero);
+    else world.accumulateForce(2, 0, localSide, zero, true);
     const side = world.directionToWorld(2, localSide);
     const line = world.state(1).position;
     line[0] -= Math.sqrt(3) / 2;
@@ -154,15 +156,15 @@ function linearizedStep(world, row, replay, solver) {
     // Restore the pending command at the valve reversal and retry after
     // an overflowing solve. Reactions survive failure but not a restore.
     const before = replay ? world.checkpoint() : null;
-    world.stepLinearizedHydraulics(dt, solver);
+    step(dt);
     if (replay) {
         const after = world.checkpoint(), values = measure(world);
-        assert.throws(() => world.stepLinearizedHydraulics(Number.MAX_VALUE, solver), RangeError);
+        assert.throws(() => step(Number.MAX_VALUE), RangeError);
         assert.deepEqual(world.checkpoint(), after);
         assert.deepEqual(measure(world), values);
         world.restore(before);
         assert.throws(() => world.hydraulicJointReaction(1), RangeError);
-        world.stepLinearizedHydraulics(dt, solver);
+        step(dt);
         assert.deepEqual(world.checkpoint(), after);
         assert.deepEqual(measure(world), values);
     }
@@ -176,7 +178,12 @@ function linearizedStep(world, row, replay, solver) {
     });
 }
 
-function linearBound(i, coupled, ordered) {
+function linearBound(i, coupled, ordered, markers) {
+    if (markers) {
+        if (i <= 7) return 0; // Autonomous spool and pressure samples.
+        if (i <= 9 || i >= 11 && i <= 23 || i >= 30 && i <= 42) return 2e-14;
+        return 1e-10;
+    }
     // QR ordering and marker geometry affect the 1e-8 finite differences on an open
     // valve. The closed-valve and pressure-supplied checks remain tight.
     if (i === 5) return coupled ? 5e-9 : 1e-14;
@@ -188,9 +195,15 @@ function linearBound(i, coupled, ordered) {
     return coupled ? .015 : 2e-6;
 }
 
-async function replayLinear(solver, scatter) {
+const markerFrames = [
+    { rotation: [Math.cos(Math.PI / 4), Math.sin(Math.PI / 4), 0, 0] },
+    { position: tip },
+];
+
+async function replayLinear(solver, scatter, framed = false) {
     for (const scene of [0, 1, 2]) {
         const world = await crane();
+        const markers = framed ? world.hydraulicMarkers(markerFrames) : null;
         if (scene === 2) {
             world.setReferenceToWorld(2, { position: [tip[0], .0001, tip[2] - .3] });
             world.setMaxPenetrationRecoverySpeed(.125);
@@ -200,7 +213,7 @@ async function replayLinear(solver, scatter) {
             assert.equal(row.length, 61);
             assert.deepEqual(row.slice(0, 2), [scene, step]);
             assert.equal(row[4], 1);
-            linearizedStep(world, row, !scatter && step === 17, solver);
+            linearizedStep(world, row, !scatter && step === 17, solver, markers);
             if (solver === "sparse-qr" && step === 1) assert.ok(world.hydraulicState(0).spool === row[5]);
             if (scene === 2 && step === 1) {
                 const ball = world.state(2);
@@ -216,7 +229,7 @@ async function replayLinear(solver, scatter) {
             const coupled = !scatter && scene !== 2 && step > 1;
             measure(world).forEach((v, i) => {
                 const col = i + 5;
-                assert.ok(Math.abs(v - row[col]) <= linearBound(col, coupled, solver === "sparse-qr"),
+                assert.ok(Math.abs(v - row[col]) <= linearBound(col, coupled, solver === "sparse-qr", markers),
                     `scatter=${scatter} scene=${scene} step ${step} field ${col}: ${v} vs ${row[col]}`);
             });
         }
@@ -248,5 +261,68 @@ for (const pin of [false, true]) {
         const { velocity: [x, y, z], angularVelocity: [wx, wy, wz] } = world.state(1);
         const d = pin ? 0 : .001;
         assert.ok(Math.hypot(x + d * (wy + wz), y - d * wx + speed, z - d * wx - speed) < 1e-12);
+    }
+}
+
+await replayLinear("sparse-qr", false, true);
+
+{
+    const world = await crane();
+    const before = world.checkpoint();
+    const valid = world.hydraulicMarkers(markerFrames);
+    assert.equal(valid.joints.length, 2);
+    assert.equal(valid.lengths.length, 1);
+    assert.equal(valid.lengths[0], Math.sqrt((tip[0] / 2 - Math.sqrt(3) / 2) ** 2 + (tip[2] / 2) ** 2));
+    for (const bad of [null, [], [{}], [{}, {}], [{ rotation: [2, 0, 0, 0] }, markerFrames[1]],
+        [markerFrames[0], { position: tip, axis: zero }], [markerFrames[0], { position: [0, 0, NaN] }]]) {
+        assert.throws(() => world.hydraulicMarkers(bad), RangeError);
+    }
+    for (const change of [
+        m => m.joints.pop(),
+        m => m.joints[0].pop(),
+        m => m.joints[1][0].position[1] = .1,
+        m => m.joints[1][0].rotation[0] = NaN,
+        m => m.joints[0][0].rotation = [1, 0, 0, 0],
+        m => m.lengths[0] = 1,
+        m => m.lengths.pop(),
+    ]) {
+        const bad = structuredClone(valid);
+        change(bad);
+        assert.throws(() => world.stepMarkerHydraulics(dt, bad), RangeError);
+    }
+    assert.throws(() => world.stepMarkerHydraulics(0, valid), RangeError);
+    assert.deepEqual(world.checkpoint(), before);
+    const slot = world.addAccumulator(1);
+    world.accumulateFrameForce(1, slot, [0, 1, 0], [1, 0, 0]);
+    const saved = world.accumulator(1, slot);
+    assert.ok(Math.abs(saved.force[1] - 1) < 1e-14 && Math.abs(saved.torque[2] - 1) < 1e-14);
+    assert.throws(() => world.accumulateFrameForce(1, slot, zero, [0, 0, NaN]), RangeError);
+    assert.deepEqual(world.accumulator(1, slot), saved);
+    world.stepMarkerHydraulics(dt, valid);
+}
+
+// With a 45-degree marker rotation two recovery rows saturate at 0.125 m/s.
+{
+    const world = await crane();
+    const markers = world.hydraulicMarkers([markerFrames[0],
+        { position: tip, rotation: [Math.cos(Math.PI / 8), 0, 0, Math.sin(Math.PI / 8)] }]);
+    world.setReferenceToWorld(2, { position: [tip[0], .0001, tip[2] - .3] });
+    world.setMaxPenetrationRecoverySpeed(.125);
+    const text = await readFile(new URL("hydraulic-crane-markers.csv", import.meta.url), "utf8");
+    const rows = text.trim().split("\n").map(line => line.split(",").map(Number));
+    assert.equal(rows.length, 8);
+    for (const [index, row] of rows.entries()) {
+        assert.equal(row.length, 61);
+        assert.deepEqual(row.slice(0, 2), [2, index + 1]);
+        linearizedStep(world, row, index === 1, "sparse-qr", markers);
+        measure(world).forEach((v, i) => {
+            assert.ok(Math.abs(v - row[i + 5]) <= linearBound(i + 5, false, true, markers),
+                `tilted step ${index + 1} field ${i + 5}: ${v} vs ${row[i + 5]}`);
+        });
+        if (!index) {
+            const b = world.state(2);
+            const speed = b.velocity[1] - .3 * b.angularVelocity[0];
+            assert.ok(Math.abs(speed + .125 * Math.SQRT2) < 1e-9);
+        }
     }
 }

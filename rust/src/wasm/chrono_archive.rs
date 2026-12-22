@@ -200,6 +200,24 @@ pub extern "C" fn chrono_archive_hinges() -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn chrono_archive_hinge_markers(i: usize) -> usize {
+    LOADED
+        .with_borrow(|slot| {
+            let archive = &slot.as_ref()?.archive;
+            if i >= archive.hinge_count() {
+                return None;
+            }
+            let ids = archive.hinge_marker_ids(i).unwrap_or([0, 0]);
+            DATA.with_borrow_mut(|data| {
+                data.clear();
+                data.extend(ids.map(f64::from));
+                Some(data.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+#[no_mangle]
 pub extern "C" fn chrono_archive_springs() -> usize {
     attachments(SystemArchive::spring_count, SystemArchive::spring_ids)
 }

@@ -2082,6 +2082,23 @@ The edit algorithms are Rust extensions.
 - `createEmitter` accepts a moving box `collector` and reports the reaction
   and family counts. Dense packing with persistent contact is unverified.
 
+### Registering collision callbacks
+
+Use `world.registerBroadphaseCallback((a, b) => boolean)` and
+`world.registerNarrowphaseCallback(hit => boolean)` with `world.step(dt)`.
+The getters `getBroadphaseCallback()` and `getNarrowphaseCallback()`
+return the installed functions. Pass `null` to unregister. In Rust use
+`register_broadphase_callback` and `register_narrowphase_callback`
+with shared closures. Native clones share these closures. Reset and
+checkpoint restore clear registrations. A per-step filter takes their
+place for a single call.
+
+The registered narrowphase callback may edit `pointA`, `pointB`,
+`depth`, `normal` and `effectiveRadius` before returning true.
+Negative depth means penetration. A non-unit normal or a negative
+radius invalidates the step. Body IDs cannot be reassigned.
+The [mesh callback tests](tests/mesh_filter.mjs) show both APIs.
+
 ### Filtering a rigid step
 
 Use `world.stepFiltered(dt, {broadphase, narrowphase})` on a standalone
@@ -2092,8 +2109,8 @@ accepted pair. Return `false` to omit a pair or a point from the solve.
 Geometry history survives vetoes. In Rust use
 `System::step_filtered(dt, pair, point)`. The JS wrapper checks time and
 the complete witness list again before stepping. Callbacks should be
-read-only. Mutations made by user code remain in effect. Editing a JS
-contact copy cannot change solver inputs.
+read-only. Mutations made by user code remain in effect. Editing a copy passed to `stepFiltered`
+does not change the solve. Use a registered editor for that operation.
 
 ### Reporting overlapping bodies
 
@@ -7623,3 +7640,15 @@ sparse QR. Up to 128 rows are supported. Use
 system. See the [matrix replay](tests/hydraulic_qr.mjs) and
 [crane comparison](tests/hydraulic_crane.mjs) for the distinction
 between a single solve and accumulated pressure differences.
+
+### Capturing hydraulic joint frames
+
+Call `world.hydraulicMarkers(frames)` at the initial pose, in joint
+insertion order. Retain the result beside any checkpoint and pass it
+to `world.stepMarkerHydraulics(dt, markers)` on each step.
+`world.accumulateFrameForce(body, slot, localForce, localPoint)`
+uses the matching local-frame rotation convention. The marker solver
+supports spherical and direct revolute joints, mounted actuators and
+body loads with up to 128 unknowns and 48 independent constraint rows.
+See [hydraulic_crane.mjs](tests/hydraulic_crane.mjs) for setup and
+the 45-degree axis recovery case.

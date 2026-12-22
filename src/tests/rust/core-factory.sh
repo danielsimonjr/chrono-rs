@@ -36,7 +36,11 @@ cat > "$tmp/probe.cpp" <<'CPP'
 #include "chrono/functions/ChFunctionSequence.h"
 #include "chrono/functions/ChFunctionSine.h"
 #include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLinkLock.h"
+#include "chrono/physics/ChLinkMask.h"
+#include "chrono/solver/ChConstraintTwoBodies.h"
 #include "chrono/physics/ChLinkRSDA.h"
+#include "chrono/physics/ChLinkRevolute.h"
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/physics/ChLinkMotorRotationAngle.h"
 #include "chrono/physics/ChLinkMotorRotationSpeed.h"
@@ -79,6 +83,7 @@ int main(int argc, char** argv) {
     probe<ChAssembly>("ChAssembly");
     probe<ChBody>("ChBody");
     probe<ChBodyAuxRef>("ChBodyAuxRef");
+    probe<ChConstraintTwoBodies>("ChConstraintTwoBodies");
     probe<ChForce>("ChForce");
     probe<ChFunctionConst>("ChFunctionConst");
     probe<ChFunctionConstAcc>("ChFunctionConstAcc");
@@ -93,12 +98,17 @@ int main(int argc, char** argv) {
     probe<ChFunctionRotationAxis>("ChFunctionRotationAxis");
     probe<ChFunctionSequence>("ChFunctionSequence");
     probe<ChFunctionSine>("ChFunctionSine");
+    probe<ChLinkLock>("ChLinkLock");
+    probe<ChLinkLockRevolute>("ChLinkLockRevolute");
+    probe<ChLinkMask>("ChLinkMask");
+    probe<ChLinkMaskLF>("ChLinkMaskLF");
     probe<ChLinkMate>("ChLinkMate");
     probe<ChLinkMateGeneric>("ChLinkMateGeneric");
     probe<ChLinkMotorRotationAngle>("ChLinkMotorRotationAngle");
     probe<ChLinkMotorRotationSpeed>("ChLinkMotorRotationSpeed");
     probe<ChLinkMotorRotationTorque>("ChLinkMotorRotationTorque");
     probe<ChLinkRSDA>("ChLinkRSDA");
+    probe<ChLinkRevolute>("ChLinkRevolute");
     probe<ChLinkTSDA>("ChLinkTSDA");
     probe<ChMarker>("ChMarker");
     probe<ChPhysicsItem>("ChPhysicsItem");

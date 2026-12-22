@@ -1,7 +1,7 @@
 //! ChSystemSMC with two chains sharing one moving, pitchable M113 chassis.
-//! See src/tests/rust/track-drive.sh pair.csv.
+//! See src/tests/rust/track-drive.sh pair.csv, wheels.csv and suspension.csv.
 use chrono_rs::{
-    driveline::track::{M113TrackPair, ShoeLoad, TrackBelt},
+    driveline::track::{M113TrackPair, M113WheelMounts, ShoeLoad, TrackBelt},
     math::Vec3,
 };
 
@@ -17,25 +17,98 @@ fn momentum(pair: &M113TrackPair) -> Vec3 {
             p += shoe.velocity * 18.02;
         }
     }
+    if let Some(wheels) = pair.wheels() {
+        for wheel in wheels.as_flattened() {
+            p += wheel.velocity * wheel.mass;
+        }
+    }
+    if let Some(carriers) = pair.carriers() {
+        for c in carriers.as_flattened() {
+            p += c.velocity * c.mass;
+        }
+    }
     p
 }
 
 #[test]
 fn differential_shaft_loads_and_moving_belts() {
-    let mut rows = include_str!("track-pair.csv").lines();
-    let mut pair = M113TrackPair::new([0.055; 2], [8.; 2]).unwrap();
+    replay(
+        M113TrackPair::new([0.055; 2], [8.; 2]).unwrap(),
+        include_str!("track-pair.csv"),
+    );
+}
+
+#[test]
+fn both_sides_with_five_road_wheels_and_idler() {
+    let mounts = [
+        M113WheelMounts {
+            arm_angles: [-0.03, -0.03, -0.03, -0.03, 0.02],
+            idler_position: -0.004,
+        },
+        M113WheelMounts {
+            arm_angles: [-0.1, -0.1, -0.1, -0.1, 0.03],
+            idler_position: -0.004,
+        },
+    ];
+    let pair = M113TrackPair::with_wheels([0.055; 2], [8.; 2], mounts).unwrap();
+    replay(pair, include_str!("track-wheels.csv"));
+}
+
+#[test]
+fn dynamic_arm_and_idler_carriers() {
+    let mut pair = M113TrackPair::suspended([0.055; 2], [8.; 2]).unwrap();
+    let c = pair.carriers().unwrap();
+    for side in c {
+        assert_eq!(side[0].spring_torque, -10000.);
+        assert_eq!(side[5].axial.unwrap().force, 270000.);
+        assert!(side[2].axial.is_none());
+    }
+    let before = pair.clone();
+    assert!(pair
+        .step_loaded(DT, [0.; 2], GRAVITY, [&[ShoeLoad::default(); 63], &[]])
+        .is_none());
+    assert_eq!(pair.carriers(), before.carriers());
+    assert_eq!(pair.wheels(), before.wheels());
+    assert_eq!(pair.chassis(), before.chassis());
+    replay(pair, include_str!("track-suspension.csv"));
+}
+
+fn replay(mut pair: M113TrackPair, csv: &str) {
+    let mut rows = csv.lines();
+    let supported = pair.wheels().is_some();
+    let suspended = pair.carriers().is_some();
+    let carrier_mass = if suspended {
+        10. * 75.26 + 2. * 10.
+    } else {
+        0.
+    };
+    let wheel_mass = if supported {
+        35.56 * 10. + 25.76 * 2.
+    } else {
+        0.
+    };
+    let mut wheel_counts = [0; 12];
     let mut heights = [-0.5828, -0.6058];
-    let mut peaks = [0_f64; 6];
+    let mut peaks = [0_f64; 10];
     let mut supports = [0; 2];
     let mut contacts = [0; 2];
-    for step in 1..=48 {
+    for step in 1..=if suspended { 64 } else { 48 } {
         let row: Vec<f64> = rows
             .next()
             .unwrap()
             .split(',')
             .map(|s| s.parse().unwrap())
             .collect();
-        assert_eq!(row.len(), 75);
+        assert_eq!(
+            row.len(),
+            if suspended {
+                363
+            } else if supported {
+                219
+            } else {
+                75
+            }
+        );
         assert_eq!(row[0], f64::from(step));
         let shafts = if step <= 24 {
             [600., 120.]
@@ -47,7 +120,8 @@ fn differential_shaft_loads_and_moving_belts() {
         } else {
             Vec3::new(0.85, 0., -0.55)
         };
-        let mut external = GRAVITY * (7819.24 + 2. * 27.68 + 127. * 18.02);
+        let mut external =
+            GRAVITY * (7819.24 + 2. * 27.68 + 127. * 18.02 + wheel_mass + carrier_mass);
         let mut sums = [Vec3::ZERO; 2];
         let loads = [0, 1].map(|k| {
             let j = 9 + k * 33;
@@ -92,7 +166,7 @@ fn differential_shaft_loads_and_moving_belts() {
             let error = (value - row[i]).abs();
             peaks[group] = peaks[group].max(error);
             assert!(
-                error < [1e-12, 5e-10, 1e-6, 1e-4, 1e-7, 1e-5][group],
+                error < [1e-12, 5e-10, 1e-6, 1e-4, 1e-7, 1e-5, 1e-6, 1e-5, 1e-6, 4e-5][group],
                 "step {step} field {i} {value} vs {} delta {error:e}",
                 row[i]
             );
@@ -135,11 +209,88 @@ fn differential_shaft_loads_and_moving_belts() {
                 check(l + 5, shoe.tension, 3);
             }
         }
+        if let Some(wheels) = pair.wheels() {
+            for (k, w) in wheels.as_flattened().iter().enumerate() {
+                let j = 75 + k * 12;
+                let idler = k % 6 == 5;
+                assert_eq!(
+                    [w.mass, w.inertia, w.radius],
+                    if idler {
+                        [25.76, 1.12, 0.255]
+                    } else {
+                        [35.56, 2.16, 0.305]
+                    }
+                );
+                assert_eq!(w.contacts as f64, row[j]);
+                wheel_counts[k] += w.contacts;
+                check(j + 1, w.position.x, 0);
+                check(j + 2, w.position.z, 0);
+                check(j + 3, w.velocity.x, 1);
+                check(j + 4, w.velocity.z, 1);
+                check(j + 5, w.angle, 0);
+                check(j + 6, w.speed, 1);
+                check(j + 7, w.contact_force.x, 6);
+                check(j + 8, w.contact_force.z, 6);
+                check(j + 9, w.contact_torque, 6);
+                let force = if let Some(c) = pair.carriers() {
+                    assert_eq!(w.chassis_force, Vec3::ZERO);
+                    c.as_flattened()[k].wheel_force
+                } else {
+                    w.chassis_force
+                };
+                check(j + 10, force.x, 7);
+                check(j + 11, force.z, 7);
+            }
+        }
+        if let Some(carriers) = pair.carriers() {
+            for (k, c) in carriers.as_flattened().iter().enumerate() {
+                let j = 219 + k * 12;
+                let idler = k % 6 == 5;
+                assert_eq!(
+                    [c.mass, c.inertia],
+                    if idler { [10., 0.04] } else { [75.26, 0.77] }
+                );
+                check(j, c.position.x, 0);
+                check(j + 1, c.position.z, 0);
+                check(j + 2, c.velocity.x, 1);
+                check(j + 3, c.velocity.z, 1);
+                check(j + 4, c.angle, 0);
+                check(j + 5, c.speed, 1);
+                check(j + 6, c.spring_torque, 8);
+                if matches!(k % 6, 2 | 3) {
+                    assert!(c.axial.is_none());
+                    assert_eq!(&row[j + 7..j + 10], &[0.; 3]);
+                } else {
+                    let a = c.axial.unwrap();
+                    check(j + 7, a.length, 0);
+                    check(j + 8, a.velocity, 1);
+                    check(j + 9, a.force, 8);
+                }
+                // At 75.26 kg these carrier reactions are particularly
+                // sensitive to O(1e-15 m) pivot closure roundoff.
+                check(j + 10, c.chassis_force.x, 9);
+                check(j + 11, c.chassis_force.z, 9);
+            }
+        }
     }
     assert!(rows.next().is_none());
-    assert_eq!(contacts, [166, 152]);
-    assert_eq!(supports, [720, 285]);
-    println!("Moving track pair peak position, speed, gear loads, tension, external force, bearing errors {peaks:?}");
+    assert_eq!(contacts, if suspended { [180, 158] } else { [166, 152] });
+    if suspended {
+        assert_eq!(supports, [868, 284]);
+        assert_eq!(
+            wheel_counts,
+            [62, 76, 56, 80, 218, 628, 0, 0, 0, 0, 256, 628]
+        );
+    } else if supported {
+        assert_eq!(supports, [720, 368]);
+        assert_eq!(
+            wheel_counts,
+            [128, 96, 96, 124, 96, 288, 96, 96, 192, 96, 96, 288]
+        );
+    } else {
+        assert_eq!(supports, [720, 285]);
+    }
+    println!("Moving track pair peak position, speed, gear loads, tension, external force, bearing, wheel loads, wheel bearings, springs and carrier reaction errors {peaks:?}");
 }
 
 #[test]
@@ -184,4 +335,39 @@ fn left_tooth_impulse_reaches_right_gear_through_chassis() {
     // Only the revolute bearing accelerates the unloaded gear on this step.
     assert!((c.gear_velocities[1] * 27.68 + right.chassis_force * DT).norm() < 1e-12);
     assert!(momentum(&rig).norm() < 1e-10);
+}
+
+#[test]
+fn mounting_limits_and_wheel_rollback() {
+    for invalid in [
+        M113WheelMounts {
+            arm_angles: [f64::NAN; 5],
+            ..Default::default()
+        },
+        M113WheelMounts {
+            arm_angles: [std::f64::consts::PI; 5],
+            ..Default::default()
+        },
+        M113WheelMounts {
+            idler_position: -0.5,
+            ..Default::default()
+        },
+    ] {
+        assert!(M113TrackPair::with_wheels(
+            [0.; 2],
+            [0.; 2],
+            [M113WheelMounts::default(), invalid]
+        )
+        .is_none());
+    }
+    let mut rig =
+        M113TrackPair::with_wheels([0.055; 2], [8.; 2], [M113WheelMounts::default(); 2]).unwrap();
+    rig.step(DT, [0.; 2], GRAVITY).unwrap();
+    let old = rig.clone();
+    assert!(rig
+        .step_loaded(DT, [0.; 2], GRAVITY, [&[ShoeLoad::default(); 63], &[]])
+        .is_none());
+    assert_eq!(rig.wheels(), old.wheels());
+    assert_eq!(rig.tracks(), old.tracks());
+    assert_eq!(rig.chassis(), old.chassis());
 }

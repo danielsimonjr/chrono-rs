@@ -3,12 +3,20 @@ use super::{
     DATA,
 };
 use crate::{
-    beam::cosserat::iga::{Acceleration, Iga, Krm, Node, Options},
+    beam::{
+        cosserat::{
+            iga::{Acceleration, Iga, Krm, Motion, Node, Options},
+            Inertia, Section,
+        },
+        euler::Load,
+    },
+    bspline::Basis,
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
 
 thread_local! {
+    static MOTION:RefCell<Option<Motion>>=const{RefCell::new(None)};
     static BEAM:RefCell<Option<Iga>>=const{RefCell::new(None)};
 }
 
@@ -19,22 +27,50 @@ fn frame(&[x, y, z, w, i, j, k]: &[f64; 7]) -> Frame {
     }
 }
 
-fn create(n: usize, points: usize, flags: u32, kind: u32, data: &[f64]) -> Option<Iga> {
-    if !(2..=20).contains(&n) || flags > 15 {
+struct Definition {
+    reference: Vec<Frame>,
+    knots: Option<Vec<f64>>,
+    section: Section,
+    inertia: Inertia,
+    options: Options,
+}
+
+fn definition(
+    n: usize,
+    degree: usize,
+    points: usize,
+    flags: u32,
+    kind: u32,
+    data: &[f64],
+) -> Option<Definition> {
+    if !(2..=Motion::MAX_NODES).contains(&n) || degree == 0 || degree >= n || flags > 31 {
         return None;
     }
-    let (references, tail) = data.split_at_checked(7 * n)?;
-    let reference = references
-        .as_chunks::<7>()
-        .0
-        .iter()
-        .map(frame)
-        .collect::<Vec<_>>();
+    let curve = flags & 16 != 0;
+    let (references, tail) = data.split_at_checked(if curve { 3 * (n + 1) } else { 7 * n })?;
     let (knots, tail) = if flags & 1 != 0 {
-        let (values, tail) = tail.split_at_checked(2 * n)?;
+        let (values, tail) = tail.split_at_checked(n + degree + 1)?;
         (Some(values.to_vec()), tail)
     } else {
         (None, tail)
+    };
+    let reference = if curve {
+        let (controls, &[x, y, z]) = references.split_last_chunk::<3>()?;
+        let controls = controls
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[x, y, z]| Vec3::new(x, y, z))
+            .collect::<Vec<_>>();
+        let basis = Basis::new(degree, n, knots.clone())?;
+        Motion::spline_frames(&controls, &basis, Vec3::new(x, y, z))?
+    } else {
+        references
+            .as_chunks::<7>()
+            .0
+            .iter()
+            .map(frame)
+            .collect::<Vec<_>>()
     };
     let (plasticity, tail) = if flags & 2 != 0 {
         let (parameters, tail) = tail.split_first_chunk::<20>()?;
@@ -50,7 +86,21 @@ fn create(n: usize, points: usize, flags: u32, kind: u32, data: &[f64]) -> Optio
     };
     let inertia = read_inertia(kind, tail)?;
     let section = SECTION.with_borrow(Clone::clone)?;
-    Iga::new(&reference, knots, section, inertia, options)
+    Some(Definition {
+        reference,
+        knots,
+        section,
+        inertia,
+        options,
+    })
+}
+
+fn create(n: usize, points: usize, flags: u32, kind: u32, data: &[f64]) -> Option<Iga> {
+    if !(2..=20).contains(&n) || flags > 15 {
+        return None;
+    }
+    let d = definition(n, n - 1, points, flags, kind, data)?;
+    Iga::new(&d.reference, d.knots, d.section, d.inertia, d.options)
 }
 
 #[no_mangle]
@@ -213,6 +263,179 @@ pub extern "C" fn iga_krm(
                 return 0;
             };
             *data = h;
+            data.len()
+        })
+    })
+}
+
+// Fixed indices, reference frames (flag 16 replaces frames with control
+// points and a Y direction suggestion), optional global knots and plastic law,
+// followed by the same inertia packet as iga_beam.
+#[no_mangle]
+pub extern "C" fn iga_motion(
+    n: usize,
+    degree: usize,
+    points: usize,
+    flags: u32,
+    kind: u32,
+    count: usize,
+) -> usize {
+    if n > Motion::MAX_NODES || count > n || degree > Motion::MAX_DEGREE {
+        return 0;
+    }
+    DATA.with_borrow_mut(|data| {
+        let Some((ids, input)) = data.split_at_checked(count) else {
+            return 0;
+        };
+        if ids
+            .iter()
+            .any(|&x| x < 0. || x >= n as f64 || x.fract() != 0.)
+        {
+            return 0;
+        }
+        let fixed = ids.iter().map(|&x| x as usize).collect::<Vec<_>>();
+        let Some(d) = definition(n, degree, points, flags, kind, input) else {
+            return 0;
+        };
+        let Some(basis) = Basis::new(degree, n, d.knots) else {
+            return 0;
+        };
+        let Some(motion) =
+            Motion::new(&d.reference, basis, d.section, d.inertia, d.options, &fixed)
+        else {
+            return 0;
+        };
+        data.clear();
+        data.extend_from_slice(motion.basis().knots());
+        MOTION.with_borrow_mut(|slot| *slot = Some(motion));
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn iga_motion_state() -> usize {
+    MOTION.with_borrow(|slot| {
+        DATA.with_borrow_mut(|data| {
+            let Some(motion) = slot else { return 0 };
+            data.clear();
+            data.push(motion.time());
+            for ((node, reaction), a) in motion
+                .nodes()
+                .iter()
+                .zip(motion.reactions())
+                .zip(motion.accelerations())
+            {
+                let Frame {
+                    position: p,
+                    rotation: q,
+                } = node.frame;
+                data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+                for v in [
+                    node.velocity,
+                    node.spin,
+                    a.linear,
+                    a.angular,
+                    reaction.force,
+                    reaction.torque,
+                ] {
+                    data.extend([v.x, v.y, v.z]);
+                }
+            }
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn iga_motion_history(index: usize) -> usize {
+    MOTION.with_borrow(|slot| {
+        DATA.with_borrow_mut(|data| {
+            let Some(span) = slot.as_ref().and_then(|m| m.spans().get(index)) else {
+                return 0;
+            };
+            *data = span.checkpoint();
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn iga_motion_step(dt: f64, delta: f64) -> bool {
+    MOTION.with_borrow_mut(|slot| {
+        DATA.with_borrow(|data| {
+            let Some(motion) = slot else { return false };
+            let Some((&[x, y, z], tail)) = data.split_first_chunk::<3>() else {
+                return false;
+            };
+            if !tail.is_empty() && tail.len() != motion.nodes().len() * 6 {
+                return false;
+            }
+            let loads = tail
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .map(|&[a, b, c, d, e, f]| Load {
+                    force: Vec3::new(a, b, c),
+                    torque: Vec3::new(d, e, f),
+                })
+                .collect::<Vec<_>>();
+            motion.step(dt, Vec3::new(x, y, z), &loads, delta).is_some()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn iga_motion_frame(index: usize, eta: f64) -> usize {
+    MOTION.with_borrow(|slot| {
+        DATA.with_borrow_mut(|data| {
+            let Some(Frame {
+                position: p,
+                rotation: q,
+            }) = slot.as_ref().and_then(|m| m.frame(index, eta))
+            else {
+                return 0;
+            };
+            data.clear();
+            data.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn iga_motion_load(index: usize, eta: f64, distributed: u32) -> usize {
+    MOTION.with_borrow(|slot| {
+        DATA.with_borrow_mut(|data| {
+            let Some(motion) = slot else { return 0 };
+            let &[x, y, z, i, j, k] = data.as_slice() else {
+                return 0;
+            };
+            let load = Load {
+                force: Vec3::new(x, y, z),
+                torque: Vec3::new(i, j, k),
+            };
+            let loads = match distributed {
+                0 => {
+                    let Some(p) = motion.point_load(index, eta, load) else {
+                        return 0;
+                    };
+                    data.clear();
+                    data.extend([p.jacobian, p.volume_jacobian]);
+                    p.loads
+                }
+                1 if eta == 0. => {
+                    let Some(loads) = motion.distributed_load(index, load) else {
+                        return 0;
+                    };
+                    data.clear();
+                    loads
+                }
+                _ => return 0,
+            };
+            for load in loads {
+                let (f, t) = (load.force, load.torque);
+                data.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+            }
             data.len()
         })
     })

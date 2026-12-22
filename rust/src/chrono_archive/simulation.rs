@@ -584,7 +584,7 @@ impl Simulation {
         Some(self.applied.get(index)?.load)
     }
 
-    /// Passive mate force and moment on body 2 about its marker, in that
+    /// Passive hinge force and moment on body 2 about its marker, in that
     /// marker's axes. Indexed by passive link order, zero before a step.
     pub fn hinge_reaction(&self, index: usize) -> Option<Wrench> {
         Some(
@@ -645,6 +645,7 @@ mod tests {
         tilted.inertia = Vec3::new(3., 4., 5.);
         let motors = [
             Link {
+                formulation: crate::chrono_archive::Formulation::Mate,
                 local: [Frame::IDENTITY; 2],
                 first: 0,
                 second: 1,
@@ -655,6 +656,7 @@ mod tests {
                 torque_drive: false,
             },
             Link {
+                formulation: crate::chrono_archive::Formulation::Mate,
                 local: [Frame::IDENTITY; 2],
                 first: 2,
                 second: 0,
