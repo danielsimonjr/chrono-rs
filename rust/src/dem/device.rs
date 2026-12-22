@@ -65,6 +65,9 @@ pub enum DeviceError {
     NonFinite,
     /// More than [MAX_PARTNERS] grains touched one grain.
     Crowded,
+    /// More than [MAX_FIXED_PER_CELL](super::MAX_FIXED_PER_CELL) fixed grains
+    /// share one broadphase cell. Each grain near them would scan them all.
+    FixedCrowd,
 }
 
 impl fmt::Display for DeviceError {
@@ -76,6 +79,11 @@ impl fmt::Display for DeviceError {
             Self::Step => f.write_str("Invalid DEM step count or duration"),
             Self::NonFinite => f.write_str("Nonfinite DEM result"),
             Self::Crowded => write!(f, "More than {MAX_PARTNERS} DEM grains touch one grain"),
+            Self::FixedCrowd => write!(
+                f,
+                "More than {} fixed DEM grains share one cell",
+                super::MAX_FIXED_PER_CELL
+            ),
         }
     }
 }
@@ -207,6 +215,7 @@ impl Setup {
         if history > 32 << 20 {
             return Err(DeviceError::History);
         }
+        dem.fixed_cells()?;
         dem.pack_parameters()?;
         dem.pack_state()?;
         dem.pack_spheres()?;
@@ -269,6 +278,7 @@ impl Batch {
             }
             time = next;
         }
+        dem.fixed_cells()?;
         let mut parameters = dem.pack_parameters()?;
         parameters[7] = positive(dt).ok_or(DeviceError::Step)?;
         parameters[35] = steps as f32;
@@ -479,6 +489,16 @@ impl Dem {
             return Some(Vec3::ZERO);
         }
         vector(0.5 * self.min + 0.5 * self.max).map(|c| wide(&c))
+    }
+
+    // Fixed grains do not move, so the cells at the start of a batch bound
+    // the crowd of fixed grains that a grain scans in each step.
+    fn fixed_cells(&self) -> Result<(), DeviceError> {
+        let (origin, edge) = self.cell_frame().ok_or(DeviceError::Range("box"))?;
+        match self.fixed_crowded(origin, edge) {
+            true => Err(DeviceError::FixedCrowd),
+            false => Ok(()),
+        }
     }
 
     // The device origin and the edge of a broadphase cell.
@@ -928,6 +948,25 @@ mod tests {
             4 * parts.iter().map(|p| p.len()).sum::<usize>(),
             setup.layout.readback,
         ]
+    }
+
+    #[test]
+    fn a_crowd_of_fixed_grains_in_one_cell_is_refused() {
+        // The cells of the device are 4 m wide for a radius of 1 m.
+        let mut d = Dem::new(1., 2., 100., 4., Vec3::ZERO, -CORNER, CORNER).unwrap();
+        for k in 0..super::super::MAX_FIXED_PER_CELL {
+            let id = d.add_particle(Vec3::new(0.1 + 1e-3 * k as f64, 0.1, 0.1), Vec3::ZERO);
+            assert!(d.set_fixed(id.unwrap(), true));
+        }
+        assert!(Setup::new(&d).is_ok());
+        assert!(Batch::new(&d, 1e-3, 1).is_ok());
+        let id = d
+            .add_particle(Vec3::new(1.9, 1.9, 1.9), Vec3::ZERO)
+            .unwrap();
+        assert!(Setup::new(&d).is_ok());
+        assert!(d.set_fixed(id, true));
+        assert_eq!(Setup::new(&d).err(), Some(DeviceError::FixedCrowd));
+        assert_eq!(Batch::new(&d, 1e-3, 1).err(), Some(DeviceError::FixedCrowd));
     }
 
     #[test]

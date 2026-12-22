@@ -42,7 +42,18 @@ pub struct Particle {
 pub enum Error {
     InvalidStep,
     NonFinite,
+    /// More than [MAX_FIXED_PER_CELL] fixed grains share one cell of the
+    /// neighbor grid.
+    Crowded,
 }
+
+/// Fixed grains whose centres may share one cell of a neighbor grid, as
+/// `MAX_COUNT_OF_SPHERES_PER_SD` in `ChDemDefines.h` bounds the spheres of
+/// one subdomain. Fixed grains never push each other apart, so without the
+/// bound N coincident fixed grains cost N^2 pair tests in each step. Free
+/// grains need no bound: they separate, and the device fails a grain with
+/// more than 12 partners.
+pub const MAX_FIXED_PER_CELL: usize = 256;
 
 /// Tangential contact coefficients shared by particle pairs and walls.
 /// Select single-step or history-dependent friction with [Dem::set_friction]
@@ -246,6 +257,25 @@ impl Dem {
         true
     }
 
+    /// Whether more than [MAX_FIXED_PER_CELL] fixed grains have their
+    /// centres in one cube of the grid of edge `edge` (m) that starts at
+    /// `origin`.
+    pub(crate) fn fixed_crowded(&self, origin: Vec3, edge: f64) -> bool {
+        let mut cells = std::collections::HashMap::new();
+        for (p, _) in self.particles.iter().zip(&self.fixed).filter(|(_, &f)| f) {
+            let d = (p.position - origin) / edge;
+            // Saturating casts: a far grain only shares a cell with grains
+            // that are as far.
+            let key = [d.x, d.y, d.z].map(|v| v.floor() as i64);
+            let count: &mut usize = cells.entry(key).or_default();
+            *count += 1;
+            if *count > MAX_FIXED_PER_CELL {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn is_fixed(&self, id: usize) -> Option<bool> {
         self.fixed.get(id).copied()
     }
@@ -396,6 +426,10 @@ impl Dem {
         }
         let radius = self.radius;
         let diameter = 2. * radius;
+        // The neighbor grid has cells of one diameter.
+        if self.fixed_crowded(Vec3::ZERO, diameter) {
+            return Err(Error::Crowded);
+        }
         let attraction = self.attraction_forces();
         self.trial_spheres.clear();
         for (i, sphere) in self.spheres.iter().enumerate() {
@@ -838,5 +872,27 @@ mod tests {
         assert_eq!(d.particles(), initial);
         assert_eq!(*d.wall_forces(), reactions);
         assert_eq!(d.time(), 0.001);
+    }
+
+    #[test]
+    fn a_crowd_of_fixed_grains_in_one_cell_fails_the_step() {
+        // Fixed grains do not push each other apart, so a crowd of them
+        // costs the square of its count in each step.
+        let mut d = setup(Vec3::ZERO);
+        for k in 0..=MAX_FIXED_PER_CELL {
+            let id = d
+                .add_particle(Vec3::new(1e-3 * k as f64, 0., 0.), Vec3::ZERO)
+                .unwrap();
+            assert!(d.set_fixed(id, true));
+        }
+        let free = d.add_particle(Vec3::new(1.5, 0., 0.), -Vec3::X).unwrap();
+        let initial = d.particles().to_vec();
+        assert_eq!(d.step(0.001), Err(Error::Crowded));
+        assert_eq!(d.particles(), initial);
+        assert_eq!(d.time(), 0.);
+        // One grain fewer in the cell is accepted.
+        assert!(d.set_fixed(0, false));
+        d.step(0.001).unwrap();
+        assert_ne!(d.particles()[free], initial[free]);
     }
 }

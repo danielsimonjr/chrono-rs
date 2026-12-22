@@ -854,6 +854,14 @@ fn unusable_scenes_and_steps_are_rejected() {
         large.add_particle(Vec3::Z, Vec3::ZERO).unwrap();
     }
     assert!(matches!(Dem::new(&gpu, large), Err(Error::TooLarge(_))));
+    // Fixed grains do not separate: a grain near 257 of them at one point
+    // would scan them all in each step.
+    let mut fixed = base.clone();
+    for _ in 0..=chrono_rs::dem::MAX_FIXED_PER_CELL {
+        let id = fixed.add_particle(Vec3::Z, Vec3::ZERO).unwrap();
+        assert!(fixed.set_fixed(id, true));
+    }
+    assert!(matches!(Dem::new(&gpu, fixed), Err(Error::TooLarge(_))));
 
     let mut d = Dem::new(&gpu, base).unwrap();
     for (dt, steps) in [(0., 1), (f64::NAN, 1), (1e-80, 1), (DT, 0), (DT, 4097)] {

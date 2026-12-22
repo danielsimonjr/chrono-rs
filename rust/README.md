@@ -2233,7 +2233,10 @@ The WebGPU backend of `createDem` and `chrono_gpu::dem::Dem` bin the grains
 in a hash grid each step, so the cost grows linearly with the grain count.
 A grain keeps one tangential spring per partner, up to twelve partners as
 in the C++ solver; a step in which a grain touches more fails and leaves
-the state unchanged. A box away from the world origin is simulated
+the state unchanged. Fixed grains never separate, so at most 256 of them
+may share one cell, as the C++ solver bounds the spheres of one subdomain;
+with more, a step on the CPU fails with `Crowded` and the GPU refuses the
+scene. A box away from the world origin is simulated
 relative to its centre. A grain position is an integer cell of the hash grid
 and an f32 offset inside it, as the C++ solver keeps integer positions inside
 subdomains, so contacts between grains and with the box faces keep the
