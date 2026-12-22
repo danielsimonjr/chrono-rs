@@ -54,6 +54,8 @@ assert.equal(csv.length, 42);
 assert.equal(gps.curveFromText(three, 0, true).length, 4);
 // Rejections.
 assert.throws(() => gps.toCartesian({ lat: 43, lon: NaN }));
+assert.throws(() => gps.toCartesian({ lat: 43, lon: -89, alt: NaN }));
+assert.throws(() => gps.toCartesian({ lat: 43, lon: -89 }, 0.5, () => NaN));
 assert.throws(() => gps.curveFromGps([]));
 assert.throws(() => gps.curveFromText("2 4\n0 0 0 0\n1 1 1 1\n"));
 assert.throws(() => gps.curveFromText("2 3\n0 0\n"));

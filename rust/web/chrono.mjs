@@ -15900,14 +15900,17 @@ export async function createSynGps(source, origin) {
     const wasm = await instantiate(source);
     check(origin && [origin.lat, origin.lon, origin.alt ?? 0].every(Number.isFinite));
     function cartesian(points, height, terrain) {
-        check(Array.isArray(points) && Number.isFinite(height) && typeof terrain === "function");
+        check(Array.isArray(points) && Number.isFinite(height) && typeof terrain === "function" &&
+            points.every(g => g && Number.isFinite(g.alt ?? 0)));
         writeVectors(wasm, wasm.mesh_values, ...points.map(g => [g.lat, g.lon]));
         const n = wasm.syn_gps_points(origin.lat, origin.lon, origin.alt ?? 0);
         check(n === 2 * points.length);
         const xy = Array.from(geometryResult(wasm, n));
         return points.map((_, i) => {
             const [x, y] = xy.slice(2 * i, 2 * i + 2);
-            return [x, y, terrain([x, y, 0]) + height];
+            const z = terrain([x, y, 0]) + height;
+            check(Number.isFinite(z));
+            return [x, y, z];
         });
     }
     function knots(n) {
