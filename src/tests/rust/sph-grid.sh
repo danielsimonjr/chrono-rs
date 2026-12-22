@@ -2,10 +2,11 @@
 # bash sph-grid.sh BUILD OUT
 # Reference values of the neighbor search of chrono_fsi/sph. The generator compiles the REAL upstream kernels of
 # SphCollisionSystem.cu on the host, unchanged, with the 64-bit Real (cut out with sed, see sph-host.sh):
-#   fillActiveListD, calcHashD, findCellStartEndD, OriginalToSortedD, neighborSearchNum, neighborSearchID
+#   fillActiveListD, calcHashD, findCellStartEndD, OriginalToSortedD, reorderDataD, neighborSearchNum, neighborSearchID
 # and runs them in the order of SphCollisionSystem::ArrangeData and NeighborSearch, one thread at a time in
-# index order with blockDim 1. thrust::sort_by_key on 32-bit keys is a stable radix sort, so the host uses
-# std::stable_sort, and thrust::exclusive_scan is std::exclusive_scan.
+# index order with blockDim 1. Thrust documents sort_by_key as not stable; its CUDA backend sorts 32-bit keys with a
+# radix sort, which is stable, and the order of the markers in a cell rests on that. The host uses std::stable_sort.
+# thrust::exclusive_scan is std::exclusive_scan.
 # Rows (first field is the tag, c the case):
 #  70 c, origin(3), cell size(3), grid size(3), periodic(3), h, h_multiplier, eps, box dims(3), markers, active
 #  71 c, i, position(3), code (-1 fluid, 0 boundary), active (0 or 1)
@@ -13,7 +14,8 @@
 #  73 c, cell, start, end                  cellStartD and cellEndD of every cell with start < end
 #  74 c, k, offset, list...                numNeighborsPerPart after the scan and the list of sorted marker k
 # A boundary marker three cells outside the x axis makes neighborSearchNum skip the marker itself while
-# neighborSearchID writes it: its last list entry spills into the slot of the next marker (compiled_quirks).
+# neighborSearchID writes it: its last list entry spills into the slot of the next marker (compiled_quirks). On the
+# device that write races with the next marker, which writes itself there; for the last marker it is out of bounds.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -23,7 +25,7 @@ echo '#include <climits>'
 echo 'namespace chrono { namespace fsi { namespace sph {'
 echo 'static uint sharedHash[2];  // the dynamic shared memory of findCellStartEndD, one thread per block'
 echo 'static void __syncthreads() {}'
-for k in fillActiveListD calcHashD findCellStartEndD OriginalToSortedD neighborSearchNum neighborSearchID; do
+for k in fillActiveListD calcHashD findCellStartEndD OriginalToSortedD reorderDataD neighborSearchNum neighborSearchID; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphCollisionSystem.cu" | sed 's/extern __shared__ uint sharedHash\[\];.*//'
 done
 echo '}}}'
@@ -119,11 +121,17 @@ int main(int, char** argv) {
         for (uint k = 0; k < numActive; k++) { blockIdx.x = k; findCellStartEndD(cellStart.data(), cellEnd.data(), sh.data(), si.data(), numActive); }
         for (uint cell = 0; cell < numCells; cell++)
             if (cellStart[cell] < cellEnd[cell]) row(73, {double(id), double(cell), double(cellStart[cell]), double(cellEnd[cell])});
-        // OriginalToSortedD and reorderDataD (positions only)
+        // OriginalToSortedD and reorderDataD
         std::vector<uint> toSorted(n, 0);
         for (uint k = 0; k < numActive; k++) { blockIdx.x = k; OriginalToSortedD(toSorted.data(), si.data(), numActive); }
         std::vector<Real4> sortedPos(numActive), sortedRpm(numActive);
-        for (uint k = 0; k < numActive; k++) { sortedPos[k] = pos[si[k]]; sortedRpm[k] = rpm[si[k]]; }
+        std::vector<Real3> vel(n, mR3(0)), sortedVel(numActive), tau(n, mR3(0)), sortedTau(numActive);
+        std::vector<int32_t> sortedAct(numActive);
+        for (uint k = 0; k < numActive; k++) {
+            blockIdx.x = k;
+            reorderDataD(si.data(), sortedPos.data(), sortedVel.data(), sortedRpm.data(), sortedTau.data(), sortedTau.data(), sortedTau.data(),
+                         sortedAct.data(), pos.data(), vel.data(), rpm.data(), tau.data(), tau.data(), tau.data(), act.data(), numActive);
+        }
         for (uint i = 0; i < n; i++)
             if (act[i] == 1 && si[toSorted[i]] != i) { std::fprintf(stderr, "OriginalToSortedD mismatch\n"); return 1; }
         // NeighborSearch

@@ -187,8 +187,10 @@ pub struct SearchParams {
     /// neighborSearchNum then does not count the marker itself, but
     /// neighborSearchID still writes it first, so the last entry of its list
     /// spills into the first slot of the next marker and is overwritten there
-    /// (past the end of the list for the last marker). Without the flag, every
-    /// list holds its marker and all neighbors found.
+    /// (past the end of the list for the last marker). The host order is
+    /// reproduced: on the device that write races with the next marker, which
+    /// writes itself into the same slot. Without the flag, every list holds
+    /// its marker and all neighbors found.
     pub compiled_quirks: bool,
 }
 
@@ -227,13 +229,18 @@ pub enum SearchError {
 
 /// ArrangeData and NeighborSearch of SphCollisionSystem: hash the active
 /// markers (`active` holds their original indices in order, as fillActiveListD
-/// leaves them), sort them by cell with a stable sort (thrust::sort_by_key on
-/// 32-bit keys is a stable radix sort), find the range of each cell and list
+/// leaves them), sort them by cell with a stable sort, find the range of each cell and list
 /// the neighbors of each sorted marker. `fluid[i]` tells whether marker i is a
 /// fluid marker, which calcHashD checks against the domain. A non-periodic axis
 /// visits only cells inside the grid; a marker outside it is binned into the
 /// edge cell. The C++ code sets an error flag and leaves the arrays partly
 /// written; the port returns the first error in sorted order and no lists.
+///
+/// Thrust documents sort_by_key as not stable. Its CUDA backend sorts 32-bit
+/// keys with a radix sort, which is stable, so the markers of a cell keep the
+/// order of the active list there, and the port keeps that order. The order
+/// of each list rests on it, and so do the results of kernels that keep the
+/// last neighbor, such as the Holmes boundary velocity.
 pub fn neighbor_search(
     p: &SearchParams,
     position: &[Vec3],

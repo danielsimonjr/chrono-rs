@@ -13,7 +13,10 @@
 //! positive, no layers, a cloud above [`MAX_MARKERS`] markers or a scan above
 //! [`MAX_CANDIDATES`] grid points. A length shorter than half the spacing in a
 //! direction that the upstream code divides by its division count is also
-//! rejected: the C++ divides by zero there and returns NaN markers.
+//! rejected. The C++ divides by zero there and returns NaN markers (plate,
+//! exterior box, cylinder, cone or annulus height), an empty cloud (annulus
+//! wall, exterior Cartesian cylinder radius, Cartesian cone radius, truncated
+//! cone height) or only the tip (polar cone height).
 //!
 //! Where the upstream loops reach a NaN through rounding (a sphere level just
 //! above the pole, a cone level with zero radial divisions), the compiled code

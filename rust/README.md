@@ -7262,19 +7262,21 @@ const fiber = sph.bceCable(nodes, [{ nodes: [0, 1], owns: [true, true] }], { spa
 // fiber[i] = { position, coords: [t, y, z], element }
 ```
 
-The generators repeat the upstream loops, so marker count and order match the C++ (`sph-bce` replays 107 clouds). A
-length shorter than half the spacing where the C++ divides by its division count is rejected (the C++ returns NaN
-markers), and so is a mesh whose coordinates one spacing cannot advance (the C++ loops never end). On a Cartesian sphere
+The generators repeat the upstream loops, so marker count and order match the C++ (`sph-bce` replays 108 clouds). A
+length shorter than half the spacing where the C++ divides by its division count is rejected. The C++ returns NaN
+markers there for a plate, an exterior box and a cylinder, cone or annulus height, an empty cloud for an annulus wall,
+an exterior Cartesian cylinder radius and a Cartesian cone radius, and only the tip for a polar cone height. So is a mesh whose coordinates one spacing cannot advance (the C++ loops never end). On a Cartesian sphere
 whose adjusted spacing times its count rounds above the radius (radius 0.457, spacing 0.1), the C++ takes the root of a
 negative number at the pole level and loses both pole markers; the port keeps them, and `{ compiledQuirks: true }` drops
-them as compiled. A cone level without radial divisions is a single ring at the axis in both. One call returns at most
+them as compiled. A polar cone level without radial divisions gives no markers in both (the C++ casts a NaN ring count). One call returns at most
 2^20 markers (2^19 for cables and shells).
 
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
-marker, a stable sort by cell, the cell ranges and the neighbor list of each sorted marker, itself first. The lists use
+marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
+sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use
 sorted indices; `order` maps them back. The C++ code does not count a marker whose own cell lies more than one cell
-outside a non-periodic axis, yet writes it into its list, so the last entry spills into the next list; `{ compiledQuirks:
-true }` reproduces that, the default lists every marker with all its neighbors. As in the C++ grid setup, a periodic
+outside a non-periodic axis, yet writes it into its list, so the last entry spills into the next list (on the device, a race with the next marker);
+`{ compiledQuirks: true }` reproduces that in host order, the default lists every marker with all its neighbors. As in the C++ grid setup, a periodic
 axis with fewer than 3 cells and a cell shorter than the support radius are rejected; one search runs at most 2^28
 distance tests.
 
