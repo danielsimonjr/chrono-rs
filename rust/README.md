@@ -2256,8 +2256,9 @@ resolution, a fixed bin size or a fixed density of shapes per bin. It
 returns the grid and the candidate shape pairs in Chrono's order: pairs of
 different bodies that both collide, at least one active, whose families
 pass each other's masks and whose AABBs overlap or touch. The [C++
-comparison](tests/collision_grid.rs) replays 30 scenes with 784 pairs and
-matches every pair and bin exactly in both modes. With `compiledQuirks`
+comparison](tests/collision_grid.rs) replays 31 scenes with 1198 pairs and
+matches every pair and bin exactly in both modes. The last scene is a
+lattice of touching boxes on a grid with four bins in z. With `compiledQuirks`
 a flat AABB lying exactly on a bin boundary is stored in no bin and loses
 its pairs, as in Chrono; the default bins it where it lies (unit test in
 `collision::broadphase`). Requests are limited to 65536 shapes, 2^24 bins,

@@ -11,7 +11,8 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/collision-grid.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 # ChBroadphase::Process (one-level grid of the multicore collision system)
-# on 30 scenes with the three grid types. Rows of kind 0 are shapes (scene,
+# on 30 random scenes with the three grid types, then a lattice of touching
+# boxes on a fixed grid with four bins in z. Rows of kind 0 are shapes (scene,
 # 0, shape, body or -1 for an inactive shape, family bits, mask, AABB min
 # and max), kind 1 bodies (scene, 1, body, active, collide) and kind 2 the
 # result (scene, 2, grid type, three parameters, bins per axis, bin size,
@@ -110,6 +111,52 @@ int main() {
                   << data->bin_size.x << ',' << data->bin_size.y << ',' << data->bin_size.z << ','
                   << data->global_origin.x << ',' << data->global_origin.y << ',' << data->global_origin.z << ','
                   << data->num_rigid_contacts;
+        for (uint i = 0; i < data->num_rigid_contacts; i++) {
+            long long p = data->pair_shapeIDs[i];
+            std::cout << ',' << (int)(p >> 32) << ',' << (int)(p & 0xffffffff);
+        }
+        std::cout << '\n';
+        data->state_data.active_rigid = nullptr;
+        data->state_data.collide_rigid = nullptr;
+    }
+    {
+        // Scene 30: fixed resolution with four bins in z and more bins in x than
+        // in y. Unit boxes on a 5 x 3 x 4 lattice touch their neighbors on faces,
+        // edges and corners; body 7 is inactive and body 11 does not collide.
+        const int scene = 30, bodies = 60;
+        auto data = std::make_shared<ChCollisionData>(true);
+        std::vector<char> active(bodies, 1), collide(bodies, 1);
+        active[7] = 0;
+        collide[11] = 0;
+        for (int b = 0; b < bodies; b++)
+            std::cout << scene << ",1," << b << ',' << (int)active[b] << ',' << (int)collide[b] << '\n';
+        int s = 0;
+        for (int z = 0; z < 4; z++) {
+            for (int y = 0; y < 3; y++) {
+                for (int x = 0; x < 5; x++, s++) {
+                    real3 lo(x, y, z), hi(x + 1, y + 1, z + 1);
+                    data->aabb_min.push_back(lo);
+                    data->aabb_max.push_back(hi);
+                    data->shape_data.id_rigid.push_back(s);
+                    data->shape_data.fam_rigid.push_back(short2{1, 0x7fff});
+                    std::cout << scene << ",0," << s << ',' << s << ",1,32767," << lo.x << ',' << lo.y << ',' << lo.z
+                              << ',' << hi.x << ',' << hi.y << ',' << hi.z << '\n';
+                }
+            }
+        }
+        data->state_data.active_rigid = &active;
+        data->state_data.collide_rigid = &collide;
+        data->state_data.num_rigid_bodies = bodies;
+        data->num_rigid_shapes = s;
+        ChBroadphase broadphase;
+        broadphase.cd_data = data;
+        broadphase.grid_type = ChBroadphase::GridType::FIXED_RESOLUTION;
+        broadphase.grid_resolution = vec3(5, 3, 4);
+        broadphase.Process();
+        std::cout << scene << ",2,0,5,3,4," << data->bins_per_axis.x << ',' << data->bins_per_axis.y << ','
+                  << data->bins_per_axis.z << ',' << data->bin_size.x << ',' << data->bin_size.y << ','
+                  << data->bin_size.z << ',' << data->global_origin.x << ',' << data->global_origin.y << ','
+                  << data->global_origin.z << ',' << data->num_rigid_contacts;
         for (uint i = 0; i < data->num_rigid_contacts; i++) {
             long long p = data->pair_shapeIDs[i];
             std::cout << ',' << (int)(p >> 32) << ',' << (int)(p & 0xffffffff);

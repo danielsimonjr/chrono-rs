@@ -20,7 +20,7 @@ for (const r of rows) {
         s.expected = r.slice(6);
     }
 }
-assert.equal(scenes.length, 30);
+assert.equal(scenes.length, 31);
 let worst = 0, pairs = 0;
 for (const s of scenes) {
     for (const compiledQuirks of [false, true]) {
@@ -33,7 +33,7 @@ for (const s of scenes) {
         pairs += g.pairs.length;
     }
 }
-assert.equal(pairs, 2 * 784);
+assert.equal(pairs, 2 * 1198);
 assert.ok(worst <= tol, `${worst}`);
 console.log(`collision_grid.mjs: largest difference ${worst}`);
 

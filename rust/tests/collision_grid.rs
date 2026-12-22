@@ -1,4 +1,4 @@
-//! Replay ChBroadphase::Process (one-level grid) on 30 scenes.
+//! Replay ChBroadphase::Process (one-level grid) on 31 scenes.
 use chrono_rs::{
     collision::broadphase::{grid_broadphase, GridBody, GridOutcome, GridShape, GridType},
     math::Vec3,
@@ -91,7 +91,7 @@ fn check(scene: &Scene, out: &GridOutcome) -> f64 {
 #[test]
 fn every_scene_matches_cpp() {
     let scenes = scenes();
-    assert_eq!(scenes.len(), 30);
+    assert_eq!(scenes.len(), 31);
     let mut worst = 0f64;
     let mut pairs = 0;
     for (i, scene) in scenes.iter().enumerate() {
@@ -102,7 +102,7 @@ fn every_scene_matches_cpp() {
             pairs += out.pairs.len();
         }
     }
-    assert_eq!(pairs, 2 * 784);
+    assert_eq!(pairs, 2 * 1198);
     println!("largest difference {worst:e}");
     assert!(worst <= TOL);
 }
