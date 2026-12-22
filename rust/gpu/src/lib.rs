@@ -4,6 +4,8 @@
 pub mod dem;
 mod device;
 pub mod matrix;
+pub mod rays;
+pub mod render;
 pub use device::{Adapter, Error, Gpu, Kernel, Options};
 /// The pinned version, for the types in the public interface.
 pub use wgpu;

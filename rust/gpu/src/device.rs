@@ -115,6 +115,17 @@ impl From<DeviceError> for Error {
     }
 }
 
+impl From<chrono_rs::rays::device::Error> for Error {
+    fn from(error: chrono_rs::rays::device::Error) -> Self {
+        use chrono_rs::rays::device::Error as Rays;
+        match error {
+            Rays::Range(what) | Rays::Size(what) => Self::InvalidInput(what),
+            Rays::Input => Self::InvalidInput("sensor exposure"),
+            Rays::NonFinite => Self::NonFinite,
+        }
+    }
+}
+
 impl From<wgpu::Error> for Error {
     fn from(error: wgpu::Error) -> Self {
         match error {
@@ -254,10 +265,17 @@ impl Gpu {
 
     /// Queue a write that precedes the next submission. The offset is in bytes.
     pub fn write(&self, buffer: &wgpu::Buffer, offset: u64, data: &[f32]) -> Result<(), Error> {
-        self.scope(|| {
-            self.queue
-                .write_buffer(buffer, offset, &f32_to_bytes([data]))
-        })
+        self.write_bytes(buffer, offset, &f32_to_bytes([data]))
+    }
+
+    /// Like [Gpu::write], for any data. The length must be a multiple of 4.
+    pub fn write_bytes(
+        &self,
+        buffer: &wgpu::Buffer,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), Error> {
+        self.scope(|| self.queue.write_buffer(buffer, offset, data))
     }
 
     /// Compile a kernel once per device.
@@ -336,10 +354,23 @@ impl Gpu {
     /// Wait for all submitted work and return the leading `len` floats of a
     /// buffer with the `MAP_READ` usage.
     pub fn read(&self, buffer: &wgpu::Buffer, len: usize) -> Result<Vec<f32>, Error> {
-        if len == 0 {
-            return Ok(Vec::new());
+        self.map(buffer, 4 * len as u64, f32_from_bytes)
+    }
+
+    /// Like [Self::read] for bytes. The length is a multiple of 4.
+    pub fn read_bytes(&self, buffer: &wgpu::Buffer, len: u64) -> Result<Vec<u8>, Error> {
+        self.map(buffer, len, <[u8]>::to_vec)
+    }
+
+    fn map<T: Default>(
+        &self,
+        buffer: &wgpu::Buffer,
+        size: u64,
+        convert: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, Error> {
+        if size == 0 {
+            return Ok(T::default());
         }
-        let size = 4 * len as u64;
         if size > buffer.size() {
             return Err(Error::InvalidInput("read beyond the end of a buffer"));
         }
@@ -358,12 +389,12 @@ impl Gpu {
             Ok(Err(error)) => return Err(Error::Validation(error.to_string())),
             Err(_) => return Err(Error::Lost("the readback did not complete".into())),
         }
-        let floats = buffer
+        let data = buffer
             .get_mapped_range(..size)
-            .map(|view| f32_from_bytes(&view))
+            .map(|view| convert(&view))
             .map_err(|e| Error::Validation(e.to_string()));
         buffer.unmap();
-        floats
+        data
     }
 
     /// Wait until the queue is empty.

@@ -68,6 +68,13 @@ fn dynamic(model: &VisualModel, id: usize) -> Option<MeshBuffers> {
         .then_some(data)
 }
 
+impl Draw {
+    /// The world pose of the instance.
+    pub fn frame(&self) -> Frame {
+        self.frame
+    }
+}
+
 impl Buffers {
     fn bind(model: &VisualModel, id: usize, mutable: bool) -> Option<Self> {
         let shape = &model.shapes[id];
