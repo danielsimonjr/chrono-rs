@@ -36,6 +36,41 @@ pub struct WorldSurface {
     pub initial_normal: Vec3,
 }
 
+/// `SCMTerrain` queries below one world location, from the nearest node.
+/// Lengths in metres, all values in world coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerrainQuery {
+    /// `GetHeight`: world Z of the current node level at the query's
+    /// terrain X and Y.
+    pub height: f64,
+    /// `GetNormal`: unit normal of the current levels around the node.
+    pub normal: Vec3,
+    /// `GetInitHeight`: as `height` for the undeformed level.
+    pub initial_height: f64,
+    /// `GetInitNormal`: as `normal` for the undeformed levels.
+    pub initial_normal: Vec3,
+    /// `GetPoint`: the surface point below the location.
+    pub point: Vec3,
+}
+
+// Origin, node counts and spacing of SCMLoader::Initialize(sizeX, sizeY, delta).
+fn centered_lattice(size_x: f64, size_y: f64, delta: f64) -> Option<(Vec3, usize, usize, f64)> {
+    if ![size_x, size_y, delta]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.)
+    {
+        return None;
+    }
+    let half = |size: f64| (size / 2. / delta).ceil();
+    let (nx, ny) = (half(size_x), half(size_y));
+    if (2. * nx + 1.) * (2. * ny + 1.) > super::MAX_NODES as f64 {
+        return None;
+    }
+    let spacing = size_x / (2. * nx);
+    let origin = Vec3::new(-nx * spacing, -ny * spacing, 0.);
+    Some((origin, 2 * nx as usize + 1, 2 * ny as usize + 1, spacing))
+}
+
 // Use integer arithmetic for the interval so every last node lands exactly
 // on the last image pixel, including on 32-bit platforms.
 fn interval(i: usize, nodes: usize, pixels: usize) -> (usize, usize, f64) {
@@ -214,6 +249,94 @@ impl Grid {
         })
     }
 
+    /// Grid of `SCMLoader::Initialize(sizeX, sizeY, delta)`: 2 nx + 1 by
+    /// 2 ny + 1 nodes centred on the reference frame, with nx = ceil(sizeX /
+    /// 2 / delta), ny = ceil(sizeY / 2 / delta) and spacing sizeX / (2 nx)
+    /// along both axes. Sizes and spacing in metres.
+    pub fn centered(size_x: f64, size_y: f64, delta: f64, soil: Soil) -> Option<Self> {
+        let (origin, columns, rows, spacing) = centered_lattice(size_x, size_y, delta)?;
+        Self::new(origin, columns, rows, spacing, soil)
+    }
+
+    /// Grid of `SCMLoader::Initialize(heightmap_file, sizeX, sizeY, hMin,
+    /// hMax, delta)`: the lattice of [Self::centered] with the image
+    /// stretched over it as in [Self::from_height_map].
+    pub fn centered_height_map(
+        size_x: f64,
+        size_y: f64,
+        delta: f64,
+        soil: Soil,
+        map: HeightMap<'_>,
+    ) -> Option<Self> {
+        let (origin, columns, rows, spacing) = centered_lattice(size_x, size_y, delta)?;
+        Self::from_height_map(origin, columns, rows, spacing, soil, map)
+    }
+
+    // SCMLoader level of a lattice index that may lie beyond the grid: the
+    // node map misses there and GetInitHeight clamps the index to the edge.
+    fn lattice_level(&self, [column, row]: [i64; 2], initial: bool) -> f64 {
+        let last = |n: usize| n as i64 - 1;
+        let c = column.clamp(0, last(self.columns)) as usize;
+        let r = row.clamp(0, last(self.rows)) as usize;
+        let i = r * self.columns + c;
+        if initial || c as i64 != column || r as i64 != row {
+            self.initial_level(i)
+        } else {
+            self.state.cells[i].level
+        }
+    }
+
+    // SCMLoader::GetNormal and GetInitNormal of a lattice index. Flat grids
+    // keep +Z, as the FLAT patch type does.
+    fn lattice_normal(&self, [c, r]: [i64; 2], initial: bool) -> Option<Vec3> {
+        if self.initial.is_none() {
+            return Some(Vec3::Z);
+        }
+        let h = |dc: i64, dr: i64| self.lattice_level([c + dc, r + dr], initial);
+        let n = Vec3::new(h(-1, 0) - h(1, 0), h(0, -1) - h(0, 1), 2. * self.spacing);
+        n.is_finite().then(|| n.normalized())
+    }
+
+    /// `SCMTerrain::GetHeight`, `GetNormal`, `GetInitHeight`,
+    /// `GetInitNormal` and `GetPoint` below a world `location`, from the
+    /// nearest node (ties go to the higher index). Beyond the grid the
+    /// compiled SCMLoader clamps the node to the edge for heights and for
+    /// each neighbour of a normal; so does this query. The compiled
+    /// `GetPoint` uses the world height from `GetHeight` as the
+    /// terrain-frame Z, which leaves the surface whenever the reference frame
+    /// is raised or tilted; `compiled_quirks` reproduces it, otherwise the
+    /// point lies at the node level. None for a location that is not finite.
+    pub fn terrain_query(&self, location: Vec3, compiled_quirks: bool) -> Option<TerrainQuery> {
+        let frame = self.placement();
+        let local = frame.inverse_transform_point(location);
+        // Indices more than one node beyond the edge clamp alike.
+        let index = |p: f64, base: f64, n: usize| {
+            let t = ((p - base) / self.spacing).round();
+            t.is_finite().then(|| t.clamp(-2., n as f64 + 1.) as i64)
+        };
+        let node = [
+            index(local.x, self.origin.x, self.columns)?,
+            index(local.y, self.origin.y, self.rows)?,
+        ];
+        let at = |level: f64| frame.transform_point(Vec3 { z: level, ..local });
+        let height = at(self.lattice_level(node, false)).z;
+        let initial_height = at(self.lattice_level(node, true)).z;
+        let level = if compiled_quirks {
+            height
+        } else {
+            self.lattice_level(node, false)
+        };
+        let query = TerrainQuery {
+            height,
+            normal: frame.rotation.rotate(self.lattice_normal(node, false)?),
+            initial_height,
+            initial_normal: frame.rotation.rotate(self.lattice_normal(node, true)?),
+            point: at(level),
+        };
+        (query.point.is_finite() && height.is_finite() && initial_height.is_finite())
+            .then_some(query)
+    }
+
     /// Sample the nearest node at terrain-local (x,y) inside the grid.
     /// Ties go to the higher index. Points beyond the boundary return None.
     pub fn sample(&self, x: f64, y: f64) -> Option<Surface> {
@@ -249,5 +372,33 @@ pub(super) fn velocities(normal: Vec3, v: Vec3) -> (f64, f64, Vec3) {
         (speed, 0., Vec3::ZERO)
     } else {
         (speed, slip, tangent / slip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queries_beyond_the_edge_read_undeformed_levels() {
+        let map = HeightMap {
+            width: 2,
+            height: 2,
+            pixels: &[0, 255, 0, 255],
+            min: 0.,
+            max: 1.,
+        };
+        let mut g = Grid::centered_height_map(2., 2., 1., Soil::default(), map).unwrap();
+        // Press the east edge node of the middle row by 0.25 m.
+        g.state.cells[5].level -= 0.25;
+        let at = |g: &Grid, x: f64| g.terrain_query(Vec3::new(x, 0., 9.), false).unwrap();
+        let edge = at(&g, 1.);
+        assert_eq!((edge.height, edge.initial_height), (0.75, 1.));
+        // One node beyond: the height clamps to the undeformed edge, while
+        // the west neighbour of the normal is the pressed edge node.
+        let beyond = at(&g, 2.);
+        assert_eq!((beyond.height, beyond.initial_height), (1., 1.));
+        assert_eq!(beyond.normal, Vec3::new(-0.25, 0., 2.).normalized());
+        assert_eq!(beyond.initial_normal, Vec3::Z);
     }
 }

@@ -24,7 +24,7 @@ use crate::{
     soil::{Contact, Node, Soil, Stress},
 };
 pub use bulldozing::{Bulldozing, SoilMovement};
-pub use elevation::{HeightMap, Surface, WorldSurface};
+pub use elevation::{HeightMap, Surface, TerrainQuery, WorldSurface};
 pub use mesh::Mesh;
 use std::{collections::BTreeMap, ops::Range};
 

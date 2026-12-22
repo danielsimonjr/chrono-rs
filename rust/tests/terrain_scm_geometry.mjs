@@ -1,0 +1,74 @@
+// Replays terrain-scm-geometry.csv (src/tests/rust/terrain-scm-geometry.sh)
+// through Wasm: SCMTerrain GetHeight, GetNormal, GetInitHeight, GetInitNormal
+// and GetPoint of a bump64.bmp height map and a flat patch in a raised, yawed
+// and rolled reference frame, inside the patch and beyond its edge.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+// Double node levels on both sides (CH_USE_SCM_DOUBLE=ON in the generator);
+// the same bound as terrain_scm_geometry.rs.
+const TOL = 1e-11;
+const rows = (await readFile(new URL("terrain-scm-geometry.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rows.length, 300);
+
+// bump64.bmp: 8-bit gray palette, rows stored bottom-up, top row first here.
+const bmp = await readFile(new URL("../../data/vehicle/terrain/height_maps/bump64.bmp", import.meta.url));
+const view = new DataView(bmp.buffer, bmp.byteOffset);
+const [offset, width, height] = [view.getUint32(10, true), view.getInt32(18, true), view.getInt32(22, true)];
+assert.equal(view.getUint16(28, true), 8);
+const stride = Math.ceil(width / 4) * 4;
+const pixels = new Uint8Array(width * height);
+for (let r = 0; r < height; r++)
+    for (let c = 0; c < width; c++) pixels[r * width + c] = bmp[54 + 4 * bmp[offset + (height - 1 - r) * stride + c]];
+
+const half = Math.PI / 360;
+const [cz, sz, cx, sx] = [Math.cos(20 * half), Math.sin(20 * half), Math.cos(3 * half), Math.sin(3 * half)];
+// Rotation of 20 degrees about Z, then 3 degrees about X.
+const referenceFrame = { position: [1, -2, 0.5], rotation: [cz * cx, cz * sx, sz * sx, sz * cx] };
+// SCMLoader::Initialize(sizeX, sizeY, delta): 2 nx + 1 by 2 ny + 1 nodes, spacing sizeX / (2 nx).
+function lattice(sizeX, sizeY, delta) {
+    const [nx, ny] = [Math.ceil(sizeX / 2 / delta), Math.ceil(sizeY / 2 / delta)];
+    const spacing = sizeX / (2 * nx);
+    return { origin: [-nx * spacing, -ny * spacing, 0], columns: 2 * nx + 1, rows: 2 * ny + 1, spacing };
+}
+const terrains = [
+    { ...lattice(6.1, 4.3, 0.125), heightMap: { width, height, pixels, min: -0.3, max: 0.5 } },
+    lattice(5, 3, 0.1),
+];
+
+const world = await createSystem(module);
+assert.throws(() => world.scmTerrainQuery([0, 0, 0]), RangeError);
+// A grid needs a participant; this one stays far above the soil and no step runs.
+const probe = world.addBody({ fixed: true, position: [0, 0, 50], box: [0.2, 0.2, 0.2] });
+let worst = 0, current = -1;
+for (const r of rows) {
+    if (r[0] !== current) {
+        current = r[0];
+        world.setScm({ ...terrains[current], referenceFrame, bodies: [probe] });
+    }
+    const s = world.scmTerrainQuery(r.slice(2, 5), true);
+    const actual = [s.height, ...s.normal, s.initialHeight, ...s.initialNormal, ...s.point];
+    actual.forEach((a, k) => {
+        const err = Math.abs(a - r[5 + k]);
+        assert.ok(err <= TOL, `terrain ${r[0]} query ${r[1]} field ${k}: ${a} vs ${r[5 + k]}`);
+        worst = Math.max(worst, err);
+    });
+    // The documented GetPoint stays on the surface.
+    assert.ok(Math.abs(world.scmTerrainQuery(r.slice(2, 5)).point[2] - r[5]) <= TOL);
+}
+console.log(`SCMTerrain geometry Wasm: ${rows.length} queries, largest error ${worst}`);
+
+// Rejected queries leave the terrain unchanged.
+const before = world.checkpoint();
+for (const [location, quirks] of [[[NaN, 0, 0], false], [[0, 0, Infinity], false], [[0, 0], false],
+    [[0, 0, 0], 1], [[0, 0, 0], "true"]])
+    assert.throws(() => world.scmTerrainQuery(location, quirks), RangeError);
+assert.deepEqual(world.checkpoint(), before);
+// Far beyond the flat patch the plane and its normal continue.
+const far = world.scmTerrainQuery([1e300, -1e300, 0]);
+assert.deepEqual(far.normal, world.scmTerrainQuery([1, -2, 0]).normal);
+assert.ok(far.normal.every(Number.isFinite) && Number.isFinite(far.height));

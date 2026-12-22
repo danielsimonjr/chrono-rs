@@ -2915,6 +2915,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(x) && Number.isFinite(y));
             return scmSurfaceResult(wasm, wasm.scm_sample?.(x, y));
         },
+        // SCMTerrain GetHeight, GetNormal, GetInitHeight, GetInitNormal and GetPoint below a
+        // world location, from the nearest node; beyond the grid the node clamps to its edge.
+        // compiledQuirks gives the C++ GetPoint, which takes the world height as terrain-frame Z.
+        scmTerrainQuery(location, compiledQuirks = false) {
+            check(typeof compiledQuirks === "boolean");
+            check(wasm.scm_terrain_query?.(...vector(location), compiledQuirks) === 11);
+            const d = Array.from(geometryResult(wasm, 11));
+            return { height: d[0], normal: d.slice(1, 4), initialHeight: d[4], initialNormal: d.slice(5, 8),
+                point: d.slice(8) };
+        },
         scmNode(column, row) {
             check(typeof wasm.scm_node === "function");
             check(wasm.scm_node(index(column, 2 ** 32), index(row, 2 ** 32)) === 9);
