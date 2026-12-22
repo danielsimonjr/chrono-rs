@@ -1,0 +1,7 @@
+chrono-version: 11.0
+model:
+  h5_file: a.h5
+  waves:
+    type: regular
+    height: 1
+    period: 0

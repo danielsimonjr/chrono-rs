@@ -48,6 +48,8 @@ pub enum Part {
     Motor,
     FeaBeam,
     FeaConstraint,
+    /// The fluid file or the coupling of an FSI wrapper.
+    Fluid,
 }
 
 impl Part {
@@ -68,6 +70,7 @@ impl Part {
             Self::Motor => "motor",
             Self::FeaBeam => "FEA beam",
             Self::FeaConstraint => "FEA constraint",
+            Self::Fluid => "fluid",
         }
     }
 }
@@ -573,13 +576,10 @@ impl Builder<'_> {
                 JointType::Prismatic => Joint::prismatic(a, b, p, z, bodies),
                 JointType::Cylindrical => Joint::cylindrical(a, b, p, z, bodies),
                 JointType::Universal => Joint::universal(a, b, p, x, y, bodies),
-                JointType::PointLine | JointType::PointPlane => {
-                    return refuse(
-                        Part::Joint,
-                        name,
-                        format!("type {} is not supported", j.kind.name()),
-                    )
-                }
+                // ChLinkLockPointLine and ChLinkLockPointPlane keep the point of marker 1
+                // (body 1) on the X line or on the XY plane of marker 2 (body 2).
+                JointType::PointLine => Joint::point_line(b, a, p, x, bodies),
+                JointType::PointPlane => Joint::point_plane(b, a, p, z, bodies),
             };
             let Some(joint) = joint else {
                 return refuse(Part::Joint, name, "invalid joint geometry");

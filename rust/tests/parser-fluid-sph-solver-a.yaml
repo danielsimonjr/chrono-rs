@@ -1,0 +1,38 @@
+chrono-version: 11.0
+sph:
+  eos_type: TAIT
+  use_delta_sph: false
+  delta_sph_coefficient: 0.25
+  max_velocity: 2.5
+  min_distance_coefficient: 0.02
+  density_reinit_steps: 50
+  use_density_based_projection: true
+  free_surface_threshold: 1.75
+kernel:
+  kernel_type: QUADRATIC
+  initial_spacing: 0.025
+  d0_multiplier: 1.3
+discretization:
+  use_consistent_gradient_discretization: true
+  use_consistent_laplacian_discretization: true
+boundary_conditions:
+  boundary_method: HOLMES
+  num_bce_layers: 4
+integration:
+  time_step: 2.5e-4
+  integration_scheme: EULER
+  use_variable_time_step: true
+proximity_search:
+  num_proximity_search_steps: 4
+particle_shifting:
+  shifting_method: PPST
+  shifting_xsph_eps: 0.3
+  shifting_ppst_push: 2.5
+  shifting_ppst_pull: 0.75
+  shifting_beta_implicit: 0.5
+  shifting_diffusion_A: 2
+  shifting_diffusion_AFSM: 2.75
+  shifting_diffusion_AFST: 1.5
+viscosity:
+  viscosity_method: LAMINAR
+  artificial_viscosity: 0.05

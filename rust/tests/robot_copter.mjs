@@ -49,6 +49,30 @@ for (const [n, v] of rows.entries()) {
 }
 console.log(`robot-copter: ${rows.length} samples, largest error ${worst}`);
 
+// The stepped motion with the compiled quirks (the C++ drag never acts), at the same tolerance: the C++ solver has
+// converged (20000 PSOR sweeps change its table by less than 4e-12).
+const stepped = await createCopter(module, {
+    position: [0.25, -0.5, 3], drag: { coefficient: 0.5, surface: 0.4 },
+    air: { initialAltitude: 100, groundTemperature: 290, temperature: 290 }, compiledQuirks: true,
+});
+worst = 0;
+let steps = 0;
+for (const [n, v] of rows.entries()) {
+    if (v[0] !== 2) continue;
+    const command = commands.get(v[1]);
+    if (command) (command[0] === "inc" ? stepped.controlIncremental : stepped.controlAbsolute)(command[1]);
+    const s = stepped.step(1 / 256);
+    near(`stepped time ${n}`, [s.time], [v[2]]);
+    near(`stepped rates ${n}`, s.speeds, v.slice(21, 27));
+    near(`stepped chassis ${n}`, [...s.chassis.position, ...s.chassis.speed, ...s.chassis.angularVelocity],
+        [...v.slice(32, 35), ...v.slice(39, 45)]);
+    near(`stepped rotation ${n}`, sign(s.chassis.rotation, v.slice(35, 39)), v.slice(35, 39));
+    ++steps;
+}
+assert.equal(steps, 240);
+console.log(`robot-copter stepped: ${steps} steps, largest error ${worst}`);
+await assert.rejects(createCopter(module, { compiledQuirks: 1 }), RangeError);
+
 // Stepping advances the time, applies the commands and rejects invalid steps.
 const flyer = await createCopter(module, { position: [0, 0, 0] });
 flyer.controlAbsolute(Array(6).fill(1));

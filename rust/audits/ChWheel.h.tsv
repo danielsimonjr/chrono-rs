@@ -1,0 +1,31 @@
+name	line	rust	js	evidence
+class CH_VEHICLE_API ChWheel	50	rust/src/wheel.rs Wheel and WheelSpec	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — A rim mounted on a spindle with an optional tire.
+virtual ~ChWheel()	52	rust/src/wheel.rs drop	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Wheels belong to the System.
+GetTemplateName()	55	rust/src/wheel/json.rs WheelSpec::from_json Template Wheel	addWheel	rust/src/wheel/json.rs tests — Another template is rejected.
+GetRadius()	58	rust/src/wheel.rs WheelSpec::radius	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Display radius, zero without visualization.
+GetWidth()	61	rust/src/wheel.rs WheelSpec::width	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Display width, zero without visualization.
+Initialize(std::shared_ptr<ChChassis> chassis, ...)	68	rust/src/wheel.rs System::add_wheel	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Spindle, side and signed offset along spindle Y; the wheel mass and inertia are added to the spindle without shifting its COM, as in C++.
+EnableCollision(bool state)	77	missing: spindles have no collision shape	missing	missing: Contact goes through the tire models.
+Synchronize()	81	rust/src/wheel.rs System step	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The tire force is applied to the spindle each step.
+Synchronize(const TerrainForce& tire_force)	85	rust/src/wheel.rs WheelState force and moment	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Force and moment accumulated on the spindle.
+GetTire()	88	rust/src/wheel.rs Wheel tire	tmeasyKinematics	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The mounted tire model of a wheel handle.
+SetTire(std::shared_ptr<ChTire> tire)	91	rust/src/wheel.rs System::fit_tmeasy and fit_handling	fitTMeasy	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Tires are chosen at mounting or fitted to a bare rim.
+GetSpindle()	94	rust/src/wheel.rs Wheel spindle	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The spindle body handle.
+GetPos()	100	rust/src/wheel.rs WheelState::position	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Spindle point at the offset.
+GetState()	106	rust/src/wheel.rs System::wheel_state	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Position, rotation, velocities and spin about the spindle Y axis.
+AddVisualizationAssets(VisualizationType vis)	110	missing (visualization is out of scope)	missing	missing: Display only.
+RemoveVisualizationAssets()	113	missing (visualization is out of scope)	missing	missing: Display only.
+GetMeshFilename()	117	missing (visualization is out of scope)	missing	missing: Mesh assets are never loaded.
+ChWheel(const std::string& name)	121	rust/src/wheel.rs WheelSpec	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The name is not stored.
+Construct(std::shared_ptr<ChChassis> chassis, ...)	128	rust/src/wheel.rs System::add_wheel	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — See Initialize.
+InitializeInertiaProperties()	134	rust/src/wheel.rs WheelSpec::mass and inertia	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Wheel mass and diagonal inertia.
+UpdateInertiaProperties()	135	rust/src/wheel.rs WheelState position and orientation	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The wheel frame is the spindle frame moved by the offset; the port adds the inertia to the spindle.
+GetWheelMass() const = 0	137	rust/src/wheel.rs WheelSpec::mass	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — kg.
+GetWheelInertia() const = 0	138	rust/src/wheel.rs WheelSpec::inertia	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — kg m^2.
+PopulateComponentList()	140	rust/src/wheel.rs Wheel	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Empty in C++ as well.
+m_spindle	142	rust/src/wheel.rs Wheel spindle	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — See GetSpindle.
+m_tire	143	rust/src/wheel.rs Wheel tire	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — See GetTire.
+m_offset	145	rust/src/wheel.rs Wheel offset	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Signed offset in m.
+m_vis_mesh_file	147	missing (visualization is out of scope)	missing	missing: Display only.
+m_trimesh_shape	148	missing (visualization is out of scope)	missing	missing: Display only.
+m_cyl_shape	149	missing (visualization is out of scope)	missing	missing: Display only.

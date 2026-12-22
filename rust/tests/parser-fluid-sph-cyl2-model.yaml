@@ -1,0 +1,16 @@
+chrono-version: 11.0
+model:
+  physics_problem: CFD
+  geometry_type: CYLINDRICAL
+  fluid_domain:
+    inner_radius: 0
+    outer_radius: 0.3
+    height: 0.2
+  container:
+    inner_radius: 0
+    outer_radius: 0.35
+    height: 0.6
+    cyl_origin: [0, 0, -0.05]
+    cyl_walls:
+      side: [true, false]
+      z: [false, true]

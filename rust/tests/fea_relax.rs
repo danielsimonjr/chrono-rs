@@ -175,14 +175,18 @@ fn corotated_tetra_uses_the_relaxed_reference_and_original_shape_gradients() {
 }
 
 #[test]
-fn corotated_query_rejects_unknown_flat_and_inverted_elements() {
+fn corotated_query_rejects_unknown_and_flat_elements() {
     let mut mesh = Mesh::default();
     for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
         mesh.add_node(p, false).unwrap();
     }
     mesh.add_tetra([0, 1, 2, 3], 24., 96., 0.).unwrap();
     assert!(mesh.tetra_corotated(usize::MAX).is_err());
-    for position in [Vec3::new(0.25, 0.25, 0.), -Vec3::Z] {
+    // A mirrored apex gets forces, as ChElementTetraCorot_4 negates the
+    // reflection; an apex in the base plane is singular.
+    mesh.set_position(3, -Vec3::Z).unwrap();
+    assert!(mesh.tetra_corotated(0).unwrap().forces[3].z > 0.);
+    for position in [Vec3::new(0.25, 0.25, 0.), Vec3::ZERO] {
         mesh.set_position(3, position).unwrap();
         assert!(mesh.tetra_corotated(0).is_err());
         assert_eq!(mesh.node(3).unwrap().position, position);

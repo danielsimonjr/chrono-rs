@@ -1,0 +1,12 @@
+chrono-version: 11.0
+model:
+  angle_degrees: false
+  h5_file: sphere.h5
+  waves:
+    type: REGULAR
+    height: 1.25
+    period: 6.5
+    phase: 0.75
+    direction: -0.25
+    stretching: false
+    depth: 30

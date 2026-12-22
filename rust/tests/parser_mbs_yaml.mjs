@@ -77,8 +77,9 @@ for (const label of reference.keys()) texts.set(label, await readFile(root(label
 const describe = async label => {
     const kind = kindOf(label);
     const catalog = ["wrapper", "vehicle", "wheelrig", "fsi"].includes(kind) ? await catalogOf(label) : {};
+    // The fluid files of an FSI wrapper are read as the compiled ChParserSphYAML reads them.
     return describeMbsYaml(source, kind, label, texts.get(label), catalog,
-        ["vehicle", "wheelrig", "fsi"].includes(kind) ? folder(label) : "<ref>");
+        ["vehicle", "wheelrig", "fsi"].includes(kind) ? folder(label) : "<ref>", { compiledQuirks: kind === "fsi" });
 };
 
 let compared = 0;
