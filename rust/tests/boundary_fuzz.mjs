@@ -14,6 +14,7 @@
 // Options (defaults are the CI run: below 60 s):
 //   --seeds 1,2,3        --iterations 24     --calls 60        --seconds 0 (wall-clock cap; 0 = none)
 //   --modes sweep,raw,api --sweep 120 (exports per seed)   --hang-seconds 10   --memory-mb 512   --minimize 150 (replays per defect)
+//   --creators           also use every create* function of chrono.mjs as a scene (71 of them; slow on a debug build)
 //   --repro seed:iteration:mode   run one iteration only, with a trace of every call
 //   --grow-tests <dir>   run each *.mjs test of the folder twice (plain, and with memory.grow after every
 //                        Wasm call) and report the tests that pass only without the growth
@@ -258,6 +259,31 @@ async function installRecorder() {
     });
 }
 
+// Every create* export of chrono.mjs that returns an object when it gets only the module (or the module and a
+// gravity vector, or an empty options object) is a scene of its own: a fresh instance and the object.
+async function creatorScenes(env) {
+    const attempts = [e => [e.module], e => [e.module, [0, 0, -9.81]], e => [e.module, {}]];
+    const scenes = [];
+    for (const [name, fn] of Object.entries(env.chrono).sort(([a], [b]) => a < b ? -1 : 1)) {
+        if (!/^create/.test(name) || typeof fn !== "function" || name === "createSystem" || name === "createMesh") continue;
+        for (const args of attempts) {
+            try {
+                captured = null;
+                globalThis.__fuzz = { objects: [], last: () => ({ exports: captured?.exports }) };
+                const api = await fn(...args(env));
+                if (api && typeof api === "object" && methodsOf(api).length) {
+                    scenes.push({ name, build: async e => {
+                        const made = await e.chrono[name](...args(e));
+                        globalThis.__fuzz.objects.push({ name, api: made, exports: captured.exports });
+                    } });
+                    break;
+                }
+            } catch { /* try the next argument list */ }
+        }
+    }
+    return scenes;
+}
+
 async function newInstance(env, iter) {
     const scene = env.scenes[env.sceneIndex(iter)];
     captured = null;
@@ -479,8 +505,10 @@ async function worker() {
         env.scenes = files.map(f => testScene(path.resolve(d.testsDir, f), String(d.seed)));
         env.sceneIndex = iter => (iter + d.seed * 131) % env.scenes.length;
     } else {
-        env.scenes = BUILTIN_SCENES;
-        env.sceneIndex = iter => d.mode === "api" ? iter % 2 : d.mode === "sweep" ? Math.floor(iter / env.order.length) % 2 : iter % env.scenes.length;
+        env.scenes = BUILTIN_SCENES.slice();
+        if (d.mode !== "sweep" && d.creators) env.scenes.push(...await creatorScenes(env));
+        if (d.mode === "api") env.scenes = env.scenes.filter(scene => scene.name !== "bare");
+        env.sceneIndex = iter => d.mode === "sweep" ? Math.floor(iter / (env.exports.length - 1)) % 2 : (iter + d.seed * 7) % env.scenes.length;
     }
     const rng0 = mulberry32(mix(d.seed, 7));
     env.order = env.exports.slice();
@@ -578,6 +606,7 @@ async function supervisor() {
     const minimizeBudget = Number(option(args, "minimize", 150));
     const repro = option(args, "repro", "");
     const scenes = option(args, "scenes", "builtin");
+    const creators = args.includes("--creators");
     const testsDir = option(args, "tests-dir", path.join(path.dirname(SELF)));
     const testFilter = option(args, "test-filter", ".");
     const skipScenes = [];
@@ -601,7 +630,7 @@ async function supervisor() {
             const shared = new SharedArrayBuffer(16 + 1536);
             const counter = new Int32Array(shared);
             const w = new Worker(SELF, { workerData: { module, exports, shared, seed: job.seed, mode: job.mode, iterations: last, startIteration,
-                calls, deadline: jobDeadline, memoryMb, wasmSize: bytes.length, minimize: minimizeBudget, skip: [...skip], known, trace: Boolean(repro), scenes, testsDir, testFilter, skipScenes }, argv: [wasmPath] });
+                calls, deadline: jobDeadline, memoryMb, wasmSize: bytes.length, minimize: minimizeBudget, skip: [...skip], known, trace: Boolean(repro), scenes, creators, testsDir, testFilter, skipScenes }, argv: [wasmPath] });
             let finished = false;
             w.on("message", m => {
                 if (m.type === "done") {
