@@ -113,6 +113,19 @@ const kept = h.finish();
 assert.equal(h.write(3, 0.5, f.sets, []), false);
 assert.equal(h.write(4, 0, [f.sets[1], f.sets[0]], []), false);
 assert.equal(h.write(5, 0, f.sets, [{ name: "a/b", units: "", value: 0 }]), false);
+const malformed = [
+    ["joints", 0, j => { j.violations = 1; }],
+    ["meshNodes", 0, m => { m.nodes[1].rot = m.nodes[1].rot.slice(1); }],
+    ["meshNodes", 0, m => { m.nodes[1].rot = null; }],
+    ["meshNodes", 0, m => { m.nodes[0].slope = [1, 2]; }],
+];
+for (const [key, index, spoil] of malformed) {
+    const set = structuredClone(f.sets[0]);
+    spoil(set[key][index]);
+    assert.equal(h.write(6, 0, [set, f.sets[1]], []), false, key);
+}
 assert.deepEqual(h.finish(), kept);
+// A NaN channel is written, as natively.
+assert.equal(h.write(7, 0, f.sets, [{ name: "e", units: "", value: NaN }]), true);
 assert.throws(() => h.write(6, 0, f.sets, [{ name: "e", units: "", value: Infinity }]), RangeError);
 await assert.rejects(createOutput(module, { format: "csv" }), RangeError);

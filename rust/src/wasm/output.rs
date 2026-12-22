@@ -35,20 +35,19 @@ pub extern "C" fn output_init(format: u32, mode: u32, compiled_quirks: bool) -> 
     true
 }
 
+fn num(x: &Value) -> Option<f64> {
+    match x {
+        Value::Null => Some(f64::NAN),
+        x => x.as_f64(),
+    }
+}
+
 fn nums(v: Option<&Value>, n: usize) -> Option<Vec<f64>> {
     let a = v?.as_array()?;
     if a.len() != n {
         return None;
     }
-    a.iter()
-        .map(|x| {
-            if matches!(x, Value::Null) {
-                Some(f64::NAN)
-            } else {
-                x.as_f64()
-            }
-        })
-        .collect()
+    a.iter().map(num).collect()
 }
 
 fn v3(a: &[f64]) -> Vec3 {
@@ -120,14 +119,9 @@ fn components(set: &Value) -> Option<Components> {
         joints: list(set, "joints", |v| {
             let (id, name) = head(v)?;
             let a = nums(v.get("values"), 12)?;
-            let n = v
-                .get("violations")
-                .and_then(Value::as_array)
-                .map_or(0, <[Value]>::len);
-            let violations = if n == 0 {
-                Vec::new()
-            } else {
-                nums(v.get("violations"), n)?
+            let violations = match v.get("violations") {
+                None => Vec::new(),
+                Some(x) => nums(Some(x), x.as_array()?.len())?,
             };
             Some(JointState {
                 id,
@@ -199,7 +193,10 @@ fn components(set: &Value) -> Option<Components> {
                     let a = nums(n.get("values"), 6)?;
                     let rot = match n.get("rot") {
                         None => None,
-                        r => nums(r, 7).map(|r| (q4(&r), v3(&r[4..]))),
+                        r => {
+                            let r = nums(r, 7)?;
+                            Some((q4(&r), v3(&r[4..])))
+                        }
                     };
                     Some(NodeState {
                         id: u32::try_from(n.get("id")?.as_i64()?).ok()?,
@@ -235,7 +232,7 @@ pub extern "C" fn output_write() -> i32 {
             Some(Channel {
                 name: c.get("name")?.as_str()?.to_owned(),
                 units: c.get("units")?.as_str()?.to_owned(),
-                value: c.get("value")?.as_f64()?,
+                value: num(c.get("value")?)?,
             })
         })?;
         Some((frame, time, sets, channels))
