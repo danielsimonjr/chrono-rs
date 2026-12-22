@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+ChLinkLockScrew()	30	rust/src/joints/screw.rs Joint::screw	world.addScrew	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Three scenes, 153 rows, both handednesses and both quaternion branches. No 0.05 m default thread: the lead is a required argument.
+ChLinkLockScrew(const ChLinkLockScrew& other)	31	rust/src/joints.rs Joint (Copy)	missing	rust/tests/joint_screw.rs — Joint is a plain value. Wasm keeps joints inside the world.
+~ChLinkLockScrew()	32	missing	missing	missing — The world owns its joints. Not needed in Rust.
+Clone() const	35	rust/src/joints.rs Joint (Copy)	missing	rust/tests/joint_screw.rs — No polymorphic copy. Rust copies the enum value.
+UpdateState()	40	rust/src/joints/screw.rs rows and twist	world.step	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Axial row z = tau * angle with the thread-modulus correction, compared through 1,000 steps per scene.
+GetTransmissionRatio() const	42	rust/src/joints.rs Joint::Screw { lead } / 2π	missing	rust/tests/joint_screw.rs — The stored value is the lead per turn. JavaScript does not read it back.
+SetTransmissionRatio(double mset)	43	rust/src/joints/screw.rs Joint::screw(lead = 2π mset)	world.addScrew(lead)	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Set at creation. A zero, subnormal or nonfinite lead is rejected.
+GetThread() const	44	rust/src/joints.rs Joint::Screw { lead }	missing	rust/tests/joint_screw.rs — Signed travel in metres per positive turn.
+SetThread(double mset)	45	rust/src/joints/screw.rs Joint::screw	world.addScrew	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Negative leads give left-handed threads (scene 1).
+ArchiveOut(ChArchiveOut& archive_out)	48	rust/src/physics/checkpoint.rs System::checkpoint	world.checkpoint	missing — Rust checkpoint, not the Chrono archive layout.
+ArchiveIn(ChArchiveIn& archive_in)	51	rust/src/physics/checkpoint.rs System::from_checkpoint	world.restore	missing — Rust checkpoint, not the Chrono archive layout.
+CH_CLASS_VERSION(ChLinkLockScrew, 0)	54	missing	missing	missing — Class factory versioning. Not needed in Rust.

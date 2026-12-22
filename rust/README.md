@@ -2822,6 +2822,8 @@ Joint geometry uses world coordinates at assembly. Each point or direction then 
 
 Use distinct bodies and nonzero directions. Universal joint axes must start perpendicular. For a revolute-spherical joint, the initial pivot-to-ball vector must be nonzero and perpendicular to the pivot axis. When A rotates, the Rust implementation differentiates the moving axis in the plane constraint. Its angular Jacobian differs from the expression in `ChLinkRevoluteSpherical.cpp`, so moving-base results can differ. All six joints support rigid checkpoints. Older readers cannot load the new joint tags.
 
+The screw follows ChLinkLockScrew, with B as the nut (ChLinkLock body 1) and A as the screw. The lead is `SetThread`: travel in metres per positive turn, negative for a left-hand thread. ChLinkLockScrew defaults to 0.05 m. Rust has no default and rejects zero, subnormal and nonfinite leads. In [joint-screw](PARITY.md) gravity drives a nut along three threads for 0.5 s each with `ChronoPsor`. Rust and Wasm match C++ to 1.3e-11.
+
 ### Particle emission
 
 Use `Emitter::from_families` or set `familyMode` to `"count"` or `"mass"`
