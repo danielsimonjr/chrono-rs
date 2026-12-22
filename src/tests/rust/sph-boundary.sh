@@ -13,61 +13,23 @@
 #  45 cfg, i, vel(3), rho, p                  CfdHolmesBC_D     46 cfg, i, vel(3), tau diag(3), tau off(3)   CrmHolmesBC_D
 # The neighbor list of marker i is i, then every other marker j with |Distance(x_i, x_j)|^2 < (h_mult h)^2 in index order.
 set -euo pipefail
-build=$(realpath "${1:?Chrono_core build directory}")
-mkdir -p "${2:?output directory}"
-out=$(realpath "$2")
-setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
-root=$(setting CMAKE_HOME_DIRECTORY)
-compiler=$(setting CMAKE_CXX_COMPILER)
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/shim/chrono_fsi/sph"
-cat > "$tmp/shim/chrono_fsi/sph/ChFsiConfigSPH.h" <<'H'
-#pragma once
-#include "chrono/ChConfig.h"
-#define CHRONO_SPH_USE_DOUBLE
-H
+. "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
+sph_host_init "$@"
 sph="$root/src/chrono_fsi/sph/physics"
 {
-cat <<'CPP'
-#include <cmath>
-#include <cstdlib>
-#include <fstream>
-#include <iomanip>
-#include <initializer_list>
-#include <vector>
-// The device code calls abs() on a Real. CUDA provides the floating overload. On the host the global abs() would bind to int abs(int).
-using std::abs;
-using std::isfinite;
-#include "chrono_fsi/sph/physics/SphGeneral.cuh"
-#include "chrono_fsi/sph/physics/SphMarkerType.cuh"
-struct Dim3 { unsigned x = 0, y = 0, z = 0; };
-static Dim3 blockIdx, blockDim, threadIdx;
-namespace chrono { namespace fsi { namespace sph {
-CPP
+sph_host_prologue
+echo 'namespace chrono { namespace fsi { namespace sph {'
 for k in calcKernelSupport_D CfdAdamiBC_D CrmAdamiBC_D CfdHolmesBC_D CrmHolmesBC_D; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphForceWCSPH.cu"
 done
 echo '}}}'
+sph_host_epilogue
 cat <<'CPP'
-using namespace chrono::fsi::sph;
-static_assert(sizeof(Real) == 8, "the reference needs the 64-bit Real");
-static std::ofstream csv;
-static void row(int tag, std::initializer_list<double> v) {
-    csv << tag;
-    for (double x : v) csv << ',' << x;
-    csv << '\n';
-}
-struct Lcg {
-    unsigned long long s = 777;
-    double next() { s = s * 6364136223846793005ULL + 1442695040888963407ULL; return double(s >> 11) / 9007199254740992.0; }
-    double in(double a, double b) { return a + (b - a) * next(); }
-};
 struct Cfg { KernelType kernel; EosType eos; double base; double px; Real3 g; };
 int main(int, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
-    Lcg rnd;
+    Lcg rnd(777);
     const Cfg cfgs[] = {{KernelType::CUBIC_SPLINE, EosType::TAIT, 0, 0, mR3(0, 0, -9.81)},
                         {KernelType::QUINTIC_SPLINE, EosType::ISOTHERMAL, 0, 0.09, mR3(1.5, 0, -9.81)},
                         {KernelType::WENDLAND, EosType::TAIT, 101325, 0, mR3(0, 0, 0)}};
@@ -173,5 +135,4 @@ int main(int, char** argv) {
 }
 CPP
 } > "$tmp/host.cpp"
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$tmp/shim" -I"$root/src" -I"$build" "$tmp/host.cpp" -o "$tmp/host"
-"$tmp/host" "$out/sph-boundary.csv" > /dev/null
+sph_host_run sph-boundary.csv

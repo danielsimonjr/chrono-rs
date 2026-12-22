@@ -12,7 +12,9 @@ use crate::{math::Vec3, neighbors::image};
 /// length `period`. Returns 0 for a non-periodic axis (`period <= 0`) and for
 /// a separation within half a period. The shift reduces any number of periods,
 /// with ties to the even multiple (C++ `rint`). The reduction is the periodic
-/// image of the neighbor search (`neighbors::image`).
+/// image of the neighbor search (`neighbors::image`). The upstream code shifts b
+/// and subtracts again, which rounds differently: the replay of the C++ values
+/// differs by at most 8e-15 relative.
 pub fn min_image_shift(dist: f64, period: f64) -> f64 {
     if period.is_nan() || period <= 0.0 {
         return 0.0;

@@ -21,57 +21,18 @@
 #  29 inertia: rate,rho,p,diam,value             30 mu_I: law,I,mu_s,mu_2,I0,b,value
 #  31 mu_eff: rate,p,mu_I,mu_max,value           32 HB stress: rate,k,n,tau0,value  33 HB mu_eff: rate,k,n,tau0,mu_max,value
 set -euo pipefail
-build=$(realpath "${1:?Chrono_core build directory}")
-mkdir -p "${2:?output directory}"
-out=$(realpath "$2")
-setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
-root=$(setting CMAKE_HOME_DIRECTORY)
-compiler=$(setting CMAKE_CXX_COMPILER)
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/shim/chrono_fsi/sph"
-cat > "$tmp/shim/chrono_fsi/sph/ChFsiConfigSPH.h" <<'H'
-#pragma once
-#include "chrono/ChConfig.h"
-#define CHRONO_SPH_USE_DOUBLE
-H
+. "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
+sph_host_init "$@"
 sph="$root/src/chrono_fsi/sph/physics"
 {
-cat <<'CPP'
-#include <cmath>
-#include <fstream>
-#include <iomanip>
-#include <initializer_list>
-#include <vector>
-#include "chrono/utils/ChConstants.h"
-// The device code calls abs() and isfinite() on a Real. CUDA provides the floating overloads. On the host the global
-// abs() would bind to int abs(int) and cut the whole q < 1 gradient of the quadratic and cubic kernels to zero.
-using std::abs;
-using std::isfinite;
-#include "chrono_fsi/sph/physics/SphGeneral.cuh"
-#include "chrono_fsi/sph/physics/SphMarkerType.cuh"
-struct Dim3 { unsigned x = 0, y = 0, z = 0; };
-static Dim3 blockIdx, blockDim, threadIdx;
-namespace chrono { namespace fsi { namespace sph {
-CPP
+sph_host_prologue
+echo 'namespace chrono { namespace fsi { namespace sph {'
 sed -n '/^__device__ inline Real4 CrmCalcDvDt_D(/,/^}/p' "$sph/SphForceWCSPH.cu"
 sed -n '/^__global__ void CrmCalcRHS_D(/,/^}/p' "$sph/SphForceWCSPH.cu"
 sed -n '/^__device__ void TauEulerStep(/,/^}/p' "$sph/SphFluidDynamics.cu"
 echo '}}}'
+sph_host_epilogue
 cat <<'CPP'
-using namespace chrono::fsi::sph;
-static_assert(sizeof(Real) == 8, "the reference needs the 64-bit Real");
-static std::ofstream csv;
-static void row(int tag, std::initializer_list<double> v) {
-    csv << tag;
-    for (double x : v) csv << ',' << x;
-    csv << '\n';
-}
-struct Lcg {
-    unsigned long long s = 12345;
-    double next() { s = s * 6364136223846793005ULL + 1442695040888963407ULL; return double(s >> 11) / 9007199254740992.0; }
-    double in(double a, double b) { return a + (b - a) * next(); }
-};
 struct Cfg { RheologyCRM rheo; ViscosityMethod visc; KernelType kernel; bool delta; double coh, art; };
 static void apply(const Cfg& c) {
     paramsD.rheology_model_crm = c.rheo;
@@ -118,7 +79,7 @@ static void param_row(int id, const Cfg& c) {
 int main(int, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
-    Lcg rnd;
+    Lcg rnd(12345);
     const Cfg cfgs[] = {
         {RheologyCRM::MU_OF_I, ViscosityMethod::ARTIFICIAL_UNILATERAL, KernelType::CUBIC_SPLINE, true, 0, 0.02},
         {RheologyCRM::MCC, ViscosityMethod::ARTIFICIAL_BILATERAL, KernelType::CUBIC_SPLINE, false, 0, 0.05},
@@ -266,5 +227,4 @@ int main(int, char** argv) {
 }
 CPP
 } > "$tmp/host.cpp"
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$tmp/shim" -I"$root/src" -I"$build" "$tmp/host.cpp" -o "$tmp/host"
-"$tmp/host" "$out/sph-crm.csv" > /dev/null
+sph_host_run sph-crm.csv

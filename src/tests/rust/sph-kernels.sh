@@ -18,40 +18,12 @@
 # 13 counts(8),thread,id                  14 w,x,y,z,matrix(9)
 # 15 w,x,y,z,r(3),rotated(3)
 set -euo pipefail
-build=$(realpath "${1:?Chrono_core build directory}")
-mkdir -p "${2:?output directory}"
-out=$(realpath "$2")
-setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
-root=$(setting CMAKE_HOME_DIRECTORY)
-compiler=$(setting CMAKE_CXX_COMPILER)
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/shim/chrono_fsi/sph"
-cat > "$tmp/shim/chrono_fsi/sph/ChFsiConfigSPH.h" <<'H'
-#pragma once
-#include "chrono/ChConfig.h"
-#define CHRONO_SPH_USE_DOUBLE
-H
-cat > "$tmp/host.cpp" <<'CPP'
-#include <cstdio>
-#include <fstream>
-#include <initializer_list>
-#include <iomanip>
-#include <cmath>
-#include <cstdlib>
-// The device code calls abs() and isfinite() on a Real. CUDA provides the floating overloads. On the host the global
-// abs() would bind to int abs(int) and cut the whole q < 1 gradient of the quadratic and cubic kernels to zero.
-using std::abs;
-using std::isfinite;
-#include "chrono_fsi/sph/physics/SphGeneral.cuh"
-using namespace chrono::fsi::sph;
-static_assert(sizeof(Real) == 8, "the reference needs the 64-bit Real");
-static std::ofstream csv;
-static void row(int tag, std::initializer_list<double> v) {
-    csv << tag;
-    for (double x : v) csv << ',' << x;
-    csv << '\n';
-}
+. "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
+sph_host_init "$@"
+{
+sph_host_prologue
+sph_host_epilogue
+cat <<'CPP'
 static int3 I3(int x, int y, int z) { return int3{x, y, z}; }
 int main(int, char** argv) {
     csv.open(argv[1]);
@@ -164,5 +136,5 @@ int main(int, char** argv) {
     return 0;
 }
 CPP
-"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$tmp/shim" -I"$root/src" -I"$build" "$tmp/host.cpp" -o "$tmp/host"
-"$tmp/host" "$out/sph-kernels.csv" > /dev/null
+} > "$tmp/host.cpp"
+sph_host_run sph-kernels.csv
