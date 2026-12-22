@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+CityBus_AutomaticTransmissionSimpleMap(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the parameters of the constructed class.
+SetGearRatios(std::vector<double>& fwd, double& rev)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Exported after Initialize by models-powertrain.sh; the sweep compares gears, ratios, speeds and torques.
+SetShiftPoints(std::vector<std::pair<double, double>>& shift_bands)	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Exported after Initialize by models-powertrain.sh; the sweep compares gears, ratios, speeds and torques.

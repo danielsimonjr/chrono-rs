@@ -97,7 +97,7 @@ pub extern "C" fn load_add() -> i32 {
 pub extern "C" fn bushing_add() -> i32 {
     BUFFER
         .with_borrow(|data| {
-            if !data[..98].iter().all(|v| v.is_finite()) {
+            if !data[..99].iter().all(|v| v.is_finite()) {
                 return None;
             }
             WORLD.with_borrow_mut(|system| {
@@ -112,6 +112,7 @@ pub extern "C" fn bushing_add() -> i32 {
                 bushing.neutral = frame(data, 81)?;
                 bushing.preload.copy_from_slice(&data[88..94]);
                 bushing.yield_force = flag(data[94])?.then(|| vector(data, 95));
+                bushing.consistent_damping = flag(data[98])?;
                 system.add_bushing(bushing)
             })
         })

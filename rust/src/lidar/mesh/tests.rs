@@ -2,7 +2,8 @@ use super::super::{Lidar, Return, Scene, Shape};
 use super::*;
 use crate::{
     camera::{DepthCamera, Label, Lens, Lighting},
-    math::{Frame, Quat},
+    geometry::CollisionMesh,
+    math::{Frame, Quat, Vec3},
     physics::{Body, System},
     radar::Radar,
     surface::TriangleMesh,

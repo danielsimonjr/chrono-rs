@@ -1,5 +1,7 @@
 //! Steerable MacPherson and multi-link installations use the same hardpoints
 //! in both axles, but only the front tie rods follow the Pitman steering link.
+#[path = "common/motor.rs"]
+mod motor;
 use chrono_rs::{
     coupled::Couplings,
     joints::{Joint, Mode, Solver},
@@ -95,16 +97,15 @@ fn exercise(manifest: &str, geometry: Geometry) {
     let steer = |sign: f64| {
         let (mut world, mut train, mut links) = (world.clone(), train.clone(), links.clone());
         let actuator = car.steering.actuator();
+        let mut motor = motor::Motor::new(0.0001);
         for i in 1..=6 {
-            assert!(set_steering(
-                &mut world,
-                actuator,
-                sign * f64::from(i) * 0.0001
-            ));
+            let input = sign * f64::from(i) * 0.0001;
+            assert!(set_steering(&mut world, actuator, input));
             links.step(&mut world, &mut train, 0.0001).unwrap();
+            motor.step(-input * 30_f64.to_radians());
         }
         let state = steering_state(&world, actuator).unwrap();
-        assert!((state.displacement + sign * 0.0006 * 30_f64.to_radians()).abs() < 1e-7);
+        assert!((state.displacement - motor.angle).abs() < 1e-7);
         let inverse = car
             .chassis
             .reference_frame(&world)

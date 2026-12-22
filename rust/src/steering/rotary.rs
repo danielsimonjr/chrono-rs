@@ -1,5 +1,5 @@
 //! Single-arm steering for suspensions with a drag link, following ChRotaryArm.
-use super::{mounting_frame, Drive, Frame, Joint, System, Vec3};
+use super::{motor_hinge, mounting_frame, Drive, Frame, Joint, System, Vec3};
 use crate::{composite::MassProperties, physics::Body, vehicle_json::Object};
 
 /// RotaryArm geometry and inertia in the steering mount's local coordinates.
@@ -97,7 +97,8 @@ impl RotarySpec {
         let link = trial.add_body(body);
         let axis = mount.rotation.rotate(self.axis.normalized());
         let pivot = mount.transform_point(self.pivot);
-        let joint = Joint::revolute(chassis, link, pivot, axis, trial.bodies())?;
+        let end = mount.transform_point(self.draglink);
+        let joint = motor_hinge(chassis, link, pivot, axis, end, trial.bodies())?;
         // Chrono's motor prescribes the chassis angle relative to the arm.
         let motor = Drive::angular_steering(chassis, link, axis, -self.max_angle, trial.bodies())?;
         let hinge = trial.joints.len();
@@ -140,12 +141,22 @@ mod tests {
         // depend on the principal axes, but the world trajectory must not.
         spec.products = Vec3::new(0.00005, 0., -0.0001);
         let arm = spec.install(&mut world, chassis, local).unwrap();
+        // The motor holds the setpoint of the step plus its backward difference times the step, and removes at most
+        // 0.6 of the residual per second (ChLinkMotorRotationAngle with a ChFunctionSetpoint).
+        let (mut angle, mut previous) = (0., 0.);
         for i in 1..=120 {
             let input = 0.5 * (1. - (std::f64::consts::PI * i as f64 / 120.).cos());
             assert!(set_steering(&mut world, arm.actuator, input));
             world.step(0.001).unwrap();
             let state = steering_state(&world, arm.actuator).unwrap();
-            let angle = -input * spec.max_angle;
+            let rate = if i > 1 {
+                -spec.max_angle * (input - previous) / 0.001
+            } else {
+                0.
+            };
+            let half = 0.5 * (angle + input * spec.max_angle);
+            angle += 0.001 * (rate - 2. * (half.sin() / 0.001).clamp(-0.6, 0.6)) / half.cos();
+            previous = input;
             assert!((state.displacement - angle).abs() < 1e-8);
             let expected = spec.pivot
                 + Quat::from_axis_angle(spec.axis, angle).rotate(spec.draglink - spec.pivot);

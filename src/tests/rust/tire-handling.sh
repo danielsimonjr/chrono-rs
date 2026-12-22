@@ -230,8 +230,9 @@ int main(int, char** argv) {
         throw std::runtime_error("failed to write the sweeps");
 }
 CPP
+yaml=${YAML_CPP_INCLUDE_DIR:-$root/src/chrono_thirdparty/yaml-cpp/include}
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
-    -I"$here" -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
+    -I"$here" -I"$root/src" -I"$build" -isystem "$eigen" -isystem "$yaml" "$tmp/reference.cpp" \
     "$root/src/chrono_vehicle/wheeled_vehicle/ChTire.cpp" \
-    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out/pac89.csv" "$out/tmsimple.csv" "$out/pac02.csv" "$data"

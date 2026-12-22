@@ -1,6 +1,6 @@
 //! Persist body-local motor frames directly. Reconstructing them with the
 //! world-space constructors would change their reference pose after motion.
-use super::{frames, Drive, Kind};
+use super::{frames, Drive, Kind, Setpoint};
 use crate::{
     archive::{Reader, Writer},
     math::Vec3,
@@ -86,11 +86,23 @@ impl Drive {
                 neutral,
                 travel,
                 input,
+                setpoint,
             } => {
-                w.u8(7)?;
+                // A constant function has tag 12. A motor that did not step has no history and keeps the original tag 7.
+                let history = setpoint.filter(|s| s.dt > 0.);
+                w.u8(match setpoint {
+                    None => 12,
+                    Some(_) if history.is_some() => 11,
+                    Some(_) => 7,
+                })?;
                 w.quat(neutral)?;
                 w.f64(travel)?;
-                w.f64(input)
+                w.f64(input)?;
+                if let Some(last) = history {
+                    w.f64(last.input)?;
+                    w.f64(last.dt)?;
+                }
+                Some(())
             }
             Kind::Gear { axis_b, ratio } => {
                 w.u8(2)?;
@@ -217,10 +229,26 @@ impl Drive {
                     input,
                 }
             }
-            7 if speed == 0. && limit.is_none() => {
+            tag @ (7 | 11 | 12) if speed == 0. && limit.is_none() => {
                 let neutral = r.quat()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
+                let setpoint = if tag == 12 {
+                    None
+                } else if tag == 11 {
+                    let setpoint = Setpoint {
+                        input: r.f64()?,
+                        dt: r.f64()?,
+                    };
+                    if !(-1.0..=1.).contains(&setpoint.input)
+                        || !(setpoint.dt > 0. && setpoint.dt.is_finite())
+                    {
+                        return None;
+                    }
+                    Some(setpoint)
+                } else {
+                    Some(Setpoint::default())
+                };
                 if (neutral.norm() - 1.).abs() > 1e-10
                     || travel == 0.
                     || travel.abs() >= std::f64::consts::PI
@@ -232,6 +260,7 @@ impl Drive {
                     neutral,
                     travel,
                     input,
+                    setpoint,
                 }
             }
             10 if speed == 0. && limit.is_none() => {
@@ -504,6 +533,7 @@ mod tests {
             neutral,
             travel,
             input,
+            setpoint: Some(Setpoint::default()),
         };
         for invalid in [
             Drive { speed: 1., ..arm },
@@ -572,6 +602,47 @@ mod tests {
             },
         ] {
             assert_eq!(restore(invalid, &bodies), None);
+        }
+    }
+
+    #[test]
+    fn angular_steering_keeps_its_setpoint_history_and_rejects_a_bad_one() {
+        let mut bodies = vec![
+            Body::new(1., Vec3::ZERO).unwrap(),
+            Body::new(1., Vec3::X).unwrap(),
+        ];
+        bodies[0].fixed = true;
+        let mut arm = Drive::pitman(0, 1, Vec3::Z, -0.7, &bodies).unwrap();
+        assert!(arm.set_steering(0.5));
+        // A motor that did not step keeps the original encoding; a stepped one stores the history of the setpoint.
+        let fresh = restore(arm, &bodies).unwrap();
+        assert_eq!(fresh, arm);
+        arm.advance_target(0.001);
+        let copy = restore(arm, &bodies).unwrap();
+        assert_eq!(copy, arm);
+        let Kind::AngularSteering {
+            neutral,
+            travel,
+            input,
+            ..
+        } = arm.kind
+        else {
+            unreachable!()
+        };
+        for (setpoint_input, dt) in [(1.5, 0.001), (0.1, f64::INFINITY)] {
+            let invalid = Drive {
+                kind: Kind::AngularSteering {
+                    neutral,
+                    travel,
+                    input,
+                    setpoint: Some(Setpoint {
+                        input: setpoint_input,
+                        dt,
+                    }),
+                },
+                ..arm
+            };
+            assert!(restore(invalid, &bodies).is_none());
         }
     }
 }
