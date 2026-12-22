@@ -290,5 +290,12 @@ mod tests {
         // Without returns the beam stays empty.
         let out = reduce(&[Return::default(); 9], ReturnMode::Strongest, Vec3::X).unwrap()[0];
         assert_eq!(out, Return::default());
+        // Also with ranges but no intensity, in both paths: no weighted
+        // intensity exceeds the zero of ReduceStrongest.
+        for n in [9, 49] {
+            let dark = vec![hit(5., 0., 1); n];
+            let out = reduce(&dark, ReturnMode::Strongest, Vec3::X).unwrap()[0];
+            assert_eq!(out, Return::default(), "{n} samples");
+        }
     }
 }
