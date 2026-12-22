@@ -203,8 +203,9 @@ fn every_rigid_terrain_file_in_data_loads() {
         let text = std::fs::read_to_string(&path).unwrap();
         let terrain =
             Terrain::from_rigid_json(&text, |_| tri(), |_| Some((2, vec![0, 65535, 0, 65535])));
-        // RigidSlope20.json lacks a comma after its file name. RigidTerrain
-        // then builds no patches without an error; the port rejects the file.
+        // RigidSlope20.json lacks a comma after its file name (line 12).
+        // ReadFileJSON throws "Invalid JSON file" (ChUtilsJSON.cpp:44-46), so
+        // the RigidTerrain constructor fails; the port rejects the file.
         assert_eq!(terrain.is_some(), name != "RigidSlope20.json", "{name}");
         loaded += 1;
     }

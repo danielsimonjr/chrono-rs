@@ -2957,7 +2957,7 @@ const { hit, height, point, normal, friction } = terrain.query([12, 1, 5]);
 ```
 
 - Each query returns `RigidTerrain::FindPoint` (`hit`) and `GetProperties`. The highest patch wins and the first wins a tie. Box patches intersect their top plane whatever the query height. Mesh and height-map patches cast a ray down from the query point through the same single-precision Bullet triangle test as Chrono, so a point below a mesh misses it.
-- `addMesh` reads Wavefront text in single precision, as Chrono's tinyobj loader does. `addHeightMap` takes gray levels in reading order: a `Uint16Array` as STB returns them, or a `Uint8Array` whose level `g` reads as `257 g`.
+- `addMesh` reads Wavefront text in single precision, as Chrono's tinyobj loader does. The reader is more lenient than tinyobj: a face corner with an empty normal index, such as `f 1 2 3//` or line 101 of `test_terrain_irregular.obj`, makes `CreateFromWavefrontFile` fail, and `RigidTerrain::AddPatch` then dereferences the null mesh; the port loads the face. `addHeightMap` takes gray levels in reading order: a `Uint16Array` as STB returns them, or a `Uint8Array` whose level `g` reads as `257 g`.
 - `loadJSON(json, meshes)` replaces the patches with a RigidTerrain JSON description; `meshes` maps each `Mesh Filename` to its Wavefront text. Height-map files are read only by native `Terrain::from_rigid_json`, which takes the decoded gray levels from a callback.
 - Point-cloud patches, unconnected mesh soups, friction functors, visual assets and collision bodies are not ported.
 
