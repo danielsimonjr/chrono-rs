@@ -408,6 +408,7 @@ for (const path of [
     "src/chrono_models/robot/copters/Little_Hexy.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
     "src/chrono_irrlicht/ChIrrNodeShape.h",
+    "src/chrono_vsg/utils/ChShapeBuilderVSG.h",
     "src/chrono_vehicle/ChPowertrainAssembly.h",
     "src/chrono_vehicle/tracked_vehicle/ChTrackedVehicle.h",
     "src/chrono_vehicle/powertrain/ChEngineSimple.h",

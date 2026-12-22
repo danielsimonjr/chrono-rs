@@ -49,7 +49,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the eleven files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the twelve files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `render.mjs` holds the [display scenes](#display-scenes). Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -2112,6 +2112,35 @@ with and without OpenMP. Host processor counts are machine dependent.
   call `renderVsgPerspective(width, height, camera)`. Supply `eye`, `target`
   and `up` triples together with `fovYDeg`, `near` and `far`. The result
   contains `rgba` and `depth` arrays. Both modes omit lighting and textures.
+
+### Display scenes
+
+A display scene holds the shapes, materials, poses and lights of `chrono_vsg` and packs them for a
+GPU. Import the scene from `render.mjs`:
+
+```js
+import { createRenderScene } from "./render.mjs";
+const scene = await createRenderScene(module);
+const steel = scene.material({ diffuse: [.6, .6, .65], metallic: 1, roughness: .4 });
+const wheel = scene.shape("cylinder", [.3, .1], steel);
+scene.setObject(wheel, { pose: { position: [0, 0, .3], rotation: [1, 0, 0, 0] } });
+scene.pack({ width: 800, height: 600, camera: { eye: [2, -2, 1], target: [0, 0, 0] } });
+const instances = scene.buffer(2, Float32Array);
+```
+
+- Use `shape` for boxes, spheres, ellipsoids, cylinders, capsules, cones, barrels and rounded
+  shapes. All sizes of a unit shape share one vertex buffer.
+- Use `mesh` for triangles and `lines` for segments. Add an `object` for each place of a mesh.
+- Use `setPoses` for the poses of a time step. A pose changes only the instance buffer.
+- Use `setParticles` to draw one object for each particle of a cloud.
+- `pack` writes the view uniform, the shadow views, the instances and the draw list. `buffer`
+  returns them in place. Copy a buffer before the next call.
+- `project`, `ray` and `pick` convert between pixels and world points and find an object.
+- A camera far from the world origin keeps its precision: the packed positions are relative to a
+  point near the camera.
+
+In Rust, use `chrono_rs::render`. The capsule has hemispheres at its ends for all sizes. The C++
+scales one unit capsule, so its ends are ellipsoids unless the length is two times the radius.
 
 ### Checkpoints, co-simulation and tracked motion
 

@@ -116,6 +116,7 @@ pub mod quadrature;
 pub mod quaternion_rate;
 pub mod radar;
 pub mod reduction;
+pub mod render;
 pub mod robot;
 pub mod ros;
 pub mod rotation;
