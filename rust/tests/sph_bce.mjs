@@ -3,17 +3,18 @@
 // marker count and order exact, every value within 1e-11 max(1, |reference|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSph } from "../web/chrono.mjs";
+import { createCoupledSystem, createSph } from "../web/chrono.mjs";
 import { replay, rows as parse } from "./common/sph_replay.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 // Keep the instance memory to measure one call at the largest accepted input.
-let memory;
+let memory, raw;
 const instantiate = WebAssembly.instantiate;
 WebAssembly.instantiate = async (...args) => {
     const result = await instantiate(...args);
-    memory = (result.exports ?? result.instance.exports).memory;
+    raw = result.exports ?? result.instance.exports;
+    memory = raw.memory;
     return result;
 };
 const sph = await createSph(module);
@@ -81,6 +82,31 @@ throws(() => sph.bceShape("plate", { size: [102.4, 102.4, 0], spacing: 0.1 }));
 const cable = len => sph.bceCable([[0, 0, 0], [len, 0, 0]], [{ nodes: [0, 1], owns: [true, true] }], { spacing: 0.01, layers: 3 });
 assert.equal(cable(582.5).length, 9 * 58251);
 throws(() => cable(582.6));
+// A count of 2^32 - 1 from the caller wraps any unchecked product in 32-bit Wasm; every export refuses it.
+const huge = 4294967295;
+assert.equal(raw.bce_shape(3, 0.5, 0, 0, 0, 0, 0, 0.1, huge, false, true, false), -1);
+assert.equal(raw.bce_mesh(huge, 1, 0.1), -1);
+assert.equal(raw.bce_mesh(3, huge, 0.1), -1);
+assert.equal(raw.bce_cable(huge, 1, false, 0, false, 0.1, 1), -1);
+assert.equal(raw.bce_cable(2, huge, false, 0, false, 0.1, 1), -1);
+assert.equal(raw.bce_cable(2, 1, false, 0, false, 0.1, huge), -1);
+assert.equal(raw.bce_shell(huge, 1, 0, false, 0.1, 1), -1);
+assert.equal(raw.bce_shell(3, huge, 0, false, 0.1, 1), -1);
 const bytes = memory.buffer.byteLength;
 assert.ok(bytes <= 96 << 20, `${bytes >> 20} MiB`);
 console.log(`sph-bce: ${cases.size} cases, ${counted} markers, largest relative error ${largest()}, ${bytes >> 20} MiB`);
+
+// attachShape builds the same clouds as bceShape (without the compiled quirks) for every shape.
+const tank = await createCoupledSystem(module, { h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, viscosity: 0 });
+const body = tank.addBody({ fixed: true });
+for (const [shape, options] of [
+    ["plate", { size: [0.6, 0.4, 0] }], ["container", { size: [0.6, 0.4, 0.5], faces: [2, -1, 1] }], ["box", { size: [0.6, 0.4, 0.5], exterior: true }],
+    ["sphere", { radius: 0.457, polar: false }], ["cylinder", { radius: 0.4, height: 1 }], ["cylinder", { radius: 0.33, height: 0.55, exterior: true, polar: false }],
+    ["cone", { radius: 0.5, tipRadius: 0.2, height: 0.8 }], ["cone", { radius: 0.5, height: 0.8, exterior: true, polar: false }],
+    ["annulus", { innerRadius: 0.25, radius: 0.42, height: 0.37, polar: false }],
+]) {
+    const o = { spacing: 0.1, layers: 2, ...options };
+    assert.equal(tank.attachShape(body, { shape, ...o }), sph.bceShape(shape, o).length, shape);
+}
+assert.throws(() => tank.attachShape(body, { shape: "annulus", innerRadius: 0.5, radius: 0.4, height: 1, spacing: 0.1 }));
+console.log("sph-bce: attachShape matches bceShape for every shape");

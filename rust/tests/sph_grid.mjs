@@ -6,11 +6,12 @@ import { readFile } from "node:fs/promises";
 import { createSph } from "../web/chrono.mjs";
 import { rows as parse } from "./common/sph_replay.mjs";
 
-let memory;
+let memory, raw;
 const instantiate = WebAssembly.instantiate;
 WebAssembly.instantiate = async (...args) => {
     const result = await instantiate(...args);
-    memory = (result.exports ?? result.instance.exports).memory;
+    raw = result.exports ?? result.instance.exports;
+    memory = raw.memory;
     return result;
 };
 const module = await WebAssembly.compile(await readFile(
@@ -49,4 +50,12 @@ const all = big.map((_, i) => i);
 assert.equal(sph.neighborSearch(big, all, grid).list.length, 2 ** 17);
 assert.throws(() => sph.neighborSearch([...big, big[0]], [...all, 2 ** 17], grid));
 assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
+// A count of 2^32 - 1 from the caller wraps any unchecked product in 32-bit Wasm: the neighbor search and the
+// boundary exports of sph.wgsl refuse it.
+const huge = 4294967295;
+assert.equal(raw.sph_neighbor_search(huge, 0, false), 0);
+assert.equal(raw.sph_neighbor_search(1, huge, false), 0);
+assert.equal(raw.sph_gpu_boundary_pack(huge, false, false), 0);
+assert.equal(raw.sph_gpu_boundary(huge), 0);
+assert.equal(raw.sph_gpu_support(huge), 0);
 console.log(`sph-grid: ${cases.length} cases, ${pairs} list entries, ${memory.buffer.byteLength >> 20} MiB`);
