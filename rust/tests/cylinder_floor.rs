@@ -2,8 +2,9 @@
 //! safe margin 0.01 m on both bodies). Generator: src/tests/rust/cylinder-floor.sh, which describes the rows.
 //!
 //! The Rust bodies use the scalar mesh contact mode and a coupled solver, the settings that reproduce Bullet's single
-//! point per pair and its persistent manifold. The default mode (analytic manifold) is not compared here: it reports
-//! one point per rim corner, not Bullet's points.
+//! point per pair and its persistent manifold. The default mode reports analytic contacts, one per rim corner of a flat
+//! patch. A second replay compares its normal and its distance with Bullet on the static poses and checks that the
+//! cylinder points lie on the cylinder.
 //!
 //! Each row carries the pose of the cylinder body, and the replay sets that pose exactly. A change of 1e-16 in one
 //! quaternion component moves the single witness of a flat contact by up to 5 mm, so a rebuilt pose cannot be compared.
@@ -23,9 +24,9 @@ const ROWS: &str = include_str!("cylinder-floor.csv");
 const TOLERANCE: f64 = 1e-12;
 const STEPS: usize = 120;
 
-fn scene() -> System {
+fn scene(mode: MeshContactMode) -> System {
     let mut world = System::new(Vec3::ZERO);
-    world.mesh_contact_mode = MeshContactMode::Scalar;
+    world.mesh_contact_mode = mode;
     world.joint_solver = Solver::ChronoPsor;
     assert!(world.set_nsc(Some(Nsc::default())));
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(20., 20., 1.)).unwrap();
@@ -142,7 +143,7 @@ fn static_poses_give_the_bullet_witness_normal_and_distance() {
     assert_eq!(cases.len(), 30);
     let mut worst = 0f64;
     for case in &cases {
-        let rust = contacts(&mut scene(), &case.pose);
+        let rust = contacts(&mut scene(MeshContactMode::Scalar), &case.pose);
         assert_eq!(
             case.points.len(),
             1,
@@ -161,12 +162,50 @@ fn static_poses_give_the_bullet_witness_normal_and_distance() {
     println!("static poses: largest difference {worst:e}");
 }
 
+// Bullet rounds the rim with the safe margin m = 0.01 m. In a direction at the angle t to the axis the support distance
+// of the rounded cylinder is m (sin t + cos t - 1) less, so its distance to the floor is that much larger. Tolerance:
+// 1e-4 m and 2e-4 on the normal. Bullet searches a curved rim in single precision: its distance is up to 4.5e-5 m and its
+// normal up to 1.5e-4 from the exact values, which the generator sets as the lift and the floor normal.
+#[test]
+fn analytic_contacts_have_the_bullet_gap_and_lie_on_the_cylinder() {
+    let mut separated = 0;
+    for case in &groups(0.) {
+        let name = format!("case {} lift {}", case.id, case.extra);
+        let rust = contacts(&mut scene(MeshContactMode::Auto), &case.pose);
+        let cpp = case.points[0];
+        let local = |v: Vec3| case.pose.rotation.normalized().conjugate().rotate(v);
+        let nearest = rust
+            .iter()
+            .min_by(|a, b| a[9].total_cmp(&b[9]))
+            .unwrap_or_else(|| panic!("{name}: no contact"));
+        let axis = local(Vec3::new(cpp[6], cpp[7], cpp[8]));
+        let rounding = 0.01 * (axis.z.abs() + axis.x.hypot(axis.y) - 1.);
+        let error = nearest[9] + rounding - cpp[9];
+        assert!(error.abs() < 1e-4, "{name}: {error:e}");
+        // The generator lifts the lowest point of the cylinder by this height.
+        assert!(
+            (nearest[9] - case.extra).abs() < 1e-10,
+            "{name}: {nearest:?}"
+        );
+        for point in &rust {
+            let turned = (6..9).map(|k| (point[k] - cpp[k]).abs()).fold(0., f64::max);
+            assert!(turned < 2e-4, "{name}: normal {turned:e}");
+            let on = local(Vec3::new(point[0], point[1], point[2]) - case.pose.position);
+            let outside = (on.x.hypot(on.y) - RADIUS).max(on.z.abs() - 0.5 * HEIGHT);
+            assert!(outside.abs() < 1e-8, "{name}: {outside:e} at {on:?}");
+            assert!(point[5].abs() < 1e-8, "{name}: floor point {}", point[5]);
+        }
+        separated += usize::from(nearest[9] > 0.);
+    }
+    assert!(separated >= 6, "{separated} poses with a gap");
+}
+
 // Replay both rolling scenarios and call `check` with the Rust points and the C++ points of each step.
 fn replay_rolling(mut check: impl FnMut(usize, usize, &[Point], &[Point])) {
     let steps = groups(1.);
     assert_eq!(steps.len(), 2 * STEPS);
     for scenario in 0..2 {
-        let mut world = scene();
+        let mut world = scene(MeshContactMode::Scalar);
         for k in 0..STEPS {
             let step = &steps[scenario * STEPS + k];
             assert_eq!((step.id, step.extra), (scenario, k as f64));

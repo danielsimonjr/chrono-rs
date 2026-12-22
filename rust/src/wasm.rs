@@ -545,6 +545,7 @@ mod shafts;
 mod slew;
 mod steering;
 mod timer;
+mod track_parts;
 mod urdf;
 mod variables;
 mod wheel;

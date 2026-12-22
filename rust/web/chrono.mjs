@@ -1808,6 +1808,109 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 cylinders: Array.from({ length: d[24] }, (_, n) =>
                     ({ ...pose(25 + 9 * n), radius: d[32 + 9 * n], height: d[33 + 9 * n] })) };
         },
+        // Track shoe of a Chrono TrackShoeSinglePin or TrackShoeDoublePin file. numbers
+        // holds the flat parameter list that the Rust to_numbers method documents, and the
+        // named fields repeat its head. Lengths in m, masses in kg, inertia in kg·m².
+        trackShoe(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const d = Array.from(geometryResult(wasm, wasm.track_shoe()));
+            const double = d[0] === 1;
+            const contact = double ? 23 : 17;
+            const materials = d[contact];
+            const shapes = d[contact + 1 + 4 * materials];
+            return { template: double ? "TrackShoeDoublePin" : "TrackShoeSinglePin",
+                height: d[1], mass: d[2], inertia: d.slice(3, 6), guidePin: d.slice(6, 9),
+                ...(double ? { oneConnector: d[9] === 0, width: d[10], length: d[11] }
+                    : { pitch: d[9], cylinderRadius: d[10] }),
+                materials, shapes, numbers: d };
+        },
+        // Sprocket of a Chrono SprocketSinglePin or SprocketDoublePin file. numbers holds
+        // the flat parameter list that the Rust to_numbers method documents.
+        trackSprocket(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const d = Array.from(geometryResult(wasm, wasm.track_sprocket()));
+            return { template: ["SprocketSinglePin", "SprocketDoublePin", "SprocketBand"][d[0]],
+                teeth: d[1], gearMass: d[2], gearInertia: d.slice(3, 6), axleInertia: d[6],
+                separation: d[7], backlash: d[8], assemblyRadius: d[15], numbers: d };
+        },
+        // Band shoe of a Chrono TrackShoeBandBushing file with the tooth arcs, the profile
+        // points and the contact boxes of ChTrackShoeBand. numbers holds the flat list that
+        // the Rust to_numbers method documents; arcs is null when the tooth arc radius
+        // cannot join the base and tip points of a flank.
+        trackBandShoe(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const d = Array.from(geometryResult(wasm, wasm.track_band_shoe()));
+            check(d.length === 115);
+            const arcs = d[52] === 1 ? {
+                positive: { center: d.slice(53, 55), start: d[55], end: d[56] },
+                negative: { center: d.slice(57, 59), start: d[59], end: d[60] } } : null;
+            return { beltWidth: d[0], shoeHeight: d[1], pitch: d[48], guidePin: d.slice(49, 52), arcs, numbers: d };
+        },
+        // Outline of a Chrono SprocketBand file: four pieces per tooth in the format of
+        // doublePinSprocketProfile.
+        trackBandProfile(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const data = Array.from(geometryResult(wasm, wasm.track_band_profile()));
+            check(data.length % 8 === 0);
+            return Array.from({ length: data.length / 8 }, (_, i) => {
+                const j = 8 * i;
+                return data[j] === 0
+                    ? { type: "segment", start: data.slice(j + 1, j + 4), end: data.slice(j + 4, j + 7) }
+                    : { type: "arc", origin: data.slice(j + 1, j + 4), radius: data[j + 4],
+                        angle1: data[j + 5], angle2: data[j + 6], counterclockwise: Boolean(data[j + 7]) };
+            });
+        },
+        // Torque in N·m of the bending spring of a segmented track at an angle in rad and a
+        // rate in rad/s: preload - stiffness angle - damping rate, with the angle wrapped
+        // into [-pi, pi] once.
+        trackBendingTorque(stiffness, damping, preload, angle, rate = 0) {
+            writeVectors(wasm, wasm.mesh_values, [stiffness, damping, preload, angle, rate]);
+            const [torque] = geometryResult(wasm, wasm.track_bending_torque());
+            return torque;
+        },
+        // Run a ChTrackTestRigDataDriver on the text of its table. times are the times of the
+        // calls in order. Each result holds the time, the started and ended flags, the throttle,
+        // and the displacement and speed of each of the posts.
+        trackRigData(text, posts, delay, times) {
+            check(typeof text === "string" && text.length > 0 && Number.isInteger(posts) && posts > 0);
+            writeText(wasm, text);
+            writeVectors(wasm, wasm.mesh_values, [posts, delay], times);
+            return rigRows(geometryResult(wasm, wasm.track_rig_data()), posts, times.length);
+        },
+        // Run a ChTrackTestRigRoadDriver on the text of its road profile, with the speed of
+        // the road in m/s and the location of each post along the road. The results are
+        // those of trackRigData. compiledQuirks gives the speeds of the C++ code: the slope
+        // of the road, and the last slope for a post off the profile.
+        trackRigRoad(text, speed, delay, locations, times, { compiledQuirks = false } = {}) {
+            check(typeof text === "string" && text.length > 0 && locations.length > 0);
+            writeText(wasm, text);
+            writeVectors(wasm, wasm.mesh_values, [speed, delay, compiledQuirks ? 1 : 0, locations.length], locations, times);
+            return rigRows(geometryResult(wasm, wasm.track_rig_road()), locations.length, times.length);
+        },
+        // Track brake of a Chrono TrackBrakeSimple or TrackBrakeShafts file: the maximum
+        // torque in N·m and, for a shafts brake, the shaft inertia in kg·m².
+        trackBrake(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const [kind, maxTorque, inertia] = geometryResult(wasm, wasm.track_brake());
+            return { template: kind === 1 ? "TrackBrakeShafts" : "TrackBrakeSimple", maxTorque, inertia };
+        },
+        // Track assembly of a Chrono TrackAssemblySinglePin or TrackAssemblyDoublePin
+        // file. parts maps each file name that the assembly lists, and each file that
+        // those files name in turn, to its text. numbers holds the flat list that the
+        // Rust to_numbers method documents.
+        trackAssembly(json, parts) {
+            writePartCatalog(wasm, json, parts);
+            const d = Array.from(geometryResult(wasm, wasm.track_assembly()));
+            return { template: ["TrackAssemblySinglePin", "TrackAssemblyDoublePin", "TrackAssemblyBandBushing"][d[0]],
+                shoes: d[1], suspensions: d[2], rollers: d[3], sprocket: d.slice(4, 7),
+                idler: d.slice(7, 10), rsda: d[10] === 1 ? { stiffness: d[11], damping: d[12] } : null,
+                bushing: d[13] === 1 ? d.slice(14, 22) : null, numbers: d };
+        },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.
         doublePinSprocketProfile(sprocket = "m113") {
@@ -5528,6 +5631,16 @@ export async function createModalEigen(source) {
 }
 
 // The input allocation can grow Wasm memory. Take a view only afterwards.
+function rigRows(data, posts, count) {
+    const width = 4 + 2 * posts;
+    check(data.length === width * count);
+    return Array.from({ length: count }, (_, i) => {
+        const row = Array.from(data.slice(i * width, (i + 1) * width));
+        return { time: row[0], started: row[1] === 1, ended: row[2] === 1, throttle: row[3],
+            displacement: row.slice(4, 4 + posts), speed: row.slice(4 + posts), numbers: row };
+    });
+}
+
 function writeVectors(wasm, allocate, ...vectors) {
     const size = vectors.reduce((n, v) => n + v.length, 0);
     check(Number.isInteger(size) && size >= 0 && size <= 0x7fffffff);
