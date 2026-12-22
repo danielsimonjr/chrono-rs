@@ -80,6 +80,8 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 // the last manifold. RH01 stores the live lists verbatim only when the
 // filtered sections would restore different ones.
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
+/// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
+const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
 fn write_sweep<const SEQUENTIAL: bool>(
     w: &mut Writer,
@@ -449,6 +451,12 @@ impl StaleTree {
     // compatibility with the bodies. A tree that fits the bodies belongs in
     // the MT sections, so it is rejected here.
     fn build(self, bodies: &[Body], mesh_order: usize) -> Option<MeshTree> {
+        let tree = self.restore(bodies, mesh_order)?;
+        (!tree.compatible(bodies) && !tree.can_extend(bodies)).then_some(tree)
+    }
+
+    /// The tree with every invariant checked except how it fits the bodies.
+    fn restore(self, bodies: &[Body], mesh_order: usize) -> Option<MeshTree> {
         let mut tree = MeshTree::restore(self.path, self.nodes)?;
         let n = tree.leaf_count();
         if self.body_ids.len() != n
@@ -492,7 +500,7 @@ impl StaleTree {
             return None;
         }
         tree.fixed_slots = self.fixed_slots;
-        (!tree.compatible(bodies) && !tree.can_extend(bodies)).then_some(tree)
+        Some(tree)
     }
 
     fn write(&self, w: &mut Writer) -> Option<()> {
@@ -2388,6 +2396,19 @@ impl System {
                 load.write(&mut w)?;
             }
         }
+        if let Some(tree) = &self.proximity.tree {
+            for byte in PROXIMITY_TAG {
+                w.u8(byte)?;
+            }
+            StaleTree::of(tree).write(&mut w)?;
+            for list in [&self.proximity.moving, &self.proximity.pairs] {
+                w.usize(list.len())?;
+                for &(a, b) in list {
+                    w.usize(a)?;
+                    w.usize(b)?;
+                }
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -2518,6 +2539,7 @@ impl System {
             RECOVERY_TAG,
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
+            PROXIMITY_TAG,
             RAW_HISTORY_TAG,
         ]
         .into_iter();
@@ -2529,6 +2551,35 @@ impl System {
             // duplicates and out-of-order records are never canonical.
             sections.find(|candidate| *candidate == tag)?;
             match tag {
+                PROXIMITY_TAG => {
+                    let stale = StaleTree::read(&mut r)?;
+                    let n = system.bodies.len();
+                    let mut lists = [Vec::new(), Vec::new()];
+                    for list in &mut lists {
+                        let count = r.count(8)?;
+                        list.try_reserve_exact(count).ok()?;
+                        for _ in 0..count {
+                            let (a, b) = (r.usize()?, r.usize()?);
+                            if a >= n || b >= n || a == b {
+                                return None;
+                            }
+                            list.push((a, b));
+                        }
+                    }
+                    let [moving, pairs] = lists;
+                    let tree = stale.restore(&system.bodies, moving.len())?;
+                    if pairs
+                        .iter()
+                        .any(|&(a, b)| tree.leaf_index(a).is_none() || tree.leaf_index(b).is_none())
+                    {
+                        return None;
+                    }
+                    system.proximity = super::proximity::Proximities {
+                        tree: Some(tree),
+                        moving,
+                        pairs,
+                    };
+                }
                 LOAD_TAG => {
                     for _ in 0..r.count(BodyLoad::MIN_BYTES)? {
                         system.loads.push(BodyLoad::read(&mut r, &system.bodies)?);
@@ -7631,5 +7682,32 @@ mod tests {
         assert_eq!(world.bodies[0].rotation_state(), Some((q, qdot)));
         assert_eq!(copy.bodies[0].rotation_state(), Some((q, qdot)));
         assert_eq!(copy.checkpoint().unwrap(), world.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn rejects_a_proximity_record_with_an_unknown_or_repeated_body() {
+        let mut live = System::new(Vec3::ZERO);
+        for x in [0., 0.5, 3.] {
+            let mut body = Body::new(1., Vec3::new(x, 0., 0.)).unwrap();
+            body.radius = 0.4;
+            live.add_body(body);
+        }
+        live.update_proximities().unwrap();
+        let bytes = live.checkpoint().unwrap();
+        let content = &bytes[..bytes.len() - 4];
+        assert!(content.windows(4).any(|w| w == PROXIMITY_TAG));
+        // The record ends with the reported pair (0, 1). Name a body that does not exist, then body 0 twice.
+        let end = content.len();
+        assert_eq!(content[end - 4..], 1u32.to_le_bytes());
+        for b in [7u32, 0] {
+            let mut edited = content.to_vec();
+            edited[end - 4..].copy_from_slice(&b.to_le_bytes());
+            let crc = crate::archive::crc32(&edited);
+            edited.extend(crc.to_le_bytes());
+            assert!(System::from_checkpoint(&edited).is_none());
+        }
+        let mut same = content.to_vec();
+        same.extend(crate::archive::crc32(&same).to_le_bytes());
+        assert!(System::from_checkpoint(&same).is_some());
     }
 }

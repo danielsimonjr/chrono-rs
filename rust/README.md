@@ -2614,8 +2614,10 @@ Expanded bounds can overlap even when the surfaces are separated. Use
 stops the scan and the return count includes that pair.
 Use `world.registerAddProximityCallback((a, b) => ...)` for ordered
 notifications on every successful update. Fresh queries do not notify.
-Pass `null` to unregister. `world.clearProximities()` and checkpoint
-restore discard report history. Restore also clears callbacks.
+Pass `null` to unregister. `world.clearProximities()` discards report
+history. A checkpoint keeps the report, its tree and the pending filter
+edits, so a restored world refuses the same edits as the live one
+([test](tests/proximity_checkpoint.rs)). Restore clears callbacks.
 Use `setCollisionFilter` to preserve filter edit order. Direct edits in
 Rust are reconciled in body order. Normal stepping does not sample this
 independent tree.
