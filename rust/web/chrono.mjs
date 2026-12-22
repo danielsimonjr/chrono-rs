@@ -3442,10 +3442,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     }).then(data => cameraFrame(data, args[0], args[1], { stride: 6, depth: 0, normal: 1, label: 4 }));
                 },
                 // The color camera of OptiX. `factor` squared samples make a pixel, and `gamma`
-                // encodes the color. A light has one of the types point, spot, directional,
+                // encodes the color: 2.2 as in ChCameraSensor; use 1 for ChPhysCameraSensor. A light has one of the types point, spot, directional,
                 // rectangle, disk and environment.
                 colorCamera(options = {}) {
-                    const { factor = 1, gamma = 1, integrator = "legacy", indirect = false, fog = false, seed = 0 } = options;
+                    const { factor = 1, gamma = 2.2, integrator = "legacy", indirect = false, fog = false, seed = 0 } = options;
                     check(["legacy", "path"].includes(integrator) && Number.isInteger(factor) && factor > 0 && Number.isFinite(gamma));
                     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
                     const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog);

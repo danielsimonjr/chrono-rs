@@ -100,7 +100,8 @@ pub struct ColorCamera {
     pub(crate) projection: Projection,
     /// Samples along each edge of a pixel.
     pub factor: usize,
-    /// Exponent of the inverse transfer function, 2.2 for a display.
+    /// Exponent of the inverse transfer function. The default 2.2 is the
+    /// one of ChCameraSensor; ChPhysCameraSensor uses 1.
     pub gamma: f64,
     pub integrator: Integrator,
     /// Follow diffuse reflections instead of adding ambient light.
@@ -132,7 +133,7 @@ impl ColorCamera {
             height,
             projection: Projection::new(fov, lens)?,
             factor: 1,
-            gamma: 1.,
+            gamma: 2.2,
             integrator: Integrator::default(),
             indirect: false,
             fog: false,
@@ -822,5 +823,19 @@ impl Hapke {
             * (phase * (1. + opposition) + multiple)
             * shadow
             / cos_i
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_gamma_is_the_one_of_the_camera_sensor() {
+        let camera = ColorCamera::new(2, 2, 1., Lens::Pinhole).unwrap();
+        assert_eq!(
+            (camera.gamma, camera.fog, camera.indirect),
+            (2.2, false, false)
+        );
     }
 }
