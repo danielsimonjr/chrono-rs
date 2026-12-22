@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionPoly345	32	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Stateless law. Height and width are arguments.
+ChFunctionPoly345()	34	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction sampled against C++ defaults: height 1, width 1.
+ChFunctionPoly345(double height, double width)	35	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Fixture id 6.
+ChFunctionPoly345(const ChFunctionPoly345& other)	36	missing	missing	missing — not needed: plain values are Copy.
+~ChFunctionPoly345()	37	missing	missing	missing — not needed: automatic cleanup.
+Clone()	40	missing	missing	missing — not needed: plain values are Copy.
+GetType()	42	missing	missing	missing — No runtime ChFunction type discriminator; archive tags name the class.
+GetVal(double x)	44	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 0, before, inside and after the step.
+GetDer(double x)	45	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 1.
+GetDer2(double x)	46	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 2.
+GetDer3(double x)	47	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 3.
+SetWidth(double width)	49	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument. A width that is not positive gives NaN, where C++ throws.
+GetWidth()	51	missing	missing	missing — The stateless law takes the width as an argument.
+SetHeight(double height)	53	rust/src/functions.rs poly345	createScalarFunctions.poly345	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument.
+GetHeight()	55	missing	missing	missing — The stateless law takes the height as an argument.
+GetPositiveAccelerationCoeff()	57	rust/src/functions.rs MotionCoefficients::POLY345	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 5.8.
+GetNegativeAccelerationCoeff()	58	rust/src/functions.rs MotionCoefficients::POLY345	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 5.8.
+GetVelocityCoefficient()	59	rust/src/functions.rs MotionCoefficients::POLY345	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 1.9.
+ArchiveOut(ChArchiveOut& archive_out)	62	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Writes m_height and m_width.
+ArchiveIn(ChArchiveIn& archive_in)	65	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Reads m_height and m_width; rejects a width that is not positive.

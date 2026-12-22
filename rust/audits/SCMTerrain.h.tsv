@@ -1,0 +1,69 @@
+name	line	rust	js	evidence
+SCMTerrain(ChSystem* system, bool visualization_mesh)	113	rust/src/scm.rs Grid::new with an explicit node count, spacing and soil; installed with physics::System::set_scm	setScm on a rigid world	rust/tests/scm.rs + rust/tests/scm.mjs — Analytic fixtures; no compiled SCMTerrain replay exists. The port stores a dense grid of at most 262,144 nodes instead of the sparse hash map.
+~SCMTerrain()	117	rust/src/scm.rs Grid is dropped	missing: the grid lives with its world	rust/tests/scm.rs + rust/tests/scm.mjs — No owned resources.
+void SetReferenceFrame(const ChCoordsys<>& plane)	122	rust/src/scm.rs Grid::with_reference_frame	setScm referenceFrame option; scmReferenceFrame	rust/tests/scm_frame.rs + rust/tests/scm_frame.mjs — A grid whose local Z is world X, and rejected placements.
+const ChCoordsys<>& GetReferenceFrame() const	126	rust/src/scm.rs Grid::reference_frame	scmReferenceFrame	rust/tests/scm_frame.rs + rust/tests/scm_frame.mjs — A grid whose local Z is world X; the history moves with the grid.
+void SetSoilParameters(Bekker_Kphi, Bekker_Kc, Bekker_n, Mohr_cohesion, Mohr_friction, Janosi_shear, elastic_K, damping_R)	136	rust/src/soil.rs Soil with the same eight parameters	setScm soil option	rust/tests/scm.rs + rust/tests/scm.mjs — Patch width, damping and weighted traction drive a body; elastic recovery after separation.
+void EnableBulldozing(bool mb)	147	rust/src/scm/bulldozing.rs Grid::with_bulldozing	setScm bulldozing option; scmBulldozing	rust/tests/scm_bulldozing.rs + rust/tests/scm_bulldozing.mjs — Shared patch boundaries, displaced soil in the next contact reference, restarts and smoothing that conserves flow.
+void EnableRaycastGpuReference(bool val)	155	missing: one CPU ray path; the GPU formulation is a design note in the README	missing: no GPU path	missing: The GPU reference formulation is documented, not ported.
+void SetBulldozingParameters(erosion_angle, flow_factor, erosion_iterations, erosion_propagations)	158	rust/src/scm/bulldozing.rs Bulldozing fields	setScm bulldozing option	rust/tests/scm_bulldozing.rs + rust/tests/scm_bulldozing.mjs — Parameters of the same fixtures; no compiled replay.
+void SetTestHeight(double offset)	169	missing: no test-height parameter	missing: not exposed	missing: Not ported.
+double GetTestHeight() const	172	missing: not ported	missing: not exposed	missing: Not ported.
+void SetPlotType(DataPlotType plot_type, double min_val, double max_val)	176	missing: no visualization mesh colouring; Grid::node returns level, history and stress for a viewer	scmNode	missing: Visualization only.
+void SetColormap(ChColormap::Type type)	180	missing: visualization only	missing: visualization only	missing: Visualization only.
+ChColormap::Type GetColormapType() const	183	missing: visualization only	missing: visualization only	missing: Visualization only.
+const ChColormap& GetColormap() const	186	missing: visualization only	missing: visualization only	missing: Visualization only.
+void SetColor(const ChColor& color)	189	missing: visualization only	missing: visualization only	missing: Visualization only.
+void SetTexture(const std::string tex_file, float scale_x, float scale_y)	192	missing: visualization only	missing: visualization only	missing: Visualization only.
+void SetBoundary(const ChAABB& aabb)	204	missing: no separate boundary box; deformation is limited to the finite grid	missing: not exposed	missing: Not ported.
+void AddActiveDomain(std::shared_ptr<ChBody> body, const ChVector3d& OOBB_center, const ChVector3d& OOBB_dims)	213	rust/src/scm.rs Grid::add_body selects the participating bodies; oriented domain boxes are not ported	setScm bodies	rust/tests/scm.rs + rust/tests/scm.mjs — Only listed bodies load the soil.
+std::size_t RemoveActiveDomain(std::shared_ptr<ChBody> body)	234	missing: bodies are fixed when the grid is installed	missing: not exposed	missing: Not ported.
+std::size_t GetNumActiveDomains() const	237	missing: not exposed	missing: not exposed	missing: Not ported.
+class CH_VEHICLE_API SoilParametersCallback	241	rust/src/scm.rs SoilMap: soil records per node instead of a callback	setScmSoilMap and scmSoil	rust/tests/scm_soil_map.rs + rust/tests/scm_soil_map.mjs — Position-dependent parameters on one contact patch.
+void RegisterSoilParametersCallback(std::shared_ptr<SoilParametersCallback> cb)	261	rust/src/scm.rs Grid::set_soil_map and physics::System::set_scm_soil_map	setScmSoilMap	rust/tests/scm_soil_map.rs + rust/tests/scm_soil_map.mjs — The map is sampled on the lattice; arbitrary callbacks are not supported.
+double GetInitHeight(const ChVector3d& loc) const	264	rust/src/scm/elevation.rs Grid::surface().initial_level at a node	scmSurface	rust/tests/scm_heights.rs + rust/tests/scm_heights.mjs — The next contact uses the original level and normal after a rut.
+ChVector3d GetInitNormal(const ChVector3d& loc) const	267	rust/src/scm/elevation.rs Grid::surface().initial_normal at a node	scmSurface	rust/tests/scm_heights.rs + rust/tests/scm_heights.mjs — The next contact uses the original normal after a rut.
+virtual ChVector3d GetPoint(const ChVector3d& loc) const override	270	rust/src/scm/elevation.rs Grid::world_surface at a node	scmWorldSurface	rust/tests/scm_frame.rs + rust/tests/scm_frame.mjs — World positions of a rotated grid.
+virtual double GetHeight(const ChVector3d& loc) const override	273	rust/src/scm/elevation.rs Grid::sample at the nearest node, as SCMLoader::GetHeight	scmSample	rust/tests/scm_heights.rs + rust/tests/scm_heights.mjs — Sampled levels after a rut. Both return the nearest node; the compiled class rounds half away from zero.
+virtual ChVector3d GetNormal(const ChVector3d& loc) const override	276	rust/src/scm/elevation.rs Grid::sample normal of the nearest node	scmSample	rust/tests/scm_heights.rs + rust/tests/scm_heights.mjs — The sampled normal changes with a rut.
+virtual float GetCoefficientFriction(const ChVector3d& loc) const override	285	missing: SCM forces use the soil shear law; no friction coefficient query	missing: not exposed	missing: Not ported.
+NodeInfo GetNodeInfo(const ChVector3d& loc) const	288	rust/src/scm.rs Grid::node returns level, plastic and shear history and stress	scmNode	rust/tests/scm.rs + rust/tests/scm.mjs — Sinkage, plastic sinkage and stress of loaded nodes.
+std::shared_ptr<ChVisualShapeTriangleMesh> GetMesh() const	291	missing: no visualization mesh	missing: no visualization mesh	missing: Visualization only.
+void SetMeshWireframe(bool val)	295	missing: visualization only	missing: visualization only	missing: Visualization only.
+void WriteMesh(const std::string& filename) const	298	missing: no mesh file output; node levels are available through Grid::node	missing: not ported	missing: Not ported.
+void SetCosimulationMode(bool val)	304	missing: loads always go to the bodies of the installed world	missing: not exposed	missing: Not ported.
+enum class Backend	314	missing: CPU only	missing: CPU only	missing: GPU backends are a design note.
+struct GpuSettings	321	missing: CPU only	missing: CPU only	missing: GPU backends are a design note.
+void SetBackend(Backend backend)	330	missing: CPU only	missing: CPU only	missing: Not ported.
+void SetRayCastBackend(Backend backend)	333	missing: CPU only	missing: CPU only	missing: Not ported.
+void SetContactForceBackend(Backend backend)	336	missing: CPU only	missing: CPU only	missing: Not ported.
+Backend GetRayCastBackend() const	339	missing: CPU only	missing: CPU only	missing: Not ported.
+Backend GetContactForceBackend() const	342	missing: CPU only	missing: CPU only	missing: Not ported.
+static bool IsGpuAvailable()	345	missing: CPU only	missing: CPU only	missing: Not ported.
+void SetGpuSettings(const GpuSettings& settings)	348	missing: CPU only	missing: CPU only	missing: Not ported.
+const GpuSettings& GetGpuSettings() const	351	missing: CPU only	missing: CPU only	missing: Not ported.
+void Initialize(double sizeX, double sizeY, double delta)	355	rust/src/scm.rs Grid::new	setScm columns, rows and spacing	rust/tests/scm.rs + rust/tests/scm.mjs — Flat grids.
+void Initialize(const std::string& heightmap_file, double sizeX, double sizeY, double hMin, double hMax, double delta)	368	rust/src/scm/elevation.rs Grid::from_height_map with caller-decoded gray pixels	setScm heightMap option	rust/tests/scm_heights.rs + rust/tests/scm_heights.mjs — Bilinear resampling of an image.
+void Initialize(const std::string& mesh_file, double delta)	383	rust/src/scm/terrain.rs Grid::from_mesh with a parsed mesh	setScm terrainMesh option	rust/tests/scm_terrain.rs + rust/tests/scm_terrain.mjs — Off-centre ramp and test_terrain_irregular.obj.
+void Initialize(const ChTriangleMeshConnected& trimesh, double delta)	394	rust/src/scm/terrain.rs Grid::from_mesh	setScm terrainMesh option	rust/tests/scm_terrain.rs + rust/tests/scm_terrain.mjs — Same as the file overload.
+std::vector<NodeLevel> GetModifiedNodes(bool all_nodes) const	404	rust/src/scm.rs Grid::node over the grid; the SynChrono exchange lives in rust/src/synchrono	missing: not exposed as a list	missing: No list of modified nodes.
+void SetModifiedNodes(const std::vector<NodeLevel>& nodes)	407	missing: no external node edits	missing: not exposed	missing: Not ported.
+int GetNumRaycastGpuSteps() const	412	missing: CPU only	missing: CPU only	missing: Not ported.
+int GetNumContactForceGpuSteps() const	417	missing: CPU only	missing: CPU only	missing: Not ported.
+bool GetContactForceBody(std::shared_ptr<ChBody> body, ChVector3d& force, ChVector3d& torque) const	422	rust/src/physics.rs System::scm_load	scmLoad	rust/tests/scm.rs + rust/tests/scm.mjs — Force and torque on the body after accepted steps.
+bool GetContactForceNode(std::shared_ptr<fea::ChNodeFEAxyz> node, ChVector3d& force) const	427	missing: SCM loads rigid bodies only	missing: rigid bodies only	missing: Not ported.
+int GetNumRayCasts() const	431	missing: Stats has hits, patches and active nodes but no ray count	missing: not exposed	missing: Not ported.
+int GetNumRayHits() const	433	rust/src/scm.rs Stats::hits	scmStats	rust/tests/scm.rs + rust/tests/scm.mjs — Hit count of a step.
+int GetNumContactPatches() const	435	rust/src/scm.rs Stats::patches	scmStats	rust/tests/scm.rs + rust/tests/scm.mjs — Four-connected patches.
+int GetNumErosionNodes() const	437	rust/src/scm/bulldozing.rs Grid::erosion_node_count	scmBulldozing	rust/tests/scm_bulldozing.rs + rust/tests/scm_bulldozing.mjs — Erosion node count.
+std::size_t GetNumDeformedNodes() const	445	missing: count nodes with Grid::node	missing: not exposed	missing: Not ported as a counter.
+double GetTimerActiveDomains() const	448	missing: no timers	missing: no timers	missing: Not ported.
+double GetTimerRayTesting() const	450	missing: no timers	missing: no timers	missing: Not ported.
+double GetTimerRayCasting() const	452	missing: no timers	missing: no timers	missing: Not ported.
+double GetTimerContactPatches() const	454	missing: no timers	missing: no timers	missing: Not ported.
+double GetTimerContactForces() const	456	missing: no timers	missing: no timers	missing: Not ported.
+double GetTimerBulldozing() const	458	missing: no timers	missing: no timers	missing: Not ported.
+double GetTimerVisUpdate() const	460	missing: no timers	missing: no timers	missing: Not ported.
+void PrintStepStatistics(std::ostream& os) const	463	missing: Grid::stats returns the counters	missing: scmStats returns the counters	missing: No text report.
+std::shared_ptr<SCMLoader> GetSCMLoader() const	465	rust/src/scm.rs Grid is the loader	missing: not exposed	rust/tests/scm.rs + rust/tests/scm.mjs — The grid plays the SCMLoader role.
+void SetBaseMeshLevel(double level)	467	missing: no visualization mesh	missing: no visualization mesh	missing: Visualization only.

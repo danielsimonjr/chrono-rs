@@ -73,7 +73,11 @@ fn composite_spline_projection_after_edits() {
                 assert_eq!(row[..5], [f64::from(closed), id as f64, raw[0], raw[1], t]);
                 assert_eq!(path.duration(), row[5]);
                 assert!((path.sampled_length(4).unwrap() - row[6]).abs() < 1e-12);
-                assert!((path.continuity_max_error() - row[7]).abs() < 1e-12);
+                // The rebuilt C++ path measures its closing gap with the
+                // compiled convention.
+                let mut compiled = path.clone();
+                assert!(compiled.set_compiled_quirks(true));
+                assert!((compiled.continuity_max_error() - row[7]).abs() < 1e-12);
                 let tol = if i % 2 != 0 { 1e-6 } else { 0.01 };
                 let best = path.nearest(Vec3::new(t * 3., 0.5, 0.125), tol).unwrap();
                 assert_eq!(best.parameter, row[8]);

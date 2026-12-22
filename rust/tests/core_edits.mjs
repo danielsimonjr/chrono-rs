@@ -28,7 +28,10 @@ for (const closed of [false, true]) {
             assert.deepEqual([r[0], r[1], r[4]], [Number(closed), id, t]);
             assert.equal(path.duration(), r[5]);
             near(path.length(4), r[6]);
+            // The rebuilt C++ path measures its closing gap as compiled.
+            path.setCompiledQuirks(true);
             near(path.continuityMaxError(), r[7]);
+            path.setCompiledQuirks(false);
             const nearest = path.nearest([3 * t, 0.5, 0.125], i % 2 ? 1e-6 : 0.01);
             assert.deepEqual(nearest, { parameter: r[8], converged: Boolean(r[9]) });
             [...path.evaluate(t), ...path.evaluate(nearest.parameter)].forEach((v, j) => near(v, r[10 + j]));

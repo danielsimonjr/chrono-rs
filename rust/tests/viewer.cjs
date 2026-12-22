@@ -28,9 +28,21 @@ const fs = require("node:fs");
         if (process.env.SCREENSHOT) await page.screenshot({path: process.env.SCREENSHOT});
         await page.getByText("Step 1 ms").click();
         assert.equal(await time.textContent(), "0.221 s");
-        await page.locator("select").selectOption("Inferno");
+        await page.locator("#palette").selectOption("Inferno");
         assert.ok(!before.equals(await canvas.screenshot()));
         await canvas.press("ArrowLeft");
+        // The panels show the statistics and change the scene.
+        assert.match(await page.locator("#backend").textContent(), /WebG(PU|L 2)$/);
+        assert.equal(await page.getByLabel("Simulation").isVisible(), false);
+        await canvas.press("m");
+        await page.getByText("Model time").waitFor();
+        const shown = await canvas.screenshot();
+        await page.getByText("Components").click();
+        await page.getByLabel("FEA meshes").uncheck();
+        await page.waitForTimeout(200);
+        assert.ok(!shown.equals(await canvas.screenshot()));
+        await page.getByLabel("FEA meshes").check();
+        await canvas.press("m");
         await page.getByText("Play").click();
         await page.waitForFunction(() => parseFloat(document.querySelector("#time").value) > 0.23);
         await page.getByText("Pause").click();
@@ -60,19 +72,25 @@ const fs = require("node:fs");
                 await catalog("articulated_chassis", "ACV_", ["FrontChassis", "RearChassis",
                     "Connector", "RigidSuspension", "Wheel", "BrakeSimple", "Driveline2WD"]),
                 { position: [0, 5, 0] });
+            // The command turns faster than the bounded correction of the connector, so the joint lags its target.
+            const { steeringLaw } = await import("./steering-law.mjs");
+            const law = steeringLaw(-Math.PI / 6, 0.0001, { rate: false });
             for (let i = 1; i <= 50; i++) {
+                const input = 0.01 * (i / 50) ** 3;
                 system.applySimpleTorque(polaris.line, 180);
-                system.world.setSteering(acv.steering.actuator, 0.01 * (i / 50) ** 3);
+                system.world.setSteering(acv.steering.actuator, input);
                 system.step(0.0001);
+                law.step(input);
             }
             return {
                 spin: polaris.wheels.map(id => system.world.wheelState(id).omega),
                 yaw: system.world.steeringState(acv.steering.actuator).displacement,
+                expected: law.angle,
                 rearY: system.world.state(acv.rearChassis.body).position[1],
             };
         });
         assert.ok(response.spin.every(rate => rate > 1));
-        assert.ok(Math.abs(response.yaw + Math.PI / 600) < 1e-6);
+        assert.ok(response.expected < 0 && Math.abs(response.yaw - response.expected) < 1e-9);
         assert.ok(Math.abs(response.rearY - 5) < 0.01);
         // Load the packaged robot through browser fetch and exercise both solvers.
         const error = await page.evaluate(async () => {

@@ -15,6 +15,7 @@ use std::{
 // Copyright (c) 2026 Simocean Ltd. and The National Laboratory of the Rockies
 // (NLR). See rust/seastack-LICENSE for the MIT terms.
 
+pub mod bemio;
 pub mod rm3;
 // Preserve exact decimal phases from the source BEMIO datasets.
 #[allow(clippy::approx_constant)]

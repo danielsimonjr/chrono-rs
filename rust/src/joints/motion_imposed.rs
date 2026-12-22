@@ -28,6 +28,8 @@ pub struct MotionImposedLink {
     pub(super) position: [MotorFunction; 3],
     pub(super) angles: [MotorFunction; 3],
     pub(super) sequence: AngleSequence,
+    /// Active rows in the order x, y, z, rx, ry, rz.
+    pub(super) mask: [bool; 6],
 }
 
 impl MotionImposedLink {
@@ -102,8 +104,30 @@ impl Joint {
             position,
             angles,
             sequence,
+            mask: [true; 6],
         };
         link.valid().then_some(Self::MotionImposed(link))
+    }
+
+    /// ChLinkMateGeneric: hold frame A on frame B in the rows of `mask`, in the
+    /// order x, y, z, rx, ry, rz and in the axes of frame B. These are the rows
+    /// of [Self::motion_imposed] at rest. Both frames are world frames at the
+    /// current poses.
+    pub fn mate(
+        a: usize,
+        b: usize,
+        frame_a: Frame,
+        frame_b: Frame,
+        mask: [bool; 6],
+        bodies: &[crate::physics::Body],
+    ) -> Option<Self> {
+        let rest = [MotorFunction::Constant(0.); 3];
+        let sequence = AngleSequence::CardanXyz;
+        let mut joint = Self::motion_imposed(a, b, frame_a, frame_b, rest, rest, sequence, bodies)?;
+        if let Self::MotionImposed(link) = &mut joint {
+            link.mask = mask;
+        }
+        Some(joint)
     }
 }
 
@@ -116,7 +140,7 @@ fn angle(law: MotorFunction, t: f64) -> f64 {
     law.sample(t).map_or(f64::NAN, |[value, _]| value)
 }
 
-/// Six rows in the order x, y, z, rx, ry, rz.
+/// The active rows in the order x, y, z, rx, ry, rz.
 pub(super) fn append(
     link: MotionImposedLink,
     previous: &[crate::physics::Body],
@@ -163,6 +187,9 @@ pub(super) fn append(
     };
     let comp = |v: Vec3, i: usize| [v.x, v.y, v.z][i];
     for (i, e) in axes.into_iter().enumerate() {
+        if !link.mask[i] {
+            continue;
+        }
         let u = m_rot.rotate(e);
         let u_a = q_a.conjugate().rotate(u);
         let u_b = q_b.conjugate().rotate(u);
@@ -178,6 +205,9 @@ pub(super) fn append(
     let imaginary = Vec3::new(rel_rot.x, rel_rot.y, rel_rot.z);
     let c_rot = [rel_rot.x, rel_rot.y, rel_rot.z];
     for (i, e) in axes.into_iter().enumerate() {
+        if !link.mask[3 + i] {
+            continue;
+        }
         // Row i of 0.5 * (e0 I + [v]x) rotated into body A axes.
         let s = (e * rel_rot.w + e.cross(imaginary)) * 0.5;
         let in_a = link.q1.rotate(s);

@@ -1,6 +1,7 @@
 //! Small-strain reference elasticity for ten-node tetrahedra, following
 //! ChElementTetraCorot_10. Integrates the consistent mass with the same
-//! quadratic geometry and basis as the stiffness. No corotational update.
+//! quadratic geometry and basis as the stiffness. No corotational update;
+//! [`Corotational`] is the corotated element with lumped mass.
 
 use crate::{
     dense::MAX_DOF,
@@ -9,6 +10,10 @@ use crate::{
     quadratic,
 };
 use std::collections::BTreeMap;
+
+mod compiled;
+mod corot;
+pub use corot::{shape_functions, Corotational, Material, COMPILED_RULE};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Element {

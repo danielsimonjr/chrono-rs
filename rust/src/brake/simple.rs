@@ -217,6 +217,17 @@ mod tests {
     }
 
     #[test]
+    fn comments_are_skipped_as_in_read_file_json() {
+        // ReadFileJSON parses with kParseCommentsFlag: this file loads as
+        // BrakeSimple with 800 N·m, and an unterminated block is an error.
+        let text = "/* ChBrakeSimple */ {\"Type\":\"Brake\", // wheel\n\"Template\":\"BrakeSimple\",/**/\"Maximum Torque\":800 /* end **/} // tail";
+        assert_eq!(SimpleBrakeSpec::from_json(text), Some(WHEEL));
+        let open = r#"{"Type":"Brake","Template":"BrakeSimple","Maximum Torque":800} /* open"#;
+        assert_eq!(SimpleBrakeSpec::from_json(open), None);
+        assert_eq!(SimpleBrakeSpec::from_json(&open.replace("/*", "/")), None);
+    }
+
+    #[test]
     fn brakes_start_released_and_use_a_separate_joint_id() {
         for (spec, can_lock) in [(WHEEL, true), (WHEEL, false), (TRACK, false)] {
             let mut world = scene();

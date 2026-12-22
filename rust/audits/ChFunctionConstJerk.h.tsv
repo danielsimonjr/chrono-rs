@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionConstJerk	28	rust/src/constant_jerk.rs ConstantJerk	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Immutable seven-phase law.
+ChFunctionConstJerk()	31	missing	missing	missing — not needed: a profile is always built from inputs.
+ChFunctionConstJerk(double q0, double q1, double v0, double v1, double T, double Ta, double Tj)	40	rust/src/constant_jerk.rs ConstantJerk::prescribed	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Prescribed times; rejects 2 tj > ta and 2 ta > T.
+ChFunctionConstJerk(double q0, double q1, double vmax, double amax, double jmax)	56	rust/src/constant_jerk.rs ConstantJerk::limited	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Rest-to-rest limits: call limited with zero end speeds.
+ChFunctionConstJerk(bool& feasible, double q0, double q1, double v0, double v1, double vmax, double amax, double jmax)	72	rust/src/constant_jerk.rs ConstantJerk::limited	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — None replaces feasible == false.
+ChFunctionConstJerk(const ChFunctionConstJerk& other)	82	rust/src/constant_jerk.rs ConstantJerk::clone	missing	missing — Derived Copy without a dedicated test.
+~ChFunctionConstJerk()	84	missing	missing	missing — not needed: automatic cleanup.
+Clone()	87	rust/src/constant_jerk.rs ConstantJerk::clone	missing	missing — Derived Copy without a dedicated test.
+GetType()	90	missing	missing	missing — No runtime ChFunction type discriminator.
+Setup(double q0, double q1, double v0, double v1, double T, double Ta, double Tj)	93	rust/src/constant_jerk.rs ConstantJerk::prescribed	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Builds a new profile.
+Setup(double q0, double q1, double vmax, double amax, double jmax)	96	rust/src/constant_jerk.rs ConstantJerk::limited	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Rest-to-rest limits.
+Setup(bool& feasible, double q0, double q1, double v0, double v1, double vmax, double amax, double jmax)	99	rust/src/constant_jerk.rs ConstantJerk::limited	createConstantJerk	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — None replaces feasible == false.
+GetVal(double x)	102	rust/src/constant_jerk.rs ConstantJerk::sample	createConstantJerk.sample	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Sample index 0.
+GetDer(double x)	105	rust/src/constant_jerk.rs ConstantJerk::sample	createConstantJerk.sample	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Sample index 1.
+GetDer2(double x)	108	rust/src/constant_jerk.rs ConstantJerk::sample	createConstantJerk.sample	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Sample index 2.
+GetDer3(double x)	111	rust/src/constant_jerk.rs ConstantJerk::sample	createConstantJerk.sample	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Sample index 3.
+GetDisplacement()	114	missing	missing	missing — The caller holds q0 and q1.
+GetDuration()	117	rust/src/constant_jerk.rs ConstantJerk::duration	createConstantJerk.duration	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Total time.
+GetBoundaryConditions(double& q0, double& q1, double& v0, double& v1)	120	missing	missing	missing — The boundary values are private.
+GetImposedLimits(double& vmax, double& amax, double& jmax)	123	rust/src/constant_jerk.rs ConstantJerk::limits	createConstantJerk.limits	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.
+GetTimes(double& T, double& Ta, double& Tv, double& Td, double& Tj1, double& Tj2)	126	rust/src/constant_jerk.rs ConstantJerk::times	createConstantJerk.times	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.
+GetReachedLimits(double& vlim, double& alim_a, double& alim_d)	129	rust/src/constant_jerk.rs ConstantJerk::reached	createConstantJerk.reached	rust/tests/core_jerk.rs + rust/tests/core_jerk.mjs — Compared per row.
+ArchiveOut(ChArchiveOut& archive_out)	132	missing	missing	missing — No archive reader or writer for this class.
+ArchiveIn(ChArchiveIn& archive_in)	135	missing	missing	missing — No archive reader or writer for this class.

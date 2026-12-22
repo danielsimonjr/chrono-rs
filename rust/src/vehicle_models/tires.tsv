@@ -1,0 +1,269 @@
+hmmwv	HMMWV_FialaTire	Name	s	HMMWV_FialaTire
+hmmwv	HMMWV_FialaTire	Type	s	Tire
+hmmwv	HMMWV_FialaTire	Template	s	FialaTire
+hmmwv	HMMWV_FialaTire	Mass	n	37.600000000000001
+hmmwv	HMMWV_FialaTire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+hmmwv	HMMWV_FialaTire	Coefficient of Friction	n	0.80000000000000004
+hmmwv	HMMWV_FialaTire	Fiala Parameters|Unloaded Radius	n	0.46999999999999997
+hmmwv	HMMWV_FialaTire	Fiala Parameters|Width	n	0.318
+hmmwv	HMMWV_FialaTire	Fiala Parameters|Vertical Damping	n	75
+hmmwv	HMMWV_FialaTire	Fiala Parameters|Vertical Stiffness	n	580000
+hmmwv	HMMWV_FialaTire	Fiala Parameters|Vertical Curve Data	t	0,0,0.050000000000000003,29000,0.10000000000000001,58000,0.14999999999999999,87000,0.20000000000000001,116000,0.25,145000,0.29999999999999999,203000
+hmmwv	HMMWV_FialaTire	Fiala Parameters|Rolling Resistance	n	0.014999999999999999
+hmmwv	HMMWV_FialaTire	Fiala Parameters|CSLIP	n	193929
+hmmwv	HMMWV_FialaTire	Fiala Parameters|CALPHA	n	50000
+hmmwv	HMMWV_FialaTire	Fiala Parameters|UMIN	n	0.55679999999999996
+hmmwv	HMMWV_FialaTire	Fiala Parameters|UMAX	n	0.98350000000000004
+hmmwv	HMMWV_TMeasyTire	Name	s	HMMWV_TMeasyTire
+hmmwv	HMMWV_TMeasyTire	Type	s	Tire
+hmmwv	HMMWV_TMeasyTire	Template	s	TMeasyTire
+hmmwv	HMMWV_TMeasyTire	Design|Mass [kg]	n	37.600000000000001
+hmmwv	HMMWV_TMeasyTire	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+hmmwv	HMMWV_TMeasyTire	Design|Unloaded Radius [m]	n	0.46989999999999998
+hmmwv	HMMWV_TMeasyTire	Design|Rim Radius [m]	n	0.20954999999999999
+hmmwv	HMMWV_TMeasyTire	Design|Width [m]	n	0.3175
+hmmwv	HMMWV_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	8562.8266094524988
+hmmwv	HMMWV_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	29969.893133083744
+hmmwv	HMMWV_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	411120.92421031778
+hmmwv	HMMWV_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	3931.6849759750526
+hmmwv	HMMWV_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.21955
+hmmwv	HMMWV_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2055604.621051589
+hmmwv	HMMWV_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	152216.2309402714,248837.4538360115
+hmmwv	HMMWV_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	7703.54695919394,13315.366634230826
+hmmwv	HMMWV_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	3954.5702130434479,7252.5428816740769
+hmmwv	HMMWV_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+hmmwv	HMMWV_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+hmmwv	HMMWV_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	63376.048584540782,117319.2873761087
+hmmwv	HMMWV_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	6497.1303181881776,12438.019419826322
+hmmwv	HMMWV_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	5846.3554958697887,11186.305426056557
+hmmwv	HMMWV_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+hmmwv	HMMWV_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+hmmwv	HMMWV_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+hmmwv	HMMWV_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+hmmwv	HMMWV_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+hmmwv	HMMWV_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+hmmwv	HMMWV_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+hmmwv	HMMWV_TMsimpleTire	Name	s	HMMWV_TMsimpleTire
+hmmwv	HMMWV_TMsimpleTire	Type	s	Tire
+hmmwv	HMMWV_TMsimpleTire	Template	s	TMsimpleTire
+hmmwv	HMMWV_TMsimpleTire	Design|Mass [kg]	n	37.600000000000001
+hmmwv	HMMWV_TMsimpleTire	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+hmmwv	HMMWV_TMsimpleTire	Design|Unloaded Radius [m]	n	0.46989999999999998
+hmmwv	HMMWV_TMsimpleTire	Design|Rim Radius [m]	n	0.20954999999999999
+hmmwv	HMMWV_TMsimpleTire	Design|Width [m]	n	0.3175
+hmmwv	HMMWV_TMsimpleTire	Parameters|Vertical|Nominal Vertical Force [N]	n	8562.8266094524988
+hmmwv	HMMWV_TMsimpleTire	Parameters|Vertical|Maximum Vertical Force [N]	n	29969.893133083744
+hmmwv	HMMWV_TMsimpleTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	411120.92421031778
+hmmwv	HMMWV_TMsimpleTire	Parameters|Vertical|Vertical Tire Damping [Ns/m]	n	3931.6849759750526
+hmmwv	HMMWV_TMsimpleTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.21955
+hmmwv	HMMWV_TMsimpleTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2055604.621051589
+hmmwv	HMMWV_TMsimpleTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	164129.69160200265,259085.44472220427
+hmmwv	HMMWV_TMsimpleTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	7829.1636255546091,13621.402057252657
+hmmwv	HMMWV_TMsimpleTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	4476.0463535591052,8308.853172216137
+hmmwv	HMMWV_TMsimpleTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	58562.88374736753,110006.63345163625
+hmmwv	HMMWV_TMsimpleTire	Parameters|Lateral|Maximum Fy Load [N]	v	6503.295553346984,12452.747481594581
+hmmwv	HMMWV_TMsimpleTire	Parameters|Lateral|Sliding Fy Load [N]	v	5886.0013830715525,11233.400972408544
+hmmwv	HMMWV_TMsimpleTire	Coefficient of Friction	n	0.80000000000000004
+hmmwv	HMMWV_TMsimpleTire	Rolling Resistance Coefficient	n	0.014999999999999999
+hmmwv	HMMWV_Pac89Tire	Name	s	HMMWV_Pac89Tire
+hmmwv	HMMWV_Pac89Tire	Type	s	Tire
+hmmwv	HMMWV_Pac89Tire	Template	s	Pac89Tire
+hmmwv	HMMWV_Pac89Tire	Mass	n	37.600000000000001
+hmmwv	HMMWV_Pac89Tire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+hmmwv	HMMWV_Pac89Tire	Coefficient of Friction	n	0.80000000000000004
+hmmwv	HMMWV_Pac89Tire	Design Parameters|Unloaded Radius	n	0.46400000000000002
+hmmwv	HMMWV_Pac89Tire	Design Parameters|Width	n	0.318
+hmmwv	HMMWV_Pac89Tire	Design Parameters|Lateral Stiffness	n	261065
+hmmwv	HMMWV_Pac89Tire	Design Parameters|Vertical Stiffness	n	283000
+hmmwv	HMMWV_Pac89Tire	Design Parameters|Vertical Curve Data	t	0,0,0.01,2830,0.02,6212,0.029999999999999999,10146,0.040000000000000001,14632,0.050000000000000003,19670,0.059999999999999998,25260,0.070000000000000007,31402,0.080000000000000002,38096,0.089999999999999997,45342,0.10000000000000001,53140
+hmmwv	HMMWV_Pac89Tire	Design Parameters|Vertical Damping	n	3500
+hmmwv	HMMWV_Pac89Tire	Design Parameters|Rolling Resistance	n	0.014999999999999999
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a0	n	1.4997535620820499
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a1	n	-4.8498752473146203
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a2	n	812.44979534073298
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a3	n	2613.9236784065401
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a4	n	48.857910109076002
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a5	n	0
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a6	n	-0.0087954188102022796
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a7	n	0.37699901504115502
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a8	n	0
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a9	n	0
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a10	n	0
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a11	n	0
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a12	n	0
+hmmwv	HMMWV_Pac89Tire	Lateral Coefficients|a13	n	0
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b0	n	1.5001880267213601
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b1	n	-15.776146672245799
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b2	n	1022.11238546683
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b3	n	-2.5531771530373302
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b4	n	208.77731619524599
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b5	n	0.0073134908964822996
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b6	n	-0.0037641034567402702
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b7	n	0.15633073605775799
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b8	n	-1.15310023217878
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b9	n	0
+hmmwv	HMMWV_Pac89Tire	Longitudinal Coefficients|b10	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c0	n	2.3399999999999999
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c1	n	0.99042699999999995
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c2	n	2.96848
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c3	n	-0.27709800000000001
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c4	n	-0.944859
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c5	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c6	n	0.0027699000000000001
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c7	n	-0.00011510000000000001
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c8	n	0.10000000000000001
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c9	n	-1.3329
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c10	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c11	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c12	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c13	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c14	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c15	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c16	n	0
+hmmwv	HMMWV_Pac89Tire	Aligning Coefficients|c17	n	0
+hmmwv	HMMWV_Pac02Tire	Name	s	HMMWV_Pac02Tire
+hmmwv	HMMWV_Pac02Tire	Type	s	Tire
+hmmwv	HMMWV_Pac02Tire	Template	s	Pac02Tire
+hmmwv	HMMWV_Pac02Tire	Mass	n	37.600000000000001
+hmmwv	HMMWV_Pac02Tire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+hmmwv	HMMWV_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
+hmmwv	HMMWV_Pac02Tire	TIR Specification File	s	hmmwv/tire/HMMWV_Pac02Tire.tir
+sedan	Sedan_TMeasyTire	Name	s	Sedan_TMeasyTire
+sedan	Sedan_TMeasyTire	Type	s	Tire
+sedan	Sedan_TMeasyTire	Template	s	TMeasyTire
+sedan	Sedan_TMeasyTire	Design|Mass [kg]	n	11.5
+sedan	Sedan_TMeasyTire	Design|Inertia [kg.m2]	v	0.156,0.67900000000000005,0.156
+sedan	Sedan_TMeasyTire	Design|Unloaded Radius [m]	n	0.3266
+sedan	Sedan_TMeasyTire	Design|Rim Radius [m]	n	0.2286
+sedan	Sedan_TMeasyTire	Design|Width [m]	n	0.245
+sedan	Sedan_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	2469.7078435309531
+sedan	Sedan_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	8643.9774523583364
+sedan	Sedan_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	456715.56122448982
+sedan	Sedan_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	2291.7741935194299
+sedan	Sedan_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.23860000000000001
+sedan	Sedan_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2283577.8061224492
+sedan	Sedan_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	45378.658887822079,96155.111238465412
+sedan	Sedan_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	2788.7940969151523,5381.9873326226525
+sedan	Sedan_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	1979.4461395116236,3799.2503640174064
+sedan	Sedan_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.13913,0.13913
+sedan	Sedan_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+sedan	Sedan_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	39472.35258001781,63475.937052863846
+sedan	Sedan_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	2471.9305805901308,4512.9959307978515
+sedan	Sedan_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	2058.7484583674027,3819.9465157461959
+sedan	Sedan_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.14852000000000001,0.18504000000000001
+sedan	Sedan_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	0.96523999999999999,1.0713999999999999
+sedan	Sedan_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+sedan	Sedan_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.16336999999999999,0.20355000000000001
+sedan	Sedan_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	0.96523999999999999,1.0713999999999999
+sedan	Sedan_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+sedan	Sedan_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+sedan	Sedan_TMsimpleTire	Name	s	Sedan_TMsimpleTire
+sedan	Sedan_TMsimpleTire	Type	s	Tire
+sedan	Sedan_TMsimpleTire	Template	s	TMsimpleTire
+sedan	Sedan_TMsimpleTire	Design|Mass [kg]	n	11.5
+sedan	Sedan_TMsimpleTire	Design|Inertia [kg.m2]	v	0.156,0.67900000000000005,0.156
+sedan	Sedan_TMsimpleTire	Design|Unloaded Radius [m]	n	0.3266
+sedan	Sedan_TMsimpleTire	Design|Rim Radius [m]	n	0.2286
+sedan	Sedan_TMsimpleTire	Design|Width [m]	n	0.245
+sedan	Sedan_TMsimpleTire	Parameters|Vertical|Nominal Vertical Force [N]	n	2469.7078435309531
+sedan	Sedan_TMsimpleTire	Parameters|Vertical|Maximum Vertical Force [N]	n	8643.9774523583364
+sedan	Sedan_TMsimpleTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	456715.56122448982
+sedan	Sedan_TMsimpleTire	Parameters|Vertical|Vertical Tire Damping [Ns/m]	n	2291.7741935194299
+sedan	Sedan_TMsimpleTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.23860000000000001
+sedan	Sedan_TMsimpleTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2283577.8061224492
+sedan	Sedan_TMsimpleTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	49338.341473355264,102949.27751601908
+sedan	Sedan_TMsimpleTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	2816.454824762699,5455.584626359876
+sedan	Sedan_TMsimpleTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	2086.4585803718201,4052.3460238224584
+sedan	Sedan_TMsimpleTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	41465.159838962936,64146.215761598149
+sedan	Sedan_TMsimpleTire	Parameters|Lateral|Maximum Fy Load [N]	v	2496.1337174567343,4539.4218047236327
+sedan	Sedan_TMsimpleTire	Parameters|Lateral|Sliding Fy Load [N]	v	2095.8928643341078,3887.418934031462
+sedan	Sedan_TMsimpleTire	Coefficient of Friction	n	0.80000000000000004
+sedan	Sedan_TMsimpleTire	Rolling Resistance Coefficient	n	0.014999999999999999
+sedan	Sedan_Pac02Tire	Name	s	Sedan_Pac02Tire
+sedan	Sedan_Pac02Tire	Type	s	Tire
+sedan	Sedan_Pac02Tire	Template	s	Pac02Tire
+sedan	Sedan_Pac02Tire	Mass	n	11.5
+sedan	Sedan_Pac02Tire	Inertia	v	0.156,0.67900000000000005,0.156
+sedan	Sedan_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
+sedan	Sedan_Pac02Tire	TIR Specification File	s	sedan/tire/Sedan_Pac02Tire.tir
+citybus	CityBus_TMeasyTire	Name	s	CityBus_TMeasyTire
+citybus	CityBus_TMeasyTire	Type	s	Tire
+citybus	CityBus_TMeasyTire	Template	s	TMeasyTire
+citybus	CityBus_TMeasyTire	Design|Mass [kg]	n	68.599999999999994
+citybus	CityBus_TMeasyTire	Design|Inertia [kg.m2]	v	6.1040000000000001,11.144,6.1040000000000001
+citybus	CityBus_TMeasyTire	Design|Unloaded Radius [m]	n	0.52500000000000002
+citybus	CityBus_TMeasyTire	Design|Rim Radius [m]	n	0.20319999999999999
+citybus	CityBus_TMeasyTire	Design|Width [m]	n	0.29499999999999998
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	68207.245492967922
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	238725.35922538774
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	873990.05593536352
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	7743.1077634994808
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2132
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	4369950.2796768174
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	1212479.2787811949,1982116.1954747464
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	61362.648407748587,106063.63088647499
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	31500.152186017378,57770.172787633965
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	504822.2860671035,934507.4704991536
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	51752.929590244341,99075.116513265486
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	46569.178932778785,89104.581367103441
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+citybus	CityBus_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+citybus	CityBus_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+citybus	CityBus_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+citybus	CityBus_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+citybus	CityBus_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+citybus	CityBus_Pac02Tire	Name	s	CityBus_Pac02Tire
+citybus	CityBus_Pac02Tire	Type	s	Tire
+citybus	CityBus_Pac02Tire	Template	s	Pac02Tire
+citybus	CityBus_Pac02Tire	Mass	n	68.599999999999994
+citybus	CityBus_Pac02Tire	Inertia	v	6.1040000000000001,11.144,6.1040000000000001
+citybus	CityBus_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
+citybus	CityBus_Pac02Tire	TIR Specification File	s	citybus/tire/CityBus_Pac02Tire.tir
+hmmwv	HMMWV_RigidTire	Name	s	HMMWV_RigidTire
+hmmwv	HMMWV_RigidTire	Type	s	Tire
+hmmwv	HMMWV_RigidTire	Template	s	RigidTire
+hmmwv	HMMWV_RigidTire	Radius	n	0.46700000000000003
+hmmwv	HMMWV_RigidTire	Width	n	0.254
+hmmwv	HMMWV_RigidTire	Mass	n	37.600000000000001
+hmmwv	HMMWV_RigidTire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+hmmwv	HMMWV_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+hmmwv	HMMWV_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+sedan	Sedan_RigidTire	Name	s	Sedan_RigidTire
+sedan	Sedan_RigidTire	Type	s	Tire
+sedan	Sedan_RigidTire	Template	s	RigidTire
+sedan	Sedan_RigidTire	Radius	n	0.33642299999999997
+sedan	Sedan_RigidTire	Width	n	0.20497799999999999
+sedan	Sedan_RigidTire	Mass	n	12
+sedan	Sedan_RigidTire	Inertia	v	0.156,0.67900000000000005,0.156
+sedan	Sedan_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+sedan	Sedan_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+sedan	Sedan_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+sedan	Sedan_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+sedan	Sedan_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+sedan	Sedan_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+sedan	Sedan_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+sedan	Sedan_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+citybus	CityBus_RigidTire	Name	s	CityBus_RigidTire
+citybus	CityBus_RigidTire	Type	s	Tire
+citybus	CityBus_RigidTire	Template	s	RigidTire
+citybus	CityBus_RigidTire	Radius	n	0.52500000000000002
+citybus	CityBus_RigidTire	Width	n	0.30499999999999999
+citybus	CityBus_RigidTire	Mass	n	68.599999999999994
+citybus	CityBus_RigidTire	Inertia	v	6.1040000000000001,12,6.1040000000000001
+citybus	CityBus_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+citybus	CityBus_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+citybus	CityBus_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+citybus	CityBus_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+citybus	CityBus_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+citybus	CityBus_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+citybus	CityBus_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+citybus	CityBus_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20

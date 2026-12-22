@@ -1,9 +1,18 @@
-use super::geometry::{DATA, INPUT};
+use super::geometry::{pose as frame_of, DATA, INPUT};
+use crate::json::Value;
 use crate::{
+    curve::BezierCurve,
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     synchrono::{
-        decode_messages, encode_messages, Message, VehicleState, WheeledChannel, WheeledReceiver,
+        decode_messages, encode_messages,
+        environment::EnvironmentAgent,
+        gps::{GpsCoord, GpsTools},
+        lanes::{self, LaneHit, LaneMatch},
+        manager::{Agent, Zombie, ZombieBudget},
+        messages::{AgentKey, ApproachLane, MapState, Payload, SpatState},
+        multipath::MultiPathSteering,
+        Message, VehicleState, WheeledChannel, WheeledReceiver,
     },
 };
 use std::cell::RefCell;
@@ -260,6 +269,556 @@ pub extern "C" fn syn_receiver_control(action: u32) -> bool {
         }
         true
     })
+}
+
+thread_local! {
+    static ENVIRONMENT: RefCell<Option<EnvironmentAgent>> = const { RefCell::new(None) };
+}
+
+/// A new SynEnvironmentAgent with no lanes and the default key.
+#[no_mangle]
+pub extern "C" fn syn_env_init() {
+    ENVIRONMENT.with(|slot| slot.replace(Some(EnvironmentAgent::new())));
+}
+
+fn environment<T>(f: impl FnOnce(&mut EnvironmentAgent) -> Option<T>) -> Option<T> {
+    ENVIRONMENT.with_borrow_mut(|slot| f(slot.as_mut()?))
+}
+
+/// AddLane with `points` control points (xyz) followed by the schedule in
+/// the data buffer. Returns the lane index or -1.
+#[no_mangle]
+pub extern "C" fn syn_env_add_lane(
+    intersection: u32,
+    approach: u32,
+    width: f64,
+    color: i32,
+    points: usize,
+) -> i32 {
+    DATA.with_borrow(|data| {
+        let (xyz, schedule) = data.split_at_checked(points.checked_mul(3)?)?;
+        let (chunks, []) = xyz.as_chunks::<3>() else {
+            return None;
+        };
+        let lane = ApproachLane {
+            width,
+            control_points: chunks.to_vec(),
+        };
+        let color = i8::try_from(color).ok()?;
+        let index = environment(|e| {
+            e.add_lane(
+                intersection as usize,
+                approach as usize,
+                lane,
+                color,
+                schedule.to_vec(),
+            )
+        })?;
+        i32::try_from(index).ok()
+    })
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "C" fn syn_env_set_key(node: i32, agent: i32) -> bool {
+    environment(|e| {
+        Agent::set_key(e, AgentKey::new(node, agent));
+        Some(())
+    })
+    .is_some()
+}
+
+#[no_mangle]
+pub extern "C" fn syn_env_set_color(
+    intersection: i32,
+    approach: i32,
+    lane: i32,
+    color: i32,
+) -> bool {
+    environment(|e| {
+        e.set_color(intersection, approach, lane, i8::try_from(color).ok()?)
+            .then_some(())
+    })
+    .is_some()
+}
+
+#[no_mangle]
+pub extern "C" fn syn_env_update(time: f64) -> bool {
+    environment(|e| e.update_at(time).then_some(())).is_some()
+}
+
+/// Writes intersection, approach, lane, color, schedule position and change
+/// time for every lane; returns the value count.
+#[no_mangle]
+pub extern "C" fn syn_env_lanes() -> usize {
+    environment(|e| {
+        Some(DATA.with_borrow_mut(|data| {
+            data.clear();
+            for l in e.lanes() {
+                data.extend(
+                    [l.intersection, l.approach, l.lane, i32::from(l.color)].map(f64::from),
+                );
+                data.extend([l.current as f64, l.time_to_change]);
+            }
+            data.len()
+        }))
+    })
+    .unwrap_or(0)
+}
+
+/// The message of GatherMessages as a size-prefixed packet (`packet` true)
+/// or as JSON text, in the byte buffer. Returns the byte count.
+#[no_mangle]
+pub extern "C" fn syn_env_message(packet: bool) -> usize {
+    let Some(bytes) = environment(|e| {
+        let list = [e.message()];
+        if packet {
+            crate::synchrono::messages::encode_buffer(&list)
+        } else {
+            Some(crate::synchrono::envelopes_to_json(&list).into_bytes())
+        }
+    }) else {
+        return 0;
+    };
+    let n = bytes.len();
+    INPUT.with(|slot| slot.replace(bytes));
+    n
+}
+
+thread_local! {
+    static ZOMBIES: RefCell<Vec<Zombie>> = const { RefCell::new(Vec::new()) };
+}
+
+fn input_packet() -> Option<Vec<crate::synchrono::messages::Envelope>> {
+    INPUT.with_borrow(|bytes| crate::synchrono::messages::decode_buffer(bytes).ok())
+}
+
+/// Clears the zombies, then creates one for each description in the packet
+/// of the input buffer, as SynChronoManager::Initialize does: a message
+/// that the factory refuses, one that would pass the budget of the set
+/// ([ZombieBudget]) and a source that already has a zombie are skipped.
+/// Returns the zombie count, or -1 for a bad packet.
+#[no_mangle]
+pub extern "C" fn syn_zombies_create() -> i32 {
+    let Some(list) = input_packet() else {
+        return -1;
+    };
+    ZOMBIES.with_borrow_mut(|zombies| {
+        zombies.clear();
+        let mut used = ZombieBudget::default();
+        let mut keys = std::collections::BTreeSet::new();
+        for message in &list {
+            let key = (message.source.node, message.source.agent);
+            if !keys.contains(&key) {
+                if let Ok(zombie) = Zombie::create_within(message, &mut used) {
+                    keys.insert(key);
+                    zombies.push(zombie);
+                }
+            }
+        }
+        i32::try_from(zombies.len()).unwrap_or(-1)
+    })
+}
+
+/// SynChronoManager::DistributeMessages for the packet in the input buffer:
+/// each message goes to the zombie of its source. Returns the number of
+/// messages that changed a zombie, or -1 for a bad packet.
+#[no_mangle]
+pub extern "C" fn syn_zombies_synchronize() -> i32 {
+    let Some(list) = input_packet() else {
+        return -1;
+    };
+    ZOMBIES.with_borrow_mut(|zombies| {
+        let mut changed = 0;
+        let mut used = ZombieBudget::of(zombies);
+        let index: std::collections::BTreeMap<(i32, i32), usize> = (zombies.iter().enumerate())
+            .map(|(k, z)| ((z.key.node, z.key.agent), k))
+            .collect();
+        for message in &list {
+            if let Some(&k) = index.get(&(message.source.node, message.source.agent)) {
+                changed += i32::from(zombies[k].synchronize_within(message, &mut used));
+            }
+        }
+        changed
+    })
+}
+
+fn zombie_json(z: &Zombie) -> Value {
+    let int = |v: i64| Value::Int(v);
+    let floats = |v: &[f64]| Value::Array(v.iter().map(|&x| Value::Float(x)).collect());
+    let frame = |f: crate::math::Frame| {
+        let (p, q) = (f.position, f.rotation);
+        floats(&[p.x, p.y, p.z, q.w, q.x, q.y, q.z])
+    };
+    let bodies = z.bodies.iter().map(|b| {
+        let meshes = b
+            .meshes
+            .iter()
+            .map(|m| Value::Array(vec![Value::Str(m.file.clone()), Value::Str(m.name.clone())]));
+        Value::object(vec![
+            ("part", Value::Str(format!("{:?}", b.part).to_lowercase())),
+            ("index", int(b.index as i64)),
+            ("meshes", Value::Array(meshes.collect())),
+            ("mirrored", Value::Bool(b.mirrored)),
+            (
+                "comOffset",
+                floats(&[b.com_offset.x, b.com_offset.y, b.com_offset.z]),
+            ),
+            ("reference", frame(b.reference)),
+            ("com", frame(b.com)),
+        ])
+    });
+    let nodes = z.nodes.iter().map(|(&(x, y), &level)| {
+        Value::Array(vec![int(x.into()), int(y.into()), Value::Float(level)])
+    });
+    Value::object(vec![
+        (
+            "key",
+            Value::Array(vec![int(z.key.node.into()), int(z.key.agent.into())]),
+        ),
+        ("kind", Value::Str(format!("{:?}", z.kind).to_lowercase())),
+        ("bodies", Value::Array(bodies.collect())),
+        ("nodes", Value::Array(nodes.collect())),
+    ])
+}
+
+/// The zombies as JSON text in the byte buffer; returns the byte count.
+#[no_mangle]
+pub extern "C" fn syn_zombies_json() -> usize {
+    let text = ZOMBIES
+        .with_borrow(|zombies| Value::Array(zombies.iter().map(zombie_json).collect()).to_text());
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n
+}
+
+thread_local! {
+    static MULTIPATH: RefCell<Option<MultiPathSteering>> = const { RefCell::new(None) };
+    static PENDING_PATHS: RefCell<Vec<BezierCurve>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A path for ChMultiplePathSteeringController through the xyz points in the
+/// data buffer (ChBezierCurve spline constructor). Before
+/// `syn_multipath_init` it joins the paths of the next controller; after,
+/// addPath. Returns the path index, or -1 for bad input.
+#[no_mangle]
+pub extern "C" fn syn_multipath_path(closed: bool) -> isize {
+    let Some(path) = DATA.with_borrow(|data| {
+        let (xyz, []) = data.as_chunks::<3>() else {
+            return None;
+        };
+        BezierCurve::new(
+            xyz.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
+            closed,
+        )
+    }) else {
+        return -1;
+    };
+    MULTIPATH.with_borrow_mut(|state| match state {
+        Some(c) => c.add_path(path) as isize,
+        None => PENDING_PATHS.with_borrow_mut(|paths| {
+            paths.push(path);
+            paths.len() as isize - 1
+        }),
+    })
+}
+
+/// A controller on the pending paths, tracking `lane`, with the look-ahead
+/// distance (m) and PID gains. False, keeping the pending paths, for bad input.
+#[no_mangle]
+pub extern "C" fn syn_multipath_init(
+    lane: usize,
+    lookahead: f64,
+    kp: f64,
+    ki: f64,
+    kd: f64,
+    rear: bool,
+) -> bool {
+    let paths = PENDING_PATHS.with_borrow(Clone::clone);
+    let Some(mut c) = MultiPathSteering::new(paths, lane) else {
+        return false;
+    };
+    if !c.set_look_ahead_distance(lookahead) || !c.set_gains(kp, ki, kd) {
+        return false;
+    }
+    c.set_rear_steering(rear);
+    PENDING_PATHS.with_borrow_mut(Vec::clear);
+    MULTIPATH.with(|state| state.replace(Some(c)));
+    true
+}
+
+/// changePath (0), SetGains (1, from the three data values) or
+/// SetLookAheadDistance (2, from the first data value). False for bad input.
+#[no_mangle]
+pub extern "C" fn syn_multipath_set(what: u32, lane: usize) -> bool {
+    MULTIPATH.with_borrow_mut(|state| {
+        let Some(c) = state.as_mut() else {
+            return false;
+        };
+        DATA.with_borrow(|v| match (what, v.as_slice()) {
+            (0, _) => c.change_path(lane),
+            (1, &[kp, ki, kd]) => c.set_gains(kp, ki, kd),
+            (2, &[d]) => c.set_look_ahead_distance(d),
+            _ => false,
+        })
+    })
+}
+
+/// Reset at the pose (position, rotation wxyz) in the data buffer.
+#[no_mangle]
+pub extern "C" fn syn_multipath_reset() -> bool {
+    MULTIPATH.with_borrow_mut(|state| {
+        DATA.with_borrow(|v| {
+            let Ok(frame) = v.as_slice().try_into() else {
+                return false;
+            };
+            state
+                .as_mut()
+                .is_some_and(|c| c.reset(frame_of(frame)).is_some())
+        })
+    })
+}
+
+/// Advance by `step` seconds at the pose in the data buffer. Writes sentinel,
+/// target, output, clamped steering, error, integral and derivative (11
+/// values); returns the count, or 0 for bad input.
+#[no_mangle]
+pub extern "C" fn syn_multipath_advance(step: f64) -> usize {
+    MULTIPATH.with_borrow_mut(|state| {
+        DATA.with_borrow_mut(|v| {
+            let Ok(frame) = v.as_slice().try_into() else {
+                return 0;
+            };
+            let Some(c) = state.as_mut() else {
+                return 0;
+            };
+            let Some(s) = c.advance(frame_of(frame), step) else {
+                return 0;
+            };
+            let [e, i, d] = c.errors();
+            v.clear();
+            v.extend([
+                s.sentinel.x,
+                s.sentinel.y,
+                s.sentinel.z,
+                s.target.x,
+                s.target.y,
+                s.target.z,
+                s.raw,
+                s.steering,
+                e,
+                i,
+                d,
+            ]);
+            v.len()
+        })
+    })
+}
+
+/// SynGPSTools::To3DCartesian on a terrain of height zero for the
+/// (lat, lon) pairs in the data buffer, which becomes the (x, y) pairs.
+/// Returns the value count, or 0 for bad input. JavaScript adds its terrain
+/// height to z, as the C++ code does.
+#[no_mangle]
+pub extern "C" fn syn_gps_points(lat: f64, lon: f64, alt: f64) -> usize {
+    let Some(tools) = GpsTools::new(GpsCoord::new(lat, lon, alt)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        let (pairs, []) = data.as_chunks::<2>() else {
+            return 0;
+        };
+        let Some(xy) = pairs
+            .iter()
+            .map(|&[lat, lon]| tools.to_cartesian(GpsCoord::new(lat, lon, 0.), 0., &|_| 0.))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return 0;
+        };
+        data.clear();
+        data.extend(xy.iter().flat_map(|p| [p.x, p.y]));
+        data.len()
+    })
+}
+
+/// The Bezier path of SynGPSTools::CurveFromGPS: through the xyz points in
+/// the data buffer (`text` false), or read from the three- or nine-column
+/// file text in the byte buffer (`text` true) with `closed`. Writes point,
+/// in and out control points (9 values) per knot; returns the knot count or 0.
+#[no_mangle]
+pub extern "C" fn syn_gps_bezier(text: bool, closed: bool) -> usize {
+    let curve = if text {
+        INPUT.with_borrow(|bytes| BezierCurve::parse(std::str::from_utf8(bytes).ok()?, closed))
+    } else {
+        DATA.with_borrow(|data| {
+            let (xyz, []) = data.as_chunks::<3>() else {
+                return None;
+            };
+            BezierCurve::new(
+                xyz.iter().map(|&[x, y, z]| Vec3::new(x, y, z)).collect(),
+                false,
+            )
+        })
+    };
+    let Some(curve) = curve else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        for knot in curve.knots() {
+            data.extend(knot.iter().flat_map(|v| [v.x, v.y, v.z]));
+        }
+    });
+    curve.knots().len()
+}
+
+/// The MAP and SPAT of the first map, SPAT or environment message of the
+/// JSON envelope list in the input buffer.
+fn lane_messages() -> Option<(Option<MapState>, Option<SpatState>)> {
+    INPUT.with_borrow(|bytes| {
+        let list = crate::synchrono::envelopes_from_json(std::str::from_utf8(bytes).ok()?)?;
+        let (mut map, mut spat) = (None, None);
+        for envelope in list {
+            match envelope.payload {
+                Payload::Map(m) => map = map.or(Some(m)),
+                Payload::Spat(s) => spat = spat.or(Some(s)),
+                Payload::Environment(e) => {
+                    map = map.or(Some(e.map.state));
+                    spat = spat.or(Some(e.spat.state));
+                }
+                _ => {}
+            }
+        }
+        Some((map, spat))
+    })
+}
+
+/// DistanceToLine; NaN for coincident points.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn syn_distance_to_line(
+    px: f64,
+    py: f64,
+    pz: f64,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+) -> f64 {
+    let v = Vec3::new;
+    lanes::distance_to_line(v(px, py, pz), v(ax, ay, az), v(bx, by, bz)).unwrap_or(f64::NAN)
+}
+
+/// IsInsideBox (kind 0), Barycentric (kind 1, writes u, v, w) or IsInsideQuad
+/// (kind 2) on the points in the data buffer: position first, then the
+/// corners, then the width for IsInsideBox. Returns 1 or 0 for the tests, 3
+/// or 0 (degenerate) for Barycentric, and -1 for a bad call.
+#[no_mangle]
+pub extern "C" fn syn_lane_shape(kind: u32) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        let p = |k: usize| Vec3::new(data[3 * k], data[3 * k + 1], data[3 * k + 2]);
+        match (kind, data.len()) {
+            (0, 10) => i32::from(lanes::is_inside_box(p(0), p(1), p(2), data[9])),
+            (2, 15) => i32::from(lanes::is_inside_quad(p(0), p(1), p(2), p(3), p(4))),
+            (1, 12) => match lanes::barycentric(p(0), p(1), p(2), p(3)) {
+                Some(uvw) => {
+                    data.clear();
+                    data.extend(uvw);
+                    3
+                }
+                None => 0,
+            },
+            _ => -1,
+        }
+    })
+}
+
+/// UpdateLaneInfoFromMAP, or UpdateInsideBoxFromApproachMessage when
+/// `intersection` and `approach` are not negative, on the message in the
+/// input buffer. Writes intersection, approach, lane and distance and
+/// returns 4; returns 0 when no lane holds the point and -1 for a bad call.
+#[no_mangle]
+pub extern "C" fn syn_lane_find(
+    x: f64,
+    y: f64,
+    z: f64,
+    compiled_quirks: bool,
+    intersection: i32,
+    approach: i32,
+) -> i32 {
+    let Some((Some(map), _)) = lane_messages() else {
+        return -1;
+    };
+    let rule = if compiled_quirks {
+        LaneMatch::CompiledQuirks
+    } else {
+        LaneMatch::Documented
+    };
+    let p = Vec3::new(x, y, z);
+    let hit = if intersection < 0 || approach < 0 {
+        lanes::map_lane(&map, p, rule)
+    } else {
+        let Some(a) = map
+            .intersections
+            .get(intersection as usize)
+            .and_then(|i| i.get(approach as usize))
+        else {
+            return -1;
+        };
+        lanes::approach_lane(a, p, rule).map(|(lane, distance)| LaneHit {
+            intersection: intersection as usize,
+            approach: approach as usize,
+            lane,
+            distance,
+        })
+    };
+    let Some(h) = hit else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            h.intersection as f64,
+            h.approach as f64,
+            h.lane as f64,
+            h.distance,
+        ]);
+    });
+    4
+}
+
+/// GetProximityToPointCloud on the (range, intensity) pairs in the data
+/// buffer; NaN for an odd count.
+#[no_mangle]
+pub extern "C" fn syn_point_cloud_proximity(min_range: f64) -> f64 {
+    DATA.with_borrow(|data| {
+        let (pairs, []) = data.as_chunks::<2>() else {
+            return f64::NAN;
+        };
+        let returns: Vec<_> = pairs
+            .iter()
+            .map(|&[range, intensity]| crate::lidar::Return {
+                range,
+                intensity,
+                ..Default::default()
+            })
+            .collect();
+        lanes::proximity_to_point_cloud(&returns, min_range)
+    })
+}
+
+/// GetLaneColorFromMessage on the message in the input buffer: the color,
+/// -2 when no lane matches (C++ returns RED) and -1 for a bad call.
+#[no_mangle]
+pub extern "C" fn syn_lane_color(intersection: i32, approach: i32, lane: i32) -> i32 {
+    match lane_messages() {
+        Some((_, Some(spat))) => {
+            lanes::lane_color(&spat, intersection, approach, lane).map_or(-2, i32::from)
+        }
+        _ => -1,
+    }
 }
 
 /// The packet in the input buffer becomes its JSON text (see

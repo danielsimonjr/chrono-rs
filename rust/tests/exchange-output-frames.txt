@@ -1,0 +1,207 @@
+=====================================
+Time: 0
+Body 3 'ground'
+  COM frame: 0  0  0  |  1  0  0  0
+  COM vel:   0  0  0  |  0  0  0
+  COM acc:   0  0  0  |  0  0  0
+  REF frame: 0  0  0  |  1  0  0  0
+  REF vel:   0  0  0  |  0  0  0
+  REF acc:   0  0  0  |  0  0  0
+Body 4 'arm'
+  COM frame: 0.5  1  0  |  0.983831  0.0987124  -0.0149189  0.148692
+  COM vel:   0  0  0  |  0  0  0
+  COM acc:   0  0  0  |  0  0  0
+  REF frame: -2.22045e-16  1  6.93889e-18  |  0.995004  0.0998334  1.73472e-18  0
+  REF vel:   0  0  0  |  0  0  0
+  REF acc:   0  0  0  |  0  0  0
+Body 5 '_obj_5'
+  COM frame: 1e-05  1.23457e+08  -2  |  1  0  0  0
+  COM vel:   0  0  1e+06  |  0  0  0
+  COM acc:   0  0  0  |  0  0  0
+  REF frame: 1e-05  1.23457e+08  -2  |  1  0  0  0
+  REF vel:   0  0  1e+06  |  0  0  0
+  REF acc:   0  0  0  |  0  0  0
+Shaft 16 'input'
+  POS/VEL/ACC: 0 0 0
+  LOAD:        -3.25
+Shaft 17 'output'
+  POS/VEL/ACC: 0 0 0
+  LOAD:        0
+Joint 6 'hinge'
+  REACTION FORCE 1/2:  -0  -0  -0  |  0  0  0
+  REACTION TORQUE 1/2: 0  0  0  |  0  0  0
+  VIOLATIONS:      0 0 0 0 0 
+Joint 9 'rod'
+  REACTION FORCE 1/2:  0  0  0  |  0  0  0
+  REACTION TORQUE 1/2: 0  0  0  |  0  0  0
+  VIOLATIONS:      0 
+Couple 18 'gear'
+  SHAFTS 1/2:      input output
+  REL POS/VEL/ACC: 0 0 0
+  REACTION 1/2:    -0 -0
+Body-body load 15 'bushing'
+  FORCE:  0  0  0
+  TORQUE: 0  0  0
+TSDA 10 'spring'
+  POINTS 1/2: 0  2  0  |  1  1  0.5
+  LEN/VEL:    1.5 0
+  FORCE:      0
+RSDA 11 'coil'
+  ANG/VEL: 0 0
+  TORQUE:  0
+Lin motor 13 'slider'
+  POS/VEL: 0 0
+  FORCE:   -0
+Rot motor 12 'drive'
+  ANG/VEL: 0 0
+  TORQUE:  -0
+FEA node 0 'mesh_19'
+  POS/VEL:     1  2  3  |  0.25  0  0
+FEA node 1 'mesh_19'
+  POS/VEL:     0  1  0  |  0  0  0
+  SLOPE:       0  0.6  0.8
+FEA node 2 'mesh_19'
+  POS/VEL:     -1  0  2  |  0  0  0
+  ROT/ANG VEL: 0.877583  0  0.479426  0  |  0  3  0
+FEA node 8 'cable'
+  POS/VEL:     -0.5  0.5  0  |  0  0  0
+Channel speed [m/s]: 1e-07
+Channel x2 [rad per s]: 1.23457e+06
+=====================================
+Time: 0.001
+Body 3 'ground'
+  COM frame: 0  0  0  |  1  0  0  0
+  COM vel:   0  0  0  |  0  0  0
+  COM acc:   0  0  0  |  0  0  0
+  REF frame: 0  0  0  |  1  0  0  0
+  REF vel:   0  0  0  |  0  0  0
+  REF acc:   0  0  0  |  0  0  0
+Body 4 'arm'
+  COM frame: 0.5  0.999992  3.92597e-13  |  0.983833  0.0987123  -0.0149197  0.148684
+  COM vel:   -1.9284e-11  -0.0081  3.92597e-10  |  -1.08982e-10  -3.90981e-10  -0.0162
+  COM acc:   -1.9284e-08  -8.1  3.92597e-07  |  -1.08982e-07  -3.90981e-07  -16.2
+  REF frame: 6.55904e-11  1  1.97105e-13  |  0.995004  0.0998334  -8.08651e-07  -8.05953e-06
+  REF vel:   1.31201e-07  -4.03576e-12  1.97106e-10  |  -1.08982e-10  -3.90981e-10  -0.0162
+  REF acc:   6.561e-05  -1.06288e-09  -8.82732e-13  |  0  0  0
+Body 5 '_obj_5'
+  COM frame: 1e-05  1.23457e+08  998  |  1  4.05e-06  3.65282e-15  8.91331e-22
+  COM vel:   -2.20082e-10  7.35981e-18  1e+06  |  0.00810001  7.30563e-12  1.78266e-18
+  COM acc:   -2.20082e-07  7.35981e-15  -3.49246e-07  |  8.10001  7.30563e-09  1.78266e-15
+  REF frame: 1e-05  1.23457e+08  998  |  1  4.05e-06  3.65282e-15  8.91331e-22
+  REF vel:   -2.20082e-10  7.35981e-18  1e+06  |  0.00810001  7.30563e-12  1.78266e-18
+  REF acc:   -2.20082e-07  7.35981e-15  -3.49246e-07  |  8.10001  7.30563e-09  1.78266e-15
+Shaft 16 'input'
+  POS/VEL/ACC: -1.75676e-07 -0.000175676 -0.175676
+  LOAD:        -3.25
+Shaft 17 'output'
+  POS/VEL/ACC: 5.27027e-07 0.000527027 0.527027
+  LOAD:        0
+Joint 6 'hinge'
+  REACTION FORCE 1/2:  -25.0002  -12.9007  -12.5  |  25  12.9011  12.5
+  REACTION TORQUE 1/2: -12.5  0.000101643  -2.44071e-12  |  12.5  0.000100858  -8.48687e-10
+  VIOLATIONS:      -6.55904e-11 2.26811e-15 -1.97098e-13 5.44981e-14 1.95493e-13 
+Joint 9 'rod'
+  REACTION FORCE 1/2:  -34.4989  -9.70914e-15  -3.61636e-15  |  -34.4989  0  0
+  REACTION TORQUE 1/2: -2.54444e-15  2.05595e-07  -1.46508e-06  |  0  0  0
+  VIOLATIONS:      0.00405 
+Couple 18 'gear'
+  SHAFTS 1/2:      input output
+  REL POS/VEL/ACC: -7.02703e-07 -0.000702703 -0.702703
+  REACTION 1/2:    3.16216 1.05405
+Body-body load 15 'bushing'
+  FORCE:  -2.75541e-07  0.01782  -1.29557e-09
+  TORQUE: 0  0  0
+TSDA 10 'spring'
+  POINTS 1/2: 0  2  0  |  1  0.999984  0.5
+  LEN/VEL:    1.50001 0.0108
+  FORCE:      -37.5221
+RSDA 11 'coil'
+  ANG/VEL: -1.62e-05 -0.0162
+  TORQUE:  -4.99984
+Lin motor 13 'slider'
+  POS/VEL: 0.00062834 0.628384
+  FORCE:   -0
+Rot motor 12 'drive'
+  ANG/VEL: -1.78266e-21 -1.78266e-18
+  TORQUE:  9.0599e-11
+FEA node 0 'mesh_19'
+  POS/VEL:     1  2  3  |  0  0  0
+FEA node 1 'mesh_19'
+  POS/VEL:     0  1  0  |  0  0  0
+  SLOPE:       0  0.6  0.8
+FEA node 2 'mesh_19'
+  POS/VEL:     -1  0  2  |  0  0  0
+  ROT/ANG VEL: 0.877583  0  0.479426  0  |  0  0  0
+FEA node 8 'cable'
+  POS/VEL:     -0.5  0.5  0  |  0  0  0
+Channel speed [m/s]: -0.5
+Channel x2 [rad per s]: 0
+=====================================
+Time: 0.002
+Body 3 'ground'
+  COM frame: 0  0  0  |  1  0  0  0
+  COM vel:   0  0  0  |  0  0  0
+  COM acc:   0  0  0  |  0  0  0
+  REF frame: 0  0  0  |  1  0  0  0
+  REF vel:   0  0  0  |  0  0  0
+  REF acc:   0  0  0  |  0  0  0
+Body 4 'arm'
+  COM frame: 0.5  0.999984  -2.76406e-14  |  0.983834  0.0987122  -0.0149205  0.148676
+  COM vel:   -1.96934e-07  -0.00809997  -4.20238e-10  |  2.27843e-11  5.78596e-10  -0.0161999
+  COM acc:   -0.000196915  3.28056e-05  -8.12836e-07  |  1.31783e-07  9.69575e-07  6.56207e-05
+  REF frame: 6.54854e-11  1  6.61733e-14  |  0.995004  0.0998334  -1.6173e-06  -1.6119e-05
+  REF vel:   6.55045e-08  -1.19401e-11  -1.3094e-10  |  2.27843e-11  5.78596e-10  -0.0161999
+  REF acc:   0.00032803  -9.08442e-09  1.97106e-07  |  -1.0899e-07  -3.9098e-07  -16.2
+Body 5 '_obj_5'
+  COM frame: 1e-05  1.23457e+08  1998  |  1  8.10001e-06  -1.90957e-11  -7.73211e-17
+  COM vel:   -2.18656e-10  -8.7  1e+06  |  0.00810001  -3.81987e-08  -3.09378e-13
+  COM acc:   1.42569e-09  -8700  -0.0703905  |  -9.32634e-10  -3.8206e-05  -6.18849e-10
+  REF frame: 1e-05  1.23457e+08  1998  |  1  8.10001e-06  -1.90957e-11  -7.73211e-17
+  REF vel:   -2.18656e-10  -8.7  1e+06  |  0.00810001  -3.81987e-08  -3.09378e-13
+  REF acc:   1.42569e-09  -8700  -0.0703905  |  -9.32634e-10  -3.8206e-05  -6.18849e-10
+Shaft 16 'input'
+  POS/VEL/ACC: -5.27027e-07 -0.000351351 -0.175676
+  LOAD:        -3.25
+Shaft 17 'output'
+  POS/VEL/ACC: 1.58108e-06 0.00105405 0.527027
+  LOAD:        0
+Joint 6 'hinge'
+  REACTION FORCE 1/2:  -25.0143  -4.7915  -12.5074  |  25.0141  4.79231  12.5074
+  REACTION TORQUE 1/2: -12.5073  0.000182171  1.1724e-12  |  12.5073  0.000223065  -3.12933e-10
+  VIOLATIONS:      -6.54854e-11 1.1201e-14 -6.61663e-14 4.30897e-14 -9.38069e-14 
+Joint 9 'rod'
+  REACTION FORCE 1/2:  -10.2225  -3.66609e-15  2.83234e-15  |  -10.2225  0  0
+  REACTION TORQUE 1/2: -1.65485e-16  -6.19484e-07  -6.68342e-07  |  0  0  0
+  VIOLATIONS:      0.00750001 
+Couple 18 'gear'
+  SHAFTS 1/2:      input output
+  REL POS/VEL/ACC: -2.10811e-06 -0.00140541 -0.702703
+  REACTION 1/2:    3.16216 1.05405
+Body-body load 15 'bushing'
+  FORCE:  -3.60735e-07  0.0194399  1.26901e-09
+  TORQUE: 0  0  0
+TSDA 10 'spring'
+  POINTS 1/2: 0  2  0  |  1  0.999968  0.5
+  LEN/VEL:    1.50002 0.0107998
+  FORCE:      -37.5227
+RSDA 11 'coil'
+  ANG/VEL: -3.23999e-05 -0.0161999
+  TORQUE:  -4.99968
+Lin motor 13 'slider'
+  POS/VEL: 0.00125663 0.628325
+  FORCE:   -0
+Rot motor 12 'drive'
+  ANG/VEL: 1.54642e-16 3.09378e-13
+  TORQUE:  -0.000166172
+FEA node 0 'mesh_19'
+  POS/VEL:     1  2  3  |  0  0  0
+FEA node 1 'mesh_19'
+  POS/VEL:     0  1  0  |  0  0  0
+  SLOPE:       0  0.6  0.8
+FEA node 2 'mesh_19'
+  POS/VEL:     -1  0  2  |  0  0  0
+  ROT/ANG VEL: 0.877583  0  0.479426  0  |  0  0  0
+FEA node 8 'cable'
+  POS/VEL:     -0.5  0.5  0  |  0  0  0
+Channel speed [m/s]: 100000
+Channel x2 [rad per s]: -1e+300

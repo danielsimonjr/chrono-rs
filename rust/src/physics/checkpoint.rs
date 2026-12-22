@@ -75,6 +75,11 @@ const RECOVERY_TAG: [u8; 4] = *b"RC01";
 const CHRONO_PSOR_TAG: [u8; 4] = *b"PS01";
 const BB_CONTACT_TAG: [u8; 4] = *b"BC01";
 const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
+// The filtered order and history trailers describe what survives a body
+// edit, but the next step still releases stale Bullet slots by swapping in
+// the last manifold. RH01 stores the live lists verbatim only when the
+// filtered sections would restore different ones.
+const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 
 fn write_sweep<const SEQUENTIAL: bool>(
     w: &mut Writer,
@@ -384,6 +389,446 @@ fn read_manifold(r: &mut Reader<'_>) -> Option<ContactManifold> {
     // The archive stores f64, but the scalar cache contains exact f32
     // values. Reject records that would silently change during restore.
     (manifold.points() == points).then_some(manifold)
+}
+
+type Pair = (usize, usize);
+
+/// Live dispatcher lists and child caches, including entries made stale by
+/// a body edit that the next step has not yet released.
+struct RawHistory {
+    /// Pairs in the order the next step retains them. A fixed pair may sit
+    /// in the tree's fixed slots or in the previous order with the same
+    /// effect, so equality compares this sequence, not the two lists.
+    retained: Vec<Pair>,
+    /// Dispatch and manifold orders keyed by the current fixed roles, as
+    /// the step reads them.
+    keyed: (Vec<Pair>, Vec<(Pair, u64)>),
+    mesh_order: Vec<Pair>,
+    dispatch_order: Vec<Pair>,
+    manifold_order: Vec<(Pair, u64)>,
+    child_pairs: Vec<(Pair, ChildHistory)>,
+    /// Fixed pair slots of the committed mesh tree, if there is one.
+    fixed_slots: Option<Vec<(usize, usize, usize)>>,
+    /// A committed mesh tree that no longer fits the bodies.
+    stale_tree: Option<StaleTree>,
+}
+
+/// A committed mesh tree that a body edit made incompatible with the
+/// bodies. The MT sections omit it and the next step replaces it, but
+/// that step still reads its filters and pending filter edits to decide
+/// which pairs were rebound, and a later body edit can make it fit again.
+/// RH01 therefore keeps every field of it.
+#[derive(Clone, Debug, PartialEq)]
+struct StaleTree {
+    path: u32,
+    cleanup: usize,
+    nodes: Vec<Option<(usize, Aabb)>>,
+    body_ids: Vec<usize>,
+    filters: Vec<(u8, u16)>,
+    binding_ranks: Vec<usize>,
+    filter_edits: Vec<(usize, u8, u16)>,
+    fixed_slots: Vec<(usize, usize, usize)>,
+}
+
+impl StaleTree {
+    fn of(tree: &MeshTree) -> Self {
+        let (path, nodes) = tree.snapshot();
+        Self {
+            path,
+            cleanup: tree.cleanup,
+            nodes,
+            body_ids: tree.body_ids.clone(),
+            filters: tree.filters.clone(),
+            binding_ranks: tree.binding_ranks.clone(),
+            filter_edits: tree.filter_edits.clone(),
+            fixed_slots: tree.fixed_slots.clone(),
+        }
+    }
+
+    // The live tree keeps the invariants that the MT readers check, except
+    // compatibility with the bodies. A tree that fits the bodies belongs in
+    // the MT sections, so it is rejected here.
+    fn build(self, bodies: &[Body], mesh_order: usize) -> Option<MeshTree> {
+        let mut tree = MeshTree::restore(self.path, self.nodes)?;
+        let n = tree.leaf_count();
+        if self.body_ids.len() != n
+            || self.body_ids.windows(2).any(|w| w[0] >= w[1])
+            || self.body_ids.last().is_none_or(|&id| id >= bodies.len())
+            || self.cleanup as u64 >= n as u64 * (n as u64 - 1) / 2
+            || !(self.filters.is_empty() || self.filters.len() == n)
+            || self.filters.iter().any(|&(family, _)| family >= 16)
+            || self.filter_edits.len() > MeshTree::MAX_FILTER_EDITS
+            || self.fixed_slots.len() > MeshTree::MAX_FIXED_SLOTS
+        {
+            return None;
+        }
+        tree.body_ids = self.body_ids;
+        tree.cleanup = self.cleanup;
+        tree.filters = self.filters;
+        tree.binding_ranks = self.binding_ranks;
+        if !tree.binding_ranks.is_empty() {
+            validate_binding_ranks(&tree)?;
+        }
+        if (self.filter_edits.iter())
+            .any(|&(id, family, _)| tree.leaf_index(id).is_none() || family >= 16)
+        {
+            return None;
+        }
+        tree.filter_edits = self.filter_edits;
+        // Slot positions increase strictly within the previous order and
+        // the fixed slots, and each names two distinct leaves once.
+        let total = mesh_order.checked_add(self.fixed_slots.len())?;
+        let mut seen = std::collections::BTreeSet::new();
+        let ordered = self.fixed_slots.windows(2).all(|w| w[0].0 < w[1].0);
+        if !ordered
+            || self.fixed_slots.iter().any(|&(slot, a, b)| {
+                slot >= total
+                    || a == b
+                    || tree.leaf_index(a).is_none()
+                    || tree.leaf_index(b).is_none()
+                    || !seen.insert((a.min(b), a.max(b)))
+            })
+        {
+            return None;
+        }
+        tree.fixed_slots = self.fixed_slots;
+        (!tree.compatible(bodies) && !tree.can_extend(bodies)).then_some(tree)
+    }
+
+    fn write(&self, w: &mut Writer) -> Option<()> {
+        w.usize(self.path as usize)?;
+        w.usize(self.cleanup)?;
+        w.usize(self.nodes.len())?;
+        for node in &self.nodes {
+            w.bool(node.is_some())?;
+            if let Some((id, bounds)) = node {
+                w.usize(*id)?;
+                w.vec3(bounds.min)?;
+                w.vec3(bounds.max)?;
+            }
+        }
+        let list = |w: &mut Writer, items: &[usize]| -> Option<()> {
+            w.usize(items.len())?;
+            items.iter().try_for_each(|&item| w.usize(item))
+        };
+        list(w, &self.body_ids)?;
+        w.usize(self.filters.len())?;
+        for &(family, mask) in &self.filters {
+            w.u8(family)?;
+            mask.to_le_bytes()
+                .into_iter()
+                .try_for_each(|byte| w.u8(byte))?;
+        }
+        list(w, &self.binding_ranks)?;
+        w.usize(self.filter_edits.len())?;
+        for &(id, family, mask) in &self.filter_edits {
+            w.usize(id)?;
+            w.u8(family)?;
+            mask.to_le_bytes()
+                .into_iter()
+                .try_for_each(|byte| w.u8(byte))?;
+        }
+        w.usize(self.fixed_slots.len())?;
+        for &(slot, a, b) in &self.fixed_slots {
+            w.usize(slot)?;
+            w.usize(a)?;
+            w.usize(b)?;
+        }
+        Some(())
+    }
+
+    fn read(r: &mut Reader<'_>) -> Option<Self> {
+        let path = u32::try_from(r.usize()?).ok()?;
+        let cleanup = r.usize()?;
+        let count = r.count(1 + (4 + 6 * 8) / 2)?;
+        let mut nodes = Vec::new();
+        nodes.try_reserve_exact(count).ok()?;
+        for _ in 0..count {
+            nodes.push(if r.bool()? {
+                Some((
+                    r.usize()?,
+                    Aabb {
+                        min: r.vec3()?,
+                        max: r.vec3()?,
+                    },
+                ))
+            } else {
+                None
+            });
+        }
+        let list = |r: &mut Reader<'_>| -> Option<Vec<usize>> {
+            (0..r.count(4)?).map(|_| r.usize()).collect()
+        };
+        let body_ids = list(r)?;
+        let mask = |r: &mut Reader<'_>| Some(u16::from_le_bytes([r.u8()?, r.u8()?]));
+        let filters = (0..r.count(3)?)
+            .map(|_| Some((r.u8()?, mask(r)?)))
+            .collect::<Option<_>>()?;
+        let binding_ranks = list(r)?;
+        let filter_edits = (0..r.count(4 + 3)?)
+            .map(|_| Some((r.usize()?, r.u8()?, mask(r)?)))
+            .collect::<Option<_>>()?;
+        let fixed_slots = (0..r.count(3 * 4)?)
+            .map(|_| Some((r.usize()?, r.usize()?, r.usize()?)))
+            .collect::<Option<_>>()?;
+        Some(Self {
+            path,
+            cleanup,
+            nodes,
+            body_ids,
+            filters,
+            binding_ranks,
+            filter_edits,
+            fixed_slots,
+        })
+    }
+}
+
+impl PartialEq for RawHistory {
+    fn eq(&self, other: &Self) -> bool {
+        self.retained == other.retained
+            && self.keyed == other.keyed
+            && self.child_pairs == other.child_pairs
+            && self.stale_tree == other.stale_tree
+    }
+}
+
+impl RawHistory {
+    // Entries naming a missing body and empty child caches carry no state
+    // that a step reads, so they are left to the filtered sections. The
+    // other entries are stored as they are, so that a restored world saves
+    // the same filtered sections again.
+    fn of(system: &System) -> Self {
+        let n = system.bodies.len();
+        let valid = |&(a, b): &Pair| a < n && b < n && a != b;
+        let key = |(a, b): Pair| MeshTree::pair_key(&system.bodies, a, b);
+        let pairs = |list: &[Pair]| -> Vec<Pair> { list.iter().copied().filter(valid).collect() };
+        let mesh_order = pairs(&system.sweep.mesh_order);
+        let dispatch_order = pairs(&system.sweep.dispatch_order);
+        let manifold_order: Vec<_> = (system.sweep.manifold_order.iter().copied())
+            .filter(|(pair, _)| valid(pair))
+            .collect();
+        // The next step discards a tree that no longer fits the bodies.
+        let tree = (system.sweep.mesh_tree.as_ref())
+            .filter(|tree| tree.compatible(&system.bodies) || tree.can_extend(&system.bodies));
+        let retained = match tree {
+            Some(tree) => tree.retained_pairs(&system.bodies, &mesh_order).collect(),
+            // A new tree also drops pairs whose collider was removed.
+            None => (mesh_order.iter().copied())
+                .filter(|&(a, b)| {
+                    MeshTree::order_faces(&system.bodies[a]) > 0
+                        && MeshTree::order_faces(&system.bodies[b]) > 0
+                })
+                .map(key)
+                .collect(),
+        };
+        let keyed = (
+            dispatch_order.iter().copied().map(key).collect(),
+            (manifold_order.iter())
+                .map(|&(pair, id)| (key(pair), id))
+                .collect(),
+        );
+        Self {
+            retained,
+            keyed,
+            mesh_order,
+            dispatch_order,
+            manifold_order,
+            child_pairs: system
+                .child_pairs
+                .iter()
+                .filter(|&(pair, history)| valid(pair) && *history != ChildHistory::default())
+                .map(|(&pair, history)| (pair, history.clone()))
+                .collect(),
+            fixed_slots: tree
+                .map(|tree| -> Vec<_> {
+                    (tree.fixed_slots.iter().copied())
+                        .filter(|&(_, a, b)| valid(&(a, b)))
+                        .collect()
+                })
+                .filter(|slots| !slots.is_empty()),
+            stale_tree: (system.sweep.mesh_tree.as_ref())
+                .filter(|_| tree.is_none())
+                .map(StaleTree::of),
+        }
+    }
+
+    fn apply(self, system: &mut System) -> Option<()> {
+        match (
+            &mut system.sweep.mesh_tree,
+            self.fixed_slots,
+            self.stale_tree,
+        ) {
+            (Some(tree), slots, None) => tree.fixed_slots = slots.unwrap_or_default(),
+            (None, None, None) => {}
+            (None, None, Some(stale)) => {
+                let order = self.mesh_order.len();
+                system.sweep.mesh_tree = Some(stale.build(&system.bodies, order)?);
+            }
+            _ => return None,
+        }
+        system.sweep.mesh_order = self.mesh_order;
+        system.sweep.dispatch_order = self.dispatch_order;
+        system.sweep.manifold_order = self.manifold_order;
+        system.child_pairs = self.child_pairs.into_iter().collect();
+        Some(())
+    }
+
+    fn write(&self, w: &mut Writer) -> Option<()> {
+        let pairs = |w: &mut Writer, list: &[Pair]| -> Option<()> {
+            w.usize(list.len())?;
+            for &(a, b) in list {
+                w.usize(a)?;
+                w.usize(b)?;
+            }
+            Some(())
+        };
+        pairs(w, &self.mesh_order)?;
+        pairs(w, &self.dispatch_order)?;
+        w.usize(self.manifold_order.len())?;
+        for &((a, b), id) in &self.manifold_order {
+            w.usize(a)?;
+            w.usize(b)?;
+            w.i64(i64::try_from(id).ok()?)?;
+        }
+        w.usize(self.child_pairs.len())?;
+        for ((a, b), history) in &self.child_pairs {
+            w.usize(*a)?;
+            w.usize(*b)?;
+            write_manifold(w, history.direct.points())?;
+            w.bool(history.primitive)?;
+            w.usize(history.single.len())?;
+            for (id, manifold) in &history.single {
+                w.usize(*id)?;
+                write_manifold(w, manifold.points())?;
+            }
+            w.usize(history.multiple.len())?;
+            for ((i, j), manifold) in &history.multiple {
+                w.usize(*i)?;
+                w.usize(*j)?;
+                write_manifold(w, manifold.points())?;
+            }
+            w.bytes(&history.order)?;
+            for manifold in &history.manifolds {
+                write_manifold(w, manifold.points())?;
+            }
+        }
+        w.bool(self.fixed_slots.is_some())?;
+        if let Some(slots) = &self.fixed_slots {
+            w.usize(slots.len())?;
+            for &(slot, a, b) in slots {
+                w.usize(slot)?;
+                w.usize(a)?;
+                w.usize(b)?;
+            }
+        }
+        w.bool(self.stale_tree.is_some())?;
+        if let Some(tree) = &self.stale_tree {
+            tree.write(w)?;
+        }
+        Some(())
+    }
+
+    // Every pair references two distinct bodies. Child and face IDs keep
+    // the bounds of the live caches: 2x2 order codes below 4 and face
+    // indices below 2^32.
+    fn read(r: &mut Reader<'_>, bodies: usize) -> Option<Self> {
+        let pair = |r: &mut Reader<'_>| -> Option<Pair> {
+            let (a, b) = (r.usize()?, r.usize()?);
+            (a < bodies && b < bodies && a != b).then_some((a, b))
+        };
+        let face = |r: &mut Reader<'_>| r.usize().filter(|&i| i <= u32::MAX as usize);
+        let pairs = |r: &mut Reader<'_>| -> Option<Vec<Pair>> {
+            (0..r.count(8)?).map(|_| pair(r)).collect()
+        };
+        let mesh_order = pairs(r)?;
+        let dispatch_order = pairs(r)?;
+        let manifold_order = (0..r.count(16)?)
+            .map(|_| Some((pair(r)?, u64::try_from(r.i64()?).ok()?)))
+            .collect::<Option<Vec<_>>>()?;
+        let mut child_pairs: Vec<(Pair, ChildHistory)> = Vec::new();
+        for _ in 0..r.count(8 + 4 + 1 + 4 + 4 + 4 + 4 * 4)? {
+            let key = pair(r)?;
+            if child_pairs.last().is_some_and(|(last, _)| *last >= key) {
+                return None;
+            }
+            let direct = read_manifold(r)?;
+            let primitive = r.bool()?;
+            let single = (0..r.count(8)?)
+                .map(|_| Some((face(r)?, read_manifold(r)?)))
+                .collect::<Option<Vec<_>>>()?;
+            let multiple = (0..r.count(12)?)
+                .map(|_| Some(((face(r)?, face(r)?), read_manifold(r)?)))
+                .collect::<Option<Vec<_>>>()?;
+            let order = r.bytes()?.to_vec();
+            if order.len() > 4 || order.iter().any(|&id| id > 3) {
+                return None;
+            }
+            let manifolds = [
+                read_manifold(r)?,
+                read_manifold(r)?,
+                read_manifold(r)?,
+                read_manifold(r)?,
+            ];
+            let history = ChildHistory {
+                direct,
+                primitive,
+                single,
+                multiple,
+                order,
+                manifolds,
+            };
+            child_pairs.push((key, history));
+        }
+        // Fixed slot positions increase strictly, as in the live tree.
+        let fixed_slots = if r.bool()? {
+            let count = r.count(12)?;
+            if count > MeshTree::MAX_FIXED_SLOTS {
+                return None;
+            }
+            let slots = (0..count)
+                .map(|_| Some((r.usize()?, pair(r)?)))
+                .map(|slot| slot.map(|(slot, (a, b))| (slot, a, b)))
+                .collect::<Option<Vec<_>>>()?;
+            if slots.is_empty() || slots.windows(2).any(|w| w[0].0 >= w[1].0) {
+                return None;
+            }
+            Some(slots)
+        } else {
+            None
+        };
+        let stale_tree = if r.bool()? {
+            Some(StaleTree::read(r)?)
+        } else {
+            None
+        };
+        // The live lists and caches never repeat a slot.
+        fn unique<T: Ord + Copy>(items: impl Iterator<Item = T>) -> bool {
+            let mut seen = std::collections::BTreeSet::new();
+            items.into_iter().all(|item| seen.insert(item))
+        }
+        if !unique(mesh_order.iter().copied())
+            || !unique(dispatch_order.iter().copied())
+            || !unique(manifold_order.iter().copied())
+            || !child_pairs.iter().all(|(_, h)| {
+                unique(h.order.iter().copied())
+                    && unique(h.single.iter().map(|(id, _)| *id))
+                    && unique(h.multiple.iter().map(|(ids, _)| *ids))
+            })
+        {
+            return None;
+        }
+        Some(Self {
+            retained: Vec::new(),
+            keyed: Default::default(),
+            mesh_order,
+            dispatch_order,
+            manifold_order,
+            child_pairs,
+            fixed_slots,
+            stale_tree,
+        })
+    }
 }
 
 fn write_child_history(w: &mut Writer, system: &System) -> Option<()> {
@@ -1946,8 +2391,22 @@ impl System {
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
-        Self::from_checkpoint(&bytes)?;
-        Some(bytes)
+        let restored = Self::from_checkpoint(&bytes)?;
+        if RawHistory::of(&restored) == RawHistory::of(self) {
+            return Some(bytes);
+        }
+        let mut r = Reader::new(&bytes, TAG)?;
+        let mut w = Writer::new(TAG);
+        while !r.done() {
+            w.u8(r.u8()?)?;
+        }
+        for byte in RAW_HISTORY_TAG {
+            w.u8(byte)?;
+        }
+        RawHistory::of(self).write(&mut w)?;
+        let bytes = w.finish();
+        let restored = Self::from_checkpoint(&bytes)?;
+        (RawHistory::of(&restored) == RawHistory::of(self)).then_some(bytes)
     }
 
     /// Restore an independent system from a complete rigid checkpoint. Invalid,
@@ -2059,9 +2518,11 @@ impl System {
             RECOVERY_TAG,
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
+            RAW_HISTORY_TAG,
         ]
         .into_iter();
         let mut pending_fixed = std::collections::BTreeSet::new();
+        let mut raw_history = false;
         while !r.done() {
             let tag = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
             // Consume through the matching tag. Sections are optional, but
@@ -2415,6 +2876,17 @@ impl System {
                         system.link_loads.push(load);
                     }
                 }
+                RAW_HISTORY_TAG => {
+                    let raw = RawHistory::read(&mut r, system.bodies.len())?;
+                    // A record that the filtered sections already reproduce
+                    // is never written, so it is not canonical.
+                    let filtered = RawHistory::of(&system);
+                    raw.apply(&mut system)?;
+                    if RawHistory::of(&system) == filtered {
+                        return None;
+                    }
+                    raw_history = true;
+                }
                 WHEEL_TAG => {
                     let count = r.count(Wheel::MIN_BYTES)?;
                     if count == 0 {
@@ -2426,6 +2898,10 @@ impl System {
                 }
                 _ => return None,
             }
+        }
+        // RH01 replaces the fixed slots of the tree, so they need no match.
+        if raw_history {
+            pending_fixed.clear();
         }
         if !pending_fixed.is_empty() {
             for &(_, a, b) in &system.sweep.mesh_tree.as_ref()?.fixed_slots {
@@ -3503,7 +3979,7 @@ mod tests {
     }
 
     #[test]
-    fn child_pairs_retain_slot_order_and_skip_replaced_meshes() {
+    fn child_pairs_retain_slot_order_and_keep_replaced_meshes_until_a_step() {
         let mut world = child_pair_scene();
         let legacy = world.checkpoint().unwrap();
         assert!(System::from_checkpoint(&legacy)
@@ -3545,15 +4021,213 @@ mod tests {
         // Change one collider to a single face, then remove another.
         let single = world.body(3).unwrap().mesh.clone();
         world.body_mut(0).unwrap().mesh = single;
-        let partial = System::from_checkpoint(&world.checkpoint().unwrap()).unwrap();
-        assert_eq!(partial.child_pairs.len(), 1);
+        // The next step releases the stale slots of (0, 1) and (0, 2).
+        let partial = restores_live(&world);
+        assert_eq!(partial.child_pairs, world.child_pairs);
         assert_eq!(partial.child_pairs[&(1, 2)].order, [2]);
         let body = world.body_mut(1).unwrap();
         body.mesh = None;
         body.mesh_sweep_radius = 0.;
-        let stale = world.checkpoint().unwrap();
+        let stale = restores_live(&world).checkpoint().unwrap();
         world.child_pairs.clear();
-        assert_eq!(world.checkpoint().unwrap(), stale);
+        assert_ne!(world.checkpoint().unwrap(), stale);
+    }
+
+    // A restored system must keep every list and cache that the next step
+    // reads, including entries made stale by a body edit, and save again
+    // to the same bytes. When the live world can step, the restored world
+    // steps to the same bodies and saves the same bytes after the step.
+    // Some scenes hold entries that name no body, which only a restore
+    // can drop, so a live step that panics is not compared.
+    fn restores_live(world: &System) -> System {
+        let bytes = world.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&bytes).unwrap();
+        assert!(RawHistory::of(&restored) == RawHistory::of(world));
+        assert_eq!(restored.checkpoint().unwrap(), bytes);
+        let step = |system: &System| {
+            let mut system = system.clone();
+            let ok = system.step(0.005).is_ok();
+            (ok, system)
+        };
+        let live = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(world)));
+        if let Ok((ok, live)) = live {
+            let (replay_ok, replay) = step(&restored);
+            assert_eq!(replay_ok, ok);
+            for (a, b) in live.bodies.iter().zip(&replay.bodies) {
+                assert_eq!(a.position, b.position);
+                assert_eq!(a.velocity, b.velocity);
+                assert_eq!(a.orientation, b.orientation);
+                assert_eq!(a.angular_velocity, b.angular_velocity);
+            }
+            assert!(live.checkpoint() == replay.checkpoint());
+        }
+        restored
+    }
+
+    #[test]
+    fn raw_history_is_sparse_exact_and_rejects_invalid_records() {
+        let mut world = child_pair_scene();
+        world.child_pairs.entry((0, 1)).or_default().order = vec![1, 0];
+        let filtered = world.checkpoint().unwrap();
+        assert!(!filtered.windows(4).any(|tag| tag == RAW_HISTORY_TAG));
+        // Replacing body 0 makes the (0, 1) history stale. Only the raw
+        // record keeps it for the step that releases it.
+        let single = world.body(3).unwrap().mesh.clone();
+        world.body_mut(0).unwrap().mesh = single;
+        let saved = restores_live(&world).checkpoint().unwrap();
+        let at = saved
+            .windows(4)
+            .position(|tag| tag == RAW_HISTORY_TAG)
+            .unwrap();
+        // Rebuild the checkpoint up to the record with a fresh checksum.
+        let header = Writer::new(TAG).finish().len() - 4;
+        let prefix = || {
+            let mut w = Writer::new(TAG);
+            for &byte in &saved[header..at] {
+                w.u8(byte).unwrap();
+            }
+            w
+        };
+        let record = |edit: &dyn Fn(&mut RawHistory)| {
+            let mut raw = RawHistory::of(&world);
+            edit(&mut raw);
+            let mut w = prefix();
+            for byte in RAW_HISTORY_TAG {
+                w.u8(byte).unwrap();
+            }
+            raw.write(&mut w).unwrap();
+            w.finish()
+        };
+        assert_eq!(record(&|_| {}), saved);
+        // Truncation, and a record that the filtered sections reproduce.
+        let mut short = saved.clone();
+        short.truncate(short.len() - 5);
+        assert!(System::from_checkpoint(&short).is_none());
+        let filtered = System::from_checkpoint(&prefix().finish()).unwrap();
+        assert!(RawHistory::of(&filtered) != RawHistory::of(&world));
+        let same = |raw: &mut RawHistory| *raw = RawHistory::of(&filtered);
+        assert!(System::from_checkpoint(&record(&same)).is_none());
+        // Missing bodies, unsorted caches and repeated slots.
+        let edits: [&dyn Fn(&mut RawHistory); 8] = [
+            &|raw| raw.dispatch_order.push((0, 9)),
+            &|raw| raw.dispatch_order.push((1, 1)),
+            &|raw| raw.dispatch_order.extend([(2, 1), (2, 1)]),
+            &|raw| raw.mesh_order.extend([(1, 0), (1, 0)]),
+            &|raw| raw.manifold_order.extend([((1, 0), 0), ((1, 0), 0)]),
+            &|raw| {
+                let mut later = raw.child_pairs[0].clone();
+                later.0 = (1, 2);
+                raw.child_pairs.insert(0, later);
+            },
+            &|raw| raw.child_pairs[0].1.order = vec![1, 1],
+            &|raw| raw.child_pairs[0].1.order = vec![4],
+        ];
+        for (i, edit) in edits.into_iter().enumerate() {
+            assert!(System::from_checkpoint(&record(edit)).is_none(), "{i}");
+        }
+    }
+
+    // A stepped world whose committed tree no longer fits the bodies, with
+    // a filter edit queued on it.
+    fn stale_tree_scene() -> System {
+        let mut world = child_pair_scene();
+        assert!(world.set_nsc(Some(Nsc::default())));
+        world.joint_solver = Solver::ChronoPsor;
+        world.step(0.005).unwrap();
+        assert!(world.set_collision_filter(0, 1, 0xfffd));
+        let body = world.body_mut(2).unwrap();
+        body.mesh = None;
+        body.mesh_sweep_radius = 0.;
+        world
+    }
+
+    #[test]
+    fn raw_history_keeps_a_stale_tree_and_its_filter_edits() {
+        let mut world = stale_tree_scene();
+        let stale = RawHistory::of(&world).stale_tree.unwrap();
+        assert_eq!(stale.filter_edits, [(0, 1, 0xfffd)]);
+        let mut restored = restores_live(&world);
+        let tree = restored.sweep.mesh_tree.as_ref().unwrap();
+        assert_eq!(StaleTree::of(tree), stale);
+        // A tree that fits the bodies again belongs in the MT sections.
+        let mut fits = world.clone();
+        fits.bodies[2] = world.bodies[1].clone();
+        assert!(stale.clone().build(&fits.bodies, 0).is_none());
+        assert!(stale.build(&world.bodies, 0).is_some());
+        world.step(0.005).unwrap();
+        restored.step(0.005).unwrap();
+        assert_eq!(restored.checkpoint(), world.checkpoint());
+    }
+
+    // Without contacts the stale tree is the only state that RH01 adds.
+    // A later edit that restores the collider makes the tree fit again.
+    #[test]
+    fn raw_history_keeps_a_stale_tree_without_contacts() {
+        let mut world = child_pair_scene();
+        for (i, body) in world.bodies.iter_mut().enumerate() {
+            body.position = Vec3::X * (10. * i as f64);
+        }
+        assert!(world.set_nsc(Some(Nsc::default())));
+        world.joint_solver = Solver::ChronoPsor;
+        world.step(0.005).unwrap();
+        assert!(world.child_pairs.is_empty() && world.sweep.mesh_order.is_empty());
+        let mesh = world.bodies[2].mesh.take();
+        world.bodies[2].mesh_sweep_radius = 0.;
+        let mut restored = restores_live(&world);
+        assert!(restored.sweep.mesh_tree.is_some());
+        for system in [&mut world, &mut restored] {
+            system.bodies[2].mesh = mesh.clone();
+            system.bodies[2].mesh_sweep_radius = 0.01;
+        }
+        assert_eq!(restored.checkpoint(), world.checkpoint());
+    }
+
+    // Mutated raw records either fail to load or load into a world that
+    // saves and steps without a panic.
+    #[test]
+    fn raw_history_reader_survives_mutated_records() {
+        let world = stale_tree_scene();
+        let saved = world.checkpoint().unwrap();
+        let at = saved
+            .windows(4)
+            .position(|tag| tag == RAW_HISTORY_TAG)
+            .unwrap();
+        let header = Writer::new(TAG).finish().len() - 4;
+        let body = &saved[header..saved.len() - 4];
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut loaded = 0;
+        for _ in 0..3000 {
+            let mut bytes = body.to_vec();
+            for _ in 0..1 + next() % 3 {
+                let i = at - header + 4 + (next() as usize) % (body.len() - (at - header) - 4);
+                bytes[i] = match next() % 4 {
+                    0 => 0,
+                    1 => 0xff,
+                    2 => bytes[i].wrapping_add(1),
+                    _ => next() as u8,
+                };
+            }
+            let mut w = Writer::new(TAG);
+            bytes.iter().for_each(|&byte| w.u8(byte).unwrap());
+            let bytes = w.finish();
+            let outcome = std::panic::catch_unwind(|| {
+                let Some(mut system) = System::from_checkpoint(&bytes) else {
+                    return false;
+                };
+                let _ = system.checkpoint();
+                let _ = system.step(0.005);
+                let _ = system.checkpoint();
+                true
+            });
+            loaded += usize::from(outcome.expect("mutated RH01 record panicked"));
+        }
+        assert!(loaded > 0);
     }
 
     // Recompute the checksum so each case exercises the trailer reader.
@@ -3666,7 +4340,7 @@ mod tests {
     }
 
     #[test]
-    fn single_child_history_preserves_dispatch_order_and_skips_stale_meshes() {
+    fn single_child_history_preserves_dispatch_order_and_keeps_stale_meshes() {
         let mut world = child_pair_scene();
         // Body 3 is a single face. Add a compound after it, with IDs wider
         // than the one-byte indices in the two-by-two trailer.
@@ -3699,15 +4373,16 @@ mod tests {
 
         // Shrinking the compound invalidates the pair containing face 256.
         let smaller = world.body(0).unwrap().mesh.clone();
+        // The stale slots stay until the next step releases them.
         world.body_mut(id).unwrap().mesh = smaller.clone();
-        let saved = world.checkpoint().unwrap();
+        let saved = restores_live(&world).checkpoint().unwrap();
         world.child_pairs.remove(&(3, id));
-        assert_eq!(world.checkpoint().unwrap(), saved);
+        assert_ne!(world.checkpoint().unwrap(), saved);
         // A former single-triangle pair cannot become a CP01 entry.
         world.body_mut(3).unwrap().mesh = smaller;
-        let saved = world.checkpoint().unwrap();
+        let saved = restores_live(&world).checkpoint().unwrap();
         world.child_pairs.remove(&(0, 3));
-        assert_eq!(world.checkpoint().unwrap(), saved);
+        assert_ne!(world.checkpoint().unwrap(), saved);
     }
 
     fn single_record(
@@ -3741,7 +4416,7 @@ mod tests {
     }
 
     #[test]
-    fn primitive_children_keep_order_and_skip_invalidated_slots() {
+    fn primitive_children_keep_order_and_invalidated_slots() {
         let mut world = child_pair_scene();
         let box_id = world.add_body(Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 1., 1.)).unwrap());
         let cylinder = world.add_body(Body::cylinder(1., Vec3::ZERO, 0.2, 0.5).unwrap());
@@ -3778,17 +4453,17 @@ mod tests {
         // primitive with a one-face mesh must not reinterpret the history.
         let mut swapped = replay;
         swapped.bodies.swap(3, box_id);
-        let bytes = swapped.checkpoint().unwrap();
+        let bytes = restores_live(&swapped).checkpoint().unwrap();
         swapped.child_pairs.remove(&(0, 3));
         swapped.child_pairs.remove(&(0, box_id));
-        assert_eq!(swapped.checkpoint().unwrap(), bytes);
+        assert_ne!(swapped.checkpoint().unwrap(), bytes);
         // Direct shape changes make the affected history stale.
         world.bodies[mesh].mesh = Some(fan_mesh(4));
         world.bodies[box_id] = Body::new(1., Vec3::ZERO).unwrap();
-        let saved = world.checkpoint().unwrap();
+        let saved = restores_live(&world).checkpoint().unwrap();
         world.child_pairs.remove(&(0, box_id));
         world.child_pairs.remove(&(cylinder, mesh));
-        assert_eq!(world.checkpoint().unwrap(), saved);
+        assert_ne!(world.checkpoint().unwrap(), saved);
     }
 
     #[test]
@@ -3860,7 +4535,7 @@ mod tests {
     }
 
     #[test]
-    fn multiple_child_history_preserves_order_and_drops_stale_pairs() {
+    fn multiple_child_history_preserves_order_and_keeps_stale_pairs() {
         let mut world = child_pair_scene();
         let plate = world.body(0).unwrap().clone();
         let mut compound = plate.clone();
@@ -3894,13 +4569,13 @@ mod tests {
 
         // Face 256 no longer exists, but (2, 1) remains in range.
         world.body_mut(a).unwrap().mesh = Some(fan_mesh(3));
-        let saved = world.checkpoint().unwrap();
+        let saved = restores_live(&world).checkpoint().unwrap();
         world.child_pairs.remove(&(0, a));
-        assert_eq!(world.checkpoint().unwrap(), saved);
+        assert_ne!(world.checkpoint().unwrap(), saved);
         world.body_mut(a).unwrap().mesh = Some(fan_mesh(2));
-        let saved = world.checkpoint().unwrap();
+        let saved = restores_live(&world).checkpoint().unwrap();
         world.child_pairs.remove(&(a, b));
-        assert_eq!(world.checkpoint().unwrap(), saved);
+        assert_ne!(world.checkpoint().unwrap(), saved);
     }
 
     #[test]
@@ -4036,14 +4711,15 @@ mod tests {
         assert_eq!(replay.sweep.mesh_order, [(1, 2), (1, 0), (0, 2)]);
         assert_eq!(replay.checkpoint().unwrap(), mixed);
 
-        // A now-fixed first endpoint invalidates (0, 2). The remaining
-        // two entries return to the previous moving/fixed layout exactly.
+        // A now-fixed first endpoint invalidates (0, 2) for the filtered
+        // sections. Until a step drops it, the restore keeps the live list.
         replay.body_mut(0).unwrap().fixed = true;
-        assert_eq!(replay.checkpoint().unwrap(), original);
+        let fixed = restores_live(&replay).checkpoint().unwrap();
+        assert_eq!(fixed[..original.len() - 4], original[..original.len() - 4]);
     }
 
     #[test]
-    fn compound_pairs_keep_separate_dispatch_order_and_drop_stale_slots() {
+    fn compound_pairs_keep_separate_dispatch_order_and_stale_slots() {
         let mut world = mesh_tree_scene();
         world.body_mut(0).unwrap().mesh = Some(fan_mesh(2));
         world.body_mut(0).unwrap().fixed = false;
@@ -4058,15 +4734,19 @@ mod tests {
         restored.sweep.dispatch_order.push((0, usize::MAX));
         restored.sweep.mesh_order.remove(0);
         restored.body_mut(2).unwrap().mesh = Some(fan_mesh(2));
-        let partial = System::from_checkpoint(&restored.checkpoint().unwrap()).unwrap();
-        assert_eq!(partial.sweep.mesh_order, [(0, 2), (1, 2)]);
-        assert_eq!(partial.sweep.dispatch_order, [(1, 2)]);
+        let partial = restores_live(&restored);
+        assert_eq!(partial.sweep.mesh_order, restored.sweep.mesh_order);
+        // The record omits the entry that names no body.
+        assert_eq!(
+            partial.sweep.dispatch_order,
+            restored.sweep.dispatch_order[..2]
+        );
 
         restored.body_mut(0).unwrap().mesh = Some(fan_mesh(1));
         restored.body_mut(2).unwrap().mesh = Some(fan_mesh(1));
-        let stale = restored.checkpoint().unwrap();
+        let stale = restores_live(&restored).checkpoint().unwrap();
         restored.sweep.dispatch_order.clear();
-        assert_eq!(restored.checkpoint().unwrap(), stale);
+        assert_ne!(restored.checkpoint().unwrap(), stale);
     }
 
     #[test]
@@ -4203,9 +4883,14 @@ mod tests {
             .sweep
             .manifold_order
             .push(((usize::MAX, 0), u64::MAX));
-        let edited = System::from_checkpoint(&restored.checkpoint().unwrap()).unwrap();
-        assert_eq!(edited.sweep.manifold_order, [slots[1], slots[2], slots[4]]);
-        assert_eq!(edited.sweep.dispatch_order, [(3, 0), (1, 2)]);
+        // Slots 0 and 3 stay until the next step releases them, so the
+        // restore keeps them and the order of the survivors.
+        let edited = restores_live(&restored);
+        assert_eq!(
+            edited.sweep.manifold_order,
+            restored.sweep.manifold_order[..5]
+        );
+        assert_eq!(edited.sweep.dispatch_order, restored.sweep.dispatch_order);
 
         let section = |base: &[u8], slots: &[ManifoldSlot]| {
             let mut w = append_to_checkpoint(base);
@@ -4245,7 +4930,7 @@ mod tests {
     }
 
     #[test]
-    fn large_mesh_slots_use_both_face_indices_and_prune_stale_histories() {
+    fn large_mesh_slots_use_both_face_indices_and_keep_stale_histories() {
         let mut world = mesh_order_scene();
         world.body_mut(0).unwrap().mesh = Some(fan_mesh(257));
         world.body_mut(4).unwrap().fixed = false;
@@ -4288,14 +4973,10 @@ mod tests {
         // The mesh remains a large proxy, but neither history referencing
         // face 256 can be saved. The surviving slots fit MD02 again.
         restored.body_mut(0).unwrap().mesh = Some(fan_mesh(3));
-        let compact = restored.checkpoint().unwrap();
-        let at = compact.len() - 4 - 8 - 9 * 2;
-        assert_eq!(&compact[at..at + 4], b"MD02");
-        let replay = System::from_checkpoint(&compact).unwrap();
+        // The stale wide slots stay in the restore until a step.
+        let replay = restores_live(&restored);
         assert_eq!(replay.sweep.mesh_order, world.sweep.mesh_order);
-        assert_eq!(replay.sweep.dispatch_order, [(1, 2), (4, 3)]);
-        assert_eq!(replay.sweep.manifold_order, [slots[1], slots[3]]);
-        assert_eq!(replay.checkpoint().unwrap(), compact);
+        assert_eq!(replay.sweep.manifold_order, restored.sweep.manifold_order);
 
         let wide = |base: &[u8], records: &[ManifoldSlot]| {
             let mut w = append_to_checkpoint(base);
@@ -4899,11 +5580,7 @@ mod tests {
             assert_eq!(world.child_pairs[&(1, 2)].direct.points(), direct_points());
         }
         world.sweep.mesh_order.clear();
-        let stale = world.checkpoint().unwrap();
-        assert!(System::from_checkpoint(&stale)
-            .unwrap()
-            .child_pairs
-            .is_empty());
+        assert_eq!(restores_live(&world).child_pairs, world.child_pairs);
     }
 
     #[test]

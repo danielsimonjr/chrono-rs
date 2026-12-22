@@ -454,3 +454,137 @@ impl TrackAssemblyParts {
         })
     }
 }
+
+/// The driveline of a tracked vehicle file (`ReadDrivelineTVJSON`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrackDriveline {
+    /// `SimpleTrackDriveline`: the maximum differential torque bias.
+    Simple { bias: f64 },
+    /// `TrackDrivelineBDS`.
+    Bds(super::TrackSpec),
+}
+
+impl TrackDriveline {
+    /// Read a Chrono SimpleTrackDriveline or TrackDrivelineBDS description.
+    pub fn from_json(text: &str) -> Option<Self> {
+        super::simple_bias(text)
+            .map(|bias| Self::Simple { bias })
+            .or_else(|| super::TrackSpec::from_json(text).map(Self::Bds))
+    }
+
+    /// The kind (0 simple, 1 BDS) and its parameters: the bias for a simple
+    /// driveline; the driveshaft and differential box inertias in kg·m², the
+    /// conical gear ratio and the differential locking limit in N·m for a BDS.
+    pub fn to_numbers(&self) -> Vec<f64> {
+        match self {
+            Self::Simple { bias } => vec![0., *bias],
+            Self::Bds(s) => vec![1., s.drive_inertia, s.box_inertia, s.ratio, s.lock_limit],
+        }
+    }
+}
+
+/// The content of a Chrono `TrackedVehicle` description file
+/// (`TrackedVehicle::Create`): the chassis file, the left and right track
+/// assembly files with the lateral offset of each assembly in the chassis frame
+/// in m, and the driveline file. The `Output` flags are checked and dropped, as
+/// for an assembly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackedVehicleDescription {
+    pub name: String,
+    pub chassis: String,
+    /// Left then right track assembly file.
+    pub tracks: [String; 2],
+    /// Left then right offset along the chassis Y axis in m.
+    pub offsets: [f64; 2],
+    pub driveline: String,
+}
+
+/// The parts of a tracked vehicle file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackedVehicleParts {
+    pub description: TrackedVehicleDescription,
+    pub chassis: crate::chassis::ChassisSpec,
+    /// Left then right track assembly.
+    pub tracks: [TrackAssemblyParts; 2],
+    pub driveline: TrackDriveline,
+}
+
+impl TrackedVehicleDescription {
+    /// Read a Chrono TrackedVehicle file. Chrono asserts the type, the template,
+    /// the name and exactly two track assemblies; the reader rejects a file that
+    /// breaks one of them.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let fields = Object::parse_vehicle(text)?;
+        if fields.part()? != ("Vehicle", "TrackedVehicle") {
+            return None;
+        }
+        let file = |object: &Object| {
+            flag(object, "Output")?;
+            nonempty(object.string("Input File")?)
+        };
+        let [left, right] = fields.objects("Track Assemblies")? else {
+            return None;
+        };
+        let offset = |o: &Object| o.number("Offset").filter(|v| v.is_finite());
+        Some(Self {
+            name: fields.string("Name")?.to_owned(),
+            chassis: file(fields.object("Chassis")?)?,
+            tracks: [file(left)?, file(right)?],
+            offsets: [offset(left)?, offset(right)?],
+            driveline: file(fields.object("Driveline")?)?,
+        })
+    }
+
+    /// Read the chassis, both track assemblies with their parts and the
+    /// driveline through `read`, which maps a file name of the description to
+    /// its text.
+    pub fn load(
+        &self,
+        mut read: impl FnMut(&str) -> Option<String>,
+    ) -> Option<TrackedVehicleParts> {
+        let chassis = crate::chassis::ChassisSpec::from_json(&read(&self.chassis)?)?;
+        let mut track =
+            |file: &str| TrackAssemblyDescription::from_json(&read(file)?)?.load(&mut read);
+        let tracks = [track(&self.tracks[0])?, track(&self.tracks[1])?];
+        let driveline = TrackDriveline::from_json(&read(&self.driveline)?)?;
+        Some(TrackedVehicleParts {
+            description: self.clone(),
+            chassis,
+            tracks,
+            driveline,
+        })
+    }
+}
+
+impl TrackedVehicleParts {
+    /// `TrackedVehicle::Initialize` places each assembly at its offset along the
+    /// chassis Y axis: the location in the chassis reference frame of the sprocket
+    /// of `side` (0 left, 1 right), in m.
+    pub fn sprocket_location(&self, side: usize) -> Option<Vec3> {
+        let track = self.tracks.get(side)?;
+        Some(
+            Vec3::new(0., self.description.offsets[side], 0.) + track.description.sprocket.location,
+        )
+    }
+
+    /// The location of the idler of `side` in the chassis reference frame, in m.
+    pub fn idler_location(&self, side: usize) -> Option<Vec3> {
+        let track = self.tracks.get(side)?;
+        Some(Vec3::new(0., self.description.offsets[side], 0.) + track.description.idler.location)
+    }
+
+    /// The world positions of the sprocket gear and of the idler wheel of each
+    /// side, left first, for the chassis reference frame `chassis` in world
+    /// coordinates, as `ChSprocket::Initialize` and the idler templates place
+    /// them.
+    pub fn placed(&self, chassis: Frame) -> Option<[[Vec3; 2]; 2]> {
+        let side = |s: usize| -> Option<[Vec3; 2]> {
+            let gear = chassis.transform_point(self.sprocket_location(s)?);
+            let pose = self.tracks[s]
+                .idler
+                .carrier_pose(chassis, self.idler_location(s)?)?;
+            Some([gear, pose.wheel])
+        };
+        Some([side(0)?, side(1)?])
+    }
+}

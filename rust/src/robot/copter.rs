@@ -18,6 +18,17 @@
 //! Here the density is also constant, as compiled, and `set_ground_air_density`
 //! stores its argument as documented. Units are SI. Propeller speeds are in rad/s
 //! in the motors and in rev/s in the thrust law.
+//!
+//! The C++ propeller motor is a `ChLinkMotorRotationSpeed`: six mate rows and
+//! a hidden one-degree variable of unit mass whose "velocity" state `aux_dt`
+//! is the motor angle, integrated as `aux_dt += h * speed` each step. The rz
+//! row holds the propeller at that angle (residual `C / h`, rate term
+//! `-speed / 2` on the half-angle quaternion component), so angle drift is
+//! corrected. Here the motor is a revolute joint and a velocity-only drive
+//! row, which enforces the speed but keeps no angle, so the stepped motion
+//! departs from the C++ once the propeller angle drifts. Matching it needs a
+//! rotation drive with that angle state, the rotational analog of
+//! `Drive::linear_tracked`.
 
 use crate::{
     drive::Drive,

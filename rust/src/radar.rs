@@ -137,12 +137,12 @@ pub fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option
 
 #[derive(Clone, Copy, Debug)]
 pub struct Radar {
-    width: usize,
-    height: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     fov: f64,
     vertical_fov: f64,
-    near: f64,
-    far: f64,
+    pub(crate) near: f64,
+    pub(crate) far: f64,
 }
 
 impl Radar {
@@ -169,7 +169,7 @@ impl Radar {
         })
     }
 
-    fn ray(&self, column: usize, row: usize) -> (f64, f64, Vec3) {
+    pub(crate) fn ray(&self, column: usize, row: usize) -> (f64, f64, Vec3) {
         let azimuth = ((column as f64 + 0.5) / self.width as f64 - 0.5) * self.fov;
         let elevation = ((row as f64 + 0.5) / self.height as f64 - 0.5) * self.vertical_fov;
         (azimuth, elevation, ray(azimuth, elevation))

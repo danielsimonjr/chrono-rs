@@ -1,0 +1,42 @@
+# Two free bodies with initial velocities, a body force and a body torque in global
+# axes, and a load controller in global axes. The reference populates the system
+# with a model frame, so every global value stays as written.
+chrono-version: 11.0
+model:
+  name: Framed
+  angle_degrees: true
+  bodies:
+    - name: block
+      location: [0.5, -0.2, 0.3]
+      orientation: [10, 20, 30]
+      initial_linear_velocity: [0.3, -0.1, 0.2]
+      initial_angular_velocity: [0.2, 0.1, -0.3]
+      mass: 2.0
+      inertia:
+        moments: [0.1, 0.2, 0.3]
+    - name: ball
+      location: [-0.4, 0.6, 0.1]
+      initial_linear_velocity: [-0.2, 0.4, 0.1]
+      mass: 1.0
+      inertia:
+        moments: [0.05, 0.06, 0.07]
+  body_loads:
+    - name: block_force
+      type: FORCE
+      body: block
+      load: [1, -2, 3]
+      local_load: false
+      point: [0.6, -0.2, 0.3]
+      local_point: false
+    - name: ball_torque
+      type: TORQUE
+      body: ball
+      load: [0.1, 0.2, -0.1]
+      local_load: false
+  load_controllers:
+    - name: push
+      type: FORCE
+      body: ball
+      local_load: false
+      point: [-0.3, 0.6, 0.1]
+      local_point: false
