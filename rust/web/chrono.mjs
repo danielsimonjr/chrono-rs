@@ -4428,6 +4428,18 @@ function meshApi(wasm, gravity) {
             index(i, bars);
             return barState(Array.from({ length: 6 }, (_, j) => wasm.mesh_read_bar(i, j)));
         },
+        // ChElementBar::ComputeInternalForces: [forceA, forceB].
+        barForces(i) {
+            index(i, bars);
+            const d = geometryResult(wasm, wasm.mesh_bar_element(i, false, 0, 0, 0));
+            return [Array.from(d.slice(0, 3)), Array.from(d.slice(3))];
+        },
+        // ChElementBar::ComputeKRMmatricesGlobal, flat row-major 6 x 6.
+        barMatrix(i, kFactor = 1, rFactor = 0, mFactor = 0) {
+            index(i, bars);
+            check([kFactor, rFactor, mFactor].every(Number.isFinite));
+            return Array.from(geometryResult(wasm, wasm.mesh_bar_element(i, true, kFactor, rFactor, mFactor)));
+        },
         doStaticAnalysis, doIncrementalStatic,
         doRheonomicStatic(options) { return doRheonomicStatic(options); },
         doStaticNonlinearRheonomic(options) { return doRheonomicStatic(options, 10); },
@@ -11532,6 +11544,23 @@ export async function createAncfHexa3813x9(source) {
 // Mass-less spring-damper ChElementSpring between two nodes. Positions are
 // [[x, y, z], [x, y, z]] in metres, k in N/m and r in N s/m. Each instance
 // holds one spring; creating another replaces it.
+// ChPolarDecomposition: M = Q S for a 3 x 3 matrix given as three rows.
+// compiledQuirks reproduces the compiled class: tolerance 1e-6 whatever is
+// passed, and Q = M with det 0 for a singular matrix instead of an error.
+export async function createPolarDecomposition(source) {
+    const wasm = await instantiate(source);
+    return {
+        decompose(rows, { tolerance = 1e-6, compiledQuirks = false } = {}) {
+            check(Array.isArray(rows) && rows.length === 3 && rows.every(r => r?.length === 3));
+            check(typeof tolerance === "number" && typeof compiledQuirks === "boolean");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(rows.flatMap(r => Array.from(r))).buffer));
+            const d = geometryResult(wasm, wasm.fea_polar_decomposition(tolerance, compiledQuirks));
+            const matrix = at => [0, 1, 2].map(i => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
+            return { q: matrix(0), s: matrix(9), det: d[18] };
+        },
+    };
+}
+
 export async function createSpring(source) {
     const wasm = await instantiate(source);
     const pair = p => (check(Array.isArray(p) && p.length === 2 && p.every(v => v?.length === 3 && Array.from(v).every(Number.isFinite))), p.flat());
@@ -19360,6 +19389,58 @@ export async function createAncfCable(source, options) {
             writeVectors(wasm, wasm.mesh_values, data);
             check(wasm.ancf_cable_step(dt));
             return state();
+        },
+    };
+}
+
+// One ChElementCableANCF with a ChBeamSectionCableANCF (SI units). The
+// coordinates q and their rates v are [positionA, slopeA, positionB,
+// slopeB]. Matrices are flat, row-major 12 x 12 arrays. rayleighDamping is
+// stored as in Chrono, whose element ignores it; alpha is SetAlphaDamp.
+export async function createCableElement(source) {
+    const wasm = await instantiate(source);
+    const block = b => (check(Array.isArray(b) && b.length === 4), b.flatMap(vector));
+    const query = (kind, data, a = 0, b = 0, c = 0) => {
+        check([a, b, c].every(Number.isFinite));
+        writeVectors(wasm, wasm.mesh_values, data);
+        return geometryResult(wasm, wasm.ancf_cable_element_query(kind, a, b, c));
+    };
+    return {
+        // ChBeamSectionCableANCF defaults after SetDiameter, then options.
+        section(diameter, options = {}) {
+            const [area, inertia] = query(7, [], diameter);
+            return { area, inertia, young: 1e7, density: 1000, rayleighDamping: 0.01, alpha: 0, ...options };
+        },
+        shape(xi, length) {
+            const d = query(6, [], xi, length);
+            return { n: Array.from(d.slice(0, 4)), nd: Array.from(d.slice(4, 8)), ndd: Array.from(d.slice(8)) };
+        },
+        element(section, reference) {
+            check(section && typeof section === "object");
+            const { area, inertia, young, density, rayleighDamping = 0.01, alpha = 0, ...unknown } = section;
+            check(Object.keys(unknown).length === 0);
+            writeVectors(wasm, wasm.mesh_values, [area, inertia, young, density, rayleighDamping, alpha], block(reference));
+            check(wasm.ancf_cable_element_create());
+            const info = query(0, []);
+            return {
+                restLength: info[0],
+                usesDamping: info[1] === 1,
+                mass: Array.from(info.slice(2)),
+                gravity: g => Array.from(query(1, vector(g))),
+                forces: (q, v) => Array.from(query(2, [...block(q), ...block(v)])),
+                krm: (q, v, kFactor = 1, rFactor = 0, mFactor = 0) =>
+                    Array.from(query(3, [...block(q), ...block(v)], kFactor, rFactor, mFactor)),
+                section(eta, q, v) {
+                    const d = query(4, [...block(q), ...block(v)], eta);
+                    return { point: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7)),
+                             velocity: Array.from(d.slice(7, 10)), strain: d[10], curvature: d[11] };
+                },
+                load(u, force, volume = false) {
+                    check(typeof volume === "boolean");
+                    const d = query(5, vector(force), u, +volume);
+                    return { forces: Array.from(d.slice(0, 12)), detJ: d[12] };
+                },
+            };
         },
     };
 }

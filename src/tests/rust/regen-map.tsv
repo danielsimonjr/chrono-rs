@@ -183,6 +183,7 @@ exchange-path-samples.csv	exchange-text		path-samples.csv
 explicit-archive.csv	explicit-archive		explicit-archive.csv
 explicit-slider-bias.csv	slider-assembly	--explicit	explicit-slider-bias.csv
 explicit-slider.csv	slider-assembly	--explicit	explicit-slider.csv
+fea-bar-element.csv	fea-bar-element		cpp.csv
 fea-bar-fixed-velocity.csv	fea-bar-fixed-velocity		cpp.csv
 fea-bullet-array.csv	fea-bullet-history		array.csv
 fea-bullet-bounce.csv	fea-bullet		bounce.csv
@@ -237,6 +238,7 @@ fea-bullet-stack-velocity.csv	fea-bullet-stack		velocity.csv
 fea-bullet-stack.csv	fea-bullet-stack		cpp.csv
 fea-bullet-twist.csv	fea-bullet-twist		cpp.csv
 fea-bullet.csv	fea-bullet		cpp.csv
+fea-cable-element.csv	fea-cable-element		cpp.csv
 fea-dynamic-bodies.csv	fea-dynamic-bodies		cpp.csv
 fea-dynamic-body.csv	fea-dynamic-body		cpp.csv
 fea-dynamic-face.csv	fea-dynamic-face		cpp.csv
@@ -260,6 +262,7 @@ fea-mixed.csv	fea-mixed		cpp.csv
 fea-node-face.csv	fea-node-face		cpp.csv
 fea-node-rebound.csv	fea-node-face	--rebound	cpp.csv
 fea-plane.csv	fea-plane		cpp.csv
+fea-polar.csv	fea-polar		cpp.csv
 fea-projected.csv	fea-projected		cpp.csv
 fea-rebound.csv	fea-plane	--rebound	cpp.csv
 fea-seam.csv	fea-seam		cpp.csv

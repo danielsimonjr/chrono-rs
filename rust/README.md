@@ -5585,7 +5585,45 @@ const mesh = hexa.mesh([0, 0, -9.81]);
 - `Mesh::solve_static_linear` is one linear step `K dx = F` at the current shape, as `DoStaticLinear`. `Mesh::step_chrono_implicit` is linearized implicit Euler. Both assemble sparse matrices and solve with Jacobi conjugate gradients.
 - A second call of `ComputeStiffnessMatrix` doubles the matrix in Chrono. The Rust element builds the matrix once in its constructor.
 - `ChHexahedronFace::ComputeNF` returns the face area as the Jacobian determinant of a rectangle, which is four times the true value for natural coordinates in [-1, 1], so a Chrono pressure load sums to four times the pressure times the area. `face` returns the correct load by default. `face(…, { chrono: true })` and Rust `Jacobian::Chrono` reproduce Chrono.
+- `createMesh` bars are `ChElementBar`: `mesh.bar(i)` gives lengths, strain, stress and force, `mesh.barForces(i)` the two nodal forces and `mesh.barMatrix(i, k, r, m)` the 6 x 6 matrix with geometric stiffness and lumped mass. Rust rejects the negative Rayleigh ratios that Chrono accepts.
 - `ancfMaterial` returns the 6 x 6 matrix of `ChMaterialHexaANCF`. `createSpring` wraps `ChElementSpring`. Its geometric stiffness divides by the rest length, as Chrono. Rust refuses a spring whose reference nodes coincide.
+
+### ANCF cable element
+
+`createCableElement` wraps one `ChElementCableANCF` with its
+`ChBeamSectionCableANCF`. Rust: `beam::ancf::CableElement` and
+`CableSection`; the chain integrator `createAncfCable` uses the same
+internals. Coordinates are `[positionA, slopeA, positionB, slopeB]`; units
+are metres, pascals, kg/m³ and seconds.
+
+```js
+const cable = await createCableElement(source);
+const e = cable.element(cable.section(0.02, { young: 2e8, density: 7800, alpha: 0.01 }), reference);
+const f = e.forces(q, v);                      // minus the force of the reference shape
+const h = e.krm(q, v, 1, 0.1, 0.01);            // forward differences, step 1e-8
+const { point, rotation, strain, curvature } = e.section(0.5, q, v);
+const { forces, detJ } = e.load(0, [0, 0, -10]); // line load N^T F, detJ = L / 2
+```
+
+- `alpha` is `SetAlphaDamp`; damping is active when `|alpha| > 1e-10`, so a negative value gives negative damping, as compiled.
+- `rayleighDamping` is stored but, as in Chrono, never used by the element.
+- `strain` is `|r'|² - 1` (twice the Green strain), as `EvaluateSectionStrain`. `EvaluateSectionDisplacement` returns zeros and `EvaluateSectionForceTorque` is empty in Chrono; neither is ported.
+- The tangent is a forward difference. On a straight cable `|r' × r''|` is rounding noise, so the curvature direction and the damping block of the tangent depend on rounding in Chrono as in Rust.
+
+### Polar decomposition
+
+`createPolarDecomposition` wraps `ChPolarDecomposition`, the scaled Newton
+iteration of Shoemake and Higham that the corotational tetrahedra use. Rust:
+`fea::polar::polar_decomposition`.
+
+```js
+const { decompose } = await createPolarDecomposition(source);
+const { q, s, det } = decompose([[1, 2, 0.5], [-0.3, 1.5, 0.2], [0.4, -0.7, 2]], { tolerance: 1e-12 });
+```
+
+- `q` is orthogonal with the sign of `det(M)`, so a reflection keeps `det(q) = -1`. `s = sym(q^T M)`.
+- `det` is the determinant of the last iterate before its update, as Chrono returns it, not exactly ±1.
+- `ChPolarDecomposition::Compute` drops its `tolerance` argument and always iterates to 1e-6. For a singular matrix it prints a warning and returns `Q = M`, `S = sym(M^T M)` and 0. Both are reproduced only with `compiledQuirks: true`; otherwise the tolerance is honored and a singular or non-finite matrix is rejected. The iteration stops after 100 steps.
 
 ### Reissner shell
 

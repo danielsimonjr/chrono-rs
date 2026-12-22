@@ -6,7 +6,11 @@
 //! not rotations and must not be normalized during integration.
 
 use super::chain::{self, Equation};
-use crate::{math::Vec3, quadrature::GaussLegendre};
+use crate::{
+    math::{Quat, Vec3},
+    mbd_matrix::Matrix33,
+    quadrature::GaussLegendre,
+};
 
 /// Uniform circular section. Damping is the strain-rate multiplier passed
 /// to `ChElementCableANCF::SetAlphaDamp`.
@@ -111,15 +115,19 @@ impl Element {
     }
 
     fn new(section: Section, q: Block, rules: &Rules) -> Option<Self> {
+        Self::from_section(&CableSection::circular(section), q, rules)
+    }
+
+    // ChElementCableANCF::SetupInitial and ComputeMassMatrix, in the
+    // compiled operation order.
+    fn from_section(section: &CableSection, q: Block, rules: &Rules) -> Option<Self> {
         let l = (q[2] - q[0]).norm_squared().sqrt();
-        let radius = 0.5 * section.diameter;
-        let area = std::f64::consts::PI * radius.powi(2);
-        let moment = std::f64::consts::FRAC_PI_4 * radius.powi(4);
-        let axial = section.young * area * l;
-        let bending = section.young * moment * l;
-        let m = section.density * area * l;
+        let axial = section.young * section.area * l;
+        let bending = section.young * section.inertia * l;
+        let m = section.density * section.area * l;
         let ml = m * l;
         let ml2 = ml * l;
+        let mass = l * section.area * section.density;
         if ![axial, bending, m, ml, ml2].iter().all(|x| x.is_normal()) {
             return None;
         }
@@ -127,8 +135,8 @@ impl Element {
             length: l,
             axial,
             bending,
-            damping: if section.damping > 1e-10 {
-                section.damping
+            damping: if section.alpha.abs() > 1e-10 {
+                section.alpha
             } else {
                 0.
             },
@@ -158,7 +166,12 @@ impl Element {
                     1. / 105. * ml2,
                 ],
             ],
-            gravity: [m / 2., ml / 12., m / 2., -ml / 12.],
+            gravity: [
+                (1. / 2.) * mass,
+                (1. / 12.) * mass * l,
+                (1. / 2.) * mass,
+                -(1. / 12.) * mass * l,
+            ],
             reference: [Vec3::ZERO; 4],
         };
         // SetupInitial subtracts the force of the original configuration,
@@ -189,7 +202,7 @@ impl Element {
             let cross = t.cross(u);
             let f = cross.norm_squared().sqrt();
             let speed = t.norm_squared().sqrt();
-            let g = speed.powi(3);
+            let g = speed.powf(3.);
             if !g.is_normal() {
                 return None;
             }
@@ -217,15 +230,28 @@ impl Element {
     // nonsymmetric matrix, since the geometric tangent need not be SPD.
     fn tangent(
         &self,
-        mut q: Block,
-        mut v: Block,
+        q: Block,
+        v: Block,
         force: Block,
         rules: &Rules,
         dt: f64,
     ) -> Option<[[f64; 12]; 12]> {
+        self.krm(q, v, force, rules, [dt * dt, dt, 1.])
+    }
+
+    // ChElementCableANCF::ComputeKRMmatricesGlobal with the factors of K, R
+    // and M.
+    fn krm(
+        &self,
+        mut q: Block,
+        mut v: Block,
+        force: Block,
+        rules: &Rules,
+        [kfactor, rfactor, mfactor]: [f64; 3],
+    ) -> Option<[[f64; 12]; 12]> {
         const H: f64 = 1e-8;
         let mut matrix = [[0.; 12]; 12];
-        for (velocity, scale) in [(false, dt * dt), (true, dt)] {
+        for (velocity, scale) in [(false, kfactor), (true, rfactor)] {
             if velocity && self.damping == 0. {
                 break;
             }
@@ -242,10 +268,269 @@ impl Element {
         }
         for (i, row) in matrix.iter_mut().enumerate() {
             for j in 0..4 {
-                row[3 * j + i % 3] += self.mass[i / 3][j];
+                row[3 * j + i % 3] += mfactor * self.mass[i / 3][j];
             }
         }
-        Some(matrix)
+        matrix
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+            .then_some(matrix)
+    }
+}
+
+/// `ChBeamSectionCableANCF`: a cable section without torsional stiffness,
+/// with the same bending inertia about both section axes. SI units: area in
+/// m², inertia in m⁴, Young's modulus in Pa, density in kg/m³.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CableSection {
+    pub area: f64,
+    /// Second moment of area about Y and about Z.
+    pub inertia: f64,
+    pub young: f64,
+    pub density: f64,
+    /// `SetRayleighDamping`. Stored as in Chrono, where
+    /// `ChElementCableANCF` never reads it; use [`CableSection::alpha`].
+    pub rayleigh_damping: f64,
+    /// Strain-rate damping multiplier in s, `ChElementCableANCF::SetAlphaDamp`.
+    /// Chrono enables damping when `|alpha| > 1e-10`, so a negative value
+    /// gives negative damping, as compiled.
+    pub alpha: f64,
+}
+
+impl Default for CableSection {
+    /// The constructor defaults: E = 1e7 Pa, 1000 kg/m³, Rayleigh ratio 0.01
+    /// and a diameter of 0.01 m. Alpha is the element default 0.
+    fn default() -> Self {
+        Self {
+            young: 1e7,
+            density: 1000.,
+            rayleigh_damping: 0.01,
+            alpha: 0.,
+            ..Self::with_diameter(0.01)
+        }
+    }
+}
+
+impl CableSection {
+    /// `SetDiameter`: area and inertia of a full circle; other fields are the
+    /// defaults.
+    pub fn with_diameter(diameter: f64) -> Self {
+        let r = 0.5 * diameter;
+        Self {
+            area: std::f64::consts::PI * r.powi(2),
+            inertia: (std::f64::consts::PI / 4.0) * r.powi(4),
+            young: 1e7,
+            density: 1000.,
+            rayleigh_damping: 0.01,
+            alpha: 0.,
+        }
+    }
+
+    fn circular(section: Section) -> Self {
+        Self {
+            young: section.young,
+            density: section.density,
+            alpha: section.damping,
+            ..Self::with_diameter(section.diameter)
+        }
+    }
+
+    fn valid(&self) -> bool {
+        [self.area, self.inertia, self.young, self.density]
+            .iter()
+            .all(|&x| x.is_finite() && x > 0.)
+            && self.rayleigh_damping.is_finite()
+            && self.alpha.is_finite()
+    }
+}
+
+/// `ChElementCableANCF`: one two-node cable element. Coordinates are
+/// ordered position A, slope A, position B, slope B (12 values); the
+/// reference configuration fixes the rest length and the force that
+/// `SetupInitial` subtracts.
+pub struct CableElement {
+    element: Element,
+    rules: Rules,
+    linear_density: f64,
+}
+
+/// Cubic Hermite shape functions of `ChElementCableANCF::ShapeFunctions`,
+/// at `xi` in 0..1 for an element of length `l`.
+pub fn cable_shape(xi: f64, l: f64) -> [f64; 4] {
+    [
+        1. - 3. * xi.powi(2) + 2. * xi.powf(3.),
+        l * (xi - 2. * xi.powi(2) + xi.powf(3.)),
+        3. * xi.powi(2) - 2. * xi.powf(3.),
+        l * (-xi.powi(2) + xi.powf(3.)),
+    ]
+}
+
+/// `ShapeFunctionsDerivatives`: derivatives with respect to arc length.
+pub fn cable_shape_derivatives(xi: f64, l: f64) -> [f64; 4] {
+    let a = (6.0 * xi.powi(2) - 6.0 * xi) / l;
+    [
+        a,
+        1.0 - 4.0 * xi + 3.0 * xi.powi(2),
+        -a,
+        -2.0 * xi + 3.0 * xi.powi(2),
+    ]
+}
+
+/// `ShapeFunctionsDerivatives2`: second derivatives with respect to arc length.
+pub fn cable_shape_derivatives2(xi: f64, l: f64) -> [f64; 4] {
+    [
+        (12. * xi - 6.) / l.powi(2),
+        (-4. + 6. * xi) / l,
+        (6. - 12. * xi) / l.powi(2),
+        (-2. + 6. * xi) / l,
+    ]
+}
+
+impl CableElement {
+    /// Reference coordinates `[position A, slope A, position B, slope B]`.
+    /// Rejects a section whose area, inertia, modulus or density is not
+    /// positive and finite, non-finite coordinates and coincident end points.
+    pub fn new(section: &CableSection, reference: [Vec3; 4]) -> Option<Self> {
+        if !section.valid() || !reference.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        let rules = Rules::new()?;
+        let element = Element::from_section(section, reference, &rules)?;
+        Some(Self {
+            element,
+            rules,
+            linear_density: section.area * section.density,
+        })
+    }
+
+    /// Mass per unit length in kg/m, `GetDensity` (area times density).
+    pub fn linear_density(&self) -> f64 {
+        self.linear_density
+    }
+
+    /// Distance between the two end points in m, `GetCurrLength`.
+    pub fn current_length(q: [Vec3; 4]) -> f64 {
+        (q[2] - q[0]).norm_squared().sqrt()
+    }
+
+    /// Rest length in m (`GetRestLength`).
+    pub fn rest_length(&self) -> f64 {
+        self.element.length
+    }
+
+    /// Whether strain-rate damping is active.
+    pub fn uses_damping(&self) -> bool {
+        self.element.damping != 0.
+    }
+
+    /// Generalized internal forces in N (and N·m for the slope rows), with
+    /// the reference force subtracted (`ComputeInternalForces`).
+    pub fn internal_forces(&self, q: [Vec3; 4], v: [Vec3; 4]) -> Option<[f64; 12]> {
+        if !q.iter().chain(&v).all(|x| x.is_finite()) {
+            return None;
+        }
+        let f = self.element.force(q, v, &self.rules)?;
+        Some(std::array::from_fn(|i| f[i / 3][i % 3]))
+    }
+
+    /// `Kfactor K + Rfactor R + Mfactor M` by forward differences with step
+    /// 1e-8, as `ComputeKRMmatricesGlobal`. Row-major, 12 x 12.
+    pub fn krm(
+        &self,
+        q: [Vec3; 4],
+        v: [Vec3; 4],
+        kfactor: f64,
+        rfactor: f64,
+        mfactor: f64,
+    ) -> Option<[[f64; 12]; 12]> {
+        if ![kfactor, rfactor, mfactor].iter().all(|x| x.is_finite())
+            || !q.iter().chain(&v).all(|x| x.is_finite())
+        {
+            return None;
+        }
+        let f = self.element.force(q, v, &self.rules)?;
+        self.element
+            .krm(q, v, f, &self.rules, [kfactor, rfactor, mfactor])
+    }
+
+    /// Consistent mass matrix in kg (`ComputeMmatrixGlobal`).
+    pub fn mass_matrix(&self) -> [[f64; 12]; 12] {
+        let mut m = [[0.; 12]; 12];
+        for (i, row) in m.iter_mut().enumerate() {
+            for j in 0..4 {
+                row[3 * j + i % 3] = self.element.mass[i / 3][j];
+            }
+        }
+        m
+    }
+
+    /// Generalized gravity force for acceleration `g` in m/s²
+    /// (`ComputeGravityForces`).
+    pub fn gravity_forces(&self, g: Vec3) -> Option<[f64; 12]> {
+        let out: [f64; 12] = std::array::from_fn(|i| {
+            let c = [g.x, g.y, g.z][i % 3];
+            self.element.gravity[i / 3] * c
+        });
+        out.iter().all(|x| x.is_finite()).then_some(out)
+    }
+
+    fn xi(eta: f64) -> Option<f64> {
+        (eta.is_finite() && (-1. ..=1.).contains(&eta)).then_some((eta + 1.0) * 0.5)
+    }
+
+    /// Point and section rotation at `eta` in -1..1
+    /// (`EvaluateSectionFrame`). The section X axis is the tangent; Y is
+    /// the world Y direction made orthogonal to it.
+    pub fn section_frame(&self, eta: f64, q: [Vec3; 4]) -> Option<(Vec3, Quat)> {
+        let xi = Self::xi(eta)?;
+        let l = self.rest_length();
+        let point = interpolate(q, cable_shape(xi, l));
+        let dx = interpolate(q, cable_shape_derivatives(xi, l));
+        let dx = dx / dx.norm_squared().sqrt();
+        if !point.is_finite() || !dx.is_finite() {
+            return None;
+        }
+        let rotation = Matrix33::from_raw_axis(0, dx, Some(Vec3::Y))?.quaternion()?;
+        Some((point, rotation))
+    }
+
+    /// Velocity of the section at `eta` (`EvaluateSectionVelocity`). The
+    /// angular velocity is always zero in Chrono and is omitted.
+    pub fn section_velocity(&self, eta: f64, v: [Vec3; 4]) -> Option<Vec3> {
+        let n = cable_shape(Self::xi(eta)?, self.rest_length());
+        let out = interpolate(v, n);
+        out.is_finite().then_some(out)
+    }
+
+    /// `EvaluateSectionStrain`: `|r'|² - 1` (twice the Green axial strain)
+    /// and the curvature `|r' × r''| / |r'|³` in 1/m. Chrono leaves the
+    /// third component of its output untouched; it is not returned.
+    pub fn section_strain(&self, eta: f64, q: [Vec3; 4]) -> Option<[f64; 2]> {
+        let xi = Self::xi(eta)?;
+        let l = self.rest_length();
+        let rx = interpolate(q, cable_shape_derivatives(xi, l));
+        let rxx = interpolate(q, cable_shape_derivatives2(xi, l));
+        let f = rx.cross(rxx).norm_squared().sqrt();
+        let g = rx.norm_squared().sqrt().powf(3.);
+        let out = [rx.norm_squared() - 1.0, f / g];
+        out.iter().all(|x| x.is_finite()).then_some(out)
+    }
+
+    /// `ComputeNF` for a line load: the generalized load of the force
+    /// density `force` at `u` in -1..1 and the Jacobian `L / 2`. With
+    /// `volume`, the three-coordinate variant, whose Jacobian is `L / 8`.
+    pub fn load(&self, u: f64, force: Vec3, volume: bool) -> Option<([f64; 12], f64)> {
+        if !u.is_finite() || !force.is_finite() {
+            return None;
+        }
+        let n = cable_shape((u + 1.) * 0.5, self.rest_length());
+        let q: [f64; 12] = std::array::from_fn(|i| n[i / 3] * [force.x, force.y, force.z][i % 3]);
+        let mut det = self.rest_length() / 2.0;
+        if volume {
+            det /= 4.0;
+        }
+        q.iter().all(|x| x.is_finite()).then_some((q, det))
     }
 }
 
