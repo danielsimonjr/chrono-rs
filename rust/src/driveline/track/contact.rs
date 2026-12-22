@@ -13,7 +13,7 @@
 //! As in Chrono:
 //! * A contact with a positive distance, or with a force of exactly zero, is ignored.
 //! * The same force and torque are stored for a part as body A and as body B: the
-//!   manager does not change their sign.
+//!   manager does not change their sign. They act on body B.
 //! * A contact between a monitored shoe and the sprocket of its own side is not a
 //!   shoe contact.
 //! * The wheel and roller flags select nothing: [TrackContactManager::in_contact] is
@@ -34,6 +34,12 @@
 //!   sprocket. Chrono reads a null sprocket for the other side of a rig.
 //! * [TrackContactManager::rows] holds the collected numbers; Chrono writes them as
 //!   text with six significant digits.
+//! * [TrackContactManager::sprocket_resistive_torque] is the torque on the sprocket,
+//!   as Chrono documents it: the force and torque of a contact with the sprocket as
+//!   body A change sign. Chrono adds them with the sign of body B
+//!   (ChTrackContactManager.cpp, `GetSprocketResistiveTorque`), so its sum depends on
+//!   the order of the two bodies in each contact;
+//!   [TrackContactManager::compiled_quirks] keeps that sum.
 
 use crate::math::{Frame, Vec3};
 
@@ -107,6 +113,9 @@ pub struct ReportedContact {
 pub struct PartContact {
     /// The contact point on the part in world coordinates, in m.
     pub point: Vec3,
+    /// True when the part is body A of the contact. The force and the torque act
+    /// on body B.
+    pub body_a: bool,
     /// Axes of the contact plane in world coordinates.
     pub plane: [Vec3; 3],
     /// Force in N in the contact plane axes.
@@ -116,9 +125,10 @@ pub struct PartContact {
 }
 
 impl PartContact {
-    fn new(point: Vec3, c: &ReportedContact) -> Self {
+    fn new(point: Vec3, body_a: bool, c: &ReportedContact) -> Self {
         Self {
             point,
+            body_a,
             plane: c.plane,
             force: c.force,
             torque: c.torque,
@@ -150,6 +160,9 @@ struct Captured {
 /// `ChTrackContactManager`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackContactManager {
+    /// Add the stored forces and torques of the sprocket with the sign of body B in
+    /// [Self::sprocket_resistive_torque], as the C++ code does. False by default.
+    pub compiled_quirks: bool,
     flags: u32,
     collect: bool,
     shoe_index: [usize; 2],
@@ -172,6 +185,7 @@ impl TrackContactManager {
     /// of 1e-3, as in Chrono.
     pub fn new() -> Self {
         Self {
+            compiled_quirks: false,
             flags: 0,
             collect: false,
             shoe_index: [0, 0],
@@ -370,8 +384,9 @@ impl TrackContactManager {
         // The points of a contact on `body`: once as body A and once as body B.
         let on = |body: Option<usize>, enabled: bool, skip: Option<usize>| {
             let body = body.filter(|_| enabled);
-            let a = (body == Some(c.body_a) && skip != Some(c.body_b)).then_some(c.point_a);
-            let b = (body == Some(c.body_b) && skip != Some(c.body_a)).then_some(c.point_b);
+            let a = (body == Some(c.body_a) && skip != Some(c.body_b)).then_some((c.point_a, true));
+            let b =
+                (body == Some(c.body_b) && skip != Some(c.body_a)).then_some((c.point_b, false));
             a.into_iter().chain(b)
         };
         let found = [
@@ -413,8 +428,8 @@ impl TrackContactManager {
             ),
         ];
         for (part, points) in found {
-            for point in points {
-                self.lists[part as usize].push(PartContact::new(point, c));
+            for (point, body_a) in points {
+                self.lists[part as usize].push(PartContact::new(point, body_a, c));
             }
         }
     }
@@ -441,19 +456,25 @@ impl TrackContactManager {
         &self.lists[part as usize]
     }
 
-    /// `GetSprocketResistiveTorque`: the sum of the moments about the gear center, in
-    /// world axes and N·m, of the stored forces and torques of the sprocket of `side`
-    /// (0 left, 1 right), with `center` the current gear position in m. The stored
-    /// force is the force that the contact container reports, on body B; the sign is
-    /// not changed when the sprocket is body A. `None` for a side without a sprocket
-    /// or before the first `process` call.
+    /// `GetSprocketResistiveTorque`: the torque of the contacts on the sprocket of
+    /// `side` (0 left, 1 right) about its gear center `center` (m), in world axes and
+    /// N·m: the sum of the moments of the stored forces and of the stored torques.
+    /// The contact container reports both on body B, so they change sign where the
+    /// sprocket is body A; with [Self::compiled_quirks] they keep the sign of body B,
+    /// as in the C++ code. `None` for a side without a sprocket or before the first
+    /// `process` call.
     pub fn sprocket_resistive_torque(&self, side: usize, center: Vec3) -> Option<Vec3> {
         self.parts.as_ref()?.sprocket.get(side).copied().flatten()?;
         let list = &self.lists[1 + side];
         let axes = |plane: &[Vec3; 3], v: Vec3| plane[0] * v.x + plane[1] * v.y + plane[2] * v.z;
         Some(list.iter().fold(Vec3::ZERO, |torque, c| {
-            let force = axes(&c.plane, c.force);
-            torque + (c.point - center).cross(force) + axes(&c.plane, c.torque)
+            let sign = if c.body_a && !self.compiled_quirks {
+                -1.
+            } else {
+                1.
+            };
+            let force = axes(&c.plane, c.force) * sign;
+            torque + (c.point - center).cross(force) + axes(&c.plane, c.torque) * sign
         }))
     }
 

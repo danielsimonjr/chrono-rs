@@ -83,6 +83,8 @@ fn contact_manager_matches_the_real_class() {
         match r[0] as u8 {
             2 => {
                 manager = TrackContactManager::new();
+                // The table holds the sprocket torque of the C++ code.
+                manager.compiled_quirks = true;
                 manager.set_track_shoe_index(0, r[2] as usize).unwrap();
                 manager.set_track_shoe_index(1, r[3] as usize).unwrap();
                 manager.set_contact_collection(r[4] != 0.);
@@ -352,10 +354,15 @@ fn rig_monitors_one_side_without_the_chassis() {
     assert!(!manager.in_contact(flag::WHEELS_RIGHT));
     // The other side has no sprocket.
     assert!(manager.sprocket_resistive_torque(0, Vec3::ZERO).is_none());
-    // Sprocket at the origin: the same force (5, 0, 100) N, with the same sign, at the
-    // point of the sprocket as body A and as body B.
+    // Sprocket at the origin: the force (5, 0, 100) N on body B, on the sprocket as
+    // body B and its opposite on the sprocket as body A.
     let torque = manager.sprocket_resistive_torque(1, Vec3::ZERO).unwrap();
     let force = Vec3::new(5., 0., 100.);
+    let expected = Vec3::new(1., 2., 3.001).cross(force) - Vec3::new(1., 2., 3.).cross(force);
+    assert!((torque - expected).dot(torque - expected) < 1e-20);
+    // The C++ code adds both with the sign of body B.
+    manager.compiled_quirks = true;
+    let torque = manager.sprocket_resistive_torque(1, Vec3::ZERO).unwrap();
     let expected = Vec3::new(1., 2., 3.).cross(force) + Vec3::new(1., 2., 3.001).cross(force);
     assert!((torque - expected).dot(torque - expected) < 1e-20);
     assert_eq!(manager.rows().len(), 1);
@@ -414,3 +421,41 @@ fn parts_must_be_distinct_bodies() {
         .is_none());
     assert_eq!(manager, before);
 }
+
+/// One contact on the sprocket, reported with the sprocket as body B and again with
+/// the bodies swapped (the force and the torque on body B then change sign), gives
+/// the same torque on the sprocket.
+#[test]
+fn sprocket_torque_does_not_depend_on_the_body_order() {
+    let (parts, frames) = rig_parts();
+    let center = Vec3::new(0.5, -0.2, 0.1);
+    let mut b = contact(5, 1);
+    b.torque = Vec3::new(1., -2., 3.);
+    let a = ReportedContact {
+        body_a: 1,
+        body_b: 5,
+        point_a: b.point_b,
+        point_b: b.point_a,
+        force: -b.force,
+        torque: -b.torque,
+        ..b
+    };
+    let torque = |c: ReportedContact, quirks: bool| {
+        let mut manager = TrackContactManager::new();
+        manager.compiled_quirks = quirks;
+        manager.monitor_contacts(flag::SPROCKET_LEFT);
+        manager.process_vehicle(0., &parts, &frames, &[c]).unwrap();
+        manager.sprocket_resistive_torque(0, center).unwrap()
+    };
+    // Moment of the force (100, 5, 0) N in plane axes, (5, 0, 100) N in world axes,
+    // at (1, 2, 3.001) m, plus the torque (1, -2, 3) N·m in plane axes, (-2, 3, 1) N·m
+    // in world axes.
+    let force = Vec3::new(5., 0., 100.);
+    let expected = (Vec3::new(1., 2., 3.001) - center).cross(force) + Vec3::new(-2., 3., 1.);
+    for got in [torque(b, false), torque(a, false), torque(b, true)] {
+        assert!((got - expected).norm() < 1e-12, "{got:?} vs {expected:?}");
+    }
+    let quirk = torque(a, true);
+    assert!((quirk + expected).norm() < 1e-12, "{quirk:?}");
+}
+

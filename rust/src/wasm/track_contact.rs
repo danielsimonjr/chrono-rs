@@ -76,7 +76,9 @@ fn push_collision(out: &mut Vec<f64>, c: &track::Collision) {
 
 /// Run a [track::TrackContactManager] over a series of steps. The numbers are:
 /// the mode (0 vehicle, 1 rig with the left track, 2 rig with the right track),
-/// the left and right monitored shoe indices, 1 to collect rows or 0, the body
+/// 1 for the sprocket torque of the C++ code
+/// ([track::TrackContactManager::compiled_quirks]) or 0, the left and right
+/// monitored shoe indices, 1 to collect rows or 0, the body
 /// count and the frame of each body (position xyz and rotation e0 e1 e2 e3), the
 /// chassis, left and right sprocket gears and left and right idler wheels (-1
 /// for none), the left and right shoe counts and the shoe bodies, and then per
@@ -124,6 +126,7 @@ fn run_contact_manager(input: &[f64]) -> Option<Vec<f64>> {
     let mut r = Reader(input);
     let mode = r.count(2)?;
     let mut manager = track::TrackContactManager::new();
+    manager.compiled_quirks = r.count(1)? == 1;
     for side in 0..2 {
         manager.set_track_shoe_index(side, r.count(1 << 30)?)?;
     }

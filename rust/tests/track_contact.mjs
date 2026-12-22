@@ -41,7 +41,7 @@ for (const c of rows.filter(r => r[0] === 2)) {
             force: q.slice(22, 25), torque: q.slice(25, 28) })) }));
     const expected = rows.filter(r => r[0] === 5 && r[1] === k);
     const result = world.trackContactManager(
-        { shoeIndex: [c[2], c[3]], collect: c[4] === 1, frames, parts }, script);
+        { compiledQuirks: true, shoeIndex: [c[2], c[3]], collect: c[4] === 1, frames, parts }, script);
     assert.equal(result.length, expected.length);
     result.forEach((got, i) => {
         const e = expected[i], what = `case ${k} step ${i}`;
@@ -102,6 +102,26 @@ assert.throws(() => world.trackContactManager({ frames, parts }, [{ time: NaN, c
 assert.throws(() => world.trackContactManager({ frames: frames.slice(0, 3), parts }, [{ time: 0, contacts: [] }]));
 console.log("track contact rejections: ok");
 
+// By default the sprocket torque is the torque on the sprocket: one contact reported with the sprocket as body B,
+// and again as body A with the force on body B reversed, gives the same torque.
+{
+    const plane = [[0, 0, 1], [1, 0, 0], [0, 1, 0]];
+    const onB = { a: 5, b: 1, pointA: [1, 2, 3], pointB: [1, 2, 3.001], plane, distance: -1e-3, force: [100, 5, 0],
+        torque: [1, -2, 3] };
+    const onA = { ...onB, a: 1, b: 5, pointA: onB.pointB, pointB: onB.pointA, force: [-100, -5, 0],
+        torque: [-1, 2, -3] };
+    const setup = quirks => ({ compiledQuirks: quirks, frames: Array.from({ length: 10 }, () => ({
+        position: [0, 0, 0], rotation: [1, 0, 0, 0] })), parts: { chassis: 0, sprocket: [1, 2], idler: [3, 4],
+        shoes: [[5, 6], [7, 8]] } });
+    const torque = (c, quirks) => world.trackContactManager(setup(quirks),
+        [{ add: 2, time: 0, contacts: [c] }])[0].sprocketTorque[0];
+    const [b, a, quirk] = [torque(onB, false), torque(onA, false), torque(onA, true)];
+    b.forEach((v, i) => {
+        assert.ok(Math.abs(a[i] - v) < 1e-12, `${a} vs ${b}`);
+        assert.ok(Math.abs(quirk[i] + v) < 1e-12, `${quirk} vs ${b}`);
+    });
+}
+
 // Hostile sizes through the raw exports: a count that the input cannot hold must not reserve memory, and parts must
 // name distinct bodies, so that one contact is stored at most twice.
 {
@@ -115,7 +135,7 @@ console.log("track contact rejections: ok");
     };
     const MiB = 2 ** 20;
     const frame = [0, 0, 0, 1, 0, 0, 0];
-    let r = raw("track_contact_manager", [0, 0, 0, 0, 1, ...frame, 0, -1, -1, -1, -1, 0, 0, 0, 0, 2 ** 20]);
+    let r = raw("track_contact_manager", [0, 0, 0, 0, 0, 1, ...frame, 0, -1, -1, -1, -1, 0, 0, 0, 0, 2 ** 20]);
     assert.ok(r.n === 0 && r.grown < 8 * MiB, `contact count: ${r.n} numbers, ${r.grown / MiB} MiB`);
     r = raw("track_collision_manager", [1, 0, 0, 2 ** 20]);
     assert.ok(r.n === 0 && r.grown < 8 * MiB, `body count: ${r.n} numbers, ${r.grown / MiB} MiB`);
@@ -125,7 +145,7 @@ console.log("track contact rejections: ok");
     assert.ok(r.n === 0 && r.grown < 8 * MiB, `kept count: ${r.n} numbers, ${r.grown / MiB} MiB`);
     // One body for every part.
     const contact = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, -1e-3, 1, 0, 0, 0, 0, 0];
-    r = raw("track_contact_manager", [0, 0, 0, 1, 1, ...frame, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0xFFFF, 0, 1, ...contact]);
+    r = raw("track_contact_manager", [0, 0, 0, 0, 1, 1, ...frame, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0xFFFF, 0, 1, ...contact]);
     assert.equal(r.n, 0, "parts that share a body");
     console.log("track contact hostile sizes: ok");
 }

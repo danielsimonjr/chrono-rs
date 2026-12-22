@@ -2062,7 +2062,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
         },
         // Run a ChTrackContactManager over steps of reported contacts. setup holds mode
-        // ("vehicle", "rigLeft" or "rigRight"), shoeIndex [left, right], collect, frames (one
+        // ("vehicle", "rigLeft" or "rigRight"), compiledQuirks (the sprocket torque of the C++
+        // code, which adds the forces on body B where the sprocket is body A), shoeIndex
+        // [left, right], collect, frames (one
         // { position, rotation [e0, e1, e2, e3] } per body) and parts { chassis, sprocket [l, r],
         // idler [l, r], shoes [[...], [...]] } with null for a missing part. Each step is
         // { add, time, contacts } with contacts { a, b, pointA, pointB, plane [X, Y, Z axes],
@@ -2070,9 +2072,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // flags, inContact for NONE, the 11 part flags and ALL, the sprocket resistive torque of
         // each side (null without a sprocket), the 7 list counts and the row written, or null.
         trackContactManager(setup, steps) {
-            const { mode = "vehicle", shoeIndex = [0, 0], collect = false, frames, parts } = setup;
+            const { mode = "vehicle", compiledQuirks = false, shoeIndex = [0, 0], collect = false, frames,
+                parts } = setup;
             const id = v => v ?? -1;
-            const head = [["vehicle", "rigLeft", "rigRight"].indexOf(mode), ...shoeIndex, collect ? 1 : 0,
+            const head = [["vehicle", "rigLeft", "rigRight"].indexOf(mode), compiledQuirks ? 1 : 0, ...shoeIndex,
+                collect ? 1 : 0,
                 frames.length, ...frames.flatMap(f => [...f.position, ...f.rotation]), parts.chassis,
                 ...parts.sprocket.map(id), ...parts.idler.map(id), parts.shoes[0].length, parts.shoes[1].length,
                 ...parts.shoes[0], ...parts.shoes[1]];
