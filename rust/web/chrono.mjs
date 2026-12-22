@@ -5991,7 +5991,7 @@ export async function solveSparse(source, { entries, rhs, initial, method = "gmr
     check(solver >= 0 && Number.isFinite(tolerance) && tolerance > 0 && typeof precondition === "boolean");
     check(Number.isInteger(maxIterations) && maxIterations > 0 && maxIterations <= 100000);
     check(Number.isInteger(restart) && restart >= 0 && restart <= 256);
-    if (solver === 0) check(restart > 0 && n * Math.min(restart, n, maxIterations) <= 4000000);
+    if (solver === 0) check(restart > 0 && n * (Math.min(restart, n, maxIterations) + 1) <= 4194304);
 
     const wasm = await instantiate(source);
     const nnz = writeSparse(wasm, n, n, entries, rhs, ...(guess ? [initial] : []));
@@ -12936,7 +12936,8 @@ function descriptorApi(wasm, options, rigid) {
         },
         // ChSolverGMRES, ChSolverBiCGSTAB or ChSolverMINRES (ChIterativeSolverLS):
         // solve with the Eigen iteration and scatter [q; -lambda]. Undefined
-        // maxIterations and tolerance keep the Chrono defaults.
+        // maxIterations and tolerance keep the Chrono defaults. error is the
+        // Eigen estimate, residual the same measure on the returned iterate.
         solveIterativeLS(options = {}) {
             check(record(options));
             const { method = "gmres", maxIterations, tolerance, precondition = true, warmStart = false,
@@ -12950,9 +12951,9 @@ function descriptorApi(wasm, options, rigid) {
             const flags = Number(precondition) | Number(warmStart) << 1 | Number(compiledQuirks) << 2;
             const n = wasm.descriptor_iterative_ls(kind, maxIterations ?? 0, tolerance ?? -1, flags, restart);
             check(n > 0);
-            const [iterations, error, converged] = geometryResult(wasm, n).subarray(1);
+            const [iterations, error, converged, residual] = geometryResult(wasm, n).subarray(1);
             revision++;
-            return { iterations, error, converged: Boolean(converged) };
+            return { iterations, error, converged: Boolean(converged), residual };
         },
         assemble(scale = 1) {
             check(Number.isFinite(scale));

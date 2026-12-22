@@ -6,9 +6,7 @@
 //! [CsrMatrix::solve_minres] for symmetric indefinite systems such as constrained dynamics.
 //! [CsrMatrix::solve_krylov] also accepts nonsymmetric matrices.
 
-mod bicgstab;
 mod complex;
-mod gmres;
 mod iterative_ls;
 mod krylov;
 mod lu;

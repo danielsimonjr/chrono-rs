@@ -292,7 +292,8 @@ pub extern "C" fn descriptor_vector(kind: u32, scale: f64, index: usize, split: 
 /// ChIterativeSolverLS::Setup and Solve on the stored descriptor: method 0
 /// GMRES, 1 BiCGSTAB, 2 MINRES. A zero `max_iterations` and a tolerance of
 /// -1 keep the Chrono defaults. Flags: 1 preconditioner, 2 warm start,
-/// 4 compiled quirks. Writes [iterations, error, converged]; 0 on rejection.
+/// 4 compiled quirks. Writes [iterations, error, converged, residual]; 0 on
+/// rejection.
 #[no_mangle]
 pub extern "C" fn descriptor_iterative_ls(
     method: u32,
@@ -327,10 +328,11 @@ pub extern "C" fn descriptor_iterative_ls(
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend([
-            3.,
+            4.,
             report.iterations as f64,
             report.error,
             f64::from(u8::from(report.converged)),
+            report.residual,
         ]);
         data.len()
     })

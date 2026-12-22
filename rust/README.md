@@ -415,14 +415,18 @@ alone.
 on a `SystemDescriptor`. They follow the Eigen 3.4 iterations that Chrono
 wraps and scatter the unknowns `[q; -lambda]`. Unset `maxIterations` and
 `tolerance` keep the Chrono defaults: twice the dimension and the machine
-epsilon. `solver_krylov.rs` replays 504 C++ solves. 377 agree within
-4.3e-12. Each of the other 40 finite rows stays within 24 times the change
-that a 4-ulp perturbation of its right-hand side causes. On singular
-systems the replay diverges as C++ does. By default the report gives the
-true residual of the returned iterate, and a non-finite iterate is
-rejected. A singular loop then reports no convergence where C++ GMRES
-reports error 0, and MINRES with compliant rows is rejected where C++
-returns NaN. Set `compiledQuirks` to receive the Eigen estimates.
+epsilon. `solver_krylov.rs` replays 504 C++ solves. The table also
+records how far C++ moves when the right-hand side moves by 4 units in
+the last place. The 375 rows where C++ moves at most 1e-12 agree within
+5.9e-13, with the same error, result and iteration count. The 42 other
+finite rows stay within 26 times that C++ change. On singular systems
+the replay diverges as C++ does. The report keeps the Eigen estimate as
+`error` and adds `residual`, measured on the returned iterate. After 500
+iterations on a loop with a redundant joint, C++ GMRES reports error 0
+and success with a residual of 1.2e14, and MINRES reports 6.2e-6 with a
+residual of 1.9e12. A non-finite iterate is rejected unless
+`compiledQuirks` is set: C++ returns NaN for MINRES on compliant rows,
+whose preconditioner is negative.
 
 ### Exchanging ADMM solver settings
 

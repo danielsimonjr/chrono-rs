@@ -1,5 +1,7 @@
-//! General sparse iterative solvers corresponding to ChIterativeSolverLS.cpp.
-use super::{bicgstab, gmres, norm, CsrMatrix, LinearError};
+//! General sparse Krylov solves with a guaranteed true residual. The
+//! iterations are those of ChIterativeSolverLS ([super::IterativeLsOptions]);
+//! this wrapper scales the right-hand side and checks ||b - A x|| / ||b||.
+use super::{norm, CsrMatrix, IterativeLsMethod, IterativeLsOptions, LinearError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KrylovMethod {
@@ -90,39 +92,47 @@ impl CsrMatrix {
                 relative_residual: error,
             });
         }
+        // Iterate on (c A) z = b with c = 1 / max |a_ij|, so that norms of
+        // extreme operators neither overflow nor underflow: x = scale c z.
+        let largest = self.values.iter().fold(0_f64, |m, v| m.max(v.abs()));
+        let c = if largest > 0. { largest.recip() } else { 1. };
+        let factor = scale * c;
         for value in &mut x {
-            *value /= scale;
+            *value /= factor;
             if !value.is_finite() {
                 return Err(LinearError::NumericalBreakdown);
             }
         }
         // As in Chrono, leave small or missing diagonal entries unscaled.
-        let mut inv_diag = vec![1.; n];
-        if precondition {
-            for (i, value) in inv_diag.iter_mut().enumerate() {
-                let d = self.entry(i, i);
-                if d.abs() > 1e-9 {
-                    *value = d.recip();
-                }
+        let diagonal: Vec<_> = (0..n).map(|i| c * self.entry(i, i)).collect();
+        let inv_diag = super::inverse_diagonal(&diagonal, precondition);
+        let (method, restart) = match method {
+            // Eigen stops at the budget before a longer cycle would restart.
+            KrylovMethod::Gmres { restart } => {
+                (IterativeLsMethod::Gmres, restart.min(n).min(max_iterations))
             }
-        }
-        let target = tolerance * b_norm;
-        let (mut x, iterations) = match method {
-            KrylovMethod::Gmres { restart } => gmres::solve(
-                self,
-                &b,
-                x,
-                &inv_diag,
-                target,
-                max_iterations,
-                restart.min(n).min(max_iterations),
-            )?,
-            KrylovMethod::Bicgstab => {
-                bicgstab::solve(self, &b, x, &inv_diag, target, max_iterations)?
-            }
+            KrylovMethod::Bicgstab => (IterativeLsMethod::Bicgstab, 30),
         };
+        let solver = IterativeLsOptions {
+            method,
+            max_iterations: Some(max_iterations),
+            tolerance: Some(tolerance),
+            precondition,
+            warm_start: true,
+            restart,
+            compiled_quirks: false,
+        };
+        let mut apply = |x: &[f64], y: &mut [f64]| -> Result<(), LinearError> {
+            self.multiply(x, y);
+            for value in y.iter_mut() {
+                *value *= c;
+            }
+            Ok(())
+        };
+        let (mut x, report) = solver.solve_operator(&mut apply, &b, &inv_diag, Some(&x))?;
+        let iterations = report.iterations;
         for value in &mut x {
-            *value *= scale;
+            *value *= factor;
             if !value.is_finite() {
                 return Err(LinearError::NumericalBreakdown);
             }

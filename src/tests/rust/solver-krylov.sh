@@ -11,8 +11,11 @@ set -euo pipefail
 # Output, one solve per line: problem, method (0 GMRES, 1 BiCGSTAB,
 # 2 MINRES), maximum iterations (-1 is the Chrono default), tolerance
 # (-1 is the default), preconditioner, warm start, dimension, iterations,
-# error, Solve result, then the unknowns [q; -lambda] after the solve.
-# A solve that ends in NaN is written as error -1 with zero unknowns.
+# error, Solve result, the sensitivity (largest change of the unknowns
+# when entry k of the right-hand side [f; -b] moves by 4 (k mod 3 - 1)
+# units in the last place), then the unknowns [q; -lambda] after the solve.
+# A solve that ends in NaN is written as error and sensitivity -1 with
+# zero unknowns; sensitivity -2 marks a perturbed solve that ends in NaN.
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
 out=$(realpath "$2")
@@ -24,7 +27,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cmath>
+#include <algorithm>
 #include <iomanip>
+#include <limits>
 #include <stdexcept>
 #include <iostream>
 #include <memory>
@@ -217,9 +222,24 @@ void build(Problem& p, int id) {
     }
 }
 
-void run(int id, int method, int iterations, double tolerance, bool precond, bool warm) {
-    Problem p;
-    build(p, id);
+// Solve problem `id` and return the unknowns. With `perturb`, entry k of
+// the right-hand side [f; -b] moves by 4 (k mod 3 - 1) units in the last place.
+ChVectorDynamic<> solve(int id, int method, int iterations, double tolerance, bool precond, bool warm, bool perturb,
+                        ChIterativeSolverLS*& out, std::unique_ptr<ChIterativeSolverLS>& keep) {
+    auto p = std::make_unique<Problem>();
+    build(*p, id);
+    if (perturb) {
+        const double eps = std::numeric_limits<double>::epsilon();
+        int k = 0;
+        auto factor = [&]() { return 1 + 4 * eps * ((k++ % 3) - 1); };
+        for (auto& v : p->vars)
+            if (v->IsActive())
+                for (unsigned i = 0; i < v->GetDOF(); ++i)
+                    v->Force()(i) *= factor();
+        for (auto& r : p->rows)
+            if (r->IsActive())
+                r->SetRightHandSide(r->GetRightHandSide() * factor());
+    }
     std::unique_ptr<ChIterativeSolverLS> s;
     if (method == 0) s = std::make_unique<ChSolverGMRES>();
     else if (method == 1) s = std::make_unique<ChSolverBiCGSTAB>();
@@ -228,17 +248,39 @@ void run(int id, int method, int iterations, double tolerance, bool precond, boo
     if (tolerance > 0) s->SetTolerance(tolerance);
     s->EnableDiagonalPreconditioner(precond);
     s->EnableWarmStart(warm);
-    s->Setup(p.d, true);
-    double result = s->Solve(p.d);
+    s->Setup(p->d, true);
+    s->Solve(p->d);
     ChVectorDynamic<> x;
-    p.d.FromUnknownsToVector(x);
+    p->d.FromUnknownsToVector(x);
+    out = s.get();
+    keep = std::move(s);
+    return x;
+}
+
+void run(int id, int method, int iterations, double tolerance, bool precond, bool warm) {
+    ChIterativeSolverLS* s = nullptr;
+    std::unique_ptr<ChIterativeSolverLS> keep, keep2;
+    ChIterativeSolverLS* s2 = nullptr;
+    // Solve result: Eigen Success, the error at most the tolerance.
+    auto x = solve(id, method, iterations, tolerance, precond, warm, false, s, keep);
+    double tol = tolerance > 0 ? tolerance : std::numeric_limits<double>::epsilon();
+    bool result = s->GetError() <= tol;
+    auto y = solve(id, method, iterations, tolerance, precond, warm, true, s2, keep2);
     // A non-finite solve is written as error -1 with zero unknowns.
     bool finite = std::isfinite(s->GetError());
-    for (int i = 0; i < x.size(); ++i)
+    // -2: the perturbed solve breaks down while this one does not.
+    double sensitivity = 0;
+    for (int i = 0; i < x.size(); ++i) {
         if (std::isfinite(x(i)) != finite)
             throw std::runtime_error("mixed finite and non-finite unknowns");
+        if (finite && !std::isfinite(y(i)))
+            sensitivity = -2;
+        else if (finite && sensitivity >= 0)
+            sensitivity = std::max(sensitivity, std::abs(x(i) - y(i)));
+    }
     std::cout << id << ',' << method << ',' << iterations << ',' << tolerance << ',' << precond << ',' << warm << ','
-              << x.size() << ',' << s->GetIterations() << ',' << (finite ? s->GetError() : -1.) << ',' << result;
+              << x.size() << ',' << s->GetIterations() << ',' << (finite ? s->GetError() : -1.) << ',' << result
+              << ',' << (finite ? sensitivity : -1.);
     for (int i = 0; i < x.size(); ++i)
         std::cout << ',' << (finite ? x(i) : 0.);
     std::cout << '\n';

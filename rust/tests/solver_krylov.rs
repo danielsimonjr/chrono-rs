@@ -5,7 +5,7 @@
 //! restart BiCGSTAB after its residual becomes orthogonal to r0.
 use chrono_rs::{
     descriptor::{DescriptorRow, KrmBlock, SystemDescriptor},
-    linear::{inverse_diagonal, IterativeLsMethod, IterativeLsOptions, LinearError},
+    linear::{IterativeLsMethod, IterativeLsOptions, LinearError},
     variables::Variables,
 };
 
@@ -235,33 +235,6 @@ fn replay(row: &[f64]) -> (usize, f64, bool, Vec<f64>) {
     )
 }
 
-/// Largest change of the unknowns when the right-hand side moves by a few
-/// units in the last place: the rounding sensitivity of this row.
-fn sensitivity(row: &[f64], x: &[f64]) -> f64 {
-    let o = options(row);
-    let d = problem(row[0] as usize);
-    let inv = inverse_diagonal(&d.diagonal().unwrap(), o.precondition);
-    let rhs: Vec<_> = d
-        .rhs(1.)
-        .unwrap()
-        .iter()
-        .enumerate()
-        .map(|(i, v)| v * (1. + 4. * f64::EPSILON * ((i % 3) as f64 - 1.)))
-        .collect();
-    let guess = o.warm_start.then(|| d.unknowns());
-    let mut apply = |x: &[f64], y: &mut [f64]| -> Result<(), LinearError> {
-        y.copy_from_slice(&d.product(x)?);
-        Ok(())
-    };
-    let (y, _) = o
-        .solve_operator(&mut apply, &rhs, &inv, guess.as_deref())
-        .unwrap();
-    x.iter()
-        .zip(&y)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0., f64::max)
-}
-
 fn table() -> Vec<Vec<f64>> {
     include_str!("solver-krylov.csv")
         .lines()
@@ -272,28 +245,30 @@ fn table() -> Vec<Vec<f64>> {
 #[test]
 fn iterates_match_chrono() {
     // Eigen sums dot products in SIMD lanes and blocks its triangular solve;
-    // the port sums in index order, so iterates differ by rounding. Each row
-    // measures its own rounding sensitivity s: the change of the unknowns
-    // when the right-hand side moves by 4 units in the last place. Rows with
-    // s <= 1e-12 must match within 1e-11 with the same iteration count and
-    // result. The others (the singular loop, the slow stack and BiCGSTAB in
-    // mid-iteration) must match within 100 s; measured at most 24 s. Where
-    // C++ drives unknowns of the singular loop beyond 1e6, the replay must
-    // also exceed 1e6 in each of them: rounding alone sets those values.
+    // the port sums in index order, so iterates differ by rounding. The
+    // generator measures how far C++ moves when the right-hand side moves by
+    // 4 units in the last place (column 10). Where C++ moves at most 1e-12,
+    // the replay must match within 1e-11 with the same result, the same
+    // error within 1e-12 + 1e-9 e, and the same count wherever the error is
+    // above 1e-9 or the right-hand side is zero (problem 4). Elsewhere (the
+    // singular loop, the slow stack and BiCGSTAB in mid-iteration) it must
+    // stay within 100 times that C++ change. Where C++ drives unknowns of the
+    // singular loop beyond 1e6, the replay must also exceed 1e6 in each.
     const X_TOL: f64 = 1e-11;
     const SENSITIVE: f64 = 1e-12;
     const FACTOR: f64 = 100.;
     let rows = table();
     assert_eq!(rows.len(), 504);
-    let (mut exact, mut loose, mut diverged, mut nan, mut worst) = (0, 0, 0, 0, 0_f64);
+    let (mut exact, mut loose, mut diverged, mut nan) = (0, 0, 0, 0);
+    let (mut worst, mut ratio) = (0_f64, 0_f64);
     for row in &rows {
         let n = row[6] as usize;
         let (iterations, error, converged, x) = replay(row);
         let label = format!("{:?}", &row[..6]);
-        let (cpp_error, cpp_x) = (row[8], &row[10..]);
+        let (cpp_error, s, cpp_x) = (row[8], row[10], &row[11..]);
         assert_eq!(cpp_x.len(), n, "{label}");
         if cpp_error < 0. {
-            // MINRES with a negative preconditioner and the BiCGSTAB restart
+            // MINRES with a negative preconditioner and BiCGSTAB breakdowns
             // give NaN in C++; Rust keeps the descriptor. See
             // minres_negative_preconditioner and bicgstab_restart.
             assert!(!error.is_finite() && !converged, "{label}");
@@ -306,7 +281,6 @@ fn iterates_match_chrono() {
             .zip(cpp_x)
             .map(|(a, b)| (a - b).abs())
             .fold(0., f64::max);
-        let s = sensitivity(row, &x);
         if s <= SENSITIVE {
             exact += 1;
             worst = worst.max(dx);
@@ -315,12 +289,13 @@ fn iterates_match_chrono() {
                 (error - cpp_error).abs() <= 1e-12 + 1e-9 * cpp_error,
                 "{label} {error} {cpp_error}"
             );
-            if cpp_error > 1e-9 {
+            assert_eq!(converged, row[9] != 0., "{label}");
+            if cpp_error > 1e-9 || row[0] == 4. {
                 assert_eq!(iterations, row[7] as usize, "{label}");
-                assert_eq!(converged, row[9] != 0., "{label}");
             }
         } else if cpp_x.iter().all(|b| b.abs() <= 1e6) {
             loose += 1;
+            ratio = ratio.max(dx / s);
             assert!(dx <= FACTOR * s, "{label} dx {dx:e} sensitivity {s:e}");
         } else {
             diverged += 1;
@@ -329,7 +304,7 @@ fn iterates_match_chrono() {
             }
         }
     }
-    println!("{exact} rows within {worst:e}, {loose} rounding-limited rows, {diverged} diverged rows, {nan} NaN rows");
+    println!("{exact} rows within {worst:e}, {loose} rows within {ratio:.1} times the C++ sensitivity, {diverged} diverged rows, {nan} NaN rows");
     assert_eq!(exact + loose + diverged + nan, 504);
 }
 
@@ -434,31 +409,24 @@ fn rejected_options_keep_the_descriptor() {
 fn singular_loop_reports_the_true_residual() {
     // The redundant loop makes the matrix singular. At 500 iterations C++
     // GMRES reports error 0 and success with unknowns near 1e29, and MINRES
-    // reports 6.2e-6 for a true relative residual of 1.9e12. By default the
-    // port reports the true residual; compiled quirks give the estimates.
+    // reports 6.2e-6 for a true relative residual of 1.9e12. The report keeps
+    // these values and adds the residual of the returned iterate.
     for (method, estimate) in [
         (IterativeLsMethod::Gmres, 0.),
         (IterativeLsMethod::Minres, 1e-5),
     ] {
-        let options = IterativeLsOptions {
+        let mut d = problem(0);
+        let r = IterativeLsOptions {
             method,
             max_iterations: Some(500),
             ..Default::default()
-        };
-        let mut d = problem(0);
-        let r = options.solve_descriptor(&mut d).unwrap();
-        assert!(!r.converged && r.error > 1e9, "{method:?} {r:?}");
-        let mut d = problem(0);
-        let q = IterativeLsOptions {
-            compiled_quirks: true,
-            ..options
         }
         .solve_descriptor(&mut d)
         .unwrap();
-        assert!(q.error <= estimate, "{method:?} {q:?}");
-        assert_eq!(q.converged, method == IterativeLsMethod::Gmres);
+        assert!(r.error <= estimate && r.residual > 1e9, "{method:?} {r:?}");
+        assert_eq!(r.converged, method == IterativeLsMethod::Gmres);
     }
-    // On the regular KRM problem both reports agree on convergence.
+    // On the regular KRM problem the residual follows the estimate.
     for method in METHODS {
         let mut d = problem(2);
         let r = IterativeLsOptions {
@@ -468,9 +436,7 @@ fn singular_loop_reports_the_true_residual() {
         }
         .solve_descriptor(&mut d)
         .unwrap();
-        // MINRES stops on its estimate; the true residual is slightly larger.
-        assert!(r.error <= 2e-10, "{method:?} {r:?}");
-        assert_eq!(r.converged, r.error <= 1e-10);
+        assert!(r.converged && r.residual <= 2e-10, "{method:?} {r:?}");
     }
 }
 

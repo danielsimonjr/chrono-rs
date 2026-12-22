@@ -11,11 +11,9 @@ const rows = (await readFile(process.argv[3] ?? new URL("solver-krylov.csv", imp
 assert.equal(rows.length, 504);
 
 const wave = (i, seed) => ((7 * i + 3 * seed) % 11) / 8 - 5 / 8;
-const EPS = 2.220446049250313e-16;
 
-// Build problem `id`. With `perturb`, the right-hand side entry k moves by
-// 4 (k mod 3 - 1) units in the last place, as in the native sensitivity.
-async function problem(id, perturb = false) {
+// Build problem `id` as solver-krylov.sh does.
+async function problem(id) {
     const variables = [], constraints = [], blocks = [];
     const add = async (dof, mass, seed, diagonal) => {
         const v = await createVariables(module, { dof, diagonal });
@@ -98,15 +96,6 @@ async function problem(id, perturb = false) {
         v.setMass(id === 6 ? [-2, -2, -2, -2, 1, -2, -2, 2, 2] : [-2, -2, -2, 0, -1, 0, 0, 2, -1]);
         v.setForce(id === 6 ? [0, 0, -1] : [1, -1, 1]);
     }
-    if (perturb) {
-        const factor = k => 1 + 4 * EPS * ((k % 3) - 1);
-        let k = 0;
-        for (const v of variables) {
-            if (v.disabled()) continue;
-            v.setForce(Array.from(v.force(), f => f * factor(k++)));
-        }
-        for (const r of constraints) r.bias *= factor(k++);
-    }
     return createDescriptor(module, { variables, blocks, constraints });
 }
 
@@ -117,14 +106,15 @@ const options = row => ({
     precondition: row[4] !== 0, warmStart: row[5] !== 0, compiledQuirks: true,
 });
 
-// The declared tolerances of solver_krylov.rs.
+// The declared tolerances of solver_krylov.rs: column 10 is the change of
+// the C++ unknowns when the right-hand side moves by 4 units in the last place.
 const X_TOL = 1e-11, SENSITIVE = 1e-12, FACTOR = 100;
 let exact = 0, loose = 0, diverged = 0, nan = 0, worst = 0;
 for (const row of rows) {
     const label = row.slice(0, 6).join(",");
     const d = await problem(row[0]);
     const report = d.solveIterativeLS(options(row));
-    const x = d.unknowns(), cpp = row.slice(10);
+    const x = d.unknowns(), s = row[10], cpp = row.slice(11);
     assert.equal(x.length, row[6], label);
     if (row[8] < 0) {
         assert.ok(!Number.isFinite(report.error) && !report.converged, label);
@@ -133,19 +123,13 @@ for (const row of rows) {
         continue;
     }
     const dx = Math.max(...Array.from(x, (v, i) => Math.abs(v - cpp[i])));
-    const p = await problem(row[0], true);
-    p.solveIterativeLS(options(row));
-    const y = p.unknowns();
-    const s = Math.max(...Array.from(x, (v, i) => Math.abs(v - y[i])));
     if (s <= SENSITIVE) {
         exact++;
         worst = Math.max(worst, dx);
         assert.ok(dx <= X_TOL, `${label} dx ${dx}`);
         assert.ok(Math.abs(report.error - row[8]) <= 1e-12 + 1e-9 * row[8], label);
-        if (row[8] > 1e-9) {
-            assert.equal(report.iterations, row[7], label);
-            assert.equal(report.converged, row[9] !== 0, label);
-        }
+        assert.equal(report.converged, row[9] !== 0, label);
+        if (row[8] > 1e-9 || row[0] === 4) assert.equal(report.iterations, row[7], label);
     } else if (cpp.every(v => Math.abs(v) <= 1e6)) {
         loose++;
         assert.ok(dx <= FACTOR * s, `${label} dx ${dx} sensitivity ${s}`);
@@ -157,11 +141,12 @@ for (const row of rows) {
 assert.equal(exact + loose + diverged + nan, 504);
 console.log(`${exact} rows within ${worst}, ${loose} rounding-limited, ${diverged} diverged, ${nan} NaN`);
 
-// Defaults: the true residual, rejection of non-finite iterates, and limits.
+// Defaults: the residual beside the C++ estimate, rejection of non-finite
+// iterates, and limits.
 {
     const d = await problem(0);
     const r = d.solveIterativeLS({ maxIterations: 500 });
-    assert.ok(!r.converged && r.error > 1e9);
+    assert.ok(r.converged && r.error === 0 && r.residual > 1e9);
     const m = await problem(3);
     const before = m.unknowns();
     assert.throws(() => m.solveIterativeLS({ method: "minres" }));

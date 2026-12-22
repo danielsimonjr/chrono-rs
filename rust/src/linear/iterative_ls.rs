@@ -46,15 +46,12 @@ pub struct IterativeLsOptions {
     pub warm_start: bool,
     /// Eigen::GMRES restart length. Chrono keeps Eigen's default of 30.
     pub restart: usize,
-    /// Reproduce the compiled results where Eigen leaves its documented
-    /// domain. By default the report gives the true residual of the returned
-    /// iterate, and a non-finite iterate is rejected with nothing changed.
-    /// With this flag the report gives Eigen's recurrence estimate, which on
-    /// a singular system (redundant constraints) can claim convergence far
-    /// from it, and a non-finite iterate (a MINRES preconditioner with the
-    /// negative entries of compliant rows, or a BiCGSTAB breakdown) gives a
-    /// non-finite error with `converged == false`; the descriptor still
-    /// keeps its state in that case.
+    /// Return the non-finite result of C++ instead of rejecting it. Eigen's
+    /// MINRES needs a positive definite preconditioner, but the diagonal of
+    /// compliant rows is negative, and BiCGSTAB divides by zero when r0 is
+    /// orthogonal to A p. C++ then returns NaN. By default such a solve is
+    /// rejected; with this flag the report carries the NaN error and
+    /// `converged == false`. The descriptor keeps its state in both cases.
     pub compiled_quirks: bool,
 }
 
@@ -76,9 +73,16 @@ impl Default for IterativeLsOptions {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IterativeLsReport {
     pub iterations: usize,
+    /// Eigen's recurrence estimate, as GetError returns it.
     pub error: f64,
     /// Eigen reports Success: the error is at most the tolerance.
     pub converged: bool,
+    /// The same quantity measured on the returned iterate: the
+    /// preconditioned residual relative to the initial one for GMRES and
+    /// ||b - A x|| / ||b|| for BiCGSTAB and MINRES. On a singular system
+    /// (redundant constraints) it can be far above `error`: C++ GMRES then
+    /// reports error 0 and success. NaN for a non-finite iterate.
+    pub residual: f64,
 }
 
 /// Matrix-vector product `y = A x`.
@@ -166,8 +170,10 @@ impl IterativeLsOptions {
         if !finite && !self.compiled_quirks {
             return Err(NumericalBreakdown);
         }
-        let error = if self.compiled_quirks || rhs.iter().all(|&b| b == 0.) {
-            error
+        let residual = if !finite {
+            f64::NAN
+        } else if rhs.iter().all(|&b| b == 0.) {
+            0.
         } else {
             problem.true_error(self.method, &x, guess)?
         };
@@ -177,6 +183,7 @@ impl IterativeLsOptions {
                 iterations,
                 error,
                 converged: error <= tolerance,
+                residual,
             },
         ))
     }
@@ -303,11 +310,7 @@ impl Problem<'_, '_> {
         Ok(())
     }
 
-    /// The error that GetError documents, from the returned iterate: the
-    /// preconditioned residual relative to the initial one for GMRES and
-    /// ||b - A x|| / ||b|| for BiCGSTAB and MINRES. Eigen reports recurrence
-    /// estimates instead, which a singular system can drive far below the
-    /// true value (see [IterativeLsOptions::compiled_quirks]).
+    /// [IterativeLsReport::residual] of the returned iterate.
     fn true_error(
         &mut self,
         method: IterativeLsMethod,
