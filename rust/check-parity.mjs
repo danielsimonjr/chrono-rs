@@ -131,7 +131,7 @@ function checkMap(prefix, directory, sources) {
         const [, cpp, rust, entry, ref] = line.split("|").map(value => value.trim());
         const mappedSources = [];
         for (const link of cpp.split(" · ")) {
-            const path = /\(\.\.\/(src\/(?:chrono|chrono_models\/robot\/industrial)\/[\w/]+\.(?:cpp|h))\)/.exec(link)?.[1];
+            const path = /\(\.\.\/(src\/(?:chrono|chrono_models\/robot(?:\/industrial)?)\/[\w/]+\.(?:cpp|h))\)/.exec(link)?.[1];
             assert.ok(path?.startsWith(directory) && (!full || existsSync(file(path))), `Invalid C++ source in ${line}`);
             cppFiles.add(path);
             mappedSources.push(path);
@@ -159,7 +159,7 @@ function checkMap(prefix, directory, sources) {
 }
 
 const { cppFiles, samples } = checkMap("core", "src/chrono/", sources);
-const robots = checkMap("robot", "src/chrono_models/robot/industrial/",
+const robots = checkMap("robot", "src/chrono_models/robot/",
     section("## Industrial robot comparisons", "## Mesh-pair reference check"));
 
 // A mapped source has a paired regression for at least one operation.
@@ -322,6 +322,22 @@ for (const path of [
     "src/chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblySinglePin.h",
     "src/chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeSinglePin.h",
     "src/chrono_vehicle/tracked_vehicle/sprocket/ChSprocketSinglePin.h",
+    "src/chrono_vehicle/tracked_vehicle/sprocket/ChSprocketDoublePin.h",
+    "src/chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeDoublePin.h",
+    "src/chrono_vehicle/tracked_vehicle/suspension/ChRotationalDamperSuspension.h",
+    "src/chrono_vehicle/tracked_vehicle/suspension/ChTranslationalDamperSuspension.h",
+    "src/chrono_vehicle/tracked_vehicle/suspension/RotationalDamperSuspension.h",
+    "src/chrono_vehicle/tracked_vehicle/suspension/TranslationalDamperSuspension.h",
+    "src/chrono_vehicle/tracked_vehicle/idler/ChDistanceIdler.h",
+    "src/chrono_vehicle/tracked_vehicle/idler/ChTranslationalIdler.h",
+    "src/chrono_vehicle/tracked_vehicle/idler/DistanceIdler.h",
+    "src/chrono_vehicle/tracked_vehicle/idler/TranslationalIdler.h",
+    "src/chrono_vehicle/tracked_vehicle/ChTrackWheel.h",
+    "src/chrono_vehicle/tracked_vehicle/track_wheel/ChDoubleTrackWheel.h",
+    "src/chrono_vehicle/tracked_vehicle/track_wheel/ChSingleTrackWheel.h",
+    "src/chrono_vehicle/tracked_vehicle/track_wheel/DoubleTrackWheel.h",
+    "src/chrono_vehicle/tracked_vehicle/track_wheel/SingleTrackWheel.h",
+    "src/chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblyDoublePin.h",
     "src/chrono_vehicle/tracked_vehicle/ChDrivelineTV.h",
     "src/chrono_vehicle/tracked_vehicle/driveline/ChSimpleTrackDriveline.h",
     "src/chrono_vehicle/tracked_vehicle/brake/ChTrackBrakeSimple.h",
@@ -346,6 +362,10 @@ for (const path of [
     "src/chrono/fea/ChHexahedronFace.h",
     "src/chrono/fea/ChElementSpring.h",
     "src/chrono/fea/ChMaterialHexaANCF.h",
+    "src/chrono/fea/ChMaterialShellReissner.h",
+    "src/chrono/fea/ChElementShellReissner4.h",
+    "src/chrono/fea/ChMaterialShellANCF.h",
+    "src/chrono/fea/ChElementShellANCF_3423.h",
     "src/chrono/fea/ChBeamSectionTaperedTimoshenko.h",
     "src/chrono/assets/ChGlyphs.h",
     "src/chrono/serialization/ChArchiveXML.h",
@@ -353,6 +373,10 @@ for (const path of [
     "src/chrono/input_output/ChWriterCSV.h",
     "src/chrono/input_output/ChUtilsInputOutput.h",
     "src/chrono_postprocess/ChGnuPlot.h",
+    "src/chrono_models/robot/ChRobotActuation.h",
+    "src/chrono_models/robot/turtlebot/Turtlebot.h",
+    "src/chrono_models/robot/copters/Copter.h",
+    "src/chrono_models/robot/copters/Little_Hexy.h",
     "src/chrono/assets/ChVisualShapeTriangleMesh.h",
     "src/chrono_irrlicht/ChIrrNodeShape.h",
     "src/chrono_vehicle/ChPowertrainAssembly.h",
@@ -362,10 +386,22 @@ for (const path of [
     "src/chrono_vehicle/powertrain/ChAutomaticTransmissionSimpleMap.h",
     "src/chrono_models/vehicle/m113/powertrain/M113_AutomaticTransmissionSimpleMap.h",
     "src/chrono/physics/ChLinkLimit.h",
+    "src/chrono/utils/ChFilters.h",
+    "src/chrono_vehicle/utils/ChSteeringController.h",
+    "src/chrono_vehicle/utils/ChAdaptiveSpeedController.h",
+    "src/chrono_vehicle/driver/ChPathFollowerACCDriver.h",
+    "src/chrono_vehicle/driver/ChAIDriver.h",
+    "src/chrono_vehicle/driver/ChHumanDriver.h",
     "src/chrono/physics/ChLinkForce.h",
     "src/chrono/physics/ChLinkMotorLinearForce.h",
     "src/chrono/physics/ChLinkMotorLinearPosition.h",
     "src/chrono/physics/ChLoadBodyMesh.h",
+    "src/chrono/physics/ChLinkRevoluteTranslational.h",
+    "src/chrono/physics/ChLinkLockLinActuator.h",
+    "src/chrono/physics/ChLinkLockTrajectory.h",
+    "src/chrono/physics/ChLinkMotionImposed.h",
+    "src/chrono/physics/ChLinkLockPointSpline.h",
+    "src/chrono/physics/ChLinkLockPulley.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChTMsimpleTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h",
     "src/chrono_vehicle/wheeled_vehicle/tire/ChPac89Tire.h",

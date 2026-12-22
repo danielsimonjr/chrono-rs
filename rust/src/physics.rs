@@ -689,6 +689,7 @@ pub struct System {
     hydraulic_reactions: Vec<(crate::joints::Joint, crate::joints::JointReaction)>,
     prismatic_reactions: Vec<(usize, [crate::joints::AnchorReaction; 2])>,
     universal_reactions: Vec<(usize, [crate::joints::UniversalReaction; 2])>,
+    link_reactions: Vec<(usize, crate::joints::LinkReaction)>,
     /// Normal Hooke penalty coefficients in N/m and N s/m. A new world uses
     /// 10,000 N/m and 10 N s/m. Neither value is a Chrono system default.
     pub contact_stiffness: f64,
@@ -759,6 +760,7 @@ impl System {
             hydraulic_reactions: Vec::new(),
             prismatic_reactions: Vec::new(),
             universal_reactions: Vec::new(),
+            link_reactions: Vec::new(),
             child_pairs: contact::ChildPairs::new(),
             contact_stats: None,
             bb_trace: None,
@@ -964,6 +966,17 @@ impl System {
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()?;
         Some(self.universal_reactions[slot].1)
+    }
+
+    /// Row multipliers and body loads of a joint that appends its own
+    /// rows (ChLinkRevoluteTranslational and the classes that follow it).
+    /// Available after a successful step, cleared on checkpoint restore.
+    pub fn link_reaction(&self, id: usize) -> Option<&crate::joints::LinkReaction> {
+        let slot = self
+            .link_reactions
+            .binary_search_by_key(&id, |entry| entry.0)
+            .ok()?;
+        Some(&self.link_reactions[slot].1)
     }
 
     /// Signed force (N) in a distance constraint after stepping or scattering reactions.
@@ -2067,6 +2080,7 @@ impl System {
         self.prismatic_reactions = projection.sliders;
         self.distance_reactions = projection.distances;
         self.universal_reactions = projection.universals;
+        self.link_reactions = projection.links;
         self.child_pairs = child_pairs;
         self.sweep.commit_order();
         self.contact_stats = projection.stats;

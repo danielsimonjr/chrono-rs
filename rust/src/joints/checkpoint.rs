@@ -1,10 +1,14 @@
 //! Stable tags independent of the compiler's enum layout.
-use super::{pair, Joint, Mode, Rotation};
+use super::{
+    pair, sequence_code, sequence_from_code, Joint, LineSegment, MarkerLink, MarkerRule, Mode,
+    MotionImposedLink, Rotation,
+};
 use crate::{
     archive::{Reader, Writer},
     drive::Drive,
     math::{Quat, Vec3},
     physics::Body,
+    shaft::MotorFunction,
 };
 
 fn read_pair(r: &mut Reader<'_>, bodies: &[Body]) -> Option<(usize, usize)> {
@@ -188,6 +192,101 @@ impl Joint {
                 w.vec3(axis_a)?;
                 w.f64(length)
             }
+            Self::MotionImposed(link) => {
+                w.u8(13)?;
+                w.usize(link.a)?;
+                w.usize(link.b)?;
+                for p in [link.p1, link.p2] {
+                    w.vec3(p)?;
+                }
+                for q in [link.q1, link.q2] {
+                    for v in [q.w, q.x, q.y, q.z] {
+                        w.f64(v)?;
+                    }
+                }
+                w.u8(sequence_code(link.sequence))?;
+                for law in link.position.iter().chain(&link.angles) {
+                    let (kind, values) = law.packed();
+                    w.u8(kind)?;
+                    for v in values {
+                        w.f64(v)?;
+                    }
+                }
+                Some(())
+            }
+            Self::Marker(link) => {
+                w.u8(12)?;
+                w.usize(link.a)?;
+                w.usize(link.b)?;
+                w.vec3(link.p1)?;
+                w.vec3(link.p2)?;
+                w.u8(link
+                    .mask
+                    .iter()
+                    .enumerate()
+                    .fold(0, |m, (i, &on)| m | (u8::from(on) << i)))?;
+                match link.rule {
+                    MarkerRule::Actuator { law, offset } => {
+                        w.u8(0)?;
+                        let (kind, values) = law.packed();
+                        w.u8(kind)?;
+                        for v in values {
+                            w.f64(v)?;
+                        }
+                        w.f64(offset)
+                    }
+                    MarkerRule::Trajectory { line, law, modulo } => {
+                        w.u8(1)?;
+                        w.vec3(line.a)?;
+                        w.vec3(line.b)?;
+                        let (kind, values) = law.packed();
+                        w.u8(kind)?;
+                        for v in values {
+                            w.f64(v)?;
+                        }
+                        w.u8(u8::from(modulo))
+                    }
+                    MarkerRule::Pulley {
+                        shaft_a,
+                        axis_a,
+                        shaft_b,
+                        axis_b,
+                        radius_a,
+                        radius_b,
+                    } => {
+                        w.u8(3)?;
+                        for v in [shaft_a, axis_a, shaft_b, axis_b] {
+                            w.vec3(v)?;
+                        }
+                        w.f64(radius_a)?;
+                        w.f64(radius_b)
+                    }
+                    MarkerRule::PointSpline { line, tolerance } => {
+                        w.u8(2)?;
+                        w.vec3(line.a)?;
+                        w.vec3(line.b)?;
+                        w.f64(tolerance)
+                    }
+                }
+            }
+            Self::RevoluteTranslational {
+                a,
+                b,
+                p1,
+                z1,
+                p2,
+                x2,
+                y2,
+                distance,
+            } => {
+                w.u8(11)?;
+                w.usize(a)?;
+                w.usize(b)?;
+                for v in [p1, z1, p2, x2, y2] {
+                    w.vec3(v)?;
+                }
+                w.f64(distance)
+            }
             Self::Screw {
                 a,
                 b,
@@ -334,6 +433,119 @@ impl Joint {
                     axis_a,
                     length,
                 }
+            }
+            12 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let (p1, p2) = (r.vec3()?, r.vec3()?);
+                let bits = r.u8()?;
+                let mask = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
+                let rule = match r.u8()? {
+                    0 => {
+                        let kind = r.u8()?;
+                        let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+                        MarkerRule::Actuator {
+                            law: MotorFunction::unpack(kind, values)?,
+                            offset: r.f64()?,
+                        }
+                    }
+                    1 => {
+                        let line = LineSegment {
+                            a: r.vec3()?,
+                            b: r.vec3()?,
+                        };
+                        let kind = r.u8()?;
+                        let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+                        let modulo = match r.u8()? {
+                            0 => false,
+                            1 => true,
+                            _ => return None,
+                        };
+                        MarkerRule::Trajectory {
+                            line,
+                            law: MotorFunction::unpack(kind, values)?,
+                            modulo,
+                        }
+                    }
+                    3 => MarkerRule::Pulley {
+                        shaft_a: r.vec3()?,
+                        axis_a: r.vec3()?,
+                        shaft_b: r.vec3()?,
+                        axis_b: r.vec3()?,
+                        radius_a: r.f64()?,
+                        radius_b: r.f64()?,
+                    },
+                    2 => MarkerRule::PointSpline {
+                        line: LineSegment {
+                            a: r.vec3()?,
+                            b: r.vec3()?,
+                        },
+                        tolerance: r.f64()?,
+                    },
+                    _ => return None,
+                };
+                let link = MarkerLink {
+                    a,
+                    b,
+                    p1,
+                    p2,
+                    mask,
+                    rule,
+                };
+                if bits > 7 || !link.valid() {
+                    return None;
+                }
+                Self::Marker(link)
+            }
+            13 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let (p1, p2) = (r.vec3()?, r.vec3()?);
+                let mut quat =
+                    || -> Option<Quat> { Some(Quat::new(r.f64()?, r.f64()?, r.f64()?, r.f64()?)) };
+                let (q1, q2) = (quat()?, quat()?);
+                let sequence = sequence_from_code(r.u8()?)?;
+                let mut laws = [MotorFunction::Constant(0.); 6];
+                for law in &mut laws {
+                    let kind = r.u8()?;
+                    let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+                    *law = MotorFunction::unpack(kind, values)?;
+                }
+                let link = MotionImposedLink {
+                    a,
+                    b,
+                    p1,
+                    q1,
+                    p2,
+                    q2,
+                    position: [laws[0], laws[1], laws[2]],
+                    angles: [laws[3], laws[4], laws[5]],
+                    sequence,
+                };
+                if !link.valid() {
+                    return None;
+                }
+                Self::MotionImposed(link)
+            }
+            11 => {
+                let (a, b) = read_pair(r, bodies)?;
+                let p1 = r.vec3()?;
+                let z1 = axis(r)?;
+                let p2 = r.vec3()?;
+                let x2 = axis(r)?;
+                let y2 = axis(r)?;
+                let joint = Self::RevoluteTranslational {
+                    a,
+                    b,
+                    p1,
+                    z1,
+                    p2,
+                    x2,
+                    y2,
+                    distance: r.f64()?,
+                };
+                if !joint.rev_trans_valid() {
+                    return None;
+                }
+                joint
             }
             7 => {
                 let (a, b) = read_pair(r, bodies)?;

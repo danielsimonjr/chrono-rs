@@ -43,6 +43,11 @@ pub struct Constraint {
 }
 
 impl Constraint {
+    /// Sparse Jacobian entries as (variable index, coefficient).
+    pub(crate) fn jacobian(&self) -> &[(usize, f64)] {
+        &self.jacobian
+    }
+
     pub(crate) fn shifted(&self, offset: usize) -> Self {
         let mut row = self.clone();
         for (index, _) in &mut row.jacobian {
