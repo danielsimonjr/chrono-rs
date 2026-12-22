@@ -1068,8 +1068,10 @@ of `tests/exchange-output-program.csv`. In JavaScript use `writeOutputAscii`.
 ini file, the asset file with materials and shapes (spheres, ellipsoids,
 cylinders, boxes and triangle meshes), and for each frame the scene script,
 the particle data and the contacts. Items are plain records with ids that
-name the POV macros. The template text is copied as given; set
-`compiled_quirks` to get the C++ text, which loses its white space. In
+name the POV macros. The template text is copied as given, and with assets
+embedded in each frame every frame defines the materials it uses; set
+`compiled_quirks` to get the C++ files, where the template loses its white
+space and frames after the first call material macros they do not define. In
 JavaScript use `writePovRay(source, program)`.
 
 ### JSON motor archives

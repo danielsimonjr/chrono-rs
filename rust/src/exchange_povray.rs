@@ -24,6 +24,11 @@
 //!   (`ChPovRay.cpp`, the `templatefile >> m` loop). With [`PovRay::compiled_quirks`] the
 //!   compiled text is produced. When the template file cannot be opened, that loop never
 //!   sees the end of file and does not return.
+//! - With assets embedded in every frame (`single_asset_file` false), each frame file
+//!   defines the material macros its shapes call. `ExportData` clears the shape cache but
+//!   not the material cache, so from the second frame on the shapes call `mt_` macros that
+//!   the frame never defines (`ChPovRay.cpp`, `m_pov_shapes.clear()` in `ExportData`).
+//!   With [`PovRay::compiled_quirks`] the compiled files are produced.
 //! - Invalid input (non-finite numbers, a mesh face that indexes past its vertices) gives
 //!   `None` with the exporter unchanged.
 use crate::{
@@ -183,7 +188,7 @@ pub struct PovRay {
     /// Template text, or `None` for no template. The C++ default reads
     /// `POVRay_chrono_template.pov` from the data directory.
     pub template: Option<String>,
-    /// Reproduce the compiled template reading (see the module notes).
+    /// Reproduce the compiled template reading and material cache (see the module notes).
     pub compiled_quirks: bool,
     pub camera: Camera,
     pub light_location: Vec3,
@@ -746,6 +751,9 @@ impl PovRay {
         self.camera_found = false;
         if !self.single_asset_file {
             self.shapes.clear();
+            if !self.compiled_quirks {
+                self.materials.clear();
+            }
             self.export_assets(&mut pov, items);
         }
         if !self.custom_data.is_empty() {

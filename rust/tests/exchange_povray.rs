@@ -30,6 +30,37 @@ fn template_is_copied_unless_compiled_quirks() {
     assert!(text.starts_with("// file: render_frames.pov\n// Header comment\n#version 3.7;\n\n#declare a = 1;  \nglobal_settings"));
 }
 
+/// Frame files of the program with every asset embedded in the frames.
+fn embedded_frames(quirks: &str) -> Vec<String> {
+    let program = PROGRAM.replace(
+        "set,quirks,1",
+        &format!("set,quirks,{quirks}\nset,single,0"),
+    );
+    let text = povray_from_program(&program).unwrap();
+    let parts = text
+        .split("// file: ")
+        .filter(|f| f.contains(".pov\n") && !f.starts_with("render_frames.pov"));
+    parts.map(str::to_string).collect()
+}
+
+#[test]
+fn embedded_frames_define_the_materials_they_use() {
+    let frames = embedded_frames("0");
+    assert_eq!(frames.len(), 2);
+    for frame in &frames {
+        let defined = frame.matches("#macro mt_").count();
+        assert!(defined > 0);
+        for call in frame.match_indices("mt_").map(|(i, _)| &frame[i..]) {
+            let id: String = call[3..].chars().take_while(char::is_ascii_digit).collect();
+            assert!(frame.contains(&format!("#macro mt_{id}()")), "mt_{id}");
+        }
+    }
+    let compiled = embedded_frames("1");
+    assert!(compiled[0].contains("#macro mt_"));
+    assert!(!compiled[1].contains("#macro mt_"));
+    assert!(compiled[1].contains("mt_"));
+}
+
 #[test]
 fn invalid_input_is_rejected_without_change() {
     let mut pov = PovRay::default();
