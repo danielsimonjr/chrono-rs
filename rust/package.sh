@@ -29,7 +29,7 @@ cat rust/src/linear/ordered.rs >> "$out/LICENSE"
 if [ "$runtime" = true ]; then
     # Static imports, plus the lazy particle emitter and WebGPU kernels.
     cp rust/web/chrono.mjs rust/web/chrono-net.mjs rust/web/loads.mjs rust/web/image.mjs \
-        rust/web/emitter.mjs rust/web/dem-gpu.mjs rust/web/matrix-gpu.mjs \
+        rust/web/emitter.mjs rust/web/dem-gpu.mjs rust/web/matrix-gpu.mjs rust/web/ray-tracer.mjs \
         rust/web/*-shader.mjs "$out/"
     exit 0
 fi

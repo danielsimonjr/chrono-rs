@@ -115,6 +115,17 @@ impl From<DeviceError> for Error {
     }
 }
 
+impl From<chrono_rs::rays::device::Error> for Error {
+    fn from(error: chrono_rs::rays::device::Error) -> Self {
+        use chrono_rs::rays::device::Error as Rays;
+        match error {
+            Rays::Range(what) | Rays::Size(what) => Self::InvalidInput(what),
+            Rays::Input => Self::InvalidInput("sensor exposure"),
+            Rays::NonFinite => Self::NonFinite,
+        }
+    }
+}
+
 impl From<wgpu::Error> for Error {
     fn from(error: wgpu::Error) -> Self {
         match error {
@@ -132,13 +143,16 @@ pub struct Kernel {
     pub entry: &'static str,
 }
 
+// Empty until the first compilation is complete. Its lock makes other threads wait.
+type Slot = Arc<Mutex<Option<wgpu::ComputePipeline>>>;
+
 /// An open device with its queue and compiled pipelines. Clones share all three.
 #[derive(Clone, Debug)]
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
-    pipelines: Arc<Mutex<HashMap<Kernel, wgpu::ComputePipeline>>>,
+    pipelines: Arc<Mutex<HashMap<Kernel, Slot>>>,
     // The first failure that no error scope covers, such as a device reset.
     fault: Arc<Mutex<Option<Error>>>,
 }
@@ -259,15 +273,24 @@ impl Gpu {
 
     /// Queue a write that precedes the next submission. The offset is in bytes.
     pub fn write(&self, buffer: &wgpu::Buffer, offset: u64, data: &[f32]) -> Result<(), Error> {
-        self.scope(|| {
-            self.queue
-                .write_buffer(buffer, offset, &f32_to_bytes([data]))
-        })
+        self.write_bytes(buffer, offset, &f32_to_bytes([data]))
+    }
+
+    /// Like [Gpu::write], for any data. The length must be a multiple of 4.
+    pub fn write_bytes(
+        &self,
+        buffer: &wgpu::Buffer,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<(), Error> {
+        self.scope(|| self.queue.write_buffer(buffer, offset, data))
     }
 
     /// Compile a kernel once per device.
     pub fn pipeline(&self, kernel: Kernel) -> Result<wgpu::ComputePipeline, Error> {
-        if let Some(pipeline) = lock(&self.pipelines).get(&kernel) {
+        let slot = lock(&self.pipelines).entry(kernel).or_default().clone();
+        let mut slot = lock(&slot);
+        if let Some(pipeline) = &*slot {
             return Ok(pipeline.clone());
         }
         let pipeline = self.scope(|| {
@@ -287,7 +310,7 @@ impl Gpu {
                     cache: None,
                 })
         })?;
-        lock(&self.pipelines).insert(kernel, pipeline.clone());
+        *slot = Some(pipeline.clone());
         Ok(pipeline)
     }
 

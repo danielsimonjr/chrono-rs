@@ -911,6 +911,115 @@ function smcCoefficients(material) {
     return values;
 }
 
+// The part of the ray tracer in the Wasm module: the contents of the buffers
+// and the update of a sensor from an image.
+function rayHost(wasm) {
+    function parts(count, names, head) {
+        if (count < 0) throw new RangeError(new TextDecoder().decode(readBytes(wasm, -count)));
+        const sizes = geometryResult(wasm, count);
+        const result = Object.fromEntries(head.map((name, i) => [name, sizes[i]]));
+        const bytes = readBytes(wasm, sizes.subarray(head.length).reduce((a, b) => a + b, 0));
+        let start = 0;
+        for (const [i, name] of names.entries()) {
+            result[name] = bytes.subarray(start, start += sizes[head.length + i]);
+        }
+        return result;
+    }
+    return {
+        setup: () => parts(wasm.rays_setup(), ["nodes", "triangles", "corners", "materials", "texels"], ["objects"]),
+        job: count => parts(count, ["parameters", "nodes", "objects", "table"], ["rays", "stride", "chunk", "state", "passes"]),
+        finish(image) {
+            writeBytes(wasm, image);
+            const size = wasm.rays_finish();
+            if (size < 0) throw new RangeError(new TextDecoder().decode(readBytes(wasm, -size)));
+            return geometryResult(wasm, size);
+        },
+    };
+}
+
+const rayTextures = ["diffuse", "specular", "normal", "metallic", "roughness", "opacity", "weight"];
+const rayReflectances = ["principled", "diffuse", "specular", "hapke"];
+
+// The values of one material for `rays_create`. Textures are indices of `images`.
+function rayMaterial(material) {
+    check(material && typeof material === "object" && !Array.isArray(material));
+    const { lidarIntensity = 1, radarBackscatter = 1, label = [0, 0], color = [1, 1, 1], specular = [0.2, 0.2, 0.2],
+        emissive = [0, 0, 0], emissivePower = 0, opacity = 1, roughness = 0, metallic = 0, specularWorkflow = true,
+        reflectance = "principled", hapke = {}, textureScale = [1, 1], textures = {}, ...unknown } = material;
+    const { albedo = 0, shape = 0, weight = 0, opposition = 0, oppositionWidth = 1, filling = 0.5, slope = 0, ...other } = hapke;
+    const kind = rayReflectances.indexOf(reflectance);
+    check(Object.keys(unknown).length === 0 && Object.keys(other).length === 0 && label?.length === 2);
+    check(kind >= 0 && textureScale?.length === 2 && Object.keys(textures).every(name => rayTextures.includes(name)));
+    const values = [lidarIntensity, radarBackscatter, index(label[0], 65536), index(label[1], 65536),
+        ...vector(color), ...vector(specular), ...vector(emissive), emissivePower, opacity, roughness, metallic,
+        Number(specularWorkflow), kind, ...textureScale, albedo, shape, weight, opposition, oppositionWidth, filling, slope,
+        ...rayTextures.map(name => textures[name] === undefined ? -1 : index(textures[name], 2 ** 24))];
+    check(values.length === 35 && values.every(Number.isFinite));
+    return values;
+}
+
+function rayLight({ type, position = [0, 0, 0], color = [1, 1, 1], range = 0, constant = false, direction = [0, 0, -1],
+    falloffStart, width = Math.PI / 2, elevation = Math.PI / 2, azimuth = 0, edges = [[1, 0, 0], [0, 1, 0]],
+    radius = 1, map, scale = 1, ...unknown }) {
+    const kind = ["point", "spot", "directional", "rectangle", "disk", "environment"].indexOf(type);
+    check(kind >= 0 && Object.keys(unknown).length === 0 && edges?.length === 2);
+    const own = [
+        () => [], () => [...vector(direction), falloffStart ?? width, width], () => [elevation, azimuth],
+        () => [...vector(edges[0]), ...vector(edges[1])], () => [...vector(direction), radius],
+        () => [index(map, 2 ** 24), scale],
+    ][kind]();
+    const row = [kind, Number(constant), ...vector(position), ...vector(color), range, ...own];
+    while (row.length < 16) row.push(0);
+    check(row.every(Number.isFinite));
+    return row;
+}
+
+// A background is a color, { zenith, horizon } or { map }.
+function rayLighting({ lights = [], ambient = [0.2, 0.2, 0.2], background = [0, 0, 0], fogColor = [1, 1, 1],
+    fogScattering = 0, epsilon = 1e-3, cutoff = 0.01, maxDepth = 9 }) {
+    check(Array.isArray(lights) && Number.isInteger(maxDepth) && maxDepth >= 2 && maxDepth <= 9);
+    const { zenith = [0, 0, 0], horizon = [0, 0, 0], map } = Array.isArray(background) ? { zenith: background } : background;
+    const kind = Array.isArray(background) ? 0 : map === undefined ? 1 : 2;
+    const row = [kind, ...vector(zenith), ...vector(horizon), map === undefined ? -1 : index(map, 2 ** 24),
+        ...vector(ambient), ...vector(fogColor), fogScattering, epsilon, cutoff, maxDepth];
+    check(row.every(Number.isFinite));
+    return [row, ...lights.map(rayLight)];
+}
+
+// Rows of ten values: linear or encoded color, distance, material color and view-space normal.
+function colorFrame(data, width, height) {
+    const values = (first, size) => (column, row = 0) => {
+        const k = 10 * (index(row, height) * width + index(column, width)) + first;
+        return size === 1 ? data[k] : [data[k], data[k + 1], data[k + 2]];
+    };
+    return {
+        width, height, data, color: values(0, 3), distance: values(3, 1), albedo: values(4, 3), normal: values(7, 3),
+        // Opaque bytes in the same bottom-up order.
+        rgba() {
+            const bytes = new Uint8Array(4 * width * height).fill(255);
+            for (let i = 0; i < width * height; i++) {
+                for (let k = 0; k < 3; k++) bytes[4 * i + k] = Math.floor(255 * Math.min(Math.max(data[10 * i + k], 0), 1));
+            }
+            return bytes;
+        },
+    };
+}
+
+function radarFrame(wasm, data, width, height) {
+    return {
+        width, height, data,
+        process: options => processRadar(wasm, data, options),
+        hit(column, row = 0) {
+            const k = 9 * (index(row, height) * width + index(column, width));
+            return data[k + 7] < 0 ? null : {
+                range: data[k], azimuth: data[k + 1], elevation: data[k + 2],
+                velocity: [data[k + 3], data[k + 4], data[k + 5]],
+                rcs: data[k + 6], body: data[k + 7], radialSpeed: data[k + 8],
+            };
+        },
+    };
+}
+
 function lidarFrame(wasm, data, geometry, returnsPerBeam, columnTimes) {
     const [width, height] = geometry;
     return {
@@ -941,14 +1050,15 @@ function lidarFrame(wasm, data, geometry, returnsPerBeam, columnTimes) {
 // Compact a saved scan into sensor-local points, preserving each echo's index.
 function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options));
-    const { threshold = 0, noise = {}, seed = 1 } = options;
+    const { threshold = 0, noise = {}, seed = 1, formulas = "cpu" } = options;
+    check(formulas === "cpu" || formulas === "cuda");
     check(noise && typeof noise === "object" && !Array.isArray(noise));
     const { range = 0, horizontal = 0, vertical = 0, intensity = 0 } = noise;
     const params = [threshold, range, horizontal, vertical, intensity];
     check(params.every(x => Number.isFinite(x) && x >= 0));
     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
     writeVectors(wasm, wasm.mesh_values, rays);
-    const result = geometryResult(wasm, wasm.lidar_cloud(...params, seed));
+    const result = geometryResult(wasm, wasm.lidar_cloud(...params, seed, Number(formulas === "cuda")));
     const data = result.subarray(1);
     check(data.length % 5 === 0);
     const count = data.length / 5;
@@ -1162,16 +1272,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         if (beam !== undefined) {
             check(beam && typeof beam === "object" && !Array.isArray(beam));
             const { sampleRadius = 1, horizontal = 0.003, vertical = 0.003,
-                shape = "rectangular", mode = "mean" } = beam;
+                shape = "rectangular", mode = "mean", formulas = "cpu" } = beam;
             const shapeCode = ["rectangular", "elliptical"].indexOf(shape);
             const modeCode = ["mean", "first", "last", "strongest", "dual"].indexOf(mode);
-            check(shapeCode >= 0 && modeCode >= 0);
+            const formulaCode = ["cpu", "cuda"].indexOf(formulas);
+            check(shapeCode >= 0 && modeCode >= 0 && formulaCode >= 0);
             check([horizontal, vertical].every(x => Number.isFinite(x) && x >= 0 && x <= Math.PI));
             check(Number.isSafeInteger(sampleRadius) && sampleRadius > 0);
             check((2 * sampleRadius - 1) ** 2 * width * height <= 2 ** 21);
             returnsPerBeam = mode === "dual" ? 2 : 1;
             check(returnsPerBeam * width * height <= 2 ** 21);
-            args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode);
+            args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode + 5 * formulaCode);
         }
         return { args, geometry: args.slice(0, 5), returnsPerBeam,
             multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };
@@ -1201,7 +1312,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         const size = capture(...args);
         check(size === width * height * stride);
-        const data = geometryResult(wasm, size);
+        return cameraFrame(geometryResult(wasm, size), width, height, { stride, depth, normal, label });
+    }
+    function cameraFrame(data, width, height, { stride, depth, normal, label }) {
         const pixel = (column, row) => stride * (index(row, height) * width + index(column, width));
         const frame = { width, height, data };
         if (depth !== undefined) frame.depth = (column, row = 0) => data[pixel(column, row) + depth];
@@ -3243,6 +3356,112 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 },
             };
         },
+        // Ray-traced sensors of a snapshot of this world, on the CPU or with WebGPU.
+        // Give one material for all bodies or one for each. One world has one set
+        // of ray sensors at a time. A new body needs a new set.
+        async raySensors({ materials = [], images = [], backend = "wasm", device } = {}) {
+            check(!vehicleMounted && typeof wasm.rays_create === "function");
+            check(["wasm", "webgpu"].includes(backend) && Array.isArray(materials));
+            const generation = counts.rayGeneration = {};
+            check(Array.isArray(images) && images.every(({ width, height, data }) =>
+                Number.isInteger(width) && Number.isInteger(height) && data?.length === 4 * width * height));
+            if (images.length) {
+                const bytes = new Uint8Array(images.reduce((sum, { data }) => sum + data.length, 0));
+                let start = 0;
+                for (const { data } of images) {
+                    bytes.set(data, start);
+                    start += data.length;
+                }
+                writeBytes(wasm, bytes);
+            }
+            writeVectors(wasm, wasm.mesh_values, [images.length, ...images.flatMap(({ width, height }) => [width, height])],
+                ...materials.map(rayMaterial));
+            check(wasm.rays_create());
+            const host = rayHost(wasm);
+            const tracer = backend === "webgpu"
+                ? await (await import("./ray-tracer.mjs")).rayTracer(host, device) : null;
+            let queue = Promise.resolve();
+            // The Wasm module holds one job at a time.
+            function image(entry, call) {
+                const work = queue.then(async () => {
+                    check(generation === counts.rayGeneration);
+                    if (!tracer) return geometryResult(wasm, call(false));
+                    return host.finish(await tracer.run(entry, host.job(call(true))));
+                });
+                queue = work.catch(() => {});
+                return work;
+            }
+            // `from` is the pose of a free sensor at the start of an exposure.
+            function place({ position = [0, 0, 0], rotation = [1, 0, 0, 0], mount, from }) {
+                const pose = sensorPose(1, 1, position, rotation, mount);
+                check(from === undefined || mount === undefined);
+                const start = from ? sensorPose(1, 1, from.position ?? position, from.rotation ?? rotation).slice(0, 7) : [];
+                writeVectors(wasm, wasm.mesh_values, start);
+                check(wasm.rays_pose(...pose));
+            }
+            return {
+                backend,
+                // Call this after the world has moved. With `exposure`, the last poses
+                // are the start of the next images and the present ones their end.
+                advance({ exposure = false } = {}) {
+                    check(typeof exposure === "boolean" && generation === counts.rayGeneration);
+                    check(wasm.rays_advance(exposure));
+                },
+                // The options and the frame of `scan`, with `from`.
+                lidar(options = {}) {
+                    const { args, geometry, returnsPerBeam, count, multi } = lidarArgs(options);
+                    const beam = multi ? args.slice(15) : [1, 0, 0, 0, 0];
+                    return image("lidar", gpu => {
+                        place(options);
+                        return wasm.rays_lidar(...args.slice(0, 7), ...beam, gpu);
+                    }).then(data => {
+                        check(data.length === count);
+                        return lidarFrame(wasm, data, geometry, returnsPerBeam);
+                    });
+                },
+                // The options and the frame of `radar`, with `from`. The materials hold the backscatter.
+                radar(options = {}) {
+                    const { width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100, velocity, backscatter } = options;
+                    check([fov, verticalFov, near, far].every(Number.isFinite) && backscatter === undefined);
+                    check(velocity === undefined || options.mount === undefined);
+                    const speed = velocity === undefined ? [0, 0, 0] : vector(velocity);
+                    return image("surfaces", gpu => {
+                        place(options);
+                        return wasm.rays_radar(width, height, fov, verticalFov, near, far, ...speed, gpu);
+                    }).then(data => radarFrame(wasm, data, width, height));
+                },
+                // The options and the frame of `surfaceCamera`, with `from`. The materials hold the
+                // labels. `seed` selects the time of each pixel in an exposure.
+                surfaceCamera(options = {}) {
+                    const { labels, seed = 0 } = options;
+                    check(labels === undefined && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+                    const args = cameraArgs(options).slice(0, 9);
+                    return image("surfaces", gpu => {
+                        place(options);
+                        return wasm.rays_camera(...args, seed, gpu);
+                    }).then(data => cameraFrame(data, args[0], args[1], { stride: 6, depth: 0, normal: 1, label: 4 }));
+                },
+                // The color camera of OptiX. `factor` squared samples make a pixel, and `gamma`
+                // encodes the color. A light has one of the types point, spot, directional,
+                // rectangle, disk and environment.
+                colorCamera(options = {}) {
+                    const { factor = 1, gamma = 1, integrator = "legacy", indirect = false, fog = false, seed = 0 } = options;
+                    check(["legacy", "path"].includes(integrator) && Number.isInteger(factor) && factor > 0 && Number.isFinite(gamma));
+                    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+                    const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog);
+                    const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
+                    const lighting = rayLighting(options);
+                    return image(integrator, gpu => {
+                        place(options);
+                        writeVectors(wasm, wasm.mesh_values, ...lighting);
+                        return wasm.rays_color(width, height, fov, ...lens, factor, gamma, flags, seed, gpu);
+                    }).then(data => colorFrame(data, width, height));
+                },
+                dispose() {
+                    tracer?.dispose();
+                },
+            };
+        },
         // Input velocity is world-space. Returns are sensor-relative, positive for recession.
         radar({ width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100,
                 position, rotation, mount, velocity, backscatter } = {}) {
@@ -3257,19 +3476,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeVectors(wasm, wasm.mesh_values, backscatter ?? []);
             const size = wasm.radar(width, height, fov, verticalFov, near, far, ...pose, ...speed);
             check(size === width * height * 9);
-            const data = geometryResult(wasm, size);
-            return {
-                width, height, data,
-                process: options => processRadar(wasm, data, options),
-                hit(column, row = 0) {
-                    const k = 9 * (index(row, height) * width + index(column, width));
-                    return data[k + 7] < 0 ? null : {
-                        range: data[k], azimuth: data[k + 1], elevation: data[k + 2],
-                        velocity: [data[k + 3], data[k + 4], data[k + 5]],
-                        rcs: data[k + 6], body: data[k + 7], radialSpeed: data[k + 8],
-                    };
-                },
-            };
+            return radarFrame(wasm, geometryResult(wasm, size), width, height);
         },
         // Bottom-up rows. A miss gives maxDepth metres, a zero world normal and IDs [0, 0].
         depthCamera: options => camera(wasm.depth_camera, { stride: 1, depth: 0 }, options),

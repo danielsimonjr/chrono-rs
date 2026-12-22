@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- |
 | Rectangular matrix products | `shaders/matrix.wgsl` | `chrono_gpu::matrix::rectangular` | `rust/web/matrix-gpu.mjs` | `chrono_rs::multicore_math::Rectangular` |
 | Granular dynamics | `shaders/dem.wgsl` | `chrono_gpu::dem::Dem` | `rust/web/dem-gpu.mjs` | `chrono_rs::dem::Dem` |
+| Ray-traced sensors | `shaders/rays.wgsl` | `chrono_gpu::rays::Tracer` | `rust/web/ray-tracer.mjs` | `chrono_rs::rays::Scene` |
 
 ```rust,no_run
 use chrono_gpu::{dem::Dem, Gpu, Options};
@@ -44,6 +45,23 @@ The crate has its own workspace and lock file. The root workspace has no third-p
 6. Compare the native result with the CPU in `tests/<name>.rs`. State the tolerance and its reason.
 7. Add the browser comparison to a test that the `browser` job of the workflow runs.
 8. Add the generated module and the driver to `rust/package.sh`, `rust/tests/runtime.mjs` and `rust/README.md`.
+
+### The ray tracer
+
+`rays.wgsl` traces the rays of all sensors. It replaces the hierarchy, the shaders and the payloads of OptiX.
+
+- The entry point of a sensor makes its rays, calls `search` for the nearest hit or for any hit, and calls `surface` for the normal and the material.
+- `lidar` makes its rays from a cosine and a sine for each column, row and beam sample. `surfaces` serves the radar and the depth, normal and segmentation cameras. The host writes one direction and one time per ray, so the lens models and the random times run in f64. The image holds the range, the object, the material and the normal, and the host computes the values of the sensor from them.
+- `trace`, `legacy` and `path` render colors in passes. `trace` searches the ray of each pixel. The kernel of the integrator shades the surface and makes the next ray: to a light, to another surface or from the lens. The state of the pixels stays in a storage buffer. Its first word counts the complete pixels, and the driver reads this word after each submission of 16 passes.
+- The compilers of Direct3D need small kernels. The HLSL compiler copies each function into its callers, and its time grows with about the cube of the code size. The software adapter needs minutes for a loop that keeps many values. Call `search`, `surface`, `aim` and `values` one time in a kernel, and keep the state of a long loop in a buffer.
+- WGSL has no recursion, so `legacy` keeps the rays that wait on a stack: first the ray through the surface, then the diffuse ray, and the mirror ray on top. The share of the diffuse ray depends on the light that the mirror ray finds. A ray holds its own copy of the random numbers, as the payload of OptiX does. The table holds the background, the fog, the lens, the lights, and the texels and cumulated luminances of a sky.
+- The color camera has its own functions for sine, cosine and arctangent. The accuracy of the built-in functions depends on the GPU.
+- A highlight uses the sine between the normal and the half vector. Near the center of the highlight, f32 keeps more digits of the sine than of the cosine.
+- The node buffer holds the hierarchy of the objects first, then the hierarchy of each mesh. The first child of an inner node is the next node, and `link` is the second child. A leaf holds `count` items from `link`. Only the nodes of the objects and the object buffer change between two images.
+- Positions are relative to the sensor at the start of the exposure. The host computes them in f64. The boxes grow by 10⁻⁶ of the coordinates to cover the rounding of a ray.
+- A shape test projects onto the unit ray (sphere, cylinder) or compares signed areas (triangle). An area inside its rounding error counts as zero, so that a ray cannot pass between two faces of a closed mesh.
+- WGSL permits an absolute error of 2⁻¹¹ for `sin` and `cos`. The host therefore uploads the cosines and sines of the angles.
+- A submission has at most 2¹⁸ rays, because an operating system resets a GPU that does not respond.
 
 ## Buffer layout
 
@@ -99,9 +117,10 @@ Run the browser comparison from the root of the repository with Playwright and C
 
 ```sh
 node rust/tests/webgpu.cjs dist
+node rust/tests/webgpu-rays.cjs dist
 ```
 
-It uses SwiftShader. Set `HARDWARE=1` to use the GPU. `node rust/gpu/tests/dem-browser.cjs dist` records the browser results that the native tests compare in `tests/dem-browser.csv`.
+They use SwiftShader. Set `HARDWARE=1` to use the GPU. `node rust/gpu/tests/dem-browser.cjs dist` records the browser results that the native tests compare in `tests/dem-browser.csv`.
 
 ## Precision and determinism
 
