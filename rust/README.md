@@ -7789,6 +7789,19 @@ and the world loads, as for the revolute-translational joint. The [replay](tests
 covers three scenes. C++ refuses a checkpoint of this link; Rust restarts exactly because
 the marker orientation does not enter the row.
 
+### Trajectory and point-on-spline links
+
+`world.addTrajectory(a, b, localA, line, law, modulo)` follows `ChLinkLockTrajectory`. Marker 1 is a point of
+body A in A's axes. Marker 2 is body B's frame. `line` is two points in B's axes (`ChLineSegment`), and `law`
+gives the parameter `s(t)`. C++ does not clamp `s`. With `modulo` it reduces `s` by one with `fmod`
+first. The rate of the line point is the central difference of C++ over 2e-4 s. In Rust, use `Joint::trajectory`.
+`world.addPointSpline(a, b, point, line, tolerance)` follows `ChLinkLockPointSpline`. Marker 1 is a world
+point on A. Marker 2 sits on the nearest point of the line, with X along the finite-difference tangent,
+and two rows hold marker 1 on the line (`Joint::point_spline`). The nearest-point search, the tangent
+and the axis choice copy `ChLine` and `ChVector3::GetDirectionAxesAsX`. Only a segment line is stored:
+`Joint` is `Copy`, so Bezier and path lines need a separate table (open). The
+[replay](tests/joint_marker_lines.rs) covers six scenes and the multipliers and loads of both links.
+
 ### Revolute-translational joint
 
 `world.addRevoluteTranslational(a, b, {pivot, axis, point, directionX, directionY, distance})`

@@ -2543,6 +2543,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 ...modulationArguments(law), offset));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockTrajectory. localA is marker 1 in A's axes. The line runs between two
+        // points in B's axes, parameter s(t) = law(t), reduced modulo one when modulo is true.
+        addTrajectory(a, b, localA, line, law, modulo = false) {
+            check(line?.length === 2 && typeof modulo === "boolean");
+            check(wasm.trajectory_joint(id(a), id(b), ...vector(localA), ...vector(line[0]),
+                ...vector(line[1]), ...modulationArguments(law), modulo ? 1 : 0));
+            return wasm.joint_count() - 1;
+        },
+        // ChLinkLockPointSpline. point is marker 1 in world axes. The line runs between two
+        // points in B's axes. The tolerance is C++'s nearest-point tolerance (default 1e-6).
+        addPointSpline(a, b, point, line, tolerance = 1e-6) {
+            check(line?.length === 2 && Number.isFinite(tolerance));
+            check(wasm.point_spline_joint(id(a), id(b), ...vector(point), ...vector(line[0]),
+                ...vector(line[1]), tolerance));
+            return wasm.joint_count() - 1;
+        },
         // Last step's multiplier of each row of a joint with its own rows,
         // divided by the step (force per row, in the order of the C++ rows).
         linkMultipliers(handle) {

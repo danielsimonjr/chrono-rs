@@ -1,5 +1,5 @@
 //! Stable tags independent of the compiler's enum layout.
-use super::{pair, Joint, MarkerLink, MarkerRule, Mode, Rotation};
+use super::{pair, Joint, LineSegment, MarkerLink, MarkerRule, Mode, Rotation};
 use crate::{
     archive::{Reader, Writer},
     drive::Drive,
@@ -210,6 +210,23 @@ impl Joint {
                         }
                         w.f64(offset)
                     }
+                    MarkerRule::Trajectory { line, law, modulo } => {
+                        w.u8(1)?;
+                        w.vec3(line.a)?;
+                        w.vec3(line.b)?;
+                        let (kind, values) = law.packed();
+                        w.u8(kind)?;
+                        for v in values {
+                            w.f64(v)?;
+                        }
+                        w.u8(u8::from(modulo))
+                    }
+                    MarkerRule::PointSpline { line, tolerance } => {
+                        w.u8(2)?;
+                        w.vec3(line.a)?;
+                        w.vec3(line.b)?;
+                        w.f64(tolerance)
+                    }
                 }
             }
             Self::RevoluteTranslational {
@@ -391,6 +408,31 @@ impl Joint {
                             offset: r.f64()?,
                         }
                     }
+                    1 => {
+                        let line = LineSegment {
+                            a: r.vec3()?,
+                            b: r.vec3()?,
+                        };
+                        let kind = r.u8()?;
+                        let values = [r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+                        let modulo = match r.u8()? {
+                            0 => false,
+                            1 => true,
+                            _ => return None,
+                        };
+                        MarkerRule::Trajectory {
+                            line,
+                            law: MotorFunction::unpack(kind, values)?,
+                            modulo,
+                        }
+                    }
+                    2 => MarkerRule::PointSpline {
+                        line: LineSegment {
+                            a: r.vec3()?,
+                            b: r.vec3()?,
+                        },
+                        tolerance: r.f64()?,
+                    },
                     _ => return None,
                 };
                 let link = MarkerLink {

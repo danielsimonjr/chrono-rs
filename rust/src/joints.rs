@@ -1175,7 +1175,7 @@ mod screw;
 mod slide;
 mod universal;
 pub use link::LinkReaction;
-pub use marker::{MarkerLink, MarkerRule};
+pub use marker::{LineSegment, MarkerLink, MarkerRule};
 pub use AnchorReaction as UniversalReaction;
 
 #[cfg(test)]
