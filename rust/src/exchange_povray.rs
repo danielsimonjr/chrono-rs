@@ -29,6 +29,14 @@
 //!   not the material cache, so from the second frame on the shapes call `mt_` macros that
 //!   the frame never defines (`ChPovRay.cpp`, `m_pov_shapes.clear()` in `ExportData`).
 //!   With [`PovRay::compiled_quirks`] the compiled files are produced.
+//! - Each shape macro holds the geometry in the shape frame, and each call places it at
+//!   the frame of its instance: `object{ sh_<id>() quatRotation(<q>) translate <p> }`
+//!   (a plain `sh_<id>()` for the identity frame). `ExportShapes` writes the frame of the
+//!   first instance into a shared macro, so later instances of a shared shape sit at the
+//!   first frame; the cylinder takes the axis of its frame but not the position; the
+//!   ellipsoid puts its centre at the position and then scales it with the semiaxes, and
+//!   ignores the rotation; the mesh ignores its frame (`ChPovRay.cpp`, ExportShapes). With
+//!   [`PovRay::compiled_quirks`] the compiled macros and calls are produced.
 //! - Invalid input (non-finite numbers, a mesh face that indexes past its vertices) gives
 //!   `None` with the exporter unchanged.
 use crate::{
@@ -188,7 +196,8 @@ pub struct PovRay {
     /// Template text, or `None` for no template. The C++ default reads
     /// `POVRay_chrono_template.pov` from the data directory.
     pub template: Option<String>,
-    /// Reproduce the compiled template reading and material cache (see the module notes).
+    /// Reproduce the compiled template reading, material cache and shape frames (see the
+    /// module notes).
     pub compiled_quirks: bool,
     pub camera: Camera,
     pub light_location: Vec3,
@@ -567,7 +576,15 @@ impl PovRay {
             if !self.shapes.insert(shape.id) {
                 continue;
             }
-            let pos = shape.frame.position;
+            // By default the macro holds the geometry in the shape frame and each call
+            // places it (`export_obj_data`). The C++ macros take parts of the frame of
+            // the first instance.
+            let quirks = self.compiled_quirks;
+            let pos = if quirks {
+                shape.frame.position
+            } else {
+                Vec3::default()
+            };
             let head = |out: &mut String| {
                 let _ = writeln!(out, "#macro sh_{}()", shape.id);
             };
@@ -642,12 +659,16 @@ impl PovRay {
                 Geometry::Cylinder { radius, height } => {
                     head(out);
                     // As compiled: the axis of the shape frame, without its position.
-                    let Some(axis) = shape.frame.rotation_matrix().map(|m| m.columns()[2]) else {
-                        continue;
+                    let axis = if quirks {
+                        shape.frame.rotation_matrix().map(|m| m.columns()[2])
+                    } else {
+                        None
                     };
                     let h = height / 2.;
-                    let end =
-                        |s: f64| v3(Vec3::new(s * h * axis.x, s * h * axis.y, s * h * axis.z));
+                    let end = |s: f64| match axis {
+                        Some(a) => v3(Vec3::new(s * h * a.x, s * h * a.y, s * h * a.z)),
+                        None => v3(Vec3::new(0., 0., s * h)),
+                    };
                     let _ = writeln!(
                         out,
                         "cylinder  {{\n <{}>,\n <{}>,\n {}",
@@ -662,12 +683,18 @@ impl PovRay {
                     head(out);
                     let _ = writeln!(
                         out,
-                        "box  {{\n <{}>\n <{}>\n quatRotation(<{}>) \n translate  <{}> ",
+                        "box  {{\n <{}>\n <{}>",
                         v3(-*half_lengths),
-                        v3(*half_lengths),
-                        q4(shape.frame.rotation),
-                        v3(pos)
+                        v3(*half_lengths)
                     );
+                    if quirks {
+                        let _ = writeln!(
+                            out,
+                            " quatRotation(<{}>) \n translate  <{}> ",
+                            q4(shape.frame.rotation),
+                            v3(pos)
+                        );
+                    }
                     apply(out, &shape.materials);
                     out.push_str("}\n#end \n");
                 }
@@ -687,9 +714,18 @@ impl PovRay {
         if union {
             out.push_str("union{\n");
         }
-        for shape in &item.shapes {
-            if !matches!(shape.geometry, Geometry::Other) {
+        for shape in item.shapes.iter().filter(|s| s.geometry != Geometry::Other) {
+            if self.compiled_quirks || is_identity(&shape.frame) {
                 let _ = writeln!(out, "sh_{}()", shape.id);
+            } else {
+                let f = &shape.frame;
+                let _ = writeln!(
+                    out,
+                    "object{{ sh_{}() quatRotation(<{}>) translate  <{}> }}",
+                    shape.id,
+                    q4(f.rotation),
+                    v3(f.position)
+                );
             }
         }
         if let Some(c) = item.cameras.last() {

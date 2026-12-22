@@ -1596,8 +1596,10 @@ sequence editing and exhaustive input coverage remain open.
   `templatefile >> m` loop; any template starting with `//`). The default
   copies the template; `compiled_quirks` gives the C++ text. When the template
   cannot be opened the same loop never ends. A shared shape keeps the frame of
-  its first instance, the cylinder ignores the position of its frame, and the
-  ellipsoid scales its centre; these are written as compiled.
+  its first instance, the cylinder ignores the position of its frame, the
+  ellipsoid scales its centre and ignores its rotation, and the mesh ignores
+  its frame (`ChPovRay.cpp`, ExportShapes). By default each call places the
+  shape at its own frame; `compiled_quirks` gives the C++ files.
 - Remaining: binary shapes for system classes, ChArchiveOutASCII,
   ChObjectExplorer, ChCheckpoint blocks, WriteVisualizationAssets and the
   ChPovRay wireframe meshes and FEA shapes.

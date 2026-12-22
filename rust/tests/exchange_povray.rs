@@ -116,3 +116,50 @@ fn every_contact_symbol_writes_the_cxx_declarations() {
         }
     }
 }
+
+/// Two bodies share one shape with different instance frames, beside a shifted cylinder,
+/// a shifted and rotated ellipsoid and a shifted mesh. ChPovRay writes the frame into the
+/// macro of the first instance only, drops the cylinder position, scales the ellipsoid
+/// centre and drops the mesh frame (`ChPovRay.cpp`, ExportShapes). By default each call
+/// places the shape at its own frame; `compiled_quirks` keeps the C++ macros.
+#[test]
+fn every_shape_instance_is_placed_at_its_frame() {
+    let scene = "set,single,1\nitems\n\
+        item,1,body,1,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0\n\
+        shape,7,sphere,1,2,3,1,0,0,0,,0.5\n\
+        shape,8,cylinder,4,5,6,0.7071067811865476,0.7071067811865476,0,0,,0.1,2\n\
+        shape,9,ellipsoid,1,1,1,0.7071067811865476,0,0,0.7071067811865476,,1,2,3\n\
+        shape,10,mesh,0,0,2,1,0,0,0,\nvertex,0,0,0\nvertex,1,0,0\nvertex,0,1,0\nface,0,1,2\n\
+        item,2,body,1,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0\n\
+        shape,7,sphere,-1,-2,-3,1,0,0,0,,0.5\n\
+        script\ndata\n";
+    let text = povray_from_program(scene).unwrap();
+    let frame = &text[text.find("// file: output/state00000.pov").unwrap()..];
+    for call in [
+        "object{ sh_7() quatRotation(<1,0,0,0>) translate  <1,2,3> }",
+        "object{ sh_7() quatRotation(<1,0,0,0>) translate  <-1,-2,-3> }",
+        "object{ sh_8() quatRotation(<0.707107,0.707107,0,0>) translate  <4,5,6> }",
+        "object{ sh_9() quatRotation(<0.707107,0,0,0.707107>) translate  <1,1,1> }",
+        "object{ sh_10() quatRotation(<1,0,0,0>) translate  <0,0,2> }",
+    ] {
+        assert!(frame.contains(call), "{call}");
+    }
+    // The macros hold the geometry in the shape frame.
+    for shape in [
+        "sphere  {\n <0,0,0>\n 0.5\n",
+        "cylinder  {\n <0,0,-1>,\n <0,0,1>,\n 0.1\n",
+        "sphere  {\n <0,0,0>\n 1\n scale <1,2,3>\n",
+    ] {
+        assert!(text.contains(shape), "{shape}");
+    }
+    let compiled = povray_from_program(&format!("set,quirks,1\n{scene}")).unwrap();
+    assert!(!compiled.contains("object{ sh_"));
+    for shape in [
+        "sphere  {\n <1,2,3>\n 0.5\n",
+        "cylinder  {\n <-0,1,-2.22045e-16>,\n <0,-1,2.22045e-16>,\n 0.1\n",
+        "sphere  {\n <1,1,1>\n 1\n scale <1,2,3>\n",
+    ] {
+        assert!(compiled.contains(shape), "{shape}");
+    }
+    assert_eq!(compiled.matches("#macro sh_7()").count(), 1);
+}
