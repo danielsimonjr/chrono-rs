@@ -5825,7 +5825,14 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 ```
 
 - `Elasticity` has the isotropic, orthotropic (with the isotropic special case) and generic laws. `Material`
-  adds the density and a stiffness-proportional Rayleigh coefficient. Plasticity is not ported.
+  adds the density and a stiffness-proportional Rayleigh coefficient.
+- Chrono's `ChPlasticityReissner` is abstract and has no concrete model. In Rust a model implements the
+  `shell_reissner::Plasticity` trait (`return_mapping`, and optionally `tangent` and `create_data`) and is passed to
+  `Material::stress_with` and `Material::stiffness_with` with the `InternalData` of the point; without a model or data
+  these give the elastic results, as `ChMaterialShellReissner` does. The default tangent is Chrono's forward
+  difference with the step 1e-6 (`finite_difference_tangent`). `ChElementShellReissner4` never passes internal data
+  to its layers, so the element itself stays elastic, in Chrono and here. No model crosses the Wasm boundary: the
+  Wasm replay applies the test model in JavaScript on the elastic stress of the Wasm material.
 - The isotropic law has two branches in Chrono, chosen by `z_inf == -z_sup`. They disagree by a factor 2 on
   the transverse-shear and drilling stiffness and by the sign of the Poisson coupling of the curvatures. Both
   are reproduced as compiled. Build layers with a bottom level of `-t/2` carefully: a rounding error flips the branch.
@@ -5960,6 +5967,29 @@ const e = hexa.element(reference, spec);                                        
 const { forces, stiffness, damping, eas } = e.state(coordinates, velocities);    // row-major 24 x 24 matrices, 9 parameters
 const mass = e.krm(0, 0, 1);                                                     // available before the first state
 const mesh = hexa.mesh([0, 0, -9.81]);                                           // nodes with 3 coordinates
+```
+
+`createAncfHexa3813x9` wraps `ChElementHexaANCF_3813_9`: the eight corners and a central node with the curvature vectors
+`rxx`, `ryy` and `rzz` (33 coordinates). `formulation` selects the Green-Lagrange strain (the default) or the Hencky
+(logarithmic) strain with J2, Drucker-Prager or Drucker-Prager-cap plasticity in principal stress space
+(`plasticity::hencky`). As in Chrono, every force evaluation performs the return mapping of each Gauss point from its
+stored state and stores the result, so a Newton iteration that evaluates forces several times in one step also advances
+the plastic state; a failed evaluation of an element leaves its state unchanged, and a failed step of the Wasm mesh
+restores the whole mesh. The native `Mesh` steps (`solve_static_linear`, `step_chrono_implicit`) do not: their force
+evaluation stores the plastic state before the assembly or the solve can fail. `plasticState`, `checkpoint` and `restore` read and
+write the plastic state (`SaveInternalState` / `LoadInternalState`); `mesh.addElement(nodes, spec, formulation)` takes the
+same formulation. The Jacobian uses the elastic material matrix, as the
+compiled C++ does. The Hencky branch measures strain from the box of the element dimensions, not from the reference
+coordinates, so a skewed or curved reference is already strained there.
+
+```js
+const brick = await createAncfHexa3813x9(source);
+const e = brick.element(reference, { lengthX: 0.2, lengthY: 0.2, lengthZ: 0.2, young: 2e8, poisson: 0.3, density: 7800 });
+e.formulation({ strain: "hencky", law: "j2", yieldStress: 4e5, hardeningSlope: 2e6 });
+const { forces, stiffness } = e.state(coordinates, velocities);   // updates the plastic state
+const { alpha, ccpInverse, branches } = e.plasticState();          // per Gauss point
+e.formulation({ law: "cap", yieldStress: 1e5, hardeningSlope: 1e6, iterations: 50, tolerance: 1e-8, friction: 30,
+                dilatancy: 20, cone: 2, capBeta: 1.2, table: { x: [0, 0.02, 0.1], y: [5e5, 8e5, 1.2e6] } });
 ```
 
 ### Heat flow and electrostatics

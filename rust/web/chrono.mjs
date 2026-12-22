@@ -11816,7 +11816,8 @@ export async function createAncfHexa3813(source) {
 // ANCF brick ChElementHexaANCF_3813_9: eight corner nodes with three position coordinates (A, B, C, D of the bottom layer and
 // E, F, G, H above them, counter-clockwise) and a central node with nine curvature coordinates (rxx, ryy, rzz), 33 coordinates
 // in all. The material is ChContinuumElastic: { young, poisson, density } with the structural damping coefficient alpha.
-// This version has the Green-Lagrange strain formulation. element(coordinates, { lengthX, lengthY, lengthZ, young, poisson,
+// The element starts with the Green-Lagrange strain formulation; formulation({ strain, law, ... }) selects Hencky strain with
+// J2, Drucker-Prager or Drucker-Prager-cap plasticity. element(coordinates, { lengthX, lengthY, lengthZ, young, poisson,
 // density, alpha }) and mesh(gravity); the mesh takes nodes of three or nine coordinates and an element is added on nine nodes
 // (the corners, then the central node).
 export async function createAncfHexa3813x9(source) {
@@ -11828,6 +11829,15 @@ export async function createAncfHexa3813x9(source) {
     };
     const read = count => geometryResult(wasm, count);
     const values = ({ lengthX, lengthY, lengthZ, young, poisson, density, alpha = 0 }) => [lengthX, lengthY, lengthZ, young, poisson, density, alpha];
+    const formulationValues = ({ strain = "hencky", law = "elastic", yieldStress = 0, hardeningSlope = 0, iterations = 1, tolerance = 1e-8,
+                                 friction = 0, dilatancy = 0, cone = 3, capBeta = 1, table = { x: [], y: [] } } = {}) => {
+        const kinds = { elastic: 1, j2: 2, druckerPrager: 3, cap: 4 };
+        const kind = strain === "greenLagrange" ? 0 : kinds[law];
+        check(kind !== undefined && (strain === "hencky" || strain === "greenLagrange"));
+        const n = table.x.length;
+        check(table.y.length === n);
+        return [kind, yieldStress, hardeningSlope, iterations, tolerance, friction, dilatancy, cone, capBeta, n, ...table.x, ...table.y];
+    };
     return {
         element(coordinates, spec) {
             write([...ancfList(coordinates, 33), ...values(spec)]);
@@ -11836,7 +11846,30 @@ export async function createAncfHexa3813x9(source) {
                 properties() {
                     return { density: read(wasm.ancf_hexa9_properties())[0] };
                 },
-                // Internal forces, K and R (row-major, 33 x 33) of a state.
+                // strain: "greenLagrange" or "hencky"; law (Hencky only): "elastic", "j2", "druckerPrager" or "cap";
+                // yieldStress and hardeningSlope in Pa, iterations (1 to 100000) and tolerance of the Drucker-Prager Newton loops,
+                // friction and dilatancy in degrees, cone 1 tension, 2 compression, 3 shear, capBeta and the cap
+                // hardening table { x, y }. The plastic state returns to the stress-free state.
+                formulation(f = {}) {
+                    write(formulationValues(f));
+                    check(wasm.ancf_hexa9_formulation() === 0);
+                },
+                // Per Gauss point: alpha, the inverse plastic right Cauchy-Green tensor (9, row-major) and the return
+                // of the last force evaluation (0 elastic, 1 radial, 2 cone face, 3 apex, 4 cap, 5 cone-cap corner).
+                plasticState() {
+                    const d = read(wasm.ancf_hexa9_plastic_state());
+                    return { alpha: d.slice(0, 8), ccpInverse: d.slice(8, 80), branches: d.slice(80, 88) };
+                },
+                // The 84 numbers of SaveInternalState, and their restoration (LoadInternalState).
+                checkpoint() {
+                    return read(wasm.ancf_hexa9_checkpoint());
+                },
+                restore(values) {
+                    write(ancfList(values, 84));
+                    check(wasm.ancf_hexa9_restore());
+                },
+                // Internal forces, K and R (row-major, 33 x 33) of a state; with plasticity the evaluation stores the
+                // returned plastic state, as Chrono's ComputeInternalForces does.
                 state(x, v = new Array(33).fill(0)) {
                     write([...ancfList(x, 33), ...ancfList(v, 33)]);
                     const d = read(wasm.ancf_hexa9_state());
@@ -11880,9 +11913,10 @@ export async function createAncfHexa3813x9(source) {
                     check(wasm.ancf_hexa9_mesh_velocity(id));
                 },
                 // The element is set up on the current coordinates of its nodes: eight corners, then the central node.
-                addElement(nodes, spec) {
+                // formulation as for element().formulation; omitted, the element has the Green-Lagrange strain.
+                addElement(nodes, spec, formulation) {
                     check(Array.isArray(nodes) && nodes.length === 9 && nodes.every(Number.isInteger));
-                    write([...nodes, ...values(spec)]);
+                    write([...nodes, ...values(spec), ...(formulation ? formulationValues(formulation) : [])]);
                     check(wasm.ancf_hexa9_mesh_element() >= 0);
                 },
                 solveStatic() {
