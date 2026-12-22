@@ -19,3 +19,9 @@ double GetTimeEigenSolver() const	191	missing — No timers.	missing	missing —
 double GetTimeSolutionPostProcessing() const	194	missing — No timers.	missing	missing — No timers.
 static double BuildUndampedSystem(const ChSparseMatrix& M,	201	missing — No assembled (A, B) pencil; rust/src/modal_eigen/problem.rs ModalProblem::new keeps M, K and Cq apart and scales rows itself.	missing	missing — No port.
 static double BuildDampedSystem(const ChSparseMatrix& M,	255	missing — No assembled state-space pencil; rust/src/modal_eigen/damped.rs works on M, R, K and Cq directly.	missing	missing — No port.
+int SolveModes(ChModeSearch<ScalarType>& search,	325	missing — Protected; one request per solve, see SolveEigenProblem.	missing	missing — No port.
+static int SolveUndampedGeneralized(const EigSolverType& eig_solver,	375	missing — Protected helper.	missing	missing — No port.
+static void CountNonZerosForEachRow(const ChSparseMatrix& Q, Eigen::VectorXi& nonZerosPerRow, int offset)	397	missing — Protected sparse assembly helper.	missing	missing — No port.
+static void CountNonZerosForEachRowTransposed(const ChSparseMatrix& Q_transp, Eigen::VectorXi& nonZerosPerRow, int offset)	404	missing — Protected sparse assembly helper.	missing	missing — No port.
+static void PlaceMatrix(ChSparseMatrix& HCQ, const ChSparseMatrix& H, int row_start, int col_start, double scale = 1.0)	411	missing — Protected sparse assembly helper.	missing	missing — No port.
+static Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic> GetPermutationMatrix(	419	missing — Protected helper.	missing	missing — No port.

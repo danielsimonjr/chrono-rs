@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 ChVariablesNode()	26	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
 virtual ~ChVariablesNode()	27	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
 ChVariablesNode& operator=(const ChVariablesNode& other)	30	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
-double GetNodeMass() const	33	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
-void SetNodeMass(const double mmass)	36	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
+double GetNodeMass() const	33	rust/src/fea.rs Mesh::point_mass	createMesh pointMass	missing — rust/tests/fea_point_mass.rs is analytic, not a C++ replay.
+void SetNodeMass(const double mmass)	36	rust/src/fea.rs Mesh::set_point_mass	createMesh setPointMass	missing — rust/tests/fea_point_mass.rs is analytic, not a C++ replay.
 void* GetUserData()	38	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
 void SetUserData(void* mdata)	39	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
 virtual void ComputeMassInverseTimesVector(ChVectorRef result, ChVectorConstRef vect) const override	43	missing — No Rust item names this class; FEA nodes of rust/src/fea.rs carry their own lumped mass field instead.	missing	missing — No port.
