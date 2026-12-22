@@ -1398,3 +1398,34 @@ impl Parts {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // d log(exp(p) exp(d)) = J⁻¹(p) d, by central differences of step 1e-6 on both branches of the
+    // coefficient. The truncation of the differences is about 1e-12 and their roundoff
+    // eps / 1e-6 = 2e-10: 1e-8 is declared.
+    #[test]
+    fn inverse_right_jacobian_is_the_derivative_of_the_rotation_vector() {
+        let quat_of = |v: Vec3| from_rot_vec(v);
+        for p in [
+            Vec3::new(2e-5, -1e-5, 3e-5),
+            Vec3::new(0.3, -0.2, 0.4),
+            Vec3::new(1.5, 1.0, -1.2),
+        ] {
+            let j = inverse_right_jacobian(p);
+            for d in [Vec3::X, Vec3::Y, Vec3::Z] {
+                let s = 1e-6;
+                let plus = angle_axis_vector(quat_of(p) * quat_of(d * s));
+                let minus = angle_axis_vector(quat_of(p) * quat_of(d * -s));
+                let numeric = (plus - minus) * (0.5 / s);
+                let exact = apply(&j, d);
+                assert!(
+                    (numeric - exact).norm() < 1e-8,
+                    "{p:?} {d:?}: {numeric:?} {exact:?}"
+                );
+            }
+        }
+    }
+}
