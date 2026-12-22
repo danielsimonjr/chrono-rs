@@ -517,6 +517,59 @@ fn springs_follow_their_partner_when_slots_shift() {
     compare(&gpu, scene, 0);
 }
 
+// Grain 0 sits in a ring of touching grains, next to two fixed grains.
+// Twelve partners fill every slot of grain 0; a thirteenth must fail the step
+// without a change, never drop a spring. The fixed pair touches but does not
+// interact, so it counts in neither solver; a fixed grain that touches a free
+// one counts in both.
+#[test]
+fn a_thirteenth_partner_fails_and_twelve_fill_the_slots() {
+    let Some(gpu) = common::gpu() else { return };
+    let ring = |n: usize| {
+        let (min, max) = (v(-1., -1., 0.), v(1., 1., 2.));
+        let mut cpu =
+            chrono_rs::dem::Dem::new(RADIUS, 0.5, 2e4, 20., Vec3::ZERO, min, max).unwrap();
+        cpu.add_particle(v(0., 0., 1.), v(0.01, 0., 0.)).unwrap();
+        for k in 0..n {
+            let angle = std::f64::consts::TAU * k as f64 / n as f64;
+            let at = v(angle.cos(), angle.sin(), 0.) * (1.8 * RADIUS);
+            cpu.add_particle(at + v(0., 0., 1.), v(0., 0.02, 0.))
+                .unwrap();
+        }
+        // Two fixed grains outside the ring touch each other, and the first
+        // touches the ring grain on the X axis.
+        cpu.add_particle(v(0.43, 0., 1.), Vec3::ZERO).unwrap();
+        cpu.add_particle(v(0.63, 0., 1.), Vec3::ZERO).unwrap();
+        let count = cpu.particles().len();
+        assert!(cpu.set_fixed(count - 2, true) && cpu.set_fixed(count - 1, true));
+        let friction = Friction {
+            coefficient: 0.5,
+            stiffness: 1e4,
+            damping: 10.,
+        };
+        assert!(cpu.set_multi_step_friction(friction));
+        cpu
+    };
+    let mut cpu = ring(12);
+    let mut grains = Dem::new(&gpu, cpu.clone()).unwrap();
+    for _ in 0..4 {
+        cpu.step(DT / 64.).unwrap();
+    }
+    grains.run(DT / 64., 4).unwrap();
+    let expected = cpu.contact_count();
+    // Twelve spokes, two neighbors on each side of each ring grain, and the
+    // fixed grain that touches the ring.
+    assert_eq!(expected, 37);
+    assert_eq!(grains.state().unwrap().contact_count(), expected);
+    let (a, e) = (state!(grains.state().unwrap()), state!(&cpu));
+    assert!(largest(&a[0], &e[0]) < 1e-5);
+
+    let mut grains = Dem::new(&gpu, ring(13)).unwrap();
+    let before = grains.particles().to_vec();
+    assert!(matches!(grains.run(DT / 64., 2), Err(Error::TooLarge(_))));
+    assert_eq!(grains.particles(), &before[..]);
+}
+
 // The unit tests of chrono_rs::dem::device cover each rejected value.
 #[test]
 fn unusable_scenes_and_steps_are_rejected() {
