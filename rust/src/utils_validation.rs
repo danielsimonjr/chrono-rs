@@ -38,29 +38,41 @@ pub fn validation_data_file(prefix: &str, filename: &str) -> String {
 /// accumulators over blocks of four terms, one more packet, the two lanes, then the
 /// remaining term. The order is kept on every target, Wasm included.
 pub fn eigen_sum(terms: &[f64]) -> f64 {
-    let (blocks, tail) = terms.as_chunks::<4>();
-    let Some((first, rest)) = blocks.split_first() else {
-        // Fewer than four terms: at most one packet.
-        return match terms {
-            [] => 0.,
-            [a] => *a,
-            [a, b, rest @ ..] => rest.iter().fold(a + b, |s, x| s + x),
+    eigen_reduce(terms.len(), |i| terms[i])
+}
+
+/// Dot product `a · b` of two dynamic `double` vectors of equal length in the order of
+/// [`eigen_sum`], as Eigen reduces `a.cwiseProduct(b)`. The solver and the norms share
+/// this one reduction.
+pub(crate) fn eigen_dot(a: &[f64], b: &[f64]) -> f64 {
+    debug_assert_eq!(a.len(), b.len());
+    eigen_reduce(a.len().min(b.len()), |i| a[i] * b[i])
+}
+
+fn eigen_reduce(n: usize, term: impl Fn(usize) -> f64) -> f64 {
+    if n < 4 {
+        // At most one packet: the first term alone, or the two lanes and the rest.
+        return match n {
+            0 => 0.,
+            1 => term(0),
+            _ => (2..n).fold(term(0) + term(1), |s, i| s + term(i)),
         };
-    };
-    let mut lanes = *first;
-    for block in rest {
-        for (lane, x) in lanes.iter_mut().zip(block) {
-            *lane += x;
+    }
+    let blocks = n / 4;
+    let mut lanes = [term(0), term(1), term(2), term(3)];
+    for b in 1..blocks {
+        for (k, lane) in lanes.iter_mut().enumerate() {
+            *lane += term(4 * b + k);
         }
     }
     let (mut even, mut odd) = (lanes[0] + lanes[2], lanes[1] + lanes[3]);
-    let mut tail = tail;
-    if let [a, b, rest @ ..] = tail {
-        even += a;
-        odd += b;
-        tail = rest;
+    let mut i = 4 * blocks;
+    if n - i >= 2 {
+        even += term(i);
+        odd += term(i + 1);
+        i += 2;
     }
-    tail.iter().fold(even + odd, |s, x| s + x)
+    (i..n).fold(even + odd, |s, k| s + term(k))
 }
 
 /// The kind of norm (`ChValidation::NormType`).
@@ -258,6 +270,18 @@ mod tests {
         let terms = [1e16, 1., 1., 0., 1., 1., -1e16];
         assert_eq!(eigen_sum(&terms), 2.);
         assert_eq!(terms.iter().sum::<f64>(), 0.);
+        // Eigen loads the first packet without adding it to zero: a sum of -0 terms is -0.
+        let zeros = [-0.; 6];
+        for n in 0..6 {
+            let expected = if n == 0 { 0. } else { -0. };
+            assert_eq!(eigen_sum(&zeros[..n]).to_bits(), f64::to_bits(expected), "{n}");
+            let ones = [1.; 6];
+            assert_eq!(eigen_dot(&zeros[..n], &ones[..n]).to_bits(), f64::to_bits(expected));
+        }
+        let a: Vec<f64> = (0..11).map(|i| 1e16_f64.powi(i % 3) * (i as f64 - 4.5)).collect();
+        let b: Vec<f64> = (0..11).map(|i| 0.1 * i as f64 - 0.3).collect();
+        let products: Vec<f64> = a.iter().zip(&b).map(|(x, y)| x * y).collect();
+        assert_eq!(eigen_dot(&a, &b).to_bits(), eigen_sum(&products).to_bits());
         assert_eq!(NormType::Inf.name(), "L-infinity");
         assert_eq!(
             validation_data_file(DEFAULT_VALIDATION_DATA_PATH, "a.txt"),
