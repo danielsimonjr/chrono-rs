@@ -235,6 +235,8 @@ test evidence can still have an implementation.
 | [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 37 | 37 | 37 |
 | [ChTrackBrakeShafts.h](ChTrackBrakeShafts.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackBrakeSimple.h](ChTrackBrakeSimple.h.tsv) | 8 | 3 | 3 | 3 |
+| [TrackBrakeShafts.h](TrackBrakeShafts.h.tsv) | 6 | 1 | 1 | 1 |
+| [TrackBrakeSimple.h](TrackBrakeSimple.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChSimpleTrackDriveline.h](ChSimpleTrackDriveline.h.tsv) | 10 | 3 | 3 | 3 |
 | [ChTrackDrivelineBDS.h](ChTrackDrivelineBDS.h.tsv) | 17 | 4 | 4 | 4 |
 | [ChDistanceIdler.h](ChDistanceIdler.h.tsv) | 17 | 9 | 9 | 9 |
@@ -243,14 +245,21 @@ test evidence can still have an implementation.
 | [TranslationalIdler.h](TranslationalIdler.h.tsv) | 11 | 1 | 1 | 1 |
 | [ChSprocketDoublePin.h](ChSprocketDoublePin.h.tsv) | 9 | 2 | 2 | 2 |
 | [ChSprocketSinglePin.h](ChSprocketSinglePin.h.tsv) | 8 | 2 | 2 | 2 |
+| [SprocketBand.h](SprocketBand.h.tsv) | 19 | 2 | 2 | 2 |
+| [SprocketDoublePin.h](SprocketDoublePin.h.tsv) | 18 | 2 | 2 | 2 |
+| [SprocketSinglePin.h](SprocketSinglePin.h.tsv) | 17 | 2 | 2 | 2 |
 | [ChRotationalDamperSuspension.h](ChRotationalDamperSuspension.h.tsv) | 19 | 9 | 9 | 9 |
 | [ChTranslationalDamperSuspension.h](ChTranslationalDamperSuspension.h.tsv) | 20 | 9 | 9 | 9 |
 | [RotationalDamperSuspension.h](RotationalDamperSuspension.h.tsv) | 10 | 1 | 1 | 1 |
 | [TranslationalDamperSuspension.h](TranslationalDamperSuspension.h.tsv) | 11 | 1 | 1 | 1 |
 | [ChTrackAssemblyDoublePin.h](ChTrackAssemblyDoublePin.h.tsv) | 9 | 3 | 3 | 3 |
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
+| [TrackAssemblyDoublePin.h](TrackAssemblyDoublePin.h.tsv) | 10 | 1 | 1 | 1 |
+| [TrackAssemblySinglePin.h](TrackAssemblySinglePin.h.tsv) | 10 | 1 | 1 | 1 |
 | [ChTrackShoeDoublePin.h](ChTrackShoeDoublePin.h.tsv) | 27 | 16 | 16 | 16 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
+| [TrackShoeDoublePin.h](TrackShoeDoublePin.h.tsv) | 17 | 1 | 1 | 1 |
+| [TrackShoeSinglePin.h](TrackShoeSinglePin.h.tsv) | 14 | 1 | 1 | 1 |
 | [ChDoubleTrackWheel.h](ChDoubleTrackWheel.h.tsv) | 8 | 5 | 5 | 5 |
 | [ChSingleTrackWheel.h](ChSingleTrackWheel.h.tsv) | 7 | 5 | 5 | 5 |
 | [DoubleTrackWheel.h](DoubleTrackWheel.h.tsv) | 11 | 2 | 2 | 2 |
@@ -286,7 +295,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 6796 | 1655 | 1866 | 1658 |
+| **All reviewed declarations** | 6912 | 1667 | 1878 | 1670 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

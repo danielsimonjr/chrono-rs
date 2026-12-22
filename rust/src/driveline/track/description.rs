@@ -1,0 +1,430 @@
+//! JSON readers of ChTrackAssemblySinglePin (TrackAssemblySinglePin) and
+//! ChTrackAssemblyDoublePin (TrackAssemblyDoublePin).
+//!
+//! An assembly description names the part files of a track and gives the
+//! location of the sprocket, the idler, each suspension and each roller in the
+//! assembly frame. [TrackAssemblyDescription::from_json] reads the description
+//! alone. [TrackAssemblyDescription::load] reads every part through a caller
+//! supplied file reader, as Chrono does through its data path, and
+//! [TrackAssemblyParts] turns the parts into the specifications of the chain
+//! assembly. The `Output` flags only select what Chrono writes to its output
+//! files; the reader checks their type and drops them.
+use super::{
+    shoe::{index, positive},
+    DamperSuspension, DoublePinSpec, Idler, SinglePinSpec, SprocketProfile, TrackShoe,
+    TrackSprocket, TrackWheel,
+};
+use crate::{
+    brake::{BrakeSpec, SimpleBrakeSpec},
+    math::{Frame, Vec3},
+    vehicle_json::Object,
+};
+
+/// Linear and rotational bushing coefficients (ReadBushingDataJSON). The
+/// optional `DOF` block gives the coefficients of the free axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BushingData {
+    /// Stiffness in N/m and damping in N·s/m of the constrained translations.
+    pub linear: [f64; 2],
+    /// Stiffness in N·m/rad and damping in N·m·s/rad of the constrained rotations.
+    pub rotational: [f64; 2],
+    /// Same four values for the free degree of freedom.
+    pub dof: Option<[f64; 4]>,
+}
+
+impl BushingData {
+    pub(super) fn from_object(data: &Object) -> Option<Self> {
+        let four = |o: &Object| {
+            Some([
+                o.number("Stiffness Linear")?,
+                o.number("Damping Linear")?,
+                o.number("Stiffness Rotational")?,
+                o.number("Damping Rotational")?,
+            ])
+        };
+        let [kl, dl, kr, dr] = four(data)?;
+        let dof = if data.contains("DOF") {
+            Some(four(data.object("DOF")?)?)
+        } else {
+            None
+        };
+        let result = Self {
+            linear: [kl, dl],
+            rotational: [kr, dr],
+            dof,
+        };
+        result.valid().then_some(result)
+    }
+
+    pub fn valid(&self) -> bool {
+        self.linear
+            .into_iter()
+            .chain(self.rotational)
+            .chain(self.dof.into_iter().flatten())
+            .all(|v| v.is_finite() && v >= 0.)
+    }
+}
+
+/// The pin layout of the chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainKind {
+    SinglePin,
+    DoublePin,
+}
+
+/// A part file and its location in the assembly frame in m.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartRef {
+    pub file: String,
+    pub location: Vec3,
+}
+
+/// A suspension file, its location and its flags.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SuspensionRef {
+    pub file: String,
+    pub location: Vec3,
+    /// A suspension without shock has no damper element.
+    pub has_shock: bool,
+    /// The arm is locked to the chassis.
+    pub lock_arm: bool,
+}
+
+/// The shoe file, the shoe count and the optional connection elements.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShoeRef {
+    pub file: String,
+    pub count: usize,
+    /// Stiffness in N·m/rad and damping in N·m·s/rad of the bending RSDA between
+    /// shoes (`RSDA Data`).
+    pub rsda: Option<[f64; 2]>,
+    /// Bushings between shoes (`Bushing Data`).
+    pub bushing: Option<BushingData>,
+}
+
+/// The content of a track assembly description file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackAssemblyDescription {
+    pub chain: ChainKind,
+    pub sprocket: PartRef,
+    pub brake: String,
+    pub idler: PartRef,
+    pub suspensions: Vec<SuspensionRef>,
+    pub rollers: Vec<PartRef>,
+    pub shoes: ShoeRef,
+}
+
+fn flag(object: &Object, key: &str) -> Option<()> {
+    if object.contains(key) {
+        object.boolean(key)?;
+    }
+    Some(())
+}
+
+fn part(object: &Object, key: &str) -> Option<PartRef> {
+    let part = object.object(key)?;
+    flag(part, "Output")?;
+    Some(PartRef {
+        file: nonempty(part.string("Input File")?)?,
+        location: part.vector("Location").filter(|v| v.is_finite())?,
+    })
+}
+
+fn nonempty(file: &str) -> Option<String> {
+    (!file.is_empty() && !file.contains('\0')).then(|| file.to_owned())
+}
+
+impl TrackAssemblyDescription {
+    /// Read a Chrono TrackAssemblySinglePin or TrackAssemblyDoublePin file.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let fields = Object::parse_vehicle(text)?;
+        let chain = match fields.part()? {
+            ("TrackAssembly", "TrackAssemblySinglePin") => ChainKind::SinglePin,
+            ("TrackAssembly", "TrackAssemblyDoublePin") => ChainKind::DoublePin,
+            _ => return None,
+        };
+        let brake = fields.object("Brake")?;
+        flag(brake, "Output")?;
+        let suspensions = fields
+            .objects("Suspension Subsystems")?
+            .iter()
+            .map(|s| {
+                flag(s, "Output")?;
+                flag(s, "Lock Arm")?;
+                Some(SuspensionRef {
+                    file: nonempty(s.string("Input File")?)?,
+                    location: s.vector("Location").filter(|v| v.is_finite())?,
+                    has_shock: s.boolean("Has Shock")?,
+                    lock_arm: s.contains("Lock Arm") && s.boolean("Lock Arm")?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let rollers = if fields.contains("Rollers") {
+            fields
+                .objects("Rollers")?
+                .iter()
+                .map(|r| {
+                    flag(r, "Output")?;
+                    Some(PartRef {
+                        file: nonempty(r.string("Input File")?)?,
+                        location: r.vector("Location").filter(|v| v.is_finite())?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        let shoes = fields.object("Track Shoes")?;
+        flag(shoes, "Output")?;
+        let rsda = if shoes.contains("RSDA Data") {
+            let data = shoes.object("RSDA Data")?;
+            let pair = [
+                data.number("Stiffness Rotational")?,
+                data.number("Damping Rotational")?,
+            ];
+            pair.into_iter()
+                .all(|v| v.is_finite() && v >= 0.)
+                .then_some(pair)
+        } else {
+            None
+        };
+        let bushing = if shoes.contains("Bushing Data") {
+            Some(BushingData::from_object(shoes.object("Bushing Data")?)?)
+        } else {
+            None
+        };
+        let result = Self {
+            chain,
+            sprocket: part(&fields, "Sprocket")?,
+            brake: nonempty(brake.string("Input File")?)?,
+            idler: part(&fields, "Idler")?,
+            suspensions,
+            rollers,
+            shoes: ShoeRef {
+                file: nonempty(shoes.string("Input File")?)?,
+                count: index(shoes.number("Number Shoes")?).filter(|&n| n >= 1)?,
+                rsda,
+                bushing,
+            },
+        };
+        (!result.suspensions.is_empty()).then_some(result)
+    }
+
+    /// Read every part of the track through `read`, which maps a file name of the
+    /// description to its text. Each part must agree with the chain kind: the
+    /// sprocket and the shoe have the same pin layout as the assembly.
+    pub fn load(&self, mut read: impl FnMut(&str) -> Option<String>) -> Option<TrackAssemblyParts> {
+        let sprocket = TrackSprocket::from_json(&read(&self.sprocket.file)?)?;
+        let shoe = TrackShoe::from_json(&read(&self.shoes.file)?)?;
+        let single = self.chain == ChainKind::SinglePin;
+        let pins = match sprocket.profile {
+            SprocketProfile::SinglePin { .. } => Some(true),
+            SprocketProfile::DoublePin { .. } => Some(false),
+            SprocketProfile::Band { .. } => None,
+        };
+        if pins != Some(single) || single != matches!(shoe, TrackShoe::SinglePin(_)) {
+            return None;
+        }
+        let brake = TrackBrake::from_json(&read(&self.brake)?)?;
+        let idler_text = read(&self.idler.file)?;
+        let idler_wheel = wheel(&idler_text, "Idler Wheel Input File", &mut read)?;
+        let idler = Idler::from_json(&idler_text)?;
+        let mut suspensions = Vec::with_capacity(self.suspensions.len());
+        for reference in &self.suspensions {
+            let text = read(&reference.file)?;
+            suspensions.push(SuspensionParts {
+                suspension: DamperSuspension::from_json(&text)?,
+                wheel: wheel(&text, "Road Wheel Input File", &mut read)?,
+            });
+        }
+        let rollers = self
+            .rollers
+            .iter()
+            .map(|r| TrackWheel::from_json(&read(&r.file)?))
+            .collect::<Option<Vec<_>>>()?;
+        Some(TrackAssemblyParts {
+            description: self.clone(),
+            sprocket,
+            brake,
+            idler,
+            idler_wheel,
+            suspensions,
+            rollers,
+            shoe,
+        })
+    }
+}
+
+fn wheel(
+    text: &str,
+    key: &str,
+    read: &mut impl FnMut(&str) -> Option<String>,
+) -> Option<TrackWheel> {
+    let file = Object::parse_suspension(text)?.string(key)?.to_owned();
+    TrackWheel::from_json(&read(&nonempty(&file)?)?)
+}
+
+/// A track brake of either model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrackBrake {
+    Simple(SimpleBrakeSpec),
+    Shafts(BrakeSpec),
+}
+
+impl TrackBrake {
+    /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts description.
+    pub fn from_json(text: &str) -> Option<Self> {
+        match SimpleBrakeSpec::from_json(text) {
+            Some(simple) if simple.tracked => Some(Self::Simple(simple)),
+            Some(_) => None,
+            None => BrakeSpec::from_json(text)
+                .filter(|b| b.tracked)
+                .map(Self::Shafts),
+        }
+    }
+
+    /// The brake as numbers: the kind (0 simple, 1 shafts), the maximum torque in
+    /// N·m and the shaft inertia in kg·m² (zero for a simple brake).
+    pub fn to_numbers(&self) -> [f64; 3] {
+        match self {
+            Self::Simple(b) => [0., b.max_torque, 0.],
+            Self::Shafts(b) => [1., b.max_torque, b.inertia],
+        }
+    }
+}
+
+/// A suspension and its road wheel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SuspensionParts {
+    pub suspension: DamperSuspension,
+    pub wheel: TrackWheel,
+}
+
+/// Every part of a track assembly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackAssemblyParts {
+    pub description: TrackAssemblyDescription,
+    pub sprocket: TrackSprocket,
+    pub brake: TrackBrake,
+    pub idler: Idler,
+    pub idler_wheel: TrackWheel,
+    pub suspensions: Vec<SuspensionParts>,
+    pub rollers: Vec<TrackWheel>,
+    pub shoe: TrackShoe,
+}
+
+impl TrackAssemblyParts {
+    /// The assembly as numbers: the kind (0 single pin, 1 double pin), shoe
+    /// count, suspension count, roller count, sprocket location (3), idler
+    /// location (3), the RSDA flag with its stiffness and damping, the bushing
+    /// flag with K_lin, D_lin, K_rot, D_rot and the four values of the `DOF`
+    /// block, the suspension locations, the roller locations, the sprocket teeth,
+    /// the sprocket assembly radius, the idler wheel radius, the road wheel radii
+    /// and the roller radii.
+    pub fn to_numbers(&self) -> Vec<f64> {
+        let d = &self.description;
+        let v3 = |v: Vec3| [v.x, v.y, v.z];
+        let mut out = vec![
+            f64::from(d.chain == ChainKind::DoublePin),
+            d.shoes.count as f64,
+            d.suspensions.len() as f64,
+            d.rollers.len() as f64,
+        ];
+        out.extend(v3(d.sprocket.location));
+        out.extend(v3(d.idler.location));
+        let [k, c] = d.shoes.rsda.unwrap_or([0.; 2]);
+        out.extend([f64::from(d.shoes.rsda.is_some()), k, c]);
+        out.push(f64::from(d.shoes.bushing.is_some()));
+        if let Some(b) = d.shoes.bushing {
+            out.extend(b.linear);
+            out.extend(b.rotational);
+            out.extend(b.dof.unwrap_or([0.; 4]));
+        } else {
+            out.extend([0.; 8]);
+        }
+        for s in &d.suspensions {
+            out.extend(v3(s.location));
+        }
+        for r in &d.rollers {
+            out.extend(v3(r.location));
+        }
+        out.extend([
+            self.sprocket.teeth as f64,
+            self.sprocket.assembly_radius(),
+            self.idler_wheel.radius,
+        ]);
+        out.extend(self.suspensions.iter().map(|s| s.wheel.radius));
+        out.extend(self.rollers.iter().map(|r| r.radius));
+        out
+    }
+
+    /// Positions of the road wheels for an assembly at `origin` in the chassis
+    /// frame. The suspensions sit at the same orientation as the chassis.
+    fn wheel_centers(&self, origin: Vec3) -> Option<Vec<Vec3>> {
+        let chassis = Frame::new(origin, crate::math::Quat::IDENTITY);
+        self.description
+            .suspensions
+            .iter()
+            .zip(&self.suspensions)
+            .map(|(r, s)| Some(s.suspension.arm_pose(chassis, r.location)?.wheel_pin))
+            .collect()
+    }
+
+    /// The common radius of all road wheels, or `None` if they differ.
+    fn wheel_radius(&self) -> Option<f64> {
+        let radius = self.suspensions.first()?.wheel.radius;
+        self.suspensions
+            .iter()
+            .all(|s| s.wheel.radius == radius)
+            .then_some(radius)
+    }
+
+    /// The single-pin chain specification of an assembly at `origin` in the
+    /// chassis frame. `None` for a double-pin assembly, for road wheels of
+    /// different radii, and for a track with rollers, which the single-pin
+    /// assembly specification does not model.
+    pub fn single_pin_spec(&self, origin: Vec3) -> Option<SinglePinSpec> {
+        let TrackShoe::SinglePin(shoe) = &self.shoe else {
+            return None;
+        };
+        if !self.rollers.is_empty() || !origin.is_finite() {
+            return None;
+        }
+        let spec = SinglePinSpec {
+            sprocket: origin + self.description.sprocket.location,
+            idler: origin + self.description.idler.location,
+            road_wheels: self.wheel_centers(origin)?,
+            sprocket_radius: self.sprocket.assembly_radius(),
+            idler_radius: self.idler_wheel.radius,
+            wheel_radius: self.wheel_radius()?,
+            pitch: shoe.pitch,
+            height: shoe.height,
+            count: self.description.shoes.count,
+        };
+        positive(spec.pitch).then_some(spec)
+    }
+
+    /// The double-pin chain specification of an assembly at `origin`. `None` for a
+    /// single-pin assembly, for road wheels of different radii, and for a track
+    /// with rollers.
+    pub fn double_pin_spec(&self, origin: Vec3) -> Option<DoublePinSpec> {
+        let TrackShoe::DoublePin(shoe) = &self.shoe else {
+            return None;
+        };
+        if !self.rollers.is_empty() || !origin.is_finite() {
+            return None;
+        }
+        Some(DoublePinSpec {
+            sprocket: origin + self.description.sprocket.location,
+            idler: origin + self.description.idler.location,
+            road_wheels: self.wheel_centers(origin)?,
+            gear: self.sprocket.double_pin()?,
+            shoe: shoe.shoe,
+            shoe_length: shoe.length,
+            shoe_height: shoe.height,
+            idler_radius: self.idler_wheel.radius,
+            wheel_radius: self.wheel_radius()?,
+            count: self.description.shoes.count,
+        })
+    }
+}

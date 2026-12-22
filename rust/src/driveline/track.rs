@@ -9,17 +9,24 @@ use crate::{
 
 mod components;
 mod damper;
+mod description;
 mod double_pin;
 mod drive;
 mod idler;
 mod json;
 mod simple;
+mod shoe;
 mod single_pin;
+mod sprocket;
 mod wheel;
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,
 };
 pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock};
+pub use description::{
+    BushingData, ChainKind, PartRef, ShoeRef, SuspensionParts, SuspensionRef,
+    TrackAssemblyDescription, TrackAssemblyParts, TrackBrake,
+};
 pub use double_pin::{
     DoublePinBodies, DoublePinFeature, DoublePinFrames, DoublePinHit, DoublePinJoint,
     DoublePinLayout, DoublePinPins, DoublePinShoe, DoublePinSpec, DoublePinSprocket,
@@ -31,11 +38,13 @@ pub use drive::{
     ShoeState, TrackBelt, TrackState,
 };
 pub use idler::{CarrierPose, Idler, Tensioner};
+pub use shoe::{DoublePinShoeSpec, ShapeKind, ShoeContact, ShoeShape, SinglePinShoe, TrackShoe};
 pub use simple::{brake_inputs, simple_split};
 pub use single_pin::{
     m113_sprocket_contacts, m113_sprocket_profile, SinglePinLayout, SinglePinSpec, SprocketHit,
     SprocketTooth,
 };
+pub use sprocket::{SprocketProfile, TrackSprocket};
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};
 
 /// Read the differential torque bias for [simple_split] from a Chrono

@@ -3683,6 +3683,37 @@ In JavaScript call `world.trackIdler(json, chassisPose, location)`,
 `world.trackWheel(json, chassisPose, location)`. The joints and the idler
 wheel file name are not solved or read.
 
+### Track shoe, sprocket and assembly files
+
+`driveline::track::TrackShoe::from_json` reads a TrackShoeSinglePin or
+TrackShoeDoublePin file into a `SinglePinShoe` or a `DoublePinShoeSpec`: mass
+properties, guide pin, sprocket-contact material and the contact materials and
+collision shapes of the shoe body. Each shape names its material by index, and
+`ShoeContact::ground_shapes` returns the shapes that touch the ground. A shape
+of unknown type, or a material index out of range, is rejected where Chrono
+ignores the shape or reads past the list. `TrackSprocket::from_json` reads a
+SprocketSinglePin, SprocketDoublePin or SprocketBand file: teeth, gear and axle
+inertia, backlash, profile radii or tooth widths and contact material. `TrackSprocket::double_pin`
+returns the gear that `DoublePinSprocket::contacts` uses.
+
+`TrackAssemblyDescription::from_json` reads a TrackAssemblySinglePin or
+TrackAssemblyDoublePin file: the part files and their locations, the
+suspension flags, the rollers, the shoe count, the `RSDA Data` of the bending
+spring and the `Bushing Data` between shoes. `load` reads every part through a
+file reader that the caller supplies and checks that the sprocket and the shoe
+have the pin layout of the assembly. `TrackAssemblyParts::single_pin_spec` and
+`double_pin_spec` build the chain specification of an assembly at a location in
+the chassis frame; a track with rollers or with road wheels of different radii
+has none. `TrackBrake::from_json` reads a TrackBrakeSimple or TrackBrakeShafts file. No separate road wheel assembly class exists in this
+Chrono release: a suspension file names its road wheel, and `TrackWheel`
+reads it. Every `to_numbers` method returns the flat list that the generator
+`src/tests/rust/track-parts.sh` prints for the real C++ object.
+
+In JavaScript call `world.trackShoe(json)`, `world.trackSprocket(json)`,
+`world.trackBrake(json)` and `world.trackAssembly(json, parts)`, where `parts` maps each file name that the
+assembly names, and each file that those files name in turn, to its text. The
+visualisation sections and the `Output` flags are checked and dropped.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use

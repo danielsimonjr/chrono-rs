@@ -1805,6 +1805,53 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 cylinders: Array.from({ length: d[24] }, (_, n) =>
                     ({ ...pose(25 + 9 * n), radius: d[32 + 9 * n], height: d[33 + 9 * n] })) };
         },
+        // Track shoe of a Chrono TrackShoeSinglePin or TrackShoeDoublePin file. numbers
+        // holds the flat parameter list that the Rust to_numbers method documents, and the
+        // named fields repeat its head. Lengths in m, masses in kg, inertia in kg·m².
+        trackShoe(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const d = Array.from(geometryResult(wasm, wasm.track_shoe()));
+            const double = d[0] === 1;
+            const contact = double ? 23 : 17;
+            const materials = d[contact];
+            const shapes = d[contact + 1 + 4 * materials];
+            return { template: double ? "TrackShoeDoublePin" : "TrackShoeSinglePin",
+                height: d[1], mass: d[2], inertia: d.slice(3, 6), guidePin: d.slice(6, 9),
+                ...(double ? { oneConnector: d[9] === 0, width: d[10], length: d[11] }
+                    : { pitch: d[9], cylinderRadius: d[10] }),
+                materials, shapes, numbers: d };
+        },
+        // Sprocket of a Chrono SprocketSinglePin or SprocketDoublePin file. numbers holds
+        // the flat parameter list that the Rust to_numbers method documents.
+        trackSprocket(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const d = Array.from(geometryResult(wasm, wasm.track_sprocket()));
+            return { template: ["SprocketSinglePin", "SprocketDoublePin", "SprocketBand"][d[0]],
+                teeth: d[1], gearMass: d[2], gearInertia: d.slice(3, 6), axleInertia: d[6],
+                separation: d[7], backlash: d[8], assemblyRadius: d[15], numbers: d };
+        },
+        // Track brake of a Chrono TrackBrakeSimple or TrackBrakeShafts file: the maximum
+        // torque in N·m and, for a shafts brake, the shaft inertia in kg·m².
+        trackBrake(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const [kind, maxTorque, inertia] = geometryResult(wasm, wasm.track_brake());
+            return { template: kind === 1 ? "TrackBrakeShafts" : "TrackBrakeSimple", maxTorque, inertia };
+        },
+        // Track assembly of a Chrono TrackAssemblySinglePin or TrackAssemblyDoublePin
+        // file. parts maps each file name that the assembly lists, and each file that
+        // those files name in turn, to its text. numbers holds the flat list that the
+        // Rust to_numbers method documents.
+        trackAssembly(json, parts) {
+            writePartCatalog(wasm, json, parts);
+            const d = Array.from(geometryResult(wasm, wasm.track_assembly()));
+            return { template: d[0] === 1 ? "TrackAssemblyDoublePin" : "TrackAssemblySinglePin",
+                shoes: d[1], suspensions: d[2], rollers: d[3], sprocket: d.slice(4, 7),
+                idler: d.slice(7, 10), rsda: d[10] === 1 ? { stiffness: d[11], damping: d[12] } : null,
+                bushing: d[13] === 1 ? d.slice(14, 22) : null, numbers: d };
+        },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.
         doublePinSprocketProfile(sprocket = "m113") {
