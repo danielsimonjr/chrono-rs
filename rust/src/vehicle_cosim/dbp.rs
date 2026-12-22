@@ -378,4 +378,35 @@ impl DbpRig {
     pub fn filtered_slip(&self) -> f64 {
         self.slip_filtered
     }
+
+    /// One line of `DBP.dat`, as `ChVehicleCosimWheeledMBSNode::OutputData`
+    /// writes it at simulation time `time` (s): time, carrier speed (m/s),
+    /// nominal wheel speed (rad/s), slip, filtered slip, drawbar pull (N) and
+    /// filtered drawbar pull, each in `std::scientific` with precision 7 and
+    /// followed by two spaces, then a newline. The values are those of the
+    /// last [DbpRig::advance]. `None` before [DbpRig::initialize], for a
+    /// non-finite time and before the time delay, where Chrono writes nothing.
+    pub fn output_line(&self, time: f64) -> Option<String> {
+        self.dbp_filter.as_ref()?;
+        if !time.is_finite() || time < self.time_delay() {
+            return None;
+        }
+        let (v, d) = self.last_inputs();
+        let values = [
+            time,
+            v,
+            self.ang_vel,
+            self.slip(v),
+            self.slip_filtered,
+            d,
+            self.dbp_filtered,
+        ];
+        let mut line = String::new();
+        for x in values {
+            line.push_str(&crate::cxx_text::scientific_point(x, 7));
+            line.push_str("  ");
+        }
+        line.push('\n');
+        Some(line)
+    }
 }
