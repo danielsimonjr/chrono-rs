@@ -911,6 +911,15 @@ fn is_identity(f: &Frame) -> bool {
         && [f.rotation.w, f.rotation.x, f.rotation.y, f.rotation.z] == [1., 0., 0., 0.]
 }
 
+/// Most lines of a ChPovRay program.
+pub const MAX_PROGRAM_LINES: usize = 1_000_000;
+/// Most bytes of the files that one ChPovRay program writes.
+pub const MAX_OUTPUT_BYTES: usize = 24 << 20;
+
+fn frame_size(f: &FrameFiles) -> usize {
+    f.pov.len() + f.dat.len() + f.contacts.as_ref().map_or(0, String::len)
+}
+
 fn unescape(text: &str) -> String {
     text.replace("\\n", "\n").replace("\\t", "\t")
 }
@@ -932,8 +941,13 @@ fn unescape(text: &str) -> String {
 /// `mesh` or `other`; mesh rows `vertex|normal|color,x,y,z`, `uv,u,v`,
 /// `face|nface|uvface,a,b,c`; `camera,location,aim,up,angle,ortho` and `commands,text`
 /// for the last item; `contact,point,plane(9, row by row),force`; `script` and `data`.
+/// Returns `None` for a malformed line, more than [`MAX_PROGRAM_LINES`] lines or files
+/// longer than [`MAX_OUTPUT_BYTES`] in total.
 pub fn povray_from_program(program: &str) -> Option<String> {
     use std::collections::BTreeMap;
+    if program.lines().nth(MAX_PROGRAM_LINES).is_some() {
+        return None;
+    }
     fn nums(fields: &[&str]) -> Option<Vec<f64>> {
         fields.iter().map(|s| s.parse().ok()).collect()
     }
@@ -960,7 +974,12 @@ pub fn povray_from_program(program: &str) -> Option<String> {
     let mut materials: BTreeMap<u64, Material> = BTreeMap::new();
     let mut script = ScriptFiles::default();
     let mut frames = Vec::new();
-    for line in program.lines().take(1_000_000) {
+    // Each `data` line writes every item again: bound the text of all files.
+    let mut size = 0_usize;
+    for line in program.lines() {
+        if size > MAX_OUTPUT_BYTES {
+            return None;
+        }
         let f: Vec<&str> = line.split(',').collect();
         match f.as_slice() {
             ["set", "camera", rest @ ..] if rest.len() == 8 => {
@@ -1031,7 +1050,13 @@ pub fn povray_from_program(program: &str) -> Option<String> {
                         reference: frame(&a),
                         com: frame(&a[7..]),
                     },
-                    ("particles", n) if n >= 1 && a[0] >= 0. && n == 1 + 7 * a[0] as usize => {
+                    ("particles", n)
+                        if n >= 1
+                            && a[0].fract() == 0.
+                            && a[0] >= 0.
+                            && (n - 1) / 7 == a[0] as usize
+                            && (n - 1) % 7 == 0 =>
+                    {
                         ItemKind::Particles(a[1..].chunks(7).map(frame).collect())
                     }
                     ("link", 1) if a[0] == 0. => ItemKind::LinkMate(None),
@@ -1130,14 +1155,24 @@ pub fn povray_from_program(program: &str) -> Option<String> {
                     force: v(&a[12..]),
                 });
             }
-            ["script"] => script = pov.export_script(&items)?,
+            ["script"] => {
+                script = pov.export_script(&items)?;
+                size = script.script.len()
+                    + script.ini.len()
+                    + script.assets.len()
+                    + frames.iter().map(frame_size).sum::<usize>();
+            }
             ["data"] => {
                 let files = pov.export_data(&items, &contacts)?;
+                size += frame_size(&files) + files.assets_append.len();
                 script.assets.push_str(&files.assets_append);
                 frames.push(files);
             }
             _ => return None,
         }
+    }
+    if size > MAX_OUTPUT_BYTES {
+        return None;
     }
     let name = pov.out_script_filename.clone();
     let mut out = String::new();

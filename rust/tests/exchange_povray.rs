@@ -163,3 +163,24 @@ fn every_shape_instance_is_placed_at_its_frame() {
     }
     assert_eq!(compiled.matches("#macro sh_7()").count(), 1);
 }
+
+#[test]
+fn hostile_programs_are_rejected() {
+    use chrono_rs::exchange_povray::{MAX_OUTPUT_BYTES, MAX_PROGRAM_LINES};
+    // A particle count that overflows `7 n + 1`, and a fractional count.
+    assert!(povray_from_program("items\nitem,1,particles,1,0,1e19\n").is_none());
+    assert!(povray_from_program("items\nitem,1,particles,1,0,1.5,0,0,0,1,0,0,0\n").is_none());
+    assert!(povray_from_program("items\nitem,1,particles,1,0,1,0,0,0,1,0,0,0\ndata\n").is_some());
+    // Each `data` line writes every particle again: the files grow with the product.
+    let cloud = "0,0,0,1,0,0,0,".repeat(2000);
+    let program = format!(
+        "items\nitem,1,particles,1,0,2000,{}\n{}",
+        cloud.trim_end_matches(','),
+        "data\n".repeat(2000)
+    );
+    assert!(program.len() < MAX_OUTPUT_BYTES / 100);
+    assert!(povray_from_program(&program).is_none());
+    // Lines past the limit were dropped before.
+    let long = "items\n".repeat(MAX_PROGRAM_LINES + 1);
+    assert!(povray_from_program(&long).is_none());
+}
