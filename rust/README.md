@@ -2554,6 +2554,20 @@ In Rust, use the `filters`, `shock` and `vibration` modules. The C++
 classes divide 0 by 0 for the crest factor and severity when the start ramp
 holds the input at zero. The Rust logger returns 0 in that case.
 
+### Validating results against reference data
+
+`utils_validation` ports utils::ChValidation. `Data::parse` reads a data
+file (leading `#` comment lines, a header line, then space-separated rows)
+and `Data::from_columns` takes columns, time first. `Validation::compare`
+gives the L2, RMS and infinity norms of the differences of every column
+after time over the common rows; the time columns must agree to 1e-10 in
+the L2 norm. `Validation::of` gives the norms of the columns themselves, and
+`passes(kind, tolerance)` is ChValidation::Test. The sums of squares follow
+Eigen's SSE2 reduction order (`eigen_sum`), so the norms equal the C++ values
+bit for bit. Empty, ragged, non-finite or malformed tables are rejected. In
+JavaScript use `validateData(source, sim, reference)` with file text or
+column arrays.
+
 ### Steering controllers, speed controller and drivers
 
 These functions port `ChSteeringController.h`, `ChAdaptiveSpeedController.h`,

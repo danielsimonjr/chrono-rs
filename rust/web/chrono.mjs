@@ -9643,6 +9643,39 @@ export async function weightVertical(source, data) {
     return Array.from(geometryResult(wasm, wasm.weight_vertical_run()));
 }
 
+// utils::ChValidation. A table is the text of a data file (comment lines starting with #,
+// a header line, then space-separated rows) or an array of equal-length columns, time
+// first. With a reference, the norms are those of the differences over the common rows;
+// the time columns must agree to 1e-10. Returns { l2, rms, inf, passes(kind, tolerance) }
+// with one norm per column after time. kind is "L2", "RMS" or "INF". Rejected tables, other
+// column counts and mismatched times throw a RangeError.
+export async function validateData(source, sim, reference = null) {
+    const wasm = await instantiate(source);
+    const columns = table => {
+        if (typeof table === "string") {
+            writeText(wasm, table);
+            const out = geometryResult(wasm, wasm.validation_parse());
+            const [n, rows] = out;
+            return Array.from({ length: n }, (_, k) => out.subarray(2 + k * rows, 2 + (k + 1) * rows));
+        }
+        check(Array.isArray(table) && table.length >= 2 && table.every(c => c?.length === table[0].length));
+        return table;
+    };
+    const a = columns(sim);
+    const b = reference === null ? [] : columns(reference);
+    check(b.length === 0 || b.length === a.length);
+    writeVectors(wasm, wasm.mesh_values, ...a, ...b);
+    const out = geometryResult(wasm, wasm.validation_norms(a.length, a[0].length, b.length ? b[0].length : 0));
+    const m = a.length - 1;
+    const norms = { l2: Array.from(out.subarray(0, m)), rms: Array.from(out.subarray(m, 2 * m)),
+        inf: Array.from(out.subarray(2 * m, 3 * m)) };
+    return { ...norms, passes(kind, tolerance) {
+        const list = { L2: norms.l2, RMS: norms.rms, INF: norms.inf }[kind];
+        check(list && typeof tolerance === "number");
+        return list.every(n => n <= tolerance);
+    } };
+}
+
 // ChMotionFilterSecondOrder (order 2) and ChMotionFilterThirdOrder (order 3).
 export async function createMotionFilter(source, { order, vmax, amax, jmax = 1, step }) {
     check(order === 2 || order === 3);
