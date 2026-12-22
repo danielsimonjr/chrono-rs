@@ -1,6 +1,6 @@
 //! `Curiosity` and `Viper` exports. The input array holds the collision
 //! meshes separated by NUL bytes in the order of `robot::curiosity::Meshes`
-//! or `robot::viper::Meshes`, at most 8 MiB in all. A drive mode code is 0
+//! or `robot::viper::Meshes`, at most 4 MiB in all. A drive mode code is 0
 //! for direct control, 1 for the speed driver and 2 for DC motor control.
 //! Part rows have 17 values and link rows 13: kind, body 1, body 2, frame
 //! position and rotation, and the second spring point. An update returns the value and two derivatives
@@ -62,9 +62,10 @@ fn mode(code: u32, wheels: usize, ramp: f64, speed: f64) -> Option<DriveMode> {
     }
 }
 
-/// Largest mesh input of one rover in bytes. The real meshes take 1.6 MiB;
-/// the mass integrals need about seven bytes of memory per input byte.
-const MAX_INPUT: usize = 8 << 20;
+/// Largest mesh input of one rover in bytes. The real meshes take 1.6 MiB.
+/// Faces on few vertices, the densest text, need about 16 bytes of memory per
+/// input byte: 3.5 MiB of them take 64 MiB in one call.
+const MAX_INPUT: usize = 4 << 20;
 
 /// Runs `build` on the NUL-separated mesh texts of the input array, borrowed
 /// in place. Returns `None` for input above [`MAX_INPUT`] or that is not UTF-8.

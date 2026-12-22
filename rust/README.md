@@ -1362,7 +1362,7 @@ console.log(command.drive[0], command.steer, rover.parts().length, rover.links()
 ```
 
 - Each mesh option holds the text of a file in `data/robot/viper/col` or
-  `data/robot/curiosity/col`, at most 8 MiB in all. Curiosity reads only
+  `data/robot/curiosity/col`, at most 4 MiB in all. Curiosity reads only
   the rocker, bogie and differential meshes; its chassis, uprights and
   wheels have fixed masses.
 - `drive` is `"speed"` (a ramp to `speed` over `ramp` seconds), `"direct"`

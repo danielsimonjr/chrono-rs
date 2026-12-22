@@ -94,14 +94,17 @@ assert.throws(() => robot.update(0, [0, 0, 0]));
 await assert.rejects(createViper(module, { ...meshes, wheel: "not a mesh" }, pose));
 await assert.rejects(createViper(module, meshes, { ...pose, ramp: -1 }));
 await assert.rejects(createViper(module, meshes, { ...pose, chassis: "scarecrow" }));
-// The mesh text of one rover is at most 8 MiB, which bounds the memory of the
-// mass integrals; the Viper meshes take 1.6 MiB. Closed tetrahedra beyond it are rejected.
+// The mesh text of one rover is at most 4 MiB, which bounds the memory of the
+// mass integrals; the Viper meshes take 1.6 MiB. Closed tetrahedra beyond it are rejected,
+// and so are 5 MiB of faces on four vertices, the densest text per byte.
 const tetrahedra = Array.from({ length: 70000 }, (_, i) => {
     const o = 4 * i;
     return `v ${i} 0 0\nv ${i + 1} 0 0\nv ${i} 1 0\nv ${i} 0 1\nf ${o + 1} ${o + 3} ${o + 2}\nf ${o + 1} ${o + 2} ${o + 4}\nf ${o + 1} ${o + 4} ${o + 3}\nf ${o + 2} ${o + 3} ${o + 4}\n`;
 }).join("");
-assert.ok(tetrahedra.length > 8 * 1024 * 1024);
+assert.ok(tetrahedra.length > 4 * 1024 * 1024);
 await assert.rejects(createViper(module, { ...meshes, wheel: tetrahedra }, pose));
+const faces = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n" + "f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n".repeat(5 * 1024 * 1024 / 32);
+await assert.rejects(createViper(module, { ...meshes, wheel: faces }, pose));
 const direct = await createViper(module, meshes, { drive: "direct" });
 direct.setDriveSpeed(2, 3);
 assert.deepEqual(direct.update(0.5).drive.map(d => d[0]), [0, 0, 0, 2]);
