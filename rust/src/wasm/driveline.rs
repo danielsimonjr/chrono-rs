@@ -351,6 +351,66 @@ pub extern "C" fn track_drive_step(dt: f64, shaft_load: f64) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn track_belt_loads(
+    dt: f64,
+    start: f64,
+    end: f64,
+    height: f64,
+    vx: f64,
+    vz: f64,
+    friction: f64,
+) -> usize {
+    let belt = track::TrackBelt {
+        span: [start, end],
+        height,
+        velocity: crate::math::Vec3::new(vx, 0., vz),
+        friction,
+    };
+    DRIVE.with_borrow(|drive| {
+        let Some(loads) = drive.as_ref().and_then(|d| d.belt_loads(dt, belt)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            for load in loads {
+                for v in [load.point, load.force, load.moment] {
+                    data.extend([v.x, v.y, v.z]);
+                }
+            }
+            data.len()
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_drive_step_loaded(dt: f64, shaft_load: f64, gx: f64, gz: f64) -> bool {
+    use crate::math::Vec3;
+    DRIVE.with_borrow_mut(|drive| {
+        let Some(drive) = drive else {
+            return false;
+        };
+        DATA.with_borrow(|data| {
+            if data.len() != 9 * drive.state().shoes.len() {
+                return false;
+            }
+            let loads: Vec<_> = data
+                .as_chunks::<9>()
+                .0
+                .iter()
+                .map(|&[x, y, z, fx, fy, fz, mx, my, mz]| track::ShoeLoad {
+                    point: Vec3::new(x, y, z),
+                    force: Vec3::new(fx, fy, fz),
+                    moment: Vec3::new(mx, my, mz),
+                })
+                .collect();
+            drive
+                .step_loaded(dt, shaft_load, Vec3::new(gx, 0., gz), &loads)
+                .is_some()
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn track_drive_state() -> usize {
     DRIVE.with_borrow(|drive| {
         let Some(drive) = drive else {

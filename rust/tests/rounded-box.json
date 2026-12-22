@@ -1,0 +1,17 @@
+{
+	"solid"	:
+	{
+		"_version_ChRoundedBox"	: 0,
+		"_version_N6chrono8ChVolumeE"	: 0,
+		"_version_N6chrono10ChGeometryE"	: 0,
+		"ChGeometry__Type"	: "ROUNDED_BOX",
+		"lengths"	:
+		{
+			"_version_N6chrono9ChVector3IdEE"	: 0,
+			"x"	: 0.75,
+			"y"	: 1.125,
+			"z"	: 2
+		},
+		"srad"	: 0.5
+	}
+}

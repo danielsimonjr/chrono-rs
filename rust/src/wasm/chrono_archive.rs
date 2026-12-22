@@ -162,6 +162,21 @@ pub extern "C" fn chrono_archive_set_height(id: u32, height: f64) -> bool {
 }
 
 #[no_mangle]
+pub extern "C" fn chrono_archive_reference_frame(index: usize, local: bool) -> usize {
+    LOADED
+        .with_borrow_mut(|slot| {
+            let sim = slot.as_mut()?.simulation()?;
+            let frame = if local {
+                sim.bodies().get(index)?.reference_to_com.into()
+            } else {
+                sim.reference_frame(index)?
+            };
+            Some(super::assembly::write_frame(frame, !local))
+        })
+        .unwrap_or(0)
+}
+
+#[no_mangle]
 pub extern "C" fn chrono_archive_smc() -> usize {
     LOADED.with_borrow(|slot| {
         super::assembly::write_smc(slot.as_ref().and_then(|loaded| loaded.archive.smc()))

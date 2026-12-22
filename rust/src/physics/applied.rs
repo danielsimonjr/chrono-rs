@@ -48,7 +48,7 @@ impl Applied {
         }
     }
 
-    fn evaluate(&self, system: &System) -> Option<Vec<BodyAccumulator>> {
+    pub(super) fn evaluate(&self, system: &System) -> Option<Vec<BodyAccumulator>> {
         let mut bodies = system.bodies.clone();
         for body in &mut bodies {
             body.clear_loads();

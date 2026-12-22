@@ -160,7 +160,7 @@ impl ConnectedAsset {
         for key in TYPES {
             check(m.id(key)? == 0)?;
         }
-        check(m.string(FIELDS[0])? == "TRIANGLEMESH_CONNECTED")?;
+        check(m.string(FIELDS[0])? == Self::TYPE_NAME)?;
         let filename = m.string("m_filename")?;
         check(safe(filename))?;
         let mut tags = Properties {
@@ -226,5 +226,34 @@ impl ConnectedAsset {
     // No color rows denotes implicit per-vertex color or default gray.
     fn can_archive(&self) -> bool {
         self.is_valid() && self.color_indices.iter().flatten().all(Option::is_some)
+    }
+}
+
+const SOUP: &str = "_version_ChTriangleMeshSoup";
+const TRI: &str = "_version_ChTriangle";
+
+impl super::TriangleSoup {
+    /// Restore one GCC version-0 ChArchiveJSON value named `mesh`.
+    pub fn from_archive(json: &str) -> Option<Self> {
+        check(json.len() <= MAX_BYTES)?;
+        let root = Object::parse_archive(json)?;
+        check(root.only_keys(&["mesh"]))?;
+        let m = root.object("mesh")?;
+        check(m.only_keys(&[SOUP, TYPES[1], TYPES[2], FIELDS[0], "m_triangles"]))?;
+        for key in [SOUP, TYPES[1], TYPES[2]] {
+            check(m.id(key)? == 0)?;
+        }
+        check(m.string(FIELDS[0])? == "TRIANGLEMESH_SOUP")?;
+        let mut tris = Vec::new();
+        for (i, t) in rows(m, "m_triangles")?.iter().enumerate() {
+            record(t, &[FIELDS[0], "p1", "p2", "p3"], (i == 0).then_some(TRI))?;
+            check(t.string(FIELDS[0])? == "TRIANGLE")?;
+            tris.push(super::Triangle([
+                vec3(t.object("p1")?, (i == 0).then_some(VERTEX))?,
+                vec3(t.object("p2")?, None)?,
+                vec3(t.object("p3")?, None)?,
+            ]));
+        }
+        Self::new(tris)
     }
 }

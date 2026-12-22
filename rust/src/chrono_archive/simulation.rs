@@ -2,6 +2,7 @@
 
 use super::{
     anchor::Anchor,
+    auxref::CachedAcceleration,
     force::{Applied, Loads},
     functions::Functions,
     AngleMotor, Link, SystemSolver,
@@ -9,10 +10,12 @@ use super::{
 use crate::{
     drive::Drive,
     joints::Joint,
+    kinematics::MovingFrame,
     math::{Quat, Vec3, Wrench},
     physics::{Body, System},
     vehicle_json::Object,
 };
+use std::collections::BTreeMap;
 
 /// The live state supplies bodies and time. Preserve the original object
 /// identities, functions and frames in an independent archive template.
@@ -42,6 +45,7 @@ pub struct TorqueMotorState {
 #[derive(Clone, Debug)]
 pub struct Simulation {
     system: System,
+    pub(super) auxiliary: BTreeMap<usize, CachedAcceleration>,
     loads: Loads,
     applied: Vec<Applied>,
     anchors: Option<Vec<Anchor>>,
@@ -263,6 +267,7 @@ impl Simulation {
             motor_slots,
             hinge_slots,
             applied: vec![Applied::default(); system.bodies().len()],
+            auxiliary: BTreeMap::new(),
             system,
             loads,
             anchors,
@@ -351,7 +356,7 @@ impl Simulation {
         let save = self.archive.as_ref()?;
         super::checkpoint(
             &save.source,
-            self.bodies(),
+            self,
             self.time(),
             save.last_dt?,
             save.steps.try_into().ok()?,
@@ -384,6 +389,18 @@ impl Simulation {
             return None;
         }
         Some(())
+    }
+
+    fn next_auxiliary(&self, bodies: &[Body]) -> Option<BTreeMap<usize, CachedAcceleration>> {
+        self.auxiliary
+            .keys()
+            .map(|&i| {
+                Some((
+                    i,
+                    CachedAcceleration::advance(&self.bodies()[i], &bodies[i])?,
+                ))
+            })
+            .collect()
     }
 
     /// Advance the entire system. Failed steps leave time and reactions unchanged.
@@ -441,6 +458,7 @@ impl Simulation {
             for spring in &self.loads.linear_springs {
                 spring.state(&bodies)?;
             }
+            let auxiliary = self.next_auxiliary(&bodies)?;
             let applied = self.loads.evaluate(&bodies, &self.functions, end)?;
             let mut system = System::new(self.system.gravity);
             system.initialize_time(end)?;
@@ -448,10 +466,11 @@ impl Simulation {
                 system.add_body(body);
             }
             self.loads.springs = springs;
+            self.auxiliary = auxiliary;
             self.applied = applied;
             self.anchors = Some(trial);
             self.system = system;
-        } else if self.angle_drives.is_empty() {
+        } else if self.angle_drives.is_empty() && self.auxiliary.is_empty() {
             Self::advance(&mut self.system, &self.drives, &speeds, dt)?;
         } else {
             let ids = self.angle_drives.iter().map(|&(i, _)| self.commands[i]);
@@ -475,6 +494,7 @@ impl Simulation {
                     return None;
                 }
             }
+            self.auxiliary = self.next_auxiliary(trial.bodies())?;
             self.torque_scales = scales;
             self.system = trial;
         }
@@ -505,6 +525,17 @@ impl Simulation {
 
     pub fn bodies(&self) -> &[Body] {
         self.system.bodies()
+    }
+
+    /// Report GetFrameRefToAbs in body order. ChBodyAuxRef caches its
+    /// acceleration before the integrator scatters the new COM acceleration.
+    /// Use Body::reference_moving_frame for a fresh calculation instead.
+    pub fn reference_frame(&self, index: usize) -> Option<MovingFrame> {
+        let body = self.bodies().get(index)?;
+        match self.auxiliary.get(&index) {
+            Some(cache) => cache.motion(body),
+            None => Some(body.moving_frame()),
+        }
     }
 
     /// Current ChLinkRSDA angle, deformation, speed and torque by spring order.

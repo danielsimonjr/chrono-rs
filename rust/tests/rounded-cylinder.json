@@ -1,0 +1,11 @@
+{
+	"solid"	:
+	{
+		"_version_ChRoundedCylinder"	: 0,
+		"_version_N6chrono10ChGeometryE"	: 0,
+		"ChGeometry__Type"	: "ROUNDED_CYLINDER",
+		"r"	: 0.375,
+		"h"	: 2,
+		"sr"	: 0.125
+	}
+}

@@ -608,6 +608,61 @@ function sample(fn, size, ...args) {
     return result;
 }
 
+// Generalized COM coordinates of active bodies, in insertion order. Angular
+// velocity and acceleration use body-local axes, unlike state(i).
+function rigidStateApi(wasm, counts) {
+    const write = (...vectors) => {
+        for (const input of vectors) {
+            check((Array.isArray(input) || ArrayBuffer.isView(input))
+                && Number.isInteger(input.length) && input.length <= 13 * counts.bodies);
+        }
+        writeVectors(wasm, wasm.mesh_values, ...vectors);
+    };
+    function scatter(mode, time, first, ...tail) {
+        check(Number.isFinite(time));
+        write(first, ...tail);
+        check(wasm.system_state_scatter(mode, first.length, time));
+    }
+    function residual(op, r, scale, right = [], error = 0) {
+        check(Number.isFinite(scale) && Number.isFinite(error));
+        write(r, right);
+        const count = wasm.system_residual(op, r.length, scale, error);
+        check(count > 0);
+        return count === 1 ? new Float64Array() : geometryResult(wasm, count - 1);
+    }
+    return {
+        // Preserve caller-owned vectors. The returned values include the input residual.
+        loadResidualF: (r, scale) => residual(0, r, scale),
+        loadResidualFApplied: (r, scale) => residual(1, r, scale),
+        loadResidualMv: (r, w, scale) => residual(2, r, scale, w),
+        loadLumpedMassMd(md, error, scale) {
+            const values = residual(3, md, scale, [], error);
+            return { diagonal: values.slice(0, -1), error: values.at(-1) };
+        },
+        stateGather() {
+            const data = geometryResult(wasm, wasm.system_state_gather(false));
+            return { time: data[0], x: data.slice(2, 2 + data[1]), v: data.slice(2 + data[1]) };
+        },
+        stateGatherPacked() {
+            const data = geometryResult(wasm, wasm.system_state_gather(false));
+            return { time: data[0], y: data.slice(2) };
+        },
+        stateGatherAcceleration() {
+            return geometryResult(wasm, wasm.system_state_gather(true)).slice(1);
+        },
+        stateScatter: (x, v, time) => scatter(0, time, x, v),
+        stateScatterPacked: (y, time) => scatter(1, time, y),
+        stateScatterAcceleration: a => scatter(2, 0, a),
+        stateScatterDerivative: dydt => scatter(3, 0, dydt),
+        stateIncrement(state, delta) {
+            write(state, delta);
+            const count = wasm.system_state_increment(state.length);
+            check(count > 0);
+            return count === 1 ? new Float64Array() : geometryResult(wasm, count - 1);
+        },
+    };
+}
+
 export async function createSystem(source, gravity = [0, 0, 0]) {
     return rigidApi(await instantiate(source), gravity, { standalone: true });
 }
@@ -1080,6 +1135,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         writeVectors(wasm, wasm.mesh_values, ...motionFields(frame));
         return readFrame(body, kind);
     }
+    function proximityPairs(mode) {
+        const count = wasm.collision_proximities?.(mode);
+        check(Number.isInteger(count) && count >= 0 && count % 2 === 0);
+        if (!count) return [];
+        const data = geometryResult(wasm, count);
+        return Array.from({length: count / 2}, (_, i) => [data[2*i], data[2*i+1]]);
+    }
     function readContacts(count, stride) {
         if (!count) return [];
         const data = geometryResult(wasm, count);
@@ -1200,6 +1262,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 return advanceMeshGroup(wasm, wasm.loaded_mesh_group_balance_step,
                     dt, maxContactStep, maxSteps, true);
             },
+            ...rigidStateApi(wasm, counts),
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
                 counts.bodies = loadCheckpoint(wasm, 0, bytes);
@@ -1761,6 +1824,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // query samples accumulators for all bodies after a successful step.
         appliedLoad: body => bodyLoad(wasm.body_applied_load, body),
         contactLoad: body => bodyLoad(wasm.body_contact_load, body),
+        collisionProximities: () => proximityPairs(0),
+        updateProximities: () => proximityPairs(1),
+        proximities: () => proximityPairs(2),
+        reportProximities(visit) {
+            check(typeof visit === "function");
+            const pairs = proximityPairs(2);
+            for (const [i,[a,b]] of pairs.entries()) {
+                if (visit(a,b) === false) return i + 1;
+            }
+            return pairs.length;
+        },
+        clearProximities() { check(wasm.collision_proximities?.(3) === 0); },
         // The returned point excludes the collision envelope.
         rayHit(from, to, {body, group = 1, mask = 0xffff} = {}) {
             check([group, mask].every(x => Number.isInteger(x) && x >= 0 && x <= 0xffff));
@@ -4852,6 +4927,10 @@ function beamSectionMass({ massPerLength, polarInertiaPerLength,
     return [massPerLength, polarInertiaPerLength, massCenter[0], massCenter[1], +custom, ...j];
 }
 
+function cosseratValues(x, size = 6) {
+    check((Array.isArray(x) || ArrayBuffer.isView(x)) && x.length === size);
+    return Array.from({length: size}, (_, i) => x[i]);
+}
 // Linear Cosserat beam section. Use a circular or rectangular solid
 // (diameter or widthY/widthZ, young, shear), six principal rigidities
 // [EA, KyGA, KzGA, GJ, EIy, EIz], or a full 6x6 material matrix.
@@ -4862,14 +4941,15 @@ function beamSectionMass({ massPerLength, polarInertiaPerLength,
 // Damping is either a Rayleigh beta or six diagonal coefficients.
 // Strain and rate use axial, shear Y/Z, twist and curvature Y/Z order.
 export async function createCosseratSection(source, options) {
+    return installCosseratSection(await instantiate(source), options);
+}
+
+function installCosseratSection(wasm, options) {
+    const values = cosseratValues;
     check(Object.prototype.toString.call(options) === "[object Object]");
     const {rotation = 0, centroid = [0,0], shearRotation = 0, shearCenter = [0,0],
         damping = 0, mesh, matrix, rigidities, diameter, widthY, widthZ, young, shear, ...other} = options;
     check(!Object.keys(other).length);
-    function values(x, size = 6) {
-        check((Array.isArray(x) || ArrayBuffer.isView(x)) && x.length === size);
-        return Array.from({length: size}, (_, i) => x[i]);
-    }
     const axes = [rotation, ...values(centroid, 2), shearRotation, ...values(shearCenter, 2)];
     const damp = typeof damping === "number" ? [damping] : values(damping);
     let kind, parameters, meshArgs;
@@ -4923,7 +5003,6 @@ export async function createCosseratSection(source, options) {
         kind = 1;
         parameters = [widthY, widthZ, young, shear];
     }
-    const wasm = await instantiate(source);
     check(typeof wasm.cosserat_section === "function" && typeof wasm.cosserat_resultants === "function");
     if (meshArgs) check(typeof wasm.cosserat_mesh === "function" && typeof wasm.cosserat_vertex_stresses === "function");
     writeVectors(wasm, wasm.mesh_values, meshArgs ? [] : axes, parameters, damp);
@@ -4935,7 +5014,7 @@ export async function createCosseratSection(source, options) {
         // Each point owns its plastic history. Chrono keeps Y shear
         // elastic even beyond its yield limit. Viscous loads are separate.
         plasticity(options = {}) {
-            return cosseratPlasticPoint(wasm, values, options);
+            return cosseratPlasticPoint(wasm, options);
         },
         // Elastic [sigma_xx, sigma_xy, sigma_xz] in Pa, in mesh vertex order.
         vertexStresses(strain) {
@@ -4956,13 +5035,19 @@ export async function createCosseratSection(source, options) {
 
 // Constant yield limits with optional linear isotropic and kinematic
 // hardening, all in [N_x,N_y,N_z,M_x,M_y,M_z] order.
-function cosseratPlasticPoint(wasm, values, options) {
-    check(typeof wasm.cosserat_plastic === "function" &&
-        Object.prototype.toString.call(options) === "[object Object]");
+function cosseratPlasticLaw(options) {
+    const values = cosseratValues;
+    check(Object.prototype.toString.call(options) === "[object Object]");
     const {yieldLimits = Array(6).fill(1000), isotropic = Array(6).fill(0), kinematic = Array(6).fill(0),
         tolerance = 1e-7, maxIterations = 5, ...extra} = options;
     check(!Object.keys(extra).length);
-    const law = [...values(yieldLimits), ...values(isotropic), ...values(kinematic), tolerance, maxIterations];
+    return [...values(yieldLimits), ...values(isotropic), ...values(kinematic), tolerance, maxIterations];
+}
+
+function cosseratPlasticPoint(wasm, options) {
+    check(typeof wasm.cosserat_plastic === "function");
+    const values = cosseratValues;
+    const law = cosseratPlasticLaw(options);
     function run(mode, block, strain = []) {
         writeVectors(wasm, wasm.mesh_values, law, block, strain);
         return geometryResult(wasm, wasm.cosserat_plastic(mode));
@@ -5002,14 +5087,7 @@ function beamInertiaResponse(data) {
         damping: data.slice(48,84), stiffness: data.slice(84,120) };
 }
 
-// Cosserat mass per unit length in material axes. Supply a uniform density
-// with diameter, widthY/widthZ, or area/iyy/izz. Alternatively specify
-// massPerLength and either reference [Jyy,Jzz,Jyz] about the reference
-// line (signed off-diagonal -Jyz), or principal [Jyy,Jzz,angle] about
-// the mass center. massCenter is the Y/Z offset in metres, angle in radians.
-// evaluate returns wrenches and flat row-major 6x6 matrices as in createBeamInertia.
-// sectionMass holds the centroidal moments for that API and lumped beam assembly.
-export async function createCosseratInertia(source, definition) {
+function cosseratInertiaInput(definition) {
     check(Object.prototype.toString.call(definition) === "[object Object]");
     const {density, diameter, widthY, widthZ, area, iyy, izz,
         massPerLength, massCenter, reference, principal, ...extra} = definition;
@@ -5037,6 +5115,18 @@ export async function createCosseratInertia(source, definition) {
             properties = [density, area, iyy, izz];
         }
     }
+    return {kind, properties};
+}
+
+// Cosserat mass per unit length in material axes. Supply a uniform density
+// with diameter, widthY/widthZ, or area/iyy/izz. Alternatively specify
+// massPerLength and either reference [Jyy,Jzz,Jyz] about the reference
+// line (signed off-diagonal -Jyz), or principal [Jyy,Jzz,angle] about
+// the mass center. massCenter is the Y/Z offset in metres, angle in radians.
+// evaluate returns wrenches and flat row-major 6x6 matrices as in createBeamInertia.
+// sectionMass holds the centroidal moments for that API and lumped beam assembly.
+export async function createCosseratInertia(source, definition) {
+    const {kind, properties} = cosseratInertiaInput(definition);
     const wasm = await instantiate(source);
     check(typeof wasm.cosserat_inertia === "function");
     function run(w, alpha, acceleration, flags) {
@@ -5060,6 +5150,77 @@ export async function createCosseratInertia(source, definition) {
             check(!Object.keys(other).length && [numerical,damping,stiffness].every(x => typeof x === "boolean"));
             const flags = +damping + 2*stiffness + 4*numerical;
             return beamInertiaResponse(run(angularVelocity, angularAcceleration, acceleration, flags).subarray(13));
+        },
+    };
+}
+
+// One ChElementBeamIGA span. The section, inertia and optional plasticity
+// definitions follow createCosseratSection, createCosseratInertia and
+// section.plasticity. Nodes use world positions and velocities, quaternion
+// rotations [w,x,y,z], and local spin. advance commits material history only.
+export async function createIgaBeam(source, definition) {
+    check(Object.prototype.toString.call(definition) === "[object Object]");
+    const {reference, section, inertia, knots, integrationPoints, plasticity,
+        gyroscopic = true, lumpedMass = true, ...extra} = definition;
+    check(!Object.keys(extra).length && typeof gyroscopic === "boolean" && typeof lumpedMass === "boolean");
+    check(Array.isArray(reference) && reference.length >= 2 && reference.length <= 20);
+    const n = reference.length;
+    check(integrationPoints === undefined ||
+        (Number.isInteger(integrationPoints) && integrationPoints >= 1 && integrationPoints <= 10));
+    const {kind, properties} = cosseratInertiaInput(inertia);
+    function encode(nodes, moving) {
+        check(Array.isArray(nodes) && nodes.length === n);
+        const data = [];
+        for (let i = 0; i < n; i++) {
+            const node = nodes[i];
+            check(Object.prototype.toString.call(node) === "[object Object]");
+            const {position, rotation = [1,0,0,0], velocity, spin, ...unknown} = node;
+            check(!Object.keys(unknown).length);
+            data.push(...vector(position), ...cosseratValues(rotation, 4));
+            if (moving) {
+                data.push(...vector(velocity === undefined ? [0,0,0] : velocity),
+                    ...vector(spin === undefined ? [0,0,0] : spin));
+            } else {
+                check(velocity === undefined && spin === undefined);
+            }
+        }
+        return data;
+    }
+    const frames = encode(reference, false);
+    const window = knots === undefined ? [] : cosseratValues(knots, 2*n);
+    const law = plasticity === undefined ? [] : cosseratPlasticLaw(plasticity);
+    const flags = +(knots !== undefined) + 2*(plasticity !== undefined) + 4*gyroscopic + 8*lumpedMass;
+    const wasm = await instantiate(source);
+    check(typeof wasm.iga_beam === "function" && typeof wasm.iga_forces === "function" &&
+        typeof wasm.iga_checkpoint === "function");
+    installCosseratSection(wasm, section);
+    writeVectors(wasm, wasm.mesh_values, frames, window, law, properties);
+    const info = geometryResult(wasm, wasm.iga_beam(n, integrationPoints ?? 0, flags, kind));
+    check(info.length === 3+2*n);
+    const count = info[2];
+    function evaluate(nodes, commit) {
+        writeVectors(wasm, wasm.mesh_values, encode(nodes, true));
+        const data = geometryResult(wasm, wasm.iga_forces(commit));
+        check(data.length === n*6 + count*12);
+        let index = 0;
+        const read = length => {
+            const values = Array.from(data.subarray(index, index+length));
+            index += length;
+            return values;
+        };
+        const loads = Array.from({length:n}, () => ({force: read(3), torque: read(3)}));
+        const points = Array.from({length:count}, () => ({strain: read(6), stress: read(6)}));
+        return {loads, points};
+    }
+    return {
+        length: info[0], mass: info[1], integrationPoints: count, knots: Array.from(info.subarray(3)),
+        trial(nodes) { return evaluate(nodes, 0); },
+        advance(nodes) { return evaluate(nodes, 1); },
+        checkpoint() { return geometryResult(wasm, wasm.iga_checkpoint(0)); },
+        restore(block) {
+            const size = plasticity === undefined ? 1 : 1+26*count;
+            writeVectors(wasm, wasm.mesh_values, cosseratValues(block, size));
+            check(wasm.iga_checkpoint(1) === size);
         },
     };
 }
@@ -11396,6 +11557,16 @@ async function systemArchive(source, text, checkpoint) {
     }
     return {
         bodyIds, motors, hinges, springs, linearSprings,
+        // ChBodyAuxRef keeps reference motion separate from the COM state.
+        // Its acceleration cache precedes the final COM acceleration scatter.
+        referenceFrame(index) {
+            check(Number.isInteger(index) && index >= 0 && index < n);
+            return frameResult(wasm, wasm.chrono_archive_reference_frame(index, false));
+        },
+        referenceToCom(index) {
+            check(Number.isInteger(index) && index >= 0 && index < n);
+            return frameResult(wasm, wasm.chrono_archive_reference_frame(index, true), false);
+        },
         // Effective law for setSmc on a separate world. Archive bodies
         // have no collision shapes. NSC archives return null.
         smc: () => smcResult(wasm, wasm.chrono_archive_smc()),
@@ -14444,6 +14615,11 @@ async function connectedChannels(source, parts, transform, archive = false, edit
         check(n > 0);
         return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,wasm.surface_bytes() >>> 0,n));
     }
+    if (edit?.wavefront) {
+        const n = wasm.surface_wavefront(parts.length);
+        check(n > 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, n));
+    }
     if (edit?.repair) {
         const out = geometryResult(wasm,wasm.surface_repair(...edit.repair));
         let end = out.length-1;
@@ -14804,7 +14980,9 @@ export async function createProfiler(source, now = () => Math.trunc(performance.
     };
 }
 
-// One M113 chain on a fixed chassis, without terrain, road wheels or gravity.
+// One M113 chain on a fixed chassis, without road wheels or suspension.
+// The default step is in free flight. stepLoaded also takes gravity and
+// a world-space terrain load for every shoe in the current state.
 // Angle and speed are about +Y. A positive shaft load acts about -Y.
 export async function createM113Track(source, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options));
@@ -14812,12 +14990,12 @@ export async function createM113Track(source, options = {}) {
     check(!Object.keys(unknown).length && (side === "left" || side === "right")
         && Number.isFinite(angle) && Number.isFinite(speed));
     const wasm = await instantiate(source);
+    const count = side === "left" ? 63 : 64;
     function reset() {
         check(wasm.track_drive_init?.(side === "left", angle, speed));
     }
     function state() {
         const data = geometryResult(wasm, wasm.track_drive_state());
-        const count = side === "left" ? 63 : 64;
         check(data.length === 12 + count * 15);
         const [time, angle, speed, shaftSpeed, contacts, gearTorque] = data;
         const vec = (i, n = 3) => Array.from(data.subarray(i, i + n));
@@ -14832,6 +15010,41 @@ export async function createM113Track(source, options = {}) {
     reset();
     return {
         state, reset,
+        // Four samples per lower pad, using the specified incoming height.
+        // Advance height between steps if the belt has vertical velocity.
+        beltLoads(dt, belt) {
+            check(belt && typeof belt === "object" && !Array.isArray(belt));
+            const { span, height, velocity = [0, 0, 0], friction = .8, ...extra } = belt;
+            check(!Object.keys(extra).length && span?.length === 2
+                && [dt, span[0], span[1], height, friction].every(Number.isFinite));
+            const [vx, vy, vz] = vector(velocity);
+            check(vy === 0);
+            const size = wasm.track_belt_loads(dt, span[0], span[1], height, vx, vz, friction);
+            check(size === 9 * count);
+            const data = geometryResult(wasm, size);
+            const vec = i => Array.from(data.subarray(i, i + 3));
+            return Array.from({ length: count }, (_, i) => {
+                const j = i * 9;
+                return { point: vec(j), force: vec(j + 3), moment: vec(j + 6) };
+            });
+        },
+        // External XZ loads at the shoe center plane, with extra Y moment.
+        // shoe.contactForce still reports only the sprocket contribution.
+        stepLoaded(dt, shaftLoad, gravity, loads) {
+            const [gx, gy, gz] = vector(gravity);
+            check(gy === 0 && Number.isFinite(dt) && dt > 0 && Number.isFinite(shaftLoad)
+                && Array.isArray(loads) && loads.length === count);
+            const fields = [];
+            for (const load of loads) {
+                check(load && typeof load === "object" && !Array.isArray(load));
+                const { point, force, moment = [0, 0, 0], ...extra } = load;
+                check(!Object.keys(extra).length);
+                fields.push(vector(point), vector(force), vector(moment));
+            }
+            writeVectors(wasm, wasm.mesh_values, ...fields);
+            check(wasm.track_drive_step_loaded(dt, shaftLoad, gx, gz));
+            return state();
+        },
         step(dt, shaftLoad = 0) {
             check(Number.isFinite(dt) && dt > 0 && Number.isFinite(shaftLoad)
                 && wasm.track_drive_step(dt, shaftLoad));
@@ -15877,4 +16090,141 @@ export async function createBulletQueries(source) {
                 vector(cylinder.axis), [cylinder.halfHeight,cylinder.radius,tolerance]);
         },
     };
+}
+
+// Independent corners in flat triangle order. Each returned array is a copy.
+// Like ChTriangleMeshSoup, OBJ appends and STL replaces all existing faces.
+export async function createTriangleSoup(source, positions = []) {
+    const valid = values => Array.isArray(values) || ArrayBuffer.isView(values);
+    check(valid(positions) && positions.length % 9 === 0 && positions.length <= 9 * 65536);
+    const initial = Array.from(positions);
+    const wasm = await instantiate(source);
+    if (initial.length) {
+        writeVectors(wasm, wasm.mesh_values, initial);
+        check(wasm.soup_replace());
+    }
+    function triangles() {
+        const count = wasm.soup_count();
+        return count ? geometryResult(wasm, wasm.soup_read(0, count)) : new Float64Array();
+    }
+    return {
+        get count() { return wasm.soup_count(); },
+        triangle(i) {
+            check(Number.isInteger(i) && i >= 0 && i < wasm.soup_count());
+            return geometryResult(wasm, wasm.soup_read(i, 1));
+        },
+        triangles,
+        clone: () => createTriangleSoup(source, triangles()),
+        clear: () => wasm.soup_clear(),
+        addTriangle(points) {
+            check(valid(points) && points.length === 9);
+            writeVectors(wasm, wasm.mesh_values, points);
+            check(wasm.soup_edit(0, true));
+        },
+        setTriangle(i, points) {
+            check(Number.isInteger(i) && i >= 0 && i < wasm.soup_count());
+            check(valid(points) && points.length === 9);
+            writeVectors(wasm, wasm.mesh_values, points);
+            check(wasm.soup_edit(i, false));
+        },
+        bounds() {
+            const n = wasm.soup_bounds();
+            if (!n) return null;
+            const data = geometryResult(wasm, n);
+            return { min: Array.from(data.slice(0, 3)), max: Array.from(data.slice(3)) };
+        },
+        loadObj(text) {
+            check(typeof text === "string");
+            writeSurface(wasm, text);
+            check(wasm.soup_load(0));
+        },
+        loadStl(bytes) {
+            writeSurface(wasm, bytes);
+            check(wasm.soup_load(1));
+        },
+        transform(displacement, matrix) {
+            check(valid(matrix) && matrix.length === 9);
+            writeVectors(wasm, wasm.mesh_values, vector(displacement), matrix);
+            check(wasm.soup_transform());
+        },
+        indexed: () => surfaceData(geometryResult(wasm, wasm.soup_indexed())),
+        toArchive() {
+            const n = wasm.soup_archive();
+            check(n > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, n));
+        },
+        loadArchive(text) {
+            check(typeof text === "string" && text.length <= 4 * 1024 * 1024);
+            writeSurface(wasm, text);
+            check(wasm.soup_load(2));
+        }
+    };
+}
+
+// One OBJ object, separate vertex and normal offsets, six significant digits.
+// Other asset channels remain in memory and are omitted from the OBJ.
+export function writeConnectedObj(source, parts) {
+    return connectedChannels(source, parts, undefined, false, {wavefront: true});
+}
+
+// Build zero-based position and normal buffers. Each build() validates an
+// independent snapshot so callers can clear and reuse this instance.
+export async function createConnectedMeshBuilder(source) {
+    const wasm = await instantiate(source);
+    function add(kind, ...data) {
+        writeVectors(wasm, wasm.mesh_values, ...data);
+        const id = wasm.builder_add(kind);
+        check(id >= 0);
+        return id;
+    }
+    return {
+        clear: () => wasm.builder_clear(),
+        counts() {
+            const [vertices, normals, faces] = geometryResult(wasm, wasm.builder_counts());
+            return {vertices, normals, faces};
+        },
+        addVertex: p => add(0, vector(p)),
+        addNormal: normal => add(1, vector(normal)),
+        addFace(vertices, normals) {
+            return add(2, vector(vertices), normals === undefined ? [] : vector(normals));
+        },
+        addTriangle(points) {
+            check((Array.isArray(points) || ArrayBuffer.isView(points)) && points.length === 9);
+            return add(3, points);
+        },
+        build: () => connectedResult(geometryResult(wasm, wasm.builder_snapshot())),
+    };
+}
+
+// Rounded solids use outer dimensions. Gyration is the XYZ diagonal of
+// the centroidal inertia tensor per unit mass in the shape's local frame.
+function roundedProperties(wasm, kind, uvw) {
+    const data = geometryResult(wasm, wasm.rounded_properties(kind, ...vector(uvw)));
+    const xyz = i => Array.from(data.slice(i, i + 3));
+    const archive = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, data[23]));
+    return {
+        ...(data[0] === 0 ? {type: "roundedBox", lengths: xyz(1), point: xyz(20)}
+                         : {type: "roundedCylinder", radius: data[1], height: data[2]}),
+        sphereRadius: data[4], effectiveRadius: data[5], volume: data[6],
+        boundingRadius: data[7], gyration: xyz(8), bounds: {min: xyz(11), max: xyz(14)},
+        center: xyz(17), archive,
+    };
+}
+
+// Point follows ChRoundedBox::Evaluate on the enclosing box.
+export async function roundedBoxProperties(source, lengths, sphereRadius, uvw = [0.5, 0.5, 0.5]) {
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, vector(lengths), [sphereRadius]);
+    return roundedProperties(wasm, 0, uvw);
+}
+
+export async function roundedCylinderProperties(source, radius, height, sphereRadius) {
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, [radius, height, sphereRadius]);
+    return roundedProperties(wasm, 1, [0, 0, 0]);
+}
+
+export async function readRoundedArchive(source, text, uvw = [0.5, 0.5, 0.5]) {
+    check(typeof text === "string" && text.length <= 4096);
+    return roundedProperties(await geometryInput(source, text), 2, uvw);
 }

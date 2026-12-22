@@ -122,6 +122,7 @@ fn every_supported_tag_appears_in_a_real_document() {
         include_str!("archive-spring-2.json"),
         include_str!("archive-tsda-1.json"),
         include_str!("archive-smc-1.json"),
+        include_str!("archive-auxref-1.json"),
         include_str!("archive-torque-1.json"),
         include_str!("sequence-xyz.json"),
         include_str!("sequence-edit.json"),

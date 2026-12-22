@@ -27,6 +27,7 @@ pub mod coupling;
 pub mod cubic_spline;
 pub mod curve;
 pub mod data_path;
+mod default_float;
 pub mod dem;
 mod dense;
 pub mod descriptor;

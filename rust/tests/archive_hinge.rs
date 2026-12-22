@@ -72,6 +72,17 @@ const SMC_RESUME: [&str; 3] = [
     include_str!("archive-smc-resume-2.json"),
 ];
 
+const AUXREF: [&str; 3] = [
+    include_str!("archive-auxref-0.json"),
+    include_str!("archive-auxref-1.json"),
+    include_str!("archive-auxref-2.json"),
+];
+const AUXREF_RESUME: [&str; 3] = [
+    include_str!("archive-auxref-resume-0.json"),
+    include_str!("archive-auxref-resume-1.json"),
+    include_str!("archive-auxref-resume-2.json"),
+];
+
 const TORQUE: [&str; 3] = [
     include_str!("archive-torque-0.json"),
     include_str!("archive-torque-1.json"),
@@ -144,6 +155,7 @@ fn compare(
             "torque" => 56,
             "tsda" => 63,
             "smc" => 69,
+            "auxref" => 101,
             _ => unreachable!(),
         }
     );
@@ -178,12 +190,15 @@ fn compare(
     }
     assert_eq!(sim.applied_load(0), Some(Wrench::default()));
     assert!(sim.applied_load(sim.bodies().len()).is_none());
-    if matches!(name, "loads" | "spring" | "torque" | "tsda" | "smc") {
+    if matches!(
+        name,
+        "loads" | "spring" | "torque" | "tsda" | "smc" | "auxref"
+    ) {
         let load = sim.applied_load(sim.bodies().len() - 1).unwrap();
         let (f, t) = (load.force, load.torque);
         values.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
     }
-    if matches!(name, "spring" | "torque" | "tsda" | "smc") {
+    if matches!(name, "spring" | "torque" | "tsda" | "smc" | "auxref") {
         let s = sim.spring_state(0).unwrap();
         values.extend([s.angle, s.deformation, s.speed, s.torque]);
     }
@@ -193,11 +208,27 @@ fn compare(
         assert_eq!(sim.torque(i), Some(motor.torque));
         values.extend([motor.torque, motor.angle, motor.speed]);
     }
-    if matches!(name, "tsda" | "smc") {
+    if matches!(name, "tsda" | "smc" | "auxref") {
         let s = sim.linear_spring_state(0).unwrap();
         values.extend([s.length, s.deformation, s.speed, s.force]);
         for p in s.points {
             values.extend([p.x, p.y, p.z]);
+        }
+    }
+    if name == "auxref" {
+        for index in sim.bodies().len() - 2..sim.bodies().len() {
+            let motion = sim.reference_frame(index).unwrap();
+            let p = motion.frame.position;
+            let q = motion.frame.rotation;
+            values.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            for v in [
+                motion.velocity,
+                motion.angular_velocity,
+                motion.acceleration,
+                motion.angular_acceleration,
+            ] {
+                values.extend([v.x, v.y, v.z]);
+            }
         }
     }
     if let Some(settings) = settings {
@@ -376,12 +407,15 @@ fn replay(name: &str, initial: &[&str], snapshots: &[&str], data: &str) {
         assert_eq!(model.hinge_count(), usize::from(!torque));
         assert_eq!(
             model.spring_count(),
-            usize::from(matches!(name, "spring" | "torque" | "tsda" | "smc"))
+            usize::from(matches!(
+                name,
+                "spring" | "torque" | "tsda" | "smc" | "auxref"
+            ))
         );
         assert!(model.spring_ids(model.spring_count()).is_none());
         assert_eq!(
             model.linear_spring_count(),
-            usize::from(matches!(name, "tsda" | "smc"))
+            usize::from(matches!(name, "tsda" | "smc" | "auxref"))
         );
         assert!(model
             .linear_spring_ids(model.linear_spring_count())
@@ -700,5 +734,77 @@ fn reject_mixed_or_invalid_system_kinds() {
         assert_ne!(invalid, raw);
         assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
         assert!(SystemSettingsArchive::from_json(&invalid).is_none());
+    }
+}
+
+#[test]
+fn auxiliary_motion_tracks_chrono_scatter_order() {
+    replay(
+        "auxref",
+        &AUXREF,
+        &AUXREF_RESUME,
+        include_str!("archive-auxref.csv"),
+    );
+    let archive = SystemArchive::parse(AUXREF[1]).unwrap();
+    for (i, &id) in archive.body_ids().iter().enumerate() {
+        assert_eq!(
+            archive.item(id).unwrap().class.name,
+            if i == 0 { "ChBody" } else { "ChBodyAuxRef" }
+        );
+    }
+    let mut live = archive.simulation().unwrap();
+    assert!(live.reference_frame(3).is_none());
+    assert_eq!(
+        live.reference_frame(0),
+        Some(live.bodies()[0].moving_frame())
+    );
+    assert_eq!(
+        live.bodies()[2].reference_to_com.position,
+        Vec3::new(0.125, -0.25, 0.5)
+    );
+    live.step(DT).unwrap();
+    let cached = live.reference_frame(2).unwrap();
+    let fresh = live.bodies()[2].reference_moving_frame();
+    assert_eq!(cached.frame, fresh.frame);
+    assert_eq!(cached.velocity, fresh.velocity);
+    assert_eq!(cached.angular_acceleration, Vec3::ZERO);
+    assert!(fresh.angular_acceleration.norm() > 1.);
+    for _ in 1..4 {
+        live.step(DT).unwrap();
+    }
+    let saved = live.checkpoint_json().unwrap();
+    let restored = SystemArchive::from_checkpoint(&saved)
+        .unwrap()
+        .simulation()
+        .unwrap();
+    let now = live.reference_frame(2).unwrap();
+    let after = restored.reference_frame(2).unwrap();
+    assert!((now.acceleration - after.acceleration).norm() < 1e-11);
+    assert!((now.angular_acceleration - after.angular_acceleration).norm() < 1e-11);
+    assert!(live.step(-DT).is_none());
+    assert_eq!(live.reference_frame(2), Some(now));
+}
+
+#[test]
+fn auxiliary_frames_cannot_move_relative_to_the_com() {
+    let raw = AUXREF[0].split_whitespace().collect::<String>();
+    for (old, new) in [
+        (r#""_version_ChBodyAuxRef":0,"#, ""),
+        (
+            r#""ref_to_com":{"m_csys":{"pos":{"x":-0.25"#,
+            r#""ref_to_com":{"m_csys":{"pos":{"x":0.125"#,
+        ),
+        (
+            r#""ref_to_abs":{"m_csys":{"pos":{"x":-0.25"#,
+            r#""ref_to_abs":{"m_csys":{"pos":{"x":0.25"#,
+        ),
+        (
+            r#""ChBodyAuxRef","_reference_ID""#,
+            r#""ChBody","_reference_ID""#,
+        ),
+    ] {
+        let invalid = raw.replacen(old, new, 1);
+        assert_ne!(raw, invalid, "{old}");
+        assert!(SystemArchive::parse(&invalid).is_none(), "{old}");
     }
 }

@@ -1,0 +1,92 @@
+//! ChCollisionSystemBullet::ReportProximities. Ordered pairs of overlapping
+//! model proxies include fixed pairs and can survive narrow-phase separation.
+use super::{Body, Error, System};
+use crate::broadphase::MeshTree;
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Proximities {
+    pub(super) tree: Option<MeshTree>,
+    moving: Vec<(usize, usize)>,
+    pairs: Vec<(usize, usize)>,
+}
+
+impl Proximities {
+    fn next(&self, bodies: &[Body], nsc: bool) -> Result<Self, Error> {
+        for b in bodies {
+            b.validate()?;
+        }
+        if !MeshTree::supports(bodies) {
+            return Ok(Self::default());
+        }
+        let mut moving = Vec::new();
+        let tree = MeshTree::advance(
+            self.tree.as_ref(),
+            bodies,
+            &self.moving,
+            &mut moving,
+            &mut Vec::new(),
+            nsc,
+        )
+        .ok_or(Error::InvalidBody)?;
+        // The solver stores moving bodies first. The overlap callback
+        // instead receives the model with the lower proxy ID first.
+        let pairs = tree
+            .retained_pairs(bodies, &moving)
+            .map(|(a, b)| {
+                if tree.binding_rank(a) < tree.binding_rank(b) {
+                    (a, b)
+                } else {
+                    (b, a)
+                }
+            })
+            .collect();
+        Ok(Self {
+            tree: Some(tree),
+            moving,
+            pairs,
+        })
+    }
+}
+
+impl System {
+    /// Compute broadphase overlaps in a newly populated tree. Leaves the
+    /// last report, pose, simulation clock and contact state unchanged.
+    pub fn collision_proximities(&self) -> Result<Vec<(usize, usize)>, Error> {
+        Ok(Proximities::default()
+            .next(&self.bodies, self.nsc().is_some())?
+            .pairs)
+    }
+
+    /// Advance an independent reporting tree once using current body poses
+    /// and family filters. Call once per desired sample. This observes the
+    /// same expanded bounds and staggered removal as the scalar broadphase.
+    /// Errors preserve the last report. Checkpoint restore starts fresh.
+    pub fn update_proximities(&mut self) -> Result<&[(usize, usize)], Error> {
+        let next = self.proximity.next(&self.bodies, self.nsc().is_some())?;
+        self.proximity = next;
+        Ok(self.proximities())
+    }
+
+    /// Last explicit proximity report, in callback order.
+    pub fn proximities(&self) -> &[(usize, usize)] {
+        &self.proximity.pairs
+    }
+
+    /// Remove all reported proximities and forget their broadphase history.
+    pub fn clear_proximities(&mut self) {
+        self.proximity = Proximities::default();
+    }
+}
+
+impl System {
+    /// Visit the last report in model order, stopping on false. Returns
+    /// the number visited, including the pair that stopped the scan.
+    pub fn report_proximities(&self, mut visit: impl FnMut(usize, usize) -> bool) -> usize {
+        for (i, &(a, b)) in self.proximities().iter().enumerate() {
+            if !visit(a, b) {
+                return i + 1;
+            }
+        }
+        self.proximities().len()
+    }
+}

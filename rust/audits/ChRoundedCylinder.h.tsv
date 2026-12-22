@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class ChApi ChRoundedCylinder	28	rust/src/geometry/rounded.rs RoundedCylinder	roundedCylinderProperties	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Shape and local properties only.
+ChRoundedCylinder()	30	missing	missing	missing — Zero dimensions yield no valid mass properties.
+ChRoundedCylinder(dimensions, sphere_radius)	31	rust/src/geometry/rounded.rs RoundedCylinder::new	roundedCylinderProperties	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Outer dimensions.
+ChRoundedCylinder(source)	32	rust/src/geometry/rounded.rs RoundedCylinder::Copy	roundedCylinderProperties	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Immutable values.
+~ChRoundedCylinder()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+Clone	36	rust/src/geometry/rounded.rs RoundedCylinder::Clone	roundedCylinderProperties	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Value copies, no virtual heap ownership.
+GetType	38	rust/src/geometry/rounded.rs RoundedCylinder::to_archive	roundedCylinderProperties.type	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Archive and JS type tags.
+GetVolume	41	rust/src/geometry/rounded.rs RoundedCylinder::properties().volume	roundedCylinderProperties.volume	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.
+GetGyration	44	rust/src/geometry/rounded.rs RoundedCylinder::properties().gyration	roundedCylinderProperties.gyration	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Diagonal per unit mass.
+GetBoundingBox	47	rust/src/geometry/rounded.rs RoundedCylinder::properties().bounds	roundedCylinderProperties.bounds	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.
+GetBoundingSphereRadius	50	rust/src/geometry/rounded.rs RoundedCylinder::properties().bounding_radius	roundedCylinderProperties.boundingRadius	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.
+Barycenter	52	rust/src/geometry/rounded.rs RoundedCylinder::properties().center	roundedCylinderProperties.center	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.
+Evaluate	55	missing	missing	missing — Upstream TODO returns zero.
+GetRadius	61	rust/src/geometry/rounded.rs RoundedCylinder::radius	roundedCylinderProperties.radius	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs
+GetHeight	64	rust/src/geometry/rounded.rs RoundedCylinder::height	roundedCylinderProperties.height	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs
+GetSphereRadius	67	rust/src/geometry/rounded.rs RoundedCylinder::sphere_radius	roundedCylinderProperties.sphereRadius	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Authored sweep retained.
+ArchiveOut	70	rust/src/geometry/rounded.rs RoundedCylinder::to_archive	roundedCylinderProperties.archive	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Standalone GCC version zero, C++ reload verified.
+ArchiveIn	73	rust/src/geometry/rounded.rs RoundedCylinder::from_archive	readRoundedArchive	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Standalone GCC version zero.
+CalcVolume	76	rust/src/geometry/rounded.rs RoundedCylinder::properties().volume	roundedCylinderProperties.volume	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.
+CalcGyration	79	rust/src/geometry/rounded.rs RoundedCylinder::properties().gyration	roundedCylinderProperties.gyration	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Diagonal per unit mass.
+CalcBoundingBox	82	rust/src/geometry/rounded.rs RoundedCylinder::properties().bounds	roundedCylinderProperties.bounds	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.
+CalcBoundingSphereRadius	85	rust/src/geometry/rounded.rs RoundedCylinder::properties().bounding_radius	roundedCylinderProperties.boundingRadius	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.

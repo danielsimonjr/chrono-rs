@@ -145,7 +145,7 @@ impl MeshTree {
         }
     }
 
-    pub(super) fn binding_rank(&self, id: usize) -> usize {
+    pub(crate) fn binding_rank(&self, id: usize) -> usize {
         let Some(leaf) = self.leaf_index(id) else {
             return id;
         };
@@ -403,7 +403,7 @@ impl MeshTree {
             .collect()
     }
 
-    pub(super) fn advance(
+    pub(crate) fn advance(
         prior: Option<&Self>,
         bodies: &[Body],
         previous: &[(usize, usize)],

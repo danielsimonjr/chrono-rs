@@ -48,6 +48,7 @@ const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
 const ROTATION_STATE_TAG: [u8; 4] = *b"QD01";
+const SCATTER_QDDOT_TAG: [u8; 4] = *b"QD02";
 const CHILD_PAIRS_TAG: [u8; 4] = *b"CP01";
 const CHILD_MANIFOLDS_TAG: [u8; 4] = *b"CM01";
 const SINGLE_CHILD_TAG: [u8; 4] = *b"CS01";
@@ -1881,6 +1882,24 @@ impl System {
                 w.quat(qdot)?;
             }
         }
+        // Pose-only scatter preserves q_dtdt, including the component along
+        // q which cannot be recovered from angular acceleration alone.
+        let retained = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(id, body)| Some((id, body.retained_qddot()?)));
+        let count = retained.clone().count();
+        if count != 0 {
+            for byte in SCATTER_QDDOT_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, dd) in retained {
+                w.usize(id)?;
+                w.quat(dd)?;
+            }
+        }
         write_child_history(&mut w, self)?;
         write_dispatch_history(&mut w, self, SINGLE_CHILD_TAG)?;
         write_dispatch_history(&mut w, self, MULTIPLE_CHILD_TAG)?;
@@ -2001,6 +2020,7 @@ impl System {
             ACCELERATION_TAG,
             REFERENCE_TAG,
             ROTATION_STATE_TAG,
+            SCATTER_QDDOT_TAG,
             CHILD_PAIRS_TAG,
             CHILD_MANIFOLDS_TAG,
             SINGLE_CHILD_TAG,
@@ -2274,6 +2294,13 @@ impl System {
                     read_body_overrides(&mut r, &mut system.bodies, false, 8 * 8, |r, body| {
                         body.rotation_state = Some((r.quat()?, r.quat()?));
                         body.rotation_state()?;
+                        Some(())
+                    })?;
+                }
+                SCATTER_QDDOT_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 4 * 8, |r, body| {
+                        body.scatter_qddot = Some(r.quat()?);
+                        body.retained_qddot()?;
                         Some(())
                     })?;
                 }
