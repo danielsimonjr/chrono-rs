@@ -17,6 +17,15 @@ pub enum MotorFunction {
         phase: f64,
         shift: f64,
     },
+    /// ChFunctionSetpoint for a motor of a [Train]: a held value whose rate is the backward difference over the last step.
+    /// Start with `last` equal to zero and `dt` zero, then command the motor with [Train::set_motor_setpoint].
+    Setpoint {
+        value: f64,
+        /// Value of the last step.
+        last: f64,
+        /// Length of the last step in seconds, or zero before the first step.
+        dt: f64,
+    },
 }
 
 impl MotorFunction {
@@ -31,6 +40,11 @@ impl MotorFunction {
                 phase,
                 shift,
             } => functions::sine(time, amplitude, frequency_hz, phase, shift),
+            Self::Setpoint { value, last, dt } if dt > 0. => [value, (value - last) / dt, 0., 0.],
+            Self::Setpoint { value, last, dt } if dt == 0. && last.is_finite() => {
+                functions::constant(value)
+            }
+            Self::Setpoint { .. } => return None,
         };
         (time.is_finite() && y.is_finite() && dy.is_finite()).then_some([y, dy])
     }
@@ -45,6 +59,7 @@ impl MotorFunction {
                 phase,
                 shift,
             } => (2, [amplitude, frequency_hz, phase, shift]),
+            Self::Setpoint { value, last, dt } => (3, [value, last, dt, 0.]),
         }
     }
     pub(crate) fn unpack(kind: u8, [a, b, c, d]: [f64; 4]) -> Option<Self> {
@@ -59,6 +74,11 @@ impl MotorFunction {
                 frequency_hz: b,
                 phase: c,
                 shift: d,
+            }),
+            3 if d == 0. => Some(Self::Setpoint {
+                value: a,
+                last: b,
+                dt: c,
             }),
             _ => None,
         }
@@ -201,6 +221,14 @@ impl DrivenMotor {
             return None;
         }
         self.time = time;
+        if let MotorFunction::Setpoint {
+            value,
+            last,
+            dt: step,
+        } = &mut self.function
+        {
+            (*last, *step) = (*value, dt);
+        }
         (target.is_finite() && self.valid(shafts.len())).then_some(target)
     }
 }
@@ -240,6 +268,20 @@ impl Train {
         }
         m.function = function;
         true
+    }
+    /// Command a motor with a [MotorFunction::Setpoint] for the next step, as ChFunctionSetpoint::SetSetpoint does at the
+    /// start of a step. A motor that gets no new value holds the last one with a zero rate.
+    pub fn set_motor_setpoint(&mut self, id: usize, setpoint: f64) -> bool {
+        match self.links.get_mut(id) {
+            Some(Link::DrivenMotor(DrivenMotor {
+                function: MotorFunction::Setpoint { value, .. },
+                ..
+            })) if setpoint.is_finite() => {
+                *value = setpoint;
+                true
+            }
+            _ => false,
+        }
     }
     pub fn set_motor_offset(&mut self, id: usize, offset: f64) -> bool {
         let Some(Link::DrivenMotor(m)) = self.links.get_mut(id) else {

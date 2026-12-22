@@ -2,6 +2,7 @@
 //! Boundary markers are attached in body-local coordinates. Their reaction
 //! forces act at the attachment points, including the associated torque.
 use crate::{
+    bce::MAX_MARKERS,
     fluid::{self, Fluid, Integrator, Marker},
     math::Vec3,
     physics::{self, System},
@@ -39,15 +40,27 @@ pub struct Coupling {
 
 impl Coupling {
     /// Use a fixed body to model a stationary wall. Points must be finite.
+    /// All bodies together hold at most [MAX_MARKERS] markers.
     pub fn attach(&mut self, system: &System, id: usize, points: &[Vec3]) -> Result<(), Error> {
-        if system.body(id).is_none() || points.is_empty() || points.iter().any(|p| !p.is_finite()) {
+        let held: usize = self.boundaries.values().map(|b| b.points.len()).sum();
+        if system.body(id).is_none()
+            || points.is_empty()
+            || points.len() > MAX_MARKERS - held
+            || points.iter().any(|p| !p.is_finite())
+        {
             return Err(Error::InvalidAttachment);
         }
-        self.boundaries
-            .entry(id)
-            .or_default()
-            .points
-            .extend_from_slice(points);
+        let mut new = None;
+        let list = match self.boundaries.get_mut(&id) {
+            Some(boundary) => &mut boundary.points,
+            None => &mut new.insert(Boundary::default()).points,
+        };
+        list.try_reserve(points.len())
+            .map_err(|_| Error::InvalidAttachment)?;
+        list.extend_from_slice(points);
+        if let Some(boundary) = new {
+            self.boundaries.insert(id, boundary);
+        }
         Ok(())
     }
 
@@ -242,6 +255,19 @@ mod tests {
         let mut c = Coupling::default();
         c.attach(&s, 0, &[Vec3::Y * 0.2]).unwrap();
         (f, s, c)
+    }
+
+    #[test]
+    fn all_bodies_share_one_marker_limit() {
+        let (_, mut s, mut c) = setup();
+        let wall = s.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        let points = vec![Vec3::X; MAX_MARKERS / 2];
+        c.attach(&s, 0, &points).unwrap();
+        // One marker of the first call leaves no room for a second half.
+        assert_eq!(c.attach(&s, wall, &points), Err(Error::InvalidAttachment));
+        assert!(c.load(wall).is_none());
+        c.attach(&s, wall, &points[1..]).unwrap();
+        assert_eq!(c.attach(&s, 0, &[Vec3::X]), Err(Error::InvalidAttachment));
     }
 
     #[test]
