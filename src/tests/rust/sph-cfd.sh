@@ -43,7 +43,8 @@ int main(int, char** argv) {
         {KernelType::QUINTIC_SPLINE, ViscosityMethod::ARTIFICIAL_UNILATERAL, true, false, false, 0.09, mR3(0, 0, -9.81), mR3(0, 0, 0)},
         {KernelType::WENDLAND, ViscosityMethod::LAMINAR, true, true, true, 0, mR3(0, 0, -9.81), mR3(0, 0.3, 0)},
         {KernelType::CUBIC_SPLINE, ViscosityMethod::ARTIFICIAL_UNILATERAL, false, true, true, 0.09, mR3(0, 0, 0), mR3(0, 0, 0)},
-        {KernelType::QUADRATIC, ViscosityMethod::LAMINAR, false, true, false, 0, mR3(0, 0, -9.81), mR3(0, 0, 0)}};
+        {KernelType::QUADRATIC, ViscosityMethod::LAMINAR, false, true, false, 0, mR3(0, 0, -9.81), mR3(0, 0, 0)},
+        {KernelType::CUBIC_SPLINE, ViscosityMethod::LAMINAR, true, false, true, 0.09, mR3(0, 0, -9.81), mR3(0, 0, 0)}};
     const double d0 = 0.02;
     std::vector<Real3> pos;
     std::vector<double> code;

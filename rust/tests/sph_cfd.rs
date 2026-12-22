@@ -1,6 +1,6 @@
 //! Replays sph-cfd.csv, the host build of the upstream fluid right-hand side of
 //! SphForceWCSPH.cu (src/tests/rust/sph-cfd.sh, 64-bit Real): CfdCalcRHS_D with
-//! CfdCalcDvDt_D on five configurations (four kernels, laminar and artificial
+//! CfdCalcDvDt_D on six configurations (four kernels, laminar and artificial
 //! viscosity, delta-SPH, a periodic x axis, all four combinations of the
 //! consistency flags, zero gravity), and the correction matrices of
 //! calc_G_Matrix, calc_A_Matrix and calc_L_Matrix. The scene has fluid, wall and
