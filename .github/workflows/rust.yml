@@ -363,6 +363,7 @@ jobs:
           node rust/tests/controls.cjs dist-runtime
           node rust/tests/webgpu-rays.cjs dist
           node rust/tests/sph-webgpu.cjs dist
+          node rust/tests/scm-webgpu.cjs dist
       - uses: actions/download-artifact@v4
         with:
           name: net-relay

@@ -1,0 +1,153 @@
+//! The SCM contact kernel of scm.wgsl against the f64 CPU path
+//! (chrono_rs::soil::Node::step).
+//!
+//! Hits: separation by negative sinkage and by elastic rebound above the
+//! plastic sinkage, elastic reloading below the yield pressure, plastic
+//! loading with and without the k_c term (a patch area below 1e-6 m² drops
+//! it), compression and rebound with damping, zero, small and large shear
+//! travel, on a default soil and on a cohesive, damped soil with n < 1.
+//!
+//! Every input is rounded to f32 before the CPU step, as the packing does, so
+//! both sides read the same numbers and only the arithmetic of the shader
+//! differs. Tolerance: for each output kind, |gpu - cpu| <= 1e-5 times the
+//! largest |cpu| of that kind over the hits of a soil. The Bekker power of
+//! WGSL (`pow`, built from exp2 and log2) is the largest term, a relative
+//! error of some 1e-6 that the subtraction of the plastic sinkage and the
+//! difference of the plastic flow raise by up to ten.
+mod common;
+use chrono_gpu::scm::contact;
+use chrono_rs::soil::{Contact, Node, Soil, Stress};
+
+const TOL: f64 = 1e-5;
+
+fn f(x: f64) -> f64 {
+    f64::from(x as f32)
+}
+
+fn hits(soil: &Soil) -> Vec<(Node, Contact)> {
+    let stiffness = soil.elastic.max(soil.k_phi);
+    let mut out = Vec::new();
+    for k in 0..3000 {
+        let t = k as f64;
+        let sinkage = 0.002 + 0.06 * (0.37 * t).sin().abs();
+        let slip = [0.0, 1e-4, 0.3, 2.0][k % 4];
+        let speed = [-0.2, 0.0, 0.15][k % 3];
+        let (area, perimeter) = if k % 5 == 0 {
+            (5e-7, 0.01)
+        } else {
+            (0.02 + 0.01 * (t * 0.1).cos(), 0.6)
+        };
+        let travel = [0.0, 1e-5, 0.004, 0.08][(k / 4) % 4];
+        let bekker = soil.k_phi * sinkage.powf(soil.n);
+        let (plastic, yield_pressure, sinkage) = match k % 6 {
+            // Separation: below the surface or rebounded above the plastic sinkage.
+            0 => (0.0, 0.0, -0.01 * sinkage),
+            1 => (sinkage + 0.001, 2. * bekker, sinkage),
+            // Elastic reloading below the yield pressure.
+            2 | 3 => {
+                let plastic = sinkage - 0.3 * bekker / stiffness;
+                (plastic, 2. * bekker, sinkage)
+            }
+            // Plastic loading above the yield pressure.
+            _ => (0.5 * sinkage, 0.1 * bekker, sinkage),
+        };
+        let node = Node {
+            plastic_sinkage: f(plastic),
+            yield_pressure: f(yield_pressure),
+            shear_displacement: f(travel),
+        };
+        let contact = Contact {
+            sinkage: f(sinkage),
+            normal_speed: f(speed),
+            slip_speed: f(slip),
+            patch_area: f(area),
+            patch_perimeter: f(perimeter),
+        };
+        out.push((node, contact));
+    }
+    out
+}
+
+fn values(node: &Node, s: &Stress) -> [f64; 7] {
+    [
+        s.pressure,
+        s.shear,
+        s.elastic_sinkage,
+        s.plastic_flow,
+        node.plastic_sinkage,
+        node.yield_pressure,
+        node.shear_displacement,
+    ]
+}
+
+#[test]
+fn contact_matches_the_cpu() {
+    let Some(gpu) = common::gpu() else { return };
+    let soils = [
+        Soil::default(),
+        Soil {
+            k_phi: 8e5,
+            k_c: 2e4,
+            n: 0.8,
+            cohesion: 900.,
+            friction_deg: 31.,
+            janosi: 0.02,
+            elastic: 2e8,
+            damping: 3e4,
+        },
+    ];
+    let dt = f(2.5e-3);
+    for soil in soils {
+        let hits = hits(&soil);
+        let cpu: Vec<_> = hits
+            .iter()
+            .map(|&(node, c)| {
+                let mut next = node;
+                let stress = next.step(&soil, c, dt).unwrap();
+                values(&next, &stress)
+            })
+            .collect();
+        let out = contact(&gpu, &soil, dt, &hits).unwrap();
+        assert_eq!(out.len(), hits.len());
+        let mut scale = [0f64; 7];
+        for v in &cpu {
+            for (s, x) in scale.iter_mut().zip(v) {
+                *s = s.max(x.abs());
+            }
+        }
+        let (mut worst, mut separated, mut plastic) = ([0f64; 7], 0, 0);
+        for (i, ((node, stress), expected)) in out.iter().zip(&cpu).enumerate() {
+            if *stress == Stress::default() {
+                separated += 1;
+                assert_eq!(*node, hits[i].0, "hit {i}");
+            }
+            if node.yield_pressure != hits[i].0.yield_pressure {
+                plastic += 1;
+            }
+            for (k, (a, e)) in values(node, stress).iter().zip(expected).enumerate() {
+                let err = (a - e).abs() / scale[k].max(f64::MIN_POSITIVE);
+                assert!(err <= TOL, "hit {i} value {k}: {a} vs {e}");
+                worst[k] = worst[k].max(err);
+            }
+        }
+        assert_eq!(separated, 1000);
+        assert_eq!(plastic, 1000);
+        println!(
+            "scm contact: {} hits, largest relative errors {worst:?}",
+            hits.len()
+        );
+    }
+}
+
+#[test]
+fn rejects_what_the_cpu_rejects() {
+    let Some(gpu) = common::gpu() else { return };
+    let soil = Soil::default();
+    let hit = hits(&soil)[2];
+    assert!(contact(&gpu, &soil, 1e-3, &[]).is_err());
+    assert!(contact(&gpu, &soil, -1e-3, &[hit]).is_err());
+    let bad = Soil { n: 0., ..soil };
+    assert!(contact(&gpu, &bad, 1e-3, &[hit]).is_err());
+    let one = contact(&gpu, &soil, 1e-3, &[hit]).unwrap();
+    assert_eq!(one.len(), 1);
+}
