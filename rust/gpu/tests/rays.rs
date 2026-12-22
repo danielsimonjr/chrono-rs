@@ -326,6 +326,38 @@ fn geometric_cameras_match_the_cpu() {
     assert_eq!(labels.len(), 4);
 }
 
+// lidar_raygen.cu:61 and radar_raygen.cu:62 trace to 1.5 times the maximum
+// distance. A wall between the two distances is seen, and one after them not.
+#[test]
+fn lidar_and_radar_trace_one_and_a_half_times_the_maximum_distance() {
+    let Some(gpu) = common::gpu() else { return };
+    let lidar = Lidar::new(1, 1, 0., 0., 0., 1e-3, 100.).unwrap();
+    let radar = Radar::new(1, 1, 0., 0., 1e-3, 100.).unwrap();
+    let shot = Shot::still(Frame::IDENTITY, 0., None);
+    for (distance, seen) in [(80., true), (120., true), (149., true), (151., false)] {
+        let pose = Frame::new(Vec3::new(distance + 1., 0., 0.), Quat::IDENTITY);
+        let wall = Object::new(
+            Geometry::Box {
+                half: Vec3::new(1., 50., 50.),
+            },
+            pose,
+        );
+        let scene = Scene::new(vec![wall], vec![Material::default()], [0.; 2]).unwrap();
+        let tracer = Tracer::new(&gpu, &scene).unwrap();
+        let echo = tracer
+            .lidar(&scene, &shot, &lidar, Beam::default())
+            .unwrap()[0];
+        let range = tracer.radar(&scene, &shot, &radar, Vec3::ZERO).unwrap()[0].range;
+        for (sensor, r) in [("lidar", echo.range), ("radar", range)] {
+            assert_eq!(r > 0., seen, "{sensor} at {distance}: {r}");
+            assert!(
+                !seen || (r - distance).abs() < MOVE * distance,
+                "{sensor}: {r}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_empty_scene_and_invalid_input() {
     let Some(gpu) = common::gpu() else { return };
