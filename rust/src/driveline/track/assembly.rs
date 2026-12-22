@@ -184,6 +184,7 @@ impl SinglePinAssembly {
                         damper: Response::Linear(linear(law)?),
                         stops: None,
                         preload: 0.,
+                        stop_curves: None,
                     };
                     let (lc, la) = local(world, chassis, arm, c, a)?;
                     Some(world.add_tsda(chassis, arm, lc, la, law).ok()?)
@@ -236,6 +237,7 @@ impl SinglePinAssembly {
             damper: Response::Linear(linear(damper)?),
             stops: None,
             preload: *preload,
+            stop_curves: None,
         };
         let tensioner = world.add_tsda(chassis, carrier, lc, lk, law).ok()?;
         let idler_wheel = wheel(
