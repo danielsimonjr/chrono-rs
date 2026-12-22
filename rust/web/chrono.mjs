@@ -8468,6 +8468,20 @@ function shaftApi(wasm, coupled) {
         compliantGearState(id) {
             return compliantGearFields(geometryResult(wasm, wasm.shaft_compliant_state(index(id, counts.links))));
         },
+        // ChShaftsElasticGear: tooth stiffness in N/m and damping in N·s/m along the primitive tangent, radius of
+        // A in m, signed ratio (default -1, outer mesh) and rest phase of A in rad.
+        addElasticGear(a, b, stiffness, damping, radiusA, ratio = -1, rest = 0) {
+            endpoints(a, b);
+            check([stiffness, damping, radiusA, ratio, rest].every(Number.isFinite));
+            check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest));
+            return counts.links++;
+        },
+        // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.
+        elasticGearState(id, radiusA) {
+            check(Number.isFinite(radiusA));
+            const values = geometryResult(wasm, wasm.shaft_elastic_gear_state(index(id, counts.links), radiusA));
+            return { ...compliantGearFields(values), contactForce: values[7] };
+        },
         gearLoad(radiusA, radiusB, torqueB, pressure = 0, helix = 0, stiffness = 0) {
             const params = [radiusA, radiusB, torqueB, pressure, helix, stiffness];
             check(params.every(Number.isFinite));
@@ -12703,6 +12717,29 @@ export async function createPolarDecomposition(source) {
             const d = geometryResult(wasm, wasm.fea_polar_decomposition(tolerance, compiledQuirks));
             const matrix = at => [0, 1, 2].map(i => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
             return { q: matrix(0), s: matrix(9), det: d[18] };
+        },
+    };
+}
+
+// ChContactForcePhysicalSMC: the mass-independent Hooke or Hertz contact force. The composite coefficients are
+// rounded to float as in ChContactMaterialCompositeSMC. evaluate returns the force [x, y, z] in N on object 2, or
+// throws with the C++ reason ("mu_eff", "kn", "gn", "kt", "gt", "unsupported") or "not finite".
+const physicalSmcErrors = [null, "mu_eff", "kn", "gn", "kt", "gt", "unsupported", "invalid", "not finite"];
+export async function createPhysicalSmcForce(source) {
+    const wasm = await instantiate(source);
+    return {
+        evaluate({ law = "hertz", tangential = "oneStep", slipThreshold = 1e-4, step = 0.04, kn, gn, kt, gt, mu,
+            adhesion = 0, adhesionDmt = 0, adhesionPerko = 0, rolling = 0, spinning = 0, delta, normal, vel1, vel2 }) {
+            const lawCode = ["hooke", "hertz"].indexOf(law), model = ["none", "oneStep", "multiStep"].indexOf(tangential);
+            check(lawCode >= 0 && model >= 0);
+            const vector = v => (check(v?.length === 3), Array.from(v));
+            const values = [slipThreshold, step, kn, gn, kt, gt, mu, adhesion, adhesionDmt, adhesionPerko, rolling,
+                spinning, delta, ...vector(normal), ...vector(vel1), ...vector(vel2)];
+            check(values.every(x => typeof x === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const status = wasm.physical_smc_force_evaluate(lawCode, model);
+            if (status < 0) throw new Error(`ChContactForcePhysicalSMC: ${physicalSmcErrors[-status] ?? "invalid"}`);
+            return Array.from(geometryResult(wasm, status));
         },
     };
 }

@@ -293,6 +293,7 @@ fea-smc-face.csv	fea-smc-face		cpp.csv
 fea-smc-laws.csv	fea-smc-laws		cpp.csv
 fea-smc-linked.csv	fea-smc-linked		cpp.csv
 fea-smc.csv	fea-smc		cpp.csv
+smc-physical.csv	smc-physical		cpp.csv
 fea-spring.csv	fea-spring		cpp.csv
 fea-static-bodies.csv	fea-static-bodies		cpp.csv
 fea-static-body.csv	fea-static-body		cpp.csv
@@ -541,6 +542,7 @@ shaft-body.csv	shaft-body		cpp.csv
 shaft-branch.csv	shaft-branch		cpp.csv
 shaft-chain.csv	shaft-chain		cpp.csv
 shaft-clutch.csv	shaft-clutch		cpp.csv
+shafts-loads.csv	shafts-loads		cpp.csv
 shaft-coupled-sweep.csv	shaft-coupled-sweep		cpp.csv
 shaft-drive.csv	shaft-drive		cpp.csv
 shaft-gear.csv	shaft-gear		cpp.csv

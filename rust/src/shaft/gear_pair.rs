@@ -27,6 +27,79 @@ impl GearState {
     }
 }
 
+/// The parameters of ChShaftsElasticGear (`src/chrono/physics/ChShaftsLoads.h`): tooth stiffness and damping along
+/// the tangent of the primitive circles, the primitive radius of gear A, the signed ratio (negative for an outer
+/// mesh, positive for an inner one) and the rest phase of shaft A.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElasticGear {
+    /// `SetTeethStiffness`, in N/m.
+    pub stiffness: f64,
+    /// `SetTeethDamping`, in N·s/m.
+    pub damping: f64,
+    /// `GetGearRadius1`, the primitive radius of gear A, in m.
+    pub radius_a: f64,
+    /// `GetTransmissionRatio`, the speed of B over the speed of A at zero compression. The C++ default is -1.
+    pub ratio: f64,
+    /// `SetRestPhase`, in rad, subtracted from the angle of shaft A only.
+    pub rest: f64,
+}
+
+impl ElasticGear {
+    /// `SetTransmissionRatioFromRadii`: the ratio `|ra / rb|`, negated for an internal gear, with `ra` kept as the
+    /// radius of A. Rejects a radius that is zero or not finite (C++ divides by `rb` and later by the ratio).
+    pub fn ratio_from_radii(ra: f64, rb: f64, internal: bool) -> Option<f64> {
+        let ratio = (ra / rb).abs();
+        (ra.is_finite()
+            && ra != 0.
+            && rb.is_finite()
+            && rb != 0.
+            && ratio.is_finite()
+            && ratio != 0.)
+            .then_some(if internal { -ratio } else { ratio })
+    }
+
+    /// `GetGearRadius2`: `Ra · |1 / ratio|`, in m.
+    pub fn radius_b(self) -> f64 {
+        self.radius_a * (1. / self.ratio).abs()
+    }
+
+    /// `GetContactForce` in N for the state of the equivalent compliant gear: the tooth torque on B divided by the
+    /// signed lever `Ra / ratio`. C++ computes `-k c - d c'` for the compression `c = Ra (θa - rest) - Ra θb / ratio`.
+    pub fn contact_force(self, state: GearState) -> Option<f64> {
+        let force = state.tooth_torque * self.ratio / self.radius_a;
+        force.is_finite().then_some(force)
+    }
+}
+
+impl Link {
+    /// ChShaftsElasticGear between shafts A and B, as the compliant gear with torsional stiffness `k (Ra / ratio)²`
+    /// and damping `d (Ra / ratio)²` on the side of B, phase `rest` on A and zero on B. The generalized loads are
+    /// those of `ChShaftsElasticGear::ComputeQ`: `ratio · T` on A and `-T` on B for the tooth torque T of
+    /// [Link::compliant_gear_state]. The stepping is the backward Euler row of the compliant gear. Rejects a ratio or
+    /// radius of zero (where C++ returns infinite loads), negative or non-finite coefficients, a zero stiffness, and
+    /// shaft indices that are equal or out of range.
+    pub fn elastic_gear(a: usize, b: usize, gear: ElasticGear, shafts: &[Shaft]) -> Option<Self> {
+        let lever = gear.radius_a / gear.ratio;
+        let scale = lever * lever;
+        let link = Self::CompliantGear {
+            a,
+            b,
+            ratio: gear.ratio,
+            stiffness: gear.stiffness * scale,
+            damping: gear.damping * scale,
+            phase_a: gear.rest,
+            phase_b: 0.,
+        };
+        (gear.radius_a.is_finite()
+            && gear.radius_a > 0.
+            && gear.rest.is_finite()
+            && gear.damping >= 0.)
+            .then_some(())
+            .and(link.compliant_gear_state(shafts))
+            .map(|_| link)
+    }
+}
+
 impl Link {
     /// Instantaneous compliant gear loads at the current shaft angles and speeds.
     pub fn compliant_gear_state(self, shafts: &[Shaft]) -> Option<GearState> {

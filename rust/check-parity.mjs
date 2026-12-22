@@ -129,6 +129,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
+        if (name === "smc-physical" || name === "shafts-loads") {
+            // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given and the
+            // NaN loads of a zero gear ratio.
+            assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
+                `Invalid data in ${name}`);
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),
@@ -308,6 +315,8 @@ for (const path of [
     "src/chrono_fsi/sph/ChFsiFluidSystemSPH.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
     "src/chrono/physics/ChShaftsClutch.h",
+    "src/chrono/physics/ChShaftsLoads.h",
+    "src/chrono/physics/ChContactForcePhysicalSMC.h",
     "src/chrono/fea/ChElementTetraCorot_4.h",
     "src/chrono/core/ChCoordsys.h",
     "src/chrono/physics/ChShaftsGearbox.h",
