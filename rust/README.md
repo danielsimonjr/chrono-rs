@@ -1088,6 +1088,30 @@ is refused, where C++ aborts or reads past its buffers. Run
 `bash src/tests/rust/output-hdf5.sh BUILD OUT [RUST]`. In JavaScript use
 `createOutput(source, { format, mode })`, then `write` and `finish`.
 
+`exchange_output::AsciiOutput` writes the ChOutputASCII text of a sequence of
+frames. A `Components` value lists bodies, shafts, joints, couples, bushings,
+TSDAs, RSDAs, motors and FEA nodes as plain records, so any model of the port
+can fill it. `Mode::Frames` appends a block per frame. `Mode::Series` keeps
+buffers of the reference frame of each body (position, Cardan XYZ angles,
+velocities) and of the other items, and prints them when the writer is
+finished, as the C++ destructor does. A series frame with other item counts
+than the first, or a non-unit rotation, is rejected with the buffers
+unchanged. `output_from_program` reads a CSV list of item states, the layout
+of `tests/exchange-output-program.csv`. In JavaScript use `writeOutputAscii`.
+
+`exchange_povray::PovRay` writes the ChPovRay files: the main script, the
+ini file, the asset file with materials and shapes (spheres, ellipsoids,
+cylinders, boxes and triangle meshes), and for each frame the scene script,
+the particle data and the contacts. Items are plain records with ids that
+name the POV macros. The template text is copied as given, with assets
+embedded in each frame every frame defines the materials it uses, and every
+shape instance is placed at its own frame; set `compiled_quirks` to get the
+C++ files, where the template loses its white space, frames after the first
+call material macros they do not define, a shared shape keeps the frame of
+its first instance, the cylinder loses its position, the ellipsoid scales its
+centre and loses its rotation, and the mesh loses its frame. In
+JavaScript use `writePovRay(source, program)`.
+
 ### JSON motor archives
 
 `chrono_archive::SystemArchive` reads initial `ChSystemNSC` JSON documents
@@ -2712,6 +2736,32 @@ and leaves the history unchanged.
 In Rust, use the `filters`, `shock` and `vibration` modules. The C++
 classes divide 0 by 0 for the crest factor and severity when the start ramp
 holds the input at zero. The Rust logger returns 0 in that case.
+
+### Point samplers
+
+`sampling::grid`, `sampling::hcp` and `sampling::poisson` port ChGridSampler,
+ChHCPSampler and ChPDSampler for boxes, spheres and cylinders along X, Y or Z,
+with sizes measured from the center. The grid adjusts the spacing on each
+axis to reach both faces. The acceptance test uses the C++ fuzz and
+formulas, so the grid and HCP points equal the C++ points exactly. The
+Poisson sampler uses a local seeded generator, so its points differ from
+the C++ global engine. In JavaScript use `samplePoints(source, { sampler,
+center, volume, separation, seed })`; one call accepts at most 2²⁰ grid or
+HCP sites and 2¹⁶ Poisson cells in the bounding box.
+
+### Validating results against reference data
+
+`utils_validation` ports utils::ChValidation. `Data::parse` reads a data
+file (leading `#` comment lines, a header line, then space-separated rows)
+and `Data::from_columns` takes columns, time first. `Validation::compare`
+gives the L2, RMS and infinity norms of the differences of every column
+after time over the common rows; the time columns must agree to 1e-10 in
+the L2 norm. `Validation::of` gives the norms of the columns themselves, and
+`passes(kind, tolerance)` is ChValidation::Test. The sums of squares follow
+Eigen's SSE2 reduction order (`eigen_sum`), so the norms equal the C++ values
+bit for bit. Empty, ragged, non-finite or malformed tables are rejected. In
+JavaScript use `validateData(source, sim, reference)` with file text or
+column arrays.
 
 ### Steering controllers, speed controller and drivers
 

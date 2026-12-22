@@ -567,6 +567,30 @@ export async function createRosImu(source, { rate = 100, frameId = "imu" } = {})
     };
 }
 
+// utils::ChGridSampler, ChHCPSampler and ChPDSampler. volume is { box: [hx, hy, hz] },
+// { sphere: r }, or { cylinder: r, halfHeight, axis: "x" | "y" | "z" }, sizes measured from
+// the center. separation is a number, or [sx, sy, sz] for the grid. Returns [x, y, z] points.
+export async function samplePoints(source, { sampler = "grid", center = [0, 0, 0], volume, separation, seed = 0 }) {
+    const kind = ["grid", "hcp", "poisson"].indexOf(sampler);
+    check(kind >= 0 && volume && typeof volume === "object" && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+    const sep = typeof separation === "number" ? [separation, separation, separation] : vector(separation);
+    check(kind === 0 || sep.every(s => s === sep[0]));
+    let shape;
+    if (volume.box) shape = [0, ...vector(volume.box)];
+    else if (volume.sphere !== undefined) shape = [1, volume.sphere, 0, 0];
+    else {
+        const axis = ["x", "y", "z"].indexOf(volume.axis ?? "z");
+        check(axis >= 0 && volume.cylinder !== undefined);
+        shape = [2 + axis, volume.cylinder, volume.halfHeight, 0];
+    }
+    check(shape.every(Number.isFinite));
+    const wasm = await instantiate(source);
+    const n = wasm.sample_points(kind, shape[0], ...vector(center), ...shape.slice(1), ...sep, seed);
+    check(n >= 0);
+    const out = n ? geometryResult(wasm, n) : [];
+    return Array.from({ length: n / 3 }, (_, i) => [out[3 * i], out[3 * i + 1], out[3 * i + 2]]);
+}
+
 export async function createEmitter(source, config) {
     const emitter = await import("./emitter.mjs");
     return emitter.createEmitter(source, config);
@@ -10022,6 +10046,39 @@ export async function weightVertical(source, data) {
     return Array.from(geometryResult(wasm, wasm.weight_vertical_run()));
 }
 
+// utils::ChValidation. A table is the text of a data file (comment lines starting with #,
+// a header line, then space-separated rows) or an array of equal-length columns, time
+// first. With a reference, the norms are those of the differences over the common rows;
+// the time columns must agree to 1e-10. Returns { l2, rms, inf, passes(kind, tolerance) }
+// with one norm per column after time. kind is "L2", "RMS" or "INF". Rejected tables, other
+// column counts and mismatched times throw a RangeError.
+export async function validateData(source, sim, reference = null) {
+    const wasm = await instantiate(source);
+    const columns = table => {
+        if (typeof table === "string") {
+            writeText(wasm, table);
+            const out = geometryResult(wasm, wasm.validation_parse());
+            const [n, rows] = out;
+            return Array.from({ length: n }, (_, k) => out.subarray(2 + k * rows, 2 + (k + 1) * rows));
+        }
+        check(Array.isArray(table) && table.length >= 2 && table.every(c => c?.length === table[0].length));
+        return table;
+    };
+    const a = columns(sim);
+    const b = reference === null ? [] : columns(reference);
+    check(b.length === 0 || b.length === a.length);
+    writeVectors(wasm, wasm.mesh_values, ...a, ...b);
+    const out = geometryResult(wasm, wasm.validation_norms(a.length, a[0].length, b.length ? b[0].length : 0));
+    const m = a.length - 1;
+    const norms = { l2: Array.from(out.subarray(0, m)), rms: Array.from(out.subarray(m, 2 * m)),
+        inf: Array.from(out.subarray(2 * m, 3 * m)) };
+    return { ...norms, passes(kind, tolerance) {
+        const list = { L2: norms.l2, RMS: norms.rms, INF: norms.inf }[kind];
+        check(list && typeof tolerance === "number");
+        return list.every(n => n <= tolerance);
+    } };
+}
+
 // ChMotionFilterSecondOrder (order 2) and ChMotionFilterThirdOrder (order 3).
 export async function createMotionFilter(source, { order, vmax, amax, jmax = 1, step }) {
     check(order === 2 || order === 3);
@@ -13266,6 +13323,13 @@ export async function createSetpoint(source, kind = "scalar") {
             const index = modes.indexOf(mode);
             check(index >= 0 && wasm.setpoint_set_mode(code, index));
         },
+        ...(code === 1 ? {
+            // true: the position is P + V ds + A ds² as the compiled C++ GetPos; the
+            // default P + V ds + A ds² / 2 has the sampled velocity as its derivative.
+            setCompiledQuirks(on) {
+                check(typeof on === "boolean" && wasm.setpoint_compiled_quirks(code, on));
+            },
+        } : {}),
         ...(code === 0 ? {
             update(x, callback) {
                 check(Number.isFinite(x) && typeof callback === "function");
@@ -15129,6 +15193,36 @@ export async function writeGnuPlot(source, operations) {
     const wasm = await geometryInput(source, operations.map(op => op.map(cell).join("\t")).join("\n") + "\n");
     check(typeof wasm.exchange_gnuplot === "function");
     return exchangeText(wasm, wasm.exchange_gnuplot());
+}
+
+// Build the text of ChOutputASCII from the state of a sequence of frames. program is the
+// CSV program of exchange-output-program.csv: assembly, body, shaft, joint, couple, bushing,
+// tsda, rsda, lin_motor, rot_motor, mesh, node and channel rows, closed by write,frame,time.
+// mode is "FRAMES" or "SERIES". Series buffers are printed after the last frame.
+export async function writeOutputAscii(source, program, mode = "FRAMES") {
+    check(typeof program === "string" && program.length > 0 && !/[\0\uD800-\uDFFF]/u.test(program));
+    const code = ["FRAMES", "SERIES"].indexOf(mode);
+    check(code >= 0);
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.exchange_output_ascii === "function");
+    return exchangeText(wasm, wasm.exchange_output_ascii(code));
+}
+
+// Build the files of postprocess::ChPovRay from a scene program (the CSV layout of
+// exchange-povray-program.csv: set rows, items with shapes, materials, meshes, cameras and
+// commands, contacts, then script and data rows). Returns { name: text } for the script,
+// ini, asset and frame files.
+export async function writePovRay(source, program) {
+    check(typeof program === "string" && program.length > 0 && !/[\0\uD800-\uDFFF]/u.test(program));
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.exchange_povray === "function");
+    const text = exchangeText(wasm, wasm.exchange_povray());
+    const files = {};
+    for (const part of text.split(/^\/\/ file: /m).slice(1)) {
+        const line = part.indexOf("\n");
+        files[part.slice(0, line)] = part.slice(line + 1);
+    }
+    return files;
 }
 
 // Build the file text of ChWriterCSV. A cell is a number (real), {int: n}, a boolean or a string.

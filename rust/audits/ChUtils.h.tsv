@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+__FILENAME__	38	missing — not needed: C++ debug macro	missing	missing — not needed: file! is used where needed.
+ChDebugLog(x)	42	missing — not needed: C++ debug macro	missing	missing — not needed: no debug log macro.
+ChAssertAlways(exp)	50	missing — not needed: functions return Option or Result instead of throwing	missing	missing — not needed: errors are values.
+ChToUpper(std::string in)	61	missing — not needed: str::to_ascii_uppercase	missing — String.prototype.toUpperCase	missing — not needed: standard library; C++ uses the C locale.
+ChToLower(std::string in)	68	missing — not needed: str::to_ascii_lowercase	missing — String.prototype.toLowerCase	missing — not needed: standard library; C++ uses the C locale.
+ChClampValue(T& value, T limitMin, T limitMax)	76	missing — not needed: f64::clamp	missing	missing — not needed: standard library. f64::clamp panics when min > max; the C++ template returns limitMin.
+ChClamp(T value, T limitMin, T limitMax)	85	missing — not needed: f64::clamp	missing	missing — not needed: standard library. Same min > max difference; NaN passes through both.
+ChSignum(T x)	96	rust/src/wheel/handling.rs signum	missing	missing — Crate-private helper; f64::signum differs at zero (returns 1, ChSignum returns 0).
+ChWrapAngle(T angle, bool symmetric = true)	104	missing — no shared angle wrap; modules use rem_euclid(TAU) locally	missing	missing — No reference table.

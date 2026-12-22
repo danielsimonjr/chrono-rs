@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+class ChApi ChFunctionRotation	41	rust/src/rotation_spline.rs RotationSample	missing	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Shared sample type. No generic custom rotation law.
+ChFunctionRotation()	43	missing	missing	missing — Abstract base. Concrete laws have their own constructors.
+ChFunctionRotation(const ChFunctionRotation& other)	44	missing	missing	missing — Abstract base.
+~ChFunctionRotation()	45	missing	missing	missing — not needed: owned values use normal lifetime management.
+Clone()	48	missing	missing	missing — Abstract base.
+GetQuat(double s)	51	rust/src/rotation_law.rs RotationAngles::orientation	createRotationAngles.orientation	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Each concrete law has orientation.
+GetAngVel(double s)	56	rust/src/rotation_spline.rs RotationSample::from_neighbors	createRotationAngles.evaluate(t).angularVelocity	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Forward difference with sign compensation, local axes.
+GetAngAcc(double s)	61	rust/src/rotation_spline.rs RotationSample::from_neighbors	createRotationAngles.evaluate(t).angularAcceleration	rust/tests/core_angles.rs + rust/tests/core_angles.mjs — Central second difference without sign compensation, as compiled.
+Update(double t)	64	missing	missing	missing — not needed: the C++ base update does nothing.
+ArchiveOut(ChArchiveOut& archive_out)	67	rust/src/chrono_archive/sequence.rs SequenceArchive::to_json	loadSequenceArchive	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Only rotation axis commands in sequence archives.
+ArchiveIn(ChArchiveIn& archive_in)	70	rust/src/chrono_archive/sequence.rs SequenceArchive::from_json	loadSequenceArchive	rust/tests/sequence_xyz.rs + rust/tests/sequence_xyz.mjs — Only rotation axis commands in sequence archives.

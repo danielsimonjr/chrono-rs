@@ -9,6 +9,8 @@ use crate::chrono_serialization::{
     binary::{self, LongWidth, MathKind},
     xml::{self, XmlOptions},
 };
+use crate::exchange_output::{output_from_program, Mode};
+use crate::exchange_povray::povray_from_program;
 use crate::{
     color::Color,
     curve::BezierCurve,
@@ -109,6 +111,25 @@ pub extern "C" fn exchange_math_binary_read(kind: u32, long_bytes: u32) -> usize
 #[no_mangle]
 pub extern "C" fn exchange_gnuplot() -> usize {
     with_text(|text| gnuplot::script_from_program(text).map(String::into_bytes))
+}
+
+/// Input: a ChOutputASCII program (see `exchange_output::output_from_program`).
+/// `mode` is 0 for FRAMES and 1 for SERIES. Output: the text of the closed writer.
+#[no_mangle]
+pub extern "C" fn exchange_output_ascii(mode: u32) -> usize {
+    let mode = match mode {
+        0 => Mode::Frames,
+        1 => Mode::Series,
+        _ => return 0,
+    };
+    with_text(|text| output_from_program(text, mode).map(String::into_bytes))
+}
+
+/// Input: a ChPovRay program (see `exchange_povray::povray_from_program`). Output: the
+/// script, ini, asset and frame files, each after a line `// file: <name>`.
+#[no_mangle]
+pub extern "C" fn exchange_povray() -> usize {
+    with_text(|text| povray_from_program(text).map(String::into_bytes))
 }
 
 /// Input: a CSV line program. Output: the file text.

@@ -1,0 +1,190 @@
+name	line	rust	js	evidence
+class ChArchiveOut	39	missing	missing	missing — not needed: forward declaration
+class ChArchiveIn	40	missing	missing	missing — not needed: forward declaration
+MAKE_GETSET_FUNPAIR(returnType, codeGet, codeSet)	62	missing	missing	missing — not needed: macro for getter and setter pairs, which the base archive ignores
+class ChFunctorArchiveIn	70	rust/src/chrono_archive/factory.rs archive_class	loadSystemArchive	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Class creation by registered tag replaces the constructor functor.
+~ChFunctorArchiveIn()	72	missing	missing	missing — not needed: owned value
+CallArchiveIn(ChArchiveIn& archive_in, const std::string& classname)	75	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+CallArchiveIn(ChArchiveIn& archive_in)	77	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+CallConstructor(ChArchiveIn& archive_in, const std::string& classname)	85	rust/src/chrono_archive/factory.rs archive_class	loadSystemArchive	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Registered tag selects the class.
+CallConstructorDefault(const std::string& classname)	89	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction by class name, compared with C++ defaults.
+CallDestructor()	91	missing	missing	missing — not needed: owned values
+SetRawPtr(void* mptr)	94	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+GetRawPtr()	97	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+IsPolymorphic()	100	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+GetObjectPtrTypeindex()	103	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+class ChFunctorArchiveInSpecific : public ChFunctorArchiveIn	107	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+ChFunctorArchiveInSpecific(TClass* _pt2Object)	113	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+template <class Tc = TClass>	146	missing	missing	missing — not needed: compile-time C++ type plumbing (SFINAE dispatch)
+class ChFunctorArchiveInSpecificPtr : public ChFunctorArchiveIn	172	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+ChFunctorArchiveInSpecificPtr(TClass** _pt2Object)	178	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+template <class Tc = TClass>	207	missing	missing	missing — not needed: compile-time C++ type plumbing (SFINAE dispatch)
+class ChNameValue	316	missing	missing	missing — not needed: JSON member names are the keys of the archive model
+ChNameValue(const std::string& mname,	318	missing	missing	missing — not needed: JSON member names are the keys of the archive model
+ChNameValue(const ChNameValue<T>& other)	325	missing	missing	missing — not needed: plain value copy
+~ChNameValue()	333	missing	missing	missing — not needed: owned value
+name()	335	rust/src/chrono_archive/math_archive.rs MathArchive::name	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Name of a by-value archive member.
+GetCausality()	338	missing — no FMI causality metadata on archive members	missing	missing — no FMI causality metadata on archive members
+GetVariability()	339	missing — no FMI variability metadata on archive members	missing	missing — no FMI variability metadata on archive members
+value()	341	rust/src/chrono_archive/math_archive.rs MathArchive::value	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Value of a by-value archive member.
+const_value()	343	missing	missing	missing — not needed: const access of value()
+NVP_TRACK_OBJECT	355	missing — no per-member tracking flag; shared objects are tracked by class	missing	missing — no per-member tracking flag; shared objects are tracked by class
+NVP_SHALLOW	359	missing — no shallow pointer cutting	missing	missing — no shallow pointer cutting
+NVP_SHALLOWCONTAINER	364	missing — no shallow container option	missing	missing — no shallow container option
+make_ChNameValue(const std::string& auto_name,	368	missing	missing	missing — not needed: helper of the CHNVP macro
+make_ChNameValue(const std::string& auto_name,	379	missing	missing	missing — not needed: helper of the CHNVP macro
+CHNVP(...)	409	missing	missing	missing — not needed: macro that names a member after its variable
+class ChValue	416	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+~ChValue()	418	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+new_clone()	420	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+GetTypeidName()	433	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+GetTypeid()	436	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+IsNull()	439	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+IsPolymorphic()	442	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+IsArray()	444	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+IsClass()	446	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+IsPointer()	448	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+GetRawPtr()	451	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+name()	454	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+GetCausality()	459	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+GetVariability()	462	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+CallArchiveOut(ChArchiveOut& archive_out)	489	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+CallArchiveOutConstructor(ChArchiveOut& archive_out)	494	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+HasArchiveContainerName()	497	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+HasGetTag()	500	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+HasSetTag()	503	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+CallArchiveContainerName()	506	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+CallGetTag()	509	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+CallSetTag(int ID)	512	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+CallOut(ChArchiveOut& archive_out)	514	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+thrower()	517	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+GetClassRegisteredName()	427	rust/src/chrono_archive/factory.rs archive_class	loadSystemArchive	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Registered class tags written as _type.
+GetClassRegisteredVersion()	430	rust/src/chrono_archive/factory.rs archive_class	loadSystemArchive	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Registered class versions compared with C++.
+class ChValueSpecific : public ChValue	526	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+ChValueSpecific(TClass& mvalp,	531	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+ChValueSpecific(ChNameValue<TClass> mval)	544	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class
+template <class Tc = TClass>	605	missing	missing	missing — not needed: compile-time C++ type plumbing (SFINAE dispatch)
+class ChEnumMapperBase	715	rust/src/chrono_archive/vi.rs	loadSystemArchive	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Rust enums read and write the C++ enum names, for example solver_type.
+ChEnumMapperBase()	717	missing	missing	missing — not needed: Rust enums
+GetValueAsInt()	719	missing	missing	missing — not needed: enums are archived by name
+SetValueAsInt(const int mval)	720	missing	missing	missing — not needed: enums are archived by name
+GetValueAsString()	722	rust/src/chrono_archive/vi.rs	loadSystemArchive	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Enum name written.
+SetValueAsString(const std::string& mname)	723	rust/src/chrono_archive/vi.rs	loadSystemArchive	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Unknown names are rejected.
+class ChEnumNamePair	727	missing	missing	missing — not needed: Rust match on names
+ChEnumNamePair(const std::string& mname, Te menumid)	729	missing	missing	missing — not needed: Rust match on names
+class ChEnumMapper : public ChEnumMapperBase	736	missing	missing	missing — not needed: Rust match on names
+ChEnumMapper()	738	missing	missing	missing — not needed: Rust match on names
+ChEnumMapper(std::shared_ptr<std::vector<ChEnumNamePair<Te>>> mmap)	742	missing	missing	missing — not needed: Rust match on names
+~ChEnumMapper()	744	missing	missing	missing — not needed: owned value
+AddMapping(const std::string& name, Te enumid)	746	missing	missing	missing — not needed: Rust match on names
+AddMapping(const std::string& auto_name, Te enumid, const std::string& custom_name)	750	missing	missing	missing — not needed: Rust match on names
+CH_ENUM_MAPPER_BEGIN(__mymapper_name, __enum_type)	818	missing	missing	missing — not needed: macro for enum name tables
+CH_ENUM_VAL(...)	827	missing	missing	missing — not needed: macro for enum name tables
+CH_ENUM_MAPPER_END(__mymapper_name)	829	missing	missing	missing — not needed: macro for enum name tables
+class _wrap_pair	845	missing — no std::pair members in the ported archives	missing	missing — no std::pair members in the ported archives
+class _wrap_complex	866	missing — no std::complex members in the ported archives	missing	missing — no std::complex members in the ported archives
+class ChApi ChArchive	886	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Shared archive options.
+ChArchive()	895	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Versions on, clustered by class, as in C++.
+~ChArchive()	897	missing	missing	missing — not needed: owned value
+SetUseVersions(bool muse)	902	rust/src/vehicle_json.rs Object::archive_version_zero	missing	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Versions are always written and checked on read; there is no switch.
+SetClusterClassVersions(bool mcl)	907	rust/src/vehicle_json.rs Object::archive_version_zero	missing	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Only the first instance of a class carries its version, the C++ default; there is no switch.
+class ChApi ChArchiveOut : public ChArchive	911	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Per-class writers build the archive model.
+ChArchiveOut()	928	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Writers start each document with empty object tables.
+~ChArchiveOut()	939	missing	missing	missing — not needed: owned value
+SetCutAllPointers(bool mcut)	947	missing — pointers are always followed	missing	missing — pointers are always followed
+SetCutShallowPointers(bool mcut)	958	missing — pointers are always followed	missing	missing — pointers are always followed
+CutPointers()	968	missing — pointers are always followed	missing	missing — pointers are always followed
+UnbindExternalPointer(Ty* mptr, size_t ID)	975	rust/src/chrono_archive/functions/library.rs FunctionLibrary::to_json	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Explicit external bindings write _external_ID.
+UnbindExternalPointer(std::shared_ptr<Ty> mptr, size_t ID)	983	rust/src/chrono_archive/functions/library.rs FunctionLibrary::to_json	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Same binding for shared nodes.
+ExternalPointersMap()	988	rust/src/chrono_archive/functions/library.rs FunctionLibrary	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Bindings passed per export.
+ExternalTags()	993	missing — no tag-based external IDs	missing	missing — no tag-based external IDs
+SetEmptyShallowContainers(bool mcut)	1004	missing — no shallow container option	missing	missing — no shallow container option
+SetUseGetTagAsID(bool mt)	1014	missing — object IDs are sequential, not GetTag values	missing	missing — object IDs are sequential, not GetTag values
+PutPointer(ChValue& val, bool& already_stored, size_t& obj_ID)	1021	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — The first occurrence gets _object_ID, later ones _reference_ID. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out(ChNameValue<bool> bVal)	1029	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<int> bVal)	1030	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<double> bVal)	1031	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<float> bVal)	1032	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<char> bVal)	1033	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<unsigned int> bVal)	1034	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<std::string> bVal)	1035	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<unsigned long> bVal)	1036	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<unsigned long long> bVal)	1037	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar writer of each format: JSON, XML and binary.
+out(ChNameValue<ChEnumMapperBase> bVal)	1038	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Scalar writer of each format: JSON, XML and binary.
+FunGetSet	1042	missing	missing	missing — not needed: getter and setter pairs are ignored by the base archive
+out(ChNameValue<FunGetSet<bool>> bVal)	1044	missing	missing	missing — not needed: no-op in the base archive
+out(ChNameValue<FunGetSet<int>> bVal)	1045	missing	missing	missing — not needed: no-op in the base archive
+out(ChNameValue<FunGetSet<double>> bVal)	1046	missing	missing	missing — not needed: no-op in the base archive
+out(ChNameValue<FunGetSet<float>> bVal)	1047	missing	missing	missing — not needed: no-op in the base archive
+out(ChNameValue<FunGetSet<char>> bVal)	1048	missing	missing	missing — not needed: no-op in the base archive
+out(ChNameValue<FunGetSet<unsigned int>> bVal)	1049	missing	missing	missing — not needed: no-op in the base archive
+out(ChNameValue<FunGetSet<const char*>> bVal)	1050	missing	missing	missing — not needed: no-op in the base archive
+out(ChNameValue<FunGetSet<unsigned long>> bVal)	1051	missing	missing	missing — not needed: no-op in the base archive
+out(ChNameValue<FunGetSet<unsigned long long>> bVal)	1052	missing	missing	missing — not needed: no-op in the base archive
+out(ChValue& bVal, bool tracked, size_t obj_ID)	1055	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Tracked objects with _object_ID. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out_ref(ChValue& bVal, bool already_inserted, size_t obj_ID, size_t ext_ID)	1058	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — _reference_ID and _external_ID. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out_ref_sharedptr(ChValue& bVal_wrapped, std::shared_ptr<void> bVal_shptr_wrapper, bool already_inserted, size_t obj_ID, size_t ext_ID)	1062	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects are written as references. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out_array_pre(ChValue& bVal, size_t msize)	1067	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
+out_array_between(ChValue& bVal, size_t msize)	1068	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
+out_array_end(ChValue& bVal, size_t msize)	1069	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
+out(ChNameValue<ChEnumMapper<T>> bVal)	1075	rust/src/chrono_archive/vi.rs	loadSystemArchive	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Enum names.
+out(ChNameValue<T[N]> bVal)	1083	rust/src/vehicle_json.rs Object::to_archive	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Fixed-size arrays such as quaternion components.
+out(ChNameValue<std::vector<T>> bVal)	1101	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Vectors of objects and numbers.
+out(ChNameValue<std::list<T>> bVal)	1118	missing — no std::list members in the ported archives	missing	missing — no std::list members in the ported archives
+out(ChNameValue<std::pair<T, Tv>> bVal)	1137	missing — no std::pair members in the ported archives	missing	missing — no std::pair members in the ported archives
+out(ChNameValue<std::complex<T>> bVal)	1145	missing — no std::complex members in the ported archives	missing	missing — no std::complex members in the ported archives
+out(ChNameValue<std::unordered_map<T, Tv>> bVal)	1153	missing — no map members in the ported archives	missing	missing — no map members in the ported archives
+out(ChNameValue<std::unordered_set<T>> bVal)	1177	missing — no set members in the ported archives	missing	missing — no set members in the ported archives
+out(ChNameValue<std::map<T, Tv>> bVal)	1196	missing — no map members in the ported archives	missing	missing — no map members in the ported archives
+out(ChNameValue<std::shared_ptr<T>> bVal)	1217	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects with identity. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out(ChNameValue<T*> bVal)	1254	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Raw pointers as references. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+out(ChNameValue<T> bVal)	1289	rust/src/vehicle_json.rs Object::to_archive	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Objects by value.
+operator<<(ChNameValue<T> bVal)	1309	missing	missing	missing — not needed: per-class writers
+VersionWrite(int iv)	1315	rust/src/vehicle_json.rs Object::archive_version_zero	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — _version_ keys.
+VersionWrite()	1322	rust/src/vehicle_json.rs Object::archive_version_zero	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Class version from the registry.
+out_version(int mver, const std::type_index mtypeid)	1336	rust/src/vehicle_json.rs Object::archive_version_zero	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — _version_ keys.
+class ChApi ChArchiveIn : public ChArchive	1340	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Per-class readers on the parsed archive model.
+ChArchiveIn()	1356	missing	missing	missing — not needed: readers are functions
+~ChArchiveIn()	1358	missing	missing	missing — not needed: owned value
+RebindExternalPointer(Ty*   mptr, size_t ID)	1366	rust/src/chrono_archive/functions/library.rs FunctionLibrary::load	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — _external_ID resolved through explicit bindings.
+RebindExternalPointer(std::shared_ptr<Ty> mptr, size_t ID, std::string true_classname ="")	1374	rust/src/chrono_archive/functions/library.rs FunctionLibrary::load	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Binding of the same class required.
+ExternalPointersMap()	1386	rust/src/chrono_archive/functions/library.rs FunctionLibrary	createFunctionLibrary	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Bindings passed per load.
+SharedPointersMap()	1390	missing	missing	missing — not needed: shared pointer ownership
+SetOnExternalConflictRebind(bool mset)	1396	missing — an ID conflict with a binding is rejected	missing	missing — an ID conflict with a binding is rejected
+GetCounterExternalConflictRebind()	1399	missing — an ID conflict with a binding is rejected	missing	missing — an ID conflict with a binding is rejected
+CanTolerateMissingTokens()	1403	missing — readers are strict	missing	missing — readers are strict
+TryTolerateMissingTokens(bool try_tolerate)	1408	missing — readers are strict	missing	missing — no Rust reader has a tolerate-missing-tokens mode and no test runs one.
+GetTolerateMissingTokens()	1411	missing — readers are strict	missing	missing — readers are strict
+PutNewPointer(void* object, size_t obj_ID)	1418	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — _object_ID registered for later references; repeated IDs are rejected. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+in(ChNameValue<bool> bVal)	1431	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<int> bVal)	1432	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<double> bVal)	1433	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<float> bVal)	1434	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<char> bVal)	1435	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<unsigned int> bVal)	1436	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<std::string> bVal)	1437	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<unsigned long> bVal)	1438	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<unsigned long long> bVal)	1439	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Scalar reader of each format.
+in(ChNameValue<ChEnumMapperBase> bVal)	1440	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Scalar reader of each format.
+in(ChNameValue<ChFunctorArchiveIn> bVal)	1443	rust/src/chrono_archive/factory.rs archive_class	loadSystemArchive	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Object created from its registered tag.
+in_ref(ChNameValue<ChFunctorArchiveIn> bVal, void** ptr, std::string& true_classname)	1446	rust/src/chrono_archive/functions/library.rs FunctionLibrary::load	loadSequenceArchive	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — References to shared objects.
+in_array_pre(const std::string& name, size_t& msize)	1449	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
+in_array_between(const std::string& name)	1450	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
+in_array_end(const std::string& name)	1451	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Arrays.
+in(ChNameValue<ChEnumMapper<T>> bVal)	1457	rust/src/chrono_archive/vi.rs	loadSystemArchive	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Enum names.
+in(ChNameValue<T[N]> bVal)	1465	rust/src/vehicle_json.rs Object::parse_archive	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Fixed-size arrays.
+in(ChNameValue<std::vector<T>> bVal)	1486	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Vectors.
+in(ChNameValue<std::list<T>> bVal)	1505	missing — no std::list members in the ported archives	missing	missing — no std::list members in the ported archives
+in(ChNameValue<std::pair<T, Tv>> bVal)	1523	missing — no std::pair members in the ported archives	missing	missing — no std::pair members in the ported archives
+in(ChNameValue<std::complex<T>> bVal)	1531	missing — no std::complex members in the ported archives	missing	missing — no std::complex members in the ported archives
+in(ChNameValue<std::unordered_map<T, Tv>> bVal)	1539	missing — no map members in the ported archives	missing	missing — no map members in the ported archives
+in(ChNameValue<std::unordered_set<T>> bVal)	1558	missing — no set members in the ported archives	missing	missing — no set members in the ported archives
+in(ChNameValue<std::map<T, Tv>> bVal)	1577	missing — no map members in the ported archives	missing	missing — no map members in the ported archives
+in(ChNameValue<std::shared_ptr<T>> bVal)	1596	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — Shared objects keep identity after reload. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+in(ChNameValue<T*> bVal)	1648	rust/src/vehicle_json.rs Object::parse_archive	loadSystemArchive	rust/tests/archive_frames.rs + rust/tests/archive_frames.mjs — References. Indirect: no test names it; the class runs only through the _object_ID/_reference_ID entries of rust/tests/archive-frames.json.
+in(ChNameValue<T> bVal)	1659	rust/src/vehicle_json.rs Object::parse_archive	loadMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Objects by value.
+operator>>(ChNameValue<T> bVal)	1668	missing	missing	missing — not needed: per-class readers
+VersionRead()	1674	rust/src/chrono_archive/factory.rs inspect_archive	missing	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Versions checked against the registry.
+VersionRead()	1684	rust/src/chrono_archive/factory.rs inspect_archive	missing	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — Class version from the registry.
+in_version(const std::type_index mtypeid)	1701	rust/src/chrono_archive/factory.rs inspect_archive	missing	rust/tests/archive_settings.rs + rust/tests/archive_settings.mjs — _version_ keys read.
+CallOut(ChArchiveOut& archive_out)	1705	missing	missing	missing — not needed: C++ type erasure of the archive visitor; Rust readers and writers are typed per class

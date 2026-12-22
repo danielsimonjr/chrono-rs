@@ -1,0 +1,34 @@
+name	line	rust	js	evidence
+class ChApi ChObjectExplorer	28	missing — no reflection over archived members; typed readers expose fields directly	missing	missing — no reflection over archived members; typed readers expose fields directly
+using ChArchiveOut::out	30	missing	missing	missing — not needed: C++ overload visibility
+ChObjectExplorer()	32	missing — no object explorer	missing	missing — no object explorer
+~ChObjectExplorer()	34	missing	missing	missing — not needed: owned value
+FetchValue(P& val, const T& root, const std::string& property_name)	46	missing — no lookup by property path; inspect_archive lists class tags only	missing	missing — no lookup by property path; inspect_archive lists class tags only
+FetchValues(T& root, const std::string& value_name)	73	missing — no lookup by property path	missing	missing — no lookup by property path
+FetchValues(ChValue& root, const std::string& value_name)	82	missing — no lookup by property path	missing	missing — no lookup by property path
+GetFetchResults()	85	missing — no lookup by property path	missing	missing — no lookup by property path
+IsObject(const T& root)	90	rust/src/chrono_archive/factory.rs inspect_archive	missing	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Lists registered class uses in a JSON archive.
+IsObject(ChValue& root)	101	rust/src/chrono_archive/factory.rs inspect_archive	missing	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Same inspection.
+SetUseWildcards(const bool mw)	110	missing — no wildcard search	missing	missing — no wildcard search
+GetUseWildcards()	111	missing — no wildcard search	missing	missing — no wildcard search
+SetUseUserNames(const bool mw)	113	missing — no search by object name	missing	missing — no search by object name
+GetUseUserNames()	114	missing — no search by object name	missing	missing — no search by object name
+out(ChNameValue<bool> bVal)	118	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<int> bVal)	119	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<double> bVal)	120	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<float> bVal)	121	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<unsigned int> bVal)	122	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<unsigned long> bVal)	123	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<unsigned long long> bVal)	124	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<ChEnumMapperBase> bVal)	125	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<char> bVal)	127	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChNameValue<std::string> bVal)	128	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out_array_pre(ChValue& bVal, size_t msize)	130	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out_array_between(ChValue& bVal, size_t msize)	131	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out_array_end(ChValue& bVal, size_t msize)	132	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out(ChValue& bVal, bool tracked, size_t obj_ID)	135	missing — no object explorer visitor	missing	missing — no object explorer visitor
+out_ref(ChValue& bVal, bool already_inserted, size_t obj_ID, size_t ext_ID)	137	missing — no object explorer visitor	missing	missing — no object explorer visitor
+ClearSearch()	142	missing — no object explorer	missing	missing — no object explorer
+PrepareSearch(const std::string& msearched_property)	144	missing — no object explorer	missing	missing — no object explorer
+wildcard_compare(const char* wildcard, const char* string)	146	missing — no wildcard search	missing	missing — no wildcard search
+MatchName(const std::string& token, const std::string& string)	148	missing — no wildcard search	missing	missing — no wildcard search

@@ -154,6 +154,20 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid sensor filter row");
             continue;
         }
+        if (name === "exchange-output-program") {
+            // ChOutputASCII item states: a kind, its text fields, then finite numbers.
+            const texts = { assembly: 0, write: 0, channel: 2, couple: 4, node: 2 }[fields[0]] ?? 2;
+            assert.ok(/^(assembly|write|channel|body|shaft|joint|couple|bushing|tsda|rsda|lin_motor|rot_motor|mesh|node)$/.test(fields[0]) &&
+                fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
+            continue;
+        }
+        if (name === "exchange-povray-program") {
+            // ChPovRay scene rows: a keyword; geometry, camera and contact rows are all numbers.
+            assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&
+                (!/^(vertex|normal|color|uv|face|nface|uvface|camera|contact)$/.test(fields[0]) ||
+                    fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
+            continue;
+        }
         if (name.startsWith("optix-")) {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
@@ -324,6 +338,35 @@ for (const path of [
     "src/chrono/core/ChDataPath.h",
     "src/chrono/functions/ChFunctionDerivative.h",
     "src/chrono/functions/ChFunctionIntegral.h",
+    "src/chrono/functions/ChFunction.h",
+    "src/chrono/functions/ChFunctionBSpline.h",
+    "src/chrono/functions/ChFunctionConst.h",
+    "src/chrono/functions/ChFunctionConstAcc.h",
+    "src/chrono/functions/ChFunctionConstJerk.h",
+    "src/chrono/functions/ChFunctionCycloidal.h",
+    "src/chrono/functions/ChFunctionFillet3.h",
+    "src/chrono/functions/ChFunctionInterp.h",
+    "src/chrono/functions/ChFunctionLambda.h",
+    "src/chrono/functions/ChFunctionMirror.h",
+    "src/chrono/functions/ChFunctionOperator.h",
+    "src/chrono/functions/ChFunctionPoly.h",
+    "src/chrono/functions/ChFunctionPoly23.h",
+    "src/chrono/functions/ChFunctionPoly345.h",
+    "src/chrono/functions/ChFunctionPosition.h",
+    "src/chrono/functions/ChFunctionPositionLine.h",
+    "src/chrono/functions/ChFunctionPositionSetpoint.h",
+    "src/chrono/functions/ChFunctionPositionXYZFunctions.h",
+    "src/chrono/functions/ChFunctionRamp.h",
+    "src/chrono/functions/ChFunctionRepeat.h",
+    "src/chrono/functions/ChFunctionRotation.h",
+    "src/chrono/functions/ChFunctionRotationABCFunctions.h",
+    "src/chrono/functions/ChFunctionRotationAxis.h",
+    "src/chrono/functions/ChFunctionRotationBSpline.h",
+    "src/chrono/functions/ChFunctionRotationSQUAD.h",
+    "src/chrono/functions/ChFunctionRotationSetpoint.h",
+    "src/chrono/functions/ChFunctionSetpoint.h",
+    "src/chrono/functions/ChFunctionSine.h",
+    "src/chrono/functions/ChFunctionSineStep.h",
     "src/chrono/solver/ChSystemDescriptor.h",
     "src/chrono/solver/ChKRMBlock.h",
     "src/chrono/solver/ChSolverLumped.h",
@@ -339,6 +382,12 @@ for (const path of [
     "src/chrono/particlefactory/ChParticleEmitter.h",
     "src/chrono/particlefactory/ChParticleProcessor.h",
     "src/chrono/particlefactory/ChParticleRemover.h",
+    "src/chrono/particlefactory/ChParticleEventTrigger.h",
+    "src/chrono/particlefactory/ChParticleProcessEvent.h",
+    "src/chrono/particlefactory/ChRandomParticleAlignment.h",
+    "src/chrono/particlefactory/ChRandomParticlePosition.h",
+    "src/chrono/particlefactory/ChRandomParticleVelocity.h",
+    "src/chrono/particlefactory/ChRandomShapeCreator.h",
     "src/chrono/timestepper/ChTimestepperImplicit.h",
     "src/chrono_parsers/yaml/ChParserFsiYAML.h",
     "src/chrono_parsers/yaml/ChParserMbsYAML.h",
@@ -512,13 +561,25 @@ for (const path of [
     "src/chrono/assets/ChGlyphs.h",
     "src/chrono/serialization/ChArchiveXML.h",
     "src/chrono/serialization/ChArchiveBinary.h",
+    "src/chrono/serialization/ChArchive.h",
+    "src/chrono/serialization/ChArchiveASCII.h",
+    "src/chrono/serialization/ChArchiveJSON.h",
+    "src/chrono/serialization/ChArchiveUtils.h",
+    "src/chrono/serialization/ChObjectExplorer.h",
     "src/chrono/input_output/ChWriterCSV.h",
     "src/chrono/input_output/ChUtilsInputOutput.h",
-    "src/chrono/input_output/ChUtilsHDF5.h",
     "src/chrono/input_output/ChOutput.h",
     "src/chrono/input_output/ChOutputASCII.h",
+    "src/chrono/input_output/ChCheckpoint.h",
+    "src/chrono/input_output/ChCheckpointASCII.h",
+    "src/chrono/input_output/ChCheckpointBlock.h",
+    "src/chrono/input_output/ChUtilsJSON.h",
+    "src/chrono/input_output/ChUtilsYAML.h",
+    "src/chrono/input_output/ChUtilsHDF5.h",
     "src/chrono/input_output/ChOutputHDF5.h",
     "src/chrono_postprocess/ChGnuPlot.h",
+    "src/chrono_postprocess/ChPostProcessBase.h",
+    "src/chrono_postprocess/ChPovRay.h",
     "src/chrono_models/robot/ChRobotActuation.h",
     "src/chrono_models/robot/turtlebot/Turtlebot.h",
     "src/chrono_models/robot/curiosity/Curiosity.h",
@@ -563,6 +624,20 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/suspension/ChHendricksonPRIMAXX.h",
     "src/chrono/physics/ChLinkLimit.h",
     "src/chrono/utils/ChFilters.h",
+    "src/chrono/utils/ChConstants.h",
+    "src/chrono/utils/ChControllers.h",
+    "src/chrono/utils/ChConvexHull.h",
+    "src/chrono/utils/ChUtils.h",
+    "src/chrono/utils/ChUtilsGeometry.h",
+    "src/chrono/utils/ChUtilsGenerators.h",
+    "src/chrono/utils/ChUtilsSamplers.h",
+    "src/chrono/utils/ChValidation.h",
+    "src/chrono/utils/ChBenchmark.h",
+    "src/chrono/utils/ChBodyGeometry.h",
+    "src/chrono/utils/ChForceFunctors.h",
+    "src/chrono/utils/ChSocket.h",
+    "src/chrono/utils/ChSocketCommunication.h",
+    "src/chrono/utils/ChUtilsCreators.h",
     "src/chrono_vehicle/utils/ChSteeringController.h",
     "src/chrono_vehicle/utils/ChAdaptiveSpeedController.h",
     "src/chrono_vehicle/driver/ChPathFollowerACCDriver.h",
