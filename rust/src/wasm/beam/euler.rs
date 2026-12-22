@@ -402,41 +402,48 @@ pub extern "C" fn euler_beam_step(dt: f64) -> bool {
 pub extern "C" fn euler_beam_step_supported(dt: f64, count: usize) -> bool {
     BEAM.with_borrow_mut(|slot| {
         let motion = slot.as_mut()?;
-        if count > motion.nodes().len() {
-            return None;
-        }
-        DATA.with_borrow(|data| {
-            let (&[x, y, z], rest) = data.split_first_chunk::<3>()?;
-            let (commands, rest) = rest.split_at_checked(7 * count)?;
-            let supports = commands
-                .as_chunks::<7>()
-                .0
-                .iter()
-                .map(|&[node, a, b, c, u, v, w]| {
-                    Some(Support {
-                        node: index(node)?,
-                        velocity: Vec3::new(a, b, c),
-                        spin: Vec3::new(u, v, w),
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let (rows, []) = rest.as_chunks::<6>() else {
-                return None;
-            };
-            if !rows.is_empty() && rows.len() != motion.nodes().len() {
-                return None;
-            }
-            let loads = rows
-                .iter()
-                .map(|&[a, b, c, u, v, w]| Load {
-                    force: Vec3::new(a, b, c),
-                    torque: Vec3::new(u, v, w),
-                })
-                .collect::<Vec<_>>();
-            motion.step_with_supports(dt, Vec3::new(x, y, z), &loads, &supports)
-        })
+        let (gravity, loads, supports) = step_input(count, motion.nodes().len())?;
+        motion.step_with_supports(dt, gravity, &loads, &supports)
     })
     .is_some()
+}
+
+// Shared by the Euler and IGA beam steppers.
+pub(super) fn step_input(count: usize, nodes: usize) -> Option<(Vec3, Vec<Load>, Vec<Support>)> {
+    if count > nodes {
+        return None;
+    }
+    DATA.with_borrow(|data| {
+        let (&[x, y, z], rest) = data.split_first_chunk::<3>()?;
+        let (commands, rest) = rest.split_at_checked(7 * count)?;
+        let supports = commands
+            .as_chunks::<7>()
+            .0
+            .iter()
+            .map(|&[node, a, b, c, u, v, w]| {
+                Some(Support {
+                    node: (node >= 0. && node < nodes as f64 && node.fract() == 0.)
+                        .then_some(node as usize)?,
+                    velocity: Vec3::new(a, b, c),
+                    spin: Vec3::new(u, v, w),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let (rows, []) = rest.as_chunks::<6>() else {
+            return None;
+        };
+        if !rows.is_empty() && rows.len() != nodes {
+            return None;
+        }
+        let loads = rows
+            .iter()
+            .map(|&[a, b, c, u, v, w]| Load {
+                force: Vec3::new(a, b, c),
+                torque: Vec3::new(u, v, w),
+            })
+            .collect::<Vec<_>>();
+        Some((Vec3::new(x, y, z), loads, supports))
+    })
 }
 
 #[no_mangle]

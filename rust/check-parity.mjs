@@ -315,6 +315,18 @@ for (const path of [
     "src/chrono/physics/ChLinkDistance.h",
     "src/chrono/geometry/ChLinePoly.h",
     "src/chrono/assets/ChVisualShapeSurface.h",
+    "src/chrono/physics/ChLinkLock.h",
+    "src/chrono/geometry/ChSurface.h",
+    "src/chrono/geometry/ChSurfaceNurbs.h",
+    "src/chrono_vehicle/tracked_vehicle/ChTrackAssembly.h",
+    "src/chrono_vehicle/tracked_vehicle/track_assembly/ChTrackAssemblySinglePin.h",
+    "src/chrono_vehicle/tracked_vehicle/track_shoe/ChTrackShoeSinglePin.h",
+    "src/chrono_vehicle/tracked_vehicle/sprocket/ChSprocketSinglePin.h",
+    "src/chrono_vehicle/tracked_vehicle/ChDrivelineTV.h",
+    "src/chrono_vehicle/tracked_vehicle/driveline/ChSimpleTrackDriveline.h",
+    "src/chrono_vehicle/tracked_vehicle/brake/ChTrackBrakeSimple.h",
+    "src/chrono_models/vehicle/m113/M113_BrakeSimple.h",
+    "src/chrono_models/vehicle/m113/driveline/M113_SimpleDriveline.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

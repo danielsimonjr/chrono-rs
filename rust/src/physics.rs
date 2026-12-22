@@ -5,12 +5,14 @@
 mod accumulator;
 mod applied;
 pub use accumulator::BodyAccumulator;
+mod callbacks;
 mod collision_bounds;
 mod contact;
 mod contact_work;
 mod hydraulic_implicit;
-pub use hydraulic_implicit::HydraulicMarkers;
-mod callbacks;
+mod manifolds;
+pub use hydraulic_implicit::{HydraulicMarkers, HydraulicWrench};
+pub use manifolds::ContactManifold;
 mod impact;
 mod proximity;
 pub use callbacks::{BroadphaseCallback, NarrowphaseCallback};
@@ -937,7 +939,7 @@ impl System {
         Some(self.universal_reactions[slot].1)
     }
 
-    /// Signed force (N) in a distance constraint during the last successful step.
+    /// Signed force (N) in a distance constraint after stepping or scattering reactions.
     /// Tension is positive, compression negative and inactive limits give zero.
     /// Unavailable before stepping or immediately after a restore.
     pub fn distance_reaction(&self, id: usize) -> Option<f64> {
@@ -1291,6 +1293,22 @@ impl System {
     /// edits to body shapes or filters. No forces are applied. The returned
     /// slice borrows the same scratch storage as the integrator.
     pub fn contacts(&mut self) -> Result<&[Hit], Error> {
+        self.refresh_contacts(false)?;
+        Ok(&self.hits)
+    }
+
+    /// Return current witnesses and their dispatcher slots without solving
+    /// or invoking callbacks. Scalar coupled scenes include empty slots.
+    pub fn contact_manifolds(&mut self) -> Result<(&[Hit], &[ContactManifold]), Error> {
+        self.refresh_contacts(true)?;
+        Ok((
+            &self.hits,
+            self.sweep.callbacks.as_deref().unwrap_or_default(),
+        ))
+    }
+
+    fn refresh_contacts(&mut self, capture: bool) -> Result<(), Error> {
+        self.sweep.callbacks = capture.then(Vec::new);
         for body in &self.bodies {
             body.validate()?;
         }
@@ -1303,7 +1321,7 @@ impl System {
             self.mesh_contact_mode,
             &self.child_pairs,
         )?;
-        Ok(&self.hits)
+        Ok(())
     }
 
     /// Configure future coupled BB solves without changing the active solver.
@@ -1534,7 +1552,9 @@ impl System {
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
     ) -> Result<(), Error> {
         let callbacks = self.callbacks.clone();
-        self.step_selected(dt, apply, shafts, |hits| callbacks.apply(hits))
+        self.step_selected(dt, apply, shafts, |hits, slots| {
+            callbacks.apply(hits, slots)
+        })
     }
 
     /// Advance using per-step vetoes for rigid contacts. Call `pair` on
@@ -1554,7 +1574,7 @@ impl System {
             dt,
             |_| {},
             None,
-            |hits| {
+            |hits, _| {
                 hits.retain(|hit| {
                     let (a, b) = (hit.a, hit.b);
                     let key = (a.min(b), a.max(b));
@@ -1570,7 +1590,7 @@ impl System {
         dt: f64,
         apply: impl FnOnce(&mut [Body]),
         shafts: Option<&mut crate::coupled::ShaftRows<'_>>,
-        select: impl FnOnce(&mut Vec<Hit>) -> Result<(), Error>,
+        select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
@@ -1641,6 +1661,7 @@ impl System {
             .as_ref()
             .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
             .transpose()?;
+        self.sweep.callbacks = self.callbacks.active().then(Vec::new);
         let child_pairs = contact::detect(
             &mut self.sweep,
             &self.next,
@@ -1652,7 +1673,10 @@ impl System {
         )?;
         // As in ReportContacts, filter solver input after generating the
         // persistent geometry and before allocating per-contact reactions.
-        select(&mut self.hits)?;
+        select(
+            &mut self.hits,
+            self.sweep.callbacks.as_deref().unwrap_or_default(),
+        )?;
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();

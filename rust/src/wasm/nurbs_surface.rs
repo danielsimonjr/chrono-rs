@@ -1,5 +1,5 @@
 //! One editable U-major NURBS patch per Wasm instance.
-use super::geometry::DATA;
+use super::geometry::{DATA, INPUT};
 use crate::{math::Vec3, nurbs_surface::NurbsSurface};
 use std::cell::RefCell;
 
@@ -80,6 +80,7 @@ pub extern "C" fn nurbs_surface_query(u: f64, v: f64, kind: u32) -> usize {
                     let d = patch.derivatives(u, v)?;
                     values = [d.du, d.dv, d.duu, d.duv, d.dvv];
                 }
+                3 => values[0] = patch.display_normal(u, v)?,
                 _ => return None,
             }
             DATA.with_borrow_mut(|data| {
@@ -96,24 +97,93 @@ pub extern "C" fn nurbs_surface_query(u: f64, v: f64, kind: u32) -> usize {
 // Write a detached child using the same ordering accepted by decode,
 // prefixed with both degrees and control grid dimensions.
 fn export_surface(edit: impl FnOnce(&NurbsSurface) -> Option<NurbsSurface>) -> usize {
-    use crate::nurbs_surface::Axis;
     PATCH.with_borrow(|patch| {
         let Some(s) = patch.as_ref().and_then(edit) else {
             return 0;
         };
-        let u = s.basis(Axis::U);
-        let v = s.basis(Axis::V);
-        let [nu, nv] = s.size();
-        DATA.with_borrow_mut(|data| {
-            data.clear();
-            data.extend([u.degree() as f64, v.degree() as f64, nu as f64, nv as f64]);
-            data.extend(s.points().iter().flat_map(|p| [p.x, p.y, p.z]));
-            data.extend_from_slice(u.knots());
-            data.extend_from_slice(v.knots());
-            data.extend_from_slice(s.weights());
-            data.len()
-        })
+        packed(&s)
     })
+}
+
+fn packed(s: &NurbsSurface) -> usize {
+    use crate::nurbs_surface::Axis;
+    let u = s.basis(Axis::U);
+    let v = s.basis(Axis::V);
+    let [nu, nv] = s.size();
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([u.degree() as f64, v.degree() as f64, nu as f64, nv as f64]);
+        data.extend(s.points().iter().flat_map(|p| [p.x, p.y, p.z]));
+        data.extend_from_slice(u.knots());
+        data.extend_from_slice(v.knots());
+        data.extend_from_slice(s.weights());
+        data.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_definition() -> usize {
+    PATCH.with_borrow(|patch| patch.as_ref().map_or(0, packed))
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_archive() -> usize {
+    let Some(text) = PATCH.with_borrow(|patch| patch.as_ref()?.to_archive()) else {
+        return 0;
+    };
+    let len = text.len();
+    INPUT.set(text.into_bytes());
+    len
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_read() -> usize {
+    let Some(s) =
+        INPUT.with_borrow(|bytes| NurbsSurface::from_archive(std::str::from_utf8(bytes).ok()?))
+    else {
+        return 0;
+    };
+    use crate::nurbs_surface::Axis;
+    let [n, m] = s.size();
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            s.basis(Axis::U).degree() as f64,
+            s.basis(Axis::V).degree() as f64,
+            n as f64,
+            m as f64,
+        ]);
+    });
+    PATCH.set(Some(s));
+    4
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_wireframe() -> bool {
+    PATCH.with_borrow(|patch| patch.as_ref().is_some_and(NurbsSurface::is_wireframe))
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_set_wireframe(wireframe: bool) {
+    PATCH.with_borrow_mut(|patch| {
+        if let Some(s) = patch {
+            s.set_wireframe(wireframe)
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_coordinate(id: u32, x: f64, inverse: bool) -> f64 {
+    PATCH
+        .with_borrow(|patch| {
+            let p = patch.as_ref()?;
+            if inverse {
+                p.from_knot(axis(id)?, x)
+            } else {
+                p.to_knot(axis(id)?, x)
+            }
+        })
+        .unwrap_or(f64::NAN)
 }
 
 fn axis(id: u32) -> Option<crate::nurbs_surface::Axis> {
@@ -136,9 +206,8 @@ pub extern "C" fn nurbs_surface_remove_knot(id: u32, knot: f64) -> usize {
 }
 
 // Repeated ring length, u0, v0, ... . No data means the untrimmed domain.
-#[no_mangle]
-pub extern "C" fn nurbs_surface_mesh(levels: usize, reverse: bool) -> usize {
-    let patch = DATA.with_borrow(|data| {
+fn trim_loops() -> Option<Vec<Vec<[f64; 2]>>> {
+    DATA.with_borrow(|data| {
         let mut rest = data.as_slice();
         let mut rings = vec![];
         let mut remaining = 4096usize;
@@ -152,14 +221,38 @@ pub extern "C" fn nurbs_surface_mesh(levels: usize, reverse: bool) -> usize {
             rings.push(points.as_chunks::<2>().0.to_vec());
             rest = next;
         }
-        PATCH.with_borrow(|p| p.as_ref()?.tessellate(&rings, levels, reverse))
-    });
-    let Some(patch) = patch else { return 0 };
+        Some(rings)
+    })
+}
+
+fn write_mesh(patch: crate::nurbs_surface::SurfaceMesh, extra: &[f64]) -> usize {
     super::geometry::surface_data_with_normals(&patch.mesh, &patch.normals);
     DATA.with_borrow_mut(|data| {
         data.extend(patch.uv.into_iter().flatten());
+        data.extend_from_slice(extra);
         data.len()
     })
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_mesh(levels: usize, reverse: bool) -> usize {
+    let Some(patch) =
+        PATCH.with_borrow(|p| p.as_ref()?.tessellate(&trim_loops()?, levels, reverse))
+    else {
+        return 0;
+    };
+    write_mesh(patch, &[])
+}
+
+#[no_mangle]
+pub extern "C" fn nurbs_surface_adaptive(tolerance: f64, max_faces: usize, reverse: bool) -> usize {
+    let Some(patch) = PATCH.with_borrow(|p| {
+        p.as_ref()?
+            .tessellate_adaptive(&trim_loops()?, tolerance, max_faces, reverse)
+    }) else {
+        return 0;
+    };
+    write_mesh(patch.surface, &[patch.passes as f64, patch.max_deviation])
 }
 
 #[no_mangle]

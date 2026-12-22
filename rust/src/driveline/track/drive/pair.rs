@@ -25,6 +25,30 @@ pub struct M113Chassis {
     pub gear_velocities: [Vec3; 2],
 }
 
+/// Transmission output and driver commands for M113 simple drive and brakes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct M113Controls {
+    /// Driveshaft torque in N·m. Positive drives both gears about +Y.
+    pub torque: f64,
+    /// Signed steering in `[-1, 1]`. Positive reduces left sprocket torque.
+    pub steering: f64,
+    /// Service brake fraction in `[0, 1]` on both sides.
+    pub braking: f64,
+    /// Allow the inside gear torque to reverse beyond half steering.
+    pub gyration: bool,
+}
+
+/// Loads and speeds at synchronization, before integrating the step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct M113Drive {
+    /// Signed mean axle shaft speed in rad/s (negative for forward rotation).
+    pub speed: f64,
+    /// Left and right driving torques about +Y on the sprockets, in N·m.
+    pub sprocket_torques: [f64; 2],
+    /// Brake torques on the chassis about +Y, opposite those on the gears.
+    pub brake_torques: [f64; 2],
+}
+
 /// Both single-pin chains and independent shafts. The chassis and gears
 /// translate, and pitch changes the bearing velocities. Optional freely
 /// spinning wheels on fixed mounts or moving carriers support the upper pads.
@@ -110,7 +134,7 @@ impl M113TrackPair {
 
     /// Advance without external shoe loads. Gravity acts on all masses.
     pub fn step(&mut self, dt: f64, shafts: [f64; 2], gravity: Vec3) -> Option<&M113Chassis> {
-        self.integrate(dt, shafts, gravity, [None, None])
+        self.integrate(dt, shafts, gravity, [None, None], 0.)
     }
 
     /// Advance with two shaft torques about -Y, gravity and per-shoe terrain
@@ -122,7 +146,56 @@ impl M113TrackPair {
         gravity: Vec3,
         loads: [&[ShoeLoad]; 2],
     ) -> Option<&M113Chassis> {
-        self.integrate(dt, shafts, gravity, loads.map(Some))
+        self.integrate(dt, shafts, gravity, loads.map(Some), 0.)
+    }
+
+    /// Synchronize the M113 simple driveline and rotational brakes, then
+    /// advance both chains with optional terrain loads. The M113 has unit
+    /// differential bias. Brakes act between chassis and gear even when
+    /// the drive torque vanishes. Like ChLinkLockBrake::UpdateForces, this
+    /// applies a signed torque without enforcing a sticking constraint.
+    /// The planar guide absorbs the yaw moment from differential steering.
+    pub fn step_driven(
+        &mut self,
+        dt: f64,
+        controls: M113Controls,
+        gravity: Vec3,
+        loads: Option<[&[ShoeLoad]; 2]>,
+    ) -> Option<M113Drive> {
+        if !(0.0..=1.0).contains(&controls.braking) {
+            return None;
+        }
+        let [speed, left, right] = super::super::simple_split(
+            self.tracks().map(|t| t.shaft_speed),
+            controls.torque,
+            controls.steering,
+            1.,
+            controls.gyration,
+        )?;
+        let sprocket_torques = [left, right];
+        // Hub marker Z is world -Y. Chrono flips the marker torque on the
+        // chassis only for strictly positive relative angular velocity.
+        let limit = 10_000. * controls.braking;
+        let brake_torques = self.tracks().map(|t| {
+            if t.speed > self.chassis.speed {
+                limit
+            } else {
+                -limit
+            }
+        });
+        let shafts = [0, 1].map(|k| brake_torques[k] - sprocket_torques[k]);
+        self.integrate(
+            dt,
+            shafts,
+            gravity,
+            loads.map_or([None; 2], |l| l.map(Some)),
+            brake_torques[0] + brake_torques[1],
+        )?;
+        Some(M113Drive {
+            speed,
+            sprocket_torques,
+            brake_torques,
+        })
     }
 
     fn integrate(
@@ -131,6 +204,7 @@ impl M113TrackPair {
         shafts: [f64; 2],
         gravity: Vec3,
         loads: [Option<&[ShoeLoad]>; 2],
+        brake: f64,
     ) -> Option<&M113Chassis> {
         let mut chassis = self.chassis;
         let mut wheels = self.wheels.clone();
@@ -149,6 +223,7 @@ impl M113TrackPair {
         chassis.solve_bearings(
             dt,
             gravity,
+            brake,
             &mut states,
             wheels.as_deref_mut(),
             suspension.as_deref_mut(),
@@ -169,6 +244,7 @@ impl M113Chassis {
         &mut self,
         dt: f64,
         gravity: Vec3,
+        brake: f64,
         states: &mut [TrackState; 2],
         wheels: Option<&mut Wheels>,
         suspension: Option<&mut Suspension>,
@@ -193,7 +269,7 @@ impl M113Chassis {
         if let Some(w) = wheels.as_deref() {
             rotors.extend_from_slice(w.as_flattened());
         }
-        dynamics::project(dt, gravity, self, &mut rotors, suspension)?;
+        dynamics::project(dt, gravity, brake, self, &mut rotors, suspension)?;
         for (k, gear) in states.iter_mut().enumerate() {
             let rotor = rotors[k];
             self.gear_positions[k] = rotor.position;

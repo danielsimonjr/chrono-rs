@@ -81,7 +81,7 @@ fn rollback_and_unsupported_constraints() {
         a: 0,
         b: 2,
         length: 2.5,
-        mode: Mode::Rod,
+        mode: Mode::MaxDistance,
     });
     assert_eq!(
         sys.state_solve(&y, 1., 0.1, true),

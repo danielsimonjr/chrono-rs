@@ -51,6 +51,14 @@ fn boundary(loops: &[Vec<[f64; 2]>]) -> Option<(Vec<Vec3>, Vec<Vec<usize>>)> {
     Some((vertices, rings))
 }
 
+/// A converged mesh and its largest sampled position deviation.
+#[derive(Clone, Debug)]
+pub struct AdaptiveSurface {
+    pub surface: SurfaceMesh,
+    pub passes: usize,
+    pub max_deviation: f64,
+}
+
 impl NurbsSurface {
     /// Trim in normalized UV space. Supply the outer polygon followed by
     /// disjoint holes, in either winding, without repeating the first vertex.
@@ -70,20 +78,7 @@ impl NurbsSurface {
         if levels > 7 {
             return None;
         }
-        // A full-multiplicity internal knot could bridge disconnected sheets.
-        for basis in [&self.u, &self.v] {
-            let [lo, hi] = basis.domain();
-            if basis
-                .knots()
-                .windows(basis.degree() + 1)
-                .any(|k| k[0] > lo && k[0] < hi && k[0] == k[basis.degree()])
-            {
-                return None;
-            }
-        }
-        let (mut params, rings) = boundary(loops)?;
-        let mut faces = vec![];
-        planar::triangulate(&params, rings, Vec3::Z, &mut faces, &mut (1 << 24))?;
+        let (mut params, mut faces) = self.seed(loops)?;
         if faces.len() > MAX_TRIANGLES >> (2 * levels) {
             return None;
         }
@@ -102,6 +97,33 @@ impl NurbsSurface {
             }
             faces = refined;
         }
+        self.map_uv(&params, faces, reverse)
+    }
+
+    fn seed(&self, loops: &[Vec<[f64; 2]>]) -> Option<(Vec<Vec3>, Vec<[usize; 3]>)> {
+        // A full-multiplicity internal knot could bridge disconnected sheets.
+        for basis in [&self.u, &self.v] {
+            let [lo, hi] = basis.domain();
+            if basis
+                .knots()
+                .windows(basis.degree() + 1)
+                .any(|k| k[0] > lo && k[0] < hi && k[0] == k[basis.degree()])
+            {
+                return None;
+            }
+        }
+        let (params, rings) = boundary(loops)?;
+        let mut faces = vec![];
+        planar::triangulate(&params, rings, Vec3::Z, &mut faces, &mut (1 << 24))?;
+        Some((params, faces))
+    }
+
+    fn map_uv(
+        &self,
+        params: &[Vec3],
+        mut faces: Vec<[usize; 3]>,
+        reverse: bool,
+    ) -> Option<SurfaceMesh> {
         let cost = (self.u.degree() + self.v.degree() + 2).pow(2);
         if params.len() > (1 << 26) / cost {
             return None;
@@ -109,7 +131,7 @@ impl NurbsSurface {
         let mut uv = Vec::with_capacity(params.len());
         let mut points = Vec::with_capacity(params.len());
         let mut normals = Vec::with_capacity(params.len());
-        for t in &params {
+        for t in params {
             let [p, du, dv, ..] = self.sample(t.x, t.y, 1)?;
             let n = Self::unit_normal(du, dv)?;
             uv.push([t.x, t.y]);
@@ -130,5 +152,88 @@ impl NurbsSurface {
             return None;
         }
         Some(SurfaceMesh { mesh, uv, normals })
+    }
+}
+
+const THIRD: f64 = 1. / 3.;
+const PROBES: [[f64; 3]; 7] = [
+    [0.5, 0.5, 0.],
+    [0.5, 0., 0.5],
+    [0., 0.5, 0.5],
+    [THIRD; 3],
+    [0.5, 0.25, 0.25],
+    [0.25, 0.5, 0.25],
+    [0.25, 0.25, 0.5],
+];
+
+impl NurbsSurface {
+    /// Trim as in [Self::tessellate], then mark faces by physical position
+    /// error and use Chrono's conforming longest-edge bisection in UV space.
+    /// The probes are three edge midpoints, the centroid and the midpoints
+    /// between each corner and its opposite edge midpoint. Tolerance applies
+    /// only to these samples. Features entirely between probes can be missed.
+    ///
+    /// Fails without returning a partial mesh on invalid input, an exhausted
+    /// face or evaluation budget or failure to converge within 24 passes.
+    /// The face budget is at most 65,536.
+    pub fn tessellate_adaptive(
+        &self,
+        loops: &[Vec<[f64; 2]>],
+        tolerance: f64,
+        max_faces: usize,
+        reverse: bool,
+    ) -> Option<AdaptiveSurface> {
+        if !tolerance.is_finite() || tolerance <= 0. || !(1..=MAX_TRIANGLES).contains(&max_faces) {
+            return None;
+        }
+        let (params, faces) = self.seed(loops)?;
+        let mut uv_mesh = TriangleMesh::new(params, faces).ok()?;
+        let mut remaining = (1 << 26) / (self.u.degree() + self.v.degree() + 2).pow(2);
+        let mut passes = 0;
+        loop {
+            let params = uv_mesh.vertices();
+            let faces = uv_mesh.faces();
+            let capacity = max_faces.checked_sub(faces.len())?;
+            remaining = remaining.checked_sub(params.len() + PROBES.len() * faces.len())?;
+            let surface = self.map_uv(params, faces.to_vec(), reverse)?;
+            let mut marked = vec![];
+            let mut max_deviation = 0_f64;
+            for (i, &[a, b, c]) in faces.iter().enumerate() {
+                let mut error = 0_f64;
+                for [wa, wb, wc] in PROBES {
+                    let interpolate = |v: &[Vec3]| v[a] * wa + v[b] * wb + v[c] * wc;
+                    let t = interpolate(params);
+                    let exact = self.evaluate(t.x, t.y)?;
+                    let d = (exact - interpolate(surface.mesh.vertices())).norm();
+                    if !d.is_finite() {
+                        return None;
+                    }
+                    error = error.max(d);
+                }
+                if error > tolerance {
+                    marked.push(i);
+                }
+                max_deviation = max_deviation.max(error);
+            }
+            if marked.is_empty() {
+                return Some(AdaptiveSurface {
+                    surface,
+                    passes,
+                    max_deviation,
+                });
+            }
+            if passes == 24 || capacity == 0 {
+                return None;
+            }
+            // Force at least one bisection of every marked UV triangle.
+            // A split adds one or two faces. Recheck the actual face count
+            // before evaluating the next pass, including propagated splits.
+            let next = uv_mesh.refine_edges(&marked, f64::MIN_POSITIVE, capacity)?;
+            if next.splits().is_empty() {
+                return None;
+            }
+            uv_mesh = next.mesh;
+            passes += 1;
+        }
     }
 }

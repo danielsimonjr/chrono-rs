@@ -200,14 +200,31 @@ pub extern "C" fn chrono_archive_hinges() -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn chrono_archive_sliders() -> usize {
+    attachments(SystemArchive::slider_count, SystemArchive::slider_ids)
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_slider_reaction(i: usize) -> usize {
+    wrench(|sim| sim.slider_reaction(i))
+}
+
+#[no_mangle]
+pub extern "C" fn chrono_archive_slider_markers(i: usize) -> usize {
+    marker_pair(|archive| archive.slider_marker_ids(i))
+}
+
+#[no_mangle]
 pub extern "C" fn chrono_archive_hinge_markers(i: usize) -> usize {
+    marker_pair(|archive| {
+        (i < archive.hinge_count()).then(|| archive.hinge_marker_ids(i).unwrap_or([0, 0]))
+    })
+}
+
+fn marker_pair(read: impl FnOnce(&SystemArchive) -> Option<[u32; 2]>) -> usize {
     LOADED
         .with_borrow(|slot| {
-            let archive = &slot.as_ref()?.archive;
-            if i >= archive.hinge_count() {
-                return None;
-            }
-            let ids = archive.hinge_marker_ids(i).unwrap_or([0, 0]);
+            let ids = read(&slot.as_ref()?.archive)?;
             DATA.with_borrow_mut(|data| {
                 data.clear();
                 data.extend(ids.map(f64::from));

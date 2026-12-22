@@ -457,7 +457,7 @@ pub(crate) struct DistanceSample {
 }
 
 impl DistanceSample {
-    fn new(joint: Joint, bodies: &[Body], tension: f64) -> Self {
+    pub(crate) fn new(joint: Joint, bodies: &[Body], tension: f64) -> Self {
         let (a, b, ra, rb) = match joint {
             Joint::Distance { a, b, .. } => (a, b, Vec3::ZERO, Vec3::ZERO),
             Joint::DistanceAt {

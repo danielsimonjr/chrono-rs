@@ -99,6 +99,7 @@ int main(int argc, char** argv) {
     probe<ChFunctionSequence>("ChFunctionSequence");
     probe<ChFunctionSine>("ChFunctionSine");
     probe<ChLinkLock>("ChLinkLock");
+    probe<ChLinkLockPrismatic>("ChLinkLockPrismatic");
     probe<ChLinkLockRevolute>("ChLinkLockRevolute");
     probe<ChLinkMask>("ChLinkMask");
     probe<ChLinkMaskLF>("ChLinkMaskLF");

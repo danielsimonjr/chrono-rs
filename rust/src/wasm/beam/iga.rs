@@ -72,6 +72,22 @@ fn definition(
             .map(frame)
             .collect::<Vec<_>>()
     };
+    let (section, inertia, options) = material(points, flags, kind, tail)?;
+    Some(Definition {
+        reference,
+        knots,
+        section,
+        inertia,
+        options,
+    })
+}
+
+fn material(
+    points: usize,
+    flags: u32,
+    kind: u32,
+    tail: &[f64],
+) -> Option<(Section, Inertia, Options)> {
     let (plasticity, tail) = if flags & 2 != 0 {
         let (parameters, tail) = tail.split_first_chunk::<20>()?;
         (Some(read_plasticity(parameters)?), tail)
@@ -86,13 +102,7 @@ fn definition(
     };
     let inertia = read_inertia(kind, tail)?;
     let section = SECTION.with_borrow(Clone::clone)?;
-    Some(Definition {
-        reference,
-        knots,
-        section,
-        inertia,
-        options,
-    })
+    Some((section, inertia, options))
 }
 
 fn create(n: usize, points: usize, flags: u32, kind: u32, data: &[f64]) -> Option<Iga> {
@@ -312,6 +322,23 @@ pub extern "C" fn iga_motion(
     })
 }
 
+// Same material packet as iga_motion, without any geometry fields.
+#[no_mangle]
+pub extern "C" fn iga_motion_span(index: usize, points: usize, flags: u32, kind: u32) -> bool {
+    if flags & !14 != 0 {
+        return false;
+    }
+    MOTION.with_borrow_mut(|slot| {
+        let Some(motion) = slot else { return false };
+        DATA.with_borrow(|data| {
+            let Some((section, inertia, options)) = material(points, flags, kind, data) else {
+                return false;
+            };
+            motion.set_span(index, section, inertia, options).is_some()
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn iga_motion_state() -> usize {
     MOTION.with_borrow(|slot| {
@@ -361,26 +388,26 @@ pub extern "C" fn iga_motion_history(index: usize) -> usize {
 
 #[no_mangle]
 pub extern "C" fn iga_motion_step(dt: f64, delta: f64) -> bool {
-    MOTION.with_borrow_mut(|slot| {
-        DATA.with_borrow(|data| {
-            let Some(motion) = slot else { return false };
-            let Some((&[x, y, z], tail)) = data.split_first_chunk::<3>() else {
-                return false;
-            };
-            if !tail.is_empty() && tail.len() != motion.nodes().len() * 6 {
-                return false;
-            }
-            let loads = tail
-                .as_chunks::<6>()
-                .0
-                .iter()
-                .map(|&[a, b, c, d, e, f]| Load {
-                    force: Vec3::new(a, b, c),
-                    torque: Vec3::new(d, e, f),
-                })
-                .collect::<Vec<_>>();
-            motion.step(dt, Vec3::new(x, y, z), &loads, delta).is_some()
+    iga_motion_step_supported(dt, delta, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn iga_motion_step_supported(dt: f64, delta: f64, count: usize) -> bool {
+    MOTION
+        .with_borrow_mut(|slot| {
+            let motion = slot.as_mut()?;
+            let (gravity, loads, supports) = super::euler::step_input(count, motion.nodes().len())?;
+            motion.step_with_supports(dt, gravity, &loads, &supports, delta)
         })
+        .is_some()
+}
+
+#[no_mangle]
+pub extern "C" fn iga_motion_support_power(node: usize) -> f64 {
+    MOTION.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|m| m.support_power(node))
+            .unwrap_or(f64::NAN)
     })
 }
 

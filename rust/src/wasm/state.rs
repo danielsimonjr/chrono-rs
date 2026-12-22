@@ -158,8 +158,8 @@ pub extern "C" fn system_residual(op: u32, width: usize, scale: f64, error: f64)
     })
 }
 
-/// Compatibility with StateSolveA, packed StateSolve, and the pure mass
-/// StateSolveCorrection branch. Width separates x and v in the first case.
+/// Compatibility with StateSolveA, packed StateSolve and StateSolveCorrection.
+/// The extended correction returns [dv, multipliers].
 #[no_mangle]
 pub extern "C" fn system_state_solve(
     op: u32,
@@ -178,12 +178,50 @@ pub extern "C" fn system_state_solve(
                 0 => world.state_solve_a(state, rest, time, dt, scatter),
                 1 if rest.is_empty() => world.state_solve(state, time, dt, scatter),
                 2 if rest.is_empty() => world.state_solve_correction(state, mass_factor),
+                3 => world
+                    .state_solve_correction_with_reactions(state, rest, mass_factor)
+                    .map(|(mut dv, lambda)| {
+                        dv.extend(lambda);
+                        dv
+                    }),
+                4 if data.is_empty() => world.state_gather_reactions(),
+                5 if rest.is_empty() => world.state_scatter_reactions(state).map(|()| vec![]),
                 _ => return 0,
             };
             let Ok(values) = result else {
                 return 0;
             };
             *data = values;
+            data.len() + 1
+        })
+    })
+}
+
+/// Return [acceleration, multipliers]. The first vector is the size of v.
+#[no_mangle]
+pub extern "C" fn system_acceleration_reactions(
+    width: usize,
+    time: f64,
+    dt: f64,
+    scatter: bool,
+    stiffness: f64,
+    damping: f64,
+) -> usize {
+    let Some(stepper) = super::constrained_hht::explicit_stepper(0, stiffness, damping) else {
+        return 0;
+    };
+    super::WORLD.with_borrow_mut(|world| {
+        DATA.with_borrow_mut(|data| {
+            let Some((x, v)) = data.split_at_checked(width) else {
+                return 0;
+            };
+            let Ok((mut a, lambda)) =
+                world.state_solve_a_with_reactions(x, v, time, dt, scatter, stepper.penalty)
+            else {
+                return 0;
+            };
+            a.extend(lambda);
+            *data = a;
             data.len() + 1
         })
     })

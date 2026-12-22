@@ -4,14 +4,18 @@ use chrono_rs::{
             iga::{Motion, Options},
             Axes, Damping, Inertia, Plasticity, Section,
         },
-        euler::Load,
+        euler::{Load, Support},
     },
     bspline::Basis,
     math::{Frame, Quat, Vec3},
 };
 
 fn model(trial: usize) -> Motion {
-    let (n, p) = [(4, 3), (5, 2), (6, 3), (6, 3), (6, 3)][trial];
+    let (n, p) = match trial {
+        0 => (4, 3),
+        1 => (5, 2),
+        _ => (6, 3),
+    };
     let knots = (trial == 4).then(|| vec![-1., -1., -1., -1., 0.25, 2., 3., 3., 3., 3.]);
     let basis = Basis::new(p, n, knots).unwrap();
     let reference = if trial == 4 {
@@ -42,11 +46,56 @@ fn model(trial: usize) -> Motion {
     });
     let options = Options {
         plasticity,
-        lumped_mass: trial != 2,
-        integration_points: (trial == 2).then_some(4),
+        lumped_mass: !matches!(trial, 2 | 7),
+        integration_points: matches!(trial, 2 | 7).then_some(4),
         ..Default::default()
     };
-    Motion::new(&reference, basis, section, inertia, options, &[0]).unwrap()
+    let mut beam = Motion::new(
+        &reference,
+        basis,
+        section,
+        inertia,
+        options,
+        if trial >= 6 { &[0, 5] } else { &[0] },
+    )
+    .unwrap();
+    if trial == 5 {
+        beam.set_span(
+            1,
+            Section::principal(
+                [2400., 800., 700., 6., 8., 10.],
+                Axes::default(),
+                Damping::Linear([4., 6., 8., 0.25, 0.5, 0.75]),
+            )
+            .unwrap(),
+            Inertia::from_principal(2.5, [0.02, -0.03], [0.035, 0.06, 0.4]).unwrap(),
+            Options {
+                integration_points: Some(3),
+                plasticity: Some(Plasticity {
+                    yield_limits: [1000., 1000., 1000., 1000., 0.125, 1000.],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        beam.set_span(
+            2,
+            Section::principal(
+                [6000., 1800., 1600., 15., 25., 30.],
+                Axes::default(),
+                Damping::default(),
+            )
+            .unwrap(),
+            Inertia::from_principal(1., [0., 0.], [0.01, 0.02, 0.]).unwrap(),
+            Options {
+                integration_points: Some(4),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    beam
 }
 
 fn dump(beam: &Motion) -> Vec<f64> {
@@ -129,9 +178,10 @@ fn verify_stations(beam: &Motion, step: usize, rows: &mut std::str::Lines<'_>) {
 fn cantilever() {
     let mut rows = include_str!("iga-motion.csv")
         .lines()
-        .chain(include_str!("iga-curve.csv").lines());
+        .chain(include_str!("iga-curve.csv").lines())
+        .chain(include_str!("iga-sections.csv").lines());
     let mut projected = include_str!("iga-project.csv").lines();
-    for trial in 0..5 {
+    for trial in 0..6 {
         let mut beam = model(trial);
         let n = beam.nodes().len();
         assert_eq!(beam.spans().len(), if trial == 0 { 1 } else { 3 });
@@ -198,14 +248,15 @@ fn cantilever() {
                     "trial {trial}, step {step}, field {i}: {a} vs {b}"
                 );
             }
-            if trial == 3 && step == 48 {
-                let history = beam.spans()[0].checkpoint();
+            if (trial == 3 || trial == 5) && step == 48 {
+                let index = usize::from(trial == 5);
+                let history = beam.spans()[index].checkpoint();
                 assert!(history[27] > 0.);
                 let mut bad = loads.clone();
                 bad[n - 1].force = Vec3::X * f64::MAX;
                 assert!(beam.step(2., Vec3::ZERO, &bad, 1e-6).is_none());
                 assert_eq!(actual, dump(&beam));
-                assert_eq!(history, beam.spans()[0].checkpoint());
+                assert_eq!(history, beam.spans()[index].checkpoint());
             }
         }
     }
@@ -281,4 +332,161 @@ fn shared_endpoints_and_invalid_projection() {
         )
         .is_none());
     assert!(Motion::spline_frames(&[Vec3::X], beam.basis(), Vec3::Y).is_none());
+}
+
+#[test]
+fn span_material_is_setup_only() {
+    let mut beam = model(5);
+    let set = |beam: &mut Motion, index, count| {
+        beam.set_span(
+            index,
+            Section::principal([100.; 6], Axes::default(), Damping::default()).unwrap(),
+            Inertia::uniform(1., 1., 0.125, 0.25).unwrap(),
+            Options {
+                integration_points: Some(count),
+                ..Default::default()
+            },
+        )
+    };
+    assert!(set(&mut beam, 3, 2).is_none());
+    assert!(set(&mut beam, 1, 11).is_none());
+    for (i, span) in beam.spans().iter().enumerate() {
+        assert_eq!(span.integration_points(), i + 2);
+        assert_eq!(span.mass_per_length(), [2., 2.5, 1.][i]);
+        assert_eq!(span.checkpoint()[0], [0., 3., 0.][i]);
+    }
+    beam.step(1. / 512., Vec3::Z, &[], 1e-6).unwrap();
+    let actual = dump(&beam);
+    assert!(set(&mut beam, 1, 2).is_none());
+    assert_eq!(dump(&beam), actual);
+}
+
+#[test]
+fn driven_supports() {
+    let mut rows = include_str!("iga-supports.csv").lines();
+    let dt = 1. / 512.;
+    for trial in [6, 7] {
+        let mut beam = model(trial);
+        let mut work = 0.;
+        let mut loads = [Load::default(); 6];
+        for step in 1..=64 {
+            let v = [0.125, -0.25, 0., 0.0625][(step - 1) / 16];
+            let w = match step {
+                1..=24 => 0.5,
+                25..=40 => -0.75,
+                41..=56 => 0.25,
+                _ => 0.,
+            };
+            let supports = [
+                Support {
+                    node: 0,
+                    velocity: v * Vec3::Z,
+                    spin: Vec3::ZERO,
+                },
+                Support {
+                    node: 5,
+                    velocity: Vec3::ZERO,
+                    spin: w * Vec3::Y,
+                },
+            ];
+            loads[3] = if step <= 32 {
+                Load {
+                    force: Vec3::new(1., 2., -3.),
+                    torque: Vec3::new(0.2, -0.05, 0.125),
+                }
+            } else {
+                Load {
+                    force: Vec3::new(-2., -1., 4.),
+                    torque: Vec3::new(-0.125, 0.25, 0.),
+                }
+            };
+            beam.step_with_supports(dt, -9.81 * Vec3::Z, &loads, &supports, 1e-6)
+                .unwrap();
+            let power = beam.support_power(0).unwrap() + beam.support_power(5).unwrap();
+            work += power * dt;
+            if step % 4 != 0 && step % 8 != 1 {
+                continue;
+            }
+            let row = rows
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|s| s.parse::<f64>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(row[..4], [trial as f64, step as f64, beam.time(), 6.]);
+            let mut actual = dump(&beam);
+            let Load {
+                force: f,
+                torque: t,
+            } = beam.reactions()[5];
+            actual.extend([
+                f.x,
+                f.y,
+                f.z,
+                t.x,
+                t.y,
+                t.z,
+                v,
+                w,
+                beam.reactions()[0].force.z,
+                t.y,
+                power,
+                work,
+            ]);
+            assert_eq!(actual.len() + 2, row.len());
+            for (i, (a, b)) in actual[2..].iter().zip(&row[4..]).enumerate() {
+                let tol = match i {
+                    95 => 5e-11,
+                    78.. => 3e-8,
+                    _ if i % 13 >= 7 => 2e-9,
+                    _ => 5e-12,
+                };
+                assert!(
+                    (a - b).abs() < tol,
+                    "case {trial} step {step} field {i}: {a} vs {b}"
+                );
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn support_rollback_and_braking() {
+    let mut beam = model(0);
+    let drive = Support {
+        node: 0,
+        velocity: Vec3::new(1., 2., 3.),
+        spin: Vec3::new(0., 0.25, 0.5),
+    };
+    let dt = 1. / 128.;
+    beam.step_with_supports(dt, Vec3::ZERO, &[], &[drive], 1e-6)
+        .unwrap();
+    let moving = dump(&beam);
+    let pose = beam.nodes()[0].frame;
+    for commands in [
+        vec![drive, drive],
+        vec![Support { node: 1, ..drive }],
+        vec![Support { node: 4, ..drive }],
+        vec![Support {
+            spin: Vec3::new(0., 1., f64::NAN),
+            ..drive
+        }],
+        vec![Support {
+            velocity: f64::MAX * Vec3::X,
+            ..drive
+        }],
+    ] {
+        assert!(beam
+            .step_with_supports(dt, Vec3::ZERO, &[], &commands, 1e-6)
+            .is_none());
+        assert_eq!(moving, dump(&beam));
+    }
+    assert_eq!(beam.support_power(4), None);
+    assert_eq!(beam.support_power(1), Some(0.));
+    beam.step(dt, Vec3::ZERO, &[], 1e-6).unwrap();
+    assert_eq!(beam.nodes()[0].frame, pose);
+    assert_eq!(beam.accelerations()[0].linear, -drive.velocity / dt);
+    assert_eq!(beam.accelerations()[0].angular, -drive.spin / dt);
+    assert_eq!(beam.support_power(0), Some(0.));
 }

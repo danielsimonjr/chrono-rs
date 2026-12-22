@@ -1,0 +1,52 @@
+name	line	rust	js	evidence
+~ChTrackAssembly()	48	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetVehicleSide()	51	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left and right	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Index 0 is left and 1 is right. No side-enum accessor.
+GetNumTrackSuspensions()	54	rust/src/driveline/track/components.rs M113Side::suspensions	m113Components().left.suspensions.length	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Five M113 stations on either side.
+GetNumRollers()	57	missing	missing	missing — The M113 rig has no return rollers.
+GetNumTrackShoes()	60	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes.length	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Left has 63 shoes and right has 64.
+GetSprocket()	63	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks and M113Chassis::gear_positions	state().left and right	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Read-only gear motions, reactions and loads.
+GetIdler()	66	rust/src/driveline/track/drive/pair.rs M113TrackPair::carriers	state().left.carriers and right.carriers	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Indices 0 to 4 are trailing arms. Index 5 is the sliding idler carrier.
+GetIdlerWheel()	69	rust/src/driveline/track/drive/pair.rs M113TrackPair::wheels	state().left.wheels and right.wheels	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Five front-to-rear road wheels followed by the idler wheel.
+GetBrake()	72	rust/src/driveline/track/drive/pair.rs M113Drive::brake_torques	stepDriven().drive.brakeTorques	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Signed brake moment on the chassis. Its absolute value is the commanded torque on either side.
+GetTrackSuspensions()	75	rust/src/driveline/track/drive/pair.rs M113TrackPair::carriers	state().left.carriers and right.carriers	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Indices 0 to 4 are trailing arms. Index 5 is the sliding idler carrier.
+GetTrackSuspension()	78	rust/src/driveline/track/drive/pair.rs M113TrackPair::carriers	state().left.carriers and right.carriers	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Indices 0 to 4 are trailing arms. Index 5 is the sliding idler carrier.
+GetRoller()	81	missing	missing	missing — The M113 rig has no return rollers.
+GetRoadWheel()	84	rust/src/driveline/track/drive/pair.rs M113TrackPair::wheels	state().left.wheels and right.wheels	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Five front-to-rear road wheels followed by the idler wheel.
+GetTrackShoe()	87	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Ordered shoe states for one planar chain, without mutable body handles.
+GetTrackShoePos()	91	rust/src/driveline/track/drive.rs ShoeState::frame.position	state().shoes[i].position	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — World center of the shoe in metres.
+GetTrackShoeRot()	97	rust/src/driveline/track/drive.rs ShoeState::frame.rotation	state().shoes[i].orientation	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Dynamic tests check quaternion norm. The layout tests compare the assembled orientations to C++.
+GetTrackShoeLinVel()	102	rust/src/driveline/track/drive.rs ShoeState::velocity	state().shoes[i].velocity	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — World velocity in m/s, planar XZ.
+GetTrackShoeAngVel()	107	rust/src/driveline/track/drive.rs ShoeState::speed	state().shoes[i].speed	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Only the signed world Y angular component is free.
+GetTrackShoeTension()	111	rust/src/driveline/track/drive.rs ShoeState::tension	state().shoes[i].tension	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Magnitude only at the outgoing pin. No reaction vector.
+GetTrackShoeState()	116	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Ordered shoe states for one planar chain, without mutable body handles.
+GetTrackShoeStates()	122	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Ordered shoe states for one planar chain, without mutable body handles.
+GetSprocketLocation()	126	rust/src/driveline/track/components.rs m113_components	m113Components()	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Sprocket center positions in world coordinates. The M113 assembly origin is the sprocket center.
+GetIdlerLocation()	130	rust/src/driveline/track/components.rs m113_components	m113Components()	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Nominal idler wheel positions in world coordinates. The M113 assembly origin is the sprocket center.
+GetRoadWhelAssemblyLocation()	134	rust/src/driveline/track/components.rs m113_components	m113Components()	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Nominal road wheel positions in world coordinates. The M113 assembly origin is the sprocket center.
+GetRollerLocation()	138	missing	missing	missing — The M113 rig has no return rollers.
+Initialize()	146	rust/src/driveline/track/drive/pair.rs M113TrackPair::new and suspended	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Constructs two single-pin M113 chains, coaxial gear shafts and a planar chassis together.
+ReportTrackLength()	152	missing	missing	missing — No assembly length accessor. SinglePinSpec exposes count and pitch for uniform chains.
+ReportSuspensionForce()	156	rust/src/driveline/track/drive/pair/dynamics.rs M113Carrier::spring_torque and axial	carriers[i].springTorque and axial	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Post-step M113 torsion spring and optional shock, including length and speed.
+SetSprocketVisualizationType()	159	missing	missing	missing — No per-subsystem visualization mode in the track rig.
+SetIdlerVisualizationType()	162	missing	missing	missing — No per-subsystem visualization mode in the track rig.
+SetSuspensionVisualizationType()	165	missing	missing	missing — No per-subsystem visualization mode in the track rig.
+SetIdlerWheelVisualizationType()	168	missing	missing	missing — No per-subsystem visualization mode in the track rig.
+SetRoadWheelVisualizationType()	171	missing	missing	missing — No per-subsystem visualization mode in the track rig.
+SetRollerVisualizationType()	174	missing	missing	missing — No per-subsystem visualization mode in the track rig.
+SetTrackShoeVisualizationType()	177	missing	missing	missing — No per-subsystem visualization mode in the track rig.
+Synchronize()	180	rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 simple drive and brake loads evaluated once at the beginning of a planar dynamics step.
+Synchronize()	186	rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven and step_loaded	stepDriven and stepLoaded	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — One external point force in XZ and moment about Y for each shoe. Loads are world-space and optional on driven steps.
+Advance()	192	missing	missing	missing — No separate brake Advance phase. The instantaneous simple brake needs no separate integration.
+SetOutput()	196	missing	missing	missing — No Chrono output-database integration in the track rig.
+LogConstraintViolations()	199	missing	missing	missing — No Chrono constraint-violation logger.
+ChTrackAssembly()	202	rust/src/driveline/track/drive/pair.rs M113TrackPair::new and suspended	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Constructs two single-pin M113 chains, coaxial gear shafts and a planar chassis together.
+InitializeInertiaProperties()	206	rust/src/driveline/track/components.rs M113Side::properties	m113Components().left.properties and right.properties	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Aggregates each side from the modeled components, excluding the chassis.
+UpdateInertiaProperties()	207	rust/src/driveline/track/components.rs m113_components	m113Components()	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — World-space mass properties at the supplied pose and arm travel. No automatic live assembly-frame inertia update.
+Assemble()	212	rust/src/driveline/track/single_pin.rs SinglePinSpec::assemble	singlePinTrack	rust/tests/track_single_pin.rs + rust/tests/track_single_pin.mjs — Single-pin chain layout and closure diagnostics. Dynamic M113 constructors also connect the pin joints.
+RemoveTrackShoes()	215	missing	missing	missing — No removal of shoes while the pair exists.
+InitializeOutput()	217	missing	missing	missing — No Chrono output-database integration in the track rig.
+WriteOutput()	223	missing	missing	missing — No Chrono output-database integration in the track rig.
+GetBodyList()	225	rust/src/driveline/track/components.rs M113Side	m113Components().left and right	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Read-only component snapshots grouped by subsystem, without a flat list of body handles.
+ExportComponentList()	226	missing	missing	missing — No component-list JSON exporter.
+SaveCheckpoint()	227	missing	missing	missing — No track checkpoint format.
+LoadCheckpoint()	228	missing	missing	missing — No track checkpoint format.

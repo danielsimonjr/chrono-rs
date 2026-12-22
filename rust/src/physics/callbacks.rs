@@ -2,7 +2,7 @@
 //! retains the unmodified manifold for the next collision pass.
 use super::{Error, Hit, System};
 use crate::geometry::Contact;
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 /// Return false to reject all witnesses of the given pair of bodies.
 pub type BroadphaseCallback = Arc<dyn Fn(usize, usize) -> bool + Send + Sync>;
@@ -26,7 +26,8 @@ impl std::fmt::Debug for Callbacks {
 
 impl System {
     /// Register a pair filter for ordinary rigid steps. Pass None to remove
-    /// it. The filter runs at the first witness for each contacting pair.
+    /// it. The filter runs once per manifold, including empty slots in
+    /// scalar coupled scenes. Compound pairs may have multiple slots.
     /// Callbacks are shared by clones and omitted from checkpoints.
     pub fn register_broadphase_callback(&mut self, callback: Option<BroadphaseCallback>) {
         self.callbacks.pair = callback;
@@ -73,38 +74,44 @@ impl Hit {
 }
 
 impl Callbacks {
-    pub(super) fn apply(&self, hits: &mut Vec<Hit>) -> Result<(), Error> {
-        if self.pair.is_none() && self.point.is_none() {
+    pub(super) fn active(&self) -> bool {
+        self.pair.is_some() || self.point.is_some()
+    }
+
+    pub(super) fn apply(
+        &self,
+        hits: &mut Vec<Hit>,
+        slots: &[super::ContactManifold],
+    ) -> Result<(), Error> {
+        if !self.active() {
             return Ok(());
         }
-        let mut decisions = BTreeMap::new();
-        let mut valid = true;
-        hits.retain_mut(|hit| {
-            if !valid {
-                return false;
+        let mut keep = vec![false; hits.len()];
+        for slot in slots {
+            if self.pair.as_ref().is_some_and(|f| !f(slot.a, slot.b)) {
+                continue;
             }
-            let (a, b) = (hit.a, hit.b);
-            if let Some(filter) = &self.pair {
-                if !*decisions
-                    .entry((a.min(b), a.max(b)))
-                    .or_insert_with(|| filter(a, b))
-                {
-                    return false;
+            for (i, &index) in slot.indices.iter().enumerate() {
+                if let Some(edit) = &self.point {
+                    let mut oriented = slot.witness(hits, i).ok_or(Error::InvalidBody)?;
+                    let mut c = oriented.contact;
+                    if !edit(slot.a, slot.b, &mut c) {
+                        continue;
+                    }
+                    if !oriented.set_edited_contact(c) {
+                        return Err(Error::InvalidBody);
+                    }
+                    hits[index] = if hits[index].a == slot.a {
+                        oriented
+                    } else {
+                        super::manifolds::flipped(oriented)
+                    };
                 }
+                keep[index] = true;
             }
-            if let Some(edit) = &self.point {
-                let mut contact = hit.contact;
-                if !edit(a, b, &mut contact) {
-                    return false;
-                }
-                valid = hit.set_edited_contact(contact);
-            }
-            valid
-        });
-        if valid {
-            Ok(())
-        } else {
-            Err(Error::InvalidBody)
         }
+        let mut keep = keep.into_iter();
+        hits.retain(|_| keep.next() == Some(true));
+        Ok(())
     }
 }

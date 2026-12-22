@@ -53,6 +53,7 @@ impl ArchiveClass {
         !matches!(
             self.name,
             "ChFunctionCycloidal"
+                | "ChLinkLockPrismatic"
                 | "ChLinkLockRevolute"
                 | "ChSolverAPGD"
                 | "ChSolverPJacobi"
@@ -82,6 +83,7 @@ pub const ARCHIVE_CLASSES: &[ArchiveClass] = &[
     ArchiveClass::new("ChFunctionSequence"),
     ArchiveClass::new("ChFunctionSine"),
     ArchiveClass::tagged("ChLinkLock"),
+    ArchiveClass::tagged("ChLinkLockPrismatic"),
     ArchiveClass::tagged("ChLinkLockRevolute"),
     ArchiveClass::new("ChLinkMask"),
     ArchiveClass::new("ChLinkMaskLF"),

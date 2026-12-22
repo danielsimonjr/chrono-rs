@@ -87,7 +87,7 @@ impl Link {
         // The markers start coincident along the common fixed axis. A
         // planar orbit never introduces axial motion or axial drift, even
         // when the transverse recovery speed is saturated.
-        if rate.z.abs() > 1e-10 * scale || c.z.abs() > 1e-10 * scale {
+        if !self.slider() && (rate.z.abs() > 1e-10 * scale || c.z.abs() > 1e-10 * scale) {
             return None;
         }
         for (v, bias) in [(rate.x, c.x), (rate.y, c.y)] {
@@ -287,7 +287,8 @@ impl Anchor {
         } else {
             12
         };
-        for axis in axes {
+        let translations = if self.link.slider() { 2 } else { 3 };
+        for &axis in &axes[..translations] {
             // The direct hinge uses world XYZ components of p2 - p1.
             let n = if direct {
                 -axis
@@ -308,7 +309,7 @@ impl Anchor {
             }
             rows.push(Constraint::bilateral(jac, correction(error.dot(n))));
         }
-        for &axis in &axes[..self.width() - 3] {
+        for &axis in &axes[..self.width() - translations] {
             let (w, bias) = if direct {
                 // Dot constraints X1·Z2 and Y1·Z2. Their derivatives are
                 // (omega1 - omega2)·(axis1 × Z2).
@@ -433,11 +434,16 @@ impl Anchor {
         let gap = b.rotation.conjugate().rotate(a.position - b.position);
         // GetReaction2 uses minus the multipliers, including the moment
         // arm caused by a residual gap. Passive mates omit the Rz row.
-        let linear = -Vec3::new(rows[0].lambda, rows[1].lambda, rows[2].lambda);
+        let (translation, rotation) = rows.split_at(if self.link.slider() { 2 } else { 3 });
+        let linear = -Vec3::new(
+            translation[0].lambda,
+            translation[1].lambda,
+            translation.get(2).map_or(0., |r| r.lambda),
+        );
         let couple = -Vec3::new(
-            rows[3].lambda,
-            rows[4].lambda,
-            rows.get(5).map_or(0., |r| r.lambda),
+            rotation[0].lambda,
+            rotation[1].lambda,
+            rotation.get(2).map_or(0., |r| r.lambda),
         );
         let force = linear / dt;
         let torque = (gap.cross(linear) + project(q, couple)) / dt;

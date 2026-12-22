@@ -552,17 +552,62 @@ pub extern "C" fn track_pair_step(
         let Some(pair) = pair else {
             return false;
         };
-        if loaded == 0 {
-            return pair.step(dt, [left, right], g).is_some();
-        }
-        DATA.with_borrow(|data| {
-            let [n, m] = pair.tracks().map(|t| t.shoes.len());
-            if loaded != 1 || data.len() != 9 * (n + m) {
-                return false;
-            }
-            let loads = read_loads(data);
-            pair.step_loaded(dt, [left, right], g, [&loads[..n], &loads[n..]])
-                .is_some()
+        let result = match pair_loads(pair, loaded) {
+            Some((loads, n)) => pair.step_loaded(dt, [left, right], g, [&loads[..n], &loads[n..]]),
+            None if loaded == 0 => pair.step(dt, [left, right], g),
+            None => return false,
+        };
+        result.is_some()
+    })
+}
+
+fn pair_loads(pair: &track::M113TrackPair, loaded: u32) -> Option<(Vec<track::ShoeLoad>, usize)> {
+    let [n, m] = pair.tracks().map(|t| t.shoes.len());
+    DATA.with_borrow(|data| {
+        (loaded == 1 && data.len() == 9 * (n + m)).then(|| (read_loads(data), n))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn track_pair_driven(
+    dt: f64,
+    torque: f64,
+    steering: f64,
+    braking: f64,
+    gyration: u32,
+    gx: f64,
+    gz: f64,
+    loaded: u32,
+) -> usize {
+    if gyration > 1 {
+        return 0;
+    }
+    let controls = track::M113Controls {
+        torque,
+        steering,
+        braking,
+        gyration: gyration != 0,
+    };
+    let g = crate::math::Vec3::new(gx, 0., gz);
+    PAIR.with_borrow_mut(|pair| {
+        let Some(pair) = pair else {
+            return 0;
+        };
+        let data = pair_loads(pair, loaded);
+        let loads = match &data {
+            Some((values, n)) => Some([&values[..*n], &values[*n..]]),
+            None if loaded == 0 => None,
+            None => return 0,
+        };
+        let Some(result) = pair.step_driven(dt, controls, g, loads) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.push(result.speed);
+            out.extend(result.sprocket_torques);
+            out.extend(result.brake_torques);
+            out.len()
         })
     })
 }

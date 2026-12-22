@@ -26,6 +26,7 @@ pub(crate) struct Sweep {
     pub(crate) mesh_order: Vec<(usize, usize)>,
     pub(crate) dispatch_order: Vec<(usize, usize)>,
     pub(crate) manifold_order: Vec<((usize, usize), u64)>,
+    pub(crate) callbacks: Option<Vec<crate::physics::ContactManifold>>,
     trial_manifolds: Vec<((usize, usize), u64)>,
     trial_dispatch: Vec<(usize, usize)>,
     trial_order: Vec<(usize, usize)>,
@@ -342,7 +343,7 @@ impl Sweep {
         &mut self,
         bodies: &[Body],
         hits: &mut [crate::physics::Hit],
-        children: &[u64],
+        children: &mut [u64],
         previous: &std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>,
         active: &std::collections::BTreeMap<(usize, usize), crate::geometry::ChildHistory>,
     ) {
@@ -459,12 +460,36 @@ impl Sweep {
                     // even when the moving primitive has the higher ID.
                     let pair = MeshTree::pair_key(bodies, h.a, h.b);
                     let id = children.get(i).copied().unwrap_or(0);
-                    (indices.get(&(pair, id)).copied().unwrap_or(usize::MAX), h)
+                    (
+                        indices.get(&(pair, id)).copied().unwrap_or(usize::MAX),
+                        h,
+                        id,
+                    )
                 })
                 .collect();
-            ranked.sort_by_key(|&(rank, _)| rank);
-            for (hit, (_, ordered)) in hits.iter_mut().zip(ranked) {
+            ranked.sort_by_key(|&(rank, _, _)| rank);
+            for (i, (hit, (_, ordered, id))) in hits.iter_mut().zip(ranked).enumerate() {
+                if let Some(entry) = children.get_mut(i) {
+                    *entry = id;
+                }
                 *hit = ordered;
+            }
+        }
+    }
+
+    pub(crate) fn visit_slots(&self, bodies: &[Body], mut visit: impl FnMut(usize, usize, u64)) {
+        if let Some(tree) = &self.trial_tree {
+            if bodies
+                .iter()
+                .any(|b| b.mesh.as_ref().is_some_and(|m| m.faces().len() > 1))
+            {
+                for &((a, b), child) in &self.trial_manifolds {
+                    visit(a, b, child);
+                }
+            } else {
+                for (a, b) in tree.retained_pairs(bodies, &self.trial_order) {
+                    visit(a, b, 0);
+                }
             }
         }
     }

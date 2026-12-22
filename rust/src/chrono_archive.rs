@@ -266,12 +266,14 @@ impl<'a> Metadata<'a> {
                 "_version_N6chrono10ChLinkBaseE",
             ],
         )?;
-        // ChLinkLockRevolute inherits ChLinkLock's archive implementation.
+        // Lock subclasses inherit ChLinkLock's archive implementation.
         // Only the base class, mask and row types write versions.
-        if let Some(lock) = links
-            .iter()
-            .find(|o| o.string("_type") == Some("ChLinkLockRevolute"))
-        {
+        if let Some(lock) = links.iter().find(|o| {
+            matches!(
+                o.string("_type"),
+                Some("ChLinkLockRevolute" | "ChLinkLockPrismatic")
+            )
+        }) {
             require(
                 lock,
                 &["_version_ChLinkLock", "_version_N6chrono13ChLinkMarkersE"],
@@ -291,7 +293,7 @@ impl<'a> Metadata<'a> {
             !is_load_link(o)
                 && !matches!(
                     o.string("_type"),
-                    Some("ChLinkRevolute" | "ChLinkLockRevolute")
+                    Some("ChLinkRevolute" | "ChLinkLockRevolute" | "ChLinkLockPrismatic")
                 )
         }) {
             require(mate, &["_version_ChLinkMateGeneric", "_version_ChLinkMate"])?;
@@ -458,6 +460,7 @@ enum Formulation {
     Mate,
     Revolute,
     Lock([u32; 2]),
+    Prismatic([u32; 2]),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -476,6 +479,25 @@ struct Link {
 
 impl Link {
     // Retain the original centering tolerance for checkpoint compatibility.
+    fn slider(&self) -> bool {
+        matches!(self.formulation, Formulation::Prismatic(_))
+    }
+
+    fn slots(links: &[Self]) -> [Vec<usize>; 3] {
+        let mut slots = [Vec::new(), Vec::new(), Vec::new()];
+        for (i, link) in links.iter().enumerate() {
+            let kind = if link.function.is_some() {
+                0
+            } else if link.slider() {
+                2
+            } else {
+                1
+            };
+            slots[kind].push(i);
+        }
+        slots
+    }
+
     fn displaced(markers: &[Frame; 2]) -> bool {
         markers.iter().any(|f| f.position.norm() > 1e-12)
     }
@@ -515,7 +537,10 @@ impl Link {
         time: f64,
     ) -> Option<Self> {
         check_item(o, time)?;
-        if o.string("_type")? == "ChLinkLockRevolute" {
+        if matches!(
+            o.string("_type")?,
+            "ChLinkLockRevolute" | "ChLinkLockPrismatic"
+        ) {
             return lock::read(o, indices, markers, functions, time);
         }
         let direct = o.string("_type")? == "ChLinkRevolute";
@@ -672,6 +697,7 @@ pub struct SystemArchive {
     links: Vec<Link>,
     motor_slots: Vec<usize>,
     hinge_slots: Vec<usize>,
+    slider_slots: Vec<usize>,
     functions: Functions,
     loads: force::Loads,
     smc: Option<Smc>,
@@ -859,8 +885,7 @@ impl SystemArchive {
         if source.to_archive()?.len() > MAX_BYTES {
             return None;
         }
-        let (motor_slots, hinge_slots) =
-            (0..links.len()).partition(|&i| links[i].function.is_some());
+        let [motor_slots, hinge_slots, slider_slots] = Link::slots(&links);
         Some(Self {
             source,
             time,
@@ -872,6 +897,7 @@ impl SystemArchive {
             links,
             motor_slots,
             hinge_slots,
+            slider_slots,
             functions,
             loads,
             smc,
@@ -913,6 +939,25 @@ impl SystemArchive {
         let m = self.links.get(*self.motor_slots.get(index)?)?;
         Some([m.id, self.ids[m.first], self.ids[m.second], m.function?])
     }
+    /// Number of ChLinkLockPrismatic guides, indexed in archive order.
+    pub fn slider_count(&self) -> usize {
+        self.slider_slots.len()
+    }
+
+    /// Slider, first body and second body archive IDs.
+    pub fn slider_ids(&self, index: usize) -> Option<[u32; 3]> {
+        let s = self.links.get(*self.slider_slots.get(index)?)?;
+        Some([s.id, self.ids[s.first], self.ids[s.second]])
+    }
+
+    /// First and second marker archive IDs, in slider endpoint order.
+    pub fn slider_marker_ids(&self, index: usize) -> Option<[u32; 2]> {
+        match self.links.get(*self.slider_slots.get(index)?)?.formulation {
+            Formulation::Prismatic(ids) => Some(ids),
+            _ => None,
+        }
+    }
+
     /// Number of passive hinges, excluding all motors.
     pub fn hinge_count(&self) -> usize {
         self.hinge_slots.len()

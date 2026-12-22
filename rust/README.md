@@ -2084,9 +2084,17 @@ The edit algorithms are Rust extensions.
 
 ### Registering collision callbacks
 
+Call `world.contactManifolds()` for a snapshot of dispatcher slots
+with body IDs `a`, `b` and an array of `contacts` in model order. In
+Rust, `System::contact_manifolds()` returns solver hits and slots.
+Use `slot.witness(hits, index)` to orient a contact for that slot.
+The query does not run user callbacks. Scalar coupled scenes include
+empty manifolds. A compound body pair can occupy several slots.
+
 Use `world.registerBroadphaseCallback((a, b) => boolean)` and
 `world.registerNarrowphaseCallback(hit => boolean)` with `world.step(dt)`.
-The getters `getBroadphaseCallback()` and `getNarrowphaseCallback()`
+The pair callback runs once per dispatcher slot. A false result
+skips every point in that slot. The getters `getBroadphaseCallback()` and `getNarrowphaseCallback()`
 return the installed functions. Pass `null` to unregister. In Rust use
 `register_broadphase_callback` and `register_narrowphase_callback`
 with shared closures. Native clones share these closures. Reset and
@@ -7652,3 +7660,16 @@ supports spherical and direct revolute joints, mounted actuators and
 body loads with up to 128 unknowns and 48 independent constraint rows.
 See [hydraulic_crane.mjs](tests/hydraulic_crane.mjs) for setup and
 the 45-degree axis recovery case.
+
+### Coupled hydraulic inputs and driven tracks
+
+`world.stepCommandedHydraulics(dt, markers, inputs)` accepts numbers
+or functions of time in actuator order. Use `world.hydraulicWrench(id)`
+to sample endpoints, force and moment arms. See the
+[two-cylinder replay](tests/hydraulic_arm.mjs) and the
+[projected rigid-body example](tests/distance_projected.mjs).
+
+For the planar tracked rig, create an M113 pair with
+`{suspension:true}` and call `pair.stepDriven(dt, controls, gravity, loads)`.
+The [track replay](tests/track_pair.mjs) demonstrates per-shoe forces,
+steering, brake torque and chassis feedback.

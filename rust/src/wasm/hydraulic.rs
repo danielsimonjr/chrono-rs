@@ -301,16 +301,31 @@ pub extern "C" fn hydraulic_markers() -> usize {
 /// Reuse the marker geometry returned by hydraulic_markers.
 #[no_mangle]
 pub extern "C" fn hydraulic_step_markers(dt: f64, joint_count: usize) -> bool {
+    marker_step(dt, joint_count, None)
+}
+
+/// As hydraulic_step_markers, appending one command at sample_time per
+/// actuator to the input. Reject samples for a different system time.
+#[no_mangle]
+pub extern "C" fn hydraulic_step_commanded(dt: f64, joint_count: usize, sample_time: f64) -> bool {
+    marker_step(dt, joint_count, Some(sample_time))
+}
+
+fn marker_step(dt: f64, joint_count: usize, sample_time: Option<f64>) -> bool {
     WORLD.with_borrow_mut(|world| {
         DATA.with_borrow(|data| {
             if world.joints.len() > 16
                 || world.hydraulics.len() > 42
                 || joint_count != world.joints.len()
-                || data.len() != 14 * world.joints.len() + world.hydraulics.len()
+                || sample_time.is_some_and(|time| time != world.time())
+                || data.len()
+                    != 14 * world.joints.len()
+                        + (1 + usize::from(sample_time.is_some())) * world.hydraulics.len()
             {
                 return false;
             }
-            let (pairs, lengths) = data.split_at(14 * world.joints.len());
+            let (pairs, tail) = data.split_at(14 * world.joints.len());
+            let (lengths, commands) = tail.split_at(world.hydraulics.len());
             let markers = crate::physics::HydraulicMarkers {
                 joints: pairs
                     .as_chunks::<14>()
@@ -320,7 +335,38 @@ pub extern "C" fn hydraulic_step_markers(dt: f64, joint_count: usize) -> bool {
                     .collect(),
                 lengths: lengths.to_vec(),
             };
-            world.step_marker_hydraulics(dt, &markers).is_ok()
+            if sample_time.is_some() {
+                world
+                    .step_commanded_hydraulics(dt, &markers, commands)
+                    .is_ok()
+            } else {
+                world.step_marker_hydraulics(dt, &markers).is_ok()
+            }
         })
+    })
+}
+
+/// Body indices, scalar force, stroke, speed, then both world-space
+/// points, forces and torques about the respective centers of mass.
+#[no_mangle]
+pub extern "C" fn hydraulic_wrench(id: usize) -> usize {
+    let Some(w) = WORLD.with_borrow(|world| world.hydraulic_wrench(id)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            w.body_a as f64,
+            w.body_b as f64,
+            w.axial_force,
+            w.stroke,
+            w.speed,
+        ]);
+        for v in [
+            w.point_a, w.point_b, w.force_a, w.force_b, w.torque_a, w.torque_b,
+        ] {
+            data.extend([v.x, v.y, v.z]);
+        }
+        data.len()
     })
 }

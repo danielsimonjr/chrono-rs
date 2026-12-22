@@ -772,6 +772,81 @@ pub extern "C" fn slider_explicit(
     })
 }
 
+fn projection_settings(
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    tolerance: f64,
+    omega: f64,
+    sharpness: f64,
+    warm_start: u32,
+) -> Option<Projection> {
+    if warm_start > 1 {
+        return None;
+    }
+    let projection = Projection {
+        stabilization,
+        max_recovery_speed,
+        solver: ChronoPsor {
+            max_iterations,
+            tolerance,
+            omega,
+            sharpness,
+            warm_start: warm_start == 1,
+        },
+    };
+    Some(projection)
+}
+
+fn projection_result(report: Option<crate::constrained_hht::ProjectedReport>) -> usize {
+    let Some(report) = report else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([
+            report.solve_calls as f64,
+            report.lumping_error,
+            report.iterations as f64,
+            report.max_violation,
+        ]);
+        out.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn system_projected(
+    dt: f64,
+    method: usize,
+    ck: f64,
+    cr: f64,
+    stabilization: f64,
+    max_recovery_speed: f64,
+    max_iterations: usize,
+    tolerance: f64,
+    omega: f64,
+    sharpness: f64,
+    warm_start: u32,
+) -> usize {
+    let Some(stepper) = explicit_stepper(method, ck, cr) else {
+        return 0;
+    };
+    let Some(projection) = projection_settings(
+        stabilization,
+        max_recovery_speed,
+        max_iterations,
+        tolerance,
+        omega,
+        sharpness,
+        warm_start,
+    ) else {
+        return 0;
+    };
+    let report =
+        super::WORLD.with_borrow_mut(|world| world.step_projected(dt, stepper, projection).ok());
+    projection_result(report)
+}
+
 #[no_mangle]
 pub extern "C" fn slider_projected(
     kind: u32,
@@ -791,19 +866,19 @@ pub extern "C" fn slider_projected(
     let Some(stepper) = explicit_stepper(method, ck, cr) else {
         return 0;
     };
-    if !stiffness.is_finite() || stiffness < 0. || warm_start > 1 {
+    if !stiffness.is_finite() || stiffness < 0. {
         return 0;
     }
-    let projection = Projection {
+    let Some(projection) = projection_settings(
         stabilization,
         max_recovery_speed,
-        solver: ChronoPsor {
-            max_iterations,
-            tolerance,
-            omega,
-            sharpness,
-            warm_start: warm_start == 1,
-        },
+        max_iterations,
+        tolerance,
+        omega,
+        sharpness,
+        warm_start,
+    ) else {
+        return 0;
     };
     let report = match kind {
         0 => PENDULUM.with_borrow_mut(|simulation| {
@@ -824,19 +899,7 @@ pub extern "C" fn slider_projected(
         }),
         _ => None,
     };
-    let Some(report) = report else {
-        return 0;
-    };
-    DATA.with_borrow_mut(|out| {
-        out.clear();
-        out.extend([
-            report.solve_calls as f64,
-            report.lumping_error,
-            report.iterations as f64,
-            report.max_violation,
-        ]);
-        out.len()
-    })
+    projection_result(report)
 }
 
 #[no_mangle]

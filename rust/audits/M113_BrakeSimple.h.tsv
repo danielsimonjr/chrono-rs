@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+M113_BrakeSimple()	36	rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 simple drive and brake loads evaluated once at the beginning of a planar dynamics step.
+~M113_BrakeSimple()	37	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+GetMaxBrakingTorque()	39	rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Applies the M113 maximum of 10000 N·m per hub. No separate getter.
