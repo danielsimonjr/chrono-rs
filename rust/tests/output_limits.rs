@@ -348,3 +348,25 @@ fn series_values_of_each_kind() {
         assert_eq!(n, records, "{c} numbers per item");
     }
 }
+
+#[test]
+fn hdf5_count_covers_the_file() {
+    // One frame with one channel whose count is exactly MAX_BYTES: two groups, three
+    // objects (the group attribute, the data set and its units) and the channel bytes,
+    // on top of the empty file. The file must not pass MAX_BYTES.
+    let empty = OutputHdf5::new(OutputMode::Frames).finish().unwrap().len();
+    let fixed = 2 * output_hdf5::GROUP_BYTES + 3 * output_hdf5::OBJECT_BYTES + 1 + 8;
+    let c = [Channel {
+        name: "c".into(),
+        units: "u".repeat(output_hdf5::MAX_BYTES - empty - fixed),
+        value: 0.,
+    }];
+    let mut h = OutputHdf5::new(OutputMode::Frames);
+    assert_eq!(h.write(0, 0., &[], &c), Ok(()));
+    let file = h.finish().unwrap();
+    assert!(file.len() <= output_hdf5::MAX_BYTES, "{}", file.len());
+    let mut over = c.clone();
+    over[0].units.push('u');
+    let mut fresh = OutputHdf5::new(OutputMode::Frames);
+    assert_eq!(fresh.write(0, 0., &[], &over), Err(OutputError::Size));
+}

@@ -18,8 +18,9 @@
 //! A `FRAMES` write is refused with [OutputError::Size] when the file would pass
 //! [MAX_BYTES], counted as [GROUP_BYTES] per group, [OBJECT_BYTES] per data set and
 //! attribute,
-//! [MEMBER_BYTES] per member of a record type, and the record and name bytes; that
-//! count is not below the size of the finished file.
+//! [MEMBER_BYTES] per member of a record type, and the record and name bytes, on top
+//! of the size of the empty file; that count is not below the size of the finished
+//! file.
 use super::output::{check_size, Channel, Components, OutputError, OutputMode, Series};
 use crate::hdf5::write::{check_name, Writer};
 use crate::hdf5::Error;
@@ -43,7 +44,7 @@ pub struct OutputHdf5 {
     writer: Writer,
     series: Series,
     quirks: bool,
-    /// Bytes counted for the `FRAMES` written so far.
+    /// Bytes counted for the empty file and the `FRAMES` written so far.
     used: usize,
 }
 
@@ -84,12 +85,14 @@ impl OutputHdf5 {
         for g in groups {
             let _ = writer.create_group(g);
         }
+        // The count starts at the bytes of the file with its top groups.
+        let used = writer.finish().len();
         Self {
             mode,
             writer,
             series: Series::default(),
             quirks: false,
-            used: 0,
+            used,
         }
     }
 

@@ -123,4 +123,23 @@ for (const format of ["ascii", "hdf5"]) {
     assert.ok(file.length > 0);
     small();
 }
+// The largest documents against a full database, then finish: the memory of every
+// database, the 8 MiB document and the densest parse together stays below 96 MiB.
+{
+    const big = [{ name: "c", units: "u".repeat(8 * MiB - 200), value: 0 }];
+    const dense = [joint((MiB - 200) >> 1)];
+    for (const format of ["ascii", "hdf5"]) {
+        for (const mode of ["frames", "series"]) {
+            const out = await createOutput(module, { format, mode });
+            const fill = mode === "series" ? channels(1023) : channels(4095, format === "ascii" ? "x".repeat(200) : "c");
+            let frame = 0;
+            while (out.write(frame, frame, [], fill)) frame++;
+            assert.equal(out.write(frame, 0, [], big), false);
+            assert.equal(out.write(frame, 0, dense, []), false);
+            out.finish();
+            out.finish();
+            small();
+        }
+    }
+}
 console.log(`output_limits: every limit refused with the database unchanged, peak memory ${peak / MiB} MiB`);
