@@ -5072,6 +5072,17 @@ function adaptiveFluidStep(advance, maxDt, ...args) {
     return used;
 }
 
+// Rows of the result block of a bce_* export: n markers of `width` values each.
+function bcePoints(wasm, n, width, map) {
+    if (n === 0) return [];
+    const out = geometryResult(wasm, n * width);
+    return Array.from({ length: n }, (_, i) => map(out.subarray(width * i, width * i + width)));
+}
+
+function bceFlexMarker(r) {
+    return { position: Array.from(r.subarray(0, 3)), coords: Array.from(r.subarray(3, 6)), element: r[6] };
+}
+
 // Parameter block of the boundary kernels: kernel, h, support multiple, minimum distance over h, gravity,
 // equation of state, rest density, speed of sound, base pressure and the periods.
 function boundaryWrite(wasm, p, markers, { start, list }) {
@@ -5229,6 +5240,34 @@ export async function createSph(source) {
             const id = finite(wasm.sph_grid_cell_id(...integers(size, 3), ...integers(cell, 3)));
             return id < size[0] * size[1] * size[2] ? id : null;
         },
+        // Neighbor search of SphCollisionSystem.cu: hash the active markers, sort them by cell (stable),
+        // find the cell ranges and list the neighbors of each sorted marker (itself first). grid holds
+        // origin, cellSize, size, periodic, h, hMultiplier, minDistance (over h) and boxDims. A marker is
+        // { position, fluid }. Returns { order, hashes, cells: [[cell, start, end]], start, list } for at most
+        // 2^17 markers, 2^20 cells and 2^20 list entries; a marker with a non-finite position or a fluid marker
+        // 40 h outside the domain throws a RangeError naming it.
+        neighborSearch(markers, active, { origin, cellSize, size, periodic = [false, false, false], h, hMultiplier = 2,
+                                          minDistance = 0.01, boxDims }, { compiledQuirks = false } = {}) {
+            const n = markers?.length;
+            check(Number.isInteger(n) && n <= 2 ** 17 && active?.length <= n && typeof compiledQuirks === "boolean");
+            check(active.every(Number.isInteger) && markers.every(m => typeof m.fluid === "boolean"));
+            const head = [...vector(origin), ...vector(cellSize), ...integers(size, 3), ...(flags(periodic), periodic.map(Number)), h, hMultiplier, minDistance,
+                ...vector(boxDims)];
+            writeVectors(wasm, wasm.mesh_values, head, markers.flatMap(m => [...vector(m.position), Number(m.fluid)]), active);
+            const out = geometryResult(wasm, wasm.sph_neighbor_search(n, active.length, compiledQuirks));
+            if (out.length === 1) {
+                const code = -1 - out[0];
+                throw new RangeError(code < n ? `marker ${code} has a non-finite position` : `fluid marker ${code - n} is outside the domain`);
+            }
+            const m = out[0], k = active.length;
+            const pairs = Array.from({ length: k }, (_, i) => [out[1 + 2 * i], out[2 + 2 * i]]);
+            const at = 1 + 2 * k, cellsAt = at + k + 1, listAt = cellsAt + 3 * m;
+            return {
+                order: pairs.map(p => p[0]), hashes: pairs.map(p => p[1]), start: Array.from(out.subarray(at, cellsAt)),
+                cells: Array.from({ length: m }, (_, i) => Array.from(out.subarray(cellsAt + 3 * i, cellsAt + 3 * i + 3))),
+                list: Array.from(out.subarray(listAt)),
+            };
+        },
         reduceIndex(i, n, periodic) {
             check(typeof periodic === "boolean");
             return finite(wasm.sph_reduce_index(...integers([i, n], 2), periodic));
@@ -5247,6 +5286,61 @@ export async function createSph(source) {
         },
         inverseRotate(q, r) {
             return sample(wasm.sph_inverse_rotate, 3, ...quaternion(q), ...vector(r));
+        },
+        // BCE markers of one shape in its local frame (the CreatePoints methods of ChFsiFluidSystemSPH):
+        // "plate" (size [x, y]), "container" (size, faces with -1, 1, 2 or 0 per axis), "box" (size),
+        // "sphere" (radius), "cylinder" (radius, height), "cone" (radius, tipRadius, height) or "annulus"
+        // (innerRadius, radius, height). Returns [x, y, z] per marker, at most 2^20 markers. compiledQuirks drops
+        // the pole pair of a Cartesian sphere where the C++ code loses it to a NaN.
+        bceShape(shape, { size = [0, 0, 0], faces = [2, 2, -1], radius = 0, tipRadius = 0, innerRadius = 0, height = 0,
+                          spacing, layers = 1, exterior = false, polar = true, compiledQuirks = false }) {
+            const kinds = ["plate", "container", "box", "sphere", "cylinder", "cone", "annulus"];
+            const kind = kinds.indexOf(shape);
+            check(kind >= 0 && Number.isInteger(layers) && layers > 0 && layers <= 64);
+            check(typeof exterior === "boolean" && typeof polar === "boolean" && typeof compiledQuirks === "boolean");
+            const values = [[...vector(size), ...vector(faces)], [...vector(size), ...vector(faces)], [...vector(size), 0, 0, 0],
+                [radius, 0, 0, 0, 0, 0], [radius, height, 0, 0, 0, 0], [radius, tipRadius, height, 0, 0, 0],
+                [innerRadius, radius, height, 0, 0, 0]][kind];
+            check([...values, spacing].every(Number.isFinite));
+            const n = wasm.bce_shape(kind, ...values, spacing, layers, exterior, polar, compiledQuirks);
+            check(n >= 0);
+            return bcePoints(wasm, n, 3, r => Array.from(r));
+        },
+        // Grid points inside a closed triangle mesh (CreatePointsMesh), [x, y, z] each.
+        bceMesh(vertices, faces, spacing) {
+            check(vertices?.length > 0 && vertices.length <= 2 ** 18 && faces?.length <= 2 ** 18 && Number.isFinite(spacing));
+            check(faces.flat().every(Number.isInteger));
+            writeVectors(wasm, wasm.mesh_values, vertices.flatMap(vector), faces.flatMap(f => vector(f)));
+            const n = wasm.bce_mesh(vertices.length, faces.length, spacing);
+            check(n >= 0);
+            return bcePoints(wasm, n, 3, r => Array.from(r));
+        },
+        // BCE markers of a cable (CreateFeaMesh1DBce). A segment is { nodes: [a, b], owns: [bool, bool] };
+        // pattern "full" or "star". Returns { position, coords: [t, y, z], element } per marker.
+        bceCable(nodes, segments, { spacing, layers = 1, pattern = "full", removeCenter = false, averageDirections = false }) {
+            const p = ["full", "star"].indexOf(pattern);
+            check(p >= 0 && typeof removeCenter === "boolean" && typeof averageDirections === "boolean");
+            check(nodes?.length <= 2 ** 18 && segments?.length <= 2 ** 18 && Number.isInteger(layers) && layers > 0 && layers <= 64);
+            const body = segments.flatMap(s => [...s.nodes, ...s.owns.map(Number)]);
+            check(body.length === 4 * segments.length && body.every(Number.isInteger));
+            writeVectors(wasm, wasm.mesh_values, nodes.flatMap(vector), body);
+            const n = wasm.bce_cable(nodes.length, segments.length, averageDirections, p, removeCenter, spacing, layers);
+            check(n >= 0);
+            return bcePoints(wasm, n, 7, bceFlexMarker);
+        },
+        // BCE markers of a shell (CreateFeaMesh2DBce). A triangle is { nodes: [a, b, c], ownsNode: [3 bool],
+        // ownsEdge: [3 bool] }; pattern "centered", "outward" or "inward". Returns { position, coords:
+        // [barycentric 0, barycentric 1, normal offset], element } per marker.
+        bceShell(nodes, triangles, { spacing, layers = 1, pattern = "centered", removeCenter = false }) {
+            const p = ["centered", "outward", "inward"].indexOf(pattern);
+            check(p >= 0 && typeof removeCenter === "boolean");
+            check(nodes?.length <= 2 ** 18 && triangles?.length <= 2 ** 18 && Number.isInteger(layers) && layers > 0 && layers <= 64);
+            const body = triangles.flatMap(t => [...t.nodes, ...t.ownsNode.map(Number), ...t.ownsEdge.map(Number)]);
+            check(body.length === 9 * triangles.length && body.every(Number.isInteger));
+            writeVectors(wasm, wasm.mesh_values, nodes.flatMap(vector), body);
+            const n = wasm.bce_shell(nodes.length, triangles.length, p, removeCenter, spacing, layers);
+            check(n >= 0);
+            return bcePoints(wasm, n, 7, bceFlexMarker);
         },
         // Boundary kernel support sums (calcKernelSupport_D), [all, identical] per marker.
         boundarySupport(parameters, markers, neighbors) {
@@ -5357,6 +5451,37 @@ export async function createSph(source) {
                 count: n, parameters: out.slice(0, at[0]), position: out.slice(at[0], at[1]), velocity: out.slice(at[1], at[2]),
                 rhoPresMu: out.slice(at[2], at[3]), neighbors: out.slice(at[3]),
             };
+        },
+        // Pack a state for the boundary kernels of sph.wgsl, with the arguments of boundaryUpdate.
+        gpuBoundaryPack(method, problem, parameters, markers, neighbors) {
+            check(["adami", "holmes"].includes(method) && ["cfd", "crm"].includes(problem));
+            const n = boundaryWrite(wasm, parameters, markers, neighbors);
+            const out = Float32Array.from(geometryResult(wasm, wasm.sph_gpu_boundary_pack(n, method === "holmes", problem === "crm")));
+            const at = [32, 32 + 4 * n, 32 + 8 * n, 32 + 12 * n, 32 + 24 * n];
+            return {
+                count: n, parameters: out.slice(0, at[0]), position: out.slice(at[0], at[1]), velocity: out.slice(at[1], at[2]),
+                rhoPresMu: out.slice(at[2], at[3]), boundary: out.slice(at[3], at[4]), neighbors: out.slice(at[4]),
+            };
+        },
+        // Check a boundary readback of sph.wgsl (16 count floats) and return the states of boundaryUpdate.
+        gpuBoundary(readback, count) {
+            check(readback?.length >= 16 * count);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 16 * count)));
+            const out = geometryResult(wasm, wasm.sph_gpu_boundary(count));
+            return Array.from({ length: count }, (_, i) => {
+                const r = out.slice(11 * i, 11 * i + 11);
+                return {
+                    velocity: Array.from(r.slice(0, 3)), density: r[3], pressure: r[4],
+                    tauDiagonal: Array.from(r.slice(5, 8)), tauOffDiagonal: Array.from(r.slice(8, 11)),
+                };
+            });
+        },
+        // Check a kernelSupport readback of sph.wgsl (4 count floats): [all, identical] per marker.
+        gpuSupport(readback, count) {
+            check(readback?.length >= 4 * count);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 4 * count)));
+            const out = geometryResult(wasm, wasm.sph_gpu_support(count));
+            return Array.from({ length: count }, (_, i) => [out[2 * i], out[2 * i + 1]]);
         },
         // Check a rates readback of sph.wgsl (8 count floats) and return the rates of cfdRates.
         gpuRates(readback, count) {
@@ -7511,16 +7636,17 @@ export async function createCoupledSystem(source, options) {
         ...fluid,
         get time() { return rigid.time; },
         attachMarker(i, point) { check(wasm.attach_marker(index(i, bodies), ...vector(point))); },
-        attachShape(i, { shape, size, radius, spacing, layers = 1, faces = [2, 2, -1],
-                         exterior = false, polar = true }) {
-            check(Number.isInteger(layers) && layers > 0 && layers <= 0xffffffff);
+        // Shapes and dimensions as in createSph().bceShape.
+        attachShape(i, { shape, size, radius, height = 0, tipRadius = 0, innerRadius = 0, spacing, layers = 1,
+                         faces = [2, 2, -1], exterior = false, polar = true }) {
+            check(Number.isInteger(layers) && layers > 0 && layers <= 64);
             check(typeof exterior === "boolean" && typeof polar === "boolean" && Number.isFinite(spacing));
             const faceCodes = vector(faces);
             check(faceCodes.every(f => Number.isInteger(f) && f >= -1 && f <= 2));
-            const dimensions = shape === "sphere" ? [radius, 0, 0] :
-                shape === "plate" ? [size?.[0], size?.[1], 0] : size;
+            const dimensions = { sphere: [radius, 0, 0], plate: [size?.[0], size?.[1], 0], cylinder: [radius, height, 0],
+                cone: [radius, tipRadius, height], annulus: [innerRadius, radius, height] }[shape] ?? size;
             const added = wasm.attach_shape(index(i, bodies),
-                ["plate", "container", "box", "sphere"].indexOf(shape), ...vector(dimensions),
+                ["plate", "container", "box", "sphere", "cylinder", "cone", "annulus"].indexOf(shape), ...vector(dimensions),
                 spacing, layers, exterior, polar, ...faceCodes);
             check(added > 0);
             return added;
