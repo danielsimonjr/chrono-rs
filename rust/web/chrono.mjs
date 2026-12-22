@@ -2065,30 +2065,46 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { posts, offset: d[0], rideHeight: d[1], postRadius: d[2], commands };
         },
         // Build the solved ChTrackTestRig of a single-pin assembly with its shoes (parts as for trackAssembly)
-        // and take one step of dt s from its initial state with the Chrono vehicle solver (ChSolverBB, 150
-        // iterations). options: rideHeight, limit, delay and maxTorque as for trackTestRig, axleSpeed in rad/s,
-        // the post setpoints in m and their rates in m/s, axleLoad in N·m, and the contacts of the step (at most
-        // 4,096), each { a, b, pointA, pointB, normal, distance, radius } with body indices, world witness
-        // points, the unit normal from A to B and the signed distance. Returns per body { position, rotation
-        // (w, x, y, z), velocity, angularVelocity } in world axes, the tensioner { length, rate, force } and the
-        // axle speed.
+        // and take steps of dt s in a row from its initial state with the Chrono vehicle solver (ChSolverBB, 150
+        // iterations). options: rideHeight, limit, delay and maxTorque as for trackTestRig, axleSpeed (the
+        // initial axle speed) in rad/s, and steps (1 to 64), each { setpoint, setpointSpeed, axleLoad, contacts }:
+        // the post setpoints in m and their rates in m/s, the axle load in N·m and the contacts of the step, each
+        // { a, b, pointA, pointB, normal, distance, radius } with body indices, world witness points, the unit
+        // normal from A to B and the signed distance (at most 4,096 contacts in all). Without steps, the fields
+        // of one step are read from options. Returns per step { bodies, tensioner, axleSpeed }: per body
+        // { position, rotation (w, x, y, z), velocity, angularVelocity } in world axes, the tensioner
+        // { length, rate, force } and the axle speed; the fields of the last step are also at the top level.
         trackRigStep(json, parts, { rideHeight = -1, limit = 0, delay = 0, maxTorque = 0, dt, axleSpeed = 0,
-            setpoint, setpointSpeed, axleLoad = 0, contacts = [] }) {
-            check(Array.isArray(setpoint) && Array.isArray(setpointSpeed) && setpoint.length === setpointSpeed.length
-                && Array.isArray(contacts) && contacts.length <= 4096);
+            setpoint, setpointSpeed, axleLoad = 0, contacts = [], steps } = {}) {
+            steps ??= [{ setpoint, setpointSpeed, axleLoad, contacts }];
+            check(Array.isArray(steps) && steps.length >= 1 && steps.length <= 64);
+            const n = steps[0].setpoint?.length;
+            let total = 0;
+            for (const step of steps) {
+                const { setpoint: p, setpointSpeed: r, contacts: c = [] } = step;
+                check(Array.isArray(p) && Array.isArray(r) && p.length === n && r.length === n && Array.isArray(c));
+                total += c.length;
+            }
+            check(total <= 4096);
             writePartCatalog(wasm, json, parts);
-            writeVectors(wasm, wasm.mesh_values, [rideHeight, limit, delay, maxTorque, dt, axleSpeed,
-                setpoint.length], setpoint, setpointSpeed, [axleLoad, contacts.length],
-                contacts.flatMap(c => [c.a, c.b, ...c.pointA, ...c.pointB, ...c.normal, c.distance, c.radius]));
+            writeVectors(wasm, wasm.mesh_values, [rideHeight, limit, delay, maxTorque, dt, axleSpeed, n,
+                steps.length], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
+                contacts: c = [] }) => [p, r, [load, c.length],
+                c.flatMap(x => [x.a, x.b, ...x.pointA, ...x.pointB, ...x.normal, x.distance, x.radius])]));
             const d = Array.from(geometryResult(wasm, wasm.track_rig_step()));
-            check((d.length - 4) % 13 === 0);
-            const bodies = Array.from({ length: (d.length - 4) / 13 }, (_, i) => {
-                const r = d.slice(13 * i, 13 * i + 13);
-                return { position: r.slice(0, 3), rotation: r.slice(3, 7), velocity: r.slice(7, 10),
-                    angularVelocity: r.slice(10, 13) };
+            const size = d.length / steps.length;
+            check(Number.isInteger(size) && (size - 4) % 13 === 0);
+            const results = steps.map((_, k) => {
+                const s = d.slice(k * size, (k + 1) * size);
+                const bodies = Array.from({ length: (size - 4) / 13 }, (_, i) => {
+                    const r = s.slice(13 * i, 13 * i + 13);
+                    return { position: r.slice(0, 3), rotation: r.slice(3, 7), velocity: r.slice(7, 10),
+                        angularVelocity: r.slice(10, 13) };
+                });
+                const [length, rate, force, axle] = s.slice(-4);
+                return { bodies, tensioner: { length, rate, force }, axleSpeed: axle };
             });
-            const [length, rate, force, axle] = d.slice(-4);
-            return { bodies, tensioner: { length, rate, force }, axleSpeed: axle };
+            return { ...results.at(-1), steps: results };
         },
         // Run a ChTrackTestRigInteractiveDriver through a script of runs { action, count, arg }:
         // action 0 next post, 1 previous post, 2 increase post, 3 decrease post, 4 increase
