@@ -8,11 +8,8 @@ const module = await WebAssembly.compile(await readFile(
 const rows = (await readFile(new URL("joint-screw.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const dt = 0.0005;
-// Declared before the comparison, as in joint_screw.rs. Scene 3 starts off
-// the thread, where ChLinkLockScrew splits the correcting impulse
-// differently from the exact gradient.
-const tolerance = (scene, i) => i <= 1 ? 0 : i === 2 ? 1e-15 : scene === 3 ? 1e-6
-    : i <= 9 ? 3e-12 : 2e-11;
+// Declared before the comparison, as in joint_screw.rs.
+const tolerance = i => i <= 1 ? 0 : i === 2 ? 1e-15 : i <= 9 ? 3e-12 : 2e-11;
 const half = Math.PI / 12;
 const scenes = [
     { rotation: [1, 0, 0, 0], point: [0, 0, 0], lead: 0.4, spin: 0 },
@@ -60,11 +57,11 @@ for (const [scene, { rotation, point, lead, spin, twist = 0 }] of scenes.entries
         const expected = rows[row++];
         assert.equal(values.length, expected.length);
         values.forEach((value, i) => {
-            if (scene < 3) largest = Math.max(largest, Math.abs(value - expected[i]));
-            assert.ok(Math.abs(value - expected[i]) <= tolerance(scene, i),
+            largest = Math.max(largest, Math.abs(value - expected[i]));
+            assert.ok(Math.abs(value - expected[i]) <= tolerance(i),
                 `scene ${scene}, step ${step}, field ${i}: ${value} vs ${expected[i]}`);
         });
     }
 }
 assert.equal(row, rows.length);
-console.log(`joint-screw: ${row} rows, largest error in scenes 0 to 2 ${largest.toExponential(2)}`);
+console.log(`joint-screw: ${row} rows, largest error ${largest.toExponential(2)}`);

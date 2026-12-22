@@ -49,8 +49,12 @@ void run(int scene, const ChQuaterniond& rotation, ChVector3d point, double lead
     screw->SetThread(lead);
     screw->Initialize(nut, base, ChFramed(point, rotation));
     sys.AddLink(screw);
-    if (twist != 0)
+    // SetRot keeps the stored quaternion derivative, which then no longer
+    // means the same angular velocity. Set the angular velocity again.
+    if (twist != 0) {
         nut->SetRot(QuatFromAngleAxis(twist, axis) * rotation);
+        nut->SetAngVelParent(spin * axis);
+    }
     for (int step = 1; step <= 1000; ++step) {
         if (!sys.DoStepDynamics(dt)) throw std::runtime_error("integration failed");
         if (step != 1 && step % 20 != 0) continue;

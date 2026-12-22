@@ -63,18 +63,13 @@ fn world(rotation: Quat, point: Vec3, lead: f64, spin: f64, twist: f64) -> Syste
 fn gravity_drives_nuts_along_right_and_left_handed_threads() {
     let mut rows = include_str!("joint-screw.csv").lines();
     // Declared before the comparison. Both sides run the same sequential
-    // projection to 5e-8 m/s. In scenes 0 to 2 the difference is rounding
-    // that grows over 1000 steps: at most 1.4e-12 in pose and 1.25e-11 rad/s
-    // at 20 rad/s spin. Scene 3 starts off the thread. ChLinkLockScrew builds
-    // its coupling row from the quaternion row of ChLinkLock, which splits
-    // the correcting impulse 2.4e-6 differently from the exact gradient that
-    // Rust uses (see twisted_start_matches_the_closed_form_first_step).
-    // That scene differs by up to 6.35e-7.
-    let tolerance = |scene: usize, field: usize| match (scene, field) {
-        (_, 0..=1) => 0.,
-        (_, 2) => 1e-15,
-        (3, _) => 1e-6,
-        (_, 3..=9) => 3e-12,
+    // projection to 5e-8 m/s. The difference is rounding that grows over
+    // 1000 steps: at most 1.4e-12 in pose and 1.25e-11 rad/s at 20 rad/s
+    // spin. Scene 3 starts off the thread and stays within these bounds.
+    let tolerance = |field: usize| match field {
+        0..=1 => 0.,
+        2 => 1e-15,
+        3..=9 => 3e-12,
         _ => 2e-11,
     };
     let mut largest: f64 = 0.;
@@ -110,18 +105,16 @@ fn gravity_drives_nuts_along_right_and_left_handed_threads() {
                 .collect();
             assert_eq!(row.len(), values.len());
             for (i, (actual, expected)) in values.into_iter().zip(row).enumerate() {
-                if scene < 3 {
-                    largest = largest.max((actual - expected).abs());
-                }
+                largest = largest.max((actual - expected).abs());
                 assert!(
-                    (actual - expected).abs() <= tolerance(scene, i),
+                    (actual - expected).abs() <= tolerance(i),
                     "scene {scene}, step {step}, field {i}: {actual} vs {expected}"
                 );
             }
         }
     }
     assert!(rows.next().is_none());
-    eprintln!("largest error in scenes 0 to 2: {largest:e}");
+    eprintln!("largest error {largest:e}");
 }
 
 // One step from a 2 mrad twist. The cylindrical rows leave one degree of
