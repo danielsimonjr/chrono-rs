@@ -11,7 +11,10 @@
 //! 2. with multi-step friction, copies the committed history to the other copy,
 //! 3. dispatches `updateSpheres` once if there are boundary spheres,
 //! 4. for each step dispatches `countCells`, `scanCells` (one workgroup),
-//!    `fillCells` and `main`, followed by `updateSpheres`,
+//!    `fillCells` and `addContacts`. A scene with planes, cylinders or cones
+//!    adds `addBoundaries`, a scene with boundary spheres `addSpheres` and a
+//!    scene with meshes `addMeshes`. The last of these kernels integrates.
+//!    `updateSpheres` follows if there are boundary spheres,
 //! 5. reads the last state, the first [Layout::prefix] bytes of the wall
 //!    buffer and the mesh loads, and passes them to [Batch::finish].
 //!
@@ -115,7 +118,8 @@ pub struct Layout {
     pub samples: usize,
     /// The state, the prefix and the mesh loads.
     pub readback: usize,
-    /// Workgroups of `main`, `countCells` and `fillCells`.
+    /// Workgroups of every kernel over the grains. `scanCells` and
+    /// `updateSpheres` have one.
     pub groups: usize,
     /// The most steps in one submission.
     pub chunk: usize,

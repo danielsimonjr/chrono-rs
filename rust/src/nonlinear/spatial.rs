@@ -462,8 +462,12 @@ mod tests {
             assert_eq!(value, f64::from(i % 13 == 0));
         }
         assert!(matches!(model.solid(1, &x, &[0.; 12]), Err(InvalidInput)));
+        // ChElementTetraCorot_4 negates the reflection of an inverted
+        // element, which then pushes back; a flat element still fails.
         let mut inverted = x;
         inverted[11] -= 2.;
+        assert!(model.solid(0, &inverted, &[0.; 12]).is_ok());
+        inverted[11] += 1.;
         assert!(matches!(
             model.solid(0, &inverted, &[0.; 12]),
             Err(NumericalBreakdown)

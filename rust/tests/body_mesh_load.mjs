@@ -62,4 +62,12 @@ rows.forEach((row, n) => {
     w.step(dt);
 }
 
+// The mesh reader takes the vertex and triangle counts from the shared buffer. In 32 bits
+// 2 + 3 * 1 + 3 * 4294967295 is 2, the length of that buffer.
+{
+    const { exports: raw } = await WebAssembly.instantiate(module);
+    assert.equal(raw.implicit_save_internal_state(1, 0xffffffff), 2);
+    assert.equal(raw.body_mesh_add(0), -1);
+}
+
 if (process.env.REPORT_ERRORS) console.log("body_mesh_load wasm worst error", worst);
