@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+ChConstraintNgeneric()	29	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+ChConstraintNgeneric(const ChConstraintNgeneric& other)	30	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual ~ChConstraintNgeneric()	31	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ChConstraintNgeneric* Clone() const override	34	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+ChConstraintNgeneric& operator=(const ChConstraintNgeneric& other)	37	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+ChRowVectorRef Get_Cq_N(size_t n)	40	rust/src/ffrf.rs Evaluation.jacobian (six mean-axis rows that ChFfrfBody loads with Get_Cq_N)	createFfrf evaluate jacobian	rust/tests/modal_ffrf.rs + rust/tests/modal_ffrf.mjs — Replays modal-ffrf.sh: the 6 x d mean-axis Jacobian of ChFfrfBody::Evaluate. No ChConstraintNgeneric object is built.
+ChVectorRef Get_Eq_N(size_t n)	43	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+ChVariables* GetVariables_N(size_t n)	46	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+void SetVariables(std::vector<ChVariables*> mvars)	49	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual void UpdateAuxiliary() override	54	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual double ComputeJacobianTimesState() override	61	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual void IncrementState(double deltal) override	70	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual void AddJacobianTimesVectorInto(double& result, ChVectorConstRef vect) const override	74	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual void AddJacobianTransposedTimesScalarInto(ChVectorRef result, double l) const override	78	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual void PasteJacobianInto(ChSparseMatrix& mat,	83	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual void PasteJacobianTransposedInto(ChSparseMatrix& mat,	90	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual void ArchiveOut(ChArchiveOut& archive_out) override	95	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.
+virtual void ArchiveIn(ChArchiveIn& archive_in) override	98	missing — No Rust item names this class; rust/src/ffrf.rs returns the mean-axis Jacobian of ChFfrfBody but builds no solver row.	missing	missing — No port.

@@ -240,7 +240,6 @@ fn rejects_malformed_input_and_unsupported_mechanisms() {
             "damping_coefficient: -1.0",
             Part::Tsda,
         ),
-        ("type: UNIVERSAL", "type: POINT_LINE", Part::Joint),
     ] {
         let bad = MODEL.replace(key, replacement);
         assert_ne!(bad, MODEL);

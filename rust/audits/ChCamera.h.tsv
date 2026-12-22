@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+class ChApi ChCamera	29	rust/src/exchange_povray.rs Camera	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Item camera in the item frame. rust/src/assets/blender/scene.rs BlenderCamera holds the same values for Blender export.
+ChCamera()	31	missing	missing	missing — No defaults. Every camera row gives all values.
+~ChCamera()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
+SetPosition	36	rust/src/exchange_povray.rs Camera.location	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Local location, moved to the item frame.
+GetPosition	40	rust/src/exchange_povray.rs Camera.location	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
+SetAimPoint	44	rust/src/exchange_povray.rs Camera.aim	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Local aim point.
+GetAimPoint	48	rust/src/exchange_povray.rs Camera.aim	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
+SetUpVector	52	rust/src/exchange_povray.rs Camera.up	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Stored as given. The C++ setter normalizes.
+GetUpVector	56	rust/src/exchange_povray.rs Camera.up	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
+SetAngle	60	rust/src/exchange_povray.rs Camera.angle	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Degrees.
+GetAngle	63	rust/src/exchange_povray.rs Camera.angle	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
+SetFOV	66	missing	missing	missing — No focus setting.
+GetFOV	69	missing	missing	missing — No focus setting.
+SetHVratio	73	missing	missing	missing — POV-Ray script uses image_width and image_height.
+GetHVratio	77	missing	missing	missing — POV-Ray script uses image_width and image_height.
+SetOrthographic	81	rust/src/exchange_povray.rs Camera.orthographic	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Orthographic frame camera replayed.
+IsOrthographic	85	rust/src/exchange_povray.rs Camera.orthographic	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
+Update	89	missing	missing	missing — No owner callback. The caller passes the item frame.
+ArchiveOut	92	missing	missing	missing — Visual asset serialization.
+ArchiveIn	95	missing	missing	missing — Visual asset deserialization.

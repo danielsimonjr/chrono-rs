@@ -129,10 +129,20 @@ pub extern "C" fn dump_step() -> usize {
     })
 }
 
+// ChCascadeTriangulate settings: deflection (metres, or a fraction of the
+// shape size when relative), relative flag and angular deflection.
 #[no_mangle]
-pub extern "C" fn tessellate_step(index: usize, segments: usize) -> usize {
+pub extern "C" fn tessellate_step(
+    index: usize,
+    deflection: f64,
+    relative: bool,
+    angular: f64,
+) -> usize {
+    let Some(settings) = crate::step::Triangulate::new(deflection, relative, angular) else {
+        return 0;
+    };
     let mesh = INPUT.with_borrow(|bytes| {
-        crate::step::tessellate(std::str::from_utf8(bytes).ok()?, index, segments)
+        crate::step::tessellate(std::str::from_utf8(bytes).ok()?, index, &settings)
     });
     mesh.as_ref().map_or(0, super::geometry::surface_data)
 }

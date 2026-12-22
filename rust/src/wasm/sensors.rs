@@ -7,7 +7,7 @@ use crate::{
     lidar::{Beam, BeamShape, Lidar, LidarWindow, ReturnMode, MAX_RAYS},
     math::{Frame, Quat, Vec3},
     physics::System,
-    radar::{Radar, Return},
+    radar::{mount_velocity, CompiledRadar, Radar, Return},
     sensor,
     sensor::{dynamic::Axis, DynamicSensor, DynamicsManager, Formulas, NoiseModel},
 };
@@ -49,8 +49,13 @@ pub(super) fn sensor_pose(
             let id = usize::try_from(mount).ok()?;
             let body = system.body(id)?;
             let pose = Frame::new(body.position, body.orientation);
-            let velocity =
-                body.velocity + body.angular_velocity.cross(pose.rotation.rotate(position));
+            let velocity = mount_velocity(
+                None,
+                body.velocity,
+                body.angular_velocity,
+                body.orientation,
+                offset,
+            );
             Some((pose * offset, Some(id), velocity))
         }
     }
@@ -335,8 +340,19 @@ pub extern "C" fn scan_beam(
     )
 }
 
+/// 0 for the documented radar, 1 for OptiX and 2 for Vulkan.
+pub(super) fn compiled_radar(code: u32) -> Option<Option<CompiledRadar>> {
+    match code {
+        0 => Some(None),
+        1 => Some(Some(CompiledRadar::Optix)),
+        2 => Some(Some(CompiledRadar::Vulkan)),
+        _ => None,
+    }
+}
+
 /// The beam to trace, and the formulas and the mode for `Formulas::fill`. Modes
-/// from 5 on select the formulas of CUDA.
+/// from 5 on select the formulas of CUDA, and shapes from 2 on
+/// [Beam::compiled_quirks].
 pub(super) fn decode_beam(
     sample_radius: usize,
     horizontal: f64,
@@ -344,9 +360,11 @@ pub(super) fn decode_beam(
     shape: i32,
     mode: i32,
 ) -> Option<(Beam, Formulas, ReturnMode)> {
-    let shape = match shape {
-        0 => BeamShape::Rectangular,
-        1 => BeamShape::Elliptical,
+    let (shape, compiled_quirks) = match shape {
+        0 => (BeamShape::Rectangular, false),
+        1 => (BeamShape::Elliptical, false),
+        2 => (BeamShape::Rectangular, true),
+        3 => (BeamShape::Elliptical, true),
         _ => return None,
     };
     let formulas = if mode < 5 {
@@ -369,6 +387,7 @@ pub(super) fn decode_beam(
         vertical,
         shape,
         mode,
+        compiled_quirks,
     };
     Some((formulas.beam(beam), formulas, mode))
 }
@@ -527,7 +546,8 @@ pub(super) fn pack_radar(h: Return) -> [f64; 9] {
 
 /// Supply world velocity for an unmounted radar. Mounted radars inherit
 /// the velocity at their attachment point and require zero velocity inputs.
-/// DATA contains zero or one backscatter value per body on input.
+/// DATA contains zero or one backscatter value per body on input. `quirks`
+/// 1 and 2 select [CompiledRadar::Optix] and [CompiledRadar::Vulkan].
 #[no_mangle]
 pub extern "C" fn radar(
     width: usize,
@@ -547,18 +567,28 @@ pub extern "C" fn radar(
     vx: f64,
     vy: f64,
     vz: f64,
+    quirks: u32,
 ) -> usize {
-    let Some(radar) = Radar::new(width, height, fov, vertical_fov, near, far) else {
+    let Some(mut radar) = Radar::new(width, height, fov, vertical_fov, near, far) else {
         return 0;
     };
+    let Some(compiled) = compiled_radar(quirks) else {
+        return 0;
+    };
+    radar.compiled_quirks = compiled;
     let input = Vec3::new(vx, vy, vz);
     if !input.is_finite() || (mount != -1 && input != Vec3::ZERO) {
         return 0;
     }
     WORLD
         .with_borrow(|system| {
-            let (pose, id, inherited) =
-                sensor_pose(system, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))?;
+            let offset = Frame::new(Vec3::new(x, y, z), Quat::new(w, qx, qy, qz));
+            let (pose, id, mut inherited) =
+                sensor_pose(system, mount, offset.position, offset.rotation)?;
+            if let (Some(body), Some(_)) = (id.and_then(|i| system.body(i)), compiled) {
+                let (v, w) = (body.velocity, body.angular_velocity);
+                inherited = mount_velocity(compiled, v, w, body.orientation, offset);
+            }
             let hits = DATA.with_borrow(|scatter| {
                 if !scatter.is_empty() && scatter.len() != system.bodies().len() {
                     return None;
@@ -713,6 +743,70 @@ pub extern "C" fn dynamics_reset() {
     DYNAMICS.with_borrow_mut(|m| *m = DynamicsManager::new());
 }
 
+thread_local! {
+    static NOISE: RefCell<Vec<NoiseModel>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The most noise models of [noise_add].
+const NOISE_MODELS: usize = 1024;
+
+// A noise model from its code and parameters, as documented at [dynamics_add].
+// `Some(None)` is the code 0 without parameters.
+fn noise_model(noise: u32, seed: u32, quirks: bool, p: &[f64]) -> Option<Option<NoiseModel>> {
+    let at = |i: usize| Vec3::new(p[i], p[i + 1], p[i + 2]);
+    Some(match (noise, p.len()) {
+        (0, 0) => None,
+        (1, 6) => Some(NoiseModel::normal(seed, at(0), at(3))?),
+        (2, 9) => Some(NoiseModel::normal_drift(
+            seed,
+            p[0],
+            at(1),
+            at(4),
+            p[7],
+            p[8],
+        )?),
+        (3, 5) => Some(if quirks {
+            NoiseModel::random_walks_compiled
+        } else {
+            NoiseModel::random_walks
+        }(
+            seed, p[0] as f32, p[1] as f32, p[2] as f32, p[3], p[4]
+        )?),
+        _ => return None,
+    })
+}
+
+/// Add a noise model of ChNoiseModel with the codes and the parameters in DATA
+/// of [dynamics_add]. Returns its index, or -1 with the models unchanged.
+#[no_mangle]
+pub extern "C" fn noise_add(noise: u32, seed: u32, quirks: bool) -> i32 {
+    let model = DATA.with_borrow(|p| noise_model(noise, seed, quirks, p));
+    NOISE.with_borrow_mut(|models| match model {
+        Some(model) if models.len() < NOISE_MODELS => {
+            models.push(model.unwrap_or_else(NoiseModel::none));
+            models.len() as i32 - 1
+        }
+        _ => -1,
+    })
+}
+
+/// ChNoiseModel::AddNoise of a model on a vector between two times in seconds.
+/// DATA receives the vector with noise. Returns 3, or 0 for an unknown model
+/// or a value that is not finite.
+#[no_mangle]
+pub extern "C" fn noise_apply(id: usize, x: f64, y: f64, z: f64, last: f32, time: f32) -> usize {
+    let data = Vec3::new(x, y, z);
+    if !data.is_finite() {
+        return 0;
+    }
+    let value =
+        NOISE.with_borrow_mut(|models| models.get_mut(id)?.add_noise_interval(data, last, time));
+    value.map_or(0, |v| {
+        DATA.with_borrow_mut(|d| *d = vec![v.x, v.y, v.z]);
+        3
+    })
+}
+
 /// Add a dynamic sensor. `kind`: 0 GPS, 1 accelerometer, 2 gyroscope,
 /// 3 magnetometer, 4 tachometer about axis 0, 1 or 2. `noise`: 0 none,
 /// 1 normal, 2 normal drift, 3 random walks. DATA holds the offset position
@@ -736,27 +830,7 @@ pub extern "C" fn dynamics_add(
 ) -> i32 {
     let sensor = DATA.with_borrow(|d| {
         let at = |i: usize| Vec3::new(d[i], d[i + 1], d[i + 2]);
-        let p = d.get(10..)?;
-        let model = match (noise, p.len()) {
-            (0, 0) => None,
-            (1, 6) => Some(NoiseModel::normal(seed, at(10), at(13))?),
-            (2, 9) => Some(NoiseModel::normal_drift(
-                seed,
-                p[0],
-                at(11),
-                at(14),
-                p[7],
-                p[8],
-            )?),
-            (3, 5) => Some(if quirks {
-                NoiseModel::random_walks_compiled
-            } else {
-                NoiseModel::random_walks
-            }(
-                seed, p[0] as f32, p[1] as f32, p[2] as f32, p[3], p[4]
-            )?),
-            _ => return None,
-        };
+        let model = noise_model(noise, seed, quirks, d.get(10..)?)?;
         let reference = at(7);
         let kind = match (kind, axis) {
             (0, _) => sensor::dynamic::Kind::Gps { reference },
@@ -850,12 +924,25 @@ pub extern "C" fn dynamics_describe(index: usize) -> i32 {
     n
 }
 
+/// The largest image in bytes that [sensor_save] encodes: 1024 x 1024 RGBA8.
+/// The encoder holds the image, the filtered rows, the compressed data and the
+/// file at once, and the allocator does not reuse all of it on the next call.
+pub const SAVE_BYTES: usize = 1 << 22;
+/// The most rows of a PNG image of [sensor_save]. A filter byte starts each
+/// row, so a taller image of [SAVE_BYTES] would double the filtered data.
+pub const SAVE_ROWS: usize = 1 << 20;
+/// The largest number of values of a CSV file of [sensor_save]: 2^18 points of
+/// four values. Each value takes 8 bytes in DATA and up to 14 in the text.
+pub const SAVE_VALUES: usize = 1 << 20;
+
 /// The file of a save filter, written over INPUT. `kind` 0: PNG of the
 /// INPUT pixels with 1 to 4 channels (ChFilterSave), `flip` writes the last
 /// row first; 1: RGBA16 dump of INPUT as little-endian `u16`; 2: depth dump
 /// of INPUT as little-endian `f32`; 3: CSV of DATA in rows of `channels`
 /// single precision values (ChFilterSavePtCloud, ChFilterRadarSavePC).
-/// Returns the file size or -1.
+/// Returns the file size or -1, with INPUT unchanged. INPUT holds at most
+/// [SAVE_BYTES] in at most [SAVE_ROWS] rows and DATA at most [SAVE_VALUES], so
+/// that repeated calls stay below 96 MiB of Wasm memory.
 #[no_mangle]
 pub extern "C" fn sensor_save(
     kind: u32,
@@ -865,6 +952,15 @@ pub extern "C" fn sensor_save(
     flip: bool,
 ) -> i32 {
     use crate::sensor::save;
+    // Each kind checks the buffer that it reads.
+    let size = if kind == 3 {
+        DATA.with_borrow(Vec::len) <= SAVE_VALUES
+    } else {
+        INPUT.with_borrow(Vec::len) <= SAVE_BYTES && (kind != 0 || height <= SAVE_ROWS)
+    };
+    if !size {
+        return -1;
+    }
     let file = INPUT.with_borrow(|bytes| match kind {
         0 => save::png(bytes, width, height, channels, flip),
         1 => {

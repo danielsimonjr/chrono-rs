@@ -22,6 +22,33 @@ fn parse_input<T>(parse: impl FnOnce(&str) -> Option<T>) -> Option<T> {
     parse(std::str::from_utf8(&bytes).ok()?)
 }
 
+/// ChTire::EstimateInertia (see [crate::tire::estimate_inertia]): DATA
+/// receives Ixx, Iyy and Izz in kg m^2. Returns 3, or 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn tire_estimate_inertia(
+    width: f64,
+    aspect_ratio: f64,
+    rim_diameter: f64,
+    mass: f64,
+    thickness_factor: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(j) = crate::tire::estimate_inertia(
+        width,
+        aspect_ratio,
+        rim_diameter,
+        mass,
+        thickness_factor,
+        compiled_quirks,
+    ) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        *out = vec![j.x, j.y, j.z];
+        out.len()
+    })
+}
+
 /// Replace any earlier pending wheel, including on invalid input.
 #[no_mangle]
 pub extern "C" fn wheel_stage() -> bool {

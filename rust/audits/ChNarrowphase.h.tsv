@@ -1,0 +1,27 @@
+name	line	rust	js	evidence
+class ChApi ChNarrowphase	46	rust/src/collision/prims.rs prims_collision	collidePrimitives	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Primitive routine only, without the stored contact batch of the collision system.
+enum class Algorithm	49	missing	missing	missing — The two routines are separate functions.
+MPR	50	rust/src/collision/mpr.rs mpr_collision	collideConvex	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Eleven shape types in every ordered pair.
+PRIMS	51	rust/src/collision/prims.rs prims_collision	collidePrimitives	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — All 19 ordered primitive pairs.
+HYBRID	52	missing	missing	missing — Both routines exist; no dispatch combines them.
+ChNarrowphase()	55	missing	missing	missing — No narrowphase object.
+~ChNarrowphase()	56	missing	missing	missing — No narrowphase object.
+ClearContacts()	59	missing	missing	missing — No stored contact batch.
+Process()	64	missing	missing	missing — No broadphase pair list to process.
+MPRCollision(shapeA,shapeB,envelope,normal,pointA,pointB,depth)	72	rust/src/collision/mpr.rs mpr_collision	collideConvex	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Flag, normal, points and depth match exactly. The capsule axis on local X is opt-in through compiled_quirks.
+PRIMSCollision(shapeA,shapeB,separation,ct_norm,ct_pt1,ct_pt2,ct_depth,ct_eff_rad,nC)	94	rust/src/collision/prims.rs prims_collision	collidePrimitives	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Return flag, count and every contact field match exactly. Three defects are opt-in through compiled_quirks.
+SetDefaultEdgeRadius(radius)	106	rust/src/collision/prims.rs PrimsOptions::edge_radius	collidePrimitives edgeRadius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — Per call instead of a process-wide static. Rows use 0.05, 0.1 and 0.2.
+GetDefaultEdgeRadius()	109	rust/src/collision/prims.rs DEFAULT_EDGE_RADIUS	collidePrimitives edgeRadius default	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs — 0.1 m.
+max_neighbors	111	missing	missing	missing — No particle narrowphase.
+max_rigid_neighbors	112	missing	missing	missing — No particle narrowphase.
+PreprocessCount()	116	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+PreprocessLocalToParent()	122	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+ProcessParticles()	125	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+ProcessRigids()	128	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+ProcessRigidRigid()	129	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+ProcessRigidParticle()	130	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+DispatchMPR()	132	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+DispatchPRIMS()	133	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+DispatchHybridMPR()	134	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+Dispatch_Init(index,icoll,ID_A,ID_B,shapeA,shapeB)	135	missing	missing	missing — Internal pass of the multicore collision system, not ported.
+Dispatch_Finalize(icoll,ID_A,ID_B,nC)	136	missing	missing	missing — Internal pass of the multicore collision system, not ported.

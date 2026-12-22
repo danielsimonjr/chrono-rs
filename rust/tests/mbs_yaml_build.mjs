@@ -12,9 +12,10 @@ const VELOCITY_GAPS = { cylindrical_joint: 5e-11, synthetic: 3e-9 };
 // The table also holds the framed model (index 6), which the reference places with a
 // model frame: parseMbsYaml builds at the identity frame, so only the native test replays it.
 const wrappers = ["slider_crank_reduced", "cylindrical_joint", "bushing", "inverted_pendulum_load",
-    "inverted_pendulum_motor", "synthetic"];
+    "inverted_pendulum_motor", "synthetic", null, "point_joints"];
 const rows = (await read("mbs-yaml-build.csv")).trim().split("\n").map(line => line.split(","));
 for (const [index, name] of wrappers.entries()) {
+    if (name === null) continue;
     const scene = await read(`mbs-build-${name}.yaml`);
     const catalog = {};
     for (const line of scene.split("\n")) {

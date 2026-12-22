@@ -4,6 +4,7 @@
 //! and rigid MAPPED_ITEM instances. Unsupported topology or placement rejects
 //! the import. Mass properties are independent of optional tessellation.
 use crate::math::{Frame, Quat, Vec3};
+use crate::surface::TriangleMesh;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod lookup;
@@ -11,6 +12,8 @@ pub use lookup::{dump, find_named, local_frame, root, wildcard_match, MAX_PATTER
 pub use reader::MAX_TEXT;
 mod flux;
 mod geometry;
+mod mesh;
+pub use mesh::{Triangulate, MAX_TRIANGLES};
 mod moments;
 use moments::{Solid, Sym};
 mod reader;
@@ -297,46 +300,120 @@ pub fn parse_tree(text: &str) -> Option<Vec<Shape>> {
     parse_document(&reader::read(text)?, false)
 }
 
-/// Tessellate one leaf instance selected by its index in [parse]. Output
-/// uses local metres. Apply the shape frame to place it in world space.
-/// Set segments per full circle in `8..=256`. Uses signed planar loops,
-/// chords and ruled strips. Limits are 65,536 vertices and triangles each,
-/// with a shared planar work budget. Unsupported trims, non-closed topology
-/// and budget exhaustion return None. Closedness does not rule out global
-/// self-intersection or guarantee clearance at a chosen chord resolution.
-pub fn tessellate(
-    text: &str,
-    index: usize,
-    segments: usize,
-) -> Option<crate::surface::TriangleMesh> {
-    if !(8..=256).contains(&segments) {
+/// Tessellate the shape at `index` in [parse_tree] order, with its
+/// components when it is an assembly, as ChCascadeMeshTools::
+/// FillTriangleMeshFromCascade with the settings of ChCascadeTriangulate.
+/// Vertices are in metres in the frame of the shape: apply
+/// [Shape::frame] to place it. Unlike Chrono, which appends the
+/// triangulation of every face with its own vertices, faces share the
+/// vertices of their common edges, so the mesh of a solid is closed: each
+/// edge is used by two triangles in opposite directions. A cavity of a
+/// BREP_WITH_VOIDS faces inward. The surface lies within the deflection of
+/// each triangle at seven probes (edge midpoints, centroid, and halfway
+/// between each corner and the opposite edge midpoint), and the boundary
+/// samples lie on their curves within VERTEX_OFFSET, the vertex offset
+/// that the reader tolerates. Returns None on malformed or unsupported
+/// input, and when the mesh would exceed [MAX_TRIANGLES] vertices or
+/// triangles or the work bound.
+pub fn tessellate(text: &str, index: usize, settings: &Triangulate) -> Option<TriangleMesh> {
+    let doc = reader::read(text)?;
+    let rep = parse_document(&doc, false)?.get(index)?.representation;
+    let mut shells = vec![];
+    collect_shells(&doc, rep, Frame::IDENTITY, 0, &mut shells)?;
+    let mut deflection = settings.deflection;
+    if settings.relative {
+        let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
+        let mut budget = 1_000_000usize;
+        for &(shell, frame, scale, _) in &shells {
+            for face in doc.shell(shell, &mut budget)? {
+                for o in face.rings.iter().flatten() {
+                    let p = frame.transform_point(doc.vertex(o.start)? * scale);
+                    lo = lo.min(p);
+                    hi = hi.max(p);
+                }
+            }
+        }
+        let d = hi - lo;
+        let size = d.x.max(d.y).max(d.z);
+        if !(size.is_finite() && size > 0.) {
+            return None;
+        }
+        deflection *= size;
+    }
+    // A shell that several solids or instances use is meshed once.
+    let mut cache: BTreeMap<(u32, bool), mesh::Local> = BTreeMap::new();
+    let (mut vertices, mut faces) = (Vec::new(), Vec::new());
+    let mut budget = 1_000_000usize;
+    for (shell, frame, scale, cavity) in shells {
+        if let std::collections::btree_map::Entry::Vacant(e) = cache.entry((shell, cavity)) {
+            let mut m = mesh::Mesher::new(
+                &doc,
+                deflection / scale,
+                settings.angular,
+                solid::VERTEX / scale,
+            );
+            m.shell(&doc.shell(shell, &mut budget)?, cavity)?;
+            e.insert((m.vertices, m.faces));
+        }
+        let (v, f) = cache.get(&(shell, cavity))?;
+        if vertices.len() + v.len() > MAX_TRIANGLES || faces.len() + f.len() > MAX_TRIANGLES {
+            return None;
+        }
+        let offset = vertices.len();
+        vertices.extend(v.iter().map(|&p| frame.transform_point(p * scale)));
+        faces.extend(f.iter().map(|t| t.map(|i| i + offset)));
+    }
+    TriangleMesh::new(vertices, faces).ok()
+}
+
+// Closed shells of a representation and its mapped components, with the
+// frame of each in the frame of the first, its length scale and whether
+// it is a cavity.
+fn collect_shells(
+    doc: &Document<'_>,
+    rep: u32,
+    frame: Frame,
+    depth: usize,
+    out: &mut Vec<(u32, Frame, f64, bool)>,
+) -> Option<()> {
+    if depth > 32 || out.len() > 4096 {
         return None;
     }
-    let doc = reader::read(text)?;
-    let rep = parse_document(&doc, true)?.get(index)?.representation;
     let [_, Value::List(items), context] = doc.call(rep)?.args.as_slice() else {
         return None;
     };
-    let mut mesh = solid::Builder::new(segments);
-    let mut budget = 100_000usize;
+    let scale = doc.scale(context.id()?)?;
     for item in items {
         let entity = doc.call(item.id()?)?;
         match (entity.name, entity.args.as_slice()) {
-            ("MANIFOLD_SOLID_BREP", [_, shell]) => {
-                doc.solid(
-                    shell.id()?,
-                    &mut budget,
-                    &mut flux::BUDGET.clone(),
-                    false,
-                    doc.scale(context.id()?)?,
-                    Some(&mut mesh),
-                )?;
+            ("MANIFOLD_SOLID_BREP", [_, shell]) => out.push((shell.id()?, frame, scale, false)),
+            ("BREP_WITH_VOIDS", [_, shell, Value::List(voids)]) => {
+                if voids.is_empty() || voids.len() > 64 {
+                    return None;
+                }
+                out.push((shell.id()?, frame, scale, false));
+                for v in voids {
+                    let [Value::Text(_), Value::Token("*"), inner, _] =
+                        doc.entity(v.id()?, "ORIENTED_CLOSED_SHELL")?
+                    else {
+                        return None;
+                    };
+                    out.push((inner.id()?, frame, scale, true));
+                }
+            }
+            ("MAPPED_ITEM", [Value::Text(_), map, target]) => {
+                let [origin, source] = doc.entity(map.id()?, "REPRESENTATION_MAP")? else {
+                    return None;
+                };
+                let mut local = doc.frame(target)? * doc.frame(origin)?.inverse();
+                local.position *= scale;
+                collect_shells(doc, source.id()?, frame * local, depth + 1, out)?;
             }
             ("AXIS2_PLACEMENT_3D", _) => {}
             _ => return None,
         }
     }
-    mesh.finish(doc.scale(context.id()?)?)
+    Some(())
 }
 
 fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
@@ -345,6 +422,17 @@ fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
     let mut geometry = BTreeSet::new();
     let mut budget = 1_000_000usize;
     let mut work = flux::BUDGET;
+    // A shell used by several solids is measured once, and charged once.
+    let mut cache: BTreeMap<(u32, bool, u64), Solid> = BTreeMap::new();
+    let mut measured = |shell: u32, cavity: bool, scale: f64| {
+        let key = (shell, cavity, scale.to_bits());
+        if let Some(solid) = cache.get(&key) {
+            return Some(*solid);
+        }
+        let solid = doc.solid(shell, &mut budget, &mut work, cavity, scale)?;
+        cache.insert(key, solid);
+        Some(solid)
+    };
     for calls in doc.0.values() {
         if calls.iter().any(|c| {
             matches!(
@@ -418,26 +506,12 @@ fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
                 }
                 ("MANIFOLD_SOLID_BREP", [Value::Text(_), shell]) => {
                     if measure {
-                        local.add(doc.solid(
-                            shell.id()?,
-                            &mut budget,
-                            &mut work,
-                            false,
-                            scale,
-                            None,
-                        )?)
+                        local.add(measured(shell.id()?, false, scale)?)
                     }
                 }
                 ("BREP_WITH_VOIDS", [Value::Text(_), shell, Value::List(voids)]) => {
                     if measure {
-                        local.add(doc.solid(
-                            shell.id()?,
-                            &mut budget,
-                            &mut work,
-                            false,
-                            scale,
-                            None,
-                        )?);
+                        local.add(measured(shell.id()?, false, scale)?);
                         if voids.is_empty() || voids.len() > 64 {
                             return None;
                         }
@@ -449,10 +523,7 @@ fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
                                 return None;
                             };
                             sense.flag()?;
-                            local.add(
-                                doc.solid(inner.id()?, &mut budget, &mut work, true, scale, None)?
-                                    .negated(),
-                            );
+                            local.add(measured(inner.id()?, true, scale)?.negated());
                         }
                     }
                 }

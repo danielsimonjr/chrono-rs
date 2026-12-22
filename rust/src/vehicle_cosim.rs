@@ -22,9 +22,12 @@ pub mod geometry;
 pub mod message;
 pub mod nodes;
 pub mod replay;
+pub mod rig;
+pub mod rigid_terrain;
 pub mod rigid_tire;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
+pub mod scm_terrain;
 
 pub use dbp::{
     imposed_speeds, rig_slip, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
@@ -36,7 +39,10 @@ pub use nodes::{
     straight_path, substeps, BypassTire, OtherNode, Terrain, TerrainNode, TerrainSetup, Tire,
     TireNode, TrackedMbs, TrackedMbsNode, WheeledMbs, WheeledMbsNode,
 };
+pub use rig::{RigBody, TestRig};
+pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
+pub use scm_terrain::ScmTerrain;
 
 use crate::math::{Quat, Vec3};
 use std::collections::VecDeque;
@@ -682,7 +688,9 @@ mod tests {
             }
             c
         }
-        fn advance(&mut self, _: f64) {}
+        fn advance(&mut self, _: f64) -> Result<(), CosimError> {
+            Ok(())
+        }
     }
 
     // Contact at every call: one unit force on the body, one on vertex 0.
@@ -711,7 +719,9 @@ mod tests {
                 vforce: vec![Vec3::Z],
             }
         }
-        fn advance(&mut self, _: f64) {}
+        fn advance(&mut self, _: f64) -> Result<(), CosimError> {
+            Ok(())
+        }
     }
 
     // One spindle falling at 1 m/s from z = 0.01.
@@ -753,8 +763,9 @@ mod tests {
         fn chassis_position(&self) -> Vec3 {
             Vec3::new(1., 0., self.z)
         }
-        fn advance(&mut self, h: f64) {
+        fn advance(&mut self, h: f64) -> Result<(), CosimError> {
             self.z -= h;
+            Ok(())
         }
     }
 

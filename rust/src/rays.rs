@@ -24,4 +24,5 @@ pub use mesh::Mesh;
 pub use random::Random;
 pub(crate) use scene::{blend, key_interval, valid_rotation, Inverse};
 pub use scene::{Geometry, Hit, Object, Ray, Scene, Shot, Surface};
+pub use sensors::TRACE_FACTOR;
 pub use texture::Texture;

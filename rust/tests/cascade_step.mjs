@@ -83,7 +83,7 @@ const rays = (await readFile(new URL("cascade-tessellation.csv", import.meta.url
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rays.length, 11);
 for (const index of [1, 2]) {
-    const m = await tessellateStep(wasm, text, index, 128);
+    const m = await tessellateStep(wasm, text, index, { deflection: 1e-5 });
     assert.ok(m.closed && m.signedVolume > 0);
     assert.ok(m.normals.every(Number.isFinite));
     for (const [id, x, z, count, entry, exit, vol, area, fineVol, fineArea] of rays) {
@@ -100,6 +100,8 @@ for (const index of [1, 2]) {
         }
     }
 }
-for (const [index, n] of [[0,64], [3,64], [0.5,64], [1,7], [1,257], [1,NaN]]) {
-    await assert.rejects(tessellateStep(wasm, text, index, n), RangeError);
+assert.ok((await tessellateStep(wasm, text, 0)).closed);
+for (const [index, settings] of [[3, {}], [0.5, {}], [1, { deflection: 0 }], [1, { deflection: 2e3 }],
+    [1, { deflection: NaN }], [1, { angular: 0.001 }], [1, { angular: 4 }], [1, { relative: 1 }]]) {
+    await assert.rejects(tessellateStep(wasm, text, index, settings), RangeError);
 }

@@ -14,6 +14,7 @@ use crate::{
     fea::polar::{polar_decomposition, Options},
     linear::LinearError,
     math::Vec3,
+    mbd_matrix::Matrix,
     quadratic,
 };
 
@@ -220,22 +221,6 @@ impl Corotational {
         Ok(polar.q.map(|row| row.map(|x| sign * x)))
     }
 
-    fn local(a: &[[f64; 3]; 3], v: Vec3) -> Vec3 {
-        Vec3::new(
-            a[0][0] * v.x + a[1][0] * v.y + a[2][0] * v.z,
-            a[0][1] * v.x + a[1][1] * v.y + a[2][1] * v.z,
-            a[0][2] * v.x + a[1][2] * v.y + a[2][2] * v.z,
-        )
-    }
-
-    fn global(a: &[[f64; 3]; 3], v: Vec3) -> Vec3 {
-        Vec3::new(
-            a[0][0] * v.x + a[0][1] * v.y + a[0][2] * v.z,
-            a[1][0] * v.x + a[1][1] * v.y + a[1][2] * v.z,
-            a[2][0] * v.x + a[2][1] * v.y + a[2][2] * v.z,
-        )
-    }
-
     fn times_stiffness(&self, d: &[f64; 30]) -> [f64; 30] {
         std::array::from_fn(|i| (0..30).map(|j| self.stiffness[i * 30 + j] * d[j]).sum())
     }
@@ -246,7 +231,7 @@ impl Corotational {
         reference: &[Vec3; 10],
     ) -> [f64; 30] {
         std::array::from_fn(|i| {
-            let u = Self::local(a, positions[i / 3]) - reference[i / 3];
+            let u = Matrix(*a).transpose() * positions[i / 3] - reference[i / 3];
             [u.x, u.y, u.z][i % 3]
         })
     }
@@ -264,7 +249,7 @@ impl Corotational {
         let a = self.rotation(positions)?;
         let u = Self::displacement(&a, positions, &self.reference);
         let v: [f64; 30] = std::array::from_fn(|i| {
-            let w = Self::local(&a, velocities[i / 3]);
+            let w = Matrix(a).transpose() * velocities[i / 3];
             [w.x, w.y, w.z][i % 3]
         });
         let ku = self.times_stiffness(&u);
@@ -275,10 +260,7 @@ impl Corotational {
         });
         let mut out = [0.; 30];
         for n in 0..10 {
-            let f = Self::global(
-                &a,
-                Vec3::new(local[3 * n], local[3 * n + 1], local[3 * n + 2]),
-            );
+            let f = Matrix(a) * Vec3::new(local[3 * n], local[3 * n + 1], local[3 * n + 2]);
             out[3 * n..3 * n + 3].copy_from_slice(&[f.x, f.y, f.z]);
         }
         out.iter()

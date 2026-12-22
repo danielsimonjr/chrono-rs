@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapePath2D	35	missing	missing	missing — No 2D path collision shape. rust/src/line_path.rs LinePath is geometry only.
+ChCollisionShapePath2D()	37	missing	missing	missing — No 2D path collision shape.
+ChCollisionShapePath2D(material, path, sweep_radius)	38	missing	missing	missing — No 2D path collision shape.
+~ChCollisionShapePath2D()	39	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	42	missing	missing	missing — No 2D path collision shape.
+GetSweepRadius	45	missing	missing	missing — No 2D path collision shape.
+ArchiveOut	48	missing	missing	missing — No collision shape archive output.
+ArchiveIn	51	missing	missing	missing — No collision shape archive input.

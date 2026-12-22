@@ -1,0 +1,42 @@
+# A rod whose end slides on a line of the ground (POINT_LINE: line along the model X
+# axis, the joint frame of ChParserMbsYAML has no rotation) and a plate whose corner
+# slides on a plane of the rod (POINT_PLANE: plane normal along Z), with offset mass
+# centers and initial velocities.
+chrono-version: 11.0
+model:
+  name: Point_joints
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: rod
+      location: [0.1, 0.2, 0.4]
+      orientation: [15, -10, 25]
+      initial_linear_velocity: [0.4, 0, 0]
+      initial_angular_velocity: [0.5, -0.3, 0.8]
+      mass: 1.2
+      com:
+        location: [0.15, 0, -0.1]
+      inertia:
+        moments: [0.02, 0.05, 0.04]
+    - name: plate
+      location: [0.5, 0.3, 0.6]
+      orientation: [0, 20, 0]
+      initial_angular_velocity: [0, 0, 1.5]
+      mass: 0.8
+      com:
+        location: [0.1, 0.05, 0]
+      inertia:
+        moments: [0.01, 0.02, 0.03]
+  joints:
+    - name: rod_line
+      type: POINT_LINE
+      body1: rod
+      body2: ground
+      location: [0.1, 0.2, 0.4]
+    - name: plate_plane
+      type: POINT_PLANE
+      body1: plate
+      body2: rod
+      location: [0.5, 0.3, 0.6]

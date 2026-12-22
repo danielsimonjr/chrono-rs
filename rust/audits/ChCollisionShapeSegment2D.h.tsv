@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionShapeSegment2D	28	missing	missing	missing — No 2D segment collision shape. rust/src/line_path.rs Piece::Segment is geometry only.
+ChCollisionShapeSegment2D()	30	missing	missing	missing — No 2D segment collision shape.
+ChCollisionShapeSegment2D(material, segment, sweep_radius)	31	missing	missing	missing — No 2D segment collision shape.
+~ChCollisionShapeSegment2D()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	35	missing	missing	missing — No 2D segment collision shape.
+GetSweepRadius	38	missing	missing	missing — No 2D segment collision shape.
+ArchiveOut	41	missing	missing	missing — No collision shape archive output.
+ArchiveIn	44	missing	missing	missing — No collision shape archive input.

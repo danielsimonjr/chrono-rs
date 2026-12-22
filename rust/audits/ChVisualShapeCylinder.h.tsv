@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+class ChApi ChVisualShapeCylinder	27	rust/src/render/model.rs Shape::Cylinder	createRenderScene.shape cylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Unit buffer scaled by radius and height. Also rust/src/exchange_povray.rs Geometry::Cylinder.
+ChVisualShapeCylinder()	29	missing	missing	missing — No empty cylinder.
+ChVisualShapeCylinder(double radius, double height)	30	rust/src/render/model.rs Shape::Cylinder	createRenderScene.shape cylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius and height along Z.
+ChVisualShapeCylinder(const ChCylinder& cyl)	31	missing	missing	missing — No geometry object argument.
+~ChVisualShapeCylinder()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+GetGeometry	36	missing	missing	missing — No geometry object.
+GetRadius	39	rust/src/render/model.rs Shape::Cylinder	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field radius.
+GetHeight	42	rust/src/render/model.rs Shape::Cylinder	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field height.
+GetBoundingBox	45	missing	missing	missing — No shape bounds getter.
+ArchiveOut	48	missing	missing	missing — Visual asset serialization.
+ArchiveIn	51	missing	missing	missing — Visual asset deserialization.

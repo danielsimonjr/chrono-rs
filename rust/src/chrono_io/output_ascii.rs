@@ -4,13 +4,15 @@
 //! quaternions as `e0  e1  e2  e3`, as `ChVector3` and `ChQuaternion` print them.
 //! The text matches the C++ file byte for byte, including the missing space after
 //! `Joint` in `SERIES` mode (ChOutputASCII.cpp, `m_stream << "Joint" << buf.name`).
-use super::output::{Channel, Components, OutputError, OutputMode, Series};
+use super::output::{check_size, Channel, Components, OutputError, OutputMode, Series};
 use crate::cxx_text::stream;
 use crate::math::{Quat, Vec3};
 use std::fmt::Write;
 
-/// Largest text the database holds, in bytes.
-pub const MAX_BYTES: usize = 256 * 1024 * 1024;
+/// Largest `FRAMES` text the database holds, in bytes. A write that would pass it is
+/// refused with [OutputError::Size]. The `SERIES` text is bounded by
+/// [super::output::MAX_SERIES_VALUES] numbers of at most 14 bytes each.
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 fn v3(v: Vec3) -> String {
     format!("{}  {}  {}", stream(v.x), stream(v.y), stream(v.z))
@@ -55,6 +57,7 @@ impl OutputAscii {
         sets: &[&Components],
         channels: &[Channel],
     ) -> Result<(), OutputError> {
+        check_size(sets, channels)?;
         if self.mode == OutputMode::Series {
             return self.series.record(time, sets, channels);
         }

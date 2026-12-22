@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+HMMWV_RackPinion(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — The description holds the values of the constructed class.
+~HMMWV_RackPinion()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Automatic cleanup.
+GetSteeringLinkMass()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+GetSteeringLinkInertia()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+GetSteeringLinkCOM()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+GetSteeringLinkRadius()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+GetSteeringLinkLength()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+GetPinionRadius()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
+GetMaxAngle()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.

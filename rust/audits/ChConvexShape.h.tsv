@@ -1,0 +1,72 @@
+name	line	rust	js	evidence
+class ConvexBase	29	rust/src/collision/prims.rs ConvexBody	collideConvex	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Shape enum plus global pose instead of a virtual interface.
+ConvexBase()	31	missing	missing	missing — No empty shape. ConvexShape::Other has no geometry.
+~ConvexBase()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
+Type()	33	rust/src/collision/prims.rs ConvexShape	collideConvex type	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — The variant is the type.
+A()	34	rust/src/collision/prims.rs ConvexBody.position	collideConvex position	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global position.
+R()	35	rust/src/collision/prims.rs ConvexBody.rotation	collideConvex rotation	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global rotation, w x y z in JS.
+Size()	36	rust/src/collision/prims.rs ConvexShape::ConvexHull	collideConvex points	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Length of the point vector.
+Convex()	37	rust/src/collision/prims.rs ConvexShape::ConvexHull	collideConvex points	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Local hull points.
+Triangles()	38	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives vertices	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global vertices.
+Radius()	39	rust/src/collision/prims.rs ConvexShape::Sphere	collidePrimitives radius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field radius.
+Box()	40	rust/src/collision/prims.rs ConvexShape::Box	collidePrimitives half	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Half-dimensions.
+Rbox()	41	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives half sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Half-dimensions and sweep radius.
+Capsule()	42	rust/src/collision/prims.rs ConvexShape::Capsule	collidePrimitives radius halfLength	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Radius and half-length.
+TetIndex()	43	missing	missing	missing — The tetrahedron holds its four nodes, not indices.
+TetNodes()	44	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex nodes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Four global nodes.
+class ConvexShape	48	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+ConvexShape()	50	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+ConvexShape(int i, shape_container* d)	51	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+~ConvexShape()	52	missing	missing	missing — Managed by Rust and JS lifetimes.
+Type()	53	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+A()	54	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+R()	55	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+Size()	56	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+Convex()	57	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+Triangles()	58	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+Radius()	59	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+Box()	60	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+Rbox()	61	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+Capsule()	62	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+index	63	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+data	64	missing	missing	missing — No multicore shape container. rust/src/collision/prims.rs ConvexBody owns its data.
+class ConvexShapeSphere	70	rust/src/collision/prims.rs ConvexShape::Sphere	collidePrimitives type sphere	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — With a ConvexBody pose.
+ConvexShapeSphere(p, r)	72	rust/src/collision/prims.rs ConvexBody	collidePrimitives type sphere	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Sphere variant at a position.
+~ConvexShapeSphere()	73	missing	missing	missing — Managed by Rust and JS lifetimes.
+Type()	74	rust/src/collision/prims.rs ConvexShape::Sphere	collidePrimitives type sphere	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 0.
+A()	75	rust/src/collision/prims.rs ConvexBody.position	collidePrimitives position	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global position.
+Radius()	76	rust/src/collision/prims.rs ConvexShape::Sphere	collidePrimitives radius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field radius.
+position	77	rust/src/collision/prims.rs ConvexBody.position	collidePrimitives position	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global position.
+radius	78	rust/src/collision/prims.rs ConvexShape::Sphere	collidePrimitives radius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field radius.
+class ConvexShapeCustom	82	rust/src/collision/prims.rs ConvexBody	collideConvex	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Typed shape with dimensions and a pose.
+ConvexShapeCustom()	84	missing	missing	missing — No empty shape.
+ConvexShapeCustom(t, p, rot, d, r)	85	rust/src/collision/prims.rs ConvexBody	collideConvex	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Struct literal. Dimensions are named per variant.
+~ConvexShapeCustom()	87	missing	missing	missing — Managed by Rust and JS lifetimes.
+Type()	88	rust/src/collision/prims.rs ConvexShape	collideConvex type	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — The variant is the type.
+A()	89	rust/src/collision/prims.rs ConvexBody.position	collideConvex position	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global position.
+R()	90	rust/src/collision/prims.rs ConvexBody.rotation	collideConvex rotation	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global rotation.
+Radius()	91	rust/src/collision/prims.rs ConvexShape::Sphere	collidePrimitives radius	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — First dimension as a named field.
+Box()	92	rust/src/collision/prims.rs ConvexShape::Box	collidePrimitives half	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Dimensions as a named field.
+Rbox()	93	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives half sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Dimensions and sweep radius.
+Capsule()	94	rust/src/collision/prims.rs ConvexShape::Capsule	collidePrimitives radius halfLength	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — First two dimensions.
+type	95	rust/src/collision/prims.rs ConvexShape	collideConvex type	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — The variant is the type.
+position	96	rust/src/collision/prims.rs ConvexBody.position	collideConvex position	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Public field.
+rotation	97	rust/src/collision/prims.rs ConvexBody.rotation	collideConvex rotation	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Public field.
+dimensions	98	rust/src/collision/prims.rs ConvexShape	collideConvex	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Named fields per variant.
+radius	99	rust/src/collision/prims.rs ConvexShape::RoundedBox + ConvexShape::RoundedCylinder	collidePrimitives sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field sweep of the rounded variants.
+class ConvexShapeTetrahedron	103	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex type tetrahedron	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — MPR only.
+ConvexShapeTetrahedron(i, n)	105	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex nodes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Four nodes copied, not indexed.
+~ConvexShapeTetrahedron()	106	missing	missing	missing — Managed by Rust and JS lifetimes.
+Type()	107	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex type tetrahedron	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 15.
+A()	108	rust/src/collision/prims.rs ConvexShape::Tetrahedron	missing	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — The pose is ignored, as the zero position does in C++.
+TetIndex()	109	missing	missing	missing — The tetrahedron holds its four nodes, not indices.
+TetNodes()	110	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex nodes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Four global nodes.
+indices	111	missing	missing	missing — The tetrahedron holds its four nodes, not indices.
+nodes	112	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex nodes	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Copied nodes, not a pointer.
+class ConvexShapeTriangle	116	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives type triangle	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global vertices.
+ConvexShapeTriangle(t1, t2, t3)	118	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives vertices	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Three global vertices.
+~ConvexShapeTriangle()	123	missing	missing	missing — Managed by Rust and JS lifetimes.
+Type()	124	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives type triangle	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 12.
+A()	125	rust/src/collision/prims.rs ConvexShape::Triangle	missing	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — The pose is ignored, as the zero position does in C++.
+Triangles()	126	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives vertices	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Global vertices.
+tri	127	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives vertices	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Array of three vertices.
