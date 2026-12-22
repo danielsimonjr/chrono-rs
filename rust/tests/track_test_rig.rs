@@ -183,3 +183,17 @@ fn rejections_leave_the_rig_unchanged() {
     rig.set_initial_ride_height(-1.).unwrap();
     assert_eq!(rig.displacement_offset(), 0.);
 }
+
+/// `Initialize` moves the posts only for a positive ride height: a zero or negative
+/// height leaves the offset at zero, a positive one brings post 0 to minus the height.
+#[test]
+fn only_a_positive_ride_height_moves_the_posts() {
+    let mut rig = rig(2, false);
+    for height in [0., -0.3] {
+        rig.set_initial_ride_height(height).unwrap();
+        assert_eq!(rig.displacement_offset(), 0.);
+    }
+    rig.set_initial_ride_height(0.6).unwrap();
+    assert_eq!(rig.displacement_offset(), -0.6 - rig.posts()[0].z);
+    assert!(rig.set_initial_ride_height(f64::NAN).is_none());
+}
