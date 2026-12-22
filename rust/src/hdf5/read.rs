@@ -8,8 +8,10 @@ use super::inflate::inflate;
 use super::{Error, Result};
 use std::collections::HashSet;
 
-/// Largest decoded dataset or attribute, in bytes (1 GiB).
-pub const MAX_DATA: usize = 1 << 30;
+/// Largest decoded dataset, in bytes, and largest element count times 8, so that its
+/// conversion to `f64` is bounded too (16 MiB). One read of a hostile file then stays
+/// well below the 96 MiB that a WebAssembly call may use.
+pub const MAX_DATA: usize = 1 << 24;
 /// Largest ratio of DEFLATE output to input (RFC 1951 length codes: 258 bytes per 2 bits).
 const DEFLATE_RATIO: usize = 1032;
 const MAX_DEPTH: usize = 32;
@@ -1085,10 +1087,14 @@ impl<'a> File<'a> {
     /// Decode all elements of a dataset.
     pub fn read(&self, dataset: &Dataset) -> Result<Value> {
         let size = dataset.datatype.size(self.offset_size);
-        let total = element_count(&dataset.shape)?
+        let count = element_count(&dataset.shape)?;
+        let total = count
             .checked_mul(size)
             .ok_or(Error::Limit("dataset size"))?;
-        if total > MAX_DATA || total > self.bytes.len().saturating_mul(DEFLATE_RATIO) {
+        if total > MAX_DATA
+            || count > MAX_DATA / 8
+            || total > self.bytes.len().saturating_mul(DEFLATE_RATIO)
+        {
             return Err(Error::Limit("dataset size"));
         }
         let bytes = match &dataset.layout {

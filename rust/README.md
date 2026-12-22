@@ -1062,7 +1062,8 @@ attributes. Anything else, such as dense link storage (groups of more than 8
 links written with `libver` v108 or later), soft links or szip, is refused with
 `hdf5::Error::Unsupported` naming the structure. The bytes are untrusted: every
 offset and count is checked against the file length, decoded data is limited to
-1 GiB, and loops in headers and B-trees are refused.
+16 MiB per data set (and to 2 Mi elements, so that the `f64` copy is
+bounded too), and loops in headers and B-trees are refused.
 
 `chrono_io::utils_hdf5` holds ChUtilsHDF5's `ReadDouble`, `ReadVector` and
 `ReadMatrix`. The C++ sizes its buffers from a two-element `dims` array, so a

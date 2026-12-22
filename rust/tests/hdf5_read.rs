@@ -199,3 +199,69 @@ fn truncated_and_mutated_files_are_refused_without_panic() {
     let z = inflate::deflate(&[7; 100]);
     assert_eq!(inflate::inflate(&z, 100).unwrap(), [7; 100]);
 }
+
+/// Replace the only occurrence of `from` in `bytes`.
+fn patch(bytes: &mut [u8], from: &[u8], to: &[u8]) {
+    let at: Vec<usize> = (0..=bytes.len() - from.len())
+        .filter(|&i| bytes[i..i + from.len()] == *from)
+        .collect();
+    assert_eq!(at.len(), 1, "pattern occurs {} times", at.len());
+    bytes[at[0]..at[0] + to.len()].copy_from_slice(to);
+}
+
+const F64_TYPE: [u8; 20] = [
+    0x11, 0x20, 0x3f, 0, 8, 0, 0, 0, 0, 0, 64, 0, 52, 11, 0, 52, 0xff, 3, 0, 0,
+];
+const VLEN_STRING_TYPE: [u8; 20] = [
+    0x19, 1, 0, 0, 16, 0, 0, 0, 0x10, 0, 0, 0, 1, 0, 0, 0, 0, 0, 8, 0,
+];
+
+/// A writer file whose data set `d` holds `count` variable-length string references,
+/// each to object `index` of the first global heap collection (address 96), with
+/// `strings` strings of `length` bytes in that collection.
+fn string_references(count: usize, strings: usize, length: usize, index: u32) -> Vec<u8> {
+    let mut w = chrono_rs::hdf5::write::Writer::new();
+    for k in 0..strings {
+        w.attribute_str("/", &format!("s{k}"), &"x".repeat(length))
+            .unwrap();
+    }
+    let mut reference = (length as u32).to_le_bytes().to_vec();
+    reference.extend(96u64.to_le_bytes());
+    reference.extend(index.to_le_bytes());
+    let values: Vec<f64> = (0..2 * count)
+        .map(|i| f64::from_le_bytes(reference[8 * (i % 2)..8 * (i % 2) + 8].try_into().unwrap()))
+        .collect();
+    w.create_f64("d", &[2 * count as u64], &values).unwrap();
+    let mut bytes = w.finish();
+    patch(&mut bytes, &F64_TYPE, &VLEN_STRING_TYPE);
+    let mut space = vec![1, 1, 0, 0, 0, 0, 0, 0];
+    space.extend((2 * count as u64).to_le_bytes());
+    let mut shape = space[..8].to_vec();
+    shape.extend((count as u64).to_le_bytes());
+    patch(&mut bytes, &space, &shape);
+    bytes
+}
+
+#[test]
+fn unallocated_data_sets_stay_within_the_data_limit() {
+    // A 33 KiB file declares 20 MiB of doubles without storage (fill value): one
+    // call would allocate them, and 8 bytes per element again for `to_f64`.
+    let mut w = chrono_rs::hdf5::write::Writer::new();
+    w.attribute_str("/", "padding", &"p".repeat(1 << 15))
+        .unwrap();
+    w.create_f64("d", &[0], &[]).unwrap();
+    let mut bytes = w.finish();
+    let n = 20u64 << 17;
+    patch(
+        &mut bytes,
+        &[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        &[&[1, 1, 0, 0, 0, 0, 0, 0][..], &n.to_le_bytes()].concat(),
+    );
+    let f = File::parse(&bytes).unwrap();
+    let set = f.dataset("d").unwrap();
+    assert_eq!(set.shape, [n]);
+    assert!(matches!(f.read(&set), Err(Error::Limit(_))));
+    patch(&mut bytes, &n.to_le_bytes(), &(1u64 << 20).to_le_bytes());
+    let f = File::parse(&bytes).unwrap();
+    assert_eq!(f.read_f64("d").unwrap(), vec![0.; 1 << 20]);
+}
