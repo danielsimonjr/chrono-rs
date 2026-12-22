@@ -58,6 +58,7 @@ test evidence can still have an implementation.
 | [ChElementBeamIGA.h](ChElementBeamIGA.h.tsv) | 50 | 10 | 11 | 10 |
 | [ChElementBeamTaperedTimoshenko.h](ChElementBeamTaperedTimoshenko.h.tsv) | 12 | 0 | 0 | 0 |
 | [ChElementBeamTaperedTimoshenkoFPM.h](ChElementBeamTaperedTimoshenkoFPM.h.tsv) | 19 | 4 | 5 | 4 |
+| [ChElementHexaANCF_3813.h](ChElementHexaANCF_3813.h.tsv) | 63 | 16 | 16 | 16 |
 | [ChElementHexaANCF_3843.h](ChElementHexaANCF_3843.h.tsv) | 90 | 15 | 15 | 15 |
 | [ChElementHexaCorot_20.h](ChElementHexaCorot_20.h.tsv) | 43 | 6 | 7 | 6 |
 | [ChElementHexaCorot_8.h](ChElementHexaCorot_8.h.tsv) | 43 | 6 | 7 | 6 |
@@ -292,7 +293,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7215 | 1726 | 1937 | 1729 |
+| **All reviewed declarations** | 7278 | 1742 | 1953 | 1745 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

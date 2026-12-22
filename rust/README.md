@@ -5539,6 +5539,22 @@ const { generalizedForce, jacobian } = e.load(coordinates, [0.2, 0.1, 0], [0, 0,
 const mesh = brick.mesh([0, 0, -9.81]);                                                  // nodes with 12 coordinates
 ```
 
+`createAncfHexa3813` wraps `ChElementHexaANCF_3813`: the same eight-node brick with three position coordinates per
+node (24 coordinates), trilinear shape functions and the isotropic material `ChContinuumElastic`. Nine enhanced-assumed-strain
+parameters belong to the element and carry from one force evaluation to the next, as `m_stock_alpha_EAS` does (`setEas`
+writes them, `state` reports them). The stress law is linear elastic or Mooney-Rivlin (`law: { type: "mooneyRivlin", c1, c2 }`);
+the Mooney-Rivlin tangent is a forward difference as in Chrono. The element is not a `Solid`: it implements `ancf_core::Element`
+and runs in `ancf_core::Mesh`. The enhanced-strain iteration stops after 100 steps with an error where Chrono loops for ever.
+
+```js
+const hexa = await createAncfHexa3813(source);
+const spec = { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, young: 1e7, poisson: 0.3, density: 1000, beta: 0.002, law: { type: "linear" } };
+const e = hexa.element(reference, spec);                                         // 24 reference coordinates
+const { forces, stiffness, damping, eas } = e.state(coordinates, velocities);    // row-major 24 x 24 matrices, 9 parameters
+const mass = e.krm(0, 0, 1);                                                     // available before the first state
+const mesh = hexa.mesh([0, 0, -9.81]);                                           // nodes with 3 coordinates
+```
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.
