@@ -880,7 +880,7 @@ mod tests {
             0.
         )
         .is_none());
-        assert_eq!(substeps(2.5e-3, 1e-3).len(), 3);
+        assert_eq!(substeps(2.5e-3, 1e-3).unwrap().len(), 3);
         let mut a = OtherNode::new(2).unwrap();
         assert!(serial(&mut [&mut a], 1, 1e-3).is_err());
     }

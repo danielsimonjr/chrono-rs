@@ -288,3 +288,34 @@ fn trace_ranks_are_bounded() {
     assert!(Trace::parse(&line("4000000000")).is_none());
     assert!(Trace::parse(&line(&usize::MAX.to_string())).is_none());
 }
+
+// An MBS node advances in substeps of at most its integration step. More than
+// 2^20 substeps in one call is refused before the model moves: the C++ loop
+// never ends once t + h rounds to t, and here the list of substeps would grow
+// without bound.
+#[test]
+fn substeps_are_bounded() {
+    let h = substeps(2.5e-3, 1e-3).unwrap();
+    assert_eq!(h.len(), 3);
+    assert_eq!(h.iter().sum::<f64>(), 2.5e-3);
+    assert_eq!(substeps(1., 1. / 1048576.).unwrap().len(), 1 << 20);
+    assert!(substeps(1., 1e-9).is_err());
+    assert!(substeps(1., 1e-17).is_err());
+    assert!(substeps(1., 0.).is_err());
+    let trace = Trace::parse(include_str!("vehicle-cosim-bypass.csv")).unwrap();
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        bypass_tire(),
+        0.,
+        [6., 2.],
+        straight_path(4.),
+        1e-3,
+    )
+    .unwrap();
+    let mut mbs = r.mbs;
+    mbs.step_size = 1e-17;
+    assert!(mbs.advance(1.).is_err());
+    mbs.step_size = 0.;
+    assert!(mbs.advance(1e-3).is_err());
+}

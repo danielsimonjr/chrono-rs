@@ -43,17 +43,31 @@ fn list_count(m: &Message) -> Result<usize, CosimError> {
         .ok_or(CosimError::Invalid("invalid list count"))
 }
 
+/// Most substeps in one advance of an MBS node: 2^20.
+pub const MAX_SUBSTEPS: usize = 1 << 20;
+
 /// Advance in substeps of at most `max_step`, as the MBS and Chrono terrain
-/// nodes do: `h = min(max_step, step - t)` until `t >= step`.
-pub fn substeps(step_size: f64, max_step: f64) -> Vec<f64> {
+/// nodes do: `h = min(max_step, step - t)` until `t >= step`. Both steps must
+/// be positive, and more than [MAX_SUBSTEPS] substeps is an error: the C++
+/// loop never ends once `t + h` rounds to `t`.
+pub fn substeps(step_size: f64, max_step: f64) -> Result<Vec<f64>, CosimError> {
+    check_step(step_size)?;
+    check_step(max_step)?;
+    let too_many = CosimError::Invalid("more than 2^20 substeps in one step");
+    if step_size / max_step > MAX_SUBSTEPS as f64 {
+        return Err(too_many);
+    }
     let mut out = Vec::new();
     let mut t = 0.;
     while t < step_size {
+        if out.len() == MAX_SUBSTEPS {
+            return Err(too_many);
+        }
         let h = max_step.min(step_size - t);
         out.push(h);
         t += h;
     }
-    out
+    Ok(out)
 }
 
 fn check_step(step_size: f64) -> Result<(), CosimError> {
@@ -246,7 +260,7 @@ impl<P: WheeledMbs> Participant for WheeledMbsNode<P> {
         if !self.script.idle() {
             return Err(CosimError::Phase("advance during an exchange"));
         }
-        for h in substeps(step_size, self.step_size) {
+        for h in substeps(step_size, self.step_size)? {
             self.physics.advance(h);
             if let Some(rig) = &mut self.dbp {
                 let (v, dbp) = self.physics.dbp_inputs();
@@ -473,7 +487,7 @@ impl<P: TrackedMbs> Participant for TrackedMbsNode<P> {
         if !self.script.idle() {
             return Err(CosimError::Phase("advance during an exchange"));
         }
-        for h in substeps(step_size, self.step_size) {
+        for h in substeps(step_size, self.step_size)? {
             self.physics.advance(h);
             if let Some(rig) = &mut self.dbp {
                 let (v, dbp) = self.physics.dbp_inputs();
