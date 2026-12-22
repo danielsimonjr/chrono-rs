@@ -229,7 +229,7 @@ test evidence can still have an implementation.
 | [ChDirectSolverLScomplex.h](ChDirectSolverLScomplex.h.tsv) | 19 | 10 | 19 | 10 |
 | [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 0 | 1 | 0 |
 | [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 3 | 5 | 3 |
-| [ChIterativeSolverLS.h](ChIterativeSolverLS.h.tsv) | 31 | 17 | 31 | 21 |
+| [ChIterativeSolverLS.h](ChIterativeSolverLS.h.tsv) | 31 | 4 | 4 | 8 |
 | [ChIterativeSolverVI.h](ChIterativeSolverVI.h.tsv) | 18 | 5 | 5 | 5 |
 | [ChKRMBlock.h](ChKRMBlock.h.tsv) | 14 | 1 | 1 | 1 |
 | [ChKrylovSchurEig.h](ChKrylovSchurEig.h.tsv) | 21 | 4 | 19 | 8 |
@@ -551,7 +551,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12306 | 3587 | 4274 | 3762 |
+| **All reviewed declarations** | 12306 | 3574 | 4247 | 3749 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

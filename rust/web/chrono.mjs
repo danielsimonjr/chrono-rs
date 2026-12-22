@@ -12934,6 +12934,26 @@ function descriptorApi(wasm, options, rigid) {
             check(integer(index) && y != null);
             return x === undefined ? query(12, y, [], index) : query(11, y, x, index);
         },
+        // ChSolverGMRES, ChSolverBiCGSTAB or ChSolverMINRES (ChIterativeSolverLS):
+        // solve with the Eigen iteration and scatter [q; -lambda]. Undefined
+        // maxIterations and tolerance keep the Chrono defaults.
+        solveIterativeLS(options = {}) {
+            check(record(options));
+            const { method = "gmres", maxIterations, tolerance, precondition = true, warmStart = false,
+                restart = 30, compiledQuirks = false, ...rest } = options;
+            const kind = ["gmres", "bicgstab", "minres"].indexOf(method);
+            check(!Object.keys(rest).length && kind >= 0);
+            check(maxIterations === undefined || (Number.isInteger(maxIterations) && maxIterations >= 1 && maxIterations <= 100000));
+            check(tolerance === undefined || (Number.isFinite(tolerance) && tolerance > 0));
+            check(Number.isInteger(restart) && restart >= 1 && restart <= 100000);
+            check([precondition, warmStart, compiledQuirks].every(f => typeof f === "boolean"));
+            const flags = Number(precondition) | Number(warmStart) << 1 | Number(compiledQuirks) << 2;
+            const n = wasm.descriptor_iterative_ls(kind, maxIterations ?? 0, tolerance ?? -1, flags, restart);
+            check(n > 0);
+            const [iterations, error, converged] = geometryResult(wasm, n).subarray(1);
+            revision++;
+            return { iterations, error, converged: Boolean(converged) };
+        },
         assemble(scale = 1) {
             check(Number.isFinite(scale));
             const data = geometryResult(wasm, wasm.descriptor_assemble(scale));

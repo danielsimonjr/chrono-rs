@@ -9,11 +9,16 @@
 mod bicgstab;
 mod complex;
 mod gmres;
+mod iterative_ls;
 mod krylov;
 mod lu;
 mod ordered;
 mod qr;
 pub use complex::ComplexLu;
+pub use iterative_ls::{
+    inverse_diagonal, IterativeLsMethod, IterativeLsOptions, IterativeLsReport, Operator,
+    ITERATIVE_LS_MAX_BASIS, ITERATIVE_LS_MAX_ITERATIONS,
+};
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
 pub use lu::{DirectSolution, DirectSolver, FactorReport, SparseLu};
 pub use ordered::{solve_ordered_qr, OrderedSolution, ORDERED_QR_LIMIT};

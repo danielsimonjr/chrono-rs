@@ -408,6 +408,22 @@ Armijo window and retry limit. Set `recordViolation` to inspect the
 iteration histories. Use the dedicated contact wrapper for contact triples
 alone.
 
+### Krylov linear solvers of ChIterativeSolverLS
+
+`linear::IterativeLsOptions::solve_descriptor` and the descriptor method
+`solveIterativeLS` run ChSolverGMRES, ChSolverBiCGSTAB or ChSolverMINRES
+on a `SystemDescriptor`. They follow the Eigen 3.4 iterations that Chrono
+wraps and scatter the unknowns `[q; -lambda]`. Unset `maxIterations` and
+`tolerance` keep the Chrono defaults: twice the dimension and the machine
+epsilon. `solver_krylov.rs` replays 504 C++ solves. 377 agree within
+4.3e-12. Each of the other 40 finite rows stays within 24 times the change
+that a 4-ulp perturbation of its right-hand side causes. On singular
+systems the replay diverges as C++ does. By default the report gives the
+true residual of the returned iterate, and a non-finite iterate is
+rejected. A singular loop then reports no convergence where C++ GMRES
+reports error 0, and MINRES with compliant rows is rejected where C++
+returns NaN. Set `compiledQuirks` to receive the Eigen estimates.
+
 ### Exchanging ADMM solver settings
 
 Rust `chrono_archive::AdmmArchive` and JavaScript `readAdmmArchive` and

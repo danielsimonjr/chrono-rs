@@ -1,32 +1,32 @@
 name	line	rust	js	evidence
-~ChIterativeSolverLS()	69	missing — Rust frees the solver with its owner.	missing	missing — Rust frees the solver with its owner.
-Setup(ChSystemDescriptor& sysd, bool analyze)	76	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
-Solve(ChSystemDescriptor& sysd)	80	rust/src/linear/krylov.rs solve_krylov	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-ChIterativeSolverLS()	83	missing — The options are KrylovOptions.	missing	missing — The options are KrylovOptions.
-IsIterative()	85	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
-IsDirect()	86	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
-AsIterative()	87	missing — The type is a Rust type, not a flag.	missing	missing — The type is a Rust type, not a flag.
-SolveRequiresMatrix()	90	missing — The Krylov solvers always take the matrix.	missing	missing — The Krylov solvers always take the matrix.
-SetupProblem()	93	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
-SolveProblem()	97	rust/src/linear/krylov.rs solve_krylov	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-ChSolverGMRES()	114	rust/src/linear/krylov.rs KrylovMethod::Gmres	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-~ChSolverGMRES()	115	missing — Rust frees the solver with its owner.	missing	missing — Rust frees the solver with its owner.
-GetType()	116	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
-GetIterations()	117	rust/src/linear/krylov.rs KrylovSolution	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-GetError()	118	rust/src/linear/krylov.rs KrylovSolution	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-SetupProblem()	121	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
-SolveProblem()	122	rust/src/linear/krylov.rs solve_krylov	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-ChSolverBiCGSTAB()	134	rust/src/linear/krylov.rs KrylovMethod::Bicgstab	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-~ChSolverBiCGSTAB()	135	missing — Rust frees the solver with its owner.	missing	missing — Rust frees the solver with its owner.
-GetType()	136	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
-GetIterations()	137	rust/src/linear/krylov.rs KrylovSolution	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-GetError()	138	rust/src/linear/krylov.rs KrylovSolution	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-SetupProblem()	141	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
-SolveProblem()	142	rust/src/linear/krylov.rs solve_krylov	missing	rust/tests/krylov.rs — Independent tests of manufactured solutions, not a replay of Chrono.
-ChSolverMINRES()	155	rust/src/linear.rs CsrMatrix::solve_minres	missing	missing — rust/tests/krylov.rs does not call solve_minres.
-~ChSolverMINRES()	156	missing — Rust frees the solver with its owner.	missing	missing — Rust frees the solver with its owner.
-GetType()	157	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
-GetIterations()	158	rust/src/linear.rs CsrMatrix::solve_minres	missing	missing — rust/tests/krylov.rs does not call solve_minres.
-GetError()	159	rust/src/linear.rs CsrMatrix::solve_minres	missing	missing — rust/tests/krylov.rs does not call solve_minres.
-SetupProblem()	162	missing — The Krylov solvers take the matrix in each call.	missing	missing — The Krylov solvers take the matrix in each call.
-SolveProblem()	163	rust/src/linear.rs CsrMatrix::solve_minres	missing	missing — rust/tests/krylov.rs does not call solve_minres.
+~ChIterativeSolverLS()	69	rust/src/linear/iterative_ls.rs IterativeLsOptions value lifetime	Wasm instance lifetime	missing — Rust value lifetime: the options are a Copy value and the workspace lives for one call.
+Setup(ChSystemDescriptor& sysd, bool analyze)	76	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_descriptor (inverse_diagonal, warm-start gather)	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — 504 C++ solves. Setup and Solve run together; the inverse diagonal (|d| <= 1e-9 gives 1) and the warm-start guess [q; -lambda] are taken at the solve. analyze has no effect in Chrono either.
+Solve(ChSystemDescriptor& sysd)	80	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_descriptor	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Right-hand side [f; -b], matrix-free product, scatter of [q; -lambda]. 377 rows within 4.3e-12, 40 rows within 100x their own rounding sensitivity (at most 24x), 48 singular-loop rows that diverge as in C++, 39 NaN rows with equal counts.
+ChIterativeSolverLS()	83	rust/src/linear/iterative_ls.rs IterativeLsOptions::default	descriptor.solveIterativeLS defaults	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Max iterations -1 (Eigen: 2 n), tolerance -1 (Eigen: machine epsilon), preconditioner on, warm start off; the -1 rows of the table use these defaults.
+IsIterative()	85	missing — The method is an enum of rust/src/linear/iterative_ls.rs, not a solver hierarchy.	missing	missing — No runtime type query; the matrix-free product is always used.
+IsDirect()	86	missing — The method is an enum of rust/src/linear/iterative_ls.rs, not a solver hierarchy.	missing	missing — No runtime type query; the matrix-free product is always used.
+AsIterative()	87	missing — The method is an enum of rust/src/linear/iterative_ls.rs, not a solver hierarchy.	missing	missing — No runtime type query; the matrix-free product is always used.
+SolveRequiresMatrix()	90	missing — The method is an enum of rust/src/linear/iterative_ls.rs, not a solver hierarchy.	missing	missing — No runtime type query; the matrix-free product is always used.
+SetupProblem()	93	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_operator	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Preconditioner set-up per call.
+SolveProblem()	97	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_operator	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Cold and warm solves.
+ChSolverGMRES()	114	rust/src/linear/iterative_ls.rs IterativeLsMethod::Gmres	descriptor.solveIterativeLS method "gmres"	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Householder Arnoldi, Givens rotations, restart 30, stop at k = n. On the singular loop C++ reports error 0 and success with unknowns near 1e29; by default the port reports the true residual (singular_loop_reports_the_true_residual).
+~ChSolverGMRES()	115	rust/src/linear/iterative_ls.rs IterativeLsOptions value lifetime	Wasm instance lifetime	missing — Rust value lifetime: the options are a Copy value and the workspace lives for one call.
+GetType()	116	rust/src/linear/iterative_ls.rs IterativeLsOptions::method	descriptor.solveIterativeLS method	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — The table column method selects the type.
+GetIterations()	117	rust/src/linear/iterative_ls.rs IterativeLsReport::iterations	descriptor.solveIterativeLS iterations	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Equal counts on every row whose error is above 1e-9 and on every NaN row.
+GetError()	118	rust/src/linear/iterative_ls.rs IterativeLsReport::error	descriptor.solveIterativeLS error	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Eigen estimate with compiled_quirks; the true residual by default.
+SetupProblem()	121	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_operator	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Engine set-up per call.
+SolveProblem()	122	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_operator	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — solve and solveWithGuess paths.
+ChSolverBiCGSTAB()	134	rust/src/linear/iterative_ls.rs IterativeLsMethod::Bicgstab	descriptor.solveIterativeLS method "bicgstab"	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — r0 reset with one counter reset when rho vanishes (problems 5 and 6), zero right-hand side keeps the count at the maximum and the error at the tolerance.
+~ChSolverBiCGSTAB()	135	rust/src/linear/iterative_ls.rs IterativeLsOptions value lifetime	Wasm instance lifetime	missing — Rust value lifetime: the options are a Copy value and the workspace lives for one call.
+GetType()	136	rust/src/linear/iterative_ls.rs IterativeLsOptions::method	descriptor.solveIterativeLS method	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — The table column method selects the type.
+GetIterations()	137	rust/src/linear/iterative_ls.rs IterativeLsReport::iterations	descriptor.solveIterativeLS iterations	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Equal counts on every row whose error is above 1e-9 and on every NaN row.
+GetError()	138	rust/src/linear/iterative_ls.rs IterativeLsReport::error	descriptor.solveIterativeLS error	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Eigen estimate with compiled_quirks; the true residual by default.
+SetupProblem()	141	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_operator	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Engine set-up per call.
+SolveProblem()	142	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_operator	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — solve and solveWithGuess paths.
+ChSolverMINRES()	155	rust/src/linear/iterative_ls.rs IterativeLsMethod::Minres	descriptor.solveIterativeLS method "minres"	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Count excludes the converged iteration. A negative preconditioner (compliant rows) gives NaN in C++; the port rejects it by default (minres_negative_preconditioner).
+~ChSolverMINRES()	156	rust/src/linear/iterative_ls.rs IterativeLsOptions value lifetime	Wasm instance lifetime	missing — Rust value lifetime: the options are a Copy value and the workspace lives for one call.
+GetType()	157	rust/src/linear/iterative_ls.rs IterativeLsOptions::method	descriptor.solveIterativeLS method	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — The table column method selects the type.
+GetIterations()	158	rust/src/linear/iterative_ls.rs IterativeLsReport::iterations	descriptor.solveIterativeLS iterations	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Equal counts on every row whose error is above 1e-9 and on every NaN row.
+GetError()	159	rust/src/linear/iterative_ls.rs IterativeLsReport::error	descriptor.solveIterativeLS error	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Eigen estimate with compiled_quirks; the true residual by default.
+SetupProblem()	162	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_operator	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — Engine set-up per call.
+SolveProblem()	163	rust/src/linear/iterative_ls.rs IterativeLsOptions::solve_operator	descriptor.solveIterativeLS	rust/tests/solver_krylov.rs + rust/tests/solver_krylov.mjs — solve and solveWithGuess paths.
