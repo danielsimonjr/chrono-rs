@@ -129,4 +129,14 @@ for (const rate of [Infinity, -10]) {
     for (let i = 0; i < 1024; i++) extra.addNoiseModel(null);
     assert.throws(() => extra.addNoiseModel(null), RangeError);
 }
+// The raw exports of the noise models with the largest 32-bit codes and indices.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    wasm.mesh_values(0);
+    assert.equal(wasm.noise_add(4294967295, 4294967295, false), -1);
+    assert.equal(wasm.noise_add(0, 4294967295, true), 0);
+    assert.equal(wasm.noise_apply(4294967295, 1, 2, 3, 0, 1), 0);
+    assert.equal(wasm.noise_apply(1, 1, 2, 3, 0, 1), 0);
+    assert.equal(wasm.noise_apply(0, 1, 2, 3, 0, 1), 3);
+}
 console.log(`${checked} readings, largest difference ${worst}`);

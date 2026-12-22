@@ -211,4 +211,11 @@ rich.dispose();
     await assert.rejects(async () => sensors.radar({ compiledQuirks: true }), RangeError);
     sensors.dispose();
 }
+// The raw export with the largest 32-bit code of the compiled back-end.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(source);
+    // DATA holds the backscatter on input and the returns on output.
+    const radar = quirks => (wasm.mesh_values(0), wasm.radar(1, 1, 0, 0, 1e-3, 100, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0, quirks));
+    assert.deepEqual([0, 1, 2, 3, 4294967295].map(radar), [9, 9, 9, 0, 0]);
+}
 console.log(`ray sensors: ${hits} hits`);
