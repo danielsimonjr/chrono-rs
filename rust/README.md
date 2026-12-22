@@ -1747,6 +1747,23 @@ The previous limit left about 5.5 × 10⁻⁶ m difference from sparse LU.
 With the tighter solve the largest node position error was below
 5 × 10⁻¹² m. A C++ sparse QR solve independently confirmed the motion.
 
+### Modal problems and rigid-body modes
+
+`createModalEigen(source)` returns `rigidBodyModes(system)` and
+`modalProblem(system, options)`. A system holds `size`, `constraints`
+and the triplet lists `mass`, `stiffness`, `damping` and `jacobian`.
+Units are SI. Frequencies are in rad/s.
+
+`rigidBodyModes` finds the motions without elastic force, as
+`ChRigidBodyModes` does. It uses block subspace iteration with the same
+start vectors as `std::mt19937`. The result has the count, the lowest
+frequencies, the rounding error and the modes. Compare modes as subspaces.
+
+`modalProblem` scales the coordinates to unit mass and the constraints
+to unit rows, as `ChModalProblem` does. It returns the scale factors,
+a shifted constrained solution and the multipliers of a mode. Multipliers
+of redundant constraints are not unique. Compare the constraint force.
+
 ### Shaft solver sweeps
 
 `createShaftSystem` provides `stepSweep(dt, options)` with `solver` set

@@ -80,6 +80,7 @@ pub mod mbd_matrix;
 pub mod mbs_yaml;
 pub mod mesh_io;
 pub mod modal;
+pub mod modal_eigen;
 pub mod motion_profile;
 pub mod multicore_contact;
 pub mod multicore_math;

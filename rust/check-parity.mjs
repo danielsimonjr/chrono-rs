@@ -274,6 +274,8 @@ for (const path of [
     "src/chrono_mumps/ChMumpsEngine.h",
     "src/chrono_pardisomkl/ChSolverPardisoMKL.h",
     "src/chrono_mumps/ChSolverMumps.h",
+    "src/chrono/solver/ChModalProblem.h",
+    "src/chrono/solver/ChRigidBodyModes.h",
     "src/chrono_vehicle/wheeled_vehicle/ChSpindle.h",
     "src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle/FMU_WheeledVehicle.h",
     "src/chrono/utils/ChOpenMP.h",

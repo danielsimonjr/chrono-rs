@@ -1,0 +1,104 @@
+//! Modal eigenvalue solvers. DATA input holds the (row, column, value)
+//! triplets of M, K, R and Cq, then values that depend on the kind.
+//! Kind 0: rigid-body modes. Kind 1: scaled problem, shifted solve and multipliers.
+use super::geometry::DATA;
+use crate::modal_eigen::{ModalProblem, RigidBodyModes, SparseMatrix};
+
+const MAX_SIZE: usize = 5000;
+
+fn triplets(input: &mut &[f64], count: usize, rows: usize, cols: usize) -> Option<SparseMatrix> {
+    let part = input.split_off(..count.checked_mul(3)?)?;
+    let index = |v: f64, limit: usize| {
+        (v >= 0. && v.fract() == 0. && v < limit as f64).then_some(v as usize)
+    };
+    let mut entries = Vec::with_capacity(count);
+    for &[i, j, v] in part.as_chunks::<3>().0 {
+        entries.push((index(i, rows)?, index(j, cols)?, v));
+    }
+    SparseMatrix::from_triplets(rows, cols, entries).ok()
+}
+
+struct System<'a> {
+    mass: SparseMatrix,
+    stiffness: SparseMatrix,
+    jacobian: SparseMatrix,
+    rest: &'a [f64],
+}
+
+fn system(data: &[f64], n: usize, m: usize, counts: [usize; 4]) -> Option<System<'_>> {
+    if n == 0 || n.checked_add(m)? > MAX_SIZE {
+        return None;
+    }
+    let mut input = data;
+    let mass = triplets(&mut input, counts[0], n, n)?;
+    let stiffness = triplets(&mut input, counts[1], n, n)?;
+    triplets(&mut input, counts[2], n, n)?; // damping: not used by the kinds so far
+    let jacobian = triplets(&mut input, counts[3], m, n)?;
+    Some(System {
+        mass,
+        stiffness,
+        jacobian,
+        rest: input,
+    })
+}
+
+fn publish(data: &mut Vec<f64>, out: Vec<f64>) -> usize {
+    data.clear();
+    data.extend(out);
+    data.len()
+}
+
+/// Run one modal computation on DATA and replace it by the result. Returns the
+/// number of results, or zero for invalid input or a failed computation.
+#[no_mangle]
+pub extern "C" fn modal_eigen(
+    kind: i32,
+    n: usize,
+    m: usize,
+    nm: usize,
+    nk: usize,
+    nr: usize,
+    nc: usize,
+) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let Some(sys) = system(data, n, m, [nm, nk, nr, nc]) else {
+            return 0;
+        };
+        let out = match kind {
+            0 => rigid_modes(&sys),
+            1 => problem(&sys),
+            _ => None,
+        };
+        out.map_or(0, |out| publish(data, out))
+    })
+}
+
+fn rigid_modes(sys: &System) -> Option<Vec<f64>> {
+    let r = RigidBodyModes::find_system(&sys.mass, &sys.stiffness, &sys.jacobian).ok()?;
+    let mut out = vec![
+        r.num_modes() as f64,
+        r.rounding_error(),
+        r.frequencies().len() as f64,
+    ];
+    out.extend(r.frequencies());
+    out.extend(r.scaled_modes().iter().flatten());
+    out.extend(r.modes().iter().flatten());
+    Some(out)
+}
+
+// Input after the matrices: shift w², eigenvalue lambda, force f and shape u of n values each.
+fn problem(sys: &System) -> Option<Vec<f64>> {
+    let n = sys.mass.rows();
+    let (&[shift, lambda], rest) = sys.rest.split_first_chunk::<2>()?;
+    if rest.len() != 2 * n {
+        return None;
+    }
+    let mut p = ModalProblem::new(&sys.mass, &sys.stiffness, &sys.jacobian, true).ok()?;
+    p.factorize(shift).ok()?;
+    let mut out = vec![p.num_masses() as f64, p.mean_stiffness()];
+    out.extend(p.coordinate_scales());
+    out.extend(p.constraint_scales());
+    out.extend(p.solve(&rest[..n]).ok()?);
+    out.extend(p.multipliers(lambda, &rest[n..]).ok()?);
+    Some(out)
+}
