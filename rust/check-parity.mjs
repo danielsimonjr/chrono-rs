@@ -111,6 +111,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 traits.every(t => t === "0" || t === "1"), "Invalid Chrono class metadata");
             continue;
         }
+        if (name.startsWith("optix-")) {
+            const [kind, ...numbers] = fields;
+            assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
+                numbers.every(x => x.trim() && Number.isFinite(Number(x))), "Invalid ray tracing record");
+            continue;
+        }
         assert.ok(fields.every(x => x.trim() && Number.isFinite(Number(x))), `Invalid data in ${name}`);
     }
     assert.equal([...widths].sort((a, b) => a - b).join("/"), columns, `Column counts for ${name}`);

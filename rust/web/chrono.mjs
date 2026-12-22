@@ -905,6 +905,41 @@ function smcCoefficients(material) {
     return values;
 }
 
+// The part of the ray tracer in the Wasm module: the contents of the buffers
+// and the update of a sensor from an image.
+function rayHost(wasm) {
+    function parts(count, names, head) {
+        if (count < 0) throw new RangeError(new TextDecoder().decode(readBytes(wasm, -count)));
+        const sizes = geometryResult(wasm, count);
+        const result = Object.fromEntries(head.map((name, i) => [name, sizes[i]]));
+        const bytes = readBytes(wasm, sizes.subarray(head.length).reduce((a, b) => a + b, 0));
+        let start = 0;
+        for (const [i, name] of names.entries()) {
+            result[name] = bytes.subarray(start, start += sizes[head.length + i]);
+        }
+        return result;
+    }
+    return {
+        setup: () => parts(wasm.rays_setup(), ["nodes", "triangles", "corners", "materials"], ["objects"]),
+        job: count => parts(count, ["parameters", "nodes", "objects", "table"], ["rays", "stride", "chunk"]),
+        finish(image) {
+            writeBytes(wasm, image);
+            const size = wasm.rays_finish();
+            if (size < 0) throw new RangeError(new TextDecoder().decode(readBytes(wasm, -size)));
+            return geometryResult(wasm, size);
+        },
+    };
+}
+
+function rayMaterial(material) {
+    check(material && typeof material === "object" && !Array.isArray(material));
+    const { lidarIntensity = 1, radarBackscatter = 1, label = [0, 0], ...unknown } = material;
+    check(Object.keys(unknown).length === 0 && label?.length === 2);
+    const values = [lidarIntensity, radarBackscatter, index(label[0], 65536), index(label[1], 65536)];
+    check(values.every(Number.isFinite));
+    return values;
+}
+
 function lidarFrame(wasm, data, geometry, returnsPerBeam, columnTimes) {
     const [width, height] = geometry;
     return {
@@ -935,14 +970,15 @@ function lidarFrame(wasm, data, geometry, returnsPerBeam, columnTimes) {
 // Compact a saved scan into sensor-local points, preserving each echo's index.
 function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options));
-    const { threshold = 0, noise = {}, seed = 1 } = options;
+    const { threshold = 0, noise = {}, seed = 1, formulas = "cpu" } = options;
+    check(formulas === "cpu" || formulas === "cuda");
     check(noise && typeof noise === "object" && !Array.isArray(noise));
     const { range = 0, horizontal = 0, vertical = 0, intensity = 0 } = noise;
     const params = [threshold, range, horizontal, vertical, intensity];
     check(params.every(x => Number.isFinite(x) && x >= 0));
     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
     writeVectors(wasm, wasm.mesh_values, rays);
-    const result = geometryResult(wasm, wasm.lidar_cloud(...params, seed));
+    const result = geometryResult(wasm, wasm.lidar_cloud(...params, seed, Number(formulas === "cuda")));
     const data = result.subarray(1);
     check(data.length % 5 === 0);
     const count = data.length / 5;
@@ -1156,16 +1192,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         if (beam !== undefined) {
             check(beam && typeof beam === "object" && !Array.isArray(beam));
             const { sampleRadius = 1, horizontal = 0.003, vertical = 0.003,
-                shape = "rectangular", mode = "mean" } = beam;
+                shape = "rectangular", mode = "mean", formulas = "cpu" } = beam;
             const shapeCode = ["rectangular", "elliptical"].indexOf(shape);
             const modeCode = ["mean", "first", "last", "strongest", "dual"].indexOf(mode);
-            check(shapeCode >= 0 && modeCode >= 0);
+            const formulaCode = ["cpu", "cuda"].indexOf(formulas);
+            check(shapeCode >= 0 && modeCode >= 0 && formulaCode >= 0);
             check([horizontal, vertical].every(x => Number.isFinite(x) && x >= 0 && x <= Math.PI));
             check(Number.isSafeInteger(sampleRadius) && sampleRadius > 0);
             check((2 * sampleRadius - 1) ** 2 * width * height <= 2 ** 21);
             returnsPerBeam = mode === "dual" ? 2 : 1;
             check(returnsPerBeam * width * height <= 2 ** 21);
-            args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode);
+            args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode + 5 * formulaCode);
         }
         return { args, geometry: args.slice(0, 5), returnsPerBeam,
             multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };
@@ -3116,6 +3153,62 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     check(size === width + count);
                     const result = geometryResult(wasm, size);
                     return lidarFrame(wasm, result.subarray(width), geometry, returnsPerBeam, result.subarray(0, width));
+                },
+            };
+        },
+        // Ray-traced sensors of a snapshot of this world, on the CPU or with WebGPU.
+        // Give one material for all bodies or one for each. One world has one set
+        // of ray sensors at a time. A new body needs a new set.
+        async raySensors({ materials = [], backend = "wasm", device } = {}) {
+            check(!vehicleMounted && typeof wasm.rays_create === "function");
+            check(["wasm", "webgpu"].includes(backend) && Array.isArray(materials));
+            const generation = counts.rayGeneration = {};
+            writeVectors(wasm, wasm.mesh_values, ...materials.map(rayMaterial));
+            check(wasm.rays_create());
+            const host = rayHost(wasm);
+            const tracer = backend === "webgpu"
+                ? await (await import("./ray-tracer.mjs")).rayTracer(host, device) : null;
+            let queue = Promise.resolve();
+            // The Wasm module holds one job at a time.
+            function image(entry, call) {
+                const work = queue.then(async () => {
+                    check(generation === counts.rayGeneration);
+                    if (!tracer) return geometryResult(wasm, call(false));
+                    return host.finish(await tracer.run(entry, host.job(call(true))));
+                });
+                queue = work.catch(() => {});
+                return work;
+            }
+            // `from` is the pose of a free sensor at the start of an exposure.
+            function place({ position = [0, 0, 0], rotation = [1, 0, 0, 0], mount, from }) {
+                const pose = sensorPose(1, 1, position, rotation, mount);
+                check(from === undefined || mount === undefined);
+                const start = from ? sensorPose(1, 1, from.position ?? position, from.rotation ?? rotation).slice(0, 7) : [];
+                writeVectors(wasm, wasm.mesh_values, start);
+                check(wasm.rays_pose(...pose));
+            }
+            return {
+                backend,
+                // Call this after the world has moved. With `exposure`, the last poses
+                // are the start of the next images and the present ones their end.
+                advance({ exposure = false } = {}) {
+                    check(typeof exposure === "boolean" && generation === counts.rayGeneration);
+                    check(wasm.rays_advance(exposure));
+                },
+                // The options and the frame of `scan`, with `from`.
+                lidar(options = {}) {
+                    const { args, geometry, returnsPerBeam, count, multi } = lidarArgs(options);
+                    const beam = multi ? args.slice(15) : [1, 0, 0, 0, 0];
+                    return image("lidar", gpu => {
+                        place(options);
+                        return wasm.rays_lidar(...args.slice(0, 7), ...beam, gpu);
+                    }).then(data => {
+                        check(data.length === count);
+                        return lidarFrame(wasm, data, geometry, returnsPerBeam);
+                    });
+                },
+                dispose() {
+                    tracer?.dispose();
                 },
             };
         },

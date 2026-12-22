@@ -2,6 +2,7 @@
 use crate::{
     image::{self, CameraNoise, Layout},
     lidar::MAX_RAYS,
+    sensor::Formulas,
 };
 use std::cell::RefCell;
 
@@ -49,9 +50,17 @@ fn replace<T>(
     len
 }
 
+fn formulas(cpu: bool) -> Formulas {
+    if cpu {
+        Formulas::Cpu
+    } else {
+        Formulas::Cuda
+    }
+}
+
 #[no_mangle]
-pub extern "C" fn image_grayscale() -> usize {
-    replace(&BYTES, BYTES.with_borrow(|v| image::grayscale(v)))
+pub extern "C" fn image_grayscale(cpu: bool) -> usize {
+    replace(&BYTES, BYTES.with_borrow(|v| formulas(cpu).grayscale(v)))
 }
 
 #[no_mangle]
@@ -85,7 +94,7 @@ pub extern "C" fn image_normalize(add: f32, mult: f32) -> usize {
 }
 
 #[no_mangle]
-pub extern "C" fn image_noise(model: u32, a: f32, b: f32, seed: u32) -> usize {
+pub extern "C" fn image_noise(model: u32, a: f32, b: f32, seed: u32, cpu: bool) -> usize {
     let noise = match model {
         0 => CameraNoise::Gaussian { mean: a, stdev: b },
         1 => CameraNoise::PixelDependent {
@@ -94,7 +103,11 @@ pub extern "C" fn image_noise(model: u32, a: f32, b: f32, seed: u32) -> usize {
         },
         _ => return 0,
     };
-    BYTES.with_borrow_mut(|v| noise.apply(v, seed).map_or(0, |_| v.len()))
+    BYTES.with_borrow_mut(|v| {
+        formulas(cpu)
+            .camera_noise(noise, v, seed)
+            .map_or(0, |_| v.len())
+    })
 }
 
 #[no_mangle]

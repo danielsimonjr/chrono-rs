@@ -10,6 +10,7 @@ use crate::{
     physics::System,
     radar::{Radar, Return},
     sensor,
+    sensor::Formulas,
 };
 use std::cell::RefCell;
 
@@ -28,7 +29,7 @@ pub extern "C" fn rpm(id: usize, axis: usize) -> f64 {
 /// Resolve a world (-1), vehicle (-2), or body-relative sensor frame.
 /// Return pose, body to exclude from ray intersections, and world velocity
 /// at the sensor origin due to the motion of its mount.
-fn sensor_pose(
+pub(super) fn sensor_pose(
     system: &System,
     mount: i32,
     position: Vec3,
@@ -191,7 +192,10 @@ fn capture(
 }
 
 // Reuse the shared buffer and pack each pixel or lidar hit directly into it.
-fn write_rows<T, const N: usize>(rows: Vec<T>, pack: impl Fn(T) -> [f64; N]) -> Option<usize> {
+pub(super) fn write_rows<T, const N: usize>(
+    rows: Vec<T>,
+    pack: impl Fn(T) -> [f64; N],
+) -> Option<usize> {
     write_image(rows.len().checked_mul(N)?, |data| {
         for row in rows {
             data.extend(pack(row));
@@ -327,19 +331,27 @@ pub extern "C" fn scan_beam(
     )
 }
 
-fn decode_beam(
+/// The beam to trace, and the formulas and the mode for `Formulas::fill`. Modes
+/// from 5 on select the formulas of CUDA.
+pub(super) fn decode_beam(
     sample_radius: usize,
     horizontal: f64,
     vertical: f64,
     shape: i32,
     mode: i32,
-) -> Option<Beam> {
+) -> Option<(Beam, Formulas, ReturnMode)> {
     let shape = match shape {
         0 => BeamShape::Rectangular,
         1 => BeamShape::Elliptical,
         _ => return None,
     };
-    let mode = match mode {
+    let formulas = if mode < 5 {
+        Formulas::Cpu
+    } else {
+        Formulas::Cuda
+    };
+    let mode = match mode % 5 {
+        _ if mode > 9 => return None,
         0 => ReturnMode::Mean,
         1 => ReturnMode::First,
         2 => ReturnMode::Last,
@@ -347,13 +359,14 @@ fn decode_beam(
         4 => ReturnMode::Dual,
         _ => return None,
     };
-    Some(Beam {
+    let beam = Beam {
         sample_radius,
         horizontal,
         vertical,
         shape,
         mode,
-    })
+    };
+    Some((formulas.beam(beam), formulas, mode))
 }
 
 // The JS caller keeps the window in its own buffer, so multiple sensors
@@ -426,7 +439,8 @@ pub extern "C" fn scan_window(
     WORLD
         .with_borrow(|world| {
             let lidar = Lidar::new(width, height, fov, low, high, near, far)?;
-            let beam = decode_beam(sample_radius, horizontal, vertical, shape, mode)?;
+            let (beam, formulas, mode) =
+                decode_beam(sample_radius, horizontal, vertical, shape, mode)?;
             let (pose, id, _) =
                 sensor_pose(world, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))?;
             if opening {
@@ -441,7 +455,8 @@ pub extern "C" fn scan_window(
                 });
             }
             let start = read_window(world, id)?;
-            let scan = lidar.scan_window(world, &start, pose, beam)?;
+            let mut scan = lidar.scan_window(world, &start, pose, beam)?;
+            formulas.fill(&lidar, mode, &mut scan.returns)?;
             write_image(width + 6 * scan.returns.len(), |data| {
                 data.extend(scan.column_times);
                 for hit in scan.returns {
@@ -459,7 +474,7 @@ fn lidar_scan(
     position: Vec3,
     rotation: Quat,
     mount: i32,
-    beam: Option<Beam>,
+    beam: Option<(Beam, Formulas, ReturnMode)>,
 ) -> usize {
     let Some(lidar) = Lidar::new(width, height, fov, low, high, near, far) else {
         return 0;
@@ -467,10 +482,11 @@ fn lidar_scan(
     WORLD
         .with_borrow(|s| {
             let (pose, id, _) = sensor_pose(s, mount, position, rotation)?;
-            let hits = match beam {
-                None => lidar.scan(s, pose, id),
-                Some(beam) => lidar.scan_beam(s, pose, id, beam),
-            }?;
+            let Some((beam, formulas, mode)) = beam else {
+                return write_lidar(lidar.scan(s, pose, id)?);
+            };
+            let mut hits = lidar.scan_beam(s, pose, id, beam)?;
+            formulas.fill(&lidar, mode, &mut hits)?;
             write_lidar(hits)
         })
         .unwrap_or(0)
@@ -480,7 +496,7 @@ fn write_lidar(hits: Vec<crate::lidar::Return>) -> Option<usize> {
     write_rows(hits, pack_lidar)
 }
 
-fn pack_lidar(h: crate::lidar::Return) -> [f64; 6] {
+pub(super) fn pack_lidar(h: crate::lidar::Return) -> [f64; 6] {
     [
         h.range,
         h.intensity,
@@ -585,15 +601,17 @@ pub extern "C" fn lidar_cloud(
     vertical: f64,
     intensity: f64,
     seed: u32,
+    cuda: bool,
 ) -> usize {
+    let formulas = if cuda { Formulas::Cuda } else { Formulas::Cpu };
     let noise = crate::lidar::Noise {
         range,
         horizontal,
         vertical,
         intensity,
     };
-    let Some(cloud) = read_lidar()
-        .and_then(|returns| crate::lidar::point_cloud(&returns, threshold, noise, seed))
+    let Some(cloud) =
+        read_lidar().and_then(|returns| formulas.point_cloud(&returns, threshold, noise, seed))
     else {
         return 0;
     };

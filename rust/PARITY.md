@@ -360,6 +360,8 @@ verify hardware GPU results or establish convergence across all systems.
 | [emitter-collector](tests/emitter-collector.csv) | 320 × 30 | Weighted sphere families, removals, detector crossings and impulses on a moving collection tray | [Rust](tests/emitter_collector.rs) · [Wasm](tests/emitter_collector.mjs) | [Generator](../src/tests/rust/emitter-collector.sh) |
 | [field-thermoelastic](tests/field-thermoelastic.csv) | 64 × 76 | Transient heat and finite-strain expansion on two adjoining tetrahedra | [Rust](tests/field_thermoelastic.rs) · [Wasm](tests/field_thermoelastic.mjs) | [Generator](../src/tests/rust/field-thermoelastic.sh) |
 | [lidar-occlusion](tests/lidar-occlusion.csv) | 252 × 10 | Moving surfaces, clipping and labels from the host renderer on 252 rays | [Rust](tests/lidar_occlusion.rs) · [Wasm](tests/lidar_occlusion.mjs) | [Generator](../src/tests/rust/lidar-occlusion.sh) |
+| [optix-sensors](tests/optix-sensors.csv) | 15418 × 2/3/4/5/9/11/27/29 | The OptiX shaders of the lidar, the radar, the depth, normal and segmentation cameras in three scenes, compiled for the host | [Rust](tests/optix_sensors.rs) · [GPU](gpu/tests/rays.rs) · [Wasm](tests/ray_sensors.mjs) | [Generator](../src/tests/rust/optix-sensors.sh) |
+| [sensor-formulas](tests/sensor-formulas.csv) | 51 × 33/34/50/63/130/134/194/197/274/754 | The lidar reduction, point noise, camera noise and grayscale filters, once with the CUDA kernel and once with the code for the other back-ends | [Rust](tests/sensor_formulas.rs) · [Wasm](tests/sensor_formulas.mjs) | [Generator](../src/tests/rust/sensor-formulas.sh) |
 | [modal-slew](tests/modal-slew.csv) | 2501 × 6 | Full-order 40-element beam during motor spin-up and steady rotation | [Rust](tests/modal_slew.rs) · [Wasm](tests/modal_slew.mjs) | [Generator](../src/tests/rust/modal-slew.sh) |
 | [modal-rigid](tests/modal-rigid.csv) | 13 × 225/264/286/314/375/472/626/1014/1116/1148/1212/1398/3764 | Scaled modal problems, shifted constrained solves and rigid-body modes of free, supported, tied, massless and redundantly constrained systems | [Rust](tests/modal_rigid.rs) · [Wasm](tests/modal_rigid.mjs) | [Generator](../src/tests/rust/modal-rigid.sh) |
 | [modal-krylov](tests/modal-krylov.csv) | 17 × 213/287/305/336/340/363/390/483/675/876/1242/1274/1287/1592/1891/5882 | Undamped modes by Krylov-Schur: free, clamped, tied, pinned, massless, redundantly constrained, repeated and 150-coordinate systems with overlapping requests and rejected inaccurate modes | [Rust](tests/modal_krylov.rs) · [Wasm](tests/modal_krylov.mjs) | [Generator](../src/tests/rust/modal-krylov.sh) |
@@ -657,7 +659,7 @@ Paths in this and the following table are under `src`.
 | chrono_fsi/tdpf | Partial P2 | Continuum | `tdpf::Heave` and `tdpf_heave.rs` cover single-axis response with radiation memory. | Compare irregular waves, multiple headings and full six-axis motion. |
 | chrono_dem | Partial P1 | Continuum | `dem`, `dem_history.rs`, `dem_meshes.rs`, `dem_mesh_rolling.rs`, `webgpu.cjs`, [native GPU](gpu/tests/dem.rs) | Compare mesh spin decay and unit conversion against a device run with multiple simultaneous contacts. |
 | chrono_peridynamics | Partial P1 | Continuum | `peridynamics`, `bond_energy.rs`, `peri_linear.rs`, `fragment_contact.rs` and `peri_fracture.rs` | Compare the full fracture demo with friction and persistent manifolds on a floor. |
-| chrono_sensor | Partial P1 | Geometry | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs` | Compare CPU occlusion and timing against OptiX with the same moving meshes and near clipping. |
+| chrono_sensor | Partial P1 | Geometry | `sensor`, `camera`, `lidar`, `radar`, `depth_camera.rs`, `radar_process.rs`, `lidar_window.rs`, [`rays`](tests/optix_sensors.rs) on the CPU, [native GPUs](gpu/tests/rays.rs) and [browser WebGPU](tests/webgpu-rays.cjs) | Port the colour cameras, the path tracer and the volumetric shader to `rays`. |
 
 ## Backends, tools and external integrations
 
@@ -5969,6 +5971,28 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
 - The LiDAR generator compiles extracted sensor formulas for the CPU
   alongside ChSystemSMC. It checks ranges, labels and timestamps for
   three 9 × 2 windows. It does not run OptiX.
+- `optix-sensors.sh` compiles the unchanged OptiX ray generation,
+  intersection, hit and miss programs for the host. `optix-host` supplies
+  the CUDA and OptiX interfaces: `optixTrace` tests every object in f64
+  and calls the hit program of the nearest one. Three scenes hold spheres,
+  boxes, cylinders and meshes at rest, in motion and inside a 5 ms window.
+  A hit point can differ by 6·10⁻⁶ m, because the shaders use f32. The
+  Rust rays reproduce two defects of the shaders in the test only: the end
+  disks of a cylinder report the normal (0, 1, 0), and all sensors except
+  the cameras use the first material of a mesh with many materials.
+- The FOV lens of the shaders is not symmetric. The condition
+  `d.x > 1e-5 || abs(d.y) > 1e-5` omits the absolute value of `d.x`, so the
+  center row of an image with an odd height has pinhole rays on its left
+  half. The table holds an image of 27 × 1 pixels that shows this. The Rust
+  and WGSL lenses bend both halves.
+- `sensor-formulas.sh` compiles the CUDA kernels of the filters for the host,
+  and the branch without OptiX of the same filters. The enum
+  `sensor::Formulas` selects one of them, and the README lists the
+  differences.
+- `gpu/tests/rays.rs` traces four times as many rays per axis through the
+  same scenes on a GPU. A result can differ by 10⁻⁶ of the distance plus the
+  change of the f64 value when the sensor turns by 2·10⁻⁶ rad. A ray that
+  hits another surface passes when one of the turned rays hits this surface.
 - The YAML reader checks the slider-crank example against ChParserMbsYAML
   and yaml-cpp. The comparison covers the first eight steps without
   impact plus independent command samples through reversal.

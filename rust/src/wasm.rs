@@ -289,6 +289,7 @@ mod position_law;
 mod quadrature;
 mod quadric;
 mod quaternion_rate;
+mod rays;
 mod reissner;
 mod robot_actuation;
 mod ros;

@@ -49,7 +49,7 @@ sh rust/package.sh --runtime dist-runtime
 node rust/tests/runtime.mjs dist-runtime
 ```
 
-Deploy the eleven files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
+Deploy the thirteen files together. The entry point `chrono.mjs` imports `loads.mjs` and `image.mjs` at startup. `chrono-net.mjs` holds the network links of `createNetNode` and is not imported by `chrono.mjs`. Particle emission loads `emitter.mjs` on demand. Optional WebGPU acceleration uses `dem-gpu.mjs` and `dem-shader.mjs` for grains and `matrix-gpu.mjs` and `matrix-shader.mjs` for rectangular products. `ray-tracer.mjs` and `rays-shader.mjs` trace the rays of `raySensors`. Keep `chrono_rs.wasm` and `LICENSE` alongside the modules. Provide your own input files for simulations that load models.
 
 With Playwright and Chromium installed, `node rust/tests/runtime-browser.cjs dist-runtime rust/README.md` runs the following browser example and checks the optional imports without a GPU. Set `CHROMIUM_PATH` to use a system Chromium.
 
@@ -6243,6 +6243,7 @@ println!("{:?}", grains.state()?.wall_forces()[4]);
 | --- | --- | --- |
 | Granular solver | `createDem(source, { backend: "webgpu" })` | `chrono_gpu::dem::Dem` |
 | Rectangular matrix products | `createRectangularBatch(source, { backend: "webgpu", precision: "f32" })` | `chrono_gpu::matrix::rectangular` |
+| Ray-traced sensors | `system.raySensors({ backend: "webgpu" })` | `chrono_gpu::rays::Tracer` |
 | Select an adapter | Pass a `GPUDevice` as `device` | `chrono_gpu::Options` |
 | Checkpoint | Use the Wasm backend | `Dem::state` returns the CPU solver, which can save a checkpoint or continue the run |
 
@@ -7924,6 +7925,33 @@ const first = scan.hit(50, 0, 1);
 - `"dual"` interleaves strongest and first, even when they coincide. `scan.returnsPerBeam` is two in this mode and one otherwise. The third argument of `hit(column, row, echo)` defaults to zero. The vehicle API accepts the same beam settings.
 - Native Rust exposes `lidar::Lidar::scan_beam(&system, pose, ignore, beam)` with `Beam`, `BeamShape` and `ReturnMode`. Test `range == 0.0` for a miss. Mixed-body means have a positive range and `body: None`.
 
+#### Ray-traced sensors on the CPU or a GPU
+
+`system.raySensors()` takes a snapshot of the shapes of a world and traces rays through two levels of bounding boxes: the objects of the scene, and the faces of each mesh. It replaces the OptiX path of Chrono. The backend `"webgpu"` runs one WGSL shader on a GPU. The backend `"wasm"` runs the same traversal in f64.
+
+```js
+const sensors = await system.raySensors({
+    backend: "webgpu",
+    materials: [{ lidarIntensity: 0.8 }], // one for all bodies, or one for each body
+});
+const scan = await sensors.lidar({ width: 1024, height: 64, fov: 2 * Math.PI,
+    minElevation: -0.4, maxElevation: 0.2, mount: car });
+console.log(scan.hit(512, 32));
+
+sensors.advance();                   // the exposure starts at the present poses
+system.step(0.1);
+sensors.advance({ exposure: true }); // and ends at these poses
+const moving = await sensors.lidar({ width: 1024, mount: car });
+sensors.dispose();
+```
+
+- `lidar(options)` accepts the options of `system.scan` and returns the same frame. The reduction of a beam runs in f64 on both backends.
+- After the bodies move, call `advance()`. It updates the boxes of the objects and keeps the meshes. A new body, shape or material needs a new `raySensors()`. A world has one set of ray sensors at a time.
+- With `advance({ exposure: true })` the next images start at the last poses and end at the present ones. The bodies and the sensor move during the exposure, and column `i` of a lidar fires at the fraction `i / width`. A pose is a linear blend of the two transforms, as in OptiX. For a free sensor, `from: { position, rotation }` is the pose at the start.
+- An intensity is the material coefficient `lidarIntensity` times the absolute incidence cosine.
+- The GPU uses f32, with positions relative to the sensor. A hit point moves by less than 2·10⁻⁶ of the largest distance. A ray that passes this close to an edge can hit the surface on the other side of the edge.
+- Native programs use `chrono_rs::rays::{Scene, Object, Material, Shot}` with `Lidar::scan_scene` for the CPU, and `chrono_gpu::rays::Tracer` for a GPU. `Scene::from_system` copies the collision shapes of a `System`.
+
 #### LiDAR intensity clipping and point clouds
 
 Run `node lidar-cloud.mjs > lidar-cloud.csv` to scan a wall, box and sphere. The example checks the measured spread of range, angle and intensity errors and exports headerless X, Y, Z and intensity columns in the format used by `ChFilterSavePtCloud`. From the repository root, run `cargo run --example lidar_cloud -- path/to/lidar-cloud.csv` to compare a native capture with the exported frame. Omit the path to write the native CSV to standard output.
@@ -8014,6 +8042,19 @@ The `image` module implements the following operations in Rust on both targets. 
 | `downsampleRgba(rgba, w, h, factor)`, `downsampleFloat(values, w, h, channels, factor)` | Divide both dimensions by a positive integer factor exactly. Byte RGB averages include a reflected one-pixel border and set alpha to 255. Float averages use disjoint blocks and one to four channels. |
 | `gaussianRgba(rgba, w, h, factor)` | Separable blur with standard deviation `factor / 4` pixels, integer factor 1 to 16. Uses independent passes and normalized weights to avoid in-place races and preserve constant colors. |
 | `gaussianNoise(rgba, mean, stdev, seed)`, `pixelNoise(rgba, slope, intercept, seed)` | Perturb RGB on [0, 1] with fixed Gaussian parameters or variance `slope * channel + intercept`. Preserve alpha. Use a new unsigned 32-bit seed per frame. The portable Box–Muller stream differs from cuRAND. |
+
+#### Formulas of the two C++ back-ends
+
+Some filters of `chrono_sensor` have one formula in the CUDA kernel and another formula in the code for Vulkan, Metal and the CPU. The option `formulas` selects `"cuda"` or `"cpu"`. In Rust, use the methods of `sensor::Formulas`. The random numbers come from the same portable generator on both sides.
+
+| Filter | Default | The other back-end |
+| --- | --- | --- |
+| `grayscale(rgba, { formulas })` | `cuda`: mean of the three channels, truncated. | `cpu`: weights 0.299, 0.587 and 0.114, rounded. |
+| `gaussianNoise(rgba, mean, stdev, seed, { formulas })` | `cuda`: `mean` and `stdev` are fractions of the full scale. | `cpu`: `mean` and `stdev` are in units of one byte step. |
+| `pixelNoise(rgba, slope, intercept, seed, { formulas })` | `cuda`: the variance of a channel is `slope * channel + intercept`. | `cpu`: `slope` is the standard deviation in byte steps of a white pixel and falls with the mean of its channels. `intercept` is the mean of the noise. |
+| `scan.pointCloud({ noise, formulas })` | `cpu`: skips intensities of zero and ranges up to 10⁻⁷ m. A negative range becomes zero. | `cuda`: skips intensities and ranges up to 10⁻⁶, adds 10⁻⁶ m to the range in the angles, and mirrors a point with a negative range. |
+| `beam: { mode: "last", formulas }` | `cpu`: the last return. | `cuda`: the mean return, because no kernel exists for the last one. |
+| `beam: { mode: "first", formulas }`, second echo of `"dual"` | `cpu`: a beam without a return has the range 0. | `cuda`: a beam without a return has the range 10¹⁰ m. |
 
 #### Depth, normal and segmentation cameras
 
