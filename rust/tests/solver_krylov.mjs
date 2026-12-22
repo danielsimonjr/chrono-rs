@@ -146,7 +146,9 @@ console.log(`${exact} rows within ${worst}, ${loose} rounding-limited, ${diverge
 {
     const d = await problem(0);
     const r = d.solveIterativeLS({ maxIterations: 500 });
-    assert.ok(r.converged && r.error === 0 && r.residual > 1e9);
+    assert.ok(!r.converged && r.error === 0 && r.residual > 1e9);
+    const quirk = (await problem(0)).solveIterativeLS({ maxIterations: 500, compiledQuirks: true });
+    assert.ok(quirk.converged && quirk.error === 0 && quirk.residual > 1e9);
     const m = await problem(3);
     const before = m.unknowns();
     assert.throws(() => m.solveIterativeLS({ method: "minres" }));
@@ -162,21 +164,28 @@ console.log(`${exact} rows within ${worst}, ${loose} rounding-limited, ${diverge
     assert.throws(() => m.solveIterativeLS({ restart: 100001, maxIterations: 5 }));
 }
 {
-    // Raw instance: 1000 diagonal coordinates with the largest GMRES basis,
-    // 1000 x (4193 + 1) <= 4 Mi doubles, stay below 96 MiB; one more is refused.
+    // Raw instance: the basis check n (restart + 1) <= 4 Mi doubles. With
+    // 131072 diagonal coordinates restart 31 fills it and stays below
+    // 96 MiB; restart 32 is refused. With 1000 coordinates, restart 4193
+    // is admitted but the workspace follows the dimension.
     const { exports: wasm } = await WebAssembly.instantiate(module);
-    const n = 1000;
-    const data = [n, 1, 0, 0, ...new Array(n).fill(0), ...Array.from({ length: n }, (_, i) => 1 + i % 7),
-        ...Array.from({ length: n }, (_, i) => 2 + i % 5)];
-    const offset = wasm.mesh_values(data.length) >>> 0;
-    new Float64Array(wasm.memory.buffer, offset, data.length).set(data);
-    assert.ok(wasm.descriptor_new(1, 0, 0, 1));
-    const bytes = wasm.memory.buffer.byteLength;
+    const load = n => {
+        const data = [n, 1, 0, 0, ...new Array(n).fill(0), ...Array.from({ length: n }, (_, i) => 1 + i % 7),
+            ...Array.from({ length: n }, (_, i) => 2 + i % 5)];
+        const offset = wasm.mesh_values(data.length) >>> 0;
+        new Float64Array(wasm.memory.buffer, offset, data.length).set(data);
+        assert.ok(wasm.descriptor_new(1, 0, 0, 1));
+    };
+    load(1000);
     assert.equal(wasm.descriptor_iterative_ls(0, 0, -1, 0, 4194), 0);
     assert.equal(wasm.descriptor_iterative_ls(0, 100001, -1, 1, 30), 0);
     assert.equal(wasm.descriptor_iterative_ls(3, 0, -1, 1, 30), 0);
     assert.ok(wasm.descriptor_iterative_ls(0, 0, -1, 0, 4193) > 0);
     assert.ok(wasm.descriptor_iterative_ls(1, 100000, 1e-300, 1, 30) > 0);
+    load(131072);
+    const bytes = wasm.memory.buffer.byteLength;
+    assert.equal(wasm.descriptor_iterative_ls(0, 31, -1, 0, 32), 0);
+    assert.ok(wasm.descriptor_iterative_ls(0, 31, -1, 0, 31) > 0);
     const grown = wasm.memory.buffer.byteLength;
     assert.ok(grown < 96 << 20 && grown - bytes > 30 << 20, `${bytes} ${grown}`);
 }

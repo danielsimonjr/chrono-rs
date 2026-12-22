@@ -410,21 +410,27 @@ fn singular_loop_reports_the_true_residual() {
     // The redundant loop makes the matrix singular. At 500 iterations C++
     // GMRES reports error 0 and success with unknowns near 1e29, and MINRES
     // reports 6.2e-6 for a true relative residual of 1.9e12. The report keeps
-    // these values and adds the residual of the returned iterate.
-    for (method, estimate) in [
-        (IterativeLsMethod::Gmres, 0.),
-        (IterativeLsMethod::Minres, 1e-5),
+    // these values and adds the residual of the returned iterate. By default
+    // a solve converges only when that residual is also small; compiled
+    // quirks give the C++ result, success for GMRES and 1e-5 for MINRES.
+    for (method, estimate, tolerance) in [
+        (IterativeLsMethod::Gmres, 0., None),
+        (IterativeLsMethod::Minres, 1e-5, Some(1e-5)),
     ] {
-        let mut d = problem(0);
-        let r = IterativeLsOptions {
-            method,
-            max_iterations: Some(500),
-            ..Default::default()
+        for quirks in [false, true] {
+            let mut d = problem(0);
+            let r = IterativeLsOptions {
+                method,
+                max_iterations: Some(500),
+                tolerance,
+                compiled_quirks: quirks,
+                ..Default::default()
+            }
+            .solve_descriptor(&mut d)
+            .unwrap();
+            assert!(r.error <= estimate && r.residual > 1e9, "{method:?} {r:?}");
+            assert_eq!(r.converged, quirks, "{method:?} {r:?}");
         }
-        .solve_descriptor(&mut d)
-        .unwrap();
-        assert!(r.error <= estimate && r.residual > 1e9, "{method:?} {r:?}");
-        assert_eq!(r.converged, method == IterativeLsMethod::Gmres);
     }
     // On the regular KRM problem the residual follows the estimate.
     for method in METHODS {

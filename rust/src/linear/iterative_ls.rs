@@ -17,6 +17,10 @@ pub const ITERATIVE_LS_MAX_ITERATIONS: usize = 100_000;
 /// BiCGSTAB and MINRES keep a fixed number of vectors and ignore it.
 /// 4 Mi doubles keep one solve below 32 MiB.
 pub const ITERATIVE_LS_MAX_BASIS: usize = 1 << 22;
+/// Smallest bound on [IterativeLsReport::residual] for a converged solve,
+/// sqrt(machine epsilon) = 2^-26: the measured residual of an accurate
+/// iterate sits a few units above the default tolerance of epsilon.
+pub const ITERATIVE_LS_RESIDUAL_FLOOR: f64 = 1.490_116_119_384_765_6e-8;
 
 /// The Krylov method of a ChIterativeSolverLS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +58,7 @@ pub struct IterativeLsOptions {
     /// orthogonal to A p. C++ then returns NaN. By default such a solve is
     /// rejected; with this flag the report carries the NaN error and
     /// `converged == false`. The descriptor keeps its state in both cases.
+    /// The flag also gives the C++ meaning of [IterativeLsReport::converged].
     pub compiled_quirks: bool,
 }
 
@@ -77,7 +82,12 @@ pub struct IterativeLsReport {
     pub iterations: usize,
     /// Eigen's recurrence estimate, as GetError returns it.
     pub error: f64,
-    /// Eigen reports Success: the error is at most the tolerance.
+    /// Eigen reports Success (the error is at most the tolerance) and the
+    /// measured `residual` is at most the tolerance or
+    /// [ITERATIVE_LS_RESIDUAL_FLOOR], whichever is larger. ChIterativeSolverLS
+    /// documents the tolerance as a bound on |Ax - b| / |b|, but on a singular
+    /// system C++ GMRES reports Success for a residual of 1e14. With
+    /// [IterativeLsOptions::compiled_quirks], Eigen's Success alone.
     pub converged: bool,
     /// The same quantity measured on the returned iterate: the
     /// preconditioned residual relative to the initial one for GMRES and
@@ -186,7 +196,9 @@ impl IterativeLsOptions {
             IterativeLsReport {
                 iterations,
                 error,
-                converged: error <= tolerance,
+                converged: error <= tolerance
+                    && (self.compiled_quirks
+                        || residual <= tolerance.max(ITERATIVE_LS_RESIDUAL_FLOOR)),
                 residual,
             },
         ))

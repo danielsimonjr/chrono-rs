@@ -15,7 +15,7 @@ mod qr;
 pub use complex::ComplexLu;
 pub use iterative_ls::{
     inverse_diagonal, IterativeLsMethod, IterativeLsOptions, IterativeLsReport, Operator,
-    ITERATIVE_LS_MAX_BASIS, ITERATIVE_LS_MAX_ITERATIONS,
+    ITERATIVE_LS_MAX_BASIS, ITERATIVE_LS_MAX_ITERATIONS, ITERATIVE_LS_RESIDUAL_FLOOR,
 };
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
 pub use lu::{DirectSolution, DirectSolver, FactorReport, SparseLu};
