@@ -3593,6 +3593,12 @@ inertia of both beams in the subchassis frame, as
 report them after the vehicle updates its chassis; `balancerInertia` takes
 the options of `placeBalancer`. `vehicle-balancer-inertia.sh` compares the
 twelve placements to 1.9e-12 kg m^2 in both modes.
+`AntirollBar::inertia_properties` does the same for the two arms of a
+`ChAntirollBarRSD`; both use `wheeled::part_inertia`, which expresses the
+composite of a list of bodies in a subsystem frame. The world method
+`antirollInertia(bar, chassis, location)` exposes it, and
+`antiroll-inertia.sh` compares the arms and the composite of the bar of
+`Vehicle_DoubleWishbones_ARB.json` on three chassis poses to 6.7e-15.
 
 ### Rack-and-pinion steering
 

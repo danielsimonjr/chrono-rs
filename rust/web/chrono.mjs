@@ -3114,6 +3114,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             counts.bodies += 2;
             return antirollHandles(data);
         },
+        // ChAntirollBarRSD composite mass (kg), COM (m) and inertia (kg m^2,
+        // rows) of the arms in the bar frame: the chassis frame moved to the
+        // location given to addAntirollBar.
+        antirollInertia(bar, chassis, location = [0, 0, 0]) {
+            check([bar?.arms, bar?.hinges, bar?.droplinks].every(p => p?.length === 2));
+            const handles = [...bar.arms, ...bar.hinges, ...bar.droplinks].map(Number);
+            check(handles.every(Number.isInteger));
+            const n = wasm.antiroll_inertia(...handles, id(chassis), ...vector(location));
+            check(n === 13);
+            const d = Array.from(geometryResult(wasm, n));
+            return { mass: d[0], com: d.slice(1, 4), inertia: [d.slice(4, 7), d.slice(7, 10), d.slice(10, 13)] };
+        },
         // Attach a BrakeSimple or TrackBrakeSimple to an existing revolute joint.
         addSimpleBrake(hub, jsonText, canLock = false) {
             index(hub, wasm.joint_count());

@@ -510,12 +510,17 @@ test evidence can still have an implementation.
 | [ChSpeedController.h](ChSpeedController.h.tsv) | 18 | 0 | 0 | 0 |
 | [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 10 | 7 | 8 |
 | [ChVehiclePath.h](ChVehiclePath.h.tsv) | 3 | 0 | 0 | 0 |
+| [ChAntirollBar.h](ChAntirollBar.h.tsv) | 7 | 1 | 1 | 1 |
 | [ChBrake.h](ChBrake.h.tsv) | 12 | 1 | 1 | 1 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
+| [ChSteering.h](ChSteering.h.tsv) | 11 | 1 | 1 | 1 |
 | [ChSubchassis.h](ChSubchassis.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChSuspension.h](ChSuspension.h.tsv) | 14 | 4 | 4 | 1 |
 | [ChTire.h](ChTire.h.tsv) | 48 | 11 | 11 | 11 |
+| [ChWheel.h](ChWheel.h.tsv) | 30 | 7 | 7 | 7 |
 | [ChWheeledTrailer.h](ChWheeledTrailer.h.tsv) | 16 | 9 | 9 | 9 |
+| [AntirollBarRSD.h](AntirollBarRSD.h.tsv) | 20 | 0 | 0 | 0 |
+| [ChAntirollBarRSD.h](ChAntirollBarRSD.h.tsv) | 23 | 3 | 3 | 3 |
 | [BrakeShafts.h](BrakeShafts.h.tsv) | 8 | 0 | 0 | 0 |
 | [BrakeSimple.h](BrakeSimple.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChBrakeShafts.h](ChBrakeShafts.h.tsv) | 13 | 2 | 2 | 2 |
@@ -524,6 +529,9 @@ test evidence can still have an implementation.
 | [ChPitmanArmShafts.h](ChPitmanArmShafts.h.tsv) | 30 | 7 | 7 | 7 |
 | [ChRackPinion.h](ChRackPinion.h.tsv) | 19 | 7 | 7 | 7 |
 | [ChRotaryArm.h](ChRotaryArm.h.tsv) | 22 | 7 | 7 | 7 |
+| [PitmanArm.h](PitmanArm.h.tsv) | 26 | 0 | 0 | 0 |
+| [RackPinion.h](RackPinion.h.tsv) | 18 | 0 | 0 | 0 |
+| [RotaryArm.h](RotaryArm.h.tsv) | 18 | 0 | 0 | 0 |
 | [Balancer.h](Balancer.h.tsv) | 18 | 2 | 2 | 2 |
 | [ChBalancer.h](ChBalancer.h.tsv) | 23 | 4 | 4 | 4 |
 | [ChDeDionAxle.h](ChDeDionAxle.h.tsv) | 24 | 3 | 3 | 1 |
@@ -559,11 +567,12 @@ test evidence can still have an implementation.
 | [TMeasyTire.h](TMeasyTire.h.tsv) | 17 | 8 | 8 | 8 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [WheeledTrailer.h](WheeledTrailer.h.tsv) | 6 | 1 | 1 | 1 |
+| [Wheel.h](Wheel.h.tsv) | 13 | 0 | 0 | 0 |
 | [ChFfrfVisualizationVSG.h](ChFfrfVisualizationVSG.h.tsv) | 14 | 0 | 1 | 0 |
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 12596 | 3631 | 4319 | 3806 |
+| **All reviewed declarations** | 12762 | 3643 | 4331 | 3818 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
