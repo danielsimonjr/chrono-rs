@@ -8289,7 +8289,8 @@ Rust `ThermalMesh::element` and JavaScript `mesh.element(id)` expose four
 temperature degrees of freedom, rates, offsets, gradients and stiffness.
 Use `elementKrm` for the stiffness and capacity combination, `elementLoad`
 for scalar shape weights and projected powers and `elementRotation` for
-polar rotation columns. Inverted and singular deformations are rejected.
+polar rotation columns. Singular deformations are rejected; a mirrored
+cell gets the negated reflection, as `ChElementTetraCorot_4_P::UpdateRotation`.
 
 ### Thermal conductivity curves
 

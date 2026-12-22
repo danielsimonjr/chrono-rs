@@ -441,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_flat_and_inverted_shapes_and_incompressible_material() {
+    fn rejects_flat_shapes_and_incompressible_material() {
         let mut bad = UNIT;
         bad[3] = Vec3::X + Vec3::Y;
         assert_eq!(Tetra::new(bad, 1., 1., 0.).unwrap_err(), Error::Degenerate);
