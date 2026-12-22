@@ -5111,6 +5111,26 @@ const mesh = shell.mesh([0, 0, -9.81]); // addNode, addElement, setVelocity, sol
 - `Mesh` solves one linear static step and advances the linearized implicit Euler scheme with dense systems.
   The generalised gravity force and the applied node forces are included. A fixed node keeps its state.
 
+### ANCF shell 3443
+
+`createAncfShell3443` wraps `ChElementShellANCF_3443`, the four-node layered shell with the position and three
+slope vectors at each node (48 coordinates), a midsurface offset and structural damping. The layers use
+`ChMaterialShellANCF` as in `createAncfShell`. The element is a `Solid` of `ancf_core::solid`, the continuum
+evaluator that the next ANCF elements share: Green-Lagrange strain, a Kelvin-Voigt stress and Gauss integration over
+groups of points. The `method` option `"continuous"` or `"pre"` selects the internal force style of Chrono; both
+sum over the same points and agree to rounding. Chrono computes the mass matrix and the gravity force of a
+multi-layer element with two different offsets (`ChElementShellANCF_3443.cpp:863` and `:867`); the Rust element
+keeps that, so a laminate of two identical layers differs slightly from the single layer of the same thickness.
+
+```js
+const shell = await createAncfShell3443(source);
+const steel = { type: "isotropic", density: 7800, young: 2.1e11, poisson: 0.3 };
+const e = shell.element(reference, { lengthX: 0.5, lengthY: 0.3, alpha: 0.01, method: "pre", layers: [{ thickness: 0.01, material: steel }] });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 48 coordinates, row-major 48 x 48 matrices
+const { stress, vonMises } = e.stress(coordinates, velocities, 0, [0, 0, 1]);      // layer 0 at layer coordinates
+const mesh = shell.mesh([0, 0, -9.81]);                                          // nodes with 12 coordinates
+```
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.

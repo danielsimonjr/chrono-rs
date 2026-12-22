@@ -18,7 +18,7 @@ thread_local! {
     static MESH: RefCell<Option<Mesh>> = const { RefCell::new(None) };
 }
 
-fn input() -> Vec<f64> {
+pub(super) fn input() -> Vec<f64> {
     INPUT.with_borrow(|bytes| {
         bytes
             .as_chunks::<8>()
@@ -29,7 +29,7 @@ fn input() -> Vec<f64> {
     })
 }
 
-fn code(error: Error) -> i32 {
+pub(super) fn code(error: Error) -> i32 {
     match error {
         Error::InvalidMaterial => 1,
         Error::InvalidLayer => 2,
@@ -42,7 +42,7 @@ fn code(error: Error) -> i32 {
     }
 }
 
-fn publish(values: impl IntoIterator<Item = f64>) -> usize {
+pub(super) fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend(values);
@@ -50,7 +50,7 @@ fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     })
 }
 
-fn take<'a>(data: &mut &'a [f64], n: usize) -> Option<&'a [f64]> {
+pub(super) fn take<'a>(data: &mut &'a [f64], n: usize) -> Option<&'a [f64]> {
     let (head, rest) = data.split_at_checked(n)?;
     *data = rest;
     Some(head)
@@ -69,7 +69,7 @@ fn material(kind: f64, rho: f64, v: &[f64]) -> Result<Material, Error> {
     }
 }
 
-fn layers(data: &mut &[f64], count: usize) -> Result<Vec<Layer>, Error> {
+pub(super) fn layers(data: &mut &[f64], count: usize) -> Result<Vec<Layer>, Error> {
     let mut out = Vec::new();
     for _ in 0..count {
         let v = take(data, 13).ok_or(Error::InvalidLayer)?;
@@ -82,7 +82,7 @@ fn layers(data: &mut &[f64], count: usize) -> Result<Vec<Layer>, Error> {
     Ok(out)
 }
 
-fn flat<const C: usize>(m: &[[f64; C]]) -> Vec<f64> {
+pub(super) fn flat<const C: usize>(m: &[[f64; C]]) -> Vec<f64> {
     m.iter().flatten().copied().collect()
 }
 

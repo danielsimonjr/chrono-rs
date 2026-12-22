@@ -11,6 +11,8 @@
 
 use crate::quadrature::GaussLegendre;
 
+pub mod solid;
+
 /// Reasons an ANCF object refuses an input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

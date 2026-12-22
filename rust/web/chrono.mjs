@@ -9902,21 +9902,9 @@ export async function createAncfShell(source) {
         writeBytes(wasm, new Uint8Array(data.buffer));
     };
     const read = count => geometryResult(wasm, count);
-    const list = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite)), Array.from(v));
-    // { type: "isotropic", density, young, poisson } or
-    // { type: "orthotropic", density, e: [Ex, Ey, Ez], nu: [nuXY, nuXZ, nuYZ], g: [Gxy, Gxz, Gyz] }
-    const materialValues = m => {
-        check(m?.type === "isotropic" || m?.type === "orthotropic");
-        if (m.type === "isotropic") return { kind: 0, density: m.density, values: [m.young, 0, 0, m.poisson, 0, 0, 0, 0, 0] };
-        return { kind: 1, density: m.density, values: [...list(m.e, 3), ...list(m.nu, 3), ...list(m.g, 3)] };
-    };
-    const layerValues = layers => {
-        check(Array.isArray(layers) && layers.length > 0);
-        return layers.flatMap(({ thickness, angle = 0, material }) => {
-            const { kind, density, values } = materialValues(material);
-            return [thickness, angle, kind, density, ...values];
-        });
-    };
+    const list = ancfList;
+    const materialValues = ancfMaterialValues;
+    const layerValues = ancfLayerValues;
     const elementValues = (lengthX, lengthY, alpha, layers) => [lengthX, lengthY, alpha, ...layerValues(layers)];
     return {
         // The 6 x 6 matrix of elastic coefficients (strain order xx, yy, xy, zz, xz, yz).
@@ -10007,6 +9995,149 @@ export async function createAncfShell(source) {
             };
         },
     };
+}
+
+// ANCF elements with compact shape functions (ChElementShellANCF_3443 and the families that follow).
+// One builder serves every class; `kind.id` is the number in the Chrono class name. Coordinates are
+// listed node by node, position first and then the slope vectors.
+const ancfList = (v, n) => (check(v?.length === n && Array.from(v).every(Number.isFinite)), Array.from(v));
+// { type: "isotropic", density, young, poisson } or
+// { type: "orthotropic", density, e: [Ex, Ey, Ez], nu: [nuXY, nuXZ, nuYZ], g: [Gxy, Gxz, Gyz] }
+const ancfMaterialValues = m => {
+    check(m?.type === "isotropic" || m?.type === "orthotropic");
+    if (m.type === "isotropic") return { kind: 0, density: m.density, values: [m.young, 0, 0, m.poisson, 0, 0, 0, 0, 0] };
+    return { kind: 1, density: m.density, values: [...ancfList(m.e, 3), ...ancfList(m.nu, 3), ...ancfList(m.g, 3)] };
+};
+const ancfLayerValues = layers => {
+    check(Array.isArray(layers) && layers.length > 0);
+    return layers.flatMap(({ thickness, angle = 0, material }) => {
+        const { kind, density, values } = ancfMaterialValues(material);
+        return [thickness, angle, kind, density, ...values];
+    });
+};
+const ANCF_SHELL_3443 = {
+    id: 3443,
+    coordinates: 48,
+    nodeDofs: 12,
+    nodes: 4,
+    layers: spec => spec.layers.length,
+    // lengthX, lengthY, alpha (structural damping), offset (of the midsurface) and the layers, bottom to top.
+    values: ({ lengthX, lengthY, alpha = 0, offset = 0, layers }) => [lengthX, lengthY, alpha, offset, ...ancfLayerValues(layers)],
+};
+async function ancfSolidApi(source, kind) {
+    const wasm = await instantiate(source);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const n = kind.coordinates;
+    // "continuous" (ContInt) or "pre" (PreInt): the internal force style of Chrono.
+    const methodCode = spec => (spec.method === "pre" ? 1 : 0);
+    return {
+        // coordinates: the reference coordinates of the nodes.
+        element(coordinates, spec) {
+            write([...ancfList(coordinates, n), ...kind.values(spec)]);
+            check(wasm.ancf_solid_create(kind.id, methodCode(spec), kind.layers(spec)) === 0);
+            return {
+                properties() {
+                    const d = read(wasm.ancf_solid_properties());
+                    return { density: d[0], sections: d[1], coordinates: d[2], method: d[3] === 1 ? "pre" : "continuous" };
+                },
+                // Internal forces, K, R and M (row-major) of a state.
+                state(x, v = new Array(n).fill(0)) {
+                    write([...ancfList(x, n), ...ancfList(v, n)]);
+                    const d = read(wasm.ancf_solid_state());
+                    return { forces: d.slice(0, n), stiffness: d.slice(n, n + n * n), damping: d.slice(n + n * n, n + 2 * n * n), mass: d.slice(n + 2 * n * n) };
+                },
+                krm(k, r, m) {
+                    return read(wasm.ancf_solid_krm(k, r, m));
+                },
+                gravity(g) {
+                    return read(wasm.ancf_solid_gravity(...ancfList(g, 3)));
+                },
+                // Shape functions, their derivatives and the reference Jacobian at a point of a slab.
+                shape([xi, eta, zeta], { thickness, zoffset }) {
+                    const d = read(wasm.ancf_solid_shape(xi, eta, zeta, thickness, zoffset));
+                    const s = (d.length - 1) / 4;
+                    return { s: d.slice(0, s), dxi: d.slice(s, 2 * s), deta: d.slice(2 * s, 3 * s), dzeta: d.slice(3 * s, 4 * s), detJ0: d[4 * s] };
+                },
+                // Generalised force of a force and moment (six values) at a point; `volume` selects the volume load.
+                load(x, point, f, { volume = false } = {}) {
+                    write([...ancfList(x, n), ...ancfList(f, 6)]);
+                    const d = read(wasm.ancf_solid_load(...ancfList(point, 3), volume ? 1 : 0));
+                    return { generalizedForce: d.slice(0, n), jacobian: d[n] };
+                },
+                // Position (or, given velocities, velocity) of a point.
+                point(x, point) {
+                    write(ancfList(x, n));
+                    return read(wasm.ancf_solid_point(...ancfList(point, 3)));
+                },
+                normal(x, xi, eta) {
+                    write(ancfList(x, n));
+                    return read(wasm.ancf_solid_normal(xi, eta));
+                },
+                // Green-Lagrange strain tensor (row-major) at a point.
+                strain(x, point) {
+                    write(ancfList(x, n));
+                    return read(wasm.ancf_solid_strain(...ancfList(point, 3)));
+                },
+                // Second Piola-Kirchhoff stress tensor and von Mises stress of a section (layer) at layer coordinates.
+                stress(x, v, section, point) {
+                    write([...ancfList(x, n), ...ancfList(v, n)]);
+                    const d = read(wasm.ancf_solid_stress(section, ...ancfList(point, 3)));
+                    return { stress: d.slice(0, 9), vonMises: d[9] };
+                },
+            };
+        },
+        mesh(gravity = [0, 0, 0]) {
+            check(wasm.ancf_solid_mesh_new(kind.nodeDofs, ...ancfList(gravity, 3)));
+            return {
+                addNode({ coordinates, velocity = new Array(kind.nodeDofs).fill(0), force = [0, 0, 0] }, fixed = false) {
+                    write([...ancfList(coordinates, kind.nodeDofs), ...ancfList(velocity, kind.nodeDofs), ...ancfList(force, 3)]);
+                    const id = wasm.ancf_solid_mesh_node(fixed ? 1 : 0);
+                    check(id >= 0);
+                    return id;
+                },
+                setVelocity(id, velocity) {
+                    write(ancfList(velocity, kind.nodeDofs));
+                    check(wasm.ancf_solid_mesh_velocity(id));
+                },
+                // The element is set up on the current coordinates of its nodes.
+                addElement(nodes, spec) {
+                    check(Array.isArray(nodes) && nodes.length === kind.nodes && nodes.every(Number.isInteger));
+                    write([...nodes, ...kind.values(spec)]);
+                    const id = wasm.ancf_solid_mesh_element(kind.id, methodCode(spec), kind.layers(spec), kind.nodes);
+                    check(id >= 0);
+                    return id;
+                },
+                solveStatic() {
+                    check(wasm.ancf_solid_mesh_static());
+                },
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.ancf_solid_mesh_step(dt));
+                },
+                state() {
+                    const d = read(wasm.ancf_solid_mesh_state());
+                    const w = 2 * kind.nodeDofs;
+                    return {
+                        time: d[0],
+                        nodes: Array.from({ length: (d.length - 1) / w }, (_, i) => ({
+                            coordinates: d.slice(1 + w * i, 1 + w * i + kind.nodeDofs),
+                            velocity: d.slice(1 + w * i + kind.nodeDofs, 1 + w * (i + 1)),
+                        })),
+                    };
+                },
+            };
+        },
+    };
+}
+
+// ANCF shell ChElementShellANCF_3443: four nodes with position and three slope vectors (48 coordinates).
+// element(coordinates, { lengthX, lengthY, alpha, offset, method, layers }) and mesh(gravity).
+export async function createAncfShell3443(source) {
+    return ancfSolidApi(source, ANCF_SHELL_3443);
 }
 
 // Mass-less spring-damper ChElementSpring between two nodes. Positions are

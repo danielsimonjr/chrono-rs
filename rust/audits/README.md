@@ -60,6 +60,7 @@ test evidence can still have an implementation.
 | [ChElementHexaCorot_8.h](ChElementHexaCorot_8.h.tsv) | 43 | 6 | 7 | 6 |
 | [ChElementHexahedron.h](ChElementHexahedron.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChElementShellANCF_3423.h](ChElementShellANCF_3423.h.tsv) | 72 | 20 | 20 | 20 |
+| [ChElementShellANCF_3443.h](ChElementShellANCF_3443.h.tsv) | 82 | 12 | 12 | 12 |
 | [ChElementShellReissner4.h](ChElementShellReissner4.h.tsv) | 62 | 14 | 14 | 14 |
 | [ChElementSpring.h](ChElementSpring.h.tsv) | 16 | 3 | 3 | 3 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
@@ -190,7 +191,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4885 | 1220 | 1284 | 1226 |
+| **All reviewed declarations** | 4967 | 1232 | 1296 | 1238 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

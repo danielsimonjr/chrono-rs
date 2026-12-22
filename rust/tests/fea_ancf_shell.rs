@@ -9,57 +9,12 @@
 use chrono_rs::shell_ancf::{Element, Error, Layer, Material, Mesh};
 use std::collections::BTreeMap;
 
-#[path = "common/csv.rs"]
-mod csv;
-use csv::rows;
+#[path = "common/replay.rs"]
+mod replay;
+use replay::{close, parse, Report};
 
 const TOL: f64 = 1e-11;
 const MESH_TOL: f64 = 1e-8;
-
-fn parse(text: &str) -> Vec<(u32, Vec<f64>)> {
-    rows(text)
-        .into_iter()
-        .map(|mut r| (r.remove(0) as u32, r))
-        .collect()
-}
-
-/// Largest relative error and the list of failed comparisons.
-#[derive(Default)]
-struct Report {
-    max: f64,
-    failures: Vec<String>,
-}
-
-impl Report {
-    fn finish(&self) {
-        assert!(
-            self.failures.is_empty(),
-            "{} failures, first ones:\n{}",
-            self.failures.len(),
-            self.failures
-                .iter()
-                .take(12)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-    }
-}
-
-fn close(label: &str, got: &[f64], want: &[f64], scale: f64, tol: f64, worst: &mut Report) {
-    assert_eq!(got.len(), want.len(), "{label}: length");
-    let top = want.iter().fold(1f64.max(scale), |m, v| m.max(v.abs()));
-    let err = got
-        .iter()
-        .zip(want)
-        .fold(0f64, |m, (a, b)| m.max((a - b).abs()));
-    if !(err.is_finite() && err <= tol * top) {
-        worst
-            .failures
-            .push(format!("{label}: error {err:e} above {:e}", tol * top));
-    }
-    worst.max = worst.max.max(err / top);
-}
 
 fn flat(m: &[[f64; 24]; 24]) -> Vec<f64> {
     m.iter().flatten().copied().collect()
