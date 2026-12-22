@@ -141,6 +141,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-path](tests/core-path.csv) | 60 × 12 | Timed segments and arcs, closed paths and joins | [Rust](tests/core_path.rs) · [Wasm](tests/core_path.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-line-pieces](tests/core-line-pieces.csv) | 101 × 10/13/20 | ChLineArc wraps and lengths, ChLineSegment frames, compiled ChLinePath edits and closing gaps | [Rust](tests/core_line_pieces.rs) · [Wasm](tests/core_line_pieces.mjs) | [Generator](../src/tests/rust/core-line-pieces.sh) |
 | [core-line-spline](tests/core-line-spline.csv) | 73 × 5/9/13/16/19/22 | ChLineBSpline and ChLineNurbs defaults, SetClosed, knot maps, layout and closed NURBS projection | [Rust](tests/core_line_spline.rs) · [Wasm](tests/core_line_spline.mjs) | [Generator](../src/tests/rust/core-line-spline.sh) |
+| [core-basis-tools](tests/core-basis-tools.csv) | 22 × 9/13/16/22/28 | Clamped and uniform knot vectors over shifted ranges and rational bases with two derivatives | [Rust](tests/core_basis_tools.rs) · [Wasm](tests/core_basis_tools.mjs) | [Generator](../src/tests/rust/core-basis-tools.sh) |
 | [core-squad](tests/core-squad.csv) | 60 × 12 | Signed quaternion interpolation, speed and acceleration | [Rust](tests/core_squad.rs) · [Wasm](tests/core_squad.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-angles](tests/core-angles.csv) | 96 × 12 | Driven rotations in four angle sequences and about a fixed axis | [Rust](tests/core_angles.rs) · [Wasm](tests/core_angles.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-setpoint](tests/core-setpoint.csv) | 70 × 25 | Scalar, position and rotation histories and override rates | [Rust](tests/core_setpoint.rs) · [Wasm](tests/core_setpoint.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
@@ -1106,7 +1107,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 5068 samples from
+The [core reference tables](#reference-replays) contain 5090 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -1397,6 +1398,7 @@ the C++ links when run in a full checkout.
 | [ChLinePath.cpp](../src/chrono/geometry/ChLinePath.cpp) | [line_path](src/line_path.rs) | `createLinePath` | [core-path](tests/core-path.csv) |
 | [ChLineArc.cpp](../src/chrono/geometry/ChLineArc.cpp) · [ChLineSegment.cpp](../src/chrono/geometry/ChLineSegment.cpp) | [line_path](src/line_path.rs) | `createLinePath` · `lineSegmentFrame` | [core-line-pieces](tests/core-line-pieces.csv) |
 | [ChLineNurbs.cpp](../src/chrono/geometry/ChLineNurbs.cpp) | [line_spline](src/line_spline.rs) | `createLineBSpline` · `createNurbs` | [core-line-spline](tests/core-line-spline.csv) |
+| [ChBasisToolsBSpline.h](../src/chrono/geometry/ChBasisToolsBSpline.h) · [ChBasisToolsNurbs.h](../src/chrono/geometry/ChBasisToolsNurbs.h) | [bspline](src/bspline.rs) | `uniformKnots` · `createBSplineBasis` | [core-basis-tools](tests/core-basis-tools.csv) |
 | [ChFunctionRotationSQUAD.cpp](../src/chrono/functions/ChFunctionRotationSQUAD.cpp) | [squad](src/squad.rs) | `createSquad` | [core-squad](tests/core-squad.csv) |
 | [ChFunctionRotationABCFunctions.cpp](../src/chrono/functions/ChFunctionRotationABCFunctions.cpp) · [ChFunctionRotationAxis.cpp](../src/chrono/functions/ChFunctionRotationAxis.cpp) | [rotation_law](src/rotation_law.rs) | `createRotationAngles` · `createRotationAxis` | [core-angles](tests/core-angles.csv) |
 | [ChFunctionSetpoint.cpp](../src/chrono/functions/ChFunctionSetpoint.cpp) · [ChFunctionPositionSetpoint.cpp](../src/chrono/functions/ChFunctionPositionSetpoint.cpp) · [ChFunctionRotationSetpoint.cpp](../src/chrono/functions/ChFunctionRotationSetpoint.cpp) | [setpoint](src/setpoint.rs) | `createSetpoint` | [core-setpoint](tests/core-setpoint.csv) |

@@ -10273,7 +10273,28 @@ export async function createBSplineBasis(source, { degree, count, knots } = {}) 
                 Array.from(result.subarray(1 + i * width, 1 + (i + 1) * width)));
             return { first: result[0], rows };
         },
+        // ChBasisToolsNurbs: rational bases and up to two derivatives, one positive weight per control.
+        rational(u, weights, derivatives = 0) {
+            check(Number.isFinite(u) && Number.isInteger(derivatives) && derivatives >= 0 && derivatives <= 2);
+            check((Array.isArray(weights) || ArrayBuffer.isView(weights)) && weights.length === count);
+            writeVectors(wasm, wasm.mesh_values, weights);
+            const result = geometryResult(wasm, wasm.bspline_basis_rational(u, derivatives));
+            const width = degree + 1;
+            const rows = Array.from({ length: derivatives + 1 }, (_, i) =>
+                Array.from(result.subarray(1 + i * width, 1 + (i + 1) * width)));
+            return { first: result[0], rows };
+        },
     };
+}
+
+// ChBasisToolsBSpline::ComputeKnotUniformMultipleEnds (clamped) or ComputeKnotUniform
+// for `count` controls over [start, end].
+export async function uniformKnots(source, { count, degree, clamped = true, start = 0, end = 1 } = {}) {
+    check(Number.isInteger(degree) && degree >= 0 && degree <= 128 && Number.isInteger(count) &&
+        count > degree && count <= 1000000 && typeof clamped === "boolean" &&
+        Number.isFinite(start) && Number.isFinite(end) && start <= end);
+    const wasm = await instantiate(source);
+    return Array.from(geometryResult(wasm, wasm.bspline_uniform_knots(count, degree, clamped, start, end)));
 }
 
 // Gauss quadrature for finite scalars, vectors and rectangular matrices.

@@ -7792,6 +7792,11 @@ console.log(drive.evaluate(turn.duration / 2));
   `nearest(point, tolerance = 1e-4)` returns a parameter and convergence
   flag. Chrono searches path times from zero to one. Set the total
   duration to one to search the whole path.
+- `bspline::uniform_knots(count, degree, clamped, [start, end])` and
+  `uniformKnots(source, { count, degree, clamped, start, end })` port
+  ComputeKnotUniformMultipleEnds and ComputeKnotUniform. `Basis::rational`
+  and `createBSplineBasis(...).rational(u, weights, derivatives)` give the
+  ChBasisToolsNurbs bases R, dR/du and d2R/du2 in the knot coordinate.
 - `LineBSpline::default()` and `Nurbs::default()`, or `createLineBSpline(source)`
   and `createNurbs(source)` without options, give the C++ default linear
   segment from (-1,0,0) to (1,0,0). `set_closed` and `setClosed(flag)`

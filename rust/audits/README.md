@@ -81,6 +81,8 @@ test evidence can still have an implementation.
 | [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 4 | 6 | 4 |
 | [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 4 | 6 | 4 |
 | [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 3 | 7 | 4 |
+| [ChBasisToolsBSpline.h](ChBasisToolsBSpline.h.tsv) | 10 | 3 | 3 | 3 |
+| [ChBasisToolsNurbs.h](ChBasisToolsNurbs.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChCone.h](ChCone.h.tsv) | 21 | 3 | 3 | 3 |
 | [ChDelaunay2D.h](ChDelaunay2D.h.tsv) | 7 | 0 | 0 | 0 |
 | [ChEllipsoid.h](ChEllipsoid.h.tsv) | 22 | 3 | 3 | 3 |
@@ -344,7 +346,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8251 | 2089 | 2315 | 2093 |
+| **All reviewed declarations** | 8269 | 2095 | 2321 | 2099 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
