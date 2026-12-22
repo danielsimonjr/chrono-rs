@@ -6,6 +6,8 @@
 use crate::math::{Frame, Quat, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod lookup;
+pub use lookup::{dump, find_named, local_frame, root, wildcard_match, MAX_PATTERN};
 mod moments;
 use moments::{Solid, Sym};
 mod reader;

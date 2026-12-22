@@ -16430,6 +16430,36 @@ export async function parseStep(source, text, { density } = {}) {
     return shapes;
 }
 
+// ChCascadeDoc::GetNamedShape: `/` separates levels, `*` and `?` are
+// wildcards and `#n` selects the n-th match of a level, counted over the
+// whole scan. Returns every match in scan order (the first is the single
+// result) with parseStep indices and world XYZ and WXYZ, or the frame
+// relative to the parent assembly when locationToRoot is false. With
+// compiledQuirks the world frame is always returned, as the C++ does.
+export async function findStepShapes(source, text, pattern, { locationToRoot = true, compiledQuirks = false } = {}) {
+    check(typeof text === "string" && text.length <= 2097152 && !/[^\x00-\x7f]/.test(text));
+    check(typeof pattern === "string" && pattern.length <= 199 && !/[^\x01-\x7f]/.test(pattern));
+    check(typeof locationToRoot === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, pattern + text);
+    check(typeof wasm.find_step_shapes === "function");
+    const count = wasm.find_step_shapes(pattern.length, locationToRoot, compiledQuirks);
+    if (!count) throw new RangeError("Malformed STEP assembly or invalid pattern");
+    const data = geometryResult(wasm, count);
+    return Array.from({ length: data[0] }, (_, i) => {
+        const v = Array.from(data.subarray(1 + 8 * i, 9 + 8 * i));
+        return { index: v[0], position: v.slice(1, 4), rotation: v.slice(4, 8) };
+    });
+}
+
+// ChCascadeDoc::Dump of a parseStep hierarchy.
+export async function dumpStep(source, text) {
+    check(typeof text === "string" && text.length <= 2097152 && !/[^\x00-\x7f]/.test(text));
+    const wasm = await geometryInput(source, text);
+    const count = wasm.dump_step();
+    if (!count) throw new RangeError("Malformed or unsupported STEP assembly");
+    return String.fromCharCode(...geometryResult(wasm, count));
+}
+
 // Select a solid-bearing leaf by parseStep index. Positions are in local
 // metres so its frame can be used directly as the collision shape pose.
 export async function tessellateStep(source, text, index, segments = 64) {

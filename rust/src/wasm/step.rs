@@ -73,6 +73,46 @@ fn read(density: Option<f64>) -> usize {
     })
 }
 
+// INPUT holds a pattern of `pattern_len` bytes, then the STEP text. DATA is
+// the match count, then index, XYZ and WXYZ per match (ChCascadeDoc's
+// GetNamedShape). Zero indicates malformed input or an invalid pattern.
+#[no_mangle]
+pub extern "C" fn find_step_shapes(pattern_len: usize, to_root: bool, compiled_quirks: bool) -> usize {
+    let found = INPUT.with_borrow(|bytes| {
+        let pattern = std::str::from_utf8(bytes.get(..pattern_len)?).ok()?;
+        let shapes = crate::step::parse(std::str::from_utf8(&bytes[pattern_len..]).ok()?)?;
+        crate::step::find_named(&shapes, pattern, to_root, compiled_quirks)
+    });
+    let Some(found) = found else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.push(found.len() as f64);
+        for (i, f) in found {
+            let (p, q) = (f.position, f.rotation);
+            out.extend([i as f64, p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        }
+        out.len()
+    })
+}
+
+// ChCascadeDoc::Dump text as character codes.
+#[no_mangle]
+pub extern "C" fn dump_step() -> usize {
+    let text = INPUT.with_borrow(|bytes| {
+        crate::step::dump(&crate::step::parse(std::str::from_utf8(bytes).ok()?)?)
+    });
+    let Some(text) = text else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(text.bytes().map(f64::from));
+        out.len()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn tessellate_step(index: usize, segments: usize) -> usize {
     let mesh = INPUT.with_borrow(|bytes| {

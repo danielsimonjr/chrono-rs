@@ -1,0 +1,32 @@
+- Name: Assem1 (root)
+      pos at: 0 0 0 (absolute) 
+      pos at: 0 0 0 (.Location)
+  - Name: body1
+        pos at: 0 0 0 (absolute) 
+        pos at: 0 0 0 (.Location)
+  - Name: body2
+        pos at: 0.020289 -0.028 0.0753642 (absolute) 
+        pos at: 0.020289 -0.028 0.0753642 (.Location)
+roots 10
+- Name: Assem1 (root)
+      pos at: 0 0 0 (absolute) 
+      pos at: 0 0 0 (.Location)
+  - Name: Sub's; assembly
+        pos at: 0.020289 -0.028 0.0753642 (absolute) 
+        pos at: 0.020289 -0.028 0.0753642 (.Location)
+    - Name: body1
+          pos at: 0.020289 -0.028 0.0753642 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: body2
+          pos at: 0.00757348 -0.056 0.152369 (absolute) 
+          pos at: 0.020289 -0.028 0.0753642 (.Location)
+  - Name: Sub's; assembly
+        pos at: 1 2 3 (absolute) 
+        pos at: 1 2 3 (.Location)
+    - Name: body1
+          pos at: 1 2 3 (absolute) 
+          pos at: 0 0 0 (.Location)
+    - Name: body2
+          pos at: 1.028 2.02029 3.07536 (absolute) 
+          pos at: 0.020289 -0.028 0.0753642 (.Location)
+roots 10
