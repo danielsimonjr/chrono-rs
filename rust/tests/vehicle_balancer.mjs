@@ -130,6 +130,16 @@ await assert.rejects(balancerInertia(module, FMTV, MTV.replace('"Mass": 50', '"M
     for (let i = 0; i < 200; ++i) assert.equal(call(), 13);
     assert.equal(raw.memory.buffer.byteLength, start);
     assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
+    // A rotation that is not a unit quaternion is rejected, not normalized,
+    // by both exports.
+    for (const q of [[2, 0, 0, 0], [1 + 2e-9, 0, 0, 0], [0, 0, 0, 0]]) {
+        assert.equal(raw.balancer_inertia(0, 0, 0, ...q, 0, ...location, false), 0, `${q}`);
+        assert.equal(raw.balancer_place(0, 0, 0, ...q, 0, ...location, false), 0, `${q}`);
+    }
+    // An accepted text padded with 8 MiB of blanks needs about its own size.
+    fill(`${FMTV}\0${MTV.replace("{", "{" + " ".repeat(8 << 20))}`);
+    assert.equal(call(), 13);
+    assert.ok(raw.memory.buffer.byteLength <= start + (10 << 20), `${raw.memory.buffer.byteLength} bytes`);
     fill(FMTV);
     assert.equal(call(), 0);
 }
