@@ -1117,7 +1117,9 @@ shape instance is placed at its own frame; set `compiled_quirks` to get the
 C++ files, where the template loses its white space, frames after the first
 call material macros they do not define, a shared shape keeps the frame of
 its first instance, the cylinder loses its position, the ellipsoid scales its
-centre and loses its rotation, and the mesh loses its frame. In
+centre and loses its rotation, the mesh loses its frame, and the up vector
+of an item camera is moved by the item position (ChPovRay.cpp:688 transforms
+it as a point; by default it only turns with the item). In
 JavaScript use `writePovRay(source, program)`.
 
 ### JSON motor archives
