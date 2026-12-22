@@ -400,6 +400,9 @@ impl Text {
         let l = self.add(format!("LINE('',#{p},#{v})"));
         self.add(format!("EDGE_CURVE('',#{},#{},#{l},.T.)", a.0, b.0))
     }
+    fn edge(&mut self, a: usize, b: usize, curve: usize) -> usize {
+        self.add(format!("EDGE_CURVE('',#{a},#{b},#{curve},.T.)"))
+    }
     // A loop of (edge, along) pairs, as a bound with its flag.
     fn bound(&mut self, edges: &[(usize, bool)], outer: bool, flag: bool) -> usize {
         let ids: Vec<String> = edges
@@ -679,6 +682,50 @@ fn exact_bicubic_face() {
             "bicubic {deflection} chord {chord:.3e} triangles {}",
             mesh.faces().len()
         );
+    }
+}
+
+// A half ball x >= 0 bounded by a great circle through both poles: the
+// trim of the sphere face runs through the poles and, for each reference
+// direction of the sphere, through or along its seam.
+#[test]
+fn sphere_trim_through_poles_and_seam() {
+    let r: f64 = 0.05;
+    let exact = 2. / 3. * std::f64::consts::PI * r.powi(3);
+    for (seam, start) in [
+        (Vec3::X, Vec3::Z),
+        (Vec3::Y, Vec3::Z),
+        (Vec3::X, Vec3::Y),
+        (Vec3::Y, Vec3::Y),
+        (Vec3::new(0.6, 0.8, 0.), Vec3::new(0., 0.6, 0.8)),
+    ] {
+        let mut t = Text::new();
+        let v = t.vertex(start * r);
+        let circle = t.axis(Vec3::ZERO, Vec3::X, start);
+        let circle = t.add(format!("CIRCLE('',#{circle},{r:?})"));
+        let e = t.edge(v, v, circle);
+        let sphere = t.axis(Vec3::ZERO, Vec3::Z, seam);
+        let sphere = t.add(format!("SPHERICAL_SURFACE('',#{sphere},{r:?})"));
+        let plane = t.axis(Vec3::ZERO, -Vec3::X, Vec3::Y);
+        let plane = t.add(format!("PLANE('',#{plane})"));
+        let b = t.bound(&[(e, true)], true, true);
+        let curved = t.face(&[b], sphere, true);
+        let b = t.bound(&[(e, false)], true, true);
+        let flat = t.face(&[b], plane, true);
+        let shell = t.shell(&[curved, flat]);
+        let solid = t.add(format!("MANIFOLD_SOLID_BREP('',#{shell})"));
+        let text = t.finish(&[solid]);
+        for deflection in [1e-3, 1e-4] {
+            let mesh = mesh_of(&text, deflection);
+            let mesh = mesh.unwrap_or_else(|| panic!("{seam:?} {start:?} {deflection}"));
+            assert!(watertight(&mesh), "{seam:?} {start:?} {deflection}");
+            let area = 3. * std::f64::consts::PI * r * r;
+            let error = (mesh.signed_volume() - exact).abs();
+            assert!(error <= area * deflection, "{seam:?} {start:?} {error}");
+            for q in mesh.vertices() {
+                assert!(q.x >= -1e-15 && (q.norm() - r).abs() < 1e-15 || q.x.abs() < 1e-15);
+            }
+        }
     }
 }
 

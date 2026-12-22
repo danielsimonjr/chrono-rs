@@ -95,6 +95,9 @@ pub(super) struct Mesher<'a, 'b> {
     edges: BTreeMap<u32, Samples>,
     /// Vertex indices of the current round, canonical order.
     placed: BTreeMap<u32, Vec<usize>>,
+    /// Curve parameters at which an edge passes through a pole of one of
+    /// its faces, to become samples in the next round.
+    pinned: Vec<(u32, f64)>,
     work: usize,
 }
 
@@ -172,6 +175,7 @@ impl<'a, 'b> Mesher<'a, 'b> {
             alias: BTreeMap::new(),
             edges: BTreeMap::new(),
             placed: BTreeMap::new(),
+            pinned: vec![],
             work: WORK,
         }
     }
@@ -211,7 +215,8 @@ impl<'a, 'b> Mesher<'a, 'b> {
             for face in faces {
                 self.face(face, &mut splits)?;
             }
-            if splits.is_empty() {
+            let pinned = std::mem::take(&mut self.pinned);
+            if splits.is_empty() && pinned.is_empty() {
                 let volume =
                     TriangleMesh::new(self.vertices.clone(), self.faces[start_faces..].to_vec())
                         .ok()?
@@ -230,6 +235,16 @@ impl<'a, 'b> Mesher<'a, 'b> {
                 samples.t.insert(segment + 1, t);
                 if samples.t.len() > MAX_TRIANGLES / 4 {
                     return None;
+                }
+            }
+            for (edge, t) in pinned {
+                let samples = self.edges.get_mut(&edge)?;
+                let k = samples
+                    .t
+                    .windows(2)
+                    .position(|w| (w[0] < t && t < w[1]) || (w[1] < t && t < w[0]));
+                if let Some(k) = k {
+                    samples.t.insert(k + 1, t);
                 }
             }
         }
@@ -373,11 +388,15 @@ impl<'a, 'b> Mesher<'a, 'b> {
 
     // A pole of the surface at a parameter point: S_u vanishes.
     fn at_pole(surface: &Surface, uv: [f64; 2]) -> Option<f64> {
-        let v = [true, false]
+        Some(Self::pole_side(surface, uv)?.0)
+    }
+
+    // The V of a pole at a parameter point, and whether it is the +V one.
+    fn pole_side(surface: &Surface, uv: [f64; 2]) -> Option<(f64, bool)> {
+        [true, false]
             .into_iter()
-            .filter_map(|upper| surface.pole(upper))
-            .find(|&v| v.is_finite() && (uv[1] - v).abs() <= 1e-7 * (1. + v.abs()))?;
-        Some(v)
+            .filter_map(|upper| Some((surface.pole(upper)?, upper)))
+            .find(|&(v, _)| v.is_finite() && (uv[1] - v).abs() <= 1e-7 * (1. + v.abs()))
     }
 
     fn face(&mut self, face: &Topology, splits: &mut BTreeSet<(u32, usize)>) -> Option<()> {
@@ -385,6 +404,7 @@ impl<'a, 'b> Mesher<'a, 'b> {
         let periods = surface.periods();
         // Parameter loops with their winding around U.
         let mut loops: Vec<(Vec<Point>, i32)> = vec![];
+        let mut pinned = false;
         for ring in &face.rings {
             let mut points: Vec<Point> = vec![];
             for o in ring {
@@ -411,7 +431,15 @@ impl<'a, 'b> Mesher<'a, 'b> {
             let mut hint = None;
             let mut poles = vec![];
             for (k, p) in points.iter_mut().enumerate() {
-                let uv = self.invert(&surface, p.id, hint)?;
+                let mut uv = self.invert(&surface, p.id, hint)?;
+                // A point within the vertex tolerance of a pole is on it.
+                for v in [true, false].into_iter().filter_map(|u| surface.pole(u)) {
+                    self.charge(surface.cost())?;
+                    let q = surface.point(uv[0], v)?;
+                    if v.is_finite() && (q - self.vertices[p.id]).norm() <= self.tolerance {
+                        uv[1] = v;
+                    }
+                }
                 p.uv = uv;
                 if Self::at_pole(&surface, uv).is_some() {
                     poles.push(k);
@@ -422,6 +450,12 @@ impl<'a, 'b> Mesher<'a, 'b> {
             if poles.len() == points.len() {
                 return None;
             }
+            // An edge that passes through a pole between two samples: the
+            // U of the loop jumps there, the way unknown. Sample the edge
+            // at the pole.
+            if self.pole_crossings(&surface, &points)? {
+                pinned = true;
+            }
             // Re-anchor the loop on its first regular point.
             let first = (0..points.len()).find(|k| !poles.contains(k))?;
             points.rotate_left(first);
@@ -430,18 +464,36 @@ impl<'a, 'b> Mesher<'a, 'b> {
             let mut out: Vec<Point> = vec![];
             for k in 0..n {
                 let mut p = points[k];
-                if let Some(v) = Self::at_pole(&surface, p.uv) {
-                    // Next regular point, unwrapped after the previous one.
+                if let Some((v, upper)) = Self::pole_side(&surface, p.uv) {
+                    // Next regular point. The pole row runs from the U of
+                    // the previous point to the U of the next one, the way
+                    // that keeps the face on the left of the loop: -U at
+                    // the +V pole, +U at the -V pole (reversed when the
+                    // face is against the surface normal). The nearest U
+                    // is wrong when the loop turns the other way, and
+                    // ambiguous when it passes straight through the pole.
                     let next = (1..n)
                         .map(|j| points[(k + j) % n])
                         .find(|q| Self::at_pole(&surface, q.uv).is_none())?;
-                    let after = near(next.uv, previous, periods);
-                    out.push(Point {
-                        uv: [previous[0], v],
-                        id: p.id,
-                        next: Source::Face,
-                    });
-                    p.uv = [after[0], v];
+                    let after = match periods[0] {
+                        Some(period) => {
+                            let d = if upper == face.same { -1. } else { 1. };
+                            previous[0] + d * (d * (next.uv[0] - previous[0])).rem_euclid(period)
+                        }
+                        None => next.uv[0],
+                    };
+                    // Samples of the row, so that its triangles stay small.
+                    let span = after - previous[0];
+                    let steps = (span.abs() / self.angular).ceil().max(1.) as usize;
+                    for j in 0..steps {
+                        out.push(Point {
+                            uv: [previous[0] + span * j as f64 / steps as f64, v],
+                            id: p.id,
+                            next: Source::Face,
+                        });
+                    }
+                    p.uv = [after, v];
+                    previous = p.uv;
                     out.push(p);
                     continue;
                 }
@@ -463,6 +515,9 @@ impl<'a, 'b> Mesher<'a, 'b> {
                 return None;
             }
             loops.push((out, turns));
+        }
+        if pinned {
+            return Some(());
         }
         self.v_periods(&mut loops, periods, face.same)?;
         let rings = self.close(&surface, loops, face.same)?;
@@ -499,6 +554,49 @@ impl<'a, 'b> Mesher<'a, 'b> {
         let before = splits.len();
         self.conflicts(&rings, splits)?;
         (splits.len() > before).then_some(())
+    }
+
+    // Request samples where an edge segment of a loop runs through a pole
+    // of the surface; true when one was requested.
+    fn pole_crossings(&mut self, surface: &Surface, points: &[Point]) -> Option<bool> {
+        let poles: Vec<f64> = [true, false]
+            .into_iter()
+            .filter_map(|u| surface.pole(u))
+            .filter(|v| v.is_finite())
+            .collect();
+        let mut found = false;
+        let n = points.len();
+        for k in 0..n {
+            let (a, b) = (points[k], points[(k + 1) % n]);
+            let Source::Edge(edge, segment) = a.next else {
+                continue;
+            };
+            if Self::at_pole(surface, a.uv).is_some() || Self::at_pole(surface, b.uv).is_some() {
+                continue;
+            }
+            for &v in &poles {
+                self.charge(surface.cost())?;
+                let pole = surface.point(a.uv[0], v)?;
+                let (x, y) = (self.vertices[a.id], self.vertices[b.id]);
+                if segment_distance(pole, x, y) > self.deflection + self.tolerance {
+                    continue;
+                }
+                // Projection of the pole on a spline edge.
+                self.charge(4096)?;
+                let samples = self.edges.get(&edge)?;
+                let (t0, t1) = (samples.t[segment], samples.t[segment + 1]);
+                let (mut t, d) = samples.trim.curve.parameter(pole)?;
+                let (lo, hi) = (t0.min(t1), t0.max(t1));
+                if matches!(samples.trim.curve, Curve::Conic(..)) {
+                    t += ((lo - t) / std::f64::consts::TAU).ceil() * std::f64::consts::TAU;
+                }
+                if d <= self.tolerance && lo < t && t < hi {
+                    self.pinned.push((edge, t));
+                    found = true;
+                }
+            }
+        }
+        Some(found)
     }
 
     // On a torus the V of each loop is known modulo 2π: as in flux::face,
