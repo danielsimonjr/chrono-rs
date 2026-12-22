@@ -245,9 +245,13 @@ test evidence can still have an implementation.
 | [ChAutomaticTransmissionSimpleMap.h](ChAutomaticTransmissionSimpleMap.h.tsv) | 15 | 9 | 9 | 9 |
 | [ChEngineSimple.h](ChEngineSimple.h.tsv) | 12 | 4 | 4 | 4 |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 2 | 2 | 2 |
+| [ChIdler.h](ChIdler.h.tsv) | 16 | 10 | 10 | 10 |
+| [ChSprocket.h](ChSprocket.h.tsv) | 32 | 11 | 11 | 11 |
 | [ChTrackAssembly.h](ChTrackAssembly.h.tsv) | 51 | 21 | 21 | 21 |
 | [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 5 | 5 | 5 |
 | [ChTrackContactManager.h](ChTrackContactManager.h.tsv) | 29 | 4 | 7 | 5 |
+| [ChTrackShoe.h](ChTrackShoe.h.tsv) | 18 | 7 | 7 | 7 |
+| [ChTrackSuspension.h](ChTrackSuspension.h.tsv) | 28 | 11 | 13 | 11 |
 | [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 7 | 7 | 7 |
 | [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 37 | 37 | 37 |
 | [ChTrackBrakeShafts.h](ChTrackBrakeShafts.h.tsv) | 8 | 3 | 3 | 3 |
@@ -343,7 +347,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8187 | 2070 | 2289 | 2075 |
+| **All reviewed declarations** | 8281 | 2109 | 2330 | 2114 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
