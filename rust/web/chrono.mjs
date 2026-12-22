@@ -17789,6 +17789,37 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
     };
 }
 
+// Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
+// tires), read from the compiled C++ classes, in the JSON schema of their
+// template. classes() lists { vehicle, name }; json(name) returns the text for
+// addWheel, fitTMeasy, addHandlingWheel or addRigidWheel; tir(file) returns the
+// TIR file that a Pac02 description names. Unknown names throw a RangeError.
+export async function createVehicleModels(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.vehicle_model_get === "function");
+    const encoder = new TextEncoder();
+    function get(kind, name = "") {
+        check(typeof name === "string" && name.length <= 1024);
+        if (kind > 0) {
+            if (name === "") throw new RangeError("empty vehicle model name");
+            writeBytes(wasm, encoder.encode(name));
+        }
+        const n = wasm.vehicle_model_get(kind);
+        if (n < 0) throw new RangeError(`unknown vehicle model entry: ${name}`);
+        return pathString(wasm, n);
+    }
+    return {
+        classes() {
+            return get(0).trim().split("\n").map(line => {
+                const [vehicle, name] = line.split("\t");
+                return { vehicle, name };
+            });
+        },
+        json(name) { return get(1, name); },
+        tir(file) { return get(2, file); },
+    };
+}
+
 // Optional channels are flat numeric arrays on a ConnectedAsset. Each
 // property is { name, kind, min, max, data } with flat values in element order.
 const channelKinds = ["scalar","vector","quaternion","color"];

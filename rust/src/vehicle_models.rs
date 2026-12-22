@@ -1,0 +1,205 @@
+//! Parameters of the vehicle model classes of chrono_models/vehicle (for
+//! example `hmmwv::HMMWV_TMeasyTire`, `sedan::Sedan_Pac02Tire`), read from the
+//! compiled C++ classes by `src/tests/rust/models-tires.sh` into one table, and
+//! rendered as descriptions in the JSON schema of the matching template
+//! (`FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`, `Pac02Tire`,
+//! `RigidTire`). The descriptions feed the existing readers, for example
+//! [crate::wheel::TMeasyTire::from_json], so each template keeps one
+//! implementation. Units are those named by the keys (SI throughout).
+//!
+//! The descriptions differ from the hand-written files of `data/vehicle`, which
+//! do not always hold the numbers of the classes: `HMMWV_FialaTire` has a
+//! vertical damping of 75 N.s/m and a six-point curve to 0.25 m, while
+//! `hmmwv/tire/HMMWV_FialaTire.json` has 7500 N.s/m and a curve to 0.08 m.
+//!
+//! The Pac02 classes load a TIR file of `data/vehicle`; [tir] returns its text.
+
+/// The table, one row per key: vehicle, class, key path with `|` between
+/// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
+/// two-column table flattened row by row) and value.
+const TIRES: &str = include_str!("vehicle_models/tires.tsv");
+
+/// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
+const TIR: [(&str, &str); 3] = [
+    (
+        "hmmwv/tire/HMMWV_Pac02Tire.tir",
+        include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir"),
+    ),
+    (
+        "sedan/tire/Sedan_Pac02Tire.tir",
+        include_str!("../../data/vehicle/sedan/tire/Sedan_Pac02Tire.tir"),
+    ),
+    (
+        "citybus/tire/CityBus_Pac02Tire.tir",
+        include_str!("../../data/vehicle/citybus/tire/CityBus_Pac02Tire.tir"),
+    ),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Row<'a> {
+    vehicle: &'a str,
+    class: &'a str,
+    path: &'a str,
+    kind: u8,
+    value: &'a str,
+}
+
+fn rows() -> impl Iterator<Item = Row<'static>> {
+    TIRES.lines().filter_map(|line| {
+        let mut f = line.split('\t');
+        let row = Row {
+            vehicle: f.next()?,
+            class: f.next()?,
+            path: f.next()?,
+            kind: *f.next()?.as_bytes().first()?,
+            value: f.next()?,
+        };
+        f.next().is_none().then_some(row)
+    })
+}
+
+/// Vehicle and class names of the table, in table order, e.g.
+/// `("hmmwv", "HMMWV_FialaTire")`.
+pub fn classes() -> Vec<(&'static str, &'static str)> {
+    let mut list: Vec<(&str, &str)> = Vec::new();
+    for r in rows() {
+        if !list.contains(&(r.vehicle, r.class)) {
+            list.push((r.vehicle, r.class));
+        }
+    }
+    list
+}
+
+/// Text of a TIR file named in a Pac02 description, or `None` for other names.
+pub fn tir(file: &str) -> Option<&'static str> {
+    TIR.iter()
+        .find(|(name, _)| *name == file)
+        .map(|(_, text)| *text)
+}
+
+fn numbers(text: &str) -> Option<Vec<f64>> {
+    text.split(',')
+        .map(|v| v.parse::<f64>().ok().filter(|x| x.is_finite()))
+        .collect()
+}
+
+fn list(values: impl Iterator<Item = String>) -> String {
+    format!("[{}]", values.collect::<Vec<_>>().join(","))
+}
+
+fn value(row: &Row) -> Option<String> {
+    Some(match row.kind {
+        b's' if !row.value.contains(['"', '\\']) => format!("\"{}\"", row.value),
+        b'n' => match numbers(row.value)?[..] {
+            [x] => format!("{x:?}"),
+            _ => return None,
+        },
+        b'v' => list(numbers(row.value)?.iter().map(|x| format!("{x:?}"))),
+        b't' => {
+            let v = numbers(row.value)?;
+            if v.len() % 2 != 0 {
+                return None;
+            }
+            list(v.chunks(2).map(|p| format!("[{:?},{:?}]", p[0], p[1])))
+        }
+        _ => return None,
+    })
+}
+
+// Nested object of rows[first..last] at a key depth; rows of one object are contiguous.
+fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let key = *rows[i].0.get(depth)?;
+        if key.contains(['"', '\\']) {
+            return None;
+        }
+        let end = i + rows[i..]
+            .iter()
+            .take_while(|(path, _)| path.get(depth) == Some(&key))
+            .count();
+        let text = if rows[i].0.len() == depth + 1 {
+            if end != i + 1 {
+                return None;
+            }
+            rows[i].1.clone()
+        } else {
+            if rows[i..end].iter().any(|(path, _)| path.len() == depth + 1) {
+                return None;
+            }
+            object(&rows[i..end], depth + 1)?
+        };
+        if parts.iter().any(|(k, _)| *k == key) {
+            return None;
+        }
+        parts.push((key, text));
+        i = end;
+    }
+    let body: Vec<String> = parts.iter().map(|(k, v)| format!("\"{k}\":{v}")).collect();
+    Some(format!("{{{}}}", body.join(",")))
+}
+
+/// The description of one class (e.g. `"HMMWV_TMeasyTire"`) as JSON text in
+/// the schema of its template, or `None` for a name not in the table.
+pub fn json(class: &str) -> Option<String> {
+    let rows: Vec<(Vec<&str>, String)> = rows()
+        .filter(|r| r.class == class)
+        .map(|r| Some((r.path.split('|').collect(), value(&r)?)))
+        .collect::<Option<_>>()?;
+    if rows.is_empty() {
+        return None;
+    }
+    object(&rows, 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_class_renders() {
+        let names = classes();
+        assert_eq!(names.len(), 13);
+        for (_, class) in names {
+            let text = json(class).unwrap();
+            assert!(text.starts_with(&format!("{{\"Name\":\"{class}\",\"Type\":\"Tire\"")));
+        }
+    }
+
+    #[test]
+    fn unknown_names_are_rejected() {
+        assert_eq!(json("HMMWV_Unknown"), None);
+        assert_eq!(json(""), None);
+        assert_eq!(tir("hmmwv/tire/missing.tir"), None);
+        assert!(tir("sedan/tire/Sedan_Pac02Tire.tir").is_some());
+    }
+
+    #[test]
+    fn malformed_rows_are_rejected() {
+        let row = |kind, value| Row {
+            vehicle: "v",
+            class: "c",
+            path: "k",
+            kind,
+            value,
+        };
+        assert_eq!(value(&row(b'n', "1,2")), None);
+        assert_eq!(value(&row(b'n', "nan")), None);
+        assert_eq!(value(&row(b't', "1,2,3")), None);
+        assert_eq!(value(&row(b's', "a\"b")), None);
+        assert_eq!(value(&row(b'x', "1")), None);
+        assert_eq!(
+            value(&row(b't', "0,1,2.5,3")).unwrap(),
+            "[[0.0,1.0],[2.5,3.0]]"
+        );
+        // A key that is both a value and an object, and a repeated key.
+        let leaf = |p: &'static str| (p.split('|').collect::<Vec<_>>(), "1".to_owned());
+        assert_eq!(object(&[leaf("a"), leaf("a|b")], 0), None);
+        assert_eq!(object(&[leaf("a"), leaf("b"), leaf("a")], 0), None);
+        assert_eq!(
+            object(&[leaf("a|b"), leaf("c")], 0).unwrap(),
+            "{\"a\":{\"b\":1},\"c\":1}"
+        );
+    }
+}

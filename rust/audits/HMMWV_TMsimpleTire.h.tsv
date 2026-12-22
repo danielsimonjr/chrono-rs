@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+HMMWV_TMsimpleTire(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the parameters of the constructed class.
+~HMMWV_TMsimpleTire()	38	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+GetVisualizationWidth()	40	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+SetTMsimpleParams()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; the sweep compares forces, moments, bristles and slips.
+GetTireMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; the sweep compares forces, moments, bristles and slips.
+GetTireInertia()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Exported after Initialize by models-tires.sh; the sweep compares forces, moments, bristles and slips.
+AddVisualizationAssets(VisualizationType vis)	46	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+RemoveVisualizationAssets()	47	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GenerateCharacteristicPlots(const std::string& dirname)	49	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.

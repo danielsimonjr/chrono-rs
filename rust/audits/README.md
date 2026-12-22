@@ -184,12 +184,25 @@ test evidence can still have an implementation.
 | [Copter.h](Copter.h.tsv) | 32 | 9 | 11 | 9 |
 | [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 4 | 4 |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 26 | 26 | 26 |
+| [CityBus_Pac02Tire.h](CityBus_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
+| [CityBus_RigidTire.h](CityBus_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
+| [CityBus_TMeasyTire.h](CityBus_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
+| [HMMWV_FialaTire.h](HMMWV_FialaTire.h.tsv) | 10 | 3 | 3 | 3 |
+| [HMMWV_Pac02Tire.h](HMMWV_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
+| [HMMWV_Pac89Tire.h](HMMWV_Pac89Tire.h.tsv) | 10 | 3 | 3 | 3 |
+| [HMMWV_RigidTire.h](HMMWV_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
+| [HMMWV_TMeasyTire.h](HMMWV_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
+| [HMMWV_TMsimpleTire.h](HMMWV_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [M113_BrakeShafts.h](M113_BrakeShafts.h.tsv) | 4 | 1 | 1 | 1 |
 | [M113_BrakeSimple.h](M113_BrakeSimple.h.tsv) | 3 | 1 | 1 | 1 |
 | [M113_DrivelineBDS.h](M113_DrivelineBDS.h.tsv) | 6 | 1 | 1 | 1 |
 | [M113_SimpleDriveline.h](M113_SimpleDriveline.h.tsv) | 3 | 1 | 1 | 1 |
 | [M113_AutomaticTransmissionSimpleMap.h](M113_AutomaticTransmissionSimpleMap.h.tsv) | 4 | 1 | 1 | 1 |
 | [M113_EngineSimple.h](M113_EngineSimple.h.tsv) | 5 | 1 | 1 | 1 |
+| [Sedan_Pac02Tire.h](Sedan_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
+| [Sedan_RigidTire.h](Sedan_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
+| [Sedan_TMeasyTire.h](Sedan_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
+| [Sedan_TMsimpleTire.h](Sedan_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
@@ -322,7 +335,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7750 | 1929 | 2141 | 1933 |
+| **All reviewed declarations** | 7857 | 1964 | 2176 | 1968 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

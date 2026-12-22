@@ -2963,6 +2963,20 @@ Native Rust provides `wheel::HandlingModel::from_json`, `System::add_handling_wh
 
 `addRigidWheel(spindle, wheelJSON, tireJSON, { offset, mesh, compiledQuirks })` mounts a `RigidTire`. The tire has no force law: it adds its mass and inertia to the spindle and gives the spindle a cylinder, or the triangle mesh in `mesh` (Wavefront text) when the description has a `Contact Mesh` section. The solver of the world then makes the wheel load, and `wheelState` reports zero force. The spindle takes collision family 1 and the contact material of the tire. A spindle that already has a collision shape is rejected. In Rust use `RigidTire::from_json(text, mesh_loader)` and `System::add_rigid_wheel(spindle, spec, offset, tire, mesh)`. The cylinder centre is `offset` along the spindle Y axis. `compiledQuirks: true` places it along the spindle Z axis, as `ChRigidTire` does in the library as built. A mesh moves by `offset` along Y only when the offset exceeds 1 mm.
 
+### Vehicle model tire classes
+
+The tire classes of `chrono_models/vehicle` set their numbers in code, and the files of `data/vehicle` do not always hold the same numbers (`HMMWV_FialaTire` has a vertical damping of 75 N·s/m, `hmmwv/tire/HMMWV_FialaTire.json` 7500). `src/tests/rust/models-tires.sh` reads the parameters of each compiled class after `Initialize` and writes them in the JSON schema of its template. The table is `src/vehicle_models/tires.tsv`: HMMWV Fiala, TMeasy, TMsimple, Pac89, Pac02 and rigid, Sedan TMeasy, TMsimple, Pac02 and rigid, CityBus TMeasy, Pac02 and rigid.
+
+```js
+const models = await createVehicleModels(source);
+models.classes();                                 // [{ vehicle: "hmmwv", name: "HMMWV_FialaTire" }, ...]
+const tire = models.json("Sedan_TMeasyTire");     // for addWheel, fitTMeasy, addHandlingWheel or addRigidWheel
+const wheel = world.addHandlingWheel(spindle, rim, models.json("CityBus_Pac02Tire"),
+    { tir: models.tir("citybus/tire/CityBus_Pac02Tire.tir"), compiledQuirks: true });
+```
+
+In Rust, `vehicle_models::json(class)` returns the text for the existing readers (`FialaTire::from_json`, `TMeasyModel::from_json`, `TMsimpleTire::from_json`, `Pac89Tire::from_json`, `Pac02Tire::from_json_with` with `vehicle_models::tir`, `RigidTire::from_json`). The generator checks every description: the C++ template built from it gives the sweep of the class to 1.2e-15. `HMMWV_FialaTire` extrapolates its curve with twice the slope of the last segment, which the template cannot express; the description carries that slope as one more curve point 0.05 m past the table. `tests/models_tires.{rs,mjs}` replay the ten force-element tires on the sweep of `tire-handling-rig.h` (1730 rows, largest relative error 1.1e-12); the Pac02 classes replay the library as built.
+
 ### Rigid suspensions and pivoting axles
 
 On a shaft-coupled system, `addRigidAxle` reads a Chrono `RigidSuspension` or `RigidPinnedAxle` definition and installs both sides together. The first attaches two spindle hinges directly to the chassis. The second connects them to a tube that rolls about a longitudinal pin on the chassis. Both models omit steering, springs, dampers and collision shapes.
