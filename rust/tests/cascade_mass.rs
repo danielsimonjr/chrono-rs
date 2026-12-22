@@ -11,20 +11,19 @@ const DENSITY: f64 = 1000.;
 
 // OCCT is the reference only to the extent that its two integrations agree:
 // ChCascadeDoc's default rule and the adaptive rule (Eps 1e-8) differ by up
-// to 3.5e-4 of the volume on a robot part with extruded B-spline faces,
-// where BRepGProp::SurfaceProperties also disagrees by 2% with OCCT's own
-// fine triangulation. Each value may differ from the adaptive one by twice
-// that spread, plus FLOOR relative to its scale (1 m for centroids). The
-// port's quadrature is converged to 2e-8 (doubling every rule), but the
-// file declares an uncertainty of 1e-6 m and its edges lie up to that far
-// off their surfaces, so each kernel closes the shell differently: FLOOR is
-// a tenth of that uncertainty. A floor of 1e-8 fails on the centroid of
-// IRB…-9 (1.9e-8 m against a bound of 1.8e-8 m).
+// to 3.5e-4 of the volume on a robot part with extruded B-spline faces.
+// Each value may differ from the adaptive one by twice that spread, plus
+// FLOOR relative to its scale (1 m for centroids). The file declares an
+// uncertainty of 1e-6 m; its vertices lie up to 9e-6 m off their curves
+// and its trims up to 1.8e-6 m off their surfaces, so each kernel closes
+// the shell differently: FLOOR is a tenth of the declared uncertainty. A
+// floor of 1e-8 fails on the centroid of IRB…-9 (1.9e-8 m against a bound
+// of 1.8e-8 m).
 const SPREAD: f64 = 2.;
 const FLOOR: f64 = 1e-7;
 // The inertia bound uses the largest spread over the six tensor entries.
 
-// Both files parsed once: the robot takes about 40 s natively in release.
+// Both files parsed once: the robot takes about 5 s natively in release.
 fn shapes(file: usize) -> &'static [step::Shape] {
     static SHAPES: OnceLock<[Vec<step::Shape>; 2]> = OnceLock::new();
     &SHAPES.get_or_init(|| FILES.map(|f| step::parse(f).unwrap()))[file]
@@ -72,9 +71,11 @@ fn volume_properties_against_cascade_doc() {
                 );
                 worst[1] = worst[1].max((p.com[k] - r[14 + k]).abs() / c);
             }
-            // OCCT's inertia error shows across the tensor: its two rules
-            // differ by 8e-5 on Ixx of the all-analytic IRB…-4 but agree on
-            // Iyy, where the port is converged to all printed digits.
+            // OCCT's inertia error shows across the tensor: on IRB…-4 its two
+            // rules differ by 8e-5 relative on Ixx and by 1.5e-6 on Iyy,
+            // where both miss the port by 6.4e-6. The port's closed forms
+            // and its general integrator agree there within 1e-13 relative,
+            // so the bound uses the largest spread of the six entries.
             let scale = r[17..23].iter().fold(0f64, |m, x| m.max(x.abs()));
             let spread = (0..6).fold(0f64, |m, k| m.max((r[7 + k] - r[17 + k]).abs()));
             for (k, (i, j)) in [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
