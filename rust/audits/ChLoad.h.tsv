@@ -8,7 +8,7 @@ SetVariables(std::vector<ChVariables*> mvariables)	43	missing — No variable po
 class ChApi ChLoadBase	53	rust/src/loads.rs BodyLoad, Bushing; rust/src/loads/link.rs LinkLoad	world.addLoad, addBushing	rust/tests/loads.rs + rust/web/test.mjs — Concrete load values without a common base.
 ChLoadBase()	55	missing — No base object.	missing	missing — No base object.
 ~ChLoadBase()	56	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-SupportsCheckpoint() const	60	rust/src/loads/checkpoint.rs BodyLoad::write, Bushing::write (crate-visible)	world.checkpoint	rust/web/test.mjs — Loads and bushings with plastic history survive checkpoint and restore; later steps match.
+SupportsCheckpoint() const	60	rust/src/loads/checkpoint.rs BodyLoad::write, Bushing::write (crate-visible)	world.checkpoint	missing in rust/tests; rust/web/test.mjs — Loads and bushings with plastic history survive checkpoint and restore; later steps match.
 LoadGetNumCoordsPosLevel()	63	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
 LoadGetNumCoordsVelLevel()	66	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
 LoadGetStateBlock_x(ChState& mD)	69	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
@@ -48,9 +48,9 @@ LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	212
 IsStiff()	220	rust/src/element_load.rs Pressure::stiff	missing	rust/tests/fea_element_load.rs — Flag stored, default false; no Jacobian follows from it.
 CreateJacobianMatrices()	223	missing — No Jacobian storage.	missing	missing — Not implemented.
 class ChApi ChLoadCustom	231	rust/src/loads.rs BodyLoad	world.addLoad	rust/src/loads/body.rs unit tests + rust/web/test.mjs — Single-body force or torque load.
-std::shared_ptr<ChLoadable> loadable	233	rust/src/loads.rs BodyLoad::body	world.addLoad(body)	rust/web/test.mjs — Body index; a missing body is rejected by add_load.
+std::shared_ptr<ChLoadable> loadable	233	rust/src/loads.rs BodyLoad::body	world.addLoad(body)	missing in rust/tests; rust/web/test.mjs — Body index; a missing body is rejected by add_load.
 ChVectorDynamic<> load_Q	234	missing — The generalized load is applied straight to the body and not stored.	missing	missing — Not stored.
-ChLoadCustom(std::shared_ptr<ChLoadable> loadable_object)	236	rust/src/physics.rs System::add_load	world.addLoad	rust/web/test.mjs — Validated on insertion: unknown reaction, force with reaction and NaN modulation throw.
+ChLoadCustom(std::shared_ptr<ChLoadable> loadable_object)	236	rust/src/physics.rs System::add_load	world.addLoad	missing in rust/tests; rust/web/test.mjs — Validated on insertion: unknown reaction, force with reaction and NaN modulation throw.
 ~ChLoadCustom()	237	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
 LoadGetNumCoordsPosLevel()	239	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
 LoadGetNumCoordsVelLevel()	240	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
