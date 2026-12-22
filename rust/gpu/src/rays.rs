@@ -2,7 +2,10 @@
 
 use crate::{Error, Gpu, Kernel};
 use chrono_rs::{
+    camera::{DepthCamera, SurfacePixel},
     lidar::{self, Beam, Lidar},
+    math::Vec3,
+    radar::{self, Radar},
     rays::{
         device::{self, Job, Setup, Words, FIRST, GROUP},
         Scene, Shot,
@@ -63,6 +66,30 @@ impl Tracer {
     ) -> Result<Vec<lidar::Return>, Error> {
         let job = device::lidar(&self.setup, scene, shot, lidar, beam)?;
         Ok(device::lidar_returns(lidar, beam, &self.run(&job)?)?)
+    }
+
+    /// [Radar::scan_scene] on the GPU.
+    pub fn radar(
+        &self,
+        scene: &Scene,
+        shot: &Shot,
+        radar: &Radar,
+        velocity: Vec3,
+    ) -> Result<Vec<radar::Return>, Error> {
+        let image = self.run(&device::radar(&self.setup, scene, shot, radar)?)?;
+        Ok(device::radar_returns(radar, scene, shot, velocity, &image)?)
+    }
+
+    /// [DepthCamera::surfaces_scene] on the GPU.
+    pub fn surfaces(
+        &self,
+        scene: &Scene,
+        shot: &Shot,
+        camera: &DepthCamera,
+        seed: u32,
+    ) -> Result<Vec<SurfacePixel>, Error> {
+        let image = self.run(&device::camera(&self.setup, scene, shot, camera, seed)?)?;
+        Ok(device::camera_pixels(camera, scene, &image)?)
     }
 
     /// Trace the rays of a job and return its image.

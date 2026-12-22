@@ -7946,11 +7946,12 @@ sensors.dispose();
 ```
 
 - `lidar(options)` accepts the options of `system.scan` and returns the same frame. The reduction of a beam runs in f64 on both backends.
+- `radar(options)` accepts the options of `system.radar`, and `surfaceCamera(options)` the ones of `system.surfaceCamera`. Both return the same frames. The materials hold the backscatter coefficient `radarBackscatter` and the `label` of the class and the instance. During an exposure, each column of the radar fires at its own time, and each pixel of the camera at a random time from `seed`.
 - After the bodies move, call `advance()`. It updates the boxes of the objects and keeps the meshes. A new body, shape or material needs a new `raySensors()`. A world has one set of ray sensors at a time.
 - With `advance({ exposure: true })` the next images start at the last poses and end at the present ones. The bodies and the sensor move during the exposure, and column `i` of a lidar fires at the fraction `i / width`. A pose is a linear blend of the two transforms, as in OptiX. For a free sensor, `from: { position, rotation }` is the pose at the start.
 - An intensity is the material coefficient `lidarIntensity` times the absolute incidence cosine.
 - The GPU uses f32, with positions relative to the sensor. A hit point moves by less than 2·10⁻⁶ of the largest distance. A ray that passes this close to an edge can hit the surface on the other side of the edge.
-- Native programs use `chrono_rs::rays::{Scene, Object, Material, Shot}` with `Lidar::scan_scene` for the CPU, and `chrono_gpu::rays::Tracer` for a GPU. `Scene::from_system` copies the collision shapes of a `System`.
+- Native programs use `chrono_rs::rays::{Scene, Object, Material, Shot}` with `Lidar::scan_scene`, `Radar::scan_scene` and `DepthCamera::surfaces_scene` for the CPU, and `chrono_gpu::rays::Tracer` for a GPU. `Scene::from_system` copies the collision shapes of a `System`.
 
 #### LiDAR intensity clipping and point clouds
 

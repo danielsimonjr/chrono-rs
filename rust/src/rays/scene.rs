@@ -633,13 +633,13 @@ impl Scene {
         best
     }
 
-    /// World velocity of the surface at a hit.
-    pub fn velocity(&self, ray: &Ray, hit: &Hit) -> Vec3 {
-        let o = &self.objects[hit.object];
-        let (a, b) = self.centers(hit.object);
+    /// World velocity of an object at a point of a ray.
+    pub fn velocity(&self, ray: &Ray, object: usize, range: f64) -> Vec3 {
+        let o = &self.objects[object];
+        let (a, b) = self.centers(object);
         let center = a + (b - a) * self.fraction(ray.time);
         // Subtract large coordinates before the small range is added.
-        o.velocity + (o.spin).cross(ray.origin - center + ray.direction * hit.range)
+        o.velocity + (o.spin).cross(ray.origin - center + ray.direction * range)
     }
 
     /// World positions of the center of mass at the two motion keys.

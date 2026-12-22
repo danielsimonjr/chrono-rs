@@ -346,7 +346,7 @@ fn moving_objects_and_sensors_blend_their_poses() {
         let hit = scene.nearest(&ray).unwrap();
         assert!((hit.range - (4. - 2. * u)).abs() < 1e-12);
         // The hit is 2 m behind the center of mass on the X axis.
-        let v = scene.velocity(&ray, &hit);
+        let v = scene.velocity(&ray, hit.object, hit.range);
         assert!((v - Vec3::ZERO).norm() < 1e-12, "{v:?}");
     }
     // Outside the exposure, objects stay at the nearest key.

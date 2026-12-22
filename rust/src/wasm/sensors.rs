@@ -113,6 +113,15 @@ pub extern "C" fn color_camera_buffer() -> *const u8 {
     INPUT.with_borrow(|bytes| bytes.as_ptr())
 }
 
+pub(super) fn decode_lens(lens: i32, coefficients: [f64; 3]) -> Option<Lens> {
+    Some(match lens {
+        0 => Lens::Pinhole,
+        1 => Lens::Fov,
+        2 => Lens::Radial(coefficients),
+        _ => return None,
+    })
+}
+
 fn capture(
     [width, height]: [usize; 2],
     [fov, near, max_depth]: [f64; 3],
@@ -122,13 +131,9 @@ fn capture(
     mount: i32,
     image: Image,
 ) -> usize {
-    let lens = match lens {
-        0 => Lens::Pinhole,
-        1 => Lens::Fov,
-        2 => Lens::Radial(coefficients),
-        _ => return 0,
-    };
-    let Some(camera) = DepthCamera::new(width, height, fov, near, max_depth, lens) else {
+    let camera = decode_lens(lens, coefficients)
+        .and_then(|lens| DepthCamera::new(width, height, fov, near, max_depth, lens));
+    let Some(camera) = camera else {
         return 0;
     };
     WORLD
@@ -507,6 +512,20 @@ pub(super) fn pack_lidar(h: crate::lidar::Return) -> [f64; 6] {
     ]
 }
 
+pub(super) fn pack_radar(h: Return) -> [f64; 9] {
+    [
+        h.range,
+        h.azimuth,
+        h.elevation,
+        h.velocity.x,
+        h.velocity.y,
+        h.velocity.z,
+        h.rcs,
+        h.body.map_or(-1., |i| i as f64),
+        h.radial_speed,
+    ]
+}
+
 /// Supply world velocity for an unmounted radar. Mounted radars inherit
 /// the velocity at their attachment point and require zero velocity inputs.
 /// DATA contains zero or one backscatter value per body on input.
@@ -547,19 +566,7 @@ pub extern "C" fn radar(
                 }
                 radar.scan(system, pose, inherited + input, id, scatter)
             })?;
-            write_rows(hits, |h| {
-                [
-                    h.range,
-                    h.azimuth,
-                    h.elevation,
-                    h.velocity.x,
-                    h.velocity.y,
-                    h.velocity.z,
-                    h.rcs,
-                    h.body.map_or(-1., |i| i as f64),
-                    h.radial_speed,
-                ]
-            })
+            write_rows(hits, pack_radar)
         })
         .unwrap_or(0)
 }

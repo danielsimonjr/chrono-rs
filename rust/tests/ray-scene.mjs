@@ -50,3 +50,12 @@ export const lidars = [
         ...grid, width: 30, height: 8, beam: { sampleRadius: 3, horizontal: 0.02, vertical: 0.03, mode },
     })),
 ];
+
+export const radars = [
+    { width: 60, height: 20, fov: 1.4, verticalFov: 0.8, near: 0.1, far: 12, velocity: [3, -1, 0.5] },
+    { width: 30, height: 10, fov: 0.9, verticalFov: 0.8, near: 0.1, far: 12, mount: 5, position: [0.05, 0, 0.1] },
+];
+const view = { width: 64, height: 40, fov: 1.3, near: 0.1, maxDepth: 11 };
+export const cameras = [
+    view, { ...view, mount: 5, lens: "fov" }, { ...view, lens: "radial", radial: [0.08, -0.02, 0.004] },
+];

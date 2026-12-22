@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
-import { lidars, materials, rayWorld } from "./ray-scene.mjs";
+import { cameras, lidars, materials, radars, rayWorld } from "./ray-scene.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -36,6 +36,21 @@ const tone = body => materials[body].lidarIntensity ?? 1;
 for (const options of lidars.slice(0, 2)) compare(await rich.lidar(options), world.scan(options), tone);
 // A new set of sensors ends the old one.
 await assert.rejects(plain.lidar(lidars[0]), RangeError);
+
+// The radar and the cameras of the same world, with the values of the materials.
+const backscatter = materials.map(m => m.radarBackscatter ?? 1);
+const labels = materials.map(m => m.label ?? [0, 0]);
+for (const [actual, expected] of [
+    ...await Promise.all(radars.map(async o => [await rich.radar(o), world.radar({ ...o, backscatter })])),
+    ...await Promise.all(cameras.map(async o => [await rich.surfaceCamera(o), world.surfaceCamera({ ...o, labels })])),
+]) {
+    assert.equal(actual.data.length, expected.data.length);
+    for (const [i, v] of expected.data.entries()) {
+        assert.ok(Math.abs(actual.data[i] - v) < 1e-9, `${i}: ${actual.data[i]} ${v}`);
+    }
+}
+await assert.rejects(async () => rich.radar({ mount: 5, velocity: [1, 0, 0] }), RangeError);
+await assert.rejects(async () => rich.surfaceCamera({ lens: "fisheye" }), RangeError);
 
 // An exposure against the opening key of a scan window. Every call can use it.
 for (const options of lidars) {

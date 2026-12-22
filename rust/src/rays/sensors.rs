@@ -104,6 +104,29 @@ impl Lidar {
     }
 }
 
+/// What a radar or a geometric camera reads from the nearest surface. The normal
+/// is zero for a surface that has none.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Sight {
+    pub range: f64,
+    pub object: usize,
+    pub normal: Vec3,
+    pub material: usize,
+}
+
+impl Scene {
+    fn sight(&self, ray: &Ray) -> Option<Sight> {
+        let hit = self.nearest(ray)?;
+        let surface = self.surface(ray, &hit);
+        Some(Sight {
+            range: hit.range,
+            object: hit.object,
+            normal: surface.map_or(Vec3::ZERO, |s| s.normal),
+            material: surface.map_or(self.objects()[hit.object].material, |s| s.material),
+        })
+    }
+}
+
 impl Radar {
     /// Trace a scene in f64, one column after the other as in
     /// `radar_raygen.cu`. `velocity` is the world velocity of the sensor.
@@ -119,48 +142,45 @@ impl Radar {
             return None;
         }
         let mut returns = buffer(self.width * self.height)?;
-        for row in 0..self.height {
-            for column in 0..self.width {
-                let local = self.ray(column, row).2;
-                let u = column as f64 / self.width as f64;
-                let ray = shot.ray(u, local, self.near, self.far)?;
-                let mut found = None;
-                if let Some(hit) = scene.nearest(&ray) {
-                    let o = &scene.objects()[hit.object];
-                    let relative = scene.velocity(&ray, &hit) - velocity;
-                    let rcs = scene.surface(&ray, &hit).map_or(0., |s| {
-                        let gain = scene.materials()[s.material].radar_backscatter;
-                        gain * s.normal.dot(ray.direction).abs().min(1.)
-                    });
-                    let velocity = shot.pose(u)?.1.conjugate().rotate(relative);
-                    found = Some((hit.range, velocity, rcs, o.body));
-                }
-                returns.push(self.sample(column, row, found)?);
-            }
+        for pixel in 0..self.width * self.height {
+            let (_, ray) = self.pixel(shot, pixel)?;
+            returns.push(self.shade(scene, shot, velocity, pixel, scene.sight(&ray))?);
         }
         Some(returns)
     }
 
-    // Range, velocity in the sensor frame, cross section and body of a hit.
-    pub(super) fn sample(
+    /// The fraction of the exposure and the world ray of a pixel.
+    pub(super) fn pixel(&self, shot: &Shot, pixel: usize) -> Option<(f64, Ray)> {
+        let (column, row) = (pixel % self.width, pixel / self.width);
+        let u = column as f64 / self.width as f64;
+        let local = self.ray(column, row).2;
+        Some((u, shot.ray(u, local, self.near, self.far)?))
+    }
+
+    pub(super) fn shade(
         &self,
-        column: usize,
-        row: usize,
-        hit: Option<(f64, Vec3, f64, Option<usize>)>,
+        scene: &Scene,
+        shot: &Shot,
+        velocity: Vec3,
+        pixel: usize,
+        sight: Option<Sight>,
     ) -> Option<radar::Return> {
-        let (azimuth, elevation, ray) = self.ray(column, row);
+        let (azimuth, elevation, axis) = self.ray(pixel % self.width, pixel / self.width);
         let mut sample = radar::Return {
             azimuth,
             elevation,
             ..Default::default()
         };
-        if let Some((range, velocity, rcs, body)) = hit {
-            sample.range = range;
-            sample.velocity = velocity;
-            sample.radial_speed = velocity.dot(ray);
-            sample.rcs = rcs;
-            sample.body = body;
-            if !velocity.is_finite() || !sample.radial_speed.is_finite() {
+        if let Some(sight) = sight {
+            let (u, ray) = self.pixel(shot, pixel)?;
+            let relative = scene.velocity(&ray, sight.object, sight.range) - velocity;
+            let gain = scene.materials()[sight.material].radar_backscatter;
+            sample.range = sight.range;
+            sample.velocity = shot.pose(u)?.1.conjugate().rotate(relative);
+            sample.radial_speed = sample.velocity.dot(axis);
+            sample.rcs = gain * sight.normal.dot(ray.direction).abs().min(1.);
+            sample.body = scene.objects()[sight.object].body;
+            if !sample.velocity.is_finite() || !sample.radial_speed.is_finite() {
                 return None;
             }
         }
@@ -183,33 +203,32 @@ impl DepthCamera {
             return None;
         }
         let mut image = buffer(self.width * self.height)?;
-        for row in 0..self.height {
-            for column in 0..self.width {
-                let u = shot.sample(seed, row * self.width + column);
-                let ray = shot.ray(u, self.direction(column, row)?, self.near, self.max_depth)?;
-                image.push(match scene.nearest(&ray) {
-                    None => self.background(),
-                    Some(hit) => {
-                        let surface = scene.surface(&ray, &hit);
-                        let o = &scene.objects()[hit.object];
-                        let material = surface.map_or(o.material, |s| s.material);
-                        SurfacePixel {
-                            depth: hit.range,
-                            normal: surface.map_or(Vec3::ZERO, |s| s.normal),
-                            label: scene.materials()[material].label,
-                        }
-                    }
-                });
-            }
+        for pixel in 0..self.width * self.height {
+            let (u, local) = self.pixel(shot, seed, pixel)?;
+            let ray = shot.ray(u, local, self.near, self.max_depth)?;
+            image.push(self.shade(scene, scene.sight(&ray)));
         }
         Some(image)
     }
 
-    pub(super) fn background(&self) -> SurfacePixel {
-        SurfacePixel {
-            depth: self.max_depth,
-            normal: Vec3::ZERO,
-            label: Label::default(),
+    /// The fraction of the exposure and the direction of a pixel.
+    pub(super) fn pixel(&self, shot: &Shot, seed: u32, pixel: usize) -> Option<(f64, Vec3)> {
+        let direction = self.direction(pixel % self.width, pixel / self.width)?;
+        Some((shot.sample(seed, pixel), direction))
+    }
+
+    pub(super) fn shade(&self, scene: &Scene, sight: Option<Sight>) -> SurfacePixel {
+        match sight {
+            None => SurfacePixel {
+                depth: self.max_depth,
+                normal: Vec3::ZERO,
+                label: Label::default(),
+            },
+            Some(sight) => SurfacePixel {
+                depth: sight.range,
+                normal: sight.normal,
+                label: scene.materials()[sight.material].label,
+            },
         }
     }
 }

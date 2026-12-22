@@ -10,13 +10,16 @@
 //! the function of the sensor. All positions are relative to the sensor at the
 //! start of the exposure, so a scene can lie far from the origin of the world.
 use super::{
+    sensors::Sight,
     tree::{Kind, Tree},
     Geometry, Mesh, Scene, Shot,
 };
 use crate::{
+    camera::{DepthCamera, SurfacePixel},
     geometry::Aabb,
     lidar::{self, Beam, Lidar},
     math::Vec3,
+    radar::{self, Radar},
 };
 use std::{fmt, sync::Arc};
 
@@ -33,6 +36,9 @@ const DEPTH: usize = 24;
 // Rays in one submission. The operating system resets a GPU that works on a
 // submission for some seconds.
 const CHUNK: usize = 1 << 18;
+
+// Values of a ray in the image of `surfaces`.
+const SIGHT: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -267,8 +273,6 @@ struct Grid {
     samples: usize,
     near: f64,
     far: f64,
-    seed: u32,
-    blur: bool,
 }
 
 impl Job {
@@ -302,12 +306,11 @@ impl Job {
             return Err(Error::Size("object count"));
         }
         let p = &mut job.parameters;
-        for value in [job.rays, 0, grid.width, grid.samples, grid.height] {
+        for value in [job.rays, 0, grid.width, grid.samples, grid.height, 0] {
             p.index(value, "ray count")?;
         }
-        p.0.push(grid.seed);
         p.index(shot.ignore.map_or(0, |i| i + 1), "body index")?;
-        p.0.push(u32::from(grid.blur));
+        p.0.push(0);
         // Rounding must not let a surface at the limit pass, and an infinite
         // far limit becomes a large one.
         let [first, last] = shot.time.map(|t| scene.moment(t));
@@ -365,9 +368,9 @@ impl Job {
         words.0.push(kind);
         words.index(root, "node count")?;
         words.index(o.material, "material count")?;
-        // The image holds this value as an f32.
+        // The image holds this value and the object index as an f32.
         let body = o.body.map_or(0, |i| i + 1);
-        if body > 1 << 24 {
+        if body.max(scene.objects().len()) > 1 << 24 {
             return Err(Error::Size("body index"));
         }
         words.index(body, "body index")
@@ -426,8 +429,6 @@ pub fn lidar(
         samples: offsets.len(),
         near: lidar.near,
         far: lidar.far,
-        seed: 0,
-        blur: false,
     };
     let mut job = Job::new(setup, scene, shot, "lidar", grid, 3)?;
     job.directions(
@@ -455,4 +456,102 @@ pub fn lidar_returns(
         })
         .collect();
     lidar.reduce(&samples, beam).ok_or(Error::Size("beam"))
+}
+
+// Rays from the table: a direction in the sensor frame and the fraction of the
+// exposure. The host makes them in f64, so the shader needs no lens and no
+// random numbers.
+fn surfaces(
+    setup: &Setup,
+    scene: &Scene,
+    shot: &Shot,
+    [near, far]: [f64; 2],
+    size: [usize; 2],
+    ray: impl Fn(usize) -> Option<(f64, Vec3)>,
+) -> Result<Job, Error> {
+    let grid = Grid {
+        width: size[0],
+        height: size[1],
+        samples: 1,
+        near,
+        far,
+    };
+    let mut job = Job::new(setup, scene, shot, "surfaces", grid, SIGHT)?;
+    for i in 0..job.rays {
+        let (u, d) = ray(i).ok_or(Error::Input)?;
+        job.table.floats([d.x, d.y, d.z, u], "ray direction")?;
+    }
+    Ok(job)
+}
+
+// The leaf order numbers the objects of the shader. An unhit ray has zero.
+fn sight(scene: &Scene, row: &[f32; SIGHT]) -> Option<Sight> {
+    let [range, object, material, x, y, z] = row.map(f64::from);
+    Some(Sight {
+        range,
+        object: scene.tree.order[(object as usize).checked_sub(1)?],
+        material: material as usize,
+        normal: Vec3::new(x, y, z),
+    })
+}
+
+/// The rays of [Radar::scan_scene].
+pub fn radar(setup: &Setup, scene: &Scene, shot: &Shot, radar: &Radar) -> Result<Job, Error> {
+    let limits = [radar.near, radar.far];
+    surfaces(
+        setup,
+        scene,
+        shot,
+        limits,
+        [radar.width, radar.height],
+        |i| {
+            let u = (i % radar.width) as f64 / radar.width as f64;
+            Some((u, radar.ray(i % radar.width, i / radar.width).2))
+        },
+    )
+}
+
+/// The returns of [Radar::scan_scene] from the image of [radar()]. The arguments
+/// are the ones of the job.
+pub fn radar_returns(
+    radar: &Radar,
+    scene: &Scene,
+    shot: &Shot,
+    velocity: Vec3,
+    image: &[f32],
+) -> Result<Vec<radar::Return>, Error> {
+    let rows = rows(image, radar.width * radar.height)?;
+    let shade = |(i, row)| radar.shade(scene, shot, velocity, i, sight(scene, row));
+    let returns: Option<_> = rows.iter().enumerate().map(shade).collect();
+    returns.ok_or(Error::Input)
+}
+
+/// The rays of [DepthCamera::surfaces_scene].
+pub fn camera(
+    setup: &Setup,
+    scene: &Scene,
+    shot: &Shot,
+    camera: &DepthCamera,
+    seed: u32,
+) -> Result<Job, Error> {
+    let limits = [camera.near, camera.max_depth];
+    surfaces(
+        setup,
+        scene,
+        shot,
+        limits,
+        [camera.width, camera.height],
+        |i| camera.pixel(shot, seed, i),
+    )
+}
+
+/// The pixels of [DepthCamera::surfaces_scene] from the image of [camera()].
+pub fn camera_pixels(
+    camera: &DepthCamera,
+    scene: &Scene,
+    image: &[f32],
+) -> Result<Vec<SurfacePixel>, Error> {
+    let rows = rows(image, camera.width * camera.height)?;
+    let shade = |row| camera.shade(scene, sight(scene, row));
+    Ok(rows.iter().map(shade).collect())
 }

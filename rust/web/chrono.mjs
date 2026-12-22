@@ -940,6 +940,21 @@ function rayMaterial(material) {
     return values;
 }
 
+function radarFrame(wasm, data, width, height) {
+    return {
+        width, height, data,
+        process: options => processRadar(wasm, data, options),
+        hit(column, row = 0) {
+            const k = 9 * (index(row, height) * width + index(column, width));
+            return data[k + 7] < 0 ? null : {
+                range: data[k], azimuth: data[k + 1], elevation: data[k + 2],
+                velocity: [data[k + 3], data[k + 4], data[k + 5]],
+                rcs: data[k + 6], body: data[k + 7], radialSpeed: data[k + 8],
+            };
+        },
+    };
+}
+
 function lidarFrame(wasm, data, geometry, returnsPerBeam, columnTimes) {
     const [width, height] = geometry;
     return {
@@ -1232,7 +1247,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         }
         const size = capture(...args);
         check(size === width * height * stride);
-        const data = geometryResult(wasm, size);
+        return cameraFrame(geometryResult(wasm, size), width, height, { stride, depth, normal, label });
+    }
+    function cameraFrame(data, width, height, { stride, depth, normal, label }) {
         const pixel = (column, row) => stride * (index(row, height) * width + index(column, width));
         const frame = { width, height, data };
         if (depth !== undefined) frame.depth = (column, row = 0) => data[pixel(column, row) + depth];
@@ -3207,6 +3224,28 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                         return lidarFrame(wasm, data, geometry, returnsPerBeam);
                     });
                 },
+                // The options and the frame of `radar`, with `from`. The materials hold the backscatter.
+                radar(options = {}) {
+                    const { width = 1, height = 1, fov = 0, verticalFov = 0, near = 0, far = 100, velocity, backscatter } = options;
+                    check([fov, verticalFov, near, far].every(Number.isFinite) && backscatter === undefined);
+                    check(velocity === undefined || options.mount === undefined);
+                    const speed = velocity === undefined ? [0, 0, 0] : vector(velocity);
+                    return image("surfaces", gpu => {
+                        place(options);
+                        return wasm.rays_radar(width, height, fov, verticalFov, near, far, ...speed, gpu);
+                    }).then(data => radarFrame(wasm, data, width, height));
+                },
+                // The options and the frame of `surfaceCamera`, with `from`. The materials hold the
+                // labels. `seed` selects the time of each pixel in an exposure.
+                surfaceCamera(options = {}) {
+                    const { labels, seed = 0 } = options;
+                    check(labels === undefined && Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+                    const args = cameraArgs(options).slice(0, 9);
+                    return image("surfaces", gpu => {
+                        place(options);
+                        return wasm.rays_camera(...args, seed, gpu);
+                    }).then(data => cameraFrame(data, args[0], args[1], { stride: 6, depth: 0, normal: 1, label: 4 }));
+                },
                 dispose() {
                     tracer?.dispose();
                 },
@@ -3226,19 +3265,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeVectors(wasm, wasm.mesh_values, backscatter ?? []);
             const size = wasm.radar(width, height, fov, verticalFov, near, far, ...pose, ...speed);
             check(size === width * height * 9);
-            const data = geometryResult(wasm, size);
-            return {
-                width, height, data,
-                process: options => processRadar(wasm, data, options),
-                hit(column, row = 0) {
-                    const k = 9 * (index(row, height) * width + index(column, width));
-                    return data[k + 7] < 0 ? null : {
-                        range: data[k], azimuth: data[k + 1], elevation: data[k + 2],
-                        velocity: [data[k + 3], data[k + 4], data[k + 5]],
-                        rcs: data[k + 6], body: data[k + 7], radialSpeed: data[k + 8],
-                    };
-                },
-            };
+            return radarFrame(wasm, geometryResult(wasm, size), width, height);
         },
         // Bottom-up rows. A miss gives maxDepth metres, a zero world normal and IDs [0, 0].
         depthCamera: options => camera(wasm.depth_camera, { stride: 1, depth: 0 }, options),

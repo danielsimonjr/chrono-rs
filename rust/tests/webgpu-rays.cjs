@@ -27,13 +27,23 @@ const withPage = require("./webgpu-page.cjs");
             // Bound and rounding of rust/gpu/tests/rays.rs. A ray that hits another
             // surface must graze an edge, which the count of such rays limits.
             const tally = { rays: 0, edges: 0, peak: 0 };
-            function lidar(gpu, cpu, samples) {
+            function lidar(gpu, cpu) {
                 for (let i = 0; i < cpu.data.length; i += 6) {
                     const [a, b] = [gpu, cpu].map(frame => frame.data.subarray(i, i + 6));
                     tally.rays++;
                     const cosine = Math.max(b[1] / (scene.materials[b[2]]?.lidarIntensity ?? 1), 1e-3);
                     const error = Math.abs(a[0] - b[0]) * cosine / (1e-6 * Math.max(b[0], 1));
                     if (a[2] !== b[2] || !(error < 1)) tally.edges++;
+                    else tally.peak = Math.max(tally.peak, error);
+                }
+            }
+            // Depth or range, then the other values, which a cosine or a unit vector scales.
+            function rows(gpu, cpu, stride, same) {
+                for (let i = 0; i < cpu.data.length; i += stride) {
+                    const [a, b] = [gpu, cpu].map(frame => frame.data.subarray(i, i + stride));
+                    tally.rays++;
+                    const error = Math.max(...b.map((v, k) => Math.abs(a[k] - v))) / 2e-5;
+                    if (!same.every(k => a[k] === b[k]) || !(error < 1)) tally.edges++;
                     else tally.peak = Math.max(tally.peak, error);
                 }
             }
@@ -50,6 +60,12 @@ const withPage = require("./webgpu-page.cjs");
                         Promise.all([sensors.lidar(options), sensors.lidar({ ...options, far: 5 })])));
                     lidar(gpu[0], cpu[0]);
                     lidar(gpu[1], cpu[1]);
+                }
+            }
+            for (const [kind, list, stride, same] of [["radar", scene.radars, 9, [1, 2, 7]], ["surfaceCamera", scene.cameras, 6, [4, 5]]]) {
+                for (const options of list) {
+                    const [cpu, gpu] = await Promise.all(setups.map(({ sensors }) => sensors[kind]({ seed: 5, ...options })));
+                    rows(gpu, cpu, stride, same);
                 }
             }
             for (const { sensors } of setups) sensors.dispose();

@@ -5,8 +5,10 @@ mod table;
 use chrono_gpu::{rays::Tracer, Error};
 use chrono_rs::{
     assets::VisualChannels,
+    camera::{DepthCamera, Label, Lens},
     lidar::{Beam, BeamShape, Lidar, Return, ReturnMode},
     math::{Frame, Quat, Vec3},
+    radar::Radar,
     rays::{Geometry, Material, Mesh, Object, Scene, Shot},
     surface::TriangleMesh,
 };
@@ -25,6 +27,10 @@ fn worlds() -> Vec<World> {
     table::read(text, true, |v| Material {
         lidar_intensity: v[0],
         radar_backscatter: v[1],
+        label: Label {
+            class_id: v[2] as u16,
+            instance_id: v[3] as u16,
+        },
         ..Material::default()
     })
 }
@@ -69,11 +75,11 @@ impl Tally {
     }
 }
 
-// The error in units of the limit: `floor`, and the change of the value when
-// the sensor turns by TURN. A jump of the value at an edge does not count.
+// The error in units of the limit: `floor`, and the largest change of the value
+// when the sensor turns by TURN. A jump of the value at an edge does not count.
 fn scaled(a: f64, values: &[f64], k: usize, floor: f64) -> f64 {
-    let change = (values.iter()).fold(0_f64, |m, v| m.max((v - values[k]).abs()));
-    let change = if change < 1e-3 { change } else { 0. };
+    let changes = values.iter().map(|v| (v - values[k]).abs());
+    let change = changes.filter(|&c| c < 1e-3).fold(0., f64::max);
     (a - values[k]).abs() / (floor + change)
 }
 
@@ -233,6 +239,93 @@ fn lidar_matches_the_cpu() {
 }
 
 #[test]
+fn radar_matches_the_cpu() {
+    let Some(gpu) = common::gpu() else { return };
+    let mut tally = Tally::default();
+    for world in worlds() {
+        let scene = &world.scene;
+        let tracer = Tracer::new(&gpu, scene).unwrap();
+        for run in world.runs.iter().filter(|r| r.sensor == 2) {
+            let p = &run.parameters;
+            let (width, height) = (4 * run.width, 4 * run.height);
+            let radar = Radar::new(width, height, p[0], p[1], p[2], 1.5 * p[3]).unwrap();
+            let velocity = Vec3::new(p[4], p[5], p[6]);
+            let images: Vec<_> = (turned(&run.shot, TURN).iter())
+                .map(|shot| radar.scan_scene(scene, shot, velocity).unwrap())
+                .collect();
+            let returns = tracer.radar(scene, &run.shot, &radar, velocity).unwrap();
+            tally.compare(&returns, &images, |a, row, k| {
+                let b = &row[k];
+                if a.body != b.body {
+                    return f64::INFINITY;
+                }
+                // The host computes the angles.
+                assert_eq!((a.azimuth, a.elevation), (row[0].azimuth, row[0].elevation));
+                let same = |r: &chrono_rs::radar::Return| r.body == a.body;
+                let value = |f: fn(&chrono_rs::radar::Return) -> f64, floor: f64| {
+                    let values: Vec<f64> =
+                        row.iter().map(|r| f(if same(r) { r } else { b })).collect();
+                    scaled(f(a), &values, k, floor)
+                };
+                let range = value(|r| r.range, MOVE * b.range.max(1.));
+                // The largest spin is about 2 rad/s.
+                let speed = value(|r| r.radial_speed, 2. * MOVE * b.range.max(1.));
+                range.max(speed).max(value(|r| r.rcs, 2. * MOVE))
+            });
+        }
+    }
+    println!("{tally:?}");
+    assert!(tally.edges * 1000 <= tally.rays);
+}
+
+#[test]
+fn geometric_cameras_match_the_cpu() {
+    let Some(gpu) = common::gpu() else { return };
+    let mut tally = Tally::default();
+    let mut labels = std::collections::BTreeSet::new();
+    for world in worlds() {
+        let scene = &world.scene;
+        let tracer = Tracer::new(&gpu, scene).unwrap();
+        for run in world.runs.iter().filter(|r| r.sensor == 3 && r.height > 1) {
+            let p = &run.parameters;
+            let lens = [Lens::Pinhole, Lens::Fov, Lens::Radial([p[2], p[3], p[4]])][p[1] as usize];
+            let (width, height) = (4 * run.width, 4 * run.height);
+            let camera = DepthCamera::new(width, height, p[0], 1e-3, 15., lens).unwrap();
+            let images: Vec<_> = (turned(&run.shot, TURN).iter())
+                .map(|shot| camera.surfaces_scene(scene, shot, 9).unwrap())
+                .collect();
+            let pixels = tracer.surfaces(scene, &run.shot, &camera, 9).unwrap();
+            labels.extend(
+                pixels
+                    .iter()
+                    .map(|q| (q.label.class_id, q.label.instance_id)),
+            );
+            tally.compare(&pixels, &images, |a, row, k| {
+                let b = &row[k];
+                if a.label != b.label {
+                    return f64::INFINITY;
+                }
+                // Only the same surface shows how fast the values change.
+                let same = row.iter().map(|q| if q.label == b.label { *q } else { *b });
+                let row: Vec<_> = same.collect();
+                let depths: Vec<f64> = row.iter().map(|q| q.depth).collect();
+                let depth = scaled(a.depth, &depths, k, MOVE * b.depth.max(1.));
+                let turn = |q: &chrono_rs::camera::SurfacePixel| (q.normal - b.normal).norm();
+                let change = row
+                    .iter()
+                    .map(turn)
+                    .fold(0., |m: f64, v| m.max(if v < 1e-3 { v } else { 0. }));
+                depth.max((a.normal - b.normal).norm() / (2. * MOVE + change))
+            });
+        }
+    }
+    println!("{tally:?}");
+    assert!(tally.edges * 1000 <= tally.rays);
+    // The background and three materials.
+    assert_eq!(labels.len(), 4);
+}
+
+#[test]
 fn an_empty_scene_and_invalid_input() {
     let Some(gpu) = common::gpu() else { return };
     let empty = Scene::new(vec![], vec![], [0.; 2]).unwrap();
@@ -244,6 +337,17 @@ fn an_empty_scene_and_invalid_input() {
         .unwrap();
     assert_eq!(returns.len(), 300);
     assert!(returns.iter().all(|r| r.range == 0. && r.body.is_none()));
+    let camera = DepthCamera::new(9, 7, 1., 0.1, 9., Lens::Pinhole).unwrap();
+    let pixels = tracer.surfaces(&empty, &shot, &camera, 0).unwrap();
+    assert!(pixels
+        .iter()
+        .all(|q| q.depth == 9. && q.label == Label::default()));
+    let radar = Radar::new(9, 7, 1., 1., 0.1, 9.).unwrap();
+    let echoes = tracer.radar(&empty, &shot, &radar, Vec3::X).unwrap();
+    assert!(echoes
+        .iter()
+        .all(|r| r.body.is_none() && r.velocity == Vec3::ZERO));
+    assert!(echoes[0].azimuth != 0.);
     shot.end.position = f64::NAN * Vec3::X;
     let failed = tracer.lidar(&empty, &shot, &lidar, Beam::default());
     assert!(matches!(failed, Err(Error::InvalidInput(_))));

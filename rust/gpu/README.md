@@ -51,6 +51,7 @@ The crate has its own workspace and lock file. The root workspace has no third-p
 `rays.wgsl` traces the rays of all sensors. It replaces the hierarchy, the shaders and the payloads of OptiX.
 
 - The entry point of a sensor makes its rays, calls `search` for the nearest hit or for any hit, and calls `surface` for the normal and the material.
+- `lidar` makes its rays from a cosine and a sine for each column, row and beam sample. `surfaces` serves the radar and the depth, normal and segmentation cameras. The host writes one direction and one time per ray, so the lens models and the random times run in f64. The image holds the range, the object, the material and the normal, and the host computes the values of the sensor from them.
 - The node buffer holds the hierarchy of the objects first, then the hierarchy of each mesh. The first child of an inner node is the next node, and `link` is the second child. A leaf holds `count` items from `link`. Only the nodes of the objects and the object buffer change between two images.
 - Positions are relative to the sensor at the start of the exposure. The host computes them in f64. The boxes grow by 10⁻⁶ of the coordinates to cover the rounding of a ray.
 - A shape test projects onto the unit ray (sphere, cylinder) or compares signed areas (triangle). An area inside its rounding error counts as zero, so that a ray cannot pass between two faces of a closed mesh.

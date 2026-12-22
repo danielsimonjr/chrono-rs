@@ -13,11 +13,10 @@ struct Params {
     width: u32,
     samples: u32,
     height: u32,
-    seed: u32,
+    unused: u32,
     // The ignored body plus one, or zero.
     ignore: u32,
-    // 1 when each pixel fires at its own random time.
-    blur: u32,
+    reserved: u32,
     near: f32,
     far: f32,
     // Fraction between the object keys at the start of the exposure, and its change.
@@ -464,4 +463,28 @@ fn lidar(@builtin(global_invocation_id) id: vec3u) {
     image[3u * i] = result.x;
     image[3u * i + 1u] = result.y;
     image[3u * i + 2u] = result.z;
+}
+
+// Range, object plus one, material and normal for the radar and the cameras
+// without color. The table holds the direction in the sensor frame and the
+// fraction of the exposure of each ray.
+@compute @workgroup_size(64)
+fn surfaces(@builtin(global_invocation_id) id: vec3u) {
+    let i = params.first + id.x;
+    if (i >= params.rays) { return; }
+    // Every entry point uses all bindings, so one bind group fits both.
+    _ = materials[0].lidar;
+    let ray = emit(table[i].w, table[i].xyz);
+    let hit = search(ray, false);
+    var head = vec3f(0.0);
+    var normal = vec3f(0.0);
+    if (hit.object != NONE) {
+        let s = surface(ray, hit);
+        head = vec3f(hit.range, f32(hit.object + 1u), f32(s.material));
+        normal = s.normal;
+    }
+    for (var k = 0u; k < 3u; k++) {
+        image[6u * i + k] = head[k];
+        image[6u * i + 3u + k] = normal[k];
+    }
 }

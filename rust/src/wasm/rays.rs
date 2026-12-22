@@ -2,13 +2,14 @@
 //! `ray-tracer.mjs`. The wrapper `raySensors` owns the call order.
 use super::{
     geometry::{DATA, INPUT},
-    sensors::{decode_beam, pack_lidar, sensor_pose},
+    sensors::{decode_beam, decode_lens, pack_lidar, pack_radar, sensor_pose},
     WORLD,
 };
 use crate::{
-    camera::Label,
+    camera::{DepthCamera, Label, SurfacePixel},
     lidar::{Beam, Lidar, LidarWindow, Return, ReturnMode},
     math::{f32_from_bytes, Frame, Quat, Vec3},
+    radar::Radar,
     rays::{
         device::{self, Error, Job, Setup, Words},
         Material, Scene, Shot,
@@ -20,6 +21,8 @@ use std::cell::RefCell;
 // A sensor of a job that waits for its image.
 enum Request {
     Lidar(Lidar, (Beam, Formulas, ReturnMode)),
+    Radar(Radar, Vec3),
+    Camera(DepthCamera),
 }
 
 struct State {
@@ -29,6 +32,8 @@ struct State {
     first: Vec<Frame>,
     time: f64,
     shot: Shot,
+    // World velocity of a mounted sensor.
+    velocity: Vec3,
     request: Option<Request>,
 }
 
@@ -70,6 +75,7 @@ pub extern "C" fn rays_create() -> i32 {
             first: window.frames,
             time: window.time,
             shot: Shot::still(Frame::IDENTITY, window.time, None),
+            velocity: Vec3::ZERO,
             request: None,
         })
     });
@@ -124,7 +130,7 @@ pub extern "C" fn rays_pose(
     let offset = Frame::new(Vec3::new(x, y, z), Quat::new(w, qx, qy, qz));
     let place = |state: &mut State| {
         let time = WORLD.with_borrow(|world| world.time());
-        let (end, ignore, _) = WORLD
+        let (end, ignore, velocity) = WORLD
             .with_borrow(|world| sensor_pose(world, mount, offset.position, offset.rotation))?;
         let start = match ignore {
             Some(id) => WORLD.with_borrow(|world| {
@@ -148,6 +154,7 @@ pub extern "C" fn rays_pose(
             time: [state.time, time],
             ignore,
         };
+        state.velocity = velocity;
         Some(())
     };
     RAYS.with_borrow_mut(|slot| slot.as_mut().and_then(place).is_some().into())
@@ -262,16 +269,105 @@ pub extern "C" fn rays_lidar(
     })
 }
 
+/// Trace a radar with the velocity of its mount plus the given world velocity,
+/// on the CPU or as the job of the entry point `surfaces`.
+#[no_mangle]
+pub extern "C" fn rays_radar(
+    width: usize,
+    height: usize,
+    fov: f64,
+    vertical_fov: f64,
+    near: f64,
+    far: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    gpu: bool,
+) -> i32 {
+    RAYS.with_borrow_mut(|slot| {
+        let (Some(state), Some(radar)) = (
+            slot,
+            Radar::new(width, height, fov, vertical_fov, near, far),
+        ) else {
+            return 0;
+        };
+        let velocity = state.velocity + Vec3::new(x, y, z);
+        if !velocity.is_finite() {
+            return 0;
+        }
+        if gpu {
+            let Some(setup) = &state.setup else { return 0 };
+            let job = device::radar(setup, &state.scene, &state.shot, &radar);
+            return begin(state, job, Request::Radar(radar, velocity));
+        }
+        radar
+            .scan_scene(&state.scene, &state.shot, velocity)
+            .map_or(0, |returns| write(returns, pack_radar))
+    })
+}
+
+/// Trace depth, normal and label of each pixel on the CPU, or prepare the job
+/// of the entry point `surfaces`.
+#[no_mangle]
+pub extern "C" fn rays_camera(
+    width: usize,
+    height: usize,
+    fov: f64,
+    near: f64,
+    max_depth: f64,
+    lens: i32,
+    k1: f64,
+    k2: f64,
+    k3: f64,
+    seed: u32,
+    gpu: bool,
+) -> i32 {
+    let camera = decode_lens(lens, [k1, k2, k3])
+        .and_then(|lens| DepthCamera::new(width, height, fov, near, max_depth, lens));
+    RAYS.with_borrow_mut(|slot| {
+        let (Some(state), Some(camera)) = (slot, camera) else {
+            return 0;
+        };
+        if gpu {
+            let Some(setup) = &state.setup else { return 0 };
+            let job = device::camera(setup, &state.scene, &state.shot, &camera, seed);
+            return begin(state, job, Request::Camera(camera));
+        }
+        camera
+            .surfaces_scene(&state.scene, &state.shot, seed)
+            .map_or(0, |pixels| write(pixels, pack_surface))
+    })
+}
+
+fn pack_surface(q: SurfacePixel) -> [f64; 6] {
+    let label = [q.label.class_id, q.label.instance_id].map(f64::from);
+    [
+        q.depth, q.normal.x, q.normal.y, q.normal.z, label[0], label[1],
+    ]
+}
+
 /// Apply the image in input_buffer to the sensor of the last job. The rows are
 /// the ones of the CPU path.
 #[no_mangle]
 pub extern "C" fn rays_finish() -> i32 {
-    let request = RAYS.with_borrow_mut(|slot| slot.as_mut()?.request.take());
     let image = INPUT.with_borrow(|bytes| f32_from_bytes(bytes));
-    let size = match request {
-        Some(Request::Lidar(lidar, beam)) => device::lidar_returns(&lidar, beam.0, &image)
-            .map(|returns| write_scan(&lidar, beam, returns)),
-        None => Ok(0),
-    };
-    size.unwrap_or_else(refuse)
+    let result = RAYS.with_borrow_mut(|slot| {
+        let state = slot.as_mut()?;
+        let (scene, shot) = (&state.scene, &state.shot);
+        Some(match state.request.take()? {
+            Request::Lidar(lidar, beam) => device::lidar_returns(&lidar, beam.0, &image)
+                .map(|returns| write_scan(&lidar, beam, returns)),
+            Request::Radar(radar, velocity) => {
+                device::radar_returns(&radar, scene, shot, velocity, &image)
+                    .map(|returns| write(returns, pack_radar))
+            }
+            Request::Camera(camera) => device::camera_pixels(&camera, scene, &image)
+                .map(|pixels| write(pixels, pack_surface)),
+        })
+    });
+    match result {
+        None => 0,
+        Some(Ok(size)) => size,
+        Some(Err(error)) => refuse(error),
+    }
 }
