@@ -128,13 +128,16 @@ fn mixed_bar_and_solid_share_nodal_mass_and_endpoint_forces() {
 }
 
 #[test]
-fn inversion_rejects_initial_and_predicted_states_without_losing_history() {
+fn collapse_rejects_initial_and_predicted_states_without_losing_history() {
     let mut model = Network::from_mesh(&tetrahedron(true), OPTIONS).unwrap();
     let zero = [0.; 3];
-    let downward = [0., 0., -2.];
+    let downward = [0., 0., -1.];
+    // A mirrored apex is accepted, as ChElementTetraCorot_4 negates the
+    // reflection. An apex on the base vertex is singular.
+    model.initialize(&[0., 0., -2.], &zero, &zero).unwrap();
     model.initialize(&zero, &downward, &zero).unwrap();
     let mut reference = model.clone();
-    // The initial acceleration is zero, so dt=1 predicts an inverted apex.
+    // The initial acceleration is zero, so dt=1 predicts the apex on the base.
     assert!(model.initialize(&downward, &zero, &zero).is_err());
     assert_eq!(model.state(), reference.state());
     assert!(model.step(1., &zero).is_err());

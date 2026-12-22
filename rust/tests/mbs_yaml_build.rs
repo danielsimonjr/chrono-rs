@@ -26,7 +26,7 @@ const TOLERANCE: f64 = 2e-11;
 /// the spherical and lock rows the largest error of the model falls to 3.2e-12.
 const VELOCITY_GAPS: [(&str, f64); 2] = [("cylindrical_joint", 5e-11), ("synthetic", 3e-9)];
 
-const WRAPPERS: [&str; 7] = [
+const WRAPPERS: [&str; 8] = [
     "slider_crank_reduced",
     "cylindrical_joint",
     "bushing",
@@ -34,6 +34,7 @@ const WRAPPERS: [&str; 7] = [
     "inverted_pendulum_motor",
     "synthetic",
     "framed",
+    "point_joints",
 ];
 
 /// The model frame and name prefix of the framed model in the reference.

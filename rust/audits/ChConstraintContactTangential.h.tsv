@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+ChConstraintContactTangential()	24	rust/src/solver.rs Constraint::bilateral (row after a contact normal)	solveChronoPsor rows	rust/tests/solver_sweep.rs + rust/tests/solver_sweep.mjs — Replays solver-sweep.sh: tangent rows of sliding contacts with compliance and warm starts.
+ChConstraintContactTangential(const ChConstraintContactTangential& other)	26	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
+virtual ~ChConstraintContactTangential()	28	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ChConstraintContactTangential* Clone() const override	31	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
+ChConstraintContactTangential& operator=(const ChConstraintContactTangential& other)	33	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
+virtual bool IsLinear() const override	36	missing — No query; tangents are known by position in the contact layout.	missing	missing — No query.
+virtual double Violation(double mc_i) override	39	rust/src/solver/pjacobi.rs ProjectedSweep sweep (tangent rows add no violation)	solveChronoPsor recordViolation violationHistory	rust/tests/solver_sweep.rs + rust/tests/solver_sweep.mjs — Replays solver-sweep.sh: only normal rows contribute to the friction violation history.

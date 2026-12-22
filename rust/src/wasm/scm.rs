@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     math::{Frame, Quat, Vec3},
-    scm::{Bulldozing, Grid, HeightMap, Material, Mesh, SoilMap, Surface},
+    scm::{ActiveDomain, Bulldozing, Grid, HeightMap, Material, Mesh, SoilMap, Surface},
     soil::Soil,
 };
 
@@ -67,6 +67,9 @@ enum Elevation<'a> {
 // parameters followed by local vertices and triangle indices.
 // An optional -1 marker and reference frame (XYZ, WXYZ) follow the bodies.
 // Optional bulldozing uses -2 followed by angle, flow, iterations, propagations.
+// Optional active domains use -3, a count of 1 to 1024, then for each the
+// body ID, box center and box dimensions. A final -4 enables the compiled
+// quirks.
 // The soil map, if present, starts with a positive count. Heights come last.
 // Image pixels use INPUT bytes.
 fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid> {
@@ -132,6 +135,28 @@ fn grid(mut data: &[f64], count: usize, elevation: Elevation<'_>) -> Option<Grid
             iterations: index(iterations)?,
             propagations: index(propagations)?,
         })?;
+    }
+    if data.first() == Some(&-3.) {
+        let [_, count] = take(&mut data)?;
+        let count = index(count)?;
+        if !(1..=1024).contains(&count) || data.len() / 7 < count {
+            return None;
+        }
+        for _ in 0..count {
+            let [body, cx, cy, cz, dx, dy, dz] = take(&mut data)?;
+            let domain = ActiveDomain {
+                body: index(body)?,
+                center: Vec3::new(cx, cy, cz),
+                dimensions: Vec3::new(dx, dy, dz),
+            };
+            if !grid.add_active_domain(domain) {
+                return None;
+            }
+        }
+    }
+    if data.first() == Some(&-4.) {
+        data = &data[1..];
+        grid.set_compiled_quirks(true);
     }
     if !data.is_empty() && !grid.set_soil_map(Some(read_soil_map(data)?)) {
         return None;

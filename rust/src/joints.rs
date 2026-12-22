@@ -130,6 +130,9 @@ pub enum Joint {
     /// ChLinkMotionImposed: six rows holding frame 1 on a moving frame of
     /// body B. See [MotionImposedLink].
     MotionImposed(MotionImposedLink),
+    /// ChLinkMotorRotationSpeed with angle drift avoidance: three mate rows and three rotation rows on a frame
+    /// that turns with the integrated speed. See [RotationSpeedLink].
+    RotationSpeed(RotationSpeedLink),
     Drive(crate::drive::Drive),
     /// Constrain the center to a fixed line, leaving rotation free.
     Guide {
@@ -796,6 +799,23 @@ pub(crate) fn project_stiff(
                 });
                 continue;
             }
+            Joint::RotationSpeed(link) => {
+                motor_rotation::append(
+                    link,
+                    previous,
+                    settings.time,
+                    dt,
+                    link_speed,
+                    &mut constraints,
+                )
+                .map_err(|()| fail)?;
+                links.push(link::LinkRows {
+                    index,
+                    start,
+                    count: constraints.len() - start,
+                });
+                continue;
+            }
             Joint::Marker(link) => {
                 marker::append(
                     link,
@@ -1262,20 +1282,24 @@ mod checkpoint;
 pub(crate) mod contact;
 #[cfg(test)]
 mod distance_tests;
+mod gear;
 pub(crate) mod implicit;
 mod link;
 mod marker;
 mod motion_imposed;
+mod motor_rotation;
 mod prismatic;
 mod rev_sph;
 mod rev_trans;
 mod screw;
 mod slide;
 mod universal;
+pub use gear::{GearReport, GearSpec, GearState};
 pub use link::LinkReaction;
 pub use marker::{LineSegment, MarkerLink, MarkerRule};
 pub use motion_imposed::MotionImposedLink;
 pub(crate) use motion_imposed::{sequence_code, sequence_from_code};
+pub use motor_rotation::RotationSpeedLink;
 pub use AnchorReaction as UniversalReaction;
 
 // ChSolverBB as Chrono Vehicle uses it. Rolling and spinning resistance are refused:

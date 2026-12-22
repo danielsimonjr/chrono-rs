@@ -163,7 +163,12 @@ fn invalid_controls_and_inverted_solids_preserve_the_entire_state() {
         assert!(mesh.solve_static_nonlinear(10, tolerance).is_err());
         unchanged(&mesh, &before);
     }
-    mesh.set_position(1, ORIGIN - Vec3::Z).unwrap();
+    // ChElementTetraCorot_4 negates the reflection of a mirrored solid,
+    // so the inverted start solves; an overflowing start is rejected.
+    let mut mirrored = mesh.clone();
+    mirrored.set_position(1, ORIGIN - Vec3::Z).unwrap();
+    assert!(mirrored.solve_static_nonlinear(10, TOL).is_ok());
+    mesh.set_position(1, ORIGIN + Vec3::Z * 1e300).unwrap();
     let inverted = mesh.clone();
     assert!(mesh.solve_static_nonlinear(10, TOL).is_err());
     unchanged(&mesh, &inverted);

@@ -61,6 +61,11 @@ for (const [kind, ids] of orders.entries()) {
     assert.throws(() => mesh.elementLoad(0, uvw[1], Infinity), RangeError);
     assert.throws(() => mesh.elementIncrement(0, [1,2,3]), RangeError);
     assert.throws(() => mesh.elementRotation(0, Array(4).fill(points[0])), RangeError);
+    // A cell mirrored in X gets the negated reflection, a proper rotation,
+    // as ChElementTetraCorot_4_P::UpdateRotation.
+    const [a, b, c] = mesh.elementRotation(0, ids.map(i => [-points[i][0], points[i][1], points[i][2]]));
+    const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    assert.ok(Math.abs(det - 1) < 1e-12 && Math.abs(a[0] - 1) < 1e-12, `${a} ${b} ${c}`);
     mesh.setConductivityCurve(0, [[10, 1]]);
     assert.throws(() => mesh.element(0), RangeError);
 }

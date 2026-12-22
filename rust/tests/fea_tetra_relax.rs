@@ -4,7 +4,8 @@ use chrono_rs::{fea::Mesh, math::Vec3};
 #[test]
 fn corotated_tetra_response_after_relaxation_matches_chrono() {
     let mut rows = include_str!("fea-tetra-relax.csv").lines();
-    for case in 0..5 {
+    // Cases 5 and 6 are inverted; ChElementTetraCorot_4 negates the reflection.
+    for case in 0..7 {
         let mut mesh = Mesh::new(Vec3::ZERO);
         for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
             mesh.add_node(p, false).unwrap();
@@ -46,8 +47,11 @@ fn corotated_tetra_response_after_relaxation_matches_chrono() {
             for (offset, actual) in response.enumerate() {
                 let column = 26 + offset;
                 let expected = row[column];
+                // The largest error is 2.3e-13 for values up to 1720; a
+                // polar decomposition to 1e-15 instead of Chrono's 1e-6
+                // departs by 1.7e-11.
                 assert!(
-                    (actual - expected).abs() < 1e-9,
+                    (actual - expected).abs() < 1e-11,
                     "case {case}, phase {phase}, column {column}: {actual} vs {expected}"
                 );
             }

@@ -1,7 +1,9 @@
 //! Replay ChDataDriver (`src/tests/rust/vehicle-data-driver.sh`): the file
 //! constructor with manual and automatic transmissions, a read that stops at
 //! the first bad line, values outside the pedal ranges, CRLF endings and the
-//! entry constructor with unsorted, repeated times.
+//! entry constructor with unsorted, repeated times. The table is the result
+//! on Linux (compiled_quirks); the default skips the empty CRLF line of
+//! case 5.
 use chrono_rs::driver::{DataDriver, DriverInputs, MAX_DATA_ENTRIES};
 
 /// Linear interpolation of values below 10: a few ulps.
@@ -57,7 +59,9 @@ fn data_driver_matches_cpp() {
     let drivers: Vec<Option<DataDriver>> = TEXTS
         .iter()
         .enumerate()
-        .map(|(c, text)| DataDriver::parse(text, c % 2 == 1, true))
+        // The table is the result of Chrono on Linux, where the empty CRLF
+        // line of case 5 ends the read: compiled_quirks.
+        .map(|(c, text)| DataDriver::parse_with(text, c % 2 == 1, true, true))
         .chain([DataDriver::new(entries())])
         .collect();
     let (mut rows, mut worst) = (0, 0.0f64);
@@ -92,6 +96,29 @@ fn data_driver_matches_cpp() {
     }
     assert_eq!(rows, 230);
     eprintln!("{rows} rows, largest error {worst:e}");
+}
+
+#[test]
+fn empty_crlf_line_is_skipped_as_documented() {
+    // ChDataDriver.cpp:48 skips an empty line. With CRLF line ends the
+    // empty line holds '\r' on Linux, where the read stops there (the
+    // table); on Windows it is empty and skipped. The default skips it.
+    let driver = DataDriver::parse(TEXTS[5], true, true).unwrap();
+    let times: Vec<f64> = driver.entries().iter().map(|e| e.0).collect();
+    assert_eq!(times, [0., 1., 2.]);
+    assert_eq!(values(driver.entries()[2].1), [1., 1., 1., 0.]);
+    // Every other case reads the same in both modes; a line of blanks
+    // still ends the read, as on every platform.
+    for (c, text) in TEXTS.iter().enumerate().filter(|&(c, _)| c != 5) {
+        let entries =
+            |q| DataDriver::parse_with(text, c % 2 == 1, true, q).map(|d| d.entries().to_vec());
+        assert_eq!(entries(false), entries(true), "case {c}");
+    }
+    let quirk = DataDriver::parse_with(TEXTS[5], true, true, true).unwrap();
+    assert_eq!(quirk.entries().len(), 2);
+    // A CRLF line of blanks is not empty on Windows either.
+    let blanks = DataDriver::parse("0 0 0 0\r\n \r\n1 1 1 1\r\n", true, true).unwrap();
+    assert_eq!(blanks.entries().len(), 1);
 }
 
 #[test]

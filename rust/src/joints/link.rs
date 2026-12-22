@@ -32,6 +32,9 @@ impl Joint {
             Self::RevoluteTranslational { a, b, p1, p2, .. } => Some(([a, b], [p1, p2])),
             Self::Marker(link) => Some(([link.a, link.b], [link.p1, link.p2])),
             Self::MotionImposed(link) => Some(([link.a, link.b], [link.p1, link.p2])),
+            Self::RotationSpeed(link) => {
+                Some(([link.mate.a, link.mate.b], [link.mate.p1, link.mate.p2]))
+            }
             _ => None,
         }
     }

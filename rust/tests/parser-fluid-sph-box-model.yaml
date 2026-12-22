@@ -1,0 +1,23 @@
+chrono-version: 11.0
+model:
+  name: Walled box
+  physics_problem: cfd
+  geometry_type: Cartesian
+  angle_degrees: false
+  fluid_properties:
+    density: 998.5
+    viscosity: 0.002
+  initial_states:
+    depth_based_pressure: true
+    zero_height: 0.75
+  fluid_domain:
+    dimensions: [1.5, 0.5, 0.75]
+    box_origin: [0.25, -0.5, 0.125]
+    box_walls:
+      x: [true, false]
+      y: [false, false]
+      z: [true, true]
+  computational_domain:
+    aabb_min: [-1, -0.75, -0.5]
+    aabb_max: [2, 0.75, 1.5]
+    y_bc_type: periodic
