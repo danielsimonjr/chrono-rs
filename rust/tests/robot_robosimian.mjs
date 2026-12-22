@@ -100,6 +100,31 @@ assert.equal(samples, 1766 + 460);
     assert.deepEqual(robot.state(), before);
 }
 
+// Contact material override and default materials, single-precision values widened exactly.
+{
+    const robot = await createRoboSimian(module, { position: [0, 0, 1] });
+    robot.setFrictionCoefficients(0.6, 0.45);
+    const fields = [0.9, 0.85, 0.01, 0.02, 0.3, 0.1, 0.2, 1e-5, 2e-5, 3e-5, 4e-5];
+    const keys = ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution", "cohesion",
+        "dampingf", "compliance", "complianceT", "complianceRoll", "complianceSpin"];
+    const input = Object.fromEntries(keys.map((k, i) => [k, fields[i]]));
+    const pairs = select(5, 7);
+    assert.equal(pairs.length, 56);
+    for (const v of pairs) {
+        const { material } = robot.overrideContact(v[2] < 0 ? null : v[2], v[3] < 0 ? null : v[3], input);
+        assert.deepEqual(keys.map(k => material[k]), v.slice(4), `pair ${v[2]} ${v[3]}`);
+        samples++;
+    }
+    assert.deepEqual(Object.values(robot.defaultContactMaterial("nsc")), select(6, 8)[0].slice(2));
+    assert.deepEqual(Object.values(robot.defaultContactMaterial("smc")), select(6, 9)[0].slice(2));
+    samples += 2;
+    assert.throws(() => robot.setFrictionCoefficients(-1, 0.5));
+    assert.throws(() => robot.overrideContact(-2, 0, input));
+    assert.throws(() => robot.overrideContact(0, 1, { ...input, cohesion: Number.NaN }));
+    assert.equal(robot.overrideContact(null, 1, input).material.slidingFriction, Math.fround(0.6));
+}
+assert.equal(samples, 1766 + 460 + 58);
+
 // Rejections keep the state.
 const robot = await createRoboSimian(module, { wheelMode: "angle" });
 assert.throws(() => robot.update(0, 0.01), "no driver");

@@ -18,6 +18,12 @@
 #     driver; SPEED wheels), step, time after the step, chassis REF position xyz and rotation wxyz, chassis COM velocity xyz and
 #     angular velocity xyz, then the four wheel COM positions xyz in LimbID order, then for each limb the eight
 #     motor angles (GetMotorAngle).
+#   kind 5, one row per contact pair of the NSC override callback (ContactMaterial::OnAddContact, reached by
+#     compiling RoboSimian.cpp into the second program) with SetFrictionCoefficients(0.6f, 0.45f): 5, 7, body A, body B
+#     (-1 a ground body), then static, sliding, rolling and spinning friction, restitution, cohesion, damping,
+#     compliance, tangential, rolling and spinning compliance of the composite material after the callback.
+#   kind 6, DefaultContactMaterial: 6, 8 (NSC) or 9 (SMC), friction, restitution, then for SMC Young's modulus,
+#     Poisson ratio, kn, gn, kt and gt.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -204,4 +210,68 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" -isystem "$yaml" \
     "$out/robosimian.cpp" "$root/src/chrono_models/robot/robosimian/RoboSimian.cpp" "$root/src/chrono_models/robot/ChRobotActuation.cpp" \
     -Wl,--gc-sections -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/robosimian"
+cat > "$out/contact.cpp" <<'CPP'
+#include <iomanip>
+#include <iostream>
+#include "chrono/physics/ChSystemSMC.h"
+#include "chrono_models/robot/robosimian/RoboSimian.cpp"
+
+using namespace chrono;
+using namespace chrono::robosimian;
+
+int main(int, char** argv) {
+    SetChronoDataPath(std::string(argv[1]) + "/");
+    std::cout << std::setprecision(17);
+    ChSystemNSC sys;
+    RoboSimian robot(&sys, true, false);
+    robot.SetOutputDirectory(OUT_DIR, "contact");
+    robot.Initialize(ChCoordsys<>(ChVector3d(0, 0, 1), QUNIT));
+    robot.SetFrictionCoefficients(0.6f, 0.45f);
+    ContactMaterial callback(&robot);
+    auto mat = chrono_types::make_shared<ChContactMaterialNSC>();
+    auto ground = chrono_types::make_shared<ChBody>();
+    ground->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeBox>(mat, 1, 1, 1));
+    const auto& bodies = sys.GetBodies();
+    std::vector<int> ids = {-1, 0, 1, 4, 11, 21, 31, 41};
+    auto model = [&](int id) { return id < 0 ? ground->GetCollisionModel().get() : bodies[id]->GetCollisionModel().get(); };
+    for (int a : ids) {
+        for (int b : ids) {
+            if (a == b || !model(a) || !model(b))
+                continue;
+            ChCollisionInfo info;
+            info.modelA = model(a);
+            info.modelB = model(b);
+            ChContactMaterialCompositeNSC c;
+            c.static_friction = 0.9f;
+            c.sliding_friction = 0.85f;
+            c.rolling_friction = 0.01f;
+            c.spinning_friction = 0.02f;
+            c.restitution = 0.3f;
+            c.cohesion = 0.1f;
+            c.dampingf = 0.2f;
+            c.compliance = 1e-5f;
+            c.complianceT = 2e-5f;
+            c.complianceRoll = 3e-5f;
+            c.complianceSpin = 4e-5f;
+            callback.OnAddContact(info, &c);
+            std::cout << "5,7," << a << ',' << b << ',' << c.static_friction << ',' << c.sliding_friction << ','
+                      << c.rolling_friction << ',' << c.spinning_friction << ',' << c.restitution << ',' << c.cohesion
+                      << ',' << c.dampingf << ',' << c.compliance << ',' << c.complianceT << ',' << c.complianceRoll << ','
+                      << c.complianceSpin << '\n';
+        }
+    }
+    auto nsc = std::static_pointer_cast<ChContactMaterialNSC>(robot.GetWheelContactMaterial());
+    std::cout << "6,8," << nsc->GetSlidingFriction() << ',' << nsc->GetRestitution() << '\n';
+    RoboSimian smc_robot(ChContactMethod::SMC, true, false);
+    auto smc = std::static_pointer_cast<ChContactMaterialSMC>(smc_robot.GetSledContactMaterial());
+    std::cout << "6,9," << smc->GetSlidingFriction() << ',' << smc->GetRestitution() << ',' << smc->GetYoungModulus() << ','
+              << smc->GetPoissonRatio() << ',' << smc->GetKn() << ',' << smc->GetGn() << ',' << smc->GetKt() << ','
+              << smc->GetGt() << '\n';
+    return 0;
+}
+CPP
+"${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DOUT_DIR="\"$out\"" -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" -isystem "$yaml" \
+    "$out/contact.cpp" "$root/src/chrono_models/robot/ChRobotActuation.cpp" \
+    -Wl,--gc-sections -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/contact"
 "$out/robosimian" "$data" "$out" > "$out/robot-robosimian.csv"
+"$out/contact" "$data" >> "$out/robot-robosimian.csv"

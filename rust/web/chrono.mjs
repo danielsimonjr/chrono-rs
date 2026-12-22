@@ -14434,6 +14434,8 @@ export async function createRobotActuation(source, options) {
 
 const ROBOSIMIAN_LINKS = ["lock", null, "speedMotor", "angleMotor"];
 const ROBOSIMIAN_LIMBS = ["FR", "RR", "RL", "FL"];
+const ROBOSIMIAN_COMPOSITE = ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution", "cohesion",
+    "dampingf", "compliance", "complianceT", "complianceRoll", "complianceSpin"];
 
 // RoboSimian: chassis, optional sled and four limbs of ten bodies each, the welds and the
 // joint motors, and the driver part of DoStepDynamics over ChRobotActuation tables.
@@ -14504,6 +14506,30 @@ export async function createRoboSimian(source, options = {}) {
         },
         motors() {
             return functions(geometryResult(wasm, wasm.robosimian_motors()));
+        },
+        setFrictionCoefficients(sled, wheel) {
+            check(Number.isFinite(sled) && Number.isFinite(wheel) && wasm.robosimian_friction(sled, wheel));
+        },
+        // NSC composite override of a contact between bodies a and b (null outside the robot).
+        // The material holds the ChContactMaterialCompositeNSC fields as single-precision values.
+        overrideContact(a, b, material) {
+            const id = v => {
+                check(v === null || (Number.isInteger(v) && v >= 0));
+                return v ?? -1;
+            };
+            const values = ROBOSIMIAN_COMPOSITE.map(k => material?.[k]);
+            check(values.every(Number.isFinite) && Object.keys(material).length === values.length);
+            writeVectors(wasm, wasm.mesh_values, values);
+            const r = geometryResult(wasm, wasm.robosimian_contact(id(a), id(b)));
+            return { changed: r[0] === 1, material: Object.fromEntries(ROBOSIMIAN_COMPOSITE.map((k, i) => [k, r[i + 1]])) };
+        },
+        // DefaultContactMaterial for "nsc" or "smc".
+        defaultContactMaterial(method) {
+            check(method === "nsc" || method === "smc");
+            const r = geometryResult(wasm, wasm.robosimian_default_material(method === "smc"));
+            const m = { friction: r[0], restitution: r[1] };
+            if (method === "smc") Object.assign(m, { youngModulus: r[2], poissonRatio: r[3], kn: r[4], gn: r[5], kt: r[6], gt: r[7] });
+            return m;
         },
         // DoStepDynamics: driver update, motor functions and one step of `step` s of the robot system.
         step(step) {

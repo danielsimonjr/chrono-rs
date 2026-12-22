@@ -56,7 +56,7 @@ RoboSimian(system)	420	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSi
 GetSystem()	428	rust/src/robot/robosimian.rs RoboSimian::system	state()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Bodies and joints of the stepped robot.
 SetMotorActuationMode()	431	rust/src/robot/robosimian.rs RoboSimian::new	wheelMode option	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor kind and angle integration.
 EnableCollision()	436	missing: collision shapes	missing	missing — Collision shapes are not modeled.
-SetFrictionCoefficients()	440	missing: contact materials	missing	missing — Contact is not modeled.
+SetFrictionCoefficients()	440	rust/src/robot/robosimian.rs RoboSimian::set_friction_coefficients	setFrictionCoefficients()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled and wheel friction of the NSC override.
 SetDriver()	443	rust/src/robot/robosimian.rs RoboSimian::set_driver	setDriver()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — 32-motor driver; another size is rejected.
 SetVisualizationTypeChassis()	446	missing: visualization assets	missing	missing — Assets are not modeled.
 SetVisualizationTypeSled()	448	missing: visualization assets	missing	missing — Assets are not modeled.
@@ -80,11 +80,11 @@ GetWheelOmega()	496	missing: robot dynamics	missing	missing — Stepping and the
 GetMotorAngles()	499	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
 GetMotorOmegas()	502	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
 GetMotorTorques()	505	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
-GetChassisContactMaterial()	508	missing: contact materials	missing	missing — Contact is not modeled.
-GetSledContactMaterial()	511	missing: contact materials	missing	missing — Contact is not modeled.
-GetWheelContactMaterial()	514	missing: contact materials	missing	missing — Contact is not modeled.
-GetWheelDDContactMaterial()	517	missing: contact materials	missing	missing — Contact is not modeled.
-GetLinkContactMaterial()	520	missing: contact materials	missing	missing — Contact is not modeled.
+GetChassisContactMaterial()	508	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+GetSledContactMaterial()	511	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+GetWheelContactMaterial()	514	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+GetWheelDDContactMaterial()	517	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
+GetLinkContactMaterial()	520	rust/src/robot/robosimian.rs default_contact_material	defaultContactMaterial()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — DefaultContactMaterial for NSC and SMC; all five materials are equal.
 Initialize()	523	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chassis, sled and limbs at the base pose.
 Activate()	526	rust/src/robot/robosimian.rs RoboSimian::activate	activate()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Negated setpoint of one motor.
 DoStepDynamics()	530	rust/src/robot/robosimian.rs RoboSimian::step	step()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Driver update, activations and one step in the air; the driven replay holds for 60 steps, contact is not modeled.

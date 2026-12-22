@@ -1,10 +1,11 @@
-//! Replays `robot-robosimian.csv`: the parts, the links and the masses of the
-//! C++ `RoboSimian`.
+//! Replays `robot-robosimian.csv`: the parts, links and masses, the driver,
+//! the free flight and the contact materials of the C++ `RoboSimian`.
 use chrono_rs::{
     math::{Quat, Vec3},
     robot::{
         robosimian::{
-            ActuationMode, DriverCallback, JointKind, Limb, RoboSimian, RoboSimianError, MOTORS,
+            default_contact_material, ActuationMode, ContactMethod, DriverCallback, JointKind,
+            Limb, NscComposite, RoboSimian, RoboSimianError, MOTORS,
         },
         Phase, RobotActuation,
     },
@@ -350,4 +351,77 @@ fn rejected_step_keeps_the_state() {
     let before = far.motor_functions();
     assert_eq!(far.step(1e-3), Err(RoboSimianError::Actuation));
     assert_eq!((far.time(), far.motor_functions()), (0., before));
+}
+
+fn composite() -> NscComposite {
+    NscComposite {
+        static_friction: 0.9,
+        sliding_friction: 0.85,
+        rolling_friction: 0.01,
+        spinning_friction: 0.02,
+        restitution: 0.3,
+        cohesion: 0.1,
+        dampingf: 0.2,
+        compliance: 1e-5,
+        compliance_t: 2e-5,
+        compliance_roll: 3e-5,
+        compliance_spin: 4e-5,
+    }
+}
+
+#[test]
+fn contact_materials_match_the_cpp_override() {
+    let mut robot = RoboSimian::new(
+        Vec3::new(0., 0., 1.),
+        Quat::IDENTITY,
+        true,
+        ActuationMode::Speed,
+    )
+    .unwrap();
+    assert!(robot.set_friction_coefficients(0.6, 0.45));
+    let pairs = rows(5., 7.);
+    assert_eq!(pairs.len(), 56);
+    for row in &pairs {
+        let body = |v: f64| (v >= 0.).then_some(v as usize);
+        let mut c = composite();
+        let changed = robot.override_contact(body(row[2]), body(row[3]), &mut c);
+        let actual = [
+            c.static_friction,
+            c.sliding_friction,
+            c.rolling_friction,
+            c.spinning_friction,
+            c.restitution,
+            c.cohesion,
+            c.dampingf,
+            c.compliance,
+            c.compliance_t,
+            c.compliance_roll,
+            c.compliance_spin,
+        ]
+        .map(f64::from);
+        // Single-precision fields widened to double: exact.
+        assert_eq!(&actual[..], &row[4..], "pair {} {}", row[2], row[3]);
+        assert_eq!(changed, c != composite());
+    }
+    let nsc = default_contact_material(ContactMethod::Nsc);
+    assert_eq!(
+        [f64::from(nsc.friction), f64::from(nsc.restitution)],
+        rows(6., 8.)[0][2..]
+    );
+    assert!(nsc.smc.is_none());
+    let smc = default_contact_material(ContactMethod::Smc);
+    let mut values = vec![f64::from(smc.friction), f64::from(smc.restitution)];
+    values.extend(smc.smc.unwrap().map(f64::from));
+    assert_eq!(values, rows(6., 9.)[0][2..]);
+    assert!(!robot.set_friction_coefficients(-0.1, 0.5));
+    assert!(!robot.set_friction_coefficients(0.5, f32::NAN));
+    let mut c = composite();
+    assert!(robot.override_contact(None, Some(1), &mut c));
+    assert_eq!(c.sliding_friction, 0.6);
+    // Without a sled the wheel rule still applies; body 1 is then a link.
+    let bare = RoboSimian::new(Vec3::ZERO, Quat::IDENTITY, false, ActuationMode::Speed).unwrap();
+    let mut c = composite();
+    assert!(!bare.override_contact(None, Some(1), &mut c));
+    assert!(bare.override_contact(Some(10), None, &mut c));
+    assert_eq!(c.static_friction, 0.8);
 }

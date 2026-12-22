@@ -35,7 +35,8 @@
 //! then departs (1.3e-8 at step 99): the C++ motor rows are those of
 //! `ChLinkMateGeneric`, and the C++ speed motor corrects the drift of its
 //! integrated angle, which the velocity drive does not. Contact and the
-//! collision shapes are not modeled.
+//! collision shapes are not modeled; [`RoboSimian::override_contact`] and
+//! [`default_contact_material`] give the contact materials.
 //!
 //! The C++ `RoboSimian::GetMass` dereferences the sled body without a check,
 //! so a robot without a sled crashes there (`RoboSimian.cpp:650`).
@@ -411,6 +412,69 @@ pub struct RoboSimian {
     assembled: Vec<Drive>,
     // True after the first step.
     stepped: bool,
+    // Sled and wheel friction of `SetFrictionCoefficients`.
+    friction: (f32, f32),
+}
+
+/// Contact method of `ChContactMethod`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactMethod {
+    /// Non-smooth contact.
+    Nsc,
+    /// Smooth (penalty) contact.
+    Smc,
+}
+
+/// Contact material of `DefaultContactMaterial`, in the single precision
+/// of the C++ fields. All five materials of the robot (chassis, sled,
+/// wheels, links and the unused direct-drive wheels) take these values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactMaterial {
+    /// Coefficient of friction, 0.8.
+    pub friction: f32,
+    /// Coefficient of restitution, 0.
+    pub restitution: f32,
+    /// SMC only: Young's modulus 2e7 Pa, Poisson ratio 0.3, normal
+    /// stiffness 2e5 N/m and damping 40 N s/m, tangential stiffness 2e5 N/m
+    /// and damping 20 N s/m.
+    pub smc: Option<[f32; 6]>,
+}
+
+/// `DefaultContactMaterial(contact_method)`.
+pub fn default_contact_material(method: ContactMethod) -> ContactMaterial {
+    ContactMaterial {
+        friction: 0.8,
+        restitution: 0.,
+        smc: (method == ContactMethod::Smc).then_some([2e7, 0.3, 2e5, 40., 2e5, 20.]),
+    }
+}
+
+/// Composite material of an NSC contact, `ChContactMaterialCompositeNSC`, in
+/// single precision.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NscComposite {
+    /// Static friction coefficient.
+    pub static_friction: f32,
+    /// Sliding friction coefficient.
+    pub sliding_friction: f32,
+    /// Rolling friction length in m.
+    pub rolling_friction: f32,
+    /// Spinning friction length in m.
+    pub spinning_friction: f32,
+    /// Restitution coefficient.
+    pub restitution: f32,
+    /// Cohesion force in N.
+    pub cohesion: f32,
+    /// Damping factor of the compliance.
+    pub dampingf: f32,
+    /// Normal compliance in m/N.
+    pub compliance: f32,
+    /// Tangential compliance in m/N.
+    pub compliance_t: f32,
+    /// Rolling compliance in rad/(N m).
+    pub compliance_roll: f32,
+    /// Spinning compliance in rad/(N m).
+    pub compliance_spin: f32,
 }
 
 // State after a driver update, applied only when the whole call succeeds.
@@ -557,6 +621,7 @@ impl RoboSimian {
             drives,
             assembled,
             stepped: false,
+            friction: (0.8, 0.8),
             setpoints: [[Setpoint::default(); 8]; 4],
             wheel_angles: [0.; 4],
             driver: None,
@@ -648,6 +713,54 @@ impl RoboSimian {
             self.commit(next);
         }
         Ok(())
+    }
+
+    /// `SetFrictionCoefficients(sled_friction, wheel_friction)`, 0.8 and
+    /// 0.8 by default. Rejects a value that is negative or not finite and
+    /// changes nothing.
+    pub fn set_friction_coefficients(&mut self, sled: f32, wheel: f32) -> bool {
+        let valid = |v: f32| v.is_finite() && v >= 0.;
+        (valid(sled) && valid(wheel)) && {
+            self.friction = (sled, wheel);
+            true
+        }
+    }
+
+    /// `ContactMaterial::OnAddContact`, the composite material override
+    /// that the C++ registers on an NSC system: for a contact of the bodies
+    /// `a` and `b` (indices in creation order, `None` for a body outside the
+    /// robot), a contact with the sled takes the sled friction as static and
+    /// sliding friction, else a contact with a wheel takes the wheel
+    /// friction; both set cohesion, restitution and normal compliance to
+    /// zero and keep the other fields. Returns true when the material
+    /// changed.
+    ///
+    /// Without a sled the C++ dereferences the missing sled body on every
+    /// contact (`RoboSimian.cpp:345`) and crashes; here the wheel rule
+    /// still applies.
+    pub fn override_contact(
+        &self,
+        a: Option<usize>,
+        b: Option<usize>,
+        material: &mut NscComposite,
+    ) -> bool {
+        let involves = |body: usize| a == Some(body) || b == Some(body);
+        let friction = if self.has_sled && involves(1) {
+            self.friction.0
+        } else if Limb::ALL
+            .iter()
+            .any(|&limb| involves(self.wheel_body(limb)))
+        {
+            self.friction.1
+        } else {
+            return false;
+        };
+        material.static_friction = friction;
+        material.sliding_friction = friction;
+        material.cohesion = 0.;
+        material.restitution = 0.;
+        material.compliance = 0.;
+        true
     }
 
     /// `SetDriver`: attaches a driver of [`MOTORS`] motors, eight per limb in

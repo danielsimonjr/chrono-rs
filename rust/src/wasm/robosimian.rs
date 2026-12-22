@@ -12,7 +12,10 @@ use super::geometry::{DATA, INPUT};
 use crate::{
     math::{Quat, Vec3},
     robot::{
-        robosimian::{ActuationMode, JointKind, Limb, RoboSimian, MOTORS},
+        robosimian::{
+            default_contact_material, ActuationMode, ContactMethod, JointKind, Limb, NscComposite,
+            RoboSimian, MOTORS,
+        },
         Phase, RobotActuation,
     },
 };
@@ -250,4 +253,79 @@ pub extern "C" fn robosimian_state() -> usize {
         )))
     })
     .unwrap_or(0)
+}
+
+/// `SetFrictionCoefficients(sled, wheel)`.
+#[no_mangle]
+pub extern "C" fn robosimian_friction(sled: f32, wheel: f32) -> bool {
+    with_robot(|robot| robot.set_friction_coefficients(sled, wheel).then_some(())).is_some()
+}
+
+/// The NSC composite override for bodies `a` and `b` (-1 for a body outside
+/// the robot). The data array holds the 11 composite fields in the order of
+/// `NscComposite`; the output is the change flag and the 11 fields after
+/// the override.
+#[no_mangle]
+pub extern "C" fn robosimian_contact(a: i32, b: i32) -> usize {
+    let body = |id: i32| usize::try_from(id).ok();
+    let Some(fields) = DATA.with_borrow(|v| <[f64; 11]>::try_from(v.as_slice()).ok()) else {
+        return 0;
+    };
+    let [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10] = fields.map(|v| v as f32);
+    let mut c = NscComposite {
+        static_friction: f0,
+        sliding_friction: f1,
+        rolling_friction: f2,
+        spinning_friction: f3,
+        restitution: f4,
+        cohesion: f5,
+        dampingf: f6,
+        compliance: f7,
+        compliance_t: f8,
+        compliance_roll: f9,
+        compliance_spin: f10,
+    };
+    if (a < -1 || b < -1)
+        || ![f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10]
+            .iter()
+            .all(|v| v.is_finite())
+    {
+        return 0;
+    }
+    with_robot(|robot| {
+        let changed = robot.override_contact(body(a), body(b), &mut c);
+        Some(output([
+            f64::from(u8::from(changed)),
+            c.static_friction.into(),
+            c.sliding_friction.into(),
+            c.rolling_friction.into(),
+            c.spinning_friction.into(),
+            c.restitution.into(),
+            c.cohesion.into(),
+            c.dampingf.into(),
+            c.compliance.into(),
+            c.compliance_t.into(),
+            c.compliance_roll.into(),
+            c.compliance_spin.into(),
+        ]))
+    })
+    .unwrap_or(0)
+}
+
+/// `DefaultContactMaterial`: friction, restitution and, for SMC, Young's
+/// modulus, Poisson ratio, kn, gn, kt and gt.
+#[no_mangle]
+pub extern "C" fn robosimian_default_material(smc: bool) -> usize {
+    let method = if smc {
+        ContactMethod::Smc
+    } else {
+        ContactMethod::Nsc
+    };
+    let m = default_contact_material(method);
+    output(
+        [m.friction, m.restitution]
+            .into_iter()
+            .chain(m.smc.into_iter().flatten())
+            .map(f64::from),
+    )
 }

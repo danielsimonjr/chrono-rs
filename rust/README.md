@@ -1473,8 +1473,11 @@ console.log(phase, motors[0], robot.masses().robot, robot.links().length);
   Without a driver 400 steps match the C++ to 1e-11; with the driving tables
   the first 60 steps do, then the motion departs from the C++ (see
   `PARITY.md`). An angle motor reaches at most 3 rad.
-- Contact, the contact material override and collision shapes are not
-  modeled.
+- `overrideContact(a, b, material)` applies the NSC composite material
+  override of the C++ callback (sled friction for the sled, else wheel
+  friction for a wheel, with cohesion, restitution and compliance cleared);
+  `defaultContactMaterial("nsc" | "smc")` gives the material of all parts.
+  Contact itself and the collision shapes are not modeled.
 
 Native Rust provides `robot::robosimian::RoboSimian`.
 
