@@ -113,9 +113,7 @@ impl Message {
     }
 
     fn words<const N: usize>(&self) -> impl Iterator<Item = [u8; N]> + '_ {
-        self.bytes
-            .chunks_exact(N)
-            .map(|c| c.try_into().unwrap_or([0; N]))
+        self.bytes.as_chunks::<N>().0.iter().copied()
     }
 
     pub fn as_doubles(&self) -> Option<Vec<f64>> {

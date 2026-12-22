@@ -197,8 +197,10 @@ pub extern "C" fn cosim_deliver(source: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn cosim_deliver_gathered() -> i32 {
     let all: Vec<i32> = INPUT.with_borrow(|b| {
-        b.chunks_exact(4)
-            .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        b.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| i32::from_le_bytes(*c))
             .collect()
     });
     with(|n| n.deliver(Input::Gathered(all)))

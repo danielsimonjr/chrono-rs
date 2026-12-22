@@ -18,7 +18,9 @@ fn doubles(m: &Message) -> Vec<f64> {
 }
 
 fn vec3s(d: &[f64]) -> Vec<Vec3> {
-    d.chunks_exact(3)
+    d.as_chunks::<3>()
+        .0
+        .iter()
         .map(|c| Vec3::new(c[0], c[1], c[2]))
         .collect()
 }

@@ -279,7 +279,9 @@ impl GeometryReader {
                 let d = m.as_doubles().unwrap_or_default();
                 let mesh = g.meshes.last_mut().ok_or(CosimError::Invalid("no mesh"))?;
                 let v: Vec<Vec3> = d
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .map(|c| Vec3::new(c[0], c[1], c[2]))
                     .collect();
                 let (a, b) = v.split_at(self.mesh[0]);
@@ -291,7 +293,7 @@ impl GeometryReader {
             Part::MeshFaces => {
                 let t = m.as_ints().unwrap_or_default();
                 let mesh = g.meshes.last_mut().ok_or(CosimError::Invalid("no mesh"))?;
-                for c in t.chunks_exact(6) {
+                for c in t.as_chunks::<6>().0 {
                     mesh.face_vertices.push([c[0], c[1], c[2]]);
                     mesh.face_normals.push([c[3], c[4], c[5]]);
                 }
