@@ -6,7 +6,8 @@
 //! - `2 case, x0[n], ..., density, ...` the element; `4 case, pair, xi, eta, zeta, thickness, zoffset, S, Sxi, Seta, Szeta, detJ0`;
 //! - `10 case, M[n*n]`; `8 case, g[3], Fg[n]`; `3 case, method, state, x[n], v[n], Fi[n], K w[n], R w[n]`;
 //! - `9 case, method, state, K[n*n], R[n*n]`; `7 case, section, xi, eta, zeta, E[9], S[9], vonMises`;
-//! - `5 case, xi, eta, zeta, F[6], Qi[n], detJ2, Qi3[n], detJ3`; `12 case, xi, eta, point[3], velnorm[3], normal[3]`.
+//! - `5 case, xi, eta, zeta, F[6], Qi[n], detJ2, Qi3[n], detJ3`; `12 case, xi, eta, point[3], velnorm[3], normal[3]`;
+//! - `13 case, xi, eta, zeta, F[6], Qi[n], detJ` the volume load only (the bricks), `14 case, xi, eta, zeta, point[3], velocity[3]`.
 //!
 //! Tolerance: each record passes when `max|got - want| <= 1e-11 * max(1, max|want|, scale)`; for internal
 //! forces `scale` is the largest internal force of the case over all its states.
@@ -54,7 +55,7 @@ pub fn probe(n: usize) -> Vec<f64> {
 }
 
 /// Replay the records of one element fixture; returns the number of records by code.
-pub fn replay_elements(text: &str, class: &Class, worst: &mut Report) -> [usize; 13] {
+pub fn replay_elements(text: &str, class: &Class, worst: &mut Report) -> [usize; 15] {
     let n = class.n;
     let s = n / 3;
     let rows = parse(text);
@@ -78,7 +79,7 @@ pub fn replay_elements(text: &str, class: &Class, worst: &mut Report) -> [usize;
     }
     let w = probe(n);
     let mut cases: BTreeMap<u32, [Option<Solid>; 2]> = BTreeMap::new();
-    let mut counts = [0usize; 13];
+    let mut counts = [0usize; 15];
     let state_of = |case: u32, state: u32| states[&(case, 0, state)].clone();
     for (code, r) in &rows {
         counts[*code as usize] += 1;
@@ -297,6 +298,36 @@ pub fn replay_elements(text: &str, class: &Class, worst: &mut Report) -> [usize;
                     &format!("case {id} normal"),
                     &nrm,
                     &r[9..12],
+                    0.,
+                    TOL,
+                    worst,
+                );
+            }
+            13 => {
+                let (x, _) = state_of(id, 2);
+                let e = cases[&id][0].as_ref().unwrap();
+                let f: [f64; 6] = r[4..10].try_into().unwrap();
+                let (q, d) = e.load(&x, [r[1], r[2], r[3]], &f, false).unwrap();
+                close(&format!("case {id} Qi"), &q, &r[10..10 + n], 0., TOL, worst);
+                close(
+                    &format!("case {id} detJ"),
+                    &[d],
+                    &r[10 + n..11 + n],
+                    0.,
+                    TOL,
+                    worst,
+                );
+            }
+            14 => {
+                let (x, v) = state_of(id, 2);
+                let e = cases[&id][0].as_ref().unwrap();
+                let p = e.point(&x, r[1], r[2], r[3]).unwrap();
+                let vel = e.point(&v, r[1], r[2], r[3]).unwrap();
+                close(&format!("case {id} point"), &p, &r[4..7], 0., TOL, worst);
+                close(
+                    &format!("case {id} velocity"),
+                    &vel,
+                    &r[7..10],
                     0.,
                     TOL,
                     worst,

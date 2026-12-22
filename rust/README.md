@@ -5521,6 +5521,24 @@ const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0
 const { d0, dv } = beam.material(steel);                                          // matrices of the material
 ```
 
+### ANCF bricks
+
+`createAncfHexa3843` wraps `ChElementHexaANCF_3843`: eight nodes (A, B, C, D of the bottom layer and E, F, G, H above
+them, counter-clockwise) with the position and three position gradients each (96 coordinates, twelve per node). The
+material is `ChMaterialHexaANCF` (see `ancfMaterial`), the element lengths `lengthX`, `lengthY` and `lengthZ` scale the
+gradient shape functions, and the `method` option works as for the shells. The element is a `Solid` of
+`ancf_core::solid` with one integration group on a 4 x 4 x 4 rule. Chrono has only the volume form of the load and no
+sections, so `stress(x, v, 0, point)` takes the single section 0.
+
+```js
+const brick = await createAncfHexa3843(source);
+const rubber = { type: "isotropic", density: 1000, young: 1e7, poisson: 0.3 };
+const e = brick.element(reference, { lengthX: 0.4, lengthY: 0.2, lengthZ: 0.1, alpha: 0.01, method: "pre", material: rubber });
+const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);          // 96 coordinates, row-major 96 x 96 matrices
+const { generalizedForce, jacobian } = e.load(coordinates, [0.2, 0.1, 0], [0, 0, -1, 0, 0, 0], { volume: true });
+const mesh = brick.mesh([0, 0, -9.81]);                                                  // nodes with 12 coordinates
+```
+
 ### Heat flow and electrostatics
 
 Use `grid.solveField` on imported four- or ten-node tetrahedra.

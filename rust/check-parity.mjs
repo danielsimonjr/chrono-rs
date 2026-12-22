@@ -395,6 +395,7 @@ for (const path of [
     "src/chrono/fea/ChMaterialBeamANCF.h",
     "src/chrono/fea/ChElementBeamANCF_3243.h",
     "src/chrono/fea/ChElementBeamANCF_3333.h",
+    "src/chrono/fea/ChElementHexaANCF_3843.h",
     "src/chrono/fea/ChBeamSectionTaperedTimoshenko.h",
     "src/chrono/assets/ChGlyphs.h",
     "src/chrono/serialization/ChArchiveXML.h",

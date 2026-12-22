@@ -10724,6 +10724,20 @@ const ANCF_BEAM_3333 = {
     // thicknessY, thicknessZ, alpha (structural damping) and the material.
     values: ({ thicknessY, thicknessZ, alpha = 0, material }) => [thicknessY, thicknessZ, alpha, ...ancfBeamMaterialValues(material)],
 };
+// The 11 values of a ChMaterialHexaANCF: kind, density, three moduli, three Poisson ratios and three shear moduli.
+const ancfHexaMaterialValues = m => {
+    const { kind, density, values } = ancfMaterialValues(m);
+    return [kind, density, ...values];
+};
+const ANCF_HEXA_3843 = {
+    id: 3843,
+    coordinates: 96,
+    nodeDofs: 12,
+    nodes: 8,
+    layers: () => 0,
+    // lengthX, lengthY, lengthZ, alpha (structural damping) and the material.
+    values: ({ lengthX, lengthY, lengthZ, alpha = 0, material }) => [lengthX, lengthY, lengthZ, alpha, ...ancfHexaMaterialValues(material)],
+};
 const ANCF_SHELL_3833 = {
     id: 3833,
     coordinates: 72,
@@ -10881,6 +10895,16 @@ export async function createAncfShell3443(source) {
 // element lengths, so none are passed.
 export async function createAncfShell3833(source) {
     return ancfSolidApi(source, ANCF_SHELL_3833);
+}
+
+// ANCF brick ChElementHexaANCF_3843: eight nodes (A, B, C, D of the bottom layer and E, F, G, H above them, counter-clockwise)
+// with the position and three position gradients (96 coordinates). The material is { type: "isotropic", density, young, poisson }
+// or { type: "orthotropic", density, e, nu, g } as ChMaterialHexaANCF.
+// element(coordinates, { lengthX, lengthY, lengthZ, alpha, method, material }) and mesh(gravity). The element lengths scale the
+// gradient shape functions. Only the volume form of the load (`load(x, point, f, { volume: true })`) exists in Chrono; there are
+// no sections, so `stress(x, v, 0, point)` takes the single section 0.
+export async function createAncfHexa3843(source) {
+    return ancfSolidApi(source, ANCF_HEXA_3843);
 }
 
 // Mass-less spring-damper ChElementSpring between two nodes. Positions are

@@ -1,6 +1,6 @@
 //! WebAssembly access to the ANCF elements of `crate::ancf_core::solid`
 //! (`ChElementShellANCF_3443`, `ChElementShellANCF_3833`, `ChElementBeamANCF_3243` and
-//! `ChElementBeamANCF_3333`). One element and one mesh live in each instance.
+//! `ChElementBeamANCF_3333` and `ChElementHexaANCF_3843`). One element and one mesh live in each instance.
 //! Arrays cross the boundary as little-endian f64 values in the shared input
 //! buffer; results are read from the shared output buffer. A count of zero
 //! means the call failed and left the stored state unchanged.
@@ -17,13 +17,17 @@
 //! specification is the dimensions (`len_x`, `thickness_y`, `thickness_z` for the 3243, the two
 //! thicknesses for the 3333), the damping coefficient and the 13 values of the material (kind,
 //! density, three moduli, three Poisson ratios, three shear moduli, the shear correction factors
-//! `k1` and `k2`), so `layer_count` is zero.
+//! `k1` and `k2`), so `layer_count` is zero. The brick 3843 has no layers either: its specification is
+//! the three element lengths, the damping coefficient and the 11 values of its material (kind, density, three
+//! moduli, three Poisson ratios and three shear moduli).
 use super::ancf_shell::{code, input, layers, publish, take};
 use crate::ancf_core::solid::{Mesh, Method, Slab, Solid};
 use crate::ancf_core::Error;
 use crate::beam_ancf::MaterialBeamAncf;
 use crate::beam_ancf_3243;
 use crate::beam_ancf_3333;
+use crate::hexa_ancf::MaterialHexaAncf;
+use crate::hexa_ancf_3843;
 use crate::shell_ancf_3443;
 use crate::shell_ancf_3833;
 use std::cell::RefCell;
@@ -37,6 +41,7 @@ const SHELL_3443: u32 = 3443;
 const SHELL_3833: u32 = 3833;
 const BEAM_3243: u32 = 3243;
 const BEAM_3333: u32 = 3333;
+const HEXA_3843: u32 = 3843;
 
 fn method(code: u32) -> Result<Method, Error> {
     match code {
@@ -81,8 +86,38 @@ fn build(
             let material = beam_material(data)?;
             beam_ancf_3333::new(reference, [head[0], head[1]], &material, head[2], method)
         }
+        HEXA_3843 => {
+            let head = take(data, 4).ok_or(Error::InvalidGeometry)?;
+            let material = hexa_material(data)?;
+            hexa_ancf_3843::new(
+                reference,
+                [head[0], head[1], head[2]],
+                &material,
+                head[3],
+                method,
+            )
+        }
         _ => Err(Error::InvalidInput),
     }
+}
+
+/// The brick material from 11 values: kind (0 isotropic from `E_x` and `nu_xy`, 1 orthotropic), density,
+/// three moduli, three Poisson ratios and three shear moduli.
+fn hexa_material(data: &mut &[f64]) -> Result<MaterialHexaAncf, Error> {
+    let v = take(data, 11).ok_or(Error::InvalidMaterial)?;
+    let built = if v[0] == 0. {
+        MaterialHexaAncf::isotropic(v[1], v[2], v[5])
+    } else if v[0] == 1. {
+        MaterialHexaAncf::orthotropic(
+            v[1],
+            [v[2], v[3], v[4]],
+            [v[5], v[6], v[7]],
+            [v[8], v[9], v[10]],
+        )
+    } else {
+        return Err(Error::InvalidMaterial);
+    };
+    built.map_err(|_| Error::InvalidMaterial)
 }
 
 /// The beam material from 13 values: kind (0 isotropic from `E_x` and `nu_xy`, 1 orthotropic), density,
@@ -120,6 +155,7 @@ fn coordinates(kind: u32) -> usize {
         SHELL_3833 => 72,
         BEAM_3243 => 24,
         BEAM_3333 => 27,
+        HEXA_3843 => 96,
         _ => 0,
     }
 }
