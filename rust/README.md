@@ -9030,6 +9030,14 @@ node rust/web/side-ruts.mjs target/wasm32-unknown-unknown/release/chrono_rs.wasm
 cargo run --locked --example side_ruts -- side-ruts.bin side-ruts.csv
 ```
 
+#### Replay of the compiled SCMTerrain
+
+`rust/tests/terrain_scm.{rs,mjs}` replay `src/tests/rust/terrain-scm.sh`, which steps the real `SCMTerrain` with triangle-mesh bodies whose poses and velocities are imposed before every step. The table holds 3076 rows: the force and torque on each body, the ray hit, patch and loaded node counts, every loaded node (level, total, plastic and elastic sinkage, pressure, yield pressure, shear displacement and shear stress) and, after the last step, the history of every recorded node. The scenes press, unload, lift clear and press again a 20-sided wheel that rolls with slip; load a box with contactable data next to the wheel on a soil with Kc, n < 1 and damping, which gives two patches and elastic unloading; and run the first scene on a tilted, shifted patch. Native and Wasm agree with the C++ to 7.6 × 10⁻¹², scaled by the larger of 1 and the reference value (pressures and shears by the elastic term K·s, whose difference they are).
+
+- The C++ hits come from the double-precision reference ray cast of the active domains (`EnableRaycastGpuReference`), the formulation that `scm::Mesh` ports: the lowest triangle crossing in the 0.5 m window, moved by the collision margin along the triangle normal. Bullet's convex ray casts are iterative and are not part of this table.
+- The generator compiles the node records in double precision (`CH_USE_SCM_DOUBLE=ON`). The default float storage rounds every stored level, sinkage and stress to single precision; the Rust grid stores doubles.
+- The C++ node keeps the soil-only shear stress; for a body with contactable data the replay checks the blended stress through the body load.
+
 #### Terrain reference frames
 
 To work in a Y-up scene, turn the terrain −90° about X and choose gravity along −Y. Here one node supplies 8 N along +Y. Its lever arm gives −0.5 N·m about Z. The contact moves the surface from world Y = 0.2 m to 0.075 m.

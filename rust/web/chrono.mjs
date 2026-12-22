@@ -2539,6 +2539,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setFixed(body, fixed) {
             check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
         },
+        // Move the center of mass in place, keeping velocities and orientation.
+        setPosition: (i, v) => set(i, 8, v),
         setVelocity: (i, v) => set(i, 0, v),
         setAngularVelocity: (i, v) => set(i, 1, v),
         setAcceleration: (i, v) => set(i, 6, v),
