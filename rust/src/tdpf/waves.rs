@@ -296,20 +296,12 @@ pub fn sample(def: &SeaState, depth: f64, g: f64) -> Result<Vec<WaveComponent>, 
     Ok(all)
 }
 
-/// `ComponentSampler::BuildFromEtaFile` on the text of an elevation record, one
-/// `time : elevation` pair per line: the DFT amplitudes and phases at the multiples of
-/// `1/(N dt)` between `omega_min` and `omega_max` of `def` (0.001 Hz and 1 Hz when zero),
-/// thinned to at most `n_omega` bins (1000 when zero), along `direction_deg`.
-pub fn sample_eta(
-    text: &str,
-    def: &SeaState,
-    depth: f64,
-    g: f64,
-) -> Result<Vec<WaveComponent>, String> {
-    let mut times = Vec::new();
-    let mut etas = Vec::new();
+/// The `time : elevation` lines of an elevation record (`eta_file_path`), as
+/// `ComponentSampler::BuildFromEtaFile` reads them.
+pub fn parse_eta(text: &str) -> Result<Vec<[f64; 2]>, String> {
+    let mut record = Vec::new();
     for line in text.lines() {
-        if times.len() == MAX_ETA_SAMPLES {
+        if record.len() == MAX_ETA_SAMPLES {
             return Err(format!("more than {MAX_ETA_SAMPLES} elevation samples"));
         }
         let (t, eta) = line
@@ -320,9 +312,26 @@ pub fn sample_eta(
                 .parse::<f64>()
                 .map_err(|_| "malformed elevation line".to_string())
         };
-        times.push(parse(t)?);
-        etas.push(parse(eta)?);
+        record.push([parse(t)?, parse(eta)?]);
     }
+    Ok(record)
+}
+
+/// `ComponentSampler::BuildFromEtaFile` on an elevation record (time, elevation): the
+/// DFT amplitudes and phases at the multiples of `1/(N dt)` between `omega_min` and
+/// `omega_max` of `def` (0.001 Hz and 1 Hz when zero), thinned to at most `n_omega` bins
+/// (1000 when zero), along `direction_deg`.
+pub fn sample_eta(
+    record: &[[f64; 2]],
+    def: &SeaState,
+    depth: f64,
+    g: f64,
+) -> Result<Vec<WaveComponent>, String> {
+    if record.len() > MAX_ETA_SAMPLES {
+        return Err(format!("more than {MAX_ETA_SAMPLES} elevation samples"));
+    }
+    let times: Vec<f64> = record.iter().map(|r| r[0]).collect();
+    let etas: Vec<f64> = record.iter().map(|r| r[1]).collect();
     let n = etas.len();
     if n < 2 {
         return Err("an elevation record needs at least two samples".into());

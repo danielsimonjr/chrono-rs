@@ -120,7 +120,7 @@ pub fn scene(index: usize) -> (&'static str, usize, HydroOptions) {
                 .filter(|r| r[0] == 3.)
                 .map(|r| format!("{} : {}\n", r[2], r[3]))
                 .collect();
-            o.eta_text = Some(text);
+            o.eta_record = Some(chrono_rs::tdpf::waves::parse_eta(&text).unwrap());
             o.sea_state.kind = "irregular".into();
             o.sea_state.eta_file_path = "eta.txt".into();
             o.sea_state.n_omega = 30;
@@ -254,11 +254,7 @@ fn prescribed(m: &HydroModel, body: usize, t: f64, motion: f64) -> BodyState {
                     0.2 * (0.5 * t + 0.3).sin(),
                     0.5 * (1.1 * t + p).sin(),
                 ),
-        rotation: chrono_rs::rotation::quat_from_angles(
-            chrono_rs::rotation::AngleSequence::CardanXyz,
-            angles,
-        )
-        .unwrap(),
+        rotation: Quat::from_cardan_xyz(angles).unwrap(),
         velocity: motion
             * Vec3::new(
                 0.21 * (0.7 * t + p).cos(),
@@ -355,10 +351,14 @@ fn invalid_models_are_refused() {
     o.sea_state.eta_file_path = "eta.txt".into();
     o.sea_state.amplitude = 1.;
     assert!(refuse(&o, 1).contains("elevation record"));
-    o.eta_text = Some("1 : 0.5\n".into());
+    o.eta_record = Some(vec![[1., 0.5]]);
     assert!(refuse(&o, 1).contains("two samples"));
-    o.eta_text = Some("1 : 0.5\n2 ; 0.1\n".into());
-    assert!(refuse(&o, 1).contains("time : value"));
+    assert!(chrono_rs::tdpf::waves::parse_eta("1 : 0.5\n2 ; 0.1\n")
+        .unwrap_err()
+        .contains("time : value"));
+    assert!(chrono_rs::tdpf::waves::parse_eta("1 : x\n")
+        .unwrap_err()
+        .contains("malformed"));
     o = options.clone();
     o.gravity = Vec3::new(0., f64::NAN, -9.8);
     refuse(&o, 1);

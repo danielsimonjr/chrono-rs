@@ -32,8 +32,9 @@ pub const MAX_TABLE: usize = 2_000_000;
 #[derive(Clone, Debug, PartialEq)]
 pub struct HydroOptions {
     pub sea_state: SeaState,
-    /// Text of the elevation record that `sea_state.eta_file_path` names, if any.
-    pub eta_text: Option<String>,
+    /// The elevation record (time s, elevation m) that `sea_state.eta_file_path` names,
+    /// if any (see [waves::parse_eta]).
+    pub eta_record: Option<Vec<[f64; 2]>>,
     pub radiation: Radiation,
     pub excitation_method: ExcitationMethod,
     pub excitation_interpolation: ExcitationInterpolation,
@@ -57,7 +58,7 @@ impl HydroOptions {
     pub fn from_description(d: &TdpfDescription) -> Self {
         Self {
             sea_state: d.sea_state.clone(),
-            eta_text: None,
+            eta_record: None,
             radiation: d.radiation.clone(),
             excitation_method: d.excitation_method,
             excitation_interpolation: d.excitation_interpolation,
@@ -481,9 +482,9 @@ impl HydroModel {
             } else {
                 def.g
             };
-            let components = match (&options.eta_text, def.eta_file_path.is_empty()) {
+            let components = match (&options.eta_record, def.eta_file_path.is_empty()) {
                 (_, true) => waves::sample(&def, def.depth, g_wave)?,
-                (Some(text), false) => waves::sample_eta(text, &def, def.depth, g_wave)?,
+                (Some(record), false) => waves::sample_eta(record, &def, def.depth, g_wave)?,
                 (None, false) => {
                     return Err("the elevation record of eta_file_path is missing".into())
                 }
