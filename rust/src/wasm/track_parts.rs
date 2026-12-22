@@ -152,6 +152,90 @@ pub extern "C" fn track_rig_road() -> usize {
     publish(out)
 }
 
+/// Run a track test rig interactive driver through a script of key actions. The
+/// numbers are the post count, the delay, 1 for the info message of the C++ code
+/// ([track::TestRigInteractiveDriver::compiled_quirks]) or 0, and then one triple
+/// of action, repeat count and argument per run. The actions are 0 next post,
+/// 1 previous post, 2 increase post, 3 decrease post, 4 increase throttle, 5
+/// decrease throttle, 6 synchronize at the argument time, 7 set the displacement
+/// step and 8 set the throttle step. Return, after each run, the time, the started
+/// and ended flags, the throttle, the active post, its displacement, the post that
+/// the info message names, and the displacement and speed of each post; no numbers
+/// when an input is rejected.
+#[no_mangle]
+pub extern "C" fn track_rig_interactive() -> usize {
+    let input = DATA.with_borrow(|data| data.clone());
+    let [posts, delay, quirks, script @ ..] = input.as_slice() else {
+        return 0;
+    };
+    if !(1. ..=1e6).contains(posts) || posts.fract() != 0. || script.len() % 3 != 0 {
+        return 0;
+    }
+    let Some(mut driver) = track::TestRigInteractiveDriver::new(*posts as usize, *delay) else {
+        return 0;
+    };
+    driver.compiled_quirks = *quirks != 0.;
+    let mut out = Vec::new();
+    for &[op, count, arg] in script.as_chunks::<3>().0 {
+        if !(0. ..=1e6).contains(&count) || count.fract() != 0. || op.fract() != 0. {
+            return 0;
+        }
+        for _ in 0..count as usize {
+            let done = match op as i64 {
+                0 => {
+                    driver.next_post();
+                    true
+                }
+                1 => {
+                    driver.previous_post();
+                    true
+                }
+                2 => {
+                    driver.increase_post();
+                    true
+                }
+                3 => {
+                    driver.decrease_post();
+                    true
+                }
+                4 => {
+                    driver.increase_throttle();
+                    true
+                }
+                5 => {
+                    driver.decrease_throttle();
+                    true
+                }
+                6 => driver.synchronize(arg).is_some(),
+                7 => driver.set_displacement_delta(arg).is_some(),
+                8 => driver.set_throttle_delta(arg).is_some(),
+                _ => false,
+            };
+            if !done {
+                return 0;
+            }
+        }
+        let inputs = driver.inputs();
+        let message = driver.info_message();
+        let named = message
+            .rsplit(' ')
+            .next()
+            .and_then(|n| n.parse::<f64>().ok());
+        out.extend([
+            inputs.time,
+            f64::from(inputs.started(driver.delay())),
+            f64::from(inputs.ended),
+            inputs.throttle,
+            driver.current_post() as f64,
+            driver.post(),
+            named.unwrap_or(f64::NAN),
+        ]);
+        out.extend(&inputs.displacement);
+        out.extend(&inputs.speed);
+    }
+    publish(out)
+}
+
 /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts file. Return the numbers of
 /// [track::TrackBrake::to_numbers].
 #[no_mangle]

@@ -271,7 +271,8 @@ test evidence can still have an implementation.
 | [TranslationalDamperSuspension.h](TranslationalDamperSuspension.h.tsv) | 11 | 1 | 1 | 1 |
 | [ChTrackTestRig.h](ChTrackTestRig.h.tsv) | 20 | 19 | 19 | 19 |
 | [ChTrackTestRigDataDriver.h](ChTrackTestRigDataDriver.h.tsv) | 5 | 1 | 1 | 1 |
-| [ChTrackTestRigDriver.h](ChTrackTestRigDriver.h.tsv) | 15 | 7 | 7 | 7 |
+| [ChTrackTestRigDriver.h](ChTrackTestRigDriver.h.tsv) | 15 | 4 | 4 | 4 |
+| [ChTrackTestRigInteractiveDriver.h](ChTrackTestRigInteractiveDriver.h.tsv) | 12 | 1 | 1 | 1 |
 | [ChTrackTestRigRoadDriver.h](ChTrackTestRigRoadDriver.h.tsv) | 6 | 2 | 2 | 2 |
 | [ChTrackAssemblyBand.h](ChTrackAssemblyBand.h.tsv) | 7 | 7 | 7 | 7 |
 | [ChTrackAssemblyBandANCF.h](ChTrackAssemblyBandANCF.h.tsv) | 17 | 17 | 17 | 17 |
@@ -338,7 +339,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 8126 | 2065 | 2281 | 2069 |
+| **All reviewed declarations** | 8138 | 2063 | 2279 | 2067 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

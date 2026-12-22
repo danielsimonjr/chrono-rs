@@ -113,5 +113,5 @@ mkdir -p "$out/chrono_vehicle"
 sed '/^@CHRONO_/d' "$root/src/chrono_vehicle/ChConfigVehicle.h.in" > "$out/chrono_vehicle/ChConfigVehicle.h"
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -ffunction-sections -fdata-sections -I"$root/src" -I"$here" \
     -I"$root/src/chrono/collision/bullet" -I"$build" -I"$out" -isystem "$eigen" "$out/rig.cpp" \
-    "$root/src/chrono_vehicle/ChWorldFrame.cpp" -Wl,--gc-sections -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/rig"
+    "$root/src/chrono_vehicle/ChWorldFrame.cpp" -Wl,--gc-sections -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
 "$out/rig" "$out/cpp.csv" "$repo/data" > "$out/log.txt"

@@ -391,6 +391,7 @@ for (const path of [
     "src/chrono_vehicle/tracked_vehicle/track_assembly/TrackAssemblyBandANCF.h",
     "src/chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h",
     "src/chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigDriver.h",
+    "src/chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigInteractiveDriver.h",
     "src/chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigDataDriver.h",
     "src/chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigRoadDriver.h",
     "src/chrono_vehicle/tracked_vehicle/sprocket/ChSprocketBand.h",

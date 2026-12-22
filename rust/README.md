@@ -3868,6 +3868,18 @@ In JavaScript call `world.trackRigData(text, posts, delay, times)` and
 `src/tests/rust/track-rig.sh` runs the real classes on the rig files of the
 M113 and M113_RS vehicles.
 
+`TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
+driver of the rig. `next_post` and `previous_post` cycle the active post;
+`increase_post`, `decrease_post`, `increase_throttle` and `decrease_throttle`
+move the active post or the throttle by one step (1/250 and 1/50 by default) and
+clamp it to [-1, 1]. The post count is a constructor argument and must be at least
+one: Chrono divides by an unset count in `NextPost` before `Initialize`. The info
+message names the active post; the C++ message always names post 0, which
+`compiled_quirks` keeps. In JavaScript call
+`world.trackRigInteractive(posts, delay, script, options)` with a list of
+`{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
+real class through the same script.
+
 ### Wheel and track hub brakes
 
 Attach a simple brake to a revolute joint in a rigid world or the `world` of a shaft-coupled system. The hub axis follows the first body. The second body is the wheel or sprocket. For a wheel with optional locking, use

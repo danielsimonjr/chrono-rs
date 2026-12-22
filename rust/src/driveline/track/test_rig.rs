@@ -263,3 +263,149 @@ impl TestRigRoadDriver {
         self.delay
     }
 }
+
+/// `ChTrackTestRigInteractiveDriver`: keyboard control of the posts and the throttle
+/// of the track test rig, independent of any keyboard event handler.
+///
+/// One post at a time is active. Each increment or decrement moves its displacement
+/// by the displacement step, and each throttle increment or decrement moves the
+/// throttle by the throttle step. `SetDisplacement` and `SetThrottle` of
+/// `ChTrackTestRigDriver` clamp both inputs to [-1, 1]. The speeds stay zero, the
+/// driver never ends, and `synchronize` only records the time.
+///
+/// Differences from Chrono:
+/// * The post count is given at construction and must be at least one. Chrono reads
+///   it in `Initialize`; before that call, and with zero posts, `NextPost` divides by
+///   an unset or zero count and the post calls index an empty vector.
+/// * The time of the last call starts at zero. Chrono leaves it unset until the
+///   first `Synchronize`, so `Started` reads an unset value.
+/// * The steps must be finite.
+/// * The info message names the active post. Chrono sets "Active post: 0" in the
+///   constructor and never changes it; [Self::compiled_quirks] keeps that text.
+#[derive(Clone, Debug)]
+pub struct TestRigInteractiveDriver {
+    /// Keep the info message of the C++ code, "Active post: 0" whatever the active
+    /// post. False by default.
+    pub compiled_quirks: bool,
+    displacement_delta: f64,
+    throttle_delta: f64,
+    current: usize,
+    delay: f64,
+    inputs: RigInputs,
+}
+
+impl TestRigInteractiveDriver {
+    /// Default displacement step, 1/250, as in Chrono.
+    pub const DISPLACEMENT_DELTA: f64 = 1. / 250.;
+    /// Default throttle step, 1/50, as in Chrono.
+    pub const THROTTLE_DELTA: f64 = 1. / 50.;
+
+    /// A driver for `posts` posts with `delay` the time in s before the driver acts.
+    /// All inputs start at zero and post 0 is active.
+    pub fn new(posts: usize, delay: f64) -> Option<Self> {
+        if posts == 0 || !delay.is_finite() {
+            return None;
+        }
+        Some(Self {
+            compiled_quirks: false,
+            displacement_delta: Self::DISPLACEMENT_DELTA,
+            throttle_delta: Self::THROTTLE_DELTA,
+            current: 0,
+            delay,
+            inputs: RigInputs::new(posts),
+        })
+    }
+
+    /// `SetDisplacementDelta`: the displacement step of one increment. Chrono
+    /// documents it as the time to move the input from 0 to 1, but adds it to the
+    /// displacement at each call. A non-finite step is rejected.
+    pub fn set_displacement_delta(&mut self, delta: f64) -> Option<()> {
+        delta.is_finite().then(|| self.displacement_delta = delta)
+    }
+
+    /// `SetThrottleDelta`: the throttle step of one increment. A non-finite step is
+    /// rejected.
+    pub fn set_throttle_delta(&mut self, delta: f64) -> Option<()> {
+        delta.is_finite().then(|| self.throttle_delta = delta)
+    }
+
+    pub fn displacement_delta(&self) -> f64 {
+        self.displacement_delta
+    }
+
+    pub fn throttle_delta(&self) -> f64 {
+        self.throttle_delta
+    }
+
+    /// The index of the active post.
+    pub fn current_post(&self) -> usize {
+        self.current
+    }
+
+    /// `GetPost`: the displacement of the active post.
+    pub fn post(&self) -> f64 {
+        self.inputs.displacement[self.current]
+    }
+
+    /// `NextPost`: activate the next post, from the last back to the first.
+    pub fn next_post(&mut self) {
+        self.current = (self.current + 1) % self.inputs.displacement.len();
+    }
+
+    /// `PreviousPost`: activate the previous post, from the first to the last.
+    pub fn previous_post(&mut self) {
+        let posts = self.inputs.displacement.len();
+        self.current = (self.current + posts - 1) % posts;
+    }
+
+    /// `IncreasePost`: add one step to the active post, clamped to [-1, 1].
+    pub fn increase_post(&mut self) {
+        let value = &mut self.inputs.displacement[self.current];
+        *value = clamp(*value + self.displacement_delta);
+    }
+
+    /// `DecreasePost`: subtract one step from the active post, clamped to [-1, 1].
+    pub fn decrease_post(&mut self) {
+        let value = &mut self.inputs.displacement[self.current];
+        *value = clamp(*value - self.displacement_delta);
+    }
+
+    /// `IncreaseThrottle`: add one step to the throttle, clamped to [-1, 1].
+    pub fn increase_throttle(&mut self) {
+        self.inputs.throttle = clamp(self.inputs.throttle + self.throttle_delta);
+    }
+
+    /// `DecreaseThrottle`: subtract one step from the throttle, clamped to [-1, 1].
+    pub fn decrease_throttle(&mut self) {
+        self.inputs.throttle = clamp(self.inputs.throttle - self.throttle_delta);
+    }
+
+    /// `Synchronize`: record the time in s. A non-finite time is rejected.
+    pub fn synchronize(&mut self, time: f64) -> Option<()> {
+        time.is_finite().then(|| self.inputs.time = time)
+    }
+
+    /// `GetInfoMessage`: the text that a visual system shows.
+    pub fn info_message(&self) -> String {
+        let post = if self.compiled_quirks {
+            0
+        } else {
+            self.current
+        };
+        format!("Active post: {post}")
+    }
+
+    pub fn inputs(&self) -> &RigInputs {
+        &self.inputs
+    }
+
+    pub fn delay(&self) -> f64 {
+        self.delay
+    }
+}
+
+/// `ChClamp` to [-1, 1], the default range of `SetDisplacement` and `SetThrottle`. Both
+/// keep a NaN and the sign of zero.
+fn clamp(value: f64) -> f64 {
+    value.clamp(-1., 1.)
+}

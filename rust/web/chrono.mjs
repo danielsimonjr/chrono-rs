@@ -2011,6 +2011,27 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             writeVectors(wasm, wasm.mesh_values, [speed, delay, compiledQuirks ? 1 : 0, locations.length], locations, times);
             return rigRows(geometryResult(wasm, wasm.track_rig_road()), locations.length, times.length);
         },
+        // Run a ChTrackTestRigInteractiveDriver through a script of runs { action, count, arg }:
+        // action 0 next post, 1 previous post, 2 increase post, 3 decrease post, 4 increase
+        // throttle, 5 decrease throttle, 6 synchronize at time arg in s, 7 set the displacement
+        // step, 8 set the throttle step. Each result holds the time, the started and ended flags,
+        // the throttle, the active post, its displacement, the post named by the info message,
+        // and the displacement and speed of each post. compiledQuirks keeps the C++ message,
+        // which always names post 0.
+        trackRigInteractive(posts, delay, script, { compiledQuirks = false } = {}) {
+            check(Number.isInteger(posts) && posts > 0 && Array.isArray(script));
+            writeVectors(wasm, wasm.mesh_values, [posts, delay, compiledQuirks ? 1 : 0],
+                script.flatMap(({ action, count = 1, arg = 0 }) => [action, count, arg]));
+            const data = Array.from(geometryResult(wasm, wasm.track_rig_interactive()));
+            const width = 7 + 2 * posts;
+            check(data.length === width * script.length);
+            return script.map((_, i) => {
+                const r = data.slice(width * i, width * (i + 1));
+                return { time: r[0], started: r[1] === 1, ended: r[2] === 1, throttle: r[3], post: r[4],
+                    displacementOfPost: r[5], messagePost: r[6], displacement: r.slice(7, 7 + posts),
+                    speed: r.slice(7 + posts), numbers: r };
+            });
+        },
         // Track brake of a Chrono TrackBrakeSimple or TrackBrakeShafts file: the maximum
         // torque in N·m and, for a shafts brake, the shaft inertia in kg·m².
         trackBrake(json) {
