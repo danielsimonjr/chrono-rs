@@ -3,6 +3,7 @@
 //! the binary RGBA16 and depth dumps, and the point cloud CSV text of
 //! ChWriterCSV. Writing to disk is left to the caller.
 
+use crate::archive::crc32;
 use crate::chrono_io::csv::CsvWriter;
 
 const ZHASH: usize = 16_384;
@@ -164,14 +165,6 @@ pub fn zlib_compress(data: &[u8], quality: usize) -> Vec<u8> {
     let mut out = bits.out;
     out.extend([(s2 >> 8) as u8, s2 as u8, (s1 >> 8) as u8, s1 as u8]);
     out
-}
-
-fn crc32(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(u32::MAX, |crc, &b| {
-        (0..8).fold(crc ^ u32::from(b), |c, _| {
-            (c >> 1) ^ if c & 1 == 1 { 0xedb8_8320 } else { 0 }
-        })
-    })
 }
 
 fn paeth(a: i32, b: i32, c: i32) -> i32 {

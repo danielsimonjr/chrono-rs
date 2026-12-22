@@ -6,7 +6,8 @@ use crate::math::{Quat, Vec3};
 const MAGIC: &[u8; 4] = b"CHRS";
 const VERSION: u32 = 1;
 
-fn crc32(bytes: &[u8]) -> u32 {
+/// CRC-32 of ISO-HDLC, as zlib and PNG chunks use it.
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
     for &byte in bytes {
         crc ^= u32::from(byte);
