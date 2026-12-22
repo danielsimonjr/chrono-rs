@@ -227,3 +227,22 @@ fn rejects_invalid_input() {
     assert_eq!(IntAabb::default().scaled(f64::INFINITY), None);
     assert!(!Aabb::default().overlaps(Aabb::default()));
 }
+
+#[test]
+fn inversion_on_one_axis_is_not_compiled_inversion() {
+    // ChVector3 operator> needs all three axes; each single axis is checked.
+    for axis in 0..3 {
+        let mut max = [1.; 3];
+        max[axis] = -1.;
+        let b = aabb(&[0., 0., 0., max[0], max[1], max[2]]);
+        assert!(b.is_inverted() && !b.is_inverted_all_axes(), "{axis}");
+        let mut imax = [1; 3];
+        imax[axis] = -1;
+        let ib = IntAabb {
+            min: [0; 3],
+            max: imax,
+        };
+        assert!(!ib.is_inverted(), "{axis}");
+    }
+    assert!(aabb(&[1., 1., 1., 0., 0., 0.]).is_inverted_all_axes());
+}

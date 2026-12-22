@@ -302,3 +302,22 @@ fn leaving_compiled_quirks_restores_a_sorted_schedule() {
     assert_eq!(path.end_times_raw(), &[0.5, 2.5, 4., 5.]);
     assert_eq!(path.duration(), 5.);
 }
+
+#[test]
+fn compiled_search_gives_a_join_to_the_preceding_sub_line() {
+    // ChLinePath::Evaluate stops at the first end time with u <= end_times[i].
+    // A gap between the sub-lines makes the owner of the join visible.
+    let mut path = LinePath::new(
+        vec![
+            (segment([0., 0., 0.], [1., 0., 0.]), 1.),
+            (segment([5., 0., 0.], [6., 0., 0.]), 1.),
+        ],
+        false,
+    )
+    .unwrap();
+    for quirks in [false, true] {
+        assert!(path.set_compiled_quirks(quirks));
+        near(path.evaluate(1.).unwrap(), &[1., 0., 0.], TOL);
+        near(path.evaluate(1.5).unwrap(), &[5.5, 0., 0.], TOL);
+    }
+}
