@@ -79,9 +79,19 @@ impl Beam {
         let width = side as f64;
         let (a, b) = (self.horizontal, self.vertical);
         if self.compiled_quirks && self.shape == BeamShape::Rectangular {
+            // The branch `else` of `lidar_raygen.cu:103-114` gives the rings of
+            // the named ellipse with the indices transposed. With one zero
+            // divergence its radius is zero.
+            let named = Beam {
+                shape: BeamShape::Elliptical,
+                compiled_quirks: false,
+                ..self
+            }
+            .offsets(beams)?;
             for row in 0..side {
                 for col in 0..side {
-                    offsets.push(compiled_ring(col, row, side, a, b));
+                    let ring = named[col * side + row];
+                    offsets.push(if a > 0. && b > 0. { ring } else { (0., 0.) });
                 }
             }
             return Some(offsets);
@@ -107,32 +117,6 @@ impl Beam {
         }
         Some(offsets)
     }
-}
-
-// The (azimuth, elevation) offset of the branch `else` of `lidar_raygen.cu:103-114`
-// in f64. The angle of the ray from the column `fx` and the row `fy` sets the
-// elevation by its cosine and the azimuth by its sine. Where the shader divides
-// zero by zero, with one zero divergence on the axis of the ray, the offset is zero.
-fn compiled_ring(
-    col: usize,
-    row: usize,
-    side: usize,
-    horizontal: f64,
-    vertical: f64,
-) -> (f64, f64) {
-    let fraction = |i: usize| (i as f64 + 0.5) / side as f64 * 2. - 1.;
-    let (fx, fy) = (fraction(col), fraction(row));
-    let angle = fy.atan2(fx);
-    let ring = fx.abs().max(fy.abs());
-    let (ax, ay) = (vertical / 2. * ring, horizontal / 2. * ring);
-    let (sin, cos) = angle.sin_cos();
-    let denominator = (ax * ax * sin * sin + ay * ay * cos * cos).sqrt();
-    let radius = if denominator > 0. {
-        ax * ay / denominator
-    } else {
-        0.
-    };
-    (radius * sin, radius * cos)
 }
 
 #[cfg(test)]
