@@ -98,12 +98,16 @@ impl TestRig {
         self.system.as_ref()
     }
 
-    /// Chassis, spindle and carrier states, in that order.
+    /// State of a rig body; zero before [WheeledMbs::initialize_mbs] and, for
+    /// the carrier, before [WheeledMbs::initialize_dbp_rig].
     pub fn body_state(&self, which: RigBody) -> BodyState {
-        let Some(s) = &self.system else {
+        let Some(b) = self
+            .system
+            .as_ref()
+            .and_then(|s| s.bodies().get(which as usize))
+        else {
             return BodyState::default();
         };
-        let b = &s.bodies()[which as usize];
         BodyState {
             pos: b.position,
             rot: b.orientation,

@@ -472,3 +472,13 @@ fn toe_angle_turns_the_spindle_axis() {
     let want = Vec3::new(-toe.sin(), toe.cos(), 0.) * 3.;
     assert!((w - want).norm() < 1e-8, "{w:?} vs {want:?}");
 }
+
+// Before the drawbar-pull rig is attached there is no carrier: its state and
+// the rig inputs are zero.
+#[test]
+fn carrier_state_before_the_drawbar_pull_rig() {
+    let mut r = test_rig();
+    r.initialize_mbs([6., 2.], 0., &[]).unwrap();
+    assert_eq!(r.body_state(RigBody::Carrier), BodyState::default());
+    assert_eq!(r.dbp_inputs(), (0., 0.));
+}
