@@ -148,7 +148,9 @@ pub fn find_named(
             continue;
         }
         if let Copy::Remaining(n) = copy {
-            *n = (*n - 1).max(-1);
+            // ChCascadeDoc subtracts 1 from INT_MIN for `#-2147483648`,
+            // which overflows; saturating keeps the counter exhausted.
+            *n = n.saturating_sub(1).max(-1);
         }
         if matches!(copy, Copy::Every | Copy::Remaining(0)) {
             if depth + 1 == levels.len() {

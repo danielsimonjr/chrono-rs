@@ -140,4 +140,12 @@ fn rejected_patterns() {
         step::find_named(&shapes, "Assem1#2147483647", true, false),
         Some(vec![])
     );
+    // ChCascadeDoc.cpp decrements INT_MIN, undefined in C++: a negative
+    // copy number selects nothing, as for every other negative value.
+    for quirks in [false, true] {
+        assert_eq!(
+            step::find_named(&shapes, "Assem1#-2147483648", true, quirks),
+            Some(vec![])
+        );
+    }
 }
