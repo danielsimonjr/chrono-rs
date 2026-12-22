@@ -161,6 +161,25 @@ test evidence can still have an implementation.
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 79 | 46 | 46 | 46 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 0 |
+| [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
+| [ChROSQoS.h](ChROSQoS.h.tsv) | 3 | 0 | 0 | 0 |
+| [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 7 | 29 | 17 |
+| [ChROSMessageCodec.h](ChROSMessageCodec.h.tsv) | 60 | 11 | 30 | 17 |
+| [ChROSQoSSpec.h](ChROSQoSSpec.h.tsv) | 10 | 0 | 0 | 1 |
+| [ChROSSchema.h](ChROSSchema.h.tsv) | 32 | 9 | 30 | 12 |
+| [ChROSBodyHandler.h](ChROSBodyHandler.h.tsv) | 7 | 1 | 1 | 1 |
+| [ChROSClockHandler.h](ChROSClockHandler.h.tsv) | 4 | 1 | 1 | 1 |
+| [ChROSTFHandler.h](ChROSTFHandler.h.tsv) | 11 | 7 | 7 | 7 |
+| [ChROSRobotModelHandler.h](ChROSRobotModelHandler.h.tsv) | 5 | 2 | 2 | 2 |
+| [ChROSViperDCMotorControlHandler.h](ChROSViperDCMotorControlHandler.h.tsv) | 5 | 1 | 1 | 1 |
+| [ChROSAccelerometerHandler.h](ChROSAccelerometerHandler.h.tsv) | 6 | 1 | 1 | 1 |
+| [ChROSCameraHandler.h](ChROSCameraHandler.h.tsv) | 5 | 1 | 1 | 1 |
+| [ChROSGPSHandler.h](ChROSGPSHandler.h.tsv) | 6 | 1 | 1 | 1 |
+| [ChROSGyroscopeHandler.h](ChROSGyroscopeHandler.h.tsv) | 6 | 1 | 1 | 1 |
+| [ChROSIMUHandler.h](ChROSIMUHandler.h.tsv) | 7 | 2 | 2 | 2 |
+| [ChROSLidarHandler.h](ChROSLidarHandler.h.tsv) | 10 | 3 | 3 | 3 |
+| [ChROSMagnetometerHandler.h](ChROSMagnetometerHandler.h.tsv) | 6 | 1 | 1 | 1 |
+| [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [SynFlatBuffersManager.h](SynFlatBuffersManager.h.tsv) | 15 | 10 | 10 | 10 |
 | [SynApproachMessage.h](SynApproachMessage.h.tsv) | 11 | 0 | 0 | 0 |
@@ -191,7 +210,7 @@ test evidence can still have an implementation.
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 4 | 4 | 4 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 4733 | 1176 | 1251 | 1187 |
+| **All reviewed declarations** | 4976 | 1229 | 1366 | 1260 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
