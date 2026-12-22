@@ -1,8 +1,9 @@
 name	line	rust	js	evidence
 convertPosLocalToGlobal	59	rust/src/dem/units.rs SimulationUnits::position; device frame in rust/src/dem/device.rs Dem::device_origin	createDemUnits().local	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Integer positions on the host. The WGSL stores f32 positions relative to the box centre; rust/gpu/tests/dem.rs a_far_box_keeps_the_resolution_of_its_size measures 1.0e-5 at offsets up to 65 km.
 figureOutTouchedSD	80	dem.wgsl cellOf and bucket; host layout in rust/src/dem/device.rs Layout::grid	gpuSolver	rust/src/dem/device.rs unit tests; rust/gpu/tests/dem.rs a_packed_lattice_matches_the_cpu — Cells of 1.001 diameters replace subdomains of 3.5 diameters, so each grain sits in one cell and searches 27.
-elementalZAboveValue	147	missing: no count of grains above a height	missing	missing: no query
-elementalXAboveValue	164	missing: no count of grains beyond an abscissa	missing	missing: no query
+elementalZLocalToGlobal	134	rust/src/dem/units.rs SimulationUnits::coordinate	createDemUnits().local().query	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Each term added in double to a float sum, exact on 40 points.
+elementalZAboveValue	147	rust/src/dem/units.rs SimulationUnits::count_at_or_above; rust/src/dem/queries.rs Dem::count_at_or_above	countAtOrAbove	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — At or above the threshold, 120 thresholds including each grain height.
+elementalXAboveValue	164	rust/src/dem/units.rs SimulationUnits::count_at_or_above; rust/src/dem/queries.rs Dem::count_at_or_above	countAtOrAbove	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Same comparison along X.
 getNumberOfSpheresTouchingEachSD	206	dem.wgsl countCells; dispatch order in rust/src/dem/device.rs	gpuSolver	rust/src/dem/device.rs; rust/gpu/tests/dem.rs large_packings_scale_linearly — 32,768 grains in 14.3 ms per step on llvmpipe.
 populateSpheresInEachSD	287	dem.wgsl scanCells and fillCells; dispatch order in rust/src/dem/device.rs	gpuSolver	rust/src/dem/device.rs; rust/gpu/tests/dem.rs scenes_match_the_cpu — Atomic order varies, main sorts partners by index.
 applyGravity	418	rust/src/dem.rs Dem::step; dem.wgsl main	createDem	rust/tests/dem_integration.rs + rust/tests/dem_integration.mjs — Gravity plus contact force over mass.

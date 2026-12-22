@@ -8,9 +8,8 @@ use chrono_rs::{
     math::Vec3,
 };
 
-// Values derived in f64 differ from C++ only by the order of libm roundings.
-// Every value stored as f32 or an integer must match exactly.
-const RELATIVE: f64 = 1e-12;
+// The host compiler, glibc and the port round alike, so every value must
+// match exactly.
 
 fn settings(c: &[f64]) -> UnitSettings {
     let v = |k: usize| Vec3::new(c[k], c[k + 1], c[k + 2]);
@@ -80,7 +79,8 @@ fn outputs(u: &SimulationUnits) -> Vec<f64> {
 #[test]
 fn units_partition_and_positions_match_cpp() {
     let mut units = None;
-    let (mut cases, mut points) = (0, 0);
+    let mut grains = Vec::new();
+    let (mut cases, mut points, mut queries) = (0, 0, 0);
     for line in include_str!("dem-units.csv").lines() {
         let (kind, rest) = line.split_once(',').unwrap();
         let values: Vec<f64> = rest.split(',').map(|v| v.parse().unwrap()).collect();
@@ -90,18 +90,30 @@ fn units_partition_and_positions_match_cpp() {
             let actual = outputs(&u);
             assert_eq!(actual.len(), expected.len());
             for (k, (a, e)) in actual.iter().zip(expected).enumerate() {
-                let limit = if k < 6 { RELATIVE * e.abs() } else { 0. };
-                assert!(
-                    (a - e).abs() <= limit,
-                    "case {}, field {k}: {a:e} vs {e:e}",
-                    values[0]
-                );
+                assert!(a == e, "case {}, field {k}: {a:e} vs {e:e}", values[0]);
             }
             units = Some(u);
+            grains.clear();
             cases += 1;
             continue;
         }
         let u = units.as_ref().unwrap();
+        if kind == "2" {
+            // Counts at or above a threshold, then the largest and smallest Z.
+            let threshold = values[1] as f32;
+            assert_eq!(threshold as f64, values[1]);
+            let counts = [2, 0].map(|axis| u.count_at_or_above(&grains, axis, threshold).unwrap());
+            assert_eq!(
+                counts.map(|n| n as f64),
+                [values[2], values[3]],
+                "case {}",
+                values[0]
+            );
+            let [low, high] = u.range(&grains, 2).unwrap();
+            assert_eq!([high as f64, low as f64], [values[4], values[5]]);
+            queries += 1;
+            continue;
+        }
         let local = u.local(Vec3::new(values[1], values[2], values[3])).unwrap();
         assert_eq!(local.subdomain as f64, values[4]);
         assert_eq!(
@@ -115,9 +127,16 @@ fn units_partition_and_positions_match_cpp() {
             "case {}",
             values[0]
         );
+        let query = [0, 2].map(|axis| u.coordinate(local, axis).unwrap() as f64);
+        assert_eq!(query, [values[11], values[12]], "case {}", values[0]);
+        grains.push(local);
         points += 1;
     }
-    assert_eq!((cases, points), (8, 40));
+    assert_eq!((cases, points, queries), (8, 40, 120));
+    let u = units.unwrap();
+    assert_eq!(u.count_at_or_above(&[], 2, 0.), None);
+    assert_eq!(u.range(&[], 2), None);
+    assert_eq!(u.range(&grains, 3), None);
 }
 
 #[test]

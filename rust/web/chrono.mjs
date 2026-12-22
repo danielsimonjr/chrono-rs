@@ -9083,10 +9083,11 @@ export async function createDemUnits(source, { radius, density, size, origin = [
     check(at === values.length);
     return {
         units,
-        // Owner subdomain, SU offset and the user position read back in float.
+        // Owner subdomain, SU offset, the user position read back in float and
+        // the coordinates of the query kernels (GetNumParticleAboveZ).
         local(position) {
             const [subdomain, ...rest] = geometryResult(wasm, wasm.dem_units_local(...vector(position)));
-            return { subdomain, offset: rest.slice(0, 3), position: rest.slice(3) };
+            return { subdomain, offset: rest.slice(0, 3), position: rest.slice(3, 6), query: rest.slice(6) };
         },
     };
 }
@@ -9249,6 +9250,18 @@ function demApi(wasm, gpu, data) {
             const energy = wasm.dem_kinetic_energy();
             check(Number.isFinite(energy));
             return energy;
+        },
+        // GetMaxParticleZ(false) and GetMaxParticleZ along an axis, 0 for X.
+        particleRange(axis) {
+            check(!busy && !disposed && [0, 1, 2].includes(axis));
+            return Array.from(geometryResult(wasm, wasm.dem_particle_range(axis)));
+        },
+        // GetNumParticleAboveZ and GetNumParticleAboveX: centres at or above.
+        countAtOrAbove(axis, value) {
+            check(!busy && !disposed && [0, 1, 2].includes(axis) && typeof value === "number" && !Number.isNaN(value));
+            const count = Number(wasm.dem_count_at_or_above(axis, value));
+            check(count >= 0);
+            return count;
         },
         angularVelocity(id) {
             index(id, data.length / 6);

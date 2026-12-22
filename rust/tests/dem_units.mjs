@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDemUnits } from "../web/chrono.mjs";
+import { createDem, createDemUnits } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("dem-units.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(","));
-// f64 factors may differ by libm rounding; f32 and integer fields must match.
-const RELATIVE = 1e-12;
+// The port follows the casts and the glibc cube root of the compiled C++, so
+// every value must match exactly.
 
 function options(c, compiledQuirks) {
     return {
@@ -23,7 +23,7 @@ function options(c, compiledQuirks) {
     };
 }
 
-let system, cases = 0, points = 0;
+let system, cases = 0, points = 0, queries = 0, grains = [];
 for (const [kind, ...rest] of rows) {
     const values = rest.map(Number);
     if (kind === "0") {
@@ -31,16 +31,37 @@ for (const [kind, ...rest] of rows) {
         const actual = Object.values(system.units).flat();
         const expected = values.slice(40);
         assert.equal(actual.length, expected.length);
-        actual.forEach((a, k) => assert.ok(Math.abs(a - expected[k]) <= (k < 6 ? RELATIVE * Math.abs(expected[k]) : 0),
-            `case ${values[0]}, field ${k}: ${a} vs ${expected[k]}`));
+        actual.forEach((a, k) => assert.equal(a, expected[k], `case ${values[0]}, field ${k}`));
+        grains = [];
         cases++;
         continue;
     }
-    const { subdomain, offset, position } = system.local(values.slice(1, 4));
-    assert.deepEqual([subdomain, ...offset, ...position], values.slice(4, 11), `case ${values[0]}`);
+    if (kind === "2") {
+        // Counts at or above a threshold, then the largest and smallest Z.
+        const [threshold, aboveZ, aboveX, high, low] = values.slice(1);
+        const count = axis => grains.filter(q => q[axis] >= threshold).length;
+        const zs = grains.map(q => q[2]);
+        assert.deepEqual([count(2), count(0), Math.max(...zs), Math.min(...zs)], [aboveZ, aboveX, high, low]);
+        queries++;
+        continue;
+    }
+    const { subdomain, offset, position, query } = system.local(values.slice(1, 4));
+    assert.deepEqual([subdomain, ...offset, ...position, query[0], query[2]], values.slice(4, 13), `case ${values[0]}`);
+    grains.push(query);
     points++;
 }
-assert.deepEqual([cases, points], [8, 40]);
+assert.deepEqual([cases, points, queries], [8, 40, 120]);
+
+// The same queries on the f64 positions of the solver.
+const sim = await createDem(module, { radius: 0.05, mass: 0.1, stiffness: 1e4, damping: 0, gravity: [0, 0, 0],
+    min: [-1, -1, -1], max: [1, 1, 1], particles: [-0.5, 0.25, 0.75].map(z => ({ position: [-z, 0, z] })) });
+assert.deepEqual(sim.particleRange(2), [-0.5, 0.75]);
+assert.deepEqual(sim.particleRange(0), [-0.75, 0.5]);
+assert.equal(sim.countAtOrAbove(2, 0.25), 2);
+assert.equal(sim.countAtOrAbove(0, -0.75), 3);
+assert.throws(() => sim.countAtOrAbove(3, 0), RangeError);
+assert.throws(() => sim.countAtOrAbove(2, NaN), RangeError);
+assert.throws(() => sim.particleRange(-1), RangeError);
 
 // Rejections: zero gravity gives a zero length unit, positions outside the
 // big domain have no owner, and malformed options are range errors.

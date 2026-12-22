@@ -7,8 +7,12 @@
 # and SDIDTriplet from ChDemHelpers.cuh, and compiles them with g++.
 # Run: dem-units.sh BUILD OUT   (BUILD is unused; the code needs no library)
 # Rows with kind 0: the inputs of a case, then every derived quantity.
-# Rows with kind 1: case, user position, owner subdomain, local SU position and
-# the user position that GetParticlePosition returns.
+# Rows with kind 1: case, user position, owner subdomain, local SU position,
+# the user position that GetParticlePosition returns, and the X and Z values
+# of the query kernels elementalXAboveValue and elementalZLocalToGlobal.
+# Rows with kind 2: case, threshold, GetNumParticleAboveZ and
+# GetNumParticleAboveX over the points of the case, then GetMaxParticleZ and
+# GetMaxParticleZ(false), as the kernels of ChDemSMC.cuh compute them.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=${2:?Provide the output directory}
@@ -79,6 +83,10 @@ struct GranParams {
 typedef const GranParams* GranParamsPtr;
 struct SphereData { int sphere_local_pos_X[1], sphere_local_pos_Y[1], sphere_local_pos_Z[1]; unsigned int sphere_owner_SDs[1]; };
 #include "triplet.inc"
+typedef const SphereData* GranSphereDataPtr;
+// One thread of a one-element launch.
+struct { unsigned int x = 0; } threadIdx, blockIdx, blockDim;
+#include "kernels.inc"
 struct TriParams { bool use_mat_based; };
 struct ChSystemDem_impl {
     GranParams params{};
@@ -154,6 +162,7 @@ int main() {
     };
     // Points per case, relative to the box centre in multiples of the half box.
     const double points[][3] = {{0, 0, 0}, {-0.999, -0.999, -0.999}, {0.999, 0.999, 0.999}, {0.31, -0.62, 0.77}, {-0.5, 0.25, -0.125}};
+    const int count = sizeof(points) / sizeof(points[0]);
     int index = 0;
     for (const auto& c : cases) {
         ChSystemDem_impl s;
@@ -194,6 +203,8 @@ int main() {
                          (double)p.max_x_pos, (double)p.max_y_pos, (double)p.max_z_pos, (double)p.sphereInertia_by_r})
             put(v);
         std::printf("\n");
+        std::vector<float> xs, zs;
+        std::vector<SphereData> states;
         for (const auto& f : points) {
             double3 x = {c[5] + f[0] * 0.5 * (float)c[2], c[6] + f[1] * 0.5 * (float)c[3], c[7] + f[2] * 0.5 * (float)c[4]};
             s.SetParticlePosition(0, x);
@@ -202,10 +213,46 @@ int main() {
             s.sphere_local_pos_Y[0] = s.sphere_data->sphere_local_pos_Y[0];
             s.sphere_local_pos_Z[0] = s.sphere_data->sphere_local_pos_Z[0];
             float3 back = s.GetParticlePosition(0);
+            float z;
+            elementalZLocalToGlobal(&z, s.sphere_data, 1, s.gran_params);
+            // The X kernel only compares, so bisect its threshold: the
+            // smallest float value v with YorN = 0 for every larger v.
+            unsigned int above;
+            float low = -1e30f, high = 1e30f;
+            for (int k = 0; k < 400 && std::nextafter(low, high) != high; k++) {
+                float mid = 0.5f * low + 0.5f * high;
+                elementalXAboveValue(&above, s.sphere_data, 1, s.gran_params, mid);
+                (above ? low : high) = mid;
+            }
+            xs.push_back(low);
+            zs.push_back(z);
+            states.push_back(*s.sphere_data);
             std::printf("1,%d", index);
             for (double v : {x.x, x.y, x.z, (double)s.sphere_owner_SDs[0], (double)s.sphere_local_pos_X[0],
-                             (double)s.sphere_local_pos_Y[0], (double)s.sphere_local_pos_Z[0], (double)back.x, (double)back.y, (double)back.z})
+                             (double)s.sphere_local_pos_Y[0], (double)s.sphere_local_pos_Z[0], (double)back.x, (double)back.y,
+                             (double)back.z, (double)low, (double)z})
                 put(v);
+            std::printf("\n");
+        }
+        // Thresholds at each point, just above it and between the extremes.
+        std::vector<float> thresholds;
+        for (int k = 0; k < count; k++) {
+            thresholds.push_back(zs[k]);
+            thresholds.push_back(std::nextafter(zs[k], 1e30f));
+            thresholds.push_back(xs[k]);
+        }
+        float zmax = *std::max_element(zs.begin(), zs.end()), zmin = *std::min_element(zs.begin(), zs.end());
+        for (float t : thresholds) {
+            unsigned int nz = 0, nx = 0;
+            for (auto& state : states) {
+                unsigned int flag;
+                elementalZAboveValue(&flag, &state, 1, s.gran_params, t);
+                nz += flag;
+                elementalXAboveValue(&flag, &state, 1, s.gran_params, t);
+                nx += flag;
+            }
+            std::printf("2,%d", index);
+            for (double v : {(double)t, (double)nz, (double)nx, (double)zmax, (double)zmin}) put(v);
             std::printf("\n");
         }
         index++;
@@ -213,6 +260,11 @@ int main() {
 }
 CPP
 grab 'inline __host__ __device__ int3 SDIDTriplet' "$helpers" | sed 's/inline __host__ __device__//' | sed 's/ChSystemDem_impl::GranParamsPtr/GranParamsPtr/' > "$tmp/triplet.inc"
+smc=$root/src/chrono_dem/gpu/ChDemSMC.cuh
+for k in elementalZLocalToGlobal elementalZAboveValue elementalXAboveValue; do
+    sed -n "/^static __global__ void $k(/,/^}/p" "$smc"
+done | sed 's/static __global__//; s/ChSystemDem_impl::GranSphereDataPtr/GranSphereDataPtr/; s/ChSystemDem_impl::GranParamsPtr/GranParamsPtr/' > "$tmp/kernels.inc"
+test "$(grep -c '^}' "$tmp/kernels.inc")" -eq 3
 sed -i '1,/^}/d; s/K_star = get_max_K()/K_star = max_K()/' "$tmp/body.inc"
 grep -q 'K_star = max_K()' "$tmp/body.inc"
 g++ -std=c++17 -O0 -ffp-contract=off -fno-fast-math -I"$tmp" -o "$tmp/reference" "$tmp/reference.cpp"

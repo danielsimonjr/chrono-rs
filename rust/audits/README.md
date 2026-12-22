@@ -177,8 +177,8 @@ test evidence can still have an implementation.
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 |
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 0 |
-| [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 22 | 2 | 2 | 2 |
-| [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 8 | 0 | 0 | 0 |
+| [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 |
+| [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 11 | 0 | 0 | 0 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 4 | 4 | 4 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 48 | 15 | 15 | 15 |
@@ -325,7 +325,7 @@ test evidence can still have an implementation.
 | [Pac89Tire.h](Pac89Tire.h.tsv) | 9 | 2 | 2 | 2 |
 | [RigidTire.h](RigidTire.h.tsv) | 7 | 2 | 2 | 2 |
 | [TMsimpleTire.h](TMsimpleTire.h.tsv) | 7 | 2 | 2 | 2 |
-| **All reviewed declarations** | 7790 | 1931 | 2143 | 1935 |
+| **All reviewed declarations** | 7794 | 1929 | 2141 | 1933 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

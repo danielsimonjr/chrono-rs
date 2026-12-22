@@ -181,10 +181,9 @@ impl SimulationUnits {
         let [gx, gy, gz] = gravity;
         let gravity_magnitude = ((gx * gx + gy * gy + gz * gz) as f64).sqrt();
         let time = (mass / k_star).sqrt() / psi_t as f64;
-        let hertz = (mass * mass * gravity_magnitude * gravity_magnitude * radius as f64
-            / (k_star * k_star))
-            .cbrt()
-            / psi_l as f64;
+        let hertz = glibc_cbrt(
+            mass * mass * gravity_magnitude * gravity_magnitude * radius as f64 / (k_star * k_star),
+        ) / psi_l as f64;
         let mut length = ((radius * psi_r) as f64).min(hertz);
         if s.min_length {
             let largest = size[0].max(size[1].max(size[2])) as f64;
@@ -320,6 +319,51 @@ impl SimulationUnits {
     }
 }
 
+impl SimulationUnits {
+    /// One coordinate of an integer position as the query kernels of
+    /// `ChDemSMC.cuh` compute it (`elementalZLocalToGlobal`,
+    /// `elementalZAboveValue`, `elementalXAboveValue`): each term is added in
+    /// double precision to a float sum. This differs in the last bits from
+    /// [SimulationUnits::position], which rounds each term first. Axis 0 is X.
+    pub fn coordinate(&self, local: LocalPosition, axis: usize) -> Option<f32> {
+        let owner = *self.triplet(local.subdomain)?.get(axis)?;
+        let l = self.length;
+        let mut x = (local.offset[axis] as f64 * l) as f32;
+        x = (x as f64 + self.frame[axis] as f64 * l) as f32;
+        x = (x as f64 + (owner as i64 * self.subdomain_size[axis] as i64) as f64 * l) as f32;
+        Some(x)
+    }
+
+    /// `GetNumParticleAboveZ` (axis 2) and `GetNumParticleAboveX` (axis 0):
+    /// the grains whose coordinate is at or above `value`. Returns `None`
+    /// without grains, where C++ stops with an error, or for an invalid
+    /// position or axis.
+    pub fn count_at_or_above(
+        &self,
+        grains: &[LocalPosition],
+        axis: usize,
+        value: f32,
+    ) -> Option<usize> {
+        let mut count = 0;
+        for &grain in grains {
+            count += usize::from(self.coordinate(grain, axis)? >= value);
+        }
+        (!grains.is_empty()).then_some(count)
+    }
+
+    /// `GetMaxParticleZ(false)` and `GetMaxParticleZ(true)` along any axis:
+    /// the smallest and largest coordinate of the grains.
+    pub fn range(&self, grains: &[LocalPosition], axis: usize) -> Option<[f32; 2]> {
+        let mut range: Option<[f32; 2]> = None;
+        for &grain in grains {
+            let x = self.coordinate(grain, axis)?;
+            let [low, high] = range.unwrap_or([x, x]);
+            range = Some([low.min(x), high.max(x)]);
+        }
+        range
+    }
+}
+
 impl UnitSettings {
     // get_max_K of ChSystemDem_impl, or of ChSystemDemMesh_impl with a mesh.
     fn max_stiffness(&self, radius: f32) -> Option<f64> {
@@ -351,6 +395,60 @@ impl UnitSettings {
     }
 }
 
+// The cube root of glibc (sysdeps/ieee754/dbl-64/s_cbrt.c), with its
+// constants in shortest form, which the
+// compiled C++ calls through std::cbrt on Linux. It is not correctly rounded,
+// and f64::cbrt differs from it in the last bit for some inputs. That bit
+// reaches the f32 results of SimulationUnits::coordinate where the frame and
+// the subdomain offset cancel.
+fn glibc_cbrt(x: f64) -> f64 {
+    if x == 0. || !x.is_finite() {
+        return x + x;
+    }
+    let (xm, xe) = frexp(x.abs());
+    let u = 0.35489576504391984
+        + (1.508191937815849
+            + (-2.114994941673713
+                + (2.4469312256353444
+                    + (-1.8346927748361308
+                        + (0.7849323449766392 - 0.14526389938548637 * xm) * xm)
+                        * xm)
+                    * xm)
+                * xm)
+            * xm;
+    let t2 = u * u * u;
+    const CBRT2: f64 = 1.2599210498948732;
+    const SQR_CBRT2: f64 = 1.5874010519681996;
+    let factor = [1.0 / SQR_CBRT2, 1.0 / CBRT2, 1.0, CBRT2, SQR_CBRT2];
+    // C division and remainder truncate toward zero, as in Rust.
+    let ym = u * (t2 + 2.0 * xm) / (2.0 * t2 + xm) * factor[(2 + xe % 3) as usize];
+    ldexp(if x > 0. { ym } else { -ym }, xe / 3)
+}
+
+// The fraction in [0.5, 1) and the exponent of a finite nonzero value.
+fn frexp(x: f64) -> (f64, i32) {
+    let mut bits = x.to_bits();
+    let mut shift = 0;
+    if (bits >> 52) & 0x7ff == 0 {
+        // Normalize a subnormal value first.
+        bits = (x * 2f64.powi(64)).to_bits();
+        shift = -64;
+    }
+    let exponent = ((bits >> 52) & 0x7ff) as i32 - 1022 + shift;
+    (
+        f64::from_bits((bits & !(0x7ff << 52)) | (1022 << 52)),
+        exponent,
+    )
+}
+
+// x times 2^e, with one rounding for a subnormal result.
+fn ldexp(x: f64, e: i32) -> f64 {
+    // The cube root keeps the exponent within [-358, 342], so two exact
+    // power-of-two factors suffice.
+    let half = e / 2;
+    x * 2f64.powi(half) * 2f64.powi(e - half)
+}
+
 // A nonnegative value that C++ converts to `unsigned int`.
 fn integer(value: f64) -> Option<u32> {
     (value >= 0. && value < u32::MAX as f64 + 1.).then_some(value as u32)
@@ -369,6 +467,26 @@ mod tests {
             normal_stiffness: [1e7, 2e7],
             ..UnitSettings::default()
         }
+    }
+
+    #[test]
+    fn the_cube_root_follows_glibc() {
+        // Results of glibc 2.39 cbrt. The first two are not correctly rounded.
+        for (x, root) in [
+            (-27., -3.0000000000000004),
+            (2., 1.2599210498948734),
+            (8e-300, 2e-100),
+            (1e-20, 2.1544346900318838e-07),
+            (1. / 3., 0.6933612743506347),
+            (1e300, 1e100),
+            (5e-324, 1.7031839360032601e-108),
+            (2.5e-310, 6.299605249474379e-104),
+        ] {
+            assert_eq!(glibc_cbrt(x), root, "{x:e}");
+        }
+        assert_ne!(glibc_cbrt(2.), 2f64.cbrt());
+        assert!(glibc_cbrt(f64::NAN).is_nan());
+        assert_eq!(glibc_cbrt(0.), 0.);
     }
 
     #[test]

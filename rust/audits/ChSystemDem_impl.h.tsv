@@ -1,4 +1,7 @@
 name	line	rust	js	evidence
+double GetMaxParticleZ(bool getMax = true)	336	rust/src/dem/units.rs SimulationUnits::range; rust/src/dem/queries.rs Dem::particle_range	particleRange	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Largest and smallest kernel height; empty systems return None where C++ stops.
+unsigned int GetNumParticleAboveZ(float ZValue)	339	rust/src/dem/units.rs SimulationUnits::count_at_or_above; rust/src/dem/queries.rs Dem::count_at_or_above	countAtOrAbove	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Counts at or above 120 thresholds.
+unsigned int GetNumParticleAboveX(float XValue)	342	rust/src/dem/units.rs SimulationUnits::count_at_or_above; rust/src/dem/queries.rs Dem::count_at_or_above	countAtOrAbove	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Counts along X at the same thresholds.
 float3 GetParticlePosition(int nSphere) const	354	rust/src/dem/units.rs SimulationUnits::position	createDemUnits().local	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Float sums of local, frame and owner offsets on 40 points.
 void SetParticlePosition(int nSphere, double3 position)	357	rust/src/dem/units.rs SimulationUnits::local	createDemUnits().local	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Truncation to SU and owner subdomain; positions outside the big domain are rejected.
 void partitionBD()	409	rust/src/dem/units.rs SimulationUnits::new	createDemUnits().units.subdomains	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Even counts, SD sizes and big-domain frame on 8 cases.

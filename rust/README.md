@@ -2218,6 +2218,9 @@ owner subdomain and the integer offset inside it, and the float position
 that C++ reads back. Zero gravity and positions outside the box are
 rejected. `compiledQuirks` takes the wall compliance of the material law
 from the Poisson ratio of the spheres, as the compiled base class does.
+`local(position).query` gives the coordinates that the C++ height queries
+compare. On a solver, `particleRange(axis)` and `countAtOrAbove(axis,
+value)` answer `GetMaxParticleZ` and `GetNumParticleAboveZ` along any axis.
 
 ### Granular solver on WebGPU
 

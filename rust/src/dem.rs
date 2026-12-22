@@ -13,6 +13,7 @@ mod integration;
 mod material;
 mod mesh;
 mod plane;
+mod queries;
 mod sphere;
 pub mod units;
 use crate::{math::Vec3, neighbors::NeighborGrid};

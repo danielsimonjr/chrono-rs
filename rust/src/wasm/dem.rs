@@ -414,6 +414,30 @@ pub extern "C" fn dem_kinetic_energy() -> f64 {
     })
 }
 
+/// Lowest and highest grain centre along an axis: returns 2, or 0 without
+/// grains or for an axis above 2.
+#[no_mangle]
+pub extern "C" fn dem_particle_range(axis: usize) -> usize {
+    let Some(range) = SYSTEM.with_borrow(|slot| slot.as_ref()?.particle_range(axis)) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(range);
+        out.len()
+    })
+}
+
+/// Grains at or above a coordinate along an axis, or -1.
+#[no_mangle]
+pub extern "C" fn dem_count_at_or_above(axis: usize, value: f64) -> i64 {
+    SYSTEM.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|sim| sim.count_at_or_above(axis, value))
+            .map_or(-1, |n| n as i64)
+    })
+}
+
 // Return the number of eight-field contact records. Empty is valid.
 #[no_mangle]
 pub extern "C" fn dem_mesh_contacts(particle: usize, mesh: usize) -> i32 {

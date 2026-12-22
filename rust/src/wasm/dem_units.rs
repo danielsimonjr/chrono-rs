@@ -98,17 +98,22 @@ pub extern "C" fn dem_units() -> usize {
     })
 }
 
-/// Owner subdomain and SU offset of a user position, then the position that
-/// `GetParticlePosition` returns. Returns 7, or 0 outside the big domain or
-/// before a successful `dem_units`.
+/// Owner subdomain and SU offset of a user position, the position that
+/// `GetParticlePosition` returns and the coordinates of the query kernels.
+/// Returns 10, or 0 outside the big domain or before a successful `dem_units`.
 #[no_mangle]
 pub extern "C" fn dem_units_local(x: f64, y: f64, z: f64) -> usize {
     let found = UNITS.with_borrow(|slot| {
         let units = slot.as_ref()?;
         let local = units.local(Vec3::new(x, y, z))?;
-        Some((local, units.position(local)?))
+        let query = [0, 1, 2].map(|axis| units.coordinate(local, axis));
+        Some((
+            local,
+            units.position(local)?,
+            query.map(Option::unwrap_or_default),
+        ))
     });
-    let Some((LocalPosition { subdomain, offset }, back)) = found else {
+    let Some((LocalPosition { subdomain, offset }, back, query)) = found else {
         return 0;
     };
     DATA.with_borrow_mut(|out| {
@@ -116,6 +121,7 @@ pub extern "C" fn dem_units_local(x: f64, y: f64, z: f64) -> usize {
         out.push(subdomain as f64);
         out.extend(offset.map(f64::from));
         out.extend(back.map(f64::from));
+        out.extend(query.map(f64::from));
         out.len()
     })
 }
