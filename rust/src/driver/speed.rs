@@ -13,7 +13,9 @@ use crate::{
 ///
 /// Data collection appends `time`, `target_speed` and the measured speed of
 /// each advance, as the C++ ChWriterCSV does: tab after every value,
-/// `std::scientific` and `std::showpos` with 6 digits.
+/// `std::scientific` and `std::showpos` with 6 digits. Unlike the C++ log,
+/// which grows without limit, the log keeps the first
+/// [SpeedController::MAX_LOG_LINES] rows and drops later ones.
 #[derive(Clone, Debug, Default)]
 pub struct SpeedController {
     gains: [f64; 3],
@@ -22,6 +24,7 @@ pub struct SpeedController {
     errd: f64,
     erri: f64,
     log: Option<String>,
+    lines: usize,
     collect: bool,
 }
 
@@ -33,6 +36,9 @@ pub(crate) fn forward_speed(frame: &MovingFrame) -> f64 {
 }
 
 impl SpeedController {
+    /// Largest row count of the data log (at most 46 bytes a row, 6 MiB).
+    pub const MAX_LOG_LINES: usize = 1 << 17;
+
     /// Gains in P, I, D order.
     pub fn new(gains: [f64; 3]) -> Option<Self> {
         gains.into_iter().all(f64::is_finite).then(|| Self {
@@ -127,8 +133,9 @@ impl SpeedController {
         if !output.is_finite() {
             return None;
         }
-        if self.collect {
+        if self.collect && self.lines < Self::MAX_LOG_LINES {
             if let Some(log) = self.log.as_mut() {
+                self.lines += 1;
                 for value in [time, target_speed, speed] {
                     let text = scientific_point(value, 6);
                     if !text.starts_with('-') {

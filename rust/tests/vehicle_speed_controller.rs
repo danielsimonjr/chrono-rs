@@ -99,3 +99,19 @@ fn rejected_steps_leave_the_controller_unchanged() {
     assert_eq!((pid.error_terms(), pid.current_speed()), before);
     assert!(SpeedController::from_json(r#"{"Gains": {"Kp": 1, "Ki": 2}}"#).is_none());
 }
+
+#[test]
+fn the_data_log_is_bounded() {
+    // Rows past MAX_LOG_LINES are dropped, so repeated advances with data
+    // collection on keep a bounded log.
+    let mut pid = SpeedController::new([1., 0., 0.]).unwrap();
+    let frame = MovingFrame::default();
+    pid.start_data_collection();
+    for i in 0..SpeedController::MAX_LOG_LINES + 3 {
+        pid.advance(&frame, 1., i as f64, 0.1).unwrap();
+    }
+    let text = pid.output_text().unwrap();
+    assert_eq!(text.lines().count(), SpeedController::MAX_LOG_LINES);
+    assert!(text.len() <= SpeedController::MAX_LOG_LINES * 46);
+    assert!(pid.is_data_collection_enabled());
+}

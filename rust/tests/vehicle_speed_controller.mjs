@@ -53,4 +53,11 @@ const again = pid.advance(still, 3, 0.1, 0.1);
 assert.equal(again.integral, first.integral + 0.1);
 await assert.rejects(createSpeedController(module, { json: '{"Gains": {"Kp": 1}}' }), RangeError);
 await assert.rejects(createSpeedController(module, { gains: [NaN, 0, 0] }), RangeError);
+// The log keeps at most 2^17 rows.
+{
+    const log = await createSpeedController(module, { gains: [1, 0, 0] });
+    log.startDataCollection();
+    for (let i = 0; i < 2 ** 17 + 3; ++i) log.advance(still, 1, i, 0.1);
+    assert.equal(log.outputText().split("\n").length - 1, 2 ** 17);
+}
 console.log(`vehicle-speed-controller: ${steps} steps, ${log.length} log lines, largest error ${worst}`);
