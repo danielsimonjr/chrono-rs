@@ -12,7 +12,7 @@ GetGyrationXX	48	rust/src/geometry.rs Cuboid::gyration	solidProperties.gyration	
 GetBoundingBox	51	rust/src/geometry.rs Cuboid::bounds	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
 GetBoundingSphereRadius	54	rust/src/geometry.rs Cuboid::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
 Barycenter	57	rust/src/geometry.rs Cuboid::bounds().center	solidProperties.bounds	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — The local origin.
-Evaluate	60	rust/src/geometry.rs Cuboid::evaluate	solidProperties.point	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Defect: ChBox.cpp:44 scales by the half-lengths, covering half of each side (Evaluate(1,1,1) of a 1x2x3 box gives (0.25,0.5,0.75)). Default maps corner to corner; compiled_quirks gives C++.
+Evaluate	60	rust/src/geometry.rs Cuboid::evaluate	solidProperties.point	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Defect: ChBox.cpp:33 scales (ChRoundedBox.cpp:35 uses the full lengths) by the half-lengths, covering half of each side (Evaluate(1,1,1) of a 1x2x3 box gives (0.25,0.5,0.75)). Default maps corner to corner; compiled_quirks gives C++.
 GetHalflengths	63	rust/src/geometry.rs Cuboid::lengths	solidProperties.bounds.max	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Half of the lengths, the bounds maximum.
 GetLengths	66	rust/src/geometry.rs Cuboid::lengths	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs
 SetLengths	69	rust/src/geometry.rs Cuboid::new	solidProperties lengths	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Immutable values; set by constructing.

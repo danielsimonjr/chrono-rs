@@ -177,7 +177,8 @@ fn aabb_operations_match_chrono() {
 fn overlap_tests_match_chrono() {
     let a = aabb(&[0., 1., 2., 3., 4., 5.]);
     let rows = rows(6.);
-    assert_eq!(rows.len(), 10);
+    // The last box is inverted on X only and overlaps, as in C++.
+    assert_eq!(rows.len(), 11);
     for r in rows {
         let result = if r[1] == 0. {
             a.contains(Vec3::new(r[2], r[3], r[4]))

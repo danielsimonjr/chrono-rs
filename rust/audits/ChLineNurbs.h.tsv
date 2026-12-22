@@ -6,8 +6,8 @@ ChLineNurbs(source)	44	rust/src/nurbs.rs Nurbs::Clone	definition	rust/tests/core
 ~ChLineNurbs()	45	missing — Rust lifetime	missing — JS lifetime	missing — Destructor plumbing; not needed.
 Clone	48	rust/src/nurbs.rs Nurbs::Clone	definition	rust/tests/core_line_spline.rs
 GetComplexity	50	rust/src/nurbs.rs Line::complexity	layout().complexity	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
-Evaluate	53	rust/src/nurbs.rs Nurbs::evaluate	evaluate	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs + rust/tests/core_nurbs.rs — Defined on [0,1]; C++ extrapolates outside, Rust returns None and JS throws.
-GetTangent	56	rust/src/nurbs.rs Nurbs::tangent	tangent	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs + rust/tests/core_nurbs.rs — dP/du in knot coordinates; [0,1] as Evaluate.
+Evaluate	53	rust/src/nurbs.rs Nurbs::evaluate	evaluate	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs + rust/tests/core_nurbs.rs — Defined on [0,1]; C++ extrapolates outside, Rust returns None and JS throws. Four C++ samples at t = -0.25 and 1.25 (curves 4 and 5) are unmatched; the replay asserts their rejection.
+GetTangent	56	rust/src/nurbs.rs Nurbs::tangent	tangent	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs + rust/tests/core_nurbs.rs — dP/du in knot coordinates; [0,1] as Evaluate, with the same four unmatched samples.
 ComputeUfromKnotU	62	rust/src/bspline.rs Basis::u_from_knot	uFromKnot	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
 ComputeKnotUfromU	66	rust/src/bspline.rs Basis::knot_from_u	knotFromU	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs
 Points	69	rust/src/nurbs/split.rs Nurbs::points	definition().points	rust/tests/core_line_spline.rs + rust/tests/core_line_spline.mjs

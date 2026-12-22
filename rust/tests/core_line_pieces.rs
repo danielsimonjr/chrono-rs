@@ -82,6 +82,7 @@ fn arcs_match_chrono() {
         assert!((arc.length(true) - r[9]).abs() < TOL, "{case}");
         assert!((arc.length(false) - swept[case]).abs() < TOL, "{case}");
         assert_eq!(arc.sampled_length(7), Some(arc.length(false)));
+        assert_eq!((arc.complexity(), arc.is_closed()), (2, false));
         if t == 0. || t == 1. {
             // GetEndA and GetEndB are Evaluate(0) and Evaluate(1).
             let path = LinePath::new(vec![(arc, 1.)], false).unwrap();
@@ -107,6 +108,7 @@ fn segments_and_frames_match_chrono() {
         near(segment.evaluate(r[2]).unwrap(), &r[3..6], TOL);
         assert!((segment.length(false) - r[6]).abs() < TOL);
         assert!((segment.sampled_length(1).unwrap() - r[7]).abs() < TOL);
+        assert_eq!((segment.complexity(), segment.is_closed()), (2, false));
         let frame = segment.segment_frame().unwrap();
         near(frame.position, &r[8..11], TOL);
         for (j, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
@@ -134,6 +136,7 @@ fn compiled_schedule_edits_match_chrono() {
         false,
     )
     .unwrap();
+    assert_eq!(path.complexity(), 2);
     assert!(path.set_compiled_quirks(true));
     let rows = rows(2.);
     assert_eq!(rows.len(), 54);

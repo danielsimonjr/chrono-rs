@@ -23,12 +23,12 @@ GetWeight	104	missing — The motion closure has no weight	missing — Not expos
 ArchiveOut(ChLineCam)	107	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
 ArchiveIn(ChLineCam)	110	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
 CalcProfilePoint	113	rust/src/cam.rs Cam::evaluate	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Inline: origin, phase and polar point.
-origin	116	rust/src/cam.rs Cam::origin	createCam origin	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
+origin	116	rust/src/cam.rs Cam::new(origin)	createCam origin	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 motlaw	117	rust/src/cam.rs Cam::evaluate(motion)	createCam motion	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-phase	118	rust/src/cam.rs Cam::phase	createCam phase	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
+phase	118	rust/src/cam.rs Cam::new(phase)	createCam phase	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Rb	119	rust/src/cam.rs Cam::base_radius	createCam.baseRadius	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-negative	120	rust/src/cam.rs Cam::negative	createCam negative	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-internal	121	rust/src/cam.rs Cam::internal	createCam internal	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
+negative	120	rust/src/cam.rs Cam::new(negative)	createCam negative	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
+internal	121	rust/src/cam.rs Cam::new(internal)	createCam internal	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 class ChApi ChLineCamTranslatingInline	128	rust/src/cam.rs Follower::TranslatingInline	createCam type	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 ChLineCamTranslatingInline()	130	missing — Dimensions are required	missing — Dimensions are required	missing — The C++ default leaves the dimensions unset.
 ChLineCamTranslatingInline(cam_base_rad,follower_rad)	132	rust/src/cam.rs Follower::TranslatingInline + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs

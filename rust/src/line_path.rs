@@ -209,15 +209,15 @@ impl Element {
 /// the last end back to the first start. [LinePath::set_compiled_quirks]
 /// selects the compiled C++ results instead:
 /// - SetSubLineDurationN(n) writes only `end_times[n]`, as
-///   `end_times[n-1] + (count - n) * duration` (ChLinePath.cpp:66-69).
+///   `end_times[n-1] + (count - n) * duration` (ChLinePath.cpp:70-72).
 /// - InsertSubLine(n) appends a zero duration instead of inserting one, so
 ///   the later sub-lines take the durations of their old indices
-///   (ChLinePath.cpp:79-84).
+///   (ChLinePath.cpp:83-89).
 /// - EraseSubLine drops the last end time and rebuilds only `end_times[0]`
-///   (ChLinePath.cpp:86-92).
+///   (ChLinePath.cpp:91-96).
 /// - ChLineArc::Length drops the direction wrap (ChLineArc.h:54).
 /// - A closed path compares the first end with the last start
-///   (ChLinePath.cpp:122).
+///   (ChLinePath.cpp:126).
 ///
 /// A compiled schedule can hold zero durations and unsorted end times.
 /// Evaluation then scans the end times in order, as C++ does, and returns
