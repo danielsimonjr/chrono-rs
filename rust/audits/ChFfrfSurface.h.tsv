@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+SurfaceBuilder	37	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
+AddSolidFace()	40	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
+AddTetrahedron()	43	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
+Build()	52	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
+Face	96	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
+num_nodes	98	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported
+center	99	missing — the surface builder of the FFRF component is not ported	missing — not ported	missing — not ported

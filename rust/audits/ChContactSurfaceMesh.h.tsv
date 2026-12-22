@@ -1,0 +1,152 @@
+name	line	rust	js	evidence
+ChContactTriangleXYZ	39	rust/src/fea/projection.rs triangle faces of xyz nodes (NodeTriangle, TriangleContact, RigidTriangle)	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+ChContactTriangleXYZ()	41	rust/src/fea/projection.rs triangle faces of xyz nodes	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+ChContactTriangleXYZ()	45	rust/src/fea/projection.rs triangle faces of xyz nodes	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+SetNodes()	49	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetContactSurface()	52	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetNodeOwnership()	55	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetEdgeOwnership()	58	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetNode()	61	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos1()	64	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos2()	67	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos3()	70	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactSurface()	73	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+OwnsNode()	76	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+OwnsEdge()	79	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactableType()	83	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+CreateConstraintTuple()	85	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+IsContactActive()	91	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableNumCoordsPosLevel()	94	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactableNumCoordsVelLevel()	97	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ContactableGetStateBlockPosLevel()	100	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableGetStateBlockVelLevel()	103	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableIncrementState()	107	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPoint()	110	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	115	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	120	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetCollisionModelFrame()	123	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactForceLoadResidual_F()	127	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactComputeQ()	137	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeJacobianForContactPart()	146	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableMass()	154	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetPhysicsItem()	160	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetLoadableNumCoordsPosLevel()	165	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetLoadableNumCoordsVelLevel()	168	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetStateBlockPosLevel()	171	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetStateBlockVelLevel()	174	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableStateIncrement()	177	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetNumFieldCoords()	185	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetNumSubBlocks()	188	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetSubBlockOffset()	191	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetSubBlockSize()	194	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetVariables()	197	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IsSubBlockActive()	200	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeNF()	206	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeNormal()	217	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+IsTriangleIntegrationNeeded()	220	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ComputeUVfromP()	225	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ChContactTriangleXYZRot	239	missing — no contact triangle on rotating nodes; the Reissner shell has no contact surface	missing — not ported	missing — not ported
+ChContactTriangleXYZRot()	241	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ChContactTriangleXYZRot()	245	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetNodes()	249	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetContactSurface()	252	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetNodeOwnership()	255	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetEdgeOwnership()	258	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetNode()	261	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos1()	264	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos2()	267	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos3()	270	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactSurface()	273	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+OwnsNode()	276	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+OwnsEdge()	279	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactableType()	283	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+CreateConstraintTuple()	285	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+IsContactActive()	291	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableNumCoordsPosLevel()	294	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactableNumCoordsVelLevel()	297	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ContactableGetStateBlockPosLevel()	300	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableGetStateBlockVelLevel()	303	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableIncrementState()	307	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPoint()	310	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	315	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	321	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetCollisionModelFrame()	324	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactForceLoadResidual_F()	328	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactComputeQ()	338	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeJacobianForContactPart()	347	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableMass()	355	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetPhysicsItem()	361	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetLoadableNumCoordsPosLevel()	366	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetLoadableNumCoordsVelLevel()	369	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetStateBlockPosLevel()	372	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetStateBlockVelLevel()	375	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableStateIncrement()	378	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetNumFieldCoords()	386	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetNumSubBlocks()	389	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetSubBlockOffset()	392	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetSubBlockSize()	395	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IsSubBlockActive()	398	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetVariables()	401	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeNF()	407	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeNormal()	418	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+IsTriangleIntegrationNeeded()	421	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ComputeUVfromP()	426	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ChContactTriangleFieldXYZ	447	missing — no contact triangle on field nodes	missing — not ported	missing — not ported
+ChContactTriangleFieldXYZ()	449	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetContactSurface()	457	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetNodeOwnership()	460	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SetEdgeOwnership()	463	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetNodeFieldData()	466	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos1()	469	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos2()	472	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetPos3()	475	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactSurface()	478	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+OwnsNode()	481	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+OwnsEdge()	484	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactableType()	488	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+CreateConstraintTuple()	490	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+IsContactActive()	495	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableNumCoordsPosLevel()	498	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetContactableNumCoordsVelLevel()	501	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ContactableGetStateBlockPosLevel()	504	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableGetStateBlockVelLevel()	507	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableIncrementState()	511	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPoint()	514	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	519	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	522	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetCollisionModelFrame()	525	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactForceLoadResidual_F()	529	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactComputeQ()	536	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeJacobianForContactPart()	540	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableMass()	548	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetPhysicsItem()	554	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetLoadableNumCoordsPosLevel()	559	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetLoadableNumCoordsVelLevel()	562	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetStateBlockPosLevel()	565	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetStateBlockVelLevel()	568	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableStateIncrement()	571	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetNumFieldCoords()	575	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetNumSubBlocks()	578	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetSubBlockOffset()	581	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetSubBlockSize()	584	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadableGetVariables()	587	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IsSubBlockActive()	590	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeNF()	596	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeNormal()	607	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+IsTriangleIntegrationNeeded()	610	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ComputeUVfromP()	615	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+ChContactSurfaceMesh	638	rust/src/fea/projection.rs triangle contact surfaces of rust/src/fea.rs meshes, with edge and vertex features (EdgeContact, SweptEdgeContact)	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+ChContactSurfaceMesh()	640	rust/src/fea/projection.rs contact surfaces of the mesh	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+~ChContactSurfaceMesh()	642	missing — a destructor	missing — a destructor	missing — a destructor
+AddFacesFromBoundary()	661	rust/src/mesh_io/boundary.rs MeshData::boundary gives the exterior faces; rust/src/fea.rs adds them as contact triangles	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+AddFacesFromBoundary()	678	rust/src/mesh_io/boundary.rs MeshData::boundary gives the exterior faces; rust/src/fea.rs adds them as contact triangles	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+ConstructFromTrimesh()	685	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetAABB()	688	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetTrianglesXYZ()	691	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetTrianglesXYZRot()	694	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetNumTriangles()	697	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+GetNumVertices()	700	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+SyncCollisionModels()	703	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+AddCollisionModelsToSystem()	704	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+RemoveCollisionModelsFromSystem()	705	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported
+OutputSimpleMesh()	711	missing — no counterpart of this member; the Rust contact surfaces keep node indices and sweep radii	missing — not ported	missing — not ported

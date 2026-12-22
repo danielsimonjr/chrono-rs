@@ -104,6 +104,9 @@ test evidence can still have an implementation.
 | [ChBeamSectionTaperedTimoshenkoFPM.h](ChBeamSectionTaperedTimoshenkoFPM.h.tsv) | 23 | 4 | 6 | 4 |
 | [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 37 | 37 | 37 |
 | [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 7 | 7 | 7 |
+| [ChContactSurfaceMesh.h](ChContactSurfaceMesh.h.tsv) | 151 | 144 | 151 | 144 |
+| [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 92 | 97 | 92 |
+| [ChContactSurfaceSegmentSet.h](ChContactSurfaceSegmentSet.h.tsv) | 69 | 65 | 69 | 65 |
 | [ChElementANCF.h](ChElementANCF.h.tsv) | 3 | 2 | 3 | 3 |
 | [ChElementBar.h](ChElementBar.h.tsv) | 34 | 5 | 5 | 5 |
 | [ChElementBase.h](ChElementBase.h.tsv) | 30 | 24 | 28 | 24 |
@@ -133,17 +136,22 @@ test evidence can still have an implementation.
 | [ChElementTetraCorot_10.h](ChElementTetraCorot_10.h.tsv) | 43 | 11 | 13 | 11 |
 | [ChElementTetraCorot_4.h](ChElementTetraCorot_4.h.tsv) | 35 | 9 | 9 | 9 |
 | [ChElementTetrahedron.h](ChElementTetrahedron.h.tsv) | 4 | 3 | 4 | 3 |
+| [ChFfrfBody.h](ChFfrfBody.h.tsv) | 79 | 66 | 66 | 66 |
 | [ChFfrfHistoryWriter.h](ChFfrfHistoryWriter.h.tsv) | 4 | 4 | 4 | 4 |
 | [ChFfrfNastranLoader.h](ChFfrfNastranLoader.h.tsv) | 10 | 10 | 10 | 10 |
+| [ChFfrfReduction.h](ChFfrfReduction.h.tsv) | 53 | 53 | 53 | 53 |
 | [ChFfrfRotation.h](ChFfrfRotation.h.tsv) | 4 | 0 | 0 | 0 |
+| [ChFfrfSurface.h](ChFfrfSurface.h.tsv) | 7 | 7 | 7 | 7 |
 | [ChFfrfTolerances.h](ChFfrfTolerances.h.tsv) | 3 | 1 | 3 | 1 |
 | [ChGaussIntegrationRule.h](ChGaussIntegrationRule.h.tsv) | 7 | 1 | 1 | 1 |
 | [ChGaussPoint.h](ChGaussPoint.h.tsv) | 13 | 5 | 5 | 5 |
 | [ChHexahedronFace.h](ChHexahedronFace.h.tsv) | 19 | 6 | 6 | 6 |
+| [ChLinkBeamIGAFrame.h](ChLinkBeamIGAFrame.h.tsv) | 34 | 34 | 34 | 34 |
 | [ChLinkNodeFace.h](ChLinkNodeFace.h.tsv) | 15 | 6 | 6 | 6 |
 | [ChLinkNodeFrame.h](ChLinkNodeFrame.h.tsv) | 28 | 6 | 6 | 10 |
 | [ChLinkNodeNode.h](ChLinkNodeNode.h.tsv) | 11 | 4 | 4 | 7 |
 | [ChLinkNodeSlopeFrame.h](ChLinkNodeSlopeFrame.h.tsv) | 11 | 8 | 11 | 8 |
+| [ChLoadContactSurfaceMesh.h](ChLoadContactSurfaceMesh.h.tsv) | 10 | 10 | 10 | 10 |
 | [ChLoaderGravity.h](ChLoaderGravity.h.tsv) | 10 | 0 | 0 | 0 |
 | [ChLoaderPressure.h](ChLoaderPressure.h.tsv) | 10 | 0 | 2 | 0 |
 | [ChLoadsBeam.h](ChLoadsBeam.h.tsv) | 19 | 8 | 8 | 8 |
@@ -729,7 +737,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15725 | 5040 | 6052 | 5424 |
+| **All reviewed declarations** | 16225 | 5511 | 6539 | 5895 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
