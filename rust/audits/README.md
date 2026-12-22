@@ -369,6 +369,8 @@ test evidence can still have an implementation.
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 0 |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 |
+| [ChFmuForgeExport.h](ChFmuForgeExport.h.tsv) | 11 | 0 | 3 | 0 |
+| [ChFmuForgeImport.h](ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 |
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 19 | 0 | 0 | 0 |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 1 | 1 | 1 |
@@ -559,7 +561,11 @@ test evidence can still have an implementation.
 | [ChEngineSimple.h](ChEngineSimple.h.tsv) | 12 | 4 | 4 | 4 |
 | [ChEngineSimpleMap.h](ChEngineSimpleMap.h.tsv) | 16 | 0 | 0 | 0 |
 | [EngineSimple.h](EngineSimple.h.tsv) | 10 | 0 | 0 | 0 |
+| [FMU_ForceElementTire.h](FMU_ForceElementTire.h.tsv) | 8 | 6 | 6 | 6 |
+| [FMU_PathFollowerDriver.h](FMU_PathFollowerDriver.h.tsv) | 17 | 4 | 4 | 4 |
+| [FMU_Powertrain.h](FMU_Powertrain.h.tsv) | 7 | 5 | 5 | 5 |
 | [EngineSimpleMap.h](EngineSimpleMap.h.tsv) | 9 | 0 | 0 | 0 |
+| [FMU_WheeledVehiclePtrain.h](FMU_WheeledVehiclePtrain.h.tsv) | 8 | 6 | 6 | 6 |
 | [FlatTerrain.h](FlatTerrain.h.tsv) | 6 | 0 | 1 | 0 |
 | [ObsModTerrain.h](ObsModTerrain.h.tsv) | 11 | 2 | 3 | 2 |
 | [RandomSurfaceTerrain.h](RandomSurfaceTerrain.h.tsv) | 14 | 2 | 2 | 1 |
@@ -698,7 +704,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14942 | 4600 | 5429 | 4893 |
+| **All reviewed declarations** | 15005 | 4621 | 5463 | 4914 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -18813,6 +18813,88 @@ function fmiComponent(wasm, variables) {
     };
 }
 
+// Rows of a model description: one array of text fields per row (model, unit,
+// var, output, derivative, unknown), as chrono_rs::fmi3::Description::rows.
+function fmiRows(text) {
+    return text.split("\n").filter(line => line.length > 0).map(line => {
+        const fields = [""];
+        let quoted = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"' && quoted && line[i + 1] === '"') { fields[fields.length - 1] += '"'; i++; }
+            else if (ch === '"') quoted = !quoted;
+            else if (ch === "," && !quoted) fields.push("");
+            else fields[fields.length - 1] += ch;
+        }
+        return fields;
+    });
+}
+
+function fmiText(wasm, size) {
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size));
+}
+
+// Read an FMI 2.0 or 3.0 modelDescription.xml (at most 4 MiB) into its rows.
+// Variable rows hold index, name, value reference, type, causality,
+// variability, initial, unit, start, derivative and description.
+export async function readModelDescription(source, xml) {
+    check(typeof xml === "string" && xml.length > 0 && xml.length <= 4194304);
+    const wasm = await geometryInput(source, xml);
+    const size = wasm.fmi_description_rows();
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return fmiRows(fmiText(wasm, size));
+}
+
+// The modelDescription.xml that the C++ build writes for a Chrono::Vehicle unit:
+// FMU2cs_PathFollowerDriver, FMU2me_PathFollowerDriver, FMU2cs_ForceElementTire,
+// FMU2cs_Powertrain or FMU2cs_WheeledVehiclePtrain. File parameters start with
+// "resources/".
+export async function fmiUnitDescription(source, model) {
+    check(typeof model === "string" && model.length > 0 && model.length <= 64);
+    const wasm = await geometryInput(source, model);
+    const size = wasm.fmi_unit_xml();
+    check(size > 0);
+    return fmiText(wasm, size);
+}
+
+// FMU_PathFollowerDriver as co-simulation (default) or model exchange. `path`
+// is the text of the Bezier path file that `path_file` names. With
+// compiledQuirks the model-exchange derivatives are the states and err_long
+// aliases err_lat, as the C++ unit is compiled.
+export async function createFmiPathFollower(source, path, { modelExchange = false, compiledQuirks = false } = {}) {
+    check(typeof path === "string" && path.length <= 1048576);
+    check(typeof modelExchange === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, path);
+    check(wasm.fmi_unit_new(modelExchange ? 1 : 0, compiledQuirks));
+    const rows = fmiRows(fmiText(wasm, wasm.fmi_unit_rows()));
+    const references = new Map(rows.filter(r => r[0] === "var" && r[4] === "Real").map(r => [r[2], Number(r[3])]));
+    const reference = name => {
+        check(references.has(name));
+        return references.get(name);
+    };
+    return {
+        description: rows,
+        enterInitializationMode() { check(wasm.fmi_unit_enter()); },
+        exitInitializationMode() { check(wasm.fmi_unit_exit()); },
+        setReal(name, value) { check(Number.isFinite(value) && wasm.fmi_unit_set_real(reference(name), value)); },
+        getReal(name) {
+            const value = wasm.fmi_unit_get_real(reference(name));
+            check(!Number.isNaN(value));
+            return value;
+        },
+        doStep(current, interval) { check(wasm.fmi_unit_step(current, interval)); },
+        time() { return wasm.fmi_unit_time(); },
+        setTime(time) { check(wasm.fmi_unit_set_time(time)); },
+        setContinuousStates([a, b]) { check(wasm.fmi_unit_set_states(a, b)); },
+        getDerivatives() {
+            const n = wasm.fmi_unit_derivatives();
+            check(n > 0);
+            return Array.from(geometryResult(wasm, n));
+        },
+        terminate() { check(wasm.fmi_unit_terminate()); },
+    };
+}
+
 // Read a bounded ASCII STEP mapped assembly. Paths are product names joined
 // with a slash. Each occurrence has a parent index (null at a root), world
 // XYZ and WXYZ placement, volume in m³ and world volume centroid in metres.

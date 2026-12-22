@@ -55,6 +55,7 @@ pub mod filters;
 pub mod flex;
 pub mod fluid;
 pub mod fmi2;
+pub mod fmi3;
 pub mod fsi;
 pub mod function_analysis;
 pub mod function_operator;

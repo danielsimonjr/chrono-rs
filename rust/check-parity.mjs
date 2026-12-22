@@ -121,6 +121,19 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid description row");
             continue;
         }
+        if (name === "fmi-description") {
+            // Model, row kind, then description text (names, descriptions and quoted starts).
+            const [model, kind] = fields;
+            assert.ok(/^[A-Za-z0-9_-]+$/.test(model) && /^(model|unit|var|output|derivative|unknown|reject)$/.test(kind),
+                "Invalid model description row");
+            continue;
+        }
+        if (name === "fmi-units") {
+            const [kind, ...numbers] = fields;
+            assert.ok(/^(cs|cs2|me)$/.test(kind) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid FMU unit row");
+            continue;
+        }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
             // and the A rows hold actuation names, the empty name included.
@@ -467,6 +480,12 @@ for (const path of [
     "src/chrono/solver/ChModeSearch.h",
     "src/chrono_vehicle/wheeled_vehicle/ChSpindle.h",
     "src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle/FMU_WheeledVehicle.h",
+    "src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle_ptrain/FMU_WheeledVehiclePtrain.h",
+    "src/chrono_vehicle/fmi/cosim/fmu2_path_follower_driver/FMU_PathFollowerDriver.h",
+    "src/chrono_vehicle/fmi/cosim/fmu2_powertrain/FMU_Powertrain.h",
+    "src/chrono_vehicle/fmi/cosim/fmu2_force_element_tire/FMU_ForceElementTire.h",
+    "src/chrono_fmi/fmi3/ChFmuForgeExport.h",
+    "src/chrono_fmi/fmi3/ChFmuForgeImport.h",
     "src/chrono/utils/ChOpenMP.h",
     "src/chrono/timestepper/ChTimestepperExplicit.h",
     "src/chrono/fea/ChElementBeamEuler.h",
