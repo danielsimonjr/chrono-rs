@@ -53,10 +53,10 @@ pub struct FullModel {
     pub internal_items: usize,
     pub boundary_constraints: usize,
     pub internal_constraints: usize,
-    /// Mass (kg, kg m²), stiffness and damping matrices, row-major, of size 6 (items).
+    /// Mass (kg, kg m²) and stiffness matrices, row-major, of size 6 (items). The damping of the
+    /// reduced model comes from its [CmsDamping] model.
     pub mass: Vec<f64>,
     pub stiffness: Vec<f64>,
-    pub damping: Vec<f64>,
     /// Constraint Jacobian, row-major, constraints by 6 (items).
     pub jacobian: Vec<f64>,
     /// Initial positions and unit quaternions of the items, 7 per item.

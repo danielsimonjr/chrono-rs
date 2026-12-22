@@ -17049,7 +17049,7 @@ export async function createAdmmSequence(source) {
 
 // Component mode synthesis of ChCmsAssembly, for at most 120 items and 720 constraints. `model` is
 // the full model in the frame of the items:
-// flat row-major M, K, R (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
+// flat row-major M, K (n x n with n = 6 (boundaryItems + internalItems)) and Cq (boundary
 // constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
 // of all items for Herting). Each state gives the reduced positions and velocities and the loads
@@ -17079,7 +17079,6 @@ export async function reduceCms(source, model, options = {}) {
     }
     append(model.mass, n * n);
     append(model.stiffness, n * n);
-    append(model.damping ?? new Float64Array(n * n), n * n);
     append(model.jacobian ?? [], (ncb + nci) * n);
     append(model.positions, 7 * (nb + ni));
     append(model.framePosition, 3);

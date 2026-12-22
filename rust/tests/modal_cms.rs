@@ -134,7 +134,6 @@ fn parse_model(line: &str) -> Input {
         internal_constraints: nci,
         mass: m.data().to_vec(),
         stiffness: k.data().to_vec(),
-        damping: rr.data().to_vec(),
         jacobian: cq.data().to_vec(),
         positions: x0,
         frame_position: Vec3::new(f0p[0], f0p[1], f0p[2]),
@@ -544,7 +543,7 @@ fn damping_quirks() {
             factors: vec![0.02],
         },
         CmsDamping::ReductionR {
-            full: floating.model.damping.clone(),
+            full: floating.model.mass.iter().map(|m| 0.01 * m).collect(),
         },
     ] {
         let reduce = |on| {

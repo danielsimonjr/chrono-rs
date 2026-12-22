@@ -82,7 +82,7 @@ for (let first = 0; first < lines.length; first += 4) {
     });
     const result = await reduceCms(module, {
         boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb, internalConstraints: nci,
-        mass: m.data, stiffness: k.data, damping: rr.data, jacobian: cq.data, positions, framePosition, frameRotation,
+        mass: m.data, stiffness: k.data, jacobian: cq.data, positions, framePosition, frameRotation,
     }, {
         reduction: herting ? "herting" : "craig-bampton", staticCorrection: correction,
         internalNodesUpdate: correction || kind === 1, automaticGravity: kind === 1, damping, compiledQuirks: true,

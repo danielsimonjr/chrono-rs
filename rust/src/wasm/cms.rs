@@ -2,7 +2,7 @@
 //! the modes, the gravity and the reduced states; the result replaces it. All dimensions are
 //! bounded before any matrix entry count is calculated.
 //!
-//! Input: M, K and R (n x n, n = 6 (boundary + internal items)), Cq (constraints x n), the
+//! Input: M and K (n x n, n = 6 (boundary + internal items)), Cq (constraints x n), the
 //! positions and rotations of the items (7 each), the position and rotation of the frame F0
 //! (3 + 4), the damping model (kind, alpha, beta, factor count, factors, then the full damping
 //! matrix for kind 4 or the reduced one for kind 5), the eigenvalues and the mode shapes (one
@@ -43,7 +43,6 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
     let mut take = |k: usize| input.split_off(..k);
     let mass = take(n * n)?.to_vec();
     let stiffness = take(n * n)?.to_vec();
-    let damping = take(n * n)?.to_vec();
     let jacobian = take((ncb + nci) * n)?.to_vec();
     let positions = take(7 * (nb + ni))?.to_vec();
     let &[px, py, pz, qw, qx, qy, qz] = take(7)? else {
@@ -56,7 +55,6 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         internal_constraints: nci,
         mass,
         stiffness,
-        damping,
         jacobian,
         positions,
         frame_position: Vec3::new(px, py, pz),
