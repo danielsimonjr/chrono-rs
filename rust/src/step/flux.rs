@@ -1,0 +1,425 @@
+//! Divergence-theorem moments of a trimmed face on any parametric surface.
+//!
+//! The face flux of f(x) = (x·n/3, x x·n/4, x xᵀ x·n/5) over the trimmed
+//! domain D is ∬_D f(S) · (S_u × S_v) du dv. With the primitive
+//! G(u, v) = ∫ f(u, s) ds from a fixed V* to v, Green's theorem turns it
+//! into -∮ G du along the trim loops in parameter space. Integrating V
+//! inside and the periodic U outside makes seams free (du = 0 along them).
+//! The loops keep their STEP orientation, which fixes the sign for either
+//! face sense. A loop that winds once around U closes at a pole, where V*
+//! is placed so that the missing boundary contributes nothing. Points
+//! where an edge meets a degenerate side, such as a collapsed spline row,
+//! invert to different parameters; the straight gap between them is part
+//! of the domain boundary and is integrated as such.
+use super::geometry::{Curve, Surface};
+use super::moments::{square, Measure};
+use super::Vec3;
+use crate::quadrature::GaussLegendre;
+
+/// One oriented trim: curve parameters from the start to the end vertex.
+pub(super) struct Trim {
+    pub curve: Curve,
+    pub t: [f64; 2],
+}
+
+struct Rules {
+    inner: GaussLegendre,
+    outer: GaussLegendre,
+}
+
+/// Work bound: surface evaluations per document.
+pub(super) const BUDGET: usize = 200_000_000;
+
+fn scaled(m: &Measure, k: f64) -> Measure {
+    Measure {
+        volume: m.volume * k,
+        moment: m.moment * k,
+        second: m.second * k,
+    }
+}
+
+struct Face<'a> {
+    surface: &'a Surface,
+    origin: Vec3,
+    rules: Rules,
+    budget: &'a mut usize,
+}
+
+impl Face<'_> {
+    fn eval(&mut self, u: f64, v: f64) -> Option<[Vec3; 3]> {
+        *self.budget = self.budget.checked_sub(1)?;
+        self.surface.eval(u, v)
+    }
+    fn integrand(&mut self, u: f64, v: f64) -> Option<Measure> {
+        let [s, su, sv] = self.eval(u, v)?;
+        let x = s - self.origin;
+        let g = x.dot(su.cross(sv));
+        Some(Measure {
+            volume: g / 3.,
+            moment: x * (g / 4.),
+            second: square(x) * (g / 5.),
+        })
+    }
+    // Gauss samples along one trim, with continuous periodic parameters.
+    fn trim(
+        &mut self,
+        trim: &Trim,
+        mut hint: Option<[f64; 2]>,
+        tolerance: f64,
+    ) -> Option<Vec<Sample>> {
+        let periods = self.surface.periods();
+        let [t0, t1] = trim.t;
+        // Lines get pieces of their own; curves already break at knots.
+        let pieces = match (&trim.curve, self.surface.is_ruled()) {
+            (_, true) => 1,
+            (Curve::Line(..), false) => 4,
+            _ => 1,
+        };
+        let mut cuts = vec![t0];
+        let mut a = t0;
+        for b in trim.curve.breaks(t0, t1).into_iter().chain([t1]) {
+            for i in 1..=pieces {
+                cuts.push(a + (b - a) * i as f64 / pieces as f64);
+            }
+            a = b;
+        }
+        let rule = self.rules.outer.clone();
+        let mut edge = vec![];
+        for w in cuts.windows(2) {
+            let (mid, half) = ((w[0] + w[1]) / 2., (w[1] - w[0]) / 2.);
+            for &[x, weight] in rule.points().iter().rev() {
+                let [p, dp] = trim.curve.eval(mid + half * x)?;
+                let raw = self.surface.invert(p, hint)?;
+                let uv = hint.map_or(raw, |h| near(raw, h, periods));
+                let [s, su, sv] = self.eval(uv[0], uv[1])?;
+                if (s - p).norm() > tolerance {
+                    return None;
+                }
+                let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
+                let du = (c * dp.dot(su) - b * dp.dot(sv)) / (a * c - b * b);
+                if !du.is_finite() {
+                    return None;
+                }
+                hint = Some(uv);
+                edge.push(Sample {
+                    uv,
+                    du: du * weight * half,
+                });
+            }
+        }
+        Some(edge)
+    }
+
+    // G(u, v): oriented integral over V from `from` to `v`.
+    fn primitive(&mut self, u: f64, from: f64, v: f64) -> Option<Measure> {
+        let mut total = Measure::default();
+        let mut a = from;
+        let breaks = self.surface.v_breaks(from, v);
+        for b in breaks.into_iter().chain([v]) {
+            let (mid, half) = ((a + b) / 2., (b - a) / 2.);
+            if half != 0. {
+                for k in 0..self.rules.inner.points().len() {
+                    let [x, w] = self.rules.inner.points()[k];
+                    total.add(scaled(&self.integrand(u, mid + half * x)?, w * half));
+                }
+            }
+            a = b;
+        }
+        Some(total)
+    }
+}
+
+// Unwrap periodic coordinates next to a reference point.
+fn near(uv: [f64; 2], to: [f64; 2], periods: [Option<f64>; 2]) -> [f64; 2] {
+    let mut out = uv;
+    for i in 0..2 {
+        if let Some(p) = periods[i] {
+            out[i] += ((to[i] - uv[i]) / p).round() * p;
+        }
+    }
+    out
+}
+
+/// A parameter-space sample along a loop: position and du times weight.
+struct Sample {
+    uv: [f64; 2],
+    du: f64,
+}
+
+/// Flux of one face. `same_sense` is the ADVANCED_FACE flag, used only to
+/// pick the pole of a single winding loop.
+pub(super) fn face(
+    surface: &Surface,
+    loops: &[Vec<Trim>],
+    same_sense: bool,
+    origin: Vec3,
+    tolerance: f64,
+    budget: &mut usize,
+) -> Option<Measure> {
+    let rules = Rules {
+        inner: GaussLegendre::new(if surface.is_ruled() { 4 } else { 16 })?,
+        outer: GaussLegendre::new(16)?,
+    };
+    let periods = surface.periods();
+    let mut f = Face {
+        surface,
+        origin,
+        rules,
+        budget,
+    };
+    // Gauss samples of every loop, then gap segments in parameter space.
+    let mut samples: Vec<Sample> = vec![];
+    let mut winding = 0i32;
+    let mut first_v = None;
+    // Per loop: first sample, U turns and V of its start.
+    let mut spans: Vec<(usize, i32, f64)> = vec![];
+    for ring in loops {
+        let begin = samples.len();
+        let mut previous: Option<[f64; 2]> = None;
+        let mut loop_start: Option<[f64; 2]> = None;
+        for trim in ring {
+            let mut edge = f.trim(trim, previous, tolerance)?;
+            // Both vertices, inverted next to the adjacent interior samples.
+            let [t0, t1] = trim.t;
+            let first = edge.first()?.uv;
+            let last = edge.last()?.uv;
+            let mut a = near(
+                surface.invert(trim.curve.eval(t0)?[0], Some(first))?,
+                first,
+                periods,
+            );
+            let mut b = near(
+                surface.invert(trim.curve.eval(t1)?[0], Some(last))?,
+                last,
+                periods,
+            );
+            if let Some(e) = previous {
+                let moved = near(a, e, periods);
+                let d = [moved[0] - a[0], moved[1] - a[1]];
+                for s in &mut edge {
+                    s.uv = [s.uv[0] + d[0], s.uv[1] + d[1]];
+                }
+                a = moved;
+                b = [b[0] + d[0], b[1] + d[1]];
+                gap(&mut samples, e, a, &f.rules.outer);
+            }
+            loop_start.get_or_insert(a);
+            previous = Some(b);
+            samples.extend(edge);
+        }
+        // Close the loop: a whole number of periods is a winding, any
+        // other difference is a degenerate side.
+        let (Some(s), Some(e)) = (loop_start, previous) else {
+            return None;
+        };
+        let closing = near(s, e, periods);
+        gap(&mut samples, e, closing, &f.rules.outer);
+        first_v.get_or_insert(s[1]);
+        if closing[1] != s[1] {
+            return None;
+        }
+        let mut turns = 0;
+        if let Some(p) = periods[0] {
+            let t = ((closing[0] - s[0]) / p).round();
+            if t.abs() > 1. {
+                return None;
+            }
+            turns = t as i32;
+            winding += turns;
+        }
+        spans.push((begin, turns, s[1]));
+    }
+    // On a torus the V of each loop is known modulo 2π. The face lies on
+    // the left of a loop that winds around U (its right when the face is
+    // reversed), which fixes the period of every other loop.
+    if let (Some(p), Some(&(_, turns, v0))) = (periods[1], spans.iter().find(|s| s.1 != 0)) {
+        let up = (turns > 0) == same_sense;
+        for (k, &(begin, _, v)) in spans.iter().enumerate() {
+            let end = spans.get(k + 1).map_or(samples.len(), |s| s.0);
+            let target = if up {
+                v0 + (v - v0).rem_euclid(p)
+            } else {
+                v0 - (v0 - v).rem_euclid(p)
+            };
+            let shift = target - v;
+            for s in &mut samples[begin..end] {
+                s.uv[1] += shift;
+            }
+        }
+        first_v = Some(v0);
+    }
+    let start = match winding {
+        0 => first_v?,
+        1 | -1 => surface.pole((winding > 0) == same_sense)?,
+        _ => return None,
+    };
+    let mut total = Measure::default();
+    for s in &samples {
+        total.add(scaled(&f.primitive(s.uv[0], start, s.uv[1])?, -s.du));
+    }
+    (total.volume.is_finite() && total.moment.is_finite()).then_some(total)
+}
+
+// Straight parameter segment across a degenerate side.
+fn gap(samples: &mut Vec<Sample>, a: [f64; 2], b: [f64; 2], rule: &GaussLegendre) {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    if d[0] == 0. {
+        return;
+    }
+    for &[x, w] in rule.points() {
+        let t = 0.5 + 0.5 * x;
+        samples.push(Sample {
+            uv: [a[0] + d[0] * t, a[1] + d[1] * t],
+            du: d[0] * w * 0.5,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::{Frame, Quat};
+    use std::f64::consts::{PI, TAU};
+
+    fn at(z: f64) -> Frame {
+        Frame::new(Vec3::new(0., 0., z), Quat::IDENTITY)
+    }
+    fn circle(r: f64, z: f64, turn: f64) -> Vec<Trim> {
+        vec![Trim {
+            curve: Curve::Conic(at(z), r, r),
+            t: [0., turn],
+        }]
+    }
+    // Sum of the face fluxes, then volume, centroid and ∫z², ∫x² about it.
+    fn solid(faces: &[(Surface, Vec<Vec<Trim>>, bool)]) -> (f64, Vec3, f64, f64) {
+        let origin = Vec3::new(0.1, -0.2, 0.3);
+        let mut total = Measure::default();
+        let mut budget = BUDGET;
+        for (s, loops, same) in faces {
+            total.add(face(s, loops, *same, origin, 1e-12, &mut budget).unwrap());
+        }
+        let solid = total.centered(origin).unwrap();
+        let (c, v, d) = (solid.center, solid.volume, solid.central.diagonal());
+        (v, c, d.z + v * c.z * c.z, d.x + v * c.x * c.x)
+    }
+
+    // Exact values within 1e-14 relative.
+    fn near(a: f64, b: f64) {
+        assert!((a - b).abs() <= 1e-14 * b.abs().max(1e-3), "{a} vs {b}");
+    }
+
+    #[test]
+    fn hemisphere_closes_at_its_pole() {
+        let r = 0.7;
+        let (v, c, zz, xx) = solid(&[
+            (Surface::Sphere(at(0.), r), vec![circle(r, 0., TAU)], true),
+            (Surface::Plane(at(0.)), vec![circle(r, 0., -TAU)], false),
+        ]);
+        near(v, TAU / 3. * r.powi(3));
+        near(c.z, 3. * r / 8.);
+        near(c.x.abs() + c.y.abs() + 1., 1.);
+        near(zz, 2. / 15. * PI * r.powi(5));
+        near(xx, 2. / 15. * PI * r.powi(5));
+    }
+
+    #[test]
+    fn half_torus_across_the_v_seam() {
+        let (big, r) = (2., 0.5);
+        let (v, c, ..) = solid(&[
+            (
+                Surface::Torus(at(0.), big, r),
+                vec![circle(big + r, 0., TAU), circle(big - r, 0., -TAU)],
+                true,
+            ),
+            (
+                Surface::Plane(at(0.)),
+                vec![circle(big + r, 0., -TAU), circle(big - r, 0., TAU)],
+                false,
+            ),
+        ]);
+        near(v, PI * PI * big * r * r);
+        near(c.z, 4. * r / (3. * PI));
+    }
+
+    #[test]
+    fn cone_closes_at_its_apex() {
+        let (v, c, ..) = solid(&[
+            (
+                Surface::Cone(at(0.), 1., -0.5),
+                vec![circle(1., 0., TAU)],
+                true,
+            ),
+            (Surface::Plane(at(0.)), vec![circle(1., 0., -TAU)], false),
+        ]);
+        near(v, TAU / 3.);
+        near(c.z, 0.5);
+    }
+
+    #[test]
+    fn rejects_open_and_double_windings() {
+        let mut budget = BUDGET;
+        let sphere = Surface::Sphere(at(0.), 1.);
+        // A loop around a cylinder cannot close at a pole.
+        let cylinder = Surface::Cone(at(0.), 1., 0.);
+        assert!(face(
+            &cylinder,
+            &[circle(1., 0., TAU)],
+            true,
+            Vec3::ZERO,
+            1e-9,
+            &mut budget
+        )
+        .is_none());
+        assert!(face(
+            &sphere,
+            &[circle(1., 0., 2. * TAU)],
+            true,
+            Vec3::ZERO,
+            1e-9,
+            &mut budget
+        )
+        .is_none());
+        // A trim away from its surface.
+        assert!(face(
+            &sphere,
+            &[circle(0.9, 0., TAU)],
+            true,
+            Vec3::ZERO,
+            1e-9,
+            &mut budget
+        )
+        .is_none());
+        let mut empty = 10;
+        assert!(face(
+            &sphere,
+            &[circle(1., 0., TAU)],
+            true,
+            Vec3::ZERO,
+            1e-9,
+            &mut empty
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn general_path_matches_closed_form() {
+        let text = include_str!("../../../data/cascade/assembly.stp");
+        let exact = crate::step::parse(text).unwrap();
+        crate::step::solid::tests::GENERAL.set(true);
+        let general = crate::step::parse(text).unwrap();
+        crate::step::solid::tests::GENERAL.set(false);
+        for (a, b) in exact.iter().zip(&general) {
+            let (p, q) = (
+                a.mass_properties(1000.).unwrap(),
+                b.mass_properties(1000.).unwrap(),
+            );
+            assert!((a.volume - b.volume).abs() <= 1e-14 * a.volume);
+            assert!((a.center - b.center).norm() <= 1e-15);
+            for i in 0..3 {
+                for j in 0..3 {
+                    assert!((p.inertia[i][j] - q.inertia[i][j]).abs() <= 1e-17);
+                }
+            }
+        }
+    }
+}

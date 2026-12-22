@@ -67,8 +67,16 @@ const VOLUME: f64 = 1e-12;
 
 #[test]
 fn named_shapes_against_cascade_doc() {
-    // The robot hierarchy is read without solid measures.
-    let shapes = FILES.map(|f| step::parse(f).or_else(|| step::parse_tree(f)).unwrap());
+    // The robot hierarchy is read without solid measures (cascade_mass.rs
+    // measures them).
+    let shapes = FILES.map(|f| {
+        if f.len() > 1 << 20 {
+            step::parse_tree(f)
+        } else {
+            step::parse(f)
+        }
+        .unwrap()
+    });
     let rows = include_str!("cascade-lookup.csv").lines();
     assert_eq!(rows.clone().count(), 2 * FILES.len() * PATTERNS.len());
     for line in rows {
@@ -111,7 +119,7 @@ fn named_shapes_against_cascade_doc() {
 fn dump_and_roots() {
     let mut text = String::new();
     for f in FILES {
-        let shapes = step::parse(f).or_else(|| step::parse_tree(f)).unwrap();
+        let shapes = step::parse_tree(f).unwrap();
         text += &step::dump(&shapes).unwrap();
         let roots = [1, 2].map(|n| u8::from(step::root(&shapes, n).is_some()));
         text += &format!("roots {}{}\n", roots[0], roots[1]);

@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lookup;
 pub use lookup::{dump, find_named, local_frame, root, wildcard_match, MAX_PATTERN};
 pub use reader::MAX_TEXT;
+mod flux;
+mod geometry;
 mod moments;
 use moments::{Solid, Sym};
 mod reader;
@@ -321,7 +323,13 @@ pub fn tessellate(
         let entity = doc.call(item.id()?)?;
         match (entity.name, entity.args.as_slice()) {
             ("MANIFOLD_SOLID_BREP", [_, shell]) => {
-                doc.solid(shell.id()?, &mut budget, Some(&mut mesh))?;
+                doc.solid(
+                    shell.id()?,
+                    &mut budget,
+                    &mut flux::BUDGET.clone(),
+                    false,
+                    Some(&mut mesh),
+                )?;
             }
             ("AXIS2_PLACEMENT_3D", _) => {}
             _ => return None,
@@ -334,7 +342,8 @@ fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
     let mut representations = BTreeMap::new();
     let mut mapped = BTreeSet::new();
     let mut geometry = BTreeSet::new();
-    let mut budget = 100_000usize;
+    let mut budget = 1_000_000usize;
+    let mut work = flux::BUDGET;
     for calls in doc.0.values() {
         if calls.iter().any(|c| {
             matches!(
@@ -408,10 +417,30 @@ fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
                 }
                 ("MANIFOLD_SOLID_BREP", [Value::Text(_), shell]) => {
                     if measure {
-                        local.add(doc.solid(shell.id()?, &mut budget, None)?)
+                        local.add(doc.solid(shell.id()?, &mut budget, &mut work, false, None)?)
                     }
                 }
-                ("BREP_WITH_VOIDS", [Value::Text(_), _, Value::List(_)]) if !measure => {}
+                ("BREP_WITH_VOIDS", [Value::Text(_), shell, Value::List(voids)]) => {
+                    if measure {
+                        local.add(doc.solid(shell.id()?, &mut budget, &mut work, false, None)?);
+                        if voids.is_empty() || voids.len() > 64 {
+                            return None;
+                        }
+                        // Each cavity is removed whatever the orientation of its shell.
+                        for v in voids {
+                            let [Value::Text(_), Value::Token("*"), inner, sense] =
+                                doc.entity(v.id()?, "ORIENTED_CLOSED_SHELL")?
+                            else {
+                                return None;
+                            };
+                            sense.flag()?;
+                            local.add(
+                                doc.solid(inner.id()?, &mut budget, &mut work, true, None)?
+                                    .negated(),
+                            );
+                        }
+                    }
+                }
                 ("AXIS2_PLACEMENT_3D", _) => {
                     doc.frame(item)?;
                 }

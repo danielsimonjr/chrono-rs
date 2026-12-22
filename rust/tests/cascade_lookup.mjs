@@ -14,10 +14,9 @@ assert.equal(rows.length, 2 * files.length * PATTERNS.length);
 // Composed placements round differently; the compound volume carries OCCT's
 // default Gauss integration error (see cascade_lookup.rs).
 const PLACEMENT = 1e-15, VOLUME = 1e-12;
-// The robot hierarchy is read without solid measures.
+// The robot hierarchy is read without solid measures (see cascade_mass.mjs).
 const shapes = await Promise.all(files.map((f, i) => parseStep(wasm, f, { tree: i === 2 })));
 assert.ok(shapes[2].every(s => Number.isNaN(s.volume)));
-await assert.rejects(parseStep(wasm, files[2]));
 await assert.rejects(parseStep(wasm, files[0], { tree: true, density: 1 }));
 for (const line of rows) {
     const [file, index, ...rest] = line.split(",");

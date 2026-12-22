@@ -49,6 +49,11 @@ impl Mul<f64> for Sym {
 }
 
 impl Sym {
+    /// Moments ∫x², ∫y², ∫z².
+    #[cfg(test)]
+    pub fn diagonal(self) -> Vec3 {
+        self.0
+    }
     fn rotated(self, rotation: Quat) -> Self {
         let [a, b, c] = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| rotation.rotate(v));
         square(a) * self.0.x
@@ -104,6 +109,14 @@ impl Solid {
         let fraction = other.volume / self.volume;
         self.center += delta * fraction;
         self.central += other.central + square(delta) * (old * fraction);
+    }
+    /// A cavity: negative volume and second moment, same centroid.
+    pub fn negated(self) -> Self {
+        Self {
+            volume: -self.volume,
+            center: self.center,
+            central: self.central * -1.,
+        }
     }
     pub fn placed(self, frame: Frame) -> Self {
         Self {

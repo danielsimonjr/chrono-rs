@@ -1,6 +1,8 @@
 //! Boundary integration by the divergence theorem. Each oriented face
 //! contributes integral(x·n)/3 to volume and integral(x (x·n))/4 to its
 //! first moment and integral(xxᵀ (x·n))/5 to the second moment. All integrations are analytic, including circular trims.
+use super::flux;
+use super::geometry::Curve;
 use super::{
     moments::{mixed, square, transverse, Measure, Solid, Sym},
     Document, Value, Vec3,
@@ -12,6 +14,11 @@ mod mesh;
 pub(super) use mesh::Builder;
 
 const EPS: f64 = 1e-9;
+/// Distance of a vertex from its edge curve, and of an edge from its
+/// surface, relative to the model size in file units. Exported files
+/// often exceed their declared uncertainty, which OCCT tolerates by
+/// enlarging vertex tolerances.
+const VERTEX: f64 = 1e-4;
 #[derive(Clone, Copy)]
 struct Arc {
     center: Vec3,
@@ -97,6 +104,8 @@ impl Document<'_> {
         &self,
         id: u32,
         budget: &mut usize,
+        flux_budget: &mut usize,
+        cavity: bool,
         mut mesh: Option<&mut Builder>,
     ) -> Option<Solid> {
         let [Value::Text(_), Value::List(faces)] = self.entity(id, "CLOSED_SHELL")? else {
@@ -115,6 +124,9 @@ impl Document<'_> {
                 return None;
             }
             let mut edges = Vec::new();
+            // Oriented edge records for the general integrator.
+            let mut rings: Vec<Vec<(u32, u32, u32, bool)>> = vec![];
+            let mut analytic = true;
             for b in bounds {
                 let bound = self.call(b.id()?)?;
                 if !matches!(bound.name, "FACE_BOUND" | "FACE_OUTER_BOUND") {
@@ -132,6 +144,7 @@ impl Document<'_> {
                     return None;
                 }
                 *budget = budget.checked_sub(ids.len())?;
+                rings.push(vec![]);
                 let mut first = None;
                 let mut last = None;
                 for j in 0..ids.len() {
@@ -162,24 +175,128 @@ impl Document<'_> {
                     }
                     first.get_or_insert(a);
                     last = Some(b);
-                    let edge = self.edge(curve.id()?, a, b, positive == sense.flag()?)?;
-                    if let Some(builder) = mesh.as_deref_mut() {
-                        builder.edge(e, [a, b], &edge, j == 0)?;
+                    let along = positive == sense.flag()?;
+                    rings.last_mut()?.push((curve.id()?, a, b, along));
+                    if !analytic {
+                        continue;
                     }
-                    edges.push(edge);
+                    match self.edge(curve.id()?, a, b, along) {
+                        Some(edge) => {
+                            if let Some(builder) = mesh.as_deref_mut() {
+                                builder.edge(e, [a, b], &edge, j == 0)?;
+                            }
+                            edges.push(edge);
+                        }
+                        None if mesh.is_none() => analytic = false,
+                        None => return None,
+                    }
                 }
                 if last != first {
                     return None;
                 }
             }
-            let s = self.call(surface.id()?)?;
+            // Evaluate all face moments about the same nearby origin.
+            let (_, first_vertex, ..) = *rings.first()?.first()?;
+            let shift = *origin.get_or_insert(self.vertex(first_vertex)?);
+            let closed_form = if analytic && !tests::forced() {
+                self.closed_form(
+                    surface.id()?,
+                    same.flag()?,
+                    &mut edges,
+                    shift,
+                    mesh.as_deref_mut(),
+                )
+            } else {
+                None
+            };
+            let m = match closed_form {
+                Some(m) => m,
+                None if mesh.is_some() => return None,
+                None => self.general(surface.id()?, &rings, same.flag()?, shift, flux_budget)?,
+            };
+            total.add(m);
+        }
+        // A cavity shell may face either way; its magnitude is removed.
+        if cavity && total.volume < 0. {
+            total = Measure {
+                volume: -total.volume,
+                moment: total.moment * -1.,
+                second: total.second * -1.,
+            };
+        }
+        if incidence.values().any(|count| *count != 3)
+            || !(total.volume.is_finite() && total.volume > 0. && total.moment.is_finite())
+        {
+            return None;
+        }
+        total.centered(origin?)
+    }
+
+    // Trims of one face for the general integrator.
+    fn general(
+        &self,
+        surface: u32,
+        rings: &[Vec<(u32, u32, u32, bool)>],
+        same: bool,
+        origin: Vec3,
+        budget: &mut usize,
+    ) -> Option<Measure> {
+        let surface = self.surface(surface, 0)?;
+        let mut loops = vec![];
+        let mut size = 0f64;
+        for ring in rings {
+            let mut trims = vec![];
+            for &(curve, a, b, along) in ring {
+                let (x, y) = (self.vertex(a)?, self.vertex(b)?);
+                size = size.max(x.norm()).max(y.norm());
+                let curve = self.curve(curve, x, y)?;
+                let t = match &curve {
+                    Curve::Line(..) => [0., 1.],
+                    _ => {
+                        let (ta, da) = curve.parameter(x)?;
+                        let (tb, db) = curve.parameter(y)?;
+                        if da.max(db) > VERTEX * (1. + size) {
+                            return None;
+                        }
+                        let period = if matches!(curve, Curve::Conic(..)) {
+                            TAU
+                        } else {
+                            1.
+                        };
+                        match (matches!(curve, Curve::Conic(..)), a == b, along) {
+                            (true, true, true) => [ta, ta + TAU],
+                            (true, true, false) => [ta, ta - TAU],
+                            (true, false, true) => [ta, ta + (tb - ta).rem_euclid(period)],
+                            (true, false, false) => [ta, ta - (ta - tb).rem_euclid(period)],
+                            (false, true, true) => [0., 1.],
+                            (false, true, false) => [1., 0.],
+                            (false, false, _) => [ta, tb],
+                        }
+                    }
+                };
+                trims.push(flux::Trim { curve, t });
+            }
+            loops.push(trims);
+        }
+        flux::face(&surface, &loops, same, origin, VERTEX * (1. + size), budget)
+    }
+
+    // The exact integrals below, or None when a trim or surface is outside them.
+    fn closed_form(
+        &self,
+        surface: u32,
+        same: bool,
+        edges: &mut [Edge],
+        shift: Vec3,
+        mesh: Option<&mut Builder>,
+    ) -> Option<Measure> {
+        {
+            let s = self.call(surface)?;
             let [Value::Text(_), placement, params @ ..] = s.args.as_slice() else {
                 return None;
             };
             let frame = self.frame(placement)?;
-            // Evaluate all face moments about the same nearby origin.
-            let shift = *origin.get_or_insert(edges.first()?.start);
-            for e in &mut edges {
+            for e in edges.iter_mut() {
                 e.start -= shift;
                 e.end -= shift;
                 if let Some(arc) = &mut e.arc {
@@ -188,19 +305,19 @@ impl Document<'_> {
             }
             let center = frame.position - shift;
             let axis = frame.rotation.rotate(Vec3::Z);
-            let sense = if same.flag()? { 1. } else { -1. };
+            let sense = if same { 1. } else { -1. };
             let m = match (s.name, params) {
-                ("PLANE", []) => plane(&edges, center, axis * sense)?,
-                ("CYLINDRICAL_SURFACE", [r]) => cylinder(&edges, center, axis, sense, r.number()?)?,
+                ("PLANE", []) => plane(edges, center, axis * sense)?,
+                ("CYLINDRICAL_SURFACE", [r]) => cylinder(edges, center, axis, sense, r.number()?)?,
                 ("CONICAL_SURFACE", [r, t]) => {
-                    revolution(&edges, center, axis, sense, r.number()?, t.number()?, false)?
+                    revolution(edges, center, axis, sense, r.number()?, t.number()?, false)?
                 }
                 ("TOROIDAL_SURFACE", [r, t]) => {
-                    revolution(&edges, center, axis, sense, r.number()?, t.number()?, true)?
+                    revolution(edges, center, axis, sense, r.number()?, t.number()?, true)?
                 }
                 _ => return None,
             };
-            if let Some(builder) = mesh.as_deref_mut() {
+            if let Some(builder) = mesh {
                 let torus = if s.name == "TOROIDAL_SURFACE" {
                     Some((params[0].number()?, params[1].number()?))
                 } else {
@@ -208,14 +325,8 @@ impl Document<'_> {
                 };
                 builder.face(s.name == "PLANE", frame.position, axis, sense, torus)?;
             }
-            total.add(m);
+            Some(m)
         }
-        if incidence.values().any(|count| *count != 3)
-            || !(total.volume.is_finite() && total.volume > 0. && total.moment.is_finite())
-        {
-            return None;
-        }
-        total.centered(origin?)
     }
 }
 
@@ -454,4 +565,20 @@ fn revolution(
         moment: (p * integral + n * first + (a.center * cap_a - b.center * cap_b) / 4.)
             * (sense * PI),
     })
+}
+
+/// Test switch that routes analytic faces through the general integrator.
+pub(super) mod tests {
+    #[cfg(test)]
+    thread_local! {
+        pub static GENERAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    #[cfg(test)]
+    pub fn forced() -> bool {
+        GENERAL.get()
+    }
+    #[cfg(not(test))]
+    pub fn forced() -> bool {
+        false
+    }
 }
