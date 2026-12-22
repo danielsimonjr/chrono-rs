@@ -3,7 +3,10 @@ use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     synchrono::{
-        decode_messages, encode_messages, Message, VehicleState, WheeledChannel, WheeledReceiver,
+        decode_messages, encode_messages,
+        lanes::{self, LaneHit, LaneMatch},
+        messages::{MapState, Payload, SpatState},
+        Message, VehicleState, WheeledChannel, WheeledReceiver,
     },
 };
 use std::cell::RefCell;
@@ -260,6 +263,155 @@ pub extern "C" fn syn_receiver_control(action: u32) -> bool {
         }
         true
     })
+}
+
+/// The MAP and SPAT of the first map, SPAT or environment message of the
+/// JSON envelope list in the input buffer.
+fn lane_messages() -> Option<(Option<MapState>, Option<SpatState>)> {
+    INPUT.with_borrow(|bytes| {
+        let list = crate::synchrono::envelopes_from_json(std::str::from_utf8(bytes).ok()?)?;
+        let (mut map, mut spat) = (None, None);
+        for envelope in list {
+            match envelope.payload {
+                Payload::Map(m) => map = map.or(Some(m)),
+                Payload::Spat(s) => spat = spat.or(Some(s)),
+                Payload::Environment(e) => {
+                    map = map.or(Some(e.map.state));
+                    spat = spat.or(Some(e.spat.state));
+                }
+                _ => {}
+            }
+        }
+        Some((map, spat))
+    })
+}
+
+/// DistanceToLine; NaN for coincident points.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn syn_distance_to_line(
+    px: f64,
+    py: f64,
+    pz: f64,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+) -> f64 {
+    let v = Vec3::new;
+    lanes::distance_to_line(v(px, py, pz), v(ax, ay, az), v(bx, by, bz)).unwrap_or(f64::NAN)
+}
+
+/// IsInsideBox (kind 0), Barycentric (kind 1, writes u, v, w) or IsInsideQuad
+/// (kind 2) on the points in the data buffer: position first, then the
+/// corners, then the width for IsInsideBox. Returns 1 or 0 for the tests, 3
+/// or 0 (degenerate) for Barycentric, and -1 for a bad call.
+#[no_mangle]
+pub extern "C" fn syn_lane_shape(kind: u32) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        let p = |k: usize| Vec3::new(data[3 * k], data[3 * k + 1], data[3 * k + 2]);
+        match (kind, data.len()) {
+            (0, 10) => i32::from(lanes::is_inside_box(p(0), p(1), p(2), data[9])),
+            (2, 15) => i32::from(lanes::is_inside_quad(p(0), p(1), p(2), p(3), p(4))),
+            (1, 12) => match lanes::barycentric(p(0), p(1), p(2), p(3)) {
+                Some(uvw) => {
+                    data.clear();
+                    data.extend(uvw);
+                    3
+                }
+                None => 0,
+            },
+            _ => -1,
+        }
+    })
+}
+
+/// UpdateLaneInfoFromMAP, or UpdateInsideBoxFromApproachMessage when
+/// `intersection` and `approach` are not negative, on the message in the
+/// input buffer. Writes intersection, approach, lane and distance and
+/// returns 4; returns 0 when no lane holds the point and -1 for a bad call.
+#[no_mangle]
+pub extern "C" fn syn_lane_find(
+    x: f64,
+    y: f64,
+    z: f64,
+    compiled_quirks: bool,
+    intersection: i32,
+    approach: i32,
+) -> i32 {
+    let Some((Some(map), _)) = lane_messages() else {
+        return -1;
+    };
+    let rule = if compiled_quirks {
+        LaneMatch::CompiledQuirks
+    } else {
+        LaneMatch::Documented
+    };
+    let p = Vec3::new(x, y, z);
+    let hit = if intersection < 0 || approach < 0 {
+        lanes::map_lane(&map, p, rule)
+    } else {
+        let Some(a) = map
+            .intersections
+            .get(intersection as usize)
+            .and_then(|i| i.get(approach as usize))
+        else {
+            return -1;
+        };
+        lanes::approach_lane(a, p, rule).map(|(lane, distance)| LaneHit {
+            intersection: intersection as usize,
+            approach: approach as usize,
+            lane,
+            distance,
+        })
+    };
+    let Some(h) = hit else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            h.intersection as f64,
+            h.approach as f64,
+            h.lane as f64,
+            h.distance,
+        ]);
+    });
+    4
+}
+
+/// GetProximityToPointCloud on the (range, intensity) pairs in the data
+/// buffer; NaN for an odd count.
+#[no_mangle]
+pub extern "C" fn syn_point_cloud_proximity(min_range: f64) -> f64 {
+    DATA.with_borrow(|data| {
+        let (pairs, []) = data.as_chunks::<2>() else {
+            return f64::NAN;
+        };
+        let returns: Vec<_> = pairs
+            .iter()
+            .map(|&[range, intensity]| crate::lidar::Return {
+                range,
+                intensity,
+                ..Default::default()
+            })
+            .collect();
+        lanes::proximity_to_point_cloud(&returns, min_range)
+    })
+}
+
+/// GetLaneColorFromMessage on the message in the input buffer: the color,
+/// -2 when no lane matches (C++ returns RED) and -1 for a bad call.
+#[no_mangle]
+pub extern "C" fn syn_lane_color(intersection: i32, approach: i32, lane: i32) -> i32 {
+    match lane_messages() {
+        Some((_, Some(spat))) => {
+            lanes::lane_color(&spat, intersection, approach, lane).map_or(-2, i32::from)
+        }
+        _ => -1,
+    }
 }
 
 /// The packet in the input buffer becomes its JSON text (see

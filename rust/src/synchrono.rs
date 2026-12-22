@@ -4,6 +4,7 @@
 //! through the in-process receiver or a caller-provided transport.
 
 mod fb;
+pub mod lanes;
 pub mod manager;
 pub mod messages;
 mod messages_json;

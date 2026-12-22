@@ -92,6 +92,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono message row");
             continue;
         }
+        if (name === "synchrono-controller") {
+            // A label, then numbers; NaN is the C++ result for a degenerate line or triangle.
+            const [label, ...numbers] = fields;
+            assert.ok(/^(line|box|bary|quad|approach|map|spat)$/.test(label) &&
+                numbers.every(x => /^-?nan$/.test(x) || (x.trim() && Number.isFinite(Number(x)))),
+                "Invalid SynChrono controller row");
+            continue;
+        }
         if (name === "parser-mbs-yaml") {
             const [file, path, ...value] = fields;
             assert.ok(/^(data\/yaml|rust\/tests)\/[A-Za-z0-9_\/.-]+\.yaml$/.test(file) &&
@@ -496,6 +504,7 @@ for (const path of [
     "src/chrono_synchrono/flatbuffer/message/SynSimulationMessage.h",
     "src/chrono_synchrono/flatbuffer/message/SynMessageFactory.h",
     "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
+    "src/chrono_synchrono/controller/SynControllerFunctions.h",
     "src/chrono_ros/handlers/ChROSClockHandler.h",
     "src/chrono_ros/handlers/ChROSBodyHandler.h",
     "src/chrono_ros/handlers/ChROSTFHandler.h",

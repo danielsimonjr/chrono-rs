@@ -15782,6 +15782,69 @@ export async function createWheeledReceiver(source, { rank, ranks } = {}) {
     };
 }
 
+// SynControllerFunctions: lane geometry for SynChrono traffic-light controllers.
+// Points are [x, y, z] in metres. A message is a MAP, SPAT or environment
+// message in the JSON form of createSynMessages. findLane tests half the lane
+// width, as ApproachLane documents; { compiledQuirks: true } tests the full
+// width, as IsInsideBox compiles. Pass { intersection, approach } to search
+// one approach (UpdateInsideBoxFromApproachMessage). Degenerate shapes and
+// unmatched lanes give null (C++: NaN, and RED for laneColor). proximity is
+// GetProximityToPointCloud over [range, intensity] pairs.
+export async function createSynLanes(source) {
+    const wasm = await instantiate(source);
+    const point = p => {
+        check(Array.isArray(p) && p.length === 3 && p.every(Number.isFinite));
+        return p;
+    };
+    function run(kind, points, extra = []) {
+        writeVectors(wasm, wasm.mesh_values, ...points.map(point), extra);
+        const result = wasm.syn_lane_shape(kind);
+        check(result >= 0);
+        return result;
+    }
+    function message(value) {
+        check(value && typeof value === "object");
+        const bytes = new TextEncoder().encode(JSON.stringify([value]));
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    }
+    return {
+        distanceToLine(p, a, b) {
+            const d = wasm.syn_distance_to_line(...point(p), ...point(a), ...point(b));
+            return Number.isNaN(d) ? null : d;
+        },
+        insideBox: (p, front, back, width) => run(0, [p, front, back], [width]) === 1,
+        barycentric: (p, a, b, c) => (run(1, [p, a, b, c]) === 3 ? Array.from(geometryResult(wasm, 3)) : null),
+        insideQuad: (p, sp1, sp2, cp3, cp4) => run(2, [p, sp1, sp2, cp3, cp4]) === 1,
+        findLane(value, p, { compiledQuirks = false, intersection = -1, approach = -1 } = {}) {
+            check(Number.isInteger(intersection) && Number.isInteger(approach));
+            message(value);
+            const n = wasm.syn_lane_find(...point(p), Boolean(compiledQuirks), intersection, approach);
+            check(n >= 0);
+            if (!n) return null;
+            const [i, a, lane, distance] = geometryResult(wasm, 4);
+            return { intersection: i, approach: a, lane, distance };
+        },
+        /** GetProximityToPointCloud over [[range, intensity], ...] returns. */
+        proximity(returns, minRange) {
+            check(Array.isArray(returns) && Number.isFinite(minRange));
+            writeVectors(wasm, wasm.mesh_values, ...returns.map(r => {
+                check(Array.isArray(r) && r.length === 2);
+                return r;
+            }));
+            return wasm.syn_point_cloud_proximity(minRange);
+        },
+        laneColor(value, intersection, approach, lane) {
+            check([intersection, approach, lane].every(Number.isInteger));
+            message(value);
+            const color = wasm.syn_lane_color(intersection, approach, lane);
+            check(color !== -1);
+            return color === -2 ? null : color;
+        },
+    };
+}
+
 // Every SynChrono message class as plain objects, in the JSON form of
 // rust/src/synchrono/messages_json.rs. encode() writes the size-prefixed packet
 // that SynFlatBuffersManager writes. decode() reads one, as ProcessBuffer does.

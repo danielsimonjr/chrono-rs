@@ -563,6 +563,7 @@ static-analysis.csv	static-analysis		static-analysis.csv
 static-relaxing.csv	slider-assembly	--relaxing	static-relaxing.csv
 step-control-policy.csv	step-control	--policy	step-control-policy.csv
 step-control.csv	step-control		step-control.csv
+synchrono-controller.csv	synchrono-controller		synchrono-controller.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-mpi.csv	synchrono-mpi	?	-
 synchrono-wheeled.csv	synchrono-wheeled		cpp.csv
 system-assembly.csv	slider-assembly	--system-assembly	system-assembly.csv
