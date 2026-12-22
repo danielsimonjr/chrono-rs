@@ -9,7 +9,7 @@ use crate::{
         environment::EnvironmentAgent,
         gps::{GpsCoord, GpsTools},
         lanes::{self, LaneHit, LaneMatch},
-        manager::{Agent, Zombie},
+        manager::{Agent, Zombie, ZombieBudget},
         messages::{AgentKey, ApproachLane, MapState, Payload, SpatState},
         multipath::MultiPathSteering,
         Message, VehicleState, WheeledChannel, WheeledReceiver,
@@ -395,8 +395,9 @@ fn input_packet() -> Option<Vec<crate::synchrono::messages::Envelope>> {
 
 /// Clears the zombies, then creates one for each description in the packet
 /// of the input buffer, as SynChronoManager::Initialize does: a message
-/// that the factory refuses and a source that already has a zombie are
-/// skipped. Returns the zombie count, or -1 for a bad packet.
+/// that the factory refuses, one that would pass the budget of the set
+/// ([ZombieBudget]) and a source that already has a zombie are skipped.
+/// Returns the zombie count, or -1 for a bad packet.
 #[no_mangle]
 pub extern "C" fn syn_zombies_create() -> i32 {
     let Some(list) = input_packet() else {
@@ -404,9 +405,13 @@ pub extern "C" fn syn_zombies_create() -> i32 {
     };
     ZOMBIES.with_borrow_mut(|zombies| {
         zombies.clear();
+        let mut used = ZombieBudget::default();
+        let mut keys = std::collections::BTreeSet::new();
         for message in &list {
-            if zombies.iter().all(|z| z.key != message.source) {
-                if let Ok(zombie) = Zombie::create(message) {
+            let key = (message.source.node, message.source.agent);
+            if !keys.contains(&key) {
+                if let Ok(zombie) = Zombie::create_within(message, &mut used) {
+                    keys.insert(key);
                     zombies.push(zombie);
                 }
             }

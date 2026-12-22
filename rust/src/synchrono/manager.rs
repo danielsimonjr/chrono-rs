@@ -13,7 +13,7 @@
 //! therefore delivers them to `process_message` (`initialize` does not call it).
 //! A message from an unknown source is skipped and counted.
 use super::messages::{decode_buffer, encode_buffer, AgentKey, Envelope, MessageError, Payload};
-pub use super::zombie::{Zombie, ZombieKind};
+pub use super::zombie::{Zombie, ZombieBudget, ZombieKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManagerError {
@@ -27,7 +27,8 @@ pub enum ManagerError {
     Exchange(String),
     /// SynAgentFactory::CreateAgent does not support the message.
     Unsupported,
-    /// A description with a negative or too large count.
+    /// A description with a negative or too large count, or one whose zombie
+    /// would pass the budget of the zombie set ([ZombieBudget]).
     InvalidDescription,
 }
 
@@ -213,12 +214,14 @@ impl<C: Communicator> SynChronoManager<C> {
         }
         let incoming = self.exchange(&descriptions)?;
         self.receive(incoming);
-        // CreateAgentsFromDescriptions: a message that the factory refuses is skipped.
+        // CreateAgentsFromDescriptions: a message that the factory refuses is
+        // skipped, and so is a zombie that would pass the budget of the set.
         let work: Vec<(AgentKey, Vec<Envelope>)> = self.inbox.clone();
+        let mut used = ZombieBudget::of(&self.zombies);
         for (to, messages) in work {
             for message in messages {
                 if self.zombie(message.source).is_none() {
-                    match Zombie::create(&message) {
+                    match Zombie::create_within(&message, &mut used) {
                         Ok(zombie) => self.insert_zombie(zombie),
                         Err(_) => continue,
                     }

@@ -27,6 +27,11 @@
 //!   changes nothing; the C++ code writes past the end of its body lists.
 //! - A negative count in a description is refused; the C++ code throws from
 //!   `std::vector::resize`.
+//! - A description is refused when its zombie would pass the budget of a
+//!   set of zombies ([MAX_ZOMBIE_BODIES] bodies, [MAX_ZOMBIE_MESH_BYTES]
+//!   bytes of mesh names): the counts are 32-bit numbers from a peer, so a
+//!   packet of a few hundred bytes could ask for millions of bodies. The C++
+//!   code allocates what the counts ask.
 use super::manager::ManagerError;
 use super::messages::{AgentKey, Envelope, Payload, Pose};
 use crate::math::{Frame, Quat, Vec3};
@@ -58,6 +63,102 @@ pub const CHASSIS_COM_OFFSET: Vec3 = Vec3::new(0., 0., -0.2);
 
 /// The most bodies of one zombie list.
 pub const MAX_ZOMBIE_PARTS: usize = 1 << 16;
+
+/// The most bodies of a set of zombies; an SCM or environment zombie counts
+/// as one. Far above the Chrono vehicle models (an M113 has 2 x 63 track
+/// shoes).
+pub const MAX_ZOMBIE_BODIES: usize = 1 << 14;
+
+/// The most bytes of mesh file names and names of a set of zombies.
+pub const MAX_ZOMBIE_MESH_BYTES: usize = 1 << 22;
+
+/// What a set of zombies holds: bodies (at least one per zombie) and bytes
+/// of mesh file names and names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ZombieBudget {
+    pub bodies: usize,
+    pub mesh_bytes: usize,
+}
+
+impl ZombieBudget {
+    /// What `zombies` hold.
+    pub fn of(zombies: &[Zombie]) -> Self {
+        let mut used = Self::default();
+        for z in zombies {
+            used.bodies += z.bodies.len().max(1);
+            for m in z.bodies.iter().flat_map(|b| &b.meshes) {
+                used.mesh_bytes += m.file.len() + m.name.len();
+            }
+        }
+        used
+    }
+
+    /// The sum, or `None` when it passes a limit.
+    fn add(self, bodies: usize, mesh_bytes: usize) -> Option<Self> {
+        let sum = Self {
+            bodies: self.bodies.checked_add(bodies)?,
+            mesh_bytes: self.mesh_bytes.checked_add(mesh_bytes)?,
+        };
+        (sum.bodies <= MAX_ZOMBIE_BODIES && sum.mesh_bytes <= MAX_ZOMBIE_MESH_BYTES).then_some(sum)
+    }
+}
+
+/// An upper bound of the mesh bytes of one mesh: the file and its stem.
+fn mesh_bytes(file: &str) -> usize {
+    2 * file.len()
+}
+
+/// The bodies and an upper bound of the mesh bytes that the description
+/// asks for, before anything is allocated.
+fn need(payload: &Payload) -> Result<(usize, usize), ManagerError> {
+    let bad = ManagerError::InvalidDescription;
+    // n bodies with `bytes` mesh bytes each, added to (bodies, total).
+    let list = |(bodies, total): (usize, usize), n: i32, bytes: usize| {
+        let n = count(n)?;
+        Ok::<_, ManagerError>((
+            bodies + n,
+            total
+                .checked_add(n.checked_mul(bytes).ok_or(bad.clone())?)
+                .ok_or(bad.clone())?,
+        ))
+    };
+    match payload {
+        Payload::WheeledDescription(d) => list(
+            (1, mesh_bytes(&d.chassis_vis_file)),
+            d.num_wheels,
+            mesh_bytes(&d.wheel_vis_file) + mesh_bytes(&d.tire_vis_file),
+        ),
+        Payload::TrackedDescription(d) => {
+            let pair = |l: &str, r: &str| mesh_bytes(l).max(mesh_bytes(r));
+            let n = list(
+                (1, mesh_bytes(&d.chassis_vis_file)),
+                d.num_track_shoes,
+                mesh_bytes(&d.track_shoe_vis_file),
+            )?;
+            let n = list(
+                n,
+                d.num_sprockets,
+                pair(&d.left_sprocket_vis_file, &d.right_sprocket_vis_file),
+            )?;
+            let n = list(
+                n,
+                d.num_idlers,
+                pair(&d.left_idler_vis_file, &d.right_idler_vis_file),
+            )?;
+            list(
+                n,
+                d.num_road_wheels,
+                pair(&d.left_road_wheel_vis_file, &d.right_road_wheel_vis_file),
+            )
+        }
+        Payload::CopterDescription(d) => list(
+            (1, mesh_bytes(&d.chassis_vis_file)),
+            d.num_props,
+            mesh_bytes(&d.propeller_vis_file),
+        ),
+        _ => Ok((1, 0)),
+    }
+}
 
 /// A visual mesh: the file as the description names it (relative to the
 /// vehicle data directory for vehicles, to the Chrono data directory for
@@ -187,8 +288,33 @@ pub struct Zombie {
 }
 
 impl Zombie {
-    /// SynAgentFactory::CreateAgent, SetKey and InitializeZombie.
+    /// SynAgentFactory::CreateAgent, SetKey and InitializeZombie: a zombie
+    /// alone, within the budget of a set of zombies.
     pub fn create(description: &Envelope) -> Result<Self, ManagerError> {
+        Self::create_within(description, &mut ZombieBudget::default())
+    }
+
+    /// [create](Self::create) as one more zombie of a set that holds `used`.
+    /// A description that would pass [MAX_ZOMBIE_BODIES] or
+    /// [MAX_ZOMBIE_MESH_BYTES] is refused before anything is allocated, and
+    /// `used` is unchanged; else `used` takes the new zombie.
+    pub fn create_within(
+        description: &Envelope,
+        used: &mut ZombieBudget,
+    ) -> Result<Self, ManagerError> {
+        let (bodies, bytes) = need(&description.payload)?;
+        let total = used
+            .add(bodies, bytes)
+            .ok_or(ManagerError::InvalidDescription)?;
+        let zombie = Self::build(description)?;
+        // The exact sum: stems can be shorter than their files.
+        *used = ZombieBudget::of(std::slice::from_ref(&zombie))
+            .add(used.bodies, used.mesh_bytes)
+            .unwrap_or(total);
+        Ok(zombie)
+    }
+
+    fn build(description: &Envelope) -> Result<Self, ManagerError> {
         use ZombiePart::*;
         let chassis =
             |file: &str, offset| ZombieBody::new(Chassis, 0, vec![ZombieMesh::new(file)], offset);
@@ -399,5 +525,49 @@ mod tests {
         );
         assert_eq!(ZombieMesh::new("dir/a.tar.gz").name, "a.tar");
         assert_eq!(ZombieMesh::new("").name, "");
+    }
+
+    #[test]
+    fn a_small_description_cannot_make_a_huge_zombie() {
+        // 1852 bytes on the wire: 262145 bodies with 200-byte mesh names
+        // took 167 MiB before the budget.
+        let name = "x".repeat(200);
+        let d = TrackedDescription {
+            track_shoe_vis_file: name.clone(),
+            left_road_wheel_vis_file: name.clone(),
+            right_road_wheel_vis_file: name,
+            num_track_shoes: 65536,
+            num_sprockets: 65536,
+            num_idlers: 65536,
+            num_road_wheels: 65536,
+            ..TrackedDescription::default()
+        };
+        let packet = super::super::messages::encode_buffer(&[envelope(
+            Payload::TrackedDescription(d.clone()),
+        )])
+        .unwrap();
+        assert!(packet.len() < 2000);
+        assert_eq!(
+            Zombie::create(&envelope(Payload::TrackedDescription(d))),
+            Err(ManagerError::InvalidDescription)
+        );
+        // A set: each zombie counts, the one that passes the budget is refused
+        // and the budget is unchanged.
+        let wheels = |n| {
+            envelope(Payload::WheeledDescription(WheeledDescription {
+                wheel_vis_file: "w.obj".into(),
+                num_wheels: n,
+                ..WheeledDescription::default()
+            }))
+        };
+        let mut used = ZombieBudget::default();
+        let a = Zombie::create_within(&wheels(MAX_ZOMBIE_BODIES as i32 - 10), &mut used).unwrap();
+        assert_eq!(used, ZombieBudget::of(std::slice::from_ref(&a)));
+        assert_eq!(used.bodies, MAX_ZOMBIE_BODIES - 9);
+        let before = used;
+        assert!(Zombie::create_within(&wheels(9), &mut used).is_err());
+        assert_eq!(used, before);
+        assert!(Zombie::create_within(&wheels(8), &mut used).is_ok());
+        assert_eq!(used.bodies, MAX_ZOMBIE_BODIES);
     }
 }
