@@ -8,5 +8,5 @@ pub mod fsi;
 mod syntax;
 pub mod utils;
 pub mod vehicle;
-pub use build::{sample_function, BuildError, FALLBACKS, BuiltController, BuiltMotor, Model, Part};
+pub use build::{sample_function, BuildError, BuiltController, BuiltMotor, Model, Part, FALLBACKS};
 pub use syntax::YamlError;
