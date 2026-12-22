@@ -547,7 +547,6 @@ impl HenckyPlasticity {
                 }
             }
         }
-        let _ = (sqrj2, dgamma);
         Ok(Some(Returned {
             stress: dev.map(|d| d + p),
             log_strain: dev.map(|d| d / (2.0 * g) + p / (3.0 * k)),
