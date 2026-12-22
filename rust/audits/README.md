@@ -360,6 +360,7 @@ test evidence can still have an implementation.
 | [ChUtilsGeometry.h](ChUtilsGeometry.h.tsv) | 10 | 5 | 6 | 6 |
 | [ChUtilsSamplers.h](ChUtilsSamplers.h.tsv) | 45 | 19 | 25 | 18 |
 | [ChValidation.h](ChValidation.h.tsv) | 33 | 2 | 12 | 2 |
+| [ChApiCASCADE.h](ChApiCASCADE.h.tsv) | 1 | 1 | 1 | 1 |
 | [ChBodyEasyCascade.h](ChBodyEasyCascade.h.tsv) | 8 | 5 | 5 | 5 |
 | [ChCascadeDoc.h](ChCascadeDoc.h.tsv) | 12 | 4 | 5 | 4 |
 | [ChCascadeIrrMeshTools.h](ChCascadeIrrMeshTools.h.tsv) | 2 | 1 | 1 | 1 |
@@ -377,6 +378,7 @@ test evidence can still have an implementation.
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 48 | 15 | 15 | 15 |
 | [ChIrrCamera.h](ChIrrCamera.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChIrrNodeShape.h](ChIrrNodeShape.h.tsv) | 5 | 3 | 3 | 3 |
+| [ChApiModal.h](ChApiModal.h.tsv) | 1 | 1 | 1 | 1 |
 | [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 48 | 9 | 12 | 9 |
 | [ChCmsDamping.h](ChCmsDamping.h.tsv) | 9 | 0 | 0 | 0 |
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 2 | 2 | 2 |
@@ -434,8 +436,10 @@ test evidence can still have an implementation.
 | [Sedan_TMeasyTire.h](Sedan_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [Sedan_TMsimpleTire.h](Sedan_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [Sedan_Wheel.h](Sedan_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
+| [ChApiMumps.h](ChApiMumps.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
+| [ChApiPardisoMKL.h](ChApiPardisoMKL.h.tsv) | 1 | 1 | 1 | 1 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
 | [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 11 | 11 | 11 |
 | [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 6 | 6 | 6 |
@@ -444,10 +448,13 @@ test evidence can still have an implementation.
 | [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 4 | 4 | 5 |
 | [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 6 | 6 |
 | [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 9 | 9 | 9 |
+| [ChApiPeridynamics.h](ChApiPeridynamics.h.tsv) | 1 | 1 | 1 | 1 |
+| [ChApiPostProcess.h](ChApiPostProcess.h.tsv) | 1 | 1 | 1 | 1 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 0 |
 | [ChPostProcessBase.h](ChPostProcessBase.h.tsv) | 7 | 6 | 7 | 7 |
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 3 | 11 | 3 |
+| [ChApiPrecice.h](ChApiPrecice.h.tsv) | 1 | 1 | 1 | 1 |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChROSQoS.h](ChROSQoS.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 7 | 29 | 17 |
@@ -698,7 +705,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 14942 | 4600 | 5429 | 4893 |
+| **All reviewed declarations** | 14950 | 4608 | 5437 | 4901 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
