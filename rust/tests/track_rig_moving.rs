@@ -141,3 +141,28 @@ fn three_steps_from_rest_match_the_real_rig() {
     let errors = replay(&mut still, &rows);
     assert!(errors[1][1] > 100. * TOLERANCE[1][1], "{errors:?}");
 }
+
+// The axle shaft turns the gear about the gear's -Y axis (ChShaftBodyRotation with direction
+// -Y in ChSprocket): an axle that spins forward turns the gear backward about +Y, and the
+// coupling holds the two speeds equal after a step. The C++ table cannot show the sign: the
+// throttle is zero during the delay, so the axle of the C++ rig is still at rest.
+#[test]
+fn the_axle_turns_the_gear_about_minus_y() {
+    let rows = rows();
+    let info = rows.iter().find(|r| r[0] == 2. && r[1] == 0.).unwrap();
+    let mut rig = build();
+    rig.train.shafts[0].speed = 2.;
+    rig.advance(2e-3, &command(info), &[]).unwrap();
+    let speed = rig.train.shafts[0].speed;
+    let gear = rig
+        .world
+        .body(rig.assembly.sprocket)
+        .unwrap()
+        .angular_velocity;
+    assert!(speed > 0.1, "{speed}");
+    assert!(
+        (gear.dot(-Vec3::Y) - speed).abs() <= 1e-6 * speed,
+        "{gear:?} {speed}"
+    );
+    assert!(gear.x.abs().max(gear.z.abs()) <= 1e-6 * speed, "{gear:?}");
+}
