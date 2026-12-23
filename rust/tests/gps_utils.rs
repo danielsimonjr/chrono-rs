@@ -1,6 +1,6 @@
 //! The six conversions of ChGPSUtils against gps-utils.sh (the compiled
 //! ChGPSUtils.cpp): Cartesian2GPS, GPS2Cartesian, Cartesian2ENU, ENU2Cartesian,
-//! ENU2GPS and GPS2ENU. Each output agrees within 1e-12 of max(1, |value|).
+//! ENU2GPS and GPS2ENU. Each output agrees within 1e-14 of max(1, |value|).
 //! Where a GPS longitude and the reference longitude lie more than 180 degrees
 //! apart, Rust takes the short way across the antimeridian and the compiled
 //! function subtracts the raw longitudes: those GPS2Cartesian and GPS2ENU rows
@@ -56,7 +56,7 @@ fn conversions_match_chgpsutils() {
         }
         for (g, w) in got.iter().zip(want) {
             let e = (g - w).abs() / w.abs().max(1.);
-            assert!(e <= 1e-12, "{line}: {got:?}");
+            assert!(e <= 1e-14, "{line}: {got:?}");
             largest = largest.max(e);
         }
     }
@@ -64,4 +64,47 @@ fn conversions_match_chgpsutils() {
     assert!(wrapped > 0);
     assert_eq!(wrapped, 10);
     println!("largest relative error {largest:e}, {wrapped} rows across the antimeridian");
+}
+
+/// With compiled_quirks every row replays directly: GPS2Cartesian and
+/// GPS2ENU take the raw longitude difference, as ChGPSUtils.cpp:38 does.
+#[test]
+fn compiled_quirks_replay_every_row() {
+    use chrono_rs::sensor::convert_gps;
+    let mut largest = 0f64;
+    for line in include_str!("gps-utils.csv").lines() {
+        let v: Vec<f64> = line.split(',').map(|s| s.parse().unwrap()).collect();
+        let got = convert_gps(
+            v[0] as u32,
+            Vec3::new(v[1], v[2], v[3]),
+            Vec3::new(v[4], v[5], v[6]),
+            true,
+        )
+        .unwrap();
+        for (g, w) in [got.x, got.y, got.z].iter().zip(&v[7..10]) {
+            let e = (g - w).abs() / w.abs().max(1.);
+            assert!(e <= 1e-14, "{line}: {got:?}");
+            largest = largest.max(e);
+        }
+    }
+    println!("compiled quirks: largest relative error {largest:e}");
+}
+
+/// Cartesian2GPS adds or subtracts one turn only (ChGPSUtils.cpp:25-29):
+/// near the pole a long east offset leaves a longitude above 180 degrees
+/// under compiled_quirks, and a wrapped one by default.
+#[test]
+fn cartesian_to_gps_wraps_once_under_compiled_quirks() {
+    use chrono_rs::sensor::convert_gps;
+    let (p, r) = (Vec3::new(5.7e5, 0., 0.), Vec3::new(12.5, 89.5, 0.));
+    let lat = 89.5f64;
+    let raw = 12.5 + (5.7e5 / (EARTH_RADIUS * lat.to_radians().cos())).to_degrees();
+    assert!(raw > 540. && raw < 720.);
+    let compiled = convert_gps(0, p, r, true).unwrap();
+    assert!((compiled.x - (raw - 360.)).abs() < 1e-9);
+    let short = convert_gps(0, p, r, false).unwrap();
+    assert!((-180. ..=180.).contains(&short.x));
+    assert!((short.x - (raw - 720.)).abs() < 1e-9);
+    assert_eq!(convert_gps(6, p, r, false), None);
+    assert_eq!(convert_gps(0, Vec3::new(f64::NAN, 0., 0.), r, false), None);
 }

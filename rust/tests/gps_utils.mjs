@@ -1,5 +1,5 @@
 // The six ChGPSUtils conversions through Wasm against gps-utils.csv
-// (src/tests/rust/gps-utils.sh), within 1e-12 of max(1, |value|); rows whose
+// (src/tests/rust/gps-utils.sh), within 1e-14 of max(1, |value|); rows whose
 // GPS longitude lies more than 180 degrees from the reference are compared
 // after shifting the Rust x by whole turns of longitude (see gps_utils.rs). The toGps and fromGps methods of
 // createSystem give the same Cartesian2GPS and GPS2Cartesian values.
@@ -33,7 +33,18 @@ for (const [k, px, py, pz, rx, ry, rz, ...want] of rows) {
     }
     compare.forEach((g, i) => { largest = Math.max(largest, Math.abs(g - want[i]) / Math.max(1, Math.abs(want[i]))); });
 }
-assert.ok(largest <= 1e-12, `largest error ${largest}`);
+assert.ok(largest <= 1e-14, `largest error ${largest}`);
+// With compiledQuirks every row replays directly (ChGPSUtils.cpp:38).
+const compiled = await gpsUtils(wasm, { compiledQuirks: true });
+let largestCompiled = 0;
+for (const [k, px, py, pz, rx, ry, rz, ...want] of rows)
+    compiled[names[k]]([px, py, pz], [rx, ry, rz]).forEach((g, i) => {
+        largestCompiled = Math.max(largestCompiled, Math.abs(g - want[i]) / Math.max(1, Math.abs(want[i])));
+    });
+assert.ok(largestCompiled <= 1e-14, `largest compiled error ${largestCompiled}`);
+// One wrap only under compiledQuirks (ChGPSUtils.cpp:25-29).
+assert.ok(compiled.cartesianToGps([5.7e5, 0, 0], [12.5, 89.5, 0])[0] > 180);
+assert.ok(Math.abs(gps.cartesianToGps([5.7e5, 0, 0], [12.5, 89.5, 0])[0]) <= 180);
 assert.equal(rows.length, 216);
 assert.equal(crossed, 10);
 assert.throws(() => gps.cartesianToGps([0, 0, NaN], [0, 0, 0]));

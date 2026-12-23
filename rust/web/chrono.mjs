@@ -10484,12 +10484,14 @@ export async function readSensorJson(source, text, { template = "", compiledQuir
 // are [longitude, latitude, altitude] in degrees and metres, Cartesian and
 // east-north-up points in metres; the reference is a GPS point that also
 // serves as the Cartesian origin, as in C++. gpsToCartesian takes the short
-// longitude difference across the antimeridian.
-export async function gpsUtils(source) {
+// longitude difference across the antimeridian; with { compiledQuirks: true }
+// it takes the raw difference and cartesianToGps wraps by one turn at most,
+// as the compiled C++ does.
+export async function gpsUtils(source, { compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     const convert = kind => (coords, reference) => {
         check([coords, reference].every(v => Array.isArray(v) && v.length === 3));
-        const n = wasm.gps_utils_convert(kind, ...coords, ...reference);
+        const n = wasm.gps_utils_convert(kind, ...coords, ...reference, compiledQuirks ? 1 : 0);
         check(n === 3);
         return Array.from(geometryResult(wasm, n));
     };

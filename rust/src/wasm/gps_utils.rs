@@ -6,9 +6,12 @@ use crate::sensor;
 
 /// `kind` 0 Cartesian2GPS, 1 GPS2Cartesian, 2 Cartesian2ENU, 3 ENU2Cartesian,
 /// 4 ENU2GPS, 5 GPS2ENU of (x, y, z) with the reference (rx, ry, rz): longitude
-/// and latitude in degrees, lengths in metres. Writes the result in the data
-/// buffer and returns 3, or 0 for another kind or a value that is not finite.
+/// and latitude in degrees, lengths in metres. `compiled_quirks` 1 selects the
+/// raw longitude difference and the single wrap of the C++
+/// ([sensor::convert_gps]). Writes the result in the data buffer and returns
+/// 3, or 0 for another kind, another flag or a value that is not finite.
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub extern "C" fn gps_utils_convert(
     kind: u32,
     x: f64,
@@ -17,22 +20,19 @@ pub extern "C" fn gps_utils_convert(
     rx: f64,
     ry: f64,
     rz: f64,
+    compiled_quirks: u32,
 ) -> usize {
-    let functions: [fn(Vec3, Vec3) -> Vec3; 6] = [
-        sensor::cartesian_to_gps,
-        sensor::gps_to_cartesian,
-        sensor::cartesian_to_enu,
-        sensor::enu_to_cartesian,
-        sensor::enu_to_gps,
-        sensor::gps_to_enu,
-    ];
-    let Some(f) = functions.get(kind as usize) else {
-        return 0;
-    };
-    if ![x, y, z, rx, ry, rz].iter().all(|v| v.is_finite()) {
+    if compiled_quirks > 1 {
         return 0;
     }
-    let out = f(Vec3::new(x, y, z), Vec3::new(rx, ry, rz));
+    let Some(out) = sensor::convert_gps(
+        kind,
+        Vec3::new(x, y, z),
+        Vec3::new(rx, ry, rz),
+        compiled_quirks == 1,
+    ) else {
+        return 0;
+    };
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.extend([out.x, out.y, out.z]);
