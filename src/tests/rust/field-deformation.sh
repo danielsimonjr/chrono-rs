@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/field-deformation.sh BUILD OUT (shared Chrono_core)
-# Headerless cpp.csv, 17 significant digits. One row per element, material
-# and state of ChFEModelDeformation with the default quadrature order:
-#   nodes (4 Tetrahedron4, 8 Hexahedron8), material, state,
+# Headerless cpp.csv, 17 significant digits. One row per element, material,
+# state and configuration of ChFEModelDeformation:
+#   nodes (4 Tetrahedron4, 8 Hexahedron8), material, state, quadrature order
+#   (0 for the default), K, R and M factors,
 #   reference X[3n], positions x[3n], velocities v[3n],
 #   ElementComputeInternalLoads Fi[3n],
-#   ElementComputeKRMmatrices H[3n x 3n row-major] with K = 1.3, R = 0.7, M = 2.1.
+#   ElementComputeKRMmatrices H[3n x 3n row-major].
+# Configurations: default order with (1.3, 0.7, 2.1) and (0, 0, 1); for the
+# materials without viscosity also (1, 0, 0) and order 3 with (1.3, 0.7, 2.1).
+# R = 0 is skipped for viscous materials: the model then passes no damping
+# tangent, which ChMaterial3DStressViscoNewton dereferences.
 # Materials: 1 StVenant (E 2e5, nu 0.3, density 7800 set after construction),
 # 2 Neo-Hookean (E 1e6, nu 0.45, density 1200), 3 parallel Neo-Hookean
-# (E 1e6, nu 0.45) + ViscoNewton (150, 40), density 1000.
+# (E 1e6, nu 0.45) + ViscoNewton (150, 40), density 1000, 4 Ogden
+# SetAsEquivalentNeoHookean (E 1e6, nu 0.3), density 1000.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -28,6 +34,7 @@ cat > "$out/deformation.cpp" <<'CPP'
 #include "chrono/fea/multiphysics/ChFieldElementHexahedron8.h"
 #include "chrono/fea/multiphysics/ChFieldElementTetrahedron4.h"
 #include "chrono/fea/multiphysics/ChMaterial3DStressNeoHookean.h"
+#include "chrono/fea/multiphysics/ChMaterial3DStressOgden.h"
 #include "chrono/fea/multiphysics/ChMaterial3DStressParallel.h"
 #include "chrono/fea/multiphysics/ChMaterial3DStressStVenant.h"
 #include "chrono/fea/multiphysics/ChMaterial3DStressViscoNewton.h"
@@ -49,6 +56,11 @@ std::shared_ptr<ChMaterial3DStress> Material(int kind) {
         auto m = chrono_types::make_shared<ChMaterial3DStressStVenant>(2.0e5, 0.3);
         m->SetDensity(7800);
         return m;
+    }
+    if (kind == 4) {
+        auto o = chrono_types::make_shared<ChMaterial3DStressOgden>();
+        o->SetAsEquivalentNeoHookean(1.0e6, 0.3);
+        return o;
     }
     auto neo = chrono_types::make_shared<ChMaterial3DStressNeoHookean>(1.0e6, 0.45);
     if (kind == 2) {
@@ -73,7 +85,12 @@ int main() {
     };
     for (const auto& X : references) {
         const int n = (int)X.size();
-        for (int kind = 1; kind <= 3; ++kind) {
+        for (int kind = 1; kind <= 4; ++kind) {
+          struct Config { int order; double k, r, m; };
+          std::vector<Config> configs{{0, 1.3, 0.7, 2.1}, {0, 0, 0, 1}};
+          if (kind != 3)
+              configs.insert(configs.end(), {{0, 1, 0, 0}, {3, 1.3, 0.7, 2.1}});
+          for (const auto& config : configs) {
             for (int state = 0; state < 2; ++state) {
                 auto field = chrono_types::make_shared<ChFieldDisplacement3D>();
                 auto model = chrono_types::make_shared<Probe>(field);
@@ -93,6 +110,8 @@ int main() {
                     e->SetNodes({nodes[0], nodes[1], nodes[2], nodes[3], nodes[4], nodes[5], nodes[6], nodes[7]});
                     element = e;
                 }
+                if (config.order)
+                    element->SetQuadratureOrder(config.order);
                 model->AddElement(element);
                 model->InitialDataSetup();
                 const ChMatrix33d R(QuatFromAngleAxis(state ? 2.4 : 0.3, ChVector3d(1, -2, 3).GetNormalized()));
@@ -109,8 +128,9 @@ int main() {
                 ChVectorDynamic<> Fi;
                 model->ElementComputeInternalLoads(element, data, Fi);
                 ChMatrixDynamic<> H(3 * n, 3 * n);
-                model->ElementComputeKRMmatrices(element, data, H, 1.3, 0.7, 2.1);
-                std::cout << n << ',' << kind << ',' << state;
+                model->ElementComputeKRMmatrices(element, data, H, config.k, config.r, config.m);
+                std::cout << n << ',' << kind << ',' << state << ',' << config.order << ',' << config.k << ','
+                          << config.r << ',' << config.m;
                 const std::vector<ChVector3d>* lists[] = {&X, &x, &v};
                 for (const auto* list : lists)
                     for (const auto& p : *list)
@@ -122,6 +142,7 @@ int main() {
                         std::cout << ',' << H(i, j);
                 std::cout << '\n';
             }
+          }
         }
     }
 }

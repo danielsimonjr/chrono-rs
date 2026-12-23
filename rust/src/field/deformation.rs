@@ -8,7 +8,7 @@
 //! the class), the damping tangent Bᵀ D B and the consistent mass
 //! ρ Nᵢ Nⱼ I, all integrated with the default quadrature of the element.
 
-use super::stress::{inverse, Error, StressMaterial};
+use super::stress::{inverse, mul, Error, StressMaterial};
 use crate::hexa::Matrix3;
 use crate::math::Vec3;
 use crate::quadrature::{tetrahedron_rule, GaussLegendre};
@@ -189,12 +189,6 @@ const HEX_SIGNS: [[f64; 3]; 8] = [
     [1., 1., 1.],
     [-1., 1., 1.],
 ];
-
-fn mul(a: &Matrix3, b: &Matrix3) -> Matrix3 {
-    std::array::from_fn(|i| {
-        std::array::from_fn(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j])
-    })
-}
 
 // Σᵢ xᵢ dNdeᵢᵀ: a 3 × 3 matrix from a nodal vector field.
 fn gradient(values: &[Vec3], dnde: &[[f64; 3]]) -> Matrix3 {

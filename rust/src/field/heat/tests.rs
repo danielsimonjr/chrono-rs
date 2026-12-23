@@ -179,3 +179,28 @@ fn invalid_input_is_rejected_without_change() {
     assert!(tetra_volume_source(&[Vec3::ZERO; 4], 1., 1).is_err());
     assert!(tetra_volume_source(&nodes, 1., 6).is_err());
 }
+
+#[test]
+fn accessors_round_trip() {
+    let mut e = super::super::stress::Elastic::new(2e5, 0.3, 1000.).unwrap();
+    assert_eq!(e.young_modulus(), 2e5);
+    e.set_rayleigh(0.5, 1e-3).unwrap();
+    assert_eq!(e.rayleigh(), (0.5, 1e-3));
+    let mut tm = ThermoelasticMaterial::new(
+        StressMaterial::StVenant(e),
+        ThermalMaterial::linear(2., 900., 2700.).unwrap(),
+    );
+    tm.set_expansion(1.2e-5).unwrap();
+    tm.set_rest_temperature(293.15).unwrap();
+    assert_eq!((tm.expansion(), tm.rest_temperature()), (1.2e-5, 293.15));
+    assert_eq!(
+        (tm.thermal.conductivity(0.), tm.thermal.specific_heat(0.)),
+        (2., 900.)
+    );
+    let c = Continuum::Thermal(tm.thermal.clone());
+    let copy = c.clone();
+    assert_eq!(copy.matrix(), c.matrix());
+    assert_eq!(copy.dt_multiplier(), 2700. * 900.);
+    let v = super::super::stress::Viscous::new(3., 4.).unwrap();
+    assert_eq!((v.volumetric, v.deviatoric), (3., 4.));
+}

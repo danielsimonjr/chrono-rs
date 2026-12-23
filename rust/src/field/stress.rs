@@ -45,7 +45,8 @@ pub enum Error {
 
 const IDENTITY: Matrix3 = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
 
-fn mul(a: &Matrix3, b: &Matrix3) -> Matrix3 {
+/// Product of two 3 × 3 matrices.
+pub(crate) fn mul(a: &Matrix3, b: &Matrix3) -> Matrix3 {
     std::array::from_fn(|i| {
         std::array::from_fn(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j])
     })
