@@ -296,6 +296,7 @@ fea-builder-ancf-3333.csv	fea-builder-ancf	--3333	fea-builder-ancf-3333.csv
 fea-builder-ancf.csv	fea-builder-ancf		fea-builder-ancf.csv
 fea-mesh-contact.csv	fea-mesh-contact		fea-mesh-contact.csv
 fea-mixed-face.csv	fea-mixed-face		fea-mixed-face.csv
+fea-mixed-gradient.csv	fea-mixed-gradient		fea-mixed-gradient.csv
 fea-mixed-loads.csv	fea-mixed-loads		fea-mixed-loads.csv
 fea-mixed-mate.csv	fea-mixed-step	--mate	fea-mixed-mate.csv
 fea-mixed-pressure.csv	fea-mixed-step	--pressure	fea-mixed-pressure.csv

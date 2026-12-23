@@ -6925,7 +6925,7 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   of fixed nodes ahead of it (on the 3833 shell with fixed nodes 0, 3 and 7, a midside node receives a corner share);
   each node receiving its own rows is the default, `compiledQuirks` gives the compiled shift.
 - `addBodySpring(node, body, { stiffness, damping, rest, stiff, application })` (`Mesh::add_node_body_spring`) adds a
-  `ChLoadNodeXYZBodySpring` between an xyz node and a body, and `addBodyBushing(node, body, { kind, position, rotation,
+  `ChLoadNodeXYZBodySpring` between an additive node (xyz, or with slopes) and a body, and `addBodyBushing(node, body, { kind, position, rotation,
   ... })` (`Mesh::add_node_body_bushing`) a spherical, mate or generic `ChLoadNodeXYZRotBodyBushing*` between an
   xyzrot node and a body, as loads of a `ChLoadContainer`: `Q` at the start of the step and, for a stiff load, the
   backward differences of `ChLoadCustomMultiple::ComputeJacobian` (increments of 1e-8) in the matrix of the step and
@@ -6972,6 +6972,13 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   0.24 s with 39 MiB, and a grid of 15 × 14 ANCF 3833 shells (779382 matrix and 2262096 factor entries), the largest
   of its kind, in 0.95 s with 55 MiB; 15 × 15 exceeds the matrix budget. The dense solver accepts at most 1536
   unknowns in WebAssembly and 4096 natively.
+- On a node with slopes the body rows follow all coordinates of the node, so the body receives the opposite force and
+  the torque (checked in closed form, `fea_mixed_gradient`). The compiled `ChLoadNodeXYZBody::ComputeQ` assumes three
+  node coordinates: it reads the body pose at offset 3 of the state, which is the slope (ChLoadsNodeXYZ.cpp:192-193,
+  in every update, ChLoad.cpp:39-45), and writes the body rows at the offsets 3 and 6 (ChLoadsNodeXYZ.cpp:220-224).
+  The fixture `fea-mixed-gradient` records it: the compiled body turns free of the spring torque (the port matches
+  that rotation to 5e-15), and with 300 N/m the compiled steps reach NaN within 9 steps. That compiled result is not
+  ported: `compiled_quirks` is refused on a node with slopes.
 
 ### Node clouds of a mesh on rigid boxes
 

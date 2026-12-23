@@ -13243,12 +13243,13 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             check([element, face, points].every(i => Number.isInteger(i) && i >= 0) && Number.isFinite(pressure));
             return id(wasm.fea_step_face_pressure(element, face, pressure, points, stiff ? 1 : 0, compiledQuirks ? 1 : 0));
         },
-        // ChLoadNodeXYZBodySpring between an xyz node and a body (an xyzrot node with a mass); application in body
-        // axes, by default the node position. Returns the load id.
-        addBodySpring(node, body, { stiffness, damping = 0, rest = 0, stiff = false, application }) {
+        // ChLoadNodeXYZBodySpring between an additive node (xyz, or with slopes) and a body (an xyzrot node with a
+        // mass); application in body axes, by default the node position. `compiledQuirks` asks for the compiled
+        // result, which is refused on a node with slopes. Returns the load id.
+        addBodySpring(node, body, { stiffness, damping = 0, rest = 0, stiff = false, compiledQuirks = false, application }) {
             check(Number.isInteger(node) && node >= 0 && Number.isInteger(body) && body >= 0);
             write(application === undefined ? [] : triple(application));
-            return id(wasm.fea_step_body_spring(node, body, stiffness, damping, rest, stiff ? 1 : 0));
+            return id(wasm.fea_step_body_spring(node, body, stiffness, damping, rest, (stiff ? 1 : 0) | (compiledQuirks ? 2 : 0)));
         },
         // ChLoadNodeXYZRotBodyBushing* between an xyzrot node and a body at the world frame { position, rotation }:
         // { kind: "spherical", stiffness, damping }, { kind: "mate", ..., rotationalStiffness, rotationalDamping }

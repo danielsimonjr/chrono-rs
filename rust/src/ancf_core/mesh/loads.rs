@@ -1,5 +1,6 @@
 //! Node-to-body loads of a mixed mesh, as `ChLoadCustomMultiple` loads in a `ChLoadContainer`: the spring of
-//! `ChLoadNodeXYZBodySpring` between an xyz node and a body, and the bushings of `ChLoadNodeXYZRotBody*` between a
+//! `ChLoadNodeXYZBodySpring` between an additive node (`ChNodeFEAxyz`, or a node with slopes such as
+//! `ChNodeFEAxyzD`) and a body, and the bushings of `ChLoadNodeXYZRotBody*` between a
 //! rotation node and a body ([`crate::fea::node_load::NodeBushing`]). Each step evaluates the generalized force `Q`
 //! at its start (`ChLoadBase::Update`) and, for a stiff load, the Jacobians `K = -dQ/dx` and `R = -dQ/dv` by the
 //! backward differences of `ChLoadCustomMultiple::ComputeJacobian` with increments of 1e-8 (positions by the state
@@ -73,8 +74,12 @@ impl Pose {
         node_state(self.p, self.q, self.v, self.w)
     }
 
-    /// `LoadableStateIncrement` and the velocity increment of coordinate `i` by `delta`.
-    fn incremented(mut self, i: usize, delta: f64, velocity: bool) -> Self {
+    /// `LoadableStateIncrement` and the velocity increment of coordinate `i` by `delta`. The slope coordinates of an
+    /// additive node (`i >= 3` without a rotation) do not enter the pose and leave it unchanged.
+    fn incremented(mut self, i: usize, delta: f64, velocity: bool, rotates: bool) -> Self {
+        if i >= 3 && !rotates {
+            return self;
+        }
         let mut d = [0.; 3];
         d[i % 3] = delta;
         let d = Vec3::new(d[0], d[1], d[2]);
@@ -104,6 +109,13 @@ pub(crate) fn chrono_normalized(v: Vec3) -> Vec3 {
 }
 
 impl BodyLoad {
+    /// `ChLoadNodeXYZBodySpring` on the additive node `node` (3 coordinates, or 6, 9 or 12 with its slopes) and the
+    /// body `body`. The force acts on the position rows of the node, and its opposite and torque on the rows of the
+    /// body, which follow all coordinates of the node. The compiled `ChLoadNodeXYZBody::ComputeQ` assumes three node
+    /// coordinates: it reads the body pose at offset 3 of the state (ChLoadsNodeXYZ.cpp:192-193, also in the update
+    /// of every step, ChLoad.cpp:39-45), which for a node with slopes is the slope, the body position and the first
+    /// quaternion entry, and writes the body rows at the offsets 3 and 6 (ChLoadsNodeXYZ.cpp:220-224). That result
+    /// is not ported: `compiled_quirks` is refused on a node with slopes and changes nothing on an xyz node.
     pub(super) fn spring(
         nodes: &[MeshNode],
         node: usize,
@@ -111,6 +123,7 @@ impl BodyLoad {
         application: Option<[f64; 3]>,
         [stiffness, damping, rest]: [f64; 3],
         stiff: bool,
+        compiled_quirks: bool,
     ) -> Result<Self, Error> {
         let (a, b) = (
             nodes.get(node).ok_or(Error::InvalidInput)?,
@@ -118,7 +131,9 @@ impl BodyLoad {
         );
         let finite = [stiffness, damping, rest].iter().all(|x| x.is_finite())
             && application.is_none_or(|p| p.iter().all(|x| x.is_finite()));
-        if a.rotates || a.v.len() != 3 || !b.rotates || (a.fixed && b.fixed) || !finite {
+        let additive = !a.rotates && a.v.len() >= 3 && a.v.len() % 3 == 0 && a.x.len() == a.v.len();
+        let refused_quirk = compiled_quirks && a.v.len() > 3;
+        if !additive || !b.rotates || (a.fixed && b.fixed) || !finite || refused_quirk {
             return Err(Error::InvalidInput);
         }
         let pb = Pose::of(b);
@@ -177,8 +192,9 @@ impl BodyLoad {
         })
     }
 
-    /// `Q` (node A, then the body: world force, then torque in the axes of each) and `GetForce`, `GetTorque`.
-    fn q(&self, a: Pose, b: Pose) -> Option<(Vec<f64>, (Vec3, Vec3))> {
+    /// `Q` (node A with its `na` coordinates, then the body: world force, then torque in the axes of each) and
+    /// `GetForce`, `GetTorque`.
+    fn q(&self, a: Pose, b: Pose, na: usize) -> Option<(Vec<f64>, (Vec3, Vec3))> {
         match &self.kind {
             Kind::Spring {
                 application,
@@ -199,10 +215,10 @@ impl BodyLoad {
                 let local = direction * (-stiffness * d - damping * d_dt);
                 let force = b.q.rotate(local);
                 let torque = rotate_back(b.q, (pw - b.p).cross(force));
-                let q = [force, -force, -torque]
-                    .iter()
-                    .flat_map(|v| [v.x, v.y, v.z])
-                    .collect();
+                let mut q = vec![0.; na + 6];
+                for (k, v) in [(0, force), (na, -force), (na + 3, -torque)] {
+                    q[k..k + 3].copy_from_slice(&[v.x, v.y, v.z]);
+                }
                 Some((q, (local, Vec3::ZERO)))
             }
             Kind::Bushing(bushing) => {
@@ -220,17 +236,18 @@ impl BodyLoad {
     /// the load is stiff, and the outputs.
     pub(super) fn evaluate(&self, nodes: &[MeshNode]) -> Result<Evaluation, Error> {
         let (a, b) = (Pose::of(&nodes[self.node]), Pose::of(&nodes[self.body]));
-        let (q0, output) = self.q(a, b).ok_or(Error::NumericalFailure)?;
-        let n = q0.len();
         let na = Self::dofs(nodes, self.node);
+        let rotates = nodes[self.node].rotates;
+        let (q0, output) = self.q(a, b, na).ok_or(Error::NumericalFailure)?;
+        let n = q0.len();
         let (k, r) = if self.stiff {
             backward_jacobians(&q0, n, true, |col, velocity| {
                 let (pa, pb) = if col < na {
-                    (a.incremented(col, DELTA, velocity), b)
+                    (a.incremented(col, DELTA, velocity, rotates), b)
                 } else {
-                    (a, b.incremented(col - na, DELTA, velocity))
+                    (a, b.incremented(col - na, DELTA, velocity, true))
                 };
-                self.q(pa, pb).map(|(q, _)| q)
+                self.q(pa, pb, na).map(|(q, _)| q)
             })
             .ok_or(Error::NumericalFailure)?
         } else {
