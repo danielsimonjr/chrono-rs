@@ -5002,7 +5002,7 @@ Rollers turn on revolutes to the chassis, after the idler wheel in the body orde
 out of the chain layout as in `ChTrackAssemblySinglePin::Assemble`.
 `src/tests/rust/track-rig-rollers.sh` puts two Marder rollers under the upper run of the M113
 assembly (`rust/tests/track-rig-rollers.json`); with 3 to 4 kN on the rollers the rig matches
-three steps in a row (1.4e-11 m/s after step 0, the rollers to 6e-14 m/s, 2.4e-6 m/s after
+three steps in a row (1.4e-11 m/s after step 0, the rollers to 6e-14 m/s, 1.1e-6 m/s after
 step 2). The Marder assemblies, whose chain starts with the last road wheel 7.8 cm inside a
 shoe, are not a reference: the compiled rig diverges within 30 steps.
 A distance idler (`ChDistanceIdler`) turns its carrier on a revolute to the chassis, and a
@@ -5013,16 +5013,16 @@ sets the actuator offset, so the compiled actuator keeps the default of 0.1 m an
 beyond the assembled distance; `RigDynamics` with `compiled_quirks` sets that offset, and
 `TensionerLink::set_offset` changes it. `src/tests/rust/track-rig-distance.sh` steps the
 M113_RS distance assembly; the rig matches three steps in a row (8.4e-11 m/s after step 0,
-6.0e-6 m/s after step 2, the actuator force of step 0 to 1.2e-10 of its 27.9 kN).
+1.1e-6 m/s after step 2, the actuator force of step 0 to 1.2e-10 of its 27.9 kN).
 A rotational damper suspension (`ChRotationalDamperSuspension`) adds, with its shock, a
 `ChLinkRSDA` damper about the arm axis (`ShockLink::Torsion`); its torsion spring has no
 damping. `src/tests/rust/track-rig-rotational.sh` replaces the five M113 suspensions by
 rotational ones (`rust/tests/track-rig-rotational.json`); the rig matches three steps in a row
-(3.4e-13 m/s after step 0, 1.1e-6 m/s after step 2). The damping torque comes from the speeds at
+(3.4e-13 m/s after step 0, 1.5e-8 m/s after step 2). The damping torque comes from the speeds at
 the start of each step, so the shocks act from step 1 on.
 A suspension with "Lock Arm" holds its arm with a `ChLinkLockLock` in the frame of the revolute
 (`src/tests/rust/track-rig-locked.sh`, the third M113 arm locked: 1.9e-12 m/s after step 0,
-2.9e-6 m/s after step 2).
+3.9e-8 m/s after step 2).
 `SinglePinAssembly::sprocket_inertia`, `idler_inertia`, `suspension_inertia`, the wheel, roller,
 shoe and brake variants and `inertia` give the `ChPart` inertia properties of each part from the
 bodies of the system (`PartInertia`: mass, transform, COM frame in the part frame and inertia about
