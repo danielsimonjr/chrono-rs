@@ -249,7 +249,12 @@ impl Elastic {
     }
 
     /// Constant St Venant–Kirchhoff tangent, the UpdateStressStrainMatrix of
-    /// ChMaterial3DStressStVenant.
+    /// ChMaterial3DStressStVenant, in Pa: λ + 2G and λ on the normal block, G
+    /// on the shear diagonal. `hexa::Material::stress_strain_matrix` holds
+    /// the same matrix in the operation order of
+    /// ChContinuumElastic::ComputeStressStrainMatrix (E (1 − ν) / (1 + ν) /
+    /// (1 − 2ν), …), and `tetra` applies it as λ tr ε + 2μ ε in the Voigt
+    /// order xx, yy, zz, xy, yz, xz; each rounds as its own class does.
     pub fn stress_strain_matrix(&self) -> Modulus {
         let (lambda, g) = (self.lame_first(), self.shear_modulus());
         let mut c = [[0.; 6]; 6];

@@ -431,7 +431,12 @@ pub fn tetra_face_load(
 /// ChLoaderHeatVolumetricSource on a ChFieldElementLoadableVolume of a
 /// ChFieldElementTetrahedron4 with the tetrahedron rule of the given order
 /// (1–5): Σ N q detJ w / 6. detJ is signed, as in the class, so a
-/// negatively oriented tetrahedron receives the opposite heat.
+/// negatively oriented tetrahedron receives the opposite heat. The source
+/// q (W/m³) is constant on the element. `diffusion::volume_sources` is a
+/// different operation: it integrates a nodally interpolated density over
+/// a whole linear or quadratic `MeshData` mesh (V (Σ q + qᵢ) / 20 on a
+/// linear tetrahedron),
+/// for `Field::solve`.
 pub fn tetra_volume_source(
     nodes: &[Vec3; 4],
     source: f64,
