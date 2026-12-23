@@ -735,3 +735,29 @@ fn the_reported_torque_uses_the_frame_of_the_force() {
         assert!(d.force.x > 0.);
     }
 }
+
+#[test]
+fn a_system_takes_as_many_bodies_as_the_smc_step() {
+    // The SMC history holds MAX_SMC_BODIES bodies; the system takes as many
+    // and steps them, and refuses one more with nothing added.
+    use chrono_rs::multicore_contact::smc::MAX_SMC_BODIES;
+    let mut sys = SystemSmc::new();
+    let body = |i: usize| {
+        RigidBody::new(
+            1.,
+            Vec3::new(0.1, 0.1, 0.1),
+            Vec3::ZERO,
+            Vec3::new(i as f64, 0., 0.),
+            Quat::IDENTITY,
+        )
+        .unwrap()
+    };
+    for i in 0..MAX_SMC_BODIES {
+        assert_eq!(sys.add_body(body(i), &[]), Some(i), "body {i}");
+    }
+    assert_eq!(sys.add_body(body(MAX_SMC_BODIES), &[]), None);
+    assert_eq!(sys.bodies().len(), MAX_SMC_BODIES);
+    assert!(sys.step(STEP).is_some());
+    let v = sys.bodies()[MAX_SMC_BODIES - 1].velocity();
+    assert!((v.z + 9.81 * STEP).abs() < 1e-12, "{v:?}");
+}

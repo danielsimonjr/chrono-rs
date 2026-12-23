@@ -337,7 +337,7 @@ impl SystemNsc {
 
     /// `AddBody` with the collision model of the body: each shape with its
     /// contact material (family 1, mask 0x7fff). Returns the body index, or
-    /// `None` with nothing added for more than 4096 bodies or a shape or
+    /// `None` with nothing added for more than [`MAX_BODIES`] bodies or a shape or
     /// material that the collision system or `ChContactMaterialNSC` rejects.
     pub fn add_body(
         &mut self,
@@ -937,7 +937,7 @@ impl SystemSmc {
 
     /// `AddBody` with the collision model of the body: each shape with its
     /// `ChContactMaterialSMC` (family 1, mask 0x7fff). Returns the body
-    /// index, or `None` with nothing added for more than 4096 bodies or a
+    /// index, or `None` with nothing added for more than [`MAX_BODIES`] bodies or a
     /// shape or material that the collision system or the material rejects.
     pub fn add_body(
         &mut self,

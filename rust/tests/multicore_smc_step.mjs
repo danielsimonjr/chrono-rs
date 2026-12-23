@@ -229,4 +229,12 @@ const mib = most.memory() / 2 ** 20;
 assert.ok(mib < 96, `${mib} MiB`);
 const over = await boxes(2049);
 assert.throws(() => over.step(STEP));
-console.log(`multicore SMC step: 150 steps, largest state error ${worst[0]}, force error ${worst[1]}; roll 80 steps, ${rollWorst}; ${reports} contact reports, largest error ${worstContact}; 8192 contacts in ${mib} MiB`);
+// The largest body count of a system (the bodies of the SMC history),
+// stepped within the memory bound; one more is refused.
+const crowd = Array.from({ length: 16384 }, (_, i) => ({ position: [i, 0, 0], collide: false }));
+const most16k = await createMulticoreSmcSystem(module, { bodies: crowd });
+most16k.step(STEP);
+const crowdMib = most16k.memory() / 2 ** 20;
+assert.ok(crowdMib < 96, `${crowdMib} MiB`);
+await assert.rejects(createMulticoreSmcSystem(module, { bodies: [...crowd, crowd[0]] }));
+console.log(`multicore SMC step: 150 steps, largest state error ${worst[0]}, force error ${worst[1]}; roll 80 steps, ${rollWorst}; ${reports} contact reports, largest error ${worstContact}; 8192 contacts in ${mib} MiB; 16384 bodies in ${crowdMib} MiB`);

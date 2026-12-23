@@ -127,7 +127,7 @@ for (const free of [false, true]) {
     assert.equal(s.addLink(links(0)[0]), 0);
     assert.equal(s.bilateralRows(.005).length, 3);
     assert.throws(() => s.bilateralRows(0), RangeError);
-    // A ring of 4096 bodies (the largest body count) and 4096 links.
+    // A ring of 4096 bodies and 4096 links (the largest link count).
     const bodies = Array.from({ length: 4096 }, (_, i) => ({ position: [i, 0, 10], collide: false }));
     const chainLinks = Array.from({ length: 4096 }, (_, i) => ({ type: "spherical", bodies: [i, (i + 1) % 4096], frames: [{ position: [i + .5, 0, 10] }, { position: [i + .5, 0, 10.001] }],
     }));

@@ -15,8 +15,10 @@ use super::{Contact, ContactBatch, Mode};
 use crate::collision::system::RigidContact;
 use crate::math::{Quat, Vec3};
 
-/// Largest number of bodies of one build.
-pub const MAX_BODIES: usize = 4096;
+/// Largest number of bodies of one build and of one system: the bodies
+/// of the SMC contact history ([`super::smc::MAX_SMC_BODIES`]), so that
+/// `SystemNsc` and `SystemSmc` take the same number.
+pub const MAX_BODIES: usize = super::smc::MAX_SMC_BODIES;
 /// Largest number of bilateral rows of one build.
 pub const MAX_BILATERALS: usize = 16_384;
 

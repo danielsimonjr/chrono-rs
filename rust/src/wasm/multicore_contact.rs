@@ -7,6 +7,9 @@ use std::cell::RefCell;
 
 /// Contacts of one Wasm solve or build, and entries of each input matrix.
 const WASM_CONTACTS: usize = 2048;
+/// Largest number of bodies of one build from raw rows (the systems take
+/// [`crate::multicore_contact::constraints::MAX_BODIES`]).
+const WASM_BODIES: usize = 4096;
 const WASM_ENTRIES: usize = 1 << 18;
 
 thread_local! {
@@ -98,12 +101,12 @@ pub extern "C" fn multicore_rigid_rigid(
     full_inertia: bool,
 ) -> i32 {
     use crate::collision::system::RigidContact;
-    use crate::multicore_contact::constraints::{Body, RigidRigid, MAX_BODIES};
+    use crate::multicore_contact::constraints::{Body, RigidRigid};
     let Some(layout) = mode(layout) else {
         return -1;
     };
     let (nc, nb) = (contacts as usize, bodies as usize);
-    if nc > WASM_CONTACTS || nb > MAX_BODIES {
+    if nc > WASM_CONTACTS || nb > WASM_BODIES {
         return -1;
     }
     DATA.with_borrow_mut(|data| {
@@ -115,7 +118,7 @@ pub extern "C" fn multicore_rigid_rigid(
         let (list, rest) = data.split_at(20 * nc);
         let (states, gamma) = rest.split_at(30 * nb);
         let index = |v: f64| {
-            ((0. ..MAX_BODIES as f64).contains(&v) && v.fract() == 0.).then_some(v as usize)
+            ((0. ..WASM_BODIES as f64).contains(&v) && v.fract() == 0.).then_some(v as usize)
         };
         let mut rigid = Vec::with_capacity(nc);
         let mut materials = Vec::with_capacity(nc);

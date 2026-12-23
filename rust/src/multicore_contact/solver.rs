@@ -29,7 +29,7 @@ use crate::utils_validation::{eigen_dot as dot, eigen_sum};
 pub const MAX_CONTACTS: usize = 65_536;
 /// Largest number of velocity unknowns: six per body and three per
 /// particle.
-pub const MAX_DOF: usize = 6 * 4096 + 3 * super::particles::MAX_PARTICLES;
+pub const MAX_DOF: usize = 6 * super::constraints::MAX_BODIES + 3 * super::particles::MAX_PARTICLES;
 /// Largest number of rows of a 3-DOF container.
 pub const MAX_NODE_ROWS: usize = 1 << 18;
 /// Largest number of stored entries of each input matrix.

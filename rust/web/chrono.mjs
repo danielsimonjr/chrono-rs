@@ -24023,7 +24023,7 @@ export async function createMulticoreSystem(source, {
     const { normal = 0, sliding = 100, spinning = 0 } = iterations;
     const kind = solvers.indexOf(settingsSolver ?? solver ?? "apgd");
     check(modes.includes(mode) && kind >= 0 && (solver === undefined || solvers.includes(solver)));
-    check(Array.isArray(bodies) && bodies.length <= 4096);
+    check(Array.isArray(bodies) && bodies.length <= 16384);
     const wasm = await instantiate(source);
     wasm.multicore_nsc_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), envelope, ...vector(bins), modes.indexOf(mode), normal, sliding, spinning,
@@ -24150,7 +24150,7 @@ export async function createMulticoreSmcSystem(source, {
     const displacements = ["none", "onestep", "multistep"];
     const shapes = { sphere: 0, ellipsoid: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, cone: 14 };
     check(models.includes(model) && adhesions.includes(adhesion) && displacements.includes(displacement));
-    check(Array.isArray(bodies) && bodies.length <= 4096);
+    check(Array.isArray(bodies) && bodies.length <= 16384);
     const wasm = await instantiate(source);
     wasm.multicore_smc_system_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), ...vector(bins), fullInertia ? 1 : 0, models.indexOf(model),
