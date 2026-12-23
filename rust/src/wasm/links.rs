@@ -22,26 +22,7 @@ thread_local! {
 }
 
 fn modulation(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<Modulation> {
-    Some(match index(kind)? {
-        0 => Modulation::Constant(a),
-        1 => Modulation::Ramp {
-            intercept: a,
-            slope: b,
-        },
-        2 => Modulation::Sine {
-            amplitude: a,
-            frequency_hz: b,
-            phase: c,
-            shift: d,
-        },
-        3 => Modulation::SineStep {
-            start: a,
-            end: b,
-            from: c,
-            to: d,
-        },
-        _ => return None,
-    })
+    Modulation::unpack(kind, [a, b, c, d])
 }
 
 fn motor_function(kind: f64, a: f64, b: f64, c: f64, d: f64) -> Option<MotorFunction> {
