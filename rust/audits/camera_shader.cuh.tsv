@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+GetPhysCameraPRD()	32	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+GetCameraPRD()	40	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CameraShader()	58	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer

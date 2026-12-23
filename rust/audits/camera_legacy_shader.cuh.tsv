@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+CalculateGIReflectionColor()	32	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CalculateContributionToPixel()	141	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CalculateAmbientLight()	254	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CalculateReflectedColor()	298	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CalculateRefractedColor()	414	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CameraLegacyShader()	478	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	rust/tests/optix_camera.rs — compiled for the host by optix-camera.sh and compared image by image with the CPU tracer

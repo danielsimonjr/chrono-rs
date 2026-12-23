@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+cuda_lidar_clip()	31	rust/src/lidar/cloud.rs	pointCloud clip	rust/tests/lidar_cloud.rs — intensity clip of ChFilterLidarIntensityClip

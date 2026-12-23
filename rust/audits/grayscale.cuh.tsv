@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+cuda_grayscale()	29	rust/src/image.rs grayscale	image grayscale	rust/tests/image.mjs — RGBA8 to R8

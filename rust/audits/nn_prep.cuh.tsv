@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+preprocess_RGBA8_to_FLOAT3()	28	rust/src/image/tensor.rs	image tensor	rust/tests/image.mjs — RGBA8 to normalized float tensors and back
+preprocess_RGBA8_to_FLOAT4()	34	rust/src/image/tensor.rs	image tensor	rust/tests/image.mjs — RGBA8 to normalized float tensors and back
+postprocess_FLOAT4_to_RGBA8()	40	rust/src/image/tensor.rs	image tensor	rust/tests/image.mjs — RGBA8 to normalized float tensors and back
+preprocess_RGBA8_to_FLOAT4_CHW()	48	rust/src/image/tensor.rs	image tensor	rust/tests/image.mjs — RGBA8 to normalized float tensors and back
+preprocess_normalize_float()	57	rust/src/image/tensor.rs	image tensor	rust/tests/image.mjs — RGBA8 to normalized float tensors and back
+postprocess_FLOAT4_to_RGBA8_CHW()	65	rust/src/image/tensor.rs	image tensor	rust/tests/image.mjs — RGBA8 to normalized float tensors and back
