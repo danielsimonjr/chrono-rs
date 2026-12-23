@@ -601,3 +601,32 @@ fn bodies_without_contact_or_collision_stay_out_of_the_measures() {
     let c = &sys.measures().collision;
     assert_eq!(c.rigid_max_bounding_point, Vec3::new(2., 2., 5.1));
 }
+
+#[test]
+fn a_body_added_after_a_step_has_no_applied_force() {
+    // The shaft columns follow the bodies: the load of the shaft must not
+    // become the force of a body added after the step.
+    let shaft = Shaft {
+        inertia: 0.5,
+        torque: 1.5,
+        ..Shaft::default()
+    };
+    let body = || {
+        let j = Vec3::new(1., 1., 1.);
+        RigidBody::new(1., j, Vec3::ZERO, Vec3::ZERO, Quat::IDENTITY).unwrap()
+    };
+    let mut sys = SystemSmc::new();
+    sys.add_body(body(), &[]).unwrap();
+    sys.add_shaft(shaft).unwrap();
+    sys.step(DT).unwrap();
+    sys.add_body(body(), &[]).unwrap();
+    assert!(sys.applied_forces()[2] < 0.);
+    assert_eq!(sys.applied_forces()[6..], [0.; 6]);
+    let mut sys = SystemNsc::new();
+    sys.add_body(body(), &[]).unwrap();
+    sys.add_shaft(shaft).unwrap();
+    sys.step(DT).unwrap();
+    sys.add_body(body(), &[]).unwrap();
+    assert!(sys.applied_forces()[2] < 0.);
+    assert_eq!(sys.applied_forces()[6..], [0.; 6]);
+}
