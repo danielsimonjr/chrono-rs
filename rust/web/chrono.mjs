@@ -8616,12 +8616,14 @@ function shaftApi(wasm, coupled) {
         compliantGearState(id) {
             return compliantGearFields(geometryResult(wasm, wasm.shaft_compliant_state(index(id, counts.links))));
         },
-        // ChShaftsElasticGear: tooth stiffness in N/m and damping in N·s/m along the primitive tangent, radius of
-        // A in m, signed ratio (default -1, outer mesh) and rest phase of A in rad.
-        addElasticGear(a, b, stiffness, damping, radiusA, ratio = -1, rest = 0) {
+        // ChShaftsElasticGear: tooth stiffness in N/m (zero for a pure damper) and damping in N·s/m along the
+        // primitive tangent, radius of A in m, signed ratio (default -1, outer mesh) and rest phase of A in rad.
+        // compiledQuirks steps and reports as the compiled class in a ChSystem: the damper at the start speeds as well,
+        // the speed of B plus 1e-8 rad/s in the reported loads, and the stored speed of a fixed shaft.
+        addElasticGear(a, b, stiffness, damping, radiusA, ratio = -1, rest = 0, { compiledQuirks = false } = {}) {
             endpoints(a, b);
-            check([stiffness, damping, radiusA, ratio, rest].every(Number.isFinite));
-            check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest));
+            check([stiffness, damping, radiusA, ratio, rest].every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest, compiledQuirks));
             return counts.links++;
         },
         // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.

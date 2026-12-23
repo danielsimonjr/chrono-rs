@@ -174,7 +174,7 @@ impl Bushing {
     /// plastic history. ChLoadBodyBodyBushingPlastic moves its history in each evaluation, so its matrices at the yield
     /// limit depend on the order of the evaluations in C++; inside the limit they agree.
     pub fn jacobians(&self, bodies: &[Body]) -> Option<BushingJacobians> {
-        const DELTA: f64 = 1e-8;
+        const DELTA: f64 = super::JACOBIAN_DELTA;
         let pair = [
             bodies.get(self.a)?.snapshot(),
             bodies.get(self.b)?.snapshot(),

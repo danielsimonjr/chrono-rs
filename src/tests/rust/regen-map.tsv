@@ -585,6 +585,7 @@ shaft-branch.csv	shaft-branch		cpp.csv
 shaft-chain.csv	shaft-chain		cpp.csv
 shaft-clutch.csv	shaft-clutch		cpp.csv
 shafts-loads.csv	shafts-loads		cpp.csv
+shafts-elastic-gear-step.csv	shafts-elastic-gear-step		cpp.csv
 loads-node.csv	loads-node		cpp.csv
 shaft-coupled-sweep.csv	shaft-coupled-sweep		cpp.csv
 shaft-drive.csv	shaft-drive		cpp.csv

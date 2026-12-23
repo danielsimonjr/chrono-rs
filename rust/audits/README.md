@@ -407,7 +407,7 @@ test evidence can still have an implementation.
 | [ChShaftsGear.h](ChShaftsGear.h.tsv) | 37 | 8 | 8 | 8 |
 | [ChShaftsGearbox.h](ChShaftsGearbox.h.tsv) | 32 | 8 | 8 | 8 |
 | [ChShaftsGearboxAngled.h](ChShaftsGearboxAngled.h.tsv) | 35 | 9 | 9 | 9 |
-| [ChShaftsLoads.h](ChShaftsLoads.h.tsv) | 38 | 2 | 16 | 16 |
+| [ChShaftsLoads.h](ChShaftsLoads.h.tsv) | 38 | 2 | 16 | 14 |
 | [ChShaftsMotor.h](ChShaftsMotor.h.tsv) | 13 | 4 | 4 | 4 |
 | [ChShaftsMotorLoad.h](ChShaftsMotorLoad.h.tsv) | 12 | 3 | 3 | 3 |
 | [ChShaftsMotorPosition.h](ChShaftsMotorPosition.h.tsv) | 28 | 8 | 8 | 8 |
@@ -951,7 +951,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 21242 | 8053 | 9446 | 8631 |
+| **All reviewed declarations** | 21242 | 8053 | 9446 | 8629 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -94,6 +94,9 @@ pub enum Link {
         damping: f64,
         phase_a: f64,
         phase_b: f64,
+        /// Step as the compiled ChShaftsElasticGear in a ChSystem (see [ElasticGear::compiled_quirks]). Only for
+        /// [step] and [advance].
+        compiled_quirks: bool,
     },
     /// A one-way coupling. Forward allows positive rotation of A relative
     /// to B. A zero pitch jams immediately, otherwise the phase sets the
@@ -168,13 +171,15 @@ pub(crate) fn lookup(map: &[[f64; 2]], x: f64) -> f64 {
     }
 }
 
+/// A nonzero finite ratio and finite non-negative coefficients, not both zero (a pure damper has zero stiffness).
 fn valid_gear(ratio: f64, stiffness: f64, damping: f64) -> bool {
     ratio.is_finite()
         && ratio != 0.
         && stiffness.is_finite()
-        && stiffness > 0.
+        && stiffness >= 0.
         && damping.is_finite()
         && damping >= 0.
+        && stiffness + damping > 0.
 }
 
 impl Link {
@@ -241,6 +246,7 @@ impl Link {
             damping,
             phase_a,
             phase_b,
+            compiled_quirks: false,
         })
     }
 }
@@ -695,6 +701,7 @@ fn solve(
                 damping,
                 phase_a,
                 phase_b,
+                compiled_quirks,
             } => {
                 if a >= shafts.len()
                     || b >= shafts.len()
@@ -703,6 +710,18 @@ fn solve(
                     || !phase_b.is_finite()
                 {
                     return Err(Error::InvalidLink(i));
+                }
+                if compiled_quirks {
+                    // ChTimestepperEulerImplicitLinearized solves (M + dt R + dt² K) v = M v0 + dt Q with Q from the last
+                    // ComputeQ: the damper acts at the start speeds (a fixed shaft's stored speed included, B's plus
+                    // 1e-8) as well as at the end speeds through dt R. The row below holds the spring and the end
+                    // speeds; this explicit damper torque is the rest.
+                    let state = link
+                        .compliant_gear_state(shafts)
+                        .ok_or(Error::InvalidLink(i))?;
+                    let torque = damping * state.rate;
+                    apply(a, ratio * torque)?;
+                    apply(b, -torque)?;
                 }
                 let slip = ratio * (shafts[a].angle - phase_a) - (shafts[b].angle - phase_b);
                 (
@@ -874,9 +893,13 @@ fn solve(
                 .0;
         }
     }
+    // A fixed shaft keeps its angle and its stored speed, as a fixed ChShaft does; only the compiled elastic gear reads
+    // that speed.
     for (shaft, speed) in shafts.iter_mut().zip(velocity) {
-        shaft.speed = speed;
-        shaft.angle += dt * speed;
+        if !shaft.fixed {
+            shaft.speed = speed;
+            shaft.angle += dt * speed;
+        }
     }
     Ok(reactions)
 }
@@ -1083,7 +1106,10 @@ mod tests {
     #[test]
     fn invalid_compliance_is_rejected_before_stepping() {
         let mut shafts = [SHAFT; 2];
-        assert!(Link::compliant_gear(0, 1, 1., 0., 1., &shafts).is_none());
+        // A pure damper (zero stiffness) is valid; zero stiffness and damping is not.
+        assert!(Link::compliant_gear(0, 1, 1., 0., 1., &shafts).is_some());
+        assert!(Link::compliant_gear(0, 1, 1., 0., 0., &shafts).is_none());
+        assert!(Link::compliant_gear(0, 1, 1., -1., 1., &shafts).is_none());
         assert!(Link::compliant_gear(0, 1, 1., 1., -1., &shafts).is_none());
         assert!(Link::compliant_gear(0, 2, 1., 1., 0., &shafts).is_none());
         let invalid = Link::CompliantGear {
@@ -1094,6 +1120,7 @@ mod tests {
             damping: 1.,
             phase_a: f64::NAN,
             phase_b: 0.,
+            compiled_quirks: false,
         };
         assert_eq!(
             step(&mut shafts, &[invalid], 0.1),

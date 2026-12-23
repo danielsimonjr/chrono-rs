@@ -72,6 +72,9 @@ pub struct Response {
 mod body;
 mod bushing;
 pub use bushing::BushingJacobians;
+/// The step of the forward differences of `ChLoadCustomMultiple::ComputeJacobian` (ChLoad.cpp:419), in the units of each
+/// state coordinate. `ChLoadBase::Update` ends at the last of them (the last speed coordinate plus this step).
+pub(crate) const JACOBIAN_DELTA: f64 = 1e-8;
 pub(crate) use bushing::ImplicitTerms;
 mod checkpoint;
 mod link;
