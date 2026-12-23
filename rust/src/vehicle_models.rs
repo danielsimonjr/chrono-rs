@@ -288,11 +288,7 @@ pub fn json(class: &str) -> Option<String> {
 // returns one, else by the compiled row of the same key when `compiled` is
 // set. Compiled rows (upper case kind) are not keys of their own; one without
 // a plain row of the same key makes the table invalid.
-fn render(
-    class: &str,
-    compiled: bool,
-    edit: impl Fn(&Row) -> Option<String>,
-) -> Option<String> {
+fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) -> Option<String> {
     let all: Vec<Row> = rows().filter(|r| r.class == class).collect();
     let (quirks, plain): (Vec<Row>, Vec<Row>) =
         all.into_iter().partition(|r| r.kind.is_ascii_uppercase());
