@@ -191,6 +191,8 @@ fn material_rolling_waits_one_collision_time_on_a_wall() {
         let record: ContactRecord = d.contacts().unwrap()[0];
         assert!(record.boundary && record.partner == 4);
         assert!((record.collision_time - t).abs() < 1e-15 * t);
+        // The boundary kernels record no v_rot (ChDemBoundaryConditions.cuh:591).
+        assert_eq!(record.rolling_velocity, Vec3::ZERO);
         acted.push(record.rolling_torque != Vec3::ZERO);
     }
     // Durations dt, 2 dt and 3 dt are below t; 4 dt is above.

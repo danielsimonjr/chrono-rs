@@ -305,7 +305,9 @@ fn a_rotating_plane_drags_a_grain_about_its_centre() {
         assert_eq!(d.compiled_quirks(), quirks);
         d.add_plane(FLOOR).unwrap();
         d.add_particle(Vec3::new(2., 0., 0.75), Vec3::ZERO).unwrap();
-        let center = Vec3::new(0.5, 0.25, 9.);
+        // A Y that differs from X after the cut, so that the copy of X
+        // into Y shows (omega along Z ignores the Z of the centre).
+        let center = Vec3::new(1.5, 3.25, 9.);
         let before = d.checkpoint().unwrap();
         assert!(!d.set_plane_rotation(0, center, Vec3::Z));
         assert!(!d.set_plane_rotation(6, Vec3::new(f64::NAN, 0., 0.), Vec3::Z));
@@ -316,7 +318,7 @@ fn a_rotating_plane_drags_a_grain_about_its_centre() {
         // Surface velocity omega x (contact point - centre). The C++ cuts
         // the centre to whole units and copies its X into Y and Z.
         let c = if quirks {
-            Vec3::new(0., 0., 0.)
+            Vec3::new(1., 1., 1.)
         } else {
             center
         };

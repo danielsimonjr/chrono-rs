@@ -97,9 +97,10 @@ for (const quirks of [false, true]) {
         friction: { coefficient: 1, stiffness: 200, damping: 0 } });
     sim.setCompiledQuirks(quirks);
     assert.equal(sim.compiledQuirks, quirks);
-    assert.equal(sim.setPlaneRotation(6, [0.5, 0.25, 9], [0, 0, 1]), true);
+    assert.equal(sim.setPlaneRotation(6, [1.5, 3.25, 9], [0, 0, 1]), true);
     await sim.step(0.01);
-    const c = quirks ? [0, 0, 0] : [0.5, 0.25, 9];
+    // The C++ cuts the centre to whole units and copies its X into Y and Z.
+    const c = quirks ? [1, 1, 1] : [1.5, 3.25, 9];
     const r = [2 - c[0], 0 - c[1], -0.25 - c[2]];
     const surface = [-r[1], r[0], 0];
     nearAll(sim.plane(0).force, [-surface[0], -surface[1], -25]);
