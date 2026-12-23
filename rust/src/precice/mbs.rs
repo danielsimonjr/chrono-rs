@@ -421,11 +421,11 @@ impl<P: Participant> Solver<P> for Mbs {
     }
 
     /// OnWriteCheckpoint: gather the state at `time`.
-    fn on_write_checkpoint(&mut self, time: f64) {
-        if let Ok(mut c) = self.gather() {
-            c.time = time;
-            self.checkpoint = Some(c);
-        }
+    fn on_write_checkpoint(&mut self, time: f64) -> Result<(), Error> {
+        let mut c = self.gather()?;
+        c.time = time;
+        self.checkpoint = Some(c);
+        Ok(())
     }
 
     /// GetSolverTimeStep.

@@ -18783,6 +18783,36 @@ export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05
     return { rows, error };
 }
 
+// ChPreciceAdapterTdpf: the hydrodynamic model of createTdpfHydro (`bytes`, `options` as there) reads the body states
+// of the scripted partner of precice-tdpf.sh and writes the loads. `frames`: initial reference frame of each body,
+// { position, axis, angle } in m and rad. Returns the event rows and the error code of a rejected run. At most 2000
+// coupling passes. `memoryBytes` is the Wasm memory size after the run.
+export async function tracePreciceTdpf(source, bytes, options, { xml, yaml, frames, window = 0.1, end = 0.3,
+    iterations = 1, initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && yaml.length > 0);
+    check([window, end].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Array.isArray(frames) && frames.length >= 1 && frames.length <= 64);
+    check(typeof initialData === "boolean");
+    const numbers = [];
+    for (const f of frames) {
+        check(f && typeof f === "object" && Number.isFinite(f.angle));
+        numbers.push(...vector(f.position), ...vector(f.axis), f.angle);
+    }
+    const wasm = await instantiate(source);
+    tdpfHydroInit(wasm, bytes, frames.length, options);
+    writeText(wasm, [xml, yaml, numbers.join(" ")].join("\0"));
+    const size = wasm.precice_tdpf_trace(window, end, iterations, initialData ? 1 : 0);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const rows = [];
+    for (let k = 0; k < data.length; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error, memoryBytes: wasm.memory.buffer.byteLength };
+}
+
 // In-process Fluid_BUOY + Solid exchange. No socket or preCICE runtime.
 export async function createSphereDrop(source, options = {}) {
     const defaults = {
@@ -20441,17 +20471,8 @@ export async function createHeave(source, options = {}) {
     };
 }
 
-// The six-axis hydrodynamic model of ChFsiFluidSystemTDPF (SEA-Stack's HydroModel) for `bodies` bodies of
-// a BEMIO file. `options` mirrors ChTdpfSeaState and the solver settings, with the names of the TDPF
-// YAML files: seaState { type: "none" | "regular" | "irregular", depth, g, amplitude, omega, directionDeg,
-// phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
-// "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
-// [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
-// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
-// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
-// compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
-// Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
-export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
+// Builds the hydrodynamic model of createTdpfHydro in `wasm`; returns the wave component count.
+function tdpfHydroInit(wasm, bytes, bodies, options) {
     check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 1 && bodies <= 64);
     check(options && typeof options === "object" && !Array.isArray(options));
     const pick = (value, names, fallback) => {
@@ -20481,12 +20502,27 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
         pick(p.spectrum, ["jonswap", "pierson_moskowitz"], "jonswap"), p.hs ?? 0, p.tp ?? 0, p.gamma ?? 3.3,
         pick(p.spreading, ["none", "cos2s"], "none"), p.meanDirectionDeg ?? 0, p.s ?? 12,
     ]);
-    const wasm = await instantiate(source);
     check(typeof wasm.tdpf_hydro_init === "function");
     writeBytes(wasm, bytes);
     writeVectors(wasm, wasm.mesh_values, head, parts, record.flat());
     const components = wasm.tdpf_hydro_init(bodies);
     check(components >= 0);
+    return components;
+}
+
+// The six-axis hydrodynamic model of ChFsiFluidSystemTDPF (SEA-Stack's HydroModel) for `bodies` bodies of
+// a BEMIO file. `options` mirrors ChTdpfSeaState and the solver settings, with the names of the TDPF
+// YAML files: seaState { type: "none" | "regular" | "irregular", depth, g, amplitude, omega, directionDeg,
+// phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
+// "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
+// [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
+// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
+// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
+// compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
+// Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
+export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
+    const wasm = await instantiate(source);
+    const components = tdpfHydroInit(wasm, bytes, bodies, options);
     function query(action, argument = 0, input = []) {
         check(Number.isFinite(argument));
         writeVectors(wasm, wasm.mesh_values, input);

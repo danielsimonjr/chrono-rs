@@ -18,8 +18,10 @@ use std::collections::BTreeMap;
 
 mod mbs;
 mod partner;
+mod tdpf;
 pub use mbs::{Mbs, StepCallback};
 pub use partner::{Probe, ProbeOptions, Script, ScriptedPartner, Trace};
+pub use tdpf::Tdpf;
 
 /// Longest mesh, data or participant name in bytes.
 pub const MAX_NAME: usize = 256;
@@ -317,8 +319,8 @@ pub trait Solver<P: Participant> {
     /// OnReadCheckpoint: restore the state saved at `time`. An error ends
     /// the run, as an exception thrown here ends the C++ RunSimulation.
     fn on_read_checkpoint(&mut self, time: f64) -> Result<(), Error>;
-    /// OnWriteCheckpoint.
-    fn on_write_checkpoint(&mut self, time: f64);
+    /// OnWriteCheckpoint. An error ends the run.
+    fn on_write_checkpoint(&mut self, time: f64) -> Result<(), Error>;
     /// GetSolverTimeStep; the adapter takes the smaller of this and `max`.
     fn time_step(&self, max: f64) -> f64 {
         max
@@ -1021,16 +1023,21 @@ impl<P: Participant> Adapter<P> {
         );
     }
 
-    /// WriteCheckpoint at `time` if the coupling asks for one.
-    pub fn write_checkpoint<S: Solver<P>>(&mut self, solver: &mut S, time: f64) -> bool {
+    /// WriteCheckpoint at `time` if the coupling asks for one. Ok(true) when
+    /// the solver saved a checkpoint.
+    pub fn write_checkpoint<S: Solver<P>>(
+        &mut self,
+        solver: &mut S,
+        time: f64,
+    ) -> Result<bool, Error> {
         let Some(library) = self.participant.as_mut() else {
-            return false;
+            return Ok(false);
         };
         if !library.requires_writing_checkpoint() {
-            return false;
+            return Ok(false);
         }
-        solver.on_write_checkpoint(time);
-        true
+        solver.on_write_checkpoint(time)?;
+        Ok(true)
     }
 
     /// ReadCheckpoint at `time` if the coupling asks for one. Ok(true) when
@@ -1067,8 +1074,13 @@ impl<P: Participant> Adapter<P> {
         if dt.is_nan() || dt <= 0. || !dt.is_finite() || !(self.time + dt).is_finite() {
             return Err(Error::InvalidInput);
         }
-        if self.write_checkpoint(solver, self.time) {
-            self.checkpoint_time = self.time;
+        match self.write_checkpoint(solver, self.time) {
+            Ok(true) => self.checkpoint_time = self.time,
+            Ok(false) => {}
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
         }
         if !self.am_read.is_empty() {
             self.read_added_mass(solver);

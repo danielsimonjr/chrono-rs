@@ -487,7 +487,7 @@ impl<P: chrono_rs::precice::Participant> chrono_rs::precice::Solver<P> for Fickl
     fn on_read_checkpoint(&mut self, time: f64) -> Result<(), Error> {
         chrono_rs::precice::Solver::<P>::on_read_checkpoint(&mut self.inner, time)
     }
-    fn on_write_checkpoint(&mut self, time: f64) {
+    fn on_write_checkpoint(&mut self, time: f64) -> Result<(), Error> {
         chrono_rs::precice::Solver::<P>::on_write_checkpoint(&mut self.inner, time)
     }
     fn time_step(&self, max: f64) -> f64 {

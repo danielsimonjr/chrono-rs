@@ -298,3 +298,96 @@ pub extern "C" fn precice_mbs_trace(
     DATA.with(|slot| slot.replace(out));
     len
 }
+
+/// Most coupling passes of [precice_tdpf_trace]. Its trace holds at most
+/// passes times (blocks (4 + 3 bodies) + 36 bodies + 8) values, bounded by
+/// the budget of [precice_mbs_trace].
+const MAX_TDPF_PASSES: f64 = 2000.;
+
+/// ChPreciceAdapterTdpf on the hydrodynamic model of `tdpf_hydro_init`,
+/// with the scripted partner of precice-tdpf.sh. Input text: preCICE XML,
+/// NUL, adapter YAML, NUL, then the initial reference frame of each body
+/// (position in m, rotation axis and angle in rad), whitespace-separated.
+/// Flags: 1 initial data. Rows as in [precice_trace].
+/// Returns the number of values, 0 for invalid input or without a model.
+#[no_mangle]
+pub extern "C" fn precice_tdpf_trace(window: f64, end: f64, iterations: u32, flags: u32) -> usize {
+    use crate::math::{Frame, Quat};
+    use crate::precice::Tdpf;
+    let Some(model) = super::tdpf::HYDRO.with_borrow(|m| m.clone()) else {
+        return 0;
+    };
+    let text = INPUT.with_borrow(|b| {
+        (b.len() <= MAX_TEXT)
+            .then(|| String::from_utf8(b.clone()).ok())
+            .flatten()
+    });
+    let Some(text) = text else { return 0 };
+    let parts: Vec<&str> = text.split('\0').collect();
+    let [xml, yaml, numbers] = parts[..] else {
+        return 0;
+    };
+    let passes = (end / window).ceil() * iterations as f64;
+    if flags >= 2 || passes.is_nan() || passes > MAX_TDPF_PASSES {
+        return 0;
+    }
+    let words: Vec<f64> = numbers
+        .split_whitespace()
+        .map(|w| w.parse::<f64>().unwrap_or(f64::NAN))
+        .collect();
+    if words.len() != 7 * model.bodies() {
+        return 0;
+    }
+    let mut tdpf = Tdpf::new(model);
+    for w in words.as_chunks::<7>().0 {
+        let axis = Vec3::new(w[3], w[4], w[5]);
+        let length = axis.norm();
+        if !length.is_normal() || !w[6].is_finite() {
+            return 0;
+        }
+        let rotation = Quat::from_axis_angle(axis * (1. / length), w[6]);
+        if tdpf
+            .add_coupling_body(Frame::new(Vec3::new(w[0], w[1], w[2]), rotation))
+            .is_err()
+        {
+            return 0;
+        }
+    }
+    let script = Script::reference(window, end, iterations as usize, flags & 1 != 0);
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
+        return 0;
+    };
+    let Ok(mut adapter) = Adapter::<ScriptedPartner>::new(xml, "model_TDPF") else {
+        return 0;
+    };
+    if adapter.read_configuration_yaml(yaml).is_err() {
+        return 0;
+    }
+    let meshes = adapter.mesh_names();
+    let blocks: usize = meshes
+        .iter()
+        .map(|m| adapter.read_names(m).len() + adapter.write_names(m).len())
+        .sum();
+    let bodies = tdpf.num_bodies() as f64;
+    let values = passes * (blocks as f64 * (4. + 3. * bodies) + 36. * bodies + 8.);
+    if meshes.len() > MAX_MBS_MESHES || blocks > MAX_MBS_BLOCKS || values > MAX_MBS_VALUES {
+        return 0;
+    }
+    let result = (|| {
+        adapter.initialize(partner, &mut tdpf)?;
+        adapter.run(&mut tdpf, MAX_TDPF_PASSES as usize)?;
+        adapter.finalize(&mut tdpf)
+    })();
+    let mut out = Vec::new();
+    for row in trace.borrow_mut().drain(..) {
+        out.push(row.len() as f64);
+        out.extend_from_slice(&row);
+    }
+    if let Err(error) = result {
+        out.extend([2., 99., error as u32 as f64]);
+    }
+    let len = out.len();
+    DATA.with(|slot| slot.replace(out));
+    len
+}

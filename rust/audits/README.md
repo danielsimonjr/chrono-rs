@@ -788,7 +788,7 @@ test evidence can still have an implementation.
 | [ChPreciceAdapter.h](ChPreciceAdapter.h.tsv) | 127 | 30 | 85 | 36 |
 | [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 41 | 43 | 11 |
 | [ChPreciceAdapterSph.h](ChPreciceAdapterSph.h.tsv) | 47 | 47 | 47 | 47 |
-| [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 32 | 32 | 32 |
+| [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 10 | 11 | 8 |
 | [ChApiROS.h](ChApiROS.h.tsv) | 3 | 2 | 2 | 2 |
 | [ChROSBridge.h](ChROSBridge.h.tsv) | 18 | 4 | 13 | 4 |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8742 | 10413 | 9585 |
+| **All reviewed declarations** | 23742 | 8720 | 10392 | 9561 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

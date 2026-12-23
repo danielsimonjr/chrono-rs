@@ -389,9 +389,10 @@ impl<P: Participant> Solver<P> for Probe {
         self.x = self.saved;
         Ok(())
     }
-    fn on_write_checkpoint(&mut self, time: f64) {
+    fn on_write_checkpoint(&mut self, time: f64) -> Result<(), Error> {
         record(&self.trace, vec![3., time, self.x]);
         self.saved = self.x;
+        Ok(())
     }
     fn time_step(&self, max: f64) -> f64 {
         max.min(self.options.step)
