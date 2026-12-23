@@ -127,7 +127,7 @@ impl Link {
         let (s, c) = (reference.dot(y), reference.dot(x));
         let angle = match self.convention {
             AngleConvention::Coaxial => {
-                if s.hypot(c) < 1e-12 {
+                if crate::math::hypot(s, c) < 1e-12 {
                     return None;
                 }
                 s.atan2(c)

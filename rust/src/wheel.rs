@@ -745,7 +745,7 @@ impl System {
         if !position.is_finite()
             || !velocity.is_finite()
             || !dir.is_finite()
-            || dir.x.hypot(dir.y) <= 1e-14
+            || crate::math::hypot(dir.x, dir.y) <= 1e-14
         {
             return None;
         }
