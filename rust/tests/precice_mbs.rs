@@ -8,7 +8,7 @@
 //! values, 14 written values), 99 an exception.
 use chrono_rs::math::{Frame, Quat, Vec3};
 use chrono_rs::physics::{Body, System};
-use chrono_rs::precice::{Adapter, Error, Mbs, Script, ScriptedPartner, Trace};
+use chrono_rs::precice::{Adapter, Error, Mbs, Script, ScriptedPartner, Solver, Trace};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -392,4 +392,70 @@ fn invalid_input_leaves_the_participant_unchanged() {
     assert_eq!(mbs.add_coupling_body(0, &[]), Err(Error::InvalidInput));
     assert_eq!(mbs.num_bodies(), 2);
     assert_eq!(mbs.system().bodies()[0].accumulator_count(), 1);
+}
+
+type Partner = ScriptedPartner;
+
+fn coupled(quirks: bool) -> Mbs {
+    let mut mbs = Mbs::new(system(), 0.05).unwrap();
+    mbs.set_compiled_quirks(quirks);
+    for body in 0..2 {
+        mbs.add_coupling_body(body, &[]).unwrap();
+    }
+    mbs
+}
+
+/// The solver calls of the C++ outside RunSimulation: GetSolverTimeStep is
+/// the smaller of the step and the bound, AdvanceParticipant from another
+/// time throws, and OnWriteCheckpoint stores the time it is given.
+#[test]
+fn solver_calls_follow_the_compiled_adapter() {
+    let mut mbs = coupled(false);
+    assert_eq!(<Mbs as Solver<Partner>>::time_step(&mbs, 0.01), 0.01);
+    assert_eq!(<Mbs as Solver<Partner>>::time_step(&mbs, 1.), 0.05);
+    let pose = |mbs: &Mbs| {
+        let b = mbs.system().body(0).unwrap();
+        (
+            b.reference_moving_frame().frame,
+            b.velocity,
+            b.angular_velocity,
+        )
+    };
+    let before = pose(&mbs);
+    assert_eq!(
+        <Mbs as Solver<Partner>>::advance(&mut mbs, 0.5, 0.05),
+        Err(Error::Solver)
+    );
+    assert_eq!(pose(&mbs), before);
+    assert_eq!(mbs.system().time(), 0.);
+    <Mbs as Solver<Partner>>::on_write_checkpoint(&mut mbs, 0.7).unwrap();
+    assert_eq!(
+        <Mbs as Solver<Partner>>::on_read_checkpoint(&mut mbs, 0.),
+        Err(Error::Solver)
+    );
+    <Mbs as Solver<Partner>>::on_read_checkpoint(&mut mbs, 0.7).unwrap();
+    assert_eq!(mbs.system().time(), 0.7);
+}
+
+/// Under the compiled timing, the step after a checkpoint is read uses the
+/// gravity of that read (ChSystem::Update at StateScatter caches the
+/// weight), not the one of the last step nor the one set since.
+#[test]
+fn a_read_checkpoint_caches_the_compiled_gravity() {
+    let g1 = Vec3::new(1., -5., 0.);
+    let dt = 0.05;
+    let mut mbs = coupled(true);
+    <Mbs as Solver<Partner>>::advance(&mut mbs, 0., dt).unwrap();
+    <Mbs as Solver<Partner>>::on_write_checkpoint(&mut mbs, dt).unwrap();
+    <Mbs as Solver<Partner>>::set_gravity(&mut mbs, g1);
+    <Mbs as Solver<Partner>>::on_read_checkpoint(&mut mbs, dt).unwrap();
+    <Mbs as Solver<Partner>>::set_gravity(&mut mbs, Vec3::new(0., 0., 3.));
+    let v0: Vec<Vec3> = (0..2)
+        .map(|i| mbs.system().body(i).unwrap().velocity)
+        .collect();
+    <Mbs as Solver<Partner>>::advance(&mut mbs, dt, dt).unwrap();
+    for (i, v0) in v0.into_iter().enumerate() {
+        let dv = mbs.system().body(i).unwrap().velocity - v0;
+        assert!((dv - g1 * dt).norm() < 1e-12, "{dv:?}");
+    }
 }

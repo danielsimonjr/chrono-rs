@@ -10,6 +10,7 @@ const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, 456);
 const file = name => readFile(new URL(`precice/${name}`, import.meta.url), "utf8");
 const xml = await file("mbs.xml");
+let worst = 0;
 const TOLERANCE = 1e-12;  // relative, as in precice_mbs.rs
 // The bodies of make_bodies in the generator.
 const bodies = (points = true) => [
@@ -54,7 +55,7 @@ for (const [id, { yaml, points, ...options }] of cases.entries()) {
     for (const [k, row] of run.rows.entries()) {
         const e = expected[k];
         assert.equal(row.length, e.length, `case ${id}: ${row} vs ${e}`);
-        row.forEach((v, j) => assert.ok(Math.abs(v - e[j]) <= TOLERANCE * (1 + Math.abs(e[j])),
+        row.forEach((v, j) => assert.ok((worst = Math.max(worst, Math.abs(v - e[j]) / (1 + Math.abs(e[j])))) <= TOLERANCE,
             `case ${id} row ${k}: ${row} vs ${e}`));
     }
 }
@@ -98,4 +99,4 @@ new Uint8Array(raw.memory.buffer, at, text.length).set(text);
 assert.ok(raw.precice_mbs_trace(W, 16 * W, 1, W, 0, -9.81, 0, 0, 0, 0, 0, 0, 0) > 0);
 assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
 assert.equal(raw.precice_mbs_trace(0.05, 0.1, 1, 0.05, 0, -9.81, 0, 8, 0, 0, 0, 0, 0), 0);
-console.log("precice_mbs: ok");
+console.log(`precice_mbs: ok, largest relative error ${worst.toExponential(2)}`);

@@ -11,6 +11,7 @@ assert.equal(rows.length, 80);
 const file = name => readFile(new URL(`precice/${name}`, import.meta.url), "utf8");
 const xml = await file("tdpf.xml");
 const bytes = new Uint8Array(await readFile(new URL("../../data/fsi-tdpf/oswec/oswec.h5", import.meta.url)));
+let worst = 0;
 const TOLERANCE = 1e-11;  // relative, as in precice_tdpf.rs
 // The OSWEC in the regular wave of the generator.
 const options = { seaState: { type: "regular", amplitude: 0.8, omega: 0.9, directionDeg: 30, phaseRad: -0.4 } };
@@ -44,7 +45,7 @@ for (const [id, { yaml, ...o }] of cases.entries()) {
     for (const [k, row] of run.rows.entries()) {
         const e = expected[k];
         assert.equal(row.length, e.length, `case ${id}: ${row} vs ${e}`);
-        row.forEach((v, j) => assert.ok(Math.abs(v - e[j]) <= TOLERANCE * (1 + Math.abs(e[j])),
+        row.forEach((v, j) => assert.ok((worst = Math.max(worst, Math.abs(v - e[j]) / (1 + Math.abs(e[j])))) <= TOLERANCE,
             `case ${id} row ${k}: ${row} vs ${e}`));
     }
 }
@@ -62,4 +63,21 @@ await assert.rejects(tracePreciceTdpf(wasm, bytes, options, { xml, yaml, frames,
 await assert.rejects(tracePreciceTdpf(wasm, bytes, options, { xml, yaml, frames: frames.slice(0, 1) }));
 await assert.rejects(tracePreciceTdpf(wasm, bytes, options, { xml, yaml,
     frames: [frames[0], { ...frames[1], axis: [0, 0, 0] }] }));
-console.log("precice_tdpf: ok");
+// The raw export takes exactly seven numbers per body: one more is rejected.
+const raw = (await WebAssembly.instantiate(wasm, {})).exports;
+const put = data => {
+    const at = raw.input_buffer(data.length) >>> 0;  // may grow the memory, so read the buffer after it
+    new Uint8Array(raw.memory.buffer, at, data.length).set(data);
+};
+put(bytes);
+// The regular wave of `options` in the layout of tdpfHydroInit.
+const head = [1, 0, 0, 0.8, 0.9, 30, -0.4, 512, 1, 0, 0, 42, 0, 0, 0, 0, 5, 0, 0.8, 1, 0, 0, 0, 0, 0, 0, 0, -9.8, 0];
+const at = raw.mesh_values(head.length) >>> 0;
+new Float64Array(raw.memory.buffer, at, head.length).set(head);
+assert.ok(raw.tdpf_hydro_init(2) >= 0);
+const numbers = frames.flatMap(f => [...f.position, ...f.axis, f.angle]);
+for (const [extra, accepted] of [[[], true], [[0], false]]) {
+    put(new TextEncoder().encode([xml, yaml, [...numbers, ...extra].join(" ")].join("\0")));
+    assert.equal(raw.precice_tdpf_trace(0.1, 0.3, 1, 0) > 0, accepted);
+}
+console.log(`precice_tdpf: ok, largest relative error ${worst.toExponential(2)}`);

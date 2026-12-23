@@ -333,3 +333,72 @@ fn invalid_composites_are_rejected() {
     assert_eq!(model.mass(3), Some(2.));
     assert_eq!(model.mass(4), None);
 }
+
+/// Masses are per node: the mean density is the total mass over the total
+/// volume, and the kinetic energy weighs each node by its own mass.
+#[test]
+fn masses_are_per_node() {
+    let model = fragments();
+    assert_eq!(model.density(), 6. / (4. / 512.));
+    let kinetic: f64 = model
+        .nodes()
+        .iter()
+        .zip([1., 1., 2., 2.])
+        .map(|(n, m)| 0.5 * m * n.velocity.dot(n.velocity))
+        .sum();
+    let energy = model.energy().unwrap();
+    assert!(
+        (energy.translation - kinetic).abs() < 1e-12,
+        "{energy:?} vs {kinetic}"
+    );
+    // A volume above 1 m³ is accepted, a zero volume rejected.
+    let mut nodes = model.nodes().to_vec();
+    let parts = model.parts().to_vec();
+    nodes[0].volume = 4.;
+    assert!(System::new_composite(
+        nodes.clone(),
+        vec![1.; 4],
+        parts.clone(),
+        3. / 16.,
+        Vec3::ZERO
+    )
+    .is_ok());
+    nodes[0].volume = 0.;
+    assert_eq!(
+        System::new_composite(nodes, vec![1.; 4], parts, 3. / 16., Vec3::ZERO),
+        Err(Error::InvalidInput)
+    );
+}
+
+/// A bond of the second part breaks and only that bond is marked: the
+/// pending fractures index the bonds of every part.
+#[test]
+fn a_bond_of_the_second_part_breaks() {
+    let node = |x: f64, v: f64| Node {
+        position: Vec3::X * x,
+        velocity: Vec3::X * v,
+        volume: 1.,
+        fixed: false,
+        boundary: false,
+    };
+    let parts = vec![
+        Part {
+            material: material(1., 0., 1.),
+            nodes: vec![0, 1],
+        },
+        Part {
+            material: material(1., 0., 0.01),
+            nodes: vec![1, 2],
+        },
+    ];
+    let nodes = vec![node(0., 0.), node(1., 0.), node(2., 1.)];
+    let mut model = System::new_composite(nodes, vec![1.; 3], parts, 1.5, Vec3::ZERO).unwrap();
+    assert_eq!(model.step(0.1, &[]), Ok(0));
+    assert_eq!(model.step(0.1, &[]), Ok(1));
+    let broken: Vec<_> = model
+        .bonds()
+        .iter()
+        .map(|b| (b.a, b.b, b.material, b.broken))
+        .collect();
+    assert_eq!(broken, [(0, 1, 0, false), (1, 2, 1, true)]);
+}

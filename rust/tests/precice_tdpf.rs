@@ -8,9 +8,9 @@
 //! products of 1e5 to 1e8 N terms with the trigonometric functions of the wave,
 //! where glibc and the Rust runtime may differ by one ulp (as in tdpf_hydro.rs).
 use chrono_rs::math::{Frame, Quat, Vec3};
-use chrono_rs::precice::{Adapter, Error, Script, ScriptedPartner, Tdpf, Trace};
+use chrono_rs::precice::{Adapter, Error, Script, ScriptedPartner, Solver, Tdpf, Trace};
 use chrono_rs::tdpf::bemio::BemioData;
-use chrono_rs::tdpf::hydro::{HydroModel, HydroOptions};
+use chrono_rs::tdpf::hydro::{BodyState, HydroModel, HydroOptions};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -203,4 +203,101 @@ fn invalid_input_leaves_the_participant_unchanged() {
     );
     assert_eq!(tdpf.num_bodies(), 2);
     assert_eq!(tdpf.time(), 0.);
+}
+
+fn initialize(xml: &str, yaml: &str) -> Result<(), Error> {
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let partner = ScriptedPartner::new(Script::reference(0.1, 0.2, 1, false), trace).unwrap();
+    let mut tdpf = Tdpf::new(model());
+    let mut adapter = Adapter::new(xml, "model_TDPF")?;
+    adapter.read_configuration_yaml(yaml)?;
+    for f in frames() {
+        tdpf.add_coupling_body(f)?;
+    }
+    adapter.initialize(partner, &mut tdpf)
+}
+
+const XML_2D_FORCE: &str = r#"<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <mesh name="BodyRefs" dimensions="3" />
+  <participant name="Solid" />
+  <participant name="Fluid">
+    <provide-mesh name="BodyRefs" />
+    <read-data name="Position" mesh="BodyRefs" />
+    <write-data name="Force2D" mesh="BodyRefs" />
+  </participant>
+  <coupling-scheme:serial-explicit>
+    <participants first="Solid" second="Fluid" />
+    <time-window-size value="0.1" />
+  </coupling-scheme:serial-explicit>
+</precice-configuration>
+"#;
+
+fn refs_yaml(read: &str, write: &str) -> String {
+    format!(
+        "precice_adapter_config:
+  participant_name: Fluid
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Position
+          type: {read}
+      write_data:
+        - name: {write}
+          type: FORCES
+"
+    )
+}
+
+/// InitializeParticipant asserts a force of the mesh dimension (3), and
+/// GENERIC data on a reference mesh, which the C++ accepts there and throws
+/// on at the first exchange, is rejected at initialization.
+#[test]
+fn initialization_rejects_a_2d_force_and_generic_body_data() {
+    assert_eq!(
+        initialize(&read("tdpf.xml"), &refs_yaml("POSITIONS", "Force")),
+        Ok(())
+    );
+    assert_eq!(
+        initialize(XML_2D_FORCE, &refs_yaml("POSITIONS", "Force2D")),
+        Err(Error::Interface)
+    );
+    assert_eq!(
+        initialize(&read("tdpf.xml"), &refs_yaml("GENERIC", "Force")),
+        Err(Error::Interface)
+    );
+}
+
+/// Without a reference mesh no state is read, so the first evaluation uses
+/// the initial frames at rest; checkpoints throw as in the C++.
+#[test]
+fn without_body_data_the_initial_frames_are_evaluated() {
+    let (yaml, script) = case(3);
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let partner = ScriptedPartner::new(script, trace).unwrap();
+    let mut tdpf = Tdpf::new(model());
+    let mut adapter = Adapter::new(&read("tdpf.xml"), "model_TDPF").unwrap();
+    adapter.read_configuration_yaml(&read(yaml)).unwrap();
+    for f in frames() {
+        tdpf.add_coupling_body(f).unwrap();
+    }
+    adapter.initialize(partner, &mut tdpf).unwrap();
+    assert_eq!(adapter.run(&mut tdpf, 1000), Err(Error::Solver));
+    let states = frames().map(|f| BodyState {
+        position: f.position,
+        rotation: f.rotation,
+        ..BodyState::default()
+    });
+    let expected = model().evaluate(&states, 0.).unwrap();
+    assert_eq!(tdpf.forces(), expected.as_slice());
+    assert!(expected.iter().any(|f| f.force.norm() > 1.));
+    assert_eq!(
+        <Tdpf as Solver<ScriptedPartner>>::on_read_checkpoint(&mut tdpf, 0.),
+        Err(Error::Solver)
+    );
+    assert_eq!(
+        <Tdpf as Solver<ScriptedPartner>>::on_write_checkpoint(&mut tdpf, 0.),
+        Err(Error::Solver)
+    );
 }
