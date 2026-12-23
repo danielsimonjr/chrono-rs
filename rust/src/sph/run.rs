@@ -787,7 +787,10 @@ impl System {
     /// first evaluation, against its comment `y_{n+1} = y_n + h f(t_n + h/2, K1)`. By default each
     /// stage reads the rate of the evaluation whose rates it applies, as the comment says. The
     /// Euler scheme is the same either way. The quirks also skip the density write of a
-    /// re-initialisation at a non-zero counter, as compiled (see the module documentation).
+    /// re-initialisation at a non-zero counter, as compiled (see the module documentation), and
+    /// the periodic wrap after the last stage of SYMPLECTIC, which the C++ leaves out
+    /// (SphFluidDynamics.cu:164): a particle that crosses a periodic side then stays outside the
+    /// domain, and only the half step of the next step sees it wrapped.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -849,7 +852,13 @@ impl System {
         // equal the original ones gathered in that order: CopySortedToOriginal copies every field
         // back and UpdateBodyMarkerState places the body markers in both.
         let nb = match &self.neighbors {
-            Some(nb) if !self.frame.is_multiple_of(u64::from(c.proximity_search_steps)) => nb.clone(),
+            Some(nb)
+                if !self
+                    .frame
+                    .is_multiple_of(u64::from(c.proximity_search_steps)) =>
+            {
+                nb.clone()
+            }
             _ => grid::neighbor_search(&search, &self.state.position, &fluid, &active)
                 .map_err(Error::Search)?,
         };
@@ -1256,7 +1265,11 @@ impl System {
                 }
             }
         }
-        self.apply_periodic(m);
+        // SphFluidDynamics::DoStepDynamics applies no boundary condition after MidpointStep
+        // (SphFluidDynamics.cu:164); the other schemes apply it after each Euler step.
+        if !(self.compiled_quirks && kind == dynamics::Step::Midpoint) {
+            self.apply_periodic(m);
+        }
         Ok(())
     }
 
@@ -1786,6 +1799,40 @@ mod tests {
         c.periodic = [false, true, false];
         c.domain_max.y = 0.;
         assert!(System::new(c, &ps, &[]).is_none());
+    }
+
+    /// SYMPLECTIC applies no boundary condition after `MidpointStep` (SphFluidDynamics.cu:164,
+    /// against :131, :148 and :171 for the other schemes): with the compiled quirks a particle
+    /// that crosses a periodic side stays outside the domain; by default it re-enters, as after
+    /// the other schemes. Exact: one addition and one subtraction.
+    #[test]
+    fn the_symplectic_step_wraps_unless_compiled() {
+        let mut c = config();
+        c.integrator = Integrator::Symplectic;
+        c.shifting = None;
+        c.gravity = Vec3::ZERO;
+        c.domain_min = Vec3::new(0., -0.2, -0.2);
+        c.domain_max = Vec3::new(0.6, 0.2, 0.2);
+        c.periodic = [true, false, false];
+        let particle = Particle {
+            position: Vec3::new(0.599, 0., 0.),
+            velocity: Vec3::new(2., 0., 0.),
+            density: 1000.,
+            pressure: 0.,
+            tau_diag: 0.,
+            consolidation_pressure: 0.,
+        };
+        let dt = 1e-3;
+        for quirks in [false, true] {
+            let mut s = System::new(c, &[particle], &[]).unwrap();
+            s.set_compiled_quirks(quirks);
+            s.step(dt).unwrap();
+            let x = s.state().position[0].x;
+            let free = 0.599 + 2. * dt;
+            assert_eq!(x, if quirks { free } else { free - 0.6 }, "{quirks}");
+            // The next step sees the particle across the side either way.
+            s.step(dt).unwrap();
+        }
     }
 
     /// The Shepard density of a fluid particle from the fluid neighbors other than itself
