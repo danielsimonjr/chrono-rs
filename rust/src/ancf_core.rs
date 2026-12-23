@@ -198,7 +198,8 @@ pub(crate) use mesh::chrono_normalized;
 pub use mesh::{
     ContactMaterial, ContactSettings, Element, LinearSolver, Link, Mesh, MeshContact,
     MAX_BODY_LOADS, MAX_CONTACT_BOXES, MAX_DENSE, MAX_ELEMENTS, MAX_FACTOR_ENTRIES,
-    MAX_NODE_CLOUDS, MAX_UNKNOWNS, RECOVERY_CLAMP, SPARSE_FROM, STATIC_RESIDUAL_LIMIT,
+    MAX_NODE_CLOUDS, MAX_UNKNOWNS, RECOVERY_CLAMP, SPARSE_FROM, STATIC_CORRECTION_LIMIT,
+    STATIC_RESIDUAL_LIMIT,
 };
 
 #[cfg(test)]

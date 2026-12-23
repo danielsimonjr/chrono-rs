@@ -171,46 +171,96 @@ impl System {
     fn solve(self, rhs: Vec<f64>) -> Result<Vec<f64>, Error> {
         match self {
             Self::Dense { h, stride } => solve_dense(h, rhs, stride),
-            sparse => sparse.solve_sparse(&rhs).map(|(x, _)| x),
+            sparse => sparse
+                .into_csr()?
+                .factor_lu_ordered(MAX_FACTOR_ENTRIES)
+                .and_then(|lu| lu.solve(&rhs))
+                .map_err(|_| Error::SolveFailed),
         }
     }
 
-    /// The solution `x` and the product `A x`. A sparse system keeps no copy of its matrix: the factors are dropped
-    /// before the product.
-    fn solve_with_product(self, rhs: Vec<f64>) -> Result<(Vec<f64>, Vec<f64>), Error> {
+    /// The solution `x` of `A x = rhs`, checked by [`refine`] with `accept` on `A x`. A sparse system keeps one copy
+    /// of its matrix, next to the factors.
+    fn solve_accepted(
+        self,
+        rhs: Vec<f64>,
+        size: usize,
+        accept: impl Fn(&[f64]) -> bool,
+    ) -> Result<Vec<f64>, Error> {
         match self {
             Self::Dense { h, stride } => {
-                let x = solve_dense(h.clone(), rhs, stride)?;
-                let product = Self::Dense { h, stride }.product(&x);
-                Ok((x, product))
+                let matrix = Self::Dense { h, stride };
+                let product = |x: &[f64]| matrix.product(x);
+                let solve = |b: Vec<f64>| match &matrix {
+                    Self::Dense { h, .. } => solve_dense(h.clone(), b, stride),
+                    Self::Sparse { .. } => Err(Error::NumericalFailure),
+                };
+                refine(rhs, size, solve, product, accept)
             }
             sparse => {
-                let (x, matrix) = sparse.solve_sparse(&rhs)?;
-                let mut product = vec![0.; x.len()];
-                matrix.multiply(&x, &mut product);
-                Ok((x, product))
+                let matrix = sparse.into_csr()?;
+                let lu = matrix
+                    .factor_lu_ordered(MAX_FACTOR_ENTRIES)
+                    .map_err(|_| Error::SolveFailed)?;
+                let product = |x: &[f64]| {
+                    let mut y = vec![0.; x.len()];
+                    matrix.multiply(x, &mut y);
+                    y
+                };
+                let solve = |b: Vec<f64>| lu.solve(&b).map_err(|_| Error::SolveFailed);
+                refine(rhs, size, solve, product, accept)
             }
         }
     }
 
-    fn solve_sparse(self, rhs: &[f64]) -> Result<(Vec<f64>, CsrMatrix), Error> {
-        let Self::Sparse {
-            offsets,
-            columns,
-            values,
-            missed: false,
-        } = self
-        else {
-            return Err(Error::NumericalFailure);
-        };
-        let matrix = CsrMatrix::from_sorted_parts(offsets, columns, values)
-            .map_err(|_| Error::SolveFailed)?;
-        let x = matrix
-            .factor_lu_ordered(MAX_FACTOR_ENTRIES)
-            .and_then(|lu| lu.solve(rhs))
-            .map_err(|_| Error::SolveFailed)?;
-        Ok((x, matrix))
+    fn into_csr(self) -> Result<CsrMatrix, Error> {
+        match self {
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+                missed: false,
+            } => CsrMatrix::from_sorted_parts(offsets, columns, values)
+                .map_err(|_| Error::SolveFailed),
+            _ => Err(Error::NumericalFailure),
+        }
     }
+}
+
+/// Largest correction, relative to the solution, that one step of iterative refinement may make to a static solution
+/// whose residual exceeds [`STATIC_RESIDUAL_LIMIT`]. The correction estimates the relative error of the solution: it
+/// is small where only rounding remains (a slender mesh) and as large as the solution where the load excites a
+/// mechanism.
+pub const STATIC_CORRECTION_LIMIT: f64 = 1e-3;
+
+/// A solution that passes `accept` with its product, or that one step of refinement changes by at most
+/// [`STATIC_CORRECTION_LIMIT`] over its first `size` entries.
+fn refine(
+    rhs: Vec<f64>,
+    size: usize,
+    solve: impl Fn(Vec<f64>) -> Result<Vec<f64>, Error>,
+    product: impl Fn(&[f64]) -> Vec<f64>,
+    accept: impl Fn(&[f64]) -> bool,
+) -> Result<Vec<f64>, Error> {
+    let mut x = solve(rhs.clone())?;
+    if !x.iter().all(|a| a.is_finite()) {
+        return Err(Error::NumericalFailure);
+    }
+    let ax = product(&x);
+    if accept(&ax) {
+        return Ok(x);
+    }
+    let correction = solve(rhs.iter().zip(&ax).map(|(b, a)| b - a).collect())?;
+    let largest = |v: &[f64]| v[..size].iter().fold(0f64, |m, a| m.max(a.abs()));
+    // A correction that is not finite fails the comparison through the sum.
+    let sum: f64 = correction.iter().map(|a| a.abs()).sum();
+    if !sum.is_finite() || largest(&correction) > STATIC_CORRECTION_LIMIT * largest(&x) {
+        return Err(Error::SolveFailed);
+    }
+    for (x, d) in x.iter_mut().zip(correction) {
+        *x += d;
+    }
+    Ok(x)
 }
 
 /// Largest number of elements of one mesh (an element keeps up to some 20 kB of matrices and integration data).
@@ -224,7 +274,8 @@ pub const MAX_ELEMENTS: usize = 1024;
 /// stiffness on the diagonal so that every row compares in newtons. A mesh with rigid or mechanism modes that the
 /// load excites has no equilibrium, and the LU, which refuses only an exact zero pivot, returns a solution whose
 /// residual is of the order of the load (48 for a free hexahedron under a net force); the static replays stay below
-/// 2e-11, as does a steel tetrahedron that closes a link gap without load.
+/// 2e-11, as does a steel tetrahedron that closes a link gap without load. The rounding of a slender
+/// mesh can exceed the limit (1,000 cubes in a row: 2e-5): [`STATIC_CORRECTION_LIMIT`] decides then.
 pub const STATIC_RESIDUAL_LIMIT: f64 = 1e-6;
 
 /// Largest recovery speed of a link row in a linearized implicit step, `ChSystem::max_penetration_recovery_speed`
@@ -1768,7 +1819,7 @@ impl<E: Element + Clone> Mesh<E> {
     }
 
     /// One linear static step `K dx = F` from the current state, as `ChSystem::DoStaticLinear`, with the link rows
-    /// `Cq dx = -C`. A failure leaves the mesh, the internal state of its elements included, unchanged. A solution whose relative residual exceeds [`STATIC_RESIDUAL_LIMIT`] fails with `SolveFailed`.
+    /// `Cq dx = -C`. A failure leaves the mesh, the internal state of its elements included, unchanged. A mesh with a mechanism that the load excites fails with `SolveFailed` ([`STATIC_RESIDUAL_LIMIT`], [`STATIC_CORRECTION_LIMIT`]).
     pub fn solve_static_linear(&mut self) -> Result<(), Error> {
         let (offsets, size) = self.check_steppable()?;
         self.keep_on_failure(|m| m.static_step(&offsets, size))
@@ -1805,11 +1856,6 @@ impl<E: Element> Mesh<E> {
         Self::add_rows(&rows, offsets, size, &mut k, &mut rhs, |c| c);
         // Link rows (m) are weighted by the largest stiffness on the diagonal, so that every row compares in newtons.
         let stiffness = k.largest_diagonal(size);
-        let b = rhs.clone();
-        let (dx, product) = k.solve_with_product(rhs)?;
-        if !dx.iter().all(|a| a.is_finite()) {
-            return Err(Error::NumericalFailure);
-        }
         let weight = |i: usize| {
             if i < size || stiffness == 0. {
                 1.
@@ -1817,18 +1863,18 @@ impl<E: Element> Mesh<E> {
                 stiffness
             }
         };
-        let (residual, load) =
-            product
-                .iter()
-                .zip(&b)
-                .enumerate()
-                .fold((0., 0.), |(r, l): (f64, f64), (i, (x, y))| {
+        let b = rhs.clone();
+        let accept = |product: &[f64]| {
+            let (residual, load) = product.iter().zip(&b).enumerate().fold(
+                (0., 0.),
+                |(r, l): (f64, f64), (i, (x, y))| {
                     let w = weight(i);
                     (r + (w * (x - y)).powi(2), l + (w * y).powi(2))
-                });
-        if residual > STATIC_RESIDUAL_LIMIT * STATIC_RESIDUAL_LIMIT * load {
-            return Err(Error::SolveFailed);
-        }
+                },
+            );
+            residual <= STATIC_RESIDUAL_LIMIT * STATIC_RESIDUAL_LIMIT * load
+        };
+        let dx = k.solve_accepted(rhs, size, accept)?;
         for (node, offset) in self.nodes.iter_mut().zip(offsets) {
             if let Some(o) = offset {
                 let len = node.v.len();

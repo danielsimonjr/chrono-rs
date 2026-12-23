@@ -536,3 +536,41 @@ fn mesh_rejections_leave_the_mesh_unchanged() {
         Error::InvalidInput
     );
 }
+
+#[test]
+fn slender_static_solves_are_not_taken_for_mechanisms() {
+    // A cantilever of cubes with a tip force: the rounding of one solve grows with (L / h)^3 and passes the residual
+    // limit of the static solve at 1,000 cubes, though the solution is good. The deflection keeps the L^3 of 400.
+    let tip = |n: usize, supported: bool| {
+        let mut m = Mesh::new(Vec3::ZERO).unwrap();
+        for i in 0..=n {
+            for (y, z) in [(0., 0.), (1., 0.), (1., 1.), (0., 1.)] {
+                m.add_node(Vec3::new(i as f64, y, z), supported && i == 0)
+                    .unwrap();
+            }
+        }
+        for i in 0..n {
+            let (a, b) = (4 * i, 4 * i + 4);
+            let ids = [a, b, b + 1, a + 1, a + 3, b + 3, b + 2, a + 2];
+            m.add_element(
+                Kind::Hexa8,
+                &ids,
+                Material::new(2e11, 0.3, 7800.).unwrap(),
+                None,
+            )
+            .unwrap();
+        }
+        for k in 0..4 {
+            m.set_load(4 * n + k, Vec3::new(0., 0., 1e-6)).unwrap();
+        }
+        m.solve_static_linear()?;
+        Ok(m.position(4 * n).unwrap().z)
+    };
+    let (short, long) = (tip(400, true).unwrap(), tip(1000, true).unwrap());
+    let ratio = long / short / 2.5f64.powi(3);
+    assert!((ratio - 1.).abs() < 2e-3, "{short:e} {long:e} {ratio}");
+    // A free bar under a net force has no equilibrium.
+    for n in [1, 2, 7, 50, 1000] {
+        assert_eq!(tip(n, false), Err(Error::SolveFailed), "{n}");
+    }
+}
