@@ -1,17 +1,25 @@
 name	line	rust	js	evidence
 ChCmsAssembly()	70	rust/src/cms/reduction.rs CmsAssembly::reduce	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Built from a FullModel of matrices and item positions instead of attached physics items.
+ChCmsAssembly(const ChCmsAssembly& other)	71	rust/src/cms/reduction.rs CmsAssembly::clone	missing	missing — The reduced assembly is a value; no test compares a copy.
+~ChCmsAssembly()	72	missing	missing	missing — Value lifetime. Not needed in Rust.
+Clone() const	75	rust/src/cms/reduction.rs CmsAssembly::clone	missing	missing — Copy by value; no test compares a copy.
+operator=(const ChCmsAssembly& other) = delete	78	missing	missing	missing — Deleted in C++.
 SetReductionType(ReductionType type)	88	rust/src/cms/reduction.rs CmsSettings::reduction	reduceCms({reduction})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Craig-Bampton and Herting.
 GetReductionType()	91	rust/src/cms/reduction.rs CmsSettings::reduction	reduceCms({reduction})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — A plain field of the settings.
 DoModalReduction(const ChModalAnalysisUndamped<EigensolverType>& modal_solver, ...)	100	rust/src/cms/reduction.rs CmsAssembly::reduce	missing — The Wasm export takes the modes.	rust/tests/modal_cms.rs — The Rust Krylov-Schur modes give the same frequencies and mode-independent blocks; Chrono starts the iteration from std::rand.
 DoModalReduction(ChSparseMatrix& full_M, ChSparseMatrix& full_K, ChSparseMatrix& full_Cq, ...)	113	rust/src/cms/reduction.rs CmsAssembly::reduce_with_modes	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — The matrices of the full model with the modes of Chrono.
 SetModalSolver(std::shared_ptr<ChDirectSolverLS> newsolver)	121	missing — The internal stiffness is always factorized by the sparse LU of the crate.	missing	missing — Chrono defaults to sparse QR; the results agree to roundoff.
+GetModalSolver() const	124	missing	missing	missing — The internal stiffness is always factorized by the portable sparse LU.
 GetFloatingFrameOfReference()	127	rust/src/cms/reduction.rs CmsAssembly::floating_frame	reduceCms().states[].frame	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetConstraintsResidualF()	132	rust/src/cms/reduction.rs CmsAssembly::floating_frame	reduceCms().states[].residual	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Both below 1e-8 |M_red|.
+SetVerbose(bool verbose)	135	missing	missing	missing — No console output.
 SetUseStaticCorrection(bool flag)	143	rust/src/cms/reduction.rs CmsSettings::static_correction	reduceCms({staticCorrection})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+IsUsingStaticCorrection() const	146	rust/src/cms/reduction.rs CmsSettings::static_correction	missing	rust/tests/modal_cms.rs — The setting that the reduction was built with.
 UpdateInternalState(UpdateFlags update_flags)	159	rust/src/cms/reduction.rs CmsAssembly::update_internal_state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 SetFullStateReset()	163	rust/src/cms/reduction.rs CmsAssembly::reset	missing	rust/tests/modal_cms.rs — Chrono does nothing in the reduced state (ChCmsAssembly.cpp:1457); reset(true) keeps that.
 SetInternalNodesUpdate(bool flag)	172	rust/src/cms/reduction.rs CmsSettings::internal_nodes_update	reduceCms({internalNodesUpdate})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 SetModalAutomaticGravity(bool gravity)	186	rust/src/cms/reduction.rs CmsSettings::automatic_gravity	reduceCms({automaticGravity})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+GetModalAutomaticGravity() const	190	rust/src/cms/reduction.rs CmsSettings::automatic_gravity	missing	rust/tests/modal_cms.rs (not named) — The setting that the reduction was built with.
 GetModalMassMatrix()	193	rust/src/cms/reduction.rs CmsAssembly::modal_matrices	reduceCms().modal.mass	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalStiffnessMatrix()	196	rust/src/cms/reduction.rs CmsAssembly::modal_matrices	reduceCms().modal.stiffness	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalDampingMatrix()	199	rust/src/cms/reduction.rs CmsAssembly::modal_matrices	reduceCms().modal.damping	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
@@ -24,16 +32,102 @@ GetDeformedState()	239	rust/src/cms/reduction.rs CmsAssembly::full_state	reduceC
 GetInitialState()	242	rust/src/cms/reduction.rs CmsAssembly::initial_state	missing	rust/tests/modal_cms.rs — Checked after reset.
 GetModalCoordinatesPosLevel()	245	rust/src/cms/reduction.rs CmsAssembly::state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalCoordinatesVelLevel()	248	rust/src/cms/reduction.rs CmsAssembly::state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+GetModalCoordinatesAccLevel()	251	missing	missing	missing — No modal accelerations: the reduced state has positions and velocities.
+Clear()	258	missing	missing	missing — Build a new CmsAssembly.
 AddInternalBody(std::shared_ptr<ChBody> body)	261	rust/src/cms/reduction.rs FullModel::internal_items	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Items enter as matrices and positions; the free floating beam has an internal body.
 AddInternalLink(std::shared_ptr<ChLinkBase> link)	268	rust/src/cms/reduction.rs FullModel::internal_constraints	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Rows of the Jacobian; a boundary row on internal coordinates is rejected.
+AddInternalOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	271	missing	missing	missing — The reduction takes the full matrices of rust/src/cms/reduction.rs FullModel; no item lists.
+AddInternal(std::shared_ptr<ChPhysicsItem> item)	275	missing	missing	missing — No item lists.
+RemoveInternalBody(std::shared_ptr<ChBody> body)	278	missing	missing	missing — No item lists.
+RemoveInternalLink(std::shared_ptr<ChLinkBase> link)	280	missing	missing	missing — No item lists.
+RemoveInternalOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	282	missing	missing	missing — No item lists.
+RemoveInternal(std::shared_ptr<ChPhysicsItem> item)	285	missing	missing	missing — No item lists.
+RemoveAllInternalBodies()	288	missing	missing	missing — No item lists.
+RemoveAllInternalLinks()	290	missing	missing	missing — No item lists.
+RemoveAllInternalMeshes()	292	missing	missing	missing — No item lists.
+RemoveAllInternalOtherPhysicsItems()	294	missing	missing	missing — No item lists.
+GetBodies() const override	297	missing	missing	missing — No item lists.
+GetLinks() const override	299	missing	missing	missing — No item lists.
+GetOtherPhysicsItems() const override	301	missing	missing	missing — No item lists.
+GetBodiesInternal() const	304	missing	missing	missing — No item lists.
+GetLinksInternal() const	306	missing	missing	missing — No item lists.
+GetOtherPhysicsItemsInternal() const	308	missing	missing	missing — No item lists.
 AddInternalMesh(std::shared_ptr<fea::ChMesh> mesh)	312	rust/src/cms/reduction.rs FullModel::internal_items	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Beam and shell nodes as items.
+RemoveInternalMesh(std::shared_ptr<fea::ChMesh> mesh)	315	missing	missing	missing — No item lists.
+GetMeshes() const override	318	missing	missing	missing — No item lists.
+GetMeshesInternal() const	321	missing	missing	missing — No item lists.
+GetNumBodiesInternal() const	327	rust/src/cms/reduction.rs CmsAssembly::sizes	missing	missing — The count of internal items, not of bodies; no test reads it.
+GetNumLinksInternal() const	330	missing	missing	missing — No item lists.
+GetNumMeshesInternal() const	333	missing	missing	missing — No item lists.
+GetNumOtherPhysicsItemsInternal() const	336	missing	missing	missing — No item lists.
+GetNumCoordinatesPosInternal() const	340	missing	missing	missing — No coordinate count accessor.
+GetNumCoordinatesVelInternal() const	344	missing	missing	missing — No coordinate count accessor.
+GetNumConstraintsInternal() const	347	missing	missing	missing — No constraint count accessor.
+GetNumConstraintsBilateralInternal() const	350	missing	missing	missing — No constraint count accessor.
+GetNumConstraintsUnilateralInternal() const	353	missing	missing	missing — No unilateral constraints.
+GetNumBodiesBoundary() const	356	rust/src/cms/reduction.rs CmsAssembly::sizes	missing	missing — The count of boundary items, not of bodies; no test reads it.
+GetNumLinksBoundary() const	359	missing	missing	missing — No item lists.
+GetNumMeshesBoundary() const	362	missing	missing	missing — No item lists.
+GetNumOtherPhysicsItemsBoundary() const	365	missing	missing	missing — No item lists.
+GetNumCoordinatesPosBoundary() const	369	missing	missing	missing — No coordinate count accessor.
+GetNumCoordinatesVelBoundary() const	373	missing	missing	missing — No coordinate count accessor.
+GetNumConstraintsBoundary() const	376	missing	missing	missing — No constraint count accessor.
+GetNumConstraintsBilateralBoundary() const	379	missing	missing	missing — No constraint count accessor.
+GetNumConstraintsUnilateralBoundary() const	382	missing	missing	missing — No unilateral constraints.
+GetNumCoordinatesModal() const	385	rust/src/cms/reduction.rs CmsAssembly::sizes	missing	missing — Third value, static correction included; no test reads it.
+WriteSubassemblyMatrices(bool save_M, bool save_K, bool save_R, bool save_Cq, const std::string& path, bool one_indexed = true)	394	missing	missing	missing — No matrix files.
 GetSubassemblyMatrices(ChSparseMatrix* K, ChSparseMatrix* R, ChSparseMatrix* M, ChSparseMatrix* Cq)	401	missing — The full matrices are the input.	missing	missing — Assembly of matrices from physics items belongs to the system port.
+SetSystem(ChSystem* m_system) override	407	missing	missing	missing — The reduced assembly is not an item of physics::System.
+SyncCollisionModels() override	409	missing	missing	missing — No collision models.
+ResetInitialization() override	412	missing	missing	missing — No initialization flag.
+SupportsCheckpoint() const override	416	missing	missing	missing — No checkpoint of a reduced assembly.
+Setup() override	422	missing	missing	missing — No setup phase.
 Update(double time, UpdateFlags update_flags)	426	rust/src/cms/reduction.rs CmsAssembly::update	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+ForceToRest() override	429	missing	missing	missing — No rest call; set_state with zero velocities.
+GetNumCoordsPosLevel() override	432	missing	missing	missing — No coordinate count accessor.
+GetNumCoordsVelLevel() override	434	missing	missing	missing — No coordinate count accessor.
+GetNumConstraints() override	436	missing	missing	missing — No constraint count accessor.
+GetNumConstraintsBilateral() override	438	missing	missing	missing — No constraint count accessor.
+GetNumConstraintsUnilateral() override	440	missing	missing	missing — No unilateral constraints.
 IntStateGather(const unsigned int off_x, ChState& x, ...)	443	rust/src/cms/reduction.rs CmsAssembly::state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 IntStateScatter(const unsigned int off_x, const ChState& x, ...)	444	rust/src/cms/reduction.rs CmsAssembly::set_state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Invalid states leave the assembly unchanged.
+IntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a) override	445	missing	missing	missing — No modal accelerations.
+IntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a) override	446	missing	missing	missing — No modal accelerations.
+IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L) override	447	missing	missing	missing — The reduced assembly is not stepped by a system: no reactions vector.
+IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override	448	missing	missing	missing — No reactions vector.
+IntStateIncrement(const unsigned int off_x, ChState& x_new, const ChState& x, const unsigned int off_v, const ChStateDelta& Dv) override	449	missing	missing	missing — No state increment; set_state takes the new state.
+IntStateGetIncrement(const unsigned int off_x, const ChState& x_new, const ChState& x, const unsigned int off_v, ChStateDelta& Dv) override	450	missing	missing	missing — No state increment.
 IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	451	rust/src/cms/reduction.rs CmsAssembly::forces	reduceCms().states[].forces	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — The reduced part: elastic, damping, quadratic, gravity and internal loads.
 IntLoadResidual_Mv(const unsigned int off, ChVectorDynamic<>& R, const ChVectorDynamic<>& w, const double c)	452	missing — Product with the tangent mass of tangent_matrices.	missing	missing — Needs the system integrator.
+IntLoadLumpedMass_Md(const unsigned int off, ChVectorDynamic<>& Md, double& err, const double c) override	453	missing	missing	missing — No lumped mass.
+IntLoadResidual_CqL(const unsigned int off_L, ChVectorDynamic<>& R, const ChVectorDynamic<>& L, const double c) override	454	missing	missing	missing — No constraint residual: the reduced assembly is not stepped by a system.
+IntLoadConstraint_C(const unsigned int off, ChVectorDynamic<>& Qc, const double c, bool do_clamp, double recovery_clamp) override	455	missing	missing	missing — No constraint residual.
+IntLoadConstraint_Ct(const unsigned int off, ChVectorDynamic<>& Qc, const double c) override	456	missing	missing	missing — No constraint residual.
+IntToDescriptor(const unsigned int off_v,	457	missing	missing	missing — No descriptor.
+IntFromDescriptor(const unsigned int off_v, ChStateDelta& v, const unsigned int off_L, ChVectorDynamic<>& L) override	463	missing	missing	missing — No descriptor.
+InjectVariables(ChSystemDescriptor& descriptor) override	465	missing	missing	missing — No descriptor.
+InjectConstraints(ChSystemDescriptor& descriptor) override	467	missing	missing	missing — No descriptor.
+LoadConstraintJacobians() override	468	missing	missing	missing — No descriptor.
+InjectKRMMatrices(ChSystemDescriptor& descriptor) override	470	missing	missing	missing — No descriptor; tangent_matrices returns the blocks.
 LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	471	rust/src/cms/reduction.rs CmsAssembly::tangent_matrices	reduceCms().states[].modal	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+VariablesFbReset() override	475	missing	missing	missing — No descriptor.
+VariablesFbLoadForces(double factor = 1) override	476	missing	missing	missing — No descriptor.
+VariablesQbLoadSpeed() override	477	missing	missing	missing — No descriptor.
+VariablesFbIncrementMq() override	478	missing	missing	missing — No descriptor.
+VariablesQbSetSpeed(double step = 0) override	479	missing	missing	missing — No descriptor.
+VariablesQbIncrementPosition(double step) override	480	missing	missing	missing — No descriptor.
+ConstraintsBiReset() override	481	missing	missing	missing — No descriptor.
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false) override	482	missing	missing	missing — No descriptor.
+ConstraintsBiLoad_Ct(double factor = 1) override	483	missing	missing	missing — No descriptor.
+ConstraintsBiLoad_Qc(double factor = 1) override	484	missing	missing	missing — No descriptor.
+ConstraintsFbLoadForces(double factor = 1) override	485	missing	missing	missing — No descriptor.
+ConstraintsFetch_react(double factor = 1) override	486	missing	missing	missing — No descriptor.
+GetTimeMatrixAssembly() const	490	missing	missing	missing — No timers.
+GetTimeSetup() const	493	missing	missing	missing — No timers.
+GetTimeModalSolver() const	496	missing	missing	missing — No timers.
+ResetTimers()	499	missing	missing	missing — No timers.
+ArchiveOut(ChArchiveOut& archive_out) override	510	missing	missing	missing — No archive of a reduced assembly.
+ArchiveIn(ChArchiveIn& archive_in) override	513	missing	missing	missing — No archive of a reduced assembly.
 LoadReducedModel(ChArchiveIn& archive_in)	517	missing — No archive of a reduced model.	missing	missing — Needs the archive port of the assembly.
 SaveReducedModel(ChArchiveOut& archive_out)	520	missing — No archive of a reduced model.	missing	missing — Needs the archive port of the assembly.
 ComputeMassCenterFrame()	538	missing — The frame F0 is an input (FullModel::frame_position and frame_rotation).	missing	missing — Chrono gives zero mass for Reissner shells and falls back to the first boundary node.
