@@ -234,6 +234,7 @@ pub struct System {
     loads: Vec<(Vec3, Vec3)>,
     /// The neighbor-search grid of the initialization; a domain translation moves its origin.
     search: SearchParams,
+    compiled_quirks: bool,
 }
 
 fn h_multiplier(kernel: Kernel) -> f64 {
@@ -495,6 +496,7 @@ impl System {
             time: 0.,
             loads: Vec::new(),
             search,
+            compiled_quirks: false,
         })
     }
 
@@ -666,6 +668,18 @@ impl System {
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Integrate the Cam-Clay specific volume of the RK2 stages as compiled. `CrmCalcRHS_D`
+    /// stores the volumetric strain rate in `pcEvSv.y` of the array that it evaluates
+    /// (SphForceWCSPH.cu:1293), and `TauEulerStep` reads `pcEvSv.y` of the array that it steps.
+    /// `DoStepDynamics` copies `y_tmp` before it evaluates `y` (SphFluidDynamics.cu:140-143), so
+    /// the half step reads the rate of the previous step and the full step the rate of the
+    /// first evaluation, against its comment `y_{n+1} = y_n + h f(t_n + h/2, K1)`. By default each
+    /// stage reads the rate of the evaluation whose rates it applies, as the comment says. The
+    /// Euler scheme is the same either way.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
     }
 
     /// The particle mass (kg).
@@ -856,6 +870,7 @@ impl System {
             d_tau_diag: vec![Vec3::ZERO; n],
             d_tau_off: vec![Vec3::ZERO; n],
             free_surface: vec![false; n],
+            volumetric_rate: vec![None; n],
         };
         let mut divergence = vec![0.; n];
         match c.problem {
@@ -901,6 +916,7 @@ impl System {
                     if let Some(v) = v {
                         m.pc_ev_sv[k].y = v;
                     }
+                    r.volumetric_rate[k] = v;
                 }
             }
         }
@@ -955,6 +971,9 @@ impl System {
                     m.rho_pres_mu[k] = marker.rho_pres_mu;
                 }
                 Problem::Crm => {
+                    if let (false, Some(v)) = (self.compiled_quirks, r.volumetric_rate[k]) {
+                        m.pc_ev_sv[k].y = v;
+                    }
                     let position = m.position[k] + (m.velocity[k] + r.shift[k]) * dt;
                     let velocity = m.velocity[k] + Vec3::new(d[0], d[1], d[2]) * dt;
                     let rp = &m.rho_pres_mu[k];
@@ -1088,6 +1107,8 @@ struct SortedRates {
     d_tau_diag: Vec<Vec3>,
     d_tau_off: Vec<Vec3>,
     free_surface: Vec<bool>,
+    /// The volumetric strain rate of each MCC marker (`pcEvSv.y`).
+    volumetric_rate: Vec<Option<f64>>,
 }
 
 impl SortedRates {
@@ -1294,6 +1315,52 @@ mod tests {
         };
         assert!(System::from_problem(&mut grids, other, &props(), &[]).is_err());
         assert_eq!(grids, before);
+    }
+
+    /// The specific volume of a Cam-Clay particle over one RK2 step (TauEulerStep:
+    /// `sv *= 1 - ev dt`, at least 1): the half step applies the rate of the first evaluation
+    /// over dt / 2 and the full step the rate of the second over dt, each read from the record.
+    /// As compiled the full step applies the rate of the first evaluation.
+    #[test]
+    fn rk2_steps_the_specific_volume_with_the_rate_of_its_stage() {
+        for quirks in [false, true] {
+            let mut p = Grids::new(Grid::Cartesian, 0.05, 2).unwrap();
+            p.construct_box(
+                Vec3::new(0.3, 0.3, 0.2),
+                Vec3::ZERO,
+                ALL_SIDES & !box_side::Z_POS,
+            )
+            .unwrap();
+            let mut c = config();
+            c.problem = Problem::Crm;
+            c.granular.rheology = Rheology::Mcc;
+            c.use_delta_sph = false;
+            c.shifting = None;
+            let props = ParticleProperties {
+                mcc_spacing: Some(0.05),
+                ..props()
+            };
+            let (mut s, _) = System::from_problem(&mut p, c, &props, &[]).unwrap();
+            s.set_compiled_quirks(quirks);
+            let dt = 1e-4;
+            s.step(dt).unwrap();
+            let start = s.state().clone();
+            let rec = s.step_recorded(dt).unwrap();
+            let half = rec.half_step.as_ref().unwrap();
+            let (ev0, ev1) = (&rec.boundary[0].pc_ev_sv, &rec.boundary[1].pc_ev_sv);
+            let mut differ = 0;
+            for i in 0..s.num_fluid() {
+                let sv0 = start.pc_ev_sv[i].z;
+                let first = (sv0 * (1. - ev0[i].y * 0.5 * dt)).max(1.);
+                if !quirks {
+                    assert_eq!(half.pc_ev_sv[i].z, first, "particle {i}");
+                }
+                let rate = if quirks { ev0[i].y } else { ev1[i].y };
+                assert_eq!(s.state().pc_ev_sv[i].z, (sv0 * (1. - rate * dt)).max(1.));
+                differ += usize::from(ev0[i].y != ev1[i].y);
+            }
+            assert!(differ > 0);
+        }
     }
 
     #[test]

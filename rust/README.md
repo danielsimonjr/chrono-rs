@@ -8101,7 +8101,11 @@ Cam-Clay patch that the real Synchronize moves twice; with `compiledQuirks: true
 the step stays finite even though the second slab lands on particles of the first move. By default the moved
 particles also lose their Cam-Clay state (pcEvSv), as the relocator functors of SphParticleRelocator.cu say they reset
 every other marker property; as compiled they keep it, so a particle from the rear lands at another depth with the
-consolidation pressure of its old place. Run `node crm-wheel.mjs chrono_rs.wasm > crm-wheel.csv` in
+consolidation pressure of its old place. The RK2 stages of a Cam-Clay system integrate the specific volume with the
+strain rate of the evaluation whose rates they apply, as the comment of SphFluidDynamics::DoStepDynamics says; as
+compiled (`compiledQuirks: true`, `System::set_compiled_quirks`) the half step reads the rate of the previous step and
+the full step the rate of the first evaluation, because CrmCalcRHS_D writes the rate into the array that it evaluates
+after `y_tmp` was copied. Run `node crm-wheel.mjs chrono_rs.wasm > crm-wheel.csv` in
 the Wasm package to drive a wheel at 2 m/s over a 0.3 m mu(I) patch for 200 steps (two patch moves, the force and
 torque on the wheel every 10 steps); `cargo run --locked --example crm_wheel -- crm-wheel.csv` runs the same steps
 natively and compares the rows to 1e-9 (measured 5.6e-15).

@@ -214,10 +214,12 @@ fn build(
         }
         None => Vec::new(),
     };
-    let (s, _) = match terrain {
+    let (mut s, _) = match terrain {
         Some(t) => t.system(c, &props, &bodies).unwrap(),
         None => System::from_problem(&mut p, c, &props, &bodies).unwrap(),
     };
+    // The table is the compiled step: the Cam-Clay RK2 stages read the strain rate as compiled.
+    s.set_compiled_quirks(true);
     (s, r[10] as usize)
 }
 

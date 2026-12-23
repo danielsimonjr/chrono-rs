@@ -197,10 +197,11 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
     if shapes.next().is_some() {
         return None;
     }
-    let (s, _) = match &terrain {
+    let (mut s, _) = match &terrain {
         Some(t) => t.system(c, &props, &bodies).ok()?,
         None => System::from_problem(&mut p, c, &props, &bodies).ok()?,
     };
+    s.set_compiled_quirks(h[18] != 0.);
     Some((s, terrain))
 }
 
@@ -208,8 +209,9 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
 /// the number of boundary layers, the depth-pressure flag and its zero height (m), the initial
 /// velocity (m/s), the size and position of the fluid box (m) with its wall flags
 /// (`ChFsiProblemCartesian::Construct`), the number of bodies and of shapes, the moving-patch
-/// flag with the buffer and shift distances (m) and the compiled-quirks flag of `CRMTerrain`
-/// (with the flag the box is the patch of `ConstructMovingPatch`, its position and wall flags
+/// flag with the buffer and shift distances (m), the compiled-quirks flag of the step
+/// (`System::set_compiled_quirks`) and of `CRMTerrain` (with the moving-patch flag the box is
+/// the patch of `ConstructMovingPatch`, its position and wall flags
 /// unused, see [sph_run_synchronize]), one row per body
 /// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
 /// embedded check, shape count) and one row per shape (kind 0 sphere,

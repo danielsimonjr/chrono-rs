@@ -15,7 +15,10 @@ WebAssembly.instantiate = async (...args) => {
     memory = (result.exports ?? result.instance.exports).memory;
     return result;
 };
-const { close, largest } = replay(1e-11);
+// One comparison per case, so that each case reports its own largest error.
+let current = replay(1e-11), overall = 0;
+const close = (...args) => current.close(...args);
+const largest = () => Math.max(overall, current.largest());
 const close3 = (a, e, what) => a.forEach((x, k) => close(x, e[k], what));
 const all = parse(await readFile(new URL("sph-run.csv", import.meta.url), "utf8"));
 // Cartesian walls on every side but Z_POS (bit 4).
@@ -48,6 +51,7 @@ function options(r, shape, first, patch = false) {
         shifting: crm ? null : { method: "xsph", xsph: 0.5 },
         granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7 },
         integrator: r[4] === 1 ? "rk2" : "euler", layers: r[7], zeroHeight: r[18], box: { size: r.slice(19, 22), sides: SIDES },
+        compiledQuirks: true,
         patch: patch ? { buffer: 0.07, shift: 0.02, compiledQuirks: true } : null,
         bodies: shape ? [{ ...(first ? bodyState(first.slice(3)) : { pos: r.slice(22, 25) }),
             shapes: [{ kind: shape[2] === 1 ? "cylinder" : "sphere", center: shape.slice(3, 6), radius: shape[6], length: shape[7] }] }] : [],
@@ -67,6 +71,8 @@ function state(crm, m, v, what) {
 }
 
 async function replayCase(id) {
+    overall = largest();
+    current = replay(1e-11);
     const mine = all.filter(r => r[1] === id);
     const head = mine.find(r => r[0] === 1);
     const crm = head[2] === 1;
@@ -174,6 +180,7 @@ async function replayCase(id) {
         }
     }
     assert.equal(checked, mine.length, `case ${id}: rows left unchecked`);
+    console.log(`case ${id}: ${checked} rows, largest relative error ${current.largest()}`);
     return checked;
 }
 
@@ -190,7 +197,7 @@ await assert.rejects(createSphRun(module, caseOptions(2)));
 // leaves the other particles as they were. The compiled quirks keep the MCC state (sph_run.rs).
 {
     const head = all.find(r => r[0] === 1 && r[1] === 6);
-    const patch = await createSphRun(module, { ...options(head, null, null, true), patch: { buffer: 0.07, shift: 0.02 } });
+    const patch = await createSphRun(module, { ...options(head, null, null, true), compiledQuirks: false, patch: { buffer: 0.07, shift: 0.02 } });
     const before = patch.state();
     assert.equal(patch.synchronize(0.2), true);
     const after = patch.state();
@@ -204,7 +211,6 @@ await assert.rejects(createSphRun(module, caseOptions(2)));
     });
     assert.equal(moved, 3 * 11 * 9);
     assert.ok(before.markers.slice(0, before.fluid).every(m => m.mcc[0] > 0));
-    checked += 1;
 }
 
 const base = options(all.find(r => r[0] === 1 && r[1] === 3));
