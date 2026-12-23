@@ -215,3 +215,29 @@ fn drive_mode_is_refused_without_an_automatic_transmission() {
     assert_eq!(format!("{train:?}"), before);
     assert_eq!(format!("{empty:?}"), format!("{:?}", Train::default()));
 }
+
+#[test]
+fn reverse_never_shifts_at_full_throttle() {
+    // ChAutomaticTransmissionShafts shifts only in the forward drive mode:
+    // 3 s of full throttle in reverse stay in gear -1.
+    let (mut world, mut train, mut links, mut car) = scene();
+    let p = car.power.unwrap();
+    car.set_drive_mode(&mut train, DriveMode::Reverse).unwrap();
+    let mut d = DriverCommands::default();
+    assert!(d.set_throttle(1.));
+    let mut fastest = 0f64;
+    for _ in 0..3000 {
+        car.synchronize(&mut world, &mut train, &d).unwrap();
+        car.advance(&mut world, &mut train, &mut links, 1e-3)
+            .unwrap();
+        assert_eq!(car.gear(&train), Some(-1));
+        fastest = fastest.max(train.shafts[p.motor].speed.abs());
+    }
+    // Backing up at 2.5 m/s with the motorshaft at 273 rad/s, above the
+    // 2500 rpm (262 rad/s) upshift speed of the file.
+    assert!(car.speed(&world).unwrap() < -2.);
+    assert!(
+        fastest > 2500. * std::f64::consts::TAU / 60.,
+        "motorshaft {fastest} rad/s"
+    );
+}
