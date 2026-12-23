@@ -409,13 +409,12 @@ fn reduction_with_the_rust_eigenvalue_solver() {
 // same reduced eigenvalues, whatever the signs of the modes and the rotations inside a repeated
 // pair: the orthogonal projector Psi (Psi' Psi)^-1 Psi' onto the columns of the reduction matrix
 // and the eigenvalues of the pencil (K_red, M_red) do not depend on a change of basis of the
-// modal coordinates. The projector is compared at 5e-7: the Reissner shell (model 9), whose
-// frequencies are the least accurate of the Rust solver (0.37 of 1e-8), gives 2.0e-7, the
-// error of shapes with a residual of 1e-10 divided by the small gaps of its near pairs. The
-// power sums of the reduced eigenvalues are compared at 2e-7: the free floating beam (model 5)
-// gives 2.6e-8, 6.8e-8 and 1.1e-7 for the first three powers with frequencies equal to 1e-13; the
-// shapes of the solver carry its residual divided by the gap, and the boundary rows of K_red
-// couple to them linearly, the cube tripling the relative error.
+// modal coordinates. Both are compared at 1e-8 where the comparison itself is that accurate. The
+// reduced mass matrices of models 5, 7 and 9 have condition numbers of 1.3e9, 5.1e9 and 6.8e12:
+// a well conditioned change of the modal basis of Chrono's own matrices, which changes no
+// eigenvalue, already moves their power sums by up to 1.9e-7, 2.5e-7 and 1.9e-5. Their power sums
+// are compared at 2e-7. The projector of model 9 moves by 7.5e-7 in the same way and is compared at
+// 5e-7.
 #[test]
 fn rust_modes_span_the_reduction_of_chrono() {
     let solver = KrylovSchurSolver {
@@ -458,10 +457,15 @@ fn rust_modes_span_the_reduction_of_chrono() {
             &tag("projector"),
             projector(a.reduction_matrix()).data(),
             projector(b.reduction_matrix()).data(),
-            5e-7,
+            if input.id == 9 { 5e-7 } else { 1e-8 },
         );
         let (pa, pb) = (pencil(&a), pencil(&b));
-        check.compare(&tag("reduced eigenvalue power sums"), &pa, &pb, 2e-7);
+        let tol = if matches!(input.id, 5 | 7 | 9) {
+            2e-7
+        } else {
+            1e-8
+        };
+        check.compare(&tag("reduced eigenvalue power sums"), &pa, &pb, tol);
     }
     eprintln!(
         "worst fraction of the tolerance {:.3e} ({})",
