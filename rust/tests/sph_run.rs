@@ -37,7 +37,7 @@
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
 //! order over the same sorted neighbor lists, so a step agrees to rounding: the still granular
 //! block and the wheel agree bit for bit natively and the held sphere to 8.7e-18; the libm
-//! functions of Wasm leave up to 5e-13 after 20 steps.
+//! functions of Wasm leave up to 7e-13 in the other cases, and case 16 reaches 7.3e-13 natively too.
 //! Counts are exact. Every row is checked: the case rows, the body shapes and the prescribed
 //! wheel motion (rows 1, 16, 15) against the settings and closed forms of sph-run.sh.
 use chrono_rs::{
@@ -776,6 +776,12 @@ fn active_domain_rejections_leave_the_system_unchanged() {
     assert!(!sys.set_free_flow_duration(-1.));
     assert!(!sys.set_free_flow_duration(f64::INFINITY));
     assert_eq!(sys.active_domains(), before.active_domains());
+    // The box of a body in its frame: -0.1 to 0.1 m on each axis is SetActiveDomain(0.2, 0.2, 0.2).
+    let (mut own, mut default) = (before.clone(), before.clone());
+    assert!(own.set_active_domain_body(0, Vec3::splat(-0.1), Vec3::splat(0.1)));
+    assert!(default.set_active_domain(Vec3::splat(0.2)));
+    assert!(own.active_domains().is_some());
+    assert_eq!(own.active_domains(), default.active_domains());
     // A body box replaces the default one; a box 1 m away leaves the body markers outside the
     // extended box and refuses the step.
     assert!(sys.set_active_domain_body(0, Vec3::splat(1.), Vec3::splat(1.)));

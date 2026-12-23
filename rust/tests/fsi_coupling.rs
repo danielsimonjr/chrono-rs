@@ -347,6 +347,27 @@ fn timers_flags_and_rejections() {
     // The spring pulls the body of the new system, 1 m from its anchor, back.
     assert!(attached.body_load(0).unwrap().0.x < -0.9);
     assert!(other.body(0).unwrap().velocity.x < 0.);
+    // Another system starts without loads, and with compiled_quirks its first sub-step takes its
+    // own gravity, not the one that the system before it left.
+    assert!(attached.attach_multibody_system(&mut other, &[0]));
+    assert_eq!(attached.body_load(0).unwrap().0, Vec3::ZERO);
+    let (mut quirks, mut falling) = (fsi.clone(), system.clone());
+    quirks.set_compiled_quirks(true);
+    quirks.step(&mut falling, 1e-3).unwrap();
+    let mut still = empty.clone();
+    assert!(quirks.attach_multibody_system(&mut still, &[0]));
+    quirks.step(&mut still, 1e-3).unwrap();
+    assert_eq!(still.body(0).unwrap().velocity.z, 0.);
+    // GetRatioMBD is the multibody timer over the fluid timer: a callback that reads the clock
+    // twice takes 3 ms against the 1 ms of the fluid.
+    let mut slow = fsi.clone();
+    slow.set_mbd_callback(Some(Rc::new(|_: &mut System, _: f64, _: f64| {
+        clock();
+        clock();
+        Ok(())
+    })));
+    slow.step(&mut system.clone(), 1e-3).unwrap();
+    assert!(close(slow.timers().mbd, 3e-3) && (slow.ratio_mbd() - 3.).abs() < 1e-12);
     // A fluid with another body count is refused; one with the same count replaces the fluid.
     let two = SpringFluid::new(vec![Vec3::ZERO; 2], [1., 0., 0., 0., 0.], Vec3::X).unwrap();
     assert!(!fsi.attach_fluid_system(two, &system));
