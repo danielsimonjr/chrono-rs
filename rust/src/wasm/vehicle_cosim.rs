@@ -23,6 +23,12 @@ thread_local! {
     static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Make `node` the node of this instance, compared with the recorded calls
+/// `want` of its rank.
+pub(super) fn open_node(node: RigReplayNode, want: Vec<Traffic>) {
+    NODE.with(|n| n.replace(Some((node, want))));
+}
+
 fn status(r: Result<(), CosimError>) -> i32 {
     match r {
         Ok(()) => 0,
@@ -130,7 +136,7 @@ pub extern "C" fn cosim_replay_open(
         return false;
     };
     let want = trace.ranks.get(rank as usize).cloned().unwrap_or_default();
-    NODE.with(|n| n.replace(Some((node, want))));
+    open_node(node, want);
     true
 }
 
@@ -621,6 +627,30 @@ pub extern "C" fn cosim_traffic_error(slot: u32) -> f64 {
         }
         match traffic_error(node.traffic(), want) {
             Ok(e) => e.get(slot as usize).copied().unwrap_or(f64::NAN),
+            Err(k) => -1. - k as f64,
+        }
+    })
+}
+
+/// [cosim_traffic_error] over the calls the node has made so far: the
+/// recorded calls beyond them are not compared, so that a run that stops
+/// early (the tracked vehicle node after step 0) is measured; -(1 + k) when
+/// call k differs otherwise or the node made more calls than the trace.
+#[no_mangle]
+pub extern "C" fn cosim_traffic_error_so_far(slot: u32) -> f64 {
+    NODE.with_borrow(|n| {
+        let Some((node, want)) = n else {
+            return f64::NAN;
+        };
+        let got = node.traffic();
+        if slot > 3 {
+            return f64::NAN;
+        }
+        if got.len() > want.len() {
+            return -1. - want.len() as f64;
+        }
+        match traffic_error(got, &want[..got.len()]) {
+            Ok(e) => e[slot as usize],
             Err(k) => -1. - k as f64,
         }
     })

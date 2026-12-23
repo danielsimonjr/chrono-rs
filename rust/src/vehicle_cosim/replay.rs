@@ -22,9 +22,11 @@ use super::rig::TestRig;
 use super::rigid_terrain::RigidTerrain;
 use super::rigid_tire::RigidMeshTire;
 use super::scm_terrain::ScmTerrain;
+use super::tracked_vehicle::{InitialTrackedVehicle, TrackedVehicleNode};
 use super::{
     BodyState, CosimError, InterfaceType, MeshContact, MeshState, OtherNode, Participant, Rank,
-    TerrainForce, TerrainNode, TireNode, WheeledMbsNode, MBS_NODE_RANK, TERRAIN_NODE_RANK,
+    TerrainForce, TerrainNode, TireNode, TrackedMbsNode, WheeledMbsNode, MBS_NODE_RANK,
+    TERRAIN_NODE_RANK,
 };
 use crate::math::Vec3;
 
@@ -476,6 +478,9 @@ pub enum RigReplayNode {
     Tire(Recorder<TireNode<ReplayTire>>),
     /// `ChVehicleCosimOtherNode` on an extra terrain rank.
     Other(Recorder<OtherNode>),
+    /// The MBS rank of a tracked vehicle trace with the physics of
+    /// `ChVehicleCosimTrackedVehicleNode` ([super::tracked_vehicle::TrackedReplay::nodes]).
+    TrackedVehicle(Box<Recorder<TrackedMbsNode<TrackedVehicleNode<InitialTrackedVehicle>>>>),
 }
 
 impl RigReplay {
@@ -594,6 +599,7 @@ impl RigReplayNode {
             Self::GranularDemTerrain(n) => n.as_ref(),
             Self::Tire(n) => n,
             Self::Other(n) => n,
+            Self::TrackedVehicle(n) => n.as_ref(),
         }
     }
 
@@ -608,6 +614,7 @@ impl RigReplayNode {
             Self::GranularDemTerrain(n) => n.as_mut(),
             Self::Tire(n) => n,
             Self::Other(n) => n,
+            Self::TrackedVehicle(n) => n.as_mut(),
         }
     }
 
@@ -622,6 +629,7 @@ impl RigReplayNode {
             Self::GranularDemTerrain(n) => &n.traffic,
             Self::Tire(n) => &n.traffic,
             Self::Other(n) => &n.traffic,
+            Self::TrackedVehicle(n) => &n.traffic,
         }
     }
 }

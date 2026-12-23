@@ -4,13 +4,15 @@
 //! ([InitialTrackedVehicle]) beside a replay of the terrain rank of a
 //! recorded run ([TrackedReplay]), both ranks in this instance. The port has
 //! no stepped tracked vehicle, so the run covers the initialization and the
-//! exchange of step 0.
+//! exchange of step 0. [cosim_tracked_open] makes either rank the node of
+//! this instance instead, for a Web Worker that drives it through the
+//! exports of [super::vehicle_cosim] (`cosim_poll`, `cosim_deliver`, ...).
 //!
 //! [TrackedVehicleNode]: crate::vehicle_cosim::tracked_vehicle::TrackedVehicleNode
 use super::chassis::read_parts;
 use super::geometry::{DATA, INPUT};
 use crate::math::Vec3;
-use crate::vehicle_cosim::replay::Trace;
+use crate::vehicle_cosim::replay::{Recorder, RigReplayNode, Trace};
 use crate::vehicle_cosim::tracked_vehicle::{
     InitialTrackedVehicle, TrackedReplay, TrackedVehicleModel,
 };
@@ -76,4 +78,46 @@ pub extern "C" fn cosim_tracked_replay(
         d.extend_from_slice(&values);
         d.len()
     })
+}
+
+/// Open rank `rank` of the tracked vehicle trace in INPUT (laid out as for
+/// [cosim_tracked_replay]) as the node of this instance, replacing the
+/// previous one: rank 0 the tracked vehicle node with the vehicle at
+/// (x, y, z) m and yaw `yaw` (rad), rank 1 the replay of the recorded
+/// terrain rank, both with the step `step_size` (s). False, with the
+/// previous node kept, for another rank or an input that
+/// [cosim_tracked_replay] refuses.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_open(
+    rank: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f64,
+    step_size: f64,
+) -> bool {
+    let Some((node, want)) = INPUT.with_borrow(|b| {
+        if b.len() > MAX_TRACKED_INPUT || rank > 1 {
+            return None;
+        }
+        let text = std::str::from_utf8(b).ok()?;
+        let mut fields = text.split('\0');
+        let trace = Trace::parse(fields.next()?)?;
+        let json = fields.next()?;
+        let parts = read_parts(fields)?;
+        let read = |name: &str| parts.get(name).map(|t| t.to_string());
+        let vehicle = InitialTrackedVehicle::from_files(json, read).ok()?;
+        let (mbs, terrain) =
+            TrackedReplay::nodes(&trace, vehicle, Vec3::new(x, y, z), yaw, step_size).ok()?;
+        let node = if rank == 0 {
+            RigReplayNode::TrackedVehicle(Box::new(Recorder::new(mbs)))
+        } else {
+            RigReplayNode::Terrain(Recorder::new(terrain))
+        };
+        Some((node, trace.ranks.get(rank as usize)?.clone()))
+    }) else {
+        return false;
+    };
+    super::vehicle_cosim::open_node(node, want);
+    true
 }

@@ -84,7 +84,7 @@ fn check_step(step_size: f64) -> Result<(), CosimError> {
 /// A `ChDriver` of a vehicle MBS node (`SetDriver`): `GetInputs`,
 /// `Synchronize(time)` and `Advance(step)`. The node takes the inputs before
 /// it synchronizes the driver, so they lag one step, as in the C++.
-pub trait VehicleDriver: std::fmt::Debug {
+pub trait VehicleDriver: std::fmt::Debug + Send {
     /// `GetInputs`: the inputs of the last synchronization.
     fn inputs(&self) -> DriverInputs;
     /// `Synchronize(time)`, time in s.

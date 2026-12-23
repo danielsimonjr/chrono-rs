@@ -20770,11 +20770,7 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
         height = 0, length = 6, width = 2, pathLength = 4, stepSize = 1e-3,
     } = options;
-    const put = bytes => {
-        const at = wasm.input_buffer(bytes.length) >>> 0;
-        check(at !== 0 || bytes.length === 0);
-        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
-    };
+    const put = bytes => cosimInput(wasm, bytes);
     const bypass = Array.isArray(bypassTire) && bypassTire.length === 3 && bypassTire.every(Number.isFinite);
     check(bypass ? tireJSON === undefined : typeof tireJSON === "string" && typeof tireOBJ === "string" && tireJSON !== "");
     put(new TextEncoder().encode(bypass ? `${trace}\0\0${bypassTire.join(",")}` : `${trace}\0${tireJSON}\0${tireOBJ}`));
@@ -20807,6 +20803,20 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         put(new TextEncoder().encode(t.spec));
         check(wasm.cosim_use_granular_dem_terrain(t.stepSize, t.settlingTime, t.compiledQuirks === true));
     }
+    return cosimRank(wasm, rank);
+}
+
+// Place `bytes` in the input buffer of `wasm`.
+function cosimInput(wasm, bytes) {
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0 || bytes.length === 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+}
+
+// The node of one co-simulation rank in `wasm`, as createCosimReplay and createCosimTrackedRank open it: the three
+// phases, poll and deliver for a worker loop, and the comparison with the recorded calls of the rank.
+function cosimRank(wasm, rank) {
+    const put = bytes => cosimInput(wasm, bytes);
     const status = code => {
         if (code !== 0) throw Object.assign(new Error(`cosim error ${code}`), { code });
     };
@@ -20840,6 +20850,12 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         /** Largest differences from the trace: { pose, velocity, force, other }, or { call } for the first differing call. */
         errors() {
             const e = [0, 1, 2, 3].map(k => wasm.cosim_traffic_error(k));
+            if (e[0] < 0) return { call: -1 - e[0] };
+            return { pose: e[0], velocity: e[1], force: e[2], other: e[3] };
+        },
+        /** errors() over the calls made so far, with their count, for a run that stops early. */
+        errorsSoFar() {
+            const e = [0, 1, 2, 3].map(k => wasm.cosim_traffic_error_so_far(k));
             if (e[0] < 0) return { call: -1 - e[0] };
             return { pose: e[0], velocity: e[1], force: e[2], other: e[3] };
         },
@@ -20920,6 +20936,26 @@ export async function replayTrackedVehicle(source, trace, vehicleJSON, files, { 
         calls: [v[0], v[1]], stopped: v[2] === 1, error: { pose: v[3], velocity: v[4], force: v[5], other: v[6] },
         shoes: [v[7], v[8]], shoeMass: v[9], addendumRadius: v[10], memoryBytes: wasm.memory.buffer.byteLength,
     };
+}
+
+// Rank `rank` of the tracked vehicle co-simulation `trace` (a two-rank PMPI trace) as the node of its own instance,
+// for one Web Worker per rank: rank 0 ChVehicleCosimTrackedVehicleNode with the vehicle of `vehicleJSON` and `files`
+// (as replayTrackedVehicle) at `location` with `yaw`, rank 1 the replay of the recorded terrain rank. It returns the
+// interface of createCosimReplay (initialize, synchronize, advance, poll, deliver, deliverGathered, errorsSoFar). The
+// port has no stepped tracked vehicle: rank 0 refuses the advance after the exchange of step 0.
+export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, files, { location = [0, 0, 0], yaw = 0, stepSize = 1e-3 } = {}) {
+    const text = t => typeof t === "string" && t.length > 0 && !t.includes("\0");
+    check((rank === 0 || rank === 1) && text(trace) && text(vehicleJSON) && files && typeof files === "object");
+    check(Array.isArray(location) && location.length === 3 && location.every(Number.isFinite) && Number.isFinite(yaw));
+    const fields = [trace, vehicleJSON];
+    for (const [name, t] of Object.entries(files)) {
+        check(text(name) && text(t));
+        fields.push(name, t);
+    }
+    const wasm = await instantiate(source);
+    writeText(wasm, fields.join("\0"));
+    check(wasm.cosim_tracked_open(rank, ...location, yaw, stepSize));
+    return cosimRank(wasm, rank);
 }
 
 // ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM: a granular bed from the text of a

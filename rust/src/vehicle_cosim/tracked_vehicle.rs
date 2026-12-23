@@ -479,6 +479,34 @@ impl TrackedReplay {
         step_size: f64,
         steps: i32,
     ) -> Result<Self, CosimError> {
+        let (mbs, terrain) = Self::nodes(trace, vehicle, init_loc, init_yaw, step_size)?;
+        let (mut mbs, mut terrain) = (Recorder::new(mbs), Recorder::new(terrain));
+        let stopped = serial(&mut [&mut mbs, &mut terrain], steps, step_size).err();
+        Ok(Self {
+            traffic: [mbs.traffic, terrain.traffic],
+            stopped,
+            vehicle: mbs.node.physics.vehicle,
+        })
+    }
+
+    /// The two ranks of [Self::run], one per process or Web Worker: the
+    /// tracked vehicle node with the vehicle at `init_loc` (m) and `init_yaw`
+    /// (rad), and the terrain node that replays the recorded terrain rank
+    /// (its patch and path from the first two frames it sent). Rejects a
+    /// trace without two ranks or without those frames, and an invalid step.
+    pub fn nodes(
+        trace: &Trace,
+        vehicle: InitialTrackedVehicle,
+        init_loc: Vec3,
+        init_yaw: f64,
+        step_size: f64,
+    ) -> Result<
+        (
+            TrackedMbsNode<TrackedVehicleNode<InitialTrackedVehicle>>,
+            TerrainNode<TraceTerrain>,
+        ),
+        CosimError,
+    > {
         let bad = CosimError::Invalid("tracked vehicle trace");
         if trace.ranks.len() != 2 || !init_loc.is_finite() || !init_yaw.is_finite() {
             return Err(bad);
@@ -507,13 +535,7 @@ impl TrackedReplay {
         node.init_loc = init_loc;
         node.init_yaw = init_yaw;
         let mbs = TrackedMbsNode::new(node, step_size).ok_or(bad)?;
-        let (mut mbs, mut terrain) = (Recorder::new(mbs), Recorder::new(terrain));
-        let stopped = serial(&mut [&mut mbs, &mut terrain], steps, step_size).err();
-        Ok(Self {
-            traffic: [mbs.traffic, terrain.traffic],
-            stopped,
-            vehicle: mbs.node.physics.vehicle,
-        })
+        Ok((mbs, terrain))
     }
 
     /// The largest differences ([traffic_error]) of both ranks with the
@@ -537,8 +559,7 @@ impl TrackedReplay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     /// Records the calls of the node.
     #[derive(Default)]
@@ -608,17 +629,17 @@ mod tests {
 
     /// A driver whose throttle is the time of its last synchronization.
     #[derive(Clone, Debug)]
-    struct Clock(Rc<RefCell<f64>>);
+    struct Clock(Arc<Mutex<f64>>);
 
     impl VehicleDriver for Clock {
         fn inputs(&self) -> DriverInputs {
             DriverInputs {
-                throttle: *self.0.borrow(),
+                throttle: *self.0.lock().unwrap(),
                 ..DriverInputs::default()
             }
         }
         fn synchronize(&mut self, time: f64) {
-            *self.0.borrow_mut() = time;
+            *self.0.lock().unwrap() = time;
         }
         fn clone_box(&self) -> Box<dyn VehicleDriver> {
             Box::new(self.clone())
@@ -660,7 +681,7 @@ mod tests {
     fn driver_inputs_lag_one_step() {
         let mut node = TrackedVehicleNode::new(Probe::default());
         node.initialize_mbs([20., 5.], 0., &[]).unwrap();
-        node.set_driver(Box::new(Clock(Rc::new(RefCell::new(-1.)))));
+        node.set_driver(Box::new(Clock(Arc::new(Mutex::new(-1.)))));
         for _ in 0..3 {
             node.advance(0.5).unwrap();
         }
@@ -673,7 +694,7 @@ mod tests {
     fn dbp_rig_drives_the_sprockets() {
         let mut node = TrackedVehicleNode::new(Probe::default());
         node.initialize_mbs([20., 5.], 0., &[]).unwrap();
-        node.set_driver(Box::new(Clock(Rc::new(RefCell::new(9.)))));
+        node.set_driver(Box::new(Clock(Arc::new(Mutex::new(9.)))));
         let motor = RampToConstant::new(2., 0.1, 0.2);
         node.on_initialize_dbp_rig(motor).unwrap();
         assert_eq!(node.vehicle.connected, Some(false));
