@@ -15,8 +15,8 @@
 #      EulerStep_D with the position, velocity, density and stress steps, CopySortedToOriginalWCSPH_D
 #      (SphFluidDynamics.cu); CalcRigidBceAcceleration_D, UpdateBodyMarkerState_D and UpdateBodyMarkerStateUnsorted_D
 #      (SphBceManager.cu). The kernel launches of the orchestration are transcribed in order, one thread at a time
-#      in index order: UpdateBodyMarkerStateInitial at the start, then per step UpdateActivity (no active domains:
-#      every marker is active), ProximitySearch, ResetData, updateBCEAcc, then for RK2 CopySortedMarkers(y, y_tmp), ForceSPH(y) (BC, RHS, shifting), EulerStep(y_tmp, h / 2),
+#      in index order: UpdateBodyMarkerStateInitial at the start, then per step UpdateActivity (active domains in case
+#      17 only, else every marker is active), ProximitySearch, ResetData, updateBCEAcc, then for RK2 CopySortedMarkers(y, y_tmp), ForceSPH(y) (BC, RHS, shifting), EulerStep(y_tmp, h / 2),
 #      ForceSPH(y_tmp), EulerStep(y, h), CopySortedToOriginal(NON_SOLID), and with the next body state
 #      OnExchangeSolidStates (UpdateBodyMarkerState, CopySortedToOriginal(SOLID)). The body force is the sum of
 #      markerMass * derivVelRho over the body markers (CalcRigidForces_D, SphBceManager.cu:418), summed in marker order
@@ -68,7 +68,12 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 #   DepthPressurePropertiesCallback): the particles of the outer layers cross the maximum x and the minimum y side of
 #   the periodic domain within the 20 steps and re-enter at the opposite side (ApplyPeriodicBoundaryX_D and Y_D). The
 #   periodic kernels wrap by cMax - cMin, the domain of SetComputationalDomain, which the driver sets as Initialize does
-#   (and as ApplyComputationalDomain does after a patch move).
+#   (and as ApplyComputationalDomain does after a patch move). Case 17 (detail 4: rows 10 and 15 as detail 2 for the
+#   sphere, rows 13 of the last step) holds a sphere of 0.06 m, turned by 0.6 rad about (1, 2, 2), in the tank of case 1
+#   with the active box of SetActiveDomain(0.2, 0.2, 0.2) and a free-flow duration of 2e-4 s: from the third step the
+#   real UpdateActivityD (SphFluidDynamics.cu) puts the particles outside the box to sleep and leaves those outside the
+#   extended box (TransformAABB of SphDataManager.cu) out of the proximity search (fillActiveListD over the extended
+#   activity, CheckActivityArrayResize), and the kernels run over the listed markers only.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
@@ -87,6 +92,7 @@ cat > "$tmp/cases.txt" <<'TXT'
 14 0 0 2 0.04 4 1e-4 20 0.32 0.32 0.32 0 0 0.32 1 1
 15 0 0 1 0.04 4 1e-4 20 0.32 0.32 0.2 0 0 0.2 1 1
 16 0 0 1 0.04 4 1e-4 20 0.32 0.32 0.2 0 0 0.2 1 1
+17 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.06 0.5 0 4
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -110,7 +116,7 @@ int main(int, char** argv) {
         sys.m_paramsH->d0 = d0;
         sys.m_paramsH->num_bce_layers = layers;
         // CreateRigidBodyBce: CreatePointsCylinderInterior(radius, length, true) for a cylinder shape.
-        const auto points = detail >= 2 ? sys.CreatePointsCylinderInterior(radius, 0.04, true) : sys.CreatePointsSphereInterior(radius, true);
+        const auto points = (detail == 2 || detail == 3) ? sys.CreatePointsCylinderInterior(radius, 0.04, true) : sys.CreatePointsSphereInterior(radius, true);
         for (const auto& p : points) out << id << ' ' << p.x() << ' ' << p.y() << ' ' << p.z() << '\n';
     }
     return 0;
@@ -165,16 +171,16 @@ int main(int, char** argv) {
         if (patch)
             terrain.ConstructMovingPatch(ChVector3d(tx, ty, tz), sentinel, 0.07, 0.02);
         else
-            p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), id == 14 ? BoxSide::NONE : id >= 15 ? BoxSide::Z_NEG : BoxSide::ALL & ~BoxSide::Z_POS);
+            p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), id == 14 ? BoxSide::NONE : (id == 15 || id == 16) ? BoxSide::Z_NEG : BoxSide::ALL & ~BoxSide::Z_POS);
         std::vector<ChVector3d> path;
         if (radius > 0) {
-            const bool wheel = detail >= 2;
+            const bool wheel = detail == 2 || detail == 3;
             // The body reference point sits off the shape center, so that the torque about it is not zero. The wheel
             // axis (the cylinder Z axis) lies along Y.
             const ChVector3d center(0, 0, zc), sphere_ref(0.03, -0.02, zc + 0.01);
             const ChVector3d ref = patch ? ChVector3d(0.16, 0.05, 0.10) : wheel ? ChVector3d(-0.04, 0, 0.11) : sphere_ref;
             const ChVector3d offset = wheel ? ChVector3d(0.004, -0.003, 0.002) : center - ref;
-            const ChQuaterniond q0 = wheel ? QuatFromAngleX(-CH_PI_2) : QUNIT;
+            const ChQuaterniond q0 = wheel ? QuatFromAngleX(-CH_PI_2) : id == 17 ? QuatFromAngleAxis(0.6, ChVector3d(1, 2, 2).GetNormalized()) : QUNIT;
             auto g = std::make_shared<utils::ChBodyGeometry>();
             if (wheel)
                 g->coll_cylinders.push_back(utils::ChBodyGeometry::CylinderShape(offset, QUNIT, radius, 0.04));
@@ -211,7 +217,7 @@ int main(int, char** argv) {
             out << id << " c " << ref.x() << ' ' << ref.y() << ' ' << ref.z() << '\n';
             out << id << " o " << offset.x() << ' ' << offset.y() << ' ' << offset.z() << '\n';
         }
-        if (id >= 14) {
+        if (id >= 14 && id <= 16) {
             ChAABB fluid_box, all;
             for (const auto& q : p.m_sph) { fluid_box += p.Grid2Point(q) + p.m_offset_sph; all += p.Grid2Point(q) + p.m_offset_sph; }
             for (const auto& q : p.m_bce) all += p.Grid2Point(q) + p.m_offset_bce;
@@ -271,10 +277,15 @@ namespace chrono { namespace fsi { namespace sph {
 static uint sharedHash[2];  // the dynamic shared memory of findCellStartEndD, one thread per block
 static void __syncthreads() {}
 // SphGeneral.cuh declares countersD for device compilers only: a stand-in with the two counts the BCE kernels read.
-static struct { size_t numRigidMarkers, startRigidMarkers, numAllMarkers, numMesh1DMarkers; } countersD;
+static struct { size_t numRigidMarkers, startRigidMarkers, numAllMarkers, numMesh1DMarkers, numFsiBodies, numFsiNodes1D, numFsiNodes2D; } countersD;
 // Shifting of the implicit step keeps the self entry of each list in its inner sum (compiled) or leaves it out (default).
 static bool isph_compiled = false;
 CPP
+sed -n '/^struct ActiveDomain {/,/^};/p' "$sph/SphDataManager.cuh"
+sed -n '/^__device__ int32_t inAABB(/,/^}/p' "$sph/SphFluidDynamics.cu"
+sed -n '/^__device__ void checkActivityD(/,/^}/p' "$sph/SphFluidDynamics.cu"
+sed -n '/^__global__ void UpdateActivityD(/,/^}/p' "$sph/SphFluidDynamics.cu"
+sed -n '/^static void TransformAABB(/,/^}/p' "$sph/SphDataManager.cu"
 for k in fillActiveListD calcHashD findCellStartEndD OriginalToSortedD reorderDataD neighborSearchNum neighborSearchID; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphCollisionSystem.cu" | sed 's/extern __shared__ uint sharedHash\[\];.*//'
 done
@@ -414,6 +425,7 @@ int main(int, char** argv) {
         paramsD.h = crm ? 1.2 * k.d0 : k.d0;
         paramsD.ooh = 1 / paramsD.h;
         paramsD.h_multiplier = 2;
+        paramsD.free_flow_duration = k.id == 17 ? 2e-4 : 0;
         paramsD.volume0 = k.d0 * k.d0 * k.d0;
         paramsD.epsMinMarkersDis = 0.01;
         paramsD.gravity = mR3(0, 0, crm ? -9.81 : -9.8);
@@ -560,8 +572,8 @@ cat <<'CPP'
         }
         // SetComputationalDomain and the grid quantities of ChFsiFluidSystemSPH::Initialize.
         // DeriveDomainGridQuantities: the periodic flags of the case, unbounded cell indices on a periodic axis.
-        paramsD.x_periodic = k.id >= 14;
-        paramsD.y_periodic = k.id >= 14;
+        paramsD.x_periodic = k.id >= 14 && k.id <= 16;
+        paramsD.y_periodic = k.id >= 14 && k.id <= 16;
         paramsD.z_periodic = k.id == 14;
         paramsD.delta_pressure = mR3(0);
         // SetComputationalDomain (ChFsiProblemSPH::Initialize hands it the domain): the limits cMin and cMax that the
@@ -584,7 +596,7 @@ cat <<'CPP'
         row(1, {double(k.id), double(k.problem), double(k.rheology), double(k.integrator), k.d0, paramsD.h, double(k.layers), double(int(paramsD.kernel_type)), k.dt,
                 double(k.steps), double(nf), double(nw), double(nb), paramsD.markerMass, paramsD.Cs, paramsD.rho0, paramsD.mu0, k.zero, k.tank[0], k.tank[1], k.tank[2],
                 center.x, center.y, center.z, k.radius, dmin.x, dmin.y, dmin.z, dmax.x, dmax.y, dmax.z});
-        if (nb > 0) row(16, {double(k.id), k.detail >= 2 ? 1.0 : 0.0, offset.x, offset.y, offset.z, k.radius, k.detail >= 2 ? 0.04 : 0.0});
+        if (nb > 0) row(16, {double(k.id), (k.detail == 2 || k.detail == 3) ? 1.0 : 0.0, offset.x, offset.y, offset.z, k.radius, (k.detail == 2 || k.detail == 3) ? 0.04 : 0.0});
         for (size_t i = 0; i < n; i++) {
             const bool is_wall = i >= nf && i < nf + nw;
             if (is_wall || k.init == 2 || (k.init == 0 && i < nf)) continue;
@@ -598,7 +610,8 @@ cat <<'CPP'
             rowv(2, r);
         }
         // Step data.
-        std::vector<int32_t> act(n, 1);
+        std::vector<int32_t> act(n, 1), ext(n, 1);
+        uint na_ext = (uint)n;
         std::vector<uint> prefix(n), activeList(n), hash(n), index(n), si(n), sh(n), toSorted(n);
         const uint numCells = uint(paramsD.gridSize.x * paramsD.gridSize.y * paramsD.gridSize.z);
         std::vector<uint> cellStart(numCells), cellEnd(numCells), num(n + 1);
@@ -615,7 +628,7 @@ cat <<'CPP'
         bool err = false;
         // ApplyBoundaryConditions: the periodic kernel of each periodic axis, x, y, z in turn.
         auto apply_bc = [&](Markers& m) {
-            const uint na = (uint)n;
+            const uint na = na_ext;
             if (paramsD.x_periodic) launch(na, [&] { ApplyPeriodicBoundaryX_D(m.pos.data(), m.rpm.data(), na); });
             if (paramsD.y_periodic) launch(na, [&] { ApplyPeriodicBoundaryY_D(m.pos.data(), m.rpm.data(), na); });
             if (paramsD.z_periodic) launch(na, [&] { ApplyPeriodicBoundaryZ_D(m.pos.data(), m.rpm.data(), na); });
@@ -623,9 +636,9 @@ cat <<'CPP'
         // SphForceWCSPH::ForceSPH: the counter density_initialization (0 at construction) and density_reinit_steps
         // (5 for case 14, 0 for case 15, else the default INT_MAX of ChFsiParamsSPH).
         int density_initialization = 0;
-        const int density_reinit_steps = k.id == 14 ? 5 : k.id >= 15 ? 0 : INT_MAX;
+        const int density_reinit_steps = k.id == 14 ? 5 : (k.id == 15 || k.id == 16) ? 0 : INT_MAX;
         auto force_sph = [&](Markers& m, int step, int stage, bool dump) {
-            const uint na = (uint)n;
+            const uint na = na_ext;
             if (density_initialization >= density_reinit_steps) {
                 std::vector<Real4> old = m.rpm;  // rhoPresMuD_old
                 launch(na, [&] { calcRho_kernel(m.pos.data(), m.rpm.data(), old.data(), num.data(), list.data(), na, density_initialization); });
@@ -690,7 +703,7 @@ cat <<'CPP'
         std::vector<Real3> AG, vOld(n), vNew(n), b3(n), normals(n, mR3(0)), visVel(n);
         std::vector<Real4> srTau(n, mR4(0)), srTauOrig(n, mR4(0));
         auto pre = [&](Markers& m) {
-            const uint na = (uint)n;
+            const uint na = na_ext;
             std::fill(sumW.begin(), sumW.end(), Real(1e-3));
             launch(na, [&] { calcRho_kernel(m.pos.data(), m.rpm.data(), sumW.data(), list.data(), num.data(), &err); });
             const size_t nnz = list.size();
@@ -704,7 +717,7 @@ cat <<'CPP'
             });
         };
         auto isph_force = [&](int step, bool dump) {
-            const uint na = (uint)n;
+            const uint na = na_ext;
             int4 up;
             up.x = (int)nf; up.y = (int)(nf + nw); up.z = (int)n; up.w = (int)n;
             Real maxVel = 0;
@@ -825,11 +838,30 @@ cat <<'CPP'
             // ProximitySearch: ArrangeData and NeighborSearch of SphCollisionSystem (every marker active), at every
             // num_proximity_search_steps-th step (5 for case 12, else 1); between searches the sorted arrays and the lists
             // stay, and UpdateBodyMarkerState refreshes the body markers in the sorted arrays.
-            const uint na = (uint)n;
+            // UpdateActivity. Case 17 has the active box of SetActiveDomain(0.2, 0.2, 0.2) around the body, expressed in
+            // absolute axes by UpdateActiveDomains (TransformAABB, the extended box grown by 2 h_multiplier h in the
+            // body frame), and the free-flow duration of 2e-4 s; the other cases keep every marker active.
+            if (k.id == 17) {
+                const Real3 half = mR3(0.1), env = mR3(2 * paramsD.h_multiplier * paramsD.h);
+                ActiveDomain ad;
+                ad.inverted = false;
+                TransformAABB(false, mR3(0) - half, half, bPos[0], bRot[0], ad.a_min, ad.a_max);
+                TransformAABB(false, mR3(0) - half - env, half + env, bPos[0], bRot[0], ad.e_min, ad.e_max);
+                countersD.numFsiBodies = 1;
+                countersD.numFsiNodes1D = 0;
+                countersD.numFsiNodes2D = 0;
+                launch((uint)n, [&] {
+                    UpdateActivityD(orig.pos.data(), orig.vel.data(), nullptr, nullptr, nullptr, true, &ad, nullptr, nullptr, act.data(), ext.data(), orig.rpm.data(),
+                                    step * k.dt);
+                });
+            }
             const int prox = k.id == 12 ? 5 : 1;
+            if (step % prox == 0) na_ext = (uint)std::count(ext.begin(), ext.end(), 1);
+            const uint na = na_ext;
             if (step % prox == 0) {
-                std::exclusive_scan(act.begin(), act.end(), prefix.begin(), 0u);
-                launch((uint)n, [&] { fillActiveListD(prefix.data(), act.data(), activeList.data(), (uint)n); });
+                // CheckActivityArrayResize: the exclusive scan of the extended activity with -1 counted as 0.
+                std::transform_exclusive_scan(ext.begin(), ext.end(), prefix.begin(), 0u, std::plus<uint>(), [](int32_t e) { return e > 0 ? uint(e) : 0u; });
+                launch((uint)n, [&] { fillActiveListD(prefix.data(), ext.data(), activeList.data(), (uint)n); });
                 launch(na, [&] { calcHashD(hash.data(), index.data(), activeList.data(), orig.pos.data(), orig.rpm.data(), na, &err); });
                 if (err) fail("calcHashD failed");
                 std::vector<uint> perm(na);

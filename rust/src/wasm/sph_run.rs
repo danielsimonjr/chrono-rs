@@ -761,6 +761,63 @@ pub extern "C" fn sph_run_synchronize(body_x: f64) -> i32 {
     })
 }
 
+/// `SetActiveDomain` of the system: the active box `(x, y, z)` (m) around every body without a box
+/// of its own. Returns 1, or -1 without a system or for a negative or non-finite size (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_active_domain(x: f64, y: f64, z: f64) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, _)) => {
+            if s.set_active_domain(Vec3::new(x, y, z)) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// `SetActiveDomainBody` of the system: the active box of body `id` from `(x0, y0, z0)` to
+/// `(x1, y1, z1)` in its frame (m). Returns 1, or -1 without a system, for an unknown body or for an
+/// inverted or non-finite box (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_active_domain_body(
+    id: u32,
+    x0: f64,
+    y0: f64,
+    z0: f64,
+    x1: f64,
+    y1: f64,
+    z1: f64,
+) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, _)) => {
+            if s.set_active_domain_body(id as usize, Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1)) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// `SetFreeFlowDuration` of the system (s). Returns 1, or -1 without a system or for a negative or
+/// non-finite duration (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_free_flow_duration(duration: f64) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, _)) => {
+            if s.set_free_flow_duration(duration) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
 fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {
     let (p, v, r) = (a.position[i], a.velocity[i], a.rho_pres_mu[i]);
     let (d, o, c) = (a.tau_diag[i], a.tau_off[i], a.pc_ev_sv[i]);

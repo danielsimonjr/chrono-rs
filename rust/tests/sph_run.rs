@@ -23,7 +23,10 @@
 //! periodic along x and y, that re-initializes the density at the first evaluation; case 16 that
 //! tank with the lateral flow (12, -11, 0) m/s, whose outer particles leave through the maximum x
 //! and the minimum y side and re-enter at the opposite one (ApplyPeriodicBoundaryX_D and Y_D,
-//! with the limits cMin and cMax of SetComputationalDomain).
+//! with the limits cMin and cMax of SetComputationalDomain). Case 17 holds a sphere of 0.06 m,
+//! turned by 0.6 rad about (1, 2, 2), in the tank of case 1 with the active box of
+//! SetActiveDomain(0.2, 0.2, 0.2) and a free-flow duration of 2e-4 s: from the third step the
+//! particles outside the box sleep and those outside the extended box take no part in the step.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
@@ -39,7 +42,7 @@ use chrono_rs::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
         problem::{box_side, BcType, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
-        run::{BodyState, Config, Granular, Implicit, Integrator, ProblemBody, System},
+        run::{BodyState, Config, Error, Granular, Implicit, Integrator, ProblemBody, System},
         shifting::Method,
         Eos, Kernel,
     },
@@ -213,7 +216,7 @@ fn build(
     };
     p.construct_box(vec3(&r[19..22]), Vec3::ZERO, sides)
         .unwrap();
-    if r[1] >= 14. {
+    if (14. ..=16.).contains(&r[1]) {
         let periodic = |on: bool| if on { BcType::Periodic } else { BcType::None };
         let domain = Aabb {
             min: vec3(&r[26..29]),
@@ -271,6 +274,10 @@ fn build(
     };
     // The table is the compiled step: the Cam-Clay RK2 stages read the strain rate as compiled.
     s.set_compiled_quirks(true);
+    if r[1] == 17. {
+        assert!(s.set_active_domain(Vec3::splat(0.2)));
+        assert!(s.set_free_flow_duration(2e-4));
+    }
     (s, r[10] as usize)
 }
 
@@ -347,7 +354,12 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     // radius of the case row, 0.04 m long.
     if let Some(s) = shape {
         let wheel = s[2] == 1.;
-        assert_eq!(wheel, !motion.is_empty(), "case {case} shape kind");
+        // Case 17 records the states of its held, turned sphere.
+        assert_eq!(
+            wheel,
+            !motion.is_empty() && case != 17.,
+            "case {case} shape kind"
+        );
         close(s[6], head[25], "shape radius");
         close(s[7], if wheel { 0.04 } else { 0. }, "shape length");
         let center = if wheel {
@@ -358,8 +370,15 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
         close3(vec3(&s[3..6]), &center, "shape center");
         checked += 1;
     }
-    // The prescribed motion of the wheel against its closed form.
-    for b in &motion {
+    // The prescribed motion of the wheel against its closed form; the sphere of case 17 is held
+    // at the body position of the case row.
+    let wheel = shape.is_some_and(|s| s[2] == 1.);
+    for b in motion.iter().filter(|_| !wheel) {
+        close3(vec3(&b[3..6]), &head[22..25], "held body position");
+        assert!(b[10..22].iter().all(|&v| v == 0.), "case {case} held body");
+        checked += 1;
+    }
+    for b in motion.iter().filter(|_| wheel) {
         let what = format!("case {case} step {} motion", b[2]);
         let m = wheel_motion(vec3(&head[22..25]), b[2], head[9]);
         for (k, &x) in m.iter().enumerate() {
@@ -620,6 +639,117 @@ fn periodic_tank_lateral_flow_crosses_the_periodic_sides() {
     assert!(finals
         .iter()
         .all(|r| (0..2).all(|k| r[4 + k] >= [lo.x, lo.y][k] && r[4 + k] <= [hi.x, hi.y][k])));
+}
+
+/// Case 17: the active domain of the sphere. The final states hold particles that sleep (zero
+/// velocity) and particles that move; with every particle active the replay fails.
+#[test]
+fn active_domains_put_particles_to_sleep_and_leave_them_out() {
+    let all = rows();
+    let n = replay_case(&all, 17., usize::MAX);
+    println!("case 17: {n} rows, largest relative error {:e}", largest());
+    let asleep = all
+        .iter()
+        .filter(|r| r[0] == 13. && r[1] == 17. && r[7..10].iter().all(|&v| v == 0.))
+        .count();
+    let moving = all.iter().filter(|r| r[0] == 13. && r[1] == 17.).count() - asleep;
+    assert!(asleep > 1000 && moving > 1000, "{asleep} {moving}");
+    // The particles between 2 h and 4 h beyond the active box sleep outside the support of every
+    // active particle, so the replay does not see the extended box: check it directly. The box
+    // of the turned body spans sum_j |R_ij| times the half sizes along axis i.
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 17.).unwrap();
+    let shape = all.iter().find(|r| r[0] == 16. && r[1] == 17.);
+    let first = all.iter().find(|r| r[0] == 15. && r[1] == 17.);
+    let (sys, _) = build(head, shape, first, None);
+    let d = sys.active_domains().unwrap();
+    let b = body_state(&first.unwrap()[3..]);
+    let (h, env) = (head[6], 4. * head[6]);
+    for i in 0..3 {
+        let row: f64 = (0..3)
+            .map(|j| {
+                let e = [Vec3::X, Vec3::Y, Vec3::Z][j];
+                let r = b.orientation.rotate(e);
+                [r.x, r.y, r.z][i].abs()
+            })
+            .sum();
+        let at = |v: Vec3| [v.x, v.y, v.z][i];
+        let p = at(b.position);
+        assert!((at(d[0].active_max) - p - 0.1 * row).abs() < 1e-12);
+        assert!((p - at(d[0].active_min) - 0.1 * row).abs() < 1e-12);
+        assert!(
+            (at(d[0].extended_max) - p - (0.1 + env) * row).abs() < 1e-12,
+            "extended box, h {h}"
+        );
+        assert!((p - at(d[0].extended_min) - (0.1 + env) * row).abs() < 1e-12);
+    }
+}
+
+/// Refused active domains and steps leave the system unchanged: a negative or non-finite box, an
+/// unknown body, an inverted box, a negative free-flow duration; with an active box, the implicit
+/// step, a proximity search that skips steps and a body marker outside the extended box.
+#[test]
+fn active_domain_rejections_leave_the_system_unchanged() {
+    let all = rows();
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 17.).unwrap();
+    let shape = all.iter().find(|r| r[0] == 16. && r[1] == 17.);
+    let first = all.iter().find(|r| r[0] == 15. && r[1] == 17.);
+    let (mut sys, _) = build(head, shape, first, None);
+    let before = sys.clone();
+    assert!(!sys.set_active_domain(Vec3::new(-0.1, 0.2, 0.2)));
+    assert!(!sys.set_active_domain(Vec3::new(f64::NAN, 0.2, 0.2)));
+    assert!(!sys.set_active_domain_body(1, Vec3::splat(-0.1), Vec3::splat(0.1)));
+    assert!(!sys.set_active_domain_body(0, Vec3::splat(0.1), Vec3::splat(-0.1)));
+    assert!(!sys.set_free_flow_duration(-1.));
+    assert!(!sys.set_free_flow_duration(f64::INFINITY));
+    assert_eq!(sys.active_domains(), before.active_domains());
+    // A body box replaces the default one; a box 1 m away leaves the body markers outside the
+    // extended box and refuses the step.
+    assert!(sys.set_active_domain_body(0, Vec3::splat(1.), Vec3::splat(1.)));
+    sys.set_free_flow_duration(0.);
+    let held = sys.clone();
+    assert_eq!(sys.step(1e-4), Err(Error::InvalidInput));
+    assert_eq!(sys.state(), held.state());
+    for (integrator, search) in [
+        (Integrator::Implicit(Implicit::default()), 1),
+        (Integrator::Rk2, 5),
+    ] {
+        let mut c = config(head);
+        c.integrator = integrator;
+        c.proximity_search_steps = search;
+        let mut p = Problem::new(Grid::Cartesian, head[5], 4).unwrap();
+        p.construct_box(
+            Vec3::new(0.2, 0.2, 0.2),
+            Vec3::ZERO,
+            ALL_SIDES & !box_side::Z_POS,
+        )
+        .unwrap();
+        let props = ParticleProperties {
+            density: c.rho0,
+            viscosity: c.mu0,
+            sound_speed: c.sound_speed,
+            gravity: c.gravity,
+            zero_height: Some(0.2),
+            velocity: None,
+            mcc_spacing: None,
+            base_pressure: 0.,
+        };
+        let body = ProblemBody {
+            shapes: vec![Shape::Sphere {
+                center: Vec3::ZERO,
+                radius: 0.04,
+            }],
+            state: BodyState {
+                position: Vec3::new(0., 0., 0.1),
+                ..BodyState::default()
+            },
+            check_embedded: true,
+        };
+        let (mut s, _) = System::from_problem(&mut p, c, &props, &[body]).unwrap();
+        assert!(s.set_active_domain(Vec3::splat(0.12)));
+        let held = s.clone();
+        assert_eq!(s.step(1e-4), Err(Error::InvalidInput));
+        assert_eq!(s.state(), held.state());
+    }
 }
 
 #[test]

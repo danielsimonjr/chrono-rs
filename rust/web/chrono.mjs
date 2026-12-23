@@ -6266,6 +6266,20 @@ function sphRunHandle(wasm, markers) {
             check(Number.isFinite(dt) && dt > 0 && typeof record === "boolean");
             check(wasm.sph_run_step(dt, record) === 1);
         },
+        // SetActiveDomain (m): the active box around every body without its own; from the free-flow duration on, a
+        // particle outside every active box sleeps (keeps its place, loses its velocity) and one outside every box grown
+        // by 2 h_multiplier h takes no part in the step. Explicit schemes with a proximity search at every step only.
+        setActiveDomain(boxSize) {
+            check(wasm.sph_run_active_domain(...vector(boxSize)) === 1);
+        },
+        // SetActiveDomainBody: the active box { min, max } of body `id` in its frame (m).
+        setActiveDomainBody(id, { min, max }) {
+            check(Number.isInteger(id) && id >= 0 && wasm.sph_run_active_domain_body(id, ...vector(min), ...vector(max)) === 1);
+        },
+        // SetFreeFlowDuration (s): every particle stays active before it.
+        setFreeFlowDuration(duration) {
+            check(Number.isFinite(duration) && wasm.sph_run_free_flow_duration(duration) === 1);
+        },
         synchronize(bodyX) {
             check(Number.isFinite(bodyX));
             const moved = wasm.sph_run_synchronize(bodyX);

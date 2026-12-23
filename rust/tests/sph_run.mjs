@@ -56,9 +56,9 @@ function options(r, shape, first, patch = false) {
         // Case 14 is a block without walls periodic along x, y and z, case 15 a tank with a floor only periodic along x
         // and y, both in the domain of the case row; they re-initialize the density after 5 evaluations and at once.
         // Case 16 is the tank of case 15 with the lateral flow (12, -11, 0) m/s across the periodic x and y sides.
-        box: { size: r.slice(19, 22), sides: r[1] === 14 ? 0 : r[1] >= 15 ? Z_NEG : SIDES },
-        domain: r[1] >= 14 ? { min: r.slice(26, 29), max: r.slice(29, 32), periodic: [true, true, r[1] === 14] } : null,
-        densityReinitSteps: r[1] === 14 ? 5 : r[1] >= 15 ? 0 : 2147483647,
+        box: { size: r.slice(19, 22), sides: r[1] === 14 ? 0 : r[1] === 15 || r[1] === 16 ? Z_NEG : SIDES },
+        domain: r[1] >= 14 && r[1] <= 16 ? { min: r.slice(26, 29), max: r.slice(29, 32), periodic: [true, true, r[1] === 14] } : null,
+        densityReinitSteps: r[1] === 14 ? 5 : r[1] === 15 || r[1] === 16 ? 0 : 2147483647,
         velocity: r[1] === 16 ? [12, -11, 0] : [0, 0, 0],
         // The implicit cases (row 18): case 10 stops the pressure iteration at 1e-5 Pa s, case 11 after 2 iterations with
         // the compiled self term of the shifting; 9 and 10 take the default without it.
@@ -93,6 +93,11 @@ async function replayCase(id) {
     const motion = mine.filter(r => r[0] === 15);
     const moves = mine.filter(r => r[0] === 17);
     const run = await createSphRun(module, options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0));
+    // Case 17: the active box of SetActiveDomain(0.2, 0.2, 0.2) around its held sphere and a free-flow duration of 2e-4 s.
+    if (id === 17) {
+        run.setActiveDomain([0.2, 0.2, 0.2]);
+        run.setFreeFlowDuration(2e-4);
+    }
     const s0 = run.state();
     assert.deepEqual([s0.fluid, s0.wall, s0.markers.length - s0.fluid - s0.wall], head.slice(11, 14), `case ${id} counts`);
     assert.equal(run.markers, s0.markers.length);
@@ -115,14 +120,18 @@ async function replayCase(id) {
     const shape = mine.find(r => r[0] === 16);
     if (shape) {
         const wheel = shape[2] === 1;
-        assert.equal(wheel, motion.length > 0);
+        assert.equal(wheel, motion.length > 0 && id !== 17);
         close(shape[6], head[25], "shape radius");
         close(shape[7], wheel ? 0.04 : 0, "shape length");
         close3(shape.slice(3, 6), wheel ? [0.004, -0.003, 0.002] : [-0.03, 0.02, -0.01], "shape center");
         checked++;
     }
     for (const b of motion) {
-        close3(b.slice(3), wheelMotion(head.slice(22, 25), b[2], head[9]), `case ${id} step ${b[2]} motion`);
+        // The held, turned sphere of case 17 keeps the body position of the case row.
+        if (id === 17) {
+            close3(b.slice(3, 6), head.slice(22, 25), `case ${id} held body`);
+            assert.ok(b.slice(10).every(v => v === 0), `case ${id} held body`);
+        } else close3(b.slice(3), wheelMotion(head.slice(22, 25), b[2], head[9]), `case ${id} step ${b[2]} motion`);
         checked++;
     }
     for (const r of mine.filter(r => r[0] === 2)) {
@@ -222,9 +231,23 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
+// Refused active domains leave the system unchanged: a negative size, an inverted box, an unknown body, a negative
+// free-flow duration; a box 1 m away from the sphere leaves its markers out of the step, which is refused.
+{
+    const run = await createSphRun(module, caseOptions(17));
+    const before = JSON.stringify(run.state());
+    assert.throws(() => run.setActiveDomain([-0.1, 0.2, 0.2]));
+    assert.throws(() => run.setActiveDomain([NaN, 0.2, 0.2]));
+    assert.throws(() => run.setActiveDomainBody(0, { min: [0.1, 0, 0], max: [-0.1, 0, 0] }));
+    assert.throws(() => run.setActiveDomainBody(1, { min: [0, 0, 0], max: [0, 0, 0] }));
+    assert.throws(() => run.setFreeFlowDuration(-1));
+    run.setActiveDomainBody(0, { min: [1, 1, 1], max: [1, 1, 1] });
+    assert.throws(() => run.step(1e-4));
+    assert.equal(JSON.stringify(run.state()), before);
+}
 await assert.rejects(createSphRun(module, caseOptions(2)));
 
 // Rejections leave the system unchanged: a bad step, an unknown body, a non-finite body state, a missing record.

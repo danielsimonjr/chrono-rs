@@ -8710,6 +8710,14 @@ method `DIFUSSION`, which ChParserSphYAML turns into XSPH without a message (the
 `compiledQuirks` is set). `node sphere-drop.mjs chrono_rs.wasm` in `rust/web` drops the sphere of sphere_drop, coarsened
 to 0.05 m, into its tank and prints the height, speed and fluid force of each coupling step.
 
+`setActiveDomain(size)`, `setActiveDomainBody(id, { min, max })` and `setFreeFlowDuration(t)` on the object of
+`createSphRun` are SetActiveDomain, SetActiveDomainBody and SetFreeFlowDuration (`System::set_active_domain` natively):
+from the free-flow duration on, a particle outside every active box sleeps (it keeps its place and loses its velocity)
+and one outside every box grown by 2 h_multiplier h takes no part in the step, as UpdateActivityD and the proximity
+search over the extended activity do. The explicit schemes with a proximity search at every step take them; the step
+is refused for the implicit scheme, for a search that skips steps and for a body marker outside the extended boxes.
+Case 17 of `sph-run` replays a held, turned sphere with an active box.
+
 With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
 (`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
 rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a
