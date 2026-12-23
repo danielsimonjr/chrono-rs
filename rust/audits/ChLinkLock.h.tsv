@@ -64,7 +64,7 @@ ConstraintsBiLoad_Ct()	295	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_Qc()	296	missing	missing	missing — ChLinkLock
 LoadConstraintJacobians()	297	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal body Jacobians for the three supported masks.
 ConstraintsFetch_react()	298	missing	missing	missing — ChLinkLock
-ChLinkLockLock()	314	missing	missing	missing — ChLinkLockLock
+ChLinkLockLock()	314	rust/src/joints.rs Joint::weld_at (Rotation::Locked)	addWeld(a, b, point)	rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs — weld at one world point on a turning frame-2 body, displaced after setup: rows in the axes of body B (arm r_B + C) and the vector part of the relative quaternion, against the compiled class
 ChLinkLockLock(copy)	315	missing	missing	missing — ChLinkLockLock
 Clone()	318	missing	missing	missing — ChLinkLockLock
 SetMotionX()	322	missing	missing	missing — ChLinkLockLock

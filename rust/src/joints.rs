@@ -161,7 +161,9 @@ pub enum Rotation {
         axis_a: Vec3,
         axis_b: Vec3,
     },
-    /// Initial orientation of B relative to A.
+    /// Initial orientation of B relative to A. ChLinkLockLock and ChLinkMateFix:
+    /// the point rows and the vector part of the relative quaternion are
+    /// expressed in the axes of body B, which turn with it.
     Locked(Quat),
 }
 
@@ -347,8 +349,10 @@ impl Joint {
         Self::weld_at(a, b, point, bodies)
     }
 
-    /// ChLinkLockLock at a world point: [Self::weld] with the constraint
-    /// anchored at `point` instead of the bodies' midpoint.
+    /// ChLinkLockLock (ChLinkMateFix) at a world point: [Self::weld] with the
+    /// constraint anchored at `point` instead of the bodies' midpoint. The
+    /// residual is measured in the axes of B, so on a turning B its rate gains
+    /// -omega_B x C, as in the C++ rows.
     pub fn weld_at(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
         let (first, second) = pair(a, b, bodies)?;
         let relative = first.frame().rotation.conjugate() * second.frame().rotation;
@@ -418,6 +422,29 @@ fn perpendiculars(axis: Vec3) -> [Vec3; 2] {
     [u, axis.cross(u)]
 }
 
+/// ChLinkLock rotation rows: the listed vector components of the quaternion
+/// of marker A in marker B axes, which is the identity when the markers agree.
+fn lock_rows(
+    markers: [Quat; 2],
+    axes: &[Vec3],
+    indices: [usize; 2],
+    orientations: [Quat; 2],
+    dt: f64,
+    constraints: &mut Vec<Constraint>,
+) {
+    let ([a, b], [qa, qb], [marker_a, marker_b]) = (indices, orientations, markers);
+    let basis = qb * marker_b;
+    let delta = basis.conjugate() * (qa * marker_a);
+    // In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
+    for &axis in axes {
+        let gradient = 0.5 * (delta.w * axis + delta.vector().cross(axis));
+        let n = basis.rotate(gradient);
+        let mut jac = components(6 * a + 3, qa.conjugate().rotate(n)).to_vec();
+        jac.extend(components(6 * b + 3, qb.conjugate().rotate(-n)));
+        constraints.push(Constraint::bilateral(jac, delta.vector().dot(axis) / dt));
+    }
+}
+
 fn angular_rows(
     rotation: Rotation,
     indices: [usize; 2],
@@ -462,33 +489,30 @@ fn angular_rows(
             }
         }
         Rotation::LockRevolute { marker_a, marker_b } => {
-            let basis = qb * marker_b;
-            let delta = basis.conjugate() * (qa * marker_a);
-            // In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
-            // Differentiate the X and Y quaternion components (E1 and E2).
-            for axis in [Vec3::X, Vec3::Y] {
-                let gradient = 0.5 * (delta.w * axis + delta.vector().cross(axis));
-                let n = basis.rotate(gradient);
-                let mut jac = components(6 * a + 3, qa.conjugate().rotate(n)).to_vec();
-                jac.extend(components(6 * b + 3, qb.conjugate().rotate(-n)));
-                constraints.push(Constraint::bilateral(jac, delta.vector().dot(axis) / dt));
-            }
+            lock_rows(
+                [marker_a, marker_b],
+                &[Vec3::X, Vec3::Y],
+                indices,
+                orientations,
+                dt,
+                constraints,
+            );
         }
         Rotation::Locked(relative) => {
             if !relative.is_finite() || relative.norm() == 0. {
                 return Err(());
             }
-            let delta = qb * (qa * relative.normalized()).conjugate();
-            // Shortest rotation mapping the desired frame into the actual one.
-            let v = if delta.w < 0.0 {
-                -delta.vector()
-            } else {
-                delta.vector()
-            };
-            let error = v.normalized() * (2.0 * v.norm().atan2(delta.w.abs()));
-            for n in [Vec3::X, Vec3::Y, Vec3::Z] {
-                add(n, error);
-            }
+            // ChLinkLockLock and ChLinkMateFix: marker 2 takes the axes of
+            // body B, so marker 1 carries the initial relative rotation.
+            let markers = [relative.normalized(), Quat::IDENTITY];
+            lock_rows(
+                markers,
+                &[Vec3::X, Vec3::Y, Vec3::Z],
+                indices,
+                orientations,
+                dt,
+                constraints,
+            );
         }
     }
     Ok(())
@@ -745,16 +769,23 @@ pub(crate) fn project_stiff(
                     universals.push((index, constraints.len()));
                 }
                 let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-                let (axes, arm_b) = if let Rotation::LockRevolute { marker_a, marker_b } = rotation
-                {
-                    if ![marker_a, marker_b]
-                        .iter()
-                        .all(|q| (q.norm() - 1.).abs() <= 1e-10)
-                    {
-                        return Err(fail);
+                // ChLinkLock and ChLinkMateGeneric express the separation in
+                // the rotating marker B axes; differentiating it adds
+                // -omega_B x error to the relative point velocity.
+                let marker_b = match rotation {
+                    Rotation::LockRevolute { marker_a, marker_b } => {
+                        if ![marker_a, marker_b]
+                            .iter()
+                            .all(|q| (q.norm() - 1.).abs() <= 1e-10)
+                        {
+                            return Err(fail);
+                        }
+                        Some(marker_b)
                     }
-                    // Differentiating the separation in rotating marker B axes
-                    // adds -omega_B x error to the relative point velocity.
+                    Rotation::Locked(_) => Some(Quat::IDENTITY),
+                    _ => None,
+                };
+                let (axes, arm_b) = if let Some(marker_b) = marker_b {
                     let basis = qb * marker_b;
                     (axes.map(|n| basis.rotate(n)), rb + error)
                 } else {
@@ -1228,7 +1259,25 @@ pub(crate) fn project_stiff(
                     * (bodies[b].frame().rotation * (relative.normalized().conjugate() * marker));
                 (-prismatic::moment(basis, q, lambda) / dt, pb)
             }
-            None => (rotation.rotate(-lambda / dt), bodies[b].position),
+            None => {
+                // The angular impulse of each lock row on A is its A spin
+                // row in world axes times the multiplier.
+                let base = 6 * a + 3;
+                let mut impulse = Vec3::ZERO;
+                for row in &rows[2..5] {
+                    let mut spin = Vec3::ZERO;
+                    for &(k, value) in row.jacobian() {
+                        match k.wrapping_sub(base) {
+                            0 => spin.x += value,
+                            1 => spin.y += value,
+                            2 => spin.z += value,
+                            _ => {}
+                        }
+                    }
+                    impulse += previous[a].frame().rotation.rotate(spin) * row.lambda;
+                }
+                (rotation.rotate(impulse / dt), bodies[b].position)
+            }
         };
         // ChLinkLock adds the axial stop load to the force at marker 2
         // after forming its reaction torque from the five lock rows.

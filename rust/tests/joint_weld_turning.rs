@@ -1,0 +1,141 @@
+//! Replay a weld (`Joint::weld_at`) whose frame-2 body turns, against a compiled ChLinkMateFix (scenes 0 and 2) and
+//! ChLinkLockLock (scenes 1 and 3): body 1 is moved by under 0.6 mm and turned by under 1 mrad after the weld is set
+//! up, so the residual, expressed in the axes of body 2, gains -omega_2 x C while it decays. Scenes 0 and 1 spin body 2
+//! at 3 rad/s on a ChLinkLockRevolute under gravity; scenes 2 and 3 let both bodies tumble free. 150 steps of 1 ms
+//! with the linearized implicit Euler and a PSOR solver of 2000 sweeps with tolerance zero, as in the C++.
+//! The tolerance, declared before the comparison, is 1e-11 relative to the larger of one and the expected value.
+use chrono_rs::{
+    joints::{Joint, Solver},
+    math::{Frame, Quat, Vec3},
+    physics::{Body, Nsc, System},
+    solver::ChronoPsor,
+};
+
+const CSV: &str = include_str!("joint-weld-turning.csv");
+const TOLERANCE: f64 = 1e-11;
+
+/// Truss 0, body 1 and body 2; the hinge (scenes 0 and 1) and the weld last.
+fn world(scene: usize) -> System {
+    let hinged = scene < 2;
+    let gravity = if hinged {
+        Vec3::new(0., -9.81, 0.)
+    } else {
+        Vec3::ZERO
+    };
+    let mut w = System::new(gravity);
+    let settings = ChronoPsor {
+        max_iterations: 2000,
+        tolerance: 0.,
+        ..Default::default()
+    };
+    assert!(w.set_nsc(Some(Nsc::default())) && w.set_chrono_psor_settings(settings));
+    w.joint_solver = Solver::ChronoPsor;
+    let mut truss = Body::new(1., Vec3::ZERO).unwrap();
+    truss.fixed = true;
+    w.add_body(truss);
+    let (p1, p2, q1, q2, omega, point) = if hinged {
+        (
+            Vec3::new(0.5, 0.2, 0.),
+            Vec3::new(0.1, 0., 0.),
+            Quat::IDENTITY,
+            Quat::IDENTITY,
+            Vec3::new(0., 0., 3.),
+            Vec3::new(0.4, 0.1, 0.05),
+        )
+    } else {
+        (
+            Vec3::new(0.3, -0.2, 0.1),
+            Vec3::ZERO,
+            Quat::from_axis_angle(Vec3::Y, 0.5),
+            Quat::from_axis_angle(Vec3::X, 0.3),
+            Vec3::new(1., 2., 5.),
+            Vec3::new(0.1, 0., 0.2),
+        )
+    };
+    let mut b1 = Body::new(1.5, p1).unwrap();
+    b1.inertia = Vec3::new(0.02, 0.03, 0.04);
+    b1.orientation = q1;
+    w.add_body(b1);
+    let mut b2 = Body::new(3., p2).unwrap();
+    b2.inertia = Vec3::new(0.2, 0.25, 0.3);
+    b2.orientation = q2;
+    w.add_body(b2);
+    if hinged {
+        let hinge = Joint::lock_revolute(2, 0, Frame::new(Vec3::ZERO, Quat::IDENTITY), w.bodies());
+        w.joints.push(hinge.unwrap());
+    }
+    let weld = Joint::weld_at(1, 2, point, w.bodies()).unwrap();
+    w.joints.push(weld);
+    let centre = if hinged { Vec3::ZERO } else { p2 };
+    let b1 = w.body_mut(1).unwrap();
+    b1.position = p1 + Vec3::new(4e-4, -3e-4, 2e-4);
+    b1.orientation = q1 * Quat::from_axis_angle(Vec3::new(0.6, 0., 0.8), 9e-4);
+    b1.angular_velocity = omega;
+    b1.velocity = omega.cross(p1 - centre);
+    let b2 = w.body_mut(2).unwrap();
+    b2.angular_velocity = omega;
+    b2.velocity = omega.cross(p2 - centre);
+    w
+}
+
+fn same_sign(q: Quat, reference: &[f64]) -> [f64; 4] {
+    let q = [q.w, q.x, q.y, q.z];
+    let dot: f64 = q.iter().zip(reference).map(|(a, b)| a * b).sum();
+    q.map(|v| if dot < 0. { -v } else { v })
+}
+
+fn rows() -> Vec<Vec<f64>> {
+    CSV.lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect()
+}
+
+#[test]
+fn replays_the_cpp_welds() {
+    let rows = rows();
+    assert_eq!(rows.len(), 600);
+    let mut worst = 0f64;
+    for scene in 0..4 {
+        let mut w = world(scene);
+        for v in rows.iter().filter(|v| v[0] as usize == scene) {
+            let step = v[1] as usize;
+            w.step(1e-3).unwrap();
+            let mut actual = vec![w.time()];
+            let mut expected = vec![v[2]];
+            for (k, i) in [1, 2].into_iter().enumerate() {
+                let b = &w.bodies()[i];
+                let at = 3 + 13 * k;
+                actual.extend([b.position.x, b.position.y, b.position.z]);
+                actual.extend(same_sign(b.orientation, &v[at + 3..at + 7]));
+                actual.extend([b.velocity.x, b.velocity.y, b.velocity.z]);
+                let omega = b.angular_velocity;
+                actual.extend([omega.x, omega.y, omega.z]);
+                expected.extend(&v[at..at + 13]);
+            }
+            for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
+                let error = (a - e).abs() / e.abs().max(1.);
+                worst = worst.max(error);
+                assert!(
+                    error < TOLERANCE,
+                    "scene {scene} step {step} field {i}: {a} vs {e}"
+                );
+            }
+        }
+    }
+    println!(
+        "joint-weld-turning: {} samples, largest error {worst:e}",
+        rows.len()
+    );
+}
+
+#[test]
+fn weld_at_rejects_bad_pairs() {
+    let w = world(2);
+    let point = Vec3::new(0.1, 0., 0.2);
+    assert!(Joint::weld_at(1, 1, point, w.bodies()).is_none());
+    assert!(Joint::weld_at(1, 9, point, w.bodies()).is_none());
+    let mut fixed = world(2);
+    fixed.body_mut(1).unwrap().fixed = true;
+    fixed.body_mut(2).unwrap().fixed = true;
+    assert!(Joint::weld_at(1, 2, point, fixed.bodies()).is_none());
+}
