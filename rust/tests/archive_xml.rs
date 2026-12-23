@@ -141,3 +141,12 @@ fn a_container_of_containers_writes_nested_elements() {
         r#"{"root":{"deep":[[[0.5]],[]],"grid":[[1.0],[2.0,3.0],[]],"n":1}}"#
     );
 }
+
+#[test]
+fn a_container_of_empty_containers_reads_back() {
+    let xml = json_to_xml(r#"{"root":{"g":[[],[]]}}"#).unwrap();
+    assert_eq!(
+        xml_to_json(&xml, &XmlOptions::default()).as_deref(),
+        Some(r#"{"root":{"g":[[],[]]}}"#)
+    );
+}
