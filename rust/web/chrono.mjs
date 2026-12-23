@@ -9641,6 +9641,11 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     const code = ["forward", "neutral", "reverse"].indexOf(mode);
                     check(code >= 0 && wasm.wheeled_sync_drive_mode(code));
                 },
+                // ChVehicle::Relocate: the reference frame to [x, y] (m) at its height with yaw (rad), the vehicle
+                // bodies and their velocities turning with it.
+                relocate([x, y], yaw) {
+                    check(wasm.wheeled_sync_relocate(x, y, yaw));
+                },
                 // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
                 // index; each call adds another one.
                 setAerodynamicDrag(cd, area, airDensity) {

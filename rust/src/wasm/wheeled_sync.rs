@@ -178,6 +178,15 @@ pub extern "C" fn wheeled_sync_disconnect() -> bool {
         .unwrap_or(false)
 }
 
+/// `Relocate((x, y), yaw)`: the reference frame moves to (x, y) m at its
+/// height with yaw `yaw` rad, the vehicle bodies with it. False, with the
+/// world unchanged, without a vehicle or for a value that is not finite.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_relocate(x: f64, y: f64, yaw: f64) -> bool {
+    with_vehicle(|car| WORLD.with_borrow_mut(|world| car.relocate(world, [x, y], yaw).is_some()))
+        .unwrap_or(false)
+}
+
 /// `GetChassis()->SetAerodynamicDrag(cd, area, air_density)`: returns the
 /// index of the new chassis load, or -1, with the world unchanged, without a
 /// vehicle or for a value that is not finite.

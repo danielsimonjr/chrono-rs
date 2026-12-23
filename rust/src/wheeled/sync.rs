@@ -15,9 +15,9 @@ use crate::{
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
     loads::{BodyLoad, Modulation},
-    math::{Frame, Vec3},
+    math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix33,
-    physics::System,
+    physics::{Body, System},
     powertrain::{DriveMode, ShaftPowertrainAssembly, ShaftPowertrainSpec},
     shaft::{checkpoint::Train, Error, Link},
     steering::set_steering,
@@ -277,6 +277,50 @@ impl WheeledVehicle {
             world.loads[force].vector = com.rotation.rotate(load.force);
             world.loads[force].point = Some(com.position + com.rotation.rotate(load.point));
             world.loads[torque].vector = com.rotation.rotate(load.torque);
+        }
+        Some(())
+    }
+
+    /// `ChVehicle::Relocate(xy, yaw)`: move the reference frame to the world
+    /// point `xy` (m) at its present height and turn it about the vertical to
+    /// the yaw angle `yaw` (rad, the Z angle of the ZYX Cardan angles). Every
+    /// vehicle body keeps its pose in the reference frame, and its linear and
+    /// angular velocities turn with the frame. The world must have Z up, as
+    /// the ISO frame of the compiled class. Nothing checks the terrain at the
+    /// new place. None, with the world unchanged, for a value that is not
+    /// finite or bodies that no longer match the world.
+    pub fn relocate(&self, world: &mut System, xy: [f64; 2], yaw: f64) -> Option<()> {
+        if !xy.iter().chain([&yaw]).all(|x| x.is_finite()) || self.bodies.end > world.bodies().len()
+        {
+            return None;
+        }
+        let old = self.ref_frame(world)?.frame;
+        let rotation = old.rotation.normalized();
+        let delta = Quat::from_axis_angle(Vec3::Z, yaw - rotation.cardan_zyx()?.z);
+        let new = Frame::new(Vec3::new(xy[0], xy[1], old.position.z), delta * rotation);
+        let mut bodies: Vec<Body> = world.bodies()[self.bodies.clone()].to_vec();
+        for body in &mut bodies {
+            let local = old.inverse() * Frame::new(body.position, body.orientation);
+            let moved = new * local;
+            body.position = moved.position;
+            body.orientation = moved.rotation.normalized();
+            body.velocity = delta.rotate(body.velocity);
+            body.angular_velocity = delta.rotate(body.angular_velocity);
+            body.rotation_state = None;
+        }
+        if !bodies
+            .iter()
+            .all(|b| b.position.is_finite() && b.orientation.is_finite())
+        {
+            return None;
+        }
+        for (id, body) in self.bodies.clone().zip(bodies) {
+            let target = world.body_mut(id)?;
+            target.position = body.position;
+            target.orientation = body.orientation;
+            target.velocity = body.velocity;
+            target.angular_velocity = body.angular_velocity;
+            target.rotation_state = None;
         }
         Some(())
     }

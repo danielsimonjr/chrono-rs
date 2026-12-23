@@ -1001,7 +1001,7 @@ item or a test that never names the item.
 | [ChSubsysDefs.h](ChSubsysDefs.h.tsv) | 45 | 5 | 20 | 21 | 4 |
 | [ChTerrain.h](ChTerrain.h.tsv) | 25 | 19 | 19 | 19 | 0 |
 | [ChTransmission.h](ChTransmission.h.tsv) | 52 | 14 | 14 | 14 | 0 |
-| [ChVehicle.h](ChVehicle.h.tsv) | 70 | 32 | 43 | 41 | 0 |
+| [ChVehicle.h](ChVehicle.h.tsv) | 70 | 31 | 42 | 40 | 0 |
 | [ChVehicleDataPath.h](ChVehicleDataPath.h.tsv) | 3 | 0 | 0 | 0 | 0 |
 | [ChVehicleOutput.h](ChVehicleOutput.h.tsv) | 2 | 2 | 2 | 2 | 0 |
 | [ChVehicleVisualSystem.h](ChVehicleVisualSystem.h.tsv) | 24 | 16 | 17 | 16 | 3 |
@@ -1261,7 +1261,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25437 | 9903 | 11665 | 11208 | 2266 |
+| **All reviewed declarations** | 25437 | 9902 | 11664 | 11207 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

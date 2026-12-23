@@ -50,7 +50,7 @@ SetChassisRearVisualizationType(VisualizationType vis)	257	missing	missing	missi
 SetChassisCollide(bool state)	261	rust/src/chassis.rs ChassisSpec::install_without_contact	missing	missing — Contact is chosen at installation.
 SetChassisVehicleCollide(bool state)	265	missing	missing	missing — Virtual no-op in the base class.
 SetChassisOutput(bool state)	268	missing	missing	missing — Output flag only.
-Relocate(const ChVector2d& xy_pos, double yaw_angle)	274	missing	missing	missing — Moves every body of the vehicle to a new planar position and yaw; not ported. C++ throws in a non-ISO world.
+Relocate(const ChVector2d& xy_pos, double yaw_angle)	274	rust/src/wheeled/sync.rs WheeledVehicle::relocate	addSyncedWheeledVehicle relocate	rust/tests/wheeled_relocate.rs + rust/tests/wheeled_relocate.mjs — Every vehicle body keeps its pose in the reference frame and its velocities turn with it; compared with the compiled HMMWV relocated while turning (wheeled-relocate.csv). The Rust world has Z up, the ISO frame the C++ requires.
 HasBushings()	277	missing	missing	missing — See ChChassis::HasBushings.
 Advance(double step, bool do_collision = true)	297	missing	missing	missing — Output, stepping of an owned system and timers; the Rust caller steps the system.
 LogConstraintViolations()	300	missing	missing	missing — Debug log.
