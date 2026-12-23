@@ -344,7 +344,7 @@ item or a test that never names the item.
 | [ChIndexedParticles.h](ChIndexedParticles.h.tsv) | 21 | 19 | 19 | 19 | 2 |
 | [ChJoint.h](ChJoint.h.tsv) | 25 | 5 | 11 | 12 | 13 |
 | [ChLink.h](ChLink.h.tsv) | 2 | 0 | 0 | 0 | 0 |
-| [ChLinkBase.h](ChLinkBase.h.tsv) | 22 | 5 | 9 | 7 | 2 |
+| [ChLinkBase.h](ChLinkBase.h.tsv) | 22 | 4 | 8 | 6 | 3 |
 | [ChLinkBushing.h](ChLinkBushing.h.tsv) | 12 | 12 | 12 | 12 | 0 |
 | [ChLinkDistance.h](ChLinkDistance.h.tsv) | 37 | 2 | 2 | 2 | 0 |
 | [ChLinkForce.h](ChLinkForce.h.tsv) | 24 | 1 | 10 | 9 | 3 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10642 | 12408 | 11916 | 2381 |
+| **All reviewed declarations** | 27699 | 10641 | 12407 | 11915 | 2382 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

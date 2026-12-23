@@ -1229,9 +1229,9 @@ impl System {
     }
 
     /// ChSystem::SetSleepingAllowed: let slow bodies fall asleep and wake them
-    /// through springs and contacts (ChSystem::ManageSleepingBodies, before
-    /// each step). A step with sleeping allowed rejects joints and torsion
-    /// links, whose waking is not modelled, with [Error::InvalidEnvironment].
+    /// through links and contacts (ChSystem::ManageSleepingBodies, before each step). Joints, springs and torsion
+    /// links wake the bodies they join, also through a fixed body, as every ChLink requires waking; a contact with a
+    /// fixed body does not.
     pub fn set_sleeping_allowed(&mut self, allowed: bool) {
         self.sleeping = allowed;
     }
@@ -2548,13 +2548,23 @@ impl System {
                 .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
         }
         if self.sleeping {
-            if !self.joints.is_empty() || !self.torsion.is_empty() {
-                return Err(Error::InvalidEnvironment);
-            }
-            let links: Vec<[usize; 2]> = self
-                .springs
+            // Every ChLink requires waking: joints in the order of the link list, then springs and torsion links.
+            let links: Vec<(usize, Option<usize>)> = self
+                .joints
                 .iter()
-                .map(|s| [s.geometry.a, s.geometry.b])
+                .map(|joint| match (joint, joint.bodies()) {
+                    (crate::joints::Joint::Guide { .. }, [body, _]) => (body, None),
+                    (_, [a, b]) => (a, Some(b)),
+                })
+                .chain(
+                    self.springs
+                        .iter()
+                        .map(|s| (s.geometry.a, Some(s.geometry.b))),
+                )
+                .chain(self.torsion.iter().map(|link| {
+                    let [a, b] = link.bodies();
+                    (a, Some(b))
+                }))
                 .collect();
             sleep::manage(
                 &mut self.next,
@@ -2645,7 +2655,32 @@ impl System {
             || shafts.is_some()
             || stiffness.is_some()
         {
-            let reactions = crate::joints::project_stiff(
+            // A ChLink between inactive bodies has no active constraint: an asleep body joined to asleep or fixed
+            // ones leaves the solve. `kept` maps the indices of the solve to those of the joint list.
+            let next = &self.next;
+            let kept: Vec<usize> = (0..self.joints.len())
+                .filter(|&index| {
+                    let ids = self.joints[index].bodies();
+                    !(ids.iter().all(|&i| next.get(i).is_some_and(|b| b.fixed))
+                        && ids
+                            .iter()
+                            .any(|&i| next.get(i).is_some_and(|b| b.sleep.asleep)))
+                })
+                .collect();
+            let all = kept.len() == self.joints.len();
+            let (joints, previous): (Vec<_>, Vec<_>) = if all {
+                (Vec::new(), Vec::new())
+            } else {
+                kept.iter()
+                    .map(|&i| (self.joints[i], self.reactions.get(i).copied().unwrap_or(0.)))
+                    .unzip()
+            };
+            let (joints, previous) = if all {
+                (&self.joints[..], &self.reactions[..])
+            } else {
+                (&joints[..], &previous[..])
+            };
+            let mut reactions = crate::joints::project_stiff(
                 (
                     self.joint_solver,
                     crate::joints::SolverSettings {
@@ -2653,7 +2688,7 @@ impl System {
                         ..self.solver_settings
                     },
                 ),
-                (&self.joints, &self.reactions, stiffness.as_ref()),
+                (joints, previous, stiffness.as_ref()),
                 shafts,
                 contacts,
                 &self.bodies,
@@ -2661,9 +2696,28 @@ impl System {
                 dt,
             )
             .map_err(|cause| {
-                self.step_failure = Some(cause);
+                self.step_failure = Some(match cause {
+                    StepFailure::Joint(i) if !all => {
+                        StepFailure::Joint(kept.get(i).copied().unwrap_or(i))
+                    }
+                    cause => cause,
+                });
                 Error::ConstraintFailure
             })?;
+            if !all {
+                // A left-out joint keeps the reaction it had.
+                let mut drives = self.reactions.clone();
+                drives.resize(self.joints.len(), 0.);
+                for (&i, &r) in kept.iter().zip(&reactions.drives) {
+                    drives[i] = r;
+                }
+                reactions.drives = drives;
+                let full = |i: &mut usize| *i = kept[*i];
+                reactions.sliders.iter_mut().for_each(|(i, _)| full(i));
+                reactions.universals.iter_mut().for_each(|(i, _)| full(i));
+                reactions.distances.iter_mut().for_each(|(i, _)| full(i));
+                reactions.links.iter_mut().for_each(|(i, _)| full(i));
+            }
             for body in &self.next {
                 body.validate()?;
             }

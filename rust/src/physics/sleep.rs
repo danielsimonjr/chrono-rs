@@ -88,42 +88,53 @@ impl Body {
 }
 
 /// ChSystem::ManageSleepingBodies at time `time` in s: mark candidates, wake
-/// bodies through `links` (every link requires waking) and through contact
-/// `pairs` (a fixed body does not wake its partner), then put the remaining
-/// candidates to sleep. Pairs refer to valid distinct bodies.
+/// bodies through `links` (every ChLink requires waking, also one to a fixed
+/// body) and through contact `pairs` (a fixed body does not wake its partner),
+/// then put the remaining candidates to sleep. A link partner of `None` is the
+/// world, a fixed body that is neither asleep nor a candidate. Indices refer to
+/// valid bodies; a link may name one body twice, which changes nothing.
 pub(crate) fn manage(
     bodies: &mut [Body],
     time: f64,
-    links: impl IntoIterator<Item = [usize; 2]>,
+    links: impl IntoIterator<Item = (usize, Option<usize>)>,
     pairs: impl IntoIterator<Item = [usize; 2]>,
 ) {
     let mut candidate: Vec<bool> = bodies.iter_mut().map(|b| b.try_sleeping(time)).collect();
-    let mut visit = |[i, j]: [usize; 2], ground: bool| {
-        let (s1, s2) = (bodies[i].sleep.asleep, bodies[j].sleep.asleep);
-        let (c1, c2) = (candidate[i], candidate[j]);
-        let (g1, g2) = (ground && bodies[i].fixed, ground && bodies[j].fixed);
-        if s1 && !(s2 || c2) && !g2 {
-            bodies[i].sleep.asleep = false;
+    for (i, partner) in links {
+        match partner {
+            Some(j) => visit(bodies, &mut candidate, [i, j], false),
+            None => {
+                // ChLink to a fixed body: it wakes and keeps awake the other one.
+                bodies[i].sleep.asleep = false;
+                candidate[i] = false;
+            }
         }
-        if s2 && !(s1 || c1) && !g1 {
-            bodies[j].sleep.asleep = false;
-        }
-        if c1 && !(s2 || c2) && !g2 {
-            candidate[i] = false;
-        }
-        if c2 && !(s1 || c1) && !g1 {
-            candidate[j] = false;
-        }
-    };
-    for link in links {
-        visit(link, false);
     }
     for pair in pairs {
-        visit(pair, true);
+        visit(bodies, &mut candidate, pair, true);
     }
     for (body, candidate) in bodies.iter_mut().zip(candidate) {
         if candidate {
             body.sleep.asleep = true;
         }
+    }
+}
+
+// One link or contact of ChSystem::ManageSleepingBodies. `ground`: a fixed body does not wake its partner.
+fn visit(bodies: &mut [Body], candidate: &mut [bool], [i, j]: [usize; 2], ground: bool) {
+    let (s1, s2) = (bodies[i].sleep.asleep, bodies[j].sleep.asleep);
+    let (c1, c2) = (candidate[i], candidate[j]);
+    let (g1, g2) = (ground && bodies[i].fixed, ground && bodies[j].fixed);
+    if s1 && !(s2 || c2) && !g2 {
+        bodies[i].sleep.asleep = false;
+    }
+    if s2 && !(s1 || c1) && !g1 {
+        bodies[j].sleep.asleep = false;
+    }
+    if c1 && !(s2 || c2) && !g2 {
+        candidate[i] = false;
+    }
+    if c2 && !(s1 || c1) && !g1 {
+        candidate[j] = false;
     }
 }
