@@ -165,20 +165,8 @@ pub(super) fn factor_left(
             return Err(LinearError::NumericalBreakdown);
         }
         if let Some(t) = pivoting.diagonal {
-            // The diagonal row, or when an earlier column `s` took it, row `s`, which that column left: the two steps
-            // then act as one 2 × 2 pivot, and the rows of the order stay paired with its columns.
-            let usable = |row: usize| {
-                row < n
-                    && step_of_row[row] == usize::MAX
-                    && visited[row] == k
-                    && x[row].abs() >= t * largest
-            };
-            let preferred = match step_of_row[k] {
-                usize::MAX => k,
-                s => s,
-            };
-            if usable(preferred) {
-                pivot = preferred;
+            if step_of_row[k] == usize::MAX && visited[k] == k && x[k].abs() >= t * largest {
+                pivot = k;
             }
         }
         if pivot == usize::MAX || x[pivot].abs() <= pivoting.tolerance {

@@ -167,34 +167,33 @@ impl CsrMatrix {
             return self.factor_in_order(plain, max_entries);
         }
         // Two orders; the symbolic fill assumes diagonal pivots, which the plain order does not keep for the
-        // zero-diagonal rows. The deferred order goes first unless its fill is clearly larger, and each try but the
-        // last stops at twice its expected entries.
+        // zero-diagonal rows. The deferred order goes first unless its fill is clearly larger. Each try but the last
+        // stops at twice its expected entries, and the last is the plain order with the whole budget, so whatever
+        // the plain order factors within `max_entries` still factors.
         let later = order::order_and_fill(n, entries, &deferred)?;
-        let (first, second) = if 4 * later.1 <= 5 * plain.1 {
-            (later, plain)
-        } else {
-            (plain, later)
+        let expected = |fill: usize| {
+            fill.saturating_mul(2)
+                .saturating_add(n)
+                .saturating_mul(2)
+                .min(max_entries)
         };
-        let expected = |fill: usize| fill.saturating_mul(2).saturating_add(n);
-        let budget = expected(first.1).saturating_mul(2).min(max_entries);
-        match self.factor_in_order(first.clone(), budget) {
-            Err(LinearError::StorageLimit) => {}
-            done => return done,
-        }
-        let second_budget = expected(second.1).saturating_mul(2).min(max_entries);
-        match self.factor_in_order(
-            second,
+        let tries = if 4 * later.1 <= 5 * plain.1 {
+            vec![(later.clone(), expected(later.1))]
+        } else {
+            vec![
+                (plain.clone(), expected(plain.1)),
+                (later.clone(), expected(later.1)),
+            ]
+        };
+        for (order, budget) in tries {
             if budget < max_entries {
-                second_budget
-            } else {
-                max_entries
-            },
-        ) {
-            Err(LinearError::StorageLimit) if budget < max_entries => {
-                self.factor_in_order(first, max_entries)
+                match self.factor_in_order(order, budget) {
+                    Err(LinearError::StorageLimit) => continue,
+                    done => return done,
+                }
             }
-            done => done,
         }
+        self.factor_in_order(plain, max_entries)
     }
 
     /// [Self::factor_lu_ordered] in the order `position` (the new place of each variable) with the expected

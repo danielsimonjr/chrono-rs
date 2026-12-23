@@ -5,7 +5,8 @@
 // cube of 11 × 11 × 11 (2.9 million entries) with the plastic material
 // are accepted; the cube with 80 overlaid hexahedra of 2 to 9 cells
 // exceeds the factor limit and is refused after the factorization stops;
-// 2,001 nodes are refused before any allocation. A long block in the thermo-deformation model and 2,000
+// 2,001 nodes are refused before any allocation; the overlaid cube is also
+// refused in the thermo-deformation model. A long block in the thermo-deformation model and 2,000
 // hexahedra stacked on 8 nodes also stay below the limit, as do a thermal
 // model of 2,000 nodes held by 2,000 links and 4,000 dependent links,
 // which the factorization refuses.
@@ -49,8 +50,8 @@ const newtonRun = async (mesh, ok) => {
 };
 await newtonRun(block(70, 4, 4), true);
 await newtonRun(block(11, 11, 11), true);
-{
-    // Hexahedra of 2 to 9 cells over the cube couple distant nodes.
+// Hexahedra of 2 to 9 cells over the cube couple distant nodes.
+const overlaid = () => {
     const dense = block(11, 11, 11);
     const id = (i, j, k) => (i * 12 + j) * 12 + k;
     let seed = 1;
@@ -61,8 +62,9 @@ await newtonRun(block(11, 11, 11), true);
         dense.elements.push([id(i, j, k), id(i + s, j, k), id(i + s, j + s, k), id(i, j + s, k),
             id(i, j, k + s), id(i + s, j, k + s), id(i + s, j + s, k + s), id(i, j + s, k + s)]);
     }
-    await newtonRun(dense, false);
-}
+    return dense;
+};
+await newtonRun(overlaid(), false);
 const tooMany = block(2000, 0, 0);
 tooMany.elements = [];
 tooMany.nodes.push([0, 0, 1]);
@@ -79,6 +81,16 @@ const states = heat.thermoModel({ conductivity: 1, capacity: 1, density: 1 }, pl
 assert.equal(states.length, 2);
 assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
 report.push(memory.buffer.byteLength >> 20);
+{
+    // The overlaid cube in the thermo-deformation model: its mechanical system passes the factor limit.
+    const heat = await createFieldHeat(module);
+    const dense = overlaid();
+    assert.throws(() => heat.thermoModel({ conductivity: 1, capacity: 1, density: 1 }, plastic, dense.nodes, dense.elements,
+        { temperatures: dense.nodes.map(() => 300), fixedPositions: dense.fixed, loads: [[dense.nodes.length - 1, [0, -10, 0]]],
+            steps: 1, dt: 1e-3, maxIterations: 2, tolerance: 1e-30 }), RangeError);
+    assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
+    report.push(memory.buffer.byteLength >> 20);
+}
 // The thermal model with links, in a fresh instance: 2,000 nodes held by
 // one ChLinkField and a chain of 1,999 ChLinkFieldField, as many links as
 // chrono.mjs accepts and as many as can be independent; the saddle-point
@@ -125,4 +137,4 @@ report.push(memory.buffer.byteLength >> 20);
     assert.equal(warm(150).length, 2);
     assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
 }
-console.log(`field memory: ${report.join(", ")} MiB (accepted block, accepted cube, refused cube, refused count, stacked, thermo, linked, dependent links), limit 96 MiB`);
+console.log(`field memory: ${report.join(", ")} MiB (accepted block, accepted cube, refused cube, refused count, stacked, thermo, refused thermo, linked, dependent links), limit 96 MiB`);
