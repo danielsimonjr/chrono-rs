@@ -392,6 +392,7 @@ test evidence can still have an implementation.
 | [ARTcar_Chassis.h](ARTcar_Chassis.h.tsv) | 3 | 0 | 0 | 0 |
 | [ARTcar_Driveline4WD.h](ARTcar_Driveline4WD.h.tsv) | 12 | 0 | 0 | 0 |
 | [ARTcar_EngineSimpleMap.h](ARTcar_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
+| [ARTcar_PitmanArm.h](ARTcar_PitmanArm.h.tsv) | 13 | 0 | 0 | 0 |
 | [ARTcar_RigidTire.h](ARTcar_RigidTire.h.tsv) | 8 | 2 | 2 | 2 |
 | [ARTcar_TMeasyTire.h](ARTcar_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [ARTcar_Wheel.h](ARTcar_Wheel.h.tsv) | 16 | 6 | 6 | 6 |
@@ -826,7 +827,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 16227 | 4922 | 5762 | 5215 |
+| **All reviewed declarations** | 16240 | 4922 | 5762 | 5215 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

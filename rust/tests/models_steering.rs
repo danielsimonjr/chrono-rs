@@ -22,7 +22,8 @@ use chrono_rs::{
     vehicle_models,
 };
 
-const CLASSES: [&str; 13] = [
+const CLASSES: [&str; 14] = [
+    "ARTcar_PitmanArm",
     "FEDA_PitmanArm",
     "Generic_PitmanArm",
     "HMMWV_PitmanArm",
@@ -37,7 +38,7 @@ const CLASSES: [&str; 13] = [
     "Cherokee_Steering",
     "HMMWV_PitmanArmShafts",
 ];
-const KINDS: [usize; 13] = [0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3];
+const KINDS: [usize; 14] = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3];
 const ANGLE_TOLERANCE: f64 = 1e-15;
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {
@@ -51,8 +52,7 @@ fn pitman_values(s: &PitmanSpec) -> (Vec<f64>, usize) {
         v.push(part.mass);
         xyz(&mut v, part.com);
         xyz(&mut v, part.inertia);
-        // The reader rejects nonzero products of inertia.
-        xyz(&mut v, Vec3::ZERO);
+        xyz(&mut v, part.products);
         v.push(part.radius);
     }
     v.push(s.max_angle);

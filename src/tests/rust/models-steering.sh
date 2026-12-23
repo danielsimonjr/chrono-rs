@@ -28,8 +28,7 @@
 #        the stiffness of the torsional spring of the column).
 #    Variants count the rows from 0: the Pitman arms, rack-pinions, rotary
 #    arms, then HMMWV_PitmanArmShafts, each kind in alphabetical order of the
-#    folder. ARTcar_PitmanArm is left out: the port readers take no products
-#    of inertia, and its steering link has one.
+#    folder.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys (the column values of HMMWV_PitmanArmShafts are left
@@ -58,6 +57,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/bmw/BMW_E90_Steering.h"
 #include "chrono_models/vehicle/citybus/CityBus_RackPinion.h"
 #include "chrono_models/vehicle/citybus/CityBus_RotaryArm.h"
+#include "chrono_models/vehicle/artcar/ARTcar_PitmanArm.h"
 #include "chrono_models/vehicle/feda/FEDA_PitmanArm.h"
 #include "chrono_models/vehicle/gator/Gator_RackPinion.h"
 #include "chrono_models/vehicle/gclass/G500_RotaryArm.h"
@@ -220,9 +220,11 @@ int main(int, char** argv) {
         record(2, d, rotary_values(x), rotary_values(j));
     };
     {
+        artcar::ARTcar_PitmanArm a("steering");
         feda::FEDA_PitmanArm f("steering");
         generic::Generic_PitmanArm n("steering");
         hmmwv::HMMWV_PitmanArm h("steering");
+        pitman("artcar", "ARTcar_PitmanArm", a);
         pitman("feda", "FEDA_PitmanArm", f);
         pitman("generic", "Generic_PitmanArm", n);
         pitman("hmmwv", "HMMWV_PitmanArm", h);
@@ -267,7 +269,7 @@ int main(int, char** argv) {
 CPP
 models="$root/src/chrono_models/vehicle"
 sources=()
-for class in bmw/BMW_E90_Steering citybus/CityBus_{RackPinion,RotaryArm} feda/FEDA_PitmanArm \
+for class in artcar/ARTcar_PitmanArm bmw/BMW_E90_Steering citybus/CityBus_{RackPinion,RotaryArm} feda/FEDA_PitmanArm \
     gator/Gator_RackPinion gclass/G500_RotaryArm generic/steering/Generic_{PitmanArm,RackPinion} \
     hmmwv/steering/HMMWV_{PitmanArm,PitmanArmShafts,RackPinion} jeep/Cherokee_Steering sedan/Sedan_RackPinion; do
     sources+=("$models/$class.cpp")

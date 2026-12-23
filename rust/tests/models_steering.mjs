@@ -22,7 +22,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
 // Classes in the order of the generator: Pitman arms, rack-pinions, rotary arms, Pitman arm shafts.
-const classes = ["FEDA_PitmanArm", "Generic_PitmanArm", "HMMWV_PitmanArm", "BMW_E90_Steering",
+const classes = ["ARTcar_PitmanArm", "FEDA_PitmanArm", "Generic_PitmanArm", "HMMWV_PitmanArm", "BMW_E90_Steering",
     "CityBus_RackPinion", "Gator_RackPinion", "Generic_RackPinion", "HMMWV_RackPinion", "Sedan_RackPinion",
     "CityBus_RotaryArm", "G500_RotaryArm", "Cherokee_Steering", "HMMWV_PitmanArmShafts"];
 const rows = (await readFile(new URL("models-steering.csv", import.meta.url), "utf8"))

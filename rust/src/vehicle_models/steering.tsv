@@ -1,3 +1,28 @@
+artcar	ARTcar_PitmanArm	Name	s	ARTcar_PitmanArm
+artcar	ARTcar_PitmanArm	Type	s	Steering
+artcar	ARTcar_PitmanArm	Template	s	PitmanArm
+artcar	ARTcar_PitmanArm	Vehicle-Frame Inertia	b	false
+artcar	ARTcar_PitmanArm	Steering Link|Mass	n	0.0110174
+artcar	ARTcar_PitmanArm	Steering Link|COM	v	0.10163,-0.016320000000000001,-0.031620000000000002
+artcar	ARTcar_PitmanArm	Steering Link|Moments of Inertia	v	5.5999999999999997e-06,2.1e-07,5.6899999999999997e-06
+artcar	ARTcar_PitmanArm	Steering Link|Products of Inertia	v	0,2e-08,0
+artcar	ARTcar_PitmanArm	Steering Link|Radius	n	0.0050000000000000001
+artcar	ARTcar_PitmanArm	Pitman Arm|Mass	n	0.00524114
+artcar	ARTcar_PitmanArm	Pitman Arm|COM	v	0.10163,0.016320000000000001,-0.031620000000000002
+artcar	ARTcar_PitmanArm	Pitman Arm|Moments of Inertia	v	4.0999999999999999e-07,4.4999999999999998e-07,3.2000000000000001e-07
+artcar	ARTcar_PitmanArm	Pitman Arm|Products of Inertia	v	0,0,0
+artcar	ARTcar_PitmanArm	Pitman Arm|Radius	n	0.0050000000000000001
+artcar	ARTcar_PitmanArm	Revolute Joint|Location	v	0.091630000000000003,0.016320000000000001,-0.031620000000000002
+artcar	ARTcar_PitmanArm	Revolute Joint|Direction	v	0,0,1
+artcar	ARTcar_PitmanArm	Revolute Joint|Maximum Angle (deg)	n	29.33543911069815
+artcar	ARTcar_PitmanArm	Universal Joint|Location	v	0.1128,0.016320000000000001,-0.031620000000000002
+artcar	ARTcar_PitmanArm	Universal Joint|Direction Arm	v	0,0,1
+artcar	ARTcar_PitmanArm	Universal Joint|Direction Link	v	1,0,0
+artcar	ARTcar_PitmanArm	Revolute-Spherical Joint|Location Chassis	v	0.091630000000000003,-0.016320000000000001,-0.031620000000000002
+artcar	ARTcar_PitmanArm	Revolute-Spherical Joint|Location Link	v	0.1128,-0.016320000000000001,-0.031620000000000002
+artcar	ARTcar_PitmanArm	Revolute-Spherical Joint|Direction	v	0,0,1
+artcar	ARTcar_PitmanArm	Tierod Locations|Pitman Side	v	0.11550000000000001,0.033000000000000002,-0.027
+artcar	ARTcar_PitmanArm	Tierod Locations|Idler Side	v	0.11550000000000001,-0.033000000000000002,-0.027
 feda	FEDA_PitmanArm	Name	s	FEDA_PitmanArm
 feda	FEDA_PitmanArm	Type	s	Steering
 feda	FEDA_PitmanArm	Template	s	PitmanArm

@@ -995,6 +995,7 @@ for (const path of [
     "src/chrono_models/vehicle/generic/driveline/Generic_SimpleDriveline.h",
     "src/chrono_models/vehicle/jeep/Cherokee_Driveline4WD.h",
     "src/chrono_models/vehicle/bmw/BMW_E90_Steering.h",
+    "src/chrono_models/vehicle/artcar/ARTcar_PitmanArm.h",
     "src/chrono_models/vehicle/feda/FEDA_PitmanArm.h",
     "src/chrono_models/vehicle/gator/Gator_RackPinion.h",
     "src/chrono_models/vehicle/gclass/G500_RotaryArm.h",
