@@ -652,9 +652,9 @@ impl WheeledVehicle {
     /// Take the state of [Self::save_state] back after `world` and `train`
     /// were restored from the checkpoint taken with it. None, with the
     /// vehicle unchanged, for bytes that do not decode or a state that does
-    /// not match the world and the train: a drive mode other than the gear
-    /// (neutral holds gear 0, reverse gear −1, forward a forward gear), hub
-    /// joints that are not locked as the parking flag says, axle clutches
+    /// not match the world and the train: a drive mode other than forward
+    /// without a powertrain, hub joints that are not locked as the parking
+    /// flag says, axle clutches
     /// that are not disabled as the disconnect flag says, or loads that are
     /// not the force and torque loads of the chassis.
     pub fn restore_state(&mut self, bytes: &[u8], world: &System, train: &Train) -> Option<()> {
@@ -689,17 +689,11 @@ impl WheeledVehicle {
         if !r.done() {
             return None;
         }
-        let gear = match &self.power {
-            Some(p) => Some(p.gear(train)?),
-            None => None,
-        };
-        let gear_matches = match (drive_mode, gear) {
-            (DriveMode::Forward, None) => true,
-            (_, None) => false,
-            (DriveMode::Forward, Some(g)) => g >= 1,
-            (DriveMode::Neutral, Some(g)) => g == 0,
-            (DriveMode::Reverse, Some(g)) => g == -1,
-        };
+        // No gear check: a gear selected on the train directly leaves the
+        // mode as it was, as ChTransmission::SetGear does.
+        if self.power.is_none() && drive_mode != DriveMode::Forward {
+            return None;
+        }
         let hubs_match = self.parking.iter().all(|&(id, free)| {
             matches!(world.joints.get(id), Some(Joint::Anchored { rotation, .. })
                 if if parked { matches!(rotation, Rotation::LockFixed { .. }) } else { *rotation == free })
@@ -719,7 +713,7 @@ impl WheeledVehicle {
                     (Some(f), Some(t)) if f.body == body && t.body == body
                         && f.point.is_some() && t.point.is_none())
         });
-        if !(gear_matches && hubs_match && clutches_match && loads_match) {
+        if !(hubs_match && clutches_match && loads_match) {
             return None;
         }
         self.drive_mode = drive_mode;

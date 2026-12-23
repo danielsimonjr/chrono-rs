@@ -161,3 +161,15 @@ fn restore_state_refuses_a_state_that_does_not_match() {
     car.restore_state(&parked, &world, &train).unwrap();
     assert_eq!(format!("{car:?}"), before);
 }
+
+/// A gear selected on the train directly keeps the drive mode, as
+/// ChTransmission::SetGear does, and such a state restores.
+#[test]
+fn a_gear_selected_directly_restores() {
+    let (world, mut train, _, mut car) = scene(-9.81 * Vec3::Z);
+    let p = car.power.unwrap();
+    assert!(train.transmissions[p.transmission].select(0, false));
+    let state = car.save_state().unwrap();
+    car.restore_state(&state, &world, &train).unwrap();
+    assert_eq!(car.drive_mode(), DriveMode::Forward);
+}
