@@ -107,7 +107,9 @@ pub const SAMPLE_THRESHOLD: usize = 10_000;
 /// The returns with a positive amplitude are binned by body in increasing
 /// order and kept in scan order within a bin. A bin above
 /// [SAMPLE_THRESHOLD] returns is shuffled by `std::shuffle` with a fresh
-/// `std::default_random_engine` and cut to `size * 0.1` returns. The DBSCAN
+/// `std::default_random_engine` and cut to `size * 0.1` returns. Both are
+/// those of libstdc++ (GCC): `minstd_rand0` and its shuffle algorithm. A
+/// C++ build with libc++ or MSVC keeps other returns. The DBSCAN
 /// of Dbscan.cpp then groups the binned points across bodies; a core point
 /// needs `min_neighbors` other points within `epsilon`. Only core points
 /// are kept, numbered by cluster. Sums run in f32 in member order.

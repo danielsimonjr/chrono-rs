@@ -13,6 +13,10 @@
 #   3, scan, index, range, azimuth, elevation, doppler xyz, amplitude, objectId
 #   4, case, epsilon, minimum points, return code of DBSCAN::Run, cluster count
 #   5, case, cluster, member order, point index
+#   6, length, checksum, first items of std::shuffle of 0..length-1 with a
+#      fresh std::default_random_engine, as the sampling of the bins calls it.
+#      The checksum is the sum of (k + 1) * item k modulo 2^32. Lengths up to
+#      46340 take the path of libstdc++ that draws two positions at once.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -28,7 +32,11 @@ printf '#include "chrono/ChConfig.h"\n' > "$out/chrono_sensor/ChConfigSensor.h"
 # its Vulkan and Metal branch. Read that branch once, then hide the macro again.
 printf '#define CHRONO_HAS_VULKAN_RT\n#include "chrono_sensor/sensors/ChSensorBuffer.h"\n#undef CHRONO_HAS_VULKAN_RT\n' > "$out/prelude.h"
 cat > "$out/process.cpp" <<'CPP'
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
+#include <numeric>
+#include <random>
 #include <vector>
 #include "chrono_sensor/filters/ChFilterRadarProcess.h"
 #include "chrono_sensor/utils/Dbscan.h"
@@ -117,6 +125,21 @@ static void Dbscan(int c, std::vector<vec3f> points, float eps, unsigned int min
             std::printf("5,%d,%zu,%zu,%u\n", c, k, j, clusters[k][j]);
 }
 
+// The call of ClusterRadarReturns on a bin, here on the indices of a bin.
+static void Shuffle(size_t n) {
+    std::vector<uint32_t> items(n);
+    std::iota(items.begin(), items.end(), 0u);
+    auto rng = std::default_random_engine{};
+    std::shuffle(std::begin(items), std::end(items), rng);
+    uint32_t checksum = 0;
+    for (size_t k = 0; k < n; k++)
+        checksum += uint32_t(k + 1) * items[k];
+    std::printf("6,%zu,%u", n, checksum);
+    for (size_t k = 0; k < std::min<size_t>(n, 8); k++)
+        std::printf(",%u", items[k]);
+    std::printf("\n");
+}
+
 int main() {
     const float above = std::nextafter(13.f, 14.f);
     // Exact distance 1 links, one float step above does not. Duplicates, zero
@@ -149,6 +172,8 @@ int main() {
     Dbscan(4, {}, 1.f, 1);
     Dbscan(5, line, 1.f, 0);
     Dbscan(6, line, 0.49999997f, 1);
+    for (size_t n : {1, 2, 3, 4, 5, 6, 7, 10, 11, 10001, 20000, 20001, 46340, 46341, 50000, 100001})
+        Shuffle(n);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O2 -g0 -DNDEBUG -DChApiEXPORT= -DChApiIMPORT= -fno-access-control -ffp-contract=off \

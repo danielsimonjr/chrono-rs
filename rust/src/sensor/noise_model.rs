@@ -418,6 +418,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn uniform_rejects_the_draw_at_the_bound() {
+        // For [0, 1] libstdc++ rejects the raw draws 2^31 - 3 and 2^31 - 2.
+        // Seed the engine so that its first draw is 2^31 - 3: the value is the
+        // second draw, scaled.
+        let m = u64::from(MODULUS);
+        let pow = |mut b: u64, mut e: u64| {
+            let mut r = 1;
+            while e > 0 {
+                if e & 1 == 1 {
+                    r = r * b % m;
+                }
+                b = b * b % m;
+                e >>= 1;
+            }
+            r
+        };
+        let inverse = pow(16_807, m - 2);
+        let seed = ((m - 2) * inverse % m) as u32;
+        let mut engine = crate::noise::Minstd0::new(seed);
+        let first = engine.next_u32();
+        assert_eq!(first, MODULUS - 2);
+        let second = u64::from(engine.next_u32() - 1);
+        let value = crate::noise::Minstd0::new(seed).uniform(1);
+        assert_eq!(value, second / ((u64::from(MODULUS) - 3) / 2));
+        assert!(value <= 1);
+    }
+
+    #[test]
     fn engine_matches_the_standard_sequence() {
         // The C++ standard requires the 10000th value of a default minstd_rand.
         let mut rng = Minstd::new(1);

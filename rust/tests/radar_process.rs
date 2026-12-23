@@ -16,6 +16,7 @@
 //! exactly.
 use chrono_rs::{
     math::Vec3,
+    noise::Minstd0,
     radar::{process, Processed, Return, SAMPLE_THRESHOLD},
 };
 
@@ -261,6 +262,32 @@ fn a_wall_over_many_bodies_passes_the_visit_limit_and_still_clusters() {
     // Past the limit the members are in input order.
     assert!(out.points.windows(2).all(|p| p[0].ray < p[1].ray));
     assert!((out.clusters[0].centroid.x - 10.).abs() < 1e-3);
+}
+
+#[test]
+fn shuffle_matches_the_compiled_libstdcxx() {
+    // std::shuffle of 0..length with a fresh std::default_random_engine, on
+    // both paths of libstdc++ (46340 and 46341 items are the two sides).
+    let mut lengths = Vec::new();
+    for line in TABLE.lines().filter(|l| l.starts_with("6,")) {
+        let v: Vec<u64> = line
+            .split(',')
+            .skip(1)
+            .map(|x| x.parse().unwrap())
+            .collect();
+        let n = v[0] as usize;
+        let mut items: Vec<u32> = (0..n as u32).collect();
+        Minstd0::new(1).shuffle(&mut items).unwrap();
+        let checksum = items
+            .iter()
+            .zip(1u32..)
+            .fold(0u32, |sum, (&x, k)| sum.wrapping_add(k.wrapping_mul(x)));
+        assert_eq!(u64::from(checksum), v[1], "length {n}");
+        let first: Vec<u64> = items.iter().take(8).map(|&x| u64::from(x)).collect();
+        assert_eq!(first, v[2..], "length {n}");
+        lengths.push(n);
+    }
+    assert!(lengths.contains(&46_340) && lengths.contains(&46_341) && lengths.contains(&2));
 }
 
 #[test]
