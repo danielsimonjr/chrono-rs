@@ -512,4 +512,81 @@ mod tests {
         assert_eq!(sys.bodies, before);
         assert_eq!(sys.time(), 0.);
     }
+
+    #[test]
+    fn gyroscopic_torque_with_anisotropic_inertia() {
+        let mut sys = MulticoreSmc::new(
+            Vec3::ZERO,
+            CollisionSystem::new(false),
+            SmcSettings::default(),
+        );
+        let mut b = McBody::new(1, 1., Vec3::new(1., 2., 3.), Vec3::ZERO);
+        b.set_angular_velocity_local(Vec3::new(1., 1., 1.));
+        sys.add_body(b, 1, 0x7fff, &[]).unwrap();
+        let h = 0.01;
+        sys.step(h).unwrap();
+        // w x Jw = (1, 1, 1) x (1, 2, 3) = (1, -2, 1); the speed changes by
+        // -J^-1 (w x Jw) h with J^-1 = (1, 1/2, 1/3).
+        let w = sys.bodies[0].angular_velocity_local();
+        let want = Vec3::new(1. - h, 1. + h, 1. - h / 3.);
+        assert!((w - want).norm() < 1e-13, "{w:?}");
+    }
+
+    #[test]
+    fn time_and_quaternion_checks() {
+        let mut sys = MulticoreSmc::new(
+            Vec3::ZERO,
+            CollisionSystem::new(false),
+            SmcSettings::default(),
+        );
+        sys.set_time(5.);
+        assert_eq!(sys.time(), 5.);
+        let mut b = McBody::new(1, 1., Vec3::new(1., 1., 1.), Vec3::ZERO);
+        b.rotation = Quat::new(1. + 1e-6, 0., 0., 0.);
+        assert!(sys.add_body(b, 1, 0x7fff, &[]).is_none());
+        b.rotation = Quat::new(1. + 1e-12, 0., 0., 0.);
+        assert!(sys.add_body(b, 1, 0x7fff, &[]).is_some());
+    }
+
+    /// Two touching spheres with the multi-step history.
+    fn touching(displacement: Displacement) -> MulticoreSmc {
+        let settings = SmcSettings {
+            displacement,
+            ..SmcSettings::default()
+        };
+        let mut sys = MulticoreSmc::new(Vec3::ZERO, CollisionSystem::new(false), settings);
+        for (tag, x) in [(1, 0.), (2, 0.19)] {
+            let b = McBody::new(tag, 1., Vec3::new(1., 1., 1.), Vec3::new(x, 0., 0.));
+            sys.add_body(b, 1, 0x7fff, &sphere(0.1, ContactMaterialSmc::default()))
+                .unwrap();
+        }
+        sys
+    }
+
+    #[test]
+    fn multistep_history_lifecycle() {
+        let used =
+            |sys: &MulticoreSmc| sys.history.iter().filter(|s| s.neighbor != [-1; 3]).count();
+        let mut sys = touching(Displacement::MultiStep);
+        sys.step(1e-4).unwrap();
+        assert!(used(&sys) > 0);
+        // No contact after the bodies part: every slot is freed.
+        sys.bodies[1].position.x = 1.;
+        sys.step(1e-4).unwrap();
+        assert_eq!(sys.num_contacts(), 0);
+        assert_eq!(used(&sys), 0);
+        // Another model discards the stored history.
+        let mut sys = touching(Displacement::MultiStep);
+        sys.step(1e-4).unwrap();
+        sys.settings.displacement = Displacement::OneStep;
+        sys.step(1e-4).unwrap();
+        assert!(sys.history.iter().all(|s| *s == Slot::default()));
+        // A failed step restores the history of the step before.
+        let mut sys = touching(Displacement::MultiStep);
+        sys.step(1e-4).unwrap();
+        let before = sys.history.clone();
+        sys.bodies[0].velocity.x = 1e308;
+        assert!(sys.step(1e1).is_none());
+        assert_eq!(sys.history, before);
+    }
 }

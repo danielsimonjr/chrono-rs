@@ -59,6 +59,8 @@ for (const [text, options] of [
 assert.throws(() => bed.particle(bed.summary().particles));
 assert.throws(() => bed.advance(NaN));
 assert.throws(() => bed.meshCoefficients({ ...TIRE, friction: -1 }));
+// A string is not converted to a number.
+assert.throws(() => bed.meshCoefficients({ ...TIRE, kn: "2e5" }));
 assert.equal(JSON.stringify([bed.summary(), bed.particle(0)]), before);
 await assert.rejects(createGranularDemTerrain(wasm, spec(1), { stepSize: 0 }));
 

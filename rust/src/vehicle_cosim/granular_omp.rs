@@ -800,6 +800,89 @@ mod tests {
         assert!(v.construct().is_err());
         let mut v = small();
         assert!(!v.set_checkpoint(&" ".repeat(MAX_CHECKPOINT_BYTES + 1)));
+        assert!(v.set_checkpoint(&" ".repeat(MAX_CHECKPOINT_BYTES)));
+    }
+
+    #[test]
+    fn proxies_heights_and_interfaces() {
+        use crate::mbs_yaml::utils::{ContactMaterial as MaterialData, SphereShape};
+        use crate::vehicle_cosim::{BodyState, CosimGeometry};
+        // SupportsMeshInterface of the C++ node; the mesh interface itself
+        // is refused at initialization.
+        let mut t = small();
+        assert!(t.supports_mesh());
+        // Before construction: the highest center of the bed plus the radius.
+        let top = t
+            .sample()
+            .unwrap()
+            .iter()
+            .map(|p| p.z)
+            .fold(f64::MIN, f64::max);
+        assert_eq!(t.init_height(), top + 0.02);
+        // Two free proxies overlapping by half a radius, above the bed:
+        // proxies do not collide with each other.
+        t.fixed_proxies = false;
+        let sphere = SphereShape {
+            pos: Vec3::ZERO,
+            radius: 0.05,
+            material: 0,
+            color: None,
+        };
+        let geometry = CosimGeometry {
+            materials: vec![MaterialData::default()],
+            spheres: vec![sphere],
+            ..CosimGeometry::default()
+        };
+        let setup = TerrainSetup {
+            locations: vec![Vec3::ZERO; 2],
+            geometry: vec![geometry.clone()],
+            object_map: vec![0, 0],
+            load_mass: vec![10.],
+            ..TerrainSetup::default()
+        };
+        t.on_initialize(&setup).unwrap();
+        let high = BodyState {
+            pos: Vec3::new(0., 0., top + 0.1),
+            rot: Quat::new(1., 0., 0., 0.),
+            ..BodyState::default()
+        };
+        for i in 0..2 {
+            let pos = high.pos + Vec3::new(0.075 * i as f64, 0., 0.);
+            t.update_rigid_proxy(i, &BodyState { pos, ..high });
+        }
+        t.advance(t.step_size).unwrap();
+        assert_eq!(t.system().unwrap().num_contacts(), 0);
+        // Convex hulls are refused.
+        let hulls = TerrainSetup {
+            geometry: vec![CosimGeometry {
+                hulls: 1,
+                ..geometry
+            }],
+            ..setup
+        };
+        assert!(small().on_initialize(&hulls).is_err());
+        // A checkpoint whose quaternion is far from unit length is refused.
+        let mut t = small();
+        t.construct().unwrap();
+        let q = &mut t.system.as_mut().unwrap().bodies[1].rotation;
+        *q = Quat::new(2., 0., 0., 0.);
+        let text = t.write_checkpoint().unwrap();
+        let mut u = small();
+        assert!(u.set_checkpoint(&text));
+        assert!(u.construct().is_err());
+    }
+
+    #[test]
+    fn separation_and_step_checks() {
+        // CalcMinSeparation: the centers are at least a diameter apart.
+        let mut t = small();
+        t.separation_factor = 0.5;
+        assert_eq!(t.delta(), 0.04);
+        t.separation_factor = 1.5;
+        assert!((t.delta() - 0.06).abs() < 1e-17);
+        let mut t = small();
+        t.step_size = 0.;
+        assert!(t.construct().is_err() && t.system().is_none());
     }
 
     #[test]

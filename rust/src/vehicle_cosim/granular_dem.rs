@@ -671,8 +671,19 @@ mod tests {
         assert!(t.sample().is_err());
         t.length = 2.5;
         t.width = 1.2;
-        let n = t.sample().unwrap().len();
+        let points = t.sample().unwrap();
+        let n = points.len();
         assert!(n <= MAX_PARTICLES && n > 7000, "{n}");
+        // The host samples in float: every coordinate is a float value.
+        let float = |x: f64| f64::from(x as f32) == x;
+        assert!(points
+            .iter()
+            .all(|p| float(p.x) && float(p.y) && float(p.z)));
+        let mut thin = GranularDemTerrain::new(0.3, 0.14).unwrap();
+        thin.separation_factor = 1.001;
+        thin.sampling = Sampling::HcpPack;
+        let points = thin.sample().unwrap();
+        assert!(points.iter().all(|p| float(p.z)) && points.len() > 10);
         t.checkpoint = Some(format!("{}\n", MAX_PARTICLES + 1));
         assert!(t.construct().is_err());
         assert!(t.dem().is_none());
@@ -684,6 +695,8 @@ mod tests {
         t.construct().unwrap();
         t.settling_time = 2e-3;
         t.settle().unwrap();
+        let spin = Vec3::new(1.5, -2., 3.);
+        t.dem.as_mut().unwrap().set_angular_velocity(0, spin);
         let text = t.write_checkpoint().unwrap();
         let mut u = small();
         assert!(u.set_checkpoint(&text));
@@ -693,6 +706,7 @@ mod tests {
         for (p, q) in a.particles().iter().zip(b.particles()) {
             assert!((p.position - q.position).norm() < 1e-6);
         }
+        assert!((b.angular_velocity(0).unwrap() - spin).norm() < 1e-5);
         for bad in [
             text.replacen("\n0 ", "\n1 ", 1),
             text.replacen("\n0 ", "\n0 nan ", 1),
@@ -704,6 +718,7 @@ mod tests {
             assert!(v.dem().is_none());
         }
         assert!(!u.set_checkpoint(&" ".repeat(MAX_CHECKPOINT_BYTES + 1)));
+        assert!(u.set_checkpoint(&" ".repeat(MAX_CHECKPOINT_BYTES)));
     }
 
     #[test]
@@ -721,16 +736,26 @@ mod tests {
         assert!(t.on_initialize(&mesh_setup).is_err());
         t.on_initialize(&setup(1, 0.8)).unwrap();
         assert_eq!(t.dem().unwrap().meshes().len(), 1);
+        // The load mass as a float.
+        assert_eq!(t.dem().unwrap().meshes()[0].mass, 100.);
         let state = BodyState {
             pos: Vec3::new(0., 0., t.init_height - 0.005),
             rot: Quat::new(1., 0., 0., 0.),
             lin_vel: Vec3::ZERO,
-            ang_vel: Vec3::ZERO,
+            ang_vel: Vec3::new(0., 0., 1e-3),
         };
         t.update_rigid_proxy(0, &state);
+        assert_eq!(t.dem().unwrap().meshes()[0].angular_velocity, state.ang_vel);
+        let start = t.dem().unwrap().time();
         t.advance(1e-3).unwrap();
-        // The triangle lies on the bed: the grains push it up.
-        assert!(t.rigid_force(0).force.z > 0.);
+        // Ten terrain steps of 1e-4 s.
+        assert!((t.dem().unwrap().time() - start - 1e-3).abs() < 1e-15);
+        // The triangle lies on the bed: the grains push it up, off its
+        // origin, with the torque of the DEM about the origin.
+        let load = t.rigid_force(0);
+        assert!(load.force.z > 0.);
+        assert!(load.moment.norm() > 0.);
+        assert_eq!(load.moment, t.dem().unwrap().mesh_torques()[0]);
         let before = t.dem().unwrap().meshes()[0].frame;
         let nan = BodyState {
             pos: Vec3::new(f64::NAN, 0., 0.),
@@ -750,5 +775,31 @@ mod tests {
         assert_eq!(t.dem().unwrap().particles(), &before[..]);
         t.settling_time = 0.;
         assert_eq!(t.settle().unwrap().steps, 1);
+    }
+
+    #[test]
+    fn settling_by_energy_integrator_and_interfaces() {
+        let mut t = small();
+        assert!(!t.supports_mesh());
+        // With a checkpoint the height is unknown before construction.
+        let mut c = small();
+        // The domain is centered at the origin: the bed lies below z = 0.
+        assert!(c.init_height() < 0.);
+        assert!(c.set_checkpoint("1\n0 0 0 0 0 0 0 0 0 0\n"));
+        assert_eq!(c.init_height(), 0.);
+        // A count far above the limit is refused before any allocation.
+        let mut c = small();
+        assert!(c.set_checkpoint("10000000000000000\n"));
+        assert!(c.construct().is_err());
+        t.integrator = Integrator::Chung;
+        t.settling_energy = Some(f64::MAX);
+        let s = t.settle().unwrap();
+        assert_eq!(t.dem().unwrap().integrator(), Integrator::Chung);
+        // The energy test starts once the sum of the steps passes 0.1 s (the
+        // sum of 1,000 steps of 1e-4 s does, by rounding), and reports the
+        // kinetic energy of the bed as a float.
+        assert_eq!(s.steps, 1000);
+        let ke = t.kinetic_energy().unwrap();
+        assert!(ke > 0. && s.kinetic_energy == f64::from(ke as f32), "{ke}");
     }
 }

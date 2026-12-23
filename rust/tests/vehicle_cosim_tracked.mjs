@@ -33,6 +33,13 @@ assert.equal(run.addendumRadius, 0.2605);
 // The replay can fail: a vehicle 1 mm off.
 const off = await replayTrackedVehicle(wasm, trace, vehicle, files, { ...options, location: [-5.001, 0, 0.5] });
 assert.ok(off.error.other > 9e-4);
+// A yaw turns the shoes.
+const turned = await replayTrackedVehicle(wasm, trace, vehicle, files, { ...options, yaw: 1e-3 });
+assert.ok(turned.error.other > 1e-6);
+// Initialization alone, without a step to refuse.
+const init = await replayTrackedVehicle(wasm, trace, vehicle, files, { ...options, steps: 0 });
+assert.equal(init.stopped, false);
+assert.ok(init.calls[0] < 18 && Object.values(init.error).every(e => e >= 0 && e <= POSE));
 
 // Rejections.
 const refused = async (...args) => assert.rejects(replayTrackedVehicle(wasm, ...args));
@@ -42,6 +49,8 @@ await refused(trace, files["M113/vehicle/M113_Vehicle_BandBushing.json"], files,
 await refused(trace, vehicle, files, { ...options, stepSize: 0 });
 await refused(trace, vehicle, files, { ...options, location: [NaN, 0, 0] });
 await refused(trace, vehicle, { ...files, "a\0b": "x" }, options);
+// A NUL inside a text would split it into further names and texts.
+await refused(trace, vehicle, { ...files, pad: "x\0y\0z" }, options);
 
 // The largest accepted input (8 MiB, padded with an unused file) within 96 MiB; one byte
 // more is refused before parsing.

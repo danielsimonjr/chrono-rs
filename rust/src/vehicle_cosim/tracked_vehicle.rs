@@ -103,7 +103,7 @@ impl<V: TrackedVehicleModel> TrackedVehicleNode<V> {
         }
     }
 
-    /// `SetDriver`; replaced by the DBP driver if a rig is attached.
+    /// `SetDriver`; the DBP driver takes its place if a rig is attached.
     pub fn set_driver(&mut self, driver: Box<dyn VehicleDriver>) {
         self.driver = Some(driver);
     }
@@ -206,7 +206,7 @@ impl<V: TrackedVehicleModel> TrackedMbs for TrackedVehicleNode<V> {
     /// with the rig's motor function in place of any driver.
     fn on_initialize_dbp_rig(&mut self, motor: RampToConstant) -> Result<(), CosimError> {
         self.vehicle.disconnect_driveline();
-        self.driver = None;
+        // The motor takes precedence over a driver in `pre_advance`.
         self.dbp_motor = Some(motor);
         Ok(())
     }

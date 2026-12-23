@@ -75,6 +75,11 @@ assert.throws(() => bed.advance(NaN));
 assert.throws(() => bed.advance(-1));
 assert.equal(JSON.stringify([bed.summary(), bed.body(count - 1)]), before);
 await assert.rejects(createGranularTerrain(wasm, spec(1), { stepSize: 0 }));
+// Settling longer than 2^20 steps is refused, with the bed kept.
+const long = await createGranularTerrain(wasm, spec(1), { stepSize: 1e-6, settlingTime: 10 });
+const fresh = JSON.stringify(long.summary());
+assert.throws(() => long.settle());
+assert.equal(JSON.stringify(long.summary()), fresh);
 
 // The largest bed: 16,000 particles (an upper estimate is checked before sampling), built,
 // settled and stepped within 96 MiB with each tangential model (MultiStep keeps 20 history

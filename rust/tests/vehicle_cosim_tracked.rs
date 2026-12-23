@@ -8,9 +8,12 @@
 //! position); the step after it is refused. The terrain rank
 //! replays the recorded rigid node.
 use chrono_rs::math::Vec3;
-use chrono_rs::vehicle_cosim::replay::{Trace, Traffic};
+use chrono_rs::vehicle_cosim::replay::{Trace, TraceTerrain, Traffic};
 use chrono_rs::vehicle_cosim::tracked_vehicle::{
-    InitialTrackedVehicle, TrackedReplay, TrackedVehicleModel,
+    InitialTrackedVehicle, TrackedReplay, TrackedVehicleModel, TrackedVehicleNode,
+};
+use chrono_rs::vehicle_cosim::{
+    serial, DbpRig, DbpRigKind, ImposedSlipActuation, TerrainNode, TrackedMbsNode,
 };
 
 const TABLE: &str = include_str!("vehicle-cosim-tracked.csv");
@@ -85,4 +88,51 @@ fn a_moved_vehicle_or_a_bad_trace_fails() {
     assert!(InitialTrackedVehicle::from_files(&band, data).is_err());
     let json = data("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
     assert!(InitialTrackedVehicle::from_files(&json, |_| None).is_err());
+}
+
+#[test]
+fn the_error_covers_both_ranks_and_extra_calls() {
+    let trace = Trace::parse(TABLE).unwrap();
+    let run = TrackedReplay::run(&trace, vehicle(), Vec3::new(-5., 0., 0.5), 0., 1e-3, 3).unwrap();
+    // A recorded shoe location of rank 0 alone moved by 1 mm.
+    let mut moved = trace.clone();
+    let Traffic::Sent(m) = &mut moved.ranks[0][5] else {
+        panic!("shoe locations");
+    };
+    let x = f64::from_le_bytes(m.bytes[..8].try_into().unwrap()) + 1e-3;
+    m.bytes[..8].copy_from_slice(&x.to_le_bytes());
+    let e = run.error(&moved).unwrap();
+    assert!((e[3] - 1e-3).abs() < 1e-12, "{e:?}");
+    // A trace shorter than the run, by one call or more.
+    for n in [17, 10] {
+        let mut short = trace.clone();
+        short.ranks[1].truncate(n);
+        assert_eq!(run.error(&short), Err(n));
+    }
+}
+
+#[test]
+fn the_vehicle_records_the_drive_and_a_rig_disconnects_it() {
+    let mut v = vehicle();
+    assert_eq!(v.sprocket_drive(), (true, None));
+    v.set_chassis_fixed(true);
+    assert!(v.chassis_fixed());
+    v.disconnect_driveline();
+    v.set_sprocket_speed(2.);
+    assert_eq!(v.sprocket_drive(), (false, Some(2.)));
+    // A DBP rig on the MBS node: OnInitializeDBPRig disconnects the
+    // driveline and step 0 drives the sprockets at the motor speed.
+    let mut node = TrackedVehicleNode::new(vehicle());
+    node.init_loc = Vec3::new(-5., 0., 0.5);
+    let mut mbs = TrackedMbsNode::new(node, 1e-3).unwrap();
+    let rig = DbpRig::new(DbpRigKind::ImposedSlip {
+        actuation: ImposedSlipActuation::SetAngVel,
+        base_vel: 2.,
+        slip: 0.,
+    });
+    mbs.dbp = Some(rig.unwrap());
+    let mut terrain = TerrainNode::new(TraceTerrain::new(0., Vec::new()), 20., 5.).unwrap();
+    assert!(serial(&mut [&mut mbs, &mut terrain], 1, 1e-3).is_err());
+    let (connected, speed) = mbs.physics.vehicle.sprocket_drive();
+    assert!(!connected && speed.is_some());
 }

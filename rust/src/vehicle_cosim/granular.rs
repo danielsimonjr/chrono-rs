@@ -288,3 +288,48 @@ pub(crate) fn proxy_surface(mesh: &super::geometry::CosimMesh) -> Result<Triangl
         .ok_or_else(bad)?;
     TriangleMesh::new(mesh.vertices.clone(), faces).map_err(|_| bad())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mbs_yaml::utils::ContactMaterial as MaterialData;
+    use crate::vehicle_cosim::geometry::CosimGeometry;
+
+    #[test]
+    fn the_estimate_bounds_a_thin_column() {
+        // One grid column of 5,000 layers: the estimate counts 2 x 2 columns
+        // (20,004 particles) and refuses the bed before sampling it.
+        let layout = Layout::Layers {
+            first: 0.,
+            depth: 50.,
+            offset: 0.,
+        };
+        let r = sample_bed(Sampling::RegularGrid, 0, 0.01, [0., 0.], [0., 0.], layout);
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn object_material_takes_the_entry_of_the_shape() {
+        let soft = MaterialData {
+            young: 1e6,
+            ..MaterialData::default()
+        };
+        let stiff = MaterialData {
+            young: 3e7,
+            ..MaterialData::default()
+        };
+        let setup = TerrainSetup {
+            geometry: vec![CosimGeometry {
+                materials: vec![soft, stiff],
+                ..CosimGeometry::default()
+            }],
+            object_map: vec![0],
+            ..TerrainSetup::default()
+        };
+        assert_eq!(object_material(&setup, 0, 1).unwrap().young_modulus, 3e7);
+        assert_eq!(object_material(&setup, 0, 0).unwrap().young_modulus, 1e6);
+        assert!(object_material(&setup, 0, 2).is_err());
+        assert!(object_material(&setup, 0, -1).is_err());
+        assert!(object_material(&setup, 1, 0).is_err());
+    }
+}
