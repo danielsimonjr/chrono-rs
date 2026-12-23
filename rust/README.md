@@ -4262,8 +4262,9 @@ The driver accelerates into a turn, selects neutral at 0.6 s and applies all fou
 
 ### M113 single-pin track geometry
 
-Use `driveline::track::SinglePinSpec::m113(true).assemble()` for the
-left chain and `false` for the right. In JavaScript call
+Use `driveline::track::SinglePinSpec::m113(true)?.assemble()` for the
+left chain and `false` for the right; the chain is read from the
+`M113_Vehicle_SinglePin` description of `vehicle_models`. In JavaScript call
 `world.singlePinTrack("left")` or `world.singlePinTrack("right")`.
 Each shoe joins two consecutive `pins`. Check `missingDistance` and
 `closureError` before connecting the last shoe of a custom assembly.
@@ -4277,7 +4278,8 @@ appear. These queries leave the simulation unchanged.
 
 ### Double-pin sprocket profile and contacts
 
-`driveline::track::DoublePinSprocket::M113` holds the seven numbers of a
+`driveline::track::DoublePinSprocket::m113()` reads, from the
+`M113_SprocketDoublePin` description of `vehicle_models`, the seven numbers of a
 ChSprocketDoublePin gear: teeth, addendum radius, arc radius, arc center
 height, arc center offset, assembly radius and lateral backlash.
 `profile()` returns seven pieces per tooth as `line_path::Piece` values.

@@ -35,7 +35,7 @@ fn spec(r: &[f64]) -> DoublePinSpec {
         gear: DoublePinSprocket {
             teeth: r[6] as usize,
             assembly_radius: r[7],
-            ..DoublePinSprocket::M113
+            ..DoublePinSprocket::m113().unwrap()
         },
         shoe: DoublePinShoe {
             topology: if r[3] != 0. {
@@ -45,7 +45,7 @@ fn spec(r: &[f64]) -> DoublePinSpec {
             },
             width: r[12],
             connector_length: r[11],
-            ..DoublePinShoe::M113
+            ..DoublePinShoe::m113().unwrap()
         },
         shoe_length: r[10],
         shoe_height: r[13],
@@ -165,7 +165,7 @@ fn chains_match_chrono_and_join_pin_to_pin() {
 
 #[test]
 fn shoe_count_and_geometry_limits() {
-    let base = DoublePinSpec::m113(true);
+    let base = DoublePinSpec::m113(true).unwrap();
     assert!(base.assemble().is_some());
     // Chrono lays 1 + teeth / 2 shoes around the sprocket without a count test.
     for (count, ok) in [(5, false), (6, true), (0, false), (4097, false)] {
@@ -238,7 +238,7 @@ fn joints_follow_the_connect_rules() {
     use DoublePinJoint::{Revolute, Spherical, Universal};
     let shoe = |topology| DoublePinShoe {
         topology,
-        ..DoublePinShoe::M113
+        ..DoublePinShoe::m113().unwrap()
     };
     let one = shoe(DoublePinTopology::OneConnector);
     let two = shoe(DoublePinTopology::TwoConnectors);
@@ -253,7 +253,7 @@ fn joints_follow_the_connect_rules() {
 
 #[test]
 fn pins_of_a_straight_shoe_lie_on_the_body_axes() {
-    let spec = DoublePinSpec::m113(true);
+    let spec = DoublePinSpec::m113(true).unwrap();
     let one = spec.shoe;
     let two = DoublePinShoe {
         topology: DoublePinTopology::TwoConnectors,
