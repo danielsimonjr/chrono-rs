@@ -7668,7 +7668,7 @@ console.log(frame.state().displacement[1]);
 - `initialize({ dt, alpha, beta, hhtAlpha, displacement, velocity, load, retain })` starts at time zero with fixed step size in seconds. Initial displacement and velocity default to zero. Damping is αM + βK with α in 1/s and β in seconds, both zero by default. Set `retain` to a positive number of computed modes for modal superposition. The default uses the full system.
 - `step(load)` takes the force and moment vector at the end of the step. When omitted at initialization or stepping, loads come from the original node forces and torques. `state()` returns time, displacement, velocity and acceleration in full coordinates even when modes are truncated.
 - The model assumes small displacements, linear elasticity and constant matrices. The default uses consistent mass and neglects transverse shear and transverse rotary inertia. Both time integrators reuse the factorization for each step.
-- In Rust, use `beam::assemble` or `solid_modes::assemble` to obtain row-major stiffness and mass matrices. Pass them to `modal::modes`, `reduction::Reduction` and `newmark::Newmark` as needed.
+- In Rust, use `beam::assemble` or `solid_modes::assemble` to obtain row-major stiffness and mass matrices. Pass them to `modal::modes`, `cms::Component::from_modes` and `newmark::Newmark` as needed.
 
 ### High-frequency damping in transient analysis
 

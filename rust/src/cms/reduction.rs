@@ -366,15 +366,10 @@ impl CmsAssembly {
             }
         };
         // 1) Static modes.
-        let mut psi_s = Mat::zeros(ni6, nb6);
-        let mut psi_s_l = Mat::zeros(nci, nb6);
-        for i in 0..nb6 {
-            let mut rhs = p.k_ib.col(i);
-            rhs.extend(p.cq_ib.col(i).iter().map(|v| v * p.scale_cq));
-            let x = solve(&rhs)?;
-            psi_s.set_col(i, &x[..ni6].iter().map(|v| -v).collect::<Vec<_>>());
-            psi_s_l.set_col(i, &x[ni6..].iter().map(|v| -v).collect::<Vec<_>>());
-        }
+        let mut rhs_static = Mat::zeros(ni6 + nci, nb6);
+        rhs_static.set_block(0, 0, &p.k_ib);
+        rhs_static.set_block(ni6, 0, &p.cq_ib.scale(p.scale_cq));
+        let (psi_s, psi_s_l) = interface_modes(&rhs_static, ni6, solve)?;
         // 2) Dynamic modes; the Herting basis starts with the exact rigid-body modes.
         let mut v = Mat::zeros(rows, count);
         for (j, column) in modes.vectors.iter().enumerate() {
@@ -393,32 +388,22 @@ impl CmsAssembly {
         } else {
             p.m_ii.mul(&v)
         };
-        let mut psi_d = Mat::zeros(ni6, count);
-        let mut psi_d_l = Mat::zeros(nci, count);
-        for j in 0..count {
-            let mut rhs = rhs_dyn.col(j);
-            rhs.resize(ni6 + nci, 0.);
-            let x = solve(&rhs)?;
-            psi_d.set_col(j, &x[..ni6].iter().map(|v| -v).collect::<Vec<_>>());
-            psi_d_l.set_col(j, &x[ni6..].iter().map(|v| -v).collect::<Vec<_>>());
-        }
+        let mut rhs = Mat::zeros(ni6 + nci, count);
+        rhs.set_block(0, 0, &rhs_dyn);
+        let (mut psi_d, mut psi_d_l) = interface_modes(&rhs, ni6, solve)?;
         let m_ss = p
             .m_bb
             .add(&p.m_bi.mul(&psi_s))
             .add(&psi_s.tr_mul(&p.m_ib))
             .add(&psi_s.tr_mul(&p.m_ii.mul(&psi_s)));
-        let m_dd = psi_d.tr_mul(&p.m_ii.mul(&psi_d));
         let expected = m_ss.diagonal_mean();
-        for j in 0..count {
-            let d = m_dd.get(j, j);
-            let factor = if d != 0. { (expected / d).sqrt() } else { 1. };
-            for i in 0..ni6 {
-                psi_d.set(i, j, psi_d.get(i, j) * factor);
+        normalize_modes(&mut psi_d, &mut psi_d_l, &p.m_ii, |d| {
+            if d != 0. {
+                (expected / d).sqrt()
+            } else {
+                1.
             }
-            for i in 0..nci {
-                psi_d_l.set(i, j, psi_d_l.get(i, j) * factor);
-            }
-        }
+        });
         // 3) Static correction mode, from a unit force on the internal coordinates.
         let mut psi_cor = Mat::zeros(ni6, nsc);
         let mut psi_cor_l = Mat::zeros(nci, nsc);
@@ -1285,6 +1270,48 @@ impl CmsAssembly {
         self.full_x = self.x0.clone();
         self.full_v.fill(0.);
         self.res_cf = vec![0.; 6];
+    }
+}
+
+/// Columns `-K⁻¹ b` for each column `b` of `rhs`: the static modes (`b` from `[K_IB; s Cq_IB]`)
+/// and the mode-acceleration shapes (`b` from `[M_II V; 0]`) of
+/// `ChCmsAssembly::ApplyModeAccelerationTransformation`, steps 1 and 2. `solve` applies the inverse
+/// of the interior stiffness, with the constraint rows if there are any. Returns the first
+/// `interior` rows of the columns and the remaining rows, the constraint multipliers. The one
+/// implementation of the fixed-interface subspace, used by [CmsAssembly] and [super::Component].
+pub(crate) fn interface_modes<E>(
+    rhs: &Mat,
+    interior: usize,
+    solve: impl Fn(&[f64]) -> Result<Vec<f64>, E>,
+) -> Result<(Mat, Mat), E> {
+    let extra = rhs.rows() - interior;
+    let mut psi = Mat::zeros(interior, rhs.cols());
+    let mut psi_l = Mat::zeros(extra, rhs.cols());
+    for j in 0..rhs.cols() {
+        let x = solve(&rhs.col(j))?;
+        psi.set_col(j, &x[..interior].iter().map(|v| -v).collect::<Vec<_>>());
+        psi_l.set_col(j, &x[interior..].iter().map(|v| -v).collect::<Vec<_>>());
+    }
+    Ok((psi, psi_l))
+}
+
+/// Scale each mode column of `psi` and of its multiplier rows `psi_l` by `factor(d)`, where `d`
+/// is its modal mass `ψᵀ M_II ψ`.
+pub(crate) fn normalize_modes(
+    psi: &mut Mat,
+    psi_l: &mut Mat,
+    m_ii: &Mat,
+    factor: impl Fn(f64) -> f64,
+) {
+    let m_dd = psi.tr_mul(&m_ii.mul(psi));
+    for j in 0..psi.cols() {
+        let s = factor(m_dd.get(j, j));
+        for i in 0..psi.rows() {
+            psi.set(i, j, psi.get(i, j) * s);
+        }
+        for i in 0..psi_l.rows() {
+            psi_l.set(i, j, psi_l.get(i, j) * s);
+        }
     }
 }
 
