@@ -20464,8 +20464,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
 }
 
 // Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
-// tires, engines, transmissions, chassis, wheels and simple brakes), read from
-// the compiled C++ classes, in the JSON schema of their template. classes()
+// tires, engines, transmissions, chassis, wheels and simple brakes; M113 and
+// Marder track parts, track assemblies and vehicles, whose "Input File" keys
+// name other descriptions for the parts of trackAssembly and trackedVehicle),
+// read from the compiled C++ classes, in the JSON schema of their template. classes()
 // lists { vehicle, name }; json(name) returns the text for addChassis, addWheel,
 // fitTMeasy, addHandlingWheel, addRigidWheel or createPowertrain; tir(file)
 // returns the TIR file that a Pac02 description names. Unknown names throw a
