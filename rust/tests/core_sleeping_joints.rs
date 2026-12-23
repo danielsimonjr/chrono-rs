@@ -135,3 +135,18 @@ fn a_rejected_step_with_sleeping_links_leaves_the_state_unchanged() {
     assert_eq!(world.body(1).unwrap().position, Vec3::X);
     assert_eq!(world.time(), 0.);
 }
+
+#[test]
+fn a_joint_to_an_asleep_body_stays_in_the_solve() {
+    // Sleeping not allowed: no pass wakes body 0, which the rod holds as a fixed body, so body 1 circles it.
+    let (mut world, _) = scene(1);
+    world.set_sleeping_allowed(false);
+    for _ in 0..100 {
+        world.step(DT).unwrap();
+    }
+    let (a, b) = (world.body(0).unwrap(), world.body(1).unwrap());
+    assert!(a.sleep.asleep);
+    assert_eq!(a.position, Vec3::ZERO);
+    assert!(((b.position - a.position).norm() - 1.).abs() < 1e-3);
+    assert!(b.position.y > 0.04);
+}

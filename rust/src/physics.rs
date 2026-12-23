@@ -2548,7 +2548,7 @@ impl System {
                 .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
         }
         if self.sleeping {
-            // Every ChLink requires waking: joints in the order of the link list, then springs and torsion links.
+            // Every ChLink requires waking: joints, then springs, then torsion links (C++ follows the order they were added).
             let links: Vec<(usize, Option<usize>)> = self
                 .joints
                 .iter()
