@@ -13,6 +13,7 @@ use crate::{
 };
 
 pub mod driver;
+pub mod tire;
 pub mod units;
 mod vehicle;
 pub mod vehicle_units;

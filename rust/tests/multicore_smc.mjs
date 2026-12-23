@@ -27,7 +27,7 @@ for (const r of rows) {
     states[r[11]] = body(r.slice(15, 29));
     states[r[12]] = body(r.slice(29, 43));
     const settings = {
-        model: models[r[2]], adhesion: adhesions[r[3]], displacement: displacements[r[4]], materialProperties: r[5] === 1,
+        model: models[r[2]], adhesion: adhesions[r[3]], displacement: displacements[r[4]], materialProperties: r[5] === 1, compiledQuirks: true,
         characteristicVelocity: r[6], minSlipVelocity: r[7], minRollVelocity: r[8], minSpinVelocity: r[9], step: r[10],
     };
     const contact = {

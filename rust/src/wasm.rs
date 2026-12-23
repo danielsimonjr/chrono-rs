@@ -328,6 +328,7 @@ mod field_stress;
 mod filters;
 mod fluid;
 mod fmi2;
+mod fmi_external;
 mod fmi_output;
 mod fmi_units;
 mod function_analysis;
