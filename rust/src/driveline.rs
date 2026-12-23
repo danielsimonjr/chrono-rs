@@ -338,7 +338,10 @@ impl ShaftDriveline {
         // give every axle box GetRearDifferentialBoxInertia.
         let boxes = if matches!(n, 2 | 3) {
             let rear = train.shafts.get(self.carriers[n - 1])?.inertia;
-            self.carriers[..n - 1].iter().map(|&id| (id, rear)).collect()
+            self.carriers[..n - 1]
+                .iter()
+                .map(|&id| (id, rear))
+                .collect()
         } else {
             Vec::new()
         };
