@@ -12,8 +12,8 @@ void SetStringArray	73	rust/src/ros/message.rs MessageBuilder::set_strings	missi
 ChROSMessage Nested	77	rust/src/ros/message.rs dot paths of every setter	missing: internal to the handlers	rust/tests/ros_handlers.rs — A nested field is addressed as a.b.c instead of a view object.
 ChROSMessage AppendMessage	79	rust/src/ros/message.rs MessageBuilder::append	missing: internal to the handlers	rust/tests/ros_handlers.rs — Returns the appended element builder.
 void SetTime	84	rust/src/ros/message.rs MessageBuilder::set_time	missing: internal to the handlers	rust/tests/ros_handlers.rs — builtin_interfaces/Time from seconds.
-void Clear	87	missing: a builder is made anew per message	missing	missing — MessageBuilder::new gives the cleared state; there is no reset in place.
-std::string DescribeType	90	missing: no schema text writer	missing	missing — Schema::parse reads the text form; writing it back is not ported.
+void Clear	87	rust/src/ros/message.rs MessageBuilder::clear	missing: internal to the handlers	rust/src/ros/message.rs tests::clear_restores_the_defaults — Every field encodes as its default again.
+std::string DescribeType	90	rust/src/ros/message.rs MessageBuilder::describe_type	missing: internal to the handlers	rust/src/ros/message.rs tests::describe_type_lists_the_root_then_the_nested_types — Schema::ToString of the message: root first, nested types in depth-first order. byte and char fields print as uint8, the kind they have here.
 explicit ChROSMessage(std::shared_ptr<core::MessageBuilder> root)	96	missing: not needed	missing: not needed	missing — private handle constructor.
 ChROSMessage(std::shared_ptr<core::MessageBuilder> root, core::MessageBuilder* node)	97	missing: not needed	missing: not needed	missing — private view constructor.
 core::MessageBuilder& Node	99	missing: not needed	missing: not needed	missing — private accessor.
@@ -23,12 +23,12 @@ int64_t GetInt	116	rust/src/ros/message.rs Decoded::i64	missing: internal to the
 uint64_t GetUInt	118	rust/src/ros/message.rs Decoded::u64	missing: internal to the handlers	rust/tests/ros_handlers.rs — None for a missing field.
 double GetDouble	120	rust/src/ros/message.rs Decoded::f64	missing: internal to the handlers	rust/tests/ros_handlers.rs — None for a missing field.
 std::string GetString	122	rust/src/ros/message.rs Decoded::string	missing: internal to the handlers	rust/tests/ros_handlers.rs — Borrowed text.
-std::vector<std::string> GetStringArray	124	rust/src/ros/message.rs Decoded::get with Val::Strs	missing	missing — The decoded value holds the strings; no typed accessor and no test reads one.
+std::vector<std::string> GetStringArray	124	rust/src/ros/message.rs Decoded::strings	missing: internal to the handlers	rust/src/ros/message.rs tests::strings_and_time_sec_read_back — None for a field of another kind instead of an exception.
 core::BlobView GetBlob	129	rust/src/ros/message.rs Decoded::blob	missing: internal to the handlers	rust/tests/ros_handlers.rs — Slice of the copied bytes; Decoded::count gives the elements.
 std::vector<uint8_t> CopyBlob	132	rust/src/ros/message.rs Decoded::blob	missing: internal to the handlers	rust/tests/ros_handlers.rs — Call to_vec on the slice.
 size_t GetCount	135	rust/src/ros/message.rs Decoded::count	missing: internal to the handlers	rust/tests/ros_handlers.rs — Elements of an array, sequence or string array.
 ChROSMessageView GetMessage	139	rust/src/ros/message.rs Decoded::message(path, index)	missing: internal to the handlers	rust/tests/ros_handlers.rs — Nested message or element of a message sequence.
-double GetTimeSec	142	missing: read sec and nanosec	missing	missing — Decoded::i64 and Decoded::u64 of path.sec and path.nanosec give the parts; the sum is not a function.
-std::string DescribeType	145	missing: no schema text writer	missing	missing — see the builder entry.
+double GetTimeSec	142	rust/src/ros/message.rs Decoded::time_sec	missing: internal to the handlers	rust/src/ros/message.rs tests::strings_and_time_sec_read_back — sec + nanosec * 1e-9 in f64; None for a field that is not Time-shaped.
+std::string DescribeType	145	rust/src/ros/message.rs Schema::describe with Decoded::type_name	missing: internal to the handlers	rust/src/ros/message.rs tests::describe_type_lists_the_root_then_the_nested_types — The view keeps the type name; the schema prints the layout.
 ChROSMessageView(std::shared_ptr<const core::Schema> schema	150	rust/src/ros/message.rs Schema::decode	missing: internal to the handlers	rust/tests/ros_handlers.rs — Decodes with the schema and the type name.
 ChROSMessageView(std::shared_ptr<const std::vector<uint8_t>> data, core::MessageReader reader)	151	missing: not needed	missing: not needed	missing — private nested view constructor.
