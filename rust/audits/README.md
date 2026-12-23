@@ -108,7 +108,7 @@ item or a test that never names the item.
 | [ChBeamSection.h](ChBeamSection.h.tsv) | 15 | 14 | 15 | 14 | 1 |
 | [ChBeamSectionCableANCF.h](ChBeamSectionCableANCF.h.tsv) | 19 | 0 | 0 | 0 | 0 |
 | [ChBeamSectionCosserat.h](ChBeamSectionCosserat.h.tsv) | 196 | 75 | 75 | 75 | 0 |
-| [ChBeamSectionEuler.h](ChBeamSectionEuler.h.tsv) | 54 | 8 | 8 | 8 | 9 |
+| [ChBeamSectionEuler.h](ChBeamSectionEuler.h.tsv) | 110 | 25 | 29 | 25 | 13 |
 | [ChBeamSectionShape.h](ChBeamSectionShape.h.tsv) | 27 | 4 | 4 | 10 | 0 |
 | [ChBeamSectionTaperedTimoshenko.h](ChBeamSectionTaperedTimoshenko.h.tsv) | 5 | 0 | 0 | 0 | 0 |
 | [ChBeamSectionTaperedTimoshenkoFPM.h](ChBeamSectionTaperedTimoshenkoFPM.h.tsv) | 23 | 4 | 6 | 4 | 0 |
@@ -1170,7 +1170,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 24051 | 9014 | 10715 | 9903 | 1051 |
+| **All reviewed declarations** | 24107 | 9031 | 10736 | 9920 | 1055 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
