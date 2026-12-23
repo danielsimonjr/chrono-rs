@@ -1,7 +1,9 @@
 //! A small RFC 8259 JSON reader and writer for message bodies (rosbridge
 //! operations and the Wasm bridge of SynChrono). Integers that fit in
-//! 64 bits keep their exact value. A number with a fraction or an exponent,
-//! or an integer beyond `i64`, becomes a double. Objects keep their key
+//! 64 bits keep their exact value: [Value::Int] up to `i64::MAX`,
+//! [Value::UInt] from there to `u64::MAX`, as RapidJSON keeps them for
+//! ChArchiveInJSON. A number with a fraction or an exponent, or an integer
+//! beyond `u64`, becomes a double. Objects keep their key
 //! order and reject duplicate keys. Nesting is limited to 64 levels.
 //!
 //! JSON has no text for NaN or infinity. [Value::write] writes `null`
@@ -15,6 +17,8 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    /// An integer above `i64::MAX` that fits in 64 bits.
+    UInt(u64),
     Float(f64),
     Str(String),
     Array(Vec<Value>),
@@ -55,6 +59,7 @@ impl Value {
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Int(i) => Some(*i as f64),
+            Value::UInt(u) => Some(*u as f64),
             Value::Float(f) => Some(*f),
             _ => None,
         }
@@ -99,6 +104,7 @@ impl Value {
             Value::Null => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Int(i) => out.push_str(&i.to_string()),
+            Value::UInt(u) => out.push_str(&u.to_string()),
             Value::Float(f) if f.is_finite() => out.push_str(&f.to_string()),
             Value::Float(_) => out.push_str("null"),
             Value::Str(s) => write_string(s, out),
@@ -310,6 +316,9 @@ impl Parser<'_> {
             if let Ok(i) = text.parse::<i64>() {
                 return Some(Value::Int(i));
             }
+            if let Ok(u) = text.parse::<u64>() {
+                return Some(Value::UInt(u));
+            }
         }
         let f: f64 = text.parse().ok()?;
         f.is_finite().then_some(Value::Float(f))
@@ -465,5 +474,19 @@ mod tests {
         }
         assert_eq!(space_len(b"  // x\n /* y */ z", true), 16);
         assert_eq!(space_len(b"  // x\n /* y */ z", false), 2);
+    }
+
+    #[test]
+    fn integers_keep_every_64_bit_value() {
+        let v = Value::parse("[9223372036854775807,9223372036854775808,18446744073709551615,18446744073709551616,-9223372036854775808]").unwrap();
+        let items = v.as_array().unwrap();
+        assert_eq!(items[0], Value::Int(i64::MAX));
+        assert_eq!(items[1], Value::UInt(1 << 63));
+        assert_eq!(items[2], Value::UInt(u64::MAX));
+        assert_eq!(items[3], Value::Float(18446744073709551616.0));
+        assert_eq!(items[4], Value::Int(i64::MIN));
+        assert_eq!(items[2].as_i64(), None);
+        assert_eq!(items[2].as_f64(), Some(u64::MAX as f64));
+        assert_eq!(items[2].to_text(), "18446744073709551615");
     }
 }
