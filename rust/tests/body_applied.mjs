@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("body-applied.csv", import.meta.url), "utf8");
@@ -17,7 +24,7 @@ for (const smc of [false, true]) for (const gyro of [false, true]) {
     if (smc) world.setSmc({ model: "hooke", useMaterialProperties: false });
     else world.setNsc({ friction: .125, restitution: 0, recovery: 1, maxRecoverySpeed: .01 });
     world.setMaxPenetrationRecoverySpeed(.01);
-    const add = (mass, position, vertices) => world.addBody({
+    const add = (mass, position, vertices) => addSharp(world, {
         mass, position, mesh: { vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 },
     });
     const plate = add(5, [0, 0, 0], [[-2, -2, 0], [2, -2, 0], [0, 2, 0]]);
@@ -72,7 +79,7 @@ for (const smc of [false, true]) for (const gyro of [false, true]) {
 // A failed trial leaves the previous residual and pending load untouched.
 {
     const world = await createSystem(module, [0, 0, -1]);
-    const id = world.addBody({ mass: 2 });
+    const id = addSharp(world, { mass: 2 });
     world.applyForceAt(id, [0, 2, 0], [1, 0, 0]);
     world.step(dt);
     world.applyForce(id, [1, 0, 0]);

@@ -333,11 +333,14 @@ impl Surface {
             }
             Self::Sphere(f, _) => {
                 let q = local(f);
-                [q.y.atan2(q.x), q.z.atan2(q.x.hypot(q.y))]
+                [q.y.atan2(q.x), q.z.atan2(crate::math::hypot(q.x, q.y))]
             }
             Self::Torus(f, big, _) => {
                 let q = local(f);
-                [q.y.atan2(q.x), q.z.atan2(q.x.hypot(q.y) - big)]
+                [
+                    q.y.atan2(q.x),
+                    q.z.atan2(crate::math::hypot(q.x, q.y) - big),
+                ]
             }
             _ => match hint {
                 Some(h) => h,

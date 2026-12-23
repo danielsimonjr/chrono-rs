@@ -143,7 +143,7 @@ fn failed_steps_preserve_positions_applied_torques_and_prior_reactions() {
 }
 
 #[test]
-fn port_ids_and_curve_domains_are_checked_even_for_unused_knots() {
+fn port_ids_and_curve_values_are_checked_even_for_unused_knots() {
     let shafts = [shaft(1., 6.), shaft(1., 0.), shaft(1., 0.)];
     for ids in [[0, 0, 2], [0, 1, 1], [2, 1, 2], [0, 1, 3]] {
         let tc = Converter {
@@ -151,6 +151,16 @@ fn port_ids_and_curve_domains_are_checked_even_for_unused_knots() {
             ..converter()
         };
         assert!(tc.evaluate(&shafts).is_none());
+    }
+    // Points outside the speed ratios 0 to 1 are valid: ChFunctionInterp takes any
+    // increasing abscissas, and FMTV_AutomaticTransmissionShafts gives its map in rad/s.
+    for outside in [vec![[-0.1, 1.]], vec![[1.1, 1.]]] {
+        let tc = Converter {
+            capacity: outside.clone(),
+            torque_ratio: outside,
+            ..converter()
+        };
+        assert!(tc.evaluate(&shafts).is_some());
     }
     for bad in [
         vec![],

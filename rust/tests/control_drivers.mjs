@@ -144,12 +144,21 @@ const plain = await createAiDriver(module, [0.5, 0, 0]);
 assert.throws(() => plain.configure([0, 0, 0], Number.NaN), RangeError);
 assert.throws(() => plain.configure([0, 0], 0.2), RangeError);
 assert.throws(() => plain.synchronize(1, 0, 0, 0), RangeError);
+// The rejected configure() calls kept the gains of the constructor: plain drives as a new driver with them.
+{
+    const fresh = await createAiDriver(module, [0.5, 0, 0]);
+    const moving = { position: [0, 0, 0], rotation: [1, 0, 0, 0], velocity: [3, 0, 0] };
+    for (const d of [plain, fresh]) d.synchronize(0.5, 1.5, 0, 0, 0.1);
+    assert.deepEqual(plain.advance(moving, 0.1), fresh.advance(moving, 0.1));
+}
 await assert.rejects(createAccDriver(module, path, { steeringJson: "{}", targetSpeed: 5, followingTime: 2, minDistance: 0, distance: 5 }), RangeError);
 // A call to set() with one value keeps the others.
 const cruise = await createAccDriver(module, path, { targetSpeed: 5, followingTime: 2, minDistance: 0, distance: 5 });
 cruise.set({ targetSpeed: 6 });
 cruise.set({ distance: 9 });
 assert.throws(() => cruise.set({ followingTime: 0 }), RangeError);
+// A rejected set() changes nothing, also the target speed ahead of the rejected time gap.
+assert.throws(() => cruise.set({ targetSpeed: 50, followingTime: 0 }), RangeError);
 const probe = { position: [0, 0, 0], rotation: [1, 0, 0, 0], velocity: [0, 0, 0] };
 cruise.reset(probe);
 const held = (await createAccDriver(module, path, { targetSpeed: 6, followingTime: 2, minDistance: 0, distance: 9 }));

@@ -55,6 +55,8 @@ fn scene(case: Case, sliding: Option<usize>) -> (System, [usize; 3]) {
         let (u, v) = faces[id];
         let face = TriangleMesh::new(vec![Vec3::ZERO, 2. * u, 2. * v], vec![[0, 1, 2]]).unwrap();
         let mut support = Body::new(1., Vec3::ZERO).unwrap();
+        // pjacobi-multiple.sh uses no envelope.
+        support.collision_envelope = 0.;
         support.fixed = true;
         support.mesh = Some(CollisionMesh::new(face).unwrap());
         support.mesh_sweep_radius = 1. / 32.;
@@ -64,6 +66,8 @@ fn scene(case: Case, sliding: Option<usize>) -> (System, [usize; 3]) {
         support
     });
     let mut ball = Body::new(MASS, Vec3::new(0.5, 0.2734375, 0.2734375)).unwrap();
+    // pjacobi-multiple.sh uses no envelope.
+    ball.collision_envelope = 0.;
     ball.radius = 0.25;
     ball.inertia = Vec3::new(INERTIA, INERTIA, INERTIA);
     ball.velocity = 0.5 * Vec3::X;

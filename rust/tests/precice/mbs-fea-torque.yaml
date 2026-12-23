@@ -1,0 +1,41 @@
+precice_adapter_config:
+  participant_name: Solid3
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Force
+          type: FORCES
+        - name: Torque
+          type: TORQUES
+      write_data:
+        - name: Position
+          type: POSITIONS
+        - name: Rotation
+          type: ROTATIONS
+        - name: Displacement
+          type: DISPLACEMENTS
+        - name: Velocity
+          type: LINEAR_VELOCITIES
+        - name: AngularVelocity
+          type: ANGULAR_VELOCITIES
+        - name: Acceleration
+          type: LINEAR_ACCELERATIONS
+        - name: AngularAcceleration
+          type: ANGULAR_ACCELERATIONS
+    - mesh_name: BodyPoints
+      mesh_type: FEA_MESH_NODES
+      read_data:
+        - name: Force
+          type: FORCES
+        - name: Torque
+          type: TORQUES
+      write_data:
+        - name: Position
+          type: POSITIONS
+        - name: Displacement
+          type: DISPLACEMENTS
+        - name: Velocity
+          type: LINEAR_VELOCITIES
+        - name: Acceleration
+          type: LINEAR_ACCELERATIONS

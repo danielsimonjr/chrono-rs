@@ -14,7 +14,8 @@
 #    throttle, driveshaft speed [rad/s], then after Synchronize: gear, gear ratio, motorshaft speed [rad/s],
 #    engine torque [N.m] and driveshaft torque [N.m].
 #  - shafts.csv: the shaft classes, one row each: variant (0 M113_EngineShafts, 1 M113_AutomaticTransmissionShafts,
-#    2 Marder_EngineShafts, 3 Marder_AutomaticTransmissionShafts), then for an engine the motor block and
+#    2 Marder_EngineShafts, 3 Marder_AutomaticTransmissionShafts, and for the wheeled models 4 HMMWV_EngineShafts,
+#    5 HMMWV_AutomaticTransmissionShafts, 6 mrole_EngineShafts, 7 mrole_AutomaticTransmissionShafts), then for an engine the motor block and
 #    motorshaft inertias [kg.m2], the torque map point count and points (speed [rad/s], torque [N.m]) and the
 #    losses map likewise; for a transmission the block, input shaft, motorshaft and driveshaft inertias, the
 #    reverse ratio, the forward ratio count and ratios, the upshift and downshift speeds [RPM], the shift latency
@@ -58,6 +59,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/marder/powertrain/Marder_EngineShafts.h"
 #include "chrono_models/vehicle/marder/powertrain/Marder_EngineSimple.h"
 #include "chrono_models/vehicle/marder/powertrain/Marder_EngineSimpleMap.h"
+#include "chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineShafts.h"
+#include "chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/mrole/powertrain/mrole_EngineShafts.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -171,6 +176,15 @@ int main(int, char** argv) {
     gearbox_row("m113", mt, "M113_AutomaticTransmissionShafts");
     engine_row("marder", re, "Marder_EngineShafts");
     gearbox_row("marder", rt, "Marder_AutomaticTransmissionShafts");
+    // Block of the shaft classes of the wheeled HMMWV and mrole models.
+    hmmwv::HMMWV_EngineShafts he("e");
+    hmmwv::HMMWV_AutomaticTransmissionShafts ht("t");
+    mrole::mrole_EngineShafts oe("e");
+    mrole::mrole_AutomaticTransmissionShafts ot("t");
+    engine_row("hmmwv", he, "HMMWV_EngineShafts");
+    gearbox_row("hmmwv", ht, "HMMWV_AutomaticTransmissionShafts");
+    engine_row("mrole", oe, "mrole_EngineShafts");
+    gearbox_row("mrole", ot, "mrole_AutomaticTransmissionShafts");
     std::remove(ej.c_str());
     std::remove(tj.c_str());
     if (!tsv || !sweep_csv || !shafts || !trip)
@@ -182,6 +196,9 @@ sources=()
 for class in M113_EngineSimple M113_EngineSimpleMap M113_EngineShafts M113_AutomaticTransmissionSimple \
     M113_AutomaticTransmissionSimpleMap M113_AutomaticTransmissionShafts; do
     sources+=("$models/m113/powertrain/$class.cpp" "$models/marder/powertrain/${class/M113/Marder}.cpp")
+done
+for class in hmmwv/powertrain/HMMWV mrole/powertrain/mrole; do
+    sources+=("$models/${class}_EngineShafts.cpp" "$models/${class}_AutomaticTransmissionShafts.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \

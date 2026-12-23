@@ -48,6 +48,7 @@ fn gear(row: &[f64]) -> ElasticGear {
         radius_a: row[4],
         ratio: row[5],
         rest: row[3],
+        compiled_quirks: false,
     }
 }
 
@@ -118,6 +119,7 @@ fn rejections_keep_the_input() {
         radius_a: 0.1,
         ratio: -2.,
         rest: 0.,
+        compiled_quirks: false,
     };
     assert!(Link::elastic_gear(0, 1, valid, &shafts).is_some());
     for bad in [

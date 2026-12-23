@@ -6,6 +6,16 @@ use crate::{
     physics::Body,
 };
 
+/// `ChLoadCustomMultiple::ComputeJacobian` of a bushing ([Bushing::jacobians]): the generalized force `Q` (per body, the
+/// world force in N, then the torque in N·m in the body frame) and the matrices `K = -dQ/dx` and `R = -dQ/dv` on the twelve
+/// coordinates, rows and columns in the order of `Q`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BushingJacobians {
+    pub q: [f64; 12],
+    pub stiffness: [[f64; 12]; 12],
+    pub damping: [[f64; 12]; 12],
+}
+
 /// Terms of a bushing in the system matrix of an implicit step, on twelve degrees of freedom: per body, the world velocity and
 /// the angular velocity in the body frame.
 pub(crate) struct ImplicitTerms {
@@ -53,6 +63,7 @@ impl Bushing {
             yield_force: None,
             plastic: Vec3::ZERO,
             consistent_damping: false,
+            compiled_quirks: false,
         };
         mount.valid(bodies).then_some(mount)
     }
@@ -115,7 +126,15 @@ impl Bushing {
         if !self.valid(bodies) {
             return None;
         }
-        let (displacement, rate, a, b) = relative(self, bodies)?;
+        let (displacement, rate, a, b) = if self.compiled_quirks {
+            // The last ComputeQ of ChLoadBase::Update: the angular velocity of B in its body frame, z, plus the step.
+            let mut moved = bodies.to_vec();
+            let body = &mut moved[self.b];
+            body.angular_velocity += body.orientation.rotate(Vec3::Z) * super::JACOBIAN_DELTA;
+            relative(self, &moved)?
+        } else {
+            relative(self, bodies)?
+        };
         let mut plastic = [self.plastic.x, self.plastic.y, self.plastic.z];
         let mut elastic = displacement;
         for i in 0..3 {
@@ -157,31 +176,33 @@ impl Bushing {
         ))
     }
 
-    /// The matrix `dt R + dt² K` that ChTimestepperEulerImplicitLinearized adds to the mass matrix, with `R = -dQ/dv` and
-    /// `K = -dQ/dx` of the generalized force `Q` on the two bodies, by forward differences of 1e-8 as in
-    /// ChLoadCustomMultiple::ComputeJacobian. A plastic bushing is stiff too (ChLoadBodyBodyBushingPlastic inherits IsStiff): at
-    /// its yield limit, a further displacement does not change the force. All differences here start from one plastic history.
-    /// ChLoadBodyBodyBushingPlastic moves its history in each evaluation, so its matrix at the yield limit depends on the order of
-    /// the evaluations. Without damping, two free bodies then gain energy in C++ and not here.
-    pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<ImplicitTerms> {
-        const DELTA: f64 = 1e-8;
+    /// `ChLoadCustomMultiple::ComputeJacobian` (ChLoad.cpp:419) of the bushing: the generalized force `Q` at the state and
+    /// `K = -dQ/dx`, `R = -dQ/dv` by forward differences of 1e-8, on twelve coordinates (per body, the world position or
+    /// velocity, then the rotation or angular velocity in the body frame). A rotation is incremented in the body frame as
+    /// in ChBody::IntStateIncrement, with the angular velocity in the body frame held. All differences start from one
+    /// plastic history. ChLoadBodyBodyBushingPlastic moves its history in each evaluation, so its matrices at the yield
+    /// limit depend on the order of the evaluations in C++; inside the limit they agree.
+    pub fn jacobians(&self, bodies: &[Body]) -> Option<BushingJacobians> {
+        const DELTA: f64 = super::JACOBIAN_DELTA;
         let pair = [
             bodies.get(self.a)?.snapshot(),
             bodies.get(self.b)?.snapshot(),
         ];
+        // ComputeJacobian differentiates about the state; only its last evaluation is left behind.
         let local = Self {
             a: 0,
             b: 1,
+            compiled_quirks: false,
             ..self.clone()
         };
         let generalized = |bodies: &[Body; 2]| local.generalized(bodies).map(|(q, _)| q);
-        let base = generalized(&pair)?;
-        let mut matrix = [[0.; 12]; 12];
-        let mut momentum = [0.; 12];
+        let q = generalized(&pair)?;
+        let mut stiffness = [[0.; 12]; 12];
+        let mut damping = [[0.; 12]; 12];
         for j in 0..12 {
             let (k, axis) = (j / 6, j % 6);
             let unit = [Vec3::X, Vec3::Y, Vec3::Z][axis % 3];
-            for (rate, weight) in [(false, dt * dt), (true, dt)] {
+            for rate in [false, true] {
                 let mut work = pair.each_ref().map(Body::snapshot);
                 let body = &mut work[k];
                 match (axis < 3, rate) {
@@ -200,20 +221,47 @@ impl Bushing {
                     }
                 }
                 let moved = generalized(&work)?;
-                let start = if axis < 3 {
-                    pair[k].velocity
-                } else {
-                    pair[k]
-                        .orientation
-                        .conjugate()
-                        .rotate(pair[k].angular_velocity)
-                };
-                for (i, row) in matrix.iter_mut().enumerate() {
-                    let term = weight * (moved[i] - base[i]) / DELTA;
-                    row[j] -= term;
-                    if rate && self.consistent_damping {
-                        momentum[i] -= term * start.dot(unit);
-                    }
+                let matrix = if rate { &mut damping } else { &mut stiffness };
+                for (row, (m, b)) in matrix.iter_mut().zip(moved.iter().zip(&q)) {
+                    row[j] = -(m - b) / DELTA;
+                }
+            }
+        }
+        Some(BushingJacobians {
+            q,
+            stiffness,
+            damping,
+        })
+    }
+
+    /// The matrix `dt R + dt² K` that ChTimestepperEulerImplicitLinearized adds to the mass matrix, from
+    /// [Bushing::jacobians]. A plastic bushing is stiff too (ChLoadBodyBodyBushingPlastic inherits IsStiff): at its yield
+    /// limit, a further displacement does not change the force. Without damping, two free bodies then gain energy in C++
+    /// and not here, as the C++ matrices at the limit depend on the order of the evaluations.
+    pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<ImplicitTerms> {
+        let jacobians = self.jacobians(bodies)?;
+        let pair = [bodies.get(self.a)?, bodies.get(self.b)?];
+        // The velocity state: per body, the world velocity, then the angular velocity in the body frame.
+        let mut start = [0.; 12];
+        for (k, body) in pair.iter().enumerate() {
+            let spin = body.orientation.conjugate().rotate(body.angular_velocity);
+            start[6 * k..6 * k + 6].copy_from_slice(&[
+                body.velocity.x,
+                body.velocity.y,
+                body.velocity.z,
+                spin.x,
+                spin.y,
+                spin.z,
+            ]);
+        }
+        let mut matrix = [[0.; 12]; 12];
+        let mut momentum = [0.; 12];
+        for i in 0..12 {
+            for j in 0..12 {
+                let damper = dt * jacobians.damping[i][j];
+                matrix[i][j] = dt * dt * jacobians.stiffness[i][j] + damper;
+                if self.consistent_damping {
+                    momentum[i] += damper * start[j];
                 }
             }
         }

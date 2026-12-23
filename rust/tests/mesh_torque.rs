@@ -37,6 +37,8 @@ fn scene(reverse: bool) -> (System, [usize; 2]) {
             )
         }
         .unwrap();
+        // mesh-torque.sh uses no envelope.
+        b.collision_envelope = 0.;
         let vertices = if lower {
             b.velocity = Vec3::new(-0.05, 0.1, 0.);
             b.angular_velocity = Vec3::new(-0.125, 0.25, -0.5);

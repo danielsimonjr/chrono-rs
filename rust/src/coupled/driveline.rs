@@ -131,7 +131,8 @@ pub enum Spindle {
 }
 
 impl Spindle {
-    fn mask(self) -> [bool; 6] {
+    /// Rows x, y, z, rx, ry, rz of the spindle; the motor adds its own rz row.
+    pub(crate) fn mask(self) -> [bool; 6] {
         match self {
             Self::Free => [false; 6],
             Self::Revolute => [true, true, true, true, true, false],

@@ -55,6 +55,19 @@ async function drive(cosim, runner, net) {
     await runner.barrier();
 }
 
+// Wait until each other rank has ended its exchanges, or has passed `rounds` of them, instead of for a fixed time: then
+// no frame of this rank is still on its way when its ports or rings go away. -1 marks a rank that has ended.
+async function settle(progress, index, rounds = Infinity) {
+    Atomics.store(progress, index, -1);
+    const passed = i => i === index || Atomics.load(progress, i) === -1 || Atomics.load(progress, i) >= rounds;
+    // A hang guard, not a time assertion: a rank that never ends fails the run instead of stopping it.
+    const guard = Date.now() + 60000;
+    while (!progress.every((_, i) => passed(i))) {
+        if (Date.now() > guard) throw new Error(`ranks still running: ${Array.from(progress)}`);
+        await new Promise(resolve => setTimeout(resolve, 1));
+    }
+}
+
 if (!isMainThread) {
     const d = workerData;
     const net = await createNetNode(d.wasm, { rank: d.rank, founders: d.ranks, keepaliveMs: 200, timeoutMs: 30000 });
@@ -68,7 +81,7 @@ if (!isMainThread) {
     if (d.rank === 1 && d.physics.scm) options.scmTerrain = { spec: d.scmSpec, length: 6, width: 2, stepSize: 1e-3 };
     const cosim = await createCosimReplay(d.wasm, d.physics.scm ? d.scmTrace : d.trace, d.rank, options);
     await drive(cosim, runner, net);
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await settle(d.progress, d.ranks.indexOf(d.rank));
     runner.shutdown();
     net.close();
     const lastD = d.trace.trim().split("\n").filter(l => l.startsWith("D,")).pop().split(",").map(Number);
@@ -97,13 +110,14 @@ if (!isMainThread) {
                 }
             }
         }
+        const progress = new Int32Array(new SharedArrayBuffer(4 * ranks.length));
         const workers = [];
         const ended = [];
         // Set once the run starts to end its workers; each exit records whether it came after.
         let terminating = false;
         const done = Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
-                workerData: { wasm, rank, ranks, ports: ports[rank], trace, scmTrace, tireJSON, tireOBJ, spec, scmSpec, physics },
+                workerData: { wasm, rank, ranks, ports: ports[rank], trace, scmTrace, tireJSON, tireOBJ, spec, scmSpec, physics, progress },
                 transferList: transfer[rank],
             });
             workers.push(worker);

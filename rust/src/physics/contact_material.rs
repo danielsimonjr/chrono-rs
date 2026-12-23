@@ -183,24 +183,15 @@ impl ContactMaterialSmc {
 
     /// `(1 - nu^2) / E`, one surface's share of `1 / E_eff`.
     pub(crate) fn normal_compliance(&self) -> f32 {
-        normal_compliance(self.young_modulus, self.poisson_ratio)
+        let nu = self.poisson_ratio;
+        (1. - nu * nu) / self.young_modulus
     }
 
     /// `2 (2 - nu)(1 + nu) / E`, one surface's share of `1 / G_eff`.
     pub(crate) fn shear_compliance(&self) -> f32 {
-        shear_compliance(self.young_modulus, self.poisson_ratio)
+        let nu = self.poisson_ratio;
+        2. * (2. - nu) * (1. + nu) / self.young_modulus
     }
-}
-
-/// `(1 - nu^2) / E` in single precision, as ChContactMaterialCompositeSMC
-/// sums it over both surfaces.
-pub(crate) fn normal_compliance(young: f32, nu: f32) -> f32 {
-    (1. - nu * nu) / young
-}
-
-/// `2 (2 - nu)(1 + nu) / E` in single precision.
-pub(crate) fn shear_compliance(young: f32, nu: f32) -> f32 {
-    2. * (2. - nu) * (1. + nu) / young
 }
 
 /// A `ChContactMaterial` of either method.
@@ -511,11 +502,22 @@ impl CompositeSmc {
         if !mat1.valid() || !mat2.valid() {
             return None;
         }
+        let c = Self::combine(strategy, mat1, mat2);
+        c.values().into_iter().all(nonnegative).then_some(c)
+    }
+
+    /// The constructor of ChContactMaterialCompositeSMC without the checks of [Self::new]: the rigid SMC step
+    /// reads only the members that its force law needs, as C++ does.
+    pub(crate) fn combine(
+        strategy: &dyn CompositionStrategy,
+        mat1: &ContactMaterialSmc,
+        mat2: &ContactMaterialSmc,
+    ) -> Self {
         let inv_e = mat1.normal_compliance() + mat2.normal_compliance();
         let inv_g = mat1.shear_compliance() + mat2.shear_compliance();
         let (f1, f2) = (&mat1.friction, &mat2.friction);
         let s = strategy;
-        let c = Self {
+        Self {
             e_eff: 1. / inv_e,
             g_eff: 1. / inv_g,
             mu_eff: s.combine_friction(f1.static_friction, f2.static_friction),
@@ -531,8 +533,7 @@ impl CompositeSmc {
             kt: s.combine_stiffness_coefficient(mat1.kt, mat2.kt),
             gn: s.combine_damping_coefficient(mat1.gn, mat2.gn),
             gt: s.combine_damping_coefficient(mat1.gt, mat2.gt),
-        };
-        c.values().into_iter().all(nonnegative).then_some(c)
+        }
     }
 
     /// The members in declaration order.

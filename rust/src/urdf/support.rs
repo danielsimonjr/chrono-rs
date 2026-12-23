@@ -57,7 +57,7 @@ pub(super) fn points(shape: &Shape, pose: Frame) -> Result<Vec<Vec3>> {
             // the exact minimum even between the usual 45-degree samples.
             // Flat rims start on local +X, also for a half-turn about X or Y.
             let down = pose.rotation.conjugate().rotate(-Vec3::Z);
-            let slope = down.x.hypot(down.y);
+            let slope = crate::math::hypot(down.x, down.y);
             let u = if slope <= 8. * f64::EPSILON {
                 Vec3::X
             } else {

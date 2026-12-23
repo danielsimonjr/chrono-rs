@@ -34,7 +34,7 @@ pub(super) fn slider_size(
             hi[i] = hi[i].max(point[i]);
         }
     }
-    (hi[0] - lo[0]).hypot(hi[1] - lo[1])
+    crate::math::hypot(hi[0] - lo[0], hi[1] - lo[1])
 }
 
 impl SystemAssemblyModel<4, 2> for SliderPendulum {

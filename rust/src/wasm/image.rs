@@ -11,8 +11,8 @@ use crate::{
 use std::cell::RefCell;
 
 thread_local! {
-    static BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static FLOATS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+    pub(super) static BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    pub(super) static FLOATS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 
 fn reserve<T: Copy + Default>(data: &mut Vec<T>, length: usize) -> *mut T {
@@ -44,7 +44,7 @@ pub extern "C" fn image_output(floats: bool) -> *const u8 {
 
 // Commands return a count of output samples, or zero on invalid input.
 // Store the new image only after the input borrow has ended.
-fn replace<T>(
+pub(super) fn replace<T>(
     cell: &'static std::thread::LocalKey<RefCell<Vec<T>>>,
     result: Option<Vec<T>>,
 ) -> usize {
@@ -238,7 +238,8 @@ pub extern "C" fn image_sample(
 
 /// Apply one filter of the physics-based camera to RGBA floats, with the
 /// distance in the fourth channel: 0 defocus, 1 vignette, 2 exposure, 3 noise,
-/// 4 gamma, 5 sigmoid and 6 linear response. The ten parameters have the order
+/// 4 gamma, 5 sigmoid and 6 linear response, 7 noise with
+/// [Electrons::compiled_quirks]. The ten parameters have the order
 /// of the kernels in `phys_cam_ops.cu`; a nonzero seventh one of the defocus
 /// selects [Defocus::compiled_quirks].
 #[no_mangle]
@@ -291,11 +292,12 @@ pub extern "C" fn image_physical(
                 gain: h,
             }
             .apply(v),
-            3 => Electrons {
+            3 | 7 => Electrons {
                 time: a,
                 dark_currents: [b, c, d],
                 gains: [e, f, g],
                 read_noise: [h, i, j],
+                compiled_quirks: kind == 7,
             }
             .apply(v, seed),
             4 => response(Curve::Gamma(h)).apply(v),

@@ -16,8 +16,12 @@ use crate::math::Vec3;
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use std::collections::BTreeMap;
 
+mod mbs;
 mod partner;
+mod tdpf;
+pub use mbs::{Mbs, StepCallback};
 pub use partner::{Probe, ProbeOptions, Script, ScriptedPartner, Trace};
+pub use tdpf::Tdpf;
 
 /// Longest mesh, data or participant name in bytes.
 pub const MAX_NAME: usize = 256;
@@ -58,6 +62,11 @@ pub enum Error {
     InvalidInput,
     /// The call needs an initialized adapter, or must precede initialization.
     State,
+    /// A mesh type, data type or data dimension the solver cannot exchange.
+    Interface,
+    /// The solver failed inside a coupling pass (a failed step or a
+    /// checkpoint of another time); the adapter accepts no further pass.
+    Solver,
 }
 
 /// CouplingMeshType: vertex semantics of a coupling mesh.
@@ -307,16 +316,17 @@ pub trait Solver<P: Participant> {
     fn on_read_data(&mut self, adapter: &Adapter<P>);
     /// OnWriteData: fill the write blocks with [Adapter::set_data_block].
     fn on_write_data(&mut self, adapter: &mut Adapter<P>) -> Result<(), Error>;
-    /// OnReadCheckpoint: restore the state saved at `time`.
-    fn on_read_checkpoint(&mut self, time: f64);
-    /// OnWriteCheckpoint.
-    fn on_write_checkpoint(&mut self, time: f64);
+    /// OnReadCheckpoint: restore the state saved at `time`. An error ends
+    /// the run, as an exception thrown here ends the C++ RunSimulation.
+    fn on_read_checkpoint(&mut self, time: f64) -> Result<(), Error>;
+    /// OnWriteCheckpoint. An error ends the run.
+    fn on_write_checkpoint(&mut self, time: f64) -> Result<(), Error>;
     /// GetSolverTimeStep; the adapter takes the smaller of this and `max`.
     fn time_step(&self, max: f64) -> f64 {
         max
     }
-    /// AdvanceParticipant from `time` by `dt`.
-    fn advance(&mut self, time: f64, dt: f64);
+    /// AdvanceParticipant from `time` by `dt`. An error ends the run.
+    fn advance(&mut self, time: f64, dt: f64) -> Result<(), Error>;
     /// FinalizeParticipant.
     fn finalize(&mut self) {}
     /// Whether [Solver::gravity] and [Solver::set_gravity] are implemented.
@@ -394,6 +404,8 @@ pub struct Adapter<P> {
     participant: Option<P>,
     initialized: bool,
     finalized: bool,
+    /// A pass failed inside the solver.
+    failed: bool,
     time: f64,
     checkpoint_time: f64,
     compiled_quirks: bool,
@@ -430,6 +442,7 @@ impl<P: Participant> Adapter<P> {
             participant: None,
             initialized: false,
             finalized: false,
+            failed: false,
             time: 0.,
             checkpoint_time: 0.,
             compiled_quirks: false,
@@ -561,6 +574,7 @@ impl<P: Participant> Adapter<P> {
             participant: None,
             initialized: false,
             finalized: false,
+            failed: false,
             time: 0.,
             checkpoint_time: 0.,
             compiled_quirks: false,
@@ -1009,35 +1023,47 @@ impl<P: Participant> Adapter<P> {
         );
     }
 
-    /// WriteCheckpoint at `time` if the coupling asks for one.
-    pub fn write_checkpoint<S: Solver<P>>(&mut self, solver: &mut S, time: f64) -> bool {
+    /// WriteCheckpoint at `time` if the coupling asks for one. Ok(true) when
+    /// the solver saved a checkpoint.
+    pub fn write_checkpoint<S: Solver<P>>(
+        &mut self,
+        solver: &mut S,
+        time: f64,
+    ) -> Result<bool, Error> {
         let Some(library) = self.participant.as_mut() else {
-            return false;
+            return Ok(false);
         };
         if !library.requires_writing_checkpoint() {
-            return false;
+            return Ok(false);
         }
-        solver.on_write_checkpoint(time);
-        true
+        solver.on_write_checkpoint(time)?;
+        Ok(true)
     }
 
-    /// ReadCheckpoint at `time` if the coupling asks for one.
-    pub fn read_checkpoint<S: Solver<P>>(&mut self, solver: &mut S, time: f64) -> bool {
+    /// ReadCheckpoint at `time` if the coupling asks for one. Ok(true) when
+    /// the solver restored a checkpoint.
+    pub fn read_checkpoint<S: Solver<P>>(
+        &mut self,
+        solver: &mut S,
+        time: f64,
+    ) -> Result<bool, Error> {
         let Some(library) = self.participant.as_mut() else {
-            return false;
+            return Ok(false);
         };
         if !library.requires_reading_checkpoint() {
-            return false;
+            return Ok(false);
         }
-        solver.on_read_checkpoint(time);
-        true
+        solver.on_read_checkpoint(time)?;
+        Ok(true)
     }
 
     /// One pass of the RunSimulation loop. Returns false once the coupling
     /// has ended. A solver step that is not a finite positive number is
     /// rejected before anything is exchanged (a zero step loops forever in C++).
+    /// A failure of the solver inside the pass returns [Error::Solver] and
+    /// ends the run: later passes return [Error::State].
     pub fn step<S: Solver<P>>(&mut self, solver: &mut S) -> Result<bool, Error> {
-        if !self.initialized || self.finalized {
+        if !self.initialized || self.finalized || self.failed {
             return Err(Error::State);
         }
         if !self.is_coupling_ongoing() {
@@ -1048,8 +1074,13 @@ impl<P: Participant> Adapter<P> {
         if dt.is_nan() || dt <= 0. || !dt.is_finite() || !(self.time + dt).is_finite() {
             return Err(Error::InvalidInput);
         }
-        if self.write_checkpoint(solver, self.time) {
-            self.checkpoint_time = self.time;
+        match self.write_checkpoint(solver, self.time) {
+            Ok(true) => self.checkpoint_time = self.time,
+            Ok(false) => {}
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
         }
         if !self.am_read.is_empty() {
             self.read_added_mass(solver);
@@ -1059,7 +1090,10 @@ impl<P: Participant> Adapter<P> {
             let g = *self.gravity.get_or_insert_with(|| solver.gravity());
             solver.set_gravity(g - frame.direction * frame.magnitude.value(self.time));
         }
-        solver.advance(self.time, dt);
+        if let Err(error) = solver.advance(self.time, dt) {
+            self.failed = true;
+            return Err(error);
+        }
         if !self.am_write.is_empty() {
             self.write_added_mass(solver);
         }
@@ -1070,10 +1104,13 @@ impl<P: Participant> Adapter<P> {
         } else {
             self.checkpoint_time
         };
-        if self.read_checkpoint(solver, restore) {
-            self.time = restore;
-        } else {
-            self.time += dt;
+        match self.read_checkpoint(solver, restore) {
+            Ok(true) => self.time = restore,
+            Ok(false) => self.time += dt,
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
         }
         Ok(true)
     }

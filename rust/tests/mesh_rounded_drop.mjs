@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const world = await createSystem(module);
@@ -50,7 +57,7 @@ function setup(pair, friction, variant, mode) {
     const ids = [];
     for (const layer of orders[variant % orders.length]) {
         const shape = layers[layer];
-        const id = world.addBody(shape);
+        const id = addSharp(world, shape);
         ids[layer] = id;
         if (variant >= orders.length) world.setCollisionEnvelope(id, layer === 0 ? 1 / 512 : 1 / 256);
         if (filtered && layer) world.setCollisionFilter(id, 1, 0x7ffd);

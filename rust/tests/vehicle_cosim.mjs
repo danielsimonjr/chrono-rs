@@ -70,6 +70,19 @@ async function drive(cosim, runner, net) {
     return sent;
 }
 
+// Wait until each other rank has ended its exchanges, or has passed `rounds` of them, instead of for a fixed time: then
+// no frame of this rank is still on its way when its ports or rings go away. -1 marks a rank that has ended.
+async function settle(progress, index, rounds = Infinity) {
+    Atomics.store(progress, index, -1);
+    const passed = i => i === index || Atomics.load(progress, i) === -1 || Atomics.load(progress, i) >= rounds;
+    // A hang guard, not a time assertion: a rank that never ends fails the run instead of stopping it.
+    const guard = Date.now() + 60000;
+    while (!progress.every((_, i) => passed(i))) {
+        if (Date.now() > guard) throw new Error(`ranks still running: ${Array.from(progress)}`);
+        await new Promise(resolve => setTimeout(resolve, 1));
+    }
+}
+
 if (!isMainThread) {
     const data = workerData;
     const net = await createNetNode(data.wasm, { rank: data.rank, founders: data.ranks, keepaliveMs: 200, timeoutMs: 20000 });
@@ -77,7 +90,7 @@ if (!isMainThread) {
     const runner = new NetRunner(net, link);
     const cosim = await createCosimReplay(data.wasm, data.trace, data.rank, data.bypass ? { bypassTire: [37.6, 0.4699, 0.254] } : { tireJSON: data.tireJSON, tireOBJ: data.tireOBJ });
     const sent = await drive(cosim, runner, net);
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await settle(data.progress, data.ranks.indexOf(data.rank));
     runner.shutdown();
     net.close();
     parentPort.postMessage({ rank: data.rank, check: cosim.check(), sent, slip: cosim.filteredSlip(), dbp: cosim.filteredDbp() });
@@ -87,6 +100,7 @@ if (!isMainThread) {
     const tireOBJ = readFileSync(new URL("../../data/vehicle/cosim/tire/tire_coarse.obj", here), "utf8");
     const run = (trace, transport, bypass, ranks) => {
         const group = transport === "sab" ? createSabGroup(ranks) : null;
+        const progress = new Int32Array(new SharedArrayBuffer(4 * ranks.length));
         const ports = Object.fromEntries(ranks.map(r => [r, {}]));
         const transfer = Object.fromEntries(ranks.map(r => [r, []]));
         if (transport === "port") {
@@ -104,7 +118,7 @@ if (!isMainThread) {
         }
         return Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
-                workerData: { wasm, rank, ranks, transport, group, ports: ports[rank], trace, tireJSON, tireOBJ, bypass },
+                workerData: { wasm, rank, ranks, transport, group, ports: ports[rank], trace, tireJSON, tireOBJ, bypass, progress },
                 transferList: transfer[rank],
             });
             worker.once("message", resolve);

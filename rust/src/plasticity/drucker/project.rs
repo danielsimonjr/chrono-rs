@@ -20,7 +20,10 @@ pub(super) fn project(m: &DruckerPrager, trial: [f64; 6]) -> Result<Return, Erro
     // J2 = s:s / 2, with two copies of every off-diagonal component.
     let mut radius = 0_f64;
     for i in 0..3 {
-        radius = radius.hypot(dev[i] * FRAC_1_SQRT_2).hypot(dev[i + 3]);
+        radius = crate::math::hypot(
+            crate::math::hypot(radius, dev[i] * FRAC_1_SQRT_2),
+            dev[i + 3],
+        );
     }
     let capacity = m.intercept - 3. * m.alpha * mean;
     let excess = radius - capacity;

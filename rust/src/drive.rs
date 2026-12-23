@@ -136,6 +136,11 @@ fn components(base: usize, v: Vec3) -> [(usize, f64); 3] {
 }
 
 impl Drive {
+    /// The bodies A and B of the motor (ChLink::GetBody1 and GetBody2), as given to the constructor.
+    pub fn bodies(&self) -> [usize; 2] {
+        [self.a, self.b]
+    }
+
     /// Drive B relative to A in rad/s. The optional torque limit is in N·m.
     pub fn rotation(
         a: usize,
@@ -447,7 +452,7 @@ impl Drive {
                 // principal twist about the pivot in chassis coordinates.
                 let delta = first.rotation.conjugate() * second.rotation * neutral.conjugate();
                 let z = self.axis_a.dot(delta.vector());
-                if delta.w.hypot(z) < 1e-12 {
+                if crate::math::hypot(delta.w, z) < 1e-12 {
                     return None;
                 }
                 let angle = if delta.w < 0. || (delta.w == 0. && z < 0.) {

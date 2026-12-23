@@ -194,11 +194,16 @@ fn answer(extra: Vec<(&'static str, Value)>, publications: Vec<Publication>) -> 
 /// Extra JSON fields of the answer, and the publications.
 type Outcome = (Vec<(&'static str, Value)>, Vec<Publication>);
 
-fn run(handler: &mut Handler, call: &Value, payload: &[u8]) -> Result<Outcome, HandlerError> {
+fn run(
+    handler: &mut Handler,
+    time: f64,
+    dt: f64,
+    call: &Value,
+    payload: &[u8],
+    matched: usize,
+) -> Result<Outcome, HandlerError> {
     let bad = HandlerError::InvalidSample;
-    let time = num(call, "time").ok_or(bad.clone())?;
-    let dt = num(call, "dt").unwrap_or(0.);
-    let subscribers = num(call, "subscribers").unwrap_or(1.) as usize;
+    let subscribers = num(call, "subscribers").map_or(matched, |n| n as usize);
     let none = Vec::new();
     Ok(match handler {
         Handler::Clock(h) => (none, h.advance(time, dt)?.into_iter().collect()),
@@ -336,9 +341,13 @@ pub extern "C" fn ros_handler_advance(id: u32) -> usize {
     let Some((call, payload)) = split(&input) else {
         return 0;
     };
+    let Some(time) = num(&call, "time") else {
+        return 0;
+    };
+    let dt = num(&call, "dt").unwrap_or(0.);
     let result = HANDLERS.with_borrow_mut(|handlers| {
         let handler = handlers.get_mut(id.checked_sub(1)? as usize)?.as_mut()?;
-        Some(run(handler, &call, payload))
+        Some(run(handler, time, dt, &call, payload, 1))
     });
     match result {
         Some(Ok((extra, publications))) => answer(extra, publications),
@@ -359,4 +368,231 @@ pub extern "C" fn ros_handler_receive(id: u32) -> bool {
             }
         })
         .is_some()
+}
+
+impl RosHandler for Handler {
+    fn update_rate(&self) -> f64 {
+        self.inner().update_rate()
+    }
+    fn tick_count(&self) -> u64 {
+        self.inner().tick_count()
+    }
+    fn subscription(&self) -> Option<&str> {
+        self.inner().subscription()
+    }
+    fn receive(&mut self, bytes: &[u8]) -> Result<(), HandlerError> {
+        match self {
+            Handler::Driver(h) => h.receive(bytes),
+            Handler::Viper(h) => h.receive(bytes),
+            _ => Err(HandlerError::Config),
+        }
+    }
+}
+
+impl Handler {
+    fn inner(&self) -> &dyn RosHandler {
+        match self {
+            Handler::Clock(h) => h,
+            Handler::Body(h) => h,
+            Handler::Tf(h) => h,
+            Handler::Sensor(h) => h,
+            Handler::Gps(h) => h,
+            Handler::Camera(h) => h,
+            Handler::Lidar(h) => h,
+            Handler::Model(h) => h,
+            Handler::Driver(h) => h,
+            Handler::Viper(h) => h,
+        }
+    }
+}
+
+/// A ChROSManager of the handlers moved into it, on a node of wasm/net.rs.
+struct Manager {
+    node: u32,
+    manager: RosManager<Handler>,
+}
+
+const MAX_MANAGERS: usize = 64;
+
+thread_local! {
+    static MANAGERS: RefCell<Vec<Option<Manager>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn with_manager<T>(id: u32, f: impl FnOnce(&mut Manager) -> Option<T>) -> Option<T> {
+    MANAGERS.with_borrow_mut(|m| f(m.get_mut(id.checked_sub(1)? as usize)?.as_mut()?))
+}
+
+/// Open a manager for the node NODE (an id of net_open). INPUT holds the
+/// node name, empty for "chrono_ros_node". Returns the manager id, or 0.
+#[no_mangle]
+pub extern "C" fn ros_manager_open(node: u32) -> u32 {
+    let name = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        Some(if text.is_empty() {
+            RosManager::<Handler>::DEFAULT_NAME.to_owned()
+        } else {
+            text.to_owned()
+        })
+    });
+    let Some(manager) = name.and_then(|n| RosManager::new(&n).ok()) else {
+        return 0;
+    };
+    if super::net::with(node, |_| ()).is_none() {
+        return 0;
+    }
+    MANAGERS.with_borrow_mut(|managers| {
+        let slot = match managers.iter().position(Option::is_none) {
+            Some(i) => i,
+            None if managers.len() < MAX_MANAGERS => {
+                managers.push(None);
+                managers.len() - 1
+            }
+            None => return 0,
+        };
+        managers[slot] = Some(Manager { node, manager });
+        slot as u32 + 1
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ros_manager_close(id: u32) {
+    MANAGERS.with_borrow_mut(|managers| {
+        if let Some(slot) = id.checked_sub(1).and_then(|i| managers.get_mut(i as usize)) {
+            *slot = None;
+        }
+    });
+}
+
+/// ChROSManager::RegisterHandler: move the handler HANDLER (an id of
+/// ros_handler_open) into the manager. Returns its index, or -1 with the
+/// handler left open.
+#[no_mangle]
+pub extern "C" fn ros_manager_register(id: u32, handler: u32) -> i32 {
+    let Some(slot) = handler.checked_sub(1) else {
+        return -1;
+    };
+    let Some(taken) = HANDLERS.with_borrow_mut(|h| h.get_mut(slot as usize)?.take()) else {
+        return -1;
+    };
+    let mut back = Some(taken);
+    let index = with_manager(id, |m| {
+        let node = m.node;
+        let manager = &mut m.manager;
+        super::net::with(node, |n| manager.register(n, back.take()?).ok())?
+    });
+    if let Some(h) = back {
+        HANDLERS.with_borrow_mut(|handlers| handlers[slot as usize] = Some(h));
+    }
+    index.map_or(-1, |i| i as i32)
+}
+
+/// ChROSManager::Initialize. Returns 1, or 0 when the node refuses a subscription.
+#[no_mangle]
+pub extern "C" fn ros_manager_initialize(id: u32) -> u32 {
+    with_manager(id, |m| {
+        let manager = &mut m.manager;
+        super::net::with(m.node, |n| manager.initialize(n).ok())?
+    })
+    .map_or(0, |()| 1)
+}
+
+/// ChROSManager::IsInitialized.
+#[no_mangle]
+pub extern "C" fn ros_manager_initialized(id: u32) -> u32 {
+    with_manager(id, |m| Some(u32::from(m.manager.is_initialized()))).unwrap_or(0)
+}
+
+/// ChROSManager::Update with INPUT `[json length][json][payloads]`; the JSON
+/// is `{time, dt, inputs}` with one advance input of createRosHandler for
+/// each handler (an omitted tail is `{}`), and `payload` the byte length of
+/// its part of the payloads. Camera and lidar handlers take the subscriber
+/// count of their topic from the node unless the input gives `subscribers`. The answer in INPUT is the JSON `{alive, ticks,
+/// rates, outputs}` with the tick counts, update rates and the driver inputs
+/// or Viper actions of each handler. Returns its length, or 0 when the
+/// update is refused (before initialize, a bad input or a handler error).
+#[no_mangle]
+pub extern "C" fn ros_manager_update(id: u32) -> usize {
+    let input = INPUT.with_borrow(|b| b.clone());
+    let Some((call, mut payload)) = split(&input) else {
+        return 0;
+    };
+    let (Some(time), Some(inputs)) = (
+        num(&call, "time"),
+        call.get("inputs").and_then(Value::as_array),
+    ) else {
+        return 0;
+    };
+    let dt = num(&call, "dt").unwrap_or(0.);
+    let empty = Value::object(vec![]);
+    let answer = with_manager(id, |m| {
+        let manager = &mut m.manager;
+        if inputs.len() > manager.handlers().len() {
+            return None;
+        }
+        let mut parts = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let n = num(input, "payload").unwrap_or(0.);
+            if !(0. ..=payload.len() as f64).contains(&n) || n.fract() != 0. {
+                return None;
+            }
+            let (part, rest) = payload.split_at(n as usize);
+            parts.push(part);
+            payload = rest;
+        }
+        let mut outputs = vec![Value::Null; manager.handlers().len()];
+        let alive = super::net::with(m.node, |node| {
+            manager.update(node, |i, h, node| {
+                let input = inputs.get(i).unwrap_or(&empty);
+                let part = parts.get(i).copied().unwrap_or_default();
+                // ChROSPublisher::GetSubscriptionCount of the node.
+                let matched = match h {
+                    Handler::Camera(c) => node.subscriber_count(c.topic()),
+                    Handler::Lidar(l) => node.subscriber_count(l.topic()),
+                    _ => 1,
+                };
+                let (extra, publications) = run(h, time, dt, input, part, matched)?;
+                if let Some((_, value)) = extra.into_iter().next() {
+                    outputs[i] = value;
+                }
+                Ok(publications)
+            })
+        })?
+        .ok()?;
+        let handlers = manager.handlers();
+        Some(Value::object(vec![
+            ("alive", Value::Bool(alive)),
+            (
+                "ticks",
+                Value::Array(
+                    handlers
+                        .iter()
+                        .map(|h| Value::Int(h.tick_count() as i64))
+                        .collect(),
+                ),
+            ),
+            (
+                "rates",
+                Value::Array(
+                    handlers
+                        .iter()
+                        .map(|h| Value::Float(h.update_rate()))
+                        .collect(),
+                ),
+            ),
+            ("outputs", Value::Array(outputs)),
+        ]))
+    });
+    match answer {
+        Some(json) => answer_json(json),
+        None => 0,
+    }
+}
+
+fn answer_json(json: Value) -> usize {
+    let text = json.to_text().into_bytes();
+    let mut out = (text.len() as u32).to_le_bytes().to_vec();
+    out.extend(text);
+    let len = out.len();
+    INPUT.with(|slot| slot.replace(out));
+    len
 }

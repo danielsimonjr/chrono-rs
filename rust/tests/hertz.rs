@@ -6,6 +6,8 @@ use chrono_rs::{
 
 fn impact(restitution: f64, dt: f64) -> f64 {
     let mut world = System::new(Vec3::ZERO);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_hertz(true));
     for sign in [1., -1.] {
         let mut ball = Body::new(1., Vec3::Y * (sign * 0.625)).unwrap();
@@ -46,6 +48,7 @@ fn normal_restitution() {
 #[test]
 fn contact_modes_are_mutually_exclusive() {
     let mut world = System::default();
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(!world.hertz());
     assert!(world.set_nsc(Some(Nsc::default())));
     assert!(!world.set_hertz(true));

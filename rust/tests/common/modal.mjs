@@ -27,7 +27,8 @@ export function reader(line) {
     return {
         next,
         sparse: () => Array.from({ length: next() }, () => [next(), next(), next()]),
-        requests: () => Array.from({ length: next() }, () => [next(), next()]),
+        // The fixtures hold the angular frequencies (rad/s) that the C++ eigensolvers take; the module takes Hz.
+        requests: () => Array.from({ length: next() }, () => [next(), next() / (2 * Math.PI)]),
         complex: count => Array.from({ length: count }, () => [next(), next()]),
         vectors: count => Array.from({ length: count }, () => Array.from({ length: next() }, () => [next(), next()])),
     };

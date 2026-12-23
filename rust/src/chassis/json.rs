@@ -323,6 +323,8 @@ mod tests {
             Quat::from_axis_angle(Vec3::new(2., -1., 3.), 0.7),
         );
         let mut world = System::default();
+        // The analytic contact of the probe sphere with the chassis mesh.
+        world.mesh_contact_mode = crate::physics::MeshContactMode::Auto;
         let chassis = spec.install(&mut world, pose, 0., false).unwrap();
         assert_ne!(chassis.reference.rotation, Quat::IDENTITY);
         let body = world.body(chassis.body).unwrap();

@@ -3,19 +3,19 @@ ChBody()	54	rust/src/physics.rs Body::new	createSystem world.addBody	rust/tests/
 ChBody(const ChBody& other)	55	rust/src/physics.rs Body::clone	missing	missing — The copy starts without force accumulators, as the copy constructor of ChBodyFrame. No test compares a copied body.
 ~ChBody()	57	missing	missing	missing — Value lifetime. Not needed in Rust.
 Clone() const	60	rust/src/physics.rs Body::clone	missing	missing — Copy by value. No test compares a copied body.
-SetFixed(bool state)	66	rust/src/physics.rs Body::fixed	createSystem world.setFixed	rust/tests/distance_constraints.rs + rust/tests/distance_constraints.mjs — A fixed body keeps its pose and leaves the state vectors.
+SetFixed(bool state)	66	rust/src/physics.rs Body::fixed	world.setFixed	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Pose and stored velocities kept while fixed; TSDA damping and SMC contacts read the stored velocity (conveyor), the NSC solver does not; released body continues with it.
 IsFixed() const	69	rust/src/physics.rs Body::fixed	createSystem world.setFixed	rust/tests/distance_constraints.rs + rust/tests/distance_constraints.mjs — Read the public field. JS has no getter.
 EnableCollision(bool state)	72	missing — a body collides when it has a shape; rust/src/physics.rs Body::mask and family filter pairs	missing	missing — No switch that keeps the shape but disables its contacts.
 IsCollisionEnabled() const	75	missing	missing	missing — No collision switch.
 SetLimitSpeed(bool state)	78	rust/src/physics.rs Body::limit_speed	createSystem world.setSpeedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default false as in C++.
 SetUseGyroTorque(bool state)	85	rust/src/physics.rs Body::use_gyro_torque	createSystem world.setUseGyroTorque	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default true as in C++.
 IsUsingGyroTorque() const	88	rust/src/physics.rs Body::use_gyro_torque	createSystem world.usesGyroTorque	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default true.
-SetSleepingAllowed(bool state)	93	missing	missing	missing — No sleeping in the rigid step.
+SetSleepingAllowed(bool state)	93	rust/src/physics/sleep.rs Sleep::allowed	world.setSleepLimits	rust/tests/core_inactive_body.rs (not named) + rust/tests/core_inactive_body.mjs (not named) — Default true; the evidence uses the default. Thresholds are rejected when negative or not finite as floats.
 IsSleepingAllowed() const	96	missing	missing	missing — No sleeping in the rigid step.
-SetSleeping(bool state)	100	missing	missing	missing — No sleeping in the rigid step.
+SetSleeping(bool state)	100	rust/src/physics/sleep.rs Sleep::asleep	world.setAsleep, world.asleep	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Put to sleep by hand before step 10 and woken before step 20; an asleep body is woken through a TSDA by a moving body.
 IsSleeping() const	103	missing	missing	missing — No sleeping in the rigid step.
-TrySleeping()	107	missing	missing	missing — No sleeping in the rigid step.
-IsActive() const	111	rust/src/physics.rs Body::fixed	missing	missing — Active means not fixed: there is no sleeping state. No getter and no test of the predicate.
+TrySleeping()	107	rust/src/physics/sleep.rs Body::try_sleeping	world.step	rust/tests/core_inactive_body.rs (not named) + rust/tests/core_inactive_body.mjs (not named) — Largest velocity component and twice the largest quaternion-rate component against the float thresholds; sleep clock kept as a float. The body falls asleep at step 601 for a 0.6 s sleep time.
+IsActive() const	111	rust/src/physics/sleep.rs Body::is_active	world.asleep	rust/tests/core_inactive_body.rs (not named) + rust/tests/core_inactive_body.mjs (not named) — Neither fixed nor asleep; inactive bodies are left out of the dynamics and keep their state.
 GetIndex()	114	rust/src/physics.rs System::add_body	createSystem world.addBody	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — The returned index addresses the body in System::bodies.
 GetNumCoordsPosLevel()	117	rust/src/physics/state.rs System::state_gather	createSystem world.stateGather	rust/tests/system_state.rs + rust/tests/system_state.mjs — Seven coordinates per active body: COM position and quaternion.
 GetNumCoordsVelLevel()	120	rust/src/physics/state.rs System::state_gather	createSystem world.stateGather	rust/tests/system_state.rs + rust/tests/system_state.mjs — Six coordinates per active body: world velocity and local angular velocity.
@@ -53,11 +53,11 @@ GetMaxLinVel() const	260	rust/src/physics.rs Body::max_linear_speed	createSystem
 SetMaxAngVel(float m_max_wvel)	264	rust/src/physics.rs Body::max_angular_speed	createSystem world.setSpeedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — f32 in rad/s, default 2π as in C++.
 GetMaxAngVel() const	265	rust/src/physics.rs Body::max_angular_speed	createSystem world.speedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — f32 in rad/s.
 ClampSpeed()	271	rust/src/physics.rs Body::clamp_speed	createSystem world.clampSpeed	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Clamps only with limit_speed set.
-SetSleepTime(float m_t)	275	missing	missing	missing — No sleeping in the rigid step.
+SetSleepTime(float m_t)	275	rust/src/physics/sleep.rs Sleep::time	world.setSleepLimits	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Default 0.6 s used; rejection of a negative time.
 GetSleepTime() const	276	missing	missing	missing — No sleeping in the rigid step.
-SetSleepMinLinVel(float m_t)	279	missing	missing	missing — No sleeping in the rigid step.
+SetSleepMinLinVel(float m_t)	279	rust/src/physics/sleep.rs Sleep::min_speed	world.setSleepLimits	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Default 0.1 m/s used; rejection of a value that overflows a float.
 GetSleepMinLinVel() const	280	missing	missing	missing — No sleeping in the rigid step.
-SetSleepMinAngVel(float m_t)	283	missing	missing	missing — No sleeping in the rigid step.
+SetSleepMinAngVel(float m_t)	283	rust/src/physics/sleep.rs Sleep::min_angular_speed	world.setSleepLimits	rust/tests/core_inactive_body.rs (not named) + rust/tests/core_inactive_body.mjs (not named) — Default 0.04 used; rejection of NaN.
 GetSleepMinAngVel() const	284	missing	missing	missing — No sleeping in the rigid step.
 ComputeQInertia(ChMatrix44<>& mQInertia)	287	missing	missing	missing — No quaternion-space inertia.
 ComputeGyro()	293	rust/src/chrono_archive/body.rs gyro	loadSystemArchive, step, checkpointJson	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Recompute from nonzero initial angular velocity before motion even when the archive has a zero cached vector.

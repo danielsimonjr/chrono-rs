@@ -834,7 +834,7 @@ mod tests {
         // No initial acceleration or density rate. At the half step the
         // separation in Y is dt times the first transport speed.
         let w = |d: f64| (2. - d).powi(3) / (4. * std::f64::consts::PI);
-        let distance = 1_f64.hypot(dt * (1. - w(1.)));
+        let distance = crate::math::hypot(1_f64, dt * (1. - w(1.)));
         let y = dt * (1. - w(distance));
         assert!((f.particles()[0].position.y - y).abs() < 1e-12);
         assert!((f.particles()[1].position.y + y).abs() < 1e-12);

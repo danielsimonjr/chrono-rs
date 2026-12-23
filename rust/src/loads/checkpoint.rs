@@ -77,9 +77,17 @@ impl BodyLoad {
         w.usize(self.body)?;
         w.vec3(self.vector)?;
         w.bool(self.local)?;
-        w.bool(self.point.is_some())?;
-        if let Some(point) = self.point {
-            w.vec3(point)?;
+        // 0 no point, 1 a point, 2 the compiled frame of a torque pair (records with 2 are not read by older readers).
+        match (self.point, self.compiled_frame) {
+            (Some(point), _) => {
+                w.u8(1)?;
+                w.vec3(point)?;
+            }
+            (None, Some(frame)) => {
+                w.u8(2)?;
+                w.quat(frame)?;
+            }
+            (None, None) => w.u8(0)?,
         }
         w.bool(self.point_local)?;
         w.bool(self.reaction.is_some())?;
@@ -90,14 +98,22 @@ impl BodyLoad {
     }
 
     pub(crate) fn read(r: &mut Reader<'_>, bodies: &[Body]) -> Option<Self> {
+        let (body, vector, local) = (r.usize()?, r.vec3()?, r.bool()?);
+        let (point, compiled_frame) = match r.u8()? {
+            0 => (None, None),
+            1 => (Some(r.vec3()?), None),
+            2 => (None, Some(r.quat()?)),
+            _ => return None,
+        };
         let load = Self {
-            body: r.usize()?,
-            vector: r.vec3()?,
-            local: r.bool()?,
-            point: if r.bool()? { Some(r.vec3()?) } else { None },
+            body,
+            vector,
+            local,
+            point,
             point_local: r.bool()?,
             reaction: if r.bool()? { Some(r.usize()?) } else { None },
             modulation: Modulation::read(r)?,
+            compiled_frame,
         };
         load.valid(bodies).then_some(load)
     }
@@ -141,8 +157,10 @@ impl Bushing {
         for value in self.preload {
             w.f64(value)?;
         }
-        // Bit 0: yield limits follow. Bit 1: the damping acts once.
-        w.u8(u8::from(self.yield_force.is_some()) | (u8::from(self.consistent_damping) << 1))?;
+        // Bit 0: yield limits follow. Bit 1: the damping acts once. Bit 2: compiled quirks.
+        w.u8(u8::from(self.yield_force.is_some())
+            | (u8::from(self.consistent_damping) << 1)
+            | (u8::from(self.compiled_quirks) << 2))?;
         if let Some(yield_force) = self.yield_force {
             w.vec3(yield_force)?;
         }
@@ -162,15 +180,17 @@ impl Bushing {
             yield_force: None,
             plastic: crate::math::Vec3::ZERO,
             consistent_damping: false,
+            compiled_quirks: false,
         };
         for value in &mut mount.preload {
             *value = r.f64()?;
         }
         let flags = r.u8()?;
-        if flags > 3 {
+        if flags > 7 {
             return None;
         }
         mount.consistent_damping = flags & 2 != 0;
+        mount.compiled_quirks = flags & 4 != 0;
         if flags & 1 != 0 {
             mount.yield_force = Some(r.vec3()?);
         }
@@ -202,14 +222,15 @@ mod tests {
         (0..3).for_each(|i| stiffness[i][i] = 5.);
         let mut mount =
             Bushing::new(0, 1, Frame::IDENTITY, stiffness, [[0.; 6]; 6], &bodies).unwrap();
-        for (limit, once) in [
-            (None, false),
-            (None, true),
-            (Some(2.), false),
-            (Some(2.), true),
+        for (limit, once, quirks) in [
+            (None, false, false),
+            (None, true, true),
+            (Some(2.), false, true),
+            (Some(2.), true, false),
         ] {
             mount.yield_force = limit.map(|f| Vec3::new(f, f, f));
             mount.consistent_damping = once;
+            mount.compiled_quirks = quirks;
             let mut writer = Writer::new(*b"TEST");
             mount.write(&mut writer).unwrap();
             let bytes = writer.finish();
@@ -228,6 +249,7 @@ mod tests {
             point_local: false,
             reaction: Some(1),
             modulation: Modulation::Constant(1.0),
+            compiled_frame: None,
         };
         let mut writer = Writer::new(*b"TEST");
         load.write(&mut writer).unwrap();

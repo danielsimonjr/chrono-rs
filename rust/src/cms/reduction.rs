@@ -68,8 +68,9 @@ pub struct FullModel {
     pub frame_rotation: Quat,
 }
 
-/// Settings of the reduced assembly.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Settings of the reduced assembly. The default is that of `ChCmsAssembly`: Craig-Bampton, no
+/// static correction, no internal update, and automatic gravity on (ChCmsAssembly.h:734).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CmsSettings {
     pub reduction: ReductionType,
     /// One static correction mode for loads on internal items (`SetUseStaticCorrection`). It is
@@ -80,6 +81,18 @@ pub struct CmsSettings {
     /// Gravity on all items in the reduced state (`SetModalAutomaticGravity`).
     pub automatic_gravity: bool,
     pub quirks: CmsQuirks,
+}
+
+impl Default for CmsSettings {
+    fn default() -> Self {
+        Self {
+            reduction: ReductionType::default(),
+            static_correction: false,
+            internal_nodes_update: false,
+            automatic_gravity: true,
+            quirks: CmsQuirks::default(),
+        }
+    }
 }
 
 /// Undamped modes of the reduction: eigenvalues `-w²` and the position parts of the eigenvectors.
@@ -1397,6 +1410,14 @@ impl Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_settings_are_those_of_ch_cms_assembly() {
+        let s = CmsSettings::default();
+        assert_eq!(s.reduction, ReductionType::CraigBampton);
+        assert!(!s.static_correction && !s.internal_nodes_update && !s.quirks.compiled_quirks);
+        assert!(s.automatic_gravity);
+    }
 
     // d log(exp(p) exp(d)) = J⁻¹(p) d, by central differences of step 1e-6 on both branches of the
     // coefficient. The truncation of the differences is about 1e-12 and their roundoff
