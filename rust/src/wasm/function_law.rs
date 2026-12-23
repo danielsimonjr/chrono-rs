@@ -12,7 +12,7 @@ use crate::{
     function_operator::Operator,
     functions::{self, Interpolator, Sample},
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Most laws in one instance.
 const MAX_LAWS: usize = 256;
@@ -20,6 +20,10 @@ const MAX_LAWS: usize = 256;
 const MAX_VALUES: usize = 1_000_000;
 /// Deepest chain of operands that a sample follows.
 const MAX_DEPTH: usize = 32;
+/// Most operand reads in one sample. An operator that reads the same law
+/// as both operands doubles the work at each level, so the depth limit
+/// alone allows 2^32 reads; past this budget a read gives NaN.
+const MAX_EVALUATIONS: usize = 1_000_000;
 
 #[derive(Clone)]
 enum Law {
@@ -73,6 +77,7 @@ impl Law {
 
 thread_local! {
     static LAWS: RefCell<Vec<Law>> = const { RefCell::new(Vec::new()) };
+    static EVALUATIONS: Cell<usize> = const { Cell::new(0) };
 }
 
 fn used(laws: &[Law]) -> usize {
@@ -401,7 +406,9 @@ pub extern "C" fn function_law_list(handle: u32) -> usize {
 
 fn value(laws: &[Law], index: Option<usize>, x: f64, depth: usize) -> f64 {
     let Some(i) = index else { return 0. };
-    if depth > MAX_DEPTH {
+    let reads = EVALUATIONS.get() + 1;
+    EVALUATIONS.set(reads);
+    if depth > MAX_DEPTH || reads > MAX_EVALUATIONS {
         return f64::NAN;
     }
     match &laws[i] {
@@ -445,9 +452,11 @@ fn sample_law(laws: &[Law], law: &Law, x: f64, depth: usize) -> Sample {
 }
 
 /// Value and three derivatives. Returns 4, or 0 for an unknown handle, a
-/// non-finite sample or an operand chain deeper than 32.
+/// non-finite sample, an operand chain deeper than 32 or more than
+/// 1,000,000 operand reads.
 #[no_mangle]
 pub extern "C" fn function_law_sample(handle: u32, x: f64) -> usize {
+    EVALUATIONS.set(0);
     let s = LAWS.with_borrow(|laws| {
         let law = laws.get((handle as usize).checked_sub(1)?)?;
         Some(sample_law(laws, law, x, 0))

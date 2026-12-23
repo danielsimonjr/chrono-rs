@@ -290,6 +290,29 @@ assert.equal(big.getOrder(), 999_000);
 assert.throws(() => poly.setCoefficients(new Float64Array(2_000).fill(1)), RangeError);
 assert.equal(poly.getOrder(), 3);
 assert.ok(laws.memoryBytes() < 96 * 1024 * 1024);
+// Operators that read the previous law twice double the work at each level.
+// Below the depth limit of 32 every read is finite, so 30 levels would take
+// 2^30 reads per value: a sample stops at its evaluation budget instead. A
+// cycle of two operators ends at the depth limit.
+{
+    let previous = laws.create("RAMP");
+    for (let i = 0; i < 30; i++) {
+        const o = laws.create("OPERATOR");
+        o.setFirstOperandFunction(previous);
+        o.setSecondOperandFunction(previous);
+        previous = o;
+    }
+    const a = laws.create("OPERATOR");
+    const b = laws.create("OPERATOR");
+    a.setFirstOperandFunction(b);
+    a.setSecondOperandFunction(b);
+    b.setFirstOperandFunction(a);
+    b.setSecondOperandFunction(a);
+    const start = Date.now();
+    assert.throws(() => previous.sample(0.5), RangeError);
+    assert.throws(() => a.sample(0.5), RangeError);
+    assert.ok(Date.now() - start < 5000, `${Date.now() - start} ms`);
+}
 let count = 0;
 try {
     for (;;) { laws.create("CONSTANT"); count++; }
