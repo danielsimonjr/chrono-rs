@@ -25,6 +25,36 @@ use crate::math::Vec3;
 
 /// Most face loads and volume sources of one model.
 pub const MAX_ELEMENT_LOADS: usize = 6 * MAX_ELEMENTS;
+/// Most temperature links of one model.
+pub const MAX_LINKS: usize = MAX_NODES;
+
+/// A bilateral constraint on the temperature field. A first-order field
+/// takes it at the velocity level: ChTimestepperEulerImplicit solves it with
+/// a Lagrange multiplier in each Newton iteration and tests dt |C| with
+/// the residual. The offset is the ChFunctionRamp offset + rate t (rate 0
+/// for the ChFunctionConst of SetOffset(double)), at the end of the step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TemperatureLink {
+    /// ChLinkField: T(node) = offset + rate t.
+    Node { node: usize, offset: f64, rate: f64 },
+    /// ChLinkFieldField: T(a) − T(b) = offset + rate t.
+    Pair {
+        a: usize,
+        b: usize,
+        offset: f64,
+        rate: f64,
+    },
+}
+
+impl TemperatureLink {
+    // Constrained nodes with their Jacobian entries, and the offset at t.
+    fn terms(&self, t: f64) -> ([(usize, f64); 2], usize, f64) {
+        match *self {
+            Self::Node { node, offset, rate } => ([(node, 1.), (node, 0.)], 1, offset + rate * t),
+            Self::Pair { a, b, offset, rate } => ([(a, 1.), (b, -1.)], 2, offset + rate * t),
+        }
+    }
+}
 
 /// A heat loader on a face or on the volume of an element of the model
 /// (a ChLoad in a ChLoadContainer). The loaders are not stiff: they enter
@@ -84,6 +114,9 @@ pub struct ThermalModel {
     loads: Vec<f64>,
     elements: Vec<Element>,
     element_loads: Vec<ElementLoad>,
+    links: Vec<TemperatureLink>,
+    // The Lagrange multipliers of the links, in W.
+    multipliers: Vec<f64>,
     time: f64,
 }
 
@@ -99,8 +132,63 @@ impl ThermalModel {
             loads: Vec::new(),
             elements: Vec::new(),
             element_loads: Vec::new(),
+            links: Vec::new(),
+            multipliers: Vec::new(),
             time: 0.,
         }
+    }
+
+    /// Adds a ChLinkField or ChLinkFieldField. The nodes must be free (a
+    /// fixed node has no state to constrain) and distinct. Returns its index.
+    pub fn add_link(&mut self, link: TemperatureLink) -> Result<usize, Error> {
+        let (terms, count, _) = link.terms(0.);
+        let free = |n: usize| self.fixed.get(n) == Some(&false);
+        let finite = match link {
+            TemperatureLink::Node { offset, rate, .. }
+            | TemperatureLink::Pair { offset, rate, .. } => offset.is_finite() && rate.is_finite(),
+        };
+        if !finite
+            || !terms[..count].iter().all(|&(n, _)| free(n))
+            || (count == 2 && terms[0].0 == terms[1].0)
+            || self.links.len() >= MAX_LINKS
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.links.push(link);
+        self.multipliers.push(0.);
+        Ok(self.links.len() - 1)
+    }
+
+    pub fn links(&self) -> &[TemperatureLink] {
+        &self.links
+    }
+
+    /// The multiplier `react` of a link after the last step: the heat in W
+    /// the link puts into its node (into node a of a pair, and out of node
+    /// b), since the residual takes Cqᵀ L. ChLinkFieldField's
+    /// GetReactionOnNode1 gives it with this sign; ChLinkField's
+    /// GetReactionOnNode (ChLinkFieldNode.h:79) returns −react, the heat
+    /// the node gives the link.
+    pub fn link_reaction(&self, link: usize) -> Option<f64> {
+        self.multipliers.get(link).copied()
+    }
+
+    /// GetConstraintViolation of a link at the current temperatures and
+    /// time: T − offset, or T(a) − T(b) − offset for a pair. The pair of the
+    /// class adds the offset instead (ChLinkFieldNode.cpp:277, against the
+    /// − offset its IntLoadConstraint_C solves), so a satisfied pair with
+    /// offset 4 reports 8; `compiled_quirks` repeats that.
+    pub fn link_violation(&self, link: usize, compiled_quirks: bool) -> Option<f64> {
+        let link = self.links.get(link)?;
+        let (terms, count, target) = link.terms(self.time);
+        let value: f64 = terms[..count]
+            .iter()
+            .map(|&(n, q)| q * self.temperatures[n])
+            .sum();
+        Some(match link {
+            TemperatureLink::Pair { .. } if compiled_quirks => value + target,
+            _ => value - target,
+        })
     }
 
     pub fn material(&self) -> &ThermalMaterial {
@@ -136,8 +224,16 @@ impl ThermalModel {
         Ok(self.reference.len() - 1)
     }
 
-    /// ChFieldDataState::SetFixed: a fixed node keeps its temperature.
+    /// ChFieldDataState::SetFixed: a fixed node keeps its temperature. A
+    /// node with a link cannot be fixed.
     pub fn set_fixed(&mut self, node: usize, fixed: bool) -> Result<(), Error> {
+        let linked = self.links.iter().any(|l| {
+            let (terms, count, _) = l.terms(0.);
+            terms[..count].iter().any(|&(n, _)| n == node)
+        });
+        if fixed && linked {
+            return Err(Error::InvalidInput);
+        }
         *self.fixed.get_mut(node).ok_or(Error::InvalidInput)? = fixed;
         Ok(())
     }
@@ -318,8 +414,25 @@ impl ThermalModel {
         r: f64,
         m: f64,
     ) -> Result<CsrMatrix, Error> {
-        let mut triplets =
-            Vec::with_capacity(self.elements.iter().map(|e| e.nodes.len().pow(2)).sum());
+        CsrMatrix::from_triplets(size, self.triplets(offsets, r, m, 0)?)
+            .map_err(|_| Error::SolveFailed)
+    }
+
+    // The entries of r R + m M, with room for `extra` more.
+    fn triplets(
+        &self,
+        offsets: &[Option<usize>],
+        r: f64,
+        m: f64,
+        extra: usize,
+    ) -> Result<Vec<(usize, usize, f64)>, Error> {
+        let mut triplets = Vec::with_capacity(
+            self.elements
+                .iter()
+                .map(|e| e.nodes.len().pow(2))
+                .sum::<usize>()
+                + extra,
+        );
         for e in &self.elements {
             let h = heat_krm(&e.shape, &self.material, &self.local(e), r, m, e.order)?;
             let width = e.nodes.len();
@@ -331,7 +444,7 @@ impl ThermalModel {
                 }
             }
         }
-        CsrMatrix::from_triplets(size, triplets).map_err(|_| Error::SolveFailed)
+        Ok(triplets)
     }
 
     /// One step of ChTimestepperEulerImplicit, as
@@ -403,11 +516,50 @@ impl Implicit for ThermalModel {
                 out[o] += f[n] * dt;
             }
         }
+        // dt Cqᵀ L, then dt C of each link (LoadConstraint_C with
+        // c_vel = 1, scaled by dt as the convergence test does).
+        let t = self.time + dt;
+        let mut violations = Vec::with_capacity(self.links.len());
+        for (link, &l) in self.links.iter().zip(&self.multipliers) {
+            let (terms, count, target) = link.terms(t);
+            let mut c = -target;
+            for &(n, q) in &terms[..count] {
+                let o = offsets[n].ok_or(Error::InvalidInput)?;
+                out[o] += dt * q * l;
+                c += q * self.temperatures[n];
+            }
+            violations.push(dt * c);
+        }
+        out.extend(violations);
         Ok(out)
     }
-    fn newton_solve(&self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error> {
+    fn newton_solve(&mut self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
-        solve(&self.assemble(&offsets, size, dt, 1.)?, rhs)
+        if self.links.is_empty() {
+            return solve(&self.assemble(&offsets, size, dt, 1.)?, rhs);
+        }
+        // [H Cqᵀ; Cq 0] [Ds; y] = [R; −C], then Dl = −y and L += Dl / dt.
+        let total = size + self.links.len();
+        let mut triplets = self.triplets(&offsets, dt, 1., 4 * self.links.len())?;
+        for (j, link) in self.links.iter().enumerate() {
+            let (terms, count, _) = link.terms(0.);
+            for &(n, q) in &terms[..count] {
+                let o = offsets[n].ok_or(Error::InvalidInput)?;
+                triplets.push((o, size + j, q));
+                triplets.push((size + j, o, q));
+            }
+        }
+        let kkt = CsrMatrix::from_triplets(total, triplets).map_err(|_| Error::SolveFailed)?;
+        let mut b = rhs[..size].to_vec();
+        b.extend(rhs[size..].iter().map(|c| -c / dt));
+        let x = solve(&kkt, &b)?;
+        for (l, y) in self.multipliers.iter_mut().zip(&x[size..]) {
+            *l -= y / dt;
+        }
+        Ok(x[..size].to_vec())
+    }
+    fn begin_step(&mut self) {
+        self.multipliers.fill(0.);
     }
     fn time(&self) -> f64 {
         self.time
@@ -583,7 +735,7 @@ impl Implicit for ThermoDeformationModel {
         r.extend(self.mechanics.newton_residual(dt, &w[n..])?);
         Ok(r)
     }
-    fn newton_solve(&self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error> {
+    fn newton_solve(&mut self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error> {
         let n = self.heat.offsets().1;
         // Block diagonal: no cross blocks couple the two solves.
         let mut d = if n == 0 {

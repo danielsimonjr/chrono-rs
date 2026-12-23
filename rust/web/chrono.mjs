@@ -13760,26 +13760,37 @@ export async function createFieldHeat(source) {
         // order, compiledQuirks}] with load as for faceLoad, or [{element, source,
         // order, compiledQuirks}] for a volumetric source in W/m^3. Returns every
         // state with time, iterations, converged, temperatures and heat residual.
-        model(material, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [], steps = 0,
+        // links: ChLinkField {node, offset, rate} holds T(node) = offset + rate t
+        // and ChLinkFieldField {a, b, offset, rate} keeps T(a) − T(b) = offset +
+        // rate t (rate 0 for SetOffset(double)); each state then adds links:
+        // [{reaction, violation, compiledViolation}], the reaction being the
+        // heat in W into the node (node a). compiledViolation repeats the + offset
+        // of ChLinkFieldField::GetConstraintViolation.
+        model(material, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [], links = [], steps = 0,
             dt = 0, maxIterations = 6, tolerance = 1e-10, acceptTerminated = true } = {}) {
             const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 6);
             const { density = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
-            const values = [...mesh, ...encodeElementLoads(elementLoads, elements.length), density, ...property(conductivity), ...property(specificHeat)];
+            check(Array.isArray(links) && links.length <= 2000);
+            const linkValues = links.flatMap(({ node, a, b, offset = 0, rate = 0 }) =>
+                node !== undefined ? [1, node, 0, offset, rate] : [2, a, b, offset, rate]);
+            const values = [...mesh, ...encodeElementLoads(elementLoads, elements.length), density, ...property(conductivity), ...property(specificHeat),
+                ...(links.length > 0 ? [links.length, ...linkValues] : [])];
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
-            check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 2 * n) <= 1 << 20, "too many states");
+            const width = 3 + 2 * n + 3 * links.length;
+            check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * width <= 1 << 20, "too many states");
             check(typeof acceptTerminated === "boolean");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
-            const d = geometryResult(wasm, wasm.field_thermal_model(steps, dt, maxIterations, tolerance, acceptTerminated));
-            const width = 3 + 2 * n;
-            return Array.from({ length: d.length / width }, (_, k) => ({ time: d[k * width], iterations: d[k * width + 1],
-                converged: d[k * width + 2] === 1, temperatures: Array.from(d.slice(k * width + 3, k * width + 3 + n)),
-                heat: Array.from(d.slice(k * width + 3 + n, k * width + 3 + 2 * n)) }));
+            const run = links.length > 0 ? wasm.field_thermal_links : wasm.field_thermal_model;
+            const d = geometryResult(wasm, run(steps, dt, maxIterations, tolerance, acceptTerminated));
+            return Array.from({ length: d.length / width }, (_, k) => {
+                const at = k * width, l = at + 3 + 2 * n;
+                const state = { time: d[at], iterations: d[at + 1], converged: d[at + 2] === 1,
+                    temperatures: Array.from(d.slice(at + 3, at + 3 + n)), heat: Array.from(d.slice(at + 3 + n, l)) };
+                if (links.length > 0)
+                    state.links = links.map((_, i) => ({ reaction: d[l + 3 * i], violation: d[l + 3 * i + 1], compiledViolation: d[l + 3 * i + 2] }));
+                return state;
+            });
         },
-        // ChFEModelThermoDeformation: the options of model() plus fixedPositions,
-        // loads [[node, [fx, fy, fz]]], gravity {acceleration, points}, density (0
-        // keeps those of the parts), expansion (1/K), rest (K) and the stress
-        // material of createFieldStressMaterial. Each state adds positions,
-        // velocities and residual per node.
         // ChBuilderVolumeBox ("hexahedra") or ChBuilderVolumeBoxTetra
         // ("tetrahedra"): layers [nx, ny, nz], size [wx, wy, wz] in m, placed by
         // position and rotation [w, x, y, z]. Returns {nodes, elements, faces}
@@ -13816,6 +13827,11 @@ export async function createFieldHeat(source) {
             const d = geometryResult(wasm, wasm.field_surface_faces(boundary, compiledQuirks));
             return Array.from({ length: d[0] }, (_, i) => [d[1 + 2 * i], d[2 + 2 * i]]);
         },
+        // ChFEModelThermoDeformation: the options of model() plus fixedPositions,
+        // loads [[node, [fx, fy, fz]]], gravity {acceleration, points}, density (0
+        // keeps those of the parts), expansion (1/K), rest (K) and the stress
+        // material of createFieldStressMaterial. Each state adds positions,
+        // velocities and residual per node.
         thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
             fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
             maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {

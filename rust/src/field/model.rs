@@ -758,12 +758,16 @@ pub(crate) trait Implicit: Clone {
     /// dt F + M w at the current state (LoadResidual_F and LoadResidual_Mv);
     /// keeps the trial point data.
     fn newton_residual(&mut self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error>;
-    /// (M + dt R + dt² K)⁻¹ rhs with the tangents at the current state.
-    fn newton_solve(&self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error>;
+    /// (M + dt R + dt² K)⁻¹ rhs with the tangents at the current state; a
+    /// model with constraints also updates its multipliers here.
+    fn newton_solve(&mut self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error>;
     fn time(&self) -> f64;
     fn set_time(&mut self, time: f64);
     /// StateOnEndStep: commits the trial point data of the last residual.
     fn end_step(&mut self) {}
+    /// The start of a step: the multipliers of the constraints restart
+    /// from zero, as in OnAdvance.
+    fn begin_step(&mut self) {}
 }
 
 /// ChTimestepperEulerImplicit::OnAdvance on any [Implicit] model; see
@@ -787,6 +791,7 @@ pub(crate) fn euler_implicit<T: Implicit>(
     let mut v = v0.clone();
     let mut x: Vec<f64> = x0.iter().zip(&v0).map(|(a, b)| a + b * dt).collect();
     let mut next = model.clone();
+    next.begin_step();
     let mut report = NewtonReport {
         iterations: 0,
         converged: false,
@@ -842,7 +847,7 @@ impl Implicit for DeformationModel {
         }
         Ok(rhs)
     }
-    fn newton_solve(&self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error> {
+    fn newton_solve(&mut self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
         let h = self.assemble(&offsets, size, dt * dt, dt, 1.)?;
         Self::solve(&h, rhs)

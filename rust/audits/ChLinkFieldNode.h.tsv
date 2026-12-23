@@ -1,74 +1,74 @@
 name	line	rust	js	evidence
 class ChIndexedNodes;  // forward ref	26	missing: forward declaration	missing	missing: forward declaration
 class ChFieldScalar;  // forward ref	30	missing: forward declaration	missing	missing: forward declaration
-class ChApi ChLinkField	41	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
-ChLinkField()	43	missing: no link object	missing	missing: no port
-ChLinkField(const ChLinkField& other)	44	missing: no link object to copy	missing	missing: no port
+class ChApi ChLinkField	41	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Holds node 0 on ChFunctionRamp(320, 0.5) and node 11 at 290 K through six steps; temperatures within 1e-11, reactions within 1e-12.
+ChLinkField()	43	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The link is a value in the model.
+ChLinkField(const ChLinkField& other)	44	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The link is a value in the model.
 ~ChLinkField()	45	missing: automatic cleanup	missing	missing: no state
-Clone()	48	missing: no link object to copy	missing	missing: no port
-GetNumAffectedCoords()	51	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-GetNumConstraintsBilateral()	54	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-GetConstraintViolation()	57	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-Initialize(std::shared_ptr<ChNodeFEAbase> node	61	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
-SetOffset(double offset)	68	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
-SetOffset(std::shared_ptr<ChFunction> offset_f)	73	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
-GetNode()	76	missing: no link object	missing	missing: no port
-GetReactionOnNode()	79	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
-Update(double time, UpdateFlags update_flags)	82	missing: no link object	missing	missing: no port
+Clone()	48	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — TemperatureLink is Copy.
+GetNumAffectedCoords()	51	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — One temperature per node of the link.
+GetNumConstraintsBilateral()	54	rust/src/field/thermal_model.rs ThermalModel::add_link	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — One multiplier per link.
+GetConstraintViolation()	57	rust/src/field/thermal_model.rs ThermalModel::link_violation	createFieldHeat model links compiledViolation	rust/tests/field_links.rs + rust/tests/field_links.mjs — T − offset at the current time, matching to 1e-11 K.
+Initialize(std::shared_ptr<ChNodeFEAbase> node	61	rust/src/field/thermal_model.rs ThermalModel::add_link	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Free, distinct nodes of the model; a fixed node, a repeated node or a nonfinite offset is refused.
+SetOffset(double offset)	68	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — offset + rate t: ChFunctionConst (rate 0) and ChFunctionRamp; other ChFunction kinds are not offered.
+SetOffset(std::shared_ptr<ChFunction> offset_f)	73	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — offset + rate t: ChFunctionConst (rate 0) and ChFunctionRamp; other ChFunction kinds are not offered.
+GetNode()	76	rust/src/field/thermal_model.rs ThermalModel::links	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The node indices of the link.
+GetReactionOnNode()	79	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — The class returns −react, the opposite sign of the heat Cqᵀ L puts into the node and of GetReactionOnNode1 of the pair; the replay compares −link_reaction.
+Update(double time, UpdateFlags update_flags)	82	rust/src/field/thermal_model.rs ThermalModel::step_euler_implicit	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — The offset is evaluated at the end of the step inside the Newton loop.
 ArchiveOut(ChArchiveOut& archive_out)	85	missing: no archive	missing	missing: no archive
 ArchiveIn(ChArchiveIn& archive_in)	88	missing: no archive	missing	missing: no archive
-IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	92	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	93	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-IntLoadResidual_CqL(const unsigned int off_L	94	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-IntLoadConstraint_C(const unsigned int off	98	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-IntLoadConstraint_Ct(const unsigned int off	104	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-IntToDescriptor(const unsigned int off_v	108	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-IntFromDescriptor(const unsigned int off_v	114	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-InjectConstraints(ChSystemDescriptor& descriptor)	122	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-ConstraintsBiReset()	123	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false)	124	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-ConstraintsBiLoad_Ct(double factor = 1)	125	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-LoadConstraintJacobians()	126	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-ConstraintsFetch_react(double factor = 1)	127	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-GetFrame1Abs()	143	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-GetFrame2Abs()	145	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-GetReaction1()	147	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-GetReaction2()	149	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
-class ChApi ChLinkFieldField	163	missing: two-state field constraints are not ported	missing	missing: no port
-ChLinkFieldField()	165	missing: two-state field constraints are not ported	missing	missing: no port
-ChLinkFieldField(const ChLinkFieldField& other)	166	missing: two-state field constraints are not ported	missing	missing: no port
+IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	92	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — The multipliers restart from zero each step, as L.setZero in OnAdvance.
+IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	93	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — react = L after the last iteration.
+IntLoadResidual_CqL(const unsigned int off_L	94	rust/src/field/thermal_model.rs ThermalModel::newton_residual	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — R += dt Cqᵀ L in each iteration.
+IntLoadConstraint_C(const unsigned int off	98	rust/src/field/thermal_model.rs ThermalModel::newton_residual	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — Velocity level for the first-order temperature field: Qc = C with c_vel 1, tested as dt |C| with |R|.
+IntLoadConstraint_Ct(const unsigned int off	104	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Not used by EULER_IMPLICIT, which evaluates the offset at t + dt; rate enters C directly.
+IntToDescriptor(const unsigned int off_v	108	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — The saddle-point system [H Cqᵀ; Cq 0] solved by the sparse LU.
+IntFromDescriptor(const unsigned int off_v	114	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — L += Dl / dt from the solution.
+InjectConstraints(ChSystemDescriptor& descriptor)	122	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — The rows of the links follow the free temperatures.
+ConstraintsBiReset()	123	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — The right-hand side is rebuilt each iteration.
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false)	124	rust/src/field/thermal_model.rs ThermalModel::newton_residual	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — Only the implicit path is offered; the descriptor path of explicit steppers is not.
+ConstraintsBiLoad_Ct(double factor = 1)	125	rust/src/field/thermal_model.rs TemperatureLink::Node	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Only the implicit path is offered.
+LoadConstraintJacobians()	126	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — Cq = 1 for a node, (1, −1) for a pair.
+ConstraintsFetch_react(double factor = 1)	127	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — react = L.
+GetFrame1Abs()	143	missing: no frames, the link acts on a scalar field	missing	missing: no frames
+GetFrame2Abs()	145	missing: no frames, the link acts on a scalar field	missing	missing: no frames
+GetReaction1()	147	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — The x of the wrench is react.
+GetReaction2()	149	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — The x of the wrench is −react.
+class ChApi ChLinkFieldField	163	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Keeps T(5) − T(6) = 4 through six steps; temperatures within 1e-11, reactions within 1e-12.
+ChLinkFieldField()	165	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The link is a value in the model.
+ChLinkFieldField(const ChLinkFieldField& other)	166	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — The link is a value in the model.
 ~ChLinkFieldField()	167	missing: automatic cleanup	missing	missing: no state
-Clone()	170	missing: two-state field constraints are not ported	missing	missing: no port
-GetNumAffectedCoords()	173	missing: two-state field constraints are not ported	missing	missing: no port
-GetNumConstraintsBilateral()	176	missing: two-state field constraints are not ported	missing	missing: no port
-GetConstraintViolation()	179	missing: two-state field constraints are not ported	missing	missing: no port
-Initialize(std::shared_ptr<ChNodeFEAbase> node1	183	missing: two-state field constraints are not ported	missing	missing: no port
-SetOffset(double offset)	192	missing: two-state field constraints are not ported	missing	missing: no port
-SetOffset(std::shared_ptr<ChFunction> offset_f)	197	missing: two-state field constraints are not ported	missing	missing: no port
-GetNode1()	201	missing: two-state field constraints are not ported	missing	missing: no port
-GetNode2()	204	missing: two-state field constraints are not ported	missing	missing: no port
-GetReactionOnNode1()	207	missing: two-state field constraints are not ported	missing	missing: no port
-GetReactionOnNode2()	210	missing: two-state field constraints are not ported	missing	missing: no port
-Update(double time, UpdateFlags update_flags)	213	missing: two-state field constraints are not ported	missing	missing: no port
+Clone()	170	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — TemperatureLink is Copy.
+GetNumAffectedCoords()	173	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — One temperature per node of the link.
+GetNumConstraintsBilateral()	176	rust/src/field/thermal_model.rs ThermalModel::add_link	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — One multiplier per link.
+GetConstraintViolation()	179	rust/src/field/thermal_model.rs ThermalModel::link_violation	createFieldHeat model links compiledViolation	rust/tests/field_links.rs + rust/tests/field_links.mjs — The pair adds the offset (ChLinkFieldNode.cpp:277) against the − offset of IntLoadConstraint_C: a satisfied pair with offset 4 reports 8; compiled_quirks repeats it.
+Initialize(std::shared_ptr<ChNodeFEAbase> node1	183	rust/src/field/thermal_model.rs ThermalModel::add_link	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Free, distinct nodes of the model; a fixed node, a repeated node or a nonfinite offset is refused.
+SetOffset(double offset)	192	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — offset + rate t: ChFunctionConst (rate 0) and ChFunctionRamp; other ChFunction kinds are not offered.
+SetOffset(std::shared_ptr<ChFunction> offset_f)	197	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — offset + rate t: ChFunctionConst (rate 0) and ChFunctionRamp; other ChFunction kinds are not offered.
+GetNode1()	201	rust/src/field/thermal_model.rs ThermalModel::links	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Node a of the pair.
+GetNode2()	204	rust/src/field/thermal_model.rs ThermalModel::links	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Node b of the pair.
+GetReactionOnNode1()	207	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — +react, the heat into node a.
+GetReactionOnNode2()	210	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — −react, the heat into node b.
+Update(double time, UpdateFlags update_flags)	213	rust/src/field/thermal_model.rs ThermalModel::step_euler_implicit	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — The offset is evaluated at the end of the step inside the Newton loop.
 ArchiveOut(ChArchiveOut& archive_out)	216	missing: no archive	missing	missing: no archive
 ArchiveIn(ChArchiveIn& archive_in)	219	missing: no archive	missing	missing: no archive
-IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	223	missing: two-state field constraints are not ported	missing	missing: no port
-IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	224	missing: two-state field constraints are not ported	missing	missing: no port
-IntLoadResidual_CqL(const unsigned int off_L	225	missing: two-state field constraints are not ported	missing	missing: no port
-IntLoadConstraint_C(const unsigned int off	229	missing: two-state field constraints are not ported	missing	missing: no port
-IntLoadConstraint_Ct(const unsigned int off	235	missing: two-state field constraints are not ported	missing	missing: no port
-IntToDescriptor(const unsigned int off_v	239	missing: two-state field constraints are not ported	missing	missing: no port
-IntFromDescriptor(const unsigned int off_v	245	missing: two-state field constraints are not ported	missing	missing: no port
-InjectConstraints(ChSystemDescriptor& descriptor)	253	missing: two-state field constraints are not ported	missing	missing: no port
-ConstraintsBiReset()	254	missing: two-state field constraints are not ported	missing	missing: no port
-ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false)	255	missing: two-state field constraints are not ported	missing	missing: no port
-ConstraintsBiLoad_Ct(double factor = 1)	256	missing: two-state field constraints are not ported	missing	missing: no port
-LoadConstraintJacobians()	257	missing: two-state field constraints are not ported	missing	missing: no port
-ConstraintsFetch_react(double factor = 1)	258	missing: two-state field constraints are not ported	missing	missing: no port
-GetFrame1Abs()	277	missing: two-state field constraints are not ported	missing	missing: no port
-GetFrame2Abs()	279	missing: two-state field constraints are not ported	missing	missing: no port
-GetReaction1()	281	missing: two-state field constraints are not ported	missing	missing: no port
-GetReaction2()	283	missing: two-state field constraints are not ported	missing	missing: no port
+IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	223	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — The multipliers restart from zero each step, as L.setZero in OnAdvance.
+IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	224	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — react = L after the last iteration.
+IntLoadResidual_CqL(const unsigned int off_L	225	rust/src/field/thermal_model.rs ThermalModel::newton_residual	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — R += dt Cqᵀ L in each iteration.
+IntLoadConstraint_C(const unsigned int off	229	rust/src/field/thermal_model.rs ThermalModel::newton_residual	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — Velocity level for the first-order temperature field: Qc = C with c_vel 1, tested as dt |C| with |R|.
+IntLoadConstraint_Ct(const unsigned int off	235	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Not used by EULER_IMPLICIT, which evaluates the offset at t + dt; rate enters C directly.
+IntToDescriptor(const unsigned int off_v	239	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — The saddle-point system [H Cqᵀ; Cq 0] solved by the sparse LU.
+IntFromDescriptor(const unsigned int off_v	245	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — L += Dl / dt from the solution.
+InjectConstraints(ChSystemDescriptor& descriptor)	253	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — The rows of the links follow the free temperatures.
+ConstraintsBiReset()	254	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — The right-hand side is rebuilt each iteration.
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false)	255	rust/src/field/thermal_model.rs ThermalModel::newton_residual	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — Only the implicit path is offered; the descriptor path of explicit steppers is not.
+ConstraintsBiLoad_Ct(double factor = 1)	256	rust/src/field/thermal_model.rs TemperatureLink::Pair	createFieldHeat model links	rust/tests/field_links.rs + rust/tests/field_links.mjs — Only the implicit path is offered.
+LoadConstraintJacobians()	257	rust/src/field/thermal_model.rs ThermalModel::newton_solve	createFieldHeat model	rust/tests/field_links.rs + rust/tests/field_links.mjs — Cq = 1 for a node, (1, −1) for a pair.
+ConstraintsFetch_react(double factor = 1)	258	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — react = L.
+GetFrame1Abs()	277	missing: no frames, the link acts on a scalar field	missing	missing: no frames
+GetFrame2Abs()	279	missing: no frames, the link acts on a scalar field	missing	missing: no frames
+GetReaction1()	281	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — The x of the wrench is react.
+GetReaction2()	283	rust/src/field/thermal_model.rs ThermalModel::link_reaction	createFieldHeat model links reaction	rust/tests/field_links.rs + rust/tests/field_links.mjs — The x of the wrench is −react.
 class ChApi ChLinkFieldFrame	296	missing: links between field nodes and bodies are not ported	missing	missing: no port
 ChLinkFieldFrame()	298	missing: links between field nodes and bodies are not ported	missing	missing: no port
 ChLinkFieldFrame(const ChLinkFieldFrame& other)	299	missing: links between field nodes and bodies are not ported	missing	missing: no port

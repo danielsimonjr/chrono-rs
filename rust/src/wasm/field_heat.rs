@@ -13,7 +13,9 @@ use crate::field::heat::{
     ThermalMaterial, MAX_CURVE_POINTS,
 };
 use crate::field::model::{MAX_NEWTON_ITERATIONS, MAX_NODES};
-use crate::field::thermal_model::{ElementLoad, ThermalModel, ThermoDeformationModel};
+use crate::field::thermal_model::{
+    ElementLoad, TemperatureLink, ThermalModel, ThermoDeformationModel, MAX_LINKS,
+};
 use crate::math::{Frame, Quat, Vec3};
 
 fn publish(values: impl IntoIterator<Item = f64>) -> usize {
@@ -321,6 +323,48 @@ pub extern "C" fn field_thermal_model(
     tolerance: f64,
     accept_terminated: bool,
 ) -> usize {
+    thermal_model(
+        steps,
+        dt,
+        max_iterations,
+        tolerance,
+        accept_terminated,
+        false,
+    )
+}
+
+/// ChLinkField and ChLinkFieldField on the model of [field_thermal_model].
+/// Input: that of [field_thermal_model], then the link count and per link
+/// 5 values: kind (1 node, 2 pair), node a, node b (unused for kind 1),
+/// offset in K and rate in K/s of the ramp. Output per state: that of
+/// [field_thermal_model], then per link the multiplier (W), the violation
+/// and the violation of the class (K). Zero means rejected or failed.
+#[no_mangle]
+pub extern "C" fn field_thermal_links(
+    steps: usize,
+    dt: f64,
+    max_iterations: usize,
+    tolerance: f64,
+    accept_terminated: bool,
+) -> usize {
+    thermal_model(
+        steps,
+        dt,
+        max_iterations,
+        tolerance,
+        accept_terminated,
+        true,
+    )
+}
+
+fn thermal_model(
+    steps: usize,
+    dt: f64,
+    max_iterations: usize,
+    tolerance: f64,
+    accept_terminated: bool,
+    with_links: bool,
+) -> usize {
     let run = || -> Option<Vec<f64>> {
         if !budget(steps, max_iterations) {
             return None;
@@ -329,7 +373,37 @@ pub extern "C" fn field_thermal_model(
         let (n, (nodes, elements, mut rest)) = mesh(&v, 6)?;
         let loads = element_loads(&mut rest)?;
         let material = thermal_material(&mut rest)?;
-        if !rest.is_empty() || steps.saturating_add(1).checked_mul(3 + 2 * n)? > MAX_MODEL_OUTPUT {
+        let links = if with_links {
+            let (&k, tail) = rest.split_first()?;
+            let k = count(k, MAX_LINKS)?;
+            let (list, tail) = tail.split_at_checked(k.checked_mul(5)?)?;
+            rest = tail;
+            list.as_chunks::<5>()
+                .0
+                .iter()
+                .map(|c| {
+                    let node = |v: f64| count(v, n.checked_sub(1)?);
+                    Some(match c[0] {
+                        1. => TemperatureLink::Node {
+                            node: node(c[1])?,
+                            offset: c[3],
+                            rate: c[4],
+                        },
+                        2. => TemperatureLink::Pair {
+                            a: node(c[1])?,
+                            b: node(c[2])?,
+                            offset: c[3],
+                            rate: c[4],
+                        },
+                        _ => return None,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        let width = 3 + 2 * n + 3 * links.len();
+        if !rest.is_empty() || steps.saturating_add(1).checked_mul(width)? > MAX_MODEL_OUTPUT {
             return None;
         }
         let mut m = ThermalModel::new(material);
@@ -351,11 +425,21 @@ pub extern "C" fn field_thermal_model(
         for load in loads {
             m.add_element_load(load).ok()?;
         }
-        let mut out = Vec::with_capacity(steps.saturating_add(1) * (3 + 2 * n));
+        for link in links {
+            m.add_link(link).ok()?;
+        }
+        let mut out = Vec::with_capacity(steps.saturating_add(1) * width);
         let mut record = |m: &ThermalModel, iterations: usize, converged: bool| -> Option<()> {
             out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);
             out.extend_from_slice(m.temperatures());
             out.extend(m.residual().ok()?);
+            for l in 0..m.links().len() {
+                out.extend([
+                    m.link_reaction(l)?,
+                    m.link_violation(l, false)?,
+                    m.link_violation(l, true)?,
+                ]);
+            }
             Some(())
         };
         record(&m, 0, false)?;

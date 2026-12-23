@@ -7185,6 +7185,21 @@ builders, both searches and a loaded 8-step model within 1e-11;
 `volumeBox` and `surfaceFaces` of `createFieldHeat` run them in
 chrono.mjs.
 
+`field::thermal_model::TemperatureLink` is ChLinkField (T(node) = offset +
+rate t) and ChLinkFieldField (T(a) − T(b) = offset + rate t) on the
+temperature field. The field is first order, so the link holds at the
+velocity level: each Newton iteration of EULER_IMPLICIT adds dt Cqᵀ L to
+the residual, tests dt |C| with it and solves the saddle-point system
+[H Cqᵀ; Cq 0] for the change of temperature and multiplier; the multipliers
+restart from zero each step. `link_reaction` is the heat the link puts into
+its node. Two reports of the class disagree with its own equations:
+ChLinkField::GetReactionOnNode returns −react (the pair's node 1 gets
++react), and ChLinkFieldField::GetConstraintViolation adds the offset that
+IntLoadConstraint_C subtracts, so a satisfied pair with offset 4 reports 8
+(`link_violation(_, true)` repeats it). The [field-links](PARITY.md) replay
+matches six steps within 1e-11 and the reactions within 1e-12; the `links`
+option of `model` in `createFieldHeat` runs it in chrono.mjs.
+
 ### Thermal materials and heat loads
 
 `field::heat` holds the conduction laws of the multiphysics framework:
