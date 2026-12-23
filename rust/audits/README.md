@@ -698,7 +698,7 @@ item or a test that never names the item.
 | [Generic_RigidTire.h](Generic_RigidTire.h.tsv) | 6 | 1 | 1 | 1 | 0 |
 | [Generic_TMeasyTire.h](Generic_TMeasyTire.h.tsv) | 9 | 5 | 5 | 5 | 0 |
 | [Generic_TMsimpleTire.h](Generic_TMsimpleTire.h.tsv) | 9 | 5 | 5 | 5 | 0 |
-| [HMMWV.h](HMMWV.h.tsv) | 46 | 46 | 46 | 46 | 0 |
+| [HMMWV.h](HMMWV.h.tsv) | 46 | 38 | 38 | 38 | 0 |
 | [HMMWV_Chassis.h](HMMWV_Chassis.h.tsv) | 4 | 1 | 1 | 1 | 0 |
 | [HMMWV_Vehicle.h](HMMWV_Vehicle.h.tsv) | 8 | 0 | 0 | 1 | 0 |
 | [HMMWV_VehicleFull.h](HMMWV_VehicleFull.h.tsv) | 12 | 8 | 8 | 8 | 0 |
@@ -1435,7 +1435,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27638 | 10875 | 12644 | 12187 | 2266 |
+| **All reviewed declarations** | 27638 | 10867 | 12636 | 12179 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
