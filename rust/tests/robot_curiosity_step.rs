@@ -6,6 +6,7 @@ use chrono_rs::{
     robot::{
         curiosity::{Chassis, Curiosity, CuriosityError, Meshes, Part, Side, Wheel},
         rover::DriveMode,
+        viper,
     },
 };
 use std::f64::consts::PI;
@@ -233,6 +234,31 @@ fn replays_the_rover_stepped_under_dc_motor_control() {
         "robot-curiosity-step dc: {} samples, largest errors {:?}",
         check.samples, check.worst
     );
+}
+
+#[test]
+fn the_solve_to_a_tolerance_steps_the_redundant_differential() {
+    // The active-set correction fails on the singular rows of the redundant
+    // differential while a steering motor turns at 1.5 rad/s (step 105 of
+    // the speed variant, step 160 under DC motor control); the continued
+    // projected solve meets the tolerance there.
+    for (variant, steps) in [(0, 120), (1, 170)] {
+        let mode = rover(variant).control().mode().clone();
+        let at = Vec3::new(0., 0., 0.5);
+        let mut robot = Curiosity::in_system(
+            viper::default_system(),
+            &MESHES,
+            Chassis::FullRover,
+            at,
+            Quat::IDENTITY,
+            mode,
+        )
+        .unwrap();
+        for step in 0..steps {
+            drive(&mut robot, variant, step);
+            assert_eq!(robot.step(STEP), Ok(()), "variant {variant} step {step}");
+        }
+    }
 }
 
 #[test]
