@@ -454,16 +454,15 @@ impl<E: Element> Mesh<E> {
         if self.body_loads.len() >= MAX_BODY_LOADS {
             return Err(Error::InvalidInput);
         }
-        let load =
-            loads::BodyLoad::spring(
-                &self.nodes,
-                node,
-                body,
-                application,
-                coefficients,
-                stiff,
-                compiled_quirks,
-            )?;
+        let load = loads::BodyLoad::spring(
+            &self.nodes,
+            node,
+            body,
+            application,
+            coefficients,
+            stiff,
+            compiled_quirks,
+        )?;
         self.body_loads.push(load);
         Ok(self.body_loads.len() - 1)
     }
