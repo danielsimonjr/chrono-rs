@@ -453,3 +453,53 @@ fn settings_that_gauss_seidel_never_reads_leave_the_chain_unchanged() {
         assert!(state(sys.bodies()).iter().all(|v| v.is_finite()));
     }
 }
+
+#[test]
+fn a_chain_with_contacts_runs_free_from_the_initial_state() {
+    // One system per scene, built from row 0 and stepped 50 times. Only the
+    // link rows of each step come from the table (the link kinematics are
+    // not part of the multicore step); state, solver memory, the kept
+    // residual and the contact history carry over between steps.
+    let rows = rows();
+    let mut worst: f64 = 0.;
+    for (scene, chunk) in rows.chunks(STEPS + 1).enumerate() {
+        let mut nsc_sys = (scene < 3).then(|| nsc(scene, &chunk[0]));
+        let mut smc_sys = (scene == 3).then(|| smc(&chunk[0]));
+        for (k, row) in chunk.iter().enumerate().skip(1) {
+            let what = format!("free run scene {scene} step {k}");
+            let links = bilaterals(row);
+            let (contacts, iterations, residual, s, lambda) = if let Some(sys) = &mut nsc_sys {
+                assert!(sys.set_bilaterals(&links));
+                let r = sys.step(0.005).unwrap();
+                (
+                    r.contacts,
+                    r.iterations,
+                    r.residual,
+                    state(sys.bodies()),
+                    sys.bilateral_impulses().to_vec(),
+                )
+            } else {
+                let sys = smc_sys.as_mut().unwrap();
+                assert!(sys.set_bilaterals(&links));
+                let r = sys.step(5e-4).unwrap();
+                (
+                    r.contacts,
+                    r.iterations,
+                    r.residual,
+                    state(sys.bodies()),
+                    sys.bilateral_impulses().to_vec(),
+                )
+            };
+            assert_eq!(contacts as f64, row[2], "{what}");
+            assert_eq!(iterations as f64, row[3], "{what}");
+            assert!(
+                (residual - row[4]).abs() <= TOL * row[4].abs(),
+                "{what}: residual {residual} vs {}",
+                row[4]
+            );
+            worst = worst.max(close(&s, &row[6..6 + 14 * BODIES], &what));
+            worst = worst.max(close(&lambda, &multipliers(row), &what));
+        }
+    }
+    eprintln!("multicore bilateral free run: 200 steps, largest error {worst:e}");
+}
