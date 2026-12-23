@@ -29,7 +29,7 @@
 //!
 //! Defect of the compiled kernels (`compiled_quirks`): every neighbor list starts with the marker
 //! itself, and `Distance` replaces the zero separation of that entry by `(epsMinMarkersDis h, 0,
-//! 0)` (SphGeneral.cuh:357). `Shifting` guards its sum with `d > 0` (SphForceISPH.cu:849) to leave
+//! 0)` (SphGeneral.cuh:357). `Shifting` guards its sum with `d > 0` (SphForceISPH.cu:831) to leave
 //! the marker out, but the replaced separation passes the guard, so the sum gains `m (1, 0, 0) /
 //! (eps h)^2`, larger than the rest of the sum by four orders for eps = 0.01: once the fluid moves,
 //! every particle drifts along +X. By default the port leaves the marker out of that sum, as the
