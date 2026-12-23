@@ -97,6 +97,8 @@ fn default_step_is_semi_implicit() {
 fn freely_falling_bar_and_tetra_translate_without_strain() {
     let gravity = Vec3::Z * -8.;
     let mut reference = Mesh::new(gravity);
+    // Uniform free fall needs weight on the bar mass too; ChMesh gives it none.
+    reference.use_lumped_gravity();
     for point in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
         reference.add_node(point, false).unwrap();
     }

@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+class ChApiPeridynamics ChMatterDataPerNodeLinearElastic	31	rust/src/peridynamics.rs LinearState	linearState()	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — cases 1 and 2
+m	33	rust/src/peridynamics.rs LinearState::weighted_volume	linearState().weightedVolume	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+theta	34	rust/src/peridynamics.rs LinearState::dilatation	linearState().dilatation	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+class ChApiPeridynamics ChMatterDataPerBondLinearElastic	39	rust/src/peridynamics.rs Bond	missing — no JavaScript counterpart	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+broken	41	missing — nothing sets it; the material has no damage	missing — no JavaScript counterpart	missing — C++ defect if it were set: ChMatterPeriLinearElastic.cpp:114 erases from the map inside its range loop
+F_per_bond	42	missing — never written	missing — no JavaScript counterpart	missing — unused
+class ChApiPeridynamics ChMatterPeriLinearElastic	53	rust/src/peridynamics.rs LinearElastic with System::new_linear	createPeridynamics linearElastic	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — cases 1 and 2
+SetYoungModulusShearModulus(double mE, double mG)	56	rust/src/peridynamics.rs LinearElastic::from_shear	createPeridynamics linearElastic.poisson = E/(2G) - 1	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — case 2
+SetYoungModulusPoisson(double mE, double mu)	57	rust/src/peridynamics.rs LinearElastic::moduli	createPeridynamics young, linearElastic.poisson	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — case 1
+k_bulk	60	rust/src/peridynamics.rs LinearElastic::moduli	missing — no JavaScript counterpart	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+G	63	rust/src/peridynamics.rs LinearElastic::moduli	missing — no JavaScript counterpart	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+r_bulk	66	missing — its only use is commented out	missing — no JavaScript counterpart	missing — dead
+max_stretch	69	missing — never read	missing — no JavaScript counterpart	missing — dead
+ChMatterPeriLinearElastic()	71	rust/src/peridynamics.rs LinearElastic	missing — no JavaScript counterpart	missing — defaults 100 and 100 have no Rust default
+InfluenceFunction(double zeta, double horizon)	75	rust/src/peridynamics/linear.rs (horizon / rest)	missing — no JavaScript counterpart	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+SetupInitial()	78	missing — body commented out	missing — no JavaScript counterpart	missing — empty
+ComputeForces()	82	rust/src/peridynamics/linear.rs evaluate	state().nodes[].force	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+class /*ChApiPeridynamics*/ ChVisualPeriLinearElastic	89	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachVelocity(double min = 0, double max = 1, std::string mname = "Velocity")	98	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachAcceleration(double min = 0, double max = 1, std::string mname = "Acceleration")	107	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachDilation(double min = 0, double max = 1, std::string mname = "Dilation")	116	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+class /*ChApiPeridynamics*/ ChVisualPeriLinearElasticBonds	153	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state().bonds	missing — visualization only
+draw_broken	160	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+draw_unbroken	161	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only

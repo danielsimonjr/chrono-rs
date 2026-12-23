@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ChFfrfHistoryWriter	45	missing — no history file of the floating-frame component; rust/src/ffrf.rs returns each evaluation to the caller	missing — not ported	missing — not ported
+ChFfrfHistoryWriter()	48	missing — not ported	missing — not ported	missing — not ported
+Write()	51	missing — not ported	missing — not ported	missing — not ported
+Close()	55	missing — not ported	missing — not ported	missing — not ported

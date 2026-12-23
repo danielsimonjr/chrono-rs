@@ -217,6 +217,102 @@ impl MassProperties {
     }
 }
 
+/// `CompositeInertia::InertiaShiftMatrix`: `|v|² I - v vᵀ`, the
+/// parallel-axis term per unit mass.
+pub fn inertia_shift_matrix(v: Vec3) -> Tensor {
+    shift(1., v)
+}
+
+/// The symmetric tensor of the `ChMassProperties` constructor that takes a
+/// diagonal and the signed products XY, XZ and YZ.
+pub fn symmetric_tensor(diagonal: Vec3, products: Vec3) -> Tensor {
+    crate::mbd_matrix::Matrix33::symmetric(diagonal, products).0
+}
+
+fn finite(t: &Tensor) -> bool {
+    t.iter().flatten().all(|x| x.is_finite())
+}
+
+/// `ChInertiaUtils::RotateInertia`: `R J Rᵀ`. Like the C++, `R` may be any
+/// finite matrix; non-finite input or output is rejected.
+pub fn rotate_inertia(inertia: &Tensor, rotation: &Tensor) -> Option<Tensor> {
+    use crate::mbd_matrix::Matrix;
+    if !finite(inertia) || !finite(rotation) {
+        return None;
+    }
+    let r = Matrix(*rotation);
+    let out = (r * Matrix(*inertia) * r.transpose()).0;
+    finite(&out).then_some(out)
+}
+
+/// `ChInertiaUtils::TranslateInertia`: add the Huygens-Steiner term of a
+/// mass at `dist` from the centroid to the upper triangle, written with
+/// `|d|² - x²` on the diagonal as in Chrono, then mirror the upper triangle.
+/// A negative mass, which removes a centroidal term, is accepted as in C++.
+pub fn translate_inertia(inertia: &Tensor, dist: Vec3, mass: f64) -> Option<Tensor> {
+    if !finite(inertia) || !dist.is_finite() || !mass.is_finite() {
+        return None;
+    }
+    let mut out = *inertia;
+    let length2 = dist.norm_squared();
+    out[0][0] += mass * (length2 - dist.x * dist.x);
+    out[1][1] += mass * (length2 - dist.y * dist.y);
+    out[2][2] += mass * (length2 - dist.z * dist.z);
+    out[0][1] += mass * (-dist.x * dist.y);
+    out[0][2] += mass * (-dist.x * dist.z);
+    out[1][2] += mass * (-dist.y * dist.z);
+    out[1][0] = out[0][1];
+    out[2][0] = out[0][2];
+    out[2][1] = out[1][2];
+    finite(&out).then_some(out)
+}
+
+/// Largest cluster that `inertia_from_cluster` accepts.
+pub const MAX_CLUSTER: usize = 100_000;
+
+/// `ChInertiaUtils::InertiaFromCluster`: total mass, barycenter and the
+/// tensor about the barycenter in absolute axes, from bodies at absolute
+/// positions with absolute rotation matrices and centroidal tensors in
+/// body axes. The barycenter is accumulated one body at a time as in
+/// Chrono. The slices must have equal lengths between 1 and
+/// [MAX_CLUSTER], where the C++ asserts only on two of them, and every
+/// mass must be positive: a zero first mass makes the C++ divide zero by
+/// zero.
+pub fn inertia_from_cluster(
+    positions: &[Vec3],
+    rotations: &[Tensor],
+    local: &[Tensor],
+    masses: &[f64],
+) -> Option<MassProperties> {
+    let n = positions.len();
+    if !(1..=MAX_CLUSTER).contains(&n)
+        || rotations.len() != n
+        || local.len() != n
+        || masses.len() != n
+        || masses.iter().any(|m| !m.is_finite() || *m <= 0.)
+    {
+        return None;
+    }
+    let mut mass = 0.;
+    let mut com = Vec3::ZERO;
+    for (&p, &m) in positions.iter().zip(masses) {
+        com = (com * mass + p * m) / (mass + m);
+        mass += m;
+    }
+    if !com.is_finite() || !mass.is_finite() {
+        return None;
+    }
+    let mut inertia = [[0.; 3]; 3];
+    for i in 0..n {
+        let absolute = rotate_inertia(&local[i], &rotations[i])?;
+        let part = translate_inertia(&absolute, positions[i] - com, masses[i])?;
+        for (total, add) in inertia.iter_mut().flatten().zip(part.iter().flatten()) {
+            *total += add;
+        }
+    }
+    finite(&inertia).then_some(MassProperties { mass, com, inertia })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

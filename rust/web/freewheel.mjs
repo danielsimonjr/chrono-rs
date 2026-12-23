@@ -11,7 +11,7 @@ const inertia = 1, speed = 2, torque = -20, dt = 0.005;
 const teeth = 24, pitch = 2 * Math.PI / teeth;
 const rotors = ["jamming", "ratchet"].map(mode => {
     const shaft = train.addShaft({ inertia, speed });
-    const link = train.addFreewheel(shaft, housing, mode === "ratchet" ? { teeth } : {});
+    const link = train.addFreewheel(shaft, housing, mode === "ratchet" ? { teeth } : { pitch: 0 });
     return { mode, shaft, link };
 });
 

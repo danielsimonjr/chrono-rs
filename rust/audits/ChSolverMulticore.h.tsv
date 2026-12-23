@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+ChProjectConstraints	34	rust/src/multicore_contact/sliding.rs project	createMulticoreSliding	rust/tests/multicore_bin.rs + rust/tests/multicore_bin.mjs — the cone projection of the NSC contact rows inside the APGD scenes.
+ChProjectNone	48	missing: the identity projection is not a separate type	missing	missing: not used by the ported paths.
+ChSchurProduct	58	rust/src/multicore_contact/sliding.rs schur	createMulticoreSliding	rust/tests/multicore_bin.rs — the product D^T M^-1 D gamma (plus compliance) of the rigid contact rows.
+ChSchurProductBilateral	77	missing	missing	missing: bilateral rows and their stabilization are not ported.
+ChSolverMulticore	92	missing: no shared solver type; each ported iteration is a function	missing	missing: no fixture of the base class.
+ChSolverMulticoreAPGDREF	138	missing: rust/src/multicore_contact/sliding.rs follows ChSolverMulticoreAPGD, whose restart test differs	missing	missing: no APGDREF table.
+ChSolverMulticoreAPGD	165	rust/src/multicore_contact/sliding.rs solve	createMulticoreSliding	rust/tests/multicore_bin.rs + rust/tests/multicore_bin.mjs — APGD rigid contact scenes of the existing multicore tables.
+ChSolverMulticoreBB	191	missing: rust/src/solver/bb.rs follows the core ChSolverBB.cpp and is not compared with ChSolverMulticoreBB.cpp	missing	missing: no multicore BB table.
+ChSolverMulticoreMinRes	213	missing: linear::SparseMatrix::solve_minres solves a symmetric linear system of the core without projection and is not compared with ChSolverMulticoreMinRes.cpp	missing	missing: no multicore MINRES table.
+ChSolverMulticoreSPGQP	231	missing	missing	missing: no SPGQP iteration in rust/src.
+ChSolverMulticoreCG	254	missing	missing	missing: no projected or plain CG iteration in rust/src for the multicore Schur system.
+ChSolverMulticoreJacobi	272	missing: rust/src/solver/pjacobi.rs follows the core ChSolverPJacobi.cpp and is not compared with ChSolverMulticoreJacobi.cpp	missing	missing: no multicore Jacobi table.
+ChSolverMulticoreGS	289	missing: rust/src/solver/pjacobi.rs follows the core ChSolverPSOR.cpp and is not compared with ChSolverMulticoreGS.cpp	missing	missing: no multicore Gauss-Seidel table.

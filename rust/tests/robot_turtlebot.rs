@@ -142,7 +142,7 @@ fn replays_assembly() {
 // The C++ run uses ChSolverPSOR with 40000 sweeps. The rigid joints are
 // redundant, so a PSOR iterate that has not converged depends on the row
 // formulation: at 2000 sweeps the C++ itself moves by 5e-4 when the sweeps
-// rise, and the Rust and C++ iterates differ by 1.5e-4. The C++ at 20000
+// rise, and the Rust and C++ iterates differ by 3.4e-4 over 64 steps. The C++ at 20000
 // sweeps is still 1.6e-8 from its limit; at 40000 it is within 4e-12 of the
 // run at 80000. The Rust replay uses 20000 sweeps, which leave 2.3e-9 to its
 // own limit at 80000 sweeps in the first step; that limit is within 2.2e-11

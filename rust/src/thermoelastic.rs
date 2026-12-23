@@ -8,7 +8,10 @@
 
 use crate::{
     diffusion,
-    field::Field,
+    field::{
+        stress::{Elastic, StressMaterial},
+        Field,
+    },
     linear::{CsrMatrix, LinearError},
     math::Vec3,
     mesh_io::MeshData,
@@ -116,18 +119,13 @@ impl Cell {
             if !r.is_finite() || r <= 0. {
                 return Err(LinearError::NumericalBreakdown);
             }
-            let [a, b, c] = f.map(|v| v * r);
-            let strain = [
-                a.dot(a) - 1.,
-                b.dot(b) - 1.,
-                c.dot(c) - 1.,
-                b.dot(c),
-                a.dot(c),
-                a.dot(b),
-            ];
-            let pressure = 0.5 * model.lambda * (strain[0] + strain[1] + strain[2]);
-            for (i, e) in strain.into_iter().enumerate() {
-                let s = model.mu * e + if i < 3 { pressure } else { 0. };
+            let columns = f.map(|v| v * r);
+            let c = std::array::from_fn(|i| std::array::from_fn(|j| columns[i].dot(columns[j])));
+            let point = model
+                .material
+                .elastic_stress(&c)
+                .map_err(|_| LinearError::NumericalBreakdown)?;
+            for (i, s) in point.into_iter().enumerate() {
                 stress[i] += 0.25 * s;
                 scaled[i] += 0.25 * r * s;
             }
@@ -199,6 +197,8 @@ struct Mechanics<'a> {
     previous: &'a State,
     offset: Vec<Option<usize>>,
     density: f64,
+    // ChMaterial3DStressStVenant, with λ and μ for the tangent.
+    material: StressMaterial,
     lambda: f64,
     mu: f64,
     dt: f64,
@@ -315,17 +315,15 @@ impl Material {
                 }
             })
             .collect();
-        let mu = 0.5 * self.young / (1. + self.poisson);
-        let lambda = 2. * mu * self.poisson / (1. - 2. * self.poisson);
-        if !lambda.is_finite() || !mu.is_finite() || mu <= 0. {
-            return Err(LinearError::InvalidInput);
-        }
+        let elastic = Elastic::new(self.young, self.poisson, self.density)
+            .map_err(|_| LinearError::InvalidInput)?;
         let model = Mechanics {
             previous,
             offset,
             density: self.density,
-            lambda,
-            mu,
+            material: StressMaterial::StVenant(elastic),
+            lambda: elastic.lame_first(),
+            mu: elastic.shear_modulus(),
             dt,
         };
         let mut state = State {

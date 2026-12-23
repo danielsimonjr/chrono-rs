@@ -1,0 +1,98 @@
+name	line	rust	js	evidence
+ChContactNodeXYZ	36	rust/src/fea/projection.rs node contacts (NodePlane, NodeFace) on xyz nodes with a sphere radius	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+ChContactNodeXYZ()	38	rust/src/fea/projection.rs node contacts on xyz nodes	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+GetNode()	41	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+SetNode()	44	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetPos()	47	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactSurface()	50	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+SetContactSurface()	53	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactableType()	57	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+CreateConstraintTuple()	59	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+IsContactActive()	64	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableNumCoordsPosLevel()	67	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactableNumCoordsVelLevel()	70	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+ContactableGetStateBlockPosLevel()	73	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableGetStateBlockVelLevel()	76	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableIncrementState()	82	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPoint()	87	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	94	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	101	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetCollisionModelFrame()	104	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactForceLoadResidual_F()	107	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactComputeQ()	117	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeJacobianForContactPart()	128	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableMass()	135	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetPhysicsItem()	142	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ChContactNodeXYZRot	155	missing — no contact node on rotating nodes	missing — not ported	missing — not ported
+ChContactNodeXYZRot()	157	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetNode()	160	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+SetNode()	163	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetPos()	166	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactSurface()	169	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+SetContactSurface()	172	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactableType()	176	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+CreateConstraintTuple()	178	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+IsContactActive()	183	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableNumCoordsPosLevel()	186	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactableNumCoordsVelLevel()	189	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+ContactableGetStateBlockPosLevel()	192	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableGetStateBlockVelLevel()	195	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableIncrementState()	201	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPoint()	206	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	213	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	220	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetCollisionModelFrame()	223	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactForceLoadResidual_F()	226	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactComputeQ()	236	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeJacobianForContactPart()	247	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableMass()	254	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetPhysicsItem()	261	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ChContactNodeFieldXYZ	280	missing — no contact node on field nodes	missing — not ported	missing — not ported
+ChContactNodeFieldXYZ()	282	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+ChContactNodeFieldXYZ()	284	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+SetNode()	290	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+SetNode()	294	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetPos()	299	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactSurface()	302	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+SetContactSurface()	305	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactableType()	309	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+CreateConstraintTuple()	311	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+IsContactActive()	314	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableNumCoordsPosLevel()	317	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetContactableNumCoordsVelLevel()	320	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+ContactableGetStateBlockPosLevel()	323	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableGetStateBlockVelLevel()	326	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactableIncrementState()	330	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPoint()	333	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	338	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	341	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetCollisionModelFrame()	344	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactForceLoadResidual_F()	347	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ContactComputeQ()	354	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ComputeJacobianForContactPart()	360	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactableMass()	367	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetPhysicsItem()	374	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ChContactSurfaceNodeCloud	391	rust/src/fea/projection.rs node clouds of rust/src/fea.rs meshes	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+ChContactSurfaceNodeCloud()	393	rust/src/fea/projection.rs node clouds	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+~ChContactSurfaceNodeCloud()	395	missing — a destructor	missing — a destructor	missing — a destructor
+AddNode()	398	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+AddNode()	401	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+AddAllNodes()	404	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+AddNodesFromNodeSet()	407	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+point_radius	408	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetAABB()	411	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetNodes()	414	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetNodesRot()	417	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetNumNodes()	420	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetNumNodesRot()	423	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetNode()	426	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetNodeRot()	429	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+ChContactSurfaceNodeCloud()	433	rust/src/fea/projection.rs node clouds	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+AddNode()	436	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+AddNode()	439	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+AddAllNodes()	443	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+AddAllNodes()	446	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+GetNodesField()	449	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+SyncCollisionModels()	454	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+AddCollisionModelsToSystem()	455	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported
+RemoveCollisionModelsFromSystem()	456	missing — no counterpart of this member; the Rust node clouds keep node indices and one radius	missing — not ported	missing — not ported

@@ -6,6 +6,7 @@ const ORIGIN: Vec3 = Vec3::new(2., -3., 1.);
 
 fn rotated_patch() -> Mesh {
     let mut mesh = Mesh::default();
+    mesh.use_lumped_gravity(); // The closed form gives weight to the bar mass too; ChMesh gives it none.
     for p in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z] {
         mesh.add_node(p, p != Vec3::X).unwrap();
     }

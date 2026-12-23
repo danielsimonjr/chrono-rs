@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+inline T* cudaMallocHelper(unsigned int size)	40	missing: not needed	missing: not needed	missing — CUDA device allocation. Rust allocates with Vec::try_reserve_exact and returns None when memory runs out; the WGSL buffers of rust/gpu are created by the device.
+inline void cudaFreeHelper(T* ptr)	50	missing: not needed	missing: not needed	missing — CUDA device release; Rust drops values.
+inline T* cudaHostMallocHelper(unsigned int size)	58	missing: not needed	missing: not needed	missing — pinned host allocation; Rust uses Vec::try_reserve_exact.
+inline void cudaHostFreeHelper(T* ptr)	68	missing: not needed	missing: not needed	missing — pinned host release.

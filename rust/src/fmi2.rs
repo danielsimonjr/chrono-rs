@@ -12,7 +12,10 @@ use crate::{
     shaft::{checkpoint::Train, Shaft},
 };
 
+pub mod driver;
+pub mod units;
 mod vehicle;
+pub mod vehicle_units;
 pub use vehicle::vehicle_variables;
 use vehicle::Rig;
 

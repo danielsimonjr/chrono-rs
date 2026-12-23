@@ -1,0 +1,62 @@
+name	line	rust	js	evidence
+class ChApi ChConveyor : public ChPhysicsItem	30	missing — No conveyor item	missing	missing — Class not ported. Nearest unrelated features: DEM planes with a tangential velocity and the track test belt, which are not conveyors of rigid bodies.
+ChConveyor(double xlength = 1, double ythick = 0.1, double zwidth = 0.5)	33	missing — No conveyor item	missing	missing — Box 1 x 0.1 x 0.5 m default not reproduced.
+ChConveyor(const ChConveyor& other)	34	missing — No conveyor item	missing	missing — Not ported.
+~ChConveyor()	35	missing — No conveyor item	missing	missing — Not ported.
+Clone() const override	38	missing — No conveyor item	missing	missing — Not ported.
+SetSystem(ChSystem* m_system) override	41	missing — No conveyor item	missing	missing — Not ported.
+SetConveyorSpeed(double mspeed)	44	missing — No conveyor item	missing	missing — No belt speed along x of the plate.
+GetConveyorSpeed()	47	missing — No conveyor item	missing	missing — Not ported.
+GetTruss() const	50	missing — No conveyor item	missing	missing — Not ported.
+GetPlate() const	53	missing — No conveyor item	missing	missing — Not ported.
+SetFixed(bool mev)	57	missing — No conveyor item	missing	missing — Not ported.
+IsFixed()	58	missing — No conveyor item	missing	missing — Not ported.
+const ChCoordsysd& GetCoordsys() const	60	missing — No conveyor item	missing	missing — Not ported.
+const ChVector3d& GetPos() const	61	missing — No conveyor item	missing	missing — Not ported.
+const ChQuaternion<>& GetRot() const	62	missing — No conveyor item	missing	missing — Not ported.
+SetCoordsys(const ChCoordsysd& mcoord)	63	missing — No conveyor item	missing	missing — Not ported.
+SetCoordsys(const ChVector3d& mv, const ChQuaternion<>& mq)	64	missing — No conveyor item	missing	missing — Not ported.
+SetRot(const ChQuaternion<>& mrot)	65	missing — No conveyor item	missing	missing — Not ported.
+SetPos(const ChVector3d& mpos)	66	missing — No conveyor item	missing	missing — Not ported.
+SetMaterialSurface(std::shared_ptr<ChContactMaterial> mat)	69	missing — No conveyor item	missing	missing — Not ported.
+GetMaterialSurface() const	72	missing — No conveyor item	missing	missing — Not ported.
+GetNumCoordsPosLevel() override	75	missing — No conveyor item	missing	missing — Not ported (14 coordinates for truss and plate).
+GetNumCoordsVelLevel() override	78	missing — No conveyor item	missing	missing — Not ported (12 coordinates).
+GetNumConstraintsBilateral() override	81	missing — No conveyor item	missing	missing — Not ported (6-row lock).
+IsCollisionEnabled() const override	83	missing — No conveyor item	missing	missing — Not ported.
+AddCollisionModelsToSystem(ChCollisionSystem* coll_sys) const override	84	missing — No conveyor item	missing	missing — Not ported.
+RemoveCollisionModelsFromSystem(ChCollisionSystem* coll_sys) const override	85	missing — No conveyor item	missing	missing — Not ported.
+SyncCollisionModels() override	86	missing — No conveyor item	missing	missing — Not ported.
+ArchiveOut(ChArchiveOut& archive_out) override	89	missing — No conveyor item	missing	missing — Not ported.
+ArchiveIn(ChArchiveIn& archive_in) override	92	missing — No conveyor item	missing	missing — Not ported.
+Update(double time, UpdateFlags update_flags) override [private]	103	missing — No conveyor item	missing	missing — Not ported (plate prescribed at the belt speed).
+IntStateGather(...) [private]	105	missing — No conveyor item	missing	missing — Not ported.
+IntStateScatter(...) [private]	110	missing — No conveyor item	missing	missing — Not ported.
+IntStateGatherAcceleration(...) [private]	116	missing — No conveyor item	missing	missing — Not ported.
+IntStateScatterAcceleration(...) [private]	117	missing — No conveyor item	missing	missing — Not ported.
+IntStateGatherReactions(...) [private]	118	missing — No conveyor item	missing	missing — Not ported.
+IntStateScatterReactions(...) [private]	119	missing — No conveyor item	missing	missing — Not ported.
+IntStateIncrement(...) [private]	120	missing — No conveyor item	missing	missing — Not ported.
+IntStateGetIncrement(...) [private]	125	missing — No conveyor item	missing	missing — Not ported.
+IntLoadResidual_F(...) [private]	130	missing — No conveyor item	missing	missing — Not ported.
+IntLoadResidual_Mv(...) [private]	131	missing — No conveyor item	missing	missing — Not ported.
+IntLoadLumpedMass_Md(...) [private]	135	missing — No conveyor item	missing	missing — Not ported.
+IntLoadResidual_CqL(...) [private]	139	missing — No conveyor item	missing	missing — Not ported.
+IntLoadConstraint_C(...) [private]	143	missing — No conveyor item	missing	missing — Not ported.
+IntLoadConstraint_Ct(...) [private]	149	missing — No conveyor item	missing	missing — Not ported (belt speed enters the lock as Ct).
+IntToDescriptor(...) [private]	150	missing — No conveyor item	missing	missing — Not ported.
+IntFromDescriptor(...) [private]	156	missing — No conveyor item	missing	missing — Not ported.
+InjectVariables(ChSystemDescriptor& descriptor) override [private]	161	missing — No conveyor item	missing	missing — Not ported.
+VariablesFbReset() override [private]	162	missing — No conveyor item	missing	missing — Not ported.
+VariablesFbLoadForces(double factor = 1) override [private]	163	missing — No conveyor item	missing	missing — Not ported.
+VariablesQbLoadSpeed() override [private]	164	missing — No conveyor item	missing	missing — Not ported.
+VariablesFbIncrementMq() override [private]	165	missing — No conveyor item	missing	missing — Not ported.
+VariablesQbSetSpeed(double step = 0) override [private]	166	missing — No conveyor item	missing	missing — Not ported.
+VariablesQbIncrementPosition(double step) override [private]	167	missing — No conveyor item	missing	missing — Not ported.
+InjectConstraints(ChSystemDescriptor& descriptor) override [private]	169	missing — No conveyor item	missing	missing — Not ported.
+ConstraintsBiReset() override [private]	170	missing — No conveyor item	missing	missing — Not ported.
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false) override [private]	171	missing — No conveyor item	missing	missing — Not ported.
+ConstraintsBiLoad_Ct(double factor = 1) override [private]	172	missing — No conveyor item	missing	missing — Not ported.
+ConstraintsBiLoad_Qc(double factor = 1) override [private]	173	missing — No conveyor item	missing	missing — Not ported.
+LoadConstraintJacobians() override [private]	174	missing — No conveyor item	missing	missing — Not ported.
+ConstraintsFetch_react(double factor = 1) override [private]	175	missing — No conveyor item	missing	missing — Not ported.

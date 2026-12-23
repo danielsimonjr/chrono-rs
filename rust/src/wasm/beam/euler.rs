@@ -7,6 +7,7 @@ use crate::{
         },
         Section as Placement, SectionMass,
     },
+    fea::node_load::NodeBushingLaw,
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
@@ -288,6 +289,82 @@ pub extern "C" fn euler_hinge_spring_jacobians(id: usize) -> usize {
             data.clear();
             data.extend_from_slice(j.stiffness.as_flattened());
             data.extend_from_slice(j.damping.as_flattened());
+            data.len()
+        })
+    })
+}
+
+/// Add a bushing of ChLoadsNodeXYZRot.h between nodes `a` and `b` (`Motion::add_node_bushing`). `kind` 0 is
+/// `*BushingSpherical`, 1 `*BushingMate` (the rotational coefficients must be zero for 0). Coefficients in N/m, N s/m,
+/// N m/rad and N m s/rad; the world application frame is a position and a unit quaternion wxyz. Returns the index of
+/// the bushing, or -1 and leaves the beam unchanged.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn euler_add_node_bushing(
+    a: usize,
+    b: usize,
+    kind: u32,
+    kx: f64,
+    ky: f64,
+    kz: f64,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    krx: f64,
+    kry: f64,
+    krz: f64,
+    drx: f64,
+    dry: f64,
+    drz: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+) -> i32 {
+    let v = |x: [f64; 3]| Vec3::new(x[0], x[1], x[2]);
+    let (k, d, kr, dr) = ([kx, ky, kz], [dx, dy, dz], [krx, kry, krz], [drx, dry, drz]);
+    let (position, rotation) = ([px, py, pz], [qw, qx, qy, qz]);
+    let law = match kind {
+        0 if kr == [0.; 3] && dr == [0.; 3] => NodeBushingLaw::Spherical {
+            stiffness: v(k),
+            damping: v(d),
+        },
+        1 => NodeBushingLaw::Mate {
+            stiffness: v(k),
+            damping: v(d),
+            rotational_stiffness: v(kr),
+            rotational_damping: v(dr),
+        },
+        _ => return -1,
+    };
+    // A struct literal, not Frame::new, which normalizes: a quaternion that is not unit is rejected.
+    let frame = Frame {
+        position: v(position),
+        rotation: Quat::new(rotation[0], rotation[1], rotation[2], rotation[3]),
+    };
+    BEAM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|m| m.add_node_bushing(a, b, law, frame))
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or(-1)
+    })
+}
+
+/// `GetForce` and `GetTorque` of bushing `id` at the current node states, in the axes of its application frame on B.
+#[no_mangle]
+pub extern "C" fn euler_node_bushing(id: usize) -> usize {
+    BEAM.with_borrow(|slot| {
+        let Some(e) = slot.as_ref().and_then(|m| m.node_bushing_response(id)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                e.force.x, e.force.y, e.force.z, e.torque.x, e.torque.y, e.torque.z,
+            ]);
             data.len()
         })
     })
