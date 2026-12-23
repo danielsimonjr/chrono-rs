@@ -5,6 +5,18 @@ use crate::torque_functors::TorqueFunctor;
 use std::cell::RefCell;
 
 const MAX_FUNCTORS: usize = 256;
+/// Most table points of all functors together. A full table writes a JSON
+/// text of about 5 MB, so one call stays far below 96 MiB.
+const MAX_POINTS: usize = 100_000;
+
+fn points(f: &TorqueFunctor) -> usize {
+    match f {
+        TorqueFunctor::NonlinearSpring { k, .. } => k.table().len(),
+        TorqueFunctor::NonlinearDamper { c } => c.table().len(),
+        TorqueFunctor::NonlinearSpringDamper { k, c, .. } => k.table().len() + c.table().len(),
+        _ => 0,
+    }
+}
 
 thread_local! {
     static FUNCTORS: RefCell<Vec<TorqueFunctor>> = const { RefCell::new(Vec::new()) };
@@ -62,10 +74,14 @@ pub extern "C" fn torque_functor_set(handle: u32, field: u32, value: f64) -> u32
 }
 
 /// add_pointK (`which` 0) or add_pointC (1). Returns 1, or 0 with the
-/// functor unchanged.
+/// functor unchanged, also when the tables of all functors hold 100,000
+/// points.
 #[no_mangle]
 pub extern "C" fn torque_functor_add_point(handle: u32, which: u32, x: f64, y: f64) -> u32 {
     FUNCTORS.with_borrow_mut(|all| {
+        if all.iter().map(points).sum::<usize>() >= MAX_POINTS {
+            return 0;
+        }
         let Some(f) = all.get_mut(handle as usize) else {
             return 0;
         };

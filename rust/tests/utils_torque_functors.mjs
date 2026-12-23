@@ -58,6 +58,18 @@ assert.throws(() => f[1].addPointK(0.2, 99), RangeError);
 assert.throws(() => f[2].setPreload(NaN), RangeError);
 assert.throws(() => f[4].setSpringCoefficient(Infinity), RangeError);
 assert.deepEqual(f.map(x => x.exportJSON()), before);
+// All tables of the registry share 100,000 points, so one call stays far
+// below 96 MiB, the JSON text of the largest table included.
+t.clear();
+const big = t.nonlinearSpringDamperTorque();
+for (let i = 0; i < 60_000; i++) big.addPointK(i, i);
+for (let i = 0; i < 40_000; i++) big.addPointC(i, -i);
+assert.throws(() => big.addPointC(1e6, 0), RangeError);
+const other = t.nonlinearDamperTorque();
+assert.throws(() => other.addPointC(0, 0), RangeError);
+assert.equal(big.evaluate(0, 0, 70_000, 50_000), -59_999 + 39_999);
+assert.ok(big.exportJSON().length > 1_000_000);
+assert.ok(t.memoryBytes() < 96 * 1024 * 1024);
 // The registry holds 256 functors.
 t.clear();
 for (let i = 0; i < 256; i++) t.linearDamperTorque(i);
