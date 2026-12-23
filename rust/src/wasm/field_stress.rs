@@ -242,8 +242,8 @@ pub extern "C" fn field_deformation_element(
 /// Largest model input, in f64 values (8 MiB).
 pub const MAX_MODEL_VALUES: usize = 1 << 20;
 /// Most nodes and elements of one model through WebAssembly; with the
-/// factor limit of `field::model` the estimate for one call is about 80 MB
-/// (not measured).
+/// factor limit of `field::model` one call peaks at 55 MiB in the largest
+/// accepted model measured (rust/tests/field_memory.mjs).
 pub const MAX_MODEL_NODES: usize = 2000;
 /// Largest model output, in f64 values (8 MiB).
 pub const MAX_MODEL_OUTPUT: usize = 1 << 20;

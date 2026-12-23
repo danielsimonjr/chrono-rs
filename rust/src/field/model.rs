@@ -42,11 +42,13 @@ use crate::truss::{StaticAnalysis, StaticTolerance};
 pub const MAX_NODES: usize = 4_000;
 /// Most elements of one model.
 pub const MAX_ELEMENTS: usize = 2_000;
-/// Most stored entries of the sparse LU factors, fill-in included
-/// (16 bytes each, 24 MiB). With the element limit, the triplets (at most
-/// 1.2 million, 28 MB)
-/// and the assembled matrix (16 MiB) one solve stays below 96 MiB.
-pub const MAX_FACTOR_ENTRIES: usize = 1_500_000;
+/// Most stored entries of the sparse LU factors, fill-in included. The
+/// elimination keeps the entries in ordered maps, several times the 16
+/// bytes of each entry of the final factors. Measured through
+/// WebAssembly, the largest accepted block of hexahedra peaks at 55 MiB and
+/// a refused one at 40 MiB (rust/tests/field_memory.mjs); 1.5 million
+/// entries reached 92 MiB.
+pub const MAX_FACTOR_ENTRIES: usize = 1_000_000;
 /// Most gravity integration points per axis (hexahedra) or the highest
 /// tetrahedron rule order.
 pub const MAX_GRAVITY_POINTS: usize = 5;
