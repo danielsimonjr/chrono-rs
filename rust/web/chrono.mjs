@@ -6842,6 +6842,7 @@ export async function createSpringNetwork(source, { masses, springs, ...options 
 
 // Vectors contain XYZ triples for free nodes in input order. Step loads
 // supplement the persistent nodal loads and gravity supplied at construction.
+// As in ChMesh, gravity gives no weight to a bar: use a nodal load for it.
 export async function createTrussNetwork(source, options = {}) {
     const wasm = await instantiate(source);
     return spatialApi(wasm, options, [], wasm.network_truss);
@@ -11915,6 +11916,83 @@ export async function createElementLoads(source) {
     };
 }
 
+// Loads of ChLoadsNodeXYZRot.h on ChNodeFEAxyzrot nodes. A node is { position, rotation: [w, x, y, z], velocity,
+// spin } with the angular velocity `spin` in node axes. Q holds per node the world force, then the torque in the
+// axes of that node or body. forceAbs is ChLoadNodeXYZRotForceAbs after Update(time); its modulation is
+// { kind: "constant" | "ramp" | "sine" | "sineStep", values: [up to 4] } as in loads::Modulation. generalized is
+// ChLoadNodeXYZRot::ComputeQ of a world force and torque. bushing(law, frame, a, b, options) is one bushing of
+// law "spherical", "plastic", "mate" or "generic" between node A and node or body B ({ body: true });
+// evaluate(a, b) is one ComputeQ, which moves a plastic history, and response(a, b) leaves it. Creating a bushing
+// replaces the previous one of this instance. Units: N, N m, m, rad, s.
+export async function createNodeLoads(source) {
+    const wasm = await instantiate(source);
+    const finite = (v, n) => check(Array.isArray(v) && v.length === n && v.every(Number.isFinite));
+    const nodeValues = n => {
+        check(n && typeof n === "object");
+        const { position, rotation, velocity = [0, 0, 0], spin = [0, 0, 0] } = n;
+        [[position, 3], [rotation, 4], [velocity, 3], [spin, 3]].forEach(([v, k]) => finite(v, k));
+        return [...position, ...rotation, ...velocity, ...spin];
+    };
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const vector = v => (finite(v, 3), v);
+    const modulations = { constant: 0, ramp: 1, sine: 2, sineStep: 3 };
+    const laws = { spherical: 0, plastic: 1, mate: 2, generic: 3 };
+    const zero = Array(3).fill(0);
+    const diagonal = (a, b) => Array.from({ length: 36 }, (_, i) => i % 7 ? 0 : i < 18 ? a[i / 7] : b[i / 7 - 3]);
+    return {
+        forceAbs(node, force, time, { kind = "constant", values = [1] } = {}) {
+            check(Object.hasOwn(modulations, kind) && Array.isArray(values) && values.length <= 4);
+            finite([time], 1);
+            const params = [...values, 0, 0, 0, 0].slice(0, 4);
+            write([...vector(force), modulations[kind], ...params, time, ...nodeValues(node)]);
+            const d = read(wasm.node_load_force());
+            return { q: Array.from(d.slice(0, 6)), force: Array.from(d.slice(6, 9)) };
+        },
+        generalized(node, force, torque) {
+            write([...nodeValues(node), ...vector(force), ...vector(torque)]);
+            return Array.from(read(wasm.node_load_generalized()));
+        },
+        bushing(law, frame, a, b, options = {}) {
+            check(Object.hasOwn(laws, law) && frame && typeof frame === "object");
+            check(options && typeof options === "object" && Object.keys(options).every(k => ["body", "stiffness",
+                "damping", "yield", "rotationalStiffness", "rotationalDamping", "neutralForce", "neutralTorque",
+                "neutralFrame"].includes(k)));
+            const { body = false, stiffness, damping, yield: limit = zero, rotationalStiffness = zero,
+                rotationalDamping = zero, neutralForce = zero, neutralTorque = zero,
+                neutralFrame = { position: zero, rotation: [1, 0, 0, 0] } } = options;
+            check(typeof body === "boolean");
+            const matrices = law === "generic"
+                ? (finite(stiffness, 36), finite(damping, 36), [...stiffness, ...damping])
+                : [...diagonal(vector(stiffness), vector(rotationalStiffness)),
+                    ...diagonal(vector(damping), vector(rotationalDamping))];
+            finite(frame.position, 3);
+            finite(frame.rotation, 4);
+            finite(neutralFrame.position, 3);
+            finite(neutralFrame.rotation, 4);
+            write([laws[law], Number(body), ...frame.position, ...frame.rotation, ...nodeValues(a), ...nodeValues(b),
+                ...matrices, ...vector(limit), ...vector(neutralForce), ...vector(neutralTorque),
+                ...neutralFrame.position, ...neutralFrame.rotation]);
+            check(wasm.node_bushing_init());
+            const call = (a, b, commit) => {
+                write([...nodeValues(a), ...nodeValues(b)]);
+                const d = read(wasm.node_bushing_evaluate(commit));
+                const list = (i, n) => Array.from(d.slice(i, i + n));
+                return {
+                    q: list(0, 12), force: list(12, 3), torque: list(15, 3), plastic: list(18, 3),
+                    frameA: { position: list(21, 3), rotation: list(24, 4) },
+                    frameB: { position: list(28, 3), rotation: list(31, 4) },
+                };
+            };
+            return { evaluate: (a, b) => call(a, b, 1), response: (a, b) => call(a, b, 0) };
+        },
+    };
+}
+
 // Corotational hexahedra ChElementHexaCorot_8 ("hexa8") and ChElementHexaCorot_20
 // ("hexa20"), with a hexahedron mesh. Each instance holds one element and one
 // mesh; creating another replaces it. Matrices are flat row-major arrays. Units
@@ -12057,6 +12135,54 @@ export async function createHexahedra(source) {
                     return { time: d[0], nodes };
                 },
             };
+        },
+    };
+}
+
+// LU_factor and LU_solve of ChUtilsFEA.h: Crout's decomposition with implicit scaling and partial pivoting, for
+// orders 1 to 8. matrix is an array of n rows of n numbers. Returns { pivoting, lu (row-major), pivots, solution },
+// or null when a row of the matrix is zero or a pivot is exactly zero (singular, as the header documents).
+// compiledQuirks: true replaces a zero pivot by 1e-20 and goes on, as the compiled function does.
+export async function luSolve(source, matrix, b, { compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof compiledQuirks === "boolean");
+    const n = matrix?.length;
+    check(Number.isInteger(n) && n >= 1 && n <= 8 && Array.isArray(b) && b.length === n);
+    check(matrix.every(row => Array.isArray(row) && row.length === n && row.every(Number.isFinite)));
+    check(b.every(Number.isFinite));
+    writeBytes(wasm, new Uint8Array(Float64Array.from([...matrix.flat(), ...b]).buffer));
+    const count = wasm.fea_lu_solve(n, Number(compiledQuirks));
+    if (count === 0) return null;
+    const d = Array.from(geometryResult(wasm, count));
+    return { pivoting: d[0] === 1, lu: d.slice(1, 1 + n * n), pivots: d.slice(1 + n * n, 1 + n * n + n),
+        solution: d.slice(1 + n * n + n) };
+}
+
+// The finite-rotation functions of chrono::fea::rotutils (ChRotUtils.h), adapted from MBDyn, used by the Reissner
+// shell. evaluate(phi, a) takes a rotation vector in radians and returns the coefficients a..f of each count
+// (coefficients[count - 1]), the starred coefficients, and the row-major 3x3 matrices of Rot, DRot (G), DRot_I,
+// DRot_IT and Elle(phi, a), with VecRot(Rot(phi)). vecRot(matrix) is VecRot of a row-major 3x3 matrix.
+export async function createRotationUtils(source) {
+    const wasm = await instantiate(source);
+    const vector = v => (check(Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)), v);
+    return {
+        evaluate(phi, a = [0, 0, 0]) {
+            const d = Array.from(geometryResult(wasm, wasm.rotutils_evaluate(...vector(phi), ...vector(a))));
+            const coefficients = [];
+            let k = 0;
+            for (let count = 1; count <= 6; count++) {
+                coefficients.push(d.slice(k, k + count));
+                k += count;
+            }
+            const m = i => d.slice(24 + 9 * i, 33 + 9 * i);
+            return {
+                coefficients, cStar: d[21], eStar: d.slice(22, 24), rot: m(0), drot: m(1), rotAndDrot: [m(2), m(3)],
+                drotInverseTranspose: m(4), drotInverse: m(5), vecRot: d.slice(78, 81), elle: d.slice(81, 90),
+            };
+        },
+        vecRot(matrix) {
+            check(Array.isArray(matrix) && matrix.length === 9 && matrix.every(Number.isFinite));
+            return Array.from(geometryResult(wasm, wasm.rotutils_vec_rot(...matrix)));
         },
     };
 }
@@ -18608,6 +18734,74 @@ export async function createNetNode(source, config) {
         close: () => wasm.net_close(id),
     };
 }
+// ChVehicleCosimTerrainNodeChrono's static readers: typeName(code) (GetTypeAsString,
+// codes 0 RIGID to 5 UNKNOWN), typeFromString(name), typeFromSpec(text) and
+// sizeFromSpec(text) ([length, width] in m) of a terrain specification text.
+// "UNKNOWN" and [0, 0] answer an unreadable text, as in the C++; a text above
+// 64 KiB or a "Type" or patch size that is not a string or number throws a RangeError.
+export async function createCosimTerrainTypes(source) {
+    const wasm = await instantiate(source);
+    const put = value => {
+        check(typeof value === "string");
+        const bytes = new TextEncoder().encode(value);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0 || bytes.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    };
+    const name = code => {
+        const n = wasm.cosim_terrain_type_name(code);
+        if (n === 0) throw new RangeError(`unknown terrain type code ${code}`);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.cosim_bytes() >>> 0, n));
+    };
+    const type = (text, spec) => {
+        put(text);
+        const code = wasm.cosim_terrain_type(spec);
+        if (code < 0) throw new RangeError("invalid terrain specification");
+        return name(code);
+    };
+    return {
+        typeName: name,
+        typeFromString: text => type(text, false),
+        typeFromSpec: text => type(text, true),
+        sizeFromSpec(text) {
+            put(text);
+            const size = [0, 1].map(i => wasm.cosim_terrain_size(i));
+            if (!size.every(Number.isFinite)) throw new RangeError("invalid terrain specification");
+            return size;
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// One exchange of ChVehicleCosimViperNode or ChVehicleCosimCuriosityNode (rover
+// "viper", "curiosity" or "scarecrow") at initLoc (m) and initYaw (rad), with the rigid
+// terrain node of terrainSpec (RIGID JSON text) and a bypass tire node per wheel, all
+// computed in Wasm through the initialization and the step-0 synchronization, and
+// compared with `trace` (src/tests/rust/vehicle-cosim-rover.sh). `meshes` are the
+// rover's collision mesh texts in the order of RoverKind::mesh_count. Returns
+// { messages, pose, velocity, force, other } (largest differences) or { rank, call }
+// for the first differing call. Inputs above 16 MiB throw a RangeError.
+export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, trace, terrainSpec, meshes,
+    tire = [10, 0.25, 0.2], length = 6, width = 2, pathLength = 4, stepSize = 1e-3 }) {
+    const wasm = await instantiate(source);
+    const kind = ["viper", "curiosity", "scarecrow"].indexOf(rover);
+    check(kind >= 0 && Array.isArray(meshes) && meshes.every(m => typeof m === "string") &&
+        typeof trace === "string" && typeof terrainSpec === "string");
+    const bytes = new TextEncoder().encode([trace, terrainSpec, ...meshes].join("\0"));
+    if (bytes.length > 16 * 2 ** 20) throw new RangeError("rover exchange input above 16 MiB");
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const n = wasm.cosim_rover_exchange(kind, ...initLoc, initYaw, ...tire, length, width, pathLength, stepSize);
+    if (n === -6) {
+        const [rank, call] = geometryResult(wasm, 2);
+        return { rank, call, memoryBytes: wasm.memory.buffer.byteLength };
+    }
+    if (n < 0) throw Object.assign(new RangeError(`rover exchange error ${n}`), { code: n });
+    const [pose, velocity, force, other] = geometryResult(wasm, 4);
+    return { messages: n, pose, velocity, force, other, memoryBytes: wasm.memory.buffer.byteLength };
+}
+
 // One rank of a recorded vehicle co-simulation (ChVehicleCosim* nodes), replayed
 // from the trace of src/tests/rust/vehicle-cosim.sh, with the rigid tire node built
 // from `tireJSON` and its Wavefront text `tireOBJ`, or a bypass tire node given
@@ -18739,6 +18933,96 @@ export async function estimateTireInertia(source, { width, aspectRatio, rimDiame
     return Array.from(geometryResult(wasm, n));
 }
 
+// Deformable FEA tire (ANCFTire, ReissnerTire, ANCFToroidalTire,
+// ReissnerToroidalTire, HMMWV_ANCFTire, HMMWV_ANCF4LumpedTire,
+// HMMWV_ReissnerTire). `tire` is a JSON text or one of "ancf-toroidal",
+// "reissner-toroidal", "hmmwv-ancf4", "hmmwv-ancf8", "hmmwv-ancf4-lumped",
+// "hmmwv-reissner". build() creates the mesh in a moving wheel frame; mass(),
+// pressure() and internalForces() follow ChMesh and the shell elements.
+const FEA_TIRE_PRESETS = ["ancf-toroidal", "reissner-toroidal", "hmmwv-ancf4", "hmmwv-ancf8",
+    "hmmwv-ancf4-lumped", "hmmwv-reissner"];
+export async function createFeaTire(source, tire) {
+    const preset = FEA_TIRE_PRESETS.indexOf(tire);
+    check(typeof tire === "string" && tire.length > 0);
+    const wasm = preset >= 0 ? await instantiate(source) : await geometryInput(source, tire);
+    check(wasm.tire_fea_load(preset >= 0 ? preset + 1 : 0));
+    const read = n => (n > 0 ? geometryResult(wasm, n) : null);
+    const NODE = 26;
+    const count = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+    return {
+        spec() {
+            const v = read(wasm.tire_fea_spec());
+            return { radius: v[0], rimRadius: v[1], width: v[2], defaultPressure: v[3],
+                shell: ["ancf4", "ancf8", "reissner"][v[4]], divisionsWidth: v[5] };
+        },
+        setDivisions(circumference, bead, sidewall, tread) {
+            check([circumference, bead, sidewall, tread].every(count));
+            return Boolean(wasm.tire_fea_set_divisions(circumference, bead, sidewall, tread));
+        },
+        setToroidal(rimRadius, height, thickness, circumference, width) {
+            check([rimRadius, height, thickness].every(Number.isFinite) && [circumference, width].every(count));
+            return Boolean(wasm.tire_fea_set_toroidal(rimRadius, height, thickness, circumference, width));
+        },
+        setLugCopies(copies) {
+            check(count(copies));
+            return Boolean(wasm.tire_fea_set_lug_copies(copies));
+        },
+        // Frame: { position, rotation [w, x, y, z], velocity, angularVelocity }. Returns the node count, 0 if refused.
+        build({ position = [0, 0, 0], rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = {},
+            compiledQuirks = false) {
+            const values = [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity)];
+            check(rotation.length === 4 && values.every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            return wasm.tire_fea_build(...values, compiledQuirks);
+        },
+        nodes() {
+            const v = read(wasm.tire_fea_nodes());
+            if (!v) return [];
+            const out = [];
+            for (let i = 0; i < v.length; i += NODE) out.push(v.slice(i, i + NODE));
+            return out;
+        },
+        elements() {
+            const v = read(wasm.tire_fea_elements());
+            if (!v) return [];
+            const out = [];
+            for (let i = 0; i < v.length; i += 13) {
+                out.push({ region: v[i], nodes: Array.from(v.slice(i + 2, i + 2 + v[i + 1])),
+                    lengths: [v[i + 10], v[i + 11]], layers: v[i + 12] });
+            }
+            return out;
+        },
+        links() {
+            const v = read(wasm.tire_fea_links());
+            if (!v) return null;
+            const rim = Array.from(v.slice(1, 1 + v[0]));
+            const lugs = [];
+            for (let i = 1 + v[0]; i < v.length; i += 4) lugs.push(Array.from(v.slice(i, i + 4)));
+            return { rim, lugs };
+        },
+        mass(compiledQuirks = false) {
+            check(typeof compiledQuirks === "boolean");
+            const v = read(wasm.tire_fea_mass(compiledQuirks));
+            return v && { mass: v[0], com: Array.from(v.slice(1, 4)), inertia: Array.from(v.slice(4, 13)),
+                nodeMasses: v.slice(13) };
+        },
+        pressure(pressure) {
+            check(Number.isFinite(pressure));
+            return read(wasm.tire_fea_pressure(pressure));
+        },
+        // `state` holds 26 values per node, as nodes() returns them.
+        internalForces(state, compiledQuirks = false) {
+            check(Array.isArray(state) && typeof compiledQuirks === "boolean");
+            const flat = state.flatMap(n => Array.from(n));
+            check(flat.length === NODE * state.length && flat.every(Number.isFinite));
+            const offset = wasm.tire_fea_state(flat.length) >>> 0;
+            if (offset === 0) return null;
+            new Float64Array(wasm.memory.buffer, offset, flat.length).set(flat);
+            return read(wasm.tire_fea_internal(compiledQuirks));
+        },
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+    };
+}
+
 // Isolated in-process imposed-slip rig. Sample once, then advance the prescribed
 // +X spindle motion by dt seconds. Loads on the road are at the contact point.
 export async function createSlipRig(source, tireJSON, options) {
@@ -18781,6 +19065,84 @@ export async function createCarrierRig(source, tireJSON, options = {}) {
             check(node >= 0 && Number.isFinite(dt));
             return result(wasm.carrier_advance(node, dt));
         },
+    };
+}
+
+// ChWheelTestRig logic for a wheel without a suspension. Options: compiledQuirks
+// (gravity 9.8 as compiled, else the documented 9.81), gravity, normalLoad (N),
+// camber (rad), stepSize, timeDelay, settlingTime (s, negative for the default),
+// terrain ("SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"), patch
+// { length, width, depth } (m). Motion functions are { constant } or
+// { sine: [amplitude, frequencyHz, phase] }; constantSlip: [slip, baseSpeed].
+// The multibody model gives the hub state; the rig gives phases, motor
+// functions and the output channels.
+export async function createWheelTestRig(source, options = {}) {
+    const {
+        compiledQuirks = false, gravity = NaN, normalLoad = 1000, camber = 0, stepSize = 1e-3, timeDelay = 0,
+        settlingTime = -1, terrain = "NONE", patch = { length: 0, width: 0, depth: 0 },
+        longSpeed, angSpeed, slipAngle, constantSlip,
+    } = options;
+    const wasm = await instantiate(source);
+    const kind = ["SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"].indexOf(terrain);
+    check(kind >= 0 && typeof compiledQuirks === "boolean");
+    check(wasm.wheel_test_rig_new(compiledQuirks, gravity, normalLoad, camber, stepSize, timeDelay, settlingTime,
+        kind, patch.length, patch.width, patch.depth ?? 0));
+    const fun = (which, f) => {
+        if (f === undefined) return;
+        if (f.sine !== undefined) check(wasm.wheel_test_rig_function(which, 1, ...f.sine));
+        else check(wasm.wheel_test_rig_function(which, 0, f.constant, 0, 0));
+    };
+    fun(0, longSpeed);
+    fun(1, angSpeed);
+    fun(2, slipAngle);
+    if (constantSlip !== undefined) check(wasm.wheel_test_rig_function(0, 2, constantSlip[0], constantSlip[1], 0));
+    const data = n => Array.from(geometryResult(wasm, n));
+    const orNull = x => (Number.isNaN(x) ? null : x);
+    return {
+        /** { carrierMass, chassisMass, totalMass, inertia, loadApplied, slipPos, wheelPos, wheelRot } */
+        mechanism(wheelMass, assemblyMass, radius) {
+            const d = data(wasm.wheel_test_rig_mechanism(wheelMass, assemblyMass, radius));
+            return {
+                carrierMass: d[0], chassisMass: d[1], totalMass: d[2], inertia: d[3], loadApplied: d[4] === 1,
+                slipPos: d.slice(5, 8), wheelPos: d.slice(8, 11), wheelRot: d.slice(11, 15),
+            };
+        },
+        /** mode "SUSPEND", "DROP" or "TEST"; false for a second call or invalid input. */
+        initialize(mode, dropSpeed, hubPos, radius) {
+            const m = ["SUSPEND", "DROP", "TEST"].indexOf(mode);
+            check(m >= 0);
+            return wasm.wheel_test_rig_initialize(m, dropSpeed, ...hubPos, radius);
+        },
+        /** Phase logic at the start of Advance: { dropDone, outputEnabled }, null for invalid input. */
+        advance(time, hubZ) {
+            const e = wasm.wheel_test_rig_advance(time, hubZ);
+            return e < 0 ? null : { dropDone: (e & 1) !== 0, outputEnabled: (e & 2) !== 0 };
+        },
+        state(time) {
+            const d = data(wasm.wheel_test_rig_state(time));
+            return {
+                output: d[0] === 1, timeDelay: d[1], dropActive: d[2] === 1, settlingTime: d[3],
+                terrainHeight: d[4], terrainOffset: d[5], mass: d[6], patchCenterX: d[7],
+                carrierSpeed: orNull(d[8]), wheelSpeed: orNull(d[9]), slipAngle: d[10], dropSpeed: orNull(d[11]),
+            };
+        },
+        /** hub { pos, rot (w, x, y, z), linVel, angVelLocal }; outputs { wheelForce, wheelMoment, linMotorForce,
+         * rotMotorLoad, carrierX, carrierSpeed, steeringActuator } (null without the item).
+         * Returns { channels: 21 values of GetOutputChannels, patchEnd }. */
+        channels(hub, out) {
+            const n = x => (x === null || x === undefined ? NaN : x);
+            const v = [...hub.pos, ...hub.rot, ...hub.linVel, ...hub.angVelLocal, ...out.wheelForce, ...out.wheelMoment,
+                n(out.linMotorForce), n(out.rotMotorLoad), out.carrierX, out.carrierSpeed, n(out.steeringActuator)];
+            check(v.length === 24);
+            const bytes = new Uint8Array(new Float64Array(v).buffer);
+            const at = wasm.input_buffer(bytes.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+            const d = data(wasm.wheel_test_rig_channels());
+            check(d.length === 22);
+            return { channels: d.slice(0, 21), patchEnd: d[21] === 1 };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }
 
@@ -19999,6 +20361,16 @@ export async function reduceCms(source, model, options = {}) {
     });
     check(offset === size);
     return result;
+}
+
+// ffrf_rotation of ChFfrfRotation.h at the rotation vector theta (rad): the coefficients a and b of the inverse
+// SO(3) left Jacobian I - [theta]/2 + a [theta]^2 (da = b theta . dtheta), and the row-major matrices skew and
+// inverseLeft.
+export async function ffrfRotationMaps(source, theta) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(theta) && theta.length === 3 && theta.every(Number.isFinite));
+    const d = Array.from(geometryResult(wasm, wasm.ffrf_rotation_maps(...theta)));
+    return { a: d[0], b: d[1], skew: d.slice(2, 11), inverseLeft: d.slice(11, 20) };
 }
 
 // Evaluate a reduced floating-frame component. All matrices are flat and
@@ -22649,6 +23021,30 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
                 flags = value ? flags | (1 << index) : flags & ~(1 << index);
             }
             check(wasm.euler_set_member_options(element, flags));
+        },
+        // A stiff bushing of ChLoadsNodeXYZRot.h between nodes a and b, as in a ChLoadContainer: law {kind:
+        // "spherical" or "mate", stiffness, damping, rotationalStiffness, rotationalDamping} (N/m, N s/m, N m/rad,
+        // N m s/rad), frame {position, rotation: [w, x, y, z]} in world axes at the current poses. Returns its index.
+        addNodeBushing(a, b, law, frame) {
+            for (const node of [a, b]) check(Number.isInteger(node) && node >= 0 && node < count);
+            check(law && typeof law === "object" && frame && typeof frame === "object");
+            const {kind, stiffness, damping = [0, 0, 0], rotationalStiffness = [0, 0, 0],
+                rotationalDamping = [0, 0, 0], ...other} = law;
+            check(Object.keys(other).length === 0 && (kind === "spherical" || kind === "mate"));
+            const rotation = frame.rotation ?? [1, 0, 0, 0];
+            check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
+            const index = wasm.euler_add_node_bushing(a, b, kind === "mate" ? 1 : 0, ...vector(stiffness),
+                ...vector(damping), ...vector(rotationalStiffness), ...vector(rotationalDamping),
+                ...vector(frame.position), ...Array.from(rotation, Number));
+            check(index >= 0);
+            return index;
+        },
+        // GetForce and GetTorque at the current state, in the axes of the application frame on B.
+        nodeBushing(index) {
+            check(Number.isInteger(index) && index >= 0);
+            const data = geometryResult(wasm, wasm.euler_node_bushing(index));
+            check(data.length === 6);
+            return {force: Array.from(data.subarray(0, 3)), torque: Array.from(data.subarray(3, 6))};
         },
         memberOptions(element) {
             location(element, 0);

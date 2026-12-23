@@ -20,7 +20,7 @@ ContIntToDescriptor(const unsigned int off_L,	80	missing	missing	missing — No 
 ContIntFromDescriptor(const unsigned int off_L, ChVectorDynamic<>& L) override	83	missing	missing	missing — No descriptor round trip.
 InjectConstraints(ChSystemDescriptor& descriptor) override	84	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — N, U, V, then spin and roll rows.
 ConstraintsBiReset() override	85	missing	missing	missing — Rows rebuilt each step.
-ConstraintsBiLoad_C(double factor = 1., double recovery_clamp = 0.1, bool do_clamp = false) override	86	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Same rule as ContIntLoadConstraint_C on coupled solvers only; the default PSOR path uses Nsc::separation_speed (see ChContactNSC.h.tsv).
+ConstraintsBiLoad_C(double factor = 1., double recovery_clamp = 0.1, bool do_clamp = false) override	86	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Same bounce rule as ContIntLoadConstraint_C; rigid penetration on the uncoupled path is corrected by Nsc.recovery (see ChContactNSC.h.tsv).
 ConstraintsFetch_react(double factor) override	87	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/src/joints/contact.rs (unit tests) — Multipliers times 1/dt.
 Rx;	91	rust/src/joints/contact.rs append (spin row) + rust/src/joints/contact.rs torque_row	missing	rust/tests/nsc.rs — angular_resistance_limits_each_couple_and_stops_without_reversal.
 Ru;	92	rust/src/joints/contact.rs append (roll row U)	missing	rust/tests/nsc.rs — rolling_ball_slows_without_slip.

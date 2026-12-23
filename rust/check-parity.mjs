@@ -121,6 +121,23 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid description row");
             continue;
         }
+        if (name === "vehicle-cosim-terrain-types") {
+            // N code,name / S name,code / F source,code,length,width; the source is a data path or hex text.
+            const [kind, a, b, ...rest] = fields;
+            const name = /^[A-Za-z_ ]*$/, number = x => x.trim() && Number.isFinite(Number(x));
+            assert.ok((kind === "N" && number(a) && name.test(b) && !rest.length) ||
+                (kind === "S" && name.test(a) && number(b) && !rest.length) ||
+                (kind === "F" && /^(data\/[A-Za-z0-9_\/.-]+\.json|hex:[0-9a-f]*)$/.test(a) && [b, ...rest].length === 3 &&
+                    [b, ...rest].every(number)), "Invalid terrain type row");
+            continue;
+        }
+        if (name === "wheel-test-rig") {
+            // I (setup), S (step) and F (function) rows of numbers; -1e300 marks a missing motor.
+            const [kind, ...numbers] = fields;
+            assert.ok(/^[ISF]$/.test(kind) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid wheel test rig row");
+            continue;
+        }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
             // and the A rows hold actuation names, the empty name included.
@@ -554,6 +571,45 @@ for (const path of [
     "src/chrono/fea/ChLinkNodeFace.h",
     "src/chrono/fea/ChLinkNodeSlopeFrame.h",
     "src/chrono/fea/ChLoadsNodeXYZRot.h",
+    "src/chrono/fea/ChRotUtils.h",
+    "src/chrono/fea/ChUtilsFEA.h",
+    "src/chrono/fea/ChFfrfRotation.h",
+    "src/chrono/fea/ChFfrfTolerances.h",
+    "src/chrono/fea/ChMaterialFEA.h",
+    "src/chrono/fea/ChElementANCF.h",
+    "src/chrono/fea/ChElementTetrahedron.h",
+    "src/chrono/fea/ChElementCorotational.h",
+    "src/chrono/fea/ChElementBeam.h",
+    "src/chrono/fea/ChElementShell.h",
+    "src/chrono/fea/ChNodeFEAbase.h",
+    "src/chrono/fea/ChElementBase.h",
+    "src/chrono/fea/ChElementGeneric.h",
+    "src/chrono/fea/ChNodeFEAxyz.h",
+    "src/chrono/fea/ChNodeFEAxyzrot.h",
+    "src/chrono/fea/ChNodeFEAxyzP.h",
+    "src/chrono/fea/ChNodeFEAxyzD.h",
+    "src/chrono/fea/ChNodeFEAxyzDD.h",
+    "src/chrono/fea/ChNodeFEAxyzDDD.h",
+    "src/chrono/fea/ChNodeFEAcurv.h",
+    "src/chrono/fea/ChTetrahedronFace.h",
+    "src/chrono/fea/ChMeshSurface.h",
+    "src/chrono/fea/ChMeshExporter.h",
+    "src/chrono/fea/ChMeshFileLoader.h",
+    "src/chrono/fea/ChFfrfHistoryWriter.h",
+    "src/chrono/fea/ChFfrfNastranLoader.h",
+    "src/chrono/fea/ChBeamSection.h",
+    "src/chrono/fea/ChBeamSectionShape.h",
+    "src/chrono/fea/ChMesh.h",
+    "src/chrono/fea/ChMaterialShellKirchhoff.h",
+    "src/chrono/fea/ChElementShellBST.h",
+    "src/chrono/fea/ChContactSurfaceMesh.h",
+    "src/chrono/fea/ChContactSurfaceNodeCloud.h",
+    "src/chrono/fea/ChContactSurfaceSegmentSet.h",
+    "src/chrono/fea/ChFfrfBody.h",
+    "src/chrono/fea/ChFfrfReduction.h",
+    "src/chrono/fea/ChFfrfSurface.h",
+    "src/chrono/fea/ChLinkBeamIGAFrame.h",
+    "src/chrono/fea/ChLoadContactSurfaceMesh.h",
     "src/chrono/fea/ChContactSurface.h",
     "src/chrono/physics/ChSystem.h",
     "src/chrono/geometry/ChDelaunay2D.h",
@@ -873,6 +929,9 @@ for (const path of [
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeRigid.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimRigNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimViperNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimCuriosityNode.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeChrono.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeSCM.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
@@ -1056,6 +1115,17 @@ for (const path of [
     "src/chrono_vehicle/chassis/ChassisConnectorTorsion.h",
     "src/chrono_vehicle/chassis/ChassisConnectorArticulated.h",
     "src/chrono_vehicle/wheeled_vehicle/test_rig/ChWheelTestRig.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChDeformableTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChFEATire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChANCFTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ANCFTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ANCFToroidalTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChReissnerTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ReissnerTire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ReissnerToroidalTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCFTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCF4LumpedTire.h",
+    "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ReissnerTire.h",
 ]) {
     const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
