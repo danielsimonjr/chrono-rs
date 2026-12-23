@@ -1,7 +1,9 @@
 //! Replay ChCollisionSystemMulticore (storage, AABBs, broadphase, the MPR,
 //! PRIMS and hybrid narrowphase, the active bounding box) and ChRayTest on
 //! the scenes of src/tests/rust/collision-system.sh.
-use chrono_rs::collision::ray::{ray_hit, ray_hits, MAX_RAYS, MAX_RAY_BIN_STEPS};
+use chrono_rs::collision::ray::{
+    ray_hit, ray_hits, MAX_RAYS, MAX_RAY_BIN_STEPS, MAX_RAY_SHAPE_TESTS,
+};
 use chrono_rs::collision::system::{
     BodyState, CollisionOutcome, CollisionSystem, ModelShape, Narrowphase, ShapeInstance,
 };
@@ -660,4 +662,39 @@ fn box_pairs_fit_their_eight_slots() {
     }
     assert!(poses > 50_000, "{poses}");
     assert!(worst <= 8, "{worst} contacts");
+}
+
+#[test]
+fn ray_shape_tests_are_bounded() {
+    // 1000 bins in a row, 40 balls in each, and rays that cross every bin and miss every
+    // ball: each ray tests all 40000 shape entries.
+    let mut sys = CollisionSystem::new(false);
+    sys.set_grid_resolution([1000, 1, 1]).unwrap();
+    sys.set_envelope(0.).unwrap();
+    let mut bodies = Vec::new();
+    for k in 0..40_000usize {
+        let ball = ShapeInstance {
+            shape: ModelShape::Sphere { radius: 0.004 },
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        sys.add(k, 1, 0, &[ball]).unwrap();
+        bodies.push(BodyState {
+            position: Vec3::new((k / 40) as f64 + 0.5, 0.01 * (k % 40) as f64, 0.),
+            rotation: Quat::IDENTITY,
+            active: true,
+            collide: true,
+        });
+    }
+    let out = sys.run(&bodies).unwrap();
+    let entries = out.grid.as_ref().unwrap().entries.len();
+    assert!(entries >= 40_000);
+    let ray = (Vec3::new(0., 0.005, 0.), Vec3::new(1000., 0.005, 0.));
+    let most = (MAX_RAY_SHAPE_TESTS / entries as u64) as usize;
+    assert!(most < MAX_RAYS);
+    // Without the test bound, MAX_RAYS such rays took 10 times the 33 s that `most` rays
+    // take in a debug build.
+    let hits = ray_hits(&sys, &out, &vec![ray; 64], false).unwrap();
+    assert!(hits.iter().all(Option::is_none));
+    assert!(ray_hits(&sys, &out, &vec![ray; most + 1], false).is_none());
 }

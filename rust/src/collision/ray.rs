@@ -16,6 +16,9 @@ pub const MAX_RAYS: usize = 1 << 16;
 /// Most grid bins that one [`ray_hits`] call may visit: rays times the sum
 /// of the bins per axis.
 pub const MAX_RAY_BIN_STEPS: u64 = 1 << 26;
+/// Most shape tests one [`ray_hits`] call may need: rays times the shape–bin entries of the
+/// grid, as a ray tests every entry of each bin it walks through.
+pub const MAX_RAY_SHAPE_TESTS: u64 = 1 << 28;
 
 /// `ChRayTest::RayHitInfo` with the body of the hit shape: hit shape and
 /// body, the point, the normal of the shape there, the distance from the
@@ -473,8 +476,9 @@ pub fn ray_hit(
 }
 
 /// [`ray_hit`] for several segments, `(start, end)` each. None for more
-/// than [`MAX_RAYS`] segments or a walk bound (rays times the sum of the bins
-/// per axis) above [`MAX_RAY_BIN_STEPS`].
+/// than [`MAX_RAYS`] segments, a walk bound (rays times the sum of the bins
+/// per axis) above [`MAX_RAY_BIN_STEPS`] or a test bound (rays times the
+/// shape–bin entries) above [`MAX_RAY_SHAPE_TESTS`].
 pub fn ray_hits(
     system: &CollisionSystem,
     state: &CollisionOutcome,
@@ -484,7 +488,12 @@ pub fn ray_hits(
     let per_ray = state.grid.as_ref().map_or(0, |g| {
         g.bins_per_axis.iter().map(|&b| u64::from(b)).sum::<u64>()
     });
-    (rays.len() <= MAX_RAYS && rays.len() as u64 * per_ray <= MAX_RAY_BIN_STEPS).then(|| {
+    let entries = state.grid.as_ref().map_or(0, |g| g.entries.len() as u64);
+    let n = rays.len() as u64;
+    let bounded = rays.len() <= MAX_RAYS
+        && n * per_ray <= MAX_RAY_BIN_STEPS
+        && n * entries <= MAX_RAY_SHAPE_TESTS;
+    bounded.then(|| {
         rays.iter()
             .map(|&(s, e)| ray_hit(system, state, s, e, compiled_quirks))
             .collect()
