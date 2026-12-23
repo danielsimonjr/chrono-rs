@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     math::{Frame, Quat, Vec3},
-    powertrain::ShaftPowertrainSpec,
+    powertrain::{DriveMode, ShaftPowertrainSpec},
     vehicle_core::DriverCommands,
     wheeled::{VehicleSpec, WheeledVehicle},
 };
@@ -152,6 +152,22 @@ pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
         })
     })
     .unwrap_or(false)
+}
+
+/// `ChAutomaticTransmission::SetDriveMode`: 0 forward, 1 neutral, 2
+/// reverse; the following Synchronize calls keep it. False, with the system
+/// unchanged, for another mode, no vehicle in the world, no powertrain or a
+/// manual transmission.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_drive_mode(mode: u32) -> bool {
+    let mode = match mode {
+        0 => DriveMode::Forward,
+        1 => DriveMode::Neutral,
+        2 => DriveMode::Reverse,
+        _ => return false,
+    };
+    with_vehicle(|car| TRAIN.with_borrow_mut(|train| car.set_drive_mode(train, mode).is_some()))
+        .unwrap_or(false)
 }
 
 /// `DisconnectDriveline`. False without a vehicle or when the driveline IDs

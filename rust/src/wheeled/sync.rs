@@ -16,7 +16,7 @@ use crate::{
     math::Frame,
     mbd_matrix::Matrix33,
     physics::System,
-    powertrain::{ShaftPowertrainAssembly, ShaftPowertrainSpec},
+    powertrain::{DriveMode, ShaftPowertrainAssembly, ShaftPowertrainSpec},
     shaft::{checkpoint::Train, Error, Link},
     steering::set_steering,
     vehicle_core::{DriverCommands, InertiaSum, PartInertia},
@@ -40,6 +40,8 @@ pub struct WheeledVehicle {
     /// `GetMaxSteeringAngle` in radians; None when the default estimate has
     /// no real value.
     steering_angle: Option<f64>,
+    /// `m_drive_mode` of the automatic transmission, forward at installation.
+    drive_mode: DriveMode,
 }
 
 impl WheeledVehicle {
@@ -84,6 +86,7 @@ impl WheeledVehicle {
                     disconnected: false,
                     turning_radius: spec.turning_radius,
                     steering_angle,
+                    drive_mode: DriveMode::Forward,
                 })
             },
         )
@@ -242,6 +245,27 @@ impl WheeledVehicle {
             *omega = train.shafts.get(id)?.speed;
         }
         Some(omegas)
+    }
+
+    /// `GetTransmission()->asAutomatic()->SetDriveMode(mode)`: forward
+    /// (first gear), neutral or reverse, kept by the following
+    /// [Self::synchronize] calls. The present mode changes nothing, even after
+    /// another gear was selected directly. None, with the vehicle and the train
+    /// unchanged, without a powertrain, for a manual transmission or for IDs
+    /// that do not match.
+    pub fn set_drive_mode(&mut self, train: &mut Train, mode: DriveMode) -> Option<()> {
+        let power = self.power.as_ref()?;
+        power.converter?;
+        if self.drive_mode != mode {
+            power.select_drive_mode(train, mode)?;
+            self.drive_mode = mode;
+        }
+        Some(())
+    }
+
+    /// `ChAutomaticTransmission::GetDriveMode`.
+    pub fn drive_mode(&self) -> DriveMode {
+        self.drive_mode
     }
 
     /// Current gear of the powertrain: −1, 0 or a forward gear.
