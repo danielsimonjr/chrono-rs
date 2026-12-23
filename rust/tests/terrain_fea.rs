@@ -25,6 +25,14 @@ fn scene(index: usize) -> FeaTerrain {
             Vec3::new(0.8, 0.4, 0.2),
             [4, 2, 1],
         )
+    } else if index == 3 {
+        // N_x != N_y below the top layer: the compiled y-side indices fix
+        // interior node 22 and leave side nodes 20 and 24 free.
+        (
+            Vec3::new(-0.4, -0.2, -0.4),
+            Vec3::new(0.8, 0.4, 0.4),
+            [4, 2, 2],
+        )
     } else {
         let soil = FeaSoil {
             density: 1800.,
@@ -43,7 +51,7 @@ fn scene(index: usize) -> FeaTerrain {
     };
     // The compiled side indices of FEATerrain.cpp:147 and :151.
     t.set_compiled_quirks(true);
-    t.set_plasticity(index != 2);
+    t.set_plasticity(index < 2);
     assert!(t.initialize(start, size, divisions, [0., 0., -9.81]));
     t
 }
@@ -51,14 +59,14 @@ fn scene(index: usize) -> FeaTerrain {
 #[test]
 fn fea_terrain_matches_the_compiled_class() {
     let rows = rows();
-    assert_eq!(rows.len(), 1010);
+    assert_eq!(rows.len(), 1380);
     let mut largest = [0f64; 2];
     let mut check = |a: f64, b: f64, tol: f64, k: usize, what: &str| {
         let e = (a - b).abs();
         largest[k] = largest[k].max(e);
         assert!(e <= tol, "{what}: {a} vs {b}");
     };
-    for s in 0..3 {
+    for s in 0..4 {
         let mut t = scene(s);
         let mine: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] as usize == s).collect();
         let mut stepped = 0;
@@ -116,7 +124,7 @@ fn fea_terrain_matches_the_compiled_class() {
                 kind => {
                     let step = r[2] as usize;
                     while stepped < step {
-                        if stepped == 0 {
+                        if stepped == 0 && s != 3 {
                             t.mesh_mut()
                                 .unwrap()
                                 .set_force(22, [0., 0., -3000.])

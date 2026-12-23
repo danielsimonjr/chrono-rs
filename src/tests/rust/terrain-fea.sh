@@ -18,6 +18,10 @@
 # every step of scenes 0 and 1 has a NaN residual and the nodes stay put.
 # Scene 2 is scene 1 with SetPlasticity(false) on every element after
 # Initialize: elastic Hencky bricks that move.
+# Scene 3 keeps the default soil with 4 x 2 x 2 elements and elastic bricks:
+# N_x != N_y below the top layer, so the compiled y-side indices fix interior
+# node 22 and leave side nodes 20 and 24 free; it falls under gravity for 5
+# steps.
 # Steps are ChTimestepperEulerImplicitLinearized of 2 ms with ChSolverSparseQR.
 set -euo pipefail
 if (( $# != 2 )); then
@@ -67,7 +71,11 @@ void Run(int scene) {
     FEATerrain terrain(&sys);
     ChVector3d start(-0.4, -0.2, -0.2), dims(0.8, 0.4, 0.2);
     ChVector3i divs(4, 2, 1);
-    if (scene >= 1) {
+    if (scene == 3) {
+        start = ChVector3d(-0.4, -0.2, -0.4);
+        dims = ChVector3d(0.8, 0.4, 0.4);
+        divs = ChVector3i(4, 2, 2);
+    } else if (scene >= 1) {
         terrain.SetSoilParametersFEA(1800, 2e6, 0.25, 2000, 1000, 20, 5);
         terrain.RegisterFrictionFunctor(chrono_types::make_shared<Friction>());
         start = ChVector3d(0, 0, 0);
@@ -78,7 +86,7 @@ void Run(int scene) {
         << ',' << terrain.m_hardening_slope << ',' << terrain.m_friction_angle << ',' << terrain.m_dilatancy_angle << '\n';
     terrain.Initialize(start, dims, divs);
     auto mesh = terrain.GetMesh();
-    if (scene == 2)
+    if (scene >= 2)
         for (unsigned int e = 0; e < mesh->GetNumElements(); e++)
             std::dynamic_pointer_cast<ChElementHexaANCF_3813_9>(mesh->GetElement(e))->SetPlasticity(false);
     int corners = (divs.x() + 1) * (divs.y() + 1) * (divs.z() + 1);
@@ -108,7 +116,7 @@ void Run(int scene) {
             << double(terrain.GetCoefficientFriction(loc)) << '\n';
     }
     int steps = 5;
-    if (scene >= 1) {
+    if (scene == 1 || scene == 2) {
         int top = 2 * 9 + 4;  // centre of the top layer
         std::dynamic_pointer_cast<ChNodeFEAxyz>(mesh->GetNode(top))->SetForce(ChVector3d(0, 0, -3000));
         steps = 10;
@@ -137,6 +145,7 @@ int main() {
     Run(0);
     Run(1);
     Run(2);
+    Run(3);
 }
 CPP
 # The Eigen object layout must match the library build, so pass its architecture flag.

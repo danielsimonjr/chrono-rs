@@ -8,21 +8,25 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("terrain-fea.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 1010);
+assert.equal(rows.length, 1380);
 // Same declarations and reasons as terrain_fea.rs.
 const TOL = 1e-15, STEP_TOL = 1e-11;
 const MiB = 1 << 20;
 let largest = 0;
 
-for (let s = 0; s < 3; s++) {
+for (let s = 0; s < 4; s++) {
     const t = await createFeaTerrain(module);
     let start = [-0.4, -0.2, -0.2], size = [0.8, 0.4, 0.2], divs = [4, 2, 1];
-    if (s > 0) {
+    if (s === 3) {
+        // N_x != N_y below the top layer: the compiled y-side indices fix
+        // interior node 22 and leave side nodes 20 and 24 free.
+        [start, size, divs] = [[-0.4, -0.2, -0.4], [0.8, 0.4, 0.4], [4, 2, 2]];
+    } else if (s > 0) {
         t.setSoilParametersFEA({ density: 1800, young: 2e6, poisson: 0.25, yieldStress: 2000, hardeningSlope: 1000, frictionAngle: 20, dilatancyAngle: 5 });
         t.registerFrictionFunctor(p => 0.5 + 0.1 * p[0] - 0.2 * p[1]);
         [start, size, divs] = [[0, 0, 0], [0.4, 0.4, 0.4], [2, 2, 2]];
     }
-    t.setOptions({ plasticity: s !== 2, compiledQuirks: true });
+    t.setOptions({ plasticity: s < 2, compiledQuirks: true });
     t.initialize(start, size, divs);
     const mesh = t.getMesh(), initial = t.state();
     let stepped = 0;
@@ -47,7 +51,7 @@ for (let s = 0; s < 3; s++) {
                 continue;
             }
             while (stepped < r[2]) {
-                if (stepped === 0) t.setForce(22, [0, 0, -3000]);
+                if (stepped === 0 && s !== 3) t.setForce(22, [0, 0, -3000]);
                 t.step(0.002);
                 stepped++;
             }
