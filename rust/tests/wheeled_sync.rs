@@ -26,6 +26,16 @@
 //!   2000 iterations, variant 1).
 //! - the vehicle mass to 1e-12 relative.
 //!
+//! - the end of the steering manoeuvre, rows 1660 to 1700 (TRANSIENT): a
+//!   wheel unloads and the spindle omegas swing by 2 rad/s within 20 steps.
+//!   There the compiled vehicle itself moves its spindle omega by 1.1 rad/s
+//!   (row 1680, both variants before their upshift) when only the solver
+//!   iteration count changes, and the last bits of the platform libm (the
+//!   Wasm run uses another sine and exponential) move the Rust value by
+//!   0.5 rad/s, so the whole-run bounds of the spindle omegas and the shaft
+//!   speeds (columns 10 to 13 and 15 to 18) are not applied in these rows;
+//!   positions, rotation, speed and gear still are.
+//!
 //! The ingear shaft gains 0.033 rad/s per step at the upshift, so the speed
 //! error of the drift moves the shift by 3 steps. The 200 steps after the
 //! compiled shift are compared in a run that shifts on the compiled step
@@ -145,6 +155,9 @@ const TIME_STEP: f64 = 1e-3;
 const STEPS: usize = 2600;
 /// Rows until this step use the tight tolerances.
 const START: usize = 400;
+/// Rows of the end of the steering manoeuvre where the compiled spindle
+/// omegas depend on the solver iteration count by more than 1 rad/s.
+const TRANSIENT: std::ops::RangeInclusive<usize> = 1660..=1700;
 
 /// One row in the CSV order after the variant column: step, time, reference
 /// position and rotation, speed, spindle omegas, gear, engine motorshaft,
@@ -273,9 +286,13 @@ fn replay_matches_the_compiled_vehicle() {
             c[20]
         );
         let after_shift = c[20] >= 0. && c[0] > c[20] && c[0] <= c[20] + 200.;
+        let transient = TRANSIENT.contains(&(c[0] as usize));
         for column in 2..19 {
             let error = (r[column] - c[column]).abs();
             if after_shift && (10..=18).contains(&column) {
+                continue;
+            }
+            if transient && (10..=18).contains(&column) && column != 14 {
                 continue;
             }
             worst[column] = worst[column].max(error);
@@ -418,4 +435,23 @@ fn the_shift_transient_matches_on_the_compiled_shift_step() {
         }
     }
     eprintln!("largest errors after the shift: {worst:?}");
+}
+
+#[test]
+fn tire_sources_use_the_portable_hypot() {
+    // f64::hypot rounds differently on native and Wasm targets; the tire
+    // models use chrono_rs::math's hypot so that both runs see one value.
+    for file in [
+        "wheel.rs",
+        "wheel/tmeasy.rs",
+        "wheel/tmeasy/full.rs",
+        "wheel/tmsimple.rs",
+        "wheel/pac02.rs",
+        "wheel/pac89.rs",
+        "wheel/fiala.rs",
+    ] {
+        let path = format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(".hypot("), "{path} calls f64::hypot");
+    }
 }
