@@ -2136,7 +2136,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // normal from A to B and the signed distance (at most 4,096 contacts in all). Without steps, the fields
         // of one step are read from options. Returns per step { bodies, tensioner, axleSpeed }: per body
         // { position, rotation (w, x, y, z), velocity, angularVelocity } in world axes, the tensioner
-        // { length, rate, force }, the axle speed, the rig mass (ChTrackTestRig::GetMass, 0 as compiled) and per
+        // { length, rate, force } (the spring of a translational idler, or for a distance idler the distance
+        // of the actuator points, its rate and the actuator force, positive when it pushes them apart), the axle speed, the rig mass (ChTrackTestRig::GetMass, 0 as compiled) and per
         // post actuatorMarkerDist in m and actuatorForce in N; the fields of the last step are also at the top level.
         trackRigStep(json, parts, { rideHeight = -1, limit = 0, delay = 0, maxTorque = 0, dt, axleSpeed = 0,
             minBounceSpeed = 0.15, setpoint, setpointSpeed, axleLoad = 0, contacts = [], steps } = {}) {

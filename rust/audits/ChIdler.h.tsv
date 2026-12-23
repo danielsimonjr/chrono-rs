@@ -9,7 +9,7 @@ Initialize(	64	rust/src/driveline/track/idler.rs Idler::carrier_pose	trackIdler(
 SetOutput(	71	missing	missing	missing — not needed: Chrono output database plumbing.
 LogConstraintViolations()	74	missing	missing	missing — No constraint report without a solved joint.
 ChIdler(	78	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
-Construct(	85	rust/src/driveline/track/idler.rs Idler::carrier_pose	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Placement against the Construct of the real DistanceIdler and TranslationalIdler. The joints and the tensioner link are not solved.
+Construct(	85	rust/src/driveline/track/assembly.rs SinglePinAssembly::install	trackRigStep()	rust/tests/track_rig_distance.rs + rust/tests/track_rig_moving.rs + rust/tests/track_rig_distance.mjs — The carrier, its joint and the tensioner of ChDistanceIdler::Construct (revolute and linear actuator) and ChTranslationalIdler::Construct (prismatic and spring) built and solved against the compiled rig.
 ExportComponentList(	90	missing	missing	missing — not needed: component-list JSON output.
 SaveCheckpoint(	91	missing	missing	missing — not needed: checkpoint database plumbing.
 LoadCheckpoint(	92	missing	missing	missing — not needed: checkpoint database plumbing.

@@ -809,6 +809,7 @@ track-sprocket.csv	track-sprocket		cpp.csv
 track-suspension.csv	track-drive	?	-
 track-test-rig.csv	track-test-rig		cpp.csv
 track-rig-dynamics.csv	track-rig-dynamics		cpp.csv
+track-rig-distance.csv	track-rig-distance		cpp.csv
 track-rig-log.txt	track-rig-log		log.txt
 track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv

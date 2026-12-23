@@ -103,8 +103,14 @@ impl RigDynamics {
             inertia: parts.sprocket.axle_inertia,
             ..Shaft::default()
         });
-        let assembly =
+        let mut assembly =
             SinglePinAssembly::install(&mut world, parts, chassis, Vec3::ZERO, create_track, 0)?;
+        // ChDistanceIdler::Construct keeps the default offset of ChLinkLockLinActuator
+        // (0.1 m), so the compiled actuator drives the points 0.1 m beyond the documented
+        // tensioner distance from the first step on.
+        if rig.compiled_quirks && assembly.tensioner.spring().is_none() {
+            assembly.tensioner.set_offset(&mut world, 0.1)?;
+        }
         let mut couplings = Couplings::default();
         couplings.add(assembly.coupling, &world, &train)?;
         // Materials.
@@ -194,6 +200,7 @@ impl RigDynamics {
                 Drive::linear_position(0, next.posts[i], at, -axis, law, 0.6, &self.reference)?;
             next.world.joints[next.motors[i]] = Joint::Drive(drive);
         }
+        next.assembly.tensioner.update(&mut next.world)?;
         next.train.shafts[0].torque = command.axle_load;
         if !next.world.set_custom_contacts(contacts) {
             return None;

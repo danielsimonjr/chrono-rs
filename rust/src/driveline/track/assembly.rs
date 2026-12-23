@@ -8,6 +8,7 @@ use crate::{
     joints::{Joint, Rotation},
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
+    shaft::MotorFunction,
     tsda::{ForceLaw, Response},
 };
 use core::f64::consts::FRAC_PI_2;
@@ -33,6 +34,10 @@ use core::f64::consts::FRAC_PI_2;
 /// * The carrier slides on a `ChLinkLockPrismatic` along the pitched X axis of the idler
 ///   frame, with the guide on the carrier (marker 2 of the C++ joint), pushed by the tensioner (`ChLinkTSDA` with preload, free length, stiffness
 ///   and damping, from the chassis point to the carrier point).
+/// * A distance idler (`ChDistanceIdler`) instead turns its carrier on a `ChLinkLockRevolute`
+///   about the Y axis of the idler frame at the chassis point, and a `ChLinkLockLinActuator`
+///   from the arm of the last suspension (marker 1) to the carrier (marker 2) drives the
+///   distance of its two points, see [TensionerLink::Actuator].
 /// * Each wheel turns on a `ChLinkLockRevolute` about its Y axis on its arm or carrier.
 ///   A roller (ChTrackAssembly.h:57, :81, :138) is a track wheel that turns on the
 ///   chassis, as `ChTrackAssembly::Initialize` attaches it; rollers do not enter the
@@ -50,7 +55,7 @@ use core::f64::consts::FRAC_PI_2;
 /// [crate::physics::System::set_custom_contacts].
 ///
 /// Not supported (the installer returns `None`): a locked arm, rotational
-/// damper suspensions, curve spring or damper laws, a distance idler, single track
+/// damper suspensions, curve spring or damper laws, single track
 /// wheels, and the bending RSDA or bushings between shoes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SinglePinAssembly {
@@ -66,8 +71,8 @@ pub struct SinglePinAssembly {
     pub rollers: Vec<usize>,
     /// Shoe bodies in assembly order (empty without a track).
     pub shoes: Vec<usize>,
-    /// The spring index ([System::spring_state]) of the tensioner.
-    pub tensioner: usize,
+    /// The tensioner of the idler.
+    pub tensioner: TensionerLink,
     /// The spring index of the shock of each suspension, if it has one.
     pub shocks: Vec<Option<usize>>,
     /// The joint index of the gear revolute.
@@ -79,6 +84,40 @@ pub struct SinglePinAssembly {
     pub axle_inertia: f64,
     /// The chain runs counter-clockwise seen from +Y: the sprocket is in front.
     pub ccw: bool,
+}
+
+/// The tensioner of an installed idler.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TensionerLink {
+    /// `ChTranslationalIdler`: the spring index ([System::spring_state]) of its `ChLinkTSDA`.
+    Spring(usize),
+    /// `ChDistanceIdler`: the joint index of its `ChLinkLockLinActuator`. The distance of
+    /// the two marker points ramps from `initial` (the assembled distance) to `distance`
+    /// in `time` seconds and then holds (`DistanceIdlerFunction`), plus the constant
+    /// `offset` of the actuator. Lengths in m.
+    Actuator {
+        joint: usize,
+        /// The last suspension arm (marker 1) and the carrier (marker 2).
+        bodies: [usize; 2],
+        /// The marker points in the axes of the arm and of the carrier.
+        points: [Vec3; 2],
+        initial: f64,
+        distance: f64,
+        time: f64,
+        offset: f64,
+        /// The actuator holds the final distance (the ramp has ended).
+        holding: bool,
+    },
+}
+
+impl TensionerLink {
+    /// The spring index of a translational idler, `None` for a distance idler.
+    pub fn spring(&self) -> Option<usize> {
+        match *self {
+            Self::Spring(i) => Some(i),
+            Self::Actuator { .. } => None,
+        }
+    }
 }
 
 fn linear(law: &RateLaw) -> Option<f64> {
@@ -202,18 +241,9 @@ impl SinglePinAssembly {
             road_wheels.push(wheel);
             shocks.push(shock);
         }
-        // Idler: ChTranslationalIdler::Construct, then the idler wheel.
+        // Idler: ChTranslationalIdler::Construct or ChDistanceIdler::Construct, then the
+        // idler wheel.
         let idler = &parts.idler;
-        let Tensioner::Spring {
-            free_length,
-            preload,
-            spring,
-            damper,
-            ..
-        } = &idler.tensioner
-        else {
-            return None;
-        };
         let pose = idler.carrier_pose(chassis_frame, location + d.idler.location)?;
         let carrier = body(
             world,
@@ -222,30 +252,69 @@ impl SinglePinAssembly {
             idler.carrier_inertia,
         )?;
         let bodies = world.bodies();
-        // ChLinkLockPrismatic::Initialize(chassis, carrier) puts its reference marker,
-        // marker 2, on the carrier: the guide moves with the carrier. The guide of
-        // Joint::Prismatic follows its first body.
-        joint(
-            world,
-            Joint::prismatic(
-                carrier,
-                chassis,
-                pose.joint.position,
-                pose.joint.rotation.rotate(Vec3::Z),
-                bodies,
-            ),
-        )?;
-        let [tc, tk] = pose.tensioner;
-        let (lc, lk) = local(world, chassis, carrier, tc, tk)?;
-        let law = ForceLaw {
-            rest_length: *free_length,
-            spring: Response::Linear(linear(spring)?),
-            damper: Response::Linear(linear(damper)?),
-            stops: None,
-            preload: *preload,
-            stop_curves: None,
+        let tensioner = match &idler.tensioner {
+            Tensioner::Spring {
+                free_length,
+                preload,
+                spring,
+                damper,
+                ..
+            } => {
+                // ChLinkLockPrismatic::Initialize(chassis, carrier) puts its reference
+                // marker, marker 2, on the carrier: the guide moves with the carrier. The
+                // guide of Joint::Prismatic follows its first body.
+                joint(
+                    world,
+                    Joint::prismatic(
+                        carrier,
+                        chassis,
+                        pose.joint.position,
+                        pose.joint.rotation.rotate(Vec3::Z),
+                        bodies,
+                    ),
+                )?;
+                let [tc, tk] = pose.tensioner;
+                let (lc, lk) = local(world, chassis, carrier, tc, tk)?;
+                let law = ForceLaw {
+                    rest_length: *free_length,
+                    spring: Response::Linear(linear(spring)?),
+                    damper: Response::Linear(linear(damper)?),
+                    stops: None,
+                    preload: *preload,
+                    stop_curves: None,
+                };
+                TensionerLink::Spring(world.add_tsda(chassis, carrier, lc, lk, law).ok()?)
+            }
+            Tensioner::Distance { time, distance, .. } => {
+                joint(
+                    world,
+                    Joint::lock_revolute(chassis, carrier, pose.joint, bodies),
+                )?;
+                let arm = *arms.last()?;
+                let [pa, pc] = pose.tensioner;
+                let initial = (pa - pc).norm();
+                // ChDistanceIdler asserts that the actuator extends.
+                if !(initial < *distance && *time > 0.) {
+                    return None;
+                }
+                let (la, lc) = local(world, arm, carrier, pa, pc)?;
+                let mut link = TensionerLink::Actuator {
+                    joint: world.joints.len(),
+                    bodies: [arm, carrier],
+                    points: [la, lc],
+                    initial,
+                    distance: *distance,
+                    time: *time,
+                    offset: 0.,
+                    holding: false,
+                };
+                world.joints.push(link.actuator(world, false)?);
+                if world.time() >= *time {
+                    link.update(world)?;
+                }
+                link
+            }
         };
-        let tensioner = world.add_tsda(chassis, carrier, lc, lk, law).ok()?;
         let idler_wheel = wheel(
             world,
             &parts.idler_wheel,
@@ -327,6 +396,121 @@ impl SinglePinAssembly {
             axle_inertia: s.axle_inertia,
             ccw,
         })
+    }
+}
+
+impl TensionerLink {
+    /// The `ChLinkLockLinActuator` of a distance tensioner at the current poses: the ramp
+    /// of `DistanceIdlerFunction` before the extension time, or the final distance with
+    /// `hold`. `None` for a spring tensioner.
+    fn actuator(&self, world: &System, hold: bool) -> Option<Joint> {
+        let Self::Actuator {
+            bodies: [a, b],
+            points: [pa, pb],
+            initial,
+            distance,
+            time,
+            offset,
+            ..
+        } = *self
+        else {
+            return None;
+        };
+        let law = if hold {
+            MotorFunction::Constant(distance)
+        } else {
+            MotorFunction::Ramp {
+                intercept: initial,
+                slope: (distance - initial) / time,
+            }
+        };
+        let (ba, bb) = (world.body(a)?, world.body(b)?);
+        Joint::lin_actuator(
+            a,
+            b,
+            ba.point_to_world(pa),
+            bb.point_to_world(pb),
+            law,
+            offset,
+            world.bodies(),
+        )
+    }
+
+    /// Switch a distance tensioner to the final distance once the time of `world` reaches
+    /// the extension time. A spring tensioner is left as it is.
+    pub fn update(&mut self, world: &mut System) -> Option<()> {
+        let now = world.time();
+        if let Self::Actuator {
+            joint,
+            time,
+            holding,
+            ..
+        } = *self
+        {
+            if !holding && now >= time {
+                let link = self.actuator(world, true)?;
+                *world.joints.get_mut(joint)? = link;
+                if let Self::Actuator { holding, .. } = self {
+                    *holding = true;
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Set the constant offset of the actuator of a distance tensioner in m (C++
+    /// `ChLinkLockLinActuator::SetDistanceOffset`). `None`, with nothing changed, for a
+    /// spring tensioner or a non-finite offset.
+    pub fn set_offset(&mut self, world: &mut System, value: f64) -> Option<()> {
+        let mut next = *self;
+        let Self::Actuator {
+            joint,
+            offset,
+            holding,
+            ..
+        } = &mut next
+        else {
+            return None;
+        };
+        if !value.is_finite() {
+            return None;
+        }
+        *offset = value;
+        let (joint, holding) = (*joint, *holding);
+        let link = next.actuator(world, holding)?;
+        *world.joints.get_mut(joint)? = link;
+        *self = next;
+        Some(())
+    }
+
+    /// Length in m, rate in m/s and force in N of the tensioner. For a spring, its
+    /// [System::spring_state]. For an actuator, the distance of the two marker points, its
+    /// rate, and the force of the actuator after a step, positive when it pushes the points
+    /// apart (the multiplier of its row, minus the X force of C++ `GetReaction2`; 0 before
+    /// the first step).
+    pub fn state(&self, world: &System) -> Option<[f64; 3]> {
+        match *self {
+            Self::Spring(i) => {
+                let t = world.spring_state(i)?;
+                Some([t.length, t.velocity, t.force])
+            }
+            Self::Actuator {
+                joint,
+                bodies: [a, b],
+                points: [pa, pb],
+                ..
+            } => {
+                let (ba, bb) = (world.body(a)?, world.body(b)?);
+                let d = ba.point_to_world(pa) - bb.point_to_world(pb);
+                let v = ba.point_velocity(pa) - bb.point_velocity(pb);
+                let length = d.norm();
+                let force = world
+                    .link_reaction(joint)
+                    .and_then(|r| r.multipliers.first().copied())
+                    .unwrap_or(0.);
+                Some([length, d.dot(v) / length, force])
+            }
+        }
     }
 }
 

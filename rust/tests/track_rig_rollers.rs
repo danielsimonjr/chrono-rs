@@ -163,7 +163,10 @@ fn replay(rig: &mut RigDynamics, rows: &[Vec<f64>]) -> Vec<[f64; 3]> {
                 e[1] = e[1].max((b.velocity - v3(&r[20..23])).norm());
                 e[2] = e[2].max((b.angular_velocity - v3(&r[23..26])).norm());
             }
-            let t = rig.world.spring_state(rig.assembly.tensioner).unwrap();
+            let t = rig
+                .world
+                .spring_state(rig.assembly.tensioner.spring().unwrap())
+                .unwrap();
             e[1] = e[1]
                 .max((t.velocity - info[7]).abs())
                 .max((rig.train.shafts[0].speed - info[5]).abs());

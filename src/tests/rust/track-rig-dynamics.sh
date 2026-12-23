@@ -10,7 +10,8 @@
 #   0, case, track flag, body count, post count, solver iterations, envelope, margin
 #   1, step, body, mass, Ixx, Iyy, Izz, Ixy, Ixz, Iyz, fixed, collide, family, px, py, pz, qw, qx, qy, qz, vx, vy, vz,
 #      wx, wy, wz (world angular velocity); step -1 is the state after Initialize, step s the state after step s.
-#   2, step, time before the step, throttle, axle load, axle speed, tensioner length, tensioner rate, tensioner force,
+#   2, step, time before the step, throttle, axle load, axle speed, tensioner length, tensioner rate, tensioner force
+#      (of a distance idler: the marker distance of its actuator, its rate and the X reaction force on marker 2),
 #      solver iterations, solver error, contact count, then per post the setpoint, its rate and the motor force.
 #   4, step, GetMass, then per post GetActuatorMarkerDist and GetActuatorForce (after Initialize and after
 #      each recorded step).
@@ -54,6 +55,7 @@ compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 abi=${CH_REF_ABI_FLAGS:-}
 cat > "$out/rig.cpp" <<'CPP'
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -73,6 +75,7 @@ cat > "$out/rig.cpp" <<'CPP'
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigDataDriver.h"
 #include "chrono_vehicle/tracked_vehicle/idler/ChTranslationalIdler.h"
+#include "chrono_vehicle/tracked_vehicle/idler/ChDistanceIdler.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -171,6 +174,18 @@ int main(int argc, char** argv) {
     const auto& bodies = sys->GetBodies();
     const size_t n = rig.m_post.size();
     auto idler = std::dynamic_pointer_cast<ChTranslationalIdler>(rig.GetTrackAssembly()->GetIdler());
+    auto distance = std::dynamic_pointer_cast<ChDistanceIdler>(rig.GetTrackAssembly()->GetIdler());
+    // Length, rate and force of the tensioner: the ChLinkTSDA of a translational idler, or for a distance
+    // idler the distance of the two markers of its ChLinkLockLinActuator, its rate and the X force of the
+    // reaction on marker 2.
+    auto tensioner = [&]() -> std::array<double, 3> {
+        if (idler)
+            return {idler->m_tensioner->GetLength(), idler->m_tensioner->GetVelocity(), idler->m_tensioner->GetForce()};
+        auto link = distance->m_tensioner;
+        auto d = link->GetMarker1()->GetAbsCoordsys().pos - link->GetMarker2()->GetAbsCoordsys().pos;
+        auto v = link->GetMarker1()->GetAbsCoordsysDt().pos - link->GetMarker2()->GetAbsCoordsysDt().pos;
+        return {d.Length(), d.Dot(v) / d.Length(), link->GetReaction2().force.x()};
+    };
     csv << 0 << ',' << 0 << ',' << int(track) << ',' << bodies.size() << ',' << n << ',' << iterations << ','
         << ChCollisionModel::GetDefaultSuggestedEnvelope() << ',' << ChCollisionModel::GetDefaultSuggestedMargin()
         << '\n';
@@ -201,8 +216,8 @@ int main(int argc, char** argv) {
         auto report = chrono_types::make_shared<Report>(csv, bodies, contact_steps.empty() || contact_steps.count(s) ? s : -1);
         sys->GetContactContainer()->ReportAllContacts(report);
         csv << 2 << ',' << s << ',' << time << ',' << rig.GetThrottleInput() << ',' << axle->GetAppliedLoad() << ','
-            << axle->GetPosDt() << ',' << idler->m_tensioner->GetLength() << ',' << idler->m_tensioner->GetVelocity()
-            << ',' << idler->m_tensioner->GetForce() << ',' << solver->GetIterations() << ',' << solver->GetError()
+            << axle->GetPosDt() << ',' << tensioner()[0] << ',' << tensioner()[1] << ',' << tensioner()[2] << ','
+            << solver->GetIterations() << ',' << solver->GetError()
             << ',' << report->count;
         for (size_t i = 0; i < n; i++) {
             auto f = rig.m_post_linact[i]->GetMotionFunction();

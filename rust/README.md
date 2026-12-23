@@ -4998,6 +4998,15 @@ assembly (`rust/tests/track-rig-rollers.json`); with 3 to 4 kN on the rollers th
 three steps in a row (1.4e-11 m/s after step 0, the rollers to 6e-14 m/s, 2.4e-6 m/s after
 step 2). The Marder assemblies, whose chain starts with the last road wheel 7.8 cm inside a
 shoe, are not a reference: the compiled rig diverges within 30 steps.
+A distance idler (`ChDistanceIdler`) turns its carrier on a revolute to the chassis, and a
+linear actuator from the last suspension arm to the carrier ramps the distance of its points to
+the tensioner distance over the extension time, then holds it (`TensionerLink::Actuator`;
+`TensionerLink::state` gives its distance, rate and force). `ChDistanceIdler::Construct` never
+sets the actuator offset, so the compiled actuator keeps the default of 0.1 m and starts 0.1 m
+beyond the assembled distance; `RigDynamics` with `compiled_quirks` sets that offset, and
+`TensionerLink::set_offset` changes it. `src/tests/rust/track-rig-distance.sh` steps the
+M113_RS distance assembly; the rig matches three steps in a row (8.4e-11 m/s after step 0,
+6.0e-6 m/s after step 2, the actuator force of step 0 to 1.2e-10 of its 27.9 kN).
 `RigDynamics::actuator_force` and `actuator_marker_dist` give `GetActuatorForce` and
 `GetActuatorMarkerDist` of each post (the motor force and the rise of the post), matched after
 each step of `track-rig-moving.sh`. `RigDynamics::mass` is the sum of the assembly masses;

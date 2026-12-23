@@ -401,7 +401,8 @@ fn rig_step_input<'a>(
 /// the witness points on A and B, the unit normal from A to B, the signed distance and the
 /// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return per
 /// step, per body its position, rotation (w, x, y, z), velocity and angular velocity in
-/// world axes (13 numbers), then the tensioner length, rate and force, the axle speed, the
+/// world axes (13 numbers), then the tensioner length, rate and force
+/// ([track::TensionerLink::state]), the axle speed, the
 /// rig mass ([track::RigDynamics::mass], 0 as compiled), and per post the marker distance
 /// and the actuator force. Returns 0 for invalid input or a failed step.
 #[no_mangle]
@@ -450,8 +451,8 @@ pub extern "C" fn track_rig_step() -> usize {
                     p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
                 ]);
             }
-            let t = rig.world.spring_state(rig.assembly.tensioner)?;
-            out.extend([t.length, t.velocity, t.force, rig.train.shafts[0].speed]);
+            out.extend(rig.assembly.tensioner.state(&rig.world)?);
+            out.push(rig.train.shafts[0].speed);
             out.push(rig.mass());
             for i in 0..n {
                 out.extend([rig.actuator_marker_dist(i)?, rig.actuator_force(i)?]);
