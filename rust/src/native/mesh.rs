@@ -178,6 +178,20 @@ pub extern "C" fn chrono_rs_contact_resistance(
     .unwrap_or(0)
 }
 
+/// Set the collision envelope of a body in metres
+/// (`ChCollisionModel::SetEnvelope`). NSC contacts start at this distance.
+#[no_mangle]
+pub extern "C" fn chrono_rs_collision_envelope(handle: u32, id: u32, envelope: f64) -> i32 {
+    if !envelope.is_finite() || envelope < 0. {
+        return 0;
+    }
+    with_world(handle, |world| {
+        world.body_mut(id as usize)?.collision_envelope = envelope;
+        Some(1)
+    })
+    .unwrap_or(0)
+}
+
 #[no_mangle]
 pub extern "C" fn chrono_rs_velocity(
     handle: u32,
