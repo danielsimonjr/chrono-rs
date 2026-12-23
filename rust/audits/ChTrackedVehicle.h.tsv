@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ~ChTrackedVehicle()	44	missing	missing	missing — No separate destruction API for a C++ owned component.
-GetTemplateName()	47	missing	missing	missing — No template string lookup.
+GetTemplateName()	47	rust/src/driveline/track/description.rs TrackedVehicleDescription::from_json — accepts only Type Vehicle with Template TrackedVehicle; no string getter	missing	rust/tests/models_tracked.rs (not named) — reads the M113 and Marder vehicle files through from_json; no test compares a template name.
 GetTrackAssembly()	50	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left and state().right	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Read-only state of both M113 single-pin chains.
 GetDriveline()	53	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::bds	state().bds	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Optional M113 shaft driveline state. No general polymorphic driveline object.
 GetNumTrackSuspensions()	56	rust/src/driveline/track/drive/pair.rs M113TrackPair::carriers	state().left.carriers and state().right.carriers	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — On the suspended model each side has five arms and one idler carrier.
@@ -22,14 +22,14 @@ SetRollerCollide()	104	missing	missing	missing — No runtime contact-family fla
 SetTrackShoeCollide()	107	missing	missing	missing — No runtime contact-family flag control on this rig.
 EnableCollision()	114	missing	missing	missing — No runtime contact-family flag control on this rig.
 SetChassisVehicleCollide()	120	missing	missing	missing — No runtime contact-family flag control on this rig.
-EnableCustomContact()	126	missing	missing	missing — The rig accepts per-shoe loads. No contact-callback registration.
-MonitorContacts()	130	missing	missing	missing — No runtime contact-family flag control on this rig.
-SetRenderContactNormals()	133	missing	missing	missing — No visualization selection on the portable track rig.
-SetRenderContactForces()	136	missing	missing	missing — No visualization selection on the portable track rig.
-SetContactCollection()	140	missing	missing	missing — No runtime contact-family flag control on this rig.
-IsPartInContact()	143	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks and wheels	state().left.contacts and state().left.wheels	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Per-side sprocket and wheel contact counts, not the full collision flag taxonomy.
-GetSprocketResistiveTorque()	147	missing	missing	missing — Only net contact moment about the pre-step center, no contact-manager resistance estimate.
-WriteContacts()	152	missing	missing	missing — No diagnostic logging or file output through this interface.
+EnableCustomContact()	126	rust/src/driveline/track/contact.rs TrackCollisionManager::for_contact with step_with_custom_contact and custom_contact_forces — the collision filter and the loads of a TrackCustomContact for a System, not a vehicle method	createSystem().trackCollisionManager	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — ChTrackCollisionManager with a ChTrackCustomContact on eight tagged bodies, four sets of kinds and the ApplyForces loads against the C++ table.
+MonitorContacts()	130	rust/src/driveline/track/contact.rs TrackContactManager::monitor_contacts — a standalone manager fed with reported contacts, not a vehicle method	createSystem().trackContactManager	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — flags added between steps on the M113 single-pin vehicle against the C++ ChTrackContactManager.
+SetRenderContactNormals()	133	rust/src/driveline/track/contact.rs TrackContactManager::set_render_normals — stored for a visual system; nothing is drawn	missing	missing — track_contact.rs only exercises set_render_forces rejection; no test compares rendering.
+SetRenderContactForces()	136	rust/src/driveline/track/contact.rs TrackContactManager::set_render_forces — stored for a visual system; a non-finite scale is rejected	missing	rust/tests/track_contact.rs — analytic: a NaN scale is rejected; nothing is drawn.
+SetContactCollection()	140	rust/src/driveline/track/contact.rs TrackContactManager::set_contact_collection	createSystem().trackContactManager (collect)	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — collected rows against the C++ table, including a case without collection.
+IsPartInContact()	143	rust/src/driveline/track/contact.rs TrackContactManager::in_contact — per TrackedCollisionFlag bit after process_vehicle or process_rig; false for the wheel and roller flags, as in C++	createSystem().trackContactManager (inContact)	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — the 11 part flags and ALL against the C++ ChTrackContactManager on the M113 single-pin vehicle.
+GetSprocketResistiveTorque()	147	rust/src/driveline/track/contact.rs TrackContactManager::sprocket_resistive_torque — takes the gear center explicitly; by default the forces change sign where the sprocket is body A, compiled_quirks keeps the C++ sign of body B	createSystem().trackContactManager (compiledQuirks)	rust/tests/track_contact.rs + rust/tests/track_contact.mjs — the sprocket resistive torque of each side against the C++ table.
+WriteContacts()	152	rust/src/driveline/track/contact.rs TrackContactManager::write_contacts — returns the text of the collected rows instead of writing a file	createSystem().trackContactManager (row written)	rust/tests/track_contact.rs — analytic: the text ends with a comma and newline, and None without collection; the rows themselves are compared with the C++ table.
 SetTrackAssemblyOutput()	156	missing	missing	missing — No diagnostic logging or file output through this interface.
 Initialize()	162	rust/src/driveline/track/drive/pair.rs M113TrackPair::new	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 single-pin rig starts at the nominal chassis pose. Initial gear angles and speeds may vary.
 InitializeInertiaProperties()	168	missing	missing	missing — No assembled vehicle mass and inertia getter.
@@ -41,7 +41,7 @@ LockDifferential()	200	rust/src/driveline/track/drive/pair/bds.rs M113BdsControl
 DisconnectDriveline()	204	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::disconnect_bds	disconnectBds	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Disable the planetary permanently, retaining the last C++ reaction. Transmitted torque drops to zero.
 LogConstraintViolations()	207	missing	missing	missing — No diagnostic logging or file output through this interface.
 LogSubsystemTypes()	210	missing	missing	missing — No diagnostic logging or file output through this interface.
-GetBodyList()	213	missing	missing	missing — No global body pointer list.
+GetBodyList()	213	rust/src/driveline/track/description.rs TrackedVehicleParts::bodies — partial: the bodies placed by Initialize at a given chassis frame, not live body handles; band-bushing shoes and web segments are left out	missing	rust/tests/models_tracked.rs — every body of the M113 single-pin, double-pin, band-bushing and Marder vehicles after Initialize at the origin against models-tracked-bodies.csv.
 ExportComponentList()	217	missing	missing	missing — No component-list population or output interface.
 ExportComponentList()	221	missing	missing	missing — No component-list population or output interface.
 ChTrackedVehicle()	225	rust/src/driveline/track/drive/pair.rs M113TrackPair::new	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 single-pin rig starts at the nominal chassis pose. Initial gear angles and speeds may vary.

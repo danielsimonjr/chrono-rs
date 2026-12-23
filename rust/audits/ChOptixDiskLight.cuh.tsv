@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+UniformlySampleDisk()	35	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+IntersectDisk()	64	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CheckVisibleAndSampleDiskLight()	98	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CheckVisualizeDiskLight()	234	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer

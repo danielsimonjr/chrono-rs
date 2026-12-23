@@ -44,6 +44,10 @@ pub(crate) struct TMeasyState {
     radius: f64,
     forward: Vec3,
     dpi: f64,
+    /// With the one-step force lag of ChWheel::Synchronize, the force and
+    /// the moment about the contact point that this step computed, in
+    /// contact axes, for the next step. None applies the force of the step.
+    lagged: Option<[Vec3; 2]>,
 }
 
 impl TMeasyState {
@@ -53,6 +57,7 @@ impl TMeasyState {
             radius: tire.radius,
             forward: Vec3::X,
             dpi: 0.,
+            lagged: None,
         }
     }
 }
@@ -244,6 +249,24 @@ impl Wheel {
             (Tire::Handling(tire, old), None) => Some(tire.separated_state(old)),
             (Tire::Rigid(_), _) => None,
         };
+        let lag = match tire {
+            Tire::TMeasy(_, old) | Tire::Handling(_, old) => old.lagged,
+            _ => None,
+        };
+        let mut next = next;
+        if let (Some(previous), Some(n)) = (lag, next.as_mut()) {
+            let (now, applied) = match patch {
+                Some(patch) => lag_loads(
+                    contact_axes(axle, patch, self.method),
+                    patch.point - state.position,
+                    (state.force, state.moment),
+                    previous,
+                )?,
+                None => ([Vec3::ZERO; 2], (Vec3::ZERO, Vec3::ZERO)),
+            };
+            n.lagged = Some(now);
+            (state.force, state.moment) = applied;
+        }
         Some((state, next))
     }
 
@@ -269,6 +292,34 @@ impl Wheel {
             *old = next
         }
     }
+}
+
+/// The loads of ChForceElementTire::GetTireForce with the force of the last
+/// Advance: express this step's force and its moment about the contact point
+/// in the contact `axes` (which need not be orthonormal), and return them
+/// with the previous step's loads in world axes, the moment moved to the
+/// wheel center by `arm` (contact point minus wheel center).
+fn lag_loads(
+    axes: [Vec3; 3],
+    arm: Vec3,
+    (force, moment): (Vec3, Vec3),
+    [last_force, last_moment]: [Vec3; 2],
+) -> Option<([Vec3; 2], (Vec3, Vec3))> {
+    let [a, b, c] = axes;
+    let det = a.dot(b.cross(c));
+    let local = |v: Vec3| {
+        Vec3::new(
+            v.dot(b.cross(c)) / det,
+            a.dot(v.cross(c)) / det,
+            a.dot(b.cross(v)) / det,
+        )
+    };
+    let world = |v: Vec3| a * v.x + b * v.y + c * v.z;
+    let now = [local(force), local(moment - arm.cross(force))];
+    let applied = world(last_force);
+    let turn = world(last_moment) + arm.cross(applied);
+    (now.iter().all(|v| v.is_finite()) && applied.is_finite() && turn.is_finite())
+        .then_some((now, (applied, turn)))
 }
 
 // ChTire::DiscTerrainCollision1pt builds a matrix with unnormalized
@@ -412,6 +463,31 @@ impl System {
             .add_mass_properties(design.mass, design.inertia)?;
         self.wheels[id] = wheel;
         Some(())
+    }
+
+    /// Apply the tire loads one step late, as ChWheel::Synchronize applies
+    /// the force of the previous ChForceElementTire::Advance, expressed in
+    /// the present contact frame (`lag` true); or apply the loads of the step
+    /// itself (false, the default). Switching on starts with zero loads.
+    /// False for a wheel without a TMeasy or handling tire.
+    pub fn set_tire_force_lag(&mut self, id: usize, lag: bool) -> bool {
+        let Some(Tire::TMeasy(_, state) | Tire::Handling(_, state)) =
+            self.wheels.get_mut(id).and_then(|w| w.tire.as_mut())
+        else {
+            return false;
+        };
+        if lag != state.lagged.is_some() {
+            state.lagged = lag.then_some([Vec3::ZERO; 2]);
+        }
+        true
+    }
+
+    /// Whether the wheel applies its tire loads one step late.
+    pub fn tire_force_lag(&self, id: usize) -> Option<bool> {
+        match self.wheels.get(id)?.tire.as_ref()? {
+            Tire::TMeasy(_, state) | Tire::Handling(_, state) => Some(state.lagged.is_some()),
+            _ => None,
+        }
     }
 
     /// Tire parameters for a mounted TMeasy tire, independent of its rolling state.

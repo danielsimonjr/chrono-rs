@@ -3,3 +3,4 @@ ChTrackedVehicleVisualSystemVSG(	35	missing	missing	missing — not needed: VSG 
 ~ChTrackedVehicleVisualSystemVSG(	37	missing	missing	missing — not needed: C++ object destruction.
 AttachVehicle(	40	missing	missing	missing — not needed: VSG window, keyboard and drawing; the browser renderer of the render lane takes this role (rust/src/render*, rust/web).
 AppendGUIStats(	42	missing	missing	missing — not needed: VSG window, keyboard and drawing; the browser renderer of the render lane takes this role (rust/src/render*, rust/web).
+class CH_VEHICLE_API ChTrackedVehicleVisualSystemVSG	32	missing — not needed: the VSG window for tracked vehicles (visibility toggles of chassis, sprocket, idler, suspension, shoe and wheel parts, and GUI statistics); the browser renderer of rust/src/render takes this role	missing — no tracked-vehicle VSG window	missing — visualization only; no test compares it.

@@ -10,7 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 mod dbscan;
 
-pub use dbscan::{run as dbscan, CHECK_LIMIT, VISIT_LIMIT};
+pub use dbscan::{run as dbscan, run_with as dbscan_with, CHECK_LIMIT, VISIT_LIMIT};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Return {
@@ -120,7 +120,22 @@ pub const SAMPLE_THRESHOLD: usize = 10_000;
 /// Returns `None` for an invalid return, a value that does not fit f32, a
 /// non-finite statistic, invalid settings or a grid that passes
 /// [CHECK_LIMIT].
+///
+/// The DBSCAN range is inclusive on both sides of a splitting plane of its
+/// kd-tree; [process_with] with `compiled_quirks` gives the compiled tree
+/// (see [dbscan_with]).
 pub fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option<Processed> {
+    process_with(returns, epsilon, min_neighbors, false)
+}
+
+/// [process], with the compiled range test of Kdtree.cpp:156 when
+/// `compiled_quirks` is true.
+pub fn process_with(
+    returns: &[Return],
+    epsilon: f64,
+    min_neighbors: usize,
+    compiled_quirks: bool,
+) -> Option<Processed> {
     let eps = epsilon as f32;
     if returns.len() > MAX_RAYS
         || !(1..=MAX_RAYS).contains(&min_neighbors)
@@ -172,7 +187,12 @@ pub fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option
         }
     }
     let positions: Vec<[f32; 3]> = kept.iter().map(|b| b.2).collect();
-    let groups = dbscan::run(&positions, eps, u32::try_from(min_neighbors).ok()?)?;
+    let groups = dbscan::run_with(
+        &positions,
+        eps,
+        u32::try_from(min_neighbors).ok()?,
+        compiled_quirks,
+    )?;
     let mut points = Vec::new();
     points
         .try_reserve_exact(groups.iter().map(Vec::len).sum())
@@ -249,12 +269,12 @@ pub fn mount_velocity(
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Radar {
     pub(crate) width: usize,
     pub(crate) height: usize,
-    fov: f64,
-    vertical_fov: f64,
+    pub(crate) fov: f64,
+    pub(crate) vertical_fov: f64,
     pub(crate) near: f64,
     pub(crate) far: f64,
     /// `None` reports every velocity relative to the radar. A back-end gives

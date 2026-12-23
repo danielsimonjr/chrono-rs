@@ -1,0 +1,311 @@
+// Copyright (c) 2016 projectchrono.org. BSD license, see LICENSE.
+//! The rigid contact rows of Chrono::Multicore on the contacts of
+//! [`crate::collision::system`]: `ChConstraintRigidRigid::Setup` and
+//! `Build_D` with `Orthogonalize` of ChConstraintUtils, the bias and
+//! compliance of `Build_b` and `Build_E` (through [`ContactBatch`]), and the
+//! mass terms of `ChIterativeSolverMulticore`: `ComputeInvMassMatrix`,
+//! `M_invD` of `ComputeD`, `R_full` of `RunTimeStep` and the velocity of
+//! `ComputeImpulses`. Velocities pack six values per body: the linear
+//! velocity in the world frame (m/s) and the angular velocity in the body
+//! frame (rad/s).
+
+use super::solver::SchurProblem;
+use super::{Contact, ContactBatch, Mode};
+use crate::collision::system::RigidContact;
+use crate::math::{Quat, Vec3};
+
+/// Largest number of bodies of one build.
+pub const MAX_BODIES: usize = 4096;
+
+/// One rigid body as the multicore data manager holds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    /// Center of mass at the start of the step, m.
+    pub position: Vec3,
+    /// Orientation at the start of the step (unit quaternion).
+    pub rotation: Quat,
+    /// `active_rigid`: a fixed or sleeping body has zero inverse mass.
+    pub active: bool,
+    /// 1 / mass, 1/kg.
+    pub inverse_mass: f64,
+    /// `ChBody::GetInvInertia` in the body frame, row by row, 1/(kg m²).
+    pub inverse_inertia: [[f64; 3]; 3],
+}
+
+/// Contact rows, Schur problem and right-hand side of one step.
+#[derive(Clone, Debug)]
+pub struct RigidRigid {
+    problem: SchurProblem,
+    bias: Vec<f64>,
+    // Rows of M^-1 in storage order.
+    m_inv: Vec<Vec<(usize, f64)>>,
+    d_t: Vec<(usize, usize, f64)>,
+    m_inv_d: Vec<(usize, usize, f64)>,
+}
+
+// Cross and Rotate of multicore_math (real3.h, real4.cpp) round as
+// Vec3::cross and Quat::rotate do.
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    a.cross(b)
+}
+
+fn rotate(v: Vec3, q: Quat) -> Vec3 {
+    q.rotate(v)
+}
+
+/// `Orthogonalize` of ChConstraintUtils: the two tangents (V, W) of the
+/// unit normal U, with W = U × Y / |U × Y| (U × X near the Y axis) and
+/// V = W × U.
+pub fn orthogonalize(u: Vec3) -> (Vec3, Vec3) {
+    let length = |v: Vec3| (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+    let mut w = cross(u, Vec3::new(0., 1., 0.));
+    let mut len = length(w);
+    if len < 0.0001 {
+        w = cross(u, Vec3::new(1., 0., 0.));
+        len = length(w);
+    }
+    let w = Vec3::new(w.x / len, w.y / len, w.z / len);
+    (cross(w, u), w)
+}
+
+fn neg(v: Vec3) -> Vec3 {
+    Vec3::new(-v.x, -v.y, -v.z)
+}
+
+impl RigidRigid {
+    /// Build the rows of `contacts` for `bodies` in the `mode` layout.
+    /// `materials` gives the composite friction, cohesion and compliance of
+    /// each contact (its depth is ignored: the contact's own is used).
+    /// `dt` is the step, `alpha` and `recovery_speed` as in
+    /// [`ContactBatch::new`], `full_inertia` is `use_full_inertia_tensor`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        mode: Mode,
+        contacts: &[RigidContact],
+        materials: &[Contact],
+        bodies: &[Body],
+        dt: f64,
+        alpha: f64,
+        recovery_speed: f64,
+        full_inertia: bool,
+    ) -> Option<Self> {
+        let nb = bodies.len();
+        let nc = contacts.len();
+        if nb > MAX_BODIES || materials.len() != nc || nc > super::solver::MAX_CONTACTS {
+            return None;
+        }
+        for b in bodies {
+            let q = b.rotation;
+            let n = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
+            if !b.position.is_finite()
+                || !(n.is_finite() && (n - 1.).abs() <= 1e-9)
+                || !b.inverse_mass.is_finite()
+                || b.inverse_inertia.iter().flatten().any(|v| !v.is_finite())
+            {
+                return None;
+            }
+        }
+        for c in contacts {
+            let (a, b) = c.bodies;
+            if a >= nb
+                || b >= nb
+                || a == b
+                || !c.normal.is_finite()
+                || !c.point_a.is_finite()
+                || !c.point_b.is_finite()
+            {
+                return None;
+            }
+        }
+        let batch = ContactBatch::new(
+            mode,
+            contacts
+                .iter()
+                .zip(materials)
+                .map(|(c, m)| Contact {
+                    depth: c.depth,
+                    ..*m
+                })
+                .collect(),
+            dt,
+            alpha,
+            recovery_speed,
+        )?;
+
+        // Setup: contact points in the body frames, conjugate rotations.
+        let conj = |q: Quat| Quat::new(q.w, -q.x, -q.y, -q.z);
+        let width = mode.width();
+        let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); width * nc];
+        for (i, c) in contacts.iter().enumerate() {
+            let (a, b) = c.bodies;
+            let (qa, qb) = (conj(bodies[a].rotation), conj(bodies[b].rotation));
+            let sa = rotate(c.point_a - bodies[a].position, qa);
+            let sb = rotate(c.point_b - bodies[b].position, qb);
+            let u = c.normal;
+            let (v, w) = orthogonalize(u);
+            let mut set = |row: usize, body: usize, offset: usize, values: &[Vec3]| {
+                for (k, x) in values.iter().enumerate() {
+                    let col = 6 * body + offset + 3 * k;
+                    rows[row].extend([(col, x.x), (col + 1, x.y), (col + 2, x.z)]);
+                }
+            };
+            let (ua, ub) = (rotate(u, qa), rotate(u, qb));
+            set(i, a, 0, &[neg(u), cross(ua, sa)]);
+            set(i, b, 0, &[u, neg(cross(ub, sb))]);
+            if mode != Mode::Normal {
+                let (va, wa, vb, wb) = (rotate(v, qa), rotate(w, qa), rotate(v, qb), rotate(w, qb));
+                let t = nc + 2 * i;
+                set(t, a, 0, &[neg(v), cross(va, sa)]);
+                set(t + 1, a, 0, &[neg(w), cross(wa, sa)]);
+                set(t, b, 0, &[v, neg(cross(vb, sb))]);
+                set(t + 1, b, 0, &[w, neg(cross(wb, sb))]);
+                if mode == Mode::Spinning {
+                    let s = 3 * nc + 3 * i;
+                    set(s, a, 3, &[neg(ua)]);
+                    set(s + 1, a, 3, &[neg(va)]);
+                    set(s + 2, a, 3, &[neg(wa)]);
+                    set(s, b, 3, &[ub]);
+                    set(s + 1, b, 3, &[vb]);
+                    set(s + 2, b, 3, &[wb]);
+                }
+            }
+        }
+        for row in &mut rows {
+            row.sort_by_key(|e| e.0);
+        }
+        let d_t: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .flat_map(|(i, r)| r.iter().map(move |&(c, v)| (i, c, v)))
+            .collect();
+
+        // ComputeInvMassMatrix: zero values (kept as entries) when inactive.
+        let mut m_inv = Vec::with_capacity(6 * nb);
+        for (k, b) in bodies.iter().enumerate() {
+            let m = if b.active { b.inverse_mass } else { 0. };
+            let j = if b.active {
+                b.inverse_inertia
+            } else {
+                [[0.; 3]; 3]
+            };
+            for a in 0..3 {
+                m_inv.push(vec![(6 * k + a, m)]);
+            }
+            for (r, row) in j.iter().enumerate() {
+                if full_inertia {
+                    m_inv.push((0..3).map(|c| (6 * k + 3 + c, row[c])).collect());
+                } else {
+                    m_inv.push(vec![(6 * k + 3 + r, row[r])]);
+                }
+            }
+        }
+
+        // M^-1 D: the conservative sparse product (full tensor) or the
+        // scaled copy of D (diagonal), in storage order.
+        let mut d_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); 6 * nb];
+        for &(i, c, v) in &d_t {
+            d_rows[c].push((i, v));
+        }
+        let mut m_inv_d = Vec::with_capacity(d_t.len());
+        let mut values = vec![0.; width * nc];
+        let mut mark = vec![usize::MAX; width * nc];
+        for (i, row) in m_inv.iter().enumerate() {
+            let mut cols = Vec::new();
+            for &(k, y) in row {
+                for &(j, x) in &d_rows[k] {
+                    if !full_inertia {
+                        values[j] = x * y;
+                        cols.push(j);
+                    } else if mark[j] != i {
+                        mark[j] = i;
+                        values[j] = x * y;
+                        cols.push(j);
+                    } else {
+                        values[j] += x * y;
+                    }
+                }
+            }
+            cols.sort_unstable();
+            m_inv_d.extend(cols.iter().map(|&j| (i, j, values[j])));
+        }
+        let friction: Vec<[f64; 4]> = materials
+            .iter()
+            .map(|m| [m.friction[0], m.friction[1], m.friction[2], m.cohesion])
+            .collect();
+        let problem = SchurProblem::new(mode, &friction, 6 * nb, &d_t, &m_inv_d, batch.diagonal())?;
+        Some(Self {
+            problem,
+            bias: batch.bias().to_vec(),
+            m_inv,
+            d_t,
+            m_inv_d,
+        })
+    }
+
+    /// The Schur problem of these rows.
+    pub fn problem(&self) -> &SchurProblem {
+        &self.problem
+    }
+
+    /// `b` of `Build_b` (the bias of the normal rows, zero elsewhere).
+    pub fn bias(&self) -> &[f64] {
+        &self.bias
+    }
+
+    /// Entries of D^T in storage order.
+    pub fn d_t(&self) -> &[(usize, usize, f64)] {
+        &self.d_t
+    }
+
+    /// Entries of M^-1 D in storage order.
+    pub fn m_inv_d(&self) -> &[(usize, usize, f64)] {
+        &self.m_inv_d
+    }
+
+    /// `M_invk = v + M^-1 hf`: the free velocity from the velocity `v` and
+    /// the impulse `hf` of the applied forces over the step (N·s, N·m·s).
+    pub fn free_velocity(&self, v: &[f64], hf: &[f64]) -> Option<Vec<f64>> {
+        if v.len() != self.m_inv.len() || hf.len() != v.len() {
+            return None;
+        }
+        let out: Vec<f64> = self
+            .m_inv
+            .iter()
+            .zip(v)
+            .map(|(row, &vi)| {
+                let mut sum = 0.;
+                for &(k, m) in row {
+                    sum += m * hf[k];
+                }
+                vi + sum
+            })
+            .collect();
+        out.iter().all(|x| x.is_finite()).then_some(out)
+    }
+
+    /// `R_full = -b - D^T M_invk`.
+    pub fn rhs(&self, m_invk: &[f64]) -> Option<Vec<f64>> {
+        self.problem.rhs(&self.bias, m_invk)
+    }
+
+    /// `ChSystemMulticoreNSC::CalculateContactForces`: `Fc = D γ / h`, six
+    /// values per body: the contact force in the world frame (N) and the
+    /// contact torque in the body frame (N·m), as `GetBodyContactForce` and
+    /// `GetBodyContactTorque` read them.
+    pub fn contact_forces(&self, gamma: &[f64], step: f64) -> Option<Vec<f64>> {
+        if gamma.len() != self.problem.size() || !(step.is_finite() && step > 0.) {
+            return None;
+        }
+        let mut sums = vec![0.; self.m_inv.len()];
+        for &(k, d, v) in &self.d_t {
+            sums[d] += v * gamma[k];
+        }
+        let out: Vec<f64> = sums.iter().map(|f| f / step).collect();
+        out.iter().all(|v| v.is_finite()).then_some(out)
+    }
+
+    /// `ComputeImpulses`: `v = M_invk + M^-1 D γ`.
+    pub fn velocity(&self, m_invk: &[f64], gamma: &[f64]) -> Option<Vec<f64>> {
+        self.problem.velocity(m_invk, gamma)
+    }
+}

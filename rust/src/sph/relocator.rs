@@ -62,23 +62,11 @@ pub fn move_aabb_to_aabb(
     spacing: f64,
     props: DefaultProperties,
 ) -> Option<usize> {
-    let dim = dest.size()?;
-    if dim.iter().any(|&d| d < 0)
-        || !(spacing.is_finite() && spacing > 0.)
-        || !src_min.is_finite()
-        || !src_max.is_finite()
-        || markers.len() != tau.len()
-    {
+    if markers.len() != tau.len() {
         return None;
     }
-    let (nx, ny) = (i64::from(dim[0]) + 1, i64::from(dim[1]) + 1);
-    let inside: Vec<bool> = markers
-        .iter()
-        .map(|m| in_aabb(m.position, src_min, src_max))
-        .collect();
-    let mut order: Vec<usize> = (0..markers.len()).filter(|&i| inside[i]).collect();
-    let n_move = order.len();
-    order.extend((0..markers.len()).filter(|&i| !inside[i]));
+    let positions: Vec<Vec3> = markers.iter().map(|m| m.position).collect();
+    let (order, n_move) = move_plan(&positions, src_min, src_max, dest, spacing)?;
     let moved: Vec<(Marker, Tau)> = order.iter().map(|&i| (markers[i], tau[i])).collect();
     for (k, (m, t)) in moved.into_iter().enumerate() {
         markers[k] = m;
@@ -90,14 +78,52 @@ pub fn move_aabb_to_aabb(
         .take(n_move)
         .enumerate()
     {
-        let idx = k as i64;
-        let x = idx % nx + i64::from(dest.min[0]);
-        let y = (idx / nx) % ny + i64::from(dest.min[1]);
-        let z = idx / nx / ny + i64::from(dest.min[2]);
-        m.position = Vec3::new(spacing * x as f64, spacing * y as f64, spacing * z as f64);
+        m.position = grid_point(k, dest, spacing);
         reset(m, t, props);
     }
     Some(n_move)
+}
+
+/// The order of [move_aabb_to_aabb] for markers at `positions`: the indices of the markers inside
+/// the closed source box, then those of the others, each in index order, with the number inside.
+/// None for the input that [move_aabb_to_aabb] rejects.
+pub fn move_plan(
+    positions: &[Vec3],
+    src_min: Vec3,
+    src_max: Vec3,
+    dest: IntAabb,
+    spacing: f64,
+) -> Option<(Vec<usize>, usize)> {
+    let dim = dest.size()?;
+    if dim.iter().any(|&d| d < 0)
+        || !(spacing.is_finite() && spacing > 0.)
+        || !src_min.is_finite()
+        || !src_max.is_finite()
+    {
+        return None;
+    }
+    let inside: Vec<bool> = positions
+        .iter()
+        .map(|&p| in_aabb(p, src_min, src_max))
+        .collect();
+    let mut order: Vec<usize> = (0..positions.len()).filter(|&i| inside[i]).collect();
+    let n_move = order.len();
+    order.extend((0..positions.len()).filter(|&i| !inside[i]));
+    Some((order, n_move))
+}
+
+/// `togrid_op`: the position (m) of grid point `k` of `dest` (x fastest, then y, then z, past the
+/// end upwards in z) at `spacing` (m). `dest` must not be inverted ([move_plan] checks it).
+pub fn grid_point(k: usize, dest: IntAabb, spacing: f64) -> Vec3 {
+    let (nx, ny) = (
+        i64::from(dest.max[0]) - i64::from(dest.min[0]) + 1,
+        i64::from(dest.max[1]) - i64::from(dest.min[1]) + 1,
+    );
+    let idx = k as i64;
+    let x = idx % nx + i64::from(dest.min[0]);
+    let y = (idx / nx) % ny + i64::from(dest.min[1]);
+    let z = idx / nx / ny + i64::from(dest.min[2]);
+    Vec3::new(spacing * x as f64, spacing * y as f64, spacing * z as f64)
 }
 
 #[cfg(test)]

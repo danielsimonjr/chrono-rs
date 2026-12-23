@@ -1,0 +1,21 @@
+mtv	FMTV_AntirollBarRSD	Name	s	FMTV_AntirollBarRSD
+mtv	FMTV_AntirollBarRSD	Type	s	Antirollbar
+mtv	FMTV_AntirollBarRSD	Template	s	AntirollBarRSD
+mtv	FMTV_AntirollBarRSD	Arm|Mass	n	15.02
+mtv	FMTV_AntirollBarRSD	Arm|Inertia	v	0.49443183800000001,0.010999093,0.49443183800000001
+mtv	FMTV_AntirollBarRSD	Arm|Length	n	0.45000000000000001
+mtv	FMTV_AntirollBarRSD	Arm|Width	n	-0.33000000000000002
+mtv	FMTV_AntirollBarRSD	Arm|Radius	n	0.02
+mtv	FMTV_AntirollBarRSD	Droplink|Height	n	-0.17043
+mtv	FMTV_AntirollBarRSD	RSD|Spring Coefficient	n	19617.713100000001
+mtv	FMTV_AntirollBarRSD	RSD|Damping Coefficient	n	750
+mtv	MTV_Balancer	Name	s	MTV_Balancer
+mtv	MTV_Balancer	Type	s	Subchassis
+mtv	MTV_Balancer	Template	s	Balancer
+mtv	MTV_Balancer	Beam|Mass	n	50
+mtv	MTV_Balancer	Beam|COM	v	0,0.52900000000000003,0
+mtv	MTV_Balancer	Beam|Inertia	v	0.051999999999999998,8.1769999999999996,8.2080000000000002
+mtv	MTV_Balancer	Beam|Size	v	1.3999999999999999,0.10000000000000001,0.050000000000000003
+mtv	MTV_Balancer	Beam|Pin Location	v	0,0.52900000000000003,0
+mtv	MTV_Balancer	Beam|Pin Direction	v	0,1,0
+mtv	MTV_Balancer	Maximum Pitch	n	0.13962634015954636

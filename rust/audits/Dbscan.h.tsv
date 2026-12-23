@@ -10,7 +10,7 @@ void addToCluster(const uint pid, const uint cid)	52	rust/src/radar/dbscan.rs ru
 void expandCluster(const uint cid, const std::vector<uint>& neighbors)	53	rust/src/radar/dbscan.rs run breadth-first queue	missing: internal	rust/tests/radar_process.rs + rust/tests/radar_process.mjs — A queue of the neighbors not yet in the border set.
 void addToBorderSet(const uint pid)	54	rust/src/radar/dbscan.rs run border marks	missing: internal	rust/tests/radar_process.rs + rust/tests/radar_process.mjs — A generation mark per point replaces the std::set, which the main loop clears for every point.
 bool isInBorderSet(const uint pid) const	59	rust/src/radar/dbscan.rs run border marks	missing: internal	rust/tests/radar_process.rs + rust/tests/radar_process.mjs — Same generation mark.
-void buildKdtree(const std::vector<vec3f>* V)	60	rust/src/radar/dbscan.rs Tree::new	missing: internal	rust/tests/radar_process.rs + rust/tests/radar_process.mjs — See Kdtree.h.tsv.
+void buildKdtree(const std::vector<vec3f>* V)	60	rust/src/radar/dbscan.rs Tree::new	missing: internal	rust/tests/radar_process.rs (not named) + rust/tests/radar_process.mjs — See Kdtree.h.tsv.
 void destroyKdtree()	61	missing: not needed	missing: not needed	missing — Rust drops the tree.
 std::vector<bool> visited	64	rust/src/radar/dbscan.rs run visited	missing: internal	rust/tests/radar_process.rs + rust/tests/radar_process.mjs — Same rule.
 std::set<uint> borderset	66	rust/src/radar/dbscan.rs run border	missing: internal	rust/tests/radar_process.rs + rust/tests/radar_process.mjs — Generation marks.

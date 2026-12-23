@@ -5,7 +5,7 @@ ChRoundedCylinder(dimensions, sphere_radius)	31	rust/src/geometry/rounded.rs Rou
 ChRoundedCylinder(source)	32	rust/src/geometry/rounded.rs RoundedCylinder::Copy	roundedCylinderProperties	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Immutable values.
 ~ChRoundedCylinder()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
 Clone	36	rust/src/geometry/rounded.rs RoundedCylinder::Clone	roundedCylinderProperties	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Value copies, no virtual heap ownership.
-GetType	38	rust/src/geometry/rounded.rs RoundedCylinder::to_archive	roundedCylinderProperties.type	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Archive and JS type tags.
+GetType	38	rust/src/geometry/rounded.rs RoundedCylinder::to_archive	roundedCylinderProperties.type	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs (not named) — Archive and JS type tags.
 GetVolume	41	rust/src/geometry/rounded.rs RoundedCylinder::properties().volume	roundedCylinderProperties.volume	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.
 GetGyration	44	rust/src/geometry/rounded.rs RoundedCylinder::properties().gyration	roundedCylinderProperties.gyration	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Diagonal per unit mass.
 GetBoundingBox	47	rust/src/geometry/rounded.rs RoundedCylinder::properties().bounds	roundedCylinderProperties.bounds	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.

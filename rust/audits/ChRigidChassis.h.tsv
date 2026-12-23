@@ -2,23 +2,23 @@ name	line	rust	js	evidence
 ChRigidChassis(	41	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The body mass, COM and inertia of every chassis file compared with the real class; the body itself is installed by rust/src/chassis.rs and checked analytically in rust/tests/chassis.rs.
 ~ChRigidChassis(	45	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetTemplateName(	48	missing (a name)	missing	missing — Changes no number.
-HasCollision(	51	rust/src/chassis/json.rs ChassisSpec collision shapes	missing	missing — not compared with the compiled class.
-HasPrimitives(	54	rust/src/chassis/json.rs ChassisSpec	missing	missing — not compared with the compiled class.
-HasMesh(	57	rust/src/chassis/json.rs ChassisSpec	missing	missing — not compared with the compiled class.
+HasCollision(	51	rust/src/chassis.rs ChassisSpec::has_contact	missing	rust/tests/chassis.rs — analytic: a chassis file with a Contact object sets the flag and then refuses install with contact unless the geometry is resolved; not compared with the compiled class.
+HasPrimitives(	54	missing — ChassisSpec::from_json_with_parts resolves one MESH shape only; primitive contact shapes are refused	missing	missing — No primitive chassis contact shapes.
+HasMesh(	57	rust/src/chassis.rs ChassisSpec::contact	missing	missing — Set by ChassisSpec::from_json_with_parts for one mesh; no test compares it with the compiled class.
 GetMeshFilename(	61	missing (visualization is out of scope)	missing	missing — Changes no number.
-SetCollisionGeometry(	66	rust/src/chassis/json.rs ChassisSpec collision shapes	missing	missing — not compared with the compiled class.
-OnInitialize(	69	rust/src/chassis.rs Chassis	missing	missing — not compared with the compiled class.
-EnableCollision(	78	rust/src/chassis.rs Chassis	missing	missing — not compared with the compiled class.
+SetCollisionGeometry(	66	rust/src/chassis/json.rs ChassisSpec::from_json_with_parts	missing	missing — One MESH shape with its material; primitives and nonzero contact radii are refused. No test compares it with the compiled class.
+OnInitialize(	69	rust/src/chassis.rs ChassisSpec::install	missing	missing — Creates the collision mesh at installation; contact of the installed chassis is not compared with the compiled class.
+EnableCollision(	78	rust/src/chassis.rs ChassisSpec::install_without_contact	missing	missing — Contact is chosen once at installation (ChassisSpec::install or install_without_contact); no later switch.
 AddVisualizationAssets(	81	missing (visualization is out of scope)	missing	missing — Changes no number.
 RemoveVisualizationAssets(	84	missing (visualization is out of scope)	missing	missing — Changes no number.
 ChRigidChassisRear(	96	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The body mass, COM and inertia of every chassis file compared with the real class; the body itself is installed by rust/src/chassis.rs and checked analytically in rust/tests/chassis.rs.
 ~ChRigidChassisRear(	98	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetTemplateName(	101	missing (a name)	missing	missing — Changes no number.
-HasCollision(	104	rust/src/chassis/json.rs ChassisSpec collision shapes	missing	missing — not compared with the compiled class.
-HasPrimitives(	107	rust/src/chassis/json.rs ChassisSpec	missing	missing — not compared with the compiled class.
-HasMesh(	110	rust/src/chassis/json.rs ChassisSpec	missing	missing — not compared with the compiled class.
+HasCollision(	104	rust/src/chassis.rs ChassisSpec::has_contact	missing	rust/tests/chassis.rs — analytic: a chassis file with a Contact object sets the flag and then refuses install with contact unless the geometry is resolved; not compared with the compiled class.
+HasPrimitives(	107	missing — ChassisSpec::from_json_with_parts resolves one MESH shape only; primitive contact shapes are refused	missing	missing — No primitive chassis contact shapes.
+HasMesh(	110	rust/src/chassis.rs ChassisSpec::contact	missing	missing — Set by ChassisSpec::from_json_with_parts for one mesh; no test compares it with the compiled class.
 GetMeshFilename(	114	missing (visualization is out of scope)	missing	missing — Changes no number.
-EnableCollision(	118	rust/src/chassis.rs Chassis	missing	missing — not compared with the compiled class.
-OnInitialize(	123	rust/src/chassis.rs Chassis	missing	missing — not compared with the compiled class.
+EnableCollision(	118	rust/src/chassis.rs ChassisSpec::install_without_contact	missing	missing — Contact is chosen once at installation (ChassisSpec::install or install_without_contact); no later switch.
+OnInitialize(	123	rust/src/chassis.rs ChassisSpec::install	missing	missing — Creates the collision mesh at installation; contact of the installed chassis is not compared with the compiled class.
 AddVisualizationAssets(	128	missing (visualization is out of scope)	missing	missing — Changes no number.
 RemoveVisualizationAssets(	131	missing (visualization is out of scope)	missing	missing — Changes no number.
