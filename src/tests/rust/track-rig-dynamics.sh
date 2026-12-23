@@ -40,6 +40,8 @@
 # SOLVER=lu replaces ChSolverBB by ChSolverSparseLU, which solves the equations of a rig without contacts to
 # rounding (its records have 0 iterations and error 0). COLLISION=0 builds the rig without a collision system, as
 # a ChSystem does by default. ChSolverBB throws for the stiffness matrices of bushings.
+# DELAY (default 0.02) is passed to SetDisplacementDelay: with 0 the driver gives the table inputs
+# (throttle and displacements) from the first step on.
 # PERTURB=i moves body i by one unit in the last place along X after Initialize (the sensitivity of the
 # compiled rig to rounding); the default -1 moves nothing.
 # RECORD_FROM (default -1) skips the body and input records of the steps before it (the header stays).
@@ -67,6 +69,7 @@ tension=${TENSION:-0}
 kick=${KICK:-}
 solver=${SOLVER:-bb}
 collision=${COLLISION:-1}
+delay=${DELAY:-0.02}
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -184,7 +187,7 @@ int main(int argc, char** argv) {
     rig.SetDriver(driver);
     rig.SetInitialRideHeight(0.55);
     rig.SetDisplacementLimit(0.15);
-    rig.SetDisplacementDelay(0.02);
+    rig.SetDisplacementDelay(std::atof(argv[18]));
     rig.SetMaxTorque(5000);
     rig.Initialize();
     auto sys = rig.GetSystem();
@@ -309,4 +312,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
-"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" "$inertia" "$tension" "$solver" "$collision" "$kick" > "$out/log.txt"
+"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" "$inertia" "$tension" "$solver" "$collision" "$kick" "$delay" > "$out/log.txt"
