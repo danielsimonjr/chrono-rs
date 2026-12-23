@@ -749,3 +749,70 @@ fn every_lock_mask_gives_its_rows() {
         assert_eq!(out.len(), kind.rows());
     }
 }
+
+#[test]
+fn each_lock_kind_constrains_the_coordinates_of_its_build_link() {
+    // ChLinkLock::ChangeType (ChLinkLock.cpp:303-339): the BuildLink flags
+    // X, Y, Z, E1, E2, E3 of each type (E0 is free for all). A small
+    // displacement or rotation of body 1 along each marker coordinate
+    // changes the right-hand side of a row exactly when the coordinate is
+    // locked, and the rows follow the flag order.
+    let (t, f) = (true, false);
+    let table = [
+        (LockKind::Lock, [t, t, t, t, t, t]),
+        (LockKind::Spherical, [t, t, t, f, f, f]),
+        (LockKind::PointPlane, [f, f, t, f, f, f]),
+        (LockKind::PointLine, [f, t, t, f, f, f]),
+        (LockKind::Revolute, [t, t, t, t, t, f]),
+        (LockKind::Cylindrical, [t, t, f, t, t, f]),
+        (LockKind::Prismatic, [t, t, f, t, t, t]),
+        (LockKind::Planar, [f, f, t, t, t, f]),
+        (LockKind::Oldham, [f, f, t, t, t, t]),
+        (LockKind::Align, [f, f, f, t, t, t]),
+        (LockKind::Parallel, [f, f, f, t, t, f]),
+        (LockKind::Perpend, [f, f, f, t, f, t]),
+        (LockKind::RevolutePrismatic, [f, t, t, t, t, f]),
+    ];
+    let body = || {
+        RigidBody::new(
+            1.,
+            Vec3::new(1., 1., 1.),
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+        )
+        .unwrap()
+    };
+    let frame = (Vec3::ZERO, Quat::IDENTITY);
+    let a: f64 = 1e-3;
+    for (kind, mask) in table {
+        assert_eq!(kind.mask(), mask, "{kind:?}");
+        let link = LinkLock::initialize(kind, 0, 1, frame, frame, &[body(), body()]).unwrap();
+        for coordinate in 0..6 {
+            let mut moved = body();
+            let (s, c) = ((a / 2.).sin(), (a / 2.).cos());
+            let pose = match coordinate {
+                0 => (Vec3::new(a, 0., 0.), Quat::IDENTITY),
+                1 => (Vec3::new(0., a, 0.), Quat::IDENTITY),
+                2 => (Vec3::new(0., 0., a), Quat::IDENTITY),
+                3 => (Vec3::ZERO, Quat::new(c, s, 0., 0.)),
+                4 => (Vec3::ZERO, Quat::new(c, 0., s, 0.)),
+                _ => (Vec3::ZERO, Quat::new(c, 0., 0., s)),
+            };
+            assert!(moved.set_pose(pose.0, pose.1));
+            let mut out = Vec::new();
+            link.rows(&[moved, body()], 0.01, 1e9, false, &mut out)
+                .unwrap();
+            assert_eq!(out.len(), mask.iter().filter(|&&m| m).count());
+            let active: Vec<usize> = (0..6).filter(|&k| mask[k]).collect();
+            for (row, &k) in out.iter().zip(&active) {
+                let moved_k = row.rhs.abs() > 1e-6;
+                assert_eq!(
+                    moved_k,
+                    k == coordinate,
+                    "{kind:?} coordinate {coordinate} row {k}"
+                );
+            }
+        }
+    }
+}
