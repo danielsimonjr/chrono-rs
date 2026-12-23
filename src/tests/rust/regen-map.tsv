@@ -547,6 +547,7 @@ motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-setpoint-substeps.csv	motor-setpoint-substeps		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
 motor-rotation-spindle.csv	motor-rotation-spindle		cpp.csv
+motor-rotation-spindle-switch.csv	motor-rotation-spindle-switch		cpp.csv
 joints-recovery-clamp.csv	joints-recovery-clamp		cpp.csv
 modal-analysis-hz.csv	modal-analysis-hz		cpp.csv
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv

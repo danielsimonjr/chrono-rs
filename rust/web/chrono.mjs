@@ -1315,6 +1315,8 @@ function pitmanHandles([link, arm, hinge, actuator, universal, idler]) {
 }
 
 // The clipping distance 1e-3 (float) of ChLidarSensor.h:103 and ChRadarSensor.h:76.
+// SetSpindleConstraint of ChLinkMotorRotation, in the order of the Wasm codes.
+const SPINDLES = ["free", "revolute", "cylindrical", "oldham"];
 const CLIP_NEAR = Math.fround(1e-3);
 // The velocities of a compiled back-end of ChRadarSensor: false, "optix" or "vulkan".
 function radarQuirks(compiledQuirks = false) {
@@ -3573,7 +3575,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // spindle is the SetSpindleConstraint of ChLinkMotorRotation: "revolute" (default), "free", "cylindrical" or
         // "oldham".
         addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, spindle = "revolute", ...unknown } = {}) {
-            const code = ["free", "revolute", "cylindrical", "oldham"].indexOf(spindle);
+            const code = SPINDLES.indexOf(spindle);
             check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) && code >= 0 &&
                 frame?.rotation?.length === 4);
             check(wasm.rotation_speed_joint(id(rotor), id(stator), ...vector(frame.position), ...frame.rotation,
@@ -3582,6 +3584,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         setRotationSpeed(handle, speed) {
             check(wasm.set_rotation_speed(index(handle, wasm.joint_count()), speed));
+        },
+        // SetSpindleConstraint from the next step. A row that becomes active recovers the present gap.
+        // rotationSpeedTorque throws until that step.
+        setRotationSpindle(handle, spindle) {
+            const code = SPINDLES.indexOf(spindle);
+            check(code >= 0 && wasm.set_rotation_spindle(index(handle, wasm.joint_count()), code));
         },
         // GetMotorAngleDt in rad/s.
         rotationSpeedRate(handle) {

@@ -11276,7 +11276,15 @@ The option `spindle` (`Joint::rotation_speed_spindle` with `coupled::Spindle` in
 of the motor: `"revolute"` (default) holds x, y, z, rx and ry, `"cylindrical"` frees the translation along Z,
 `"oldham"` keeps only rx and ry, and `"free"` only the motor row. The [replay](tests/motor_rotation_spindle.rs) steps a
 rotor with an initial motion in every freedom on each spindle against the compiled motor (largest error 2.7e-13, motor
-torque 7e-11 relative). The MBS YAML builder and the centered path of the archive importer build their speed motors
+torque 7e-11 relative).
+
+`setRotationSpindle(motor, spindle)` (`Joint::set_rotation_spindle`) changes the spindle between two steps. The frames,
+the speed and the angle stay, so a row that becomes active recovers the present gap of the markers. The reaction of the
+last step belongs to the former rows, so `rotationSpeedTorque` throws until the next step. In C++, call
+`ChSystem::Update` after `SetSpindleConstraint`: the setter makes constraints without bodies and does not mark the
+system as out of date (`ChLinkMate.cpp:78-100`), so the next step otherwise ends in a segmentation fault.
+
+The MBS YAML builder and the centered path of the archive importer build their speed motors
 with this joint.
 
 `rotationSpeedTorque(motor)` (`Joint::rotation_speed_torque` and `Joint::rotation_speed_reaction` in Rust) is
