@@ -22,6 +22,7 @@ item or a test that never names the item.
 
 | C++ folder | Headers | Entries | Open | N/A | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| src/chrono | 1 | 1 | 0 | 1 | 0 | — |
 | src/chrono/assets | 27 | 538 | 370 | 0 | 168 | 31.2% |
 | src/chrono/collision | 25 | 425 | 288 | 0 | 137 | 32.2% |
 | src/chrono/collision/bullet | 3 | 109 | 31 | 38 | 40 | 56.3% |
@@ -114,9 +115,9 @@ item or a test that never names the item.
 | src/chrono_multicore/solver | 2 | 33 | 6 | 0 | 27 | 81.8% |
 | src/chrono_mumps | 3 | 31 | 0 | 18 | 13 | 100.0% |
 | src/chrono_pardisomkl | 2 | 14 | 3 | 8 | 3 | 50.0% |
-| src/chrono_parsers | 2 | 27 | 15 | 0 | 12 | 44.4% |
-| src/chrono_parsers/urdf | 1 | 9 | 0 | 9 | 0 | — |
-| src/chrono_parsers/yaml | 7 | 198 | 80 | 0 | 118 | 59.6% |
+| src/chrono_parsers | 5 | 508 | 28 | 464 | 16 | 36.4% |
+| src/chrono_parsers/urdf | 2 | 45 | 33 | 10 | 2 | 5.7% |
+| src/chrono_parsers/yaml | 8 | 207 | 88 | 1 | 118 | 57.3% |
 | src/chrono_peridynamics | 9 | 248 | 139 | 0 | 109 | 44.0% |
 | src/chrono_postprocess | 5 | 148 | 58 | 0 | 90 | 60.8% |
 | src/chrono_precice | 5 | 288 | 185 | 0 | 103 | 35.8% |
@@ -139,6 +140,7 @@ item or a test that never names the item.
 | src/chrono_sensor/sensors | 18 | 425 | 271 | 0 | 154 | 36.2% |
 | src/chrono_sensor/utils | 7 | 83 | 46 | 0 | 37 | 44.6% |
 | src/chrono_sensor/vulkan | 7 | 75 | 1 | 53 | 21 | 95.5% |
+| src/chrono_swig/chrono_csharp | 1 | 1 | 0 | 1 | 0 | — |
 | src/chrono_swig/interface/core | 1 | 22 | 15 | 2 | 5 | 25.0% |
 | src/chrono_synchrono | 1 | 3 | 2 | 0 | 1 | 33.3% |
 | src/chrono_synchrono/agent | 6 | 83 | 46 | 0 | 37 | 44.6% |
@@ -190,12 +192,13 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1504 | 29242 | 13894 | 1388 | 13960 | 50.1% |
+| **All folders** | 1511 | 29770 | 13948 | 1856 | 13966 | 50.0% |
 
 ## Entries by header
 
 | Header | Entries | Open | N/A | Closed | Rust open / n/a / closed | JavaScript open / n/a / closed | Tests open / n/a / closed | Rust closed | JavaScript closed | Tests closed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [ChCorePCH.h](ChCorePCH.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChCamera.h](ChCamera.h.tsv) | 20 | 18 | 0 | 2 | 9 / 0 / 11 | 14 / 0 / 6 | 16 / 0 / 4 | 55.0% | 30.0% | 20.0% |
 | [ChColor.h](ChColor.h.tsv) | 14 | 12 | 0 | 2 | 0 / 0 / 14 | 12 / 0 / 2 | 3 / 0 / 11 | 100.0% | 14.3% | 78.6% |
 | [ChColormap.h](ChColormap.h.tsv) | 13 | 9 | 0 | 4 | 6 / 0 / 7 | 8 / 0 / 5 | 8 / 0 / 5 | 53.8% | 38.5% | 38.5% |
@@ -1197,8 +1200,13 @@ item or a test that never names the item.
 | [ChApiPardisoMKL.h](ChApiPardisoMKL.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 3 | 7 | 3 | 0 / 7 / 6 | 3 / 7 / 3 | 3 / 7 / 3 | 100.0% | 50.0% | 50.0% |
 | [ChApiParsers.h](ChApiParsers.h.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
+| [ChParserAdams.h](ChParserAdams.h.tsv) | 20 | 12 | 4 | 4 | 12 / 4 / 4 | 12 / 4 / 4 | 12 / 4 / 4 | 25.0% | 25.0% | 25.0% |
 | [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 13 | 0 | 11 | 11 / 0 / 13 | 11 / 0 / 13 | 13 / 0 / 11 | 54.2% | 54.2% | 45.8% |
+| [ChParserPython.h](ChParserPython.h.tsv) | 19 | 1 | 18 | 0 | 1 / 18 / 0 | 1 / 18 / 0 | 1 / 18 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChSwigutils.h](ChSwigutils.h.tsv) | 442 | 0 | 442 | 0 | 0 / 442 / 0 | 0 / 442 / 0 | 0 / 442 / 0 | — | — | — |
+| [ChParserURDF.h](ChParserURDF.h.tsv) | 36 | 33 | 1 | 2 | 33 / 1 / 2 | 33 / 1 / 2 | 33 / 1 / 2 | 5.7% | 5.7% | 5.7% |
 | [ChParserURDFVisualizationVSG.h](ChParserURDFVisualizationVSG.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
+| [ChParserCfdYAML.h](ChParserCfdYAML.h.tsv) | 9 | 8 | 1 | 0 | 6 / 1 / 2 | 8 / 1 / 0 | 8 / 1 / 0 | 25.0% | 0.0% | 0.0% |
 | [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 6 | 0 | 11 | 6 / 0 / 11 | 6 / 0 / 11 | 6 / 0 / 11 | 64.7% | 64.7% | 64.7% |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 32 | 0 | 52 | 29 / 0 / 55 | 29 / 0 / 55 | 32 / 0 / 52 | 65.5% | 65.5% | 61.9% |
 | [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 6 | 0 | 11 | 5 / 0 / 12 | 5 / 0 / 12 | 6 / 0 / 11 | 70.6% | 70.6% | 64.7% |
@@ -1382,6 +1390,7 @@ item or a test that never names the item.
 | [ChVulkanRTEngine.h](ChVulkanRTEngine.h.tsv) | 8 | 1 | 6 | 1 | 1 / 6 / 1 | 1 / 6 / 1 | 1 / 6 / 1 | 50.0% | 50.0% | 50.0% |
 | [ChVulkanRTScene.h](ChVulkanRTScene.h.tsv) | 33 | 0 | 14 | 19 | 0 / 14 / 19 | 0 / 14 / 19 | 0 / 14 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChVulkanRTUtils.h](ChVulkanRTUtils.h.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
+| [ChChronoCsharp.h](ChChronoCsharp.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 15 | 2 | 5 | 14 / 2 / 6 | 14 / 2 / 6 | 15 / 2 / 5 | 30.0% | 30.0% | 25.0% |
 | [SynApi.h](SynApi.h.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
 | [SynAgent.h](SynAgent.h.tsv) | 16 | 14 | 0 | 2 | 3 / 0 / 13 | 14 / 0 / 2 | 5 / 0 / 11 | 81.3% | 12.5% | 68.8% |
@@ -1700,7 +1709,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 29242 | 13894 | 1388 | 13960 | 10823 / 1392 / 17027 | 12609 / 1393 / 15240 | 12804 / 1406 / 15032 | 61.1% | 54.7% | 54.0% |
+| **All reviewed declarations** | 29770 | 13948 | 1856 | 13966 | 10875 / 1860 / 17035 | 12663 / 1861 / 15246 | 12858 / 1874 / 15038 | 61.0% | 54.6% | 53.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

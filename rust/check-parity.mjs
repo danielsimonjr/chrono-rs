@@ -1860,6 +1860,13 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/test_rig/ChSuspensionTestRigVisualSystemIRR.h",
     "src/chrono_vehicle/wheeled_vehicle/test_rig/ChSuspensionTestRigVisualSystemVSG.h",
     "src/chrono_parsers/urdf/ChParserURDFVisualizationVSG.h",
+    "src/chrono_parsers/ChParserAdams.h",
+    "src/chrono_parsers/urdf/ChParserURDF.h",
+    "src/chrono_parsers/ChParserPython.h",
+    "src/chrono_parsers/ChSwigutils.h",
+    "src/chrono_parsers/yaml/ChParserCfdYAML.h",
+    "src/chrono_swig/chrono_csharp/ChChronoCsharp.h",
+    "src/chrono/ChCorePCH.h",
 ]) {
     const audit = auditFile(path);
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
@@ -1884,7 +1891,6 @@ const bulletKey = `${bulletFolder}/(folder)`;
 // the vendored libraries and the headers below, whose audits other work adds.
 // An entry with an audit, or without a header, fails: shorten the list.
 const unauditedHeaders = new Set([
-    "src/chrono/ChCorePCH.h",
     "src/chrono/multicore_math/matrix.h",
     "src/chrono/multicore_math/real.h",
     "src/chrono/multicore_math/real2.h",
@@ -1907,13 +1913,7 @@ const unauditedHeaders = new Set([
     "src/chrono_multicore/ChTimerMulticore.h",
     "src/chrono_multicore/physics/Ch3DOFContainer.h",
     "src/chrono_multicore/visualization/ChMulticoreVisualizationVSG.h",
-    "src/chrono_parsers/ChParserAdams.h",
-    "src/chrono_parsers/ChParserPython.h",
-    "src/chrono_parsers/ChSwigutils.h",
-    "src/chrono_parsers/urdf/ChParserURDF.h",
-    "src/chrono_parsers/yaml/ChParserCfdYAML.h",
     "src/chrono_ros/tests_dev/ChROSTestUtils.h",
-    "src/chrono_swig/chrono_csharp/ChChronoCsharp.h",
     "src/chrono_synchrono/SynChronoManager.h",
     "src/chrono_synchrono/agent/SynWheeledVehicleAgent.h",
     "src/chrono_synchrono/communication/SynCommunicator.h",
