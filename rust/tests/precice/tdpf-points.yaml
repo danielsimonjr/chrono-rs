@@ -1,0 +1,11 @@
+precice_adapter_config:
+  participant_name: Fluid
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_POINTS
+      read_data:
+        - name: Position
+          type: POSITIONS
+      write_data:
+        - name: Force
+          type: FORCES

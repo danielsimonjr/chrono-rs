@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash fea-mesh-contact.sh BUILD OUT [--mesh] (FEA-enabled shared Chrono_core)
+# Usage: bash fea-mesh-contact.sh BUILD OUT [--mesh | --free] (FEA-enabled shared Chrono_core)
 # An ANCF shell falling on a fixed box in a ChSystemSMC with Bullet collision, ChTimestepperEulerImplicitLinearized
 # and ChSolverSparseLU, gravity (0, 0, -9.81), 100 steps of 1 ms. The collision envelope is 0.002 m and the safe
 # margin 0.001 m (ChCollisionModel::SetDefaultSuggestedEnvelope and SetDefaultSuggestedMargin, set before any shape),
@@ -12,7 +12,10 @@
 #   materials  ChContactMaterialSMC with E 2e5, nu 0.3, restitution 0.8, friction 0.3 on the box and on the surface.
 # The contact surface is a ChContactSurfaceNodeCloud with a point radius 0.005 on the nine nodes; with --mesh it is a
 # ChContactSurfaceMesh from AddFacesFromBoundary with a sphere-swept radius 0.005 instead, and the table is
-# OUT/fea-mesh-contact-faces.csv instead of OUT/fea-mesh-contact.csv.
+# OUT/fea-mesh-contact-faces.csv instead of OUT/fea-mesh-contact.csv. With --free the box is a free body with the
+# inertia (0.8417, 0.8417, 1.6667), the velocity (0, 0, 0.3) and the local angular velocity (0.4, -0.3, 0.2), and the
+# table is OUT/fea-mesh-contact-free.csv; each record 2 then ends with the position, quaternion, velocity and local
+# angular velocity of the box.
 # The table, headerless, 17 significant digits:
 #   1, node, position and slope, velocity and slope rate (the initial state of nodes 0-8);
 #   2, step, time, contacts, then the position, slope, velocity and slope rate of the nodes 0-8, then the force and
@@ -26,10 +29,14 @@ build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
 faces=0
+free=0
 table=fea-mesh-contact
 if [ "${3:-}" = "--mesh" ]; then
     faces=1
     table=fea-mesh-contact-faces
+elif [ "${3:-}" = "--free" ]; then
+    free=1
+    table=fea-mesh-contact-free
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
@@ -98,6 +105,7 @@ class Report : public ChContactContainer::ReportContactCallback {
 
 int main(int argc, char** argv) {
     int faces = std::stoi(argv[1]);
+    int free_box = std::stoi(argv[2]);
     std::cout << std::setprecision(17);
     ChCollisionModel::SetDefaultSuggestedEnvelope(0.002);
     ChCollisionModel::SetDefaultSuggestedMargin(0.001);
@@ -114,7 +122,12 @@ int main(int argc, char** argv) {
     auto box = chrono_types::make_shared<ChBody>();
     box->SetMass(10);
     box->SetPos(ChVector3d(0, 0, -0.05));
-    box->SetFixed(true);
+    box->SetFixed(!free_box);
+    if (free_box) {
+        box->SetInertiaXX(ChVector3d(0.8417, 0.8417, 1.6667));
+        box->SetPosDt(ChVector3d(0, 0, 0.3));
+        box->SetAngVelLocal(ChVector3d(0.4, -0.3, 0.2));
+    }
     box->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeBox>(material, 1., 1., 0.1));
     box->EnableCollision(true);
     sys.AddBody(box);
@@ -189,6 +202,13 @@ int main(int argc, char** argv) {
             state(std::cout, node);
         put(std::cout, box->GetContactForce());
         put(std::cout, box->GetContactTorque());
+        if (free_box) {
+            put(std::cout, box->GetPos());
+            const ChQuaternion<>& q = box->GetRot();
+            std::cout << "," << q.e0() << "," << q.e1() << "," << q.e2() << "," << q.e3();
+            put(std::cout, box->GetPosDt());
+            put(std::cout, box->GetAngVelLocal());
+        }
         std::cout << "\n";
     }
     return 0;
@@ -197,4 +217,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/contact.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/contact"
-"$out/contact" "$faces" > "$out/$table.csv"
+"$out/contact" "$faces" "$free" > "$out/$table.csv"

@@ -1,0 +1,67 @@
+# Three rotors on ground, each driven by a SPEED rotation motor (ChLinkMotorRotationSpeed) about a tilted axis, with
+# the REVOLUTE, CYLINDRICAL and FREE spindles of ChLinkMotorRotation, offset mass centers and initial velocities.
+chrono-version: 11.0
+model:
+  name: Spindles
+  angle_degrees: true
+  bodies:
+    - name: ground
+      location: [0, 0, 0]
+      fixed: true
+    - name: hinged
+      location: [0.3, 0.1, -0.2]
+      orientation: [10, -20, 5]
+      initial_linear_velocity: [0.2, 0, 0.1]
+      initial_angular_velocity: [0.5, -1, 0.3]
+      mass: 2.0
+      com:
+        location: [0.05, 0, -0.02]
+      inertia:
+        moments: [0.1, 0.2, 0.3]
+    - name: sliding
+      location: [1, 0.5, 0]
+      orientation: [0, 30, 0]
+      initial_linear_velocity: [0, 0.3, -0.2]
+      mass: 1.5
+      inertia:
+        moments: [0.05, 0.08, 0.06]
+    - name: floating
+      location: [-1, 0, 0.5]
+      initial_angular_velocity: [0.2, 0.4, -0.1]
+      mass: 1.0
+      inertia:
+        moments: [0.04, 0.05, 0.06]
+  motors:
+    - name: hinged_motor
+      type: ROTATION
+      spindle: REVOLUTE
+      body1: hinged
+      body2: ground
+      location: [0.2, 0, 0]
+      axis: [1, 1, 0.5]
+      actuation_type: SPEED
+      actuation_function:
+        type: CONSTANT
+        value: 2
+    - name: sliding_motor
+      type: ROTATION
+      spindle: CYLINDRICAL
+      body1: sliding
+      body2: ground
+      location: [1, 0.4, 0.1]
+      axis: [0, 0.6, 0.8]
+      actuation_type: SPEED
+      actuation_function:
+        type: CONSTANT
+        value: -1.5
+    - name: floating_motor
+      type: ROTATION
+      spindle: FREE
+      body1: floating
+      body2: ground
+      location: [-1, 0, 0.5]
+      axis: [0, 0, 1]
+      actuation_type: SPEED
+      actuation_function:
+        type: CONSTANT
+        value: 3

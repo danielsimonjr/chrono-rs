@@ -1,18 +1,39 @@
-//! The wheeled vehicle classes of the Duro, U401, Kraz and MTV models, read by
-//! the port readers from the descriptions of vehicle_models, whose Input File
-//! keys name the part classes of the other tables, against the C++ vehicles
-//! after Initialize. Generator: src/tests/rust/models-vehicles.sh.
+//! The wheeled vehicle classes of the Duro, U401, Kraz and MTV models
+//! (variants 0 to 4), then CityBus_Vehicle, HMMWV_VehicleFull,
+//! HMMWV_VehicleReduced, mrole_VehicleReduced and UAZBUS_Vehicle (variants 5
+//! to 11), read by the port readers from the descriptions of vehicle_models,
+//! whose Input File keys name the part classes of the other tables, against
+//! the C++ vehicles after Initialize. Generator:
+//! src/tests/rust/models-vehicles.sh, which gives the columns of the two row
+//! layouts of models-vehicles.csv and of models-vehicles-wheels.csv.
+//!
+//! Driven axles: Duro_Vehicle, U401_Vehicle and UAZBUS_Vehicle connect both
+//! differentials of their 4WD driveline to the rear axle
+//! (UAZBUS_Vehicle.cpp:125-127); their descriptions drive axles 0 and 1, the
+//! documented default, and [chrono_rs::vehicle_models::compiled_json] gives
+//! [1, 1] with `compiled_quirks`, which the readers refuse. The positions and
+//! masses do not depend on it. UAZBUS_Vehicle also builds the front brake
+//! classes on its rear axle (UAZBUS_Vehicle.cpp:89-90, 95-96); the description
+//! has the rear classes, and `compiled_json` gives the compiled brakes with
+//! `compiled_quirks`. Duro_Vehicle, U401_Vehicle and mrole_VehicleReduced
+//! return a wheelbase that is not their axle distance; the descriptions hold
+//! the axle distance and `compiled_json` the compiled value.
 use chrono_rs::{
     coupled::Couplings,
     math::{Frame, Quat, Vec3},
     physics::System,
     shaft::checkpoint::Train,
     vehicle_models,
-    wheeled::{Axle, MultiAxleSpec, ShaftVehicleSpec, TrailerSpec, WalkingBeamSpec},
+    wheeled::{
+        Axle, BrakePart, MultiAxleSpec, ShaftVehicle, ShaftVehicleSpec, TrailerSpec,
+        WalkingBeamSpec,
+    },
 };
 use std::collections::BTreeMap;
 
 const CSV: &str = include_str!("models-vehicles.csv");
+// Variants 0 to 4 hold 30 columns; the later variants have their own layout.
+const FIRST_LAYOUT: usize = 5;
 // Every body that each vehicle adds: variant, index, mass [kg], 1 for the roll stabilizer of Duro_Vehicle, GetMass.
 const BODIES: &str = include_str!("models-vehicles-bodies.csv");
 // Masses are sums over tens of bodies in another order: relative to the mass.
@@ -52,6 +73,7 @@ fn bodies(variant: usize) -> Vec<(f64, bool)> {
 
 fn rows() -> Vec<Reference> {
     CSV.lines()
+        .take(FIRST_LAYOUT)
         .enumerate()
         .map(|(i, line)| {
             let v: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
@@ -366,6 +388,238 @@ fn every_part_name_resolves() {
             assert!(parts.contains_key(class), "{name}: {class}");
         }
     }
+}
+
+// Variants 5 to 11: 1e-12 relative to max(1, |value|), for positions that the
+// port computes from the same hardpoints and for the mass sum.
+const TOLERANCE: f64 = 1e-12;
+/// Descriptions of the variants, in the order of the generator.
+const VARIANTS: [&str; 7] = [
+    "CityBus_Vehicle",
+    "HMMWV_VehicleFull",
+    "HMMWV_VehicleFull_RWD_Shafts_RackPinion",
+    "HMMWV_VehicleReduced",
+    "mrole_VehicleReduced",
+    "UAZBUS_Vehicle",
+    "UAZBUS_Vehicle_Shafts",
+];
+
+fn table(text: &str) -> Vec<Vec<f64>> {
+    text.lines()
+        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect()
+}
+
+/// The spec of a variant; `compiled_quirks` gives the parts that the class
+/// builds, with the driven axles of the description: the readers refuse the
+/// compiled [1, 1], which the test checks on its own.
+fn spec(name: &str, compiled_quirks: bool) -> ShaftVehicleSpec {
+    let text = vehicle_models::compiled_json(name, compiled_quirks)
+        .unwrap()
+        .replace(
+            "\"Suspension Indexes\":[1.0,1.0]",
+            "\"Suspension Indexes\":[0.0,1.0]",
+        );
+    let mut files = vehicle_models::input_files(name).unwrap();
+    for brake in ["UAZBUS_BrakeSimpleFront", "UAZBUS_BrakeShaftsFront"] {
+        if text.contains(brake) {
+            files.insert(brake, vehicle_models::json(brake).unwrap());
+        }
+    }
+    let parts: BTreeMap<&str, &str> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    ShaftVehicleSpec::from_json(&text, &parts).unwrap()
+}
+
+fn install(spec: &ShaftVehicleSpec) -> (System, ShaftVehicle) {
+    let mut world = System::new(Vec3::ZERO);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let car = spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            Frame::IDENTITY,
+            0.,
+            [0.; 4],
+        )
+        .unwrap();
+    (world, car)
+}
+
+#[test]
+fn model_vehicles_at_the_origin_match_cpp() {
+    let vehicles = table(CSV).split_off(FIRST_LAYOUT);
+    let wheels = table(include_str!("models-vehicles-wheels.csv"));
+    assert_eq!(vehicles.len(), VARIANTS.len());
+    let mut worst = 0_f64;
+    let mut close = |actual: f64, expected: f64, label: &str| {
+        let err = (actual - expected).abs() / expected.abs().max(1.);
+        worst = worst.max(err);
+        assert!(err < TOLERANCE, "{label}: {actual} against {expected}");
+    };
+    let mut count = 0;
+    for (n, row) in vehicles.iter().enumerate() {
+        let name = VARIANTS[n];
+        let variant = (FIRST_LAYOUT + n) as f64;
+        assert_eq!((row.len(), row[0], row[5]), (11, variant, 2.), "{name}");
+        let (spec, compiled) = (spec(name, false), spec(name, true));
+        let (world, car) = install(&spec);
+        // GetWheelbase is the compiled value; the description holds the axle
+        // distance, which differs by more than 1 % only for mrole_VehicleReduced.
+        close(compiled.wheelbase, row[2], &format!("{name} wheelbase"));
+        let distance = spec.axles[0].location.x - spec.axles[1].location.x;
+        assert_eq!(car.wheelbase, spec.wheelbase);
+        if name == "mrole_VehicleReduced" {
+            close(spec.wheelbase, distance, name);
+            close(distance, (66.59 + 66.4) * 0.0254, name);
+            assert_eq!(row[2], 4.225);
+        } else {
+            assert_eq!(spec.wheelbase, compiled.wheelbase, "{name}");
+            assert!((row[2] - distance).abs() < 0.01 * distance, "{name}");
+        }
+        let text = vehicle_models::json(name).unwrap();
+        close(number(&text, "Minimum Turning Radius"), row[3], name);
+        close(
+            number(&text, "Maximum Steering Angle (deg)").to_radians(),
+            row[4],
+            name,
+        );
+        let link = world.body(car.steering.link()).unwrap().position;
+        for (k, x) in [link.x, link.y, link.z].into_iter().enumerate() {
+            close(x, row[6 + k], &format!("{name} steering link {k}"));
+        }
+        // UAZBUS_Vehicle.cpp:127 drives the rear axle twice; the description
+        // drives axles 0 and 1.
+        let driven: Vec<f64> = (0..2)
+            .map(|i| car.driven.get(i).map_or(-1., |&a| a as f64))
+            .collect();
+        let expected = if name.starts_with("UAZBUS_Vehicle") {
+            assert_eq!(row[9..11], [1., 1.], "{name}");
+            vec![0., 1.]
+        } else {
+            row[9..11].to_vec()
+        };
+        assert_eq!(driven, expected, "{name}");
+        let mass: f64 = world.bodies().iter().map(|b| b.mass()).sum();
+        close(mass, row[1], &format!("{name} mass"));
+        // Every body of the C++ vehicle, by mass in increasing order.
+        let sorted = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        let reference = sorted(bodies(FIRST_LAYOUT + n).iter().map(|b| b.0).collect());
+        let port = sorted(world.bodies().iter().map(|b| b.mass()).collect());
+        assert_eq!(port.len(), reference.len(), "{name} body count");
+        for (a, b) in port.iter().zip(&reference) {
+            close(*a, *b, &format!("{name} body mass"));
+        }
+        let axles = [car.front.spindles(), car.rear.spindles()];
+        for w in wheels.iter().filter(|w| w[0] == variant) {
+            let (axle, wheel) = (w[1] as usize, w[2] as usize);
+            let side = wheel % 2;
+            let spindle = world.body(axles[axle][side]).unwrap().position;
+            let spindle = [spindle.x, spindle.y, spindle.z];
+            let id = if wheel < 2 {
+                car.wheels[2 * axle + side]
+            } else {
+                car.outer_wheels[axle].unwrap()[side]
+            };
+            let position = world.wheel_state(id).unwrap().position;
+            let position = [position.x, position.y, position.z];
+            for k in 0..3 {
+                close(
+                    spindle[k],
+                    w[3 + k],
+                    &format!("{name} spindle {axle} {wheel} {k}"),
+                );
+                close(
+                    position[k],
+                    w[6 + k],
+                    &format!("{name} wheel {axle} {wheel} {k}"),
+                );
+            }
+            let (kind, torque) = match &compiled.axles[axle].brakes[side] {
+                BrakePart::Hub(b) => (0., b.max_torque),
+                BrakePart::Shaft(b) => (1., b.max_torque),
+            };
+            assert_eq!(kind, w[9], "{name} brake {axle} {wheel}");
+            close(torque, w[10], &format!("{name} brake {axle} {wheel}"));
+            count += 1;
+        }
+    }
+    assert_eq!(count, wheels.len());
+    assert_eq!(count, 30);
+    eprintln!(
+        "{} vehicles, {count} wheels, largest relative error {worst:e}",
+        vehicles.len()
+    );
+}
+
+#[test]
+fn vehicle_descriptions_name_table_parts() {
+    // The catalog holds exactly the classes that the description names.
+    let files = vehicle_models::input_files("UAZBUS_Vehicle").unwrap();
+    assert_eq!(
+        files.keys().copied().collect::<Vec<_>>(),
+        [
+            "UAZBUS_BrakeSimpleFront",
+            "UAZBUS_BrakeSimpleRear",
+            "UAZBUS_Chassis",
+            "UAZBUS_Driveline4WD",
+            "UAZBUS_LeafspringAxle",
+            "UAZBUS_RotaryArm",
+            "UAZBUS_ToeBarLeafspringAxle",
+            "UAZBUS_Wheel"
+        ]
+    );
+    assert!(vehicle_models::input_files("UAZBUS_Unknown").is_none());
+    // A part missing from the catalog, or a repeated driven axle as compiled
+    // in UAZBUS_Vehicle.cpp, is rejected.
+    let text = vehicle_models::json("UAZBUS_Vehicle").unwrap();
+    let mut parts: BTreeMap<&str, &str> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    assert!(ShaftVehicleSpec::from_json(&text, &parts).is_some());
+    let twice = text.replace(
+        "\"Suspension Indexes\":[0.0,1.0]",
+        "\"Suspension Indexes\":[1.0,1.0]",
+    );
+    assert_ne!(twice, text);
+    assert!(ShaftVehicleSpec::from_json(&twice, &parts).is_none());
+    // The rear brakes: the rear classes by default, the front classes of
+    // UAZBUS_Vehicle.cpp with compiled_quirks.
+    let torques = |text: &str| {
+        let spec = ShaftVehicleSpec::from_json(text, &parts).unwrap();
+        spec.axles.map(|a| match &a.brakes[0] {
+            BrakePart::Hub(b) => b.max_torque,
+            BrakePart::Shaft(_) => f64::NAN,
+        })
+    };
+    let quirk = vehicle_models::compiled_json("UAZBUS_Vehicle", true).unwrap();
+    // The compiled driven axles [1, 1] are refused; the brakes are read with
+    // the driven axles of the description.
+    assert_eq!(quirk.matches("\"Suspension Indexes\":[1.0,1.0]").count(), 1);
+    assert!(ShaftVehicleSpec::from_json(&quirk, &parts).is_none());
+    let quirk = quirk.replace(
+        "\"Suspension Indexes\":[1.0,1.0]",
+        "\"Suspension Indexes\":[0.0,1.0]",
+    );
+    assert_eq!(
+        vehicle_models::compiled_json("UAZBUS_Vehicle", false).unwrap(),
+        text
+    );
+    assert_eq!(text.matches("UAZBUS_BrakeSimpleRear").count(), 2);
+    assert_eq!(quirk.matches("UAZBUS_BrakeSimpleFront").count(), 4);
+    assert_eq!(torques(&text), [1600., 1500.]);
+    assert_eq!(torques(&quirk), [1600., 1600.]);
+    let shafts = vehicle_models::compiled_json("UAZBUS_Vehicle_Shafts", true).unwrap();
+    assert_eq!(shafts.matches("UAZBUS_BrakeShaftsFront").count(), 4);
+    // Other classes have no quirk to give.
+    assert_eq!(
+        vehicle_models::compiled_json("CityBus_Vehicle", true),
+        vehicle_models::json("CityBus_Vehicle")
+    );
+    assert!(vehicle_models::compiled_json("UAZBUS_Unknown", true).is_none());
+    parts.remove("UAZBUS_RotaryArm");
+    assert!(ShaftVehicleSpec::from_json(&text, &parts).is_none());
 }
 
 // The compiled Duro_Vehicle and U401_Vehicle stepped 200 times (settle, throttle from step 50, steering from step

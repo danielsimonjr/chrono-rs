@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+MAN_5t_BrakeShafts(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
+~MAN_5t_BrakeShafts()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Automatic cleanup.
+GetMaxBrakingTorque()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the compiled class by models-parts.sh and compared after the port reader.
+GetShaftInertia()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the compiled class by models-parts.sh and compared after the port reader.

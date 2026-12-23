@@ -58,3 +58,48 @@ const dense = await createMulticoreSpheres(module, { spheres: Array(800).fill(gr
 const initial = dense.state();
 assert.throws(() => dense.step(.001));
 assert.deepEqual(dense.state(), initial);
+
+// 1,513 small spheres on one large sphere on a floor: every contact shares
+// the large sphere, so N is dense (about 2.3e6 entries) and the Jacobi
+// rows are formed one at a time. Same scene and values as the native test.
+const star = [{ position: [0, 0, 0], radius: 10, mass: 1000 }];
+for (let a = -22; a <= 22; ++a) {
+    for (let b = -22; b <= 22; ++b) {
+        const [x, y] = [a * .46, b * .46];
+        const rest = 10.1 * 10.1 - x * x - y * y;
+        if (rest > 0) star.push({ position: [x, y, Math.sqrt(rest)], radius: .1, mass: .01 });
+    }
+}
+assert.equal(star.length, 1514);
+const floor = [{ center: [0, 0, -10.5], half: [20, 20, .5] }];
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    memory = (result.exports ?? result.instance.exports).memory;
+    return result;
+};
+for (const [iterations, accepted] of [[16, true], [468, true], [469, false]]) {
+    const sim = await createMulticoreSpheres(module, { spheres: star, boxes: floor, iterations });
+    const before = sim.state();
+    const start = performance.now();
+    if (!accepted) {
+        assert.throws(() => sim.step(.001));
+        assert.deepEqual(sim.state(), before);
+        continue;
+    }
+    const { contacts, spheres } = sim.step(.001);
+    const mib = memory.buffer.byteLength / 2 ** 20;
+    console.log(`star: ${iterations} iterations in ${(performance.now() - start).toFixed(0)} ms, ${mib} MiB`);
+    assert.ok(mib < 96);
+    assert.equal(contacts.length, 1514);
+    assert.ok(contacts.every(c => c.impulse >= 0 && Number.isFinite(c.impulse)));
+    if (iterations === 16) {
+        const total = contacts.reduce((sum, c) => sum + c.impulse, 0);
+        for (const [value, expected] of [[contacts[0].impulse, 9.58190317723593488],
+            [total, 9.66672310513419930], [spheres[700].velocity[2], -4.83600057176913813e-3]]) {
+            assert.ok(Math.abs(value - expected) < 1e-12 * Math.abs(expected), `${value}`);
+        }
+    }
+}
+WebAssembly.instantiate = instantiate;

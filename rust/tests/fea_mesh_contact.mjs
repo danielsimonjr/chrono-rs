@@ -1,6 +1,6 @@
 // The node cloud of the mixed mesh through WebAssembly: the same fixture as fea_mesh_contact.rs (2 x 2 ANCF 3423
 // shells with a ChContactSurfaceNodeCloud falling on the box of a fixed ChBody, src/tests/rust/fea-mesh-contact.sh),
-// the limits of the export and the state after rejected calls.
+// the box on a free body (fea-mesh-contact.sh --free), the limits of the export and the state after rejected calls.
 // Tolerances as in fea_mesh_contact.rs, about five times the largest native errors: the scalar GJK of the port and
 // Bullet's reach the box face through different simplices, so the witness points differ by one or two f32 ulps
 // from the first contact on. Contact counts are exact; before the first contact the states agree within 1e-11.
@@ -19,9 +19,11 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("fea-mesh-contact.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
+const freeRows = (await readFile(new URL("fea-mesh-contact-free.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
 const material = { friction: 0.3, restitution: 0.8, young: 2e5, poisson: 0.3 };
 
-async function build({ cloud = true } = {}) {
+async function build({ cloud = true, free = false } = {}) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
     for (const r of rows.filter(r => r[0] === 1)) {
         assert.equal(mesh.addNode("xyzD", { x: r.slice(2, 8), v: r.slice(8, 14) }), r[1]);
@@ -33,8 +35,10 @@ async function build({ cloud = true } = {}) {
                 { lengthX: 0.1, lengthY: 0.1, alpha: 0.01, layers: [layer] });
         }
     }
-    const body = mesh.addNode("xyzrot", { x: [0, 0, -0.05, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }, true);
-    mesh.setMass(body, 10, [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    const body = free
+        ? mesh.addNode("xyzrot", { x: [0, 0, -0.05, 1, 0, 0, 0], v: [0, 0, 0.3, 0.4, -0.3, 0.2] }, false)
+        : mesh.addNode("xyzrot", { x: [0, 0, -0.05, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }, true);
+    mesh.setMass(body, 10, free ? [[0.8417, 0, 0], [0, 0.8417, 0], [0, 0, 1.6667]] : [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
     mesh.setContact({ envelope: 0.002, margin: 0.001 });
     assert.equal(mesh.addContactBox(body, [1, 1, 0.1], material), 0);
     if (cloud) assert.equal(mesh.addNodeCloud([0, 1, 2, 3, 4, 5, 6, 7, 8], 0.005, material), 0);
@@ -126,3 +130,25 @@ const close = (got, want, tol, what) => {
     assert.deepEqual(mesh.contacts(), []);
 }
 console.log("fea_mesh_contact.mjs: ok");
+
+// The box on a free body takes the opposite force and torque of the nodes and moves by them.
+{
+    const mesh = await build({ free: true });
+    let largest = [0, 0, 0, 0];
+    for (let step = 1; step <= 100; step++) {
+        mesh.step(1e-3);
+        const r = freeRows.find(r => r[0] === 2 && r[1] === step);
+        assert.equal(r.length, 131);
+        assert.equal(mesh.contacts().length, r[3], `free step ${step}`);
+        for (let n = 0; n < 9; n++) {
+            const { x, v } = mesh.node(n, "xyzD");
+            largest[0] = Math.max(largest[0], close(x, r.slice(4 + 12 * n, 10 + 12 * n), POSITION_TOL, `free ${step} ${n}`));
+            largest[1] = Math.max(largest[1], close(v, r.slice(10 + 12 * n, 16 + 12 * n), VELOCITY_TOL, `free ${step} ${n}`));
+        }
+        const { force, torque } = mesh.contactForce(9);
+        largest[2] = Math.max(largest[2], close([...force, ...torque], r.slice(112, 118), FORCE_TOL, `free ${step} box`));
+        const { x, v } = mesh.node(9, "xyzrot");
+        largest[3] = Math.max(largest[3], close(x, r.slice(118, 125), POSITION_TOL, `free ${step} body`), close(v, r.slice(125, 131), VELOCITY_TOL, `free ${step} body`));
+    }
+    console.log("free box: largest errors", largest.map(e => e.toExponential(2)).join(" "));
+}

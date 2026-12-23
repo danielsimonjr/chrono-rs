@@ -122,6 +122,8 @@ mod tests {
     #[test]
     fn mounted_actuators_replay_and_removal_restores_legacy_bytes() {
         let mut system = System::new(Vec3::ZERO);
+        // The legacy layout has no mesh mode record.
+        system.mesh_contact_mode = crate::physics::MeshContactMode::Auto;
         let mut support = Body::new(1., Vec3::ZERO).unwrap();
         support.fixed = true;
         support.family = 1;

@@ -33,11 +33,14 @@ fn scene(order: &str, direct: bool, probes: [Probe; 2], labels: [char; 2]) -> Sy
     floor.mesh_sweep_radius = 1. / 32.;
     floor.fixed = true;
     floor.mask = 0x7fff;
+    // mesh-mixed-direct.sh uses no envelope, and a margin only on direct pairs.
+    floor.collision_envelope = 0.;
 
     for kind in order.chars() {
         if kind == '-' {
             let mut anchor = Body::new(1., Vec3::ZERO).unwrap();
             anchor.fixed = true;
+            anchor.collision_envelope = 0.;
             world.add_body(anchor);
             continue;
         }
@@ -55,6 +58,11 @@ fn scene(order: &str, direct: bool, probes: [Probe; 2], labels: [char; 2]) -> Sy
         }
         .unwrap();
         body.inertia = Vec3::new(1., 1., 1.);
+        (
+            body.collision_envelope,
+            body.mesh_box_margin,
+            body.mesh_cylinder_margin,
+        ) = (0., 0., 0.);
         if direct {
             body.mask = 0x7fff;
             match shape {

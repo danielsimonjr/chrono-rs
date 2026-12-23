@@ -4,7 +4,7 @@
 use chrono_rs::{
     math::Vec3,
     physics::{
-        physical_smc_force, PhysicalSmcComposite, PhysicalSmcError, PhysicalSmcLaw,
+        contact_material::CompositeSmc, physical_smc_force, PhysicalSmcError, PhysicalSmcLaw,
         PhysicalSmcSettings, TangentialModel,
     },
 };
@@ -45,23 +45,26 @@ pub fn evaluate(row: &[f64]) -> Option<Result<Vec3, PhysicalSmcError>> {
         step: row[3],
     };
     let c = &row[4..14];
-    let composite = PhysicalSmcComposite {
+    // The values assigned to the float members of ChContactMaterialCompositeSMC.
+    let c = c.iter().map(|&x| x as f32).collect::<Vec<_>>();
+    let composite = CompositeSmc {
         kn: c[0],
         gn: c[1],
         kt: c[2],
         gt: c[3],
-        mu: c[4],
-        adhesion: c[5],
-        adhesion_dmt: c[6],
-        adhesion_perko: c[7],
-        rolling: c[8],
-        spinning: c[9],
+        mu_eff: c[4],
+        adhesion_eff: c[5],
+        adhesion_mult_dmt_eff: c[6],
+        adhesion_s_perko_eff: c[7],
+        mu_roll_eff: c[8],
+        mu_spin_eff: c[9],
+        ..CompositeSmc::default()
     };
     let v = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
     Some(physical_smc_force(
         law,
         settings,
-        composite,
+        &composite,
         v(15),
         v(18),
         v(21),

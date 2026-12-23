@@ -80,7 +80,7 @@ pub fn build(rows: &[Vec<f64>], stiff: [bool; 3]) -> Mesh {
     let coefficients = [[200., 1., 0.25], [300., 2., 0.28], [400., 3., 0.31]];
     for i in 0..3 {
         let id = mesh
-            .add_node_body_spring(1 + i, 0, Some(at[i]), coefficients[i], stiff[i])
+            .add_node_body_spring(1 + i, 0, Some(at[i]), coefficients[i], stiff[i], false)
             .unwrap();
         assert_eq!(id, i);
     }
@@ -208,19 +208,19 @@ fn invalid_loads_are_refused() {
     };
     let frame = Frame::new(v(0., 0., 0.3), Quat::IDENTITY);
     assert!(mesh
-        .add_node_body_spring(5, 0, None, [1., 0., 0.], false)
+        .add_node_body_spring(5, 0, None, [1., 0., 0.], false, false)
         .is_err()); // rotation node
     assert!(mesh
-        .add_node_body_spring(1, 2, None, [1., 0., 0.], false)
+        .add_node_body_spring(1, 2, None, [1., 0., 0.], false, false)
         .is_err()); // xyz partner
     assert!(mesh
-        .add_node_body_spring(1, 7, None, [1., 0., 0.], false)
+        .add_node_body_spring(1, 7, None, [1., 0., 0.], false, false)
         .is_err());
     assert!(mesh
-        .add_node_body_spring(1, 0, Some([f64::NAN, 0., 0.]), [1., 0., 0.], false)
+        .add_node_body_spring(1, 0, Some([f64::NAN, 0., 0.]), [1., 0., 0.], false, false)
         .is_err());
     assert!(mesh
-        .add_node_body_spring(1, 0, None, [f64::INFINITY, 0., 0.], false)
+        .add_node_body_spring(1, 0, None, [f64::INFINITY, 0., 0.], false, false)
         .is_err());
     assert!(mesh.add_node_body_bushing(1, 0, spherical, frame).is_err()); // xyz node
     assert!(mesh.add_node_body_bushing(5, 5, spherical, frame).is_err());
@@ -238,7 +238,7 @@ fn invalid_loads_are_refused() {
         .add_rotation_node([0.; 3], [1., 0., 0., 0.], [0.; 3], [0.; 3], true)
         .unwrap();
     assert!(fixed
-        .add_node_body_spring(a, b, None, [1., 0., 0.], true)
+        .add_node_body_spring(a, b, None, [1., 0., 0.], true, false)
         .is_err());
 }
 
@@ -253,7 +253,7 @@ fn a_spring_residual_is_its_force() {
     mesh.set_node_mass(a, 1., [[0.; 3]; 3]).unwrap();
     mesh.set_node_mass(b, 1., [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
         .unwrap();
-    mesh.add_node_body_spring(a, b, Some([0.; 3]), [100., 0., 0.2], true)
+    mesh.add_node_body_spring(a, b, Some([0.; 3]), [100., 0., 0.2], true, false)
         .unwrap();
     let q = mesh.residual_forces().unwrap();
     assert!(

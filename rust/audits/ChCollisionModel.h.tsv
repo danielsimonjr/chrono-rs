@@ -24,14 +24,14 @@ GetFamilyGroup	101	rust/src/chrono_io/utils.rs BodyRecord.family_group	missing	r
 SetFamilyGroup	106	rust/src/physics.rs Body.family	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Family index instead of a one-bit group.
 GetFamilyMask	110	rust/src/physics.rs Body.mask	createSystem.surfaceSettings	rust/tests/collision_proximities.rs — Public u16 field read back.
 SetFamilyMask	114	rust/src/physics.rs System::set_collision_filter	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Mask of one body changes during the replay.
-SetSafeMargin	124	rust/src/physics.rs Body.mesh_box_margin + Body.mesh_cylinder_margin	createSystem.setMeshBoxMargin	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Bullet rounding margin for boxes and cylinders only. Other shapes need zero.
-GetSafeMargin	127	rust/src/physics.rs Body.mesh_box_margin + Body.mesh_cylinder_margin	createSystem.meshBoxMargin	missing — Public fields. No test reads them back.
+SetSafeMargin	124	rust/src/physics.rs Body::set_safe_margin + Body.mesh_box_margin + Body.mesh_cylinder_margin	createSystem.setMeshBoxMargin	rust/tests/envelope.rs + rust/tests/envelope.mjs — Suggested margin applied with the clamps of ChCollisionModelBullet::Populate; Bullet rounding for boxes and cylinders only, other shapes keep zero.
+GetSafeMargin	127	rust/src/physics.rs Body.mesh_box_margin + Body.mesh_cylinder_margin	createSystem.meshBoxMargin	rust/tests/envelope.rs + rust/tests/envelope.mjs — Public fields; the tests read the defaults of new boxes and cylinders back.
 SetEnvelope	136	rust/src/physics.rs Body.collision_envelope	createSystem.setCollisionEnvelope	rust/tests/envelope.rs + rust/tests/envelope.mjs — Active only with NSC contact. Changes detection distance, not witnesses.
 GetEnvelope	139	rust/src/physics.rs Body.collision_envelope	createSystem.collisionEnvelope	rust/tests/envelope.rs + rust/tests/envelope.mjs — Public field in metres.
-SetDefaultSuggestedEnvelope	144	missing	missing	missing — No process-wide default. Body::new starts at zero, not the C++ 0.03.
-SetDefaultSuggestedMargin	149	missing	missing	missing — No process-wide default. Body::new starts at zero, not the C++ 0.01.
-GetDefaultSuggestedEnvelope	152	missing	missing	missing — No process-wide default.
-GetDefaultSuggestedMargin	155	missing	missing	missing — No process-wide default.
+SetDefaultSuggestedEnvelope	144	rust/src/physics.rs Body::NSC_ENVELOPE + rust/src/particle.rs Emitter::set_particle_collision	createSystem.addBody	rust/tests/envelope.rs + rust/tests/envelope.mjs — Body::new starts at the 0.03 of ChSystemNSC; no process-wide setter: a scene sets the field of each body, an emitter the value of its particles.
+SetDefaultSuggestedMargin	149	rust/src/physics.rs Body::SAFE_MARGIN + rust/src/particle.rs Emitter::set_particle_collision	createSystem.addBody	rust/tests/envelope.rs + rust/tests/envelope.mjs — Body::cuboid and Body::cylinder start at the 0.01 of ChSystemNSC; no process-wide setter.
+GetDefaultSuggestedEnvelope	152	rust/src/physics.rs Body::NSC_ENVELOPE	missing	rust/tests/envelope.rs — Constant of the suggested envelope.
+GetDefaultSuggestedMargin	155	rust/src/physics.rs Body::SAFE_MARGIN	missing	rust/tests/envelope.rs — Constant of the suggested margin.
 GetBoundingBox	160	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local or world bounds. World bounds include mesh sweep and the NSC envelope.
 ArchiveOut	163	missing	missing	missing — No collision model archive output.
 ArchiveIn	166	missing	missing	missing — No collision model archive input. A body archive must have a null collision model.

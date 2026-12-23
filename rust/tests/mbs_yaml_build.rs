@@ -18,7 +18,7 @@ const TOLERANCE: f64 = 2e-11;
 /// the rounding of the two solvers differs.
 const VELOCITY_GAPS: [(&str, f64); 1] = [("cylindrical_joint", 5e-11)];
 
-const WRAPPERS: [&str; 8] = [
+const WRAPPERS: [&str; 9] = [
     "slider_crank_reduced",
     "cylindrical_joint",
     "bushing",
@@ -27,6 +27,7 @@ const WRAPPERS: [&str; 8] = [
     "synthetic",
     "framed",
     "point_joints",
+    "spindles",
 ];
 
 /// The model frame and name prefix of the framed model in the reference.

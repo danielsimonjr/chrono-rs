@@ -6,6 +6,8 @@ import { createSystem } from "./chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url)));
 const world = await createSystem(source, [0, 0, -10]);
+// The closed form is the compression of the swept layers, which the analytic path reports, not the Bullet default.
+world.setMeshContactMode("auto");
 const triangle = (vertices, sweepRadius) => ({ vertices, triangles: [[0, 1, 2]], sweepRadius });
 const floor = world.addBody({ fixed: true,
     mesh: triangle([[-2, -2, 0], [2, -2, 0], [0, 2, 0]], 0.015) });

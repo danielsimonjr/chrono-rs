@@ -434,9 +434,10 @@ pub extern "C" fn fea_step_pressure(
     }))
 }
 
-/// A `ChLoadNodeXYZBodySpring` between an xyz node and a body: stiffness (N/m), damping (N s/m), rest length (m),
-/// `stiff` 1 to add its Jacobians; the input holds the application point in body axes (3 values) or nothing for the
-/// node position.
+/// A `ChLoadNodeXYZBodySpring` between an additive node and a body: stiffness (N/m), damping (N s/m), rest length
+/// (m), `flags` bit 0 to add its Jacobians and bit 1 for `compiled_quirks` (`Mesh::add_node_body_spring`, refused on
+/// a node with slopes); the input holds the application point in body axes (3 values) or nothing for
+/// the node position.
 #[no_mangle]
 pub extern "C" fn fea_step_body_spring(
     node: u32,
@@ -444,10 +445,13 @@ pub extern "C" fn fea_step_body_spring(
     stiffness: f64,
     damping: f64,
     rest: f64,
-    stiff: u32,
+    flags: u32,
 ) -> i32 {
     let v = input();
     id_result(with_mesh(|mesh| {
+        if flags > 3 {
+            return Err(Error::InvalidInput);
+        }
         let application = match v.len() {
             0 => None,
             3 => Some([v[0], v[1], v[2]]),
@@ -458,7 +462,8 @@ pub extern "C" fn fea_step_body_spring(
             index(body),
             application,
             [stiffness, damping, rest],
-            stiff != 0,
+            flags & 1 != 0,
+            flags & 2 != 0,
         )
     }))
 }

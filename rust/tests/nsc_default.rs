@@ -16,6 +16,8 @@ const TABLE: &str = include_str!("nsc-default.csv");
 fn sphere(mass: f64, inertia: f64, position: Vec3, velocity: Vec3) -> Body {
     let mut body = Body::new(mass, position).unwrap();
     body.radius = 0.5;
+    // nsc-default.sh sets the suggested envelope and margin to zero.
+    body.collision_envelope = 0.;
     body.inertia = Vec3::new(inertia, inertia, inertia);
     body.velocity = velocity;
     body
@@ -29,11 +31,14 @@ fn scene(scene: usize, solver: Solver, psor: ChronoPsor) -> (System, usize) {
         Vec3::new(0., 0., -9.81)
     };
     let mut world = System::new(gravity);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.joint_solver = solver;
     assert!(world.set_chrono_psor_settings(psor));
     assert!(world.set_nsc(Some(Nsc::default())));
     let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
     floor.fixed = true;
+    (floor.collision_envelope, floor.mesh_box_margin) = (0., 0.);
     world.add_body(floor);
     let mut steps = 48;
     match scene {
@@ -184,12 +189,11 @@ fn converged_psor_replay() {
 
 /// The default solver of this crate projects friction on a disk at a fixed normal impulse,
 /// where ChSolverPSOR projects on the cone. The stack has no tangential motion, so both
-/// reach the same solution, except that the disk solver leaves the first micrometre of each
-/// overlap: its recovery speed is up to 1e-6 m / (1/128 s) = 1.28e-4 m/s below ChContactNSC
-/// at each contact, and the top sphere rests on three contacts in series.
+/// reach the same solution. The disk solver stops after its 50 sweeps where the reference runs
+/// PSOR to convergence, and the top sphere rests on three contacts in series: 1.3e-9 measured.
 #[test]
 fn default_solver_replays_the_converged_stack() {
-    const TOLERANCE: f64 = 3. * 1.28e-4 + 1e-8;
+    const TOLERANCE: f64 = 1e-8;
     let error = replay(1, 0, Solver::Psor, ChronoPsor::default(), STACK);
     assert!(error < TOLERANCE, "{error:e}");
 }
@@ -229,6 +233,7 @@ fn tilt_impact_rebounds_with_the_default_restitution() {
 #[test]
 fn invalid_defaults_are_rejected_without_changing_the_setting() {
     let mut world = System::new(Vec3::new(0., 0., -9.81));
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     let kept = Nsc {
         friction: 0.25,
         ..Nsc::default()
@@ -284,11 +289,13 @@ fn invalid_defaults_are_rejected_without_changing_the_setting() {
 #[test]
 fn slow_impact_settles_below_the_default_bounce_speed() {
     let mut world = System::new(Vec3::ZERO);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.joint_solver = Solver::ChronoPsor;
     assert!(world.set_chrono_psor_settings(converged()));
     assert!(world.set_nsc(Some(Nsc::default())));
     let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
     floor.fixed = true;
+    (floor.collision_envelope, floor.mesh_box_margin) = (0., 0.);
     world.add_body(floor);
     world.add_body(sphere(
         1.,

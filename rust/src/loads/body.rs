@@ -2,7 +2,7 @@
 //! `src/chrono/physics/ChLoadsBody.cpp`.
 
 use super::{BodyLoad, Modulation};
-use crate::{functions, physics::Body};
+use crate::{functions, math::Vec3, physics::Body};
 
 impl Modulation {
     /// Scalar multiplier at the current simulation time in seconds.
@@ -43,6 +43,39 @@ impl BodyLoad {
             && self
                 .reaction
                 .is_none_or(|id| self.point.is_none() && id != self.body && id < bodies.len())
+            && self.compiled_frame.is_none_or(|q| {
+                self.reaction.is_some() && q.is_finite() && (q.norm() - 1.).abs() <= 1e-12
+            })
+    }
+
+    /// ChLoadBodyBodyTorque between `body_a` and `body_b` (C++ bodies A and B): the torque `torque` in N·m, scaled by
+    /// `modulation`, acts on B and its opposite on A, in the axes of B when `local`, otherwise in world axes. With
+    /// `compiled_quirks` the load keeps the rotation of B at this call and turns the torque as the compiled class does (see
+    /// [BodyLoad::compiled_frame]). Rejects invalid bodies, the same body twice, or a non-finite torque.
+    pub fn body_body_torque(
+        body_a: usize,
+        body_b: usize,
+        torque: Vec3,
+        local: bool,
+        modulation: Modulation,
+        compiled_quirks: bool,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let load = Self {
+            body: body_b,
+            vector: torque,
+            local,
+            point: None,
+            point_local: true,
+            reaction: Some(body_a),
+            modulation,
+            compiled_frame: if compiled_quirks {
+                Some(bodies.get(body_b)?.orientation)
+            } else {
+                None
+            },
+        };
+        load.valid(bodies).then_some(load)
     }
 
     /// Validate the load and its body references. A paired torque can
@@ -59,10 +92,15 @@ impl BodyLoad {
         }
         let body = &mut bodies[self.body];
         let rotation = body.frame().rotation;
-        let direction = if self.local {
-            rotation.rotate(self.vector)
-        } else {
-            self.vector
+        let direction = match self.compiled_frame {
+            // R_B R_B0^T, applied to the local torque or to R_B^T times the world torque.
+            Some(initial) => (rotation * initial.conjugate()).rotate(if self.local {
+                self.vector
+            } else {
+                rotation.conjugate().rotate(self.vector)
+            }),
+            None if self.local => rotation.rotate(self.vector),
+            None => self.vector,
         };
         let load = direction * self.modulation.value(time)?;
         if !load.is_finite() {
@@ -116,6 +154,7 @@ mod tests {
             point_local: false,
             reaction: None,
             modulation: Modulation::Constant(1.),
+            compiled_frame: None,
         }
     }
 

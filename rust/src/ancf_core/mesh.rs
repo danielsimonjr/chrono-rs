@@ -435,10 +435,13 @@ impl<E: Element> Mesh<E> {
         self.solver
     }
 
-    /// Add a `ChLoadNodeXYZBodySpring` between xyz node `node` and body `body` (a rotation node): the application
-    /// point in body axes (m), by default the node position at this call (as the constructor sets it), and
-    /// `[stiffness (N/m), damping (N s/m), rest length (m)]`; `stiff` adds its Jacobians to the step
-    /// (`SetStiff`). Returns the load id; a refusal leaves the mesh unchanged.
+    /// Add a `ChLoadNodeXYZBodySpring` between the additive node `node` (an xyz node, or one with slopes) and body
+    /// `body` (a rotation node): the application point in body axes (m), by default the node position at this call
+    /// (as the constructor sets it), and `[stiffness (N/m), damping (N s/m), rest length (m)]`; `stiff` adds its
+    /// Jacobians to the step (`SetStiff`). The body receives the opposite force and the torque, also from a node with
+    /// slopes. The compiled `ChLoadNodeXYZBody` reads and writes the body at the offsets of an xyz node
+    /// (ChLoadsNodeXYZ.cpp:192-193, 220-224); that result is not ported, so `compiled_quirks` is refused on a node with
+    /// slopes, and on an xyz node it changes nothing. Returns the load id; a refusal leaves the mesh unchanged.
     pub fn add_node_body_spring(
         &mut self,
         node: usize,
@@ -446,12 +449,20 @@ impl<E: Element> Mesh<E> {
         application: Option<[f64; 3]>,
         coefficients: [f64; 3],
         stiff: bool,
+        compiled_quirks: bool,
     ) -> Result<usize, Error> {
         if self.body_loads.len() >= MAX_BODY_LOADS {
             return Err(Error::InvalidInput);
         }
-        let load =
-            loads::BodyLoad::spring(&self.nodes, node, body, application, coefficients, stiff)?;
+        let load = loads::BodyLoad::spring(
+            &self.nodes,
+            node,
+            body,
+            application,
+            coefficients,
+            stiff,
+            compiled_quirks,
+        )?;
         self.body_loads.push(load);
         Ok(self.body_loads.len() - 1)
     }
