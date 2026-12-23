@@ -78,6 +78,7 @@ collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
+driveline-initial.csv	driveline-initial		initial.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
@@ -88,6 +89,9 @@ vehicle-chassis.csv	vehicle-chassis		cpp.csv
 vehicle-driver-inputs.csv	vehicle-driver-inputs		cpp.csv
 vehicle-part.csv	vehicle-part		cpp.csv
 vehicle-transmission.csv	vehicle-transmission		cpp.csv
+wheeled-sync.csv	wheeled-sync		sync.csv
+vehicle-cosim-wheeled.csv	vehicle-cosim-wheeled		cosim.csv
+vehicle-steering-limits.csv	vehicle-steering-limits		limits.csv
 vehicle-world-frame.csv	vehicle-world-frame		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv
 vehicle-balancer-stop.csv	vehicle-balancer-stop		cpp.csv

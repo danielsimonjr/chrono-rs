@@ -160,9 +160,9 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
-        if (name === "smc-physical" || name === "shafts-loads") {
-            // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given and the
-            // NaN loads of a zero gear ratio.
+        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits") {
+            // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
+            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
             continue;
@@ -1179,6 +1179,7 @@ for (const path of [
     "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimWheeledMBSNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimWheeledVehicleNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTrackedMBSNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTireNode.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",

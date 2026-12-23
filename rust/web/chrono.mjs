@@ -1529,6 +1529,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const solverSelectors = new Map([
         ["bb-contact", wasm.set_bb_contact_solver],
+        ["chrono-bb", wasm.set_chrono_bb_solver],
         ["pjacobi", wasm.set_pjacobi_solver],
         ["chrono-psor", wasm.set_chrono_psor_solver],
         ["apgd", wasm.set_apgd_solver],
@@ -2516,6 +2517,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         fitTMeasy(handle, tireJSON) {
             writeText(wasm, tireJSON);
             check(wasm.wheel_fit_tmeasy(index(handle, 2 ** 31)));
+        },
+        // Apply the loads of a TMeasy or handling tire one step late, as ChWheel::Synchronize does (true), or in the
+        // step itself (false).
+        setTireForceLag(handle, lag) {
+            check(typeof lag === "boolean");
+            check(wasm.wheel_set_tire_force_lag(index(handle, 2 ** 31), Number(lag)));
         },
         // Mount a Pac89, Pac02 or TMsimple tire (the JSON Template selects the
         // model) on a wheel. A Pac02 description with a TIR Specification File
@@ -9303,14 +9310,16 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         refreshTrain();
         return axle;
     }
-    // Wheel shafts are left/right pairs in axle order.
-    function addDriveline(model, chassis, axles) {
+    // Wheel shafts are left/right pairs in axle order. compiledQuirks starts the shafts at the speeds of the compiled
+    // ChShaftsDriveline*WD::Initialize, which break the bevel gear rows on spinning wheels.
+    function addDriveline(model, chassis, axles, { compiledQuirks = false } = {}) {
         const code = ["hmmwv", "mrole"].indexOf(model);
         const n = axles?.length;
-        check(code >= 0 && [2, 4, 6, 8].includes(n) && (code === 1 || n <= 4));
+        check(code >= 0 && [2, 4, 6, 8].includes(n) && (code === 1 || n <= 4) && typeof compiledQuirks === "boolean");
         const ids = axleIds(axles, n);
         while (ids.length < 8) ids.push(0);
         check(wasm.driveline_add(code, index(chassis, counts.bodies), n, ...ids));
+        if (compiledQuirks) check(wasm.driveline_compiled_quirks());
         return readDriveline();
     }
     // Copy the IDs before another installation replaces the Wasm handle table.
@@ -9580,6 +9589,65 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
+        // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
+        // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
+        // a ChPowertrainAssembly. One such vehicle exists at a time; a new one replaces the old one in this role.
+        // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
+        addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
+            check(typeof wasm.wheeled_sync_add === "function");
+            const { engine, transmission, ...pose } = options;
+            check((engine === undefined) === (transmission === undefined));
+            const power = engine === undefined ? ["", ""] : [engine, transmission];
+            check(power.every(t => typeof t === "string" && !t.includes("\0")));
+            const motion = vehiclePose(pose);
+            const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+            check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
+            const fields = [manifestJson, ...power];
+            for (const [name, text] of Object.entries(parts)) {
+                check(validText(name) && validText(text));
+                fields.push(name, text);
+            }
+            writeText(wasm, fields.join("\0"));
+            const size = wasm.wheeled_sync_add(...motion);
+            check(size === 12);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            return {
+                chassis: data[1],
+                wheels: data.slice(2, 6),
+                brakes: data.slice(6, 10),
+                actuator: data[10],
+                powertrain: data[11] === 1,
+                // Driver inputs as ChDriver clamps them; NaN is rejected.
+                synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
+                    check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));
+                },
+                advance(step) {
+                    check(Number.isFinite(step) && step > 0 && wasm.wheeled_sync_advance(step));
+                },
+                disconnectDriveline() {
+                    check(wasm.wheeled_sync_disconnect());
+                },
+                // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad); the angle is null when the
+                // default estimate has no arcsine (NaN in the compiled class).
+                limits() {
+                    const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_limits()));
+                    check(v.length === 1 || v.length === 2);
+                    return { minTurningRadius: v[0], maxSteeringAngle: v.length === 2 ? v[1] : null };
+                },
+                // Reference frame, speed (m/s), spindle omegas (rad/s), gear, engine, transmission and
+                // driveshaft speeds (rad/s), powertrain output torque (N m) and mass (kg).
+                state() {
+                    const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_state()));
+                    check(v.length === 18);
+                    return {
+                        position: v.slice(0, 3), rotation: v.slice(3, 7), speed: v[7], spindleOmegas: v.slice(8, 12),
+                        gear: v[12], engineSpeed: v[13], motorshaftSpeed: v[14], driveshaftSpeed: v[15],
+                        outputTorque: v[16], mass: v[17],
+                    };
+                },
+            };
+        },
         addMultiAxleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "multi");
         },
@@ -9666,13 +9734,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 throttle, gear === "auto" ? -2 : gear, clutchPedal));
         },
         addDriveline,
-        addDrivelineJSON(chassis, axles, json) {
+        addDrivelineJSON(chassis, axles, json, { compiledQuirks = false } = {}) {
             const n = axles?.length;
-            check(n === 2 || n === 4);
+            check((n === 2 || n === 4) && typeof compiledQuirks === "boolean");
             const ids = axleIds(axles, n);
             if (n === 2) ids.push(0, 0);
             writeText(wasm, json);
             check(wasm.driveline_json(index(chassis, counts.bodies), n, ...ids));
+            if (compiledQuirks) check(wasm.driveline_compiled_quirks());
             return readDriveline();
         },
         // Read-only torque split. A null result for torques leaves existing loads unchanged.
@@ -19765,6 +19834,61 @@ export async function createCosimTerrainTypes(source) {
             const size = [0, 1].map(i => wasm.cosim_terrain_size(i));
             if (!size.every(Number.isFinite)) throw new RangeError("invalid terrain specification");
             return size;
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChVehicleCosimWheeledVehicleNode driven through its MBS interface, in its own instance: the JSON vehicle of
+// manifestJson and parts (as addSyncedWheeledVehicle), with optional shaft engine and transmission texts, at
+// initLoc (m, relative to the terrain center) and initYaw (rad). initialize(height) returns the spindle count;
+// applyTireInfo([[mass, radius, width] x 4]) mounts the dummy tires; step(forces, h) applies one
+// { point, force, moment } per spindle (world frame, front left to rear right) and advances; state() reads it back.
+export async function createCosimWheeledVehicle(source, manifestJson, parts, { engine, transmission, initLoc = [0, 0, 0], initYaw = 0 } = {}) {
+    const wasm = await instantiate(source);
+    check((engine === undefined) === (transmission === undefined));
+    const power = engine === undefined ? ["", ""] : [engine, transmission];
+    const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+    check(power.every(t => typeof t === "string" && !t.includes("\0")) && validText(manifestJson));
+    check(parts && typeof parts === "object" && !Array.isArray(parts));
+    check(Array.isArray(initLoc) && initLoc.length === 3 && initLoc.every(Number.isFinite) && Number.isFinite(initYaw));
+    const fields = [manifestJson, ...power];
+    for (const [name, text] of Object.entries(parts)) {
+        check(validText(name) && validText(text));
+        fields.push(name, text);
+    }
+    writeText(wasm, fields.join("\0"));
+    check(wasm.cosim_wheeled_new(...initLoc, initYaw));
+    const triple = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+    return {
+        initialize(height = 0) {
+            check(Number.isFinite(height));
+            const n = wasm.cosim_wheeled_initialize(height);
+            check(n > 0);
+            return n;
+        },
+        applyTireInfo(info) {
+            check(Array.isArray(info) && info.length === 4 && info.every(triple));
+            writeVectors(wasm, wasm.mesh_values, info.flat());
+            check(wasm.cosim_wheeled_tires());
+        },
+        step(forces, h) {
+            check(Array.isArray(forces) && forces.length === 4 && Number.isFinite(h) && h > 0);
+            check(forces.every(f => f && triple(f.point) && triple(f.force) && triple(f.moment)));
+            writeVectors(wasm, wasm.mesh_values, forces.flatMap(f => [...f.point, ...f.force, ...f.moment]));
+            check(wasm.cosim_wheeled_step(h));
+        },
+        state() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_wheeled_state()));
+            check(v.length === 72);
+            const spindles = Array.from({ length: 4 }, (_, i) => {
+                const s = v.slice(13 * i, 13 * i + 13);
+                return { position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10, 13) };
+            });
+            return {
+                spindles, position: v.slice(52, 55), rotation: v.slice(55, 59), speed: v[59], spindleOmegas: v.slice(60, 64),
+                gear: v[64], engineSpeed: v[65], outputTorque: v[66], mass: v[67], spindleLoad: v[68], chassisCom: v.slice(69, 72),
+            };
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
