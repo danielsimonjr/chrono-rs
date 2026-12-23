@@ -526,6 +526,13 @@ fn sphere_drop_runs_twenty_steps_with_the_sphere_in_the_fluid() {
 /// rates of `sph::cfd::rhs` (CfdCalcRHS_D), summed as `markerMass * derivVel` over the body
 /// markers as SphBceManager.cu:418 sums them, at the initial state.
 fn kernel_load(dr: &Drop, center: Vec3) -> (Vec3, Vec3) {
+    kernel_load_with(dr, center, None)
+}
+
+/// [kernel_load] with, for `Some(zero_height)`, the initial particle pressure of
+/// DepthPressurePropertiesCallback (`rho0 g (zero_height - z)`, the pressure that the C++ hands to
+/// AddSphParticle) in place of the equation-of-state pressure of the running fluid.
+fn kernel_load_with(dr: &Drop, center: Vec3, depth_pressure: Option<f64>) -> (Vec3, Vec3) {
     use chrono_rs::sph::boundary::{self, Markers, Method, Problem as Physics};
     use chrono_rs::sph::cfd::{self, State};
     use chrono_rs::sph::crm::Viscosity;
@@ -539,8 +546,11 @@ fn kernel_load(dr: &Drop, center: Vec3) -> (Vec3, Vec3) {
     let mu0 = d.fluid_props.viscosity;
     for q in s.fluid.particles() {
         if (q.position - center).norm() < radius + 2. * support {
+            let pressure = depth_pressure.map_or(q.pressure, |zero| {
+                rho0 * gravity.z.abs() * (zero - q.position.z)
+            });
             pos.push(q.position);
-            rpm.push([q.density, q.pressure, mu0, -1.]);
+            rpm.push([q.density, pressure, mu0, -1.]);
         }
     }
     let first_body = pos.len();
@@ -646,6 +656,114 @@ fn sphere_drop_first_load_matches_the_compared_kernels() {
     let error = (got - expected).norm() / expected.norm();
     println!("first load {got:?}, kernels {expected:?}, relative difference {error}");
     assert!(error < 1e-9, "{got:?} against {expected:?}");
+}
+
+/// The explicit step of `sph::run` on the same description (sphere center at z = 0.6 m, the
+/// fluid and solver settings of sphere_drop, d0 = 0.025 m, h = d0), whose step `sph_run.rs`
+/// replays against the real kernels: its first body load equals the compared kernels of
+/// [kernel_load] started from the initial pressure of DepthPressurePropertiesCallback, 39 % of
+/// the buoyancy. The hand-off of `build_fsi` starts from the equation-of-state pressure of the
+/// particle density instead (6679 Pa against 6615 Pa at z = 0.525 m) and reports 40 %. Both are
+/// far below the buoyancy for the same reason: ProcessBody clears the fluid within one spacing of
+/// the sphere surface, so the fluid starts one to two spacings off the outer body markers (the
+/// test checks the gap), at the edge of the kernel support of 2h.
+///
+/// Tolerance, declared before the comparison: 1e-9 relative, as the hand-off comparison above
+/// (measured difference printed); the hand-off load lies between 1 and 1.03 times the explicit
+/// one.
+#[test]
+fn sphere_drop_first_load_of_the_explicit_step_matches_the_kernels() {
+    use chrono_rs::mbs_yaml::fsi::FluidModel;
+    use chrono_rs::sph::boundary::Problem as Physics;
+    use chrono_rs::sph::crm::Rheology;
+    use chrono_rs::sph::run::{BodyState, Config, Granular, Integrator, ProblemBody, System};
+    use chrono_rs::sph::shifting::Method;
+    let dr = drop_setup(0.6);
+    let f = sphere_drop();
+    let FluidModel::Sph(d) = f.fluid_model else {
+        panic!("sphere_drop is an SPH case")
+    };
+    let (mut p, props) = Problem::from_description(&d).unwrap();
+    let zero = props.zero_height.unwrap();
+    let (hand_off, _) = kernel_load(&dr, Vec3::new(0., 0., 0.6));
+    let (expected, _) = kernel_load_with(&dr, Vec3::new(0., 0., 0.6), Some(zero));
+    let d0 = p.spacing();
+    let sph = &d.sph;
+    let x = sph.shifting_xsph_eps;
+    let config = Config {
+        problem: Physics::Cfd,
+        kernel: sph.kernel_type,
+        d0,
+        h: sph.d0_multiplier * d0,
+        rho0: props.density,
+        mu0: props.viscosity,
+        sound_speed: props.sound_speed,
+        eos: sph.eos_type,
+        base_pressure: 0.,
+        viscosity: sph.viscosity_method,
+        artificial_viscosity: sph.artificial_viscosity,
+        use_delta_sph: sph.use_delta_sph,
+        density_delta: sph.delta_sph_coefficient,
+        eps_min_dis: sph.min_distance_coefficient,
+        gravity: f.gravity,
+        body_force: Vec3::ZERO,
+        free_surface_threshold: sph.free_surface_threshold,
+        shifting: Some((Method::Xsph, [x, 0., 0., 0., 0., 0.])),
+        granular: Granular {
+            rheology: Rheology::MuOfI,
+            young_modulus: 1e6,
+            poisson_ratio: 0.3,
+            mu_fric_s: 0.7,
+            mu_fric_2: 0.7,
+            mu_i0: 0.03,
+            average_diameter: 0.005,
+            cohesion: 0.,
+            mcc_m: 1.,
+            mcc_kappa: 0.01,
+            mcc_lambda: 0.05,
+            mcc_v_lambda: 1.8,
+        },
+        integrator: Integrator::Rk2,
+        domain_min: Vec3::ZERO,
+        domain_max: Vec3::ZERO,
+    };
+    let center = Vec3::new(0., 0., 0.6);
+    let body = ProblemBody {
+        shapes: vec![Shape::Sphere {
+            center: Vec3::ZERO,
+            radius: dr.radius,
+        }],
+        state: BodyState {
+            position: center,
+            ..BodyState::default()
+        },
+        check_embedded: true,
+    };
+    let (mut sys, removed) = System::from_problem(&mut p, config, &props, &[body]).unwrap();
+    assert_eq!(removed, dr.s.removed);
+    assert_eq!(sys.num_fluid(), dr.s.markers.sph.len());
+    // ProcessBody removes every grid point closer than one spacing to the sphere surface, where the
+    // outer layer of body markers sits: the fluid starts between one and two spacings off it, at
+    // the edge of the kernel support 2h = 2 d0.
+    let gap = (0..sys.num_fluid())
+        .map(|i| (sys.state().position[i] - center).norm() - dr.radius)
+        .fold(f64::INFINITY, f64::min);
+    println!("gap between the fluid and the sphere surface {gap} m, d0 {d0} m");
+    assert!(gap >= d0 && gap < 2. * d0);
+    let rec = sys.step_recorded(1e-12).unwrap();
+    let (got, _) = rec.loads[0][0];
+    let error = (got - expected).norm() / expected.norm();
+    let buoyancy =
+        dr.rho0 * dr.gravity.z.abs() * 4. / 3. * std::f64::consts::PI * dr.radius.powi(3);
+    println!(
+        "explicit step first load {got:?} ({:.3} of the buoyancy), kernels with the depth pressure {expected:?} \
+         (relative difference {error}), hand-off {hand_off:?} ({:.3} of the buoyancy)",
+        got.z / buoyancy,
+        hand_off.z / buoyancy
+    );
+    assert!(error < 1e-9, "{got:?} against {expected:?}");
+    // The hand-off starts from the equation-of-state pressure and reports 2 % more.
+    assert!(hand_off.z > got.z && hand_off.z < 1.03 * got.z);
 }
 
 /// Coupling::load reports the torque about the center of mass. The sphere sits 0.05 m off the

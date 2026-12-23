@@ -7995,14 +7995,18 @@ buoyancy of the sphere. Particle shifting is not handed on.
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
-the port follows them bit for bit over 20 steps (2.9e-13 relative in Wasm), for the sphere of sphere_drop held in a tank
+the port follows them to rounding over 20 steps (bit for bit for the held bodies natively, 4.6e-13 relative at
+most), for the sphere of sphere_drop held in a tank
 at three spacings and for a granular block, still and with a wheel driven through it (`setBody` before each step
 sets the body state of SphBceManager: position, quaternion, velocity and acceleration, angular velocity and
-acceleration in body axes). That sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and 0.01 m
-against its 70.9 N of buoyancy, in the C++ as in the port: ProcessBody removes the fluid within one spacing of the body
-(`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), and with h = d0 the kernel support of 2h barely bridges the gap
-of one to two spacings, so the load depends on how the lattice meets the sphere. A system holds at most 2^15 markers in
-Wasm.
+acceleration in body axes). In its first step that sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and
+0.01 m against its 70.9 N of buoyancy, in the C++ as in the port, and the load does not settle within the 20 steps
+(-13.8 N at 0.04 m, 36.2 N at 0.02 m). At the 0.025 m of sphere_drop the first load is 27.6 N, 39 % of the buoyancy
+(`sph_problem.rs`); the 28.1 N of `build_fsi` differs by its initial pressure, taken from the equation of state
+instead of the depth pressure of DepthPressurePropertiesCallback. ProcessBody removes the fluid within one spacing of
+the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
+outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
+meets the sphere. A system holds at most 2^15 markers in Wasm.
 
 ```js
 const run = await createSphRun(wasm, {
