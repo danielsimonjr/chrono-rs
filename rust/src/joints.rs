@@ -221,6 +221,28 @@ impl DistanceData {
 }
 
 impl Joint {
+    /// The two bodies of the joint (ChLink::GetBody1 and GetBody2), in the order of its constructor: the bodies that a
+    /// sleeping system wakes together. A [Joint::Guide] holds one body to the world and names it twice.
+    pub fn bodies(&self) -> [usize; 2] {
+        match *self {
+            Self::Distance { a, b, .. }
+            | Self::DistanceAt { a, b, .. }
+            | Self::Anchored { a, b, .. }
+            | Self::Prismatic { a, b, .. }
+            | Self::LimitedPrismatic { a, b, .. }
+            | Self::Screw { a, b, .. }
+            | Self::Slide { a, b, .. }
+            | Self::RevolutePrismatic { a, b, .. }
+            | Self::RevoluteSpherical { a, b, .. }
+            | Self::RevoluteTranslational { a, b, .. } => [a, b],
+            Self::Marker(link) => [link.a, link.b],
+            Self::MotionImposed(link) => [link.a, link.b],
+            Self::RotationSpeed(link) => [link.mate.a, link.mate.b],
+            Self::Drive(drive) => drive.bodies(),
+            Self::Guide { body, .. } => [body, body],
+        }
+    }
+
     pub(crate) fn distance_data(self) -> Option<DistanceData> {
         let (a, b, local, length, mode) = match self {
             Self::Distance { a, b, length, mode } => (a, b, [Vec3::ZERO; 2], length, mode),
