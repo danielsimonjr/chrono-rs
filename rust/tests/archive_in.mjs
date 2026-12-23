@@ -82,6 +82,13 @@ const copies = k => `{"root":{"p":[${Array.from({ length: k }, (_, i) => `{"_obj
 assert.ok(JSON.stringify(big).length > 3.9e6);
 assert.ok(call({ document: copies(1), templates: [0] }, big) > 0);
 assert.ok(call({ document: copies(2), templates: [0] }, big) < 0);
+// Copies of a template with 3.9 MB of text: two copies dump within the 8 MiB of ASCII
+// text, four are read but not dumped, and the fifth passes the 16 MiB of copied text.
+const text = { objects: [{ type: "T", members: [{ name: "s", kind: "string", value: "x".repeat(3_900_000) }] }, big.objects[1]], root: 1 };
+assert.ok(call({ document: copies(2), templates: [0] }, text) > 7_800_000);
+assert.ok(call({ document: copies(4), templates: [0] }, text) < 0);
+assert.ok(call({ document: copies(30), templates: [0] }, text) < 0);
+await assert.rejects(readArchiveJson(wasm, text, copies(5), { templates: [0], tolerate: true }), /too much text/);
 assert.ok(raw.memory.buffer.byteLength < 96 << 20, `${raw.memory.buffer.byteLength} bytes`);
 const largest = await readArchiveJson(wasm, model, withVec(READ), { templates: skeleton.templates, tolerate: true });
 assert.equal(largest.ascii.split("\n").filter(l => l === `\t\t\t${READ - 1}\t0`).length, 1);

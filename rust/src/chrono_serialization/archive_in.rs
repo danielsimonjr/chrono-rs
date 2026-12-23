@@ -40,6 +40,10 @@ pub const MAX_DOCUMENT: usize = 1 << 20;
 /// the largest model of a 4 MiB input and its copy, they stay below 96 MiB of Wasm memory.
 pub const MAX_READ_VALUES: usize = 1 << 18;
 
+/// Most bytes of text (names, type names and strings) that the copies of templates of
+/// one read add to the model.
+pub const MAX_READ_BYTES: usize = 16 << 20;
+
 /// The reader state of `ChArchive` and `ChArchiveIn` that a read changes.
 #[derive(Clone, Debug, Default)]
 struct Maps {
@@ -70,6 +74,7 @@ pub struct ArchiveIn {
     maps: Maps,
     steps: usize,
     budget: usize,
+    bytes: usize,
 }
 
 impl ArchiveIn {
@@ -87,6 +92,7 @@ impl ArchiveIn {
             maps,
             steps: 0,
             budget: 0,
+            bytes: 0,
         }
     }
 
@@ -186,8 +192,8 @@ impl ArchiveIn {
 
     /// `archive_in >> CHNVP(value, name)` with the document level `level`. The model must
     /// hold the objects that the values name ([Archive::validate]); the read adds at most
-    /// [MAX_READ_VALUES] values, leaves at most [MAX_VALUES], and visits at most
-    /// [MAX_STEPS] values.
+    /// [MAX_READ_VALUES] values and [MAX_READ_BYTES] bytes of copied text, leaves at most
+    /// [MAX_VALUES] values, and visits at most [MAX_STEPS] values.
     pub fn read(
         &mut self,
         archive: &mut Archive,
@@ -205,6 +211,7 @@ impl ArchiveIn {
         let maps = self.maps.clone();
         self.steps = 0;
         self.budget = (MAX_VALUES - archive.size()).min(MAX_READ_VALUES);
+        self.bytes = MAX_READ_BYTES;
         let mut v = value.value.clone();
         let result = match self.find(level, &value.name) {
             Ok(Some(node)) => self
@@ -238,6 +245,14 @@ impl ArchiveIn {
         }
     }
 
+    fn spend_bytes(&mut self, bytes: usize) -> Result<(), String> {
+        self.bytes = self
+            .bytes
+            .checked_sub(bytes)
+            .ok_or("the copies of templates hold too much text")?;
+        Ok(())
+    }
+
     fn spend(&mut self, values: usize) -> Result<(), String> {
         self.budget = self
             .budget
@@ -259,6 +274,14 @@ impl ArchiveIn {
             return Err("the archive nests too deep".into());
         }
         self.spend(1)?;
+        match value {
+            Value::Text(t) => self.spend_bytes(t.len())?,
+            Value::Container(c) => self.spend_bytes(c.type_name.len())?,
+            Value::Shared(p) | Value::Raw(p) => self.spend_bytes(p.static_type.len())?,
+            Value::Version(c, _) => self.spend_bytes(c.len())?,
+            Value::Enum(m) => self.spend_bytes(m.mappings().iter().map(|(n, _)| n.len()).sum())?,
+            _ => {}
+        }
         Ok(match value {
             Value::Object(i) => Value::Object(self.instantiate_object(archive, before, *i, depth)?),
             Value::Container(c) => {
@@ -286,6 +309,12 @@ impl ArchiveIn {
             .get(object)
             .or_else(|| archive.objects.get(object))
             .ok_or("a value refers to a missing object")?;
+        let text = source.type_name.len()
+            + source.registered.as_ref().map_or(0, String::len)
+            + source.container_name.as_ref().map_or(0, String::len)
+            + source.members.iter().map(|m| m.name.len()).sum::<usize>();
+        self.spend(1)?;
+        self.spend_bytes(text)?;
         let mut copy = ClassObject {
             members: Vec::new(),
             ..source.clone()
