@@ -4,7 +4,7 @@
 use super::handling::{
     blend, dahl, read_numbers, reported, write_numbers, Contact, HandlingKinematics, Inputs, Rule,
 };
-use super::{tmeasy::LOADS, TMeasyState};
+use super::TMeasyState;
 use crate::{
     archive::{Reader, Writer},
     math::Vec3,
@@ -74,8 +74,7 @@ impl TMsimpleTire {
     /// ChTMsimpleTire::GetTireMaxLoad, in N. A load index beyond the table
     /// selects the last entry.
     pub fn max_load(index: u32) -> f64 {
-        let last = LOADS.len() - 1;
-        LOADS[(index as usize).min(last)] * 9.81
+        super::tmeasy::max_load(index)
     }
 
     /// Truck pattern with aspect ratio 80 % from the maximum tire load.

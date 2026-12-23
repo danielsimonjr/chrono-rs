@@ -9821,6 +9821,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 vehicle.connector = { joint, torsion };
                 vehicle.balancer = { beams: take(2), hinges: take(2), limits: take(2) };
             }
+            // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad), null where the estimate has no arcsine.
+            const [minTurningRadius, maxSteeringAngle] = take(2);
+            vehicle.minTurningRadius = minTurningRadius;
+            vehicle.maxSteeringAngle = Number.isNaN(maxSteeringAngle) ? null : maxSteeringAngle;
             vehicle.driven = data.slice(offset);
             return vehicle;
         }
@@ -9862,6 +9866,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     return {
         world, train,
         get time() { return world.time; },
+        // Bytes of the instance memory, for the memory limits of the exports.
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
         // ChPitmanArmShafts: a motor turns shaft C1 against the fixed shaft C, the column joins C1 to A1, a reduction gear
         // joins A1 to A, and A turns with the arm. A null stiffness is a rigid column, else N m/rad. Shaft C is fixed in the
         // world, so the column holds the absolute angle of the arm. The defaults are those of the HMMWV and the mrole.
@@ -9985,7 +9991,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
         // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
-        // a ChPowertrainAssembly. One such vehicle exists at a time; a new one replaces the old one in this role.
+        // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a
+        // restore of a checkpoint without the vehicle removes the first. checkpoint() saves the drive mode, the
+        // parking brake, the chassis loads and the disconnect with the scene, and restore() takes them back.
         // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
         addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
             check(typeof wasm.wheeled_sync_add === "function");
@@ -10021,6 +10029,74 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 },
                 disconnectDriveline() {
                     check(wasm.wheeled_sync_disconnect());
+                },
+                // ChAutomaticTransmission::GetDriveMode: "forward", "neutral" or "reverse".
+                driveMode() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return ["forward", "neutral", "reverse"][flags & 3];
+                },
+                // ChWheeledVehicle::ParkingBrake: true after applyParkingBrake(true), also when no axle locks.
+                parkingBrake() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return (flags & 4) !== 0;
+                },
+                // True after disconnectDriveline.
+                isDrivelineDisconnected() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return (flags & 8) !== 0;
+                },
+                // ChAutomaticTransmission::SetDriveMode: "forward" (first gear), "neutral" or "reverse", kept by
+                // the following synchronize calls.
+                setDriveMode(mode) {
+                    const code = ["forward", "neutral", "reverse"].indexOf(mode);
+                    check(code >= 0 && wasm.wheeled_sync_drive_mode(code));
+                },
+                // ChVehicle::Relocate: the reference frame to [x, y] (m) at its height with yaw (rad), the vehicle
+                // bodies and their velocities turning with it.
+                relocate([x, y], yaw) {
+                    check(wasm.wheeled_sync_relocate(x, y, yaw));
+                },
+                // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
+                // index; each call adds another one, up to 256 chassis loads.
+                setAerodynamicDrag(cd, area, airDensity) {
+                    const index = wasm.wheeled_sync_aerodynamic_drag(cd, area, airDensity);
+                    check(index >= 0);
+                    return index;
+                },
+                // ChChassis::AddExternalForceTorque: a load in the chassis COM frame, force (N) at point (m) and
+                // torque (N m), applied by the following synchronize calls until setExternalLoad replaces it.
+                addExternalLoad({ force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                    check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
+                    const index = wasm.wheeled_sync_external_load(-1, ...force, ...point, ...torque);
+                    check(index >= 0);
+                    return index;
+                },
+                setExternalLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                    check(Number.isInteger(index) && index >= 0);
+                    check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
+                    check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
+                },
+                // ChWheeledVehicle::LockAxleDifferential: axle 0 (front), 1 (rear) or -1 (every driven axle);
+                // after disconnectDriveline the axle clutches are disabled and transmit nothing.
+                lockAxleDifferential(axle, lock) {
+                    check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+                    check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
+                },
+                // ChWheeledVehicle::LockCentralDifferential of a two-axle driveline.
+                lockCentralDifferential(lock) {
+                    check(typeof lock === "boolean");
+                    check(wasm.wheeled_sync_lock_differential(1, 0, lock ? 1 : 0));
+                },
+                // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
+                // suspension is not steerable; returns ParkingBrake.
+                applyParkingBrake(lock) {
+                    check(typeof lock === "boolean");
+                    const state = wasm.wheeled_sync_parking_brake(lock ? 1 : 0);
+                    check(state >= 0);
+                    return state === 1;
                 },
                 // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad); the angle is null when the
                 // default estimate has no arcsine (NaN in the compiled class).

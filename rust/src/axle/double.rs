@@ -11,6 +11,8 @@ use crate::{
     shaft::checkpoint::Train,
 };
 
+#[cfg(test)]
+mod inertia_tests;
 mod json;
 pub use json::{ControlArm, DoubleSpec, Element, PivotSpec, TierodSpec};
 
