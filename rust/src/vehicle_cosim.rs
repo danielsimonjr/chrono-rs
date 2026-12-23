@@ -17,6 +17,7 @@
 //! [Terrain]), so any rig, tire or terrain model of the crate can take part.
 //! The global frame has Z up, X forward and Y to the left. Units are SI.
 
+pub mod chrono_terrain;
 pub mod dbp;
 pub mod geometry;
 pub mod message;
@@ -25,10 +26,12 @@ pub mod replay;
 pub mod rig;
 pub mod rigid_terrain;
 pub mod rigid_tire;
+pub mod rover;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 pub mod scm_terrain;
 
+pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
 pub use dbp::{
     imposed_speeds, rig_slip, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
     RampToConstant,
@@ -42,6 +45,7 @@ pub use nodes::{
 pub use rig::{RigBody, TestRig};
 pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
+pub use rover::{RoverKind, RoverNode};
 pub use scm_terrain::ScmTerrain;
 
 use crate::math::{Quat, Vec3};
@@ -391,19 +395,80 @@ pub fn serial(
     steps: i32,
     step_size: f64,
 ) -> Result<Vec<Message>, CosimError> {
-    let mut log = Vec::new();
-    if nodes
-        .iter()
-        .enumerate()
-        .any(|(i, n)| n.rank() as usize != i)
-    {
-        return Err(CosimError::Invalid("participants must be in rank order"));
-    }
     if !step_size.is_finite() || step_size <= 0. || steps < 0 {
         return Err(CosimError::Invalid("invalid step"));
     }
-    let mut boxes = vec![Mailbox::default(); nodes.len()];
-    let mut phase = |nodes: &mut [&mut dyn Participant], log: &mut Vec<Message>| {
+    let mut run = Serial::new(nodes)?;
+    run.initialize(nodes)?;
+    for step in 0..steps {
+        run.synchronize(nodes, step, f64::from(step) * step_size)?;
+        run.advance(nodes, step_size)?;
+    }
+    Ok(run.log)
+}
+
+/// The phases of [serial] one at a time, for a driver that stops between
+/// them: one mailbox per rank and the messages sent so far.
+#[derive(Clone, Debug)]
+pub struct Serial {
+    boxes: Vec<Mailbox>,
+    /// Every message in the order sent.
+    pub log: Vec<Message>,
+}
+
+impl Serial {
+    /// Mailboxes for `nodes`, which must be in rank order starting at 0.
+    pub fn new(nodes: &[&mut dyn Participant]) -> Result<Self, CosimError> {
+        if nodes
+            .iter()
+            .enumerate()
+            .any(|(i, n)| n.rank() as usize != i)
+        {
+            return Err(CosimError::Invalid("participants must be in rank order"));
+        }
+        Ok(Self {
+            boxes: vec![Mailbox::default(); nodes.len()],
+            log: Vec::new(),
+        })
+    }
+
+    /// `Initialize` of every node and its exchange.
+    pub fn initialize(&mut self, nodes: &mut [&mut dyn Participant]) -> Result<(), CosimError> {
+        for node in nodes.iter_mut() {
+            node.initialize()?;
+        }
+        self.phase(nodes)
+    }
+
+    /// `Synchronize(step, time)` of every node and its exchange.
+    pub fn synchronize(
+        &mut self,
+        nodes: &mut [&mut dyn Participant],
+        step: i32,
+        time: f64,
+    ) -> Result<(), CosimError> {
+        for node in nodes.iter_mut() {
+            node.synchronize(step, time)?;
+        }
+        self.phase(nodes)
+    }
+
+    /// `Advance(step_size)` of every node.
+    pub fn advance(
+        &mut self,
+        nodes: &mut [&mut dyn Participant],
+        step_size: f64,
+    ) -> Result<(), CosimError> {
+        for node in nodes.iter_mut() {
+            node.advance(step_size)?;
+        }
+        Ok(())
+    }
+
+    fn phase(&mut self, nodes: &mut [&mut dyn Participant]) -> Result<(), CosimError> {
+        if nodes.len() != self.boxes.len() {
+            return Err(CosimError::Invalid("participants must be in rank order"));
+        }
         let mut gather: Vec<Option<i32>> = vec![None; nodes.len()];
         loop {
             let mut progress = false;
@@ -411,14 +476,15 @@ pub fn serial(
                 while let Some(op) = node.poll() {
                     match op {
                         Op::Send(m) => {
-                            let dest = boxes
+                            let dest = self
+                                .boxes
                                 .get_mut(m.dest as usize)
                                 .ok_or(CosimError::Invalid("send to a missing rank"))?;
-                            log.push(m.clone());
+                            self.log.push(m.clone());
                             dest.push(m);
                             progress = true;
                         }
-                        Op::Recv(want) => match boxes[i].take(&want) {
+                        Op::Recv(want) => match self.boxes[i].take(&want) {
                             Some(m) => {
                                 node.deliver(Input::Message(m))?;
                                 progress = true;
@@ -449,23 +515,8 @@ pub fn serial(
         if nodes.iter_mut().any(|n| n.poll().is_some()) {
             return Err(CosimError::Phase("deadlock: a receive has no message"));
         }
-        Ok::<(), CosimError>(())
-    };
-    for node in nodes.iter_mut() {
-        node.initialize()?;
+        Ok(())
     }
-    phase(nodes, &mut log)?;
-    for step in 0..steps {
-        let time = f64::from(step) * step_size;
-        for node in nodes.iter_mut() {
-            node.synchronize(step, time)?;
-        }
-        phase(nodes, &mut log)?;
-        for node in nodes.iter_mut() {
-            node.advance(step_size)?;
-        }
-    }
-    Ok(log)
 }
 
 #[cfg(test)]

@@ -547,7 +547,10 @@ test evidence can still have an implementation.
 | [ChVehicleCosimTireNode.h](ChVehicleCosimTireNode.h.tsv) | 16 | 4 | 14 | 7 |
 | [ChVehicleCosimTrackedMBSNode.h](ChVehicleCosimTrackedMBSNode.h.tsv) | 10 | 0 | 10 | 10 |
 | [ChVehicleCosimWheeledMBSNode.h](ChVehicleCosimWheeledMBSNode.h.tsv) | 17 | 1 | 11 | 2 |
+| [ChVehicleCosimCuriosityNode.h](ChVehicleCosimCuriosityNode.h.tsv) | 19 | 5 | 7 | 5 |
 | [ChVehicleCosimRigNode.h](ChVehicleCosimRigNode.h.tsv) | 14 | 1 | 3 | 2 |
+| [ChVehicleCosimViperNode.h](ChVehicleCosimViperNode.h.tsv) | 19 | 5 | 7 | 5 |
+| [ChVehicleCosimTerrainNodeChrono.h](ChVehicleCosimTerrainNodeChrono.h.tsv) | 20 | 5 | 10 | 5 |
 | [ChVehicleCosimTerrainNodeRigid.h](ChVehicleCosimTerrainNodeRigid.h.tsv) | 20 | 7 | 13 | 7 |
 | [ChVehicleCosimTerrainNodeSCM.h](ChVehicleCosimTerrainNodeSCM.h.tsv) | 20 | 9 | 13 | 9 |
 | [ChVehicleCosimTireNodeBypass.h](ChVehicleCosimTireNodeBypass.h.tsv) | 3 | 0 | 3 | 3 |
@@ -739,7 +742,7 @@ test evidence can still have an implementation.
 | [ChSuspensionTestRigDataDriver.h](ChSuspensionTestRigDataDriver.h.tsv) | 3 | 1 | 1 | 1 |
 | [ChSuspensionTestRigDriver.h](ChSuspensionTestRigDriver.h.tsv) | 13 | 1 | 3 | 1 |
 | [ChSuspensionTestRigInteractiveDriver.h](ChSuspensionTestRigInteractiveDriver.h.tsv) | 15 | 1 | 1 | 1 |
-| [ChWheelTestRig.h](ChWheelTestRig.h.tsv) | 52 | 50 | 50 | 50 |
+| [ChWheelTestRig.h](ChWheelTestRig.h.tsv) | 52 | 17 | 22 | 22 |
 | [ChFialaTire.h](ChFialaTire.h.tsv) | 28 | 2 | 2 | 2 |
 | [ChForceElementTire.h](ChForceElementTire.h.tsv) | 29 | 7 | 7 | 7 |
 | [ChPac02Tire.h](ChPac02Tire.h.tsv) | 34 | 2 | 2 | 2 |
@@ -760,7 +763,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15879 | 4781 | 5847 | 5329 |
+| **All reviewed declarations** | 15937 | 4763 | 5843 | 5316 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

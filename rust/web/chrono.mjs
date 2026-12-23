@@ -18357,6 +18357,74 @@ export async function createNetNode(source, config) {
         close: () => wasm.net_close(id),
     };
 }
+// ChVehicleCosimTerrainNodeChrono's static readers: typeName(code) (GetTypeAsString,
+// codes 0 RIGID to 5 UNKNOWN), typeFromString(name), typeFromSpec(text) and
+// sizeFromSpec(text) ([length, width] in m) of a terrain specification text.
+// "UNKNOWN" and [0, 0] answer an unreadable text, as in the C++; a text above
+// 64 KiB or a "Type" or patch size that is not a string or number throws a RangeError.
+export async function createCosimTerrainTypes(source) {
+    const wasm = await instantiate(source);
+    const put = value => {
+        check(typeof value === "string");
+        const bytes = new TextEncoder().encode(value);
+        const at = wasm.input_buffer(bytes.length) >>> 0;
+        check(at !== 0 || bytes.length === 0);
+        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    };
+    const name = code => {
+        const n = wasm.cosim_terrain_type_name(code);
+        if (n === 0) throw new RangeError(`unknown terrain type code ${code}`);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.cosim_bytes() >>> 0, n));
+    };
+    const type = (text, spec) => {
+        put(text);
+        const code = wasm.cosim_terrain_type(spec);
+        if (code < 0) throw new RangeError("invalid terrain specification");
+        return name(code);
+    };
+    return {
+        typeName: name,
+        typeFromString: text => type(text, false),
+        typeFromSpec: text => type(text, true),
+        sizeFromSpec(text) {
+            put(text);
+            const size = [0, 1].map(i => wasm.cosim_terrain_size(i));
+            if (!size.every(Number.isFinite)) throw new RangeError("invalid terrain specification");
+            return size;
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// One exchange of ChVehicleCosimViperNode or ChVehicleCosimCuriosityNode (rover
+// "viper", "curiosity" or "scarecrow") at initLoc (m) and initYaw (rad), with the rigid
+// terrain node of terrainSpec (RIGID JSON text) and a bypass tire node per wheel, all
+// computed in Wasm through the initialization and the step-0 synchronization, and
+// compared with `trace` (src/tests/rust/vehicle-cosim-rover.sh). `meshes` are the
+// rover's collision mesh texts in the order of RoverKind::mesh_count. Returns
+// { messages, pose, velocity, force, other } (largest differences) or { rank, call }
+// for the first differing call. Inputs above 16 MiB throw a RangeError.
+export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, trace, terrainSpec, meshes,
+    tire = [10, 0.25, 0.2], length = 6, width = 2, pathLength = 4, stepSize = 1e-3 }) {
+    const wasm = await instantiate(source);
+    const kind = ["viper", "curiosity", "scarecrow"].indexOf(rover);
+    check(kind >= 0 && Array.isArray(meshes) && meshes.every(m => typeof m === "string") &&
+        typeof trace === "string" && typeof terrainSpec === "string");
+    const bytes = new TextEncoder().encode([trace, terrainSpec, ...meshes].join("\0"));
+    if (bytes.length > 16 * 2 ** 20) throw new RangeError("rover exchange input above 16 MiB");
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const n = wasm.cosim_rover_exchange(kind, ...initLoc, initYaw, ...tire, length, width, pathLength, stepSize);
+    if (n === -6) {
+        const [rank, call] = geometryResult(wasm, 2);
+        return { rank, call, memoryBytes: wasm.memory.buffer.byteLength };
+    }
+    if (n < 0) throw Object.assign(new RangeError(`rover exchange error ${n}`), { code: n });
+    const [pose, velocity, force, other] = geometryResult(wasm, 4);
+    return { messages: n, pose, velocity, force, other, memoryBytes: wasm.memory.buffer.byteLength };
+}
+
 // One rank of a recorded vehicle co-simulation (ChVehicleCosim* nodes), replayed
 // from the trace of src/tests/rust/vehicle-cosim.sh, with the rigid tire node built
 // from `tireJSON` and its Wavefront text `tireOBJ`, or a bypass tire node given
@@ -18530,6 +18598,84 @@ export async function createCarrierRig(source, tireJSON, options = {}) {
             check(node >= 0 && Number.isFinite(dt));
             return result(wasm.carrier_advance(node, dt));
         },
+    };
+}
+
+// ChWheelTestRig logic for a wheel without a suspension. Options: compiledQuirks
+// (gravity 9.8 as compiled, else the documented 9.81), gravity, normalLoad (N),
+// camber (rad), stepSize, timeDelay, settlingTime (s, negative for the default),
+// terrain ("SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"), patch
+// { length, width, depth } (m). Motion functions are { constant } or
+// { sine: [amplitude, frequencyHz, phase] }; constantSlip: [slip, baseSpeed].
+// The multibody model gives the hub state; the rig gives phases, motor
+// functions and the output channels.
+export async function createWheelTestRig(source, options = {}) {
+    const {
+        compiledQuirks = false, gravity = NaN, normalLoad = 1000, camber = 0, stepSize = 1e-3, timeDelay = 0,
+        settlingTime = -1, terrain = "NONE", patch = { length: 0, width: 0, depth: 0 },
+        longSpeed, angSpeed, slipAngle, constantSlip,
+    } = options;
+    const wasm = await instantiate(source);
+    const kind = ["SCM", "RIGID", "CRG", "GRANULAR", "CRM", "NONE"].indexOf(terrain);
+    check(kind >= 0 && typeof compiledQuirks === "boolean");
+    check(wasm.wheel_test_rig_new(compiledQuirks, gravity, normalLoad, camber, stepSize, timeDelay, settlingTime,
+        kind, patch.length, patch.width, patch.depth ?? 0));
+    const fun = (which, f) => {
+        if (f === undefined) return;
+        if (f.sine !== undefined) check(wasm.wheel_test_rig_function(which, 1, ...f.sine));
+        else check(wasm.wheel_test_rig_function(which, 0, f.constant, 0, 0));
+    };
+    fun(0, longSpeed);
+    fun(1, angSpeed);
+    fun(2, slipAngle);
+    if (constantSlip !== undefined) check(wasm.wheel_test_rig_function(0, 2, constantSlip[0], constantSlip[1], 0));
+    const data = n => Array.from(geometryResult(wasm, n));
+    const orNull = x => (Number.isNaN(x) ? null : x);
+    return {
+        /** { carrierMass, chassisMass, totalMass, inertia, loadApplied, slipPos, wheelPos, wheelRot } */
+        mechanism(wheelMass, assemblyMass, radius) {
+            const d = data(wasm.wheel_test_rig_mechanism(wheelMass, assemblyMass, radius));
+            return {
+                carrierMass: d[0], chassisMass: d[1], totalMass: d[2], inertia: d[3], loadApplied: d[4] === 1,
+                slipPos: d.slice(5, 8), wheelPos: d.slice(8, 11), wheelRot: d.slice(11, 15),
+            };
+        },
+        /** mode "SUSPEND", "DROP" or "TEST"; false for a second call or invalid input. */
+        initialize(mode, dropSpeed, hubPos, radius) {
+            const m = ["SUSPEND", "DROP", "TEST"].indexOf(mode);
+            check(m >= 0);
+            return wasm.wheel_test_rig_initialize(m, dropSpeed, ...hubPos, radius);
+        },
+        /** Phase logic at the start of Advance: { dropDone, outputEnabled }, null for invalid input. */
+        advance(time, hubZ) {
+            const e = wasm.wheel_test_rig_advance(time, hubZ);
+            return e < 0 ? null : { dropDone: (e & 1) !== 0, outputEnabled: (e & 2) !== 0 };
+        },
+        state(time) {
+            const d = data(wasm.wheel_test_rig_state(time));
+            return {
+                output: d[0] === 1, timeDelay: d[1], dropActive: d[2] === 1, settlingTime: d[3],
+                terrainHeight: d[4], terrainOffset: d[5], mass: d[6], patchCenterX: d[7],
+                carrierSpeed: orNull(d[8]), wheelSpeed: orNull(d[9]), slipAngle: d[10], dropSpeed: orNull(d[11]),
+            };
+        },
+        /** hub { pos, rot (w, x, y, z), linVel, angVelLocal }; outputs { wheelForce, wheelMoment, linMotorForce,
+         * rotMotorLoad, carrierX, carrierSpeed, steeringActuator } (null without the item).
+         * Returns { channels: 21 values of GetOutputChannels, patchEnd }. */
+        channels(hub, out) {
+            const n = x => (x === null || x === undefined ? NaN : x);
+            const v = [...hub.pos, ...hub.rot, ...hub.linVel, ...hub.angVelLocal, ...out.wheelForce, ...out.wheelMoment,
+                n(out.linMotorForce), n(out.rotMotorLoad), out.carrierX, out.carrierSpeed, n(out.steeringActuator)];
+            check(v.length === 24);
+            const bytes = new Uint8Array(new Float64Array(v).buffer);
+            const at = wasm.input_buffer(bytes.length) >>> 0;
+            check(at !== 0);
+            new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+            const d = data(wasm.wheel_test_rig_channels());
+            check(d.length === 22);
+            return { channels: d.slice(0, 21), patchEnd: d[21] === 1 };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }
 
