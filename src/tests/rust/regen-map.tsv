@@ -643,7 +643,9 @@ sensor-graph.csv	sensor-graph		cpp.csv
 fsi-sph-render.csv	fsi-sph-render		cpp.csv
 sensor-image-compare.csv	sensor-image-compare		cpp.csv
 sensor-json.csv	sensor-json		cpp.csv
+sensor-kdtree.csv	sensor-kdtree		cpp.csv
 sensor-manager.csv	sensor-manager		cpp.csv
+sensor-names.csv	sensor-graph		names.csv
 sensor-save.csv	sensor-save		cpp.csv
 sequence-edit.csv	sequence-edit		cpp.csv
 sequence-fillet.csv	sequence-edit		fillet.csv

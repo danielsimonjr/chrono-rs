@@ -62,3 +62,30 @@ fn every_filter_on_every_sensor_and_buffer() {
         wrong.join("\n")
     );
 }
+
+/// The enum names of ChSensorUtils, from sensor-names.csv (the same
+/// generator): kind, ordinal, text, for every ordinal and two beyond.
+#[test]
+fn enum_names_match_sensor_utils() {
+    use chrono_rs::sensor::utils::{
+        camera_lens_model_type_as_string, camera_noise_model_type_as_string,
+        lidar_noise_model_type_as_string, lidar_return_mode_as_string, light_type_as_string,
+        NAME_FUNCTIONS,
+    };
+    let mut rows = 0;
+    for line in include_str!("sensor-names.csv").lines() {
+        let f: Vec<&str> = line.splitn(3, ',').collect();
+        let (kind, ordinal): (usize, u32) = (f[0].parse().unwrap(), f[1].parse().unwrap());
+        assert_eq!(NAME_FUNCTIONS[kind](ordinal), f[2], "{line}");
+        rows += 1;
+    }
+    assert_eq!(rows, 30);
+    assert_eq!(camera_lens_model_type_as_string(1), "Spherical");
+    assert_eq!(camera_noise_model_type_as_string(2), "Pixel_dependent");
+    assert_eq!(light_type_as_string(6), "Area");
+    assert_eq!(lidar_return_mode_as_string(0), "Strongest_return");
+    assert_eq!(
+        lidar_noise_model_type_as_string(u32::MAX),
+        "Unknown noise model"
+    );
+}

@@ -11052,6 +11052,15 @@ export async function createSensorManager(source) {
             return `ChFilter${buffer}Access`;
         },
         buffers, filters, usages,
+        // The ...AsString functions of ChSensorUtils, by enum name and the ordinal of the C++ value.
+        enumName(type, ordinal) {
+            const kind = ["CameraLensModelType", "CameraNoiseModelType", "LightType", "LidarReturnMode",
+                "LidarNoiseModelType"].indexOf(type);
+            check(kind >= 0 && Number.isInteger(ordinal) && ordinal >= 0 && ordinal <= 0xFFFFFFFF);
+            const n = wasm.sensor_enum_name(kind, ordinal);
+            check(n > 0);
+            return new TextDecoder().decode(readBytes(wasm, n));
+        },
         // ChFilter::Initialize of one filter named F on a sensor of a class named S: the output buffer, or an Error
         // with the C++ text. input is a buffer name or null.
         initializeFilter(sensorClass, filter, input) {
@@ -11064,6 +11073,54 @@ export async function createSensorManager(source) {
             return buffers[r];
         },
         // The size of the Wasm memory, for the limit tests.
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// The k-d tree of Kdtree.h: points [x, y, z] in single precision with an unsigned integer each. nearestRange and
+// nearest return [{ position, data }] in the order of the C++ result list; compiledQuirks gives the strict plane test
+// of Kdtree.cpp, which loses points at exactly the range behind a splitting plane. At most 16 trees and 2^19 points.
+export async function createKdTree(source) {
+    const wasm = await instantiate(source);
+    const point = p => {
+        const v = vector(p);
+        return v.map(Math.fround);
+    };
+    const results = n => {
+        check(n >= 0);
+        if (n === 0) return [];
+        const d = geometryResult(wasm, 4 * n);
+        return Array.from({ length: n }, (_, i) => ({ position: Array.from(d.slice(4 * i, 4 * i + 3)), data: d[4 * i + 3] }));
+    };
+    return {
+        tree() {
+            const h = wasm.kdtree_new();
+            check(h >= 0);
+            return {
+                insert(position, data) {
+                    check(Number.isInteger(data) && data >= 0 && data <= 0xFFFFFFFF);
+                    return wasm.kdtree_insert(h, ...point(position), data) === 1;
+                },
+                clear: () => { check(wasm.kdtree_clear(h) === 1); },
+                size: () => wasm.kdtree_len(h),
+                bounds() {
+                    const n = wasm.kdtree_bounds(h);
+                    check(n >= 0);
+                    if (n === 0) return null;
+                    const d = geometryResult(wasm, 6);
+                    return { min: Array.from(d.slice(0, 3)), max: Array.from(d.slice(3, 6)) };
+                },
+                nearestRange(position, range, { compiledQuirks = false } = {}) {
+                    check(Number.isFinite(range) && typeof compiledQuirks === "boolean");
+                    return results(wasm.kdtree_range(h, ...point(position), range, compiledQuirks));
+                },
+                nearest(position) {
+                    const r = results(wasm.kdtree_nearest(h, ...point(position)));
+                    return r.length ? r[0] : null;
+                },
+                dispose: () => wasm.kdtree_free(h) === 1,
+            };
+        },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }

@@ -1134,11 +1134,11 @@ item or a test that never names the item.
 | [Sensor.h](Sensor.h.tsv) | 2 | 0 | 0 | 2 | 0 |
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 0 | 0 | 0 |
 | [ChSensorImageCompare.h](ChSensorImageCompare.h.tsv) | 19 | 0 | 0 | 0 | 1 |
-| [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 6 | 6 | 0 |
+| [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 1 | 1 | 1 | 0 |
 | [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 0 | 1 | 0 | 0 |
 | [CudaMallocHelper.h](CudaMallocHelper.h.tsv) | 4 | 4 | 4 | 4 | 0 |
-| [Dbscan.h](Dbscan.h.tsv) | 17 | 3 | 11 | 3 | 1 |
-| [Kdtree.h](Kdtree.h.tsv) | 19 | 10 | 18 | 10 | 0 |
+| [Dbscan.h](Dbscan.h.tsv) | 17 | 2 | 2 | 2 | 0 |
+| [Kdtree.h](Kdtree.h.tsv) | 19 | 3 | 3 | 3 | 0 |
 | [ChFilterVulkanRTRender.h](ChFilterVulkanRTRender.h.tsv) | 5 | 5 | 5 | 5 | 0 |
 | [ChVulkanRTBuffer.h](ChVulkanRTBuffer.h.tsv) | 8 | 8 | 8 | 8 | 0 |
 | [ChVulkanRTDefinitions.h](ChVulkanRTDefinitions.h.tsv) | 3 | 3 | 3 | 3 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27748 | 10513 | 12274 | 11739 | 2376 |
+| **All reviewed declarations** | 27748 | 10500 | 12245 | 11726 | 2375 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

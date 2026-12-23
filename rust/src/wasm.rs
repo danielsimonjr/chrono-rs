@@ -610,6 +610,7 @@ mod driving;
 mod exchange;
 mod profiler;
 mod scm;
+mod sensor_kdtree;
 mod sensor_manager;
 mod sensors;
 mod shaft_powertrain;

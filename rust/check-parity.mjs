@@ -256,6 +256,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
             continue;
         }
+        if (name === "sensor-names") {
+            // Enum kind, ordinal and the text of the ChSensorUtils function.
+            assert.ok(fields.length === 3 && fields.slice(0, 2).every(x => /^[0-9]+$/.test(x)) && /^[A-Za-z_ ]+$/.test(fields[2]),
+                "Invalid enum name row");
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;

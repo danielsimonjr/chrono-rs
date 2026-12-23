@@ -505,6 +505,20 @@ fn rng_code(e: &RngError) -> i32 {
     }
 }
 
+/// The `...AsString` functions of ChSensorUtils: `kind` 0 to 4 in the order
+/// of [crate::sensor::utils::NAME_FUNCTIONS], then the ordinal of the C++
+/// enum value. Returns the byte length of the text in INPUT, or -1 for a bad
+/// kind.
+#[no_mangle]
+pub extern "C" fn sensor_enum_name(kind: u32, ordinal: u32) -> i32 {
+    let Some(name) = crate::sensor::utils::NAME_FUNCTIONS.get(kind as usize) else {
+        return -1;
+    };
+    let text = name(ordinal);
+    INPUT.with_borrow_mut(|b| *b = text.as_bytes().to_vec());
+    text.len() as i32
+}
+
 /// `ChFilter::Initialize` of one filter, named "F", on a sensor of class
 /// `class` (0 to 11 in the order of [SensorClass::ALL]) named "S", with the
 /// input buffer `input` (0 to 17 in the order of [BufferKind::ALL], 18 for

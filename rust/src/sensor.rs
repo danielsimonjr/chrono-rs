@@ -9,9 +9,11 @@ mod formulas;
 pub mod fsi_render;
 pub mod graph;
 pub mod json;
+pub mod kdtree;
 pub mod manager;
 pub mod noise_model;
 pub mod save;
+pub mod utils;
 
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;

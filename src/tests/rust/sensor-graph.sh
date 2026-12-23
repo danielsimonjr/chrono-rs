@@ -11,6 +11,7 @@
 #     input   0-17 in the order of BufferKind::ALL (R8 ... Tachometer), 18 none
 #     result  the output buffer kind, -1 null buffer, -2 incompatible buffer type, -3 incompatible sensor type,
 #             -4 another exception followed by its text (; for a comma, \n for a line break), -5 crash, -6 no buffer
+# and OUT/names.csv (see the end).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -369,3 +370,24 @@ wait
 "$compiler" "${flags[@]}" "$out/graph.cpp" "$out"/obj/*.o -L"$build/lib" -lChrono_core \
     -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/graph"
 "$out/graph" > "$out/cpp.csv"
+# The enum names of ChSensorUtils for every ordinal and two beyond. Rows of OUT/names.csv: kind,ordinal,name with
+# kind 0 CameraLensModelType, 1 CameraNoiseModelType, 2 LightType, 3 LidarReturnMode, 4 LidarNoiseModelType.
+cat > "$out/names.cpp" <<'CPP'
+#include <cstdio>
+#include "chrono_sensor/utils/ChSensorUtils.h"
+using namespace chrono::sensor;
+int main() {
+    for (int i = 0; i < 5; i++)
+        std::printf("0,%d,%s\n", i, CameraLensModelTypeAsString(static_cast<CameraLensModelType>(i)).c_str());
+    for (int i = 0; i < 5; i++)
+        std::printf("1,%d,%s\n", i, CameraNoiseModelTypeAsString(static_cast<CameraNoiseModelType>(i)).c_str());
+    for (int i = 0; i < 9; i++)
+        std::printf("2,%d,%s\n", i, LightTypeAsString(static_cast<LightType>(i)).c_str());
+    for (int i = 0; i < 7; i++)
+        std::printf("3,%d,%s\n", i, LidarReturnModeAsString(static_cast<LidarReturnMode>(i)).c_str());
+    for (int i = 0; i < 4; i++)
+        std::printf("4,%d,%s\n", i, LidarNoiseModelTypeAsString(static_cast<LidarNoiseModelType>(i)).c_str());
+}
+CPP
+"$compiler" "${flags[@]}" -DCH_API_COMPILE_SENSOR "$out/names.cpp" "$sensor/utils/ChSensorUtils.cpp" -ldl -o "$out/names"
+"$out/names" > "$out/names.csv"

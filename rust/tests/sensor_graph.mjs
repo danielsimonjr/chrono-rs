@@ -32,4 +32,13 @@ assert.equal(rows, 11628);
 // Bad arguments are refused before any work.
 assert.throws(() => sm.initializeFilter("camera", "ChFilterGrayscale", "Pixel"), RangeError);
 assert.throws(() => sm.initializeFilter("sonar", "ChFilterGrayscale", null), RangeError);
-console.log(`sensor_graph.mjs: ${rows} rows`);
+// The enum names of ChSensorUtils (sensor-names.csv).
+const types = ["CameraLensModelType", "CameraNoiseModelType", "LightType", "LidarReturnMode", "LidarNoiseModelType"];
+const names = (await readFile(new URL("sensor-names.csv", import.meta.url), "utf8")).trim().split("\n");
+for (const line of names) {
+    const [kind, ordinal, ...text] = line.split(",");
+    assert.equal(sm.enumName(types[kind], Number(ordinal)), text.join(","), line);
+}
+assert.equal(names.length, 30);
+assert.throws(() => sm.enumName("Integrator", 0), RangeError);
+console.log(`sensor_graph.mjs: ${rows} rows, ${names.length} names`);
