@@ -52,9 +52,9 @@ fn act(d: &mut SuspensionRigInteractiveDriver, action: usize, arg: f64) {
         8 => d.synchronize(arg).unwrap(),
         9 => d.set_displacement_delta(arg).unwrap(),
         10 => d.set_steering_delta(arg).unwrap(),
-        11 => d.inputs_mut().set_left(axle, arg, -0.5, 0.5).unwrap(),
-        12 => d.inputs_mut().set_right(axle, arg, -1., 1.).unwrap(),
-        13 => d.inputs_mut().set_steering(arg, -0.3, 0.8).unwrap(),
+        11 => d.set_left(axle, arg, -0.5, 0.5).unwrap(),
+        12 => d.set_right(axle, arg, -1., 1.).unwrap(),
+        13 => d.set_steering(arg, -0.3, 0.8).unwrap(),
         _ => panic!("action {action}"),
     }
 }
@@ -129,8 +129,8 @@ fn rejected_calls_keep_the_state() {
     let mut i = SuspensionRigInteractiveDriver::new(3, 0.).unwrap();
     i.increment_left();
     let before = i.inputs().clone();
-    assert!(i.inputs_mut().set_left(3, 0.2, -1., 1.).is_none());
-    assert!(i.inputs_mut().set_steering(0.2, 1., -1.).is_none());
+    assert!(i.set_left(3, 0.2, -1., 1.).is_none());
+    assert!(i.set_steering(0.2, 1., -1.).is_none());
     assert!(i.synchronize(f64::INFINITY).is_none());
     assert!(i.set_displacement_delta(f64::NAN).is_none());
     assert_eq!(i.inputs(), &before);

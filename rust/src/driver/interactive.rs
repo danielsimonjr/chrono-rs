@@ -69,15 +69,10 @@ impl Default for InteractiveDriver {
     }
 }
 
-/// `ChClamp`: NaN passes.
+/// `ChClamp` with constant bounds: `f64::clamp` passes a NaN and keeps the sign of
+/// zero, as Chrono does.
 fn clamp(value: f64, min: f64, max: f64) -> f64 {
-    if value < min {
-        min
-    } else if value > max {
-        max
-    } else {
-        value
-    }
+    value.clamp(min, max)
 }
 
 const STEERING: usize = 0;

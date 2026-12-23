@@ -127,9 +127,9 @@ fn run(driver: &mut SuspensionRigInteractiveDriver, op: i64, arg: f64) -> Option
         8 => driver.synchronize(arg)?,
         9 => driver.set_displacement_delta(arg)?,
         10 => driver.set_steering_delta(arg)?,
-        11 => driver.inputs_mut().set_left(axle, arg, -0.5, 0.5)?,
-        12 => driver.inputs_mut().set_right(axle, arg, -1., 1.)?,
-        13 => driver.inputs_mut().set_steering(arg, -0.3, 0.8)?,
+        11 => driver.set_left(axle, arg, -0.5, 0.5)?,
+        12 => driver.set_right(axle, arg, -1., 1.)?,
+        13 => driver.set_steering(arg, -0.3, 0.8)?,
         _ => return None,
     }
     Some(())
@@ -194,7 +194,7 @@ pub extern "C" fn suspension_test_rig() -> usize {
     out.push(rig.delay());
     for i in 0..n {
         out.push(rig.offsets()[i]);
-        for p in rig.posts(i) {
+        for p in rig.posts(i).into_iter().flatten() {
             out.extend([p.x, p.y, p.z]);
         }
     }

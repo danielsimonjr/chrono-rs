@@ -72,7 +72,7 @@ fn driver_matches_the_real_class() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 65);
+    assert_eq!(rows, 68);
     println!("interactive driver: {rows} rows, largest relative error {worst:.3e}");
 }
 

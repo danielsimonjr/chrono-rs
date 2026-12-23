@@ -91,7 +91,7 @@ fn rig_matches_the_real_classes() {
             for i in 0..n {
                 let a = &r[7 + 15 * i..];
                 check.eq(built.offsets()[i], a[0], "offset");
-                let posts = built.posts(i);
+                let posts = built.posts(i).unwrap();
                 for (k, p) in posts.iter().enumerate() {
                     for (c, x) in [p.x, p.y, p.z].into_iter().enumerate() {
                         check.eq(x, a[8 + 3 * k + c], "post");
@@ -228,7 +228,18 @@ fn rejected_inputs_keep_the_state() {
     };
     assert!(rig.advance(0.1, &two, &[[0., 0.]]).is_none());
     assert!(rig.advance(f64::NAN, &two, &[[0., 0.]]).is_none());
+    // One axle with a short right input: rejected, not indexed.
+    let short = SuspensionRigInputs {
+        left: vec![0.5],
+        right: vec![],
+        left_speed: vec![0.],
+        right_speed: vec![0.],
+        ..two.clone()
+    };
+    assert!(rig.advance(0.1, &short, &[[0., 0.]]).is_none());
+    assert_eq!(short.to_numbers(0.).len(), 4);
     assert_eq!(rig, before);
+    assert!(rig.posts(0).is_some() && rig.posts(1).is_none());
     assert!(rig.terrain_height(f64::INFINITY, 0., &[[0., 0.]]).is_none());
     assert!(rig.ride_height(1, [0., 0.], 0.4).is_none());
     // The rig file reader: the type and the required keys.

@@ -102,13 +102,9 @@ impl SuspensionRigInputs {
             f64::from(self.ended),
             self.steering,
         ];
-        for i in 0..self.axles() {
-            out.extend([
-                self.left[i],
-                self.right[i],
-                self.left_speed[i],
-                self.right_speed[i],
-            ]);
+        let speeds = self.left_speed.iter().zip(&self.right_speed);
+        for ((l, r), (ls, rs)) in self.left.iter().zip(&self.right).zip(speeds) {
+            out.extend([*l, *r, *ls, *rs]);
         }
         out
     }
@@ -136,13 +132,7 @@ fn clamp(value: f64, min: f64, max: f64) -> Option<f64> {
     if min.is_nan() || max.is_nan() || min > max {
         return None;
     }
-    Some(if value < min {
-        min
-    } else if value > max {
-        max
-    } else {
-        value
-    })
+    Some(value.clamp(min, max))
 }
 
 /// `ChSuspensionTestRigDataDriver`.
@@ -379,10 +369,19 @@ impl SuspensionRigInteractiveDriver {
         &self.inputs
     }
 
-    /// The inputs, for the setters of the base class (`SetSteering`,
-    /// `SetDisplacementLeft`, `SetDisplacementRight`).
-    pub fn inputs_mut(&mut self) -> &mut SuspensionRigInputs {
-        &mut self.inputs
+    /// `SetSteering` of the base class, as [SuspensionRigInputs::set_steering].
+    pub fn set_steering(&mut self, value: f64, min: f64, max: f64) -> Option<()> {
+        self.inputs.set_steering(value, min, max)
+    }
+
+    /// `SetDisplacementLeft` of the base class, as [SuspensionRigInputs::set_left].
+    pub fn set_left(&mut self, axle: usize, value: f64, min: f64, max: f64) -> Option<()> {
+        self.inputs.set_left(axle, value, min, max)
+    }
+
+    /// `SetDisplacementRight` of the base class, as [SuspensionRigInputs::set_right].
+    pub fn set_right(&mut self, axle: usize, value: f64, min: f64, max: f64) -> Option<()> {
+        self.inputs.set_right(axle, value, min, max)
     }
 
     /// The delay in s.
@@ -577,7 +576,7 @@ impl SuspensionTestRig {
             rig.delay = Self::RIDE_HEIGHT_DELAY;
             for (i, a) in axles.iter().enumerate() {
                 rig.offsets[i] = match kind {
-                    SuspensionRigKind::Platform => -ride_height - rig.posts(i)[0].z,
+                    SuspensionRigKind::Platform => -ride_height - rig.posts(i)?[0].z,
                     SuspensionRigKind::Pushrod => a.tire_radius - ride_height,
                 };
             }
@@ -611,13 +610,13 @@ impl SuspensionTestRig {
 
     /// The left and right post positions of the platform rig at the start: the
     /// spindles less the tire radius in Z. For the pushrod rig, the spindles (the
-    /// rod bodies).
-    pub fn posts(&self, axle: usize) -> [Vec3; 2] {
-        let a = &self.axles[axle];
-        match self.kind {
+    /// rod bodies). `None` for an axle past the last.
+    pub fn posts(&self, axle: usize) -> Option<[Vec3; 2]> {
+        let a = self.axles.get(axle)?;
+        Some(match self.kind {
             SuspensionRigKind::Platform => a.spindle.map(|p| p - Vec3::new(0., 0., a.tire_radius)),
             SuspensionRigKind::Pushrod => a.spindle,
-        }
+        })
     }
 
     /// `GetRideHeight` of `axle`: for the platform, minus the mean height of the
@@ -670,6 +669,7 @@ impl SuspensionTestRig {
         if !time.is_finite()
             || driver.axles() != n
             || spindle_z.len() != n
+            || driver.right.len() != n
             || driver.left_speed.len() != n
             || driver.right_speed.len() != n
         {
