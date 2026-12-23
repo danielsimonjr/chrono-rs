@@ -16,15 +16,20 @@ async function scene(id) {
     const world = await createSystem(module, id === 1 ? [2, 0, -9.81] : [0, 0, -9.81]);
     world.setSmc({ oneStep: id !== 2, slipThreshold: id === 3 ? 0.5 : 1e-4 });
     world.setSmcForceLaw(id === 1 || id === 3 ? "hertz" : "hooke");
+    world.setMeshContactMode("auto");
     const floor = world.addBody({ fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
     world.setSmcMaterial(floor, { kn: 3e4, kt: 1.2e4, gn: 30, gt: 12 });
     world.setMaterial(floor, { friction: 0.5 });
+    // Envelope 0.01 m and margin 0 of the generator, and the exact sphere-plane point of its narrowphase callback.
+    world.setCollisionEnvelope(floor, 0.01);
+    world.setMeshBoxMargin(floor, 0);
     const z = id === 4 ? 0.5 + 1 / 256 : 0.5 - 1 / 2048;
     const sphere = world.addBody({ mass: 1, radius: 0.5, inertia: [0.1, 0.1, 0.1], position: [0, 0, z] });
     world.setVelocity(sphere, [[2, 0, 0], [1, 0, 0], [1, 0, 0], [2, 0, 0], [0.3, 0, -1]][id]);
     world.setAngularVelocity(sphere, [[0, 0, 0], [0, 2, 0], [0, -6, 0], [0, 0, 0], [0, 0, 0]][id]);
     world.setSmcMaterial(sphere, { kn: 1e4, kt: 8e3, gn: 10, gt: 8 });
     world.setMaterial(sphere, { friction: 0.4 });
+    world.setCollisionEnvelope(sphere, 0.01);
     return world;
 }
 

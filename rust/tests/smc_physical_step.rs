@@ -4,7 +4,7 @@
 //! step, overlapping contacts, position, rotation (w, x, y, z), velocity and angular velocity in world axes.
 use chrono_rs::{
     math::{Quat, Vec3},
-    physics::{Body, Material, PhysicalSmcLaw, Smc, SmcMaterial, System},
+    physics::{Body, Material, MeshContactMode, PhysicalSmcLaw, Smc, SmcMaterial, System},
 };
 
 const DT: f64 = 1e-3;
@@ -41,6 +41,7 @@ fn scene(id: usize) -> System {
         PhysicalSmcLaw::Hooke
     };
     assert!(world.set_smc_force_law(Some(law)));
+    world.mesh_contact_mode = MeshContactMode::Auto;
     let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
     floor.fixed = true;
     floor.smc_material = material(3e4, 1.2e4, 30., 12.);
@@ -48,6 +49,9 @@ fn scene(id: usize) -> System {
         friction: Some(0.5),
         ..Material::default()
     };
+    // Envelope 0.01 m and margin 0 of the generator, and the exact sphere-plane point of its narrowphase callback.
+    floor.collision_envelope = 0.01;
+    assert!(floor.set_safe_margin(0.));
     world.add_body(floor);
     let z = if id == 4 {
         0.5 + 1. / 256.
@@ -71,6 +75,7 @@ fn scene(id: usize) -> System {
         Vec3::ZERO,
         Vec3::ZERO,
     ][id];
+    sphere.collision_envelope = 0.01;
     sphere.smc_material = material(1e4, 8e3, 10., 8.);
     sphere.material = Material {
         friction: Some(0.4),
