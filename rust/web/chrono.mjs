@@ -24090,7 +24090,9 @@ export async function createMulticoreSystem(source, {
 // ChSystemMulticoreSMC: the bodies and shapes of createMulticoreSystem
 // with ChContactMaterialSMC surfaces and the penalty forces of the
 // multicore SMC kernel. Settings follow ChSettings.h; the collision
-// envelope stays zero.
+// envelope stays zero. compiledQuirks gives the compiled frame of the
+// reported torque and the compiled multistep contact duration, which grows
+// a step per contact point of a shape pair instead of once per step.
 export async function createMulticoreSmcSystem(source, {
     gravity = [0, 0, -9.81], bins = [10, 10, 10], fullInertia = true, model = "hertz", adhesion = "constant",
     displacement = "onestep", materialProperties = true, characteristicSpeed = 1, minSlipSpeed = 1e-4, minRollSpeed = 1e-4,
@@ -24970,7 +24972,8 @@ export async function createCableElement(source) {
 // ChIterativeSolverMulticoreSMC.cpp). The multistep contact history persists
 // between calls until reset(). forces() keeps every history slot; step() is one
 // ProcessContacts step: it releases the slots of the contacts that end and sums
-// the forces per body. Forces act on body A (body B gets the negative); torques
+// the forces per body. The duration of a history slot advances once per pair and
+// call; compiledQuirks: true adds a step for every contact point, as compiled. Forces act on body A (body B gets the negative); torques
 // are in each body's frame. SI units.
 export async function createMulticoreSmc(source, { bodies } = {}) {
     check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 16384);
@@ -25004,9 +25007,10 @@ export async function createMulticoreSmc(source, { bodies } = {}) {
     function run(name, {
         model = "hertz", adhesion = "constant", displacement = "oneStep", materialProperties = true,
         characteristicVelocity = 1, minSlipVelocity = 1e-4, minRollVelocity = 1e-4, minSpinVelocity = 1e-4, step = 1e-3,
+        compiledQuirks = false,
     } = {}, states, contacts) {
         check(Array.isArray(states) && states.length === bodies && Array.isArray(contacts) && contacts.length <= 65536);
-        check(typeof materialProperties === "boolean");
+        check(typeof materialProperties === "boolean" && typeof compiledQuirks === "boolean");
         const data = new Float64Array(1 + 14 * bodies + 28 * contacts.length);
         data[0] = bodies;
         states.forEach((b, i) => {
@@ -25028,7 +25032,7 @@ export async function createMulticoreSmc(source, { bodies } = {}) {
         writeVectors(wasm, wasm.mesh_values, data);
         const size = wasm[name](
             pick(["hooke", "hertz", "plainCoulomb", "flores"], model), pick(["constant", "dmt", "perko"], adhesion),
-            pick(["none", "oneStep", "multiStep"], displacement), materialProperties ? 1 : 0,
+            pick(["none", "oneStep", "multiStep"], displacement), (materialProperties ? 1 : 0) + (compiledQuirks ? 2 : 0),
             characteristicVelocity, minSlipVelocity, minRollVelocity, minSpinVelocity, step);
         return geometryResult(wasm, size);
     }

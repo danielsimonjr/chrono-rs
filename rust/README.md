@@ -2609,9 +2609,20 @@ and velocity and `GetBodyContactForce` and `GetBodyContactTorque` of every
 body agree bit for bit natively; through `createMulticoreSmcSystem` in Wasm,
 whose math functions come from another library, the largest
 difference is 4.4e-16. In the compiled kernel all contact points of one
-shape pair share one history slot, so a box on a floor counts its contact
-duration and tangential displacement once per point; the port keeps that
-behavior. A step that fails leaves the system unchanged. A Wasm step takes
+shape pair share one history slot, so a box on a floor counts its
+tangential displacement once per point, as the port does. The kernel also
+adds a step to the contact duration for every point
+(ChIterativeSolverMulticoreSMC.cpp:207): with k points the duration grows
+k steps per step, and rolling and spinning friction, held back while the
+duration is below the collision time (:372-381, :490-498), start k times
+too early. The port advances the duration once per pair and step;
+`SystemSmc::with_quirks(true)` (`compiledQuirks` in Wasm, and
+`smc::Settings::compiled_quirks` of the kernel alone) gives the compiled
+growth. [80 compiled steps](tests/multicore_smc_step.rs) of a box spinning
+on four corners with rolling and spinning friction agree bit for bit
+natively and in Wasm with the compiled growth, and the documented growth
+moves the box differently from the second step. A step that fails leaves
+the system unchanged. A Wasm step takes
 at most 8192 contacts: 2048 boxes on a floor use 14.6 MiB.
 
 ### Multicore link constraints

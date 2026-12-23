@@ -1,5 +1,6 @@
 // 50 compiled ChSystemMulticoreSMC steps of a settling stack, a slope and
-// two bouncing spheres (multicore-smc-step.csv) replayed through Wasm.
+// two bouncing spheres (multicore-smc-step.csv) and 80 of a box rolling on
+// four corners (multicore-smc-roll.csv) replayed through Wasm.
 // Initial poses come from row 0 of each scene, so that no trigonometry of
 // the JavaScript engine enters.
 import assert from "node:assert/strict";
@@ -169,6 +170,36 @@ for (const index of [0, 1]) {
 }
 assert.equal(reports, 106);
 
+// multicore-smc-roll.csv: a box on four corners with rolling and spinning
+// friction. Its four contacts share one history slot whose compiled
+// duration grows a step per contact point (compiledQuirks); the documented
+// duration grows once per step and moves the box otherwise.
+const rollRows = (await readFile(new URL("multicore-smc-roll.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rollRows.length, 81);
+const rollingBox = compiledQuirks => createMulticoreSmcSystem(module, {
+    model: "hertz", displacement: "multistep", adhesion: "constant", compiledQuirks,
+    bodies: [
+        ground([2, 2, .1], material(.6, .3, 1e7, .3, .2, .1, 0, 0, 0)),
+        {
+            mass: 1, inertia: [.0067, .0067, .0067], ...pose(rollRows[0], 1), angularVelocity: [.3, .2, .8],
+            shapes: [{ type: "box", size: [.1, .1, .1], material: material(.5, .4, 2e7, .25, .2, .1, 0, 0, 0) }],
+        },
+    ],
+});
+const rollCompiled = await rollingBox(true);
+const rollDocumented = await rollingBox(false);
+let rollWorst = [0, 0], parted = 0;
+for (let k = 1; k <= 80; ++k) {
+    const out = rollCompiled.step(STEP);
+    assert.deepEqual([out.contacts, out.overflows], rollRows[k].slice(2, 4), `roll step ${k}`);
+    const [s, f] = compare(out, rollCompiled.contactForces(), rollRows[k], `roll step ${k}`);
+    rollWorst = [Math.max(rollWorst[0], s), Math.max(rollWorst[1], f)];
+    const mine = rollDocumented.step(STEP);
+    if (!parted && JSON.stringify(mine.bodies) !== JSON.stringify(out.bodies)) parted = k;
+}
+assert.equal(parted, 2);
+
 // Rejections leave the state unchanged: the replay goes on as compiled.
 const sys = await scene(0);
 sys.step(STEP);
@@ -198,4 +229,4 @@ const mib = most.memory() / 2 ** 20;
 assert.ok(mib < 96, `${mib} MiB`);
 const over = await boxes(2049);
 assert.throws(() => over.step(STEP));
-console.log(`multicore SMC step: 150 steps, largest state error ${worst[0]}, force error ${worst[1]}; ${reports} contact reports, largest error ${worstContact}; 8192 contacts in ${mib} MiB`);
+console.log(`multicore SMC step: 150 steps, largest state error ${worst[0]}, force error ${worst[1]}; roll 80 steps, ${rollWorst}; ${reports} contact reports, largest error ${worstContact}; 8192 contacts in ${mib} MiB`);

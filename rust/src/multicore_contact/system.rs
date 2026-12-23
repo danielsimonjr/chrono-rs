@@ -907,7 +907,10 @@ impl SystemSmc {
     /// [`Self::new`] with the frame of the torque of
     /// [`Self::report_contacts`]: false for the frame of body B at the start
     /// of the step, where the kernel computed the force, true for the frame
-    /// after the step, which ChContactContainerMulticore.cpp:130 reads.
+    /// after the step, which ChContactContainerMulticore.cpp:130 reads; and
+    /// the growth of the multistep contact duration: once per shape pair and
+    /// step for false, once per contact point for true, as compiled
+    /// ([`smc::Settings::compiled_quirks`]).
     pub fn with_quirks(compiled_quirks: bool) -> Self {
         Self {
             compiled_quirks,
@@ -1128,6 +1131,7 @@ impl SystemSmc {
         }
         let mut settings = self.solver.smc;
         settings.step = dt;
+        settings.compiled_quirks = self.compiled_quirks;
         let nb = self.bodies.len();
 
         // Setup: zero envelope; MAX_SHEAR history slots per body with

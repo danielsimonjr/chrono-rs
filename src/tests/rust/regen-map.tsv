@@ -529,6 +529,7 @@ multicore-smc.csv	multicore-smc		multicore-smc.csv
 multicore-smc-history.csv	multicore-smc-history		multicore-smc-history.csv
 multicore-solvers.csv	multicore-solvers		multicore-solvers.csv
 multicore-nsc.csv	multicore-nsc		multicore-nsc.csv
+multicore-smc-roll.csv	multicore-smc-roll		multicore-smc-roll.csv
 multicore-smc-step.csv	multicore-smc-step		multicore-smc-step.csv
 multicore-bilateral.csv	multicore-bilateral		multicore-bilateral.csv
 multicore-contacts.csv	multicore-contacts		multicore-contacts.csv

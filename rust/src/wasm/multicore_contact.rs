@@ -316,6 +316,8 @@ pub extern "C" fn multicore_smc_reset(bodies: usize) -> bool {
 }
 
 /// SMC settings from the codes of `multicore_smc_forces`, or `None` for an unknown code.
+/// `properties` holds `use_material_properties` in bit 0 and `compiled_quirks` (the
+/// compiled growth of the multistep contact duration) in bit 1.
 #[allow(clippy::too_many_arguments)]
 fn smc_settings(
     model: u32,
@@ -352,8 +354,7 @@ fn smc_settings(
         .get(displacement as usize)
         .copied()?,
         use_material_properties: match properties {
-            0 => false,
-            1 => true,
+            0..=3 => properties & 1 == 1,
             _ => return None,
         },
         characteristic_velocity: characteristic,
@@ -361,6 +362,7 @@ fn smc_settings(
         min_roll_velocity: roll,
         min_spin_velocity: spin,
         step,
+        compiled_quirks: properties & 2 == 2,
     })
 }
 
@@ -416,7 +418,8 @@ fn smc_inputs(data: &[f64]) -> Option<(Vec<smc::Body>, Vec<smc::Contact>)> {
 /// ChIterativeSolverMulticoreSMC contact forces (`host_CalcContactForces`). DATA input is the
 /// body count, 14 values per body (mass, position, rotation wxyz, velocity, local angular
 /// velocity), then 28 values per contact (bodies, shapes, friction 3, E, G, adhesion 3,
-/// restitution, kn, kt, gn, gt, two points, normal, depth, radius). DATA output is force on
+/// restitution, kn, kt, gn, gt, two points, normal, depth, radius); `properties` is 0 to 3
+/// (bit 0 material properties, bit 1 compiled duration growth). DATA output is force on
 /// body A, both torques, nine values per contact, then the overflow count. The history keeps
 /// every slot. Returns the output length, or -1 leaving DATA and the history unchanged.
 #[no_mangle]
