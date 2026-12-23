@@ -5,7 +5,8 @@
 # controllers of the inverted pendulum models (load (10 sin 20t, 0, 0) N on the
 # cart, motor force 5 cos 10t N; load (1 + sin 20t, 2, -1) N on the ball of the
 # framed model, which is placed with a model frame and the prefix "framed_"), and steps with ChParserMbsYAML::DoStepDynamics.
-# The last model holds a point-line and a point-plane joint.
+# The point_joints model holds a point-line and a point-plane joint; the spindles model holds SPEED rotation
+# motors with the REVOLUTE, CYLINDRICAL and FREE spindles.
 # Every 20th of 400 steps (1e-4 s each) it writes, for every body in the order of
 # the model file, the rows
 #   model,step,body,time,x,y,z,e0,e1,e2,e3,vx,vy,vz,wx,wy,wz
@@ -131,5 +132,6 @@ tests="$root/rust/tests"
     "$tests/mbs-build-slider_crank_reduced.yaml" "$tests/mbs-build-cylindrical_joint.yaml" \
     "$tests/mbs-build-bushing.yaml" "$tests/mbs-build-inverted_pendulum_load.yaml" \
     "$tests/mbs-build-inverted_pendulum_motor.yaml" "$tests/mbs-build-synthetic.yaml" \
-    "$tests/mbs-build-framed.yaml" "$tests/mbs-build-point_joints.yaml"
+    "$tests/mbs-build-framed.yaml" "$tests/mbs-build-point_joints.yaml" \
+    "$tests/mbs-build-spindles.yaml"
 awk -F, 'NF != 17 { exit 1 }' "$out/mbs-yaml-build.csv"

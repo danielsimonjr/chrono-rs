@@ -188,7 +188,8 @@ pub extern "C" fn pulley_joint(
 }
 
 /// ChLinkMotorRotationSpeed between `rotor` and `stator` at the world frame (position, then the unit quaternion w, x, y,
-/// z, Z along the motor axis), with the speed in rad/s and `SetAngleOffset` in radians.
+/// z, Z along the motor axis), with the speed in rad/s, `SetAngleOffset` in radians and the `SetSpindleConstraint`
+/// code `spindle` (0 FREE, 1 REVOLUTE, 2 CYLINDRICAL, 3 OLDHAM; another code is refused).
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn rotation_speed_joint(
@@ -203,12 +204,27 @@ pub extern "C" fn rotation_speed_joint(
     qz: f64,
     speed: f64,
     offset: f64,
+    spindle: u32,
 ) -> bool {
+    use crate::coupled::Spindle;
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(w, qx, qy, qz));
+    let spindle = match spindle {
+        0 => Spindle::Free,
+        1 => Spindle::Revolute,
+        2 => Spindle::Cylindrical,
+        3 => Spindle::Oldham,
+        _ => return false,
+    };
     WORLD.with_borrow_mut(|world| {
-        let Some(joint) =
-            Joint::rotation_speed(rotor, stator, frame, speed, offset, world.bodies())
-        else {
+        let Some(joint) = Joint::rotation_speed_spindle(
+            rotor,
+            stator,
+            frame,
+            speed,
+            offset,
+            spindle,
+            world.bodies(),
+        ) else {
             return false;
         };
         world.joints.push(joint);

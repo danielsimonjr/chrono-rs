@@ -300,6 +300,8 @@ fea-mixed-pressure.csv	fea-mixed-step	--pressure	fea-mixed-pressure.csv
 fea-mixed-rows.csv	fea-mixed-step	--rows	fea-mixed-rows.csv
 fea-mixed-step.csv	fea-mixed-step		fea-mixed-step.csv
 fea-node-bushing-step.csv	fea-node-bushing-step		fea-node-bushing-step.csv
+loads-body-jacobian.csv	loads-body-jacobian		cpp.csv
+loads-body-torque.csv	loads-body-torque		cpp.csv
 fea-node-loads.csv	fea-node-loads		fea-node-loads.csv
 fea-rotutils.csv	fea-rotutils		fea-rotutils.csv
 fea-lu.csv	fea-lu		fea-lu.csv
@@ -501,6 +503,9 @@ models-wishbones.csv	models-wishbones		wishbones.csv
 motor-linear.csv	motor-linear		cpp.csv
 motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
+motor-rotation-spindle.csv	motor-rotation-spindle		cpp.csv
+joints-recovery-clamp.csv	joints-recovery-clamp		cpp.csv
+modal-analysis-hz.csv	modal-analysis-hz		cpp.csv
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv
 multicore-assembly.csv	multicore-assembly	?	-
@@ -615,6 +620,7 @@ shaft-branch.csv	shaft-branch		cpp.csv
 shaft-chain.csv	shaft-chain		cpp.csv
 shaft-clutch.csv	shaft-clutch		cpp.csv
 shafts-loads.csv	shafts-loads		cpp.csv
+shafts-elastic-gear-step.csv	shafts-elastic-gear-step		cpp.csv
 loads-node.csv	loads-node		cpp.csv
 shaft-coupled-sweep.csv	shaft-coupled-sweep		cpp.csv
 shaft-drive.csv	shaft-drive		cpp.csv

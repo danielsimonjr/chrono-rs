@@ -372,7 +372,7 @@ item or a test that never names the item.
 | [ChLinkMotorRotation.h](ChLinkMotorRotation.h.tsv) | 20 | 9 | 9 | 10 | 4 |
 | [ChLinkMotorRotationAngle.h](ChLinkMotorRotationAngle.h.tsv) | 16 | 4 | 6 | 7 | 5 |
 | [ChLinkMotorRotationDriveline.h](ChLinkMotorRotationDriveline.h.tsv) | 49 | 36 | 36 | 36 | 2 |
-| [ChLinkMotorRotationSpeed.h](ChLinkMotorRotationSpeed.h.tsv) | 19 | 3 | 10 | 5 | 6 |
+| [ChLinkMotorRotationSpeed.h](ChLinkMotorRotationSpeed.h.tsv) | 19 | 3 | 10 | 5 | 7 |
 | [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 5 | 5 | 5 | 4 |
 | [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 15 | 15 | 15 | 2 |
 | [ChLinkRevolute.h](ChLinkRevolute.h.tsv) | 24 | 6 | 11 | 7 | 11 |
@@ -381,7 +381,7 @@ item or a test that never names the item.
 | [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 51 | 51 | 51 | 6 |
 | [ChLinkUniversal.h](ChLinkUniversal.h.tsv) | 17 | 3 | 8 | 6 | 3 |
 | [ChLinksAll.h](ChLinksAll.h.tsv) | 17 | 0 | 0 | 0 | 3 |
-| [ChLoad.h](ChLoad.h.tsv) | 84 | 59 | 69 | 66 | 6 |
+| [ChLoad.h](ChLoad.h.tsv) | 84 | 60 | 67 | 66 | 4 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 | 5 |
 | [ChLoadContainer.h](ChLoadContainer.h.tsv) | 19 | 11 | 13 | 15 | 2 |
 | [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 16 | 16 | 17 | 3 |
@@ -390,11 +390,11 @@ item or a test that never names the item.
 | [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 4 | 4 | 4 | 0 |
 | [ChLoaderUV.h](ChLoaderUV.h.tsv) | 18 | 12 | 12 | 12 | 2 |
 | [ChLoaderUVW.h](ChLoaderUVW.h.tsv) | 14 | 4 | 4 | 4 | 2 |
-| [ChLoadsBody.h](ChLoadsBody.h.tsv) | 87 | 21 | 43 | 48 | 6 |
+| [ChLoadsBody.h](ChLoadsBody.h.tsv) | 87 | 21 | 41 | 48 | 6 |
 | [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 50 | 52 | 52 | 0 |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 12 | 16 | 11 | 13 |
 | [ChMassProperties.h](ChMassProperties.h.tsv) | 25 | 1 | 1 | 1 | 3 |
-| [ChModalAnalysis.h](ChModalAnalysis.h.tsv) | 19 | 11 | 11 | 11 | 4 |
+| [ChModalAnalysis.h](ChModalAnalysis.h.tsv) | 19 | 10 | 10 | 10 | 3 |
 | [ChModalAnalysisDamped.h](ChModalAnalysisDamped.h.tsv) | 8 | 2 | 3 | 2 | 0 |
 | [ChModalAnalysisUndamped.h](ChModalAnalysisUndamped.h.tsv) | 10 | 2 | 4 | 2 | 3 |
 | [ChNodeBase.h](ChNodeBase.h.tsv) | 35 | 31 | 33 | 33 | 1 |
@@ -412,7 +412,7 @@ item or a test that never names the item.
 | [ChShaftsGear.h](ChShaftsGear.h.tsv) | 37 | 8 | 8 | 8 | 11 |
 | [ChShaftsGearbox.h](ChShaftsGearbox.h.tsv) | 32 | 8 | 8 | 8 | 6 |
 | [ChShaftsGearboxAngled.h](ChShaftsGearboxAngled.h.tsv) | 35 | 9 | 9 | 9 | 6 |
-| [ChShaftsLoads.h](ChShaftsLoads.h.tsv) | 38 | 2 | 16 | 16 | 4 |
+| [ChShaftsLoads.h](ChShaftsLoads.h.tsv) | 38 | 2 | 16 | 14 | 5 |
 | [ChShaftsMotor.h](ChShaftsMotor.h.tsv) | 13 | 4 | 4 | 4 | 1 |
 | [ChShaftsMotorLoad.h](ChShaftsMotorLoad.h.tsv) | 12 | 3 | 3 | 3 | 5 |
 | [ChShaftsMotorPosition.h](ChShaftsMotorPosition.h.tsv) | 28 | 8 | 8 | 8 | 12 |
@@ -1435,7 +1435,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27639 | 10798 | 12571 | 12073 | 2301 |
+| **All reviewed declarations** | 27639 | 10798 | 12566 | 12070 | 2300 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

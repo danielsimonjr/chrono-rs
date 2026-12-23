@@ -41,14 +41,18 @@ export function loadApi(wasm, id) {
     }
 
     return {
+        // A torque with a reaction body is ChLoadBodyBodyTorque (body is C++ body B, reaction body A). compiledQuirks
+        // keeps the rotation of the body at this call and turns the torque with R_B(t) R_B0^T as the compiled class does.
         addLoad(body, {
             force, torque, local = false, point = zero, pointLocal = true,
-            reaction, modulation = 1,
+            reaction, modulation = 1, compiledQuirks = false,
         } = {}) {
             const isTorque = torque !== undefined;
             check(isTorque !== (force !== undefined), "load (provide exactly one force or torque)");
             check(typeof local === "boolean" && typeof pointLocal === "boolean", "load frame flags");
             check(reaction === undefined || isTorque, "reaction body for force");
+            check(typeof compiledQuirks === "boolean" && (!compiledQuirks || reaction !== undefined),
+                "compiled quirks (torque pairs only)");
             const args = modulationArgs(modulation);
             check(args.every(Number.isFinite), "load modulation");
             const data = new Float64Array(104);
@@ -60,6 +64,7 @@ export function loadApi(wasm, id) {
             data[9] = Number(pointLocal);
             data[10] = reaction === undefined ? -1 : id(reaction);
             data.set(args, 11);
+            data[16] = Number(compiledQuirks);
             buffer().set(data);
             const handle = wasm.load_add();
             check(handle >= 0, "body load");
@@ -69,8 +74,10 @@ export function loadApi(wasm, id) {
         addBushing(a, b, {
             position = zero, rotation = identity, stiffness = zero6, damping = zero6,
             neutralPosition = zero, neutralRotation = identity, preload = zero6, yieldForce, consistentDamping = false,
+            compiledQuirks = false,
         } = {}) {
             check(typeof consistentDamping === "boolean", "consistent damping flag");
+            check(typeof compiledQuirks === "boolean", "compiled quirks flag");
             const data = new Float64Array(104);
             data[0] = id(a);
             data[1] = id(b);
@@ -86,10 +93,25 @@ export function loadApi(wasm, id) {
                 data.set(numbers(yieldForce, 3, "yield force"), 95);
             }
             data[98] = Number(consistentDamping);
+            // As compiled, Q and the stored wrench at the angular velocity of B (body z) plus 1e-8 rad/s.
+            data[99] = Number(compiledQuirks);
             buffer().set(data);
             const handle = wasm.bushing_add();
             check(handle >= 0, "bushing");
             return handle;
+        },
+
+        // ChLoadCustomMultiple::ComputeJacobian of a bushing at the current state: q is the generalized force (per body, the
+        // world force in N, then the torque in N·m in the body frame), stiffness K = -dQ/dx and damping R = -dQ/dv as
+        // 12 rows of 12, by forward differences of 1e-8.
+        bushingJacobians(index) {
+            check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff, "bushing index");
+            const part = (kind, row) => {
+                check(wasm.bushing_jacobian(index, kind, row), "bushing index or state");
+                return Array.from(buffer().subarray(0, 12));
+            };
+            const rows = kind => Array.from({ length: 12 }, (_, row) => part(kind, row));
+            return { q: part(0, 0), stiffness: rows(1), damping: rows(2) };
         },
 
         bushingState(index) {
