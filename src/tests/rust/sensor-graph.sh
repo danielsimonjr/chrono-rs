@@ -11,7 +11,7 @@
 #     input   0-17 in the order of BufferKind::ALL (R8 ... Tachometer), 18 none
 #     result  the output buffer kind, -1 null buffer, -2 incompatible buffer type, -3 incompatible sensor type,
 #             -4 another exception followed by its text (; for a comma, \n for a line break), -5 crash, -6 no buffer
-# and OUT/names.csv and OUT/settings.csv (see the end).
+# and OUT/names.csv, OUT/settings.csv and OUT/access.csv (see the end).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -613,3 +613,111 @@ CPP
 "$compiler" "${flags[@]}" -DCH_API_COMPILE_SENSOR "$out/settings.cpp" "$sensor"/sensors/ChVulkan{,Camera}Sensor.cpp "$out"/obj/*.o -L"$build/lib" -lChrono_core \
     -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/settings"
 "$out/settings" > "$out/settings.csv"
+# ChFilterAccess of the eleven buffer types of the ray-traced sensors, on a camera of 10 Hz. Rows of OUT/access.csv:
+#   0,case,kind,lag,window                      a new sensor and filter; kind as BufferKind::ALL
+#   1,case,width,height,launched,stamp,returns,dual,invalid,clusters    Apply on a buffer whose bytes all are
+#                                               launched; cluster i holds launched + i in each of its 7 values
+#   2,case,lag                                  SetLag between two launches
+#   3,case,time,width,height,launched,stamp,returns,dual,invalid,clusters,first byte,last byte    GetBuffer; the last
+#                                               byte belongs to element width * height; zeros before the first delivery
+cat > "$out/access.cpp" <<'CPP'
+#include <cstdio>
+#include <cstring>
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono_sensor/filters/ChFilterAccess.h"
+#include "chrono_sensor/sensors/ChCameraSensor.h"
+using namespace chrono;
+using namespace chrono::sensor;
+static int number = 0;
+// The metadata: nothing for images, the counts of a lidar buffer, the counts and clusters of a radar buffer.
+template <class B> void fill(SensorBufferT<B>&, unsigned) {}
+template <class B> void fill(LidarBufferT<B>& b, unsigned n) {
+    b.Dual_return = number % 2;
+    b.Beam_return_count = 3 + n % 4;
+}
+template <class B> void fill(RadarBufferT<B>& b, unsigned n) {
+    b.Beam_return_count = 2 + n % 5;
+    b.invalid_returns = n;
+    b.Num_clusters = n % 3;
+    b.centroids.clear(); b.avg_velocity.clear(); b.amplitudes.clear();
+    for (int i = 0; i < b.Num_clusters; i++) {
+        float v = float(n + i);
+        b.centroids.push_back({v, v, v});
+        b.avg_velocity.push_back({v, v, v});
+        b.amplitudes.push_back(v);
+    }
+}
+template <class B> void meta(const SensorBufferT<B>&) { std::printf(",0,0,0,0"); }
+template <class B> void meta(const LidarBufferT<B>& b) { std::printf(",%u,%d,0,0", b.Beam_return_count, (int)b.Dual_return); }
+template <class B> void meta(const RadarBufferT<B>& b) {
+    std::printf(",%d,0,%d,%d", b.Beam_return_count, b.invalid_returns, b.Num_clusters);
+}
+template <class Buffer, class User, class Pixel> void run(ChSystem& sys, std::shared_ptr<ChBody> body, int kind) {
+    const float lags[] = {0.f, 0.25f, 0.1f, 0.3f};
+    const float windows[] = {0.f, 0.f, 0.05f, 0.f};
+    for (int c = 0; c < 4; c++, number++) {
+        sys.SetChTime(0);
+        auto sensor = chrono_types::make_shared<ChCameraSensor>(body, 10.f, ChFrame<double>(), 4, 2, 1.f);
+        sensor->SetLag(lags[c]);
+        sensor->SetCollectionWindow(windows[c]);
+        auto in = chrono_types::make_shared<Buffer>();
+        in->Buffer = std::shared_ptr<Pixel[]>(new Pixel[32]);
+        std::shared_ptr<SensorBuffer> buffer = in;
+        ChFilterAccess<Buffer, User> filter;
+        filter.Initialize(sensor, buffer);
+        std::printf("0,%d,%d,%.9g,%.9g\n", number, kind, lags[c], windows[c]);
+        for (unsigned n = 1; n <= 9; n++) {
+            double t = 0.1 * n;
+            sys.SetChTime(t);
+            in->Width = 4;
+            in->Height = 2 + n % 2;
+            in->LaunchedCount = n;
+            in->TimeStamp = (float)t;
+            std::memset((void*)in->Buffer.get(), n, 32 * sizeof(Pixel));
+            fill(*in, n);
+            std::printf("1,%d,%u,%u,%u,%.9g", number, in->Width, in->Height, n, in->TimeStamp);
+            meta(*in);
+            std::printf("\n");
+            filter.Apply();
+            if (c == 3 && n == 4) {
+                sensor->SetLag(0.12f);
+                std::printf("2,%d,%.9g\n", number, 0.12f);
+            }
+            // At the launch, between two launches and at the exact end of the lag. The case 2 reads only once in a while,
+            // so its queue drops buffers.
+            for (double r : {t, t + 0.05, (double)(in->TimeStamp + sensor->GetLag())}) {
+                if (r >= t + 0.1 || (c == 2 && n % 4))
+                    continue;
+                sys.SetChTime(r);
+                auto user = filter.GetBuffer();
+                std::printf("3,%d,%.17g,%u,%u,%u,%.9g", number, r, user->Width, user->Height, user->LaunchedCount,
+                            user->TimeStamp);
+                meta(*user);
+                const auto* bytes = reinterpret_cast<const unsigned char*>(user->Buffer.get());
+                const size_t size = user->Width * user->Height * sizeof(Pixel);
+                std::printf(",%d,%d\n", size ? bytes[0] : 0, size ? bytes[size - 1] : 0);
+            }
+        }
+    }
+}
+int main() {
+    ChSystemNSC sys;
+    auto body = chrono_types::make_shared<ChBody>();
+    sys.AddBody(body);
+    run<SensorHostR8Buffer, UserR8BufferPtr, char>(sys, body, 0);
+    run<SensorHostRGBA8Buffer, UserRGBA8BufferPtr, PixelRGBA8>(sys, body, 1);
+    run<SensorHostRGBA16Buffer, UserRGBA16BufferPtr, PixelRGBA16>(sys, body, 2);
+    run<SensorHostRGBDHalf4Buffer, UserRGBDHalf4BufferPtr, PixelRGBDHalf4>(sys, body, 3);
+    run<SensorHostSemanticBuffer, UserSemanticBufferPtr, PixelSemantic>(sys, body, 5);
+    run<SensorHostDepthBuffer, UserDepthBufferPtr, PixelDepth>(sys, body, 6);
+    run<SensorHostNormalBuffer, UserNormalBufferPtr, PixelNormal>(sys, body, 8);
+    run<SensorHostDIBuffer, UserDIBufferPtr, PixelDI>(sys, body, 9);
+    run<SensorHostXYZIBuffer, UserXYZIBufferPtr, PixelXYZI>(sys, body, 10);
+    run<SensorHostRadarBuffer, UserRadarBufferPtr, RadarReturn>(sys, body, 11);
+    run<SensorHostRadarXYZBuffer, UserRadarXYZBufferPtr, RadarXYZReturn>(sys, body, 12);
+}
+CPP
+"$compiler" "${flags[@]}" "$out/access.cpp" "$out"/obj/*.o -L"$build/lib" -lChrono_core \
+    -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/access"
+"$out/access" > "$out/access.csv"

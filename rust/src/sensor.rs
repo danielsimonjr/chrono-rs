@@ -3,6 +3,7 @@
 //! Local Cartesian coordinates are in metres. Like ChGPSUtils, this spherical
 //! approximation is for local motion away from the poles.
 
+pub mod access;
 pub mod base;
 pub mod dynamic;
 mod formulas;
@@ -19,6 +20,7 @@ pub mod utils;
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;
 
+pub use access::{FrameMeta, LagQueue, RadarCluster, SensorFrame};
 pub use base::{BufferKind, Filter, FilterKind, Sensor};
 pub use dynamic::{DynamicSensor, DynamicsManager};
 pub use formulas::Formulas;

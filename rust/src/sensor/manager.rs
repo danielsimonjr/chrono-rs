@@ -9,7 +9,8 @@
 //! launch, with the start and end of their exposure, and the caller renders
 //! them on [SensorManager::scene].
 
-use super::base::{Sensor, UNASSIGNED_RNG_ID};
+use super::access::{LagQueue, SensorFrame};
+use super::base::{BufferKind, FilterKind, Sensor, UNASSIGNED_RNG_ID};
 use super::dynamic::{DynamicSensor, DynamicsManager, Reading};
 use super::fsi_render::{FsiSphRenderOptions, FsiSphRenderSource, MAX_FSI_SOURCES};
 use super::graph::{self, GraphError, SensorClass};
@@ -226,6 +227,9 @@ pub struct RenderedSensor {
     start: Option<f64>,
     // Boxed: a physical camera is large.
     settings: Option<Box<RaySettings>>,
+    // The queue of each access filter with its place in the filter list,
+    // made when a manager takes the sensor.
+    access: Vec<(usize, LagQueue<SensorFrame>)>,
 }
 
 impl RenderedSensor {
@@ -286,6 +290,60 @@ impl RenderedSensor {
         taken
     }
 
+    // The queues of the access filters; false for a lag that is too long.
+    fn open_access(&mut self) -> bool {
+        let list = self.base.filter_list().enumerate();
+        let access = list.filter(|(_, f)| matches!(f.kind(), FilterKind::Access(_)));
+        let queues: Option<Vec<_>> = access
+            .map(|(i, _)| Some((i, LagQueue::new(&self.base)?)))
+            .collect();
+        match queues {
+            Some(queues) => {
+                self.access = queues;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The lag queues of the access filters, by place in the filter list.
+    pub fn access_queues(&self) -> impl Iterator<Item = (usize, &LagQueue<SensorFrame>)> {
+        self.access.iter().map(|(i, q)| (*i, q))
+    }
+
+    /// `ChFilterAccess::Apply` of the filter at `filter` in the list: queue
+    /// what the caller rendered up to there. Returns false, with the queue
+    /// unchanged, for another filter or a frame of another kind.
+    fn deliver(&mut self, filter: usize, frame: SensorFrame, compiled_quirks: bool) -> bool {
+        let kind = self.base.filter_list().nth(filter).map(|f| f.kind());
+        let queue = self.access.iter_mut().find(|(i, _)| *i == filter);
+        match queue {
+            Some((_, q)) if kind == Some(FilterKind::Access(frame.kind())) => {
+                q.push(frame.for_access(compiled_quirks));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn most_recent_frame(
+        &mut self,
+        kind: BufferKind,
+        time: f64,
+    ) -> Result<Option<&SensorFrame>, String> {
+        self.base.access_filter(kind)?;
+        let last = self
+            .base
+            .filter_list()
+            .enumerate()
+            .filter(|(_, f)| f.kind() == FilterKind::Access(kind))
+            .last();
+        let place = last.map(|(i, _)| i);
+        let lag = self.base.lag();
+        let queue = self.access.iter_mut().find(|(i, _)| Some(*i) == place);
+        Ok(queue.and_then(|(_, q)| q.deliver(time, lag, |f| f.time_stamp)))
+    }
+
     /// `GetTranslationalVelocity` and `GetAngularVelocity` of ChRadarSensor:
     /// the velocity of the centre of mass of the parent body (m/s) and its
     /// angular velocity (rad/s), both in world axes. None when `bodies` has
@@ -304,6 +362,7 @@ impl RenderedSensor {
             engine: 0,
             start: None,
             settings: None,
+            access: Vec::new(),
         })
     }
     pub fn class(&self) -> SensorClass {
@@ -379,7 +438,7 @@ enum Slot {
 pub enum AddError {
     /// [MAX_SENSORS] sensors are held.
     Full,
-    /// The lag queue of a dynamic sensor exceeds its limit.
+    /// The lag queue of a sensor exceeds its limit.
     LagQueue,
     /// The filter graph is invalid.
     Graph(GraphError),
@@ -500,6 +559,9 @@ impl SensorManager {
                 if let Err(e) = graph::initialize(&s.base, s.class) {
                     return self.refuse(s.base, e);
                 }
+                if !s.open_access() {
+                    return Err(AddError::LagQueue);
+                }
                 s.base.lock_filter_list();
                 let index = self.rendered.len();
                 let rate = s.base.update_rate();
@@ -588,6 +650,32 @@ impl SensorManager {
             Slot::Dynamic(i) => self.dynamics.most_recent_buffer(i, time),
             _ => None,
         }
+    }
+
+    /// `ChFilterAccess::Apply` for the rendered sensor at `index` of the
+    /// list: queue the buffer that the caller made from a [Launch] with the
+    /// filters before the one at `filter`. Returns false, with nothing
+    /// queued, unless `filter` is an access filter of the kind of the frame.
+    /// With [Self::set_compiled_quirks] the metadata is lost as in the C++.
+    pub fn deliver(&mut self, index: usize, filter: usize, frame: SensorFrame) -> bool {
+        let quirks = self.compiled_quirks;
+        self.rendered_sensor_mut(index)
+            .is_some_and(|s| s.deliver(filter, frame, quirks))
+    }
+
+    /// `GetMostRecentBuffer` of a ray-traced sensor at time `time`: the
+    /// newest buffer of its last access filter of `kind` whose lag has
+    /// passed, or None before the first. The error is the message that the
+    /// C++ throws without such a filter.
+    pub fn most_recent_frame(
+        &mut self,
+        index: usize,
+        kind: BufferKind,
+        time: f64,
+    ) -> Result<Option<&SensorFrame>, String> {
+        self.rendered_sensor_mut(index)
+            .ok_or_else(|| format!("no ray-traced sensor {index}"))?
+            .most_recent_frame(kind, time)
     }
 
     /// `GetNumEngines`.

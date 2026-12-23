@@ -639,6 +639,7 @@ scalar-cohesion.csv	nsc-cohesion		contacts.csv
 scalar-compliance.csv	nsc-compliance	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 scalar-mixed.csv	nsc-mixed	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 gps-utils.csv	gps-utils		gps-utils.csv
+sensor-access.csv	sensor-graph		access.csv
 sensor-dynamics.csv	sensor-dynamics		cpp.csv
 sensor-graph.csv	sensor-graph		cpp.csv
 fsi-sph-render.csv	fsi-sph-render		cpp.csv

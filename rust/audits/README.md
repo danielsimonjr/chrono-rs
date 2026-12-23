@@ -1042,7 +1042,7 @@ item or a test that never names the item.
 | [pointcloud.cuh](pointcloud.cuh.tsv) | 2 | 0 | 0 | 2 | 0 |
 | [radarprocess.cuh](radarprocess.cuh.tsv) | 3 | 0 | 0 | 3 | 0 |
 | [ChFilter.h](ChFilter.h.tsv) | 12 | 2 | 2 | 2 | 1 |
-| [ChFilterAccess.h](ChFilterAccess.h.tsv) | 40 | 26 | 28 | 27 | 1 |
+| [ChFilterAccess.h](ChFilterAccess.h.tsv) | 40 | 1 | 1 | 1 | 1 |
 | [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 3 | 5 | 3 | 0 |
 | [ChFilterCameraNoise.h](ChFilterCameraNoise.h.tsv) | 30 | 12 | 18 | 18 | 0 |
 | [ChFilterGPSUpdate.h](ChFilterGPSUpdate.h.tsv) | 7 | 3 | 3 | 3 | 0 |
@@ -1127,8 +1127,8 @@ item or a test that never names the item.
 | [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 5 | 5 | 5 | 0 |
 | [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 5 | 5 | 5 | 0 |
 | [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 5 | 5 | 5 | 1 |
-| [ChSensor.h](ChSensor.h.tsv) | 56 | 3 | 2 | 2 | 0 |
-| [ChSensorBuffer.h](ChSensorBuffer.h.tsv) | 32 | 7 | 7 | 13 | 4 |
+| [ChSensor.h](ChSensor.h.tsv) | 56 | 2 | 2 | 2 | 0 |
+| [ChSensorBuffer.h](ChSensorBuffer.h.tsv) | 32 | 2 | 2 | 2 | 4 |
 | [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 1 | 1 | 1 | 0 |
 | [ChVulkanCameraSensor.h](ChVulkanCameraSensor.h.tsv) | 7 | 0 | 0 | 0 | 0 |
 | [ChVulkanSensor.h](ChVulkanSensor.h.tsv) | 10 | 2 | 2 | 2 | 0 |
@@ -1445,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27860 | 10470 | 12159 | 11629 | 2378 |
+| **All reviewed declarations** | 27860 | 10439 | 12127 | 11592 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

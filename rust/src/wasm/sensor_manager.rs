@@ -28,8 +28,8 @@ use crate::{
             CameraSensor, LensModel, LensSettings, PhysCameraSensor, RaySettings, Rendering,
             Setting, SurfaceSensor,
         },
-        DynamicSensor, FsiSphRenderOptions, ManagedSensor, RenderedSensor, RngUsage, SensorManager,
-        SpriteShape,
+        DynamicSensor, FrameMeta, FsiSphRenderOptions, ManagedSensor, RadarCluster, RenderedSensor,
+        RngUsage, SensorFrame, SensorManager, SpriteShape,
     },
     surface::TriangleMesh,
 };
@@ -47,6 +47,29 @@ pub const FILTER_BUDGET: usize = 32 << 20;
 /// keeps normals and a bounding volume tree beside them). Keeps the sources
 /// below about 32 MiB, so that repeated attachments stay bounded.
 pub const FSI_BUDGET: usize = 1 << 20;
+
+/// The bytes of the buffers that the access filters of all ray-traced
+/// sensors may hold, with those that the user reads. A full image copy on
+/// its way in and out comes on top.
+pub const FRAME_BUDGET: usize = 48 << 20;
+
+fn frame_cost(f: &SensorFrame) -> usize {
+    f.bytes().len() + 64 + f.meta.clusters.len() * size_of::<RadarCluster>()
+}
+
+fn frames_held() -> usize {
+    MANAGERS.with_borrow(|list| {
+        let sensors = list
+            .iter()
+            .flatten()
+            .flat_map(|m| (0..m.num_sensors()).filter_map(|i| m.rendered_sensor(i)));
+        sensors
+            .flat_map(|s| s.access_queues())
+            .flat_map(|(_, q)| q.buffers())
+            .map(frame_cost)
+            .sum()
+    })
+}
 
 fn fsi_units(markers: usize, shapes: &[SpriteShape]) -> usize {
     shapes.iter().fold(markers, |n, s| {
@@ -583,7 +606,7 @@ pub extern "C" fn sensor_settings(h: i32, index: usize) -> i32 {
 /// its values in DATA: 0 `SetLensModelType`, 1 `SetRadialLensParameters` (3),
 /// 2 `SetGamma`, 3 `SetSampleFactor`, 4 `SetUseFog`, 5 `SetMaxDepth`, 6
 /// `SetCtrlParameters` (5), 7 `SetModelParameters` (27 and the noise seed), 8
-/// `SetHFOV`.
+/// `SetHFOV`; and 9 `SetLag`, for any rendered sensor.
 /// Returns whether it was taken; a refused value, or a class without the
 /// setter, leaves the sensor unchanged.
 #[no_mangle]
@@ -624,6 +647,12 @@ pub extern "C" fn sensor_change(h: i32, index: usize, what: u32) -> bool {
             _ => return None,
         })
     });
+    if what == 9 {
+        let lag = DATA.with_borrow(|d| d.first().copied().filter(|_| d.len() == 1));
+        return lag
+            .and_then(|v| with_rendered(h, index, |r| r.base_mut().set_lag(v as f32)))
+            .unwrap_or(false);
+    }
     setting.is_some_and(|s| with_rendered(h, index, |r| r.set(s)).unwrap_or(false))
 }
 
@@ -1019,6 +1048,134 @@ pub extern "C" fn manager_buffer(h: i32, index: usize, time: f64) -> i32 {
         d.extend(r.values.unwrap_or([0.; 4]));
     });
     7
+}
+
+// The metadata of [manager_deliver] from DATA.
+fn decode_meta(d: &[f64]) -> Option<FrameMeta> {
+    let (head, rest) = d.split_first_chunk::<3>()?;
+    let (clusters, tail) = rest.as_chunks::<7>();
+    let valid = tail.is_empty() && rest.iter().all(|v| v.is_finite());
+    valid.then_some(())?;
+    Some(FrameMeta {
+        returns: whole(head[0])?,
+        dual: flag(head[1])?,
+        invalid: whole(head[2])?,
+        clusters: clusters
+            .iter()
+            .map(|c| {
+                let v = c.map(|v| v as f32);
+                RadarCluster {
+                    centroid: [v[0], v[1], v[2]],
+                    velocity: [v[3], v[4], v[5]],
+                    amplitude: v[6],
+                }
+            })
+            .collect(),
+    })
+}
+
+/// `ChFilterAccess::Apply` of filter `filter` in the list of the rendered
+/// sensor `index`: queue the buffer that the caller made from a launch. The
+/// elements are the bytes of INPUT, taken from there, in the layout of the
+/// C++ pixel structs; DATA holds the return count, the dual flag, the
+/// invalid returns and seven values for each radar cluster (centroid,
+/// velocity, amplitude). Returns false, with nothing queued, for a filter
+/// that is no access filter, a wrong size or past [FRAME_BUDGET].
+#[no_mangle]
+pub extern "C" fn manager_deliver(
+    h: i32,
+    index: usize,
+    filter: usize,
+    width: u32,
+    height: u32,
+    launched: u32,
+    time_stamp: f32,
+) -> bool {
+    let bytes = INPUT.with_borrow_mut(std::mem::take);
+    let frame = || {
+        let kind = with_manager(h, |m| {
+            let s = m.rendered_sensor(index)?;
+            match s.base().filter_list().nth(filter)?.kind() {
+                FilterKind::Access(kind) => Some(kind),
+                _ => None,
+            }
+        })
+        .flatten()?;
+        let meta = DATA.with_borrow(|d| decode_meta(d))?;
+        SensorFrame::new(kind, [width, height], bytes, launched, time_stamp, meta)
+    };
+    let Some(frame) = frame() else { return false };
+    let dropped = with_manager(h, |m| {
+        let queue = m
+            .rendered_sensor(index)?
+            .access_queues()
+            .find(|(i, _)| *i == filter)?
+            .1;
+        queue.next_dropped().map(frame_cost)
+    })
+    .flatten()
+    .unwrap_or(0);
+    if frames_held() - dropped + frame_cost(&frame) > FRAME_BUDGET {
+        return false;
+    }
+    with_manager(h, |m| m.deliver(index, filter, frame)).unwrap_or(false)
+}
+
+/// `GetMostRecentBuffer` of the rendered sensor `index` for a buffer kind
+/// (the order of [BufferKind::ALL]) at `time`. INPUT receives the elements
+/// and DATA the width, height, launch count, time stamp and the metadata of
+/// [manager_deliver]. Returns the count of DATA, 0 before the first delivery
+/// or -1 with the message of the C++ in INPUT.
+#[no_mangle]
+pub extern "C" fn manager_frame(h: i32, index: usize, kind: u32, time: f64) -> i32 {
+    let Some(&kind) = BufferKind::ALL
+        .get(kind as usize)
+        .filter(|_| time.is_finite())
+    else {
+        INPUT.with_borrow_mut(Vec::clear);
+        return -1;
+    };
+    let result = with_manager(h, |m| {
+        let frame = m.most_recent_frame(index, kind, time)?;
+        Ok::<_, String>(frame.map(|f| {
+            let [w, h] = f.size();
+            let m = &f.meta;
+            let mut v = vec![
+                f64::from(w),
+                f64::from(h),
+                f64::from(f.launched),
+                f64::from(f.time_stamp),
+                f64::from(m.returns),
+                f64::from(u8::from(m.dual)),
+                f64::from(m.invalid),
+            ];
+            for c in &m.clusters {
+                v.extend(c.centroid.iter().chain(&c.velocity).map(|&x| f64::from(x)));
+                v.push(f64::from(c.amplitude));
+            }
+            INPUT.with_borrow_mut(|b| {
+                b.clear();
+                b.extend_from_slice(f.bytes());
+            });
+            v
+        }))
+    });
+    match result {
+        Some(Ok(Some(v))) => {
+            let n = v.len() as i32;
+            DATA.with_borrow_mut(|d| *d = v);
+            n
+        }
+        Some(Ok(None)) => 0,
+        Some(Err(e)) => {
+            INPUT.with_borrow_mut(|b| *b = e.into_bytes());
+            -1
+        }
+        None => {
+            INPUT.with_borrow_mut(Vec::clear);
+            -1
+        }
+    }
 }
 
 // Sprite templates and markers from DATA, as documented at [manager_attach_fsi].
