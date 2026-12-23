@@ -4137,6 +4137,16 @@ correction to 0.6 m/s, or pass `null` to remove the limit. The Rust
 equivalent is `steering::set_rack_speed_limit(&mut world, actuator, Some(0.6))`.
 The limit survives checkpoints. Without a limit the old format is retained.
 
+The rack loads the command of the step at once, the order of a caller that runs
+ChSystem::Update between Synchronize and DoStepDynamics. A system stepped by
+DoStepDynamics alone corrects toward the input of the last step instead, because
+ChLinkLockLinActuator computes its residual in Update and ChRackPinion's
+ChFunctionConst has no rate: `world.setStaleResidual(actuator, true)`
+(`Drive::set_stale_residual`) selects that, until a step with NSC contacts
+updates afresh ([steering-rack-stale](tests/steering-rack-stale.csv), the seven
+racks of `steering_replay.rs` without the Update, where the residual of the new
+input is 5.5e-4 m off at step 10 of the generic rack).
+
 ### Pitman arm steering
 
 Use `world.addPitmanArm(chassis, json, location, rotation)` with a Chrono `PitmanArm` file. The mount is chassis-local and defaults to the identity frame. The arm pivots on the chassis, a universal joint connects the arm to the steering link and a revolute-spherical joint constrains the opposite end to the circle traced by the massless idler. Both rigid parts require diagonal inertias in their own frames.

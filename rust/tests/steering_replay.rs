@@ -116,10 +116,17 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
             });
             (vec![column.link, column.arm], usize::MAX)
         }
-        "rack" => {
+        "rack" | "rack-stale" => {
             let rack = RackSpec::from_json(text)?.install(&mut world, chassis, frame)?;
             // Chrono clamps the correction of a constraint error at 0.6 m/s.
             assert!(set_rack_speed_limit(&mut world, rack.actuator, Some(0.6)));
+            if family == "rack-stale" {
+                // Without ChSystem::Update before the step the actuator loads the residual of the last Update.
+                let Some(Joint::Drive(drive)) = world.joints.get_mut(rack.actuator) else {
+                    panic!("the actuator is a drive")
+                };
+                assert!(!drive.stale_residual() && drive.set_stale_residual(true));
+            }
             (vec![rack.link], rack.actuator)
         }
         "pitman" => {
@@ -404,6 +411,14 @@ fn replay(family: &str, csv: &str, files: &[&str]) {
 #[test]
 fn rack_pinion_matches_chrono_vehicle() {
     replay("rack", include_str!("steering-rack.csv"), &RACK);
+}
+
+/// steering-assembly.sh without ChSystem::Update between Synchronize and DoStepDynamics (family rack-stale): the
+/// ChLinkLockLinActuator of ChRackPinion corrects toward the input of the last step, with `Drive::set_stale_residual`.
+/// With the residual of the new input the rack of the generic file is 5.5e-4 m off at step 10.
+#[test]
+fn rack_pinion_without_update_matches_chrono_vehicle() {
+    replay("rack-stale", include_str!("steering-rack-stale.csv"), &RACK);
 }
 
 #[test]

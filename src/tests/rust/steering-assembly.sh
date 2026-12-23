@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: bash steering-assembly.sh BUILD OUT [FAMILY]   (FAMILY: rack pitman rotary shafts; default all)
+# Usage: bash steering-assembly.sh BUILD OUT [FAMILY]   (FAMILY: rack pitman rotary shafts rack-stale shafts-stale;
+# default all)
 # Real chrono_vehicle steering subsystems (ChRackPinion, ChPitmanArm, ChRotaryArm read with ReadSteeringJSON, and
 # HMMWV_PitmanArmShafts, a ChPitmanArmShafts with a rigid and with a compliant column), mounted on a fixed, tilted
 # chassis at a rotated steering frame. Output: OUT/steering-FAMILY.csv. Every row starts with the case index (the position
@@ -14,7 +15,11 @@
 # Phases of 40 steps of 1 ms. The steering input is a ramp from 0 to 0.5, a hold at 0.5, a ramp to -1 (full lock) and a ramp back
 # to 0. A force of (0.2, 1, 0.4) times the load acts at the link body point (0.05, 0.1, 0.02) in the link frame (chassis
 # axes); the loads are 0, 400, -250 and 600 N. The step input is applied at the start of each step: the force and the
-# setpoint are both those of the step.
+# setpoint are both those of the step. ChSystem::Update runs between Synchronize and DoStepDynamics, so the actuators
+# load the residual of the new command; the families rack-stale and shafts-stale (output steering-rack-stale.csv and
+# steering-shafts-stale.csv) skip that Update, as a vehicle stepped by DoStepDynamics alone does, and their actuators
+# load the residual of the last Update (ChLinkLockLinActuator with the ChFunctionConst of ChRackPinion, and the
+# ChShaftsMotorPosition of ChPitmanArmShafts).
 set -euo pipefail
 families=${3:-all}
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -31,6 +36,8 @@ FILES[pitman]="generic/steering/PitmanArm.json hmmwv/steering/HMMWV_PitmanArm.js
 FILES[rotary]="MAN/steering/MAN_10t_RotaryArm2.json MAN/steering/MAN_5t_RotaryArm.json citybus/steering/CityBus_RotaryArm.json duro/steering/duro_steering.json gclass/steering/G500_RotaryArm.json mtv/steering/FMTV_RotaryArm.json uaz/steering/UAZ469_RotaryArm.json uaz/steering/UAZBUS_RotaryArm.json"
 # "model:NAME" is a concrete class of chrono_models (the shaft steering has no JSON template in Chrono).
 FILES[shafts]="model:hmmwv-rigid model:hmmwv-compliant"
+FILES[rack-stale]=${FILES[rack]}
+FILES[shafts-stale]=${FILES[shafts]}
 [[ $families == all ]] && families="${!FILES[*]}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/steering-assembly.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
@@ -93,15 +100,17 @@ int main(int argc, char** argv) {
     const ChVector3d mount(0.9, 0.1, -0.05);
     const ChQuaternion<> mount_rot = QuatFromAngleZ(0.2);
     const double loads[4] = {0, 400, -250, 600};
-    for (int c = 2; c < argc; ++c) {
-        std::cerr << "case " << c - 2 << " " << argv[c] << std::endl;
+    // argv[1] is "update" or "stale" (see the families above), argv[2] the chassis, then one file per case.
+    const bool update = std::string(argv[1]) != "stale";
+    for (int c = 3; c < argc; ++c) {
+        std::cerr << "case " << c - 3 << " " << argv[c] << std::endl;
         // Systems are leaked on purpose: destroying an assembly can crash inside the library.
         auto& sys = *new ChSystemNSC;
         sys.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
         sys.SetSolver(std::make_shared<ChSolverSparseQR>());
         sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
         auto& bench = *new Bench(&sys);
-        auto chassis = ReadChassisJSON(argv[1]);
+        auto chassis = ReadChassisJSON(argv[2]);
         chassis->Initialize(&bench, pose, 0.0);
         chassis->SetFixed(true);
         std::string spec = argv[c];
@@ -113,7 +122,7 @@ int main(int argc, char** argv) {
         new std::shared_ptr<ChChassis>(chassis);
         steering->Initialize(chassis, mount, mount_rot);
         sys.Update();
-        const int id = c - 2;
+        const int id = c - 3;
         auto shafts = std::dynamic_pointer_cast<ChPitmanArmShafts>(steering);
 
         std::vector<std::shared_ptr<ChBody>> bodies;
@@ -184,7 +193,8 @@ int main(int argc, char** argv) {
                 inputs.m_steering = input;
                 steering->Synchronize(sys.GetChTime(), inputs);
                 push->SetForce(pose.rot.Rotate(ChVector3d(0.2 * load, load, 0.4 * load)), false);
-                sys.Update(UpdateFlags::UPDATE_ALL_NO_VISUAL);
+                if (update)
+                    sys.Update(UpdateFlags::UPDATE_ALL_NO_VISUAL);
                 sys.DoStepDynamics(1e-3);
                 ++step;
                 if (k == 1 || k == 10 || k == 40) sample(step, input, load);
@@ -203,5 +213,8 @@ for family in $families; do
     for f in ${FILES[$family]}; do
         if [[ $f == model:* ]]; then files+=("$f"); else files+=("$data/$f"); fi
     done
-    "$tmp/reference" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$out/steering-$family.csv" || echo "family $family stopped" >&2
+    flag=update
+    [[ $family == *-stale ]] && flag=stale
+    "$tmp/reference" "$flag" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$out/steering-$family.csv" \
+        || echo "family $family stopped" >&2
 done

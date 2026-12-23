@@ -44,6 +44,9 @@ enum Kind {
         speed_limit: Option<f64>,
         travel: f64,
         input: f64,
+        /// Input at the end of the last step, which the residual of the last Update of ChLinkLockLinActuator holds;
+        /// None before the first step.
+        updated: Option<f64>,
     },
     AngularSteering {
         neutral: Quat,
@@ -255,19 +258,24 @@ impl Drive {
     /// The first step always uses the new setpoint, as the C++ updates before
     /// it. On by default, as compiled; turn it off for a caller that runs
     /// ChSystem::Update after commanding the motor, which corrects toward the
-    /// new setpoint. Only for [Self::angular_steering] and for
-    /// [Self::linear_position] with a [MotorFunction::Setpoint]; returns false,
-    /// with the drive unchanged, for the others.
+    /// new setpoint. The rack of [Self::steering] (ChLinkLockLinActuator with
+    /// the ChFunctionConst of ChRackPinion) has no rate and then corrects toward
+    /// the input of its last step; it starts with the switch off, the order of
+    /// the vehicle assemblies of the port. Only for [Self::steering], [Self::angular_steering]
+    /// and [Self::linear_position] with a [MotorFunction::Setpoint]; returns
+    /// false, with the drive unchanged, for the others.
     pub fn set_stale_residual(&mut self, enabled: bool) -> bool {
         let allowed = matches!(
             self.kind,
-            Kind::AngularSteering {
-                setpoint: Some(_),
-                ..
-            } | Kind::PositionLinear {
-                law: MotorFunction::Setpoint(_),
-                ..
-            }
+            Kind::Steering { .. }
+                | Kind::AngularSteering {
+                    setpoint: Some(_),
+                    ..
+                }
+                | Kind::PositionLinear {
+                    law: MotorFunction::Setpoint(_),
+                    ..
+                }
         );
         if allowed {
             self.stale = enabled;
@@ -329,6 +337,7 @@ impl Drive {
                 law: MotorFunction::Setpoint(setpoint),
                 ..
             } => setpoint.advance(dt),
+            Kind::Steering { input, updated, .. } => *updated = Some(*input),
             _ => {}
         }
     }
@@ -347,6 +356,7 @@ impl Drive {
             neutral,
             travel,
             input: 0.,
+            updated: None,
         };
         Some(drive)
     }
@@ -700,9 +710,18 @@ impl Drive {
                 return Err(());
             }
             speed
-        } else if matches!(self.kind, Kind::Steering { .. }) {
+        } else if let Kind::Steering {
+            travel, updated, ..
+        } = self.kind
+        {
+            // ChLinkLockLinActuator with the ChFunctionConst of ChRackPinion: the rate is zero, and the residual holds
+            // the constant of the last Update unless the step updates afresh.
             let state = self.steering_state(previous).ok_or(())?;
-            let speed = (state.target - state.displacement) / dt;
+            let target = match updated {
+                Some(input) if self.stale && !fresh => travel * input,
+                _ => state.target,
+            };
+            let speed = (target - state.displacement) / dt;
             if !speed.is_finite() {
                 return Err(());
             }

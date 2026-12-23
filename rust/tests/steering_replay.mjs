@@ -25,9 +25,11 @@ const families = {
         "uaz/steering/UAZ469_RotaryArm.json", "uaz/steering/UAZBUS_RotaryArm.json"],
     shafts: ["rigid", "compliant"],
 };
+// The same racks without ChSystem::Update before each step: the actuator loads the residual of the last Update.
+families["rack-stale"] = families.rack;
 const tables = { rack: "steering-rack.csv", pitman: "steering-pitman.csv", rotary: "steering-rotary.csv",
-    shafts: "steering-shafts.csv" };
-const adders = { rack: "addSteering", pitman: "addPitmanArm", rotary: "addRotaryArm" };
+    shafts: "steering-shafts.csv", "rack-stale": "steering-rack-stale.csv" };
+const adders = { rack: "addSteering", pitman: "addPitmanArm", rotary: "addRotaryArm", "rack-stale": "addSteering" };
 
 const qmul = (a, b) => [
     a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
@@ -77,10 +79,11 @@ async function stand(family, file) {
         ? system.addPitmanColumn(chassis, json, { stiffness: file === "rigid" ? null : 360 / Math.PI }, MOUNT, mountRotation)
         : world[adders[family]](chassis, json, MOUNT, mountRotation);
     // Chrono clamps the correction of a constraint error at 0.6 m/s.
-    if (family === "rack") world.setRackSpeedLimit(steering.actuator, 0.6);
+    if (family.startsWith("rack")) world.setRackSpeedLimit(steering.actuator, 0.6);
+    if (family === "rack-stale") world.setStaleResidual(steering.actuator, true);
     // steering-assembly.sh runs ChSystem::Update between Synchronize and DoStepDynamics: the angle motors load the
     // residual of the new setpoint, so switch off the residual of the last Update, which is the default.
-    if (family !== "rack" && !column) world.setStaleResidual(steering.actuator, false);
+    if (!family.startsWith("rack") && !column) world.setStaleResidual(steering.actuator, false);
     const ids = steering.arm === undefined ? [steering.link] : [steering.link, steering.arm];
     // The frame of each Rust body differs from the Chrono frame by a constant rotation (principal axes of the inertia).
     const chrono = qmul(orientation, mountRotation);

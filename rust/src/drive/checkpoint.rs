@@ -73,14 +73,27 @@ impl Drive {
                 travel,
                 input,
                 speed_limit,
+                updated,
             } => {
-                // Unbounded racks retain the original archive tag and size.
-                w.u8(if speed_limit.is_some() { 8 } else { 6 })?;
+                // Unbounded racks retain the original archive tag and size; a rack without the residual of the last
+                // Update keeps tags 6 and 8. Tag 17 adds the input of the last step and is stale.
+                w.u8(match (self.stale, speed_limit) {
+                    (true, _) => 17,
+                    (false, Some(_)) => 8,
+                    (false, None) => 6,
+                })?;
                 w.vec3(neutral)?;
                 w.f64(travel)?;
                 w.f64(input)?;
+                if self.stale {
+                    w.bool(speed_limit.is_some())?;
+                }
                 if let Some(limit) = speed_limit {
                     w.f64(limit)?;
+                }
+                if self.stale {
+                    w.bool(updated.is_some())?;
+                    w.f64(updated.unwrap_or(0.))?;
                 }
                 Some(())
             }
@@ -219,14 +232,16 @@ impl Drive {
                     can_lock: r.bool()?,
                 }
             }
-            tag @ (6 | 8) if speed == 0. && limit.is_none() => {
+            tag @ (6 | 8 | 17) if speed == 0. && limit.is_none() => {
                 let neutral = r.vec3()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
                 if travel == 0. || !(-1.0..=1.).contains(&input) {
                     return None;
                 }
-                let speed_limit = if tag == 8 {
+                stale = tag == 17;
+                let limited = if stale { r.bool()? } else { tag == 8 };
+                let speed_limit = if limited {
                     let rate = r.f64()?;
                     if rate <= 0. {
                         return None;
@@ -235,11 +250,23 @@ impl Drive {
                 } else {
                     None
                 };
+                let updated = if stale && r.bool()? {
+                    Some(r.f64()?)
+                } else if stale {
+                    (r.f64()? == 0.).then_some(())?;
+                    None
+                } else {
+                    None
+                };
+                if updated.is_some_and(|u| !(-1.0..=1.).contains(&u)) {
+                    return None;
+                }
                 Kind::Steering {
                     speed_limit,
                     neutral,
                     travel,
                     input,
+                    updated,
                 }
             }
             tag @ (7 | 11 | 12 | 13 | 15 | 16) if speed == 0. && limit.is_none() => {
@@ -499,6 +526,7 @@ mod tests {
             Body::new(1., Vec3::X).unwrap(),
         ];
         let mut drive = Drive::steering(0, 1, Vec3::Y, -0.25, &bodies).unwrap();
+        assert!(!drive.stale_residual() && drive.set_stale_residual(true));
         assert!(drive.set_steering(-1.));
         bodies[1].position += 0.125 * Vec3::Y;
         let copy = restore(drive, &bodies).unwrap();
@@ -520,11 +548,30 @@ mod tests {
             }
             assert_eq!(restore(invalid, &bodies), None);
         }
+        // The residual of the last Update (tag 17) keeps the input of the last step; without it the rack keeps the
+        // original tags and layout.
+        let mut stepped = drive;
+        stepped.advance_target(1e-3);
+        assert!(stepped.set_steering(0.5));
+        assert_eq!(restore(stepped, &bodies), Some(stepped));
+        let mut fresh = stepped;
+        assert!(fresh.set_stale_residual(false));
+        let restored = restore(fresh, &bodies).unwrap();
+        assert!(!restored.stale_residual());
+        let mut bad = stepped;
+        if let Kind::Steering {
+            ref mut updated, ..
+        } = bad.kind
+        {
+            *updated = Some(1.5);
+        }
+        assert_eq!(restore(bad, &bodies), None);
         let kind = |travel, input| Kind::Steering {
             speed_limit: None,
             neutral: Vec3::X,
             travel,
             input,
+            updated: None,
         };
         for invalid in [
             Drive { speed: 1., ..drive },
