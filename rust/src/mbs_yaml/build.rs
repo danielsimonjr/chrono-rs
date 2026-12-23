@@ -778,6 +778,7 @@ impl Builder<'_> {
             point_local: l.local_point,
             reaction: None,
             modulation,
+            compiled_frame: None,
         };
         match self.system.add_load(load) {
             Some(id) => Ok(id),

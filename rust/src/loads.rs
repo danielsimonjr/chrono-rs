@@ -1,5 +1,5 @@
 //! Persistent rigid-body loads and compliant mounts based on ChLoadsBody.
-use crate::math::{Frame, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Modulation {
@@ -33,6 +33,13 @@ pub struct BodyLoad {
     /// Optional opposite torque on a second body. Only for torques.
     pub reaction: Option<usize>,
     pub modulation: Modulation,
+    /// ChLoadBodyBodyTorque as compiled (the `compiled_quirks` of [BodyLoad::body_body_torque]): the rotation `R_B0` of the
+    /// loaded body (C++ body B) when the load was made. ChLoadBodyBody keeps the frame of B at construction
+    /// (ChLoadsBody.cpp:304, :333) and ChLoadBodyBodyTorque takes a world torque into the current axes of B (:385), so the
+    /// torque turns with `R_B(t) R_B0^T`: a local torque `v` acts as `R_B R_B0^T v` and a world torque as
+    /// `R_B R_B0^T R_B^T v`. None, the default, applies a local torque in the axes of B and a world torque as given. Only
+    /// for a torque pair.
+    pub compiled_frame: Option<Quat>,
 }
 
 pub type Matrix6 = [[f64; 6]; 6];

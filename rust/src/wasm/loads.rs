@@ -45,8 +45,9 @@ fn matrix(data: &Buffer, start: usize) -> Matrix6 {
     std::array::from_fn(|i| std::array::from_fn(|j| data[start + 6 * i + j]))
 }
 
-fn decode_load(data: &Buffer) -> Option<BodyLoad> {
-    if !data[..16].iter().all(|v| v.is_finite()) {
+/// The load of the buffer and its `compiled_quirks` flag (value 16: 0 or 1, only for a torque pair).
+fn decode_load(data: &Buffer) -> Option<(BodyLoad, bool)> {
+    if !data[..17].iter().all(|v| v.is_finite()) {
         return None;
     }
     let modulation = match index(data[11])? {
@@ -69,7 +70,7 @@ fn decode_load(data: &Buffer) -> Option<BodyLoad> {
         },
         _ => return None,
     };
-    Some(BodyLoad {
+    let load = BodyLoad {
         body: index(data[0])?,
         vector: vector(data, 1),
         local: flag(data[4])?,
@@ -81,14 +82,34 @@ fn decode_load(data: &Buffer) -> Option<BodyLoad> {
             Some(index(data[10])?)
         },
         modulation,
-    })
+        compiled_frame: None,
+    };
+    Some((load, flag(data[16])?))
 }
 
 #[no_mangle]
 pub extern "C" fn load_add() -> i32 {
     BUFFER
         .with_borrow(decode_load)
-        .and_then(|load| WORLD.with_borrow_mut(|system| system.add_load(load)))
+        .and_then(|(load, compiled_quirks)| {
+            WORLD.with_borrow_mut(|system| {
+                let load = if compiled_quirks {
+                    // ChLoadBodyBodyTorque as compiled keeps the rotation of the loaded body (C++ body B) at this call.
+                    BodyLoad::body_body_torque(
+                        load.reaction?,
+                        load.body,
+                        load.vector,
+                        load.local,
+                        load.modulation,
+                        true,
+                        system.bodies(),
+                    )?
+                } else {
+                    load
+                };
+                system.add_load(load)
+            })
+        })
         .and_then(|id| i32::try_from(id).ok())
         .unwrap_or(-1)
 }

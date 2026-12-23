@@ -77,9 +77,17 @@ impl BodyLoad {
         w.usize(self.body)?;
         w.vec3(self.vector)?;
         w.bool(self.local)?;
-        w.bool(self.point.is_some())?;
-        if let Some(point) = self.point {
-            w.vec3(point)?;
+        // 0 no point, 1 a point, 2 the compiled frame of a torque pair (records with 2 are not read by older readers).
+        match (self.point, self.compiled_frame) {
+            (Some(point), _) => {
+                w.u8(1)?;
+                w.vec3(point)?;
+            }
+            (None, Some(frame)) => {
+                w.u8(2)?;
+                w.quat(frame)?;
+            }
+            (None, None) => w.u8(0)?,
         }
         w.bool(self.point_local)?;
         w.bool(self.reaction.is_some())?;
@@ -90,14 +98,22 @@ impl BodyLoad {
     }
 
     pub(crate) fn read(r: &mut Reader<'_>, bodies: &[Body]) -> Option<Self> {
+        let (body, vector, local) = (r.usize()?, r.vec3()?, r.bool()?);
+        let (point, compiled_frame) = match r.u8()? {
+            0 => (None, None),
+            1 => (Some(r.vec3()?), None),
+            2 => (None, Some(r.quat()?)),
+            _ => return None,
+        };
         let load = Self {
-            body: r.usize()?,
-            vector: r.vec3()?,
-            local: r.bool()?,
-            point: if r.bool()? { Some(r.vec3()?) } else { None },
+            body,
+            vector,
+            local,
+            point,
             point_local: r.bool()?,
             reaction: if r.bool()? { Some(r.usize()?) } else { None },
             modulation: Modulation::read(r)?,
+            compiled_frame,
         };
         load.valid(bodies).then_some(load)
     }
@@ -228,6 +244,7 @@ mod tests {
             point_local: false,
             reaction: Some(1),
             modulation: Modulation::Constant(1.0),
+            compiled_frame: None,
         };
         let mut writer = Writer::new(*b"TEST");
         load.write(&mut writer).unwrap();
