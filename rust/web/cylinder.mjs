@@ -7,6 +7,8 @@ import { createSystem } from "./chrono.mjs";
 const source = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const gravity = 9.81, radius = 0.12, height = 0.123, mass = 1.5, initial = 1.5;
 const world = await createSystem(source, [0, 0, -gravity]);
+// The closed form is that of the linear penalty law, not the default ChSystemNSC contact.
+world.setSpringDamper();
 world.setFriction(0.3, 0.1);
 world.addBody({ fixed: true, position: [0, 0, -0.1], box: [8, 2, 0.2] });
 const shape = { mass, cylinder: [radius, height] };

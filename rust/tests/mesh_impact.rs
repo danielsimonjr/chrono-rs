@@ -146,6 +146,12 @@ fn speed_caps_masks_and_fixed_motion_are_read_without_mutation() {
     assert_eq!(world.mesh_impact(0, 1, 0.5, 1e-9), Ok(None));
     assert!(world.set_collision_filter(1, 2, 1 << 3));
     assert!(world.mesh_impact(0, 1, 0.5, 1e-9).unwrap().is_some());
+    for id in [0, 1] {
+        assert!(world.set_collision_enabled(id, false));
+        assert_eq!(world.mesh_impact(0, 1, 0.5, 1e-9), Ok(None));
+        assert!(world.set_collision_enabled(id, true));
+    }
+    assert!(world.mesh_impact(0, 1, 0.5, 1e-9).unwrap().is_some());
     world.body_mut(1).unwrap().fixed = true;
     assert_eq!(world.mesh_impact(0, 1, 0.5, 1e-9), Ok(None));
 }

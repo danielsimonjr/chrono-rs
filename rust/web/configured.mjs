@@ -9,6 +9,8 @@ const spec = await readFile(process.argv[4] ?? new URL("FMTV_Driveline4WD.json",
 const brake = await readFile(process.argv[5] ?? new URL("FMTV_BrakeShafts.json", import.meta.url), "utf8");
 const system = await createShaftCoupledSystem(bytes);
 const { world, train } = system;
+// The closed form needs a converged solve, which the fixed sweeps of the default ChSolverPSOR do not reach.
+world.setJointSolver("psor");
 const chassis = world.addBody({ fixed: true });
 const wheelInertia = 4, torque = 300;
 const axles = Array.from({ length: 4 }, () => train.addShaft({ inertia: wheelInertia }));

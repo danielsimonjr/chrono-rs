@@ -148,6 +148,8 @@ core-sleeping-order.csv	core-sleeping-order		core-sleeping-order.csv
 core-nsc-restitution.csv	core-nsc-restitution		core-nsc-restitution.csv
 core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
+core-collision-switch.csv	core-collision-switch		core-collision-switch.csv
+core-body-inertia.csv	core-body-inertia		core-body-inertia.csv
 core-integral.csv	core-integral		cpp.csv
 core-jerk.csv	core-jerk		cpp.csv
 core-lambda.csv	core-lambda		cpp.csv

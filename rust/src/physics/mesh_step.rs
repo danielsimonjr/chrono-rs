@@ -200,8 +200,8 @@ impl Candidates {
             }
             for (j, b) in world.bodies.iter().enumerate().skip(i + 1) {
                 if (a.fixed && b.fixed)
-                    || a.mask & (1 << b.family) == 0
-                    || b.mask & (1 << a.family) == 0
+                    || a.partners() & (1 << b.family) == 0
+                    || b.partners() & (1 << a.family) == 0
                 {
                     continue;
                 }

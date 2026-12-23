@@ -12,6 +12,7 @@ const DT: f64 = 0.0002;
 
 fn scene() -> System {
     let mut world = System::new(-Vec3::Z * 9.81);
+    world.set_spring_damper();
     assert!(world.set_friction(0.3, 0.1));
     let mut floor = Body::cuboid(1., -Vec3::Z * 0.1, Vec3::new(8., 2., 0.2)).unwrap();
     floor.fixed = true;

@@ -8,6 +8,8 @@ const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import
 const spec = await readFile(process.argv[4] ?? new URL("BrakeShafts.json", import.meta.url), "utf8");
 const system = await createShaftCoupledSystem(bytes);
 const { world, train } = system;
+// The closed form needs a converged solve, which the fixed sweeps of the default ChSolverPSOR do not reach.
+world.setJointSolver("psor");
 const chassis = world.addBody({ fixed: true });
 const ratio = -0.2, inertia = 2, initial = 100, drive = 200, pedal = 0.2;
 const axles = Array.from({ length: 4 }, () => train.addShaft({ inertia, speed: ratio * initial }));

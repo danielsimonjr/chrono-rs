@@ -45,6 +45,8 @@ const SMC_TAG: [u8; 4] = *b"SM01";
 const SMC_FORCE_TAG: [u8; 4] = *b"SP01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
+// The bodies with collision switched off (ChBody::EnableCollision), before the mesh trees that read the switch.
+const COLLIDE_TAG: [u8; 4] = *b"CE01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
@@ -1785,7 +1787,7 @@ fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opti
         .iter()
         .map(|&id| {
             let b = &system.bodies[id];
-            (b.family, b.mask)
+            (b.family, b.partners())
         })
         .collect();
     system.sweep.mesh_tree = Some(tree);
@@ -2319,6 +2321,21 @@ impl System {
                 }
             }
         }
+        let disabled = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(id, b)| (!b.collide).then_some(id));
+        let count = disabled.clone().count();
+        if count != 0 {
+            for byte in COLLIDE_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for id in disabled {
+                w.usize(id)?;
+            }
+        }
         // Omit bodies without slots. Within a body, zero loads still occupy
         // a slot so existing accumulator indices remain valid after restore.
         let populated = self
@@ -2609,6 +2626,7 @@ impl System {
             SMC_FORCE_TAG,
             MESH_MODE_TAG,
             MOTION_TAG,
+            COLLIDE_TAG,
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
             REFERENCE_TAG,
@@ -2891,6 +2909,12 @@ impl System {
                 }
                 MOTION_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 1, Body::read_motion)?;
+                }
+                COLLIDE_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 0, |_, body| {
+                        body.collide = false;
+                        Some(())
+                    })?;
                 }
                 ACCUMULATOR_TAG => {
                     // Each body has a slot count and at least one force/torque pair.
