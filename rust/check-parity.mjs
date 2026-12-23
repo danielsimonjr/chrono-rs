@@ -2030,7 +2030,6 @@ const pendingAudits = new Set([
     "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
     "src/chrono/physics/ChSystemSMC.h",
-    "src/chrono/solver/ChConstraint.h",
 ]);
 let findings = [];
 const reviewedAudits = [...audits.keys()].filter(path =>
