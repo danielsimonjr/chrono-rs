@@ -22,6 +22,7 @@ use chrono_rs::{
 mod csv;
 
 const FIXTURE: &str = include_str!("fea-mesh-contact.csv");
+const FREE_FIXTURE: &str = include_str!("fea-mesh-contact-free.csv");
 const POSITION_TOL: f64 = 1e-6;
 const VELOCITY_TOL: f64 = 5e-4;
 const POINT_TOL: f64 = 1e-6;
@@ -52,6 +53,11 @@ fn build(rows: &[Vec<f64>]) -> Mesh {
 
 /// The mesh with contact turned on when `contact` is set, and the node cloud when it is true.
 fn build_with(rows: &[Vec<f64>], contact: Option<bool>) -> Mesh {
+    build_box(rows, contact, false)
+}
+
+/// The mesh of [`build_with`]; with `free` the box is the free body of `fea-mesh-contact.sh --free`.
+fn build_box(rows: &[Vec<f64>], contact: Option<bool>, free: bool) -> Mesh {
     let layer = shell_ancf::Layer {
         thickness: 0.01,
         angle: 0.,
@@ -75,11 +81,27 @@ fn build_with(rows: &[Vec<f64>], contact: Option<bool>) -> Mesh {
                 .unwrap();
         }
     }
-    let body = mesh
-        .add_rotation_node([0., 0., -0.05], [1., 0., 0., 0.], [0.; 3], [0.; 3], true)
-        .unwrap();
-    mesh.set_node_mass(body, 10., [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
-        .unwrap();
+    let body = if free {
+        let body = mesh
+            .add_rotation_node(
+                [0., 0., -0.05],
+                [1., 0., 0., 0.],
+                [0., 0., 0.3],
+                [0.4, -0.3, 0.2],
+                false,
+            )
+            .unwrap();
+        let inertia = [[0.8417, 0., 0.], [0., 0.8417, 0.], [0., 0., 1.6667]];
+        mesh.set_node_mass(body, 10., inertia).unwrap();
+        body
+    } else {
+        let body = mesh
+            .add_rotation_node([0., 0., -0.05], [1., 0., 0., 0.], [0.; 3], [0.; 3], true)
+            .unwrap();
+        mesh.set_node_mass(body, 10., [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
+            .unwrap();
+        body
+    };
     let Some(cloud) = contact else {
         return mesh;
     };
@@ -173,6 +195,43 @@ fn the_node_cloud_replays_the_falling_shell() {
             &format!("step {step} box"),
         ));
     }
+    println!("largest errors {largest:?}");
+}
+
+/// The box on a free body (`fea-mesh-contact.sh --free`, rising at 0.3 m/s and turning) meets the falling shell: it
+/// receives the opposite force of each node and its torque about the body, and moves by them. The tolerances of the
+/// fixed box apply, for the same reason; the box state is held to the position and velocity tolerances. Largest
+/// errors: 2.2e-7 m and 1.4e-4 m/s on the nodes, 7.2e-5 on the resultant, 8.4e-10 m and 1.9e-8 m/s on the box.
+#[test]
+fn a_free_box_takes_the_opposite_force_and_torque() {
+    let rows = csv::rows(FREE_FIXTURE);
+    let mut mesh = build_box(&rows, Some(true), true);
+    let mut largest = [0f64; 5];
+    let mut touched = 0;
+    for step in 1..=100 {
+        mesh.step_chrono_implicit(1e-3).unwrap();
+        let record = rows
+            .iter()
+            .find(|r| r[0] == 2. && r[1] == step as f64)
+            .unwrap();
+        assert_eq!(record.len(), 131);
+        assert_eq!(mesh.contacts().len(), record[3] as usize, "step {step}");
+        touched += mesh.contacts().len();
+        for (n, chunk) in record[4..112].chunks(12).enumerate() {
+            let (x, v) = mesh.node(n).unwrap();
+            let what = format!("step {step} node {n}");
+            largest[0] = largest[0].max(close(x, &chunk[..6], POSITION_TOL, &what));
+            largest[1] = largest[1].max(close(v, &chunk[6..], VELOCITY_TOL, &what));
+        }
+        let (f, t) = mesh.contact_force(9).unwrap();
+        let resultant: Vec<f64> = f.iter().chain(&t).copied().collect();
+        let what = format!("step {step} box");
+        largest[2] = largest[2].max(close(&resultant, &record[112..118], FORCE_TOL, &what));
+        let (x, v) = mesh.node(9).unwrap();
+        largest[3] = largest[3].max(close(x, &record[118..125], POSITION_TOL, &what));
+        largest[4] = largest[4].max(close(v, &record[125..131], VELOCITY_TOL, &what));
+    }
+    assert!(touched > 100, "{touched} contacts");
     println!("largest errors {largest:?}");
 }
 

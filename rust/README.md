@@ -7008,6 +7008,11 @@ const contacts = mesh.contacts(), { force, torque } = mesh.contactForce(body);
   by about 1e-5 of their size: the largest errors over the 100 steps are 1.8e-7 m on positions, 8.3e-5 m/s on
   velocities, 1.2e-7 m on the points, 2.5e-5 on the normals, 3.2e-5 N on the contact forces and 8.0e-5 on the force
   and torque of the box, the same natively and in WebAssembly.
+- The fixture `fea-mesh-contact-free` puts the box on a free body that rises at 0.3 m/s and turns: the body takes
+  the opposite force of each node and its torque, within the same bounds (2.2e-7 m and 1.4e-4 m/s on the nodes,
+  7.2e-5 on the resultant, 1.9e-8 m/s on the body).
+- The compiled pair of a point and a box is the convex-convex GJK of Bullet: `USE_BUGGY_SPHERE_BOX_ALGORITHM` is not
+  defined, so `cbtSphereBoxCollisionAlgorithm` is not registered (cbtDefaultCollisionConfiguration.cpp:273-283).
 - A mesh holds at most 64 clouds and 64 boxes; a cloud lists distinct nodes. Invalid settings, surfaces or boxes,
   and surfaces before `set_contact`, are refused with the mesh unchanged; a failed step keeps the contact history.
 
