@@ -523,3 +523,23 @@ fn long_moving_average_is_refused() {
     o.radiation.smoothing_window = 5;
     assert!(HydroModel::new(&data, 1, &o).is_ok());
 }
+
+/// A negative heading wraps by one turn before the heading interpolation of a file with
+/// several headings (OSWEC): -150° and 210° give the same loads.
+#[test]
+fn negative_headings_wrap_by_one_turn() {
+    let (file, bodies, mut o) = scene(4);
+    let data = BemioData::read(&bytes(file), bodies).unwrap();
+    let loads = |deg: f64, o: &mut HydroOptions| {
+        o.sea_state.direction_deg = deg;
+        let mut m = HydroModel::new(&data, bodies, o).unwrap();
+        let states: Vec<BodyState> = (0..bodies).map(|b| prescribed(&m, b, 1.3, 0.3)).collect();
+        m.evaluate(&states, 1.3).unwrap()
+    };
+    let (a, b) = (loads(-150., &mut o), loads(210., &mut o));
+    for (x, y) in a.iter().zip(&b) {
+        for (p, q) in [(x.force, y.force), (x.torque, y.torque)] {
+            assert!((p - q).norm() <= 1e-9 * q.norm().max(1.), "{p:?} vs {q:?}");
+        }
+    }
+}
