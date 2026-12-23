@@ -317,7 +317,7 @@ item or a test that never names the item.
 | [ChRandomParticleVelocity.h](ChRandomParticleVelocity.h.tsv) | 15 | 3 | 8 | 3 | 0 |
 | [ChRandomShapeCreator.h](ChRandomShapeCreator.h.tsv) | 57 | 31 | 34 | 30 | 0 |
 | [ChAssembly.h](ChAssembly.h.tsv) | 110 | 97 | 97 | 97 | 9 |
-| [ChBody.h](ChBody.h.tsv) | 92 | 38 | 42 | 41 | 7 |
+| [ChBody.h](ChBody.h.tsv) | 92 | 38 | 42 | 41 | 11 |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 7 | 12 | 11 | 1 |
 | [ChBodyEasy.h](ChBodyEasy.h.tsv) | 44 | 19 | 24 | 24 | 0 |
 | [ChBodyFrame.h](ChBodyFrame.h.tsv) | 17 | 5 | 5 | 5 | 2 |
@@ -399,7 +399,7 @@ item or a test that never names the item.
 | [ChModalAnalysisUndamped.h](ChModalAnalysisUndamped.h.tsv) | 10 | 2 | 4 | 2 | 3 |
 | [ChNodeBase.h](ChNodeBase.h.tsv) | 35 | 31 | 33 | 33 | 1 |
 | [ChNodeXYZ.h](ChNodeXYZ.h.tsv) | 34 | 20 | 22 | 22 | 1 |
-| [ChObject.h](ChObject.h.tsv) | 34 | 16 | 16 | 22 | 0 |
+| [ChObject.h](ChObject.h.tsv) | 34 | 16 | 16 | 22 | 4 |
 | [ChParticleCloud.h](ChParticleCloud.h.tsv) | 109 | 108 | 108 | 108 | 1 |
 | [ChPhysicsItem.h](ChPhysicsItem.h.tsv) | 75 | 33 | 38 | 33 | 4 |
 | [ChProximityContainer.h](ChProximityContainer.h.tsv) | 19 | 4 | 4 | 4 | 7 |
@@ -422,7 +422,7 @@ item or a test that never names the item.
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 5 | 5 | 5 | 1 |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 3 | 3 | 3 | 3 |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 | 0 |
-| [ChSystem.h](ChSystem.h.tsv) | 194 | 111 | 125 | 115 | 12 |
+| [ChSystem.h](ChSystem.h.tsv) | 194 | 111 | 125 | 115 | 13 |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 2 | 8 | 7 | 0 |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 7 | 7 | 7 | 0 |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 15 | 15 | 15 | 0 |
@@ -1261,7 +1261,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25438 | 9911 | 11681 | 11214 | 2266 |
+| **All reviewed declarations** | 25438 | 9911 | 11681 | 11214 | 2275 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

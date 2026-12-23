@@ -1282,7 +1282,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 9873 samples from
+The [core reference tables](#reference-replays) contain 11373 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -1582,6 +1582,7 @@ the C++ links when run in a full checkout.
 | [ChMassProperties.h](../src/chrono/physics/ChMassProperties.h) | [composite](src/composite.rs) | `inertiaFromCluster` | [core-mass-properties](tests/core-mass-properties.csv) |
 | [ChObject.cpp](../src/chrono/physics/ChObject.cpp) | [physics](src/physics.rs) | `createSystem` | [core-body-identity](tests/core-body-identity.csv) |
 | [ChBody.cpp](../src/chrono/physics/ChBody.cpp) · [ChSystem.cpp](../src/chrono/physics/ChSystem.cpp) | [physics](src/physics.rs) | `createSystem` | [core-inactive-body](tests/core-inactive-body.csv) |
+| [ChContactNSC.cpp](../src/chrono/physics/ChContactNSC.cpp) | [physics](src/physics.rs) | `createSystem` | [core-nsc-restitution](tests/core-nsc-restitution.csv) |
 | [ChLinkMask.cpp](../src/chrono/physics/ChLinkMask.cpp) | [physics](src/physics.rs) | `createLinkMasks` | [core-link-mask](tests/core-link-mask.csv) |
 | [ChBodyFrame.cpp](../src/chrono/physics/ChBodyFrame.cpp) | [physics](src/physics.rs) | `createSystem` | [core-body-frame](tests/core-body-frame.csv) |
 | [ChContactMaterial.cpp](../src/chrono/physics/ChContactMaterial.cpp) · [ChContactMaterialNSC.cpp](../src/chrono/physics/ChContactMaterialNSC.cpp) · [ChContactMaterialSMC.cpp](../src/chrono/physics/ChContactMaterialSMC.cpp) | [physics](src/physics.rs) | `combineContactMaterials` | [core-contact-material](tests/core-contact-material.csv) |
