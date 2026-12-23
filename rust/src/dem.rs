@@ -15,6 +15,7 @@ mod integration;
 pub mod json;
 mod material;
 mod mesh;
+pub mod output;
 mod plane;
 mod queries;
 pub mod record;
@@ -182,6 +183,8 @@ pub struct Dem {
     mesh_adhesion: Option<f64>,
     // EnableMeshCollision: false skips every mesh contact.
     mesh_collision: bool,
+    // Verbosity, output mode and output flags.
+    output: output::OutputSettings,
 }
 
 impl Dem {
@@ -275,6 +278,7 @@ impl Dem {
             mesh_material: None,
             mesh_adhesion: None,
             mesh_collision: true,
+            output: output::OutputSettings::default(),
         })
     }
 

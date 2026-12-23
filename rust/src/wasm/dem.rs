@@ -199,6 +199,55 @@ pub extern "C" fn dem_set_mesh_material(
     })
 }
 
+/// SetVerbosity (what 0), SetMeshVerbosity (1), SetParticleOutputMode (2)
+/// and SetParticleOutputFlags (3) with their enum values; -1 reads. Returns
+/// the setting, or -1 for another value or without a system, unchanged.
+#[no_mangle]
+pub extern "C" fn dem_output(what: u32, value: i32) -> i32 {
+    use crate::dem::output::{MeshVerbosity, OutputMode, Verbosity};
+    SYSTEM.with_borrow_mut(|s| {
+        let Some(sim) = s.as_mut() else { return -1 };
+        let index = usize::try_from(value).ok();
+        let verbosity = [Verbosity::Quiet, Verbosity::Info, Verbosity::Metrics];
+        let mesh = [MeshVerbosity::Quiet, MeshVerbosity::Info];
+        let modes = [
+            OutputMode::Csv,
+            OutputMode::Binary,
+            OutputMode::Hdf5,
+            OutputMode::None,
+        ];
+        let ok = match (what, index) {
+            (0..=3, None) if value == -1 => true,
+            (0, Some(i)) => verbosity.get(i).map(|&v| sim.set_verbosity(v)).is_some(),
+            (1, Some(i)) => mesh.get(i).map(|&v| sim.set_mesh_verbosity(v)).is_some(),
+            (2, Some(i)) => modes.get(i).map(|&v| sim.set_output_mode(v)).is_some(),
+            (3, Some(_)) => sim.set_output_flags(value as u32),
+            _ => false,
+        };
+        if !ok {
+            return -1;
+        }
+        match what {
+            0 => sim.verbosity() as i32,
+            1 => sim.mesh_verbosity() as i32,
+            2 => sim.output_mode() as i32,
+            _ => sim.output_flags() as i32,
+        }
+    })
+}
+
+/// WriteParticleFile: the file bytes into the input buffer. Returns the
+/// length, or -1 for HDF5 output or without a system.
+#[no_mangle]
+pub extern "C" fn dem_particle_file() -> isize {
+    let Some(bytes) = SYSTEM.with_borrow(|s| s.as_ref().and_then(|sim| sim.particle_file())) else {
+        return -1;
+    };
+    let len = bytes.len() as isize;
+    INPUT.with(|input| input.replace(bytes));
+    len
+}
+
 /// EnableMeshCollision (flag 0 or 1); -1 reads. Returns the flag, or -1 for
 /// another value or without a system.
 #[no_mangle]

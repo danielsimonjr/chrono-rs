@@ -35,7 +35,7 @@ pub fn pretty_format_bytes(bytes: u64) -> String {
 }
 
 // printf("%g") with six significant digits, as the default ostream format.
-fn general(v: f64) -> String {
+pub(super) fn general(v: f64) -> String {
     let scientific = format!("{v:.5e}");
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);

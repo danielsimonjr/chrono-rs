@@ -3022,6 +3022,14 @@ Between steps, `setTime`, `setGravity`, `setParticlePosition`,
 `mass`, `gravity` and `particleCount` read the settings back
 (`rust/tests/dem_system.rs`). The WebGPU backend refuses them.
 
+`dem.output` and `setOutput({ verbosity, meshVerbosity, mode, flags })` hold
+the `CHDEM_VERBOSITY`, `CHDEM_MESH_VERBOSITY`, `CHDEM_OUTPUT_MODE` and
+`CHDEM_OUTPUT_FLAGS` settings of ChDemDefines.h (`dem::output`), and
+`particleFile()` (`Dem::particle_file`) gives the bytes `WriteParticleFile`
+writes: a CSV header and six-significant-digit rows, or raw f32 values. HDF5
+output is refused, as by the library built without HDF5
+(`rust/tests/dem_output.rs`).
+
 `setSurfaceCoefficients("pair" | "wall" | "mesh", { normalStiffness,
 normalDamping, friction, tangentialStiffness, tangentialDamping, spinning })`
 and `dem::Dem::set_surface_coefficients` set the coefficient-based law of one

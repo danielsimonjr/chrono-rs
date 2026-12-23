@@ -892,13 +892,15 @@ impl Dem {
     }
 
     // Flags 1: three surfaces of six coefficients; 2: the mesh material;
-    // 4: the mesh adhesion ratio; 8: mesh collision off. Written only when
-    // one is set.
+    // 4: the mesh adhesion ratio; 8: mesh collision off; 16: verbosity,
+    // mesh verbosity, output mode and output flags. Written only when one
+    // differs from the default.
     fn write_surfaces(&self, w: &mut Writer) -> Option<()> {
         let flags = u8::from(self.surfaces.is_some())
             | u8::from(self.mesh_material.is_some()) << 1
             | u8::from(self.mesh_adhesion.is_some()) << 2
-            | u8::from(!self.mesh_collision) << 3;
+            | u8::from(!self.mesh_collision) << 3
+            | u8::from(self.output != super::output::OutputSettings::default()) << 4;
         if flags == 0 {
             return Some(());
         }
@@ -926,12 +928,19 @@ impl Dem {
         if let Some(ratio) = self.mesh_adhesion {
             w.f64(ratio)?;
         }
+        if flags & 16 != 0 {
+            let o = &self.output;
+            for v in [o.verbosity as u8, o.mesh_verbosity as u8, o.mode as u8] {
+                w.u8(v)?;
+            }
+            w.usize(o.flags as usize)?;
+        }
         Some(())
     }
 
     fn read_surfaces(&mut self, r: &mut Reader<'_>) -> Option<()> {
         let flags = r.u8()?;
-        if flags == 0 || flags > 15 {
+        if flags == 0 || flags > 31 {
             return None;
         }
         self.mesh_collision = flags & 8 == 0;
@@ -962,6 +971,23 @@ impl Dem {
         }
         if flags & 4 != 0 && !self.set_mesh_adhesion(Some(r.f64()?)) {
             return None;
+        }
+        if flags & 16 != 0 {
+            use super::output::{MeshVerbosity, OutputMode, Verbosity};
+            let verbosity = [Verbosity::Quiet, Verbosity::Info, Verbosity::Metrics];
+            let mesh = [MeshVerbosity::Quiet, MeshVerbosity::Info];
+            let modes = [
+                OutputMode::Csv,
+                OutputMode::Binary,
+                OutputMode::Hdf5,
+                OutputMode::None,
+            ];
+            self.set_verbosity(*verbosity.get(usize::from(r.u8()?))?);
+            self.set_mesh_verbosity(*mesh.get(usize::from(r.u8()?))?);
+            self.set_output_mode(*modes.get(usize::from(r.u8()?))?);
+            if !self.set_output_flags(u32::try_from(r.usize()?).ok()?) {
+                return None;
+            }
         }
         Some(())
     }

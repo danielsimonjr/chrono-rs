@@ -11268,6 +11268,11 @@ function demHost(wasm) {
 const demBoundaryKinds = ["wall", "plane", "cylinder", "cone", "sphere"];
 const demFrictionModes = ["frictionless", "singleStep", "multiStep"];
 const demSurfaces = ["pair", "wall", "mesh"];
+const demVerbosity = ["quiet", "info", "metrics"];
+const demOutputModes = ["csv", "binary", "hdf5", "none"];
+// CHDEM_OUTPUT_FLAGS of ChDemDefines.h.
+export const demOutputFlags = Object.freeze({ ABSV: 1, VEL_COMPONENTS: 2, FIXITY: 4, ANG_VEL_COMPONENTS: 8,
+    FORCE_COMPONENTS: 16 });
 const demStepErrors = [null, "invalidStep", "nonFinite", "crowded", "tooManyPartners", "noSystem"];
 const demContactValues = ["normalForce", "slidingFrictionForce", "rollingFrictionTorque", "rollingVelocity",
     "collisionTime"];
@@ -11665,6 +11670,30 @@ function demApi(wasm, gpu, data) {
             check(!busy && !disposed && !gpu);
             const values = material === null ? [0, 0, 0, 0] : [...demMaterial(material), 1];
             check(wasm.dem_set_mesh_material(...values));
+        },
+        // SetVerbosity, SetMeshVerbosity, SetParticleOutputMode and
+        // SetParticleOutputFlags (a sum of demOutputFlags).
+        get output() {
+            const read = what => wasm.dem_output(what, -1);
+            return { verbosity: demVerbosity[read(0)], meshVerbosity: demVerbosity[read(1)],
+                mode: demOutputModes[read(2)], flags: read(3) };
+        },
+        setOutput({ verbosity, meshVerbosity, mode, flags } = {}) {
+            check(!busy && !disposed);
+            const values = [demVerbosity.indexOf(verbosity ?? this.output.verbosity),
+                demVerbosity.indexOf(meshVerbosity ?? this.output.meshVerbosity),
+                demOutputModes.indexOf(mode ?? this.output.mode), flags ?? this.output.flags];
+            check(Number.isInteger(values[3]) && values[3] >= 0 && values[3] < 32 && values[1] < 2
+                && values.every(v => v >= 0));
+            values.forEach((v, what) => check(wasm.dem_output(what, v) === v));
+        },
+        // WriteParticleFile: the bytes of the particle file (text for "csv").
+        particleFile() {
+            check(!busy && !disposed);
+            const length = wasm.dem_particle_file();
+            check(length >= 0);
+            const bytes = length ? readBytes(wasm, length) : new Uint8Array();
+            return this.output.mode === "csv" ? new TextDecoder().decode(bytes) : bytes;
         },
         // EnableMeshCollision.
         setMeshCollision(on) {
