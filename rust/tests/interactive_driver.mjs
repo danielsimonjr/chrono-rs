@@ -37,6 +37,16 @@ await assert.rejects(runInteractiveDriver(module, [{ action: 9, arg: 3 }]));
 await assert.rejects(runInteractiveDriver(module, [{ action: 8, arg: NaN }]));
 await assert.rejects(runInteractiveDriver(module, [{ action: 8, arg: 2 ** 24 * 1e-3 }]));
 await assert.rejects(runInteractiveDriver(module, [{ action: 2, count: 2 ** 24 + 1 }]));
+// A rejected script leaves the shared buffer as it was: it still holds the script.
+{
+    const { exports: raw } = await WebAssembly.instantiate(module, {});
+    const script = [0, 2, 0, 17, 1, 0];
+    const at = raw.mesh_values(script.length) >>> 0;
+    new Float64Array(raw.memory.buffer, at, script.length).set(script);
+    assert.equal(raw.interactive_driver_script(), 0);
+    assert.deepEqual(Array.from(new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, script.length)), script);
+    assert.equal(raw.interactive_driver_script(), 0);
+}
 // The largest accepted work: 1.6e7 sub-steps in one advance (below 2^24 with its run), then 2^24 key presses.
 const [long] = await runInteractiveDriver(module, [{ action: 8, arg: 16000 }]);
 assert.equal(long.inputs.steering, 0);

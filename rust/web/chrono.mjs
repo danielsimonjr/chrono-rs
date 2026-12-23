@@ -1353,9 +1353,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isSafeInteger(sampleRadius) && sampleRadius > 0);
             check((2 * sampleRadius - 1) ** 2 * width * height <= 2 ** 21);
             returnsPerBeam = mode === "dual" ? 2 : 1;
-            check(returnsPerBeam * width * height <= 2 ** 21);
             args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode + 5 * formulaCode);
         }
+        // One scan in Wasm returns at most 2^19 returns (MAX_WASM_RETURNS of rust/src/wasm/sensors.rs).
+        check(returnsPerBeam * width * height <= 2 ** 19);
         return { args, geometry: args.slice(0, 5), returnsPerBeam,
             multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };
     }
@@ -4062,6 +4063,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check([fov, verticalFov, near, far].every(Number.isFinite));
             check(velocity === undefined || (!vehicleMounted && mount === undefined));
             const pose = sensorPose(width, height, position, rotation, mount);
+            check(width * height <= 2 ** 19);
             const speed = velocity === undefined ? [0, 0, 0] : vector(velocity);
             if (backscatter !== undefined) {
                 check(backscatter?.length === counts.bodies);
@@ -10568,8 +10570,8 @@ const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePi
 // Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
 // most 256 filters): { template, updateRate, lag, collectionWindow (null when
 // the file sets none), settings, filters: [{ filter, arguments, named }] }.
-// Lidar return modes are 0 strongest, 1 mean, 2 first, 3 last, 4 dual. The
-// documented keys are the default; compiledQuirks keeps the camera lens test
+// Lidar return modes are 0 strongest, 1 mean, 2 first, 3 last, 4 dual, and `mode` is the same mode as the
+// name that the `beam` option of `scan` takes. The documented keys are the default; compiledQuirks keeps the camera lens test
 // of `Lens Type` and the lidar reader that maps DUAL_RETURN to the strongest.
 export async function readSensorJson(source, text, { template = "", compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
@@ -10591,7 +10593,7 @@ export async function readSensorJson(source, text, { template = "", compiledQuir
         lens: ["pinhole", "fov"][v[4]] }
         : kind === "lidar" ? { width: v[0], height: v[1], fov: v[2], minElevation: v[3], maxElevation: v[4],
             near: v[5], far: v[6], sampleRadius: v[7], verticalDivergence: v[8], horizontalDivergence: v[9],
-            returnMode: v[10] }
+            returnMode: v[10], mode: ["strongest", "mean", "first", "last", "dual"][v[10]] }
         : { width: v[0], height: v[1], fov: v[2], verticalFov: v[3], near: v[4], far: v[5] };
     const filters = [];
     for (let k = 5 + count; k < d.length; k += 3 + d[k + 1])
@@ -22425,7 +22427,8 @@ export async function createAdmmSequence(source) {
 // constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
 // of all items for Herting). Each state gives the reduced positions and velocities and the loads
-// on the internal items; the results are those of the reduction and of each state.
+// on the internal items; the results are those of the reduction and of each state. `automaticGravity`
+// (SetModalAutomaticGravity) is on by default, as in ChCmsAssembly.
 export async function reduceCms(source, model, options = {}) {
     check(model && typeof model === "object" && options && typeof options === "object");
     const { boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb = 0, internalConstraints: nci = 0 } = model;
@@ -22433,7 +22436,7 @@ export async function reduceCms(source, model, options = {}) {
     check(nb >= 1 && nb + ni <= 120 && ncb + nci <= 720);
     const n = 6 * (nb + ni);
     const { reduction = "craig-bampton", staticCorrection = false, internalNodesUpdate = false,
-        automaticGravity = false, compiledQuirks = false, damping = { kind: "none" },
+        automaticGravity = true, compiledQuirks = false, damping = { kind: "none" },
         modes, gravity = [0, 0, 0], states = [] } = options;
     check(reduction === "craig-bampton" || reduction === "herting");
     const herting = reduction === "herting";

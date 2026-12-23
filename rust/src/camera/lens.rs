@@ -63,7 +63,7 @@ impl Projection {
         let ratio = match &self.mapping {
             Mapping::Pinhole => 1.,
             Mapping::Fov(fov) => {
-                let angle = u.hypot(v) * fov;
+                let angle = crate::math::hypot(u, v) * fov;
                 if angle >= FRAC_PI_2 {
                     return None;
                 }

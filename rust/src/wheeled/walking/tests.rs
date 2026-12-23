@@ -265,7 +265,7 @@ fn beam_pitch_changes_only_the_same_side_springs_while_shocks_follow_rear_chassi
             assert!((spring.force - 0.6 * 24105.4).abs() < 1e-7);
             assert!((spring.velocity - expected).abs() < 1e-10);
             let shock = world.spring_state(axle.shocks[side]).unwrap();
-            let length = 0.67_f64.hypot(0.1);
+            let length = crate::math::hypot(0.67_f64, 0.1);
             assert!((shock.length - length).abs() < 1e-10);
             assert!((shock.velocity - 0.3 * 0.67 / length).abs() < 1e-10);
         }
