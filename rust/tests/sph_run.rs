@@ -20,7 +20,10 @@
 //! without walls in a domain periodic along x, y and z (SYMPLECTIC; its lowest layer crosses the
 //! lower z side and, as compiled, stays outside after the midpoint stage) that re-initializes
 //! the density after 5 force evaluations (a no-op as compiled); case 15 a tank with a floor only,
-//! periodic along x and y, that re-initializes the density at the first evaluation.
+//! periodic along x and y, that re-initializes the density at the first evaluation; case 16 that
+//! tank with the lateral flow (12, -11, 0) m/s, whose outer particles leave through the maximum x
+//! and the minimum y side and re-enter at the opposite one (ApplyPeriodicBoundaryX_D and Y_D,
+//! with the limits cMin and cMax of SetComputationalDomain).
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
@@ -154,10 +157,10 @@ fn config(r: &[f64]) -> Config {
         domain_min: Vec3::ZERO,
         domain_max: Vec3::ZERO,
         periodic: [false; 3],
-        // Case 14 re-initializes the density after 5 force evaluations, case 15 at once.
+        // Case 14 re-initializes the density after 5 force evaluations, cases 15 and 16 at once.
         density_reinit_steps: match r[1] as u32 {
             14 => 5,
-            15 => 0,
+            15 | 16 => 0,
             _ => i32::MAX as u32,
         },
         // Case 12 searches at every fifth step.
@@ -201,16 +204,16 @@ fn build(
     let c = config(r);
     let (d0, layers) = (r[5], r[7] as usize);
     let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
-    // Case 14 is a block without walls, case 15 a tank with a floor only; both take the domain of
-    // the case row with periodic axes (x, y, z for case 14, x and y for case 15).
+    // Case 14 is a block without walls, cases 15 and 16 a tank with a floor only; they take the
+    // domain of the case row with periodic axes (x, y, z for case 14, x and y for 15 and 16).
     let sides = match r[1] as u32 {
         14 => 0,
-        15 => box_side::Z_NEG,
+        15 | 16 => box_side::Z_NEG,
         _ => ALL_SIDES & !box_side::Z_POS,
     };
     p.construct_box(vec3(&r[19..22]), Vec3::ZERO, sides)
         .unwrap();
-    if r[1] == 14. || r[1] == 15. {
+    if r[1] >= 14. {
         let periodic = |on: bool| if on { BcType::Periodic } else { BcType::None };
         let domain = Aabb {
             min: vec3(&r[26..29]),
@@ -227,7 +230,8 @@ fn build(
         sound_speed: c.sound_speed,
         gravity: c.gravity,
         zero_height: Some(r[18]),
-        velocity: None,
+        // Case 16 starts with a lateral flow across the periodic x and y sides.
+        velocity: (r[1] == 16.).then_some(Vec3::new(12., -11., 0.)),
         mcc_spacing: (c.problem == Physics::Crm && c.granular.rheology == Rheology::Mcc)
             .then_some(d0),
         base_pressure: c.base_pressure,
@@ -589,6 +593,33 @@ fn periodic_block_symplectic_density_reinitialization() {
 fn periodic_tank_density_reinitialization_at_once() {
     let n = replay_case(&rows(), 15., usize::MAX);
     println!("case 15: {n} rows, largest relative error {:e}", largest());
+}
+
+/// Case 16: the fluid of the periodic tank of case 15 starts with the lateral flow (12, -11, 0)
+/// m/s, so that the particles of the outer layers leave through the maximum x and the minimum y
+/// side and re-enter at the opposite side (ApplyPeriodicBoundaryX_D and Y_D) before the last
+/// recorded step. The test also counts those particles: without the wrap the replay fails.
+#[test]
+fn periodic_tank_lateral_flow_crosses_the_periodic_sides() {
+    let all = rows();
+    let n = replay_case(&all, 16., usize::MAX);
+    println!("case 16: {n} rows, largest relative error {:e}", largest());
+    // The final states of the last step (rows 13): particles that crossed a side sit near the
+    // minimum x or the maximum y after the wrap, inside the domain.
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 16.).unwrap();
+    let last = head[10] - 1.;
+    let (lo, hi) = (vec3(&head[26..29]), vec3(&head[29..32]));
+    let finals: Vec<&Vec<f64>> = all
+        .iter()
+        .filter(|r| r[0] == 13. && r[1] == 16. && r[2] == last)
+        .collect();
+    let d0 = head[5];
+    let wrapped_x = finals.iter().filter(|r| r[4] < lo.x + 0.25 * d0).count();
+    let wrapped_y = finals.iter().filter(|r| r[5] > hi.y - 0.25 * d0).count();
+    assert!(wrapped_x > 0 && wrapped_y > 0, "{wrapped_x} {wrapped_y}");
+    assert!(finals
+        .iter()
+        .all(|r| (0..2).all(|k| r[4 + k] >= [lo.x, lo.y][k] && r[4 + k] <= [hi.x, hi.y][k])));
 }
 
 #[test]
