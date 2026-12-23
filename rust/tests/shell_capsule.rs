@@ -38,7 +38,7 @@ fn scene() -> (Mesh, System, SelfContact) {
     let mut mesh = Mesh::default();
     panel(&mut mesh, Vec3::ZERO);
     let mut world = System::new(Vec3::ZERO);
-    // This test checks the analytic contact path, not the Bullet default.
+    // The closed-form checks use the analytic path; replay selects the Bullet path of the generator.
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_smc(Some(settings.smc)));
     let mut body = Body::capsule(1., Vec3::Z * 0.25, 0.125, 0.25).unwrap();
@@ -59,15 +59,17 @@ fn momentum(mesh: &Mesh, first: usize) -> Vec3 {
 
 fn replay(csv: &str, horizontal: bool) {
     let (mut mesh, mut world, settings) = scene();
+    // shell-rigid-mesh.sh runs ChSystemSMC with the Bullet collision system in both cases.
+    world.mesh_contact_mode = MeshContactMode::Scalar;
     if horizontal {
-        world.mesh_contact_mode = MeshContactMode::Scalar;
         let body = world.body_mut(0).unwrap();
         body.position.z = 0.125;
         body.orientation = Quat::from_axis_angle(Vec3::X, -std::f64::consts::FRAC_PI_2);
     }
-    let replay_tolerance = |upright| if horizontal { 1e-10 } else { upright };
-    // The scalar algorithm rounds the two witnesses independently to f32.
-    let gap_tolerance = if horizontal { 7e-9 } else { 1e-12 };
+    // Both cases replay the Bullet path of the generator to 1e-10. The scalar algorithm
+    // rounds the two witnesses independently to f32 (measured gap error 4.2e-9 upright).
+    let replay_tolerance = 1e-10;
+    let gap_tolerance = 7e-9;
     assert_eq!(csv.lines().count(), 256);
     let mut active = 0;
     for (step, line) in csv.lines().enumerate() {
@@ -113,8 +115,8 @@ fn replay(csv: &str, horizontal: bool) {
         assert!((momentum(&mesh, 0) - p + force * DT).norm() < 1e-12);
         assert!((body.velocity - velocity - force * DT).norm() < 1e-12);
         assert!(((body.angular_velocity - spin) * INERTIA - torque * DT).norm() < 1e-12);
-        let compare = |column: usize, v: Vec3, upright: f64| {
-            let tolerance = replay_tolerance(upright);
+        let compare = |column: usize, v: Vec3| {
+            let tolerance = replay_tolerance;
             for (j, x) in [v.x, v.y, v.z].into_iter().enumerate() {
                 let expected = row[column + j];
                 assert!(
@@ -126,26 +128,22 @@ fn replay(csv: &str, horizontal: bool) {
         };
         for id in 0..3 {
             let n = mesh.node(id).unwrap();
-            compare(2 + 6 * id, n.position, 1e-8);
-            compare(5 + 6 * id, n.velocity, 1e-7);
+            compare(2 + 6 * id, n.position);
+            compare(5 + 6 * id, n.velocity);
         }
-        compare(20, body.position, 1e-8);
-        compare(23, body.velocity, 1e-7);
-        compare(26, body.angular_velocity, 2e-7);
+        compare(20, body.position);
+        compare(23, body.velocity);
+        compare(26, body.angular_velocity);
         let q = body.orientation;
         for (j, x) in [q.w, q.x, q.y, q.z].into_iter().enumerate() {
             assert!(
-                (x - row[29 + j]).abs() <= replay_tolerance(2e-8),
+                (x - row[29 + j]).abs() <= replay_tolerance,
                 "step {step}, quaternion {j}"
             );
         }
-        compare(33, force, 1e-5);
+        compare(33, force);
         if horizontal {
-            compare(
-                36,
-                hits.first().map_or(Vec3::ZERO, |hit| hit.point_b),
-                1e-10,
-            );
+            compare(36, hits.first().map_or(Vec3::ZERO, |hit| hit.point_b));
         }
     }
     assert_eq!(active, if horizontal { 168 } else { 167 });

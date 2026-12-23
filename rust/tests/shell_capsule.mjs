@@ -32,7 +32,7 @@ function capsule(world, position) {
 async function scene({ count = 1, index = 0, factory = createShellRigidGroup, horizontal = false } = {}) {
     const group = await factory(module, count);
     group.world.setSmc(smc);
-    // The vertical capsule checks the analytic contact path, not the Bullet default.
+    // The closed-form checks use the analytic path; replay selects the Bullet path of the generator.
     group.world.setMeshContactMode("auto");
     const id = capsule(group.world, [0, 0, horizontal ? 0.125 : 0.25]);
     if (horizontal) {
@@ -59,11 +59,14 @@ function near(actual, expected) {
 
 for (const horizontal of [false, true]) {
     const group = await scene({ horizontal });
+    // shell-rigid-mesh.sh runs ChSystemSMC with the Bullet collision system in both cases.
+    group.world.setMeshContactMode("scalar");
     const { world, shells: [shell] } = group;
     const file = horizontal ? "./shell-horizontal.csv" : "./shell-capsule.csv";
     const csv = await readFile(new URL(file, import.meta.url), "utf8");
     // The scalar algorithm rounds the two witnesses independently to f32.
-    const gapTolerance = horizontal ? 7e-9 : 1e-12;
+    // The scalar algorithm rounds the two witnesses independently to f32 (gap error 4.2e-9 upright).
+    const gapTolerance = 7e-9;
     const rows = csv.trim().split("\n");
     assert.equal(rows.length, 256);
     let active = 0;
@@ -109,8 +112,9 @@ for (const horizontal of [false, true]) {
         near(body.velocity, before.velocity.map((v, i) => v + dt * force[i]));
         near(body.angularVelocity, before.angularVelocity.map((v, i) => v + dt * torque[i] / inertia));
         let column = 2;
-        function compare(vector, uprightTolerance) {
-            const tolerance = horizontal ? 1e-10 : uprightTolerance;
+        // Both cases replay the Bullet path of the generator to 1e-10.
+        function compare(vector) {
+            const tolerance = 1e-10;
             for (const value of vector) {
                 assert.ok(Math.abs(value - row[column]) <= tolerance,
                     `step ${step}, column ${column}, ${value} vs ${row[column]}`);
@@ -119,15 +123,15 @@ for (const horizontal of [false, true]) {
         }
         for (let i = 0; i < 3; i++) {
             const n = shell.node(i);
-            compare(n.position, 1e-8);
-            compare(n.velocity, 1e-7);
+            compare(n.position);
+            compare(n.velocity);
         }
-        compare(body.position, 1e-8);
-        compare(body.velocity, 1e-7);
-        compare(body.angularVelocity, 2e-7);
-        compare(body.orientation, 2e-8);
-        compare(force, 1e-5);
-        if (horizontal) compare(hits[0]?.pointB ?? [0, 0, 0], 1e-10);
+        compare(body.position);
+        compare(body.velocity);
+        compare(body.angularVelocity);
+        compare(body.orientation);
+        compare(force);
+        if (horizontal) compare(hits[0]?.pointB ?? [0, 0, 0]);
         assert.equal(column, row.length);
     }
     assert.equal(active, horizontal ? 168 : 167);
