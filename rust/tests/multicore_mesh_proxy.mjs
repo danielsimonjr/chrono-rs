@@ -91,6 +91,25 @@ for (const [scene, sys] of scenes.entries()) {
     }
 }
 
+// Without setTriangles the spheres meet the triangles of CreateMeshProxy and
+// the replay parts.
+{
+    const still = await createMulticoreSystem(wasm, {
+        envelope: .005, bins: [4, 4, 2], mode: "sliding", iterations: { normal: 0, sliding: 50 }, tolerance: 1e-4,
+        bilateralIterations: 0, bodies: bodies({ friction: f32(.6) }, { friction: f32(.3) }, false),
+    });
+    still.setTriangles = () => {};
+    update(still, 0);
+    let parted = false;
+    for (let k = 1; k <= 60; ++k) {
+        const out = still.step(STEP);
+        update(still, k * STEP);
+        parted ||= out.bodies.slice(8).flatMap(b => [...b.position, ...b.velocity]).some((v, j) =>
+            v !== rows[k][3 + 13 * 8 + 13 * Math.floor(j / 6) + (j % 6 < 3 ? j % 6 : 4 + j % 6)]);
+    }
+    assert.ok(parted);
+}
+
 // Invalid triangles, counts and families are refused with the mesh unchanged.
 const sys = scenes[0];
 const tri = [[-.1, -.1, 0], [.1, -.1, 0], [0, .1, 0]];
@@ -104,7 +123,11 @@ await assert.rejects(createMulticoreSystem(wasm, { bodies: [{ triangles: [tri], 
 await assert.rejects(createMulticoreSystem(wasm, { bodies: [{ shapes: [{ type: "sphere", size: [1] }], family: [1 << 15, 0] }] }), RangeError);
 await assert.rejects(createMulticoreSystem(wasm, { bodies: [{ family: [1, 1] }] }), RangeError);
 
-// The largest mesh body: 4096 triangles; one more is refused.
+// The largest mesh body: 4096 triangles; one more is refused when added.
+// The step has the bounds of the broadphase: the strip leans out of its
+// plane, since a grid of zero extent on an axis is refused, and 64 bins
+// keep the pair tests of a bin below 2^20 (one bin would hold 4096 * 4095 /
+// 2 of them).
 const strip = n => Array.from({ length: n }, (_, i) => [[i, 0, 0], [i + 1, 0, 0], [i, 1, .5]]);
 const big = await createMulticoreSmcSystem(wasm, { bins: [64, 1, 1], bodies: [{ fixed: true, triangles: strip(4096) }] });
 big.setTriangles(0, strip(4096).map(t => t.map(([x, y, z]) => [x, y, z + .1])));

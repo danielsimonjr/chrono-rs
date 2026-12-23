@@ -2683,7 +2683,10 @@ rising mesh of 8 triangles under three falling spheres, with free proxies
 in the NSC system and fixed ones in the SMC system, bit for bit natively
 and through `createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm
 (bodies with `triangles` and `material` in place of shapes, `family`, and
-`setTriangles`). A mesh body holds at most 4096 triangles in Wasm. Moving
+`setTriangles`). A mesh body holds at most 4096 triangles in Wasm; the
+step keeps the bounds of the broadphase, which refuses a grid of zero
+extent on an axis (a flat mesh alone) and more than 2^20 pair tests in the
+bins (4096 triangles in one bin). Moving
 a body to another triangle count, a vertex that is not finite or a
 degenerate triangle is refused with the mesh unchanged.
 
@@ -2722,8 +2725,10 @@ the `particles` option, `setParticles`, `particles` and `impulses` of
 `createMulticoreSystem` in Wasm. [Three fluid scenes](tests/multicore_fluid.rs)
 after demo_MCORE_fluidNSC (artificial pressure, viscous rows, a floor and a
 sphere) agree with the compiled steps to 1.4e-17 on every state, impulse
-and density natively, and to 6.8e-13 (the `powf` of the Wasm math
-library) with the `fluid` field of `particles` and `density` in Wasm.
+and density natively. With the `fluid` field of `particles` and `density`
+in Wasm the first five steps agree bit for bit and later ones within a few
+ulps (at most 6.8e-13 on densities near 1000 kg/m³); the cause is not
+established, the Wasm `pow` being the likely one.
 
 Three compiled defects are not reproduced unless `compiled_quirks` is set,
 or are refused: particles without any rigid shape crash the compiled step
