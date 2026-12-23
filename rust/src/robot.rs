@@ -2,9 +2,11 @@
 pub mod actuation;
 pub mod copter;
 pub mod curiosity;
+pub(crate) mod motor;
 pub mod part;
 pub mod robosimian;
 pub mod rover;
+pub(crate) mod rover_step;
 pub mod turtlebot;
 pub mod viper;
 pub use actuation::{ActuationError, Phase, RobotActuation};

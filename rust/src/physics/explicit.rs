@@ -52,7 +52,7 @@ impl System {
         self.advance_explicit(dt, stepper, Some(projection))
     }
 
-    fn advance_explicit(
+    pub(super) fn advance_explicit(
         &mut self,
         dt: f64,
         stepper: ExplicitStepper,

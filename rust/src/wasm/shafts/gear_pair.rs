@@ -1,4 +1,4 @@
-use super::{super::geometry::DATA, TRAIN};
+use super::{super::geometry::DATA, has_room, TRAIN};
 use crate::shaft::{
     ElasticGear, GearChain, GearMesh, GearNetwork, GearPair, GearState, Link, Shaft,
 };
@@ -51,6 +51,9 @@ pub extern "C" fn shaft_elastic_gear(
     rest: f64,
     compiled_quirks: bool,
 ) -> bool {
+    if !TRAIN.with_borrow(has_room) {
+        return false;
+    }
     let gear = ElasticGear {
         stiffness,
         damping,
@@ -61,6 +64,30 @@ pub extern "C" fn shaft_elastic_gear(
     };
     TRAIN.with_borrow_mut(|train| {
         let Some(link) = Link::elastic_gear(a, b, gear, &train.shafts) else {
+            return false;
+        };
+        train.links.push(link);
+        true
+    })
+}
+
+/// ChShaftsTorsionSpringDamper as compiled in a ChSystem (`Link::torsion_damper_compiled`): stiffness in N m/rad,
+/// damping in N m s/rad and rest phase in rad. Read it with `shaft_elastic_gear_state` at radius 1.
+#[no_mangle]
+pub extern "C" fn shaft_torsion_compiled_add(
+    a: usize,
+    b: usize,
+    stiffness: f64,
+    damping: f64,
+    rest: f64,
+) -> bool {
+    if !TRAIN.with_borrow(has_room) {
+        return false;
+    }
+    TRAIN.with_borrow_mut(|train| {
+        let Some(link) =
+            Link::torsion_damper_compiled(a, b, stiffness, damping, rest, &train.shafts)
+        else {
             return false;
         };
         train.links.push(link);

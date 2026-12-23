@@ -12,6 +12,14 @@ use crate::{
 
 /// Target residual for the joint-only velocity solve.
 pub(crate) const VELOCITY_TOLERANCE: f64 = 1e-10;
+/// Iterations of the projected solve that continues after the active-set
+/// correction fails on a set of joint rows without contacts.
+const REDUNDANT_BB_ITERATIONS: usize = 4096;
+/// Largest violation in m/s or rad/s that the continued solve accepts. On
+/// the redundant loops of the Curiosity rover it stalls at 1.004e-10, just
+/// above [VELOCITY_TOLERANCE]; contradictory rows stay at their
+/// contradiction, 5e-7 and more in the tests of `step_failure.rs`.
+const REDUNDANT_TOLERANCE: f64 = 1e-9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -699,6 +707,74 @@ pub(crate) fn project(
     )
 }
 
+/// The rows of an anchored joint (point rows, then the rows of its rotation) at the poses `poses`.
+fn anchored_rows(
+    joint: Joint,
+    poses: &[Body],
+    dt: f64,
+    constraints: &mut Vec<Constraint>,
+) -> Result<(), ()> {
+    let Joint::Anchored {
+        a,
+        b,
+        local_a,
+        local_b,
+        rotation,
+    } = joint
+    else {
+        return Err(());
+    };
+    let (first, second) = pair(a, b, poses).ok_or(())?;
+    let qa = first.frame().rotation;
+    let qb = second.frame().rotation;
+    let ra = qa.rotate(local_a);
+    let rb = qb.rotate(local_b);
+    let error = (first.position - second.position) + (ra - rb);
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+    // ChLinkLock and ChLinkMateGeneric express the separation in
+    // the rotating marker B axes; differentiating it adds
+    // -omega_B x error to the relative point velocity.
+    let marker_b = match rotation {
+        Rotation::LockRevolute { marker_a, marker_b }
+        | Rotation::LockFixed { marker_a, marker_b } => {
+            if ![marker_a, marker_b]
+                .iter()
+                .all(|q| (q.norm() - 1.).abs() <= 1e-10)
+            {
+                return Err(());
+            }
+            Some(marker_b)
+        }
+        // ChLinkLockSpherical and ChLinkMateSpherical: frame 2 has
+        // the axes of body B.
+        Rotation::LockSpherical { marker_b } => {
+            if (marker_b.norm() - 1.).abs() > 1e-10 {
+                return Err(());
+            }
+            Some(marker_b)
+        }
+        _ => None,
+    };
+    let (axes, arm_b) = if let Some(marker_b) = marker_b {
+        let basis = qb * marker_b;
+        (axes.map(|n| basis.rotate(n)), rb + error)
+    } else {
+        (axes, rb)
+    };
+    for n in axes {
+        let mut jac = row(a, n);
+        jac.extend(components(6 * a + 3, qa.conjugate().rotate(ra.cross(n))));
+        jac.extend(row(b, -n));
+        jac.extend(components(
+            6 * b + 3,
+            qb.conjugate().rotate(arm_b.cross(-n)),
+        ));
+        constraints.push(Constraint::bilateral(jac, error.dot(n) / dt));
+    }
+    angular_rows(rotation, [a, b], [qa, qb], dt, constraints)?;
+    Ok(())
+}
+
 // Solve J*v + C(q)/dt = 0 (or >= 0 for limits), then correct the trial drift. The linearised implicit terms of stiff loads, when
 // given, are part of the system matrix of the step.
 pub(crate) fn project_stiff(
@@ -815,65 +891,23 @@ pub(crate) fn project_stiff(
                     Constraint::unilateral(jac, bias)
                 });
             }
-            Joint::Anchored {
-                a,
-                b,
-                local_a,
-                local_b,
-                rotation,
-            } => {
-                let (first, second) = pair(a, b, previous).ok_or(fail)?;
-                let qa = first.frame().rotation;
-                let qb = second.frame().rotation;
-                let ra = qa.rotate(local_a);
-                let rb = qb.rotate(local_b);
-                let error = (first.position - second.position) + (ra - rb);
+            Joint::Anchored { rotation, .. } => {
                 if matches!(rotation, Rotation::Universal { .. }) {
                     universals.push((index, constraints.len()));
                 }
-                let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-                // ChLinkLock and ChLinkMateGeneric express the separation in
-                // the rotating marker B axes; differentiating it adds
-                // -omega_B x error to the relative point velocity.
-                let marker_b = match rotation {
-                    Rotation::LockRevolute { marker_a, marker_b }
-                    | Rotation::LockFixed { marker_a, marker_b } => {
-                        if ![marker_a, marker_b]
-                            .iter()
-                            .all(|q| (q.norm() - 1.).abs() <= 1e-10)
-                        {
-                            return Err(fail);
-                        }
-                        Some(marker_b)
-                    }
-                    // ChLinkLockSpherical and ChLinkMateSpherical: frame 2 has
-                    // the axes of body B.
-                    Rotation::LockSpherical { marker_b } => {
-                        if (marker_b.norm() - 1.).abs() > 1e-10 {
-                            return Err(fail);
-                        }
-                        Some(marker_b)
-                    }
-                    _ => None,
-                };
-                let (axes, arm_b) = if let Some(marker_b) = marker_b {
-                    let basis = qb * marker_b;
-                    (axes.map(|n| basis.rotate(n)), rb + error)
-                } else {
-                    (axes, rb)
-                };
-                for n in axes {
-                    let mut jac = row(a, n);
-                    jac.extend(components(6 * a + 3, qa.conjugate().rotate(ra.cross(n))));
-                    jac.extend(row(b, -n));
-                    jac.extend(components(
-                        6 * b + 3,
-                        qb.conjugate().rotate(arm_b.cross(-n)),
-                    ));
-                    constraints.push(Constraint::bilateral(jac, error.dot(n) / dt));
+                anchored_rows(joint, previous, dt, &mut constraints).map_err(|()| fail)?;
+                // GetReaction1 and GetReaction2 of ChLinkLockLock, ChLinkMateFix, ChLinkLockSpherical and
+                // ChLinkMateSpherical, as world loads on both bodies.
+                if matches!(
+                    rotation,
+                    Rotation::LockFixed { .. } | Rotation::LockSpherical { .. }
+                ) {
+                    links.push(link::LinkRows {
+                        index,
+                        start,
+                        count: constraints.len() - start,
+                    });
                 }
-                angular_rows(rotation, [a, b], [qa, qb], dt, &mut constraints)
-                    .map_err(|()| fail)?;
             }
             Joint::Screw { .. } => {
                 screw::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?
@@ -1224,9 +1258,29 @@ pub(crate) fn project_stiff(
         {
             solution.velocity
         } else if contacts.is_none() {
-            // Refine near-redundant linkage and shaft rows only.
-            crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE)
-                .ok_or(StepFailure::NoSolution)?
+            // Refine near-redundant linkage and shaft rows only. The
+            // correction can fail on a singular set of consistent rows
+            // (closed loops of revolute joints); continue the projected solve
+            // from its impulses then, as ChSolverBB iterates on, and accept
+            // it once it meets the tolerance. Contradictory rows stall above
+            // it and have no solution.
+            match crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE) {
+                Some(velocity) => velocity,
+                None => {
+                    let long = Bb {
+                        tolerance: VELOCITY_TOLERANCE,
+                        max_iterations: REDUNDANT_BB_ITERATIONS,
+                        warm_start: true,
+                        ..Bb::default()
+                    }
+                    .solve(&inv, &free, rows)
+                    .map_err(StepFailure::Solver)?;
+                    if !(long.converged || long.max_violation <= REDUNDANT_TOLERANCE) {
+                        return Err(StepFailure::NoSolution);
+                    }
+                    long.velocity
+                }
+            }
         } else {
             return Err(StepFailure::ContactNotConverged);
         };
@@ -1254,7 +1308,7 @@ pub(crate) fn project_stiff(
             // A newly inserted spinning mesh needs the same quaternion
             // derivative as in free flight, even if other bodies collide.
             || (coupled
-                && (old.rotation_state().is_some()
+                && (old.raw_quaternion().is_some()
                     || (old.mesh.is_some() && old.angular_velocity != Vec3::ZERO)));
         if !body.fixed {
             let velocity = Vec3::new(v[0], v[1], v[2]);
@@ -1348,8 +1402,32 @@ pub(crate) fn project_stiff(
         ));
     }
     for rows in links {
-        let reaction = link::reaction(rows, joints[rows.index], previous, bodies, &constraints, dt)
-            .map_err(|()| StepFailure::NotFinite)?;
+        let joint = joints[rows.index];
+        let reaction = if let Joint::Anchored {
+            rotation: Rotation::LockFixed { .. } | Rotation::LockSpherical { .. },
+            ..
+        } = joint
+        {
+            // ChLinkLock and ChLinkMateGeneric scatter the multipliers through the Jacobians of the Update that
+            // follows the step, at the end pose, and GetFrame2Abs is at that pose too.
+            let mut end = Vec::with_capacity(rows.count);
+            anchored_rows(joint, bodies, dt, &mut end).map_err(|()| StepFailure::NotFinite)?;
+            if end.len() != rows.count {
+                return Err(StepFailure::NotFinite);
+            }
+            for (e, c) in end.iter_mut().zip(&constraints[rows.start..]) {
+                e.lambda = c.lambda;
+            }
+            let at_end = link::LinkRows {
+                index: rows.index,
+                start: 0,
+                count: rows.count,
+            };
+            link::reaction(at_end, joint, bodies, bodies, &end, dt)
+        } else {
+            link::reaction(rows, joint, previous, bodies, &constraints, dt)
+        }
+        .map_err(|()| StepFailure::NotFinite)?;
         result.links.push((rows.index, reaction));
     }
     for (index, start) in universals {

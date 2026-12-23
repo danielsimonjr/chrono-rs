@@ -100,7 +100,7 @@ fn loads_and_history_match_chrono() {
 fn invalid_parameters_do_not_mount() {
     for bad in [
         TRUCK.replace("108,", "108.5,"),
-        TRUCK.replace("108,", "420,"),
+        TRUCK.replace("108,", "4294967296,"),
         TRUCK.replace("0.2095", "0.48"),
         TRUCK.replace("108,", "108, \"Parameters\": {},"),
         TRUCK.replace("0.8,", "0,"),
@@ -260,4 +260,34 @@ fn reported_slip_uses_last_accepted_contact_in_flight() {
     assert_eq!(world.checkpoint().unwrap(), before);
     world.body_mut(0).unwrap().position = Vec3::Z;
     assert_eq!(world.tmeasy_reported_slip(0), Some(-1.));
+}
+
+#[test]
+fn a_load_index_beyond_the_table_takes_the_last_load() {
+    // ChTMeasyTire::GetTireMaxLoad uses the last entry, 136000 kg, for an
+    // index past the end of its table (ChTMeasyTire.cpp:475-479).
+    let tire = |index: &str| TMeasyTire::from_json(&TRUCK.replace("\"Load Index\": 108", index));
+    for index in [
+        "\"Load Index\": 279",
+        "\"Load Index\": 280",
+        "\"Load Index\": 4000000000",
+    ] {
+        assert_eq!(
+            tire(index).unwrap().nominal_load,
+            0.5 * 136000. * 9.81,
+            "{index}"
+        );
+    }
+    assert_eq!(
+        tire("\"Load Index\": 278").unwrap().nominal_load,
+        0.5 * 132000. * 9.81
+    );
+    // GetUint takes neither a fraction, a negative value nor one above u32.
+    for index in [
+        "\"Load Index\": 108.5",
+        "\"Load Index\": -1",
+        "\"Load Index\": 4294967296",
+    ] {
+        assert!(tire(index).is_none(), "{index}");
+    }
 }

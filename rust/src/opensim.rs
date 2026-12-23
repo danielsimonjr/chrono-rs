@@ -970,6 +970,58 @@ mod tests {
         assert!((a - b).norm() < 1e-13, "{a:?} vs {b:?}");
     }
 
+    /// The world inertia tensor of a body built from a deck with products of inertia equals the deck tensor about
+    /// the mass center, turned by the body reference frame: the numbers of the body clavicle of
+    /// ScapulothorachicJoint_Shoulder.osim on the lever of the parser deck, whose universal joint turns it.
+    #[test]
+    fn products_of_inertia_keep_the_deck_tensor_in_the_world() {
+        let deck = include_str!("../tests/parser-opensim.osim").replacen(
+            "<mass>2</mass><mass_center>0.125 0 -0.25</mass_center>\n        <inertia_xx>1</inertia_xx><inertia_yy>1.5</inertia_yy><inertia_zz>2</inertia_zz>\n        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz>",
+            "<mass>0.156</mass><mass_center> -0.02172 0.01007 0.06704</mass_center>\n        <inertia_xx>6.4e-006</inertia_xx><inertia_yy>2.63e-005</inertia_yy><inertia_zz>2.43e-005</inertia_zz>\n        <inertia_xy>-6.7e-006</inertia_xy><inertia_xz>-9.5e-006</inertia_xz><inertia_yz>2.9e-006</inertia_yz>",
+            1,
+        );
+        let model = Model::parse(&deck).unwrap();
+        let lever = &model.bodies[1];
+        assert_eq!(lever.products, Vec3::new(-6.7e-6, -9.5e-6, 2.9e-6));
+        let world = model.system().unwrap();
+        let body = &world.bodies()[1];
+        let deck_tensor = |v: Vec3| {
+            let (d, p) = (lever.inertia, lever.products);
+            Vec3::new(
+                d.x * v.x + p.x * v.y + p.y * v.z,
+                p.x * v.x + d.y * v.y + p.z * v.z,
+                p.y * v.x + p.z * v.y + d.z * v.z,
+            )
+        };
+        let r = lever.reference.rotation;
+        assert!(
+            r.rotate(Vec3::X).dot(Vec3::X) < 0.999,
+            "the reference frame must turn the body"
+        );
+        let mut largest = 0f64;
+        for e in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(0.3, -0.5, 0.8)] {
+            let local = body.orientation.conjugate().rotate(e);
+            let principal = Vec3::new(
+                local.x * body.inertia.x,
+                local.y * body.inertia.y,
+                local.z * body.inertia.z,
+            );
+            let mine = body.orientation.rotate(principal);
+            let want = r.rotate(deck_tensor(r.conjugate().rotate(e)));
+            largest = largest.max((mine - want).norm());
+        }
+        assert!(largest < 1e-17, "{largest:e}");
+        let center = lever.reference.position + r.rotate(lever.mass_center);
+        assert!((body.position - center).norm() < 1e-15);
+        // A tensor that is not positive definite is refused.
+        let bad = deck.replacen(
+            "<inertia_xy>-6.7e-006</inertia_xy>",
+            "<inertia_xy>-6.7e-003</inertia_xy>",
+            1,
+        );
+        assert!(Model::parse(&bad).is_none_or(|m| m.system().is_none()));
+    }
+
     #[test]
     fn torque_axes_follow_the_documented_and_the_compiled_frames() {
         let mut model = Model::parse(&moving_deck()).unwrap();

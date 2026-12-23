@@ -181,7 +181,7 @@ fn residual_ok(
 /// of eigenvectors within `1e4 tol` plus 100 times the equation residual of Chrono's vectors; the
 /// equations of the system with the multipliers within `1e3 tol` of the norms of the terms; a
 /// rejected request must give `InaccurateMode`. Returns the largest eigenvalue and span
-/// differences in units of `tol`.
+/// differences as fractions of these bounds.
 pub fn replay_undamped(text: &str, rows: usize, solve: &Solve) -> (f64, f64) {
     assert_eq!(text.lines().count(), rows);
     let (mut worst_value, mut worst_vector) = (0f64, 0f64);
@@ -214,7 +214,7 @@ pub fn replay_undamped(text: &str, rows: usize, solve: &Solve) -> (f64, f64) {
         let magnitude = reference.iter().fold(1e-300f64, |s, z| s.max(z.abs()));
         for (a, b) in solution.eigenvalues.iter().zip(&reference) {
             let d = (*a - *b).abs() / magnitude;
-            worst_value = worst_value.max(d / tol);
+            worst_value = worst_value.max(d / (100. * tol));
             assert!(d <= 100. * tol, "case {id}: {a:?} vs {b:?}");
         }
         for v in &solution.eigenvectors {
@@ -235,7 +235,7 @@ pub fn replay_undamped(text: &str, rows: usize, solve: &Solve) -> (f64, f64) {
         // Clusters of equal eigenvalues are compared as subspaces of the positions.
         let (left, start, end) =
             worst_span(&reference, magnitude, &solution.eigenvectors, &vectors, n);
-        worst_vector = worst_vector.max(left / tol);
+        worst_vector = worst_vector.max(left / (1e4 * tol + 100. * theirs));
         assert!(
             left <= 1e4 * tol + 100. * theirs,
             "case {id}: cluster {start}..{end} left {left}"
