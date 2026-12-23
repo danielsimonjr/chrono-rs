@@ -62,6 +62,11 @@ impl Tdpf {
     pub fn time(&self) -> f64 {
         self.time
     }
+    /// The body states of the last read (`LoadSolidStates`), in world axes
+    /// (m, m/s, rad/s); the initial frames at rest before the first read.
+    pub fn states(&self) -> &[BodyState] {
+        &self.states
+    }
     /// The loads of the last evaluation per body (N, N m), zero before.
     pub fn forces(&self) -> &[BodyForce] {
         &self.forces
@@ -258,10 +263,16 @@ impl<P: Participant> Solver<P> for Tdpf {
         if time != self.time || !self.refreshed {
             return Err(Error::Solver);
         }
-        let forces = self
+        // OnDoStepDynamics(time, step): the state-space radiation integrates
+        // a first evaluation over the coupling step.
+        if !(dt > 0. && dt.is_finite()) {
+            return Err(Error::Solver);
+        }
+        let (forces, pending) = self
             .model
-            .evaluate(&self.states, time)
+            .prepare(&self.states, time, Some(dt))
             .ok_or(Error::Solver)?;
+        self.model.commit(pending);
         self.forces = forces;
         self.refreshed = false;
         self.time += dt;
