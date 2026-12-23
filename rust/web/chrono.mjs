@@ -6016,25 +6016,34 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 }
 
 // ChFsiFluidSystemSPH explicit step (sph::run): the WCSPH (problem "cfd") or CRM (problem "crm") step of
-// SphFluidDynamics::DoStepDynamics with the Euler or RK2 integrator on a ChFsiProblemCartesian box (box.sides: the
+// SphFluidDynamics::DoStepDynamics with the Euler, RK2, symplectic or implicit integrator (`implicit: { absTol, maxIter,
+// beta, densityProjection }`: SphForceISPH::ForceSPH); proximitySearchSteps is num_proximity_search_steps (the neighbor
+// search at every n-th step only) on a ChFsiProblemCartesian box (box.sides: the
 // wall flags of Construct) holding rigid bodies of primitive shapes (ProcessBody). SI units; body angular velocity and
 // acceleration in body axes. step(dt, { record }) keeps the intermediate results for record(part, stage): "boundary"
-// (state after the boundary kernel), "rates", "half" (RK2 half step) or "loads". A body is { pos, rot, velocity,
+// (state after the boundary kernel), "rates", "half" (RK2 half step), "loads" or "solves" (the Jacobi iterations of
+// the implicit step). A body is { pos, rot, velocity,
 // acceleration, angularVelocity, angularAcceleration, checkEmbedded, shapes }. At most 64 bodies and 1024 shapes.
 // With patch: { buffer, shift, compiledQuirks } the box is the moving patch of CRMTerrain (ConstructMovingPatch: its
 // corner at the origin, walls on every side but the top), and synchronize(bodyX) is Synchronize with the monitored body
 // at bodyX, returning whether the patch moved; a moved particle loses its Cam-Clay state (pcEvSv). compiledQuirks (or
 // patch.compiledQuirks) gives the compiled results: the rear and front indices of CRMTerrain.cpp:159-160, the kept pcEvSv
 // of a moved particle, and the RK2 stages that read the Cam-Clay strain rate of the previous evaluation
-// (System::set_compiled_quirks). state() carries the computational domain { min, max } (m).
+// (System::set_compiled_quirks). state() carries the computational domain { min, max } (m). domain: { min, max,
+// periodic: [x, y, z] } is SetComputationalDomain with BCType::PERIODIC on the flagged axes (default: the box of all
+// markers grown by the boundary layers); densityReinitSteps is density_reinit_steps (the density re-initialization of
+// SphForceWCSPH after that many force evaluations; the compiled quirks keep its no-op at a non-zero counter).
 export async function createSphRun(source, {
     problem = "cfd", kernel = "cubic", spacing, h = spacing, density = 1000, viscosity = 0.001, soundSpeed = 10, eos = "tait",
     basePressure = 0, viscosityMethod = "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
     gravity = [0, 0, -9.81], bodyForce = [0, 0, 0], freeSurfaceThreshold = 0.8, shifting = null, granular = {},
-    integrator = "rk2", layers = 3, zeroHeight = null, velocity = [0, 0, 0], box, bodies = [], patch = null, compiledQuirks = false,
+    integrator = "rk2", implicit = {}, proximitySearchSteps = 1, densityReinitSteps = 2147483647, layers = 3, zeroHeight = null,
+    velocity = [0, 0, 0], box, domain = null, bodies = [], patch = null, compiledQuirks = false,
 }) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_run_create === "function");
+    check(implicit && typeof implicit === "object");
+    const im = { absTol: 0, maxIter: 1000, beta: 1, densityProjection: false, ...implicit };
     const pick = (list, x) => { const i = list.indexOf(x); check(i >= 0); return i; };
     const shifts = [null, "ppst", "xsph", "ppstXsph", "diffusion", "diffusionXsph"];
     check(shifting === null || (typeof shifting === "object" && !Array.isArray(shifting)));
@@ -6045,13 +6054,17 @@ export async function createSphRun(source, {
     check(Array.isArray(bodies) && bodies.length <= 64);
     check(patch === null || (typeof patch === "object" && typeof (patch.compiledQuirks ?? false) === "boolean"));
     check(typeof compiledQuirks === "boolean");
+    check(domain === null || (typeof domain === "object" && Array.isArray(domain.periodic ?? [false, false, false])));
+    const periodic = domain?.periodic ?? [false, false, false];
+    check(periodic.length === 3 && periodic.every(x => typeof x === "boolean"));
     const config = [pick(["cfd", "crm"], problem), pick(["quadratic", "cubic", "quintic", "wendland"], kernel), spacing, h,
         density, viscosity, soundSpeed, pick(["tait", "isothermal"], eos), basePressure,
         pick(["laminar", "artificialUnilateral", "artificialBilateral"], viscosityMethod), artificialViscosity,
         Number(densityDelta !== null), densityDelta ?? 0, epsMinDistance, ...vector(gravity), ...vector(bodyForce),
         freeSurfaceThreshold, pick(shifts, shifting === null ? null : shifting.method), s.xsph, s.push, s.pull, s.a, s.afsm, s.afst,
         pick(["muOfI", "mcc"], g.rheology), g.youngModulus, g.poissonRatio, g.muS, g.mu2, g.i0, g.diameter, g.cohesion,
-        g.mccM, g.mccKappa, g.mccLambda, g.mccVLambda, pick(["euler", "rk2"], integrator)];
+        g.mccM, g.mccKappa, g.mccLambda, g.mccVLambda, pick(["euler", "rk2", "symplectic", "implicit"], integrator), im.absTol, im.maxIter,
+        im.beta, Number(im.densityProjection), proximitySearchSteps, densityReinitSteps];
     const kinds = ["sphere", "box", "cylinder"];
     const bodyRows = [], shapeRows = [];
     for (const b of bodies) {
@@ -6068,17 +6081,128 @@ export async function createSphRun(source, {
     }
     writeVectors(wasm, wasm.mesh_values, config, [layers, Number(zeroHeight !== null), zeroHeight ?? 0, ...vector(velocity),
         ...vector(box.size), ...vector(box.pos ?? [0, 0, 0]), box.sides ?? 0, bodyRows.length, shapeRows.length,
-        Number(patch !== null), patch?.buffer ?? 0, patch?.shift ?? 0, Number(compiledQuirks || (patch?.compiledQuirks ?? false))],
+        Number(patch !== null), patch?.buffer ?? 0, patch?.shift ?? 0, Number(compiledQuirks || (patch?.compiledQuirks ?? false)),
+        Number(domain !== null), ...(domain === null ? [0, 0, 0, 0, 0, 0] : [...vector(domain.min), ...vector(domain.max)]),
+        periodic.reduce((m, on, k) => m | (on ? 1 << k : 0), 0)],
         bodyRows.flat(), shapeRows.flat());
     const markers = wasm.sph_run_create();
     check(markers > 0);
-    const marker = (d, k) => ({
+    return sphRunHandle(wasm, markers);
+}
+
+// The 19 values of a marker in the order of sph_run_state.
+function sphMarker(d, k) {
+    return {
         position: Array.from(d.subarray(k, k + 3)), velocity: Array.from(d.subarray(k + 3, k + 6)),
         rho: d[k + 6], pressure: d[k + 7], viscosity: d[k + 8], code: d[k + 9],
         tauDiag: Array.from(d.subarray(k + 10, k + 13)), tauOff: Array.from(d.subarray(k + 13, k + 16)),
         mcc: Array.from(d.subarray(k + 16, k + 19)),
+    };
+}
+
+// Write the YAML text of `kind` (0 an SPH fluid file, 1 an FSI wrapper) with the files of `catalog` and build it.
+function sphYamlInput(wasm, kind, label, text, catalog, reference, compiledQuirks) {
+    const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
+    check(field(label) && field(text) && field(reference) && catalog && typeof catalog === "object" &&
+        !Array.isArray(catalog) && typeof compiledQuirks === "boolean" && typeof wasm.sph_run_create_yaml === "function");
+    const parts = Object.entries(catalog);
+    // The Wasm reader takes at most 4 MiB of input and 256 files.
+    check(parts.length <= 256 && parts.every(([name, body]) => field(name) && field(body)) &&
+        parts.reduce((sum, [name, body]) => sum + name.length + body.length + 2, text.length + label.length + reference.length + 2)
+            <= 4 * 1024 * 1024);
+    writeText(wasm, [reference, label, text, ...parts.flat()].join("\0"));
+    const markers = wasm.sph_run_create_yaml(kind, compiledQuirks);
+    if (markers < 0) {
+        const n = wasm.sph_run_reason();
+        throw new Error(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, n)));
+    }
+    return markers;
+}
+
+// The coupling of ChFsiSystem::DoStepDynamics (fsi::FsiSystem) with the stub fluid of src/tests/rust/fsi-coupling.sh
+// (fsi::SpringFluid: from the last body states, the force -(k r + c v + ma a)(1 + t) and the torque -(kr w + mr alpha) +
+// t r x axis, r = position - anchor, absolute axes) and free bodies { mass, inertia, pos, rot, velocity, angularVelocity
+// (absolute axes), anchor } under gravity. scheme "concurrent" or "sequential"; at most 64 bodies. state() gives the
+// coupling time, the fluid clock and step count, and per body its pose, velocities, accelerations and the force
+// (absolute axes) and torque (body axes) of its FSI force accumulator.
+export async function createFsiSpringCoupling(source, { scheme = "concurrent", stepCfd, stepMbd = stepCfd,
+    gravity = [0, 0, -9.81], k, c, ma, kr, mr, axis, bodies }) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.fsi_spring_create === "function" && Array.isArray(bodies) && bodies.length <= 64);
+    const s = ["concurrent", "sequential"].indexOf(scheme);
+    check(s >= 0);
+    const rows = bodies.map(b => {
+        check(b && typeof b === "object" && Array.isArray(b.rot) && b.rot.length === 4);
+        return [b.mass, ...vector(b.inertia), ...vector(b.pos), ...b.rot, ...vector(b.velocity ?? [0, 0, 0]),
+            ...vector(b.angularVelocity ?? [0, 0, 0]), ...vector(b.anchor)];
     });
-    const markerList = (d, at) => Array.from({ length: (d.length - at) / 19 }, (_, i) => marker(d, at + 19 * i));
+    writeVectors(wasm, wasm.mesh_values, [s, stepCfd, stepMbd, ...vector(gravity), k, c, ma, kr, mr, ...vector(axis),
+        bodies.length], rows.flat());
+    check(wasm.fsi_spring_create() === bodies.length);
+    const v3 = (d, at) => Array.from(d.subarray(at, at + 3));
+    return {
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0 && wasm.fsi_spring_step(dt) === 1);
+        },
+        state() {
+            const d = geometryResult(wasm, wasm.fsi_spring_state());
+            return { time: d[0], fluidTime: d[1], fluidSteps: d[2], bodies: bodies.map((_, i) => {
+                const at = 3 + 25 * i;
+                return { pos: v3(d, at), rot: Array.from(d.subarray(at + 3, at + 7)), velocity: v3(d, at + 7),
+                    angularVelocity: v3(d, at + 10), acceleration: v3(d, at + 13), angularAcceleration: v3(d, at + 16),
+                    force: v3(d, at + 19), torque: v3(d, at + 22) };
+            }) };
+        },
+    };
+}
+
+// The explicit step of a fluid file of ChParserSphYAML (`SphDescription`, `Problem::from_description` and
+// `Config::from_description` in Rust): `catalog` maps the names of its model and solver files to their texts,
+// `reference` is its folder. Returns the object of createSphRun for the fluid and walls of the file, without bodies.
+// Throws with the reason for a file that the reader rejects or a setting that the step does not have (the Holmes
+// boundary, the Verlet scheme, the variable time step, the consistent discretizations). At most 2^15 markers.
+export async function createSphRunFromYaml(source, label, text, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    return sphRunHandle(wasm, sphYamlInput(wasm, 0, label, text, catalog, reference, compiledQuirks));
+}
+
+// ChParserFsiYAML::CreateFsiSystem for an SPH fluid with rigid bodies (`FsiDescription::sph_system` in Rust): the
+// multibody model of the wrapper, the explicit SPH step of its fluid file and the ChFsiSystemSPH that couples them
+// (CONCURRENT by default). `catalog` maps the names of the multibody and fluid files to their texts. step(dt) is
+// ChFsiSystem::DoStepDynamics (dt = 0: the step of the wrapper); state() gives the time, the step sizes, each FSI
+// body (multibody index, position, rotation, velocity, angular velocity, and the fluid force and torque of the last
+// exchange) and the markers. Throws with the reason for a wrapper that the readers or the builder refuse.
+export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    const markers = sphYamlInput(wasm, 1, "fsi.yaml", wrapper, catalog, reference, compiledQuirks);
+    const v3 = (d, k) => Array.from(d.subarray(k, k + 3));
+    return {
+        markers,
+        step(dt = 0) {
+            check(Number.isFinite(dt) && dt >= 0);
+            check(wasm.sph_fsi_step(dt) === 1);
+        },
+        setCouplingScheme(scheme) {
+            check(wasm.sph_fsi_scheme(["concurrent", "sequential"].indexOf(scheme)) === 1);
+        },
+        state() {
+            const d = geometryResult(wasm, wasm.sph_fsi_state());
+            const [time, step, stepCfd, stepMbd, nb, fluid, wall] = d;
+            const bodies = Array.from({ length: nb }, (_, i) => {
+                const k = 7 + 20 * i;
+                return { id: d[k], position: v3(d, k + 1), rotation: Array.from(d.subarray(k + 4, k + 8)),
+                    velocity: v3(d, k + 8), angularVelocity: v3(d, k + 11), force: v3(d, k + 14), torque: v3(d, k + 17) };
+            });
+            const at = 7 + 20 * nb;
+            return { time, step, stepCfd, stepMbd, fluid, wall, bodies,
+                markers: Array.from({ length: (d.length - at) / 19 }, (_, i) => sphMarker(d, at + 19 * i)) };
+        },
+    };
+}
+
+function sphRunHandle(wasm, markers) {
+    const pick = (list, x) => { const i = list.indexOf(x); check(i >= 0); return i; };
+    const markerList = (d, at) => Array.from({ length: (d.length - at) / 19 }, (_, i) => sphMarker(d, at + 19 * i));
     const loads = (d, at, n) => Array.from({ length: n }, (_, i) => ({
         force: Array.from(d.subarray(at + 6 * i, at + 6 * i + 3)), torque: Array.from(d.subarray(at + 6 * i + 3, at + 6 * i + 6)) }));
     return {
@@ -6106,10 +6230,11 @@ export async function createSphRun(source, {
             return { time, markerMass, fluid, wall, bodies: nb, domain, loads: loads(d, 11, nb), markers: markerList(d, 11 + 6 * nb) };
         },
         record(part, stage = 0) {
-            const p = pick(["boundary", "rates", "half", "loads"], part);
+            const p = pick(["boundary", "rates", "half", "loads", "solves"], part);
             check(Number.isInteger(stage) && stage >= 0);
             const d = geometryResult(wasm, wasm.sph_run_record(p, stage));
             if (p === 3) return loads(d, 0, d.length / 6);
+            if (p === 4) return { velocity: { iterations: d[0], residual: d[1] }, pressure: { iterations: d[2], residual: d[3] } };
             if (p !== 1) return markerList(d, 0);
             return Array.from({ length: d.length / 13 }, (_, i) => ({
                 derivVelRho: Array.from(d.subarray(13 * i, 13 * i + 4)), shift: Array.from(d.subarray(13 * i + 4, 13 * i + 7)),
@@ -21020,9 +21145,12 @@ export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, 
 // `rig: { location: [x, y, z], mass }` gives rank 0 the physics of ChVehicleCosimRigNode,
 // `rigidTerrain: { spec, length, width, stepSize, compiledQuirks }` gives rank 1 that of
 // ChVehicleCosimTerrainNodeRigid (spec: the JSON text), `scmTerrain: { spec, length, width,
-// stepSize }` that of ChVehicleCosimTerrainNodeSCM; errors() then measures them against
-// the recording.
-export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, scmTerrain, ...options } = {}) {
+// stepSize }` that of ChVehicleCosimTerrainNodeSCM, `granularTerrain: { spec, stepSize,
+// settlingTime, compiledQuirks }` that of ChVehicleCosimTerrainNodeGranularOMP (SMC, settled
+// before the exchange) and `granularDemTerrain` (same keys) that of
+// ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM; errors() then measures them against the
+// recording.
+export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, scmTerrain, granularTerrain, granularDemTerrain, ...options } = {}) {
     const wasm = await instantiate(source);
     const {
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
@@ -21052,6 +21180,18 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         check(typeof t.spec === "string");
         put(new TextEncoder().encode(t.spec));
         check(wasm.cosim_use_scm_terrain(t.length, t.width, t.stepSize));
+    }
+    if (granularTerrain !== undefined) {
+        const t = granularTerrain;
+        check(typeof t.spec === "string");
+        put(new TextEncoder().encode(t.spec));
+        check(wasm.cosim_use_granular_omp_terrain(t.stepSize, t.settlingTime, t.compiledQuirks === true));
+    }
+    if (granularDemTerrain !== undefined) {
+        const t = granularDemTerrain;
+        check(typeof t.spec === "string");
+        put(new TextEncoder().encode(t.spec));
+        check(wasm.cosim_use_granular_dem_terrain(t.stepSize, t.settlingTime, t.compiledQuirks === true));
     }
     const status = code => {
         if (code !== 0) throw Object.assign(new Error(`cosim error ${code}`), { code });
@@ -21095,6 +21235,121 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         dbpOutputLine(time) {
             const n = wasm.cosim_dbp_output(time);
             return n === 0 ? null : pathString(wasm, n - 1);
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChVehicleCosimTerrainNodeGranularOMP (SMC): a granular bed from the text of a GRANULAR_OMP
+// specification, constructed at once (at most 3840 particles), with the terrain step
+// `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
+// body(i) gives { tag, position, rotation [w, x, y, z], velocity, angularVelocity (body
+// frame), force, torque (last step) }.
+export async function createGranularTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false } = {}) {
+    check(typeof spec === "string" && Number.isFinite(stepSize) && Number.isFinite(settlingTime) && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, spec);
+    check(wasm.granular_omp_open(stepSize, settlingTime, compiledQuirks));
+    const read = count => geometryResult(wasm, count);
+    return {
+        /** Replace the bed in this instance; false, with the bed kept, for invalid input. */
+        reopen(text, options = {}) {
+            const o = { stepSize, settlingTime, compiledQuirks, ...options };
+            if (typeof text !== "string" || text.length === 0) return false;
+            writeText(wasm, text);
+            return wasm.granular_omp_open(o.stepSize, o.settlingTime, o.compiledQuirks === true) !== 0;
+        },
+        settle() {
+            const steps = wasm.granular_omp_settle();
+            check(steps >= 0);
+            return steps;
+        },
+        advance(dt) {
+            check(Number.isFinite(dt) && wasm.granular_omp_advance(dt));
+        },
+        bodyCount: () => wasm.granular_omp_bodies(),
+        summary() {
+            const v = read(wasm.granular_omp_summary());
+            return { time: v[0], particles: v[1], contacts: v[2], kineticEnergy: v[3], height: v[4], initHeight: v[5], packingDensity: v[6], depth: v[7] };
+        },
+        body(i) {
+            check(Number.isInteger(i) && i >= 0);
+            const v = read(wasm.granular_omp_body(i));
+            return {
+                tag: v[0], position: [v[1], v[2], v[3]], rotation: [v[4], v[5], v[6], v[7]], velocity: [v[8], v[9], v[10]],
+                angularVelocity: [v[11], v[12], v[13]], force: [v[14], v[15], v[16]], torque: [v[17], v[18], v[19]],
+            };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChVehicleCosimTrackedVehicleNode over the port's tracked vehicle at its initialized
+// configuration beside a replay of the terrain rank of `trace` (a two-rank PMPI trace), both
+// in this instance: `vehicleJSON` is a TrackedVehicle file and `files` maps the names it
+// refers to (relative to the vehicle data directory) to their texts. The port has no stepped
+// tracked vehicle, so the run stops after the exchange of step 0 (`stopped`). Returns the
+// calls of each rank, the largest differences with the trace ({ pose, velocity, force, other },
+// negative when a call differs otherwise), the shoes of each side, the shoe mass and the
+// sprocket addendum radius.
+export async function replayTrackedVehicle(source, trace, vehicleJSON, files, { location = [0, 0, 0], yaw = 0, stepSize = 1e-3, steps = 3 } = {}) {
+    const text = t => typeof t === "string" && t.length > 0 && !t.includes("\0");
+    check(text(trace) && text(vehicleJSON) && files && typeof files === "object" && Array.isArray(location) && location.length === 3);
+    const fields = [trace, vehicleJSON];
+    for (const [name, t] of Object.entries(files)) {
+        check(text(name) && text(t));
+        fields.push(name, t);
+    }
+    const wasm = await instantiate(source);
+    writeText(wasm, fields.join("\0"));
+    const v = geometryResult(wasm, wasm.cosim_tracked_replay(...location, yaw, stepSize, steps));
+    return {
+        calls: [v[0], v[1]], stopped: v[2] === 1, error: { pose: v[3], velocity: v[4], force: v[5], other: v[6] },
+        shoes: [v[7], v[8]], shoeMass: v[9], addendumRadius: v[10], memoryBytes: wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM: a granular bed from the text of a
+// GRANULAR_DEM specification, constructed at once (at most 16,000 particles), with the DEM
+// step `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
+// particle(i) gives { position, velocity, angularVelocity }; meshCoefficients(material) the
+// [Kn, Gn, Kt, Gt, friction] of the contacts with an object of that SMC material.
+export async function createGranularDemTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false } = {}) {
+    check(typeof spec === "string" && Number.isFinite(stepSize) && Number.isFinite(settlingTime) && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, spec);
+    check(wasm.granular_dem_open(stepSize, settlingTime, compiledQuirks));
+    const read = count => geometryResult(wasm, count);
+    return {
+        /** Replace the bed in this instance; false, with the bed kept, for invalid input. */
+        reopen(text, options = {}) {
+            const o = { stepSize, settlingTime, compiledQuirks, ...options };
+            if (typeof text !== "string" || text.length === 0) return false;
+            writeText(wasm, text);
+            return wasm.granular_dem_open(o.stepSize, o.settlingTime, o.compiledQuirks === true) !== 0;
+        },
+        settle() {
+            const steps = wasm.granular_dem_settle();
+            check(steps >= 0);
+            return steps;
+        },
+        advance(dt) {
+            check(Number.isFinite(dt) && wasm.granular_dem_advance(dt));
+        },
+        summary() {
+            const v = read(wasm.granular_dem_summary());
+            return {
+                time: v[0], particles: v[1], contacts: v[2], kineticEnergy: v[3], height: v[4], initHeight: v[5],
+                packingDensity: v[6], depth: v[7], frictionMode: v[8], lengths: [v[9], v[10], v[11]], coefficients: [...v.slice(12, 17)],
+            };
+        },
+        particle(i) {
+            check(Number.isInteger(i) && i >= 0);
+            const v = read(wasm.granular_dem_particle(i));
+            return { position: [v[0], v[1], v[2]], velocity: [v[3], v[4], v[5]], angularVelocity: [v[6], v[7], v[8]] };
+        },
+        meshCoefficients({ friction, restitution, youngModulus, poissonRatio, kn, gn, kt, gt }) {
+            const m = [friction, restitution, youngModulus, poissonRatio, kn, gn, kt, gt];
+            check(m.every(Number.isFinite));
+            return read(wasm.granular_dem_mesh_coefficients(...m));
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };

@@ -8635,18 +8635,41 @@ const tank = await buildSphProblem(wasm, { spacing: 0.05, layers: 3, ops: [
 // tank.sph[i] = { grid: [i, j, k], position: [x, y, z] }
 ```
 
-Natively, `Problem::build_fsi(system, bodies, props, settings)` is the rest of `ChFsiProblemSPH::Initialize`: it removes
-the particles inside each `RigidBody`, makes a `fluid::Fluid` with the lattice mass `rho0 / sum W` of
-ChFsiFluidSystemSPH (`sph::problem::marker_mass`) and the initial state of the description, attaches the wall markers to
-a new fixed ground body and the body markers of CreateRigidBodyBce to their bodies, relative to the center of mass, in
-an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
-compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
-`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). Each particle starts with the pressure of
-DepthPressurePropertiesCallback, as AddSPHParticle stores it. At `d0_multiplier = 1` the load of the midpoint
-evaluation, which the coupling hands on, is 40 % of the buoyancy of the sphere. Particle shifting is not handed on.
+Natively, `Problem::build_fsi(system, bodies, props, config, step)` is the rest of `ChFsiProblemSPH::Initialize` and
+the `ChFsiSystemSPH` that couples the fluid with the multibody system: it removes the particles inside each `RigidBody`,
+builds the explicit SPH step (`sph::run::System::from_problem`, with the particle shifting, the periodic axes and the
+density re-initialisation of `config`) and adds a fixed ground body to the system. `sph::run::Config::from_description`
+turns a fluid file of `ChParserSphYAML` into that configuration and refuses what the step does not have (the Holmes
+boundary, the Verlet scheme, the variable time step, the consistent discretizations); an unknown enumeration word, such
+as `shifting_method: DIFUSSION` in data/yaml/fsi/wave_tank, is refused with the word and the valid words. `fsi::FsiSystem::step` is `ChFsiSystem::DoStepDynamics`: with the CONCURRENT scheme of
+`ChFsiSystemSPH` both phases advance from the data of the previous exchange, then the fluid loads go to a force
+accumulator of each body and the body states (angular quantities turned into body axes) to the fluid; with SEQUENTIAL
+the states go first, the fluid advances, its loads go to the bodies and the bodies advance. Each phase advances in steps
+of its own size (the fluid at least 1e-6 s), cut at the end of the coupling step and stopped once less than 1e-6 of its
+step remains; a coupling step of more than `fsi::MAX_SUBSTEPS` (2^16) steps of either phase is refused, since the C++
+loop never ends once `t + h` rounds to `t`. `fsi-coupling`
+compiles the real ChFsiSystem.cpp, ChFsiInterface.cpp and ChFsiFluidSystem.cpp with two free bodies of a ChSystemNSC and
+a stub fluid whose load depends on the body states it was given; the port follows both schemes, the sub-steps, a
+fluid step below 1e-6 s and a step that only the fluid takes to 4.7e-12 over 20 steps, natively and in Wasm
+(`createFsiSpringCoupling`, the stub fluid `fsi::SpringFluid`). `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20
+coupled steps with the sphere in the fluid and compares the first body force and its torque about the center of mass
+with the Adami state and CfdCalcRHS_D of `sph::boundary` and `sph::cfd`. Each particle starts with the pressure of
+DepthPressurePropertiesCallback, as AddSPHParticle stores it. The compiled `ForceSPH` passes its evaluation counter to
+`calcRho_kernel`, which writes the density only for a zero counter, so the compiled re-initialisation changes nothing
+unless `density_reinit_steps` is zero; the documented re-initialisation is the default and `compiled_quirks` gives the
+compiled one. With the generic interface (`ChFsiSystemSPH(..., use_generic_interface = true)`) `GetFsiBodyForce` and
+`GetFsiBodyTorque` stay zero, because only ChFsiInterfaceSPH stores the loads that it applies; `FsiSystem::body_load`
+reports them, as ChFsiInterfaceSPH does.
 
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
-`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
+`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler, RK2 or symplectic scheme (`integrator: "symplectic"`: the RK2 half step, then
+MidpointStep_D), or the implicit step of SphForceISPH (`integrator: "implicit"`, `implicit: { absTol, maxIter, beta,
+densityProjection }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity correction and
+the shifting; `record("solves")` gives the iterations; at most 2^19 neighbor entries in Wasm; the compiled self term of
+the shifting with `compiledQuirks`; `proximitySearchSteps: n` searches neighbors at every n-th step only, as
+`num_proximity_search_steps`; `domain: { min, max, periodic }` is SetComputationalDomain with periodic axes, which
+wrap the fluid after each Euler stage but, as compiled with `compiledQuirks`, not after the midpoint stage of SYMPLECTIC
+(SphFluidDynamics.cu:164); `densityReinitSteps` is density_reinit_steps) for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
 the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13
@@ -8664,6 +8687,19 @@ step and in `build_fsi`, which both start from the depth pressure. ProcessBody r
 the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
 outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
 meets the sphere. A system holds at most 2^15 markers in Wasm.
+
+`createSphRunFromYaml(source, label, text, catalog, { reference, compiledQuirks })` builds the same system from a fluid
+file of ChParserSphYAML and the model and solver files that it names (`Problem::from_description`,
+`Config::from_description`), without bodies, and refuses the settings that the step does not have; on the 0.05 m
+coarsening of sphere_drop it builds the system of `createSphRun` with the settings that the files name exactly.
+`createSphFsiFromYaml(source, wrapper, catalog, ...)` is ChParserFsiYAML::CreateFsiSystem (`FsiDescription::sph_system`
+natively): the multibody model of the wrapper, the explicit step of its fluid file and the coupling of
+`fsi::FsiSystem`, stepped by `step()` with the co-simulation step of the wrapper. Of the SPH wrappers of
+`data/yaml/fsi`, sphere_drop builds; the multibody builder refuses the off-center contact boxes of dam_break and
+baffle_flow and the cylinder of cylinder_drop, the flexible cables need FSI meshes, and wave_tank names the shifting
+method `DIFUSSION`, which ChParserSphYAML turns into XSPH without a message (the reader refuses it unless
+`compiledQuirks` is set). `node sphere-drop.mjs chrono_rs.wasm` in `rust/web` drops the sphere of sphere_drop, coarsened
+to 0.05 m, into its tank and prints the height, speed and fluid force of each coupling step.
 
 With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
 (`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
@@ -9336,6 +9372,9 @@ The port replaces MPI, DDS and a ROS 2 installation with open web standards. The
 - `RoverNode` is the physics of `ChVehicleCosimViperNode` and `ChVehicleCosimCuriosityNode` behind `WheeledMbsNode`: the rover of `robot::viper` or `robot::curiosity` at the initial location raised by the terrain height and turned by the initial yaw, its wheels as spindles in the C++ order, and the load (rover mass less the wheels) / wheel count on each tire node. The rover models do not step, so `advance` is an error and the node covers the initialization and the step-0 synchronization. `vehicle_cosim::Serial` runs the phases of `serial` one at a time. `rust/tests/vehicle_cosim_rover.rs` and `.mjs` (`cosimRoverExchange`) compute every rank (rover, rigid terrain, bypass tires) and reproduce all 108 and 154 recorded messages of the compiled runs within 8e-16. The C++ nodes pass a null driver to the rover without `SetDriver` and leave the initial yaw unset; here the drive mode defaults to direct and the yaw to zero.
 - `ChronoTerrainType` and `spec_type` / `spec_size` are the type names and specification readers of `ChVehicleCosimTerrainNodeChrono`, the base of the Chrono terrain nodes: an unreadable text or one without "Type" or "Patch dimensions" gives UNKNOWN and a zero size, as in the C++; a "Type" or size entry of another JSON kind, on which rapidjson has no defined result, and a text above 64 KiB are errors. `RigidTerrain::from_json` and `ScmTerrain::from_json` read their type and patch size through the same functions. `createCosimTerrainTypes(source)` gives `typeName`, `typeFromString`, `typeFromSpec` and `sizeFromSpec` in JavaScript; `rust/tests/vehicle_cosim_terrain_types.rs` and `.mjs` compare them with the compiled class over the seven specification files and ten edge texts.
 - `ScmTerrain` is `ChVehicleCosimTerrainNodeSCM`: the SCM grid of `SCMTerrain::Initialize(length, width, spacing)` centred at (length / 2, 0, 0) and a free proxy per tire; `ScmTerrain::from_json` reads an SCM specification file. The C++ soil rays meet a proxy mesh through `cbtChTriangleShape::rayTest`: the face moved by the proxy contact radius toward the ray, a cylinder around each edge and a sphere at each vertex (ChSystemSMC has no collision envelope). Here each face and two copies moved by the radius along both normals are ray-cast, which gives the C++ depth on faces; the edge cylinders and vertex spheres are not modelled. Over the recorded SCM run 97 of 5512 ray hits are on an edge cylinder, where the ray here meets the face itself 2.1 to 2.5 mm higher; three of them touch soil that is not already pressed deeper, and those exchanges differ by up to 21 %. The other 297 terrain forces agree within 1e-4 of the recorded force before the first of them and 3e-4 after it. Closed loop (`rust/tests/vehicle_cosim_scm.rs`, and `scmTerrain` in `rust/tests/vehicle_cosim_rig.mjs`) the spindle stays within 6e-5 m and 5e-3 m/s of the C++ run. Active domains are not used: the whole grid is tested.
+- `GranularOmpTerrain` is `ChVehicleCosimTerrainNodeGranularOMP` with SMC contact: the open container, spheres of one radius and density generated on a grid, a close packing or a Poisson disk (in one volume or layer by layer), settling (`settle`, a fixed duration or a kinetic-energy threshold), the packing density, checkpoints, and one rigid proxy per tire or shoe with its boxes, spheres, cylinders and triangle meshes. Its system is `multicore_contact::system::SystemSmc`, the step of `ChSystemMulticoreSMC`; proxies enter it in collision family 1 without collisions among themselves (`add_body_in_family`). `SystemSmc` takes at most 4096 bodies, so a bed holds at most 3840 particles. A checkpoint keeps six digits, and the reader scales each rotation to unit length so that the restored bed can step. `rust/tests/vehicle_cosim_granular_omp.rs` and `.mjs` (`createGranularTerrain`) replay four beds of 63 to 135 particles over 50 steps of the compiled node with zero difference in every position, rotation, speed, contact count, energy and container force; `rust/tests/vehicle_cosim_granular_rig.rs` and `.mjs` (`createCosimReplay` option `granularTerrain`) run the node in the single-wheel rig for 150 steps: every terrain message of the open loop is equal to the recorded one, the closed loop stays within 2.1e-13 m, 3.0e-10 m/s and 3.7e-7 N. Under SMC the C++ system forces the collision envelope to zero, so the envelope of a tenth of the radius that the node sets has no effect; the mesh interface and NSC are not ported.
+- `GranularDemTerrain` is `ChVehicleCosimTerrainNodeGranularDEM` on the CPU DEM of `rust/src/dem` in place of the CUDA `ChSystemDemMesh`: the domain centered at the origin, one meter higher than the bed, sampled in `float` as in the C++, settling, the packing density, checkpoints, and one triangle mesh per tire or shoe moved to the received state, which returns the contact force and the torque about its origin in the absolute frame. The C++ node needs a CUDA device; `rust/tests/vehicle_cosim_granular_dem.rs` and `.mjs` (`createGranularDemTerrain`) compare its host statements for five specifications: counts and contact coefficients exact, positions within one `float` unit (the port samples in `double` and rounds; `ChSampler<float>` computes in `float`). The generator cuts the methods out of the C++ source and compiles them against Chrono_core with a stand-in for the CUDA system, so a change of the C++ changes the table. `rust/tests/vehicle_cosim_granular_compare.rs` settles the same bed in this node and in `GranularOmpTerrain`: both floors carry the weight of the bed within 2.1e-6, and each grain overlap follows its own contact law; in the single-wheel rig the tire meets the DEM bed 2 steps before the OMP bed, whose settled surface is 1 mm lower, natively and through Wasm (`createCosimReplay` option `granularDemTerrain`). The DEM has one coefficient set for grain, wall and mesh contacts, so a proxy whose composite material differs from the terrain's is refused; obstacles and the mesh interface are not ported.
+- `TrackedVehicleNode` (`rust/src/vehicle_cosim/tracked_vehicle.rs`) is `ChVehicleCosimTrackedVehicleNode` over a `TrackedVehicleModel`: the vehicle placed at the initial location raised by the terrain height with the initial yaw, the shoes of both tracks, the ground contact geometry and mass of a shoe, shoe forces cached until the next step, driver inputs taken before the driver synchronizes (throttle 0.5 without a driver), and with a DBP rig the driveline disconnected and both sprockets driven at the rig's motor speed. `InitialTrackedVehicle` provides the model from the port's tracked vehicle files at the initialized configuration. The port has no stepped `ChTrackedVehicle` (free chassis, two track assemblies, driveline, powertrain; `driveline::track::RigDynamics` steps one track assembly on a fixed chassis), so it refuses to step: `rust/tests/vehicle_cosim_tracked.rs` and `.mjs` (`replayTrackedVehicle`) replay the initialization and step 0 of the compiled M113 node beside the rigid terrain node within 1.8e-15 and stop at the next step.
 - `DbpRig::output_line(time)` is one line of `DBP.dat` as `ChVehicleCosimWheeledMBSNode::OutputData` writes it (seven values in `std::scientific` with precision 7, each followed by two spaces), `None` before the time delay; `dbpOutputLine(time)` of `createCosimReplay` returns it in JavaScript. `results.dat` and the frame files of the nodes are not written.
 - The C++ rigid terrain reader tests "Hertz" twice, so "PlainCoulomb" in a specification file keeps the Hertz model; `RigidTerrain::from_json(text, true)` reproduces that, `false` selects plain Coulomb.
 - The C++ rigid tire node reports a tire mass of 0 kg, because the co-simulation never initializes the tire's `ChPart` mass. The rigid and SCM terrain nodes send a path of three points along the patch length of the specification file, which `SetDimensions` does not change. Both behaviours appear in the traces.

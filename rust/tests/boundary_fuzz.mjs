@@ -383,7 +383,7 @@ function snapshot(exports) {
 const CONSTRUCTOR = /^(add|new|create|push|register|install|open|begin|build|make)_|_(add|new|create|install)(_|$)/;
 // These exports return a count or an index and change the state on success: 0 is a valid result, only -1 refuses.
 const COUNT = new Set(["collision_proximities", "crm_patch_synchronize", "sph_run_synchronize", "tdpf_hydro_init", "object_update", "ros_manager_register",
-    "manager_attach_fsi", "manager_update", "manager_reconstruct"]);
+    "granular_omp_settle", "granular_dem_settle", "manager_attach_fsi", "manager_update", "manager_reconstruct"]);
 const rejected = (call, env, r) => {
     if (typeof r === "number" && Number.isNaN(r)) return true;
     if (env.resultTypes.get(call.name) !== I32) return false;
