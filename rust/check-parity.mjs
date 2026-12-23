@@ -132,6 +132,8 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const [kind, ...numbers] = fields;
             assert.ok(/^(cs|cs2|me)$/.test(kind) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
                 "Invalid FMU unit row");
+            continue;
+        }
         if (name === "vehicle-cosim-terrain-types") {
             // N code,name / S name,code / F source,code,length,width; the source is a data path or hex text.
             const [kind, a, b, ...rest] = fields;
