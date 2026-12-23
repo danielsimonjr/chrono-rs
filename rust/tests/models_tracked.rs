@@ -217,9 +217,9 @@ fn sides_and_variants_differ() {
     )
     .unwrap();
     assert!(rsda.shoes.bushing.is_some() && rsda.shoes.rsda.is_some());
-    // Every M113 assembly builds the simple brake and every Marder assembly the
-    // shafts brake, whatever the brake type argument (the generator checks the
-    // classes); the other brake loads in its place.
+    // The table names the brake of BrakeType::SIMPLE, the default type; the
+    // M113 classes build it, the Marder classes build the shafts brake whatever
+    // the type (the generator checks the classes); the other brake loads in its place.
     let brake = |d: &TrackAssemblyDescription| {
         TrackBrake::from_json(&read(&d.brake).unwrap())
             .unwrap()
@@ -241,7 +241,7 @@ fn sides_and_variants_differ() {
         TrackAssemblyDescription::from_json(&read("Marder_TrackAssemblySinglePinLeft").unwrap())
             .unwrap();
     assert!(!marder.rollers.is_empty());
-    assert_eq!(brake(&marder), 1.);
+    assert_eq!(brake(&marder), 0.);
 }
 
 /// BrakeType: the M113 and Marder track assemblies take a brake type and build

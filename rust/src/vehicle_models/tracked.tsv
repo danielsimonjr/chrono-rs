@@ -876,6 +876,10 @@ m113	M113_BrakeShafts	Type	s	TrackBrake
 m113	M113_BrakeShafts	Template	s	TrackBrakeShafts
 m113	M113_BrakeShafts	Maximum Torque	n	10000
 m113	M113_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+marder	Marder_BrakeSimple	Name	s	Marder_BrakeSimple
+marder	Marder_BrakeSimple	Type	s	TrackBrake
+marder	Marder_BrakeSimple	Template	s	TrackBrakeSimple
+marder	Marder_BrakeSimple	Maximum Torque	n	30000
 marder	Marder_SprocketSinglePinLeft	Name	s	Marder_SprocketSinglePinLeft
 marder	Marder_SprocketSinglePinLeft	Type	s	Sprocket
 marder	Marder_SprocketSinglePinLeft	Template	s	SprocketSinglePin
@@ -1062,7 +1066,7 @@ marder	Marder_TrackAssemblySinglePinLeft	Type	s	TrackAssembly
 marder	Marder_TrackAssemblySinglePinLeft	Template	s	TrackAssemblySinglePin
 marder	Marder_TrackAssemblySinglePinLeft	Sprocket|Input File	s	Marder_SprocketSinglePinLeft
 marder	Marder_TrackAssemblySinglePinLeft	Sprocket|Location	v	0,0,0
-marder	Marder_TrackAssemblySinglePinLeft	Brake|Input File	s	Marder_BrakeShafts
+marder	Marder_TrackAssemblySinglePinLeft	Brake|Input File	s	Marder_BrakeSimple
 marder	Marder_TrackAssemblySinglePinLeft	Idler|Input File	s	Marder_Idler_Left
 marder	Marder_TrackAssemblySinglePinLeft	Idler|Location	v	-5.4000000000000004,0,-0.064699999999999994
 marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[0]|Input File	s	Marder_Suspension_Left
@@ -1199,7 +1203,7 @@ marder	Marder_TrackAssemblySinglePinRight	Type	s	TrackAssembly
 marder	Marder_TrackAssemblySinglePinRight	Template	s	TrackAssemblySinglePin
 marder	Marder_TrackAssemblySinglePinRight	Sprocket|Input File	s	Marder_SprocketSinglePinRight
 marder	Marder_TrackAssemblySinglePinRight	Sprocket|Location	v	0,0,0
-marder	Marder_TrackAssemblySinglePinRight	Brake|Input File	s	Marder_BrakeShafts
+marder	Marder_TrackAssemblySinglePinRight	Brake|Input File	s	Marder_BrakeSimple
 marder	Marder_TrackAssemblySinglePinRight	Idler|Input File	s	Marder_Idler_Right
 marder	Marder_TrackAssemblySinglePinRight	Idler|Location	v	-5.4000000000000004,0,-0.064699999999999994
 marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[0]|Input File	s	Marder_Suspension_Right
@@ -1252,7 +1256,3 @@ marder	Marder_Vehicle	Track Assemblies[0]|Offset	n	1.3600000000000001
 marder	Marder_Vehicle	Track Assemblies[1]|Input File	s	Marder_TrackAssemblySinglePinRight
 marder	Marder_Vehicle	Track Assemblies[1]|Offset	n	-1.3600000000000001
 marder	Marder_Vehicle	Driveline|Input File	s	Marder_SimpleDriveline
-marder	Marder_BrakeSimple	Name	s	Marder_BrakeSimple
-marder	Marder_BrakeSimple	Type	s	TrackBrake
-marder	Marder_BrakeSimple	Template	s	TrackBrakeSimple
-marder	Marder_BrakeSimple	Maximum Torque	n	30000

@@ -791,8 +791,11 @@ static std::string assembly(const std::string& v, const std::string& n, ChTrackA
     p.sprocket = prefix + "_" + sk[kind] + s;
     sprocket(v, p.sprocket, *sp, kind);
     auto br = a.GetBrake();
-    p.brake = prefix + (std::dynamic_pointer_cast<ChTrackBrakeShafts>(br) ? "_BrakeShafts" : "_BrakeSimple");
-    brake(v, p.brake, *br);
+    // The class brake is described; the assembly names the brake of BrakeType::SIMPLE, the type that every
+    // assembly of this generator receives and that the classes ignore (M113 builds the simple brake, Marder the
+    // shafts brake; vehicle_models::tracked_json gives the built brake with compiled_quirks).
+    brake(v, prefix + (std::dynamic_pointer_cast<ChTrackBrakeShafts>(br) ? "_BrakeShafts" : "_BrakeSimple"), *br);
+    p.brake = prefix + "_BrakeSimple";
     p.idler = side_name(prefix + "_Idler", side);
     idler(v, p.idler, dynamic_cast<ChTranslationalIdler&>(*a.GetIdler()), prefix + "_IdlerWheel" + s);
     for (size_t i = 0; i < a.GetTrackSuspensions().size(); i++) {
@@ -970,10 +973,10 @@ int main(int, char** argv) {
         brake("m113", "M113_BrakeShafts", b);
     }
     {
-        Marder_Vehicle m(false, TrackShoeType::SINGLE_PIN, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, ChContactMethod::NSC);
-        describe_vehicle("marder", "Marder_Vehicle", m, "Marder", "Marder_TrackAssemblySinglePin", "Marder_TrackShoeSinglePin");
         auto& b = *new Marder_BrakeSimple("brake");
         brake("marder", "Marder_BrakeSimple", b);
+        Marder_Vehicle m(false, TrackShoeType::SINGLE_PIN, DrivelineTypeTV::SIMPLE, BrakeType::SIMPLE, ChContactMethod::NSC);
+        describe_vehicle("marder", "Marder_Vehicle", m, "Marder", "Marder_TrackAssemblySinglePin", "Marder_TrackShoeSinglePin");
     }
     if (!table || !csv || !trip || !shoes || !bodies)
         throw std::runtime_error("failed to write the outputs");

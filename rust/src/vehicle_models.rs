@@ -275,8 +275,9 @@ pub enum BrakeType {
 /// The constructors of `M113_TrackAssemblySinglePin`, `_DoublePin`,
 /// `_BandBushing` and `Marder_TrackAssemblySinglePin` take a `BrakeType` and
 /// ignore it: the M113 assemblies always build `M113_BrakeSimple` and the
-/// Marder assembly always builds `Marder_BrakeShafts`, which the table records.
-/// By default the brake follows `brake`, as `M113::SetBrakeType` and
+/// Marder assembly always builds `Marder_BrakeShafts`. The table, and so
+/// [json], names the brake of `BrakeType::SIMPLE`, the default of `M113` and
+/// `Marder`. By default the brake follows `brake`, as `M113::SetBrakeType` and
 /// `Marder::SetBrakeType` document; with `compiled_quirks` the description
 /// names the brake that the compiled classes build, whatever `brake` is.
 /// Other descriptions are returned unchanged; `None` for a name not in the table.
@@ -287,12 +288,11 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
             "marder" => "Marder",
             _ => return None,
         };
-        let template = match brake {
-            BrakeType::Shafts => "BrakeShafts",
-            BrakeType::Simple => "BrakeSimple",
+        let template = match (compiled_quirks, r.vehicle, brake) {
+            (true, "m113", _) | (false, _, BrakeType::Simple) => "BrakeSimple",
+            (true, _, _) | (false, _, BrakeType::Shafts) => "BrakeShafts",
         };
-        (r.path == "Brake|Input File" && !compiled_quirks)
-            .then(|| format!("\"{prefix}_{template}\""))
+        (r.path == "Brake|Input File").then(|| format!("\"{prefix}_{template}\""))
     })
 }
 

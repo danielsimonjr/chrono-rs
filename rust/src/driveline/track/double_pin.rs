@@ -83,7 +83,11 @@ impl DoublePinShoe {
     /// The M113 double-pin shoe with one connector (`M113_TrackShoeDoublePin`),
     /// read from the model table ([crate::vehicle_models]).
     pub fn m113() -> Option<Self> {
-        Some(super::DoublePinSpec::m113(true)?.shoe)
+        let text = crate::vehicle_models::json("M113_TrackShoeDoublePin")?;
+        match super::TrackShoe::from_json(&text)? {
+            super::TrackShoe::DoublePin(shoe) => Some(shoe.shoe),
+            _ => None,
+        }
     }
 
     pub fn valid(&self) -> bool {
@@ -144,7 +148,8 @@ impl DoublePinSprocket {
     /// The M113 ten-tooth sprocket (`M113_SprocketDoublePin`), read from the
     /// model table ([crate::vehicle_models]).
     pub fn m113() -> Option<Self> {
-        Some(super::DoublePinSpec::m113(true)?.gear)
+        let text = crate::vehicle_models::json("M113_SprocketDoublePinLeft")?;
+        super::TrackSprocket::from_json(&text)?.double_pin()
     }
 
     pub fn valid(&self) -> bool {
