@@ -2,9 +2,11 @@
 # Usage: bash models-parts.sh BUILD OUT
 # Reads the chassis, wheel, simple brake and shaft brake classes of the ARTcar,
 # BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan
-# models (chrono_models/vehicle) and writes into OUT:
+# models, and those of the Duro, Kraz, MTV and Unimog U401 models with their
+# rear chassis and chassis connectors (chrono_models/vehicle), and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the templates
-#    RigidChassis, Wheel, BrakeSimple and BrakeShafts (see models-doc.h for the
+#    RigidChassis, RigidChassisRear, ChassisConnectorTorsion,
+#    ChassisConnectorFifthWheel, Wheel, BrakeSimple and BrakeShafts (see models-doc.h for the
 #    columns). Each kind lists its models in alphabetical order of the folder.
 #    The chassis becomes one component at its center of mass. This is
 #    rust/src/vehicle_models/parts.tsv.
@@ -15,10 +17,16 @@
 #        connector xyz [m];
 #      kind 1 wheel: mass [kg], inertia xyz [kg.m2], radius and width [m];
 #      kind 2 simple brake: maximum torque [N.m];
-#      kind 3 shaft brake: maximum torque [N.m], shaft inertia [kg.m2].
+#      kind 3 shaft brake: maximum torque [N.m], shaft inertia [kg.m2];
+#      kind 4 rear chassis (RigidChassisRear): mass, COM, inertia about the
+#        COM by rows, front and rear connector xyz [m];
+#      kind 5 torsion chassis connector: torsional stiffness [N.m/rad];
+#      kind 6 fifth wheel chassis connector: no value.
 #    Variants count the rows from 0: chassis, wheels, simple brakes, shaft
-#    brakes. ARTcar_Wheel is ARTcar_WheelLeft, whose parameters are those of
-#    ARTcar_WheelRight.
+#    brakes, then the classes of the Duro, Kraz, MTV (FMTV and LMTV) and
+#    Unimog U401 models in one block: chassis, rear chassis, connectors,
+#    wheels, simple brakes, shaft brakes. ARTcar_Wheel is ARTcar_WheelLeft,
+#    whose parameters are those of ARTcar_WheelRight.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys.
@@ -81,6 +89,27 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/sedan/Sedan_BrakeSimple.h"
 #include "chrono_models/vehicle/sedan/Sedan_Chassis.h"
 #include "chrono_models/vehicle/sedan/Sedan_Wheel.h"
+#include "chrono_vehicle/chassis/ChassisConnectorFifthWheel.h"
+#include "chrono_vehicle/chassis/ChassisConnectorTorsion.h"
+#include "chrono_models/vehicle/duro/Duro_BrakeShafts.h"
+#include "chrono_models/vehicle/duro/Duro_Chassis.h"
+#include "chrono_models/vehicle/duro/Duro_Wheel.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_Brake.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_Chassis.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_Wheel.h"
+#include "chrono_models/vehicle/kraz/Kraz_trailer_Brake.h"
+#include "chrono_models/vehicle/kraz/Kraz_trailer_Chassis.h"
+#include "chrono_models/vehicle/kraz/Kraz_trailer_Wheel.h"
+#include "chrono_models/vehicle/mtv/FMTV_BrakeShafts.h"
+#include "chrono_models/vehicle/mtv/FMTV_BrakeSimple.h"
+#include "chrono_models/vehicle/mtv/FMTV_ChassisFront.h"
+#include "chrono_models/vehicle/mtv/FMTV_Wheel.h"
+#include "chrono_models/vehicle/mtv/LMTV_ChassisRear.h"
+#include "chrono_models/vehicle/mtv/MTV_ChassisRear.h"
+#include "chrono_models/vehicle/unimog/U401_BrakeShafts.h"
+#include "chrono_models/vehicle/unimog/U401_BrakeSimple.h"
+#include "chrono_models/vehicle/unimog/U401_Chassis.h"
+#include "chrono_models/vehicle/unimog/U401_Wheel.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -100,6 +129,34 @@ static Doc chassis_doc(const std::string& vehicle, const std::string& name, ChCh
     d.v3("Driver Position|Location", driver.pos);
     d.v("Driver Position|Orientation", {driver.rot.e0(), driver.rot.e1(), driver.rot.e2(), driver.rot.e3()});
     d.v3("Rear Connector Location", c.GetLocalPosRearConnector());
+    return d;
+}
+
+static Doc rear_doc(const std::string& vehicle, const std::string& name, ChChassisRear& c) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "ChassisRear", "RigidChassisRear");
+    const ChMatrix33<> j = c.GetBodyInertia();
+    d.v3("Components[]|Centroidal Frame|Location", c.GetBodyCOMFrame().GetPos());
+    d.v("Components[]|Centroidal Frame|Orientation", {1, 0, 0, 0});
+    d.n("Components[]|Mass", c.GetBodyMass());
+    d.v("Components[]|Moments of Inertia", {j(0, 0), j(1, 1), j(2, 2)});
+    d.v("Components[]|Products of Inertia", {j(0, 1), j(0, 2), j(1, 2)});
+    d.b("Components[]|Void", false);
+    d.v3("Front Connector Location", c.GetLocalPosFrontConnector());
+    d.v3("Rear Connector Location", c.GetLocalPosRearConnector());
+    return d;
+}
+
+static Doc torsion_doc(const std::string& vehicle, const std::string& name, ChChassisConnectorTorsion& c) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "ChassisConnector", "ChassisConnectorTorsion");
+    d.n("Torsional Stiffness", c.GetTorsionStiffness());
+    return d;
+}
+
+static Doc fifth_wheel_doc(const std::string& vehicle, const std::string& name) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "ChassisConnector", "ChassisConnectorFifthWheel");
     return d;
 }
 
@@ -138,6 +195,19 @@ static std::vector<double> chassis_values(ChChassis& c) {
             v.push_back(j(r, k));
     for (double x : {driver.pos.x(), driver.pos.y(), driver.pos.z(), driver.rot.e0(), driver.rot.e1(),
                      driver.rot.e2(), driver.rot.e3(), rear.x(), rear.y(), rear.z()})
+        v.push_back(x);
+    return v;
+}
+
+static std::vector<double> rear_values(ChChassisRear& c) {
+    const ChMatrix33<> j = c.GetBodyInertia();
+    const ChVector3d com = c.GetBodyCOMFrame().GetPos(), front = c.GetLocalPosFrontConnector(),
+                     rear = c.GetLocalPosRearConnector();
+    std::vector<double> v{c.GetBodyMass(), com.x(), com.y(), com.z()};
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 3; k++)
+            v.push_back(j(r, k));
+    for (double x : {front.x(), front.y(), front.z(), rear.x(), rear.y(), rear.z()})
         v.push_back(x);
     return v;
 }
@@ -285,6 +355,79 @@ int main(int, char** argv) {
         shafts("generic", "Generic_BrakeShafts", n);
         shafts("jeep", "Cherokee_BrakeShafts", j);
     }
+    // Duro, Kraz, MTV with FMTV and LMTV, and Unimog U401, after the classes above.
+    {
+        duro::Duro_Chassis d("chassis");
+        kraz::Kraz_tractor_Chassis k("chassis");
+        fmtv::FMTV_ChassisFront f("chassis");
+        unimog::U401_Chassis u("chassis");
+        chassis("duro", "Duro_Chassis", d);
+        chassis("kraz", "Kraz_tractor_Chassis", k);
+        chassis("mtv", "FMTV_ChassisFront", f);
+        chassis("unimog", "U401_Chassis", u);
+    }
+    auto rear = [&](const std::string& v, const std::string& n, ChChassisRear& c) {
+        Doc d = rear_doc(v, n, c);
+        std::ofstream(file) << d.json();
+        RigidChassisRear j(file);
+        record(4, d, rear_values(c), rear_values(j));
+    };
+    {
+        kraz::Kraz_trailer_Chassis k("chassis");
+        fmtv::LMTV_ChassisRear l("chassis");
+        fmtv::MTV_ChassisRear m("chassis");
+        rear("kraz", "Kraz_trailer_Chassis", k);
+        rear("mtv", "LMTV_ChassisRear", l);
+        rear("mtv", "MTV_ChassisRear", m);
+    }
+    // Kind 5: torsion connector, its stiffness [N.m/rad]; kind 6: fifth wheel, no value.
+    auto torsion = [&](const std::string& v, const std::string& n, ChChassisConnectorTorsion& c) {
+        Doc d = torsion_doc(v, n, c);
+        std::ofstream(file) << d.json();
+        ChassisConnectorTorsion j(file);
+        record(5, d, {c.GetTorsionStiffness()}, {j.GetTorsionStiffness()});
+    };
+    {
+        fmtv::LMTV_ChassisConnector l("connector");
+        fmtv::MTV_ChassisConnector m("connector");
+        torsion("mtv", "LMTV_ChassisConnector", l);
+        torsion("mtv", "MTV_ChassisConnector", m);
+        kraz::Kraz_trailer_Connector k("connector");
+        Doc d = fifth_wheel_doc("kraz", "Kraz_trailer_Connector");
+        std::ofstream(file) << d.json();
+        ChassisConnectorFifthWheel j(file);
+        record(6, d, {}, {});
+    }
+    {
+        duro::Duro_Wheel d("wheel");
+        kraz::Kraz_tractor_Wheel k("wheel");
+        kraz::Kraz_trailer_Wheel t("wheel");
+        fmtv::FMTV_Wheel f("wheel");
+        unimog::U401_Wheel u("wheel");
+        wheel("duro", "Duro_Wheel", d);
+        wheel("kraz", "Kraz_tractor_Wheel", k);
+        wheel("kraz", "Kraz_trailer_Wheel", t);
+        wheel("mtv", "FMTV_Wheel", f);
+        wheel("unimog", "U401_Wheel", u);
+    }
+    {
+        kraz::Kraz_tractor_Brake k("brake");
+        kraz::Kraz_trailer_Brake t("brake");
+        fmtv::FMTV_BrakeSimple f("brake");
+        unimog::U401_BrakeSimple u("brake");
+        brake("kraz", "Kraz_tractor_Brake", k);
+        brake("kraz", "Kraz_trailer_Brake", t);
+        brake("mtv", "FMTV_BrakeSimple", f);
+        brake("unimog", "U401_BrakeSimple", u);
+    }
+    {
+        duro::Duro_BrakeShafts d("brake");
+        fmtv::FMTV_BrakeShafts f("brake");
+        unimog::U401_BrakeShafts u("brake");
+        shafts("duro", "Duro_BrakeShafts", d);
+        shafts("mtv", "FMTV_BrakeShafts", f);
+        shafts("unimog", "U401_BrakeShafts", u);
+    }
     std::remove(file.c_str());
     if (!table || !csv || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -296,7 +439,10 @@ for class in artcar/ARTcar_{Chassis,Wheel,BrakeSimple,BrakeShafts} bmw/BMW_E90_{
     citybus/CityBus_{Chassis,Wheel,BrakeSimple} feda/FEDA_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
     gator/Gator_{Chassis,Wheel,BrakeSimple,BrakeShafts} gclass/G500_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
     generic/Generic_{Chassis,Wheel} generic/brake/Generic_{BrakeSimple,BrakeShafts} hmmwv/HMMWV_{Chassis,Wheel} \
-    hmmwv/brake/HMMWV_BrakeSimple jeep/Cherokee_{Chassis,Wheel,BrakeShafts} sedan/Sedan_{Chassis,Wheel,BrakeSimple}; do
+    hmmwv/brake/HMMWV_BrakeSimple jeep/Cherokee_{Chassis,Wheel,BrakeShafts} sedan/Sedan_{Chassis,Wheel,BrakeSimple} \
+    duro/Duro_{Chassis,Wheel,BrakeShafts} kraz/Kraz_tractor_{Chassis,Wheel,Brake} kraz/Kraz_trailer_{Chassis,Wheel,Brake} \
+    mtv/FMTV_{ChassisFront,Wheel,BrakeSimple,BrakeShafts} mtv/{LMTV,MTV}_ChassisRear \
+    unimog/U401_{Chassis,Wheel,BrakeSimple,BrakeShafts}; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
