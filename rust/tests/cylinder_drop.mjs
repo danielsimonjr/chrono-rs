@@ -32,7 +32,7 @@ for (const [mode, kase, tilt] of drops) {
     const transverse = MASS * (3 * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12;
     world.addBody({ mass: MASS, cylinder: [RADIUS, HEIGHT], inertia: [transverse, MASS * RADIUS * RADIUS / 2, transverse],
         position: [0, 0, RADIUS + 0.5 * HEIGHT * Math.sin(tilt) + 0.01] });
-    world.setReferenceToWorld(1, { position: [0, 0, RADIUS + 0.5 * HEIGHT * Math.sin(tilt) + 0.01],
+    world.setReferenceToWorld(1, { position: mode === "scalar" ? rows.find(r => r[0] === kase).slice(2, 5) : [0, 0, RADIUS + 0.5 * HEIGHT * Math.sin(tilt) + 0.01],
         rotation: mode === "scalar" ? rows.find(r => r[0] === kase).slice(5, 9) : times(aboutX(tilt), aboutX(Math.PI / 2)) });
     world.setCollisionEnvelope(0, 0.03);
     world.setCollisionEnvelope(1, 0.03);

@@ -5,9 +5,9 @@
 //! The Rust bodies use the scalar contact mode (Bullet's convex-convex GJK with its persistent manifold), the Chrono
 //! PSOR solver, the envelope 0.03 m and the margin 0.01 m. The material is the default ChContactMaterialNSC as
 //! compiled: friction 0.6f and restitution 0.4f (ChContactMaterial.cpp:32; ChContactMaterialNSC keeps them), full
-//! recovery, and a rebound threshold of zero. No constructor of ChContactContainerNSC sets min_bounce_speed
-//! (ChContactContainerNSC.h:149): the generator reads zero from a fresh heap, and the compiled build bounces the second
-//! landing of the tilted drop at a rebound speed of 0.065 m/s. The replay sets the rotation of step 0 as the table
+//! recovery, and a rebound threshold of zero. ChSystemNSC.h:51 documents 0.15 m/s, but no constructor of
+//! ChContactContainerNSC sets min_bounce_speed (ChContactContainerNSC.h:149): the generator reads zero in each case,
+//! and the compiled build bounces the second landing of the tilted drop at a rebound speed of 0.065 m/s. The replay sets the rotation of step 0 as the table
 //! gives it: it is not exactly a unit quaternion, and the collision uses it as set, as ChCollisionModelBullet does.
 //!
 //! Each coupled step forms the rotation increment with sqrt, sin and cos (ChQuaternion::SetFromRotVec). sqrt is exact
@@ -23,11 +23,12 @@
 //! - spinning drop (case 3, the tilted drop with 50 rad/s about Z), all 100 steps: state 4.3e-12, points, normals
 //!   and distance 2.2e-15, force 5.7e-12. The rim corner moves by 6 mm in each step, so this case fails when the
 //!   collision uses the quaternion of another instant than the start of the step;
-//! - flat drop (case 0), all 100 steps, the bounce on three witnesses included: state 1.2e-14, points, normals and
-//!   distance 2.2e-15, force 1e-12. The three witnesses lie on the flat side of the cylinder, where the last bits of
+//! - flat drop (case 0), steps 0 to 45, the bounce on three witnesses included: state, points, normals and distance
+//!   2.2e-15, force 1.8e-14; all 100 steps: state 1.2e-14, points, normals and distance 2.2e-15, force 1e-12. The three witnesses lie on the flat side of the cylinder, where the last bits of
 //!   the quaternion move a witness along the contact line: the collision must use the product q_old * rel_q of the
 //!   step as ChBody::IntStateIncrement stores it, without a normalization;
-//! - rolling drop (case 1), steps 0 to 89: state 4.5e-14, points, normals and distance 2.2e-15, force 7.3e-13. At
+//! - rolling drop (case 1), steps 0 to 44 (its first loaded step): state 1.6e-14, points, normals and distance
+//!   2.2e-15, force 1.9e-14; steps 0 to 89: state 4.5e-14, points, normals and distance 2.2e-15, force 7.3e-13. At
 //!   step 90 the single witness on the flat side moves 1.3e-5 m from the C++ witness along the contact line. The C++
 //!   moves it by 2e-5 m itself when the spin of step 46 changes by one unit in the last place.
 use chrono_rs::{
@@ -181,11 +182,13 @@ fn the_spinning_drop_collides_at_the_quaternion_of_the_start_of_each_step() {
 
 #[test]
 fn the_flat_drop_matches_every_step_through_the_bounce_on_three_witnesses() {
+    check(0, FIRST_LOAD, [EXACT, EXACT, EXACT, 1.8e-14]);
     check(0, STEPS - 1, [1.2e-14, EXACT, EXACT, 1e-12]);
 }
 
 #[test]
 fn the_rolling_drop_matches_until_its_witness_moves_along_the_contact_line() {
+    check(1, FIRST_LOAD - 1, [1.6e-14, EXACT, EXACT, 1.9e-14]);
     check(1, 89, [4.5e-14, EXACT, EXACT, 7.3e-13]);
 }
 

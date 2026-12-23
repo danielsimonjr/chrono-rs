@@ -65,11 +65,16 @@ fn scene(case: usize, mode: MeshContactMode, solver: Solver, envelope: f64, marg
     floor.mesh_box_margin = margin;
     world.add_body(floor);
     let transverse = MASS * (3. * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12.;
-    let height = RADIUS + 0.5 * HEIGHT * tilt.sin() + 0.01;
+    // The scalar scenes take the position of step 0 from the table, which spares a call of the host sin.
+    let first = &rows(case)[0];
+    let height = if bullet {
+        first[4]
+    } else {
+        RADIUS + 0.5 * HEIGHT * tilt.sin() + 0.01
+    };
     let mut wheel = Body::new(MASS, Vec3::new(0., 0., height)).unwrap();
     wheel.inertia = Vec3::new(transverse, MASS * RADIUS * RADIUS / 2., transverse);
     // The rotation of step 0 as the table gives it: the collision uses it as set.
-    let first = &rows(case)[0];
     wheel.orientation = if bullet {
         Quat::new(first[5], first[6], first[7], first[8])
     } else {
