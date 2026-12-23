@@ -9,7 +9,7 @@ m113	M113_AutomaticTransmissionSimple	Type	s	Transmission
 m113	M113_AutomaticTransmissionSimple	Template	s	AutomaticTransmissionSimpleMap
 m113	M113_AutomaticTransmissionSimple	Gear Box|Reverse Gear Ratio	n	-0.151
 m113	M113_AutomaticTransmissionSimple	Gear Box|Forward Gear Ratios	v	0.23999999999999999
-m113	M113_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	0,95492.965855137212
+m113	M113_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	
 m113	M113_EngineSimpleMap	Name	s	M113_EngineSimpleMap
 m113	M113_EngineSimpleMap	Type	s	Engine
 m113	M113_EngineSimpleMap	Template	s	EngineSimpleMap
@@ -33,7 +33,7 @@ marder	Marder_AutomaticTransmissionSimple	Type	s	Transmission
 marder	Marder_AutomaticTransmissionSimple	Template	s	AutomaticTransmissionSimpleMap
 marder	Marder_AutomaticTransmissionSimple	Gear Box|Reverse Gear Ratio	n	-0.20000000000000001
 marder	Marder_AutomaticTransmissionSimple	Gear Box|Forward Gear Ratios	v	0.17080000000000001
-marder	Marder_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	0,95492.965855137212
+marder	Marder_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	
 marder	Marder_EngineSimpleMap	Name	s	Marder_EngineSimpleMap
 marder	Marder_EngineSimpleMap	Type	s	Engine
 marder	Marder_EngineSimpleMap	Template	s	EngineSimpleMap

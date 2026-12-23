@@ -137,6 +137,7 @@ fn value(row: &Row) -> Option<String> {
             _ => return None,
         },
         b'v' => list(numbers(row.value)?.iter().map(|x| format!("{x:?}"))),
+        b't' if row.value.is_empty() => "[]".to_owned(),
         b't' => {
             let v = numbers(row.value)?;
             if v.len() % 2 != 0 {

@@ -539,6 +539,12 @@ impl Input<'_> {
     fn array(&mut self, key: &str, depth: usize) -> Option<Value> {
         self.take('[')?;
         self.space();
+        // A gearbox with one forward gear has no shift bands
+        // (ChAutomaticTransmissionSimpleMap::Initialize).
+        if self.mode == Mode::Tabulated && key == "Shift Points Map RPM" && self.take(']').is_some()
+        {
+            return Some(Value::Pairs(Vec::new()));
+        }
         if self.mode == Mode::Suspension {
             match key {
                 "Bodies" | "Joints" | "TSDAs" | "RSDAs" | "Distance Constraints" | "Primitives" => {
