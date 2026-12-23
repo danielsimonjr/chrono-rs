@@ -194,11 +194,10 @@ const fresh = JSON.stringify(long.summary());
 assert.throws(() => long.settle());
 assert.equal(JSON.stringify(long.summary()), fresh);
 
-// The largest bed: 3840 particles, the 4096 bodies of SystemSmc less the container and room
-// for proxies (an upper estimate is checked before sampling), built, settled and stepped
-// within 96 MiB with each tangential model (MultiStep keeps 20 history slots per body); a
-// slightly wider bed is refused, and a second bed in the same instance, after the refused
-// one, takes no more memory than the first apart from one block of the heap.
+// The largest SMC bed: 10,000 particles (an upper estimate is checked before sampling), built, settled and stepped within
+// 96 MiB with each tangential model (MultiStep keeps 20 history slots per body); a slightly wider bed is refused, and a
+// second bed in the same instance, after the refused one, takes no more memory than the first apart from one block of the
+// heap. NSC contact keeps rows for every contact: 3840 particles and 12,000 contacts.
 const sized = (l, w, t = "OneStep") => spec(1).replace('"Length": 0.36, "Width": 0.16', `"Length": ${l}, "Width": ${w}`).replace('"OneStep"', `"${t}"`);
 let particles = 0, memory = 0;
 {
@@ -208,22 +207,33 @@ let particles = 0, memory = 0;
     assert.ok(top.summary().contacts > 3000);
     memory = top.memoryBytes();
     assert.ok(memory < 96 * MIB, `NSC: ${memory} bytes`);
+    assert.equal(top.reopen(sized(1.92, 1.65)), false);
+    assert.equal(top.summary().particles, 3840);
+    // A close packing of 2844 grains has 15,557 contacts: its step is refused, the bed kept.
+    const dense = spec(0).replace('"Length": 0.4, "Width": 0.2', '"Length": 1, "Width": 0.6').replace('"Initial height": 0.12', '"Initial height": 0.24').replace("1.001", "1.0");
+    assert.equal(top.reopen(dense), true);
+    const before = JSON.stringify(top.summary());
+    assert.equal(top.summary().particles, 2844);
+    assert.throws(() => top.settle());
+    assert.equal(JSON.stringify(top.summary()), before);
+    memory = Math.max(memory, top.memoryBytes());
+    assert.ok(memory < 96 * MIB, `NSC: ${memory} bytes after a refused step`);
 }
 for (const t of ["OneStep", "MultiStep"]) {
-    const top = await createGranularTerrain(wasm, sized(1.92, 1.6, t), { stepSize: 5e-4, settlingTime: 5e-4 });
+    const top = await createGranularTerrain(wasm, sized(4, 2, t), { stepSize: 5e-4, settlingTime: 5e-4 });
     particles = top.summary().particles;
-    assert.equal(particles, 3840);
+    assert.equal(particles, 10000);
     assert.equal(top.settle(), 1);
     top.advance(1e-3);
-    assert.ok(top.summary().contacts > 3000, `${t}: ${top.summary().contacts} contacts`);
+    assert.ok(top.summary().contacts > 9000, `${t}: ${top.summary().contacts} contacts`);
     const first = top.memoryBytes();
     memory = Math.max(memory, first);
     assert.ok(first < 96 * MIB, `${t}: ${first} bytes`);
-    assert.equal(top.reopen(sized(1.92, 1.65, t)), false);
+    assert.equal(top.reopen(sized(4, 2.05, t)), false);
     assert.equal(top.summary().particles, particles);
     const later = [];
     for (let k = 0; k < 5; k++) {
-        assert.equal(top.reopen(sized(1.92, 1.6, t)), true);
+        assert.equal(top.reopen(sized(4, 2, t)), true);
         assert.equal(top.settle(), 1);
         top.advance(1e-3);
         later.push(top.memoryBytes());
@@ -234,7 +244,7 @@ for (const t of ["OneStep", "MultiStep"]) {
     if (t === "MultiStep") {
         // Its checkpoint read back, then settling files up to their limit of 8 MiB, which refuses the settling.
         const state = top.checkpoint();
-        assert.equal(top.reopen(sized(1.92, 1.6, t), { settlingTime: 60 * 5e-4, checkpoint: state }), true);
+        assert.equal(top.reopen(sized(4, 2, t), { settlingTime: 60 * 5e-4, checkpoint: state }), true);
         const start = top.checkpoint();
         assert.throws(() => top.settle({ outputFps: 1e9 }));
         assert.equal(top.checkpoint(), start);

@@ -8,7 +8,7 @@
 //! the state received at each exchange and returns the contact force and
 //! torque of the last step. The system is the `ChSystemMulticoreSMC` or
 //! `ChSystemMulticoreNSC` step with the multicore collision system
-//! ([GranularSystem]). That step takes at most 4096 bodies, so the bed holds
+//! ([GranularSystem]). That step takes at most 16,384 bodies, so the bed holds
 //! at most [MAX_PARTICLES] particles here.
 //!
 //! The C++ node keeps the rigid proxy at the origin until the first exchange,
@@ -48,9 +48,11 @@ use crate::physics::contact_material::{
     ContactMaterial, ContactMaterialNsc, ContactMaterialSmc, ContactMethod,
 };
 
-/// Most particles of one bed: the 4096 bodies of [GranularSystem] less the
-/// container and room for 255 proxies (a tracked vehicle has one per shoe).
-pub const MAX_PARTICLES: usize = 3840;
+/// Most particles of one bed: the bodies of [GranularSystem] less the
+/// container and room for 383 proxies (a tracked vehicle has one per shoe).
+pub const MAX_PARTICLES: usize = super::granular::MAX_PARTICLES;
+/// Most contacts of one step.
+pub const MAX_CONTACTS: usize = crate::multicore_contact::smc::MAX_SMC_CONTACTS;
 
 /// Tag of every rigid obstacle body (`tag_obstacles`).
 pub const TAG_OBSTACLES: i32 = 100;
@@ -109,6 +111,8 @@ pub struct GranularOmpTerrain {
     settling_files: Vec<String>,
     settled: Option<(SettleStats, SettleReport)>,
     checkpoint: Option<String>,
+    // Most particles, and most contacts of a step.
+    limits: [usize; 2],
     system: Option<GranularSystem>,
     // `GetTag` of each body of the system.
     tags: Vec<i32>,
@@ -173,6 +177,7 @@ impl GranularOmpTerrain {
             settling_files: Vec::new(),
             settled: None,
             checkpoint: None,
+            limits: [MAX_PARTICLES, MAX_CONTACTS],
             system: None,
             tags: Vec::new(),
             particle_inertia: 0.,
@@ -252,6 +257,19 @@ impl GranularOmpTerrain {
             self.radius = radius;
             self.density = density;
             self.envelope = 0.1 * radius;
+        }
+        ok
+    }
+
+    /// Lower the number of particles that construction accepts (at most
+    /// [MAX_PARTICLES]) and the number of contacts that a step accepts (at
+    /// most [MAX_CONTACTS]): the memory of a step grows with both. A bed or
+    /// step above them is refused. False, unchanged, for larger values or a
+    /// constructed bed.
+    pub fn set_limits(&mut self, particles: usize, contacts: usize) -> bool {
+        let ok = particles <= MAX_PARTICLES && contacts <= MAX_CONTACTS && self.system.is_none();
+        if ok {
+            self.limits = [particles, contacts];
         }
         ok
     }
@@ -347,7 +365,7 @@ impl GranularOmpTerrain {
     }
 
     /// The particle centers of `Construct`, after an upper estimate of their
-    /// number against [MAX_PARTICLES].
+    /// number against [MAX_PARTICLES] or the limit of [Self::set_limits].
     fn sample(&self) -> Result<Vec<Vec3>, CosimError> {
         self.validate()?;
         let r = self.separation_factor * self.radius;
@@ -372,7 +390,7 @@ impl GranularOmpTerrain {
             [hx, 0.],
             [hx - r, hy - r],
             layout,
-            MAX_PARTICLES,
+            self.limits[0],
         )
     }
 
@@ -428,6 +446,7 @@ impl GranularOmpTerrain {
             ContactMethod::Nsc => GranularSystem::nsc(collision),
         };
         let mut sys = sys.ok_or_else(spec_error)?;
+        sys.set_contact_limit(self.limits[1]);
         let surface = self.surface();
         // Family 0, colliding with every family.
         let family = (1, 0x7fff);
@@ -1145,18 +1164,46 @@ mod tests {
 
     #[test]
     fn particle_limit_is_checked_before_sampling() {
-        // A grid in two layers of 48 x 40 columns: exactly MAX_PARTICLES.
+        // A grid in two layers of 100 x 80 columns: exactly MAX_PARTICLES.
         let mut t = small();
         t.in_layers = true;
-        (t.length, t.width) = (1.92, 1.6);
+        (t.length, t.width) = (4., 3.2);
         t.construct().unwrap();
         assert_eq!(t.num_particles(), MAX_PARTICLES);
-        // 48 x 41 columns (estimate 48 x 42) is refused.
+        // 100 x 81 columns (estimate 100 x 82) is refused.
         let mut t = small();
         t.in_layers = true;
-        (t.length, t.width) = (1.92, 1.65);
+        (t.length, t.width) = (4., 3.25);
         assert!(t.construct().is_err());
         assert!(t.system().is_none() && t.num_particles() == 0);
+        // Lower limits, for construction and for the contacts of a step.
+        let mut t = small();
+        t.construct().unwrap();
+        let n = t.num_particles();
+        assert!(!t.set_limits(n, MAX_CONTACTS));
+        let mut t = small();
+        assert!(!t.set_limits(MAX_PARTICLES + 1, 1) && !t.set_limits(1, MAX_CONTACTS + 1));
+        assert!(t.set_limits(n - 1, MAX_CONTACTS));
+        assert!(t.construct().is_err() && t.system().is_none());
+        for method in [ContactMethod::Smc, ContactMethod::Nsc] {
+            // Both start with one contact per grain of the lower layer.
+            let mut t = small();
+            t.method = method;
+            t.envelope = 0.002;
+            t.settle().unwrap();
+            t.advance(5e-3).unwrap();
+            let contacts = t.system().unwrap().contacts().len();
+            assert!(contacts > 1);
+            let mut u = small();
+            u.method = method;
+            u.envelope = 0.002;
+            assert!(u.set_limits(MAX_PARTICLES, 0));
+            u.construct().unwrap();
+            let before = format!("{:?}", u.system());
+            u.settling_time = 5e-3;
+            assert!(u.settle().is_err());
+            assert_eq!(format!("{:?}", u.system()), before);
+        }
     }
 
     #[test]

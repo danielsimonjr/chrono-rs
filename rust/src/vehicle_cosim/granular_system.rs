@@ -149,6 +149,15 @@ impl GranularSystem {
         }
     }
 
+    /// Refuse a step with more contacts than `limit`. False, unchanged, above
+    /// the limit of the system.
+    pub(super) fn set_contact_limit(&mut self, limit: usize) -> bool {
+        match self {
+            Self::Smc(s) => s.set_contact_limit(limit),
+            Self::Nsc(n) => n.system.set_contact_limit(limit),
+        }
+    }
+
     /// `GetChTime`, s.
     pub fn time(&self) -> f64 {
         match self {

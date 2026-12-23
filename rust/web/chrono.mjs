@@ -21146,7 +21146,8 @@ function granularInput(spec, checkpoint) {
 }
 
 // ChVehicleCosimTerrainNodeGranularOMP (option contactMethod "SMC" or "NSC"): a granular bed from the text of a GRANULAR_OMP
-// specification, constructed at once (at most 3840 particles), with the terrain step
+// specification, constructed at once (at most 10,000 particles, or 3840 with NSC contact; a step of more than 32,000
+// contacts, or 12,000, fails), with the terrain step
 // `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
 // body(i) gives { tag, position, rotation [w, x, y, z], velocity, angularVelocity (body
 // frame), force, torque (last step) }. The option `checkpoint` starts from the text of a checkpoint file.

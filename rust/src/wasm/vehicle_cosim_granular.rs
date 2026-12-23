@@ -27,6 +27,12 @@ fn publish(values: &[f64]) -> usize {
     })
 }
 
+/// Most particles and most contacts of a step of an OMP bed in Wasm, by
+/// contact method: a step takes 90 MiB at these limits, most of it for the
+/// contact rows (NSC) or the contact history of the bodies (SMC).
+const SMC_LIMITS: [usize; 2] = [10_000, 32_000];
+const NSC_LIMITS: [usize; 2] = [3840, 12_000];
+
 pub(super) fn contact_method(nsc: bool) -> ContactMethod {
     if nsc {
         ContactMethod::Nsc
@@ -58,7 +64,8 @@ fn put_text(text: Option<String>) -> usize {
 /// `SetInputFromCheckpoint`), with terrain step `step_size` (s) and settling time
 /// `settling_time` (s); `compiled_quirks` reproduces the compiled reader and
 /// `nsc` takes NSC contact in place of SMC.
-/// The bed is constructed at once (at most 3840 particles). False, with
+/// The bed is constructed at once (at most 10,000 particles, or 3840 with NSC
+/// contact); a step of more than 32,000 contacts (12,000) fails. False, with
 /// the previous bed kept, for an invalid text or value.
 #[no_mangle]
 pub extern "C" fn granular_omp_open(
@@ -71,6 +78,8 @@ pub extern "C" fn granular_omp_open(
         let (spec, checkpoint) = spec_and_checkpoint(b)?;
         let mut bed =
             GranularOmpTerrain::from_json_with(spec, contact_method(nsc), compiled_quirks).ok()?;
+        let [particles, contacts] = if nsc { NSC_LIMITS } else { SMC_LIMITS };
+        bed.set_limits(particles, contacts);
         checkpoint
             .is_none_or(|c| bed.set_checkpoint(c))
             .then_some(bed)
