@@ -165,27 +165,16 @@ impl Bushing {
     /// the evaluations. Without damping, two free bodies then gain energy in C++ and not here.
     pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<ImplicitTerms> {
         const DELTA: f64 = 1e-8;
-        let pair = [bodies.get(self.a)?.clone(), bodies.get(self.b)?.clone()];
+        let pair = [
+            bodies.get(self.a)?.snapshot(),
+            bodies.get(self.b)?.snapshot(),
+        ];
         let local = Self {
             a: 0,
             b: 1,
             ..self.clone()
         };
-        let generalized = |bodies: &[Body; 2]| -> Option<[f64; 12]> {
-            let mut work = bodies.clone();
-            for body in &mut work {
-                body.clear_loads();
-            }
-            local.apply(&mut work)?;
-            let mut q = [0.; 12];
-            for (k, body) in work.iter().enumerate() {
-                let (force, torque) = body.accumulated_loads();
-                let torque = body.orientation.conjugate().rotate(torque);
-                q[6 * k..6 * k + 6]
-                    .copy_from_slice(&[force.x, force.y, force.z, torque.x, torque.y, torque.z]);
-            }
-            q.iter().all(|v| v.is_finite()).then_some(q)
-        };
+        let generalized = |bodies: &[Body; 2]| local.generalized(bodies).map(|(q, _)| q);
         let base = generalized(&pair)?;
         let mut matrix = [[0.; 12]; 12];
         let mut momentum = [0.; 12];
@@ -193,7 +182,7 @@ impl Bushing {
             let (k, axis) = (j / 6, j % 6);
             let unit = [Vec3::X, Vec3::Y, Vec3::Z][axis % 3];
             for (rate, weight) in [(false, dt * dt), (true, dt)] {
-                let mut work = pair.clone();
+                let mut work = pair.each_ref().map(Body::snapshot);
                 let body = &mut work[k];
                 match (axis < 3, rate) {
                     (true, false) => body.position += unit * DELTA,
@@ -229,6 +218,25 @@ impl Bushing {
             }
         }
         Some(ImplicitTerms { matrix, momentum })
+    }
+
+    /// The generalized force `Q` of `ChLoadCustomMultiple` on a bushing between `bodies[0]` (A) and `bodies[1]` (B),
+    /// for a bushing whose indices are 0 and 1: per body, the world force in newtons, then the torque in newton metres
+    /// in the body frame. Also the trial plastic deformation of that evaluation.
+    pub(crate) fn generalized(&self, bodies: &[Body; 2]) -> Option<([f64; 12], Vec3)> {
+        let mut work = bodies.clone();
+        for body in &mut work {
+            body.clear_loads();
+        }
+        let plastic = self.apply(&mut work)?;
+        let mut q = [0.; 12];
+        for (k, body) in work.iter().enumerate() {
+            let (force, torque) = body.accumulated_loads();
+            let torque = body.orientation.conjugate().rotate(torque);
+            q[6 * k..6 * k + 6]
+                .copy_from_slice(&[force.x, force.y, force.z, torque.x, torque.y, torque.z]);
+        }
+        q.iter().all(|v| v.is_finite()).then_some((q, plastic))
     }
 
     /// Return trial plastic deformation for the caller to commit after a successful step.

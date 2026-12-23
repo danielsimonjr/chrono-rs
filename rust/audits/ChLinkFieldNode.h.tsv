@@ -1,0 +1,110 @@
+name	line	rust	js	evidence
+class ChIndexedNodes;  // forward ref	26	missing: forward declaration	missing	missing: forward declaration
+class ChFieldScalar;  // forward ref	30	missing: forward declaration	missing	missing: forward declaration
+class ChApi ChLinkField	41	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
+ChLinkField()	43	missing: no link object	missing	missing: no port
+ChLinkField(const ChLinkField& other)	44	missing: no link object to copy	missing	missing: no port
+~ChLinkField()	45	missing: automatic cleanup	missing	missing: no state
+Clone()	48	missing: no link object to copy	missing	missing: no port
+GetNumAffectedCoords()	51	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+GetNumConstraintsBilateral()	54	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+GetConstraintViolation()	57	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+Initialize(std::shared_ptr<ChNodeFEAbase> node	61	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
+SetOffset(double offset)	68	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
+SetOffset(std::shared_ptr<ChFunction> offset_f)	73	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
+GetNode()	76	missing: no link object	missing	missing: no port
+GetReactionOnNode()	79	missing: field-node constraints are not ported (nearest analogue: ThermalMesh::step_prescribed, which eliminates prescribed temperatures and reports reactions)	missing	missing: no port; rust/tests/thermal_prescribed.rs replays ChNodeFEAxyzP temperatures held by SetFixed, not this link
+Update(double time, UpdateFlags update_flags)	82	missing: no link object	missing	missing: no port
+ArchiveOut(ChArchiveOut& archive_out)	85	missing: no archive	missing	missing: no archive
+ArchiveIn(ChArchiveIn& archive_in)	88	missing: no archive	missing	missing: no archive
+IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	92	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	93	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+IntLoadResidual_CqL(const unsigned int off_L	94	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+IntLoadConstraint_C(const unsigned int off	98	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+IntLoadConstraint_Ct(const unsigned int off	104	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+IntToDescriptor(const unsigned int off_v	108	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+IntFromDescriptor(const unsigned int off_v	114	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+InjectConstraints(ChSystemDescriptor& descriptor)	122	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+ConstraintsBiReset()	123	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false)	124	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+ConstraintsBiLoad_Ct(double factor = 1)	125	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+LoadConstraintJacobians()	126	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+ConstraintsFetch_react(double factor = 1)	127	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+GetFrame1Abs()	143	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+GetFrame2Abs()	145	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+GetReaction1()	147	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+GetReaction2()	149	missing: Lagrange-multiplier constraints on field states are not ported; ThermalMesh eliminates fixed temperatures	missing	missing: system interface
+class ChApi ChLinkFieldField	163	missing: two-state field constraints are not ported	missing	missing: no port
+ChLinkFieldField()	165	missing: two-state field constraints are not ported	missing	missing: no port
+ChLinkFieldField(const ChLinkFieldField& other)	166	missing: two-state field constraints are not ported	missing	missing: no port
+~ChLinkFieldField()	167	missing: automatic cleanup	missing	missing: no state
+Clone()	170	missing: two-state field constraints are not ported	missing	missing: no port
+GetNumAffectedCoords()	173	missing: two-state field constraints are not ported	missing	missing: no port
+GetNumConstraintsBilateral()	176	missing: two-state field constraints are not ported	missing	missing: no port
+GetConstraintViolation()	179	missing: two-state field constraints are not ported	missing	missing: no port
+Initialize(std::shared_ptr<ChNodeFEAbase> node1	183	missing: two-state field constraints are not ported	missing	missing: no port
+SetOffset(double offset)	192	missing: two-state field constraints are not ported	missing	missing: no port
+SetOffset(std::shared_ptr<ChFunction> offset_f)	197	missing: two-state field constraints are not ported	missing	missing: no port
+GetNode1()	201	missing: two-state field constraints are not ported	missing	missing: no port
+GetNode2()	204	missing: two-state field constraints are not ported	missing	missing: no port
+GetReactionOnNode1()	207	missing: two-state field constraints are not ported	missing	missing: no port
+GetReactionOnNode2()	210	missing: two-state field constraints are not ported	missing	missing: no port
+Update(double time, UpdateFlags update_flags)	213	missing: two-state field constraints are not ported	missing	missing: no port
+ArchiveOut(ChArchiveOut& archive_out)	216	missing: no archive	missing	missing: no archive
+ArchiveIn(ChArchiveIn& archive_in)	219	missing: no archive	missing	missing: no archive
+IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	223	missing: two-state field constraints are not ported	missing	missing: no port
+IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	224	missing: two-state field constraints are not ported	missing	missing: no port
+IntLoadResidual_CqL(const unsigned int off_L	225	missing: two-state field constraints are not ported	missing	missing: no port
+IntLoadConstraint_C(const unsigned int off	229	missing: two-state field constraints are not ported	missing	missing: no port
+IntLoadConstraint_Ct(const unsigned int off	235	missing: two-state field constraints are not ported	missing	missing: no port
+IntToDescriptor(const unsigned int off_v	239	missing: two-state field constraints are not ported	missing	missing: no port
+IntFromDescriptor(const unsigned int off_v	245	missing: two-state field constraints are not ported	missing	missing: no port
+InjectConstraints(ChSystemDescriptor& descriptor)	253	missing: two-state field constraints are not ported	missing	missing: no port
+ConstraintsBiReset()	254	missing: two-state field constraints are not ported	missing	missing: no port
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false)	255	missing: two-state field constraints are not ported	missing	missing: no port
+ConstraintsBiLoad_Ct(double factor = 1)	256	missing: two-state field constraints are not ported	missing	missing: no port
+LoadConstraintJacobians()	257	missing: two-state field constraints are not ported	missing	missing: no port
+ConstraintsFetch_react(double factor = 1)	258	missing: two-state field constraints are not ported	missing	missing: no port
+GetFrame1Abs()	277	missing: two-state field constraints are not ported	missing	missing: no port
+GetFrame2Abs()	279	missing: two-state field constraints are not ported	missing	missing: no port
+GetReaction1()	281	missing: two-state field constraints are not ported	missing	missing: no port
+GetReaction2()	283	missing: two-state field constraints are not ported	missing	missing: no port
+class ChApi ChLinkFieldFrame	296	missing: links between field nodes and bodies are not ported	missing	missing: no port
+ChLinkFieldFrame()	298	missing: links between field nodes and bodies are not ported	missing	missing: no port
+ChLinkFieldFrame(const ChLinkFieldFrame& other)	299	missing: links between field nodes and bodies are not ported	missing	missing: no port
+~ChLinkFieldFrame()	300	missing: automatic cleanup	missing	missing: no state
+Clone()	302	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetNumAffectedCoords()	305	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetNumConstraintsBilateral()	308	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetConstraintViolation()	311	missing: links between field nodes and bodies are not ported	missing	missing: no port
+Initialize(std::shared_ptr<ChNodeFEAbase> node	315	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetConstrainedNode()	322	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetConstrainedBodyFrame()	325	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetFrameNodeAbs()	328	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetAttachPosition()	331	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetAttachReference()	334	missing: links between field nodes and bodies are not ported	missing	missing: no port
+SetAttachPositionInBodyCoords(const ChVector3d& pos_loc)	338	missing: links between field nodes and bodies are not ported	missing	missing: no port
+SetAttachPositionInAbsoluteCoords(const ChVector3d& pos_abs)	342	missing: links between field nodes and bodies are not ported	missing	missing: no port
+SetAttachReferenceInBodyCoords(const ChCoordsys<>& csys_loc)	346	missing: links between field nodes and bodies are not ported	missing	missing: no port
+SetAttachReferenceInAbsoluteCoords(const ChCoordsys<>& csys_abs)	350	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetReactionOnNode()	353	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetReactionOnBody()	356	missing: links between field nodes and bodies are not ported	missing	missing: no port
+Update(double time, UpdateFlags update_flags)	359	missing: links between field nodes and bodies are not ported	missing	missing: no port
+ArchiveOut(ChArchiveOut& archive_out)	362	missing: no archive	missing	missing: no archive
+ArchiveIn(ChArchiveIn& archive_in)	365	missing: no archive	missing	missing: no archive
+IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	369	missing: links between field nodes and bodies are not ported	missing	missing: no port
+IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	370	missing: links between field nodes and bodies are not ported	missing	missing: no port
+IntLoadResidual_CqL(const unsigned int off_L, ChVectorDynamic<>& R, const ChVectorDynamic<>& L, const double c)	371	missing: links between field nodes and bodies are not ported	missing	missing: no port
+IntLoadConstraint_C(const unsigned int off	372	missing: links between field nodes and bodies are not ported	missing	missing: no port
+IntToDescriptor(const unsigned int off_v	378	missing: links between field nodes and bodies are not ported	missing	missing: no port
+IntFromDescriptor(const unsigned int off_v, ChStateDelta& v, const unsigned int off_L, ChVectorDynamic<>& L)	384	missing: links between field nodes and bodies are not ported	missing	missing: no port
+InjectConstraints(ChSystemDescriptor& descriptor)	389	missing: links between field nodes and bodies are not ported	missing	missing: no port
+ConstraintsBiReset()	390	missing: links between field nodes and bodies are not ported	missing	missing: no port
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false)	391	missing: links between field nodes and bodies are not ported	missing	missing: no port
+ConstraintsBiLoad_Ct(double factor = 1)	392	missing: links between field nodes and bodies are not ported	missing	missing: no port
+LoadConstraintJacobians()	393	missing: links between field nodes and bodies are not ported	missing	missing: no port
+ConstraintsFetch_react(double factor = 1)	394	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetFrame1Abs()	415	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetFrame2Abs()	418	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetReaction1()	421	missing: links between field nodes and bodies are not ported	missing	missing: no port
+GetReaction2()	424	missing: links between field nodes and bodies are not ported	missing	missing: no port

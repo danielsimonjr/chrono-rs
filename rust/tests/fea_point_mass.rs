@@ -53,6 +53,7 @@ fn isolated_mass_accelerates_under_persistent_load_and_gravity() {
 #[test]
 fn point_bar_and_tetra_masses_enter_gravity_and_inertia_once() {
     let mut mesh = Mesh::new(-Vec3::Z);
+    mesh.use_lumped_gravity(); // The closed form gives weight to the bar mass too; ChMesh gives it none.
     mesh.add_node_with_mass(Vec3::ZERO, true, 7.).unwrap();
     mesh.add_node_with_mass(Vec3::X, false, 5.).unwrap();
     mesh.add_node_with_mass(Vec3::Y, true, 0.).unwrap();

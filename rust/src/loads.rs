@@ -67,6 +67,8 @@ mod bushing;
 pub(crate) use bushing::ImplicitTerms;
 mod checkpoint;
 mod link;
+mod node;
 pub use link::LinkLoad;
+pub use node::{node_force, node_pair_loads, NodeBushing, NodeSpring};
 mod relative;
 use relative::relative;
