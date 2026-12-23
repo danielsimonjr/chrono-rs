@@ -115,7 +115,10 @@ fn only_successful_steps_publish_reports_and_restart_clears_them() {
     for nsc in [false, true] {
         let mut world = System::new(-9.81 * Vec3::Z);
         let ground = world.add_body(floor());
-        let id = world.add_body(ball(2., 0.5, 0.49999 * Vec3::Z));
+        // The penalty law needs an overlap to carry the ball. NSC corrects any overlap in one
+        // step, as ChContactNSC, so its ball starts at rest on the floor, inside the envelope.
+        let z = if nsc { 0.5 } else { 0.49999 };
+        let id = world.add_body(ball(2., 0.5, z * Vec3::Z));
         assert!(world.set_nsc(nsc.then_some(Nsc::default())));
         // The guide carries the horizontal load. Its two constraint rows
         // precede the NSC contact rows and must stay out of the report.

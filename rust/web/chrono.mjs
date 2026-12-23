@@ -2752,6 +2752,27 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setFixed(body, fixed) {
             check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
         },
+        // ChSystem::SetSleepingAllowed: slow bodies fall asleep; springs and contacts wake them.
+        setSleepingAllowed(allowed) {
+            check(typeof allowed === "boolean" && wasm.set_sleeping_allowed(allowed));
+        },
+        sleepingAllowed() {
+            return wasm.sleeping_allowed() === 1;
+        },
+        // ChBody::SetSleeping: an asleep body keeps its pose and stored motion, as a fixed one.
+        setAsleep(body, asleep) {
+            check(typeof asleep === "boolean" && wasm.body_set_asleep(id(body), asleep));
+        },
+        asleep(body) {
+            const flag = wasm.body_asleep(id(body));
+            check(flag >= 0);
+            return flag === 1;
+        },
+        // ChBody sleeping thresholds: time in s, speed in m/s, twice the largest quaternion rate in 1/s.
+        setSleepLimits(body, { allowed = true, time = 0.6, minSpeed = 0.1, minAngularSpeed = 0.04 } = {}) {
+            check(typeof allowed === "boolean");
+            check(wasm.body_set_sleep_limits(id(body), allowed, time, minSpeed, minAngularSpeed));
+        },
         // Move the center of mass in place, keeping velocities and orientation.
         setPosition: (i, v) => set(i, 8, v),
         setVelocity: (i, v) => set(i, 0, v),
@@ -2911,6 +2932,47 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.hertz_material?.(id(body)) === 2);
             const [young, poisson] = geometryResult(wasm, 2);
             return { young, poisson };
+        },
+        // The ChObj identity of a body: identifiers from one counter per Wasm instance, the default name
+        // `_obj_<identifier>` and tag -1. Names are UTF-8 of at most 4096 bytes.
+        bodyIdentifier(body) {
+            return wasm.body_identifier(id(body));
+        },
+        // The ChBody copy constructor: a body like `body` with a new identifier and tag -1, added to the world.
+        duplicateBody(body) {
+            const i = wasm.duplicate_body(id(body));
+            check(i >= 0);
+            counts.bodies++;
+            return i;
+        },
+        bodyTag(body) {
+            return wasm.body_tag(id(body));
+        },
+        setBodyTag(body, tag) {
+            check(Number.isInteger(tag) && tag >= -(2 ** 31) && tag < 2 ** 31);
+            check(wasm.set_body_tag(id(body), tag));
+        },
+        bodyName(body) {
+            const size = wasm.body_name(id(body));
+            check(size >= 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+        },
+        setBodyName(body, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.set_body_name(id(body)));
+        },
+        // ChAssembly::SearchBody and SearchBodyID: the index of the body, or null.
+        searchBody(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            const i = wasm.search_body();
+            return i < 0 ? null : i;
+        },
+        searchBodyId(identifier) {
+            check(Number.isInteger(identifier) && identifier >= 0 && identifier < 2 ** 32);
+            const i = wasm.search_body_id(identifier);
+            return i < 0 ? null : i;
         },
         // Direct SMC stiffness and damping coefficients, plus adhesion for either mode.
         setSmcMaterial(body, material = {}) {
@@ -3286,6 +3348,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         smc() {
             return smcResult(wasm, wasm.smc?.());
         },
+        // ChSystemSMC::SetContactForceTorqueAlgorithm with ChContactForcePhysicalSMC: "hooke" or "hertz" use the
+        // kn, kt, gn and gt of setSmcMaterial as given; null restores the default force. Needs setSmc first.
+        setSmcForceLaw(law) {
+            const code = { hooke: 1, hertz: 2 }[law] ?? (law === null ? 0 : -1);
+            check(code >= 0 && wasm.set_smc_force_law?.(code));
+        },
+        smcForceLaw() {
+            check(typeof wasm.smc_force_law === "function");
+            return [null, "hooke", "hertz"][wasm.smc_force_law()];
+        },
         setFriction(coefficient, slipSpeed = 0.2) {
             check([coefficient, slipSpeed].every(Number.isFinite) && wasm.friction(coefficient, slipSpeed));
         },
@@ -3472,11 +3544,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // ChLinkMotorRotationSpeed with angle drift avoidance: frame is a world pose {position, rotation: [w, x, y, z]}
         // with Z along the axis; speed in rad/s, offset (SetAngleOffset) in radians.
-        addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, ...unknown } = {}) {
-            check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) &&
+        // spindle is the SetSpindleConstraint of ChLinkMotorRotation: "revolute" (default), "free", "cylindrical" or
+        // "oldham".
+        addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, spindle = "revolute", ...unknown } = {}) {
+            const code = ["free", "revolute", "cylindrical", "oldham"].indexOf(spindle);
+            check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) && code >= 0 &&
                 frame?.rotation?.length === 4);
             check(wasm.rotation_speed_joint(id(rotor), id(stator), ...vector(frame.position), ...frame.rotation,
-                speed, offset));
+                speed, offset, code));
             return wasm.joint_count() - 1;
         },
         setRotationSpeed(handle, speed) {
@@ -6889,7 +6964,8 @@ export async function factorHarmonic(source, { size, stiffness, mass, frequency,
 
 // Modes of linear systems with constraints, from Chrono's ChModalProblem and
 // ChRigidBodyModes. Matrices are lists of [row, column, value] with SI units;
-// `jacobian` has `constraints` rows. Frequencies are in rad/s.
+// `jacobian` has `constraints` rows. Request frequencies and the natural and damped frequencies of dampedModes are
+// in Hz; eigenvalues are in the angular units of the matrices.
 function modalSystem({ size, constraints = 0, mass, stiffness, damping = [], jacobian = [] } = {}) {
     check(Number.isInteger(size) && size > 0 && Number.isInteger(constraints) && constraints >= 0);
     check(size + constraints <= 5000);
@@ -6906,6 +6982,13 @@ function modalSystem({ size, constraints = 0, mass, stiffness, damping = [], jac
         parts: [flat(mass, size, size), flat(stiffness, size, size), flat(damping, size, size),
             flat(jacobian, constraints, size)],
     };
+}
+
+// The requests of a modal solve: at most 1000 pairs [count, frequency in Hz].
+function modeRequests(requests) {
+    check(Array.isArray(requests) && requests.length <= 1000);
+    check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
+    return requests;
 }
 
 export async function createModalEigen(source) {
@@ -6932,17 +7015,17 @@ export async function createModalEigen(source) {
             };
         },
         // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
-        // request [count, frequency]. Eigenvalues and vectors are [re, im] pairs; a vector holds
+        // request [count, frequency], the base frequency in Hz as ChModalAnalysis::ChFreqSpan; the module turns it
+        // into the angular frequency 2 pi frequency of the C++ eigensolvers, as GetRequests does. Eigenvalues and vectors are [re, im] pairs; a vector holds
         // the positions and, unless positionsOnly, the multipliers. By increasing |lambda|.
         // Kinds 2 to 4: at most 400 unknowns (size + constraints, 2 size + constraints damped), at
         // most 100 modes over all requests and 1e6 iterations.
         undampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
-            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
-            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
-            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const list = modeRequests(requests);
+            check(tolerance > 0 && Number.isInteger(maxIterations) && maxIterations > 0);
             const v = run(2, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
-                maxIterations, requests.length], requests.flat());
+                maxIterations, list.length], list.flat());
             const count = v[0], length = system.size + (positionsOnly ? 0 : system.constraints ?? 0);
             const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
             return {
@@ -6954,11 +7037,10 @@ export async function createModalEigen(source) {
         // are real, the vectors orthonormal in the mass matrix (positions), as [re, im] pairs.
         lanczosModes(system, { requests, scaleConstraints = true, positionsOnly = false,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
-            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
-            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
-            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const list = modeRequests(requests);
+            check(tolerance > 0 && Number.isInteger(maxIterations) && maxIterations > 0);
             const v = run(4, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
-                maxIterations, requests.length], requests.flat());
+                maxIterations, list.length], list.flat());
             const count = v[0], length = system.size + (positionsOnly ? 0 : system.constraints ?? 0);
             const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
             return {
@@ -6987,18 +7069,17 @@ export async function createModalEigen(source) {
             };
         },
         // Modes of (lambda^2 M + lambda R + K) u + Cq' mu = 0, Cq u = 0 closest to each request
-        // [count, frequency]; the eigenvalue of an undamped mode with angular frequency w is i w.
+        // [count, frequency in Hz]; the eigenvalue of an undamped mode with angular frequency w is i w.
         // Eigenvalues and vectors are [re, im] pairs, by increasing |lambda|, with the natural
         // frequency |lambda| / 2 pi, the damped frequency Im lambda / 2 pi (Hz) and the damping
         // ratio of each mode. A vector holds the positions or, unless positionsOnly, the state
         // [u; lambda u; mu].
         dampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
-            check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
-            check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
-            check(Number.isInteger(maxIterations) && maxIterations > 0);
+            const list = modeRequests(requests);
+            check(tolerance > 0 && Number.isInteger(maxIterations) && maxIterations > 0);
             const v = run(3, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
-                maxIterations, requests.length], requests.flat());
+                maxIterations, list.length], list.flat());
             const count = v[0], m = system.constraints ?? 0;
             const length = positionsOnly ? system.size : 2 * system.size + m;
             const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
@@ -7169,25 +7250,55 @@ function packObstacles(obstacles) {
     return data;
 }
 
+// Several ChMatterPeriBB matters in one ChPeridynamics (createPeridynamics with `parts`). Each part is
+// { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s, an optional horizon of its
+// nodes in m (the cloud horizon by default) and the indices of its nodes; each
+// node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
+// Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
+export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact } = {}) {
+    check(Array.isArray(parts));
+    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact });
+}
+
 // Solid or liquid peridynamics. Loads are packed XYZ forces in node
 // order. The reported forces are internal and exclude both loads and gravity.
 export async function createPeridynamics(source, { nodes, young, density, horizon,
     damping, maxStretch, gravity = [0, 0, 0], normalization = "intact",
-    implicit, contact, obstacles, linearElastic, springs, liquid } = {}) {
+    implicit, contact, obstacles, linearElastic, springs, liquid, parts } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
-    check([density, horizon].every(x => Number.isFinite(x) && x > 0));
+    const composite = parts !== undefined;
+    check((composite || (Number.isFinite(density) && density > 0)) && Number.isFinite(horizon) && horizon > 0);
     let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
-    if (springs !== undefined || fluid) {
+    const partData = [];
+    if (composite) {
+        check(Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && density === undefined);
+        // At most 1,000,000 node indices in all parts together.
+        check(parts.every(p => Array.isArray(p?.nodes)) && parts.reduce((s, p) => s + p.nodes.length, 0) <= 1000000);
+        check([young, damping, maxStretch, implicit, linearElastic, springs, liquid].every(v => v === undefined));
+        check(normalization === "intact");
+    } else if (springs !== undefined || fluid) {
         check(!linear && !useImplicit && normalization === "intact");
         check(young === undefined && damping === undefined && maxStretch === undefined);
     } else {
         check(Number.isFinite(young) && young > 0);
     }
-    if (fluid) {
+    if (composite) {
+        for (const part of parts) {
+            check(part && typeof part === "object" && Array.isArray(part.nodes) && part.nodes.length <= nodes.length);
+            // The horizon of the part's nodes in m; the cloud horizon by default.
+            const { young: e, damping: c = 0, maxStretch: limit = 1e30, horizon: reach } = part;
+            check([e, c, limit].every(Number.isFinite) && e > 0 && c >= 0 && limit >= 0);
+            check(reach === undefined || (Number.isFinite(reach) && reach > 0));
+            check(part.nodes.every(i => Number.isInteger(i) && i >= 0 && i < nodes.length));
+            partData.push(e, c, limit, reach ?? 0, part.nodes.length, ...part.nodes);
+        }
+        constructor = "peri_new_composite";
+        properties = [nodes.length, horizon];
+    } else if (fluid) {
         check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
         const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
         check([viscosity, pressureStiffness].every(x => Number.isFinite(x) && x >= 0));
@@ -7238,15 +7349,18 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(obstacles === undefined || material);
     const obstacleData = obstacles === undefined ? null : packObstacles(obstacles);
     const obstacleCount = obstacleData ? obstacleData.length / 12 : 0;
-    const input = new Float64Array(8 * n);
+    const input = new Float64Array((composite ? 9 : 8) * n + partData.length);
     for (const [i, node] of nodes.entries()) {
         check(node && typeof node === "object");
-        const { position, velocity = [0, 0, 0], volume, fixed = false, boundary = false } = node;
+        const { position, velocity = [0, 0, 0], volume, fixed = false, boundary = false, mass } = node;
         check(Number.isFinite(volume) && volume > 0 && typeof fixed === "boolean");
         check(typeof boundary === "boolean" && (!boundary || flags));
+        check(composite ? Number.isFinite(mass) && mass > 0 : mass === undefined);
         if (flags) flags[i] = Number(boundary);
         input.set([...vector(position), ...vector(velocity), volume, Number(fixed)], 8 * i);
+        if (composite) input[8 * n + i] = mass;
     }
+    if (composite) input.set(partData, 9 * n);
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
     const read = useImplicit ? wasm.peri_state_implicit : wasm.peri_state;
@@ -7256,6 +7370,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
         check(wasm.peri_contact(radius, ...material) === 0);
+        // Compiled contact across intact bonds (System::set_contact_quirks).
+        const { compiledQuirks = false } = contact;
+        check(typeof compiledQuirks === "boolean");
+        if (compiledQuirks) check(wasm.peri_contact_quirks(1) === 0);
         // Optional Bullet sphere queries use [node, projectile] envelopes in meters.
         const envelopes = contact.projectileEnvelopes;
         if (envelopes !== undefined) {
@@ -7349,6 +7467,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             });
         },
         state() {
+            const part = composite && (check(wasm.peri_bond_parts() === bonds), geometryResult(wasm, bonds).slice());
             const size = read();
             check(size === bondStart + stride * bonds);
             const data = geometryResult(wasm, size);
@@ -7363,7 +7482,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 bonds: Array.from({ length: bonds }, (_, i) => {
                     const k = bondStart + stride * i;
                     return { a: data[k], b: data[k + 1], rest: data[k + 2], broken: data[k + 3] !== 0,
-                        ...(useImplicit ? { fractured: data[k + 4] !== 0 } : {}) };
+                        ...(useImplicit ? { fractured: data[k + 4] !== 0 } : {}), ...(part ? { part: part[i] } : {}) };
                 }),
             };
         },
@@ -9071,12 +9190,14 @@ function shaftApi(wasm, coupled) {
         compliantGearState(id) {
             return compliantGearFields(geometryResult(wasm, wasm.shaft_compliant_state(index(id, counts.links))));
         },
-        // ChShaftsElasticGear: tooth stiffness in N/m and damping in N·s/m along the primitive tangent, radius of
-        // A in m, signed ratio (default -1, outer mesh) and rest phase of A in rad.
-        addElasticGear(a, b, stiffness, damping, radiusA, ratio = -1, rest = 0) {
+        // ChShaftsElasticGear: tooth stiffness in N/m (zero for a pure damper) and damping in N·s/m along the
+        // primitive tangent, radius of A in m, signed ratio (default -1, outer mesh) and rest phase of A in rad.
+        // compiledQuirks steps and reports as the compiled class in a ChSystem: the damper at the start speeds as well,
+        // the speed of B plus 1e-8 rad/s in the reported loads, and the stored speed of a fixed shaft.
+        addElasticGear(a, b, stiffness, damping, radiusA, ratio = -1, rest = 0, { compiledQuirks = false } = {}) {
             endpoints(a, b);
-            check([stiffness, damping, radiusA, ratio, rest].every(Number.isFinite));
-            check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest));
+            check([stiffness, damping, radiusA, ratio, rest].every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest, compiledQuirks));
             return counts.links++;
         },
         // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.
@@ -14911,70 +15032,6 @@ export async function combineContactMaterials(source, method, a = {}, b = {}, la
     return contactMaterialObject(out, geometryResult(wasm, count));
 }
 
-// UpdateFlags bit sets as numbers 0 to 255: NONE 0, DYNAMICS 1, JACOBIANS 2,
-// VISUAL_ASSETS 4, UPDATE_ALL 7, UPDATE_ALL_NO_VISUAL 3. `op` is "or", "and",
-// "xor", "not" or "has"; "has" is has_flag, true when any bit is shared.
-export const UPDATE_FLAGS = Object.freeze({ NONE: 0, DYNAMICS: 1, JACOBIANS: 2, VISUAL_ASSETS: 4,
-    UPDATE_ALL: 7, UPDATE_ALL_NO_VISUAL: 3 });
-export async function updateFlags(source, op, a, b = 0) {
-    const code = ["or", "and", "xor", "not", "has"].indexOf(op);
-    check(code >= 0 && [a, b].every(v => Number.isInteger(v) && v >= 0 && v <= 255));
-    const wasm = await instantiate(source);
-    check(typeof wasm.update_flags === "function");
-    const result = wasm.update_flags(code, a, b);
-    check(result >= 0);
-    return op === "has" ? result === 1 : result;
-}
-
-// ChObj identity records: create() and duplicate(i) return record indices.
-// Identifiers come from one counter per Wasm instance, starting at 1; a new
-// record is named `_obj_<identifier>` with tag -1, and a duplicate takes a new
-// identifier, keeps the name and time and resets the tag. At most 4096 records.
-export async function createObjectRegistry(source) {
-    const wasm = await instantiate(source);
-    check(typeof wasm.object_create === "function");
-    const index = i => {
-        check(Number.isInteger(i) && i >= 0 && Number.isFinite(wasm.object_identifier(i)));
-        return i;
-    };
-    return {
-        create() {
-            const i = wasm.object_create();
-            check(i >= 0);
-            return i;
-        },
-        duplicate(i) {
-            const j = wasm.object_duplicate(index(i));
-            check(j >= 0);
-            return j;
-        },
-        identifier: i => wasm.object_identifier(index(i)),
-        tag: i => wasm.object_tag(index(i)),
-        setTag(i, tag) {
-            check(Number.isInteger(tag) && tag >= -(2 ** 31) && tag < 2 ** 31);
-            check(wasm.object_set_tag(index(i), tag));
-        },
-        name(i) {
-            const size = wasm.object_name(index(i));
-            check(size >= 0);
-            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
-        },
-        setName(i, name) {
-            check(typeof name === "string");
-            writeBytes(wasm, new TextEncoder().encode(name));
-            check(wasm.object_set_name(index(i)));
-        },
-        time: i => wasm.object_time(index(i)),
-        // ChObj::Update: true when the C++ would refresh visual models and cameras.
-        update(i, time, flags) {
-            check(Number.isFinite(time) && Number.isInteger(flags) && flags >= 0 && flags <= 255);
-            const result = wasm.object_update(index(i), time, flags);
-            check(result >= 0);
-            return result === 1;
-        },
-    };
-}
-
 // Two ChLinkMask objects in one instance, so that one can be copied into or
 // compared with the other. Modes: 0 FREE, 1 LOCK, 2 UNILATERAL, 3 FRICTION.
 // A new row is active although not valid, as in C++. `copyFrom` keeps every
@@ -19115,6 +19172,86 @@ export async function tracePreciceAdapter(source, { xml, yaml = "", participant 
     return { rows, error };
 }
 
+// ChPreciceAdapterMbs: ChBodyAuxRef bodies of a rigid system coupled through rigid-body reference and point
+// meshes, with the scripted partner of precice-mbs.sh. Each body: mass (kg), principal inertia (kg m^2), COM frame
+// in the reference frame and reference frame in the world ({ position, axis, angle } in m and rad), COM velocity and
+// angular velocity in world axes, coupling points in the reference frame. Returns the event rows (2 before and 5 after
+// each step) and the error code of a rejected run. At most 16 bodies, 4096 points and 2000 coupling passes.
+export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05, end = 0.2, iterations = 1,
+    step = 0.05, gravity = [0, -9.81, 0], frame, compiledQuirks = false, initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && yaml.length > 0);
+    check([window, end, step].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Array.isArray(bodies) && bodies.length <= 16);
+    check([compiledQuirks, initialData].every(b => typeof b === "boolean"));
+    const g = vector(gravity);
+    const numbers = [bodies.length];
+    const pose = f => {
+        check(f && typeof f === "object" && Number.isFinite(f.angle));
+        numbers.push(...vector(f.position), ...vector(f.axis), f.angle);
+    };
+    let total = 0;
+    for (const b of bodies) {
+        check(b && typeof b === "object" && Number.isFinite(b.mass) && Array.isArray(b.points));
+        numbers.push(b.mass, ...vector(b.inertia));
+        pose(b.com);
+        pose(b.reference);
+        numbers.push(...vector(b.velocity), ...vector(b.angularVelocity), b.points.length);
+        total += b.points.length;
+        check(total <= 4096);
+        for (const p of b.points) numbers.push(...vector(p));
+    }
+    let dir = [0, 0, 0], y0 = 0, slope = 0;
+    if (frame !== undefined) {
+        check(frame && typeof frame === "object");
+        dir = vector(frame.direction);
+        ({ y0 = 0, slope = 0 } = frame);
+        check(Number.isFinite(y0) && Number.isFinite(slope));
+    }
+    const flags = (frame !== undefined ? 1 : 0) | (compiledQuirks ? 2 : 0) | (initialData ? 4 : 0);
+    const wasm = await instantiate(source);
+    writeText(wasm, [xml, yaml, numbers.join(" ")].join("\0"));
+    const size = wasm.precice_mbs_trace(window, end, iterations, step, ...g, flags, ...dir, y0, slope);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const rows = [];
+    for (let k = 0; k < data.length; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error };
+}
+
+// ChPreciceAdapterTdpf: the hydrodynamic model of createTdpfHydro (`bytes`, `options` as there) reads the body states
+// of the scripted partner of precice-tdpf.sh and writes the loads. `frames`: initial reference frame of each body,
+// { position, axis, angle } in m and rad. Returns the event rows and the error code of a rejected run. At most 2000
+// coupling passes. `memoryBytes` is the Wasm memory size after the run.
+export async function tracePreciceTdpf(source, bytes, options, { xml, yaml, frames, window = 0.1, end = 0.3,
+    iterations = 1, initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && yaml.length > 0);
+    check([window, end].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Array.isArray(frames) && frames.length >= 1 && frames.length <= 64);
+    check(typeof initialData === "boolean");
+    const numbers = [];
+    for (const f of frames) {
+        check(f && typeof f === "object" && Number.isFinite(f.angle));
+        numbers.push(...vector(f.position), ...vector(f.axis), f.angle);
+    }
+    const wasm = await instantiate(source);
+    tdpfHydroInit(wasm, bytes, frames.length, options);
+    writeText(wasm, [xml, yaml, numbers.join(" ")].join("\0"));
+    const size = wasm.precice_tdpf_trace(window, end, iterations, initialData ? 1 : 0);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const rows = [];
+    for (let k = 0; k < data.length; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error, memoryBytes: wasm.memory.buffer.byteLength };
+}
+
 // In-process Fluid_BUOY + Solid exchange. No socket or preCICE runtime.
 export async function createSphereDrop(source, options = {}) {
     const defaults = {
@@ -20910,17 +21047,8 @@ export async function createHeave(source, options = {}) {
     };
 }
 
-// The six-axis hydrodynamic model of ChFsiFluidSystemTDPF (SEA-Stack's HydroModel) for `bodies` bodies of
-// a BEMIO file. `options` mirrors ChTdpfSeaState and the solver settings, with the names of the TDPF
-// YAML files: seaState { type: "none" | "regular" | "irregular", depth, g, amplitude, omega, directionDeg,
-// phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
-// "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
-// [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
-// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
-// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
-// compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
-// Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
-export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
+// Builds the hydrodynamic model of createTdpfHydro in `wasm`; returns the wave component count.
+function tdpfHydroInit(wasm, bytes, bodies, options) {
     check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 1 && bodies <= 64);
     check(options && typeof options === "object" && !Array.isArray(options));
     const pick = (value, names, fallback) => {
@@ -20950,12 +21078,27 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
         pick(p.spectrum, ["jonswap", "pierson_moskowitz"], "jonswap"), p.hs ?? 0, p.tp ?? 0, p.gamma ?? 3.3,
         pick(p.spreading, ["none", "cos2s"], "none"), p.meanDirectionDeg ?? 0, p.s ?? 12,
     ]);
-    const wasm = await instantiate(source);
     check(typeof wasm.tdpf_hydro_init === "function");
     writeBytes(wasm, bytes);
     writeVectors(wasm, wasm.mesh_values, head, parts, record.flat());
     const components = wasm.tdpf_hydro_init(bodies);
     check(components >= 0);
+    return components;
+}
+
+// The six-axis hydrodynamic model of ChFsiFluidSystemTDPF (SEA-Stack's HydroModel) for `bodies` bodies of
+// a BEMIO file. `options` mirrors ChTdpfSeaState and the solver settings, with the names of the TDPF
+// YAML files: seaState { type: "none" | "regular" | "irregular", depth, g, amplitude, omega, directionDeg,
+// phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
+// "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
+// [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
+// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
+// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
+// compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
+// Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
+export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
+    const wasm = await instantiate(source);
+    const components = tdpfHydroInit(wasm, bytes, bodies, options);
     function query(action, argument = 0, input = []) {
         check(Number.isFinite(argument));
         writeVectors(wasm, wasm.mesh_values, input);
@@ -22784,6 +22927,15 @@ export async function createVehicleModels(source) {
             check(brake === "shafts" || brake === "simple");
             check(typeof compiledQuirks === "boolean");
             return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
+        },
+        // The description of a class with the values of the compiled C++ class where it contradicts its
+        // documentation when compiledQuirks is set: the driven axles [1, 1] of Duro_Vehicle, U401_Vehicle and
+        // UAZBUS_Vehicle, the 2.3 m wheelbase of Duro_Vehicle and U401_Vehicle and the 4.225 m wheelbase of
+        // mrole_VehicleReduced, the front brake classes on the rear axle of UAZBUS_Vehicle, the converter
+        // capacity map of FMTV_AutomaticTransmissionShafts.
+        compiledJson(name, compiledQuirks = false) {
+            check(typeof compiledQuirks === "boolean");
+            return get(compiledQuirks ? 7 : 1, name);
         },
         tir(file) { return get(2, file); },
     };

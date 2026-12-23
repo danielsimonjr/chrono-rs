@@ -20,6 +20,8 @@ fn scene(row: &[&str]) -> System {
     })));
     for kind in row[0].chars() {
         let mut body = Body::new(2., Vec3::ZERO).unwrap();
+        // mesh-rounded-repeat.sh uses no envelope unless the case sets one.
+        body.collision_envelope = 0.;
         let envelope = match kind {
             'm' => {
                 let corner = Vec3::X + Vec3::Y;
@@ -139,6 +141,8 @@ fn breaking_distance_cannot_create_a_separated_triangle_proxy() {
             world.joint_solver = Solver::BarzilaiBorweinContact;
             assert!(world.set_nsc(Some(Nsc::default())));
             let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+            // mesh-sphere.sh and mesh-capsule.sh set the envelope of each case; these cases use 0.
+            floor.collision_envelope = 0.;
             floor.fixed = true;
             floor.mesh_sweep_radius = 1. / 32.;
             let triangle = TriangleMesh::new(
@@ -150,9 +154,14 @@ fn breaking_distance_cannot_create_a_separated_triangle_proxy() {
             let z = if capsule { 0.5 } else { 0.25 };
             let center = Vec3::new(0.5, 0.5, z + 5. / 128.);
             let probe = if capsule {
-                Body::capsule(2., center, 0.25, 0.5).unwrap()
+                let mut capsule = Body::capsule(2., center, 0.25, 0.5).unwrap();
+                // mesh-sphere.sh and mesh-capsule.sh set the envelope of each case; these cases use 0.
+                capsule.collision_envelope = 0.;
+                capsule
             } else {
                 let mut sphere = Body::new(2., center).unwrap();
+                // mesh-sphere.sh and mesh-capsule.sh set the envelope of each case; these cases use 0.
+                sphere.collision_envelope = 0.;
                 sphere.radius = 0.25;
                 sphere
             };

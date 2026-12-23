@@ -31,6 +31,8 @@ fn scene(smc: bool, gyro: bool) -> System {
     assert!(world.set_max_penetration_recovery_speed(Some(0.01)));
     for plate in [true, false] {
         let mut body = Body::new(if plate { 5. } else { 3. }, Vec3::ZERO).unwrap();
+        // body-applied.sh uses no envelope unless the case sets one.
+        body.collision_envelope = 0.;
         let vertices = if plate {
             vec![
                 Vec3::new(-2., -2., 0.),
@@ -162,6 +164,8 @@ fn applied_residual_and_both_contact_laws_match_chrono() {
 fn one_step_forces_are_reported_once_and_fixed_bodies_are_inactive() {
     let mut world = System::new(-Vec3::Z);
     let mut body = Body::new(2., Vec3::ZERO).unwrap();
+    // body-applied.sh uses no envelope unless the case sets one.
+    body.collision_envelope = 0.;
     body.apply_force_at(Vec3::Y * 2., Vec3::X);
     world.add_body(body.clone());
     body.fixed = true;

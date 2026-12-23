@@ -114,6 +114,16 @@ for (const invalid of [
     {variables:[v],blocks:[{variables:[0,0],matrix:[1,2,3,4]}]},
     {variables:[v],constraints:[{variables:[0,0],jacobian:[[1],[2]]}]}
 ]) await assert.rejects(createDescriptor(module,invalid), RangeError);
+// The row flags are those of ChConstraint: a negative compliance term is rejected, and a
+// unilateral or compliant row built through the export is valid and stays in the solve.
+{
+    const w = await createVariables(module);
+    const row = extra => ({variables:[0,1],jacobian:[[1],[-1]],...extra});
+    await assert.rejects(createDescriptor(module,{variables:[v,w],constraints:[row({compliance:-1})]}), RangeError);
+    const d = await createDescriptor(module,{variables:[v,w],constraints:[
+        row({unilateral:true}), row({compliance:0.5}), row({disabled:true})]});
+    assert.equal(d.activeConstraints, 2);
+}
 const empty = await createDescriptor(module, {variables:[v], blocks:[{variables:[],matrix:[]}]});
 assert.deepEqual([...empty.blockAdd(0,[1],[1])],[1]);
 empty.setState([2]);

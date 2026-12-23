@@ -41,13 +41,14 @@ impl Row {
         SparseMatrix::from_triplets(rows, cols, entries).unwrap()
     }
 
-    /// Request count, then (count, frequency) pairs.
+    /// Request count, then (count, frequency) pairs. The fixtures hold the angular frequencies (rad/s) that the C++
+    /// eigensolvers take; a [ModeRequest] takes Hz.
     pub fn requests(&mut self) -> Vec<ModeRequest> {
         let n = self.count();
         (0..n)
             .map(|_| ModeRequest {
                 count: self.count(),
-                frequency: self.next(),
+                frequency: self.next() / std::f64::consts::TAU,
             })
             .collect()
     }

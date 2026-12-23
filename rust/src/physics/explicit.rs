@@ -59,6 +59,9 @@ impl System {
         projection: Option<Projection>,
     ) -> Result<ProjectedReport, Error> {
         let end = self.time + dt;
+        if self.sleeping_in_use() {
+            return Err(Error::InvalidEnvironment);
+        }
         if !end.is_finite() || end <= self.time || stepper.penalty.is_some_and(|p| !p.valid()) {
             return Err(Error::InvalidStep);
         }

@@ -1,5 +1,7 @@
 use chrono_rs::{
-    descriptor::{DescriptorRow, ProjectionRule, SystemDescriptor},
+    descriptor::{
+        ConstraintFlags, ConstraintMode, DescriptorRow, ProjectionRule, SystemDescriptor,
+    },
     variables::Variables,
 };
 
@@ -8,7 +10,11 @@ fn system(k: usize) -> SystemDescriptor {
         .map(|i| DescriptorRow {
             variables: [0, 1],
             jacobian: [vec![1.; 6], vec![-1.; 6]],
-            unilateral: i == 1,
+            flags: ConstraintFlags::valid().with_mode(if i == 1 {
+                ConstraintMode::Unilateral
+            } else {
+                ConstraintMode::Lock
+            }),
             ..Default::default()
         })
         .collect();

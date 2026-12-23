@@ -108,7 +108,10 @@ function configure({
 export async function createEmitter(source, config = {}) {
     // Family balancing uses a local ChRandom stream. It is independent
     // of count vs mass scheduling and of Chrono's inclusive step quota.
-    const { seed = 1, chronoFlow = false, familyMode = "independent", remover, trigger, collector } = config;
+    // envelope and margin: the suggested collision envelope and safe margin of each particle in metres, the
+    // ChSystemNSC defaults unless given.
+    const { seed = 1, chronoFlow = false, familyMode = "independent", remover, trigger, collector,
+        envelope = 0.03, margin = 0.01 } = config;
     const mode = code(["independent", "count", "mass"], familyMode, "family mode");
     flag(chronoFlow, "chronoFlow");
     requireValue(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff, "seed");
@@ -121,6 +124,8 @@ export async function createEmitter(source, config = {}) {
         ? (chronoFlow ? wasm.emitter_init_chrono : wasm.emitter_init)?.(seed)
         : wasm.emitter_init_families?.(seed, Number(chronoFlow), mode - 1);
     requireValue(initialized === 1, "configuration");
+    requireValue(typeof envelope === "number" && typeof margin === "number" &&
+        wasm.emitter_set_particle_collision?.(envelope, margin), "particle envelope and margin");
     // Optional demo_MBS_emit_processor order: remove by box, count cached
     // rectangle crossings, then integrate the survivors and pending births.
     if (remover !== undefined) {
@@ -140,16 +145,18 @@ export async function createEmitter(source, config = {}) {
         requireValue(collector && typeof collector === "object" && !Array.isArray(collector) &&
             !ArrayBuffer.isView(collector) && Object.keys(collector).every(k => [
                 "mass", "size", "position", "rotation", "velocity", "angularVelocity", "margin",
-                "friction", "restitution", "bounceThreshold", "maxRecoverySpeed", "recovery",
+                "friction", "restitution", "bounceThreshold", "maxRecoverySpeed", "recovery", "envelope",
             ].includes(k)), "collector");
         const { mass, size, position = zero, rotation: q = identity, velocity = zero,
-            angularVelocity = zero, margin = 0, friction = .5, restitution = 0,
-            bounceThreshold = .1, maxRecoverySpeed = .6, recovery = 1 } = collector;
+            angularVelocity = zero, margin, friction = .5, restitution = 0,
+            bounceThreshold = .1, maxRecoverySpeed = .6, recovery = 1, envelope = 0.03 } = collector;
         const values = [mass, ...dimensions(size, 3), ...vector(position, "collector position"),
             ...rotation(q), ...vector(velocity, "collector velocity"),
-            ...vector(angularVelocity, "collector angular velocity"), margin, friction,
-            restitution, bounceThreshold, maxRecoverySpeed, recovery];
-        requireValue(values.every(Number.isFinite) && wasm.emitter_collector_data, "collector");
+            ...vector(angularVelocity, "collector angular velocity"), margin ?? NaN, friction,
+            restitution, bounceThreshold, maxRecoverySpeed, recovery, envelope];
+        // An absent margin (NaN) keeps the safe margin of Body::cuboid.
+        requireValue(values.every((v, i) => Number.isFinite(v) || (i === 17 && margin === undefined)) &&
+            wasm.emitter_collector_data, "collector");
         new Float64Array(wasm.memory.buffer, buffer, values.length).set(values);
         requireValue(wasm.emitter_set_collector?.(), "collector");
     }

@@ -87,6 +87,9 @@ pub struct Bond {
     pub a: usize,
     pub b: usize,
     pub rest: f64,
+    /// Index of the [Part] (the matter) that holds the bond; 0 in a system
+    /// of one law.
+    pub material: usize,
     /// True after loss of tensile strength, including after complete breakage.
     pub fractured: bool,
     /// A fully broken bond cannot transmit any force.
@@ -184,23 +187,52 @@ const PAIR_LIMIT: usize = if cfg!(target_arch = "wasm32") {
     usize::MAX
 };
 
+/// One ChMatterPeriBB of a composite cloud ([System::new_composite]): its
+/// micro-brittle material, the indices of its nodes and the horizon of its
+/// nodes. The density of the material is not used: a composite system takes
+/// one mass per node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub material: Material,
+    pub nodes: Vec<usize>,
+    /// Horizon of the nodes of this part in m (`ChNodePeri::SetHorizonRadius`,
+    /// as `ChPeridynamics::Fill` sets it from its spacing); `None` takes the
+    /// horizon of the system.
+    pub horizon: Option<f64>,
+}
+
+/// Most parts of [System::new_composite].
+pub const MAX_PARTS: usize = 64;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Law {
     Liquid(Liquid, f64),
     Brittle(Material),
+    /// Several ChMatterPeriBB matters, with one mass per node.
+    Composite(Vec<Part>, Vec<f64>),
     Linear(LinearLaw),
     Springs(Springs),
 }
 
 impl Law {
-    fn density(&self) -> f64 {
+    /// Reference density in kg/m³; `None` for a composite.
+    fn density(&self) -> Option<f64> {
         match self {
-            Self::Brittle(m) => m.density,
-            Self::Linear(m) => m.density,
-            Self::Springs(m) => m.density,
-            Self::Liquid(m, _) => m.density,
+            Self::Brittle(m) => Some(m.density),
+            Self::Linear(m) => Some(m.density),
+            Self::Springs(m) => Some(m.density),
+            Self::Liquid(m, _) => Some(m.density),
+            Self::Composite(..) => None,
         }
     }
+}
+
+fn valid_brittle(material: &Material) -> bool {
+    material.young.is_finite()
+        && material.young > 0.
+        && [material.max_stretch, material.damping]
+            .iter()
+            .all(|x| x.is_finite() && *x >= 0.)
 }
 
 /// Isotropic state-based material following ChMatterPeriLinearElastic.
@@ -304,6 +336,8 @@ pub struct System {
     obstacles: Vec<Obstacle>,
     /// ChMatterPeriSpringsBreakable as compiled; see [System::set_compiled_quirks].
     springs_quirks: bool,
+    /// Contact across intact bonds, as compiled; see [System::set_contact_quirks].
+    bonded_contact: bool,
 }
 
 impl System {
@@ -342,6 +376,52 @@ impl System {
             gravity,
             Some(options),
         )
+    }
+
+    /// Several ChMatterPeriBB matters in one ChPeridynamics: each [Part]
+    /// bonds the pairs of its own nodes within or exactly at its horizon (m),
+    /// [Part::horizon] or else `horizon`, as ChMatterPeriBB::AddProximity
+    /// compares the distance with the horizon of one node of the pair,
+    /// so a node shared by two parts, as at the interface of the layered
+    /// FillBox ([Fill::layered_box]), carries the bonds of both, a pair of
+    /// shared nodes is bonded once per part, and nodes of different parts
+    /// meet only through contact. Each part normalizes its bond stiffness
+    /// with the volumes of its own intact family, as each matter of the C++
+    /// accumulates its own. `masses` holds the mass of each node in kg (the
+    /// layered FillBox keeps the full mass on a half-volume shared node). A
+    /// node in no part has no bonds. At most [MAX_PARTS] parts; Wasm also
+    /// limits the bonds of all parts together to 1,000,000. Explicit
+    /// integration only: [System::set_normalization] is rejected.
+    pub fn new_composite(
+        nodes: Vec<Node>,
+        masses: Vec<f64>,
+        parts: Vec<Part>,
+        horizon: f64,
+        gravity: Vec3,
+    ) -> Result<Self, Error> {
+        let mut seen = vec![0u64; nodes.len()];
+        if parts.is_empty()
+            || parts.len() > MAX_PARTS
+            || masses.len() != nodes.len()
+            || masses.iter().any(|m| !m.is_finite() || *m <= 0.)
+        {
+            return Err(Error::InvalidInput);
+        }
+        for (k, part) in parts.iter().enumerate() {
+            if !valid_brittle(&part.material)
+                || part.nodes.len() > nodes.len()
+                || part.horizon.is_some_and(|h| !(h.is_finite() && h > 0.))
+            {
+                return Err(Error::InvalidInput);
+            }
+            for &i in &part.nodes {
+                match seen.get_mut(i) {
+                    Some(bits) if *bits & (1 << k) == 0 => *bits |= 1 << k,
+                    _ => return Err(Error::InvalidInput),
+                }
+            }
+        }
+        Self::build(nodes, Law::Composite(parts, masses), horizon, gravity, None)
     }
 
     /// Start an explicit state-based solid with a fixed reference
@@ -442,9 +522,54 @@ impl System {
         }
     }
 
-    /// Reference density for the current material in kg/m³.
+    /// Reference density for the current material in kg/m³; for a
+    /// composite system the total node mass over the total node volume.
     pub fn density(&self) -> f64 {
-        self.law.density()
+        self.law.density().unwrap_or_else(|| {
+            let mass: f64 = (0..self.nodes.len()).map(|i| self.node_mass(i)).sum();
+            mass / self.nodes.iter().map(|n| n.volume).sum::<f64>()
+        })
+    }
+
+    /// Mass of node `i` in kg: the given mass in a composite system, else
+    /// density times volume.
+    pub fn mass(&self, i: usize) -> Option<f64> {
+        (i < self.nodes.len()).then(|| self.node_mass(i))
+    }
+
+    fn node_mass(&self, i: usize) -> f64 {
+        match &self.law {
+            Law::Composite(_, masses) => masses[i],
+            law => law.density().unwrap_or(f64::NAN) * self.nodes[i].volume,
+        }
+    }
+
+    /// Whether a bond of any part that is not completely broken joins nodes
+    /// `a < b`. The bonds of each part are sorted by node pair.
+    fn joined(&self, a: usize, b: usize) -> bool {
+        let mut start = 0;
+        while let Some(first) = self.bonds.get(start) {
+            let part = first.material;
+            let end = start + self.bonds[start..].partition_point(|x| x.material == part);
+            let group = &self.bonds[start..end];
+            if group
+                .binary_search_by_key(&(a, b), |bond| (bond.a, bond.b))
+                .is_ok_and(|k| !group[k].broken)
+            {
+                return true;
+            }
+            start = end;
+        }
+        false
+    }
+
+    /// The parts of a composite system ([System::new_composite]); empty for
+    /// a system of one law.
+    pub fn parts(&self) -> &[Part] {
+        match &self.law {
+            Law::Composite(parts, _) => parts,
+            _ => &[],
+        }
     }
 
     fn build(
@@ -455,16 +580,13 @@ impl System {
         implicit: Option<Implicit>,
     ) -> Result<Self, Error> {
         if let Law::Brittle(material) = &law {
-            if !material.young.is_finite()
-                || material.young <= 0.
-                || ![material.max_stretch, material.damping]
-                    .iter()
-                    .all(|x| x.is_finite() && *x >= 0.)
-            {
+            if !valid_brittle(material) {
                 return Err(Error::InvalidInput);
             }
         }
-        let density = law.density();
+        // A composite has validated masses; its volumes only need to be
+        // positive for the stiffness normalization.
+        let density = law.density().unwrap_or(1.);
         if nodes.is_empty()
             || (cfg!(target_arch = "wasm32") && nodes.len() > 100_000)
             || !gravity.is_finite()
@@ -502,6 +624,7 @@ impl System {
             impacts: Vec::new(),
             obstacles: Vec::new(),
             springs_quirks: false,
+            bonded_contact: false,
             nodes,
             bonds,
             gravity,
@@ -514,9 +637,20 @@ impl System {
     fn reference_bonds(nodes: &[Node], law: &mut Law, horizon: f64) -> Result<Vec<Bond>, Error> {
         let positions: Vec<_> = nodes.iter().map(|n| n.position).collect();
         let mut grid = NeighborGrid::default();
+        // A composite searches the largest horizon of its parts.
+        let reach = match law {
+            Law::Composite(parts, _) => parts
+                .iter()
+                .filter_map(|p| p.horizon)
+                .fold(horizon, f64::max),
+            _ => horizon,
+        };
         let pairs = grid
-            .search(&positions, horizon, true, PAIR_LIMIT)
+            .search(&positions, reach, true, PAIR_LIMIT)
             .ok_or(Error::InvalidInput)?;
+        if let Law::Composite(parts, _) = law {
+            return Self::composite_bonds(&positions, pairs, parts, horizon);
+        }
         let mut bonds = Vec::with_capacity(pairs.len());
         for &(a, b) in pairs {
             let rest = (positions[b] - positions[a]).norm();
@@ -538,9 +672,76 @@ impl System {
                 a,
                 b,
                 rest,
+                material: 0,
                 fractured: false,
                 broken: false,
             });
+        }
+        Ok(bonds)
+    }
+
+    /// The bonds of each part in turn, so the bonds of one part are
+    /// contiguous and in pair order. A part bonds the pairs of its nodes
+    /// within or exactly at its horizon (`horizon` when it has none). The
+    /// count is checked before allocating.
+    fn composite_bonds(
+        positions: &[Vec3],
+        pairs: &[(usize, usize)],
+        parts: &[Part],
+        horizon: f64,
+    ) -> Result<Vec<Bond>, Error> {
+        let mut member = vec![0u64; positions.len()];
+        let mut reach = Vec::with_capacity(parts.len());
+        for (k, part) in parts.iter().enumerate() {
+            for &i in &part.nodes {
+                member[i] |= 1 << k;
+            }
+            reach.push(part.horizon.unwrap_or(horizon));
+        }
+        // The parts that hold both nodes and reach their distance.
+        let mut common = Vec::new();
+        common
+            .try_reserve_exact(pairs.len())
+            .map_err(|_| Error::InvalidInput)?;
+        for &(a, b) in pairs {
+            let distance = (positions[b] - positions[a]).norm();
+            let mut bits = member[a] & member[b];
+            let mut mask = 0u64;
+            while bits != 0 {
+                let k = bits.trailing_zeros() as usize;
+                if distance <= reach[k] {
+                    mask |= 1 << k;
+                }
+                bits &= bits - 1;
+            }
+            common.push(mask);
+        }
+        let count: usize = common.iter().map(|m| m.count_ones() as usize).sum();
+        if count.saturating_sub(PAIR_LIMIT) > 0 {
+            return Err(Error::InvalidInput);
+        }
+        let mut bonds = Vec::new();
+        bonds
+            .try_reserve_exact(count)
+            .map_err(|_| Error::InvalidInput)?;
+        for k in 0..parts.len() {
+            for (&(a, b), mask) in pairs.iter().zip(&common) {
+                if mask & (1 << k) == 0 {
+                    continue;
+                }
+                let rest = (positions[b] - positions[a]).norm();
+                if rest == 0. {
+                    return Err(Error::InvalidInput);
+                }
+                bonds.push(Bond {
+                    a,
+                    b,
+                    rest,
+                    material: k,
+                    fractured: false,
+                    broken: false,
+                });
+            }
         }
         Ok(bonds)
     }
@@ -592,6 +793,21 @@ impl System {
             node.boundary = flag;
         }
         self.contact = Some(contact);
+        Ok(())
+    }
+
+    /// Reproduce the compiled contact of exposed nodes:
+    /// ChMatterPeriBase::ComputeCollisionStateChanges gives every boundary
+    /// node a collision sphere and nothing excludes two nodes joined by an
+    /// intact bond, so a compressed bond also gets a hard contact on top of
+    /// the compression it carries. By default (off) two nodes joined by a
+    /// bond that is not completely broken never collide. Rejected, with the
+    /// system unchanged, without [System::set_contact] or after the first step.
+    pub fn set_contact_quirks(&mut self, on: bool) -> Result<(), Error> {
+        if self.contact.is_none() || self.time != 0. {
+            return Err(Error::InvalidInput);
+        }
+        self.bonded_contact = on;
         Ok(())
     }
 
@@ -665,6 +881,48 @@ mod tests {
             Err(Error::InvalidInput)
         );
         assert!(model.nodes()[0].boundary);
+    }
+
+    #[test]
+    fn a_pair_is_joined_while_any_part_keeps_its_bond() {
+        let node = |x: f64| Node {
+            position: Vec3::X * x,
+            velocity: Vec3::ZERO,
+            volume: 1.,
+            fixed: false,
+            boundary: true,
+        };
+        let m = Material {
+            young: 1.,
+            density: 1.,
+            damping: 0.,
+            max_stretch: 1.,
+        };
+        let parts = vec![
+            Part {
+                material: m,
+                nodes: vec![0, 1, 2],
+                horizon: None,
+            },
+            Part {
+                material: m,
+                nodes: vec![1, 2],
+                horizon: None,
+            },
+        ];
+        let nodes = vec![node(0.), node(1.), node(2.)];
+        let mut model = System::new_composite(nodes, vec![1.; 3], parts, 1.5, Vec3::ZERO).unwrap();
+        // Part 0 bonds 0-1 and 1-2, part 1 bonds 1-2 again: not sorted by pair.
+        let pairs: Vec<_> = model
+            .bonds()
+            .iter()
+            .map(|b| (b.a, b.b, b.material))
+            .collect();
+        assert_eq!(pairs, [(0, 1, 0), (1, 2, 0), (1, 2, 1)]);
+        model.bonds[1].broken = true;
+        assert!(model.joined(1, 2) && model.joined(0, 1) && !model.joined(0, 2));
+        model.bonds[2].broken = true;
+        assert!(!model.joined(1, 2));
     }
 
     #[test]

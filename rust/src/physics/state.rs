@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// COM position, orientation (WXYZ), world translation rate and local spin.
-/// Fixed bodies do not occupy any rows.
+/// Inactive (fixed or asleep) bodies do not occupy any rows, as in ChAssembly.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RigidState {
     pub time: f64,
@@ -91,7 +91,7 @@ impl Body {
 
 impl System {
     pub(super) fn active_count(&self) -> usize {
-        self.bodies.iter().filter(|b| !b.fixed).count()
+        self.bodies.iter().filter(|b| b.is_active()).count()
     }
 
     /// Rigid-body layout, independent of collision geometry and joint count.
@@ -111,7 +111,7 @@ impl System {
         let count = self.active_count();
         let mut x = Vec::with_capacity(7 * count);
         let mut v = Vec::with_capacity(6 * count);
-        for body in self.bodies.iter().filter(|b| !b.fixed) {
+        for body in self.bodies.iter().filter(|b| b.is_active()) {
             let motion = BodyState::from_body(body).ok_or(Error::InvalidBody)?;
             let q = motion.orientation;
             let local = (q.conjugate() * motion.orientation_rate).vector() * 2.;
@@ -142,7 +142,7 @@ impl System {
         for ((body, pos), vel) in self
             .next
             .iter_mut()
-            .filter(|b| !b.fixed)
+            .filter(|b| b.is_active())
             .zip(x.as_chunks::<7>().0)
             .zip(v.as_chunks::<6>().0)
         {
@@ -164,7 +164,7 @@ impl System {
     /// World linear and body-local angular accelerations in velocity order.
     pub fn state_gather_acceleration(&self) -> Result<Vec<f64>, Error> {
         let mut a = Vec::with_capacity(self.active_count() * 6);
-        for body in self.bodies.iter().filter(|b| !b.fixed) {
+        for body in self.bodies.iter().filter(|b| b.is_active()) {
             let angular = body.direction_to_local(body.angular_acceleration);
             if !body.acceleration.is_finite() || !angular.is_finite() {
                 return Err(Error::InvalidBody);
@@ -183,7 +183,7 @@ impl System {
         for (body, acc) in self
             .next
             .iter_mut()
-            .filter(|b| !b.fixed)
+            .filter(|b| b.is_active())
             .zip(a.as_chunks::<6>().0)
         {
             body.scatter_acceleration(acc)?;

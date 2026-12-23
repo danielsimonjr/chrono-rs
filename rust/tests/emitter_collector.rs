@@ -39,6 +39,8 @@ fn emitter(mode: FamilyMode) -> Emitter {
         owner_angular_velocity: Vec3::ZERO,
     };
     let mut e = Emitter::from_families(config, 19, mode).unwrap();
+    // emitter-collector.sh suggests envelope 0 and margin 1/128 m to every new body.
+    assert!(e.set_particle_collision(0., 1. / 128.));
     assert!(e.set_box_remover(
         Trigger::Box {
             frame: Frame::IDENTITY,
@@ -48,6 +50,8 @@ fn emitter(mode: FamilyMode) -> Emitter {
         0.125
     ));
     let mut tray = Body::cuboid(64., Vec3::Z * (-0.125), Vec3::new(2., 1., 0.25)).unwrap();
+    // emitter-collector.sh uses no envelope unless the case sets one.
+    tray.collision_envelope = 0.;
     tray.velocity = Vec3::Z * 0.125;
     tray.mesh_box_margin = 1. / 128.;
     let law = Nsc {
@@ -144,8 +148,17 @@ fn invalid_collector_and_failed_step_are_atomic() {
     assert_eq!(e.family_stats(), before);
     assert_eq!(e.collector().unwrap().0.position, tray.position);
     assert!(e.family_ids().is_empty());
+    for (envelope, margin) in [(-1., 0.), (0., -1.), (f64::NAN, 0.), (0., f64::INFINITY)] {
+        assert!(!e.set_particle_collision(envelope, margin));
+    }
     e.step(1. / 64.).unwrap();
     assert!(!e.set_collector(tray, Nsc::default()));
     assert_eq!(e.family_ids(), [0]);
+    // The rejected settings left the suggested ones of the generator.
+    let particle = e.bodies().last().unwrap();
+    assert_eq!(particle.collision_envelope, 0.);
+    if particle.cuboid.is_some() {
+        assert_eq!(particle.mesh_box_margin, 1. / 128.);
+    }
     assert_eq!(e.time(), 1. / 64.);
 }
