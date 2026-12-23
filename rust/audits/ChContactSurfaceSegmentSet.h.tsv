@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-ChContactSegmentXYZ	35	rust/src/fea/projection.rs edge contacts of xyz nodes (EdgeContact, EdgePair)	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
-ChContactSegmentXYZ()	37	rust/src/fea/projection.rs edge contacts	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
-ChContactSegmentXYZ()	40	rust/src/fea/projection.rs edge contacts	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+ChContactSegmentXYZ	35	rust/src/fea/projection.rs edge contacts of xyz nodes (EdgeContact, EdgePair)	createMesh().edgeContacts and stepProjectedEdges	rust/tests/fea_edge.rs and rust/tests/fea_edge.mjs replay compiled edge contact
+ChContactSegmentXYZ()	37	rust/src/fea/projection.rs EdgePair (two node pairs with a combined sweep radius)	missing — through the mesh contact API	rust/tests/fea_edge.rs and rust/tests/fea_edge.mjs replay compiled edge contact
+ChContactSegmentXYZ()	40	rust/src/fea/projection.rs EdgePair (two node pairs with a combined sweep radius)	missing — through the mesh contact API	rust/tests/fea_edge.rs and rust/tests/fea_edge.mjs replay compiled edge contact
 SetNodes()	44	missing — no counterpart of this member	missing — not ported	missing — not ported
 SetNodeOwnership()	47	missing — no counterpart of this member	missing — not ported	missing — not ported
 GetNode()	50	missing — no counterpart of this member	missing — not ported	missing — not ported
@@ -21,13 +21,13 @@ ContactableIncrementState()	93	missing — an interface of the C++ contact, stat
 GetContactPoint()	96	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
 GetCollisionModelFrame()	99	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
 GetContactPointSpeed()	104	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
-GetContactPointSpeed()	109	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetContactPointSpeed()	109	rust/src/fea/projection.rs edge_speed blends the end velocities at the projected parameter	missing — inside the projected steps	rust/tests/fea_edge.rs replays projected edge contacts
 ContactForceLoadResidual_F()	113	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
 ContactComputeQ()	123	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
 ComputeJacobianForContactPart()	132	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
 GetContactableMass()	140	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
 GetPhysicsItem()	146	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
-ComputeUfromP()	151	missing — no counterpart of this member	missing — not ported	missing — not ported
+ComputeUfromP()	151	rust/src/fea/projection.rs EdgePair::query_with_radii projects the surface witnesses back onto each segment	missing — inside the contact queries	rust/tests/fea_edge.rs replays edge contacts
 ChContactSegmentXYZRot	164	missing — no contact segment on rotating nodes; the Euler beams have no contact surface	missing — not ported	missing — not ported
 ChContactSegmentXYZRot()	166	missing — no counterpart of this member	missing — not ported	missing — not ported
 ChContactSegmentXYZRot()	169	missing — no counterpart of this member	missing — not ported	missing — not ported
@@ -57,7 +57,7 @@ ComputeJacobianForContactPart()	261	missing — an interface of the C++ contact,
 GetContactableMass()	269	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
 GetPhysicsItem()	275	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
 ComputeUfromP()	280	missing — no counterpart of this member	missing — not ported	missing — not ported
-ChContactSurfaceSegmentSet	293	rust/src/fea/projection.rs edge sets of the contact surfaces	missing — through the mesh contact API	rust/tests/fea_bullet.rs, rust/tests/fea_node_face.rs and rust/tests/fea_edge.rs replay compiled FEA contact
+ChContactSurfaceSegmentSet	293	rust/src/fea/projection/edge_selection.rs Mesh::edge_contacts and swept_edge_contacts take a segment set as node pairs with sweep radii	createMesh().edgeContacts and sweptEdgeContacts	rust/tests/fea_edge.rs and rust/tests/fea_edge.mjs replay compiled edge contact
 ChContactSurfaceSegmentSet()	295	missing — no counterpart of this member	missing — not ported	missing — not ported
 ~ChContactSurfaceSegmentSet()	297	missing — a destructor	missing — a destructor	missing — a destructor
 AddAllSegments()	300	missing — no counterpart of this member	missing — not ported	missing — not ported

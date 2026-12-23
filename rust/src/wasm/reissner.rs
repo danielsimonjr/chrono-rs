@@ -333,7 +333,7 @@ pub extern "C" fn reissner_mesh_element(
         let mut reference = Vec::new();
         for &id in &ids {
             match mesh.node(id) {
-                Some(n) => reference.push(*n),
+                Some(n) => reference.push(n),
                 None => return -code(Error::InvalidInput),
             }
         }
@@ -410,7 +410,7 @@ pub extern "C" fn reissner_mesh_state() -> usize {
         let mut out = vec![m.time()];
         for id in 0..m.node_count() {
             if let Some(n) = m.node(id) {
-                out.extend(node_values(n));
+                out.extend(node_values(&n));
             }
         }
         publish(out)

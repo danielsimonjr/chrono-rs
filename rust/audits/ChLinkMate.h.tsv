@@ -11,3 +11,6 @@ GetRelativeAngleDt()	357	rust/src/beam/euler/hinge.rs Motion::hinge, HingeState:
 GetRelativeAngleDt2()	360	rust/src/beam/euler/hinge.rs Motion::hinge, HingeState::acceleration	frame.hinge(i).acceleration	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Relative acceleration in B's rotating frame projected onto A's hinge axis.
 ArchiveOut(archive)	363	missing	missing	missing — No beam hinge checkpoint export.
 ArchiveIn(archive)	366	missing	missing	missing — No beam hinge checkpoint import.
+ChLinkMateFix	590	rust/src/ancf_core/mesh.rs Link::MateFix in Mesh::step_chrono_implicit (fea::step), between a rotation node and a body	createMixedMesh().addMateLink	rust/tests/fea_mixed_step.rs + rust/tests/fea_mixed_step.mjs replay fea-mixed-mate; rust/src/ancf_core/mesh.rs link_jacobians_are_the_derivatives_of_the_rows checks the rows with offset frames
+ChLinkMateFix()	592	missing — a Link value is built whole, by Mesh::mate_fix_link or as Link::MateFix	missing — built by addMateLink	missing — no empty link
+Initialize(body1,body2)	604	rust/src/ancf_core/mesh.rs Mesh::mate_fix_link	createMixedMesh().addMateLink	rust/tests/fea_mixed_step.rs + rust/tests/fea_mixed_step.mjs

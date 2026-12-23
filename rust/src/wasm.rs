@@ -284,6 +284,7 @@ mod element_load;
 mod emitter;
 mod explicit;
 mod fea_lu;
+mod fea_step;
 mod ffrf;
 mod field_heat;
 mod field_stress;
