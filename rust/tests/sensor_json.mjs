@@ -2,7 +2,7 @@
 // parameters exactly with the compiled ChSensorUtilsJSON, as sensor_json.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDynamicsManager, readSensorJson } from "../web/chrono.mjs";
+import { createDynamicsManager, createSystem, readSensorJson } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -120,6 +120,22 @@ assert.equal((await readSensorJson(module, optical[1][0])).settings.lens, "fov")
     assert.equal(read.filters.length, 0);
 }
 assert.equal((await readSensorJson(module, optical[9][0])).settings.returnMode, 4);
+// `mode` names the same return mode as the beam option of scan, so a file drives a scan directly.
+{
+    const modes = { STRONGEST_RETURN: "strongest", MEAN_RETURN: "mean", FIRST_RETURN: "first", LAST_RETURN: "last",
+        DUAL_RETURN: "dual" };
+    for (const [key, name] of Object.entries(modes)) {
+        const s = (await readSensorJson(module, lidarModes.replace("MEAN_RETURN", key))).settings;
+        assert.equal(s.mode, name, key);
+        assert.equal(s.returnMode, Object.keys(modes).indexOf(key));
+    }
+    const world = await createSystem(module);
+    world.addBody({ mass: 1, position: [5, 0, 0], radius: 1 });
+    const s = (await readSensorJson(module, lidarModes.replace("MEAN_RETURN", "DUAL_RETURN"))).settings;
+    const frame = world.scan({ width: s.width, height: s.height, fov: s.fov, far: s.far,
+        beam: { sampleRadius: s.sampleRadius, mode: s.mode } });
+    assert.equal(frame.returnsPerBeam, 2);
+}
 // Rejections: another template for a typed reader, an unknown filter, a bad
 // size, a lidar beyond the ray limit, and the text limit.
 await assert.rejects(readSensorJson(module, optical[3][0], { template: "Camera" }), RangeError);

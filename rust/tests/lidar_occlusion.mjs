@@ -94,6 +94,13 @@ for (const bad of [{ far: Number.MAX_VALUE }, { beam: {} }, { near: 1, far: 1 },
     assert.equal(big.scan(most).data.length, 6 * 2 ** 19);
     assert.equal(big.scanHost(most).data.length, 6 * 2 ** 19);
     assert.equal(big.scan({ ...most, height: 256, beam: { mode: "dual" } }).data.length, 6 * 2 ** 19);
+    // A multi-sample beam traces nine samples per beam: 2^21 samples in all.
+    assert.equal(big.scan({ width: 456, height: 511, fov: 1, far: 10, beam: { sampleRadius: 2 } }).data.length,
+        6 * 456 * 511);
+    // The point cloud and the clip of the largest scan, the most memory of these calls (94 MiB measured).
+    const frame = big.scan(most);
+    frame.pointCloud();
+    frame.clip({});
     assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `${memory.buffer.byteLength / 2 ** 20} MiB`);
     for (const bad of [{ ...most, height: 513 }, { ...most, beam: { mode: "dual" } }]) {
         assert.throws(() => big.scan(bad), RangeError);

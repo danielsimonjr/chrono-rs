@@ -10241,8 +10241,8 @@ const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePi
 // Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
 // most 256 filters): { template, updateRate, lag, collectionWindow (null when
 // the file sets none), settings, filters: [{ filter, arguments, named }] }.
-// Lidar return modes are 0 strongest, 1 mean, 2 first, 3 last, 4 dual. The
-// documented keys are the default; compiledQuirks keeps the camera lens test
+// Lidar return modes are 0 strongest, 1 mean, 2 first, 3 last, 4 dual, and `mode` is the same mode as the
+// name that the `beam` option of `scan` takes. The documented keys are the default; compiledQuirks keeps the camera lens test
 // of `Lens Type` and the lidar reader that maps DUAL_RETURN to the strongest.
 export async function readSensorJson(source, text, { template = "", compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
@@ -10264,7 +10264,7 @@ export async function readSensorJson(source, text, { template = "", compiledQuir
         lens: ["pinhole", "fov"][v[4]] }
         : kind === "lidar" ? { width: v[0], height: v[1], fov: v[2], minElevation: v[3], maxElevation: v[4],
             near: v[5], far: v[6], sampleRadius: v[7], verticalDivergence: v[8], horizontalDivergence: v[9],
-            returnMode: v[10] }
+            returnMode: v[10], mode: ["strongest", "mean", "first", "last", "dual"][v[10]] }
         : { width: v[0], height: v[1], fov: v[2], verticalFov: v[3], near: v[4], far: v[5] };
     const filters = [];
     for (let k = 5 + count; k < d.length; k += 3 + d[k + 1])
