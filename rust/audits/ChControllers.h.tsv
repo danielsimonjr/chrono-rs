@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 class ChApi ChControllerPID	29	rust/src/controller.rs Pid	createPid	rust/tests/controller_steering.rs + rust/tests/controller_steering.mjs + rust/tests/controller_loop.rs + rust/tests/controller_loop.mjs — Speed PID replayed against the compiled class with resets and saturation.
 ChControllerPID()	31	rust/src/controller.rs Pid::default	createPid()	rust/src/controller.rs unit tests — Gains 1, 0, 0 as in C++.
 ChControllerPID(double P, double I, double D)	32	rust/src/controller.rs Pid::new	createPid(source, kp, ki, kd)	rust/tests/controller_steering.rs + rust/tests/controller_steering.mjs + rust/tests/controller_loop.rs + rust/tests/controller_loop.mjs — Nonfinite gains return None.
-ChControllerPID(const ChControllerPID& other)	33	rust/src/controller.rs Pid clone	missing	rust/src/controller.rs unit tests — Copies gains and history. The C++ copy leaves history uninitialized.
-~ChControllerPID()	34	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+ChControllerPID(const ChControllerPID& other)	33	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.
+~ChControllerPID()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 Clone()	37	rust/src/controller.rs Pid clone	missing	rust/src/controller.rs unit tests — Derived Clone; no C++ comparison of copies.
 SetGains(double P, double I, double D)	40	rust/src/controller.rs Pid::set_gains	createPid.setGains	rust/src/controller.rs unit tests — Keeps the integral; invalid gains rejected together. No C++ table.
 GetOutput(double input, double time)	44	rust/src/controller.rs Pid::update	createPid.update	rust/tests/controller_steering.rs + rust/tests/controller_steering.mjs + rust/tests/controller_loop.rs + rust/tests/controller_loop.mjs — Trapezoidal integral, backward difference, cached output at equal time, reset on reversal.

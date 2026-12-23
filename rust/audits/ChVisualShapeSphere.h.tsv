@@ -3,7 +3,7 @@ class ChApi ChVisualShapeSphere	27	rust/src/render/model.rs Shape::Sphere	create
 ChVisualShapeSphere()	29	missing	missing	missing — No empty sphere.
 ChVisualShapeSphere(double radius)	30	rust/src/render/model.rs Shape::Sphere	createRenderScene.shape sphere	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Negative radius rejected.
 ChVisualShapeSphere(const ChSphere& sphere)	31	missing	missing	missing — No geometry object argument.
-~ChVisualShapeSphere()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeSphere()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	36	missing	missing	missing — No geometry object.
 GetRadius	39	rust/src/render/model.rs Shape::Sphere	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Variant value.
 GetBoundingBox	42	missing	missing	missing — No shape bounds getter.

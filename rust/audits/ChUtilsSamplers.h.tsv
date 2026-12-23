@@ -9,7 +9,7 @@ REGULAR_GRID	96	rust/src/sampling.rs grid	samplePoints({sampler: "grid"})	rust/t
 POISSON_DISK	97	rust/src/sampling.rs poisson	createSph.seed({pattern: "poisson"})	rust/src/sampling.rs unit tests — Separation and containment checked; no C++ table.
 HCP_PACK	98	rust/src/sampling.rs hcp	samplePoints({sampler: "hcp"})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — 7 HCP cases equal to C++.
 class ChSampler	103	rust/src/sampling.rs Volume	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Free functions take the center and Volume.
-virtual ~ChSampler()	110	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+virtual ~ChSampler()	110	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SampleBox(const ChVector3<T>& center, const ChVector3<T>& halfDim)	113	rust/src/sampling.rs Volume::Box	samplePoints({volume: {box}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Boxes, flat boxes and a single-point box.
 SampleSphere(const ChVector3<T>& center, T radius)	121	rust/src/sampling.rs Volume::Sphere	samplePoints({volume: {sphere}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Points on the sphere surface included.
 SampleCylinderX(const ChVector3<T>& center, T radius, T halfHeight)	129	rust/src/sampling.rs Volume::Cylinder Axis::X	samplePoints({volume: {cylinder, axis: "x"}})	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — Grid and HCP.

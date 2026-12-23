@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChVisualShapeBarrel	26	rust/src/render/model.rs Shape::Barrel	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers for four barrels.
 ChVisualShapeBarrel()	28	missing	missing	missing — No empty barrel.
 ChVisualShapeBarrel(double Y_low, double Y_high, double axis_vert, double axis_hor, double R_offset)	29	rust/src/render/shapes.rs Barrel	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Takes semiaxes. The C++ constructor halves full axes.
-~ChVisualShapeBarrel()	31	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeBarrel()	31	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetHlow	33	rust/src/render/shapes.rs Barrel.low	missing	rust/tests/vsg_shapes.rs — Public field.
 SetHlow	34	rust/src/render/shapes.rs Barrel.low	createRenderScene.shape barrel	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — First size.
 GetHsup	36	rust/src/render/shapes.rs Barrel.high	missing	rust/tests/vsg_shapes.rs — Public field.

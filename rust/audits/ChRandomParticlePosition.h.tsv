@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChRandomParticlePosition	34	rust/src/particle/random.rs Position	createEmitter.source	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Closed enum; adds box and disk outlets.
 ChRandomParticlePosition()	36	rust/src/particle/random.rs Position::Point	createEmitter	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Point outlet replayed.
-virtual ~ChRandomParticlePosition()	37	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+virtual ~ChRandomParticlePosition()	37	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 RandomPosition() { return VNULL; }	42	rust/src/particle/random.rs Position::sample	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Point returns the origin of the emitter frame.
 class ChRandomParticlePositionRectangleOutlet	47	rust/src/particle/random.rs Position::Rectangle	createEmitter.source rectangle	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Chrono draw order with the family generator.
 ChRandomParticlePositionRectangleOutlet()	49	rust/src/particle/random.rs Position::Rectangle	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Explicit width and height; C++ defaults 0.1 by 0.1 are not applied.

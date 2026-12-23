@@ -4,7 +4,7 @@ ChVisualShapeRoundedBox()	29	missing	missing	missing — No empty rounded box.
 ChVisualShapeRoundedBox(double length_x, double length_y, double length_z, double radius)	30	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Side lengths and sphere radius.
 ChVisualShapeRoundedBox(const ChVector3d& lengths, double radius)	31	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Side lengths and sphere radius.
 ChVisualShapeRoundedBox(const ChRoundedBox& box)	32	missing	missing	missing — No geometry object argument.
-~ChVisualShapeRoundedBox()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeRoundedBox()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	37	missing	missing	missing — No geometry object.
 GetHalflengths	40	missing	missing	missing — Side lengths are stored.
 GetLengths	43	rust/src/render/model.rs Shape::RoundedBox	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field lengths.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChParticleEventTrigger	30	rust/src/particle/event.rs Trigger	createEmitter.trigger	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Closed set of built-in triggers; no user subclass.
-virtual ~ChParticleEventTrigger()	32	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+virtual ~ChParticleEventTrigger()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 TriggerEvent(std::shared_ptr<ChBody> mbody, ChSystem& msystem)	37	rust/src/particle/event.rs Trigger::matches	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Takes previous and current centers instead of a body and system.
 SetupPreProcess(ChSystem& msystem)	41	missing — not needed: no per-step trigger setup	missing	missing — not needed: stateless triggers.
 SetupPostProcess(ChSystem& msystem)	44	rust/src/particle/event.rs Trigger::matches	missing	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Previous positions are passed in, so no cache is rebuilt after a step.

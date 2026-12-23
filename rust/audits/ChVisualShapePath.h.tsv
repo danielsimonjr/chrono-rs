@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChVisualShapePath	29	rust/src/line_spline.rs DisplayLine	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — CPU snapshot of the Irrlicht line geometry.
 ChVisualShapePath()	31	missing	missing	missing — Requires initialized geometry.
 ChVisualShapePath(path)	32	rust/src/line_spline.rs Line::irrlicht_line	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Sampling takes place on the existing curve.
-~ChVisualShapePath()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapePath()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetPathGeometry	36	missing	missing	missing — Sample another curve directly.
 GetPathGeometry	39	missing	missing	missing — Caller retains curve.
 GetNumRenderPoints	41	rust/src/line_spline.rs DisplayLine.positions	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Read back the vertex count.

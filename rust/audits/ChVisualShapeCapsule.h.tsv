@@ -3,7 +3,7 @@ class ChApi ChVisualShapeCapsule	27	rust/src/render/model.rs Shape::Capsule	crea
 ChVisualShapeCapsule()	29	missing	missing	missing — No empty capsule.
 ChVisualShapeCapsule(double radius, double height)	30	rust/src/render/model.rs Shape::Capsule	createRenderScene.shape capsule	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius and length of the cylinder part.
 ChVisualShapeCapsule(const ChCapsule& cap)	31	missing	missing	missing — No geometry object argument.
-~ChVisualShapeCapsule()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeCapsule()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	36	missing	missing	missing — No geometry object.
 GetRadius	39	rust/src/render/model.rs Shape::Capsule	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field radius.
 GetHeight	42	rust/src/render/model.rs Shape::Capsule	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field height.

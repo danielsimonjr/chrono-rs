@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChParticleProcessEvent	28	rust/src/particle/event.rs Stats	createEmitter.events	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Closed set of processors; no user subclass.
-virtual ~ChParticleProcessEvent()	30	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+virtual ~ChParticleProcessEvent()	30	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	35	rust/src/particle/event.rs Stats::record	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Records count and mass of each triggered particle.
 SetupPreProcess(ChSystem& msystem)	41	missing — not needed: no per-step processor setup	missing	missing — not needed: stateless between steps.
 SetupPostProcess(ChSystem& msystem)	45	rust/src/particle.rs Emitter::step	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Removal is applied after all particles are tested.

@@ -4,7 +4,7 @@ ChVisualShapeBox()	29	missing	missing	missing — No empty box.
 ChVisualShapeBox(double length_x, double length_y, double length_z)	30	rust/src/render/model.rs Shape::Box	createRenderScene.shape box	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Side lengths.
 ChVisualShapeBox(const ChVector3d& lengths)	31	rust/src/render/model.rs Shape::Box	createRenderScene.shape box	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Side lengths.
 ChVisualShapeBox(const ChBox& box)	32	missing	missing	missing — No geometry object argument.
-~ChVisualShapeBox()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeBox()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	37	missing	missing	missing — No geometry object.
 GetHalflengths	40	rust/src/exchange_povray.rs Geometry::Box	writePovRay shape row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Half lengths of the POV-Ray box.
 GetLengths	43	rust/src/render/model.rs Shape::Box	missing	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Variant value.

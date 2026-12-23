@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChVisualShapeTriangleMesh	32	rust/src/surface/display.rs IrrlichtMesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Local display geometry and flags only.
 ChVisualShapeTriangleMesh()	34	missing	missing	missing — No empty shape owner.
 ChVisualShapeTriangleMesh(mesh,load_materials)	35	rust/src/surface/display.rs ConnectedAsset::irrlicht_mesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Explicit mesh data and separate diffuse material option. No file searches.
-~ChVisualShapeTriangleMesh()	36	missing	missing	missing — Rust and JS lifetimes.
+~ChVisualShapeTriangleMesh()	36	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetMesh	41	rust/src/surface/display.rs ConnectedAsset::irrlicht_mesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Replace by sampling another asset.
 GetMesh	44	missing	missing	missing — Caller retains original asset.
 IsWireframe	46	rust/src/surface/display.rs IrrlichtMesh.wireframe	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Color and fixed modes.

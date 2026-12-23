@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChRandomParticleVelocity	30	rust/src/particle/random.rs Velocity	createEmitter.velocity	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Closed enum; no user subclass.
 ChRandomParticleVelocity()	32	rust/src/particle/random.rs Velocity::Constant	createEmitter	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Constant vectors replayed.
-virtual ~ChRandomParticleVelocity()	33	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+virtual ~ChRandomParticleVelocity()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 RandomVelocity() { return VNULL; }	39	rust/src/particle/random.rs Velocity::sample	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Constant(Vec3::ZERO) gives the base class result.
 class ChRandomParticleVelocityConstantDirection	45	rust/src/particle/random.rs Velocity::Direction	missing	rust/src/particle/random.rs unit tests — Uniform speed between bounds only; no C++ table.
 ChRandomParticleVelocityConstantDirection()	47	rust/src/particle/random.rs Velocity::Direction	missing	rust/src/particle/random.rs unit tests — Explicit direction; C++ defaults to X at speed 0.1.

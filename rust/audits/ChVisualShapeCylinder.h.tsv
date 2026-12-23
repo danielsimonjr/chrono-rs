@@ -3,7 +3,7 @@ class ChApi ChVisualShapeCylinder	27	rust/src/render/model.rs Shape::Cylinder	cr
 ChVisualShapeCylinder()	29	missing	missing	missing — No empty cylinder.
 ChVisualShapeCylinder(double radius, double height)	30	rust/src/render/model.rs Shape::Cylinder	createRenderScene.shape cylinder	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius and height along Z.
 ChVisualShapeCylinder(const ChCylinder& cyl)	31	missing	missing	missing — No geometry object argument.
-~ChVisualShapeCylinder()	33	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeCylinder()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	36	missing	missing	missing — No geometry object.
 GetRadius	39	rust/src/render/model.rs Shape::Cylinder	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field radius.
 GetHeight	42	rust/src/render/model.rs Shape::Cylinder	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field height.

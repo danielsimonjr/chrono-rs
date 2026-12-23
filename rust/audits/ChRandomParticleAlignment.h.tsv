@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChRandomParticleAlignment	26	rust/src/particle/random.rs Alignment	createEmitter.uniformRotation	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Closed enum; no user subclass.
 ChRandomParticleAlignment()	28	rust/src/particle/random.rs Alignment::Fixed	createEmitter	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Fixed identity alignment replayed.
-virtual ~ChRandomParticleAlignment()	30	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+virtual ~ChRandomParticleAlignment()	30	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 RandomAlignment() { return QUNIT; }	35	rust/src/particle/random.rs Alignment::sample	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Fixed(Quat::IDENTITY) gives the base class result.
 class ChRandomParticleAlignmentUniform	40	rust/src/particle/random.rs Alignment::Uniform	createEmitter.uniformRotation	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Chrono draw order with the family generator; Haar sampling otherwise.
 ChRandomParticleAlignmentUniform()	42	rust/src/particle/random.rs Alignment::Uniform	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — No parameters.

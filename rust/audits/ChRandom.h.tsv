@@ -4,7 +4,7 @@ SetSeed(double seed)	31	rust/src/distribution.rs Random::set_seed	rng.setSeed(se
 ChRandom(const ChRandom&) = delete	33	missing	missing	missing — Explicitly deleted in C++. Rust Random is cloneable.
 operator=(const ChRandom&) = delete	34	missing	missing	missing — Explicitly deleted in C++. Rust Random is cloneable.
 ChDistribution()	53	missing	missing	missing — No separately constructed abstract base object.
-~ChDistribution()	55	missing	missing	missing — Ordinary value lifetime. No destruction method.
+~ChDistribution()	55	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetRandom() = 0	58	rust/src/distribution.rs Distribution::sample	rng.normal() and other draws	rust/tests/core_random.rs + rust/tests/core_random.mjs — Validated scalar laws with explicit streams. No user-defined virtual subclasses.
 ChConstantDistribution(double value) : m_value(value)	65	rust/src/distribution.rs Distribution::constant	rng.constant(value)	rust/tests/core_random.rs + rust/tests/core_random.mjs — Fixed output, no stream consumed.
 GetRandom()	69	rust/src/distribution.rs Distribution::sample	rng.constant(value)	rust/tests/core_random.rs + rust/tests/core_random.mjs — Fixed output, no stream consumed.
@@ -23,14 +23,14 @@ GetRandom()	151	rust/src/distribution.rs Distribution::sample	rng.zhang(average,
 GetMinSize() const	153	rust/src/distribution.rs Distribution::zhang_parameters().1	rng.zhangDistribution(…).minimum	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Immutable parameter query. No random draw.
 GetAverageSize() const	155	rust/src/distribution.rs Distribution::zhang_parameters().0	rng.zhangDistribution(…).average	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Recovered from the stored rate.
 ChContinuumDistribution(ChVectorDynamic<>& x, ChVectorDynamic<>& y)	178	rust/src/distribution.rs Distribution::continuum	rng.continuum(points)	rust/tests/core_random.rs + rust/tests/core_random.mjs — Piecewise interpolation of trapezoidal cumulative weights.
-~ChContinuumDistribution()	180	missing	missing	missing — Ordinary value lifetime. No destruction method.
+~ChContinuumDistribution()	180	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetRandom()	184	rust/src/distribution.rs Distribution::sample	rng.continuum(points).sample()	rust/tests/core_random.rs + rust/tests/core_random.mjs — Piecewise interpolation of trapezoidal cumulative weights.
 GetProbabilityXPoints() const	186	rust/src/distribution.rs Distribution::probability_points()[k][0]	rng.continuum(points).points()[k][0]	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Original x,y pairs before normalization. Rust borrows the slice, JS copies.
 GetProbabilityYPoints() const	188	rust/src/distribution.rs Distribution::probability_points()[k][1]	rng.continuum(points).points()[k][1]	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Original x,y pairs before normalization. Rust borrows the slice, JS copies.
 GetProbabilityCDFCumulativeX() const	190	rust/src/distribution.rs Distribution::cdf().0	rng.continuum(points).x	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Interval midpoints followed by the last abscissa.
 GetProbabilityCDFCumulativeY() const	192	rust/src/distribution.rs Distribution::cdf().1	rng.continuum(points).cdf	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Normalized trapezoidal cumulative probability.
 ChDiscreteDistribution(ChVectorDynamic<>& discrete_values, ChVectorDynamic<>& probabilities)	216	rust/src/distribution.rs Distribution::discrete	rng.discrete(points)	rust/tests/core_random.rs + rust/tests/core_random.mjs — Weights on arbitrary values and repeated abscissae.
-~ChDiscreteDistribution()	218	missing	missing	missing — Ordinary value lifetime. No destruction method.
+~ChDiscreteDistribution()	218	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetRandom()	222	rust/src/distribution.rs Distribution::sample	rng.discrete(points).sample()	rust/tests/core_random.rs + rust/tests/core_random.mjs — Weights on arbitrary values and repeated abscissae.
 GetProbabilityXPoints() const	224	rust/src/distribution.rs Distribution::probability_points()[k][0]	rng.discrete(points).points()[k][0]	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Original x,y pairs before normalization. Rust borrows the slice, JS copies.
 GetProbabilityYPoints() const	225	rust/src/distribution.rs Distribution::probability_points()[k][1]	rng.discrete(points).points()[k][1]	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Original x,y pairs before normalization. Rust borrows the slice, JS copies.

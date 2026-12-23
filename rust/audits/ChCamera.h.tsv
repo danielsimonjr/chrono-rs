@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChCamera	29	rust/src/exchange_povray.rs Camera	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Item camera in the item frame. rust/src/assets/blender/scene.rs BlenderCamera holds the same values for Blender export.
 ChCamera()	31	missing	missing	missing — No defaults. Every camera row gives all values.
-~ChCamera()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChCamera()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetPosition	36	rust/src/exchange_povray.rs Camera.location	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Local location, moved to the item frame.
 GetPosition	40	rust/src/exchange_povray.rs Camera.location	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
 SetAimPoint	44	rust/src/exchange_povray.rs Camera.aim	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Local aim point.

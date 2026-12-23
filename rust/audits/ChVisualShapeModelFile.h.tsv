@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChVisualShapeModelFile	25	missing	missing	missing — Model files are parsed by the caller and passed as triangle meshes.
 ChVisualShapeModelFile()	27	missing	missing	missing — No model file shape.
 ChVisualShapeModelFile(const std::string& fname)	28	missing	missing	missing — No model file shape.
-~ChVisualShapeModelFile()	30	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeModelFile()	30	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetFilename	32	missing	missing	missing — No model file shape.
 SetFilename	33	missing	missing	missing — No model file shape.
 GetScale	35	missing	missing	missing — No model file shape.

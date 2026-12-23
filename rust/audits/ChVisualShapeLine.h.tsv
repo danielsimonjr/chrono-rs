@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChVisualShapeLine	28	rust/src/line_spline.rs DisplayLine	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — CPU snapshot of the Irrlicht line geometry.
 ChVisualShapeLine()	30	missing	missing	missing — Requires initialized geometry.
 ChVisualShapeLine(line)	31	rust/src/line_spline.rs Line::irrlicht_line	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Sampling takes place on the existing curve.
-~ChVisualShapeLine()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeLine()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetLineGeometry	35	missing	missing	missing — Sample another curve directly.
 GetLineGeometry	38	missing	missing	missing — Caller retains curve.
 SetName	41	missing	missing	missing — No asset name metadata.

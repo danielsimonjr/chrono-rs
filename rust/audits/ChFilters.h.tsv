@@ -8,7 +8,7 @@ ChMovingAverage(const ChVectorDynamic<>& data, int n)	71	rust/src/filters.rs mov
 ~ChMovingAverage()	75	rust/src/filters.rs moving_average drop	movingAverage	rust/tests/control_filters.rs + rust/tests/control_filters.mjs — Automatic cleanup of the Rust and Wasm instance.
 double Get(int i) const	81	rust/src/filters.rs moving_average	movingAverage	rust/tests/control_filters.rs + rust/tests/control_filters.mjs — The Rust function returns the whole output vector.
 ChAnalogueFilter()	92	missing: no shared base type; each filter is a concrete type	createFilter	missing: The Rust type is built configured; there is no unconfigured state.
-virtual ~ChAnalogueFilter()	93	missing: abstract base without a Rust counterpart	createFilter	missing: Automatic cleanup of the Rust and Wasm instance.
+virtual ~ChAnalogueFilter()	93	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 virtual void Reset() = 0	94	missing: abstract base without a Rust counterpart	createFilter	missing: Clears the history of the filter; coefficients stay.
 virtual double Filter(double u) = 0	95	missing: abstract base without a Rust counterpart	createFilter	missing: One sample in, one sample out; a nonfinite input returns NaN and leaves the state unchanged.
 ChFilterI()	107	rust/src/filters.rs IntegralFilter::new	createFilter(integral)	rust/tests/control_filters.rs + rust/tests/control_filters.mjs — The Rust type is built configured; there is no unconfigured state.
@@ -117,7 +117,7 @@ void Reset()	531	rust/src/shock.rs ShockLogger::reset	createShockLogger	rust/tes
 double GetSe()	535	rust/src/shock.rs ShockLogger::se	createShockLogger	rust/tests/control_filters.rs + rust/tests/control_filters.mjs — Peaks come from the unweighted input as in the compiled C++; see the module documentation.
 double GetLegacyAz()	539	rust/src/shock.rs ShockLogger::legacy_az	createShockLogger	rust/tests/control_filters.rs + rust/tests/control_filters.mjs — Repeatable: the filter state is reset on every call.
 ChMotionFilter()	600	missing: no shared base type; each filter is a concrete type	createMotionFilter	missing: The Rust type is built configured; there is no unconfigured state.
-virtual ~ChMotionFilter()	602	missing: abstract base without a Rust counterpart	createMotionFilter	missing: Automatic cleanup of the Rust and Wasm instance.
+virtual ~ChMotionFilter()	602	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 virtual void Reset() = 0	605	missing: abstract base without a Rust counterpart	createMotionFilter	missing: The C++ Reset clears only the velocity history; the Rust reset clears the whole state.
 virtual double GetFilteredPos() const	608	rust/src/filters.rs MotionFilterSecondOrder::state	createMotionFilter	rust/tests/control_filters.rs + rust/tests/control_filters.mjs — Rust state().position; the third-order filter has the same accessor.
 virtual double GetFilteredVel() const	611	rust/src/filters.rs MotionFilterSecondOrder::state	createMotionFilter	rust/tests/control_filters.rs + rust/tests/control_filters.mjs — Rust state().velocity; the third-order filter has the same accessor.
