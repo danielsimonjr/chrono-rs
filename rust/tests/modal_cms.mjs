@@ -101,7 +101,14 @@ for (let first = 0; first < lines.length; first += 4) {
             forces(result));
     }
     const tag = s => `model ${id} ${s}`;
-    compare(tag("frequencies"), result.frequencies, r.vec(), 1e-14);
+    const frequencies = r.vec();
+    compare(tag("frequencies"), result.frequencies, frequencies, 1e-14);
+    // DoModalReduction with the Krylov-Schur solver, as reduction_with_the_rust_eigenvalue_solver: the same
+    // frequencies, to the solver tolerance.
+    const krylov = await reduceCms(module, fullModel, { ...settings, modes: undefined, numModes, states: [] });
+    compare(tag("Krylov-Schur frequencies"), krylov.frequencies, frequencies, 1e-8);
+    for (const tolerance of [0, 1, NaN])
+        await assert.rejects(reduceCms(module, fullModel, { ...settings, modes: undefined, numModes, tolerance, states: [] }), RangeError);
     assert.equal(result.constraintScale, r.next());
     for (const [name, value] of [["Psi", result.psi], ["M_red", result.mass], ["K_red", result.stiffness],
         ["R_red", result.damping], ["Q_0", result.q0], ["P_perp", result.pPerp],
@@ -220,5 +227,13 @@ assert.ok(rayleigh);
         assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
         console.log(`largest model, ${count} modes, ${states} states: ${(bytes / 2 ** 20).toFixed(1)} MiB`);
     }
+    // The largest model with 100 modes of the Krylov-Schur solver, and 101 modes rejected.
+    const { states: _, modes: __, ...rest } = options(119, 100, 0);
+    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), { ...rest, numModes: 101 }), RangeError);
+    const krylov = await reduceCms(module, model(1, 119, 120, 600), { ...rest, numModes: 100, states: [] });
+    assert.equal(krylov.eigenvalues.length, 100);
+    const bytes = instances.at(-1).memory.buffer.byteLength;
+    assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
+    console.log(`largest model, 100 Krylov-Schur modes: ${(bytes / 2 ** 20).toFixed(1)} MiB`);
 }
 console.log(`modal-cms: 10 reductions, 30 states; worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);

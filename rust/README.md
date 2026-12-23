@@ -2194,8 +2194,9 @@ on an eigenvalue fails.
 
 `reduceCms(source, model, options)` reduces a flexible part as
 `ChCmsAssembly::DoModalReduction` does and replays reduced states on it;
-natively `cms::CmsAssembly::reduce` (modes from `KrylovSchurSolver`) or
-`reduce_with_modes` (given modes). The model holds the full mass and
+natively `cms::CmsAssembly::reduce` (modes from `KrylovSchurSolver`; in
+JavaScript the options `numModes` and `tolerance`, default 1e-10, in
+place of `modes`) or `reduce_with_modes` (given modes). The model holds the full mass and
 stiffness matrices and the constraint Jacobian in the frame of the items
 (6 coordinates per item, boundary items first, at most 120 items and 720
 constraints in Wasm), the item positions and rotations and the floating

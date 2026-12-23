@@ -22437,13 +22437,15 @@ export async function reduceCms(source, model, options = {}) {
     const n = 6 * (nb + ni);
     const { reduction = "craig-bampton", staticCorrection = false, internalNodesUpdate = false,
         automaticGravity = true, compiledQuirks = false, damping = { kind: "none" },
-        modes, gravity = [0, 0, 0], states = [], reset = false } = options;
+        modes, numModes, tolerance = 1e-10, gravity = [0, 0, 0], states = [], reset = false } = options;
     check(reduction === "craig-bampton" || reduction === "herting");
     const herting = reduction === "herting";
     const flags = (herting ? 1 : 0) | (staticCorrection ? 2 : 0) | (internalNodesUpdate ? 4 : 0)
-        | (automaticGravity ? 8 : 0) | (compiledQuirks ? 16 : 0) | (reset ? 32 : 0);
-    const count = modes?.eigenvalues?.length;
-    check(Number.isInteger(count) && count >= 1 && count <= 100 && Array.isArray(modes.vectors) && modes.vectors.length === count);
+        | (automaticGravity ? 8 : 0) | (compiledQuirks ? 16 : 0) | (reset ? 32 : 0) | (modes ? 0 : 64);
+    // Given modes, or numModes modes of the Krylov-Schur solver (ChModalAnalysisUndamped) of the tolerance.
+    const count = modes ? modes.eigenvalues?.length : numModes;
+    check(Number.isInteger(count) && count >= 1 && count <= 100
+        && (modes ? Array.isArray(modes.vectors) && modes.vectors.length === count : tolerance > 0 && tolerance < 1));
     const rows = herting ? n : 6 * ni;
     const nm = count + (staticCorrection && internalNodesUpdate ? 1 : 0);
     const nRed = 6 * nb + nm;
@@ -22467,8 +22469,10 @@ export async function reduceCms(source, model, options = {}) {
     append(factors, factors.length);
     if (kind === 4) append(damping.matrix, n * n);
     if (kind === 5) append(damping.matrix, nRed * nRed);
-    append(modes.eigenvalues, count);
-    for (const v of modes.vectors) append(v, rows);
+    if (modes) {
+        append(modes.eigenvalues, count);
+        for (const v of modes.vectors) append(v, rows);
+    } else input.push(tolerance);
     append(gravity, 3);
     check(Array.isArray(states) && states.length <= 100);
     for (const state of states) {
