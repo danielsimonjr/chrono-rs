@@ -73,7 +73,7 @@
 //! chassis. `HMMWV_PitmanArmShafts` has no JSON template:
 //! its description is the `PitmanArm` of its arm and link, with the arm limit
 //! (the steering wheel limit over the column gear ratio); the column is
-//! [crate::hmmwv::pitman_arm_shafts], which reads its arm from this table.
+//! [crate::hmmwv::pitman_arm_shafts], which reads its arm and column from this table.
 //! The column of each `PitmanArmShafts` class (HMMWV, mrole) is also in the
 //! table under the port keys `Steering Column|Gear Ratio`, `Inertia` and
 //! `Compliance`; [pitman_column] reads it.

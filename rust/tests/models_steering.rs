@@ -132,8 +132,8 @@ fn model_steering_matches_cpp() {
             let column = vehicle_models::pitman_column(class, false).unwrap();
             actual.extend([column.ratio, column.inertia, column.stiffness.unwrap()]);
             if class == "HMMWV_PitmanArmShafts" {
-                // The built-in HMMWV_PitmanArmShafts reads its arm from this
-                // description and holds the same column.
+                // hmmwv::pitman_arm_shafts reads its arm and its column from
+                // this description.
                 let (arm, built_in) = hmmwv::pitman_arm_shafts(false).unwrap();
                 assert_eq!(
                     pitman_values(&arm).0[..],
