@@ -3,12 +3,15 @@
 //! `precice_adapter_config`, which names the coupling bodies with their
 //! points and the added mass.
 //!
-//! Not ported: FEA meshes (`meshes`, `LoadMeshesYAML`) and points of STL
-//! files. The settings that [Model] refuses (integrators other than Euler
-//! implicit linearized, solvers other than Barzilai-Borwein) are refused.
+//! A model with FEA beams runs on [Motion], which takes ANCF cables and the
+//! bodies on their ends; its `meshes` can be coupled (`LoadMeshesYAML`), its
+//! bodies cannot. Not ported: points of STL files. The settings that [Model]
+//! or [Motion] refuse (integrators other than Euler implicit linearized,
+//! solvers other than Barzilai-Borwein, or MINRES for cables) are refused.
 use super::{read_points, Adapter, AddedMassFrame, Error, Mbs, Participant};
 use crate::math::Vec3;
 use crate::mbs_yaml::build::{sample_function, Model};
+use crate::mbs_yaml::cable::Motion;
 use crate::mbs_yaml::description::{MbsDescription, MotorActuation};
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use crate::mbs_yaml::utils::{read_vec3, FunctionSpec};
@@ -164,6 +167,9 @@ impl Mbs {
         let exists = |n: &str| files.contains_key(n);
         let mut description =
             MbsDescription::load(input, &read, ".", &exists).map_err(|_| Error::Model)?;
+        if !description.fea_beams.is_empty() {
+            return Self::from_cable_yaml(precice_xml, input, files, &description, compiled_quirks);
+        }
         // The adapter applies the frame acceleration, not the model.
         let frame = description.sim.frame_acceleration.take();
         let model = Model::build_with(
@@ -225,8 +231,11 @@ impl Mbs {
                 bodies.push(body);
             }
         }
-        if config.opt("meshes").is_some() {
-            return Err(Error::Model);
+        // The model has no FEA mesh of any name.
+        if let Some(meshes) = config.opt("meshes") {
+            if !yaml(meshes.items())?.is_empty() {
+                return Err(Error::Model);
+            }
         }
         let (used, dynamic) = {
             let c = adapter.configuration();
@@ -238,6 +247,54 @@ impl Mbs {
                 // With increments from other participants the baseline is zero.
                 None if dynamic => {}
                 None => return Err(Error::Yaml),
+            }
+        }
+        Ok((adapter, mbs))
+    }
+
+    /// [Mbs::from_yaml] for a model with FEA beams. The bodies of the model
+    /// belong to the cables: naming one in `bodies` is refused, as are added
+    /// mass and a frame acceleration.
+    fn from_cable_yaml<P: Participant>(
+        precice_xml: &str,
+        input: &str,
+        files: &YamlFiles,
+        d: &MbsDescription,
+        compiled_quirks: bool,
+    ) -> Result<(Adapter<P>, Self), Error> {
+        let catalog: BTreeMap<&str, &str> = files
+            .iter()
+            .filter_map(|(n, b)| Some((*n, std::str::from_utf8(b).ok()?)))
+            .collect();
+        let motion = Motion::parse_spatial(input, &catalog).ok_or(Error::Model)?;
+        let mut adapter = Adapter::new(precice_xml, &d.name)?;
+        adapter.set_compiled_quirks(compiled_quirks);
+        adapter.set_output_settings(&d.output)?;
+        adapter.set_visualization_settings(&d.visual)?;
+        adapter.read_configuration_yaml(input)?;
+        let config = adapter.configuration();
+        if config.added_mass {
+            return Err(Error::AddedMass);
+        }
+        let mut mbs = Self::new(System::new(d.sim.gravity), motion.model().timestep)?;
+        mbs.set_compiled_quirks(compiled_quirks);
+        mbs.enforce_realtime(d.sim.enforce_realtime);
+        mbs.set_cables(motion)?;
+        if let Some(fea) = &mut mbs.fea {
+            fea.select_output(&d.fea_beams)?;
+        }
+        let root = tree(input).ok_or(Error::Yaml)?;
+        let ctx = Context::new();
+        let config = yaml(At::root(&root, "precice", &ctx).must("precice_adapter_config"))?;
+        if let Some(bodies) = config.opt("bodies") {
+            if !yaml(bodies.items())?.is_empty() {
+                return Err(Error::Model);
+            }
+        }
+        if let Some(meshes) = config.opt("meshes") {
+            for mesh in yaml(meshes.items())? {
+                mbs.add_coupling_mesh(&name(&mesh)?)
+                    .map_err(|_| Error::Model)?;
             }
         }
         Ok((adapter, mbs))

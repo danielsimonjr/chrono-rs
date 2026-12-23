@@ -70,6 +70,10 @@ pub struct Script {
     /// Passes per window; more than one asks for checkpoints.
     pub iterations: usize,
     pub initial_data: bool,
+    /// The partner asks for the edges of every mesh.
+    pub connectivity: bool,
+    /// Factor of the read values (1 by default).
+    pub scale: f64,
     /// Mesh dimensions (default 3) and data dimensions (default 1).
     pub mesh_dimensions: BTreeMap<String, usize>,
     pub data_dimensions: BTreeMap<String, usize>,
@@ -87,6 +91,8 @@ impl Script {
             end,
             iterations,
             initial_data,
+            connectivity: false,
+            scale: 1.,
             mesh_dimensions: owned(&[("SolidPlane", 2), ("PlaneRefs", 2), ("PlanePoints", 2)]),
             data_dimensions: owned(&[
                 ("Force", 3),
@@ -137,6 +143,7 @@ impl ScriptedPartner {
         let windows = script.end / script.window;
         if !(script.window > 0. && script.end > 0. && windows <= 1e6)
             || !script.window.is_finite()
+            || !script.scale.is_finite()
             || !(1..=1000).contains(&script.iterations)
             || script
                 .mesh_dimensions
@@ -177,6 +184,14 @@ impl Participant for ScriptedPartner {
         }
         let mut row = vec![15., code(mesh), ids.len() as f64];
         row.extend_from_slice(positions);
+        record(&self.trace, row);
+    }
+    fn requires_mesh_connectivity(&self, _mesh: &str) -> bool {
+        self.script.connectivity
+    }
+    fn set_mesh_edges(&mut self, mesh: &str, ids: &[i32]) {
+        let mut row = vec![17., code(mesh)];
+        row.extend(ids.iter().map(|&id| f64::from(id)));
         record(&self.trace, row);
     }
     fn requires_initial_data(&mut self) -> bool {
@@ -236,13 +251,14 @@ impl Participant for ScriptedPartner {
         let dim = values.len() / ids.len().max(1);
         for (i, id) in ids.iter().enumerate() {
             for c in 0..dim {
-                values[i * dim + c] = 1000.0 * self.window as f64
+                let value = 1000.0 * self.window as f64
                     + 100.0 * self.pass as f64
                     + 10.0 * *id as f64
                     + c as f64
                     + 0.5 * (self.offset + relative_time)
                     + 0.01 * m
                     + 0.001 * d;
+                values[i * dim + c] = self.script.scale * value;
             }
         }
         let mut row = vec![13., m, d, relative_time];

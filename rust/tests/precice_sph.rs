@@ -229,6 +229,15 @@ fn the_sph_driver_runs_behind_the_adapter() {
     assert!(force.z > 0., "{force:?}");
     assert_eq!(sph.fluid().time(), 0.002);
 
+    // The driver keeps its gravity: another one fails the next step.
+    let mut heavy = sph.clone();
+    Solver::<ScriptedPartner>::set_gravity(&mut heavy, Vec3::X);
+    assert_eq!(
+        Solver::<ScriptedPartner>::advance(&mut heavy, 0.002, 0.001),
+        Err(Error::Solver)
+    );
+    assert_eq!(heavy.fluid().time(), 0.002);
+
     // A spin about world Z is one about body Y after a quarter turn about X.
     let mut spin = BodyMotion::at_rest(frame);
     spin.angular_velocity = Vec3::Z;

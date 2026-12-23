@@ -19971,10 +19971,14 @@ async function preciceYamlTrace(source, run, { xml, yaml, files = {}, window, en
 // to their text or bytes, at most 16 files and 32 MiB. `output` enables the output database that the YAML describes.
 // Returns the event rows of the coupling `bodies` (their names, in the order they were added), the error code of a
 // rejected run, `realtime` (enforce_realtime of the file: the run does not wait, pace the frames of the page instead)
-// and the bytes of the output `file`. At most 16 bodies, 4096 points and 2000 coupling passes.
-export async function tracePreciceMbsYaml(source, { window = 0.05, end = 0.2, ...options } = {}) {
+// and the bytes of the output `file`. A model with ANCF cables couples the nodes of its `meshes`; `connectivity` lets the
+// partner ask for their edges (rows 17) and `smallForces` scales its read values by 1e-5. At most 16 bodies, 4096
+// points and 2000 coupling passes.
+export async function tracePreciceMbsYaml(source, { window = 0.05, end = 0.2, connectivity = false,
+    smallForces = false, ...options } = {}) {
+    check(typeof connectivity === "boolean" && typeof smallForces === "boolean");
     const { rows, error, summary, lines, file } = await preciceYamlTrace(source, "precice_mbs_yaml_trace",
-        { window, end, ...options });
+        { window, end, ...options }, (connectivity ? 8 : 0) | (smallForces ? 16 : 0));
     return { rows, error, realtime: summary ? summary[0] === 1 : null, bodies: lines.slice(0, -1), file };
 }
 

@@ -656,8 +656,9 @@ pub extern "C" fn precice_mbs_yaml_file(name_length: usize) -> usize {
 /// scripted partner of precice-mbs-yaml.sh. Input text: preCICE XML, NUL,
 /// the YAML file; the files that it names come from [precice_mbs_yaml_file]
 /// and are taken by this call. Flags: 1 output enabled, 2 compiled quirks, 4
-/// initial data. The rows are those of [precice_mbs_trace] for the coupling
-/// bodies; then [43, enforce_realtime]; the last value is the length of the
+/// initial data, 8 a partner that asks for mesh edges (rows 17), 16 read
+/// values scaled by 1e-5. The rows are those of [precice_mbs_trace] for the
+/// coupling bodies; then [43, enforce_realtime]; the last value is the length of the
 /// text of `mesh_text`: the names of the coupling bodies, one per line, NUL
 /// and the output file. Returns the number of values, 0 for invalid input.
 #[no_mangle]
@@ -679,11 +680,15 @@ pub extern "C" fn precice_mbs_yaml_trace(
         return 0;
     };
     let trace: Trace = Rc::new(RefCell::new(Vec::new()));
-    let script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
+    let script = Script {
+        connectivity: flags & 8 != 0,
+        scale: if flags & 16 != 0 { 1e-5 } else { 1. },
+        ..Script::reference(window, end, iterations as usize, flags & 4 != 0)
+    };
     let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
         return 0;
     };
-    if flags >= 8 {
+    if flags >= 32 {
         return 0;
     }
     let (mut names, mut file) = (String::new(), Vec::new());

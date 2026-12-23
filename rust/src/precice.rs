@@ -16,6 +16,7 @@ use crate::math::Vec3;
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use std::collections::BTreeMap;
 
+mod fea;
 mod hydro_load;
 mod mbs;
 mod mbs_yaml;
@@ -342,6 +343,13 @@ pub trait Participant {
     fn data_dimensions(&self, mesh: &str, data: &str) -> usize;
     /// Fill `ids` with one vertex ID per position of `positions`.
     fn set_mesh_vertices(&mut self, mesh: &str, positions: &[f64], ids: &mut [i32]);
+    /// `requiresMeshConnectivityFor`: whether a mapping of `mesh` needs its
+    /// edges.
+    fn requires_mesh_connectivity(&self, _mesh: &str) -> bool {
+        false
+    }
+    /// `setMeshEdges`: the two vertex IDs of each edge, one after the other.
+    fn set_mesh_edges(&mut self, _mesh: &str, _ids: &[i32]) {}
     fn requires_initial_data(&mut self) -> bool;
     fn initialize(&mut self);
     fn max_time_step_size(&self) -> f64;
@@ -1121,6 +1129,25 @@ impl<P: Participant> Adapter<P> {
             .flat_map(|p| [p.x, p.y, p.z].into_iter().take(dim))
             .collect();
         self.register_mesh_flat(mesh, &flat)
+    }
+
+    /// Hands the edges of a registered mesh to the library, if a mapping
+    /// needs them: pairs of vertex numbers in the order of registration.
+    /// Returns whether they were needed. An unknown vertex is rejected.
+    pub fn register_edges(&mut self, mesh: &str, edges: &[[usize; 2]]) -> Result<bool, Error> {
+        let library = self.participant.as_mut().ok_or(Error::State)?;
+        let info = self.meshes.get(mesh).ok_or(Error::InvalidInput)?;
+        let ids = edges
+            .iter()
+            .flatten()
+            .map(|&v| info.vertex_ids.get(v).copied())
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::InvalidInput)?;
+        if !library.requires_mesh_connectivity(mesh) {
+            return Ok(false);
+        }
+        library.set_mesh_edges(mesh, &ids);
+        Ok(true)
     }
 
     /// RegisterMesh with flattened coordinates (x0, y0, z0 for a 3D mesh, x1, ...).

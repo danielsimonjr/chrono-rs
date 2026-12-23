@@ -20,14 +20,19 @@
 //! [Mbs::from_yaml] is the constructor from a YAML model. The output frames
 //! of the adapter hold the coupling bodies.
 //!
-//! Not ported: FEA meshes (`AddCouplingFEAMesh`, `FEA_MESH_NODES`). A
-//! configuration that needs them is rejected at initialization.
+//! ANCF cables ([Mbs::set_cables]) exchange the states of their nodes and
+//! take nodal forces (`FEA_MESH_NODES`). They move with the bodies of their own
+//! model ([Motion]), beside the rigid system, and cannot be rolled back: an
+//! implicit window is refused. `FEA_MESH_POINTS` is not implemented in the
+//! C++ either.
+use super::fea::FeaPart;
 use super::{
     hydro_load, mbs_yaml, Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver,
 };
 use crate::chrono_io::output::{BodyState, Components, FrameState};
 use crate::chrono_io::utils_hdf5::{read_double, read_matrix, Quirks};
 use crate::math::{Frame, Quat, Vec3};
+use crate::mbs_yaml::cable::Motion;
 use crate::physics::{Body, System};
 use crate::tdpf::added_mass::{
     shift_self_block, shift_transformation, AddedMass, AddedMassFrame, Matrix6,
@@ -146,6 +151,7 @@ pub struct Mbs {
     stale: Vec<Accelerations>,
     /// The solver settings and motors of a YAML model.
     pub(super) model: Option<mbs_yaml::ModelStep>,
+    pub(super) fea: Option<FeaPart>,
 }
 
 /// `ChFrameMoving` accelerations of the COM frame of a body: of the position
@@ -266,6 +272,7 @@ impl Mbs {
             realtime: Realtime::new(Realtime::platform()),
             stale: Vec::new(),
             model: None,
+            fea: None,
         })
     }
 
@@ -337,9 +344,10 @@ impl Mbs {
         self.bodies.iter().map(|c| c.body).collect()
     }
 
-    /// Points of all coupling bodies together.
+    /// Points of all coupling bodies and nodes of all coupled cables together.
     pub fn num_points(&self) -> usize {
-        self.bodies.iter().map(|c| c.points.len()).sum()
+        let nodes = self.fea.as_ref().map_or(0, |f| f.vertices().len());
+        nodes + self.bodies.iter().map(|c| c.points.len()).sum::<usize>()
     }
 
     /// The accelerations that the next ChSystem::Update finds, for the
@@ -369,6 +377,11 @@ impl Mbs {
                     self.system.body(c.body).map(|b| body_state(b, stale))
                 })
                 .collect(),
+            mesh_nodes: self
+                .fea
+                .as_ref()
+                .map(FeaPart::output_nodes)
+                .unwrap_or_default(),
             ..Components::default()
         }
     }
@@ -481,6 +494,38 @@ impl Mbs {
         Ok(Some((shifts, load)))
     }
 
+    /// The FEA model of the participant: cables with the bodies that carry
+    /// them, before initialization. Its step size must be that of the
+    /// participant, whose rigid system is stepped beside it. Rejected with
+    /// the state unchanged: another step size, a model that has run or a
+    /// second model.
+    pub fn set_cables(&mut self, motion: Motion) -> Result<(), Error> {
+        if self.checkpoint.is_some()
+            || self.fea.is_some()
+            || motion.time() != 0.
+            || motion.model().timestep != self.time_step
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.fea = Some(FeaPart::new(motion));
+        Ok(())
+    }
+
+    /// The cables of [Mbs::set_cables].
+    pub fn cables(&self) -> Option<&Motion> {
+        self.fea.as_ref().map(FeaPart::motion)
+    }
+
+    /// AddCouplingFEAMesh: the cable `name` of [Mbs::set_cables], all of
+    /// whose nodes are exchanged, before initialization. An unknown name is
+    /// rejected.
+    pub fn add_coupling_mesh(&mut self, name: &str) -> Result<(), Error> {
+        if self.checkpoint.is_some() {
+            return Err(Error::InvalidInput);
+        }
+        self.fea.as_mut().ok_or(Error::InvalidInput)?.couple(name)
+    }
+
     /// Reproduce the compiled gravity timing: `ChBody` caches its weight at
     /// `ChSystem::Update`, which runs at the end of a step, at the first step
     /// and after a checkpoint is read, so a gravity set by a frame
@@ -567,9 +612,13 @@ impl Mbs {
                         vertices.extend(c.points.iter().map(|p| c.initial.transform_point(*p)));
                     }
                 }
-                // No FEA mesh is coupled (the C++ asserts one), and
-                // FEA_MESH_POINTS is not implemented in C++ either.
-                MeshType::FeaMeshNodes | MeshType::FeaMeshPoints => return Err(Error::Interface),
+                // The C++ asserts a coupled FEA mesh here.
+                MeshType::FeaMeshNodes => {
+                    let fea = self.fea.as_ref().filter(|f| f.is_coupled());
+                    vertices = fea.ok_or(Error::Interface)?.vertices();
+                }
+                // Not implemented in the C++ either.
+                MeshType::FeaMeshPoints => return Err(Error::Interface),
             }
             meshes.push((mesh.to_owned(), vertices));
         }
@@ -588,8 +637,15 @@ impl Mbs {
                 b.empty_accumulator(c.accumulator);
             }
         }
+        if let Some(fea) = &mut self.fea {
+            fea.clear_forces();
+        }
         for mesh in adapter.mesh_names() {
             let kind = adapter.mesh_type(mesh);
+            if kind == Some(MeshType::FeaMeshNodes) {
+                self.apply_node_forces(adapter, mesh);
+                continue;
+            }
             if !matches!(
                 kind,
                 Some(MeshType::RigidBodyRefs | MeshType::RigidBodyPoints)
@@ -637,9 +693,35 @@ impl Mbs {
         }
     }
 
-    /// The values of one write block of WriteBodyRefData or WriteBodyMeshData.
+    /// ReadFeaNodeData.
+    fn apply_node_forces<P: Participant>(&mut self, adapter: &Adapter<P>, mesh: &str) {
+        let Some(fea) = &mut self.fea else { return };
+        for data in adapter.read_names(mesh) {
+            if adapter.data_used(mesh, data) != Some(true)
+                || adapter.data_type(mesh, data) != Some(DataType::Forces)
+            {
+                continue;
+            }
+            if let (Some(dim), Some(values)) = (
+                adapter.data_dimensions(mesh, data),
+                adapter.data_block(mesh, data),
+            ) {
+                let chunks = values.chunks_exact(dim.max(1));
+                fea.add_forces(chunks.map(|v| read_vector(dim, v)));
+            }
+        }
+    }
+
+    /// The values of one write block of WriteBodyRefData, WriteBodyMeshData or
+    /// WriteFeaNodeData.
     fn values(&self, kind: MeshType, data: DataType, dim: usize) -> Vec<f64> {
         let mut out = Vec::new();
+        if kind == MeshType::FeaMeshNodes {
+            for v in self.fea.iter().flat_map(|f| f.values(data)) {
+                out.extend_from_slice(&vector(dim, v)[..dim]);
+            }
+            return out;
+        }
         for c in &self.bodies {
             let Some(b) = self.system.body(c.body) else {
                 continue;
@@ -708,6 +790,10 @@ impl<P: Participant> Solver<P> for Mbs {
         let checkpoint = self.gather()?;
         for (mesh, vertices) in &meshes {
             adapter.register_mesh(mesh, vertices)?;
+            if adapter.mesh_type(mesh) == Some(MeshType::FeaMeshNodes) {
+                let edges = self.fea.as_ref().map(FeaPart::edges).unwrap_or_default();
+                adapter.register_edges(mesh, &edges)?;
+            }
         }
         self.checkpoint = Some(checkpoint);
         if let Some((shifts, load)) = load {
@@ -727,7 +813,10 @@ impl<P: Participant> Solver<P> for Mbs {
             let Some(kind) = adapter.mesh_type(mesh) else {
                 continue;
             };
-            if !matches!(kind, MeshType::RigidBodyRefs | MeshType::RigidBodyPoints) {
+            if !matches!(
+                kind,
+                MeshType::RigidBodyRefs | MeshType::RigidBodyPoints | MeshType::FeaMeshNodes
+            ) {
                 continue;
             }
             for data in adapter.write_names(mesh) {
@@ -761,8 +850,12 @@ impl<P: Participant> Solver<P> for Mbs {
         Ok(())
     }
 
-    /// OnWriteCheckpoint: gather the state at `time`.
+    /// OnWriteCheckpoint: gather the state at `time`. Refused with cables,
+    /// whose state cannot be restored.
     fn on_write_checkpoint(&mut self, time: f64) -> Result<(), Error> {
+        if self.fea.is_some() {
+            return Err(Error::Solver);
+        }
         let mut c = self.gather()?;
         c.time = time;
         self.checkpoint = Some(c);
@@ -793,7 +886,8 @@ impl<P: Participant> Solver<P> for Mbs {
             Some(model) => model.advance(s, dt),
             None => s.step(dt).map_err(|_| Error::Solver),
         };
-        let result = match &self.hydro.load {
+        let before = self.fea.is_some().then(|| self.system.clone());
+        let mut result = match &self.hydro.load {
             Some(load) => {
                 let ids: Vec<usize> = self.bodies.iter().map(|c| c.body).collect();
                 hydro_load::step(&mut self.system, load, &ids, dt, &advance)
@@ -801,6 +895,13 @@ impl<P: Participant> Solver<P> for Mbs {
             None => advance(&mut self.system, dt),
         };
         self.system.gravity = requested;
+        if let (Ok(()), Some(fea), Some(before)) = (result, &mut self.fea, before) {
+            result = fea.step(dt);
+            if result.is_err() {
+                self.system = before;
+                self.system.gravity = requested;
+            }
+        }
         result?;
         self.updated_gravity = Some(requested);
         self.stale = stored;
@@ -816,8 +917,9 @@ impl<P: Participant> Solver<P> for Mbs {
             .map_err(|_| Error::Solver)
     }
 
+    /// The gravity of the cables is fixed.
     fn supports_gravity(&self) -> bool {
-        true
+        self.fea.is_none()
     }
     /// GetSolverGravity, in m/s².
     fn gravity(&mut self) -> Vec3 {

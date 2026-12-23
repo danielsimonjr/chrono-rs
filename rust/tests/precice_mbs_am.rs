@@ -367,3 +367,27 @@ fn a_shifted_self_block_keeps_the_kinetic_energy() {
         );
     }
 }
+
+/// A speed limit clamps the velocities before the step, so the reaction of
+/// the added mass would belong to other velocities: such a body is refused,
+/// even below its limit.
+#[test]
+fn a_speed_limited_body_takes_no_added_mass() {
+    use chrono_rs::precice::Solver;
+    let mut mbs = build(&case(0));
+    let mut adapter = Adapter::new(&text("mbs-am-static.xml"), "").unwrap();
+    adapter
+        .read_configuration_yaml(&text("mbs-am.yaml"))
+        .unwrap();
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let partner = ScriptedPartner::new(Script::reference(0.05, 0.1, 1, false), trace).unwrap();
+    adapter.initialize(partner, &mut mbs).unwrap();
+    let body = mbs.system_mut().body_mut(1).unwrap();
+    body.limit_speed = true;
+    body.max_linear_speed = 1e3;
+    body.max_angular_speed = 1e3;
+    let step = |mbs: &mut Mbs| Solver::<ScriptedPartner>::advance(mbs, 0., 0.05);
+    assert_eq!(step(&mut mbs), Err(Error::Solver));
+    mbs.system_mut().body_mut(1).unwrap().limit_speed = false;
+    assert_eq!(step(&mut mbs), Ok(()));
+}
