@@ -270,3 +270,28 @@ fn repeated_setters_keep_the_first_value() {
         assert_eq!(fmu.states()[1], 0.1 * (-1. + 0.1));
     }
 }
+
+#[test]
+fn refused_update_restores_the_states() {
+    // An input that turns nonfinite makes the update at the end of the step fail: the step is
+    // refused with the states, the time and the next step as before.
+    for version in [2, 3] {
+        let mut fmu = unit(version, false);
+        fmu.set_real_input(
+            "u",
+            Input::Function(Box::new(|t| if t > 0.035 { f64::NAN } else { t.sin() })),
+        )
+        .unwrap();
+        fmu.initialize().unwrap();
+        for _ in 0..3 {
+            fmu.step(0.01).unwrap();
+        }
+        let (states, time) = (fmu.states().to_vec(), fmu.time());
+        assert!(fmu.step(0.01).is_none());
+        assert_eq!(fmu.states(), states.as_slice());
+        assert_eq!(fmu.time(), time);
+        assert_eq!(fmu.get_real_variable("x"), Some(states[0]));
+        assert!(fmu.step(0.01).is_none());
+        assert_eq!(fmu.states(), states.as_slice());
+    }
+}
