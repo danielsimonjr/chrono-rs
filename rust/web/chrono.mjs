@@ -7089,7 +7089,8 @@ function packObstacles(obstacles) {
 }
 
 // Several ChMatterPeriBB matters in one ChPeridynamics (createPeridynamics with `parts`). Each part is
-// { young, damping, maxStretch, nodes } with Young's modulus in Pa, damping in s and the indices of its nodes; each
+// { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s, an optional horizon of its
+// nodes in m (the cloud horizon by default) and the indices of its nodes; each
 // node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
 // Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
 export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact } = {}) {
@@ -7126,10 +7127,12 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     if (composite) {
         for (const part of parts) {
             check(part && typeof part === "object" && Array.isArray(part.nodes) && part.nodes.length <= nodes.length);
-            const { young: e, damping: c = 0, maxStretch: limit = 1e30 } = part;
+            // The horizon of the part's nodes in m; the cloud horizon by default.
+            const { young: e, damping: c = 0, maxStretch: limit = 1e30, horizon: reach } = part;
             check([e, c, limit].every(Number.isFinite) && e > 0 && c >= 0 && limit >= 0);
+            check(reach === undefined || (Number.isFinite(reach) && reach > 0));
             check(part.nodes.every(i => Number.isInteger(i) && i >= 0 && i < nodes.length));
-            partData.push(e, c, limit, part.nodes.length, ...part.nodes);
+            partData.push(e, c, limit, reach ?? 0, part.nodes.length, ...part.nodes);
         }
         constructor = "peri_new_composite";
         properties = [nodes.length, horizon];

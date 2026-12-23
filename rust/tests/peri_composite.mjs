@@ -9,9 +9,18 @@ const csv = await readFile(process.argv[3] ?? new URL("peri-composite.csv", impo
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 const TOLERANCE = 1e-12;  // absolute, in m, m/s and N s, as in peri_composite.rs
 const dt = 1 / 128;
-assert.equal(rows.length, 153);
+assert.equal(rows.length, 204);
 
 async function scene(id) {
+    if (id === 3) {
+        // Two rows of four interior nodes whose matters bond within horizons of 0.375 and 0.775 m.
+        const nodes = [0, 1].flatMap(k => [0, 1, 2, 3].map(j => ({
+            position: [0.25 * j, k, 0], velocity: [0.1 * j, 0, 0], volume: 1 / 256, mass: (1 + k) / 4,
+        })));
+        return { nodes, horizon: 0.375, parts: [
+            { young: 128, damping: 0, maxStretch: 0.5, horizon: 1.5 * 0.25, nodes: [0, 1, 2, 3] },
+            { young: 512, damping: 0.01, maxStretch: 0.5, horizon: 3.1 * 0.25, nodes: [4, 5, 6, 7] }] };
+    }
     if (id !== 1) {
         // Scene 2: the second fragment as fast as the first, with the compiled contact across its intact bond.
         const second = id === 0 ? [-1.6, -1.4] : [-2, -1];
@@ -43,7 +52,7 @@ const close = (v, e) => v.forEach((x, k) => {
     worst = Math.max(worst, Math.abs(x - e[k]));
     assert.ok(Math.abs(x - e[k]) <= TOLERANCE, `${v} vs ${e}`);
 });
-for (const id of [0, 1, 2]) {
+for (const id of [0, 1, 2, 3]) {
     const sim = await createPeridynamicsComposite(wasm, await scene(id));
     const events = [];
     for (let step = 0; step <= 50; ++step) {
@@ -67,7 +76,7 @@ for (const id of [0, 1, 2]) {
             close([-h.penetration, ...h.normal, ...h.impulse], e.slice(2));
         });
     }
-    assert.deepEqual(events, [[5], [], [5, 32]][id]);
+    assert.deepEqual(events, [[5], [], [5, 32], []][id]);
 }
 
 // Rejections: a part index out of range, a duplicate index, 65 parts, a missing mass, a density.
@@ -78,6 +87,8 @@ const bad = [
     { ...base, parts: Array(65).fill(base.parts[0]) },
     { ...base, nodes: base.nodes.map(({ mass, ...n }) => n) },
     { ...base, parts: [{ ...base.parts[0], young: 0 }] },
+    { ...base, parts: [{ ...base.parts[0], horizon: 0 }] },
+    { ...base, parts: [{ ...base.parts[0], horizon: NaN }] },
 ];
 for (const options of bad) await assert.rejects(createPeridynamicsComposite(wasm, options));
 assert.ok(await createPeridynamicsComposite(wasm, { ...base, parts: Array(64).fill(base.parts[0]) }));
@@ -88,14 +99,14 @@ assert.ok(await createPeridynamicsComposite(wasm, { ...base, parts: Array(64).fi
 // spacing and a horizon of 1 m.
 const raw = (await WebAssembly.instantiate(wasm, {})).exports;
 function build(n, sizes, spacing) {
-    const data = new Float64Array(9 * n + sizes.reduce((s, m) => s + 4 + m, 0));
+    const data = new Float64Array(9 * n + sizes.reduce((s, m) => s + 5 + m, 0));
     for (let i = 0; i < n; i++) data.set([i * spacing, 0, 0, 0, 0, 0, 1, 0], 8 * i);
     data.fill(1, 8 * n, 9 * n);
     let at = 9 * n;
     for (const m of sizes) {
-        data.set([1, 0, 1, m], at);
-        for (let i = 0; i < m; i++) data[at + 4 + i] = i;
-        at += 4 + m;
+        data.set([1, 0, 1, 0, m], at);
+        for (let i = 0; i < m; i++) data[at + 5 + i] = i;
+        at += 5 + m;
     }
     const offset = raw.mesh_values(data.length) >>> 0;  // may grow the memory, so read the buffer after it
     new Float64Array(raw.memory.buffer, offset, data.length).set(data);

@@ -188,12 +188,17 @@ const PAIR_LIMIT: usize = if cfg!(target_arch = "wasm32") {
 };
 
 /// One ChMatterPeriBB of a composite cloud ([System::new_composite]): its
-/// micro-brittle material and the indices of its nodes. The density of the
-/// material is not used: a composite system takes one mass per node.
+/// micro-brittle material, the indices of its nodes and the horizon of its
+/// nodes. The density of the material is not used: a composite system takes
+/// one mass per node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub material: Material,
     pub nodes: Vec<usize>,
+    /// Horizon of the nodes of this part in m (`ChNodePeri::SetHorizonRadius`,
+    /// as `ChPeridynamics::Fill` sets it from its spacing); `None` takes the
+    /// horizon of the system.
+    pub horizon: Option<f64>,
 }
 
 /// Most parts of [System::new_composite].
@@ -374,7 +379,9 @@ impl System {
     }
 
     /// Several ChMatterPeriBB matters in one ChPeridynamics: each [Part]
-    /// bonds the pairs of its own nodes within or exactly at the horizon (m),
+    /// bonds the pairs of its own nodes within or exactly at its horizon (m),
+    /// [Part::horizon] or else `horizon`, as ChMatterPeriBB::AddProximity
+    /// compares the distance with the horizon of one node of the pair,
     /// so a node shared by two parts, as at the interface of the layered
     /// FillBox ([Fill::layered_box]), carries the bonds of both, a pair of
     /// shared nodes is bonded once per part, and nodes of different parts
@@ -401,7 +408,10 @@ impl System {
             return Err(Error::InvalidInput);
         }
         for (k, part) in parts.iter().enumerate() {
-            if !valid_brittle(&part.material) || part.nodes.len() > nodes.len() {
+            if !valid_brittle(&part.material)
+                || part.nodes.len() > nodes.len()
+                || part.horizon.is_some_and(|h| !(h.is_finite() && h > 0.))
+            {
                 return Err(Error::InvalidInput);
             }
             for &i in &part.nodes {
@@ -627,11 +637,19 @@ impl System {
     fn reference_bonds(nodes: &[Node], law: &mut Law, horizon: f64) -> Result<Vec<Bond>, Error> {
         let positions: Vec<_> = nodes.iter().map(|n| n.position).collect();
         let mut grid = NeighborGrid::default();
+        // A composite searches the largest horizon of its parts.
+        let reach = match law {
+            Law::Composite(parts, _) => parts
+                .iter()
+                .filter_map(|p| p.horizon)
+                .fold(horizon, f64::max),
+            _ => horizon,
+        };
         let pairs = grid
-            .search(&positions, horizon, true, PAIR_LIMIT)
+            .search(&positions, reach, true, PAIR_LIMIT)
             .ok_or(Error::InvalidInput)?;
         if let Law::Composite(parts, _) = law {
-            return Self::composite_bonds(&positions, pairs, parts);
+            return Self::composite_bonds(&positions, pairs, parts, horizon);
         }
         let mut bonds = Vec::with_capacity(pairs.len());
         for &(a, b) in pairs {
@@ -663,20 +681,42 @@ impl System {
     }
 
     /// The bonds of each part in turn, so the bonds of one part are
-    /// contiguous and in pair order. The count is checked before allocating.
+    /// contiguous and in pair order. A part bonds the pairs of its nodes
+    /// within or exactly at its horizon (`horizon` when it has none). The
+    /// count is checked before allocating.
     fn composite_bonds(
         positions: &[Vec3],
         pairs: &[(usize, usize)],
         parts: &[Part],
+        horizon: f64,
     ) -> Result<Vec<Bond>, Error> {
         let mut member = vec![0u64; positions.len()];
+        let mut reach = Vec::with_capacity(parts.len());
         for (k, part) in parts.iter().enumerate() {
             for &i in &part.nodes {
                 member[i] |= 1 << k;
             }
+            reach.push(part.horizon.unwrap_or(horizon));
         }
-        let common = |&(a, b): &(usize, usize)| member[a] & member[b];
-        let count: usize = pairs.iter().map(|p| common(p).count_ones() as usize).sum();
+        // The parts that hold both nodes and reach their distance.
+        let mut common = Vec::new();
+        common
+            .try_reserve_exact(pairs.len())
+            .map_err(|_| Error::InvalidInput)?;
+        for &(a, b) in pairs {
+            let distance = (positions[b] - positions[a]).norm();
+            let mut bits = member[a] & member[b];
+            let mut mask = 0u64;
+            while bits != 0 {
+                let k = bits.trailing_zeros() as usize;
+                if distance <= reach[k] {
+                    mask |= 1 << k;
+                }
+                bits &= bits - 1;
+            }
+            common.push(mask);
+        }
+        let count: usize = common.iter().map(|m| m.count_ones() as usize).sum();
         if count.saturating_sub(PAIR_LIMIT) > 0 {
             return Err(Error::InvalidInput);
         }
@@ -685,8 +725,8 @@ impl System {
             .try_reserve_exact(count)
             .map_err(|_| Error::InvalidInput)?;
         for k in 0..parts.len() {
-            for pair @ &(a, b) in pairs {
-                if common(pair) & (1 << k) == 0 {
+            for (&(a, b), mask) in pairs.iter().zip(&common) {
+                if mask & (1 << k) == 0 {
                     continue;
                 }
                 let rest = (positions[b] - positions[a]).norm();
@@ -862,10 +902,12 @@ mod tests {
             Part {
                 material: m,
                 nodes: vec![0, 1, 2],
+                horizon: None,
             },
             Part {
                 material: m,
                 nodes: vec![1, 2],
+                horizon: None,
             },
         ];
         let nodes = vec![node(0.), node(1.), node(2.)];

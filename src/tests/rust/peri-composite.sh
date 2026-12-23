@@ -16,6 +16,12 @@
 # Scene 2: scene 0 with the second fragment at -2 and -1 m/s like the first:
 # its nodes, joined by an intact bond, come into contact, which the compiled
 # ChMatterPeriBase::ComputeCollisionStateChanges does not exclude.
+# Scene 3: two rows of four interior nodes at spacing 0.25 m filled with
+# horizon factors 1.5 and 3.1 (horizons 0.375 and 0.775 m, collision factor
+# 0.25, masses 1 and 2 kg, volume 1/64 m3 each, Young's modulus 128 and
+# 512 Pa, stretch limit 0.5, damping 0 and 0.01 s), 1 m apart, stretched
+# at 0.4 x along x without gravity: each matter bonds within the horizon of
+# its own nodes (3 and 6 bonds) and no node is exposed.
 # Rows: scene, step, intact bonds of matter 0 and 1, node count, each xyz and
 # vxyz, loaded contact count, then each ordered pair i,j, signed gap, unit
 # normal i to j and impulse on j.
@@ -64,7 +70,7 @@ void run(int scene) {
     ChSystemNSC sys;
     sys.SetNumThreads(1);
     sys.SetGravitationalAcceleration(scene==1 ? ChVector3d(0,-9.81,0) : VNULL);
-    const bool fragments=scene!=1;
+    const bool fragments=scene==0 || scene==2;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     auto solver=chrono_types::make_shared<ChSolverPSOR>();
     solver->SetMaxIterations(100);
@@ -92,6 +98,14 @@ void run(int scene) {
             const double x=(2*k-1)*5./64;
             std::vector<ChVector3d> points{{x,.25,0.},{x,.25+5./32,0.}};
             cloud->Fill(m[k],points,.125,2.*(k+1),2./512.,1.5,.5,CSYSNORM);
+        }
+    } else if(scene==3) {
+        m[0]->SetYoungModulus(128.); m[0]->damping=0;   m[0]->max_stretch=.5;
+        m[1]->SetYoungModulus(512.); m[1]->damping=.01; m[1]->max_stretch=.5;
+        for(int k=0;k<2;k++){
+            std::vector<ChVector3d> points;
+            for(int j=0;j<4;j++) points.push_back({.25*j,1.*k,0.});
+            cloud->Fill(m[k],points,.25,1.+k,1./64.,k ? 3.1:1.5,.25,CSYSNORM);
         }
     } else {
         m[0]->SetYoungModulus(2e4); m[0]->damping=0;    m[0]->max_stretch=.01;
@@ -136,7 +150,7 @@ void run(int scene) {
         std::cout<<'\n';
     }
 }
-int main(){std::cout<<std::setprecision(17);for(int i=0;i<3;i++)run(i);}
+int main(){std::cout<<std::setprecision(17);for(int i=0;i<4;i++)run(i);}
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_PERIDYNAMICS \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" \

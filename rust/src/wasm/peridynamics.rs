@@ -192,8 +192,8 @@ const MAX_MEMBERS: usize = 1_000_000;
 
 /// Several ChMatterPeriBB matters in one network ([System::new_composite]).
 /// The buffer holds `nodes` rows of peri_new, one mass (kg) per node, then
-/// per part its Young's modulus (Pa), damping (s), stretch limit, node count
-/// and node indices. At most 100,000 nodes, [MAX_PARTS] parts and
+/// per part its Young's modulus (Pa), damping (s), stretch limit, horizon
+/// (m; 0 takes `horizon`), node count and node indices. At most 100,000 nodes, [MAX_PARTS] parts and
 /// [MAX_MEMBERS] indices in all parts together, checked before any
 /// allocation; Wasm limits the bonds to 1,000,000. Returns the bond count,
 /// or -1 for invalid input with the previous network kept.
@@ -209,33 +209,33 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
         // The part headers first: counts, then the total, before allocating.
         let (mut scan, mut members) = (rest, 0usize);
         for _ in 0..=MAX_PARTS {
-            let Some(&count) = scan.get(3) else { break };
+            let Some(&count) = scan.get(4) else { break };
             if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
-                || scan.len() < 4 + count as usize
+                || scan.len() < 5 + count as usize
             {
                 return None;
             }
             members += count as usize;
-            scan = &scan[4 + count as usize..];
+            scan = &scan[5 + count as usize..];
         }
         if !scan.is_empty() || members > MAX_MEMBERS {
             return None;
         }
         let mut parts = Vec::new();
         while !rest.is_empty() {
-            if parts.len() == MAX_PARTS || rest.len() < 4 {
+            if parts.len() == MAX_PARTS || rest.len() < 5 {
                 return None;
             }
-            let count = rest[3];
+            let count = rest[4];
             if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
-                || rest.len() < 4 + count as usize
+                || rest.len() < 5 + count as usize
             {
                 return None;
             }
-            let (head, tail) = rest.split_at(4 + count as usize);
+            let (head, tail) = rest.split_at(5 + count as usize);
             let mut indices = Vec::new();
             indices.try_reserve_exact(count as usize).ok()?;
-            for &i in &head[4..] {
+            for &i in &head[5..] {
                 if !(i >= 0. && i < n as f64 && i.fract() == 0.) {
                     return None;
                 }
@@ -250,6 +250,7 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
             parts.push(Part {
                 material,
                 nodes: indices,
+                horizon: (head[3] != 0.).then_some(head[3]),
             });
             rest = tail;
         }

@@ -56,10 +56,12 @@ fn fragments_at(second: [f64; 2]) -> System {
         Part {
             material: material(128., 0., 0.02),
             nodes: vec![0, 1],
+            horizon: None,
         },
         Part {
             material: material(512., 0.01, 0.5),
             nodes: vec![2, 3],
+            horizon: None,
         },
     ];
     let mut model =
@@ -89,10 +91,12 @@ fn layered() -> System {
         Part {
             material: material(2e4, 0., 0.01),
             nodes: Vec::new(),
+            horizon: None,
         },
         Part {
             material: material(5e4, 0.002, 0.05),
             nodes: Vec::new(),
+            horizon: None,
         },
     ];
     for (i, &(layer, next)) in layered.layers.iter().enumerate() {
@@ -126,14 +130,49 @@ fn intact(model: &System, material: usize) -> usize {
         .count()
 }
 
+/// Scene 3: two rows of four interior nodes, one per matter, with the
+/// horizons 0.375 and 0.775 m of ChPeridynamics::Fill with spacing 0.25 m
+/// and horizon factors 1.5 and 3.1, stretched at 0.4 x along x.
+fn horizons() -> System {
+    let mut nodes = Vec::new();
+    let mut masses = Vec::new();
+    for k in 0..2 {
+        for j in 0..4 {
+            let x = 0.25 * j as f64;
+            nodes.push(Node {
+                position: Vec3::new(x, k as f64, 0.),
+                velocity: Vec3::new(0.4 * x, 0., 0.),
+                volume: 1. / 256.,
+                fixed: false,
+                boundary: false,
+            });
+            masses.push((1. + k as f64) / 4.);
+        }
+    }
+    let parts = vec![
+        Part {
+            material: material(128., 0., 0.5),
+            nodes: vec![0, 1, 2, 3],
+            horizon: Some(1.5 * 0.25),
+        },
+        Part {
+            material: material(512., 0.01, 0.5),
+            nodes: vec![4, 5, 6, 7],
+            horizon: Some(3.1 * 0.25),
+        },
+    ];
+    System::new_composite(nodes, masses, parts, 0.375, Vec3::ZERO).unwrap()
+}
+
 #[test]
 fn two_matters_match_cpp_for_50_steps() {
     let mut rows = include_str!("peri-composite.csv").lines();
     let mut worst = 0f64;
-    for scene in 0..3 {
+    for scene in 0..4 {
         let mut model = match scene {
             0 => fragments(),
             1 => layered(),
+            3 => horizons(),
             _ => {
                 // Scene 2: the bonded nodes of the second fragment collide
                 // under the compiled contact.
@@ -201,6 +240,11 @@ fn two_matters_match_cpp_for_50_steps() {
             }
             1 => {
                 assert_eq!((intact(&model, 0), intact(&model, 1)), (18, 80));
+                assert!(events.is_empty());
+            }
+            3 => {
+                // Each matter bonds within the horizon of its own nodes.
+                assert_eq!((intact(&model, 0), intact(&model, 1)), (3, 6));
                 assert!(events.is_empty());
             }
             _ => {
@@ -277,6 +321,7 @@ fn one_part_is_the_single_law_system() {
     let part = Part {
         material: m,
         nodes: (0..cloud.nodes.len()).collect(),
+        horizon: None,
     };
     let mut composite =
         System::new_composite(cloud.nodes.clone(), masses, vec![part], cloud.horizon, g).unwrap();
@@ -407,10 +452,12 @@ fn a_bond_of_the_second_part_breaks() {
         Part {
             material: material(1., 0., 1.),
             nodes: vec![0, 1],
+            horizon: None,
         },
         Part {
             material: material(1., 0., 0.01),
             nodes: vec![1, 2],
+            horizon: None,
         },
     ];
     let nodes = vec![node(0., 0.), node(1., 0.), node(2., 1.)];
@@ -458,4 +505,17 @@ fn intact_bonds_exclude_contact_unless_compiled() {
     let before = bare.clone();
     assert_eq!(bare.set_contact_quirks(true), Err(Error::InvalidInput));
     assert_eq!(bare, before);
+}
+
+/// A part horizon that is not a finite positive length is rejected.
+#[test]
+fn part_horizons_must_be_finite_and_positive() {
+    let base = horizons();
+    for bad in [0., -0.5, f64::NAN, f64::INFINITY] {
+        let mut parts = base.parts().to_vec();
+        parts[1].horizon = Some(bad);
+        let masses = (0..8).map(|i| base.mass(i).unwrap()).collect();
+        let result = System::new_composite(base.nodes().to_vec(), masses, parts, 0.375, Vec3::ZERO);
+        assert_eq!(result.err(), Some(Error::InvalidInput), "{bad}");
+    }
 }
