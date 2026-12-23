@@ -229,10 +229,11 @@ pub extern "C" fn field_deformation_element(
 /// Largest model input, in f64 values (8 MiB).
 pub const MAX_MODEL_VALUES: usize = 1 << 20;
 /// Most nodes and elements of one model through WebAssembly; with the
-/// factor limit of `field::model` one call stays below 96 MiB.
+/// factor limit of `field::model` the estimate for one call is about 80 MB
+/// (not measured).
 pub const MAX_MODEL_NODES: usize = 2000;
-/// Largest model output, in f64 values (32 MiB).
-pub const MAX_MODEL_OUTPUT: usize = 1 << 22;
+/// Largest model output, in f64 values (8 MiB).
+pub const MAX_MODEL_OUTPUT: usize = 1 << 20;
 
 fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
     let count = |v: f64, limit: usize| {
@@ -339,9 +340,9 @@ pub extern "C" fn field_deformation_model(
     }) else {
         return 0;
     };
+    // Move the states: a copy would hold the output twice.
     DATA.with_borrow_mut(|data| {
-        data.clear();
-        data.extend(out);
+        *data = out;
         data.len()
     })
 }

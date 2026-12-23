@@ -6744,7 +6744,8 @@ LU, so repeated calls converge as a modified Newton method.
 `step_euler_implicit_linearized` is one step of
 ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
 solve leaves the state unchanged. At most 4,000 nodes, 2,000 elements and
-1.5 million stored factor entries keep one solve below 96 MiB. The
+1.5 million stored factor entries bound one solve; the estimate is 28 MB of
+triplets, 18 MB of matrix and 24 MB of factors (not measured). The
 [field-model](PARITY.md) replay compares a static and two 50-step
 transient runs of a compiled ChSystemNSC within 1e-11.
 

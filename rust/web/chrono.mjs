@@ -12970,6 +12970,7 @@ export async function createFieldStressMaterial(source) {
             const values = [nodes.length, ...nodes.flatMap((p, i) => [...p, flags[i], ...force[i]]),
                 elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...encode(material)];
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
+            check((statics + steps + 1) * (1 + 9 * nodes.length) <= 1 << 20, "too many states");
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
             const d = geometryResult(wasm, wasm.field_deformation_model(statics, steps, dt, compiledQuirks));
             const n = nodes.length, width = 1 + 9 * n;

@@ -315,7 +315,12 @@ impl DeformationModel {
         r: f64,
         m: f64,
     ) -> Result<CsrMatrix, Error> {
-        let mut triplets = Vec::new();
+        let capacity = self
+            .elements
+            .iter()
+            .map(|e| 9 * e.nodes.len() * e.nodes.len())
+            .sum();
+        let mut triplets = Vec::with_capacity(capacity);
         for e in &self.elements {
             let (x, v) = self.gather(e);
             let h = krm(&e.shape, &self.material, &x, &v, k, r, m, e.order)?;

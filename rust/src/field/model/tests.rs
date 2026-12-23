@@ -155,3 +155,42 @@ fn viscous_stiffness_without_damping_factor_is_finite() {
         assert!((*p - *q).norm() < 1e-15, "{p:?} {q:?}");
     }
 }
+
+#[test]
+fn static_solve_zeroes_free_velocities() {
+    let mut m = cube(true);
+    m.set_state(6, Vec3::new(1., 1., 1.), Vec3::new(0.3, 0., 0.))
+        .unwrap();
+    m.solve_static_linear().unwrap();
+    assert!(m.velocities().iter().all(|v| *v == Vec3::ZERO));
+}
+
+#[test]
+fn fixed_node_velocity_does_not_enter_the_momentum() {
+    // IntLoadResidual_Mv skips fixed nodes: the elastic step is the same
+    // whatever velocity a fixed node holds.
+    let mut a = cube(true);
+    let mut b = cube(true);
+    b.set_state(0, Vec3::ZERO, Vec3::new(5., -2., 1.)).unwrap();
+    for m in [&mut a, &mut b] {
+        m.set_load(6, Vec3::new(0., -50., 0.)).unwrap();
+        m.step_euler_implicit_linearized(1e-3).unwrap();
+    }
+    for (p, q) in a.positions().iter().zip(b.positions()).skip(1) {
+        assert_eq!(p, q);
+    }
+}
+
+#[test]
+fn quadrature_order_changes_the_stiffness() {
+    let solve = |order: Option<usize>| {
+        let mut m = cube(true);
+        m.set_quadrature_order(0, order).unwrap();
+        m.set_load(6, Vec3::new(0., -500., 0.)).unwrap();
+        m.solve_static_linear().unwrap();
+        m.positions()[6]
+    };
+    // Order 2 is the default of the hexahedron; order 1 under-integrates.
+    assert_eq!(solve(Some(2)), solve(None));
+    assert!((solve(Some(1)) - solve(None)).norm() > 1e-9);
+}
