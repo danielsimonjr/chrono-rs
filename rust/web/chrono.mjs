@@ -20397,7 +20397,9 @@ export async function createHeave(source, options = {}) {
 // phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
 // "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
 // [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
-// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
+// window, taper, taperStart, taperEnd, taperFinal, method: "rirf" | "state_space" (ChTdpfRadiationMethod; the
+// state space is fitted with maxOrder ≤ 32, r2Threshold, maxHankelSize, r2NumSamples of ChTdpfStateSpaceOptions) },
+// excitationMethod: "auto" | "irf" | "fd",
 // interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
 // compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
 // Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
@@ -20426,6 +20428,8 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
         radiation.taperFinal ?? 0, pick(options.excitationMethod, ["auto", "irf", "fd"], "auto"),
         pick(options.interpolation, ["cartesian", "polar"], "cartesian"), options.rampDuration ?? 0,
         options.excitationTruncationTime ?? 0, ...gravity, options.compiledQuirks ? 1 : 0,
+        pick(radiation.method, ["rirf", "state_space"], "rirf"), radiation.maxOrder ?? 10, radiation.r2Threshold ?? 0.95,
+        radiation.maxHankelSize ?? 200, radiation.r2NumSamples ?? 50,
     ];
     const parts = partitions.flatMap(p => [
         pick(p.spectrum, ["jonswap", "pierson_moskowitz"], "jonswap"), p.hs ?? 0, p.tp ?? 0, p.gamma ?? 3.3,
@@ -20462,6 +20466,8 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
         },
         reset() { query(3); },
         equilibrium: () => groups(query(4), 3),
+        // Fitted state-space kernels (radiation method "state_space"): { i, j, r2, modes }.
+        stateSpacePairs: () => groups(query(6).subarray(1), 4).map(([i, j, r2, modes]) => ({ i, j, r2, modes })),
         waveComponents: () => components === 0 ? [] : groups(query(5), 5)
             .map(([omega, k, direction, amplitude, phase]) => ({ omega, k, direction, amplitude, phase })),
         // Free bodies (FloatingSystem): per body { mass, inertia (3×3 rows), position, rotation,

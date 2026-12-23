@@ -546,10 +546,10 @@ test evidence can still have an implementation.
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 0 | 0 | 0 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 48 | 15 | 15 | 15 |
-| [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 28 | 2 | 4 | 2 |
+| [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 28 | 1 | 2 | 1 |
 | [ChFsiInterfaceTDPF.h](ChFsiInterfaceTDPF.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChFsiSystemTDPF.h](ChFsiSystemTDPF.h.tsv) | 7 | 0 | 1 | 0 |
-| [ChFsiTdpfTypes.h](ChFsiTdpfTypes.h.tsv) | 11 | 0 | 2 | 1 |
+| [ChFsiTdpfTypes.h](ChFsiTdpfTypes.h.tsv) | 11 | 0 | 0 | 0 |
 | [ChFsiFluidSystemTDPF_impl.h](ChFsiFluidSystemTDPF_impl.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChIrrCamera.h](ChIrrCamera.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChIrrNodeShape.h](ChIrrNodeShape.h.tsv) | 5 | 3 | 3 | 3 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8778 | 10447 | 9651 |
+| **All reviewed declarations** | 23742 | 8777 | 10443 | 9649 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

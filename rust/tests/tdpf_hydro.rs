@@ -326,8 +326,11 @@ fn invalid_models_are_refused() {
     assert!(refuse(&options, 0).contains("bodies"));
     assert!(refuse(&options, 2).contains("bodies"));
     let mut o = options.clone();
+    // The state space is ported (tdpf_state_space.rs); kernel smoothing with it is refused,
+    // as HydroModelBuilder::Build throws.
     o.radiation.method = chrono_rs::mbs_yaml::tdpf::RadiationMethod::StateSpace;
-    assert!(refuse(&o, 1).contains("state-space"));
+    o.radiation.smoothing_type = "sg".into();
+    assert!(refuse(&o, 1).contains("smoothing"));
     for n in [-1, chrono_rs::tdpf::waves::MAX_COMPONENTS as i32 + 1] {
         let mut o = options.clone();
         o.sea_state.n_omega = n;

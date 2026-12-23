@@ -240,7 +240,9 @@ pub extern "C" fn rm3_query(action: u32, dt: f64) -> usize {
 }
 
 use crate::math::{Frame, Quat, Vec3};
-use crate::mbs_yaml::tdpf::{ExcitationInterpolation, ExcitationMethod, Partition, SeaState};
+use crate::mbs_yaml::tdpf::{
+    ExcitationInterpolation, ExcitationMethod, Partition, RadiationMethod, SeaState,
+};
 use crate::tdpf::constraints::{FloatingLink, LockKind, MAX_LINKS};
 use crate::tdpf::floating::{FloatingBody, FloatingSystem};
 use crate::tdpf::hydro::{BodyState, HydroModel, HydroOptions, MAX_BODIES};
@@ -249,7 +251,7 @@ use crate::tdpf::waves::MAX_ETA_SAMPLES;
 /// Largest number of sea state partitions passed to `tdpf_hydro_init`.
 const MAX_PARTITIONS: usize = 64;
 /// Values before the partitions in `tdpf_hydro_init`.
-const HYDRO_HEAD: usize = 29;
+const HYDRO_HEAD: usize = 34;
 
 thread_local! {
     static HYDRO: RefCell<Option<HydroModel>> = const { RefCell::new(None) };
@@ -266,7 +268,8 @@ fn code(value: f64, names: &[&'static str]) -> Option<&'static str> {
 /// (0 none, 1 sg, 2 moving_average), window, taper (0 or 1), start, end and final
 /// amplitude; excitation method (0 auto, 1 IRF, 2 frequency domain), interpolation (0
 /// Cartesian, 1 polar), ramp, excitation truncation, gravity x, y, z, compiled quirks (0
-/// or 1); then P × (spectrum
+/// or 1), radiation method (0 RIRF convolution, 1 state space), state-space max order, R²
+/// threshold, largest Hankel size and R² samples; then P × (spectrum
 /// (0 jonswap, 1 pierson_moskowitz), Hs, Tp, gamma, spreading (0 none, 1 cos2s), mean
 /// direction (deg), s) and E × (time, elevation).
 fn hydro_options(data: &[f64]) -> Option<HydroOptions> {
@@ -314,6 +317,14 @@ fn hydro_options(data: &[f64]) -> Option<HydroOptions> {
     o.excitation_truncation_time = head[24];
     o.gravity = Vec3::new(head[25], head[26], head[27]);
     o.compiled_quirks = code(head[28], &["off", "on"])? == "on";
+    o.radiation.method = [
+        RadiationMethod::RirfConvolution,
+        RadiationMethod::StateSpace,
+    ][super::geometry::index(head[29]).filter(|&i| i < 2)?];
+    o.radiation.max_order = int(head[30])?;
+    o.radiation.r2_threshold = head[31];
+    o.radiation.max_hankel_size = int(head[32])?;
+    o.radiation.r2_num_samples = int(head[33])?;
     let rest = &data[HYDRO_HEAD..];
     for p in rest[..7 * partitions].as_chunks::<7>().0 {
         sea.partitions.push(Partition {
@@ -372,7 +383,8 @@ fn read_state(s: &[f64]) -> BodyState {
 /// the absolute frame), 6 per body out. 1: added mass blocks (36 per body). 2: wave
 /// elevation, velocity and acceleration at the input (x, y, z) and time `argument`. 3:
 /// reset. 4: equilibrium (center of gravity) per body. 5: wave components (omega, k,
-/// direction, amplitude, phase each). Returns the output length, or 0.
+/// direction, amplitude, phase each). 6: the number of fitted state-space pairs, then
+/// force DOF, velocity DOF, R² and mode count of each. Returns the output length, or 0.
 #[no_mangle]
 pub extern "C" fn tdpf_hydro_query(action: u32, argument: f64) -> usize {
     HYDRO.with_borrow_mut(|slot| {
@@ -435,6 +447,13 @@ pub extern "C" fn tdpf_hydro_query(action: u32, argument: f64) -> usize {
                     .components
                     .iter()
                     .for_each(|c| out.extend([c.omega, c.k, c.direction, c.amplitude, c.phase])),
+                6 => {
+                    let pairs = m.state_space().map(|s| s.pairs.as_slice()).unwrap_or(&[]);
+                    out.push(pairs.len() as f64);
+                    for p in pairs {
+                        out.extend([p.i as f64, p.j as f64, p.r2, p.modes.len() as f64]);
+                    }
+                }
                 _ => return 0,
             }
             *data = out;

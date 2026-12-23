@@ -17,6 +17,7 @@ pub mod constraints;
 pub mod floating;
 pub mod hydro;
 pub mod rm3;
+pub mod state_space;
 // Preserve exact decimal phases from the source BEMIO datasets.
 #[allow(clippy::approx_constant)]
 mod rm3_data;
