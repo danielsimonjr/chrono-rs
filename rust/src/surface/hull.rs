@@ -28,7 +28,7 @@ impl HullPoints {
     }
 
     /// Strict text counterpart of ChCollisionShapeConvexHull::Read.
-    /// A line containing "hull" separates nonempty clouds. Lines beginning
+    /// A line that starts with "hull" separates nonempty clouds. Lines beginning
     /// with # and inline # comments are ignored. Each point needs three numbers.
     pub fn read(text: &str) -> Option<Vec<Self>> {
         if text.len() > 4 * 1024 * 1024 {
@@ -42,7 +42,7 @@ impl HullPoints {
             if line.is_empty() {
                 continue;
             }
-            if line == "hull" {
+            if line.starts_with("hull") {
                 if !points.is_empty() {
                     if clouds.len() == 4096 {
                         return None;
