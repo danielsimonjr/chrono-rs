@@ -6842,14 +6842,16 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   approximate minimum degree order (`setLinearSolver("automatic" | "dense" | "sparse")`,
   `Mesh::set_linear_solver`). Both replay the three tables above within the same bounds (sparse: 9.4e-11 on the
   states, 3.6e-10 on the reactions). Measured on grids of ANCF 3423 shells with one edge fixed, natively: 20 × 20
-  nodes (2400 unknowns) 0.18 s per step dense and 0.09 s sparse, 26 × 26 (4056) 0.71 s and 0.18 s with 133 MB and
-  42 MB of peak memory, 50 × 40 (12000) 0.92 s and 133 MB, a strip of 1001 × 2 nodes 0.18 s and 48 MB, 100 × 100
-  (60000) 11.5 s and 771 MB. Before the order, the sparse LU took 28 s for one factorization of the 50 × 40 grid.
-- In WebAssembly the matrix of a step holds at most 786432 entries and its factors 2 Mi entries (32 Mi and 64 Mi
-  natively); a larger step fails before it allocates, with the mesh unchanged. The largest grid of 3423 shells
-  (32 × 32 elements, 6534 unknowns) steps in 0.4 s with 69 MiB of memory, a grid of 12 × 12 ANCF 3833 shells (4329
-  unknowns) in 0.55 s with 54 MiB; a grid of 16 × 16 3833 shells exceeds the matrix budget. The dense solver
-  accepts at most 1536 unknowns in WebAssembly and 4096 natively.
+  nodes (2400 unknowns) 0.18 s per step dense and 0.08 s sparse, 26 × 26 (4056) 0.73 s and 0.16 s with 133 MB and
+  40 MB of peak memory, 50 × 40 (12000) 0.86 s and 129 MB, a strip of 1001 × 2 nodes 0.17 s and 47 MB, 100 × 100
+  (60000) 11.2 s and 715 MB. Before the order, the sparse LU took 28 s for one factorization of the 50 × 40 grid.
+  The order also counts the fill of its Cholesky pattern, which the factors reserve at once.
+- In WebAssembly the matrix of a step holds at most 786432 entries and its factors 3 Mi entries (32 Mi and 64 Mi
+  natively); a larger step fails, before it allocates the matrix, with the mesh unchanged. The largest grid of 3423
+  shells (32 × 32 elements, 6534 unknowns) steps in 0.41 s with 50 MiB of memory, the strip of 1001 × 2 nodes in
+  0.24 s with 39 MiB, and a grid of 15 × 14 ANCF 3833 shells (779382 matrix and 2262096 factor entries), the largest
+  of its kind, in 0.95 s with 55 MiB; 15 × 15 exceeds the matrix budget. The dense solver accepts at most 1536
+  unknowns in WebAssembly and 4096 natively.
 
 ### ANCF shell
 

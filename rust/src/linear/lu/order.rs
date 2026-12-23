@@ -27,6 +27,16 @@ pub fn minimum_degree_order(
     n: usize,
     entries: impl IntoIterator<Item = (usize, usize)>,
 ) -> Result<Vec<usize>, LinearError> {
+    order_and_fill(n, entries).map(|(position, _)| position)
+}
+
+/// [`minimum_degree_order`] and the number of strictly lower entries of the Cholesky factor of the pattern in that
+/// order (exact without dense rows, which add only their own triangle): the fill of each triangle of an LU whose
+/// pivots stay on the diagonal.
+pub(super) fn order_and_fill(
+    n: usize,
+    entries: impl IntoIterator<Item = (usize, usize)>,
+) -> Result<(Vec<usize>, usize), LinearError> {
     let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (i, j) in entries {
         if i >= n || j >= n {
@@ -41,16 +51,18 @@ pub fn minimum_degree_order(
         list.sort_unstable();
         list.dedup();
     }
-    let sequence = eliminate(n, neighbours);
+    let (sequence, fill) = eliminate(n, neighbours);
     let mut position = vec![0; n];
     for (k, &i) in sequence.iter().enumerate() {
         position[i] = k;
     }
-    Ok(position)
+    Ok((position, fill))
 }
 
-/// The elimination sequence of the graph `neighbours` (sorted, without self loops, symmetric).
-fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> Vec<usize> {
+/// The elimination sequence of the graph `neighbours` (sorted, without self loops, symmetric) and the strictly lower
+/// fill of its Cholesky factor: each new element is the exact pattern of the columns of its supervariable.
+fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> (Vec<usize>, usize) {
+    let mut fill = 0usize;
     let dense = 16usize.max((10. * (n as f64).sqrt()) as usize);
     let mut sequence = Vec::with_capacity(n);
     let mut kind = vec![Kind::Variable; n];
@@ -153,6 +165,7 @@ fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> Vec<usize> {
         sequence.push(p);
         sequence.append(&mut members[p]);
         let element_weight: usize = element.iter().map(|&j| weight[j]).sum();
+        fill = fill.saturating_add(weight[p] * element_weight + weight[p] * (weight[p] - 1) / 2);
         // Prune the lists of the variables of the new element and count |Le \ Lp| for their other elements.
         let mut touched = Vec::new();
         for &i in &element {
@@ -253,8 +266,9 @@ fn eliminate(n: usize, mut neighbours: Vec<Vec<usize>>) -> Vec<usize> {
         }
         element_variables[p] = element;
     }
+    fill = fill.saturating_add(last.len() * last.len().saturating_sub(1) / 2);
     sequence.extend(last);
-    sequence
+    (sequence, fill)
 }
 
 /// Whether `a ∪ {i}` equals `b ∪ {j}` for sorted lists without self loops.
@@ -351,6 +365,9 @@ mod tests {
         }
         let natural: Vec<usize> = (0..n).collect();
         let reduced = fill(n, &entries, &position);
+        // The count of the order is the symbolic fill (the diagonal aside).
+        let (_, counted) = order_and_fill(n, entries.iter().copied()).unwrap();
+        assert_eq!(counted + n, reduced);
         let banded = fill(n, &entries, &natural);
         assert!(reduced * 5 < banded * 3, "{reduced} {banded}");
         // The order depends on the pattern only, not on the order of the entries.

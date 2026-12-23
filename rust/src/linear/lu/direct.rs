@@ -214,8 +214,13 @@ impl DirectSolver {
             diagonal: None,
         };
         let columns = left::Compressed::columns_of(&a, None)?;
-        self.factors =
-            left::factor_left(&columns, self.max_entries, pivoting, Some(&mut null_pivots))?;
+        self.factors = left::factor_left(
+            &columns,
+            self.max_entries,
+            0,
+            pivoting,
+            Some(&mut null_pivots),
+        )?;
         for column in &mut null_pivots {
             *column = self.original_id(*column);
         }

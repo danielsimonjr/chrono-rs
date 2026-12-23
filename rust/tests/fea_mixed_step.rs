@@ -487,3 +487,125 @@ fn pressure_rows_behind_one_fixed_node_match_the_compiled_chload() {
     // Without a fixed node they are the same.
     assert_eq!(rows_of(9, true), rows_of(9, false));
 }
+
+/// A grid of `nx × ny` ANCF 3423 shells nodes (0.05 m, 0.01 m thick, 1e7 Pa) under gravity. With `body`, the nodes of
+/// the edge x = 0 hang on a free rigid body of 2 kg by a frame link and a slope link each (zero diagonals in the rows
+/// of the links); without it they are fixed.
+fn shell_grid(nx: usize, ny: usize, body: bool) -> Mesh {
+    let layer = shell_ancf::Layer {
+        thickness: 0.01,
+        angle: 0.,
+        material: shell_ancf::Material::isotropic(500., 1e7, 0.3).unwrap(),
+    };
+    let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    let h = 0.05;
+    for i in 0..nx {
+        for j in 0..ny {
+            let x = [i as f64 * h, j as f64 * h, 0., 0., 0., 1.];
+            mesh.add_node(&x, &[0.; 6], i == 0 && !body).unwrap();
+        }
+    }
+    for i in 0..nx - 1 {
+        for j in 0..ny - 1 {
+            let ids = [
+                i * ny + j,
+                (i + 1) * ny + j,
+                (i + 1) * ny + j + 1,
+                i * ny + j + 1,
+            ];
+            let reference: [f64; 24] = mesh.gather(&ids).unwrap().try_into().unwrap();
+            let shell = shell_ancf::Element::new(&reference, h, h, &[layer], 0.).unwrap();
+            mesh.add_element(&ids, Element::ShellAncf(Box::new(shell)))
+                .unwrap();
+        }
+    }
+    if body {
+        let b = mesh
+            .add_rotation_node(
+                [0., 0.5 * h * (ny - 1) as f64, 0.],
+                [1., 0., 0., 0.],
+                [0.; 3],
+                [0.; 3],
+                false,
+            )
+            .unwrap();
+        mesh.set_node_mass(b, 2., [[0.01, 0., 0.], [0., 0.02, 0.], [0., 0., 0.03]])
+            .unwrap();
+        for j in 0..ny {
+            let frame = mesh.node_frame_link(j, b, None).unwrap();
+            mesh.add_link(frame).unwrap();
+            let slope = mesh.node_slope_frame_link(j, b, None).unwrap();
+            mesh.add_link(slope).unwrap();
+        }
+    }
+    mesh
+}
+
+/// The sparse LU and the dense elimination solve the same steps of a mesh above `SPARSE_FROM` unknowns that hangs on
+/// a free body by frame and slope links, whose rows have zero diagonals and pivot off the diagonal. Tolerance,
+/// declared before the comparison: 1e-12 on positions and 1e-9 on velocities (m, m/s), about 1e-11 of the largest
+/// velocity of the three steps, the rounding of two eliminations in different orders.
+#[test]
+fn sparse_and_dense_steps_agree_above_the_switch() {
+    use chrono_rs::ancf_core::{LinearSolver, SPARSE_FROM};
+    let run = |solver| {
+        let mut mesh = shell_grid(15, 12, true);
+        mesh.set_linear_solver(solver);
+        for _ in 0..3 {
+            mesh.step_chrono_implicit(1e-3).unwrap();
+        }
+        mesh
+    };
+    let (sparse, dense) = (run(LinearSolver::Sparse), run(LinearSolver::Dense));
+    let unknowns: usize = (0..sparse.node_count())
+        .map(|i| sparse.node(i).unwrap().1.len())
+        .sum::<usize>()
+        + 5 * 12;
+    assert!(unknowns >= SPARSE_FROM, "{unknowns}");
+    let (mut position, mut velocity) = (0f64, 0f64);
+    for i in 0..sparse.node_count() {
+        let ((xs, vs), (xd, vd)) = (sparse.node(i).unwrap(), dense.node(i).unwrap());
+        position = xs
+            .iter()
+            .zip(xd)
+            .fold(position, |m, (a, b)| m.max((a - b).abs()));
+        velocity = vs
+            .iter()
+            .zip(vd)
+            .fold(velocity, |m, (a, b)| m.max((a - b).abs()));
+    }
+    println!("{unknowns} unknowns: largest difference {position:e} m, {velocity:e} m/s");
+    assert!(
+        position < 1e-12 && velocity < 1e-9,
+        "{position:e} {velocity:e}"
+    );
+    for link in 0..24 {
+        let (a, b) = (
+            sparse.reactions(link).unwrap(),
+            dense.reactions(link).unwrap(),
+        );
+        for (x, y) in a.iter().zip(b) {
+            assert!((x - y).abs() < 1e-8 * (1. + y.abs()), "{x} {y}");
+        }
+    }
+}
+
+/// A strip of 1001 × 2 nodes (12012 unknowns), which the sparse LU of natural order could not factor within its
+/// budget, and a grid of 50 × 40 nodes (12000 unknowns, 28 s for one factorization in natural order) step by the
+/// ordered sparse LU. In one step from rest the far end moves by the free fall `-g dt` up to the bending of the
+/// strip, and the two rows of the strip stay mirror images.
+#[test]
+fn a_long_strip_and_a_wide_grid_step_by_the_sparse_lu() {
+    let mut strip = shell_grid(1001, 2, false);
+    strip.step_chrono_implicit(1e-3).unwrap();
+    let ((x0, v0), (x1, v1)) = (strip.node(2000).unwrap(), strip.node(2001).unwrap());
+    assert!((v0[2] + 9.81e-3).abs() < 1e-9, "{}", v0[2]);
+    for k in [0, 2] {
+        assert!((v0[k] - v1[k]).abs() < 1e-12 && (x0[k] - x1[k]).abs() < 1e-15);
+    }
+    assert!((v0[1] + v1[1]).abs() < 1e-12);
+    let mut grid = shell_grid(50, 40, false);
+    grid.step_chrono_implicit(1e-3).unwrap();
+    let (_, v) = grid.node(50 * 40 - 1).unwrap();
+    assert!((v[2] + 9.81e-3).abs() < 1e-9, "{}", v[2]);
+}

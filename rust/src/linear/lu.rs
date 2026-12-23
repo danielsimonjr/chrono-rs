@@ -74,7 +74,7 @@ impl CsrMatrix {
             return Err(LinearError::StorageLimit);
         }
         let columns = left::Compressed::columns_of(self, None)?;
-        left::factor_left(&columns, max_entries, pivoting, None)?
+        left::factor_left(&columns, max_entries, 0, pivoting, None)?
             .ok_or(LinearError::NumericalBreakdown)
     }
 
@@ -132,7 +132,7 @@ impl CsrMatrix {
                 .iter()
                 .map(move |&j| (i, j))
         });
-        let position = minimum_degree_order(n, entries)?;
+        let (position, fill) = order::order_and_fill(n, entries)?;
         let mut order = vec![0; n];
         for (i, &k) in position.iter().enumerate() {
             order[k] = i;
@@ -142,7 +142,7 @@ impl CsrMatrix {
             tolerance: 0.,
             diagonal: Some(ORDERED_PIVOT_THRESHOLD),
         };
-        let mut lu = left::factor_left(&permuted, max_entries, pivoting, None)?
+        let mut lu = left::factor_left(&permuted, max_entries, fill, pivoting, None)?
             .ok_or(LinearError::NumericalBreakdown)?;
         lu.order = order;
         Ok(lu)

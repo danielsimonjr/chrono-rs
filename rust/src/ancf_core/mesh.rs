@@ -36,9 +36,9 @@ pub const MAX_UNKNOWNS: usize = 16_384;
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_FACTOR_ENTRIES: usize = 1 << 26;
 /// Largest number of stored entries of the sparse LU factors of one step (12 bytes each in WebAssembly, with the
-/// index: 24 MiB). A step whose factors need more fails with [`Error::SolveFailed`] and leaves the mesh unchanged.
+/// index: 36 MiB). A step whose factors need more fails with [`Error::SolveFailed`] and leaves the mesh unchanged.
 #[cfg(target_arch = "wasm32")]
-pub const MAX_FACTOR_ENTRIES: usize = 2 << 20;
+pub const MAX_FACTOR_ENTRIES: usize = 3 << 20;
 
 /// Largest number of entries of the sparse matrix of one step, explicit zeros of its pattern included (the matrix
 /// and its columns take 32 bytes each natively). A larger step fails with [`Error::SolveFailed`] before it
@@ -75,7 +75,8 @@ pub const MAX_DENSE: usize = 4096;
 pub const MAX_DENSE: usize = 1536;
 
 /// The matrix of one step: dense row-major with `stride` columns, or compressed rows on the pattern of the mesh.
-/// Both add the contributions of each entry in the same order, from zero.
+/// Both add the contributions of each entry in the same order, from zero. A sparse system that was given an entry
+/// outside its pattern (`missed`) refuses to solve.
 enum System {
     Dense {
         h: Vec<f64>,
@@ -85,6 +86,7 @@ enum System {
         offsets: Vec<usize>,
         columns: Vec<usize>,
         values: Vec<f64>,
+        missed: bool,
     },
 }
 
@@ -104,12 +106,12 @@ impl System {
                 offsets,
                 columns,
                 values,
+                missed,
             } => {
                 let start = offsets[i];
-                let found = columns[start..offsets[i + 1]].binary_search(&j);
-                debug_assert!(found.is_ok(), "entry ({i}, {j}) outside the pattern");
-                if let Ok(k) = found {
-                    values[start + k] += value;
+                match columns[start..offsets[i + 1]].binary_search(&j) {
+                    Ok(k) => values[start + k] += value,
+                    Err(_) => *missed = true,
                 }
             }
         }
@@ -125,6 +127,7 @@ impl System {
                 offsets,
                 columns,
                 values,
+                ..
             } => (0..x.len())
                 .map(|i| {
                     (offsets[i]..offsets[i + 1])
@@ -139,10 +142,12 @@ impl System {
     fn solve(self, rhs: Vec<f64>) -> Result<Vec<f64>, Error> {
         match self {
             Self::Dense { h, stride } => solve_dense(h, rhs, stride),
+            Self::Sparse { missed: true, .. } => Err(Error::NumericalFailure),
             Self::Sparse {
                 offsets,
                 columns,
                 values,
+                ..
             } => CsrMatrix::from_sorted_parts(offsets, columns, values)
                 .and_then(|a| a.factor_lu_ordered(MAX_FACTOR_ENTRIES))
                 .and_then(|lu| lu.solve(&rhs))
@@ -1106,6 +1111,7 @@ impl<E: Element> Mesh<E> {
             offsets: row_offsets,
             values: vec![0.; columns.len()],
             columns,
+            missed: false,
         })
     }
 
@@ -1320,6 +1326,25 @@ impl<E: Element> Mesh<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_outside_the_sparse_pattern_refuses_the_solve() {
+        let system = || System::Sparse {
+            offsets: vec![0, 1, 2],
+            columns: vec![0, 1],
+            values: vec![0.; 2],
+            missed: false,
+        };
+        let mut inside = system();
+        inside.add(0, 0, 2.);
+        inside.add(1, 1, 4.);
+        assert_eq!(inside.solve(vec![2., 2.]).unwrap(), [1., 0.5]);
+        let mut outside = system();
+        outside.add(0, 0, 2.);
+        outside.add(1, 1, 4.);
+        outside.add(0, 1, 1.);
+        assert_eq!(outside.solve(vec![2., 2.]), Err(Error::NumericalFailure));
+    }
 
     /// An element whose force evaluation counts its calls, as a plastic element stores its state, and whose matrix
     /// is singular when `singular` is set, so that a step fails after the forces were evaluated.

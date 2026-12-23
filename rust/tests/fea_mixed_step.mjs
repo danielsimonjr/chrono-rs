@@ -183,19 +183,21 @@ async function grid3833(nx, ny) {
     return { mesh, corner: id.get(`${2 * nx},${2 * ny}`) };
 }
 
-// The sparse matrix of a step holds at most 786432 entries in WebAssembly and its factors 2 Mi entries: a grid of
-// 12 x 12 ANCF 3833 shells (4329 unknowns) steps below 96 MiB with the same result as the dense solver; a grid of
-// 16 x 16 (7497 unknowns) exceeds the matrix budget, and its step fails before the allocation with the mesh unchanged.
+// The sparse matrix of a step holds at most 786432 entries in WebAssembly and its factors 3 Mi entries: a grid of
+// 15 x 14 ANCF 3833 shells (5940 free unknowns, 779382 entries of the pattern, 2262096 in the factors) steps below
+// 96 MiB, and a grid of
+// 5 x 5 with the same result as the dense solver; a grid of 15 x 15 (6345 unknowns, 834381 entries) exceeds the
+// matrix budget, and its step fails before the allocation with the mesh unchanged.
 {
-    const { mesh, corner } = await grid3833(12, 12);
+    const { mesh, corner } = await grid3833(15, 14);
     const start = performance.now();
     mesh.step(1e-3);
     const elapsed = performance.now() - start;
     const sparse = mesh.node(corner, "xyzDD");
-    console.log(`12 x 12 ANCF 3833 shells, sparse step: ${elapsed.toFixed(0)} ms, memory ${mesh.memoryBytes()} bytes`);
+    console.log(`15 x 14 ANCF 3833 shells, sparse step: ${elapsed.toFixed(0)} ms, memory ${mesh.memoryBytes()} bytes`);
     assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
     assert.ok(sparse.x[2] < 0);
-    const dense = (await grid3833(12, 12)).mesh;
+    const dense = (await grid3833(15, 14)).mesh;
     dense.setLinearSolver("dense");
     assert.throws(() => dense.step(1e-3));
     const small = await grid3833(5, 5);
@@ -207,10 +209,29 @@ async function grid3833(nx, ny) {
     [...a.x, ...a.v].forEach((value, k) => assert.ok(Math.abs(value - [...b.x, ...b.v][k]) < 1e-12, `${value}`));
 }
 {
-    const { mesh, corner } = await grid3833(16, 16);
+    const { mesh, corner } = await grid3833(15, 15);
     const before = mesh.node(corner, "xyzDD");
     assert.throws(() => mesh.step(1e-3));
     assert.deepEqual(mesh.node(corner, "xyzDD"), before);
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+}
+
+// A strip of 1001 x 2 ANCF 3423 shell nodes (12012 unknowns, 1000 elements), which the sparse LU of natural order
+// could not factor within its budget, steps below 96 MiB: in one step from rest the far end falls by -g dt and the
+// two rows stay mirror images.
+{
+    const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    for (let i = 0; i < 1001; i++) {
+        for (let j = 0; j < 2; j++) mesh.addNode("xyzD", { x: [0.05 * i, 0.05 * j, 0, 0, 0, 1], v: new Array(6).fill(0) }, i === 0);
+    }
+    const layers = [{ thickness: 0.01, angle: 0, density: 500, young: 1e7, poisson: 0.3 }];
+    for (let i = 0; i < 1000; i++) mesh.addShellAncf([2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1], { lengthX: 0.05, lengthY: 0.05, layers });
+    const start = performance.now();
+    mesh.step(1e-3);
+    console.log(`1001 x 2 strip, sparse step: ${(performance.now() - start).toFixed(0)} ms, memory ${mesh.memoryBytes()} bytes`);
+    const [a, b] = [mesh.node(2000, "xyzD"), mesh.node(2001, "xyzD")];
+    assert.ok(Math.abs(a.v[2] + 9.81e-3) < 1e-9, `${a.v[2]}`);
+    assert.ok(Math.abs(a.v[2] - b.v[2]) < 1e-12 && Math.abs(a.v[1] + b.v[1]) < 1e-12);
     assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
 }
 

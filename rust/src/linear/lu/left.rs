@@ -61,9 +61,12 @@ impl Compressed {
 /// Factor `P A = L U` column after column, from the columns of A. `nulls` collects the columns without a usable
 /// pivot and lets the elimination go on to find later ones; the factors are then `None`. Without `nulls` such a
 /// column, or a row without entries, fails.
+/// `fill` is the expected number of strictly lower (and strictly upper) entries: the factors reserve it once, up to
+/// `max_entries` together, so that they do not grow by doubling.
 pub(super) fn factor_left(
     a: &Compressed,
     max_entries: usize,
+    fill: usize,
     pivoting: Pivoting,
     mut nulls: Option<&mut Vec<usize>>,
 ) -> Result<Option<SparseLu>, LinearError> {
@@ -83,12 +86,16 @@ pub(super) fn factor_left(
     let (column_offsets, column_rows, column_values) = (&a.offsets, &a.rows, &a.values);
 
     // L by columns with original row numbers, U by columns with original row numbers of pivotal rows.
-    let mut lower_offsets = vec![0usize];
-    let mut lower_rows: Vec<usize> = Vec::new();
-    let mut lower_values: Vec<f64> = Vec::new();
-    let mut upper_offsets = vec![0usize];
-    let mut upper_rows: Vec<usize> = Vec::new();
-    let mut upper_values: Vec<f64> = Vec::new();
+    let lower_capacity = fill.min(max_entries / 2);
+    let upper_capacity = fill.saturating_add(n).min(max_entries - lower_capacity);
+    let mut lower_offsets = Vec::with_capacity(n + 1);
+    lower_offsets.push(0usize);
+    let mut lower_rows: Vec<usize> = Vec::with_capacity(lower_capacity);
+    let mut lower_values: Vec<f64> = Vec::with_capacity(lower_capacity);
+    let mut upper_offsets = Vec::with_capacity(n + 1);
+    upper_offsets.push(0usize);
+    let mut upper_rows: Vec<usize> = Vec::with_capacity(upper_capacity);
+    let mut upper_values: Vec<f64> = Vec::with_capacity(upper_capacity);
     let mut step_of_row = vec![usize::MAX; n];
     let mut x = vec![0.; n];
     let mut visited = vec![usize::MAX; n];
@@ -393,6 +400,7 @@ mod tests {
             let lu = factor_left(
                 &Compressed::columns_of(&a, None).unwrap(),
                 usize::MAX,
+                0,
                 PARTIAL,
                 None,
             )
@@ -452,7 +460,11 @@ mod tests {
         let (l, u) = dense(&lu);
         for (i, &row) in lu.permutation.iter().enumerate() {
             for j in 0..3 {
-                let product: f64 = l[i].iter().zip(&u).map(|(lower, upper)| lower * upper[j]).sum();
+                let product: f64 = l[i]
+                    .iter()
+                    .zip(&u)
+                    .map(|(lower, upper)| lower * upper[j])
+                    .sum();
                 assert_eq!(product, a.entry(row, j));
             }
         }
@@ -565,6 +577,31 @@ mod tests {
     }
 
     #[test]
+    fn the_diagonal_pivot_holds_down_to_the_threshold() {
+        // Column 0 offers the diagonal d and the off-diagonal 1: the diagonal stays the pivot from 1e-3 on.
+        for (d, kept) in [
+            (1.001e-3, true),
+            (1e-3, true),
+            (0.999e-3, false),
+            (2., true),
+        ] {
+            let a = CsrMatrix::from_triplets(2, [(0, 0, d), (0, 1, 1.), (1, 0, 1.), (1, 1, 1.)])
+                .unwrap();
+            let lu = a.factor_lu_ordered(16).unwrap();
+            assert_eq!(lu.order, [0, 1]);
+            assert_eq!(lu.permutation == [0, 1], kept, "{d}");
+            let x = lu.solve(&[d + 2., 3.]).unwrap();
+            assert!(
+                (x[0] - 1.).abs() < 1e-12 && (x[1] - 2.).abs() < 1e-12,
+                "{x:?}"
+            );
+            // Partial pivoting of the natural order always takes the larger entry.
+            let natural = a.factor_lu().unwrap();
+            assert_eq!(natural.permutation == [0, 1], d > 1.);
+        }
+    }
+
+    #[test]
     fn zero_diagonals_pivot_off_the_diagonal_and_singular_columns_fail() {
         // A saddle point: [[2, 1], [1, 0]] needs the off-diagonal pivot of the second column.
         let a =
@@ -582,6 +619,7 @@ mod tests {
         assert!(factor_left(
             &Compressed::columns_of(&singular, None).unwrap(),
             16,
+            0,
             PARTIAL,
             Some(&mut nulls)
         )
