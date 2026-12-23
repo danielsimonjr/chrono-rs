@@ -207,7 +207,7 @@ fn shaft_rows() -> Vec<Vec<f64>> {
         .lines()
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 5);
     for (i, row) in rows.iter().enumerate() {
         assert_eq!(row[0] as usize, i);
     }
@@ -303,37 +303,29 @@ fn model_shaft_powertrains_match_cpp() {
         &rows[1][1..],
         "Duro",
     );
-    // FMTV_AutomaticTransmissionShafts.cpp fills its torque converter
-    // capacity factor map with the engine torque map of FMTV_EngineShafts
-    // (speeds from -100 to 2700 RPM in rad/s, down to -400): a capacity factor
-    // map takes speed ratios from 0 to 1 and positive factors, and the port
-    // reader refuses the description as the class gives it.
+    // FMTV_AutomaticTransmissionShafts.cpp fills its torque converter capacity factor map, documented as a function
+    // of the speed ratio, with the engine torque map of FMTV_EngineShafts (speeds from -100 to 2700 RPM in rad/s,
+    // factors 200 to -400). The description holds the map of the FMTV data file (row 4 of the CSV), the compiled
+    // description the map of the class (row 3); both run.
     let fmtv_engine = json("FMTV_EngineShafts");
     let fmtv_box = json("FMTV_AutomaticTransmissionShafts");
-    assert!(ShaftPowertrainSpec::from_json(&fmtv_engine, &fmtv_box).is_none());
     let key = "Capacity Factor Map";
-    assert!(array(&fmtv_box, key).starts_with("[[-10.47197551196597"));
-    // The engine against the Duro gearbox, and the gearbox with the Duro
-    // converter map, compare every other number of the FMTV classes.
+    assert!(array(&fmtv_box, key).starts_with("[[0.0,6.962]"));
     worst = worst.max(compare_shafts(
         &fmtv_engine,
-        &duro_box,
+        &fmtv_box,
         &rows[2][1..],
-        &rows[1][1..],
-        "FMTV engine",
+        &rows[4][1..],
+        "FMTV",
     ));
-    let mut t = rows[3][1..].to_vec();
-    let mut d = rows[1][1..].to_vec();
-    let capacity_at = |r: &[f64]| 6 + r[5] as usize + 3;
-    let (ft, dt) = (capacity_at(&t), capacity_at(&d));
-    let duro_map = d.drain(dt..dt + 1 + 2 * d[dt] as usize).collect::<Vec<_>>();
-    t.splice(ft..ft + 1 + 2 * t[ft] as usize, duro_map);
+    let compiled = vehicle_models::compiled_json("FMTV_AutomaticTransmissionShafts", true).unwrap();
+    assert!(array(&compiled, key).starts_with("[[-10.47197551196597"));
     worst = worst.max(compare_shafts(
-        &duro_engine,
-        &replace_array(&fmtv_box, key, array(&duro_box, key)),
-        &rows[0][1..],
-        &t,
-        "FMTV gearbox",
+        &fmtv_engine,
+        &compiled,
+        &rows[2][1..],
+        &rows[3][1..],
+        "FMTV compiled",
     ));
     eprintln!("shaft parameters, largest relative error {worst:e}");
 }

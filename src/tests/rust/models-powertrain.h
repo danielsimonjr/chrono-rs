@@ -109,7 +109,9 @@ inline Doc shafts_engine(const std::string& vehicle, const std::string& name, Ch
 // Block, input shaft, motorshaft and driveshaft inertias [kg.m2], the reverse ratio, the forward ratio count and
 // ratios, the upshift and downshift speeds [RPM], the shift latency [s], and the torque converter capacity factor
 // and torque ratio maps as counts and points.
-inline Values transmission_values(ChAutomaticTransmissionShafts& t) {
+// `capacity`, when given, replaces the capacity factor map of the class.
+inline Values transmission_values(ChAutomaticTransmissionShafts& t,
+                                  const std::vector<std::pair<double, double>>* capacity = nullptr) {
     std::vector<double> fwd;
     double rev = 0;
     t.SetGearRatios(fwd, rev);
@@ -117,12 +119,14 @@ inline Values transmission_values(ChAutomaticTransmissionShafts& t) {
              rev, double(fwd.size())};
     v.insert(v.end(), fwd.begin(), fwd.end());
     v.insert(v.end(), {t.GetUpshiftRPM(), t.GetDownshiftRPM(), t.m_gear_shift_latency});
-    put_table(v, table([&](auto& m) { t.SetTorqueConverterCapacityFactorMap(m); }));
+    put_table(v, capacity ? *capacity : table([&](auto& m) { t.SetTorqueConverterCapacityFactorMap(m); }));
     put_table(v, table([&](auto& m) { t.SetTorqeConverterTorqueRatioMap(m); }));
     return v;
 }
 
-inline Doc shafts_transmission(const std::string& vehicle, const std::string& name, ChAutomaticTransmissionShafts& t) {
+// `capacity`, when given, replaces the capacity factor map of the class, whose map then goes into a compiled row.
+inline Doc shafts_transmission(const std::string& vehicle, const std::string& name, ChAutomaticTransmissionShafts& t,
+                               const std::vector<std::pair<double, double>>* capacity = nullptr) {
     std::vector<double> fwd;
     double rev = 0;
     t.SetGearRatios(fwd, rev);
@@ -132,7 +136,14 @@ inline Doc shafts_transmission(const std::string& vehicle, const std::string& na
     d.n("Input Shaft Inertia", t.GetIngearShaftInertia());
     d.n("Motorshaft Inertia", t.GetMotorshaftInertia());
     d.n("Driveshaft Inertia", t.GetDriveshaftInertia());
-    d.t("Torque Converter|Capacity Factor Map", table([&](auto& m) { t.SetTorqueConverterCapacityFactorMap(m); }));
+    const auto own = table([&](auto& m) { t.SetTorqueConverterCapacityFactorMap(m); });
+    d.t("Torque Converter|Capacity Factor Map", capacity ? *capacity : own);
+    if (capacity) {
+        std::vector<double> flat;
+        for (auto& p : own)
+            flat.insert(flat.end(), {p.first, p.second});
+        d.compiled("Torque Converter|Capacity Factor Map", 't', flat);
+    }
     d.t("Torque Converter|Torque Ratio Map", table([&](auto& m) { t.SetTorqeConverterTorqueRatioMap(m); }));
     d.n("Gear Box|Reverse Gear Ratio", rev);
     d.v("Gear Box|Forward Gear Ratios", fwd);
