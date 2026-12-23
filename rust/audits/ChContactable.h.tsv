@@ -17,7 +17,7 @@ GetContactPoint(const ChVector3d& loc_point, const ChState& state_x) = 0	86	miss
 GetContactPointSpeed(const ChVector3d& loc_point,	91	missing	missing	missing — Used only by stiff SMC Jacobians.
 GetContactPointSpeed(const ChVector3d& abs_point) = 0	96	rust/src/joints/contact.rs point_velocity + rust/src/physics.rs System::apply_contacts (v + w x r)	missing	rust/src/joints/contact.rs (unit tests) — rotating_contact_drives_restitution_and_respects_principal_inertia. Fixed bodies give zero; C++ uses the stored frame velocity of a fixed body as well (ChBody.cpp:732-735), as a conveyor does.
 GetCollisionModelFrame() = 0	100	missing	missing	missing — Body::primitive is the shape of the body, with an identity rotation for a centred sphere. C++ returns GetFrameRefToAbs for every body (ChBody.cpp:737-739).
-ContactForceLoadResidual_F(const ChVector3d& F,	106	rust/src/physics.rs System::apply_contacts	world.loadResidualF	rust/tests/smc.rs (not named) + rust/tests/smc.mjs — Force on both bodies (contact_load) at the witnesses; residual path itself not tested.
+ContactForceLoadResidual_F(const ChVector3d& F,	106	rust/src/physics.rs System::apply_contacts	world.loadResidualF	rust/tests/smc.rs (not named) + rust/tests/smc.mjs (not named) — Force on both bodies (contact_load) at the witnesses; residual path itself not tested.
 ContactComputeQ(const ChVector3d& F,	118	missing	missing	missing — Used only by stiff SMC Jacobians.
 GetContactableMass() = 0	128	rust/src/physics/smc.rs Surface.mass	missing	rust/tests/smc.rs + rust/tests/smc.mjs — Effective mass 1.5 kg from 2 kg fixed and 6 kg bodies: physical mass even when fixed, as ChBody.
 GetPhysicsItem() = 0	132	missing	missing	missing — Body index identifies the owner.

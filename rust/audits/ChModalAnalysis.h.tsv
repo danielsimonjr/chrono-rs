@@ -7,7 +7,7 @@ ChModalAnalysis(int n_lower_modes, double base_freq, bool scaleCq, bool verbose)
 ChModalAnalysis(std::vector<ChFreqSpan> freq_spans, bool scaleCq, bool verbose)	59	rust/src/modal_eigen/search.rs KrylovSchurSolver::solve_undamped requests	undampedModes(system,{requests,scaleConstraints})	rust/tests/modal_krylov.rs + rust/tests/modal_damped.rs (not named) — Several requests per solve; scale flag passed per call.
 virtual ~ChModalAnalysis() {};	62	missing	missing	missing — No analysis object to destroy.
 GetNumRequestedModes() const	65	missing	missing	missing — Not provided.
-SetClipPositionCoords(bool val)	68	rust/src/modal_eigen/search.rs solve_modes positions_only argument	createModalEigen.undampedModes option positionsOnly	rust/tests/modal_krylov.rs (not named) + rust/tests/modal_damped.rs (not named) + rust/tests/modal_damped.mjs — Both values replayed. JS defaults positionsOnly to false; C++ defaults to clipping (true).
+SetClipPositionCoords(bool val)	68	rust/src/modal_eigen/search.rs solve_modes positions_only argument	createModalEigen.undampedModes option positionsOnly	rust/tests/modal_krylov.rs (not named) + rust/tests/modal_damped.rs (not named) + rust/tests/modal_damped.mjs (not named) — Both values replayed. JS defaults positionsOnly to false; C++ defaults to clipping (true).
 GetFrequencySpans() const	71	missing	missing	missing — Requests are not stored.
 GetTimeMatrixAssembly() const	74	missing	missing	missing — No timers; no numeric effect.
 GetTimeEigenSolver() const	77	missing	missing	missing — No timers; no numeric effect.

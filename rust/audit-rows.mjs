@@ -99,10 +99,14 @@ export function rustClaims(field) {
         .map(([, file, chain]) => [file, chain ? chain.split(/::|\./) : []]);
 }
 
+// `createSystem world.setFixed` names a factory, a placeholder receiver and
+// the member: [createSystem, world, setFixed].
 export function jsClaim(field) {
     if (field.startsWith("missing")) return undefined;
-    const m = /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)/.exec(field);
-    return m ? m[1].split(".") : undefined;
+    const m = /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?:\s+([a-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+))?/.exec(field);
+    if (!m) return undefined;
+    const parts = m[1].split(".");
+    return /^create[A-Z]/.test(parts[0]) && parts.length === 1 && m[2] ? [...parts, ...m[2].split(".")] : parts;
 }
 
 // Rust and JavaScript files that a test includes: `#[path] mod`, `mod x;`
@@ -204,8 +208,12 @@ export function auditFindings(rows, rust, web, read) {
                 if (generic.has(member)) return word(text, parts.at(-2)) && word(text, member);
                 return word(text, member);
             })) flag("test-unnamed", `${t} ${items.map(p => p.join("::")).join(" ")}`);
+            // The member itself, or for a generic member also the factory.
+            const jsMember = jsParts?.at(-1);
             if (t.endsWith(".mjs") && jsParts && !builtins.has(jsParts[0]) &&
-                !jsParts.some(p => !generic.has(p) && word(text, p))) flag("test-unnamed", `${t} ${jsParts.join(".")}`);
+                !(word(text, jsMember) && (!generic.has(jsMember) || jsParts.length === 1 || word(text, jsParts[0])))) {
+                flag("test-unnamed", `${t} ${jsParts.join(".")}`);
+            }
         }
     }
     return findings;
