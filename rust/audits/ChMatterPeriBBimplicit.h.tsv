@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApiPeridynamics ChMatterDataPerBondBBimplicit	31	rust/src/peridynamics.rs Bond (fractured, broken)	state().bonds	rust/tests/peri_bb_implicit.rs + rust/tests/peri_bb_implicit.mjs — compiled class without and with fracture and breaks; rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs — analytic
+class ChApiPeridynamics ChMatterDataPerBondBBimplicit	31	rust/src/peridynamics.rs Bond (fractured, broken); rust/src/peridynamics.rs System::bonds	createPeridynamics().state bonds (fractured, broken)	rust/tests/peri_bb_implicit.rs + rust/tests/peri_bb_implicit.mjs — compiled class without and with fracture and breaks; rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs — analytic
 enum class bond_state	33	rust/src/peridynamics.rs Bond::fractured and Bond::broken	state().bonds[].fractured, broken	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
 force_density_val	40	missing — postprocessing value	missing — no JavaScript counterpart	missing — not compared
 d_zeta	41	rust/src/peridynamics/implicit.rs (bond elongation residual)	createPeridynamics implicit	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
@@ -13,7 +13,7 @@ max_stretch_fracture	73	rust/src/peridynamics.rs Material::max_stretch	createPer
 max_stretch_break	76	rust/src/peridynamics.rs Implicit::break_stretch	createPeridynamics implicit.breakStretch	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
 ChMatterPeriBBimplicit()	78	rust/src/peridynamics.rs System::new_implicit	missing — no JavaScript counterpart	missing — defaults live in createPeridynamics
 VolumeCorrection(double dist, double horizon, double vol_size)	83	missing — every call is commented out	missing — no JavaScript counterpart	missing — dead code
-ComputeForces()	87	rust/src/peridynamics/implicit.rs advance	sim.step	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
+ComputeForces()	87	rust/src/peridynamics/implicit.rs advance; rust/src/peridynamics/step.rs System::step	createPeridynamics().step	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
 GetNumConstraints()	89	rust/src/peridynamics/implicit.rs (one row per unbroken bond)	missing — no JavaScript counterpart	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs
 Setup()	91	rust/src/peridynamics/implicit.rs (broken bonds stay in the list, marked broken, and drop out of the constraints)	missing — no JavaScript counterpart	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs; C++ defect: Setup erases broken bonds inside its range loop (ChMatterPeriBBimplicit.cpp:131), which crashes case 1 of peri-bb-implicit.sh at step 5
 IntLoadResidual_CqL(const unsigned int off_L,	93	rust/src/peridynamics/implicit.rs	sim.step	rust/tests/implicit_bond.rs + rust/tests/peri_fracture.rs

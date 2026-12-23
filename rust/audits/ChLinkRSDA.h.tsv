@@ -29,6 +29,6 @@ ArchiveOut(archive)	153	missing	missing	missing — No persistence for beam spri
 ArchiveIn(archive)	156	missing	missing	missing — No persistence for beam spring state.
 SaveInternalState(writer)	159	missing	missing	missing — No persistence for beam spring state.
 LoadInternalState(reader)	162	missing	missing	missing — No persistence for beam spring state.
-LoadKRMMatrices(Kfactor,Rfactor,Mfactor)	170	rust/src/beam/euler/hinge/spring.rs Joint::spring_tangent	frame.step(dt)	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Assemble dt²K + dtR into the two-node tangent. Zero translation and mass contribution.
-ComputeQ(...)	189	rust/src/beam/euler/hinge/spring.rs Joint::spring_torques	frame.hingeSpringJacobians(i)	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Perturbed local torque sample nearest the current winding. No change to the recorded angle.
+LoadKRMMatrices(Kfactor,Rfactor,Mfactor)	170	rust/src/beam/euler/hinge/spring.rs Joint::spring_tangent	frame.step(dt)	rust/tests/euler_frame.rs (not named) + rust/tests/euler_frame.mjs — Assemble dt²K + dtR into the two-node tangent. Zero translation and mass contribution.
+ComputeQ(...)	189	rust/src/beam/euler/hinge/spring.rs Joint::spring_torques	frame.hingeSpringJacobians(i)	rust/tests/euler_frame.rs (not named) + rust/tests/euler_frame.mjs — Perturbed local torque sample nearest the current winding. No change to the recorded angle.
 ComputeJacobians(...)	200	rust/src/beam/euler/hinge/spring.rs Motion::hinge_spring_jacobians	frame.hingeSpringJacobians(i)	rust/tests/euler_frame.rs + rust/tests/euler_frame.mjs — Two 6 by 6 rotational blocks replayed against ChLinkRSDA KRM at 65 states, with negative torque derivative signs.

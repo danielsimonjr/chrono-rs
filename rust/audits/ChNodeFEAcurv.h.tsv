@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChNodeFEAcurv	31	rust/src/hexa_ancf_3813_9.rs keeps the nine-node brick curvature coordinates in the element	missing — through the element API	rust/tests/fea_ancf_3813_9.rs replays ChElementHexaANCF_3813_9
+ChNodeFEAcurv	31	rust/src/hexa_ancf_3813_9.rs Hexa3813x9 keeps the nine-node brick curvature coordinates in the element	missing — through the element API	rust/tests/fea_ancf_3813_9.rs replays ChElementHexaANCF_3813_9
 ChNodeFEAcurv()	33	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
 ChNodeFEAcurv()	37	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
 ~ChNodeFEAcurv()	38	missing — a destructor	missing — a destructor	missing — a destructor

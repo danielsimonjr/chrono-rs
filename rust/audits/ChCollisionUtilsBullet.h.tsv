@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
-class ChApi cbtVector3CH	33	rust/src/geometry/scalar.rs V	createBulletQueries	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Internal single-precision values.
-cbtVector3CH(p)	35	rust/src/geometry/scalar.rs V::narrow	createBulletQueries implicit	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Per-coordinate narrow on entry.
+class ChApi cbtVector3CH	33	rust/src/geometry/scalar.rs V	createBulletQueries	rust/tests/bullet_queries.rs (not named) + rust/tests/bullet_queries.mjs — Internal single-precision values.
+cbtVector3CH(p)	35	rust/src/geometry/scalar.rs V::narrow	createBulletQueries implicit	rust/tests/bullet_queries.rs (not named) + rust/tests/bullet_queries.mjs — Per-coordinate narrow on entry.
 ProjectPointOnLine	42	rust/src/geometry/bullet_queries.rs project_line	projectLine	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Infinite line with unit direction.
 DistancePointToLine	48	rust/src/geometry/bullet_queries.rs project_line	projectLine distance	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Norm after projection.
 SnapPointToBox	65	rust/src/geometry/bullet_queries.rs point_box	pointBox point and mask	rust/tests/bullet_queries.rs + rust/tests/bullet_queries.mjs — Tests all eight snap masks.

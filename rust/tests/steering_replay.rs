@@ -9,7 +9,7 @@ use assembly::{joints, pose, rotation_error, rows, Worst};
 use chrono_rs::{
     coupled::Couplings,
     hmmwv::pitman_arm_shafts,
-    joints::Solver,
+    joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::checkpoint::Train,
@@ -58,6 +58,15 @@ const ROTARY: [&str; 8] = [
     "uaz/steering/UAZ469_RotaryArm.json",
     "uaz/steering/UAZBUS_RotaryArm.json",
 ];
+
+/// steering-assembly.sh runs ChSystem::Update between Synchronize and DoStepDynamics, so its angle motors load the
+/// residual of the new setpoint: switch off the residual of the last Update, which is the default of the drive.
+fn update_after_command(world: &mut System, actuator: usize) {
+    let Some(Joint::Drive(drive)) = world.joints.get_mut(actuator) else {
+        panic!("the actuator is a drive")
+    };
+    assert!(drive.set_stale_residual(false));
+}
 
 fn data(path: &str) -> String {
     let file = format!("{}/../data/vehicle/{path}", env!("CARGO_MANIFEST_DIR"));
@@ -115,10 +124,12 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
         }
         "pitman" => {
             let pitman = PitmanSpec::from_json(text)?.install(&mut world, chassis, frame)?;
+            update_after_command(&mut world, pitman.actuator);
             (vec![pitman.link, pitman.arm], pitman.actuator)
         }
         "rotary" => {
             let arm = RotarySpec::from_json(text)?.install(&mut world, chassis, frame)?;
+            update_after_command(&mut world, arm.actuator);
             (vec![arm.link], arm.actuator)
         }
         _ => panic!("family {family}"),

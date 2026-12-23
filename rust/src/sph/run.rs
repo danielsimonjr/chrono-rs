@@ -1,0 +1,1378 @@
+//! The explicit step of `ChFsiFluidSystemSPH` (`src/chrono_fsi/sph/ChFsiFluidSystemSPH.cpp`,
+//! `OnDoStepDynamics`) with the schemes of `SphFluidDynamics::DoStepDynamics` and the force
+//! evaluation of `SphForceWCSPH::ForceSPH`, for the fluid (CFD) and the granular (CRM) problem.
+//!
+//! The step is composed of the kernels of this module's siblings, each compared with its C++
+//! kernel on its own: the neighbor search of [super::grid] (ArrangeData and NeighborSearch), the
+//! Adami boundary of [super::boundary], the rates of [super::cfd] and [super::crm], the shifting
+//! velocity of [super::shifting], the fluid step of [super::dynamics] and the stress step
+//! [super::crm::tau_euler_step]. One step:
+//!
+//! 1. sorts the markers by grid cell and lists the neighbors of each (every marker is active:
+//!    the active domains of the C++ are not used),
+//! 2. for RK2 copies the sorted state (`y_tmp`), evaluates the forces on `y` (boundary state,
+//!    rates, shifting velocity), takes the half step `y_tmp += dt / 2 f(y)` (`EulerStep_D`),
+//!    evaluates the forces on `y_tmp` with the neighbor lists of the step start and takes the
+//!    full step `y += dt f(y_tmp)`; Euler evaluates once and steps once,
+//! 3. writes the fluid and wall markers back in original order (`CopySortedToOriginal`).
+//!
+//! The full step moves a particle with its velocity at the step start plus the shifting velocity
+//! of the second evaluation, as `EulerStep_D` does: the compiled RK2 is first order in position.
+//! Boundary markers never move in a step. The body markers of [System::add_body] follow their
+//! body, whose pose and velocity the caller sets ([System::set_body_state]); the load of a body is
+//! the sum of `markerMass * derivVelRho` over its markers (`CalcRigidForces_D`), summed in marker
+//! order where the device reduces in a tree.
+//!
+//! The markers are held in original order: fluid particles, wall markers, then the markers of
+//! each body. Units are SI: m, s, kg, Pa. Upstream behaviour not ported: density
+//! re-initialisation, the variable time step, the active domains, periodic and inlet boundaries,
+//! the Holmes boundary, the implicit (ISPH) scheme and FEA solids.
+
+use super::boundary::{self, Method, Problem};
+use super::crm::{self, Rheology, Viscosity};
+use super::grid::{self, SearchParams};
+use super::problem::{self, ParticleProperties, Problem as Grids, Shape};
+use super::shifting;
+use super::{cfd, dynamics, is_bce, Eos, Kernel};
+use crate::math::{Frame, Quat, Vec3};
+
+/// Most markers of one system. A wasm32 instance holds 2^15 of them, about 1 KiB each with
+/// the neighbor lists and the three state copies of a step, so one system stays well below
+/// 96 MiB.
+pub const MAX_MARKERS: usize = if cfg!(target_arch = "wasm32") {
+    1 << 15
+} else {
+    grid::MAX_SEARCH_MARKERS
+};
+
+/// Integration schemes of `IntegrationScheme` that this driver runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Integrator {
+    /// `EULER`: one force evaluation, `y += dt f(y)`.
+    Euler,
+    /// `RK2`: `y_tmp = y + dt / 2 f(y)`, then `y += dt f(y_tmp)`.
+    Rk2,
+}
+
+/// The granular material of a CRM problem (`ChFsiFluidSystemSPH::ElasticMaterialProperties`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Granular {
+    pub rheology: Rheology,
+    /// Young's modulus (Pa) and Poisson ratio.
+    pub young_modulus: f64,
+    pub poisson_ratio: f64,
+    /// Friction coefficients mu_s, mu_2 and the reference inertia number I0 of mu(I).
+    pub mu_fric_s: f64,
+    pub mu_fric_2: f64,
+    pub mu_i0: f64,
+    /// Average grain diameter (m) and cohesion (Pa).
+    pub average_diameter: f64,
+    pub cohesion: f64,
+    /// Cam-Clay slope M, swelling and compression indices, and the specific volume at
+    /// p = 1000 Pa of the normal consolidation line.
+    pub mcc_m: f64,
+    pub mcc_kappa: f64,
+    pub mcc_lambda: f64,
+    pub mcc_v_lambda: f64,
+}
+
+/// The parameters of a system (`ChFsiParamsSPH`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    pub problem: Problem,
+    pub kernel: Kernel,
+    /// Initial spacing d0 (m) and kernel length h (m).
+    pub d0: f64,
+    pub h: f64,
+    /// Reference density (kg/m^3), viscosity (Pa s), sound speed (m/s).
+    pub rho0: f64,
+    pub mu0: f64,
+    pub sound_speed: f64,
+    pub eos: Eos,
+    pub base_pressure: f64,
+    pub viscosity: Viscosity,
+    pub artificial_viscosity: f64,
+    pub use_delta_sph: bool,
+    pub density_delta: f64,
+    /// `epsMinMarkersDis`: minimum marker distance over h.
+    pub eps_min_dis: f64,
+    pub gravity: Vec3,
+    pub body_force: Vec3,
+    pub free_surface_threshold: f64,
+    /// Shifting method with the XSPH coefficient, PPST push and pull, and the diffusion
+    /// coefficients A, AFSM and AFST, or None (`ShiftingMethod::NONE`).
+    pub shifting: Option<(shifting::Method, [f64; 6])>,
+    /// The granular material, read by the CRM problem only.
+    pub granular: Granular,
+    pub integrator: Integrator,
+    /// The computational domain (m).
+    pub domain_min: Vec3,
+    pub domain_max: Vec3,
+}
+
+/// A marker state in the layout of the C++ marker arrays.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Arrays {
+    pub position: Vec<Vec3>,
+    pub velocity: Vec<Vec3>,
+    /// Density, pressure, viscosity, marker code (-1 fluid, 0 wall, 1 body).
+    pub rho_pres_mu: Vec<[f64; 4]>,
+    pub tau_diag: Vec<Vec3>,
+    pub tau_off: Vec<Vec3>,
+    /// MCC consolidation pressure, volumetric strain rate, specific volume.
+    pub pc_ev_sv: Vec<Vec3>,
+}
+
+impl Arrays {
+    fn len(&self) -> usize {
+        self.position.len()
+    }
+
+    fn push(&mut self, position: Vec3, velocity: Vec3, rpm: [f64; 4], tau: [Vec3; 3]) {
+        self.position.push(position);
+        self.velocity.push(velocity);
+        self.rho_pres_mu.push(rpm);
+        self.tau_diag.push(tau[0]);
+        self.tau_off.push(tau[1]);
+        self.pc_ev_sv.push(tau[2]);
+    }
+
+    fn gather(&self, order: &[u32]) -> Self {
+        let pick = |v: &Vec<Vec3>| order.iter().map(|&i| v[i as usize]).collect();
+        Self {
+            position: pick(&self.position),
+            velocity: pick(&self.velocity),
+            rho_pres_mu: order
+                .iter()
+                .map(|&i| self.rho_pres_mu[i as usize])
+                .collect(),
+            tau_diag: pick(&self.tau_diag),
+            tau_off: pick(&self.tau_off),
+            pc_ev_sv: pick(&self.pc_ev_sv),
+        }
+    }
+}
+
+/// The rates of one force evaluation, in original marker order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rates {
+    /// Acceleration (m/s^2) and density rate (kg/m^3/s).
+    pub deriv_vel_rho: Vec<[f64; 4]>,
+    /// Shifting velocity (m/s).
+    pub shift: Vec<Vec3>,
+    /// Stress rates of the CRM problem (Pa/s), zero for CFD.
+    pub d_tau_diag: Vec<Vec3>,
+    pub d_tau_off: Vec<Vec3>,
+}
+
+/// What a step records besides the new state: for each force evaluation (one for Euler, two for
+/// RK2) the boundary state after the boundary kernel, the rates, and the load of each body, and
+/// for RK2 the state after the half step. Everything is in original marker order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepRecord {
+    pub boundary: Vec<Arrays>,
+    pub rates: Vec<Rates>,
+    pub half_step: Option<Arrays>,
+    /// Force (N) and torque about the body position (N m) of each body, per evaluation.
+    pub loads: Vec<Vec<(Vec3, Vec3)>>,
+}
+
+/// The kinematic state of a body: position (m) and orientation of its frame, linear velocity
+/// (m/s) and acceleration (m/s^2) in absolute axes, angular velocity (rad/s) and acceleration
+/// (rad/s^2) in body axes, as ChFsiInterfaceSPH hands them on (`GetAngVelLocal`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyState {
+    pub position: Vec3,
+    pub orientation: Quat,
+    pub velocity: Vec3,
+    pub acceleration: Vec3,
+    pub angular_velocity: Vec3,
+    pub angular_acceleration: Vec3,
+}
+
+impl Default for BodyState {
+    fn default() -> Self {
+        Self {
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            velocity: Vec3::ZERO,
+            acceleration: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+            angular_acceleration: Vec3::ZERO,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Body {
+    /// Marker positions in the body frame (m).
+    local: Vec<Vec3>,
+    state: BodyState,
+}
+
+/// Failure of a system call. A failed call leaves the system unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Invalid parameters, a non-finite input or a count above [MAX_MARKERS].
+    InvalidInput,
+    /// The neighbor search rejected the markers (a fluid marker far outside the domain).
+    Search(grid::SearchError),
+    /// A kernel produced a non-finite state or failed its check.
+    NotFinite,
+}
+
+/// A running SPH system.
+#[derive(Clone, Debug, PartialEq)]
+pub struct System {
+    config: Config,
+    marker_mass: f64,
+    num_fluid: usize,
+    num_wall: usize,
+    state: Arrays,
+    bodies: Vec<Body>,
+    time: f64,
+    loads: Vec<(Vec3, Vec3)>,
+    /// The neighbor-search grid of the initialization; a domain translation moves its origin.
+    search: SearchParams,
+    compiled_quirks: bool,
+}
+
+fn h_multiplier(kernel: Kernel) -> f64 {
+    match kernel {
+        Kernel::QuinticSpline => 3.,
+        _ => 2.,
+    }
+}
+
+impl Config {
+    fn valid(&self) -> bool {
+        let positive = [self.d0, self.h, self.rho0, self.sound_speed];
+        let finite = [
+            self.mu0,
+            self.base_pressure,
+            self.artificial_viscosity,
+            self.density_delta,
+            self.eps_min_dis,
+            self.free_surface_threshold,
+        ];
+        let g = &self.granular;
+        let granular = self.problem == Problem::Cfd
+            || (g.young_modulus > 0.
+                && g.poisson_ratio > -1.
+                && g.poisson_ratio < 0.5
+                && [
+                    g.mu_fric_s,
+                    g.mu_fric_2,
+                    g.mu_i0,
+                    g.average_diameter,
+                    g.cohesion,
+                ]
+                .iter()
+                .all(|x| x.is_finite())
+                && (g.rheology != Rheology::Mcc
+                    || (g.mcc_kappa > 0.
+                        && g.mcc_lambda > g.mcc_kappa
+                        && g.mcc_m > 0.
+                        && g.mcc_v_lambda.is_finite())));
+        let shifting = self
+            .shifting
+            .is_none_or(|(_, v)| v.iter().all(|x| x.is_finite()));
+        positive.iter().all(|x| x.is_finite() && *x > 0.)
+            && finite.iter().all(|x| x.is_finite())
+            && self.gravity.is_finite()
+            && self.body_force.is_finite()
+            && self.domain_min.is_finite()
+            && self.domain_max.is_finite()
+            && granular
+            && shifting
+            && !(self.problem == Problem::Cfd && self.viscosity == Viscosity::ArtificialBilateral)
+    }
+
+    fn search(&self) -> Option<SearchParams> {
+        let dims = self.domain_max - self.domain_min;
+        let support = h_multiplier(self.kernel) * self.h;
+        let count = |l: f64| {
+            let n = (l / support).floor();
+            (n >= 1. && n <= f64::from(1 << 20)).then_some(n as i32)
+        };
+        let size = [count(dims.x)?, count(dims.y)?, count(dims.z)?];
+        let cell = Vec3::new(
+            dims.x / f64::from(size[0]),
+            dims.y / f64::from(size[1]),
+            dims.z / f64::from(size[2]),
+        );
+        Some(SearchParams {
+            grid: grid::Grid::new(self.domain_min, cell, size, [false; 3])?,
+            h: self.h,
+            h_multiplier: h_multiplier(self.kernel),
+            eps_min_dis: self.eps_min_dis,
+            box_dims: dims,
+            compiled_quirks: false,
+        })
+    }
+
+    fn boundary(&self) -> boundary::Params {
+        boundary::Params {
+            kernel: self.kernel,
+            h: self.h,
+            h_multiplier: h_multiplier(self.kernel),
+            eps_min_dis: self.eps_min_dis,
+            gravity: self.gravity,
+            eos: self.eos,
+            rho0: self.rho0,
+            sound_speed: self.sound_speed,
+            base_pressure: self.base_pressure,
+            periods: Vec3::ZERO,
+        }
+    }
+
+    fn cfd(&self, mass: f64) -> cfd::Params {
+        cfd::Params {
+            kernel: self.kernel,
+            viscosity: self.viscosity,
+            use_delta_sph: self.use_delta_sph,
+            consistent_gradient: false,
+            consistent_laplacian: false,
+            h: self.h,
+            h_multiplier: h_multiplier(self.kernel),
+            marker_mass: mass,
+            volume0: self.d0 * self.d0 * self.d0,
+            rho0: self.rho0,
+            mu0: self.mu0,
+            sound_speed: self.sound_speed,
+            density_delta: self.density_delta,
+            eps_min_dis: self.eps_min_dis,
+            artificial_viscosity: self.artificial_viscosity,
+            free_surface_threshold: self.free_surface_threshold,
+            gravity: self.gravity,
+            body_force: self.body_force,
+            periods: Vec3::ZERO,
+        }
+    }
+
+    fn crm(&self, mass: f64) -> crm::Params {
+        let g = &self.granular;
+        let (e, nu) = (g.young_modulus, g.poisson_ratio);
+        crm::Params {
+            rheology: g.rheology,
+            viscosity: self.viscosity,
+            kernel: self.kernel,
+            use_delta_sph: self.use_delta_sph,
+            d0: self.d0,
+            h: self.h,
+            h_multiplier: h_multiplier(self.kernel),
+            marker_mass: mass,
+            rho0: self.rho0,
+            sound_speed: self.sound_speed,
+            density_delta: self.density_delta,
+            eps_min_dis: self.eps_min_dis,
+            artificial_viscosity: self.artificial_viscosity,
+            g_shear: e / (2. * (1. + nu)),
+            k_bulk: e / (3. * (1. - 2. * nu)),
+            poisson: nu,
+            mu_fric_s: g.mu_fric_s,
+            mu_fric_2: g.mu_fric_2,
+            mu_i0: g.mu_i0,
+            ave_diam: g.average_diameter,
+            cohesion: g.cohesion,
+            mcc_m: g.mcc_m,
+            mcc_kappa: g.mcc_kappa,
+            mcc_lambda: g.mcc_lambda,
+            free_surface_threshold: self.free_surface_threshold,
+            gravity: self.gravity,
+            body_force: self.body_force,
+            periods: Vec3::ZERO,
+        }
+    }
+
+    fn shifting(&self, mass: f64, dt: f64) -> Option<shifting::Params> {
+        self.shifting.map(|(method, v)| shifting::Params {
+            method,
+            kernel: self.kernel,
+            h: self.h,
+            h_multiplier: h_multiplier(self.kernel),
+            d0: self.d0,
+            marker_mass: mass,
+            eps_min_dis: self.eps_min_dis,
+            xsph_eps: v[0],
+            ppst_push: v[1],
+            ppst_pull: v[2],
+            diffusion_a: v[3],
+            afsm: v[4],
+            afst: v[5],
+            dt,
+            periods: Vec3::ZERO,
+            compiled_quirks: false,
+        })
+    }
+}
+
+/// The initial state of a particle: velocity (m/s), density (kg/m^3), pressure (Pa), the
+/// diagonal of the initial stress (Pa, CRM) and the MCC consolidation pressure (Pa).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Particle {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub density: f64,
+    pub pressure: f64,
+    pub tau_diag: f64,
+    pub consolidation_pressure: f64,
+}
+
+impl System {
+    /// `ChFsiFluidSystemSPH::Initialize`: the particle mass is the kernel sum of
+    /// [super::problem::marker_mass]. The particles take their state as
+    /// `FsiDataManager::AddSphParticle` stores it (the MCC specific volume from the
+    /// consolidation pressure); the wall markers have the reference density and the base
+    /// pressure (`AddBceMarker`). None for invalid parameters or input, more than
+    /// [MAX_MARKERS] markers, or a domain without a whole cell of the support radius per axis.
+    pub fn new(config: Config, particles: &[Particle], walls: &[Vec3]) -> Option<Self> {
+        let search = config.search()?;
+        if !config.valid()
+            || particles.len() + walls.len() > MAX_MARKERS
+            || walls.iter().any(|w| !w.is_finite())
+        {
+            return None;
+        }
+        let mass = super::problem::marker_mass(config.kernel, config.d0, config.h, config.rho0)?;
+        let crm = config.problem == Problem::Crm;
+        let mcc = crm && config.granular.rheology == Rheology::Mcc;
+        let mut state = Arrays::default();
+        for p in particles {
+            let finite = p.position.is_finite()
+                && p.velocity.is_finite()
+                && [p.density, p.pressure, p.tau_diag, p.consolidation_pressure]
+                    .iter()
+                    .all(|x| x.is_finite());
+            if !finite || p.density <= 0. {
+                return None;
+            }
+            let mut tau = [Vec3::ZERO; 3];
+            if crm {
+                tau[0] = Vec3::splat(p.tau_diag);
+                if mcc {
+                    // AddSphParticle asserts pressure > 0 and pc >= pressure.
+                    let (pc, pr) = (p.consolidation_pressure, p.pressure);
+                    if !(pr > 0. && pc >= pr) {
+                        return None;
+                    }
+                    let g = &config.granular;
+                    let sv = g.mcc_v_lambda - g.mcc_lambda * (pc / 1000.).ln()
+                        + g.mcc_kappa * (pc / pr).ln();
+                    tau[2] = Vec3::new(pc, 0., sv);
+                }
+            }
+            state.push(
+                p.position,
+                p.velocity,
+                [p.density, p.pressure, config.mu0, -1.],
+                tau,
+            );
+        }
+        let wall_tau = [
+            Vec3::ZERO,
+            Vec3::ZERO,
+            if mcc {
+                Vec3::new(1e3, 0., 0.)
+            } else {
+                Vec3::ZERO
+            },
+        ];
+        for &w in walls {
+            state.push(
+                w,
+                Vec3::ZERO,
+                [config.rho0, config.base_pressure, config.mu0, 0.],
+                wall_tau,
+            );
+        }
+        Some(Self {
+            config,
+            marker_mass: mass,
+            num_fluid: particles.len(),
+            num_wall: walls.len(),
+            state,
+            bodies: Vec::new(),
+            time: 0.,
+            loads: Vec::new(),
+            search,
+            compiled_quirks: false,
+        })
+    }
+
+    /// `ChFsiFluidSystemSPH::SetComputationalDomain` on an initialized system
+    /// (`ApplyComputationalDomain`): only a translation is accepted, each extent unchanged to
+    /// 1e-5 relative. The origin of the neighbor-search grid moves; its cell count and cell size
+    /// stay those of the initialization. Returns false, with the system unchanged, otherwise.
+    pub fn set_domain(&mut self, min: Vec3, max: Vec3) -> bool {
+        let (old, new) = (self.config.domain_max - self.config.domain_min, max - min);
+        let same = |a: f64, b: f64| (b - a).abs() <= 1e-5 * a;
+        if !(min.is_finite() && max.is_finite())
+            || !(same(old.x, new.x) && same(old.y, new.y) && same(old.z, new.z))
+        {
+            return false;
+        }
+        let Some(grid) = self.search.grid.translated(min) else {
+            return false;
+        };
+        self.search.grid = grid;
+        self.search.box_dims = new;
+        self.config.domain_min = min;
+        self.config.domain_max = max;
+        true
+    }
+
+    /// The moving patch of `CRMTerrain::Synchronize` on the marker state: `BCEShift` moves the
+    /// wall markers by `wall_shift` (m, `SphParticleRelocator::Shift`), `SPHMoveAABB2AABB` moves
+    /// the fluid particles inside the closed box `src_min`..`src_max` onto the grid points of
+    /// `dest` at `spacing` (m, [relocator::move_aabb_to_aabb]), and the computational domain
+    /// translates by `wall_shift` ([Self::set_domain]). The moved markers get zero velocity,
+    /// pressure, stress and Cam-Clay state (pcEvSv), and the reference density and viscosity
+    /// (the relocator properties of `CreateParticleRelocator`). `shift_op` and `togrid_op`
+    /// (SphParticleRelocator.cu:52 and :120) say "Reset all other marker properties" of the six
+    /// zipped marker arrays but leave the sixth, pcEvSv, as it was: a particle taken from the rear
+    /// slab lands at another depth with the consolidation pressure and specific volume of its old
+    /// place. With `compiled_quirks` the moved markers keep pcEvSv, as compiled. Returns the
+    /// number of moved particles, or None, with the system unchanged, for the input that the
+    /// relocator rejects.
+    ///
+    /// [relocator::move_aabb_to_aabb]: super::relocator::move_aabb_to_aabb
+    pub fn move_patch(
+        &mut self,
+        wall_shift: Vec3,
+        src_min: Vec3,
+        src_max: Vec3,
+        dest: crate::geometry::IntAabb,
+        spacing: f64,
+        compiled_quirks: bool,
+    ) -> Option<usize> {
+        use super::relocator;
+        let nf = self.num_fluid;
+        let (order, n_move) =
+            relocator::move_plan(&self.state.position[..nf], src_min, src_max, dest, spacing)?;
+        if !wall_shift.is_finite() {
+            return None;
+        }
+        let (min, max) = (
+            self.config.domain_min + wall_shift,
+            self.config.domain_max + wall_shift,
+        );
+        let mut next = self.clone();
+        if !next.set_domain(min, max) {
+            return None;
+        }
+        let c = self.config;
+        let reset = |a: &mut Arrays, i: usize| {
+            a.velocity[i] = Vec3::ZERO;
+            a.rho_pres_mu[i] = [c.rho0, 0., c.mu0, a.rho_pres_mu[i][3]];
+            a.tau_diag[i] = Vec3::ZERO;
+            a.tau_off[i] = Vec3::ZERO;
+            if !compiled_quirks {
+                a.pc_ev_sv[i] = Vec3::ZERO;
+            }
+        };
+        let a = &mut next.state;
+        for i in nf..nf + self.num_wall {
+            a.position[i] += wall_shift;
+            reset(a, i);
+        }
+        let old = a.clone();
+        for (k, &i) in order.iter().enumerate() {
+            a.position[k] = old.position[i];
+            a.velocity[k] = old.velocity[i];
+            a.rho_pres_mu[k] = old.rho_pres_mu[i];
+            a.tau_diag[k] = old.tau_diag[i];
+            a.tau_off[k] = old.tau_off[i];
+            a.pc_ev_sv[k] = old.pc_ev_sv[i];
+        }
+        for k in 0..n_move {
+            a.position[k] = relocator::grid_point(k, dest, spacing);
+            reset(a, k);
+        }
+        if !a.position[..n_move].iter().all(|p| p.is_finite()) {
+            return None;
+        }
+        *self = next;
+        Some(n_move)
+    }
+
+    /// `ChFsiFluidSystemSPH::AddRigidBody` with its BCE markers: `local` holds the marker
+    /// positions in the body frame (m), `state` the body state. Returns the body index, or None
+    /// (system unchanged) for non-finite input, no markers or too many markers.
+    pub fn add_body(&mut self, local: &[Vec3], state: BodyState) -> Option<usize> {
+        if local.is_empty()
+            || self.state.len() + local.len() > MAX_MARKERS
+            || local.iter().any(|p| !p.is_finite())
+            || !body_state_valid(&state)
+        {
+            return None;
+        }
+        let c = &self.config;
+        let mcc = c.problem == Problem::Crm && c.granular.rheology == Rheology::Mcc;
+        let tau = [
+            Vec3::ZERO,
+            Vec3::ZERO,
+            if mcc {
+                Vec3::new(1e3, 0., 0.)
+            } else {
+                Vec3::ZERO
+            },
+        ];
+        let rpm = [c.rho0, c.base_pressure, c.mu0, 1.];
+        for _ in local {
+            self.state.push(Vec3::ZERO, Vec3::ZERO, rpm, tau);
+        }
+        let id = self.bodies.len();
+        self.bodies.push(Body {
+            local: local.to_vec(),
+            state,
+        });
+        self.loads.push((Vec3::ZERO, Vec3::ZERO));
+        self.place_body(id);
+        Some(id)
+    }
+
+    /// Set the state of a body for the next step (`ExchangeSolidStates` and
+    /// `UpdateBodyMarkerState_D`). False (system unchanged) for an unknown body or a
+    /// non-finite state.
+    pub fn set_body_state(&mut self, id: usize, state: BodyState) -> bool {
+        if id >= self.bodies.len() || !body_state_valid(&state) {
+            return false;
+        }
+        self.bodies[id].state = state;
+        self.place_body(id);
+        true
+    }
+
+    fn body_range(&self, id: usize) -> std::ops::Range<usize> {
+        let start = self.num_fluid
+            + self.num_wall
+            + self.bodies[..id]
+                .iter()
+                .map(|b| b.local.len())
+                .sum::<usize>();
+        start..start + self.bodies[id].local.len()
+    }
+
+    // UpdateBodyMarkerState_D: position and velocity of each marker from the body state.
+    fn place_body(&mut self, id: usize) {
+        let range = self.body_range(id);
+        let b = &self.bodies[id];
+        let q = b.state.orientation;
+        for (k, &local) in range.zip(&b.local) {
+            self.state.position[k] = b.state.position + q.rotate(local);
+            self.state.velocity[k] =
+                b.state.velocity + q.rotate(b.state.angular_velocity.cross(local));
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Integrate the Cam-Clay specific volume of the RK2 stages as compiled. `CrmCalcRHS_D`
+    /// stores the volumetric strain rate in `pcEvSv.y` of the array that it evaluates
+    /// (SphForceWCSPH.cu:1293), and `TauEulerStep` reads `pcEvSv.y` of the array that it steps.
+    /// `DoStepDynamics` copies `y_tmp` before it evaluates `y` (SphFluidDynamics.cu:140-143), so
+    /// the half step reads the rate of the previous step and the full step the rate of the
+    /// first evaluation, against its comment `y_{n+1} = y_n + h f(t_n + h/2, K1)`. By default each
+    /// stage reads the rate of the evaluation whose rates it applies, as the comment says. The
+    /// Euler scheme is the same either way.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    /// The particle mass (kg).
+    pub fn marker_mass(&self) -> f64 {
+        self.marker_mass
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    pub fn num_fluid(&self) -> usize {
+        self.num_fluid
+    }
+
+    pub fn num_wall(&self) -> usize {
+        self.num_wall
+    }
+
+    pub fn num_bodies(&self) -> usize {
+        self.bodies.len()
+    }
+
+    /// The marker state in original order.
+    pub fn state(&self) -> &Arrays {
+        &self.state
+    }
+
+    /// Force (N) and torque about the body position (N m) of the last force evaluation of the
+    /// last step (`OnExchangeSolidForces`), zero before the first step.
+    pub fn body_load(&self, id: usize) -> Option<(Vec3, Vec3)> {
+        self.loads.get(id).copied()
+    }
+
+    /// Advance by `dt` (s). On error the system is unchanged.
+    pub fn step(&mut self, dt: f64) -> Result<(), Error> {
+        self.step_recorded(dt).map(|_| ())
+    }
+
+    /// [System::step] with the intermediate results of the step.
+    pub fn step_recorded(&mut self, dt: f64) -> Result<StepRecord, Error> {
+        if !(dt.is_finite() && dt > 0.) {
+            return Err(Error::InvalidInput);
+        }
+        let c = self.config;
+        let n = self.state.len();
+        let search = self.search;
+        let fluid: Vec<bool> = self
+            .state
+            .rho_pres_mu
+            .iter()
+            .map(|r| super::is_fluid(r[3]))
+            .collect();
+        let active: Vec<u32> = (0..n as u32).collect();
+        let nb = grid::neighbor_search(&search, &self.state.position, &fluid, &active)
+            .map_err(Error::Search)?;
+        let order = &nb.order;
+        let mut sorted_of = vec![0usize; n];
+        for (k, &i) in order.iter().enumerate() {
+            sorted_of[i as usize] = k;
+        }
+        let mut y = self.state.gather(order);
+        // updateBCEAcc: the acceleration of each body marker, zero for the others.
+        let mut acc = vec![Vec3::ZERO; n];
+        for id in 0..self.bodies.len() {
+            let b = &self.bodies[id].state;
+            for (k, &local) in self.body_range(id).zip(&self.bodies[id].local) {
+                let w = b.angular_velocity;
+                let a = b.acceleration
+                    + b.orientation.rotate(w.cross(w.cross(local)))
+                    + b.orientation.rotate(b.angular_acceleration.cross(local));
+                acc[sorted_of[k]] = a;
+            }
+        }
+        let mut record = StepRecord::default();
+        let eval = |m: &mut Arrays, record: &mut StepRecord| -> Result<SortedRates, Error> {
+            let r = self.force(m, &acc, &nb.start, &nb.list, dt)?;
+            record.boundary.push(m.gather(&sorted_of_u32(&sorted_of)));
+            record.rates.push(r.unsorted(&sorted_of));
+            record.loads.push(self.loads_of(m, &r, &sorted_of));
+            Ok(r)
+        };
+        match c.integrator {
+            Integrator::Rk2 => {
+                let mut half = y.clone();
+                let r1 = eval(&mut y, &mut record)?;
+                self.euler(&mut half, &r1, 0.5 * dt)?;
+                record.half_step = Some(half.gather(&sorted_of_u32(&sorted_of)));
+                let r2 = eval(&mut half, &mut record)?;
+                self.euler(&mut y, &r2, dt)?;
+            }
+            Integrator::Euler => {
+                let r1 = eval(&mut y, &mut record)?;
+                self.euler(&mut y, &r1, dt)?;
+            }
+        }
+        // CopySortedToOriginal(NON_SOLID).
+        let mut next = self.state.clone();
+        for (k, &i) in order.iter().enumerate() {
+            let i = i as usize;
+            if y.rho_pres_mu[k][3] < 0.5 {
+                next.position[i] = y.position[k];
+                next.velocity[i] = y.velocity[k];
+                next.rho_pres_mu[i] = y.rho_pres_mu[k];
+                next.tau_diag[i] = y.tau_diag[k];
+                next.tau_off[i] = y.tau_off[k];
+                next.pc_ev_sv[i] = y.pc_ev_sv[k];
+            }
+        }
+        // OnExchangeSolidStates: the body markers keep the boundary state of y, at the body pose.
+        for id in 0..self.bodies.len() {
+            for k in self.body_range(id) {
+                let s = sorted_of[k];
+                next.rho_pres_mu[k] = y.rho_pres_mu[s];
+                next.tau_diag[k] = y.tau_diag[s];
+                next.tau_off[k] = y.tau_off[s];
+                next.pc_ev_sv[k] = y.pc_ev_sv[s];
+            }
+        }
+        self.state = next;
+        for id in 0..self.bodies.len() {
+            self.place_body(id);
+        }
+        if let Some(last) = record.loads.last() {
+            self.loads.clone_from(last);
+        }
+        self.time += dt;
+        Ok(record)
+    }
+
+    fn loads_of(&self, m: &Arrays, r: &SortedRates, sorted_of: &[usize]) -> Vec<(Vec3, Vec3)> {
+        (0..self.bodies.len())
+            .map(|id| {
+                let center = self.bodies[id].state.position;
+                let (mut f, mut t) = (Vec3::ZERO, Vec3::ZERO);
+                for k in self.body_range(id) {
+                    let s = sorted_of[k];
+                    let d = r.deriv[s];
+                    let force = Vec3::new(d[0], d[1], d[2]) * self.marker_mass;
+                    f += force;
+                    t += (m.position[s] - center).cross(force);
+                }
+                (f, t)
+            })
+            .collect()
+    }
+
+    // ForceSPH: boundary state, rates and shifting velocity, in sorted order.
+    fn force(
+        &self,
+        m: &mut Arrays,
+        acc: &[Vec3],
+        start: &[u32],
+        list: &[u32],
+        dt: f64,
+    ) -> Result<SortedRates, Error> {
+        let c = &self.config;
+        let n = m.len();
+        let markers = boundary::Markers {
+            position: &m.position,
+            velocity: &m.velocity,
+            rho_pres_mu: &m.rho_pres_mu,
+            tau_diag: &m.tau_diag,
+            tau_off: &m.tau_off,
+            acceleration: acc,
+        };
+        let out = boundary::apply(
+            &c.boundary(),
+            Method::Adami,
+            c.problem,
+            &markers,
+            start,
+            list,
+        )
+        .map_err(|_| Error::InvalidInput)?;
+        for (k, o) in out.iter().enumerate() {
+            if is_bce(m.rho_pres_mu[k][3]) {
+                m.velocity[k] = o.velocity;
+                m.rho_pres_mu[k][0] = o.density;
+                m.rho_pres_mu[k][1] = o.pressure;
+                m.tau_diag[k] = o.tau_diag;
+                m.tau_off[k] = o.tau_off;
+            }
+        }
+        let mut r = SortedRates {
+            deriv: vec![[0.; 4]; n],
+            shift: vec![Vec3::ZERO; n],
+            d_tau_diag: vec![Vec3::ZERO; n],
+            d_tau_off: vec![Vec3::ZERO; n],
+            free_surface: vec![false; n],
+            volumetric_rate: vec![None; n],
+        };
+        let mut divergence = vec![0.; n];
+        match c.problem {
+            Problem::Cfd => {
+                let p = c.cfd(self.marker_mass);
+                let s = cfd::State {
+                    position: &m.position,
+                    velocity: &m.velocity,
+                    rho_pres_mu: &m.rho_pres_mu,
+                };
+                for k in 0..n {
+                    let rate = cfd::rhs(&p, &s, start, list, k).map_err(|_| Error::NotFinite)?;
+                    r.deriv[k] = rate.deriv_vel_rho;
+                    r.free_surface[k] = rate.free_surface;
+                    divergence[k] = rate.nabla_r;
+                }
+            }
+            Problem::Crm => {
+                let p = c.crm(self.marker_mass);
+                let mut ev = Vec::with_capacity(n);
+                {
+                    let s = crm::State {
+                        position: &m.position,
+                        velocity: &m.velocity,
+                        rho_pres_mu: &m.rho_pres_mu,
+                        tau_diag: &m.tau_diag,
+                        tau_off: &m.tau_off,
+                        pc_ev_sv: &m.pc_ev_sv,
+                    };
+                    for k in 0..n {
+                        let rate =
+                            crm::rhs(&p, &s, start, list, k).map_err(|_| Error::NotFinite)?;
+                        r.deriv[k] = rate.deriv_vel_rho;
+                        r.d_tau_diag[k] = rate.d_tau_diag;
+                        r.d_tau_off[k] = rate.d_tau_off;
+                        r.free_surface[k] = rate.free_surface;
+                        divergence[k] = rate.nabla_r;
+                        ev.push(rate.volumetric_rate);
+                    }
+                }
+                // CrmCalcRHS_D stores the volumetric strain rate of the MCC marker in pcEvSv.y.
+                for (k, v) in ev.into_iter().enumerate() {
+                    if let Some(v) = v {
+                        m.pc_ev_sv[k].y = v;
+                    }
+                    r.volumetric_rate[k] = v;
+                }
+            }
+        }
+        if let Some(sp) = c.shifting(self.marker_mass, dt) {
+            let s = shifting::State {
+                position: &m.position,
+                velocity: &m.velocity,
+                rho_pres_mu: &m.rho_pres_mu,
+            };
+            for (k, shift) in r.shift.iter_mut().enumerate() {
+                *shift = shifting::velocity(&sp, &s, &divergence, start, list, k)
+                    .map_err(|_| Error::NotFinite)?;
+            }
+        }
+        Ok(r)
+    }
+
+    // EulerStep_D over the sorted markers.
+    fn euler(&self, m: &mut Arrays, r: &SortedRates, dt: f64) -> Result<(), Error> {
+        let c = &self.config;
+        let eos = dynamics::State {
+            eos: c.eos,
+            rho0: c.rho0,
+            sound_speed: c.sound_speed,
+            base_pressure: c.base_pressure,
+        };
+        let crm_params = c.crm(self.marker_mass);
+        for k in 0..m.len() {
+            if is_bce(m.rho_pres_mu[k][3]) {
+                continue;
+            }
+            let d = r.deriv[k];
+            match c.problem {
+                Problem::Cfd => {
+                    let mut marker = dynamics::Marker {
+                        position: m.position[k],
+                        velocity: m.velocity[k],
+                        rho_pres_mu: m.rho_pres_mu[k],
+                    };
+                    dynamics::step(
+                        &mut marker,
+                        dynamics::Step::Euler,
+                        &eos,
+                        dt,
+                        r.shift[k],
+                        d,
+                        1,
+                    )
+                    .ok_or(Error::NotFinite)?;
+                    m.position[k] = marker.position;
+                    m.velocity[k] = marker.velocity;
+                    m.rho_pres_mu[k] = marker.rho_pres_mu;
+                }
+                Problem::Crm => {
+                    if let (false, Some(v)) = (self.compiled_quirks, r.volumetric_rate[k]) {
+                        m.pc_ev_sv[k].y = v;
+                    }
+                    let position = m.position[k] + (m.velocity[k] + r.shift[k]) * dt;
+                    let velocity = m.velocity[k] + Vec3::new(d[0], d[1], d[2]) * dt;
+                    let rp = &m.rho_pres_mu[k];
+                    let (s, failed) = crm::tau_euler_step(
+                        &crm_params,
+                        dt,
+                        r.d_tau_diag[k],
+                        r.d_tau_off[k],
+                        d[3],
+                        r.free_surface[k],
+                        crm::Stress {
+                            tau_diag: m.tau_diag[k],
+                            tau_off: m.tau_off[k],
+                            rho_pressure: [rp[0], rp[1]],
+                            pc_ev_sv: m.pc_ev_sv[k],
+                        },
+                    )
+                    .ok_or(Error::NotFinite)?;
+                    if failed || !position.is_finite() || !velocity.is_finite() {
+                        return Err(Error::NotFinite);
+                    }
+                    m.position[k] = position;
+                    m.velocity[k] = velocity;
+                    m.tau_diag[k] = s.tau_diag;
+                    m.tau_off[k] = s.tau_off;
+                    m.rho_pres_mu[k][0] = s.rho_pressure[0];
+                    m.rho_pres_mu[k][1] = s.rho_pressure[1];
+                    m.pc_ev_sv[k] = s.pc_ev_sv;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A body of [System::from_problem]: its collision primitives in the body frame, its state and
+/// whether the particles inside it are removed (`check_embedded`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProblemBody {
+    pub shapes: Vec<Shape>,
+    pub state: BodyState,
+    pub check_embedded: bool,
+}
+
+impl System {
+    /// `ChFsiProblemSPH::AddRigidBody` for each body and `Initialize` on this driver: the body
+    /// markers of the primitives (`CreateRigidBodyBce`), the removal of the particles inside the
+    /// bodies that check embedding (`ProcessBody`, with its envelope of one spacing), the
+    /// particles with the state of `props`, the wall markers, and the computational domain of
+    /// the problem, which replaces the domain of `config`. `config.d0` must be the spacing of
+    /// the problem. Returns the system and the particles removed for each body. On error the
+    /// problem is unchanged.
+    pub fn from_problem(
+        problem: &mut Grids,
+        config: Config,
+        props: &ParticleProperties,
+        bodies: &[ProblemBody],
+    ) -> Result<(Self, Vec<usize>), problem::Error> {
+        let d0 = problem.spacing();
+        if config.d0 != d0 || bodies.iter().any(|b| !body_state_valid(&b.state)) {
+            return Err(problem::Error::InvalidInput);
+        }
+        let mut work = problem.clone();
+        let mut local = Vec::with_capacity(bodies.len());
+        let mut removed = Vec::with_capacity(bodies.len());
+        for b in bodies {
+            if !b.shapes.iter().all(Shape::valid) {
+                return Err(problem::Error::InvalidInput);
+            }
+            let markers = problem::body_markers(&b.shapes, d0, work.num_bce_layers())?;
+            let frame = Frame::new(b.state.position, b.state.orientation);
+            let abs: Vec<Vec3> = markers.iter().map(|&p| frame.transform_point(p)).collect();
+            removed.push(if b.check_embedded {
+                work.remove_inside(frame, &b.shapes, &abs)?
+            } else {
+                0
+            });
+            local.push(markers);
+        }
+        let m = work.initialize()?;
+        // This driver has no periodic or inlet boundary.
+        if m.bc.iter().any(|&b| b != problem::BcType::None) {
+            return Err(problem::Error::Unsupported);
+        }
+        let particles = m
+            .sph
+            .iter()
+            .map(|&p| {
+                props.state(p).map(|s| Particle {
+                    position: p,
+                    velocity: s.velocity,
+                    density: s.density,
+                    pressure: s.pressure,
+                    tau_diag: s.tau_diag,
+                    consolidation_pressure: s.consolidation_pressure,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(problem::Error::InvalidInput)?;
+        let config = Config {
+            domain_min: m.domain.min,
+            domain_max: m.domain.max,
+            ..config
+        };
+        let mut sys = Self::new(config, &particles, &m.bce).ok_or(problem::Error::InvalidInput)?;
+        for (b, l) in bodies.iter().zip(&local) {
+            sys.add_body(l, b.state).ok_or(problem::Error::TooLarge)?;
+        }
+        *problem = work;
+        Ok((sys, removed))
+    }
+}
+
+fn body_state_valid(s: &BodyState) -> bool {
+    let q = s.orientation;
+    s.position.is_finite()
+        && [q.w, q.x, q.y, q.z].iter().all(|x| x.is_finite())
+        && s.velocity.is_finite()
+        && s.acceleration.is_finite()
+        && s.angular_velocity.is_finite()
+        && s.angular_acceleration.is_finite()
+}
+
+fn sorted_of_u32(sorted_of: &[usize]) -> Vec<u32> {
+    sorted_of.iter().map(|&k| k as u32).collect()
+}
+
+struct SortedRates {
+    deriv: Vec<[f64; 4]>,
+    shift: Vec<Vec3>,
+    d_tau_diag: Vec<Vec3>,
+    d_tau_off: Vec<Vec3>,
+    free_surface: Vec<bool>,
+    /// The volumetric strain rate of each MCC marker (`pcEvSv.y`).
+    volumetric_rate: Vec<Option<f64>>,
+}
+
+impl SortedRates {
+    fn unsorted(&self, sorted_of: &[usize]) -> Rates {
+        Rates {
+            deriv_vel_rho: sorted_of.iter().map(|&k| self.deriv[k]).collect(),
+            shift: sorted_of.iter().map(|&k| self.shift[k]).collect(),
+            d_tau_diag: sorted_of.iter().map(|&k| self.d_tau_diag[k]).collect(),
+            d_tau_off: sorted_of.iter().map(|&k| self.d_tau_off[k]).collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sph::problem::{box_side, Grid, ALL_SIDES};
+
+    fn config() -> Config {
+        Config {
+            problem: Problem::Cfd,
+            kernel: Kernel::CubicSpline,
+            d0: 0.05,
+            h: 0.05,
+            rho0: 1000.,
+            mu0: 1e-3,
+            sound_speed: 20.,
+            eos: Eos::Tait,
+            base_pressure: 0.,
+            viscosity: Viscosity::ArtificialUnilateral,
+            artificial_viscosity: 0.03,
+            use_delta_sph: true,
+            density_delta: 0.1,
+            eps_min_dis: 0.01,
+            gravity: Vec3::new(0., 0., -9.81),
+            body_force: Vec3::ZERO,
+            free_surface_threshold: 2.4,
+            shifting: Some((shifting::Method::Xsph, [0.5, 3., 1., 1., 3., 2.])),
+            granular: Granular {
+                rheology: Rheology::MuOfI,
+                young_modulus: 1e6,
+                poisson_ratio: 0.3,
+                mu_fric_s: 0.7,
+                mu_fric_2: 0.7,
+                mu_i0: 0.03,
+                average_diameter: 0.005,
+                cohesion: 0.,
+                mcc_m: 1.,
+                mcc_kappa: 0.01,
+                mcc_lambda: 0.05,
+                mcc_v_lambda: 1.8,
+            },
+            integrator: Integrator::Rk2,
+            domain_min: Vec3::ZERO,
+            domain_max: Vec3::ZERO,
+        }
+    }
+
+    fn props() -> ParticleProperties {
+        ParticleProperties {
+            density: 1000.,
+            viscosity: 1e-3,
+            sound_speed: 20.,
+            gravity: Vec3::new(0., 0., -9.81),
+            zero_height: Some(0.2),
+            velocity: None,
+            mcc_spacing: None,
+            base_pressure: 0.,
+        }
+    }
+
+    fn tank() -> (System, Grids) {
+        let mut p = Grids::new(Grid::Cartesian, 0.05, 2).unwrap();
+        p.construct_box(
+            Vec3::new(0.3, 0.3, 0.2),
+            Vec3::ZERO,
+            ALL_SIDES & !box_side::Z_POS,
+        )
+        .unwrap();
+        let body = ProblemBody {
+            shapes: vec![Shape::Sphere {
+                center: Vec3::ZERO,
+                radius: 0.06,
+            }],
+            state: BodyState {
+                position: Vec3::new(0., 0., 0.1),
+                ..BodyState::default()
+            },
+            check_embedded: true,
+        };
+        let (s, removed) = System::from_problem(&mut p, config(), &props(), &[body]).unwrap();
+        assert!(removed[0] > 0);
+        (s, p)
+    }
+
+    #[test]
+    fn rejections_leave_the_system_unchanged() {
+        let (mut s, _) = tank();
+        s.step(1e-4).unwrap();
+        let before = s.clone();
+        assert_eq!(s.step(0.), Err(Error::InvalidInput));
+        assert_eq!(s.step(f64::NAN), Err(Error::InvalidInput));
+        assert!(!s.set_body_state(1, BodyState::default()));
+        let bad = BodyState {
+            velocity: Vec3::new(f64::NAN, 0., 0.),
+            ..BodyState::default()
+        };
+        assert!(!s.set_body_state(0, bad));
+        assert_eq!(s.add_body(&[], BodyState::default()), None);
+        assert_eq!(
+            s.add_body(&[Vec3::new(f64::INFINITY, 0., 0.)], BodyState::default()),
+            None
+        );
+        // Only a translation of the domain is accepted; the relocator rejects an inverted box.
+        let (lo, hi) = (s.config.domain_min, s.config.domain_max);
+        assert!(!s.set_domain(lo, hi + Vec3::new(0.1, 0., 0.)));
+        assert!(!s.set_domain(lo + Vec3::splat(f64::NAN), hi));
+        let inverted = crate::geometry::IntAabb {
+            min: [1, 0, 0],
+            max: [0, 0, 0],
+        };
+        let dest = crate::geometry::IntAabb {
+            min: [0, 0, 0],
+            max: [1, 1, 1],
+        };
+        let shift = Vec3::new(0.02, 0., 0.);
+        assert_eq!(s.move_patch(shift, lo, hi, inverted, 0.02, false), None);
+        assert_eq!(
+            s.move_patch(Vec3::splat(f64::NAN), lo, hi, dest, 0.02, false),
+            None
+        );
+        assert_eq!(s.move_patch(shift, lo, hi, dest, 0., false), None);
+        assert_eq!(s, before);
+        // An accepted translation moves the search grid with the domain; a move of the whole
+        // fluid puts the particles on the destination grid with the reference state.
+        let mut t = s.clone();
+        assert!(t.set_domain(lo + shift, hi + shift));
+        assert_eq!(t.config.domain_min, lo + shift);
+        let n = t.move_patch(shift, lo, hi, dest, 0.02, false).unwrap();
+        assert_eq!(n, t.num_fluid);
+        assert_eq!(t.state.position[1], Vec3::new(0.02, 0., 0.));
+        assert_eq!(
+            t.state.rho_pres_mu[1][..3],
+            [t.config.rho0, 0., t.config.mu0]
+        );
+        assert_eq!(t.config.domain_min, lo + shift + shift);
+        // A particle far outside the domain fails the search; the system keeps its state.
+        s.state.position[0] = Vec3::new(1e3, 0., 0.);
+        let moved = s.clone();
+        assert!(matches!(s.step(1e-4), Err(Error::Search(_))));
+        assert_eq!(s, moved);
+    }
+
+    #[test]
+    fn invalid_configurations_and_problems_are_rejected() {
+        let p = Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            density: 1000.,
+            pressure: 0.,
+            tau_diag: 0.,
+            consolidation_pressure: 0.,
+        };
+        let c = Config {
+            domain_min: Vec3::splat(-0.5),
+            domain_max: Vec3::splat(0.5),
+            ..config()
+        };
+        assert!(System::new(c, &[p], &[]).is_some());
+        // No whole cell of the support radius on an axis.
+        let thin = Config {
+            domain_max: Vec3::new(0.5, 0.5, -0.45),
+            ..c
+        };
+        assert!(System::new(thin, &[p], &[]).is_none());
+        let bilateral = Config {
+            viscosity: Viscosity::ArtificialBilateral,
+            ..c
+        };
+        assert!(System::new(bilateral, &[p], &[]).is_none());
+        assert!(System::new(Config { h: 0., ..c }, &[p], &[]).is_none());
+        let negative = Particle { density: -1., ..p };
+        assert!(System::new(c, &[negative], &[]).is_none());
+        // Cam-Clay needs a positive pressure below the consolidation pressure.
+        let mut mcc = c;
+        mcc.problem = Problem::Crm;
+        mcc.granular.rheology = Rheology::Mcc;
+        assert!(System::new(mcc, &[p], &[]).is_none());
+        let loaded = Particle {
+            pressure: 100.,
+            consolidation_pressure: 101.,
+            ..p
+        };
+        assert!(System::new(mcc, &[loaded], &[]).is_some());
+        // A spacing other than the problem's leaves the problem unchanged.
+        let mut grids = Grids::new(Grid::Cartesian, 0.05, 2).unwrap();
+        grids
+            .construct_box(Vec3::new(0.2, 0.2, 0.2), Vec3::ZERO, ALL_SIDES)
+            .unwrap();
+        let before = grids.clone();
+        let other = Config {
+            d0: 0.04,
+            ..config()
+        };
+        assert!(System::from_problem(&mut grids, other, &props(), &[]).is_err());
+        assert_eq!(grids, before);
+    }
+
+    /// The specific volume of a Cam-Clay particle over one RK2 step (TauEulerStep:
+    /// `sv *= 1 - ev dt`, at least 1): the half step applies the rate of the first evaluation
+    /// over dt / 2 and the full step the rate of the second over dt, each read from the record.
+    /// As compiled the full step applies the rate of the first evaluation.
+    #[test]
+    fn rk2_steps_the_specific_volume_with_the_rate_of_its_stage() {
+        for quirks in [false, true] {
+            let mut p = Grids::new(Grid::Cartesian, 0.05, 2).unwrap();
+            p.construct_box(
+                Vec3::new(0.3, 0.3, 0.2),
+                Vec3::ZERO,
+                ALL_SIDES & !box_side::Z_POS,
+            )
+            .unwrap();
+            let mut c = config();
+            c.problem = Problem::Crm;
+            c.granular.rheology = Rheology::Mcc;
+            c.use_delta_sph = false;
+            c.shifting = None;
+            let props = ParticleProperties {
+                mcc_spacing: Some(0.05),
+                ..props()
+            };
+            let (mut s, _) = System::from_problem(&mut p, c, &props, &[]).unwrap();
+            s.set_compiled_quirks(quirks);
+            let dt = 1e-4;
+            s.step(dt).unwrap();
+            let start = s.state().clone();
+            let rec = s.step_recorded(dt).unwrap();
+            let half = rec.half_step.as_ref().unwrap();
+            let (ev0, ev1) = (&rec.boundary[0].pc_ev_sv, &rec.boundary[1].pc_ev_sv);
+            let mut differ = 0;
+            for i in 0..s.num_fluid() {
+                let sv0 = start.pc_ev_sv[i].z;
+                let first = (sv0 * (1. - ev0[i].y * 0.5 * dt)).max(1.);
+                if !quirks {
+                    assert_eq!(half.pc_ev_sv[i].z, first, "particle {i}");
+                }
+                let rate = if quirks { ev0[i].y } else { ev1[i].y };
+                assert_eq!(s.state().pc_ev_sv[i].z, (sv0 * (1. - rate * dt)).max(1.));
+                differ += usize::from(ev0[i].y != ev1[i].y);
+            }
+            assert!(differ > 0);
+        }
+    }
+
+    #[test]
+    fn a_held_sphere_feels_the_fluid_and_the_load_is_reported() {
+        let (mut s, _) = tank();
+        assert_eq!(s.body_load(0), Some((Vec3::ZERO, Vec3::ZERO)));
+        let rec = s.step_recorded(1e-4).unwrap();
+        assert_eq!(rec.rates.len(), 2);
+        assert!(rec.half_step.is_some());
+        assert_eq!(s.body_load(0), Some(rec.loads[1][0]));
+        // The fluid pushes the submerged sphere up.
+        assert!(rec.loads[1][0].0.z > 0.);
+        assert!((s.time() - 1e-4).abs() < 1e-18);
+    }
+}
