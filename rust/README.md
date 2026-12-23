@@ -6802,6 +6802,90 @@ const vtk = grid.fieldVtk(values, "temperature_K", "heat_flux_W_m2", -2);
 - `grid.gradients(values, bary)` samples each cell at the specified four barycentric coordinates, defaulting to its centroid. `fieldVtk` writes point values and scaled centroid gradients. Its default scale of −1 gives the electric field. Use negative conductivity for heat flux.
 - Native Rust exposes `field::Field::new`, `Field::solve`, `diffusion::gradient` and the `MeshData` methods `surface_flux`, `quadratic_surface_flux` and `field_vtk`.
 
+### Continuum stress materials
+
+`field::stress::StressMaterial` holds the stress laws of the multiphysics
+framework (ChMaterial3DStress): St Venant–Kirchhoff, Neo-Hookean, Ogden,
+the linear and Newtonian viscous laws and parallel sums of two laws. Each
+maps a deformation gradient F, and for viscous laws the spatial velocity
+gradient l, to the second Piola–Kirchhoff stress in Pa, Voigt order
+xx, yy, zz, yz, xz, xy. `tangent` returns C (dS = C dE) and the damping
+tangent D (dS = D dĖ) on engineering strain. `energy` returns the strain
+energy density of the hyperelastic laws, which the C++ classes lack; a unit
+test differentiates it against the stress. det F ≤ 0, ν outside (−1, 0.5),
+an Ogden term with μα ≤ 0, more than 64 Ogden terms and a missing l for a
+viscous law are rejected. `thermoelastic` evaluates its stress through the
+St Venant law.
+
+```js
+const { evaluate } = await createFieldStressMaterial(wasmBytes);
+const r = evaluate({ kind: "neohookean", young: 1e6, poisson: 0.45 },
+    [[1.1, 0.2, 0], [0, 0.95, 0], [0, 0, 1.05]]);
+// r.stress, r.C, r.D, r.differenceTangent, r.energy
+```
+
+`compiledQuirks` reproduces two compiled defects: the P-wave modulus of
+ChMaterial3DStressStVenant and ChMaterial3DStressNeoHookean multiplies by
+(1 − 2ν) instead of dividing, and their constructors ignore the density
+argument. The [field-materials](PARITY.md) replay compares 19,152 values
+natively and through WebAssembly.
+
+### Deformation on field elements
+
+`field::deformation::internal_loads` and `krm` evaluate one element of
+ChFEModelDeformation: the internal loads −Σ Bᵀ S w |J| and the Jacobian
+k K + r R + m M of a four-node tetrahedron or an eight-node hexahedron with
+any `StressMaterial`, at given positions and velocities. As in the class,
+K holds only the material tangent Bᵀ C B (no geometric stiffness), so it is
+exact at the reference state and approximate under stress. Elements with a
+nonpositive reference Jacobian are rejected. In JavaScript call
+`element(material, reference, positions, velocities, {k, r, m})` on
+`createFieldStressMaterial`.
+
+### Deformation models on meshes
+
+`field::model::DeformationModel` assembles ChFEModelDeformation over
+tetrahedra and hexahedra of field nodes with one material, fixed nodes,
+nodal loads and the automatic gravity of the class (ChLoaderGravity with 1
+to 5 points). `residual` gives the system residual per node.
+`solve_static_linear` is DoStaticLinear: one solve K dx = F with the sparse
+LU, so repeated calls converge as a modified Newton method.
+`step_euler_implicit_linearized` is one step of
+ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
+solve leaves the state unchanged. At most 4,000 nodes, 2,000 elements and
+1.5 million stored factor entries bound one solve; the estimate is 28 MB of
+triplets, 18 MB of matrix and 24 MB of factors (not measured). The
+[field-model](PARITY.md) replay compares a static and two 50-step
+transient runs of a compiled ChSystemNSC within 1e-11.
+
+```js
+const { model } = await createFieldStressMaterial(wasmBytes);
+const states = model(material, nodes, elements, { fixed: [0, 1, 2, 3],
+    loads: [[12, [0, -20, 5]]], gravity: { acceleration: [0, -9.81, 0], points: 1 },
+    steps: 50, dt: 5e-3 });
+// states[k].time, .positions, .velocities, .residual
+```
+
+### Thermal materials and heat loads
+
+`field::heat` holds the conduction laws of the multiphysics framework:
+`ThermalMaterial::linear` (ChMaterial3DThermalLinear, also the older
+ChContinuumThermal) and `ThermalMaterial::nonlinear`, whose conductivity
+and specific heat follow interpolated temperature curves. `Continuum` covers
+ChContinuumPoisson3D and ChContinuumElectrostatics. `tetra_face_load`
+integrates an imposed flux, convection or radiation over a tetrahedron face
+with the triangle rules of ChLoaderUVdistributed and returns the heat of the
+three face nodes; `tetra_volume_source` does the same for a volumetric
+source. In JavaScript use `createFieldHeat`.
+
+`compiledQuirks` reproduces two compiled defects: the Jacobian of
+tetrahedron face 3 uses the edges of face 2, so a uniform flux on face 3 of
+the unit tetrahedron integrates over an area of 0.5 instead of √3/2, and
+radiation uses −εσ(T − T_env)⁴, which removes heat even when the
+environment is hotter. The default follows the Boltzmann law that the class
+documents, −εσ(T⁴ − T_env⁴). The volumetric source keeps the signed Jacobian
+of the class, so a negatively oriented tetrahedron receives the opposite heat.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.
@@ -8515,8 +8599,11 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 ### Co-simulation and waves
 
 - `fmi2::VehicleDrive::instantiate()` and `await createFmiDrive(source)` provide a fixed-housing driveline. Call `setupExperiment(0, stop)`, `enterInitializationMode()`, `setReal("step_size", 0.001)` and `exitInitializationMode()`. At each communication point set `driveshaft_torque`, call `doStep(t, 0.001)` and read `getReal("driveshaft_speed")`. The [optional Linux FMU](fmi2/README.md) documents all axial wheel signals and lifecycle calls.
+- `fmi3::Exporter` builds FMI 2.0 and FMI 3.0 model descriptions with fmu-forge's attribute rules, value references and vector, quaternion, coordinate-system and moving-frame families; `Description::parse` and `await readModelDescription(source, xml)` read a `modelDescription.xml` back into rows. `fmi2::driver::PathFollowerCosim` and `PathFollowerModex` run the two path-follower units through `fmi2::units::Component`; in JavaScript `await createFmiPathFollower(source, pathText, { modelExchange })` returns the same lifecycle with `setReal`, `getReal`, `doStep` and `derivatives`. Set `compiledQuirks` to reproduce the compiled model-exchange unit, whose derivatives equal its states.
 - `tdpf::Heave::new(HeaveModel::sphere_5m(), HeaveConfig::default())` and `await createHeave(source)` simulate a guided sphere in regular waves. `step(dt)` uses incoming hydrostatic, excitation, radiation and damper forces. JS defaults to 0.015 s. Use zero amplitude and damping for free decay. `regularResponse(dt)` estimates the periodic mean, amplitude and phase lag after transients decay. It assumes more than two samples per cycle and supports up to 100,000 retained velocity samples including the current one. It does not guarantee stability.
 - `tdpf::bemio::BemioData::read(bytes, bodies)` reads a BEMIO hydrodynamic file as SEA-Stack's `H5FileInfo::ReadH5Data` does for `ChFsiFluidSystemTDPF`, with the same `rho` and `rho g` scaling, through the library-free HDF5 reader. `HeaveModel::from_bemio(&data, body)` builds the heave model of one body; for the 5 m sphere it equals `HeaveModel::sphere_5m()` exactly. A scalar stored as a string is parsed with the rules of `std::stod`, as the C++ parses it: `0x10` is 16, a number followed by other text leaves 0. The compiled C++ reads a variable-length string as the bytes of a `char` pointer and leaves 0; Rust parses the text, and `BemioData::read_with(bytes, bodies, true)` keeps the compiled 0. In JavaScript use `readBemio(source, bytes, { bodies, compiledQuirks })` and pass `readBemioHeaveModel(source, bytes)` as the `model` option of `createHeave`.
+- `tdpf::hydro::HydroModel::new(&bemio, bodies, &HydroOptions)` and `await createTdpfHydro(source, bytes, bodies, options)` are the six-axis hydrodynamic loads of `ChFsiFluidSystemTDPF` on several bodies (SEA-Stack's `HydroModel` as `HydroModelBuilder::Build` assembles it): linear hydrostatics about the centers of gravity of the file with the gravity of the fluid system, radiation by convolution of the impulse response functions with truncation, Savitzky-Golay or moving-average smoothing and a half-cosine taper, and wave excitation in the frequency domain (Cartesian or polar interpolation over frequencies and headings, wrapping past the last heading) or by convolution of the excitation impulse response, which `AUTO` selects for irregular seas of one heading. The sea state is a `ChTdpfSeaState` (`mbs_yaml::tdpf::SeaState`, so `HydroOptions::from_description` takes a parsed `ChParserTdpfYAML` file): regular waves, JONSWAP and Pierson-Moskowitz partitions with cos-2s spreading and MT19937 phases drawn as libstdc++ draws them, or the DFT of an elevation record (`tdpf::waves::parse_eta`). Wave numbers solve the finite-depth dispersion relation with a nonzero `SeaState::g`, as `ChTdpfSeaState` documents, or else with the gravity of the file; `HydroOptions::compiled_quirks` (JS `compiledQuirks`) gives the compiled C++, which replaces a gravity of 9.81 m/s² too and recomputes the wave numbers with the gravity of the file whenever that differs from 9.81 m/s² (`LinearDirectionalWaveField::ApplySimulationEnvironment`). `evaluate(states, time)` refuses a repeated time with the model unchanged (the C++ throws). The [replay](tests/tdpf_hydro.rs) compares 535 load samples and 445 wave samples of seven scenes on the 5 m sphere and the two-body OSWEC with the real `Chrono_fsitdpf` (largest relative load error 5.5e-16, largest wave error 1.0e-15 m). State-space radiation and nonlinear hydrostatics are not ported and are refused.
+- `tdpf::floating::FloatingSystem::new(model, bodies, gravity, reference_points)` and `createTdpfHydro(...).float(bodies, gravity, referencePoints)` step free bodies as `ChFsiSystemTDPF` does: the fluid loads at the start of the step, then one Euler implicit linearized step of a `ChSystemNSC` whose mass matrix carries the coupled 6N × 6N infinite-frequency added mass of `ChLoadHydrodynamics` in the inertial frame (`diag(m I, J) + T^T A T` with `T = diag(I, R)`, shifted to the hydrodynamic reference points at initialization) and which the Barzilai-Borwein solver inverts. The [replay](tests/tdpf_floating.rs) compares a tilted spinning sphere in free decay (1200 steps), the sphere in regular waves at 25° with an offset reference point (800 steps) and the free OSWEC flap and base (300 steps) with the real `ChFsiSystemTDPF` (180 samples, largest state error 1.6e-12, largest relative load error 2.3e-12).
 - The built-in coefficients cover one heading. For a custom JS `model` pass `referenceZ`, `buoyancy`, `stiffness`, `addedMass`, `excitation` rows of angular frequency, magnitude and phase, and `radiation` rows of lag and kernel value. Use SI units and uniformly spaced frequencies. No HDF5 reader is required at runtime.
 
 For time-resolved LiDAR, call `const scan = world.beginScan(options)`,

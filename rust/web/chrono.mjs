@@ -12921,6 +12921,164 @@ export async function createPolarDecomposition(source) {
     };
 }
 
+// Stress materials of the multiphysics FEA framework (ChMaterial3DStress):
+// St Venant, Neo-Hookean, Ogden, linear and Newtonian viscous laws and
+// parallel sums. A material is {kind: "stvenant" | "neohookean", young,
+// poisson, density}, {kind: "ogden", kappa, terms: [[mu, alpha], ...]},
+// {kind: "viscolinear" | "visconewton", volumetric, deviatoric} or
+// {kind: "parallel", a, b}. evaluate(material, F, l) takes F and the spatial
+// velocity gradient l as three rows each (l only for viscous laws) and returns
+// the PK2 stress in Voigt order xx, yy, zz, yz, xz, xy (Pa), the tangents C and
+// D on engineering strain, the forward-difference tangent (null unless
+// hyperelastic), the energy density (null unless hyperelastic), whether l is
+// needed and the density. compiledQuirks keeps the compiled density of 1000
+// kg/m^3 and the compiled P-wave modulus.
+export async function createFieldStressMaterial(source) {
+    const wasm = await instantiate(source);
+    const rows = (m, name) => (check(Array.isArray(m) && m.length === 3 && m.every(r => r?.length === 3), name),
+        m.flatMap(r => Array.from(r)));
+    const encode = (m, depth = 0) => {
+        check(m && typeof m === "object" && depth <= 8);
+        switch (m.kind) {
+        case "stvenant": case "neohookean":
+            return [m.kind === "stvenant" ? 1 : 2, m.young, m.poisson, m.density ?? 1000];
+        case "ogden":
+            check(Array.isArray(m.terms) && m.terms.length <= 64 && m.terms.every(t => t?.length === 2));
+            return [3, m.kappa, m.terms.length, ...m.terms.flat()];
+        case "viscolinear": case "visconewton":
+            return [m.kind === "viscolinear" ? 4 : 5, m.volumetric, m.deviatoric];
+        case "parallel":
+            return [6, ...encode(m.a, depth + 1), ...encode(m.b, depth + 1)];
+        default:
+            check(false, "material kind");
+        }
+    };
+    const matrix = (d, at) => Array.from({length: 6}, (_, i) => Array.from(d.slice(at + 6 * i, at + 6 * i + 6)));
+    return {
+        evaluate(material, F, l, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const values = [...encode(material), ...rows(F, "F"),
+                ...(l === undefined || l === null ? [0] : [1, ...rows(l, "l")])];
+            check(values.length <= 4096 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_stress_evaluate(compiledQuirks));
+            return { stress: Array.from(d.slice(0, 6)), C: matrix(d, 6), D: matrix(d, 42),
+                differenceTangent: Number.isNaN(d[78]) ? null : matrix(d, 78),
+                energy: Number.isNaN(d[114]) ? null : d[114],
+                needsVelocityGradient: d[115] === 1, density: d[116] };
+        },
+        // G, lambda, K, P-wave modulus and density; with shear > 0 also the
+        // Poisson ratio and lambda after SetShearModulus(shear).
+        moduli({ young, poisson, density = 1000, shear = 0 }, { compiledQuirks = false } = {}) {
+            check([young, poisson, density, shear].every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            const d = geometryResult(wasm, wasm.field_elastic_moduli(young, poisson, density, shear, compiledQuirks));
+            const out = { shear: d[0], lameFirst: d[1], bulk: d[2], pWave: d[3], density: d[4] };
+            return d.length > 5 ? { ...out, poisson: d[5], lameFirstAfterShear: d[6] } : out;
+        },
+        // ChFEModelDeformation on a Tetrahedron4 (4 nodes) or Hexahedron8 (8
+        // nodes): reference, positions and velocities as [x, y, z] lists.
+        // Returns the internal loads (N, 3n) and k K + r R + m M as rows.
+        element(material, reference, positions, velocities, { k = 1, r = 0, m = 0, order = 0, compiledQuirks = false } = {}) {
+            const n = reference?.length;
+            check((n === 4 || n === 8) && [reference, positions, velocities].every(list =>
+                Array.isArray(list) && list.length === n && list.every(p => p?.length === 3)));
+            const values = [n, ...reference.flat(), ...positions.flat(), ...velocities.flat(), ...encode(material)];
+            check(values.length <= 4096 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_deformation_element(k, r, m, order, compiledQuirks));
+            const size = 3 * n;
+            return { loads: Array.from(d.slice(0, size)),
+                jacobian: Array.from({ length: size }, (_, i) => Array.from(d.slice(size + size * i, size + size * (i + 1)))) };
+        },
+        // ChFEModelDeformation over nodes [[x, y, z], ...] and elements of 4 or 8
+        // node indices: `statics` DoStaticLinear solves, then `steps` linearized
+        // implicit Euler steps of `dt`. Returns every state with time,
+        // positions, velocities and residual per node.
+        model(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
+            statics = 0, steps = 0, dt = 0, compiledQuirks = false } = {}) {
+            check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
+            check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
+            check(Array.isArray(fixed) && Array.isArray(loads) && loads.every(l => l?.length === 2 && l[1]?.length === 3));
+            const flags = new Array(nodes.length).fill(0), force = nodes.map(() => [0, 0, 0]);
+            fixed.forEach(i => { check(Number.isInteger(i) && i >= 0 && i < nodes.length); flags[i] = 1; });
+            loads.forEach(([i, f]) => { check(Number.isInteger(i) && i >= 0 && i < nodes.length); force[i] = Array.from(f); });
+            const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
+            check(g.length === 4 && Number.isInteger(statics) && Number.isInteger(steps) && statics >= 0 && steps >= 0);
+            const values = [nodes.length, ...nodes.flatMap((p, i) => [...p, flags[i], ...force[i]]),
+                elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...encode(material)];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
+            check((statics + steps + 1) * (1 + 9 * nodes.length) <= 1 << 20, "too many states");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_deformation_model(statics, steps, dt, compiledQuirks));
+            const n = nodes.length, width = 1 + 9 * n;
+            const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
+            return Array.from({ length: d.length / width }, (_, k) => ({ time: d[k * width],
+                positions: points(k * width + 1), velocities: points(k * width + 1 + 3 * n), residual: points(k * width + 1 + 6 * n) }));
+        },
+        // SetAsEquivalentNeoHookean: Ogden terms [[mu, alpha], ...] and kappa.
+        ogdenEquivalent(young, poisson) {
+            const d = geometryResult(wasm, wasm.field_ogden_equivalent(young, poisson));
+            return { terms: [[d[0], d[2]], [d[1], d[3]]], kappa: d[4] };
+        },
+    };
+}
+
+// Thermal materials, scalar continua and heat loads of the multiphysics FEA
+// framework. material({density, conductivity, specificHeat}) takes numbers
+// or [[T, value], ...] curves (ChMaterial3DThermalLinear / Nonlinear) and
+// returns {flux(T, gradT), ...}. continuum("poisson" | "thermal" |
+// "electrostatics", ...) gives the matrix, Z and density of the older
+// ChContinuum classes. faceLoad(nodes, temperatures, face, load, order)
+// integrates {flux} | {convection, fluid} | {emissivity, environment} on a
+// tetrahedron face and returns {heat: [3 W], normal}; volumeSource(nodes, q,
+// order) returns the heat of the four nodes. compiledQuirks reproduces the
+// compiled face-3 Jacobian and the compiled radiation law.
+export async function createFieldHeat(source) {
+    const wasm = await instantiate(source);
+    const property = p => typeof p === "number" ? [0, p]
+        : (check(Array.isArray(p) && p.length >= 1 && p.length <= 1024 && p.every(q => q?.length === 2)), [p.length, ...p.flat()]);
+    const tet = (nodes, extra = []) => {
+        check(Array.isArray(nodes) && nodes.length === 4 && nodes.every(n => n?.length === 3));
+        writeBytes(wasm, new Uint8Array(Float64Array.from([...nodes.flat(), ...extra]).buffer));
+    };
+    const rows = d => [0, 1, 2].map(i => Array.from(d.slice(3 * i, 3 * i + 3)));
+    return {
+        material({ density = 1000, conductivity = 1, specificHeat = 1000 } = {}) {
+            const values = [density, ...property(conductivity), ...property(specificHeat)];
+            check(values.every(v => typeof v === "number"));
+            return {
+                // q = -k(T) grad T (W/m^2), the tangent k(T) I and rho c(T).
+                flux(temperature, gradient) {
+                    check(gradient?.length === 3);
+                    writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+                    const d = geometryResult(wasm, wasm.field_thermal_evaluate(temperature, ...gradient));
+                    return { flux: Array.from(d.slice(0, 3)), tangent: rows(d.slice(3, 12)), dtMultiplier: d[12] };
+                },
+            };
+        },
+        continuum(kind, { density = 1000, conductivity = 1, specificHeat = 1000, relativePermittivity = 1 } = {}) {
+            const args = { poisson: [1, density, 0, 0], thermal: [2, conductivity, specificHeat, density],
+                electrostatics: [3, relativePermittivity, 0, 0] }[kind];
+            check(args !== undefined);
+            const d = geometryResult(wasm, wasm.field_continuum(...args));
+            return { matrix: rows(d), dtMultiplier: d[9], density: d[10] };
+        },
+        faceLoad(nodes, temperatures, face, load, order = 1, { compiledQuirks = false } = {}) {
+            check(temperatures?.length === 4 && typeof compiledQuirks === "boolean");
+            const [kind, a, b] = load.flux !== undefined ? [1, load.flux, 0]
+                : load.convection !== undefined ? [2, load.convection, load.fluid]
+                : [3, load.emissivity, load.environment];
+            tet(nodes, Array.from(temperatures));
+            const d = geometryResult(wasm, wasm.field_heat_face_load(kind, face, order, a, b, compiledQuirks));
+            return { heat: Array.from(d.slice(0, 3)), normal: Array.from(d.slice(3, 6)) };
+        },
+        volumeSource(nodes, source, order = 1) {
+            tet(nodes);
+            return Array.from(geometryResult(wasm, wasm.field_heat_volume_source(source, order)));
+        },
+    };
+}
+
 // ChContactForcePhysicalSMC: the mass-independent Hooke or Hertz contact force. The composite coefficients are
 // rounded to float as in ChContactMaterialCompositeSMC. evaluate returns the force [x, y, z] in N on object 2, or
 // throws with the C++ reason ("mu_eff", "kn", "gn", "kt", "gt", "unsupported") or "not finite".
@@ -19523,6 +19681,112 @@ export async function createHeave(source, options = {}) {
     };
 }
 
+// The six-axis hydrodynamic model of ChFsiFluidSystemTDPF (SEA-Stack's HydroModel) for `bodies` bodies of
+// a BEMIO file. `options` mirrors ChTdpfSeaState and the solver settings, with the names of the TDPF
+// YAML files: seaState { type: "none" | "regular" | "irregular", depth, g, amplitude, omega, directionDeg,
+// phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
+// "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
+// [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
+// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
+// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
+// compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
+// Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
+export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
+    check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 1 && bodies <= 64);
+    check(options && typeof options === "object" && !Array.isArray(options));
+    const pick = (value, names, fallback) => {
+        const i = names.indexOf(value ?? fallback);
+        check(i >= 0);
+        return i;
+    };
+    const sea = options.seaState ?? {};
+    const radiation = options.radiation ?? {};
+    const partitions = sea.partitions ?? [];
+    const record = sea.etaRecord ?? [];
+    check(Array.isArray(partitions) && partitions.length <= 64 && Array.isArray(record) && record.length <= 1000000);
+    check(record.every(r => Array.isArray(r) && r.length === 2));
+    const gravity = options.gravity ?? [0, 0, -9.8];
+    check(Array.isArray(gravity) && gravity.length === 3);
+    const head = [
+        pick(sea.type, ["none", "regular", "irregular"], "none"), sea.depth ?? 0, sea.g ?? 0, sea.amplitude ?? 0,
+        sea.omega ?? 0, sea.directionDeg ?? 0, sea.phaseRad ?? 0, sea.nOmega ?? 512, sea.nTheta ?? 1,
+        sea.omegaMin ?? 0, sea.omegaMax ?? 0, sea.seed ?? 42, partitions.length, record.length,
+        radiation.truncationTime ?? 0, pick(radiation.smoothing, ["none", "sg", "moving_average"], "none"),
+        radiation.window ?? 5, radiation.taper ? 1 : 0, radiation.taperStart ?? 0.8, radiation.taperEnd ?? 1,
+        radiation.taperFinal ?? 0, pick(options.excitationMethod, ["auto", "irf", "fd"], "auto"),
+        pick(options.interpolation, ["cartesian", "polar"], "cartesian"), options.rampDuration ?? 0,
+        options.excitationTruncationTime ?? 0, ...gravity, options.compiledQuirks ? 1 : 0,
+    ];
+    const parts = partitions.flatMap(p => [
+        pick(p.spectrum, ["jonswap", "pierson_moskowitz"], "jonswap"), p.hs ?? 0, p.tp ?? 0, p.gamma ?? 3.3,
+        pick(p.spreading, ["none", "cos2s"], "none"), p.meanDirectionDeg ?? 0, p.s ?? 12,
+    ]);
+    const wasm = await instantiate(source);
+    check(typeof wasm.tdpf_hydro_init === "function");
+    writeBytes(wasm, bytes);
+    writeVectors(wasm, wasm.mesh_values, head, parts, record.flat());
+    const components = wasm.tdpf_hydro_init(bodies);
+    check(components >= 0);
+    function query(action, argument = 0, input = []) {
+        check(Number.isFinite(argument));
+        writeVectors(wasm, wasm.mesh_values, input);
+        return geometryResult(wasm, wasm.tdpf_hydro_query(action, argument));
+    }
+    const groups = (data, n) => Array.from({ length: data.length / n }, (_, i) => Array.from(data.subarray(i * n, (i + 1) * n)));
+    const load = l => ({ force: l.slice(0, 3), torque: l.slice(3) });
+    return {
+        bodies, components,
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+        // `states`: per body { position, rotation [w, x, y, z], velocity, angularVelocity } at `time` (s).
+        evaluate(states, time) {
+            check(Array.isArray(states) && states.length === bodies);
+            const input = states.flatMap(s => [...s.position, ...s.rotation, ...s.velocity, ...s.angularVelocity]);
+            check(input.length === 13 * bodies);
+            return groups(query(0, time, input), 6).map(load);
+        },
+        addedMass: () => groups(query(1), 36).map(m => groups(Float64Array.from(m), 6)),
+        wave(point, time) {
+            check(Array.isArray(point) && point.length === 3);
+            const [elevation, ...rest] = query(2, time, point);
+            return { elevation, velocity: rest.slice(0, 3), acceleration: rest.slice(3) };
+        },
+        reset() { query(3); },
+        equilibrium: () => groups(query(4), 3),
+        waveComponents: () => components === 0 ? [] : groups(query(5), 5)
+            .map(([omega, k, direction, amplitude, phase]) => ({ omega, k, direction, amplitude, phase })),
+        // Free bodies (FloatingSystem): per body { mass, inertia (3×3 rows), position, rotation,
+        // velocity, angularVelocity (body axes) }, gravity and optional reference points (body axes).
+        // The hydrodynamic model then belongs to the floating system.
+        float(bodyList, floatGravity = [0, 0, -9.81], referencePoints = []) {
+            check(Array.isArray(bodyList) && bodyList.length === bodies && Array.isArray(referencePoints));
+            const input = bodyList.flatMap(b => [b.mass, ...b.inertia.flat(), ...b.position, ...b.rotation,
+                ...b.velocity, ...b.angularVelocity]);
+            check(input.length === 23 * bodies && floatGravity.length === 3);
+            writeVectors(wasm, wasm.mesh_values, input, floatGravity, referencePoints.flat());
+            check(wasm.tdpf_floating_init(referencePoints.length));
+            const state = data => ({
+                time: data[0],
+                bodies: groups(data.subarray(1, 1 + 13 * bodies), 13).map(s => ({
+                    position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10),
+                })),
+            });
+            const run = (action, argument = 0) => {
+                check(Number.isFinite(argument));
+                return geometryResult(wasm, wasm.tdpf_floating_query(action, argument));
+            };
+            return {
+                state: () => state(run(0)),
+                reset: () => state(run(1)),
+                step(h) {
+                    const data = run(2, h);
+                    return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };
+                },
+                massMatrix: () => groups(run(3), 6 * bodies),
+            };
+        },
+    };
+}
+
 // The heave model that a Chrono::FSI-TDPF wrapper describes (FsiDescription::heave in Rust): one FSI
 // body guided along Z, with the embedded 5 m sphere data, whose buoyancy and hydrostatic stiffness
 // scale with the gravity of the wrapper. `catalog` maps the names of the multibody and
@@ -19604,6 +19868,88 @@ function fmiComponent(wasm, variables) {
         time() { return wasm.fmi_drive_time(); },
         terminate() { check(wasm.fmi_drive_terminate()); },
         reset() { wasm.fmi_drive_reset(); },
+    };
+}
+
+// Rows of a model description: one array of text fields per row (model, unit,
+// var, output, derivative, unknown), as chrono_rs::fmi3::Description::rows.
+function fmiRows(text) {
+    return text.split("\n").filter(line => line.length > 0).map(line => {
+        const fields = [""];
+        let quoted = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"' && quoted && line[i + 1] === '"') { fields[fields.length - 1] += '"'; i++; }
+            else if (ch === '"') quoted = !quoted;
+            else if (ch === "," && !quoted) fields.push("");
+            else fields[fields.length - 1] += ch;
+        }
+        return fields;
+    });
+}
+
+function fmiText(wasm, size) {
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size));
+}
+
+// Read an FMI 2.0 or 3.0 modelDescription.xml (at most 4 MiB) into its rows.
+// Variable rows hold index, name, value reference, type, causality,
+// variability, initial, unit, start, derivative and description.
+export async function readModelDescription(source, xml) {
+    check(typeof xml === "string" && xml.length > 0 && xml.length <= 4194304);
+    const wasm = await geometryInput(source, xml);
+    const size = wasm.fmi_description_rows();
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return fmiRows(fmiText(wasm, size));
+}
+
+// The modelDescription.xml that the C++ build writes for a Chrono::Vehicle unit:
+// FMU2cs_PathFollowerDriver, FMU2me_PathFollowerDriver, FMU2cs_ForceElementTire,
+// FMU2cs_Powertrain or FMU2cs_WheeledVehiclePtrain. File parameters start with
+// "resources/".
+export async function fmiUnitDescription(source, model) {
+    check(typeof model === "string" && model.length > 0 && model.length <= 64);
+    const wasm = await geometryInput(source, model);
+    const size = wasm.fmi_unit_xml();
+    check(size > 0);
+    return fmiText(wasm, size);
+}
+
+// FMU_PathFollowerDriver as co-simulation (default) or model exchange. `path`
+// is the text of the Bezier path file that `path_file` names. With
+// compiledQuirks the model-exchange derivatives are the states and err_long
+// aliases err_lat, as the C++ unit is compiled.
+export async function createFmiPathFollower(source, path, { modelExchange = false, compiledQuirks = false } = {}) {
+    check(typeof path === "string" && path.length <= 1048576);
+    check(typeof modelExchange === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, path);
+    check(wasm.fmi_unit_new(modelExchange ? 1 : 0, compiledQuirks));
+    const rows = fmiRows(fmiText(wasm, wasm.fmi_unit_rows()));
+    const references = new Map(rows.filter(r => r[0] === "var" && r[4] === "Real").map(r => [r[2], Number(r[3])]));
+    const reference = name => {
+        check(references.has(name));
+        return references.get(name);
+    };
+    return {
+        description: rows,
+        enterInitializationMode() { check(wasm.fmi_unit_enter()); },
+        exitInitializationMode() { check(wasm.fmi_unit_exit()); },
+        setReal(name, value) { check(Number.isFinite(value) && wasm.fmi_unit_set_real(reference(name), value)); },
+        getReal(name) {
+            const value = wasm.fmi_unit_get_real(reference(name));
+            check(!Number.isNaN(value));
+            return value;
+        },
+        doStep(current, interval) { check(wasm.fmi_unit_step(current, interval)); },
+        time() { return wasm.fmi_unit_time(); },
+        setTime(time) { check(wasm.fmi_unit_set_time(time)); },
+        setContinuousStates([a, b]) { check(wasm.fmi_unit_set_states(a, b)); },
+        getDerivatives() {
+            const n = wasm.fmi_unit_derivatives();
+            check(n > 0);
+            return Array.from(geometryResult(wasm, n));
+        },
+        terminate() { check(wasm.fmi_unit_terminate()); },
     };
 }
 

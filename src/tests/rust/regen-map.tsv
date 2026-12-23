@@ -327,11 +327,17 @@ field-curved.csv	field-curved		field-curved.csv
 field-electrostatics.csv	field-electrostatics		field-electrostatics.csv
 field-plasticity.csv	field-plasticity		field-plasticity.csv
 field-thermal.csv	field-thermal		field-thermal.csv
+field-deformation.csv	field-deformation		cpp.csv
+field-heat.csv	field-heat		cpp.csv
+field-model.csv	field-model		cpp.csv
+field-materials.csv	field-materials		cpp.csv
 field-thermoelastic.csv	field-thermoelastic		field-thermoelastic.csv
 fluid-piston.csv	fluid-piston		fluid-piston.csv
 fluid-tank.csv	fluid-piston	--tank	fluid-tank.csv
 fmi-drive.csv	fmi-drive	?	-
 fmi-vehicle.csv	fmi-drive	?	-
+fmi-description.csv	fmi-description	-	fmi-description.csv
+fmi-units.csv	fmi-units	-	fmi-units.csv
 hdf5-utils.csv	hdf5-utils		cpp.csv
 hht-archive.csv	hht-archive		hht-archive.csv
 hht-checkpoint.csv	slider-assembly	--checkpoint	hht-checkpoint.csv
@@ -668,6 +674,8 @@ tapered-fpm.csv	tapered-fpm		tapered-fpm.csv
 tapered-frames.csv	tapered-fpm		tapered-frames.csv
 tapered-lumped.csv	tapered-fpm		tapered-lumped.csv
 tdpf-bemio.csv	tdpf-bemio		cpp.csv
+tdpf-floating.csv	tdpf-floating		tdpf-floating.csv
+tdpf-hydro.csv	tdpf-hydro		tdpf-hydro.csv
 tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
 terrain-random-surface.csv	terrain-random-surface		terrain-random-surface.csv

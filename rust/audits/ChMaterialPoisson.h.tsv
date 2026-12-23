@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+class ChApi ChMaterialPoisson	33	rust/src/field/heat.rs Continuum::Poisson	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Same data as ChContinuumPoisson3D.
+ChMaterialPoisson()	35	rust/src/field/heat.rs Continuum::poisson	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Identity matrix.
+~ChMaterialPoisson()	37	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
+ConstitutiveMatrix()	41	rust/src/field/heat.rs Continuum::matrix	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Public matrix field of the variant.
+Get_DtMultiplier()	44	rust/src/field/heat.rs Continuum::dt_multiplier	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Zero.

@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+#define ChApiFMI ChApiEXPORT	25	missing	missing	missing — Shared-library export macro; Rust has no counterpart.
+#define ChApiFMI ChApiIMPORT	27	missing	missing	missing — Shared-library import macro; Rust has no counterpart.
