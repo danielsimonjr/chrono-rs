@@ -809,6 +809,60 @@ mod tests {
         }
     }
 
+    /// The grid of [saddle] and `bodies` rigid bodies (1 kg, 0.01 kg m²), each held to two of its nodes by two
+    /// spherical joints: 6 coordinates and 6 rows per body, coupled by 1 and by lever arms of up to 0.5 m.
+    fn jointed(nx: usize, ny: usize, bodies: usize) -> CsrMatrix {
+        let mesh = saddle(nx, ny, 0, 5);
+        let first = 3 * nx * ny;
+        let mut entries = Vec::new();
+        for i in 0..first {
+            for k in mesh.offsets[i]..mesh.offsets[i + 1] {
+                entries.push((i, mesh.columns[k], mesh.values[k]));
+            }
+        }
+        let mut couple = |row: usize, column: usize, value: f64| {
+            entries.extend([(row, column, value), (column, row, value)]);
+        };
+        for b in 0..bodies {
+            let body = first + 12 * b;
+            for end in 0..2 {
+                let node = (37 * b + 171 * end) % (nx * ny);
+                let row = body + 6 + 3 * end;
+                let lever = [0.5, 0.2, 0.05].map(|r| if end == 0 { r } else { -r });
+                for c in 0..3 {
+                    couple(row + c, 3 * node + c, 1.);
+                    couple(row + c, body + c, -1.);
+                    couple(row + c, body + 3 + (c + 1) % 3, lever[(c + 2) % 3]);
+                    couple(row + c, body + 3 + (c + 2) % 3, -lever[(c + 1) % 3]);
+                }
+            }
+        }
+        for b in 0..bodies {
+            for c in 0..6 {
+                let i = first + 12 * b + c;
+                entries.push((i, i, if c < 3 { 1. } else { 0.01 }));
+            }
+        }
+        CsrMatrix::from_triplets(first + 12 * bodies, entries).unwrap()
+    }
+
+    #[test]
+    fn the_joints_of_light_bodies_keep_the_fill_of_the_mesh() {
+        // The inertia of a body is some 100 times smaller than the lever arms of its joints, yet its diagonal stays
+        // the pivot of its column: the rows of the joints wait for it.
+        let plain = saddle(20, 20, 0, 5).factor_lu_ordered(usize::MAX).unwrap();
+        let a = jointed(20, 20, 30);
+        assert_eq!(a.deferred_rows().iter().filter(|&&d| d).count(), 180);
+        let lu = a.factor_lu_ordered(usize::MAX).unwrap();
+        assert!(
+            lu.stored_entries() * 10 < plain.stored_entries() * 16,
+            "{} {}",
+            lu.stored_entries(),
+            plain.stored_entries()
+        );
+        assert!(residual(&a, &lu) < 1e-13, "{}", residual(&a, &lu));
+    }
+
     #[test]
     fn a_failed_deferred_order_falls_back_to_the_plain_one() {
         // Row 0 couples to row 1 by c. Deferred, it has the pivot -c² / 4, which underflows to zero for c = 1e-170;
@@ -866,13 +920,13 @@ mod tests {
             )
             .unwrap()
         };
-        assert_eq!(matrix(2.).deferred_rows(), [false, false, true]);
+        assert_eq!(matrix(0.002).deferred_rows(), [false, false, true]);
         // A light coordinate (the slope of an ANCF node held by a joint): its column pivots on row 2 in any order.
-        assert_eq!(matrix(1.99).deferred_rows(), [false, false, false]);
+        assert_eq!(matrix(0.00199).deferred_rows(), [false, false, false]);
         // An asymmetric coupling counts on both sides.
-        let a = CsrMatrix::from_triplets(2, [(0, 0, 1.), (0, 1, 3.), (1, 0, 0.5)]).unwrap();
+        let a = CsrMatrix::from_triplets(2, [(0, 0, 1.), (0, 1, 1001.), (1, 0, 0.5)]).unwrap();
         assert_eq!(a.deferred_rows(), [false, false]);
-        for d in [2., 1.99] {
+        for d in [2., 0.002, 0.00199] {
             let x = matrix(d)
                 .factor_lu_ordered(64)
                 .unwrap()

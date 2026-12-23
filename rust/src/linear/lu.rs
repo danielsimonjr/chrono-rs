@@ -23,8 +23,10 @@ mod solve;
 pub const ORDERED_PIVOT_THRESHOLD: f64 = 1e-3;
 
 /// A zero-diagonal row may be ordered after its neighbours ([CsrMatrix::factor_lu_ordered]) when the diagonal of
-/// each neighbour is at least this multiple of their coupling.
-pub const DEFERRED_DOMINANCE: f64 = 1.;
+/// each neighbour is at least this multiple of their coupling. That is the condition under which the neighbour's
+/// diagonal stays the pivot of its own column. A stricter rule would leave out the joints of light bodies, whose
+/// inertia is much smaller than the lever arms of the joints.
+pub const DEFERRED_DOMINANCE: f64 = ORDERED_PIVOT_THRESHOLD;
 
 /// Reusable LU factors of a real square matrix. The original matrix may
 /// be dropped once factorization succeeds.
@@ -168,16 +170,13 @@ impl CsrMatrix {
         }
         // Two orders; the symbolic fill assumes diagonal pivots, which the plain order does not keep for the
         // zero-diagonal rows. The deferred order goes first unless its fill is clearly larger. A try stops at twice
-        // its expected entries. The last resort is the plain order with the whole budget, after any failure of a
-        // try, so whatever the plain order factors within `max_entries` still factors.
+        // its expected entries, and the plain one already where the deferred one is expected to end. The last
+        // resort is the plain order with the whole budget, after any failure of a try, so whatever the plain order
+        // factors within `max_entries` still factors.
         let later = order::order_and_fill(n, entries, &deferred)?;
-        let expected = |fill: usize| {
-            fill.saturating_mul(2)
-                .saturating_add(n)
-                .saturating_mul(2)
-                .min(max_entries)
-        };
-        let budget = expected(plain.1);
+        let expected = |fill: usize| fill.saturating_mul(2).saturating_add(n);
+        let twice = |fill: usize| expected(fill).saturating_mul(2).min(max_entries);
+        let budget = twice(plain.1).min(expected(later.1));
         let mut plain_failure = None;
         if 4 * later.1 > 5 * plain.1 {
             match self.factor_in_order(plain.clone(), budget) {
@@ -186,7 +185,7 @@ impl CsrMatrix {
                 done => return done,
             }
         }
-        let budget = expected(later.1);
+        let budget = twice(later.1);
         if let Ok(lu) = self.factor_in_order(later, budget) {
             return Ok(lu);
         }
