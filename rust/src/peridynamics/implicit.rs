@@ -23,7 +23,8 @@ pub(super) fn advance(
         }
         let mass = model.node_mass(i);
         let external = loads.get(i).copied().unwrap_or(Vec3::ZERO);
-        let force = if options.is_none() {
+        // Explicit parts of a composite add their forces too.
+        let force = if options.is_none() || matches!(model.law, Law::Composite(..)) {
             model.response.forces[i] + external
         } else {
             external
@@ -145,12 +146,62 @@ fn append_bonds(
     dt: f64,
     constraints: &mut Vec<Constraint>,
 ) -> Result<(), Error> {
-    let Law::Brittle(material) = &model.law else {
-        return Err(Error::InvalidInput);
-    };
-    let family = forces::family(model)?;
+    match &model.law {
+        Law::Brittle(material) => {
+            let family = forces::family(model)?;
+            bond_rows(
+                model,
+                &model.bonds,
+                &family,
+                material,
+                options.break_stretch,
+                dt,
+                constraints,
+            )
+        }
+        Law::Composite(parts, _) => {
+            for (k, part) in parts.iter().enumerate() {
+                if let Matter::Implicit {
+                    material,
+                    break_stretch,
+                } = &part.matter
+                {
+                    let start = model.bonds.partition_point(|b| b.material < k);
+                    let end = model.bonds.partition_point(|b| b.material <= k);
+                    let group = &model.bonds[start..end];
+                    let family = forces::intact_volumes_of(model, group)?;
+                    bond_rows(
+                        model,
+                        group,
+                        &family,
+                        material,
+                        *break_stretch,
+                        dt,
+                        constraints,
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        _ => Err(Error::InvalidInput),
+    }
+}
+
+/// The compliant rows of the bonds of one ChMatterPeriBBimplicit matter
+/// (ChMatterPeriBBimplicit::IntLoadConstraint_C). A bond beyond
+/// `break_stretch` has no row from the step in which it breaks; the C++
+/// keeps its row, which only pushes, until the next Setup.
+fn bond_rows(
+    model: &System,
+    bonds: &[Bond],
+    family: &[f64],
+    material: &Material,
+    break_stretch: f64,
+    dt: f64,
+    constraints: &mut Vec<Constraint>,
+) -> Result<(), Error> {
     let interval = dt + material.damping;
-    for bond in &model.bonds {
+    for bond in bonds {
         if bond.broken {
             continue;
         }
@@ -166,7 +217,7 @@ fn append_bonds(
         if length == 0. || !stretch.is_finite() {
             return Err(Error::NumericalFailure);
         }
-        if stretch > options.break_stretch {
+        if stretch > break_stretch {
             continue;
         }
         let direction = delta / length;
@@ -190,7 +241,7 @@ fn append_bonds(
             Constraint::bilateral(jacobian, bias)
         };
         // Intact impulse = −dt K (extension + (dt + damping) Jv_next).
-        let stiffness = forces::stiffness(model, bond, &family, material.young);
+        let stiffness = forces::stiffness(model, bond, family, material.young);
         row.compliance = (dt * interval).recip() / stiffness;
         if !row.compliance.is_finite() || row.compliance <= 0. {
             return Err(Error::NumericalFailure);
@@ -318,6 +369,36 @@ mod tests {
                 .x,
             -4.
         );
+    }
+
+    #[test]
+    fn an_implicit_part_omits_a_bond_beyond_its_break_stretch() {
+        let part = Part {
+            matter: Matter::Implicit {
+                material: Material {
+                    young: 10.,
+                    density: 1.,
+                    damping: 0.125,
+                    max_stretch: 0.25,
+                },
+                break_stretch: 0.5,
+            },
+            nodes: vec![0, 1],
+            horizon: None,
+        };
+        let mut model =
+            System::new_composite(chain_nodes(2), vec![2.; 2], vec![part], 1., Vec3::ZERO).unwrap();
+        model.nodes[1].position.x = 1.5;
+        model.nodes[1].velocity.x = -4.;
+        let options = model.implicit;
+        let speed = |model: &System| {
+            advance(model, options, 0.125, &[]).unwrap().nodes[1]
+                .velocity
+                .x
+        };
+        assert!(speed(&model) > -4.);
+        model.nodes[1].position.x = 1.51;
+        assert_eq!(speed(&model), -4.);
     }
 
     #[test]

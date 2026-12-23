@@ -220,6 +220,17 @@ pub enum Matter {
     /// ChMatterPeriLiquid: its nodes interact with the nodes of the same
     /// part within the horizon of the part, found anew at every evaluation.
     Liquid(Liquid),
+    /// ChMatterPeriBBimplicit: each bond is a compliant constraint of the
+    /// linearly implicit step, with the stiffness of [Matter::Brittle] over
+    /// the active bonds of the part and the compliance interval dt +
+    /// `material.damping` (s); it adds no explicit force. A bond whose
+    /// stretch exceeds `material.max_stretch` (max_stretch_fracture) only
+    /// pushes from then on, and one beyond `break_stretch`
+    /// (max_stretch_break, at least the fracture stretch) is removed.
+    Implicit {
+        material: Material,
+        break_stretch: f64,
+    },
 }
 
 impl Matter {
@@ -229,6 +240,14 @@ impl Matter {
             Self::Linear(m) => LinearElastic { density: 1., ..*m }.moduli().is_ok(),
             Self::Springs(m) => valid_springs(m),
             Self::Liquid(m) => valid_liquid(m),
+            Self::Implicit {
+                material,
+                break_stretch,
+            } => {
+                valid_brittle(material)
+                    && break_stretch.is_finite()
+                    && *break_stretch >= material.max_stretch
+            }
         }
     }
 }
@@ -483,8 +502,12 @@ impl System {
     /// each node in kg (the layered FillBox keeps the full mass on a
     /// half-volume shared node). A node in no part has no bonds. At most
     /// [MAX_PARTS] parts; Wasm also limits the bonds of all parts together
-    /// to 1,000,000. Explicit integration only: [System::set_normalization]
-    /// is rejected.
+    /// to 1,000,000. [System::set_normalization] is rejected. With a
+    /// [Matter::Implicit] part each step is linearly implicit, as Chrono's
+    /// EULER_IMPLICIT_LINEARIZED: the forces of the other parts at the start
+    /// of the step enter the free motion and the implicit bonds are solved
+    /// as constraints by PSOR with the tolerance 1e-12 m/s and 1000 sweeps,
+    /// which [System::set_solver] changes.
     pub fn new_composite(
         nodes: Vec<Node>,
         masses: Vec<f64>,
@@ -523,7 +546,42 @@ impl System {
                 return Err(Error::InvalidInput);
             }
         }
-        Self::build(nodes, Law::Composite(parts, masses), horizon, gravity, None)
+        let implicit = parts
+            .iter()
+            .any(|p| matches!(p.matter, Matter::Implicit { .. }))
+            .then_some(Implicit {
+                // Each implicit part carries its own break stretch.
+                break_stretch: f64::INFINITY,
+                tolerance: 1e-12,
+                max_iterations: 1000,
+            });
+        Self::build(
+            nodes,
+            Law::Composite(parts, masses),
+            horizon,
+            gravity,
+            implicit,
+        )
+    }
+
+    /// The tolerance (m/s, the absolute projected velocity residual) and the
+    /// sweep limit (1 through 100,000) of the PSOR solve of an implicit
+    /// system or of a composite system with a [Matter::Implicit] part
+    /// (ChSolverPSOR::SetTolerance and SetMaxIterations). Rejected for any
+    /// other system or invalid values, with the state unchanged.
+    pub fn set_solver(&mut self, tolerance: f64, max_iterations: usize) -> Result<(), Error> {
+        match &mut self.implicit {
+            Some(options)
+                if tolerance.is_finite()
+                    && tolerance > 0.
+                    && (1..=100_000).contains(&max_iterations) =>
+            {
+                options.tolerance = tolerance;
+                options.max_iterations = max_iterations;
+                Ok(())
+            }
+            _ => Err(Error::InvalidInput),
+        }
     }
 
     /// Start an explicit state-based solid with a fixed reference

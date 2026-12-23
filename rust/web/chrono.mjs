@@ -7171,13 +7171,14 @@ function packObstacles(obstacles) {
 
 // Several matters in one ChPeridynamics (createPeridynamics with `parts`). Each part is a ChMatterPeriBB
 // { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s, an optional horizon of its
-// nodes in m (the cloud horizon by default) and the indices of its nodes, or carries one of linearElastic, springs
-// and liquid instead of young (see createPeridynamics); each
+// nodes in m (the cloud horizon by default) and the indices of its nodes, or carries one of linearElastic, springs,
+// liquid and implicit instead of young (see createPeridynamics). With an implicit part (ChMatterPeriBBimplicit) each
+// step is linearly implicit and `implicit` may set its PSOR { tolerance, maxIterations }; each
 // node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
 // Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
-export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact } = {}) {
+export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact, implicit } = {}) {
     check(Array.isArray(parts));
-    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact });
+    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact, implicit });
 }
 
 // Solid or liquid peridynamics. Loads are packed XYZ forces in node
@@ -7191,6 +7192,8 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check((composite || (Number.isFinite(density) && density > 0)) && Number.isFinite(horizon) && horizon > 0);
     let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
+    // Fracture flags and pending breaks are read for implicit bonds.
+    let extended = useImplicit && !composite;
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
     const partData = [];
@@ -7198,8 +7201,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         check(Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && density === undefined);
         // At most 1,000,000 node indices in all parts together.
         check(parts.every(p => Array.isArray(p?.nodes)) && parts.reduce((s, p) => s + p.nodes.length, 0) <= 1000000);
-        check([young, damping, maxStretch, implicit, linearElastic, springs, liquid].every(v => v === undefined));
+        check([young, damping, maxStretch, linearElastic, springs, liquid].every(v => v === undefined));
         check(normalization === "intact");
+        // `implicit` holds the PSOR settings { tolerance, maxIterations } of a composite with an implicit part.
+        check(!useImplicit || parts.some(p => p?.implicit !== undefined));
     } else if (springs !== undefined || fluid) {
         check(!linear && !useImplicit && normalization === "intact");
         check(young === undefined && damping === undefined && maxStretch === undefined);
@@ -7214,9 +7219,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             check(reach === undefined || (Number.isFinite(reach) && reach > 0));
             check(part.nodes.every(i => Number.isInteger(i) && i >= 0 && i < nodes.length));
             // A ChMatterPeriBB part by default, or one of linearElastic { young, poisson }, springs { stiffness,
-            // damping, maxStretch } (breakable with a stretch limit) and liquid { density, viscosity,
-            // pressureStiffness, compiledQuirks }.
-            const kinds = ["linearElastic", "springs", "liquid"].filter(k => part[k] !== undefined);
+            // damping, maxStretch } (breakable with a stretch limit), liquid { density, viscosity,
+            // pressureStiffness, compiledQuirks } and implicit { young, damping, maxStretch, breakStretch }
+            // (ChMatterPeriBBimplicit, with the fracture and break stretches).
+            const kinds = ["linearElastic", "springs", "liquid", "implicit"].filter(k => part[k] !== undefined);
             check(kinds.length <= 1);
             let head;
             if (kinds[0] === "linearElastic") {
@@ -7240,6 +7246,13 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 check([rho, viscosity, pressureStiffness].every(x => Number.isFinite(x) && x >= 0) && rho > 0);
                 check(typeof compiledQuirks === "boolean");
                 head = [3, rho, viscosity, pressureStiffness, Number(compiledQuirks)];
+            } else if (kinds[0] === "implicit") {
+                const { young: e, damping: c = 0.001, maxStretch: fracture = 1e30, breakStretch = fracture } =
+                    part.implicit;
+                check([e, c, fracture, breakStretch].every(Number.isFinite) && e > 0 && c >= 0 && fracture >= 0);
+                check(breakStretch >= fracture);
+                extended = true;
+                head = [4, e, c, fracture, breakStretch];
             } else {
                 const { young: e, damping: c = 0, maxStretch: limit = 1e30 } = part;
                 check([e, c, limit].every(Number.isFinite) && e > 0 && c >= 0 && limit >= 0);
@@ -7284,7 +7297,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     }
     properties.push(...vector(gravity));
     if (fluid || springs !== undefined) properties.push(quirks);
-    if (useImplicit) {
+    if (useImplicit && !composite) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
         const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200 } = implicit;
         check(Number.isFinite(breakStretch) && breakStretch >= maxStretch);
@@ -7314,10 +7327,17 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     if (composite) input.set(partData, 9 * n);
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
-    const read = useImplicit ? wasm.peri_state_implicit : wasm.peri_state;
+    const read = extended ? wasm.peri_state_implicit : wasm.peri_state;
     const bonds = wasm[constructor](...properties);
     check(bonds >= 0);
     if (composite && quirks === 1) check(wasm.peri_compiled_quirks(1) === 0);
+    if (composite && useImplicit) {
+        check(typeof implicit === "object" && !Array.isArray(implicit));
+        const { tolerance = 1e-12, maxIterations = 1000, ...unknown } = implicit;
+        check(!Object.keys(unknown).length && Number.isFinite(tolerance) && tolerance > 0);
+        check(Number.isInteger(maxIterations) && maxIterations >= 1 && maxIterations <= 100000);
+        check(wasm.peri_solver(tolerance, maxIterations) === 0);
+    }
     if (normalization === "reference") check(wasm.peri_normalization(1) === 0);
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
@@ -7362,8 +7382,8 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             check(wasm.peri_obstacles() === obstacleCount);
         }
     }
-    const header = useImplicit ? 4 : 3;
-    const stride = useImplicit ? 5 : 4;
+    const header = extended ? 4 : 3;
+    const stride = extended ? 5 : 4;
     const bondStart = header + 10 * n;
     return {
         step(dt, loads = []) {
@@ -7445,7 +7465,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             const xyz = start => Array.from(data.subarray(start, start + 3));
             return {
                 time: data[0], elasticEnergy: data[1], pendingFractures: data[2],
-                ...(useImplicit ? { pendingBreaks: data[3] } : {}),
+                ...(extended ? { pendingBreaks: data[3] } : {}),
                 nodes: Array.from({ length: n }, (_, i) => {
                     const k = header + 10 * i;
                     return { position: xyz(k), velocity: xyz(k + 3), force: xyz(k + 6), boundary: data[k + 9] !== 0 };
@@ -7453,7 +7473,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 bonds: Array.from({ length: bonds }, (_, i) => {
                     const k = bondStart + stride * i;
                     return { a: data[k], b: data[k + 1], rest: data[k + 2], broken: data[k + 3] !== 0,
-                        ...(useImplicit ? { fractured: data[k + 4] !== 0 } : {}), ...(part ? { part: part[i] } : {}) };
+                        ...(extended ? { fractured: data[k + 4] !== 0 } : {}), ...(part ? { part: part[i] } : {}) };
                 }),
             };
         },

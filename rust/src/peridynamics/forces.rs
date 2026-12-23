@@ -15,7 +15,7 @@ pub(super) fn intact_volumes(model: &System) -> Result<Vec<f64>, Error> {
 }
 
 /// Family volumes over the intact bonds of one part (all bonds for one law).
-fn intact_volumes_of(model: &System, bonds: &[Bond]) -> Result<Vec<f64>, Error> {
+pub(super) fn intact_volumes_of(model: &System, bonds: &[Bond]) -> Result<Vec<f64>, Error> {
     // A node's family includes itself. Every bond in this evaluation sees
     // the same intact neighborhood, including bonds about to break.
     let mut family: Vec<_> = model.nodes.iter().map(|node| node.volume).collect();
@@ -73,10 +73,32 @@ fn composite(model: &System, parts: &[Part]) -> Result<Response, Error> {
                 brittle_group(
                     model,
                     material,
+                    None,
                     &family,
                     group,
                     start,
                     &mut forces,
+                    &mut fractures,
+                    &mut breaks,
+                    &mut elastic_energy,
+                )?;
+            }
+            Matter::Implicit {
+                material,
+                break_stretch,
+            } => {
+                // ChMatterPeriBBimplicit::ComputeForces only updates the
+                // bond states: its bonds act as constraints of the step.
+                let family = intact_volumes_of(model, group)?;
+                let mut unused = vec![Vec3::ZERO; n];
+                brittle_group(
+                    model,
+                    material,
+                    Some(*break_stretch),
+                    &family,
+                    group,
+                    start,
+                    &mut unused,
                     &mut fractures,
                     &mut breaks,
                     &mut elastic_energy,
@@ -145,6 +167,7 @@ fn brittle(model: &System, material: &Material) -> Result<Response, Error> {
     brittle_group(
         model,
         material,
+        model.implicit.map(|o| o.break_stretch),
         &family,
         &model.bonds,
         0,
@@ -166,10 +189,13 @@ fn brittle(model: &System, material: &Material) -> Result<Response, Error> {
     })
 }
 
+/// The bonds of one bond-based matter, explicit or, with the break stretch
+/// `implicit`, implicit (fractured bonds only push).
 #[allow(clippy::too_many_arguments)]
 fn brittle_group(
     model: &System,
     material: &Material,
+    implicit: Option<f64>,
     family: &[f64],
     group: &[Bond],
     start: usize,
@@ -202,8 +228,8 @@ fn brittle_group(
         if new_fracture {
             fractures.push(index);
         }
-        if let Some(options) = model.implicit {
-            if stretch > options.break_stretch {
+        if let Some(break_stretch) = implicit {
+            if stretch > break_stretch {
                 breaks.push(index);
                 continue;
             }
@@ -217,7 +243,7 @@ fn brittle_group(
             return Err(Error::NumericalFailure);
         }
         let mut elastic_extension = extension;
-        if model.implicit.is_some() && (bond.fractured || new_fracture) {
+        if implicit.is_some() && (bond.fractured || new_fracture) {
             // Unilateral bonds cannot sustain tension or store tensile energy.
             tension = tension.min(0.);
             elastic_extension = extension.min(0.);

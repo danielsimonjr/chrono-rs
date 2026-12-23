@@ -198,7 +198,8 @@ const MAX_MEMBERS: usize = 1_000_000;
 /// (Young's modulus, Poisson's ratio, unused, unused), 2 springs (stiffness
 /// in N/m, damping in N s/m, stretch limit or -1 for none, unused), 3 liquid
 /// (density in kg/m³, viscosity in Pa s, pressure stiffness in m²/s²,
-/// compiled quirks 0 or 1). At most 100,000 nodes, [MAX_PARTS] parts and
+/// compiled quirks 0 or 1), 4 ChMatterPeriBBimplicit (Young's modulus in
+/// Pa, damping in s, fracture stretch, break stretch). At most 100,000 nodes, [MAX_PARTS] parts and
 /// [MAX_MEMBERS] indices in all parts together, checked before any
 /// allocation; Wasm limits the bonds to 1,000,000. Returns the bond count,
 /// or -1 for invalid input with the previous network kept.
@@ -270,6 +271,15 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
                     pressure_stiffness: head[3],
                     compiled_quirks: flag(head[4])?,
                 }),
+                4. => Matter::Implicit {
+                    material: Material {
+                        young: head[1],
+                        density: 1.,
+                        damping: head[2],
+                        max_stretch: head[3],
+                    },
+                    break_stretch: head[4],
+                },
                 _ => return None,
             };
             parts.push(Part {
@@ -308,6 +318,19 @@ pub extern "C" fn peri_compiled_quirks(on: i32) -> i32 {
     MODEL.with_borrow_mut(|slot| match (slot, on) {
         (Some(model), 0 | 1) => model.set_compiled_quirks(on == 1).map_or(-1, |()| 0),
         _ => -1,
+    })
+}
+
+/// [System::set_solver]: the PSOR tolerance (m/s) and sweep limit of an
+/// implicit system or of a composite with an implicit part. Returns 0, or
+/// -1 for another system or invalid values with the settings kept.
+#[no_mangle]
+pub extern "C" fn peri_solver(tolerance: f64, max_iterations: u32) -> i32 {
+    MODEL.with_borrow_mut(|slot| match slot {
+        Some(model) => model
+            .set_solver(tolerance, max_iterations as usize)
+            .map_or(-1, |()| 0),
+        None => -1,
     })
 }
 

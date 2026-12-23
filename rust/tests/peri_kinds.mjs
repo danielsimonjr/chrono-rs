@@ -122,7 +122,7 @@ function build(kind, values) {
 }
 assert.equal(build(2, [1, 0, -1, 0]), 1);
 assert.equal(raw.peri_compiled_quirks(1), -1);
-assert.equal(build(4, [1, 0, 0, 0]), -1);
+assert.equal(build(5, [1, 0, 0, 0]), -1);
 assert.equal(build(1, [1, 0.5, 0, 0]), -1);
 assert.equal(raw.peri_bond_parts(), 1);
 assert.equal(build(2, [1, 0, 0.1, 0]), 1);

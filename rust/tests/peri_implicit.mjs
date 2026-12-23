@@ -1,0 +1,118 @@
+// Replay of peri-implicit.csv (src/tests/rust/peri-implicit.sh): ChMatterPeriBBimplicit alone and with bond-based,
+// linear elastic and breakable spring matters, with Euler implicit linearized and PSOR.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createPeridynamics, createPeridynamicsComposite, fillPeridynamics, fillPeridynamicsLayers }
+    from "../web/chrono.mjs";
+
+const wasm = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(process.argv[3] ?? new URL("peri-implicit.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+const TOLERANCE = 1e-12;  // absolute, in m and m/s, as in peri_implicit.rs
+const dt = 0.002;
+const gravity = [0, -9.81, 0];
+const solver = { tolerance: 1e-14, maxIterations: 100000 };
+assert.equal(rows.length, 87);
+
+// Node j goes to index rank[j], the rank of its address in the C++ run.
+const place = (list, rank) => {
+    const out = [];
+    list.forEach((x, j) => { out[rank[j]] = x; });
+    return out;
+};
+
+async function scene(id, rank) {
+    if (id === 0) {
+        // The undamped FillBox of peri-bb-implicit.sh, as an implicit system of one law.
+        const fill = await fillPeridynamics(wasm, { type: "box", lengths: [1.5, 1, 1], spacing: 0.5,
+            collisionFactor: 0.2 });
+        const nodes = fill.nodes.map((n, j) => ({ position: n.position, volume: n.volume, fixed: j === 0,
+            velocity: j ? [0.3 * Math.sin(1.7 * j), -0.2 * Math.cos(1.3 * j), 0.05 * j - 0.25] : [0, 0, 0] }));
+        return createPeridynamics(wasm, { nodes: place(nodes, rank), young: 3e3, density: 1000, damping: 0,
+            maxStretch: 0.002, horizon: fill.horizon, gravity,
+            implicit: { breakStretch: 1e30, tolerance: 1e-14, maxIterations: 100000 } });
+    }
+    const [matters, thicknesses, stretch] = id === 1
+        ? [[{ implicit: { young: 5e4, damping: 0.002, maxStretch: 0.004, breakStretch: 1e30 } },
+            { young: 2e4, damping: 0.002, maxStretch: 1e30 }], [1.25, 2], 0.4]
+        : [[{ linearElastic: { young: 2e4, poisson: 0.25 } },
+            { implicit: { young: 3e4, damping: 0.01, maxStretch: 0.003, breakStretch: 0.006 } },
+            { springs: { stiffness: 2000, damping: 30, maxStretch: 0.5, compiledQuirks: true } }], [1, 1, 1], 1.2];
+    const fill = await fillPeridynamicsLayers(wasm, { lengths: [3, 1, 1], thicknesses, spacing: 0.5,
+        horizonFactor: 2.1, collisionFactor: 0.375, compiledQuirks: true });
+    const parts = matters.map(m => ({ ...m, nodes: [] }));
+    fill.nodes.forEach((n, j) => {
+        parts[n.layer].nodes.push(rank[j]);
+        if (n.shared !== null) parts[n.shared].nodes.push(rank[j]);
+    });
+    const nodes = fill.nodes.map(n => ({ position: n.position, velocity: [stretch * n.position[0], 0, 0],
+        volume: n.volume, mass: 100 }));
+    return createPeridynamicsComposite(wasm, { nodes: place(nodes, rank), horizon: fill.horizon, parts, gravity,
+        implicit: solver });
+}
+
+let worst = 0;
+for (const id of [0, 1, 2]) {
+    const head = rows[0];
+    const count = head[2];
+    const n = head[3 + 2 * count];
+    const rank = head.slice(head.length - n);
+    const sim = await scene(id, rank);
+    let step = 0;
+    while (rows.length && rows[0][0] === id) {
+        const row = rows.shift();
+        if (step) sim.step(dt);
+        const { nodes, bonds } = sim.state();
+        const counts = Array.from({ length: count }, (_, k) => [false, true].map(fractured => bonds.filter(b =>
+            (b.part ?? 0) === k && !b.broken && Boolean(b.fractured) === fractured).length)).flat();
+        assert.deepEqual(row.slice(0, 4 + 2 * count), [id, step, count, ...counts, n], `scene ${id} step ${step}`);
+        assert.equal(row.length, 4 + 2 * count + 6 * n + (step ? 0 : n));
+        rank.forEach((r, j) => {
+            const at = 4 + 2 * count + 6 * j;
+            [...nodes[r].position, ...nodes[r].velocity].forEach((x, k) => {
+                worst = Math.max(worst, Math.abs(x - row[at + k]));
+                assert.ok(Math.abs(x - row[at + k]) <= TOLERANCE, `scene ${id} step ${step} node ${j}`);
+            });
+        });
+        ++step;
+    }
+    assert.equal(step, [41, 41, 5][id]);
+}
+
+// Rejections: a break stretch below the fracture stretch, a negative damping, solver settings without an implicit
+// part or out of range, and an unknown solver key.
+const nodes = [0, 1, 2].map(i => ({ position: [0.5 * i, 0, 0], volume: 0.125, mass: 1 }));
+const part = implicit => ({ implicit, nodes: [0, 1, 2] });
+const bad = [
+    { parts: [part({ young: 1, maxStretch: 0.1, breakStretch: 0.05 })] },
+    { parts: [part({ young: 1, damping: -1 })] },
+    { parts: [{ young: 1, nodes: [0, 1, 2] }], implicit: solver },
+    { parts: [part({ young: 1 })], implicit: { tolerance: 0 } },
+    { parts: [part({ young: 1 })], implicit: { maxIterations: 100001 } },
+    { parts: [part({ young: 1 })], implicit: { breakStretch: 1 } },
+];
+for (const options of bad) await assert.rejects(createPeridynamicsComposite(wasm, { nodes, horizon: 0.6, ...options }));
+const sim = await createPeridynamicsComposite(wasm, { nodes, horizon: 0.6, parts: [part({ young: 1 })],
+    implicit: { tolerance: 1e-12, maxIterations: 100000 } });
+assert.equal(sim.state().bonds.length, 2);
+
+// The raw export keeps the settings after a rejection and refuses an explicit network.
+const raw = (await WebAssembly.instantiate(wasm, {})).exports;
+assert.equal(raw.peri_solver(1e-12, 10), -1);
+function build(kind, values) {
+    const data = new Float64Array([0, 0, 0, 0, 0, 0, 1, 0, 0.5, 0, 0, 0, 0, 0, 1, 0, 1, 1,
+        kind, ...values, 0, 2, 0, 1]);
+    const offset = raw.mesh_values(data.length) >>> 0;
+    new Float64Array(raw.memory.buffer, offset, data.length).set(data);
+    return raw.peri_new_composite(2, 0.6, 0, 0, 0);
+}
+assert.equal(build(0, [1, 0, 1, 0]), 1);
+assert.equal(raw.peri_solver(1e-12, 10), -1);
+assert.equal(build(4, [1, 0, 0.1, 0.05]), -1);
+assert.equal(build(4, [1, 0, 0.1, 0.1]), 1);
+assert.equal(raw.peri_solver(0, 10), -1);
+assert.equal(raw.peri_solver(1e-12, 0), -1);
+assert.equal(raw.peri_solver(1e-12, 100001), -1);
+assert.equal(raw.peri_solver(1e-12, 100000), 0);
+console.log(`peri_implicit: ok, largest error ${worst.toExponential(2)}`);
