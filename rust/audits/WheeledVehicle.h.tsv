@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 WheeledVehicle(	36	rust/src/wheeled/json.rs (WheeledVehicle manifest reader)	missing	missing — not compared with the compiled class.
 WheeledVehicle(	44	rust/src/wheeled/json.rs (WheeledVehicle manifest reader)	missing	missing — not compared with the compiled class.
 ~WheeledVehicle(	49	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
-GetNumberAxles(	51	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles)	missing	missing — not compared with the compiled class.
-GetWheelbase(	53	rust/src/wheeled.rs VehicleAssembly field wheelbase	missing	missing — not compared with the compiled class.
+GetNumberAxles(	51	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles); rust/src/wheeled/tandem.rs MultiAxleAssembly field axles	missing	missing — not compared with the compiled class.
+GetWheelbase(	53	rust/src/wheeled.rs VehicleAssembly field wheelbase; rust/src/wheeled/tandem.rs MultiAxleAssembly field wheelbase	missing	missing — not compared with the compiled class.
 GetMinTurningRadius(	54	missing: rust/src/wheeled/json.rs checks the key Minimum Turning Radius and discards the value	missing	missing — no Rust counterpart.
 GetMaxSteeringAngle(	55	missing: rust/src/wheeled/json.rs checks the key Maximum Steering Angle (deg) and discards the value	missing	missing — no Rust counterpart.
 Initialize(	57	rust/src/wheeled.rs VehicleSpec::install (frame, forward speed and spindle speeds)	missing	missing — not compared with the compiled class.

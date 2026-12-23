@@ -1,25 +1,25 @@
 name	line	rust	js	evidence
 ~ChWheeledVehicle(	53	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetTemplateName(	56	missing (a name)	missing	missing — Changes no number.
-GetAxles(	59	rust/src/wheeled.rs VehicleAssembly fields front and rear	missing	missing — not compared with the compiled class.
-GetAxle(	62	rust/src/wheeled.rs VehicleAssembly fields front and rear	missing	missing — not compared with the compiled class.
-GetSuspension(	65	rust/src/wheeled.rs VehicleAssembly fields front and rear (Axle)	missing	missing — not compared with the compiled class.
-GetSteerings(	68	rust/src/wheeled.rs VehicleAssembly field steering	missing	missing — not compared with the compiled class.
-GetSteering(	71	rust/src/wheeled.rs VehicleAssembly field steering	missing	missing — not compared with the compiled class.
-GetWheel(	77	rust/src/wheeled.rs VehicleAssembly fields wheels and outer_wheels	missing	missing — not compared with the compiled class.
+GetAxles(	59	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles); rust/src/wheeled/tandem.rs MultiAxleAssembly field axles	missing	missing — not compared with the compiled class.
+GetAxle(	62	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles); rust/src/wheeled/tandem.rs MultiAxleAssembly field axles	missing	missing — not compared with the compiled class.
+GetSuspension(	65	rust/src/wheeled.rs VehicleAssembly fields front and rear (Axle); rust/src/wheeled/tandem.rs MultiAxleAssembly field axles	missing	missing — not compared with the compiled class.
+GetSteerings(	68	rust/src/wheeled.rs VehicleAssembly field steering; rust/src/wheeled/tandem.rs MultiAxleAssembly field steering	missing	missing — not compared with the compiled class.
+GetSteering(	71	rust/src/wheeled.rs VehicleAssembly field steering; rust/src/wheeled/tandem.rs MultiAxleAssembly field steering	missing	missing — not compared with the compiled class.
+GetWheel(	77	rust/src/wheeled.rs VehicleAssembly fields wheels and outer_wheels; rust/src/wheeled/tandem.rs MultiAxleAssembly fields wheels and outer_wheels	missing	missing — not compared with the compiled class.
 GetTire(	83	missing: the assembly stores no tire; VehicleDefinition tire is an input that is copied to every wheel	missing	missing — no Rust counterpart.
-GetBrake(	87	rust/src/wheeled.rs VehicleAssembly field brakes	missing	missing — not compared with the compiled class.
-GetDriveline(	90	rust/src/wheeled.rs VehicleAssembly field line	missing	missing — not compared with the compiled class.
-GetSubchassisList(	93	missing: VehicleAssembly holds no subchassis; a balancer is placed apart (rust/src/wheeled/balancer.rs)	missing	missing — no Rust counterpart.
-GetSubchassis(	96	missing: VehicleAssembly holds no subchassis; a balancer is placed apart (rust/src/wheeled/balancer.rs)	missing	missing — no Rust counterpart.
-GetNumberAxles(	99	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles)	missing	missing — not compared with the compiled class.
+GetBrake(	87	rust/src/wheeled.rs VehicleAssembly field brakes; rust/src/wheeled/tandem.rs MultiAxleAssembly field brakes	missing	missing — not compared with the compiled class.
+GetDriveline(	90	rust/src/wheeled.rs VehicleAssembly field line; rust/src/wheeled/tandem.rs MultiAxleAssembly field line	missing	missing — not compared with the compiled class.
+GetSubchassisList(	93	rust/src/wheeled/walking.rs WalkingBeamVehicle field balancer (the only subchassis of the port)	missing	missing — no Rust counterpart.
+GetSubchassis(	96	rust/src/wheeled/walking.rs WalkingBeamVehicle field balancer (the only subchassis of the port)	missing	missing — not compared with the compiled class.
+GetNumberAxles(	99	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles); rust/src/wheeled/tandem.rs MultiAxleAssembly field axles	missing	missing — not compared with the compiled class.
 GetSpindlePos(	102	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
 GetSpindleRot(	106	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
 GetSpindleLinVel(	110	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
 GetSpindleAngVel(	114	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
 GetSpindleOmega(	118	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
 GetSteeringAngle(	122	missing: no steering angle query on the assembly	missing	missing — no Rust counterpart.
-GetWheelbase(	125	rust/src/wheeled.rs VehicleAssembly field wheelbase	missing	missing — not compared with the compiled class.
+GetWheelbase(	125	rust/src/wheeled.rs VehicleAssembly field wheelbase; rust/src/wheeled/tandem.rs MultiAxleAssembly field wheelbase	missing	missing — not compared with the compiled class.
 GetWheeltrack(	128	rust/src/wheeled.rs Axle::spindles (the track is the spindle separation)	missing	missing — not compared with the compiled class.
 GetMinTurningRadius(	132	missing: no query; the manifest value is not stored	missing	missing — no Rust counterpart.
 GetMaxSteeringAngle(	137	missing: no query; the manifest value is not stored	missing	missing — no Rust counterpart.
@@ -39,8 +39,8 @@ InitializeInertiaProperties(	192	missing: no total mass or inertia of the assemb
 Synchronize(	197	missing: no single call; the caller sets Steering::actuator, the brakes and the driveline	missing	missing — no Rust counterpart.
 Synchronize(	205	missing: no single call; the caller sets Steering::actuator, the brakes and the driveline	missing	missing — no Rust counterpart.
 Advance(	213	rust/src/coupled.rs Couplings::step	missing	missing — not compared with the compiled class.
-LockAxleDifferential(	217	missing: the locking limit is a parameter; there is no run-time switch	missing	missing — no Rust counterpart.
-LockCentralDifferential(	222	missing: the locking limit is a parameter; there is no run-time switch	missing	missing — no Rust counterpart.
+LockAxleDifferential(	217	rust/src/driveline.rs ShaftDriveline::locks (the locking clutch IDs; the caller sets the modulation)	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
+LockCentralDifferential(	222	rust/src/driveline.rs ShaftDriveline::locks (the locking clutch IDs; the caller sets the modulation)	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
 EnableBrakeLocking(	227	missing: no brake locking switch	missing	missing — no Rust counterpart.
 ApplyParkingBrake(	231	missing: no parking brake	missing	missing — no Rust counterpart.
 ParkingBrake(	234	missing: no parking brake	missing	missing — no Rust counterpart.
