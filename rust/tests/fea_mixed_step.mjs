@@ -167,3 +167,29 @@ const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
     mesh.step(1e-3);
     assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
 }
+
+// The layers of all elements share one budget of 1024 in WebAssembly: 64 ANCF 3833 shells of 16 layers fit and step
+// below 96 MiB, a 65th is refused; 1024 single-layer Reissner shells keep the memory bounded over repeated calls.
+{
+    const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    const p = [[0, 0], [1, 0], [1, 1], [0, 1], [0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]];
+    const nodes = p.map(([x, y]) => mesh.addNode("xyzDD", { x: [x, y, 0, 0, 0, 1, 0, 0, 0], v: new Array(9).fill(0) }));
+    const layers = new Array(16).fill({ thickness: 0.002, angle: 0, density: 500, young: 5e7, poisson: 0.3 });
+    for (let i = 0; i < 64; i++) mesh.addShell3833(nodes, { alpha: 0.01, layers });
+    assert.throws(() => mesh.addShell3833(nodes, { alpha: 0.01, layers }));
+    assert.throws(() => mesh.addShell3833(nodes, { alpha: 0.01, layers: layers.slice(0, 1) }));
+    mesh.step(1e-3);
+    mesh.residual();
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+}
+{
+    const mesh = await createMixedMesh(module);
+    const nodes = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]].map(p => mesh.addNode("xyzrot", { x: [...p, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }));
+    const layers = [{ thickness: 0.01, density: 500, young: 1e6, poisson: 0.3 }];
+    for (let i = 0; i < 1024; i++) mesh.addReissner(nodes, { layers });
+    for (let i = 0; i < 6; i++) {
+        mesh.step(1e-3);
+        mesh.residual();
+    }
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+}

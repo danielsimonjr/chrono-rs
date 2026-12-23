@@ -11,7 +11,7 @@
 //! Node kinds: 0 xyz (3 + 3 values), 1 xyzD (6 + 6), 2 xyzDD (9 + 9), 3 xyzrot (position, quaternion w x y z,
 //! velocity, angular velocity in the node frame: 7 + 6). An ANCF layer is thickness, angle, density, Young's
 //! modulus, Poisson's ratio (5 values); a Reissner layer adds the shear factor, the torque factor and the Rayleigh
-//! damping `beta` (8 values).
+//! damping `beta` (8 values). The shells of one mesh hold at most 1024 layers together.
 use super::geometry::{DATA, INPUT};
 use crate::{
     ancf_core::{solid::Method, Error},
@@ -20,13 +20,30 @@ use crate::{
     shell_ancf, shell_ancf_3833, shell_reissner,
     tetra::Rayleigh,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Most layers of one element.
 const MAX_LAYERS: usize = 16;
 
+/// Most layers of all shells of one mesh. A layer of an ANCF 3833 shell keeps some 23 kB through a step (its
+/// integration data, doubled while the step can still fail): 1024 layers stay near 40 MiB, where 1024 shells of 16
+/// layers would need 377 MiB.
+const MAX_TOTAL_LAYERS: usize = 1024;
+
 thread_local! {
     static MESH: RefCell<Option<Mesh>> = const { RefCell::new(None) };
+    static LAYERS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Add the element built by `add` if its `count` layers fit in the budget of the mesh.
+fn add_layered(count: usize, add: impl FnOnce() -> Result<usize, i32>) -> Result<usize, i32> {
+    let used = LAYERS.get();
+    if used + count > MAX_TOTAL_LAYERS {
+        return Err(-code(Error::InvalidInput));
+    }
+    let id = add()?;
+    LAYERS.set(used + count);
+    Ok(id)
 }
 
 fn input() -> Vec<f64> {
@@ -110,6 +127,7 @@ pub extern "C" fn fea_step_new(gx: f64, gy: f64, gz: f64) -> bool {
     match Mesh::new_mixed([gx, gy, gz]) {
         Ok(mesh) => {
             MESH.with_borrow_mut(|slot| *slot = Some(mesh));
+            LAYERS.set(0);
             true
         }
         Err(_) => false,
@@ -226,15 +244,17 @@ pub extern "C" fn fea_step_shell_ancf(
     layer_count: u32,
 ) -> i32 {
     let v = input();
-    id_result(with_mesh(|mesh| {
-        let ids = [a, b, c, d].map(index);
-        let layers = ancf_layers(&v, 0, index(layer_count))?;
-        let reference: [f64; 24] = mesh
-            .gather(&ids)?
-            .try_into()
-            .map_err(|_| Error::InvalidInput)?;
-        let shell = shell_ancf::Element::new(&reference, len_x, len_y, &layers, alpha)?;
-        mesh.add_element(&ids, Element::ShellAncf(Box::new(shell)))
+    id_result(add_layered(index(layer_count), || {
+        with_mesh(|mesh| {
+            let ids = [a, b, c, d].map(index);
+            let layers = ancf_layers(&v, 0, index(layer_count))?;
+            let reference: [f64; 24] = mesh
+                .gather(&ids)?
+                .try_into()
+                .map_err(|_| Error::InvalidInput)?;
+            let shell = shell_ancf::Element::new(&reference, len_x, len_y, &layers, alpha)?;
+            mesh.add_element(&ids, Element::ShellAncf(Box::new(shell)))
+        })
     }))
 }
 
@@ -243,22 +263,24 @@ pub extern "C" fn fea_step_shell_ancf(
 #[no_mangle]
 pub extern "C" fn fea_step_shell_3833(alpha: f64, offset: f64, layer_count: u32) -> i32 {
     let v = input();
-    id_result(with_mesh(|mesh| {
-        if v.len() < 8
-            || !v[..8]
-                .iter()
-                .all(|&i| i >= 0. && i.fract() == 0. && i < 1e9)
-        {
-            return Err(Error::InvalidInput);
-        }
-        let ids: Vec<usize> = v[..8].iter().map(|&i| i as usize).collect();
-        let layers = ancf_layers(&v, 8, index(layer_count))?;
-        let reference = mesh.gather(&ids)?;
-        if reference.len() != 72 {
-            return Err(Error::InvalidInput);
-        }
-        let shell = shell_ancf_3833::new(&reference, &layers, alpha, offset, Method::ContInt)?;
-        mesh.add_element(&ids, Element::Solid(Box::new(shell)))
+    id_result(add_layered(index(layer_count), || {
+        with_mesh(|mesh| {
+            if v.len() < 8
+                || !v[..8]
+                    .iter()
+                    .all(|&i| i >= 0. && i.fract() == 0. && i < 1e9)
+            {
+                return Err(Error::InvalidInput);
+            }
+            let ids: Vec<usize> = v[..8].iter().map(|&i| i as usize).collect();
+            let layers = ancf_layers(&v, 8, index(layer_count))?;
+            let reference = mesh.gather(&ids)?;
+            if reference.len() != 72 {
+                return Err(Error::InvalidInput);
+            }
+            let shell = shell_ancf_3833::new(&reference, &layers, alpha, offset, Method::ContInt)?;
+            mesh.add_element(&ids, Element::Solid(Box::new(shell)))
+        })
     }))
 }
 
@@ -274,37 +296,40 @@ pub extern "C" fn fea_step_reissner(
     compiled_quirks: u32,
 ) -> i32 {
     let v = input();
-    id_result(with_mesh(|mesh| {
-        let ids = [a, b, c, d].map(index);
-        let mut nodes = Vec::new();
-        for &id in &ids {
-            let (x, w) = mesh.node(id).ok_or(Error::InvalidInput)?;
-            if x.len() != 7 || w.len() != 6 {
-                return Err(Error::InvalidInput);
+    id_result(add_layered(index(layer_count), || {
+        with_mesh(|mesh| {
+            let ids = [a, b, c, d].map(index);
+            let mut nodes = Vec::new();
+            for &id in &ids {
+                let (x, w) = mesh.node(id).ok_or(Error::InvalidInput)?;
+                if x.len() != 7 || w.len() != 6 {
+                    return Err(Error::InvalidInput);
+                }
+                nodes.push(shell_reissner::Node::new(
+                    Vec3::new(x[0], x[1], x[2]),
+                    Quat::new(x[3], x[4], x[5], x[6]),
+                ));
             }
-            nodes.push(shell_reissner::Node::new(
-                Vec3::new(x[0], x[1], x[2]),
-                Quat::new(x[3], x[4], x[5], x[6]),
-            ));
-        }
-        let nodes: [shell_reissner::Node; 4] = nodes.try_into().map_err(|_| Error::InvalidInput)?;
-        let reissner = |e: shell_reissner::Error| crate::fea::step::from_reissner(e);
-        let mut built = Vec::new();
-        for l in layers(&v, 0, index(layer_count), 8)? {
-            let elasticity =
-                shell_reissner::Elasticity::isotropic(l[3], l[4], l[5], l[6]).map_err(reissner)?;
-            let damping = (l[7] != 0.).then_some(l[7]);
-            let material =
-                shell_reissner::Material::new(l[2], elasticity, damping).map_err(reissner)?;
-            built.push(shell_reissner::Layer {
-                thickness: l[0],
-                angle: l[1],
-                material,
-            });
-        }
-        let element = shell_reissner::Element::new(&nodes, built, None).map_err(reissner)?;
-        let shell = ReissnerShell::new(element).with_compiled_quirks(compiled_quirks != 0);
-        mesh.add_element(&ids, Element::Reissner(Box::new(shell)))
+            let nodes: [shell_reissner::Node; 4] =
+                nodes.try_into().map_err(|_| Error::InvalidInput)?;
+            let reissner = |e: shell_reissner::Error| crate::fea::step::from_reissner(e);
+            let mut built = Vec::new();
+            for l in layers(&v, 0, index(layer_count), 8)? {
+                let elasticity = shell_reissner::Elasticity::isotropic(l[3], l[4], l[5], l[6])
+                    .map_err(reissner)?;
+                let damping = (l[7] != 0.).then_some(l[7]);
+                let material =
+                    shell_reissner::Material::new(l[2], elasticity, damping).map_err(reissner)?;
+                built.push(shell_reissner::Layer {
+                    thickness: l[0],
+                    angle: l[1],
+                    material,
+                });
+            }
+            let element = shell_reissner::Element::new(&nodes, built, None).map_err(reissner)?;
+            let shell = ReissnerShell::new(element).with_compiled_quirks(compiled_quirks != 0);
+            mesh.add_element(&ids, Element::Reissner(Box::new(shell)))
+        })
     }))
 }
 
