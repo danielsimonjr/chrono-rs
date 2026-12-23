@@ -441,6 +441,7 @@ test evidence can still have an implementation.
 | [Sedan_TMsimpleTire.h](Sedan_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [Sedan_Wheel.h](Sedan_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 14 | 10 | 10 | 10 |
+| [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 13 | 10 | 10 | 10 |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 |
@@ -705,7 +706,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15223 | 4661 | 5501 | 4954 |
+| **All reviewed declarations** | 15236 | 4671 | 5511 | 4964 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
