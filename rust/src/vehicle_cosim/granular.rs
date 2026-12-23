@@ -70,7 +70,7 @@ pub(crate) enum Layout {
 /// estimate of their number against `limit`: a grid sampler places
 /// at most extent / delta + 2 points along each axis; a close packing (and a
 /// Poisson disk, which is sparser) rows at delta, delta sqrt(3)/2 and
-/// delta sqrt(2/3) along X, Y and Z.
+/// delta sqrt(2/3) along X, Y and Z. A bed without particles is refused.
 pub(crate) fn sample_bed(
     sampling: Sampling,
     seed: u64,
@@ -134,6 +134,11 @@ pub(crate) fn sample_bed(
     }
     if points.len() > limit {
         return Err(too_many);
+    }
+    // A bed without particles has no height (the C++ takes -FLT_MAX or
+    // -DBL_MAX) and would size the domain of any patch for nothing.
+    if points.is_empty() {
+        return Err(CosimError::Invalid("a granular bed without particles"));
     }
     Ok(points)
 }
@@ -315,6 +320,39 @@ mod tests {
             MAX_PARTICLES,
         );
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn a_bed_without_particles_is_refused() {
+        // Layers that start above the generation height give no particle,
+        // and the estimate is 0 for any patch size: a 1e6 m patch would
+        // otherwise build an empty bed whose height is near -f64::MAX.
+        let layout = Layout::Layers {
+            first: 0.02,
+            depth: 0.01,
+            offset: 0.,
+        };
+        let half = [5e5, 5e5];
+        let r = sample_bed(
+            Sampling::HcpPack,
+            0,
+            0.04,
+            [0., 0.],
+            half,
+            layout,
+            MAX_PARTICLES,
+        );
+        assert!(r.is_err());
+        let mut omp = super::super::GranularOmpTerrain::new(1e6, 1e6).unwrap();
+        omp.in_layers = true;
+        omp.init_depth = 0.01;
+        assert!(omp.set_granular_material(0.02, 2000.));
+        assert!(omp.construct().is_err() && omp.system().is_none());
+        let mut dem = super::super::GranularDemTerrain::new(1e6, 1e6).unwrap();
+        dem.in_layers = true;
+        dem.init_depth = 0.01;
+        dem.radius = 0.02;
+        assert!(dem.construct().is_err() && dem.dem().is_none());
     }
 
     #[test]
