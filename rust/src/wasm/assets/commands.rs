@@ -60,7 +60,7 @@ pub(super) fn take() -> Option<Commands> {
 /// Store the texts for the next Blender export of FRAMES frames with BODIES
 /// bodies. Each text holds at most MAX_COMMAND_BYTES and INPUT at most 4 MiB.
 /// FRAMES zero clears the stored texts. Colour components are in [0, 1];
-/// COMPILED_QUIRKS is 0 or 1. A rejected call leaves no texts stored.
+/// COMPILED_QUIRKS is 0 or 1. A rejected call keeps the stored texts.
 #[no_mangle]
 pub extern "C" fn visual_blender_commands(
     frames: usize,
@@ -70,8 +70,8 @@ pub extern "C" fn visual_blender_commands(
     b: f64,
     compiled_quirks: u32,
 ) -> bool {
-    PENDING.take();
     if frames == 0 {
+        PENDING.take();
         return true;
     }
     let commands = INPUT.with_borrow(|bytes| {
@@ -104,7 +104,9 @@ pub extern "C" fn visual_blender_commands(
             compiled_quirks: compiled_quirks == 1,
         })
     });
-    let ok = commands.is_some();
-    PENDING.set(commands);
-    ok
+    let Some(commands) = commands else {
+        return false;
+    };
+    PENDING.set(Some(commands));
+    true
 }
