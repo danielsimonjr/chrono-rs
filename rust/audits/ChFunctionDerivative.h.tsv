@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChFunctionDerivative()	32	rust/src/function_operator.rs Derivative::new	createDerivative	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Default order one. A valid operand is required.
-ChFunctionDerivative(const ChFunctionDerivative& other)	33	rust/src/function_operator.rs Derivative::clone	missing	rust/tests/core_calculus.rs — Copies a typed operand when Clone is available.
-~ChFunctionDerivative()	34	missing	missing	missing — Owned values use normal lifetime management.
-Clone()	37	rust/src/function_operator.rs Derivative::clone	missing	rust/tests/core_calculus.rs — Compared nested derivative clone to Chrono. JS reconstructs an independent table.
-GetType()	39	missing	missing	missing — No runtime ChFunction type discriminator.
+ChFunctionDerivative(const ChFunctionDerivative& other)	33	missing — n/a: copy of a value type; Clone of Derivative (rust/src/function_operator.rs).	missing — n/a: copy of a value type; Clone of Derivative (rust/src/function_operator.rs).	missing — n/a: copy of a value type; Clone of Derivative (rust/src/function_operator.rs).
+~ChFunctionDerivative()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	37	missing — n/a: copy of a value type; Clone of Derivative (rust/src/function_operator.rs).	missing — n/a: copy of a value type; Clone of Derivative (rust/src/function_operator.rs).	missing — n/a: copy of a value type; Clone of Derivative (rust/src/function_operator.rs).
+GetType()	39	rust/src/function_operator.rs Derivative::function_type	createFunctionLaw types	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	42	rust/src/function_operator.rs Derivative ScalarFunction::value	createDerivative f(x)	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Use the operand’s first derivative or the base forward difference.
 SetOrder(int m_order)	45	rust/src/function_operator.rs Derivative::set_order	createDerivative.setOrder	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Changing this metadata never changes the selected derivative.
 GetOrder()	48	rust/src/function_operator.rs Derivative::order	createDerivative.order	rust/tests/core_calculus.rs + rust/tests/core_calculus.mjs — Negative and positive integer orders compared.

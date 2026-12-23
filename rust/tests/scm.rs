@@ -58,7 +58,9 @@ fn patch_width_damping_and_weighted_traction_drive_the_body() {
             Stats {
                 hits: 9,
                 patches: 1,
-                active: 9
+                active: 9,
+                // No active domain: every node is a candidate.
+                ray_casts: grid.dimensions()[0] * grid.dimensions()[1],
             }
         );
         let cell = grid.node(0, 0).unwrap();
@@ -96,8 +98,12 @@ fn elastic_recovery_separation_and_recontact_keep_the_rut() {
     let sample = |s: &System| s.scm().unwrap().node(1, 1).unwrap();
     world.step(0.01).unwrap();
     let initial = sample(&world);
-    near(initial.history.shear_displacement, 0.);
+    // The fixed body keeps its stored velocity of 1 m/s, which SCMTerrain reads (ChBody::GetContactPointSpeed,
+    // SCMTerrain.cpp:1760): the shear displacement grows by 1 m/s times 0.01 s.
+    near(initial.history.shear_displacement, 0.01);
     near(world.scm_load(id).unwrap().force.z, 18.);
+    // At rest from here on, so that the shear history stays.
+    world.body_mut(id).unwrap().velocity = Vec3::ZERO;
     world.body_mut(id).unwrap().position.z = 0.11;
     world.step(0.01).unwrap();
     let recovered = sample(&world);

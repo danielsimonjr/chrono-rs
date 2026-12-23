@@ -11,6 +11,7 @@
 use super::{
     complex::C64, dense::symmetric_eigen, search::Mode, ModalError, ModalProblem, SparseMatrix,
 };
+use crate::dense::dot;
 use crate::noise::{Minstd0, MODULUS};
 
 // The shift-and-invert operator has zero eigenvalues for the constraints, where the eigenvalues of the
@@ -56,10 +57,6 @@ impl SimpleRandom {
     fn vector(&mut self, n: usize) -> Vec<f64> {
         (0..n).map(|_| self.next()).collect()
     }
-}
-
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 fn axpy(y: &mut [f64], a: f64, x: &[f64]) {

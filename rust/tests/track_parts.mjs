@@ -120,3 +120,20 @@ const doubleShoe = await data(SHOES[1]);
 assert.throws(() => world.trackAssembly(assemblyText, {
     ...parts, "M113/track_shoe/M113_TrackShoeSinglePin.json": doubleShoe }));
 console.log("track parts: rejections ok");
+
+// GetTemplateName of the wheel, idler and suspension templates (as template_name of the Rust readers in
+// track_parts.rs): no file has a single wheel or a rotational damper, so those replace the template key.
+const origin = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+const wheelText = await data("M113/road_wheel/M113_DoubleRoadWheel_Left.json");
+assert.equal(world.trackWheel(wheelText, origin, [0, 0, 0]).template, "DoubleTrackWheel");
+assert.equal(world.trackWheel(wheelText.replace('"DoubleTrackWheel"', '"SingleTrackWheel"'), origin, [0, 0, 0])
+    .template, "SingleTrackWheel");
+assert.equal(world.trackIdler(await data("M113/idler/M113_DoubleIdler_Left.json"), origin, [0, 0, 0]).template,
+    "TranslationalIdler");
+assert.equal(world.trackIdler(await data("M113_RS/idler/M113_DoubleIdler_Distance_Left.json"), origin, [0, 0, 0])
+    .template, "DistanceIdler");
+const damperText = await data("M113/suspension/M113_TranslationalDamperSuspension_Left.json");
+assert.equal(world.trackDamperSuspension(damperText, origin, [0, 0, 0]).template, "TranslationalDamperSuspension");
+assert.equal(world.trackDamperSuspension(damperText.replace('"TranslationalDamperSuspension"',
+    '"RotationalDamperSuspension"'), origin, [0, 0, 0]).template, "RotationalDamperSuspension");
+console.log("track parts: templates ok");

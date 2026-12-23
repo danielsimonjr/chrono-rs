@@ -69,7 +69,9 @@ fn split_soils_share_one_patch_but_exert_distinct_stresses() {
         Stats {
             hits: 9,
             patches: 1,
-            active: 9
+            active: 9,
+            // No active domain: every node is a candidate.
+            ray_casts: terrain.dimensions()[0] * terrain.dimensions()[1],
         }
     );
 

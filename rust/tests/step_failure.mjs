@@ -20,6 +20,7 @@ function fails(world, step, cause) {
 
 {
     const world = await createSystem(module);
+    world.setJointSolver("psor");
     contradiction(world, 0);
     fails(world, () => world.step(DT), "no velocity satisfies all joint rows");
     // An invalid argument has no cause and keeps the general message.
@@ -31,6 +32,7 @@ function fails(world, step, cause) {
 }
 {
     const world = await createSystem(module);
+    world.setJointSolver("psor");
     contradiction(world, 0.5);
     world.setNsc({ friction: 0.5 });
     const cause = "the contact solver did not converge";
@@ -39,6 +41,7 @@ function fails(world, step, cause) {
 }
 {
     const system = await createShaftCoupledSystem(module);
+    system.world.setJointSolver("psor");
     contradiction(system.world, 0);
     fails(system, () => system.step(DT), "no velocity satisfies all joint rows");
 }

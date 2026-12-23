@@ -51,6 +51,15 @@ pub struct TrackWheel {
 }
 
 impl TrackWheel {
+    /// `GetTemplateName` of ChDoubleTrackWheel and ChSingleTrackWheel.
+    pub fn template_name(&self) -> &'static str {
+        if self.double {
+            "DoubleTrackWheel"
+        } else {
+            "SingleTrackWheel"
+        }
+    }
+
     pub fn valid(&self) -> bool {
         let positive = |v: f64| v.is_finite() && v > 0.;
         positive(self.radius)

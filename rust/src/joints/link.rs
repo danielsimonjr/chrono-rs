@@ -35,6 +35,13 @@ impl Joint {
             Self::RotationSpeed(link) => {
                 Some(([link.mate.a, link.mate.b], [link.mate.p1, link.mate.p2]))
             }
+            Self::Anchored {
+                a,
+                b,
+                local_a,
+                local_b,
+                rotation: super::Rotation::LockFixed { .. } | super::Rotation::LockSpherical { .. },
+            } => Some(([a, b], [local_a, local_b])),
             _ => None,
         }
     }
@@ -111,6 +118,8 @@ mod tests {
                 bodies,
             ),
             2 => Joint::revolute_translational(1, 2, frame, 0.2, bodies),
+            4 => Joint::weld_at(1, 2, frame.position, bodies),
+            5 => Joint::lock_spherical(1, 2, frame.position, bodies),
             _ => {
                 let pin = Frame::new(frame.position + turn.rotate(Vec3::X * 0.101), turn);
                 Joint::clearance(1, 2, pin, frame, 0.1, bodies)
@@ -122,7 +131,7 @@ mod tests {
     /// A link behind other joints reads its own rows: its load moves the bodies that hang on it, in every joint order.
     #[test]
     fn the_load_of_a_link_does_not_depend_on_the_joint_order() {
-        for kind in 0..4 {
+        for kind in 0..6 {
             for place in 0..3 {
                 let mut world = System::new(Vec3::new(1., 2., -9.81));
                 for i in 0..4 {
@@ -142,7 +151,15 @@ mod tests {
                 });
                 let reaction = world.link_reaction(place).unwrap();
                 let gap = reaction.loads[1].force - need[0] - need[1];
-                assert!(gap.norm() < 1e-6, "{kind} {place}: {gap:?}");
+                // The lock joints map their multipliers through the Jacobians of the end pose, as GetReaction2 of
+                // ChLinkLockLock and ChLinkLockSpherical does; the momentum of the step went through those of the
+                // start pose, so the two differ by the turn of the step (2.4e-6 of the load here).
+                let bound = if kind >= 4 {
+                    1e-5 * reaction.loads[1].force.norm()
+                } else {
+                    1e-6
+                };
+                assert!(gap.norm() < bound, "{kind} {place}: {gap:?}");
                 assert!(reaction.loads[1].force.norm() > 1., "{kind} {place}");
             }
         }

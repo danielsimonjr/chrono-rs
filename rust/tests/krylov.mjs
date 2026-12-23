@@ -13,6 +13,23 @@ for (const method of ["gmres", "bicgstab"]) {
         const r = await solveSparse(module, { entries, rhs: [6, 8, 19], method, precondition });
         r.x.forEach((v, i) => assert.ok(Math.abs(v - [1, 2, 3][i]) < 1e-9, `${method} ${v}`));
         assert.ok(r.relativeResidual <= 1e-10 && r.iterations > 0 && r.iterations <= 3);
+        // The absolute residual ||b - A x|| (GetResidual), measured from the returned vector.
+        const ax = [0, 0, 0];
+        for (const [i, j, v] of entries) ax[i] += v * r.x[j];
+        const bNorm = Math.sqrt(6 * 6 + 8 * 8 + 19 * 19);
+        const measured = Math.sqrt(ax.reduce((s, v, i) => s + (v - [6, 8, 19][i]) ** 2, 0));
+        assert.ok(Math.abs(r.residual - measured) <= 1e-12 * bNorm, `${r.residual} ${measured}`);
+        assert.ok(Math.abs(r.residual - r.relativeResidual * bNorm) <= 1e-15 * bNorm);
+        assert.equal(r.x.length, 3);
+    }
+    // SetAbsRes: an absolute tolerance of 1 ends the solve once ||b - A x|| <= 1, in fewer iterations than the
+    // relative 1e-14 alone needs; a negative or non-finite one is refused.
+    {
+        const strict = await solveSparse(module, { entries, rhs: [6, 8, 19], method, precondition: false, tolerance: 1e-14 });
+        const early = await solveSparse(module, { entries, rhs: [6, 8, 19], method, precondition: false, tolerance: 1e-14, absoluteTolerance: 1 });
+        assert.ok(early.residual <= 1 && early.iterations < strict.iterations, `${early.residual} ${early.iterations} ${strict.iterations}`);
+        for (const absoluteTolerance of [-1, NaN, Infinity])
+            await assert.rejects(solveSparse(module, { entries, rhs: [6, 8, 19], method, absoluteTolerance }));
     }
     // One iteration cannot solve it without the preconditioner.
     await assert.rejects(solveSparse(module, { entries, rhs: [6, 8, 19], method, precondition: false, maxIterations: 1 }));

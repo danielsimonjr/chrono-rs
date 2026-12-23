@@ -4,9 +4,14 @@ use super::{
     WORLD,
 };
 use crate::{
+    color::{Color, Colormap},
     math::{Frame, Quat, Vec3},
-    scm::{ActiveDomain, Bulldozing, Grid, HeightMap, Material, Mesh, SoilMap, Surface},
+    scm::{
+        ActiveDomain, Bulldozing, Grid, HeightMap, Material, Mesh, PlotType, SoilMap, Surface,
+        VisualSettings, MAX_NODE_LEVELS,
+    },
     soil::Soil,
+    synchrono::messages::NodeLevel,
 };
 
 fn take<const N: usize>(data: &mut &[f64]) -> Option<[f64; N]> {
@@ -446,7 +451,253 @@ pub extern "C" fn scm_stats() -> usize {
         let stats = grid.stats();
         DATA.with_borrow_mut(|out| {
             out.clear();
-            out.extend([stats.hits as f64, stats.patches as f64, stats.active as f64]);
+            out.extend([
+                stats.hits as f64,
+                stats.patches as f64,
+                stats.active as f64,
+                stats.ray_casts as f64,
+                grid.deformed_node_count() as f64,
+            ]);
+            out.len()
+        })
+    })
+}
+
+// Change the installed grid between steps; a rejected change keeps it.
+fn edit(change: impl FnOnce(&mut Grid) -> bool) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        let Some(mut grid) = world.scm().cloned() else {
+            return false;
+        };
+        change(&mut grid) && world.set_scm(Some(grid))
+    })
+}
+
+/// SCMTerrain::SetTestHeight in metres.
+#[no_mangle]
+pub extern "C" fn scm_set_test_height(offset: f64) -> bool {
+    edit(|grid| grid.set_test_height(offset))
+}
+
+/// SCMTerrain::SetBoundary; false for a rejected box or without a grid.
+#[no_mangle]
+pub extern "C" fn scm_set_boundary(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> bool {
+    edit(|grid| grid.set_boundary(Vec3::new(x0, y0, z0), Vec3::new(x1, y1, z1)))
+}
+
+/// SCMTerrain::SetCosimulationMode.
+#[no_mangle]
+pub extern "C" fn scm_set_cosimulation(on: bool) -> bool {
+    edit(|grid| {
+        grid.set_cosimulation_mode(on);
+        true
+    })
+}
+
+/// Test height, co-simulation flag, then the boundary flag and box (8 values).
+#[no_mangle]
+pub extern "C" fn scm_settings() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(grid) = world.scm() else { return 0 };
+        let [min, max] = grid.boundary().unwrap_or([Vec3::ZERO; 2]);
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                grid.test_height(),
+                f64::from(u8::from(grid.cosimulation_mode())),
+                f64::from(u8::from(grid.boundary().is_some())),
+            ]);
+            out.extend([min.x, min.y, min.z, max.x, max.y, max.z]);
+            out.len()
+        })
+    })
+}
+
+/// SCMTerrain::GetModifiedNodes as lattice X, Y and level triples.
+#[no_mangle]
+pub extern "C" fn scm_modified_nodes(all: bool) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(nodes) = world.scm().and_then(|grid| grid.modified_nodes(all)) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for n in nodes {
+                out.extend([f64::from(n.x), f64::from(n.y), n.level]);
+            }
+            out.len()
+        })
+    })
+}
+
+/// SCMTerrain::SetModifiedNodes from `count` lattice X, Y and level
+/// triples in the value buffer.
+#[no_mangle]
+pub extern "C" fn scm_set_modified_nodes(count: usize) -> bool {
+    if count > MAX_NODE_LEVELS {
+        return false;
+    }
+    let Some(nodes) = DATA.with_borrow(|data| {
+        if data.len() != count.checked_mul(3)? {
+            return None;
+        }
+        let lattice =
+            |v: f64| (v.fract() == 0. && v.abs() <= f64::from(i32::MAX)).then_some(v as i32);
+        data.as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[x, y, level]| {
+                Some(NodeLevel {
+                    x: lattice(x)?,
+                    y: lattice(y)?,
+                    level,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+    }) else {
+        return false;
+    };
+    edit(|grid| grid.set_modified_nodes(&nodes))
+}
+
+/// Create or drop the visualization mesh.
+#[no_mangle]
+pub extern "C" fn scm_enable_visualization(on: bool) -> bool {
+    edit(|grid| {
+        grid.enable_visualization_mesh(on);
+        true
+    })
+}
+
+/// Mesh settings from 11 values: plot type, range, colour map index, RGB,
+/// wireframe, texture flag and scales; the texture name is the input text.
+#[no_mangle]
+pub extern "C" fn scm_set_visual() -> bool {
+    let Some(settings) = DATA.with_borrow(|d| {
+        let &[plot, min, max, colormap, r, g, b, wireframe, texture, sx, sy] = d.as_slice() else {
+            return None;
+        };
+        let flag = |v: f64| match v {
+            0. => Some(false),
+            1. => Some(true),
+            _ => None,
+        };
+        let texture = if flag(texture)? {
+            let name = INPUT.with_borrow(|b| String::from_utf8(b.clone()).ok())?;
+            Some((name, sx as f32, sy as f32))
+        } else {
+            None
+        };
+        Some(VisualSettings {
+            plot: PlotType::from_index(u32::try_from(index(plot)?).ok()?)?,
+            min,
+            max,
+            colormap: *Colormap::ALL.get(index(colormap)?)?,
+            color: Color::new(r as f32, g as f32, b as f32),
+            texture,
+            wireframe: flag(wireframe)?,
+        })
+    }) else {
+        return false;
+    };
+    edit(|grid| grid.set_visual_settings(settings))
+}
+
+/// The 11 mesh settings of [scm_set_visual] and the byte length of the
+/// texture name, which goes to the input buffer. Zero without a mesh.
+#[no_mangle]
+pub extern "C" fn scm_visual() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(s) = world.scm().and_then(|grid| grid.visual_settings()) else {
+            return 0;
+        };
+        let (name, sx, sy) = s.texture.clone().unwrap_or_default();
+        INPUT.with_borrow_mut(|b| {
+            b.clear();
+            b.extend_from_slice(name.as_bytes());
+        });
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([
+                f64::from(s.plot as u8),
+                s.min,
+                s.max,
+                f64::from(s.colormap as u8),
+                f64::from(s.color.r),
+                f64::from(s.color.g),
+                f64::from(s.color.b),
+                f64::from(u8::from(s.wireframe)),
+                f64::from(u8::from(s.texture.is_some())),
+                f64::from(sx),
+                f64::from(sy),
+                name.len() as f64,
+            ]);
+            out.len()
+        })
+    })
+}
+
+/// Vertices of the visualization mesh, 11 values each: world position,
+/// normal, RGB and UV. Faces follow from the grid dimensions.
+#[no_mangle]
+pub extern "C" fn scm_visual_mesh() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(mesh) = world.scm().and_then(Grid::visualization_mesh) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            if out.try_reserve_exact(mesh.colors.len() * 11).is_err() {
+                return 0;
+            }
+            for (i, p) in mesh.mesh.vertices().iter().enumerate() {
+                let (n, c, uv) = (mesh.normals[i], mesh.colors[i], mesh.uv[i]);
+                out.extend([p.x, p.y, p.z, n.x, n.y, n.z]);
+                out.extend(c.map(f64::from));
+                out.extend(uv);
+            }
+            out.len()
+        })
+    })
+}
+
+/// SCMTerrain::WriteMesh: OBJ text in the input buffer, its byte length
+/// returned; zero without a mesh or past MAX_MESH_ELEMENTS.
+#[no_mangle]
+pub extern "C" fn scm_write_mesh() -> usize {
+    let Some(text) = WORLD.with_borrow(|world| world.scm().and_then(Grid::write_mesh)) else {
+        return 0;
+    };
+    INPUT.with_borrow_mut(|b| {
+        b.clear();
+        b.extend_from_slice(text.as_bytes());
+    });
+    text.len()
+}
+
+/// SCMTerrain::RemoveActiveDomain: the number of domains of the body removed.
+#[no_mangle]
+pub extern "C" fn scm_remove_active_domains(body: usize) -> usize {
+    let mut removed = 0;
+    edit(|grid| {
+        removed = grid.remove_active_domains(body);
+        true
+    });
+    removed
+}
+
+/// Active domains, 7 values each: body, centre and dimensions.
+#[no_mangle]
+pub extern "C" fn scm_active_domains() -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(grid) = world.scm() else { return 0 };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for d in grid.active_domains() {
+                out.push(d.body as f64);
+                out.extend([d.center.x, d.center.y, d.center.z]);
+                out.extend([d.dimensions.x, d.dimensions.y, d.dimensions.z]);
+            }
             out.len()
         })
     })

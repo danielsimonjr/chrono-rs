@@ -49,7 +49,8 @@ pub struct ElasticGear {
     /// the damper acts at the start speeds and again at the end speeds; `ChLoadBase::Update` leaves `Q` and
     /// `GetContactForce` at the speed of B plus 1e-8 rad/s, the last evaluation of the numerical Jacobian
     /// (ChLoad.cpp:45-51, :449-457); and `ComputeQ` reads the stored speed of a fixed shaft. False, the default, takes one
-    /// Newton iteration of the implicit Euler method (`-dt R v0` included), at the state, with a fixed shaft at rest.
+    /// Newton iteration of the implicit Euler method (`-dt R v0` included), at the state, with a fixed shaft at rest
+    /// for the step; the loads still read its stored speed.
     pub compiled_quirks: bool,
 }
 
@@ -111,8 +112,9 @@ impl Link {
 }
 
 impl Link {
-    /// Instantaneous compliant gear loads at the current shaft angles and speeds. With compiled quirks, the loads of the
-    /// last `ComputeQ` of the compiled class: the stored speed of a fixed shaft, and the speed of B plus 1e-8 rad/s.
+    /// Instantaneous compliant gear loads at the current shaft angles and speeds; a fixed shaft turns at the speed that
+    /// it stores, as ChShaft::GetPosDt reads it. With compiled quirks, the loads of the last `ComputeQ` of the compiled
+    /// class, at the speed of B plus 1e-8 rad/s.
     pub fn compliant_gear_state(self, shafts: &[Shaft]) -> Option<GearState> {
         let Self::CompliantGear {
             a,
@@ -131,14 +133,8 @@ impl Link {
             return None;
         }
         let (first, second) = (shafts.get(a)?, shafts.get(b)?);
-        // With compiled quirks: the last ComputeQ of ChLoadBase::Update, at the stored speeds and B's plus 1e-8.
-        let speed = |s: &Shaft| {
-            if s.fixed && !compiled_quirks {
-                0.
-            } else {
-                s.speed
-            }
-        };
+        // With compiled quirks: the last ComputeQ of ChLoadBase::Update, at B's speed plus 1e-8.
+        let speed = |s: &Shaft| s.speed;
         let offset = if compiled_quirks {
             crate::loads::JACOBIAN_DELTA
         } else {

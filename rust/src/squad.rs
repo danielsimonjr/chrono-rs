@@ -35,6 +35,14 @@ fn quadrangle(prev: Quat, q: Quat, next: Quat) -> Quat {
     product(q, from_rot_vec(delta * -0.25))
 }
 
+impl Default for Squad {
+    /// ChFunctionRotationSQUAD(): two identity rotations.
+    fn default() -> Self {
+        Self::new(vec![Quat::IDENTITY; 2], None, false)
+            .expect("two identity controls form a valid path")
+    }
+}
+
 impl Squad {
     /// Accept 2 to 1,000,000 rotations including the extra wrapped control
     /// for closed paths. The norm tolerance is 1e-10. Provide one knot per
@@ -72,6 +80,42 @@ impl Squad {
         })
     }
 
+    /// ComputeKnotUfromU: `U (k[n-1] - k[0]) + k[0]`, without clamping.
+    pub fn knot_u_from_u(&self, u: f64) -> Option<f64> {
+        let k = &self.knots;
+        let v = u * (k[k.len() - 1] - k[0]) + k[0];
+        v.is_finite().then_some(v)
+    }
+
+    /// ComputeUfromKnotU: `(u - k[0]) / (k[n-1] - k[0])`.
+    pub fn u_from_knot_u(&self, u: f64) -> Option<f64> {
+        let k = &self.knots;
+        let v = (u - k[0]) / (k[k.len() - 1] - k[0]);
+        v.is_finite().then_some(v)
+    }
+
+    /// Rotations: the controls, with the wrapped first control of a closed path.
+    pub fn rotations(&self) -> &[Quat] {
+        &self.controls
+    }
+
+    /// Knots: one per control.
+    pub fn knots(&self) -> &[f64] {
+        &self.knots
+    }
+
+    /// GetOrder: 3, the degree of the cubic that SQUAD matches. The C++
+    /// class never sets its order, so GetOrder there reads an indeterminate
+    /// value.
+    pub fn order(&self) -> usize {
+        3
+    }
+
+    /// GetClosed.
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+
     /// Map normalized s to the full knot domain, choosing the right span
     /// at interior knots. Open paths extrapolate; closed paths use the
     /// signed remainder s % 1, including for negative s.
@@ -79,10 +123,7 @@ impl Squad {
         let last = self.controls.len() - 1;
         let k = &self.knots;
         let s = if self.closed { s % 1. } else { s };
-        let u = s * (k[last] - k[0]) + k[0];
-        if !u.is_finite() {
-            return None;
-        }
+        let u = self.knot_u_from_u(s)?;
         let i = k[1..last].partition_point(|&x| x <= u);
         let t = (u - k[i]) / (k[i + 1] - k[i]);
         let q = &self.controls;

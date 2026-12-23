@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChVisualShapeModelFile.h	18	missing	missing	missing — Include only. No model file shape.
+ChVisualShapeModelFile.h	18	rust/src/assets/shape.rs ModelFileShape	createAssetShapes modelFile.getFilename	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Include only. Reviewed in its own audit.
 ChVisualShapeTriangleMesh.h	19	rust/src/surface/display.rs IrrlichtMesh	createIrrlichtMesh.load	rust/tests/irrlicht_mesh.rs + rust/tests/irrlicht_mesh.mjs — Include only. Reviewed in its own audit.
 ChVisualShapeSphere.h	20	rust/src/render/model.rs Shape::Sphere	createRenderScene.shape sphere	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Include only. Reviewed in its own audit.
 ChVisualShapeEllipsoid.h	21	rust/src/render/model.rs Shape::Ellipsoid	createRenderScene.shape ellipsoid	rust/tests/render_scene.rs — Include only. Reviewed in its own audit.

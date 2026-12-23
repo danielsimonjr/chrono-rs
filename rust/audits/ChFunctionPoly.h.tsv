@@ -1,16 +1,16 @@
 name	line	rust	js	evidence
 class ChApi ChFunctionPoly	27	rust/src/functions.rs polynomial	createScalarFunctions.polynomial	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Stateless law over a coefficient slice, lowest order first.
 ChFunctionPoly()	29	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction sampled against C++ defaults: coefficients {0}.
-ChFunctionPoly(const ChFunctionPoly& other)	30	missing	missing	missing — not needed: coefficient slices are cloned by the caller.
-~ChFunctionPoly()	31	missing	missing	missing — not needed: automatic cleanup.
-Clone()	34	missing	missing	missing — not needed: coefficient slices are cloned by the caller.
-GetType()	36	missing	missing	missing — No runtime ChFunction type discriminator; archive tags name the class.
+ChFunctionPoly(const ChFunctionPoly& other)	30	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+~ChFunctionPoly()	31	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	34	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+GetType()	36	rust/src/function_law.rs PolyFunction::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	37	rust/src/functions.rs polynomial	createScalarFunctions.polynomial	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Fixture ids 3 and 4, including cancellation.
 GetDer(double x)	38	rust/src/functions.rs polynomial	createScalarFunctions.polynomial	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 1.
 GetDer2(double x)	39	rust/src/functions.rs polynomial	createScalarFunctions.polynomial	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 2. C++ has no GetDer3; rust/src/functions.rs chrono_polynomial gives its finite difference, the default is analytic.
 SetCoefficients(const std::vector<double>& coeffs)	43	rust/src/functions.rs polynomial	createScalarFunctions.polynomial	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — An empty slice gives NaN, where C++ throws.
-GetCoefficients()	46	missing	missing	missing — The stateless law takes the coefficients as an argument.
-GetOrder()	50	missing	missing	missing — The slice length is the order.
-GetDegree()	53	missing	missing	missing — The slice length minus one is the degree.
+GetCoefficients()	46	rust/src/function_law.rs PolyFunction::coefficients	createFunctionLaw law.getCoefficients	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default {0}; an empty list refused with the state unchanged.
+GetOrder()	50	rust/src/function_law.rs PolyFunction::order	createFunctionLaw law.getOrder	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — The coefficient count.
+GetDegree()	53	rust/src/function_law.rs PolyFunction::degree	createFunctionLaw law.getDegree	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — The order minus one.
 ArchiveOut(ChArchiveOut& archive_out)	56	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Writes m_coeffs.
 ArchiveIn(ChArchiveIn& archive_in)	59	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Reads m_coeffs and rejects an empty list.
