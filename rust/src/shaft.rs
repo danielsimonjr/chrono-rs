@@ -311,8 +311,8 @@ impl checkpoint::Train {
                 return Err(invalid);
             }
             let input = self.shafts[gearbox.shafts[0]];
-            let speed = if input.fixed { 0. } else { input.speed };
-            let (gear, elapsed) = gearbox.next(speed, dt).ok_or(invalid)?;
+            // A fixed input shaft reads its stored speed, as ChShaft::GetPosDt does.
+            let (gear, elapsed) = gearbox.next(input.speed, dt).ok_or(invalid)?;
             let ratio = gearbox.ratio(gear).ok_or(invalid)?;
             shifts.push((gear, elapsed, ratio));
         }
@@ -895,8 +895,9 @@ fn solve(
                 .0;
         }
     }
-    // A fixed shaft keeps its angle and its stored speed, as a fixed ChShaft does; only the compiled elastic gear reads
-    // that speed.
+    // A fixed shaft keeps its angle and its stored speed, as a fixed ChShaft does. The constraint rows see it at rest;
+    // the elements that read ChShaft::GetPosDt (torsion loads, engines, converters, the linear clutch law, the explicit
+    // damper of the compiled elastic gear and the reported gear state) read the stored speed.
     for (shaft, speed) in shafts.iter_mut().zip(velocity) {
         if !shaft.fixed {
             shaft.speed = speed;
