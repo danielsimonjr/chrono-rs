@@ -239,6 +239,28 @@ fn malformed_and_x_referenced_files_are_refused() {
     let mut broken = text.to_string();
     broken.replace_range(end..end + 9, "      nan");
     assert!(CrgRoad::parse(broken.as_bytes()).is_none());
+    // The header and file size limits.
+    let padded = |comment: usize, data: usize| {
+        let at = text.find("$ROAD_CRG").unwrap();
+        let mut t = format!(
+            "{}{}\n{}",
+            &text[..at],
+            "*".repeat(comment - 1),
+            &text[at..]
+        );
+        t.push_str(&" ".repeat(data));
+        t
+    };
+    let header = text.find("\n$$$$").unwrap() + 1;
+    let fit = chrono_rs::terrain::MAX_CRG_HEADER - header;
+    assert_eq!(
+        CrgRoad::parse(padded(fit, 0).as_bytes()).unwrap(),
+        CrgRoad::parse(STRAIGHT).unwrap()
+    );
+    assert!(CrgRoad::parse(padded(fit + 1, 0).as_bytes()).is_none());
+    let room = chrono_rs::terrain::MAX_CRG_BYTES - padded(2, 0).len();
+    assert!(CrgRoad::parse(padded(2, room).as_bytes()).is_some());
+    assert!(CrgRoad::parse(padded(2, room + 1).as_bytes()).is_none());
     // A road longer than the value limit is refused before reading.
     assert!(bad(
         "REFERENCE_LINE_END_U     = 22.0",
@@ -289,6 +311,24 @@ fn curves_mesh_posts_and_exports_follow_generate_mesh() {
     assert_eq!(centre.point(0).unwrap().z, 0.2);
     let left = circle.boundary_left().unwrap();
     assert_eq!(left.point(103), left.point(0));
+    // The circle turns left: the left edge (v = 6) is inside, 6 m nearer the
+    // centre than the line, the right edge outside.
+    let nodes: Vec<[f64; 2]> = (0..1570)
+        .map(|i| circle.road().uv_to_xy(i as f64 * 0.2, 0.))
+        .collect();
+    let [cx, cy] = [0, 1].map(|c| nodes.iter().map(|p| p[c]).sum::<f64>() / 1570.);
+    let line = (nodes[0][0] - cx).hypot(nodes[0][1] - cy);
+    let distance = |p: Vec3| (p.x - cx).hypot(p.y - cy);
+    let right = circle.boundary_right().unwrap();
+    for k in [0, 17, 60] {
+        assert!((distance(left.point(k).unwrap()) - (line - 6.)).abs() < 1e-3);
+        assert!((distance(right.point(k).unwrap()) - (line + 6.)).abs() < 1e-3);
+    }
+    // The compiled class swaps them (CRGTerrain.cpp:390, 394).
+    let mut quirk = circle.clone();
+    quirk.set_compiled_quirks(true);
+    assert_eq!(quirk.boundary_left().unwrap().point(17), right.point(17));
+    assert_eq!(quirk.boundary_right().unwrap().point(17), left.point(17));
     let mesh = circle.mesh().unwrap();
     assert_eq!(mesh.mesh.vertices().len(), 1570 * 61);
     // A closed road repeats its first row.
@@ -302,10 +342,6 @@ fn curves_mesh_posts_and_exports_follow_generate_mesh() {
     assert!(circle.set_post_distance(25.));
     let posts = circle.posts();
     assert_eq!(posts.len(), 12);
-    let nodes: Vec<[f64; 2]> = (0..1570)
-        .map(|i| circle.road().uv_to_xy(i as f64 * 0.2, 0.))
-        .collect();
-    let [cx, cy] = [0, 1].map(|c| nodes.iter().map(|p| p[c]).sum::<f64>() / 1570.);
     let c = Vec3::new(cx, cy, 0.5);
     let radius =
         (circle.road().uv_to_xy(0., 0.)[0] - cx).hypot(circle.road().uv_to_xy(0., 0.)[1] - cy);

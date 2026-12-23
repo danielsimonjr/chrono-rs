@@ -15,7 +15,8 @@ mod point_cloud;
 mod random_surface;
 mod rigid;
 pub use crg::{
-    CrgRoad, CrgTerrain, CRG_CURVE_SPACING, CRG_NORMAL_DELTA, MAX_CRG_MESH_VERTICES, MAX_CRG_VALUES,
+    CrgRoad, CrgTerrain, CRG_CURVE_SPACING, CRG_NORMAL_DELTA, MAX_CRG_BYTES, MAX_CRG_HEADER,
+    MAX_CRG_MESH_VERTICES, MAX_CRG_NODES, MAX_CRG_VALUES,
 };
 pub use disc::{DiscContact, DiscError, DiscMethod};
 use obstacle::Obstacle;

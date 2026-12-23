@@ -40,6 +40,14 @@ use crate::{
 /// Largest number of values (u nodes times channels) a file may hold; the
 /// largest road of the data set has 1,780,980.
 pub const MAX_CRG_VALUES: usize = 1 << 21;
+/// Largest number of u nodes; the longest road of the data set
+/// (Nuerburgring.crg) has 211,078.
+pub const MAX_CRG_NODES: usize = 1 << 18;
+/// Largest file, bytes: a text road (LRFI, 10 bytes a value) at
+/// [MAX_CRG_VALUES] fits; the largest file of the data set has 7.1 MB.
+pub const MAX_CRG_BYTES: usize = 24 << 20;
+/// Largest header, bytes; the headers of the data set are under 5 KB.
+pub const MAX_CRG_HEADER: usize = 64 << 10;
 /// Largest visual mesh, in vertices.
 pub const MAX_CRG_MESH_VERTICES: usize = 1 << 18;
 
@@ -180,19 +188,33 @@ fn angle_difference(a: f64, b: f64) -> f64 {
 impl CrgRoad {
     /// Decode a road file. None for a header without the required keys
     /// (end u, increment, v range), an unknown format, x-referenced data,
-    /// missing values, more than [MAX_CRG_VALUES] values, a long section
-    /// that is not finite, unordered offsets or fewer than two u nodes.
+    /// missing values, more than [MAX_CRG_VALUES] values or
+    /// [MAX_CRG_NODES] u nodes, a long section
+    /// that is not finite, unordered offsets, fewer than two u nodes, a
+    /// file over [MAX_CRG_BYTES] or a header over [MAX_CRG_HEADER].
     pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_CRG_BYTES {
+            return None;
+        }
         let mut start = None;
         let mut offset = 0;
-        for line in bytes.split_inclusive(|&b| b == b'\n') {
+        // Only the first MAX_CRG_HEADER bytes may hold the header.
+        let head = &bytes[..bytes.len().min(MAX_CRG_HEADER + 4)];
+        for line in head.split_inclusive(|&b| b == b'\n') {
             if line.starts_with(b"$$$$") {
-                start = Some(offset + line.len());
+                let rest = &bytes[offset..];
+                start = Some(
+                    offset
+                        + rest
+                            .iter()
+                            .position(|&b| b == b'\n')
+                            .map_or(rest.len(), |n| n + 1),
+                );
                 break;
             }
             offset += line.len();
         }
-        let start = start?;
+        let start = start.filter(|_| offset <= MAX_CRG_HEADER)?;
         // Comments may hold Latin-1 bytes: read the header byte by byte.
         let text: String = bytes[..offset].iter().map(|&b| char::from(b)).collect();
         let header = parse_header(&text)?;
@@ -234,6 +256,9 @@ impl CrgRoad {
             return None;
         }
         let nu = steps as usize + 1;
+        if nu > MAX_CRG_NODES {
+            return None;
+        }
         let channels = &header.channels;
         let index = |name: &str| channels.iter().position(|c| c == name);
         let (phi, slope, banking) = (
@@ -542,7 +567,8 @@ impl CrgTerrain {
     }
 
     /// With `on`, SimplifyMesh without mesh visualization gives no mesh, as
-    /// the compiled class (CRGTerrain.cpp:160 and 459) does.
+    /// the compiled class (CRGTerrain.cpp:160 and 459) does, and the left
+    /// and right boundary curves are swapped (CRGTerrain.cpp:390, 394).
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -671,14 +697,30 @@ impl CrgTerrain {
         BezierCurve::new(self.curve_points(0.5 * (v0 + v1), 0.2), self.is_closed())
     }
 
-    /// GetRoadBoundaryLeft (at the start of the v range, as the C++ does).
-    pub fn boundary_left(&self) -> Option<BezierCurve> {
-        BezierCurve::new(self.curve_points(self.road.v_range()[0], 0.), false)
+    // v of the left (positive v) or right edge; swapped with the compiled
+    // quirk.
+    fn edge(&self, left: bool) -> f64 {
+        let [right_edge, left_edge] = self.road.v_range();
+        if left != self.compiled_quirks {
+            left_edge
+        } else {
+            right_edge
+        }
     }
 
-    /// GetRoadBoundaryRight (at the end of the v range).
+    /// GetRoadBoundaryLeft: the left edge (largest v; OpenCRG counts v to
+    /// the left). The compiled class takes the start of the v range, the
+    /// right edge (CRGTerrain.cpp:390 with m_vbeg the smallest v, :147), so
+    /// its left and right curves are swapped; [Self::set_compiled_quirks]
+    /// gives that result.
+    pub fn boundary_left(&self) -> Option<BezierCurve> {
+        BezierCurve::new(self.curve_points(self.edge(true), 0.), false)
+    }
+
+    /// GetRoadBoundaryRight: the right edge (smallest v), or the left edge
+    /// with the compiled quirk (CRGTerrain.cpp:394).
     pub fn boundary_right(&self) -> Option<BezierCurve> {
-        BezierCurve::new(self.curve_points(self.road.v_range()[1], 0.), false)
+        BezierCurve::new(self.curve_points(self.edge(false), 0.), false)
     }
 
     /// GetMesh (GenerateMesh): a vertex at every u node and long section
