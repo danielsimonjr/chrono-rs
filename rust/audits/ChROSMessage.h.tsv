@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class CH_ROS_API ChROSMessage	47	rust/src/ros/message.rs MessageBuilder	createRosHandler messages	rust/tests/ros_handlers.rs — The writer of a message by dot path over a schema.
+class CH_ROS_API ChROSMessage	47	rust/src/ros/message.rs MessageBuilder	createRosHandler messages	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — The writer of a message by dot path over a schema.
 void SetBool	51	rust/src/ros/message.rs MessageBuilder::set_bool	missing: internal to the handlers	missing — no cited test names it (ros_handlers.rs). Rejects a field of another kind with FieldError.
 void SetInt	53	rust/src/ros/message.rs MessageBuilder::set_i64	missing: internal to the handlers	rust/tests/ros_handlers.rs — Range checked against the field width.
 void SetUInt	55	rust/src/ros/message.rs MessageBuilder::set_u64	missing: internal to the handlers	rust/tests/ros_handlers.rs — Range checked against the field width.
