@@ -293,7 +293,7 @@ fn inertia_properties_match_the_real_rig() {
 }
 
 // The one connector body stands for two bodies of mass m at -w/2 and w/2 along its Y axis. The
-// parallel-axis theorem adds 2 m (w/2)^2 to its moments about X and Z. ChTrackShoeDoublePin.cpp:124
+// parallel-axis theorem adds 2 m (w/2)^2 to its moments about X and Z. ChTrackShoeDoublePin.cpp:127
 // adds it to the moment about Y, which the offset does not change.
 #[test]
 fn the_connector_offset_enters_the_transverse_moments() {

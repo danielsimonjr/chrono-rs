@@ -10,6 +10,8 @@
 //! is zero at time 0); steps 1 and 2 those that track_rig_moving.rs declared before its measurement
 //! with `Joint::lock_spherical`: 4e-10, 2e-7 and 4e-6, then 2e-8, 1e-5 and 2e-4. The axle speed
 //! enters the velocity error.
+//! Tightened to about five times the largest native or Wasm error once the arm springs had the angle of
+//! ChLinkRSDA::CalcAngle (track_rig_moving.rs): step 1 2e-12, 1e-9, 5e-9, step 2 1e-9, 5e-7, 5e-6.
 use chrono_rs::{
     driveline::track::{RigCommand, RigDynamics, TrackAssemblyDescription, TrackTestRig},
     geometry::Contact,
@@ -20,8 +22,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [1e-13, 1e-11, 1e-10],
-    [4e-10, 2e-7, 4e-6],
-    [2e-8, 1e-5, 2e-4],
+    [2e-12, 1e-9, 5e-9],
+    [1e-9, 5e-7, 5e-6],
 ];
 
 fn data(path: &str) -> Option<String> {

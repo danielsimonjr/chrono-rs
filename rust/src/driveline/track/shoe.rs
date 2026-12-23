@@ -275,7 +275,7 @@ impl DoublePinShoeSpec {
     /// (`ChTrackShoeDoublePin::Construct`). The one body of a one-connector shoe stands for two
     /// connectors half a shoe width from its centre along Y: twice the mass and inertia, plus
     /// the parallel-axis term `2 m (w/2)²` about X and Z. With `compiled_quirks` the term is
-    /// about Y instead, as the compiled code adds it (ChTrackShoeDoublePin.cpp:124), although
+    /// about Y instead, as the compiled code adds it (ChTrackShoeDoublePin.cpp:127), although
     /// an offset along Y does not change the moment about Y.
     pub fn connector_body(&self, compiled_quirks: bool) -> (f64, Vec3) {
         let (m, j) = (self.connector_mass, self.connector_inertia);

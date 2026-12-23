@@ -3,7 +3,7 @@
 //! callback works in the XZ plane of the gear: its contacts lie at Y = 0 of the gear frame.
 //!
 //! The callback measures the height of the tooth tip as the tooth height plus half the *tread*
-//! thickness (ChSprocketBand.cpp:267). The tooth arcs, the profile points and the guide pin of
+//! thickness (ChSprocketBand.cpp:261). The tooth arcs, the profile points and the guide pin of
 //! ChTrackShoeBand all start at half the *web* thickness, so the compiled tip segment does not
 //! join the tooth arcs (1.6 mm on the M113). [BandContacts::contacts] uses the web thickness;
 //! [BandContacts::compiled_quirks] selects the compiled height.

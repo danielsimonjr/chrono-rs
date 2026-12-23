@@ -5018,7 +5018,7 @@ the compiled rounding. `src/tests/rust/track-rig-double-two.sh` steps two connec
 compiled `ChSolverBB` throws for the matrices of bushings, so the reference uses `ChSolverSparseLU` without
 contacts. Four steps match to 4.3e-5 m/s at 15 m/s, again the size of the compiled rounding, which the finite
 differences of the bushing matrices magnify; `RigDynamics::tension` (`ChTrackShoe::GetTension` of a chain
-with bushings) matches to 0.04 N of 8.8 kN. ChTrackShoeDoublePin.cpp:124 adds the parallel-axis term of the one
+with bushings) matches to 0.04 N of 8.8 kN. ChTrackShoeDoublePin.cpp:127 adds the parallel-axis term of the one
 connector body to its moment about Y, along which the two halves are offset; the term belongs to the moments
 about X and Z, which `DoublePinShoeSpec::connector_body(false)` gives and the rig uses unless `compiled_quirks`
 is set.
@@ -5049,7 +5049,7 @@ steps the 105 shoes of the M113 with `ChSolverSparseLU` and two bodies that star
 (ChTrackTestRig.cpp:98-104), so the generator reads the assembly first. `BandContacts` is the collision
 callback of `ChSprocketBand`: the tooth tip on the outer circle, the two flanks and the guide pin, matched on
 600 poses with `src/tests/rust/track-band-sprocket.sh` (4.2e-14). The callback places the tooth tip half the
-tread thickness above the tread centre (ChSprocketBand.cpp:267), where the tooth profile has half the web
+tread thickness above the tread centre (ChSprocketBand.cpp:261), where the tooth profile has half the web
 thickness; `BandContacts::compiled_quirks` keeps the compiled height. In JavaScript call
 `world.bandSprocketContacts(sprocket, shoe, gear, tread, options)`.
 `TrackAssembly::visuals(parts, select)` gives the primitive visualization shapes that `AddVisualizationAssets` of
