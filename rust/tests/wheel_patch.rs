@@ -14,13 +14,13 @@
 //! - contact count: equal on all 300 steps, one contact in each step of the tilted and of the rolling drop;
 //! - tilted drop (case 2), all 100 steps, through the bounce at step 45 and the second landing at step 83: state
 //!   4.5e-15, contact points and normals 2.2e-15, distance 2.2e-15, force 3e-14 relative to the C++ force (or 1 N);
-//! - flat drop (case 0), steps 0 to 45, the bounce on three witnesses included: state, points, normals and distance
-//!   2.2e-15, force 1.8e-14. Steps 46 to 87: state 1.2e-14, points and normals 1.1e-5, distance 3e-7, force 6.4e-9.
-//!   The three witnesses lie on the flat side of the cylinder, where the last bits of the pose move a witness along
-//!   the contact line, and the trajectory parts after step 87;
-//! - rolling drop (case 1), steps 0 to 44 (its first loaded step): state 1.6e-14 and distance 3e-4 m. The states
-//!   agree to 1.6e-15, yet the single witness on the flat side lies up to 3.6e-3 m from the C++ witness along the
-//!   contact line, so the force of step 44 differs.
+//! - flat drop (case 0), all 100 steps, the bounce on three witnesses included: state 1.2e-14, points, normals and
+//!   distance 2.2e-15, force 1e-12. The three witnesses lie on the flat side of the cylinder, where the last bits of
+//!   the quaternion move a witness along the contact line: the collision must use the product q_old * rel_q of the
+//!   step as ChBody::IntStateIncrement stores it, without a normalization;
+//! - rolling drop (case 1), steps 0 to 89: state 4.5e-14, points, normals and distance 2.2e-15, force 7.3e-13. At
+//!   step 90 the single witness on the flat side moves 1.3e-5 m from the C++ witness along the contact line. The C++
+//!   moves it by 2e-5 m itself when the spin of step 46 changes by one unit in the last place.
 use chrono_rs::{
     geometry::Cylinder,
     joints::Solver,
@@ -166,20 +166,13 @@ fn the_tilted_drop_matches_every_step_and_force() {
 }
 
 #[test]
-fn the_flat_drop_matches_through_the_bounce_on_three_witnesses() {
-    check(0, FIRST_LOAD, [EXACT, EXACT, EXACT, 1.8e-14]);
-    check(0, 87, [1.2e-14, 1.1e-5, 3e-7, 6.4e-9]);
+fn the_flat_drop_matches_every_step_through_the_bounce_on_three_witnesses() {
+    check(0, STEPS - 1, [1.2e-14, EXACT, EXACT, 1e-12]);
 }
 
 #[test]
-fn the_rolling_drop_keeps_one_witness_at_the_bullet_distance() {
-    let r = replay(1, FIRST_LOAD - 1);
-    println!(
-        "case 1: state {:e}, distance {:e}, points {:e}",
-        r.state, r.distance, r.geometry
-    );
-    assert!(r.state < 1.6e-14, "state {:e}", r.state);
-    assert!(r.distance < 3e-4, "distance {:e}", r.distance);
+fn the_rolling_drop_matches_until_its_witness_moves_along_the_contact_line() {
+    check(1, 89, [4.5e-14, EXACT, EXACT, 7.3e-13]);
 }
 
 #[test]

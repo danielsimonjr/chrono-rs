@@ -2061,9 +2061,10 @@ impl System {
             return Err(Error::InvalidEnvironment);
         }
         self.next.clone_from(&self.bodies);
-        // ChSystem collides at the orientations as set; the dynamics below use
-        // the normalized ones.
-        let set_orientations: Vec<Quat> = self.bodies.iter().map(|b| b.orientation).collect();
+        // ChSystem collides at the quaternions as ChBody stores them, without
+        // a normalization; the dynamics below use the normalized ones.
+        let set_orientations: Vec<Quat> =
+            self.bodies.iter().map(Body::collision_rotation).collect();
         for body in &mut self.next {
             body.validate()?;
             body.rotation_state = None;

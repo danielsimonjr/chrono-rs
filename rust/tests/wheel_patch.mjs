@@ -71,11 +71,8 @@ async function check(c, last, limits) {
     found.forEach((x, k) => assert.ok(x < limits[k], `case ${c} to step ${last}: ${["state", "geometry", "distance", "force"][k]} ${x}`));
 }
 await check(2, STEPS - 1, [4.5e-15, EXACT, EXACT, 3e-14]);
-await check(0, FIRST_LOAD, [EXACT, EXACT, EXACT, 1.8e-14]);
-await check(0, 87, [1.2e-14, 1.1e-5, 3e-7, 6.4e-9]);
-const rolling = await replay(1, FIRST_LOAD - 1);
-console.log(`case 1: state ${rolling.state}, distance ${rolling.distance}`);
-assert.ok(rolling.state < 1.6e-14 && rolling.distance < 3e-4);
+await check(0, STEPS - 1, [1.2e-14, EXACT, EXACT, 1e-12]);
+await check(1, 89, [4.5e-14, EXACT, EXACT, 7.3e-13]);
 for (const c of [0, 1, 2]) {
     const r = await replay(c, FIRST_LOAD);
     r.counts.forEach(([rust, cpp], step) => {

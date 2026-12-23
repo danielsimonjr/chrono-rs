@@ -4,7 +4,7 @@
 mod moving;
 
 use crate::{
-    math::{Frame, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::{Body, Error},
 };
 
@@ -113,17 +113,26 @@ impl Body {
     /// as set when it is a unit one to roundoff: on a flat patch one unit in
     /// the last place of a component moves a Bullet witness by millimetres.
     pub fn collision_frame(&self) -> Frame {
-        if self.reference_to_com == Frame::IDENTITY && (self.orientation.norm() - 1.).abs() < 1e-12
-        {
+        let rotation = self.collision_rotation();
+        if self.reference_to_com == Frame::IDENTITY && (rotation.norm() - 1.).abs() < 1e-12 {
             Frame {
                 position: self.position,
-                rotation: self.orientation,
+                rotation,
             }
         } else if self.reference_to_com == Frame::IDENTITY {
             self.frame()
         } else {
             self.frame() * self.reference_to_com
         }
+    }
+
+    /// Quaternion that the collision uses. ChBody::IntStateIncrement stores
+    /// the product q_old * rel_q without a normalization, and SyncPosition
+    /// builds the Bullet basis from it. After a coupled NSC step that raw
+    /// product is kept beside the normalized orientation, and the collision
+    /// uses it while it stays valid.
+    pub(crate) fn collision_rotation(&self) -> Quat {
+        self.rotation_state().map_or(self.orientation, |(q, _)| q)
     }
 
     /// World motion at the auxiliary reference origin, including centripetal
@@ -314,7 +323,7 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{math::Quat, physics::System};
+    use crate::physics::System;
 
     fn rotating_body() -> Body {
         let mut body = Body::new(2., Vec3::new(4., 1., -1.)).unwrap();
