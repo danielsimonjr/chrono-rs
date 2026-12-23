@@ -99,13 +99,15 @@ impl Denoiser {
     }
 
     /// Whether the filter accepts an image: a valid denoiser, `width` times
-    /// `height` pixels and finite colors, albedos and normals.
+    /// `height` pixels and colors, albedos and normals that are finite in
+    /// f32, the precision of the GPU form, so that both forms refuse the
+    /// same images.
     pub fn accepts(&self, width: usize, height: usize, pixels: &[ColorPixel]) -> bool {
+        let finite = |v: Vec3| [v.x, v.y, v.z].iter().all(|c| (*c as f32).is_finite());
         self.valid()
             && width.checked_mul(height) == Some(pixels.len())
             && !pixels.is_empty()
-            && (pixels.iter())
-                .all(|p| p.color.is_finite() && p.albedo.is_finite() && p.normal.is_finite())
+            && (pixels.iter()).all(|p| finite(p.color) && finite(p.albedo) && finite(p.normal))
     }
 
     /// Filter the colors of an image in place, rows from the bottom as
@@ -162,10 +164,11 @@ fn filtered(
                 continue;
             };
             let q = qy * width + qx;
-            let square = |v: Vec3| v.dot(v);
-            let distance = square(source[q] - color) * pass.color
-                + square(guide[q].albedo - albedo) * pass.albedo
-                + square(guide[q].normal - normal) * pass.normal;
+            // A term with an infinite sigma is off, whatever the difference.
+            let term = |v: Vec3, factor: f64| if factor == 0. { 0. } else { v.dot(v) * factor };
+            let distance = term(source[q] - color, pass.color)
+                + term(guide[q].albedo - albedo, pass.albedo)
+                + term(guide[q].normal - normal, pass.normal);
             let weight = kx * ky * (-distance).exp();
             sum += source[q] * weight;
             total += weight;
@@ -267,5 +270,44 @@ mod tests {
             ..base
         };
         assert!(infinite.apply(4, 3, &mut original.clone()).is_some());
+        // Values that are finite in f64 but not in f32, the precision of the
+        // GPU form, are refused as the GPU form refuses them.
+        for value in [1e39, -1e39, f64::INFINITY] {
+            let mut pixels = original.clone();
+            pixels[7].color.y = value;
+            let marked = pixels.clone();
+            assert!(base.apply(4, 3, &mut pixels).is_none(), "{value}");
+            assert_eq!(pixels, marked);
+            let mut pixels = original.clone();
+            pixels[2].albedo.z = value;
+            assert!(base.apply(4, 3, &mut pixels).is_none(), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_term_with_an_infinite_sigma_never_weighs_the_neighbours() {
+        // Colors 3e38 apart: their difference overflows f32, and with the
+        // default infinite color sigma the term must stay off instead of
+        // giving 0 × ∞. The guides are the same, so all neighbours count.
+        let mut pixels = image(1, 5, |i| Vec3::splat(if i == 2 { 3e38 } else { 0. }));
+        pixels[0].color = Vec3::splat(-3e38);
+        Denoiser::default().apply(1, 5, &mut pixels).unwrap();
+        assert!(pixels.iter().all(|p| p.color.is_finite()));
+        // An image of one column: the taps outside the image are left out.
+        let mut column = image(1, 7, |i| Vec3::splat(i as f64));
+        Denoiser {
+            passes: 1,
+            ..Denoiser::default()
+        }
+        .apply(1, 7, &mut column)
+        .unwrap();
+        assert!((column[3].color.x - 3.).abs() <= 1e-15);
+        let edge = (0.25 * 0. + 0.375 * 1. + 0.25 * 2. + 0.0625 * 3.) / 0.9375;
+        assert!((column[1].color.x - edge).abs() <= 1e-15);
+        // A zero albedo is a guide like any other.
+        let mut dark = image(3, 1, |i| Vec3::splat(i as f64));
+        dark.iter_mut().for_each(|p| p.albedo = Vec3::ZERO);
+        Denoiser::default().apply(3, 1, &mut dark).unwrap();
+        assert!(dark.iter().all(|p| p.color.is_finite()));
     }
 }

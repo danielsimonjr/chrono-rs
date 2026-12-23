@@ -7,9 +7,13 @@ use chrono_rs::{
     rays::ColorPixel,
 };
 
-// The f32 kernel rounds each weight and sum; after eight passes the colors
-// agree to this part of the larger of 1 and their size.
-const F32: f64 = 1e-4;
+// The f32 kernel rounds each weight and sum. On Mesa lavapipe (the GPU job of
+// CI) the largest difference to the f64 filter over the images and
+// denoisers below is 1.72e-7 of the larger of 1 and the color size, 1.45
+// f32 epsilons, after one to eight passes. WGSL allows `exp` an error of
+// 3 + 2|x| ulp, so other adapters may round worse: the bound is about six
+// times the measured value.
+const F32: f64 = 1e-6;
 
 // A noisy image of two materials split by a slanted edge, on two faces
 // split by a horizontal edge.
@@ -61,8 +65,31 @@ fn the_gpu_filters_as_the_cpu() {
             let worst = (cpu.iter().zip(&colors))
                 .map(|(c, g)| (c.color - *g).norm() / c.color.norm().max(1.))
                 .fold(0., f64::max);
+            println!(
+                "measured {width}x{height} passes {}: {worst:e}",
+                denoiser.passes
+            );
             assert!(worst <= F32, "{width}x{height} {denoiser:?}: {worst:e}");
         }
+    }
+}
+
+// Colors whose difference overflows f32: with the default infinite color
+// sigma the color term is off, so no weight may become 0 × ∞ = NaN.
+#[test]
+fn an_infinite_sigma_turns_its_term_off() {
+    let Some(gpu) = common::gpu() else { return };
+    let mut pixels = image(5, 1);
+    pixels[1].color = Vec3::splat(3e38);
+    pixels[3].color = Vec3::splat(-3e38);
+    let mut cpu = pixels.clone();
+    Denoiser::default().apply(5, 1, &mut cpu).unwrap();
+    let colors = denoise(&gpu, &Denoiser::default(), 5, 1, &pixels).unwrap();
+    for (c, g) in cpu.iter().zip(&colors) {
+        assert!(
+            (c.color - *g).norm() <= F32 * c.color.norm().max(1.),
+            "{c:?} {g:?}"
+        );
     }
 }
 
@@ -98,6 +125,16 @@ fn invalid_input_is_refused() {
     bad[2].color.y = f64::INFINITY;
     assert!(matches!(
         denoise(&gpu, &base, 4, 3, &bad),
+        Err(Error::InvalidInput(_))
+    ));
+    // Finite in f64 but not in f32: both forms refuse it.
+    let mut large = pixels.clone();
+    large[5].albedo.x = 1e39;
+    assert!(Denoiser::default()
+        .apply(4, 3, &mut large.clone())
+        .is_none());
+    assert!(matches!(
+        denoise(&gpu, &base, 4, 3, &large),
         Err(Error::InvalidInput(_))
     ));
     // The device still works after a refusal.

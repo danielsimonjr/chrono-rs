@@ -8,7 +8,7 @@
 | Granular dynamics | `shaders/dem.wgsl` | `chrono_gpu::dem::Dem` | `rust/web/dem-gpu.mjs` | `chrono_rs::dem::Dem` |
 | Display scenes | `shaders/render.wgsl` | `chrono_gpu::render::Renderer` | `rust/web/render-gpu.mjs` | `chrono_rs::render::Scene` packs the buffers |
 | Ray-traced sensors | `shaders/rays.wgsl` | `chrono_gpu::rays::Tracer` | `rust/web/ray-tracer.mjs` | `chrono_rs::rays::Scene` |
-| Color camera denoiser (edge-avoiding à-trous, not the OptiX network) | `shaders/denoise.wgsl` | `chrono_gpu::denoise::denoise` | none; `colorCamera({ denoise })` filters in Wasm | `chrono_rs::camera::Denoiser` |
+| Color camera denoiser (edge-avoiding à-trous, not the OptiX network) | `shaders/denoise.wgsl` | `chrono_gpu::denoise::denoise` | none (native only); `colorCamera({ denoise })` filters on the CPU in Wasm | `chrono_rs::camera::Denoiser` |
 | SPH fluid rates and shifting | `shaders/sph.wgsl` | `chrono_gpu::sph::Sph` | `rust/web/sph-gpu.mjs` | `chrono_rs::sph::cfd`, `chrono_rs::sph::shifting` |
 | SPH boundary extrapolation (Adami, Holmes) and kernel support | `shaders/sph.wgsl` | `chrono_gpu::sph::SphBoundary` | `rust/web/sph-gpu.mjs` (`gpuSphBoundary`) | `chrono_rs::sph::boundary` |
 | SCM soil contact at hit nodes | `shaders/scm.wgsl` | `chrono_gpu::scm::contact`, `chrono_gpu::scm::step` | `rust/web/scm-gpu.mjs` | `chrono_rs::soil::Node::step` |

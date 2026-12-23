@@ -20,7 +20,12 @@ struct Step {
 
 const TAPS = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
 
-fn square(v: vec3f) -> f32 { return dot(v, v); }
+// A term with an infinite sigma, a factor of 0, is off whatever the difference:
+// a difference that overflows f32 would otherwise give 0 * inf.
+fn term(v: vec3f, factor: f32) -> f32 {
+    if factor == 0.0 { return 0.0; }
+    return dot(v, v) * factor;
+}
 
 @compute @workgroup_size(64)
 fn atrous(@builtin(global_invocation_id) id: vec3u) {
@@ -43,9 +48,9 @@ fn atrous(@builtin(global_invocation_id) id: vec3u) {
             if qx < 0 || qx >= i32(step_of.width) { continue; }
             let q = u32(qy) * step_of.width + u32(qx);
             let other = input[q].xyz;
-            let distance = square(other - color) * step_of.inverse.x
-                + square(guide[2u * q].xyz - albedo) * step_of.inverse.y
-                + square(guide[2u * q + 1u].xyz - normal) * step_of.inverse.z;
+            let distance = term(other - color, step_of.inverse.x)
+                + term(guide[2u * q].xyz - albedo, step_of.inverse.y)
+                + term(guide[2u * q + 1u].xyz - normal, step_of.inverse.z);
             let weight = taps[dx] * taps[dy] * exp(-distance);
             sum += other * weight;
             total += weight;
