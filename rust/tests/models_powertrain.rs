@@ -240,7 +240,7 @@ fn compare_shafts(engine: &str, transmission: &str, e: &[f64], t: &[f64], label:
     let spec = ShaftPowertrainSpec::from_json(engine, transmission).unwrap();
     // The fields of ShaftPowertrainSpec are private: its Debug text lists
     // their numbers in declaration order.
-    let mut expected = vec![e[1] + t[2], e[0] + t[0], t[1], t[3]];
+    let mut expected = vec![e[1], t[2], e[0], t[0], t[1], t[3]];
     expected.extend(&torque);
     expected.extend(&losses);
     expected.extend(forward);
