@@ -281,3 +281,27 @@ fn positive_reverse_ratio_is_negated_by_the_gear_box() {
     let gears = drive.gear_box().unwrap();
     assert_eq!((gears.gear(), gears.ratio()), (-1, -0.151));
 }
+
+#[test]
+fn upshift_needs_a_motor_speed_above_the_threshold() {
+    // ChAutomaticTransmissionSimpleMap shifts up only for a motorshaft speed
+    // strictly above the upshift point: M113 first gear, 1500 RPM, ratio 0.240.
+    let up = 1500. * (PI / 30.);
+    let mut shaft = up * 0.240;
+    while shaft / 0.240 < up {
+        shaft = shaft.next_up();
+    }
+    while shaft / 0.240 > up {
+        shaft = shaft.next_down();
+    }
+    assert_eq!(shaft / 0.240, up);
+    let mut drive = ConfiguredPowertrain::m113();
+    drive.synchronize(shaft, 0., Forward).unwrap();
+    drive.synchronize(shaft, 0., Forward).unwrap();
+    assert_eq!(drive.gear(), 1);
+    drive
+        .synchronize(shaft.next_up().next_up(), 0., Forward)
+        .unwrap();
+    drive.synchronize(0., 0., Forward).unwrap();
+    assert_eq!(drive.gear(), 2);
+}
