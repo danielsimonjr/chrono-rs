@@ -22,7 +22,8 @@ mod search;
 
 pub use complex::{dotc, norm, C64};
 pub use dense::{
-    complex_schur, jacobi_svd, move_eigenvalue_up, orthonormalize, symmetric_eigen, CMat,
+    complex_schur, expm, inverse, jacobi_svd, mat_mul, move_eigenvalue_up, orthonormalize,
+    symmetric_eigen, symmetric_svd, CMat, Triplets,
 };
 pub use krylov_schur::{
     ConstrainedShiftInvertOperator, ConstrainedSystem, KrylovSchur, KrylovSchurResult, Operator,
