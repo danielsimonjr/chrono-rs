@@ -791,13 +791,13 @@ impl Pac02Tire {
                 let kappa_c = kappa + shx + svx / kx;
                 let alpha_c = alpha + shy + svy / ky;
                 let alpha_s = alpha_c.sin();
-                let beta = (kappa_c.abs() / crate::math::hypot(kappa_c, alpha_s)).acos();
+                let beta = (kappa_c.abs() / kappa_c.hypot(alpha_s)).acos();
                 let mu_x_act = ((fx0 - svx) / fz).abs();
                 let mu_y_act = ((fy0 - svy) / fz).abs();
                 let mu_x_max = dx / fz;
                 let mu_y_max = dy / fz;
-                let mu_x_c = 1.0 / crate::math::hypot(1.0 / mu_x_act, beta.tan() / mu_y_max);
-                let mu_y_c = beta.tan() / crate::math::hypot(1.0 / mu_x_max, beta.tan() / mu_y_act);
+                let mu_x_c = 1.0 / (1.0 / mu_x_act).hypot(beta.tan() / mu_y_max);
+                let mu_y_c = beta.tan() / (1.0 / mu_x_max).hypot(beta.tan() / mu_y_act);
                 let (rx, ry) = (mu_x_c / mu_x_act, mu_y_c / mu_y_act);
                 // The reduction is a ratio of two vanishing terms at exactly zero
                 // slip. The documented behaviour leaves the force unreduced.

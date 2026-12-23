@@ -143,7 +143,7 @@ fn failed_steps_preserve_positions_applied_torques_and_prior_reactions() {
 }
 
 #[test]
-fn port_ids_and_curve_domains_are_checked_even_for_unused_knots() {
+fn port_ids_and_curve_values_are_checked_even_for_unused_knots() {
     let shafts = [shaft(1., 6.), shaft(1., 0.), shaft(1., 0.)];
     for ids in [[0, 0, 2], [0, 1, 1], [2, 1, 2], [0, 1, 3]] {
         let tc = Converter {
@@ -152,10 +152,17 @@ fn port_ids_and_curve_domains_are_checked_even_for_unused_knots() {
         };
         assert!(tc.evaluate(&shafts).is_none());
     }
+    // ChFunctionInterp takes points outside the speed ratios 0 to 1; the converter reads the map only between them.
+    for outside in [vec![[-0.1, 1.]], vec![[1.1, 1.]]] {
+        let tc = Converter {
+            capacity: outside.clone(),
+            torque_ratio: outside,
+            ..converter()
+        };
+        assert!(tc.evaluate(&shafts).is_some());
+    }
     for bad in [
         vec![],
-        vec![[-0.1, 1.]],
-        vec![[1.1, 1.]],
         vec![[0., 1.], [0., 2.]],
         vec![[0., 1.], [0.9, 1.], [0.8, 2.]],
         vec![[f64::NAN, 2.]],

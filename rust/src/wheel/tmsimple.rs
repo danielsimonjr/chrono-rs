@@ -377,16 +377,16 @@ impl TMsimpleTire {
         let (fx_max, fy_max) = (ax1 * q + ax2 * q2, ay1 * q + ay2 * q2);
         let (dfx0, dfy0) = (bx1 * q + bx2 * q2, by1 * q + by2 * q2);
         let (fxs, fys) = (cx1 * q + cx2 * q2, cy1 * q + cy2 * q2);
-        let s = crate::math::hypot(sx, sy);
+        let s = sx.hypot(sy);
         let (cbeta, sbeta) = if s == 0. {
             let c = 0.5 * 2_f64.sqrt();
             (c, c)
         } else {
             (sx / s, sy / s)
         };
-        let f_max = crate::math::hypot(fx_max * cbeta, fy_max * sbeta);
-        let df0 = crate::math::hypot(dfx0 * cbeta, dfy0 * sbeta);
-        let fs = crate::math::hypot(fxs * cbeta, fys * sbeta);
+        let f_max = (fx_max * cbeta).hypot(fy_max * sbeta);
+        let df0 = (dfx0 * cbeta).hypot(dfy0 * sbeta);
+        let fs = (fxs * cbeta).hypot(fys * sbeta);
         let q_crit = (fs / f_max).clamp(-1., 1.);
         let k = f_max;
         let b = std::f64::consts::PI - q_crit.asin();

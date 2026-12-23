@@ -326,7 +326,7 @@ fn bristles(old: [f64; 2], slip: [f64; 2], limit: f64, dt: f64) -> Option<([f64;
                 / (2. * limit + dt * K * v.abs());
         }
     }
-    let length = crate::math::hypot(force[0], force[1]);
+    let length = force[0].hypot(force[1]);
     if !length.is_finite() || !next.into_iter().all(f64::is_finite) {
         return None;
     }
@@ -401,7 +401,7 @@ impl Pattern {
         normalized_by: Option<f64>,
         scale: f64,
     ) -> ([f64; 2], f64) {
-        let s = crate::math::hypot(sx, sy);
+        let s = sx.hypot(sy);
         if s == 0. {
             return ([0.; 2], 0.);
         }
@@ -411,7 +411,7 @@ impl Pattern {
             q * (2. * x - 0.5 * y - (x - 0.5 * y) * q)
         };
         let (c, d) = (sx / s, sy / s);
-        let along = |x: f64, y: f64| crate::math::hypot(x * c, y * d);
+        let along = |x: f64, y: f64| (x * c).hypot(y * d);
         let (x, y) = (&self.x, &self.y);
         let force = combined(
             s,
