@@ -1,5 +1,5 @@
 // The driveline classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
-// Cherokee and Sedan models against the
+// Cherokee and Sedan models, then of the Duro, Kraz, MTV and Unimog U401 models, against the
 // descriptions that createVehicleModels returns through Wasm: the same CSV as
 // models_drivelines.rs. Generator: src/tests/rust/models-drivelines.sh.
 // Each shaft driveline is installed by addDrivelineJSON on a fixed chassis with
@@ -21,11 +21,13 @@ import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
-// Classes in the order of the generator: 2WD, 4WD, simple.
+// Classes in the order of the generator: 2WD, 4WD, simple, then those of the Duro, Kraz, MTV and Unimog U401
+// in the same order.
 const classes = ["BMW_E90_Driveline", "CityBus_Driveline2WD", "Gator_Driveline2WD", "Generic_Driveline2WD",
     "HMMWV_Driveline2WD", "Sedan_Driveline2WD", "ARTcar_Driveline4WD", "FEDA_Driveline4WD", "G500_Driveline4WD",
     "Generic_Driveline4WD", "HMMWV_Driveline4WD", "Cherokee_Driveline4WD", "Generic_SimpleDriveline",
-    "HMMWV_SimpleDriveline",
+    "HMMWV_SimpleDriveline", "U401_Driveline2WD", "Duro_Driveline4WD", "Kraz_tractor_Driveline", "FMTV_Driveline4WD",
+    "U401_Driveline4WD", "FMTV_SimpleDriveline",
     // Block of the MAN, mrole and UAZBUS drivelines.
     "mrole_Driveline2WD", "UAZBUS_Driveline2WD", "MAN_5t_Driveline4WD", "mrole_Driveline4WD", "UAZBUS_Driveline4WD",
     "MAN_5t_SimpleDriveline", "mrole_SimpleDriveline", "MAN_5t_SimpleDrivelineXWD", "mrole_SimpleDrivelineXWD"];

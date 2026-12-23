@@ -22601,8 +22601,10 @@ export async function createVehicleModels(source) {
             check(typeof compiledQuirks === "boolean");
             return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
         },
-        // The description of a wheeled vehicle class; compiledQuirks gives the parts that the C++
-        // class builds where the description holds a documented default (the UAZBUS rear brakes).
+        // The description of a wheeled vehicle class; compiledQuirks gives what the C++ class builds where
+        // the description holds a documented default: Duro_Vehicle, U401_Vehicle and UAZBUS_Vehicle drive the
+        // rear axle twice ([1, 1]) where the description drives the front and rear axles ([0, 1]), and
+        // UAZBUS_Vehicle has the front brake classes on its rear axle.
         wheeledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);

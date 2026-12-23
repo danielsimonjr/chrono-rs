@@ -1,5 +1,7 @@
 //! The steering classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500,
-//! Generic, HMMWV, Jeep Cherokee, Sedan, MAN, mrole and UAZBUS models against their
+//! Generic, HMMWV, Jeep Cherokee and Sedan models, then the rotary arms of the
+//! Duro, Kraz, MTV and Unimog U401 models, then of the MAN, mrole and UAZBUS
+//! models, against their
 //! descriptions in [chrono_rs::vehicle_models], read by the existing
 //! PitmanSpec, RackSpec and RotarySpec readers. Generator:
 //! src/tests/rust/models-steering.sh. Columns: variant, kind (0 PitmanArm,
@@ -25,7 +27,7 @@ use chrono_rs::{
     vehicle_models,
 };
 
-const CLASSES: [&str; 21] = [
+const CLASSES: [&str; 25] = [
     "ARTcar_PitmanArm",
     "FEDA_PitmanArm",
     "Generic_PitmanArm",
@@ -40,6 +42,11 @@ const CLASSES: [&str; 21] = [
     "G500_RotaryArm",
     "Cherokee_Steering",
     "HMMWV_PitmanArmShafts",
+    // Duro, Kraz, MTV and Unimog U401.
+    "Duro_RotaryArm",
+    "Kraz_tractor_Steering",
+    "FMTV_RotaryArm",
+    "U401_RotaryArm",
     // Block of the MAN, mrole and UAZBUS steering classes.
     "mrole_PitmanArm",
     "mrole_RackPinion1",
@@ -49,9 +56,7 @@ const CLASSES: [&str; 21] = [
     "UAZBUS_RotaryArm",
     "mrole_PitmanArmShafts",
 ];
-const KINDS: [usize; 21] = [
-    0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 0, 1, 1, 2, 2, 2, 3,
-];
+const KINDS: [usize; 25] = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 2, 2, 2, 2, 0, 1, 1, 2, 2, 2, 3];
 const ANGLE_TOLERANCE: f64 = 1e-15;
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {

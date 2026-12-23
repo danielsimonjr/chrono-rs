@@ -17,8 +17,9 @@ fn output(text: Option<String>) -> i32 {
 /// named in INPUT with the track brake of
 /// [crate::vehicle_models::tracked_json]: 3 shafts, 4 simple, 5 shafts with
 /// `compiled_quirks`, 6 simple with `compiled_quirks`. 7: the description of
-/// the wheeled vehicle class named in INPUT with the parts that the C++ class
-/// builds ([crate::vehicle_models::wheeled_json] with `compiled_quirks`).
+/// the wheeled vehicle class named in INPUT with what the C++ class builds
+/// ([crate::vehicle_models::wheeled_json] with `compiled_quirks`: the driven
+/// axles of Duro, U401 and UAZBUS, the UAZBUS rear brakes).
 /// Replaces INPUT with the
 /// UTF-8 result and returns its length in bytes, or -1 for an unknown name or
 /// kind.

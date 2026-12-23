@@ -26,6 +26,482 @@ citybus	CityBus_LeafspringAxle	Shock|Damping Coefficient	n	76070.351758793971
 citybus	CityBus_LeafspringAxle	Shock|Degressivity Compression	n	3
 citybus	CityBus_LeafspringAxle	Shock|Degressivity Expansion	n	1
 citybus	CityBus_LeafspringAxle	Axle|Inertia	n	2.6240000000000001
+kraz	Kraz_tractor_FrontSuspension	Name	s	Kraz_tractor_FrontSuspension
+kraz	Kraz_tractor_FrontSuspension	Type	s	Suspension
+kraz	Kraz_tractor_FrontSuspension	Template	s	ToeBarLeafspringAxle
+kraz	Kraz_tractor_FrontSuspension	Camber Angle (deg)	n	0
+kraz	Kraz_tractor_FrontSuspension	Toe Angle (deg)	n	0
+kraz	Kraz_tractor_FrontSuspension	Spindle|Mass	n	14.705
+kraz	Kraz_tractor_FrontSuspension	Spindle|COM	v	0,0.91900000000000004,0
+kraz	Kraz_tractor_FrontSuspension	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+kraz	Kraz_tractor_FrontSuspension	Spindle|Radius	n	0.10000000000000001
+kraz	Kraz_tractor_FrontSuspension	Spindle|Width	n	0.059999999999999998
+kraz	Kraz_tractor_FrontSuspension	Axle Tube|Mass	n	581
+kraz	Kraz_tractor_FrontSuspension	Axle Tube|COM	v	0,0,0
+kraz	Kraz_tractor_FrontSuspension	Axle Tube|Inertia	v	160.31418450000001,1.0458000000000001,160.31418450000001
+kraz	Kraz_tractor_FrontSuspension	Axle Tube|Radius	n	0.059999999999999998
+kraz	Kraz_tractor_FrontSuspension	Knuckle|Mass	n	68
+kraz	Kraz_tractor_FrontSuspension	Knuckle|COM	v	0,0.82734139200000001,0
+kraz	Kraz_tractor_FrontSuspension	Knuckle|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+kraz	Kraz_tractor_FrontSuspension	Knuckle|Radius	n	0.059999999999999998
+kraz	Kraz_tractor_FrontSuspension	Knuckle|Location Lower	v	0,0.84497409000000001,-0.10000000000000001
+kraz	Kraz_tractor_FrontSuspension	Knuckle|Location Upper	v	0,0.80970869400000001,0.10000000000000001
+kraz	Kraz_tractor_FrontSuspension	Knuckle|Location Draglink	v	0,0.62734139200000005,0.10000000000000001
+kraz	Kraz_tractor_FrontSuspension	Tierod|Mass	n	5
+kraz	Kraz_tractor_FrontSuspension	Tierod|Inertia	v	1,0.10000000000000001,1
+kraz	Kraz_tractor_FrontSuspension	Tierod|Location Knuckle	v	-0.20000000000000001,0.78197403500000007,0.10000000000000001
+kraz	Kraz_tractor_FrontSuspension	Tierod|Radius	n	0.02
+kraz	Kraz_tractor_FrontSuspension	Draglink|Mass	n	5
+kraz	Kraz_tractor_FrontSuspension	Draglink|Inertia	v	0.10000000000000001,1,0.10000000000000001
+kraz	Kraz_tractor_FrontSuspension	Draglink|Location Chassis	v	1,0.62734139200000005,0.10000000000000001
+kraz	Kraz_tractor_FrontSuspension	Draglink|Radius	n	0.02
+kraz	Kraz_tractor_FrontSuspension	Spring|Location Chassis	v	0,0.52900000000000003,0.26000000000000001
+kraz	Kraz_tractor_FrontSuspension	Spring|Location Axle	v	0,0.52900000000000003,0.059999999999999998
+kraz	Kraz_tractor_FrontSuspension	Spring|Free Length	n	0.26212255100000004
+kraz	Kraz_tractor_FrontSuspension	Spring|Spring Coefficient	n	592176.26410000003
+kraz	Kraz_tractor_FrontSuspension	Spring|Minimum Length	n	0.12000000000000001
+kraz	Kraz_tractor_FrontSuspension	Spring|Maximum Length	n	0.28000000000000003
+kraz	Kraz_tractor_FrontSuspension	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+kraz	Kraz_tractor_FrontSuspension	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+kraz	Kraz_tractor_FrontSuspension	Shock|Location Chassis	v	0,0.52900000000000003,0.46000000000000002
+kraz	Kraz_tractor_FrontSuspension	Shock|Location Axle	v	-0.14999999999999999,0.70750000000000002,0.009999999999999995
+kraz	Kraz_tractor_FrontSuspension	Shock|Damping Coefficient	n	94247.779609999998
+kraz	Kraz_tractor_FrontSuspension	Shock|Degressivity Compression	n	3
+kraz	Kraz_tractor_FrontSuspension	Shock|Degressivity Expansion	n	1
+kraz	Kraz_tractor_FrontSuspension	Axle|Inertia	n	0.40000000000000002
+kraz	Kraz_tractor_RearSuspension	Name	s	Kraz_tractor_RearSuspension
+kraz	Kraz_tractor_RearSuspension	Type	s	Suspension
+kraz	Kraz_tractor_RearSuspension	Template	s	LeafspringAxle
+kraz	Kraz_tractor_RearSuspension	Camber Angle (deg)	n	0
+kraz	Kraz_tractor_RearSuspension	Toe Angle (deg)	n	0
+kraz	Kraz_tractor_RearSuspension	Spindle|Mass	n	14.705
+kraz	Kraz_tractor_RearSuspension	Spindle|COM	v	0,0.83235999999999999,0
+kraz	Kraz_tractor_RearSuspension	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+kraz	Kraz_tractor_RearSuspension	Spindle|Radius	n	0.10000000000000001
+kraz	Kraz_tractor_RearSuspension	Spindle|Width	n	0.059999999999999998
+kraz	Kraz_tractor_RearSuspension	Axle Tube|Mass	n	717
+kraz	Kraz_tractor_RearSuspension	Axle Tube|COM	v	0,0,0
+kraz	Kraz_tractor_RearSuspension	Axle Tube|Inertia	v	240.8417938,1.2906,240.8417938
+kraz	Kraz_tractor_RearSuspension	Axle Tube|Radius	n	0.059999999999999998
+kraz	Kraz_tractor_RearSuspension	Spring|Location Chassis	v	0,0.42899999999999999,0.26000000000000001
+kraz	Kraz_tractor_RearSuspension	Spring|Location Axle	v	0,0.42899999999999999,0.059999999999999998
+kraz	Kraz_tractor_RearSuspension	Spring|Free Length	n	0.26212255100000004
+kraz	Kraz_tractor_RearSuspension	Spring|Spring Coefficient	n	1026438.858
+kraz	Kraz_tractor_RearSuspension	Spring|Minimum Length	n	0.12000000000000001
+kraz	Kraz_tractor_RearSuspension	Spring|Maximum Length	n	0.28000000000000003
+kraz	Kraz_tractor_RearSuspension	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+kraz	Kraz_tractor_RearSuspension	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+kraz	Kraz_tractor_RearSuspension	Shock|Location Chassis	v	0,0.32900000000000001,0.46000000000000002
+kraz	Kraz_tractor_RearSuspension	Shock|Location Axle	v	-0.14999999999999999,0.40749999999999997,0.009999999999999995
+kraz	Kraz_tractor_RearSuspension	Shock|Damping Coefficient	n	163362.818
+kraz	Kraz_tractor_RearSuspension	Shock|Degressivity Compression	n	3
+kraz	Kraz_tractor_RearSuspension	Shock|Degressivity Expansion	n	1
+kraz	Kraz_tractor_RearSuspension	Axle|Inertia	n	0.40000000000000002
+kraz	Kraz_trailer_Suspension	Name	s	Kraz_trailer_Suspension
+kraz	Kraz_trailer_Suspension	Type	s	Suspension
+kraz	Kraz_trailer_Suspension	Template	s	LeafspringAxle
+kraz	Kraz_trailer_Suspension	Camber Angle (deg)	n	0
+kraz	Kraz_trailer_Suspension	Toe Angle (deg)	n	0
+kraz	Kraz_trailer_Suspension	Spindle|Mass	n	14.705
+kraz	Kraz_trailer_Suspension	Spindle|COM	v	0,1.0325,0
+kraz	Kraz_trailer_Suspension	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+kraz	Kraz_trailer_Suspension	Spindle|Radius	n	0.10000000000000001
+kraz	Kraz_trailer_Suspension	Spindle|Width	n	0.059999999999999998
+kraz	Kraz_trailer_Suspension	Axle Tube|Mass	n	500
+kraz	Kraz_trailer_Suspension	Axle Tube|COM	v	0,0,0
+kraz	Kraz_trailer_Suspension	Axle Tube|Inertia	v	178.4760417,1.6000000000000001,178.4760417
+kraz	Kraz_trailer_Suspension	Axle Tube|Radius	n	0.080000000000000002
+kraz	Kraz_trailer_Suspension	Spring|Location Chassis	v	0,0.72899999999999998,0.28000000000000003
+kraz	Kraz_trailer_Suspension	Spring|Location Axle	v	0,0.72899999999999998,0.080000000000000002
+kraz	Kraz_trailer_Suspension	Spring|Free Length	n	0.26212255100000004
+kraz	Kraz_trailer_Suspension	Spring|Spring Coefficient	n	710611.51690000005
+kraz	Kraz_trailer_Suspension	Spring|Minimum Length	n	0.12000000000000001
+kraz	Kraz_trailer_Suspension	Spring|Maximum Length	n	0.28000000000000003
+kraz	Kraz_trailer_Suspension	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+kraz	Kraz_trailer_Suspension	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+kraz	Kraz_trailer_Suspension	Shock|Location Chassis	v	0,0.629,0.48000000000000004
+kraz	Kraz_trailer_Suspension	Shock|Location Axle	v	-0.14999999999999999,0.70750000000000002,0.029999999999999999
+kraz	Kraz_trailer_Suspension	Shock|Damping Coefficient	n	113097.3355
+kraz	Kraz_trailer_Suspension	Shock|Degressivity Compression	n	3
+kraz	Kraz_trailer_Suspension	Shock|Degressivity Expansion	n	1
+kraz	Kraz_trailer_Suspension	Axle|Inertia	n	0.40000000000000002
+mtv	FMTV_ToebarLeafspringAxle	Name	s	FMTV_ToebarLeafspringAxle
+mtv	FMTV_ToebarLeafspringAxle	Type	s	Suspension
+mtv	FMTV_ToebarLeafspringAxle	Template	s	ToeBarLeafspringAxle
+mtv	FMTV_ToebarLeafspringAxle	Camber Angle (deg)	n	0
+mtv	FMTV_ToebarLeafspringAxle	Toe Angle (deg)	n	0
+mtv	FMTV_ToebarLeafspringAxle	Spindle|Mass	n	14.705
+mtv	FMTV_ToebarLeafspringAxle	Spindle|COM	v	0,1.0024999999999999,0
+mtv	FMTV_ToebarLeafspringAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+mtv	FMTV_ToebarLeafspringAxle	Spindle|Radius	n	0.10000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Spindle|Width	n	0.059999999999999998
+mtv	FMTV_ToebarLeafspringAxle	Axle Tube|Mass	n	581
+mtv	FMTV_ToebarLeafspringAxle	Axle Tube|COM	v	0,0,0
+mtv	FMTV_ToebarLeafspringAxle	Axle Tube|Inertia	v	160.31418450000001,1.0458000000000001,160.31418450000001
+mtv	FMTV_ToebarLeafspringAxle	Axle Tube|Radius	n	0.059999999999999998
+mtv	FMTV_ToebarLeafspringAxle	Knuckle|Mass	n	68
+mtv	FMTV_ToebarLeafspringAxle	Knuckle|COM	v	0,0.90834139199999997,0
+mtv	FMTV_ToebarLeafspringAxle	Knuckle|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Knuckle|Radius	n	0.059999999999999998
+mtv	FMTV_ToebarLeafspringAxle	Knuckle|Location Lower	v	0,0.92597408999999997,-0.10000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Knuckle|Location Upper	v	0,0.89070869399999997,0.10000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Knuckle|Location Draglink	v	0,0.70834139200000001,0.10000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Tierod|Mass	n	5
+mtv	FMTV_ToebarLeafspringAxle	Tierod|Inertia	v	1,0.10000000000000001,1
+mtv	FMTV_ToebarLeafspringAxle	Tierod|Location Knuckle	v	-0.20000000000000001,0.86297403500000003,0.10000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Tierod|Radius	n	0.02
+mtv	FMTV_ToebarLeafspringAxle	Draglink|Mass	n	5
+mtv	FMTV_ToebarLeafspringAxle	Draglink|Inertia	v	0.10000000000000001,1,0.10000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Draglink|Location Chassis	v	1,0.70834139200000001,0.10000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Draglink|Radius	n	0.02
+mtv	FMTV_ToebarLeafspringAxle	Spring|Location Chassis	v	0,0.52900000000000003,0.26000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Spring|Location Axle	v	0,0.52900000000000003,0.059999999999999998
+mtv	FMTV_ToebarLeafspringAxle	Spring|Free Length	n	0.26212255100000004
+mtv	FMTV_ToebarLeafspringAxle	Spring|Spring Coefficient	n	428656.65830000001
+mtv	FMTV_ToebarLeafspringAxle	Spring|Minimum Length	n	0.12000000000000001
+mtv	FMTV_ToebarLeafspringAxle	Spring|Maximum Length	n	0.28000000000000003
+mtv	FMTV_ToebarLeafspringAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	FMTV_ToebarLeafspringAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	FMTV_ToebarLeafspringAxle	Shock|Location Chassis	v	0,0.52900000000000003,0.46000000000000002
+mtv	FMTV_ToebarLeafspringAxle	Shock|Location Axle	v	-0.14999999999999999,0.70750000000000002,0.009999999999999995
+mtv	FMTV_ToebarLeafspringAxle	Shock|Damping Coefficient	n	48240.822939999998
+mtv	FMTV_ToebarLeafspringAxle	Shock|Degressivity Compression	n	3
+mtv	FMTV_ToebarLeafspringAxle	Shock|Degressivity Expansion	n	1
+mtv	FMTV_ToebarLeafspringAxle	Axle|Inertia	n	0.40000000000000002
+mtv	LMTV_LeafspringAxle	Name	s	LMTV_LeafspringAxle
+mtv	LMTV_LeafspringAxle	Type	s	Suspension
+mtv	LMTV_LeafspringAxle	Template	s	LeafspringAxle
+mtv	LMTV_LeafspringAxle	Camber Angle (deg)	n	0
+mtv	LMTV_LeafspringAxle	Toe Angle (deg)	n	0
+mtv	LMTV_LeafspringAxle	Spindle|Mass	n	14.705
+mtv	LMTV_LeafspringAxle	Spindle|COM	v	0,1.0024999999999999,0
+mtv	LMTV_LeafspringAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+mtv	LMTV_LeafspringAxle	Spindle|Radius	n	0.10000000000000001
+mtv	LMTV_LeafspringAxle	Spindle|Width	n	0.059999999999999998
+mtv	LMTV_LeafspringAxle	Axle Tube|Mass	n	717
+mtv	LMTV_LeafspringAxle	Axle Tube|COM	v	0,0,0
+mtv	LMTV_LeafspringAxle	Axle Tube|Inertia	v	240.8417938,1.2906,240.8417938
+mtv	LMTV_LeafspringAxle	Axle Tube|Radius	n	0.059999999999999998
+mtv	LMTV_LeafspringAxle	Spring|Location Chassis	v	0,0.52900000000000003,0.26000000000000001
+mtv	LMTV_LeafspringAxle	Spring|Location Axle	v	0,0.52900000000000003,0.059999999999999998
+mtv	LMTV_LeafspringAxle	Spring|Free Length	n	0.26212255100000004
+mtv	LMTV_LeafspringAxle	Spring|Spring Coefficient	n	366991.3701
+mtv	LMTV_LeafspringAxle	Spring|Minimum Length	n	0.12000000000000001
+mtv	LMTV_LeafspringAxle	Spring|Maximum Length	n	0.28000000000000003
+mtv	LMTV_LeafspringAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	LMTV_LeafspringAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	LMTV_LeafspringAxle	Shock|Location Chassis	v	0,0.52900000000000003,0.46000000000000002
+mtv	LMTV_LeafspringAxle	Shock|Location Axle	v	-0.14999999999999999,0.70750000000000002,0.009999999999999995
+mtv	LMTV_LeafspringAxle	Shock|Damping Coefficient	n	41301.039790000003
+mtv	LMTV_LeafspringAxle	Shock|Degressivity Compression	n	3
+mtv	LMTV_LeafspringAxle	Shock|Degressivity Expansion	n	1
+mtv	LMTV_LeafspringAxle	Axle|Inertia	n	0.40000000000000002
+mtv	MTV_LeafspringAxle1	Name	s	MTV_LeafspringAxle1
+mtv	MTV_LeafspringAxle1	Type	s	Suspension
+mtv	MTV_LeafspringAxle1	Template	s	LeafspringAxle
+mtv	MTV_LeafspringAxle1	Camber Angle (deg)	n	0
+mtv	MTV_LeafspringAxle1	Toe Angle (deg)	n	0
+mtv	MTV_LeafspringAxle1	Spindle|Mass	n	14.705
+mtv	MTV_LeafspringAxle1	Spindle|COM	v	0,1.0024999999999999,0
+mtv	MTV_LeafspringAxle1	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+mtv	MTV_LeafspringAxle1	Spindle|Radius	n	0.10000000000000001
+mtv	MTV_LeafspringAxle1	Spindle|Width	n	0.059999999999999998
+mtv	MTV_LeafspringAxle1	Axle Tube|Mass	n	717
+mtv	MTV_LeafspringAxle1	Axle Tube|COM	v	0,0,0
+mtv	MTV_LeafspringAxle1	Axle Tube|Inertia	v	240.8417938,1.2906,240.8417938
+mtv	MTV_LeafspringAxle1	Axle Tube|Radius	n	0.059999999999999998
+mtv	MTV_LeafspringAxle1	Spring|Location Chassis	v	0,0.52900000000000003,0.26000000000000001
+mtv	MTV_LeafspringAxle1	Spring|Location Axle	v	0,0.52900000000000003,0.059999999999999998
+mtv	MTV_LeafspringAxle1	Spring|Free Length	n	0.26212255100000004
+mtv	MTV_LeafspringAxle1	Spring|Spring Coefficient	n	366991.3701
+mtv	MTV_LeafspringAxle1	Spring|Minimum Length	n	0.12000000000000001
+mtv	MTV_LeafspringAxle1	Spring|Maximum Length	n	0.28000000000000003
+mtv	MTV_LeafspringAxle1	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	MTV_LeafspringAxle1	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	MTV_LeafspringAxle1	Shock|Location Chassis	v	0,0.52900000000000003,0.46000000000000002
+mtv	MTV_LeafspringAxle1	Shock|Location Axle	v	0.14999999999999999,0.70750000000000002,0.009999999999999995
+mtv	MTV_LeafspringAxle1	Shock|Damping Coefficient	n	41301.039790000003
+mtv	MTV_LeafspringAxle1	Shock|Degressivity Compression	n	3
+mtv	MTV_LeafspringAxle1	Shock|Degressivity Expansion	n	1
+mtv	MTV_LeafspringAxle1	Axle|Inertia	n	0.40000000000000002
+mtv	MTV_LeafspringAxle2	Name	s	MTV_LeafspringAxle2
+mtv	MTV_LeafspringAxle2	Type	s	Suspension
+mtv	MTV_LeafspringAxle2	Template	s	LeafspringAxle
+mtv	MTV_LeafspringAxle2	Camber Angle (deg)	n	0
+mtv	MTV_LeafspringAxle2	Toe Angle (deg)	n	0
+mtv	MTV_LeafspringAxle2	Spindle|Mass	n	14.705
+mtv	MTV_LeafspringAxle2	Spindle|COM	v	0,1.0024999999999999,0
+mtv	MTV_LeafspringAxle2	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+mtv	MTV_LeafspringAxle2	Spindle|Radius	n	0.10000000000000001
+mtv	MTV_LeafspringAxle2	Spindle|Width	n	0.059999999999999998
+mtv	MTV_LeafspringAxle2	Axle Tube|Mass	n	717
+mtv	MTV_LeafspringAxle2	Axle Tube|COM	v	0,0,0
+mtv	MTV_LeafspringAxle2	Axle Tube|Inertia	v	240.8417938,1.2906,240.8417938
+mtv	MTV_LeafspringAxle2	Axle Tube|Radius	n	0.059999999999999998
+mtv	MTV_LeafspringAxle2	Spring|Location Chassis	v	0,0.52900000000000003,0.26000000000000001
+mtv	MTV_LeafspringAxle2	Spring|Location Axle	v	0,0.52900000000000003,0.059999999999999998
+mtv	MTV_LeafspringAxle2	Spring|Free Length	n	0.26212255100000004
+mtv	MTV_LeafspringAxle2	Spring|Spring Coefficient	n	366991.3701
+mtv	MTV_LeafspringAxle2	Spring|Minimum Length	n	0.12000000000000001
+mtv	MTV_LeafspringAxle2	Spring|Maximum Length	n	0.28000000000000003
+mtv	MTV_LeafspringAxle2	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	MTV_LeafspringAxle2	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	MTV_LeafspringAxle2	Shock|Location Chassis	v	0,0.52900000000000003,0.46000000000000002
+mtv	MTV_LeafspringAxle2	Shock|Location Axle	v	-0.14999999999999999,0.70750000000000002,0.009999999999999995
+mtv	MTV_LeafspringAxle2	Shock|Damping Coefficient	n	41301.039790000003
+mtv	MTV_LeafspringAxle2	Shock|Degressivity Compression	n	3
+mtv	MTV_LeafspringAxle2	Shock|Degressivity Expansion	n	1
+mtv	MTV_LeafspringAxle2	Axle|Inertia	n	0.40000000000000002
+duro	Duro_DeDionAxle	Name	s	Duro_DeDionAxle
+duro	Duro_DeDionAxle	Type	s	Suspension
+duro	Duro_DeDionAxle	Template	s	DeDionAxle
+duro	Duro_DeDionAxle	Camber Angle (deg)	n	0
+duro	Duro_DeDionAxle	Toe Angle (deg)	n	0
+duro	Duro_DeDionAxle	Spindle|Mass	n	14.705
+duro	Duro_DeDionAxle	Spindle|COM	v	0,0.83999999999999997,0
+duro	Duro_DeDionAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+duro	Duro_DeDionAxle	Spindle|Radius	n	0.10000000000000001
+duro	Duro_DeDionAxle	Spindle|Width	n	0.059999999999999998
+duro	Duro_DeDionAxle	Axle Tube|Mass	n	124
+duro	Duro_DeDionAxle	Axle Tube|COM	v	0,0,0
+duro	Duro_DeDionAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+duro	Duro_DeDionAxle	Axle Tube|Radius	n	0.047600000000000003
+duro	Duro_DeDionAxle	Axle Tube|Location Connector Chassis	v	1.905,0,0.10000000000000001
+duro	Duro_DeDionAxle	Axle Tube|Location Stabilizer	v	1.905,0.41999999999999998,0.10000000000000001
+duro	Duro_DeDionAxle	Watt Mechanism|Center Link Mass	n	5
+duro	Duro_DeDionAxle	Watt Mechanism|Side Link Mass	n	10
+duro	Duro_DeDionAxle	Watt Mechanism|Link Radius	n	0.029999999999999999
+duro	Duro_DeDionAxle	Watt Mechanism|Center Link Inertia	v	0.050000000000000003,0.01,0.050000000000000003
+duro	Duro_DeDionAxle	Watt Mechanism|Side Link Inertia	v	0.070000000000000007,0.01,0.070000000000000007
+duro	Duro_DeDionAxle	Watt Mechanism|Location Left Link to Center	v	-0.20000000000000001,0,0.25
+duro	Duro_DeDionAxle	Watt Mechanism|Location Right Link to Center	v	-0.20000000000000001,0,0.050000000000000003
+duro	Duro_DeDionAxle	Watt Mechanism|Location Left Link to Chassis	v	-0.20000000000000001,-0.44,0.25
+duro	Duro_DeDionAxle	Watt Mechanism|Location Right Link to Chassis	v	-0.20000000000000001,0.44,0.050000000000000003
+duro	Duro_DeDionAxle	Spring|Location Chassis	v	-0.050000000000000003,0.55000000000000004,0.218
+duro	Duro_DeDionAxle	Spring|Location Axle	v	-0.050000000000000003,0.55000000000000004,0.024
+duro	Duro_DeDionAxle	Spring|Free Length	n	0.25
+duro	Duro_DeDionAxle	Spring|Spring Coefficient	n	230238.13149999999
+duro	Duro_DeDionAxle	Spring|Minimum Length	n	0.12000000000000001
+duro	Duro_DeDionAxle	Spring|Maximum Length	n	0.28000000000000003
+duro	Duro_DeDionAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+duro	Duro_DeDionAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+duro	Duro_DeDionAxle	Shock|Location Chassis	v	0.050000000000000003,0.55000000000000004,0.318
+duro	Duro_DeDionAxle	Shock|Location Axle	v	0.050000000000000003,0.55000000000000004,0.024
+duro	Duro_DeDionAxle	Shock|Damping Coefficient	n	28789.881440000001
+duro	Duro_DeDionAxle	Shock|Degressivity Compression	n	3
+duro	Duro_DeDionAxle	Shock|Degressivity Expansion	n	1
+duro	Duro_DeDionAxle	Axle|Inertia	n	0.40000000000000002
+duro	Duro_ToeBarDeDionAxle	Name	s	Duro_ToeBarDeDionAxle
+duro	Duro_ToeBarDeDionAxle	Type	s	Suspension
+duro	Duro_ToeBarDeDionAxle	Template	s	ToeBarDeDionAxle
+duro	Duro_ToeBarDeDionAxle	Camber Angle (deg)	n	0
+duro	Duro_ToeBarDeDionAxle	Toe Angle (deg)	n	0
+duro	Duro_ToeBarDeDionAxle	Spindle|Mass	n	14.705
+duro	Duro_ToeBarDeDionAxle	Spindle|COM	v	0,0.83999999999999997,0
+duro	Duro_ToeBarDeDionAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+duro	Duro_ToeBarDeDionAxle	Spindle|Radius	n	0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Spindle|Width	n	0.059999999999999998
+duro	Duro_ToeBarDeDionAxle	Axle Tube|Mass	n	124
+duro	Duro_ToeBarDeDionAxle	Axle Tube|COM	v	0,0,0
+duro	Duro_ToeBarDeDionAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+duro	Duro_ToeBarDeDionAxle	Axle Tube|Radius	n	0.047600000000000003
+duro	Duro_ToeBarDeDionAxle	Axle Tube|Location Connector Chassis	v	-1.675,0,0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Axle Tube|Location Stabilizer	v	-1.675,0.41999999999999998,0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Center Link Mass	n	5
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Side Link Mass	n	10
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Link Radius	n	0.029999999999999999
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Center Link Inertia	v	0.050000000000000003,0.01,0.050000000000000003
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Side Link Inertia	v	0.070000000000000007,0.01,0.070000000000000007
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Location Left Link to Center	v	0.14999999999999999,0,0.25
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Location Right Link to Center	v	0.14999999999999999,0,0.050000000000000003
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Location Left Link to Chassis	v	0.14999999999999999,-0.44,0.25
+duro	Duro_ToeBarDeDionAxle	Watt Mechanism|Location Right Link to Chassis	v	0.14999999999999999,0.44,0.050000000000000003
+duro	Duro_ToeBarDeDionAxle	Knuckle|Mass	n	10
+duro	Duro_ToeBarDeDionAxle	Knuckle|COM	v	0,0.71999999999999997,0
+duro	Duro_ToeBarDeDionAxle	Knuckle|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Knuckle|Radius	n	0.050000000000000003
+duro	Duro_ToeBarDeDionAxle	Knuckle|Location Lower	v	0,0.72980580699999997,-0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Knuckle|Location Upper	v	0,0.71019419299999997,0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Knuckle|Location Draglink	v	0.22,-0.58999999999999997,0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Tierod|Mass	n	5
+duro	Duro_ToeBarDeDionAxle	Tierod|Inertia	v	1,0.10000000000000001,1
+duro	Duro_ToeBarDeDionAxle	Tierod|Location Knuckle	v	-0.19056882661979799,0.6593,0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Tierod|Radius	n	0.02
+duro	Duro_ToeBarDeDionAxle	Draglink|Mass	n	5
+duro	Duro_ToeBarDeDionAxle	Draglink|Inertia	v	0.10000000000000001,1,0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Draglink|Location Chassis	v	0.22,0.58999999999999997,0.10000000000000001
+duro	Duro_ToeBarDeDionAxle	Draglink|Radius	n	0.02
+duro	Duro_ToeBarDeDionAxle	Spring|Location Chassis	v	0.01,0.52000000000000002,0.36799999999999999
+duro	Duro_ToeBarDeDionAxle	Spring|Location Axle	v	0.029999999999999999,0.55000000000000004,0.068000000000000005
+duro	Duro_ToeBarDeDionAxle	Spring|Free Length	n	0.36212255072070837
+duro	Duro_ToeBarDeDionAxle	Spring|Spring Coefficient	n	166283.0949
+duro	Duro_ToeBarDeDionAxle	Spring|Minimum Length	n	0.21999999999999997
+duro	Duro_ToeBarDeDionAxle	Spring|Maximum Length	n	0.38
+duro	Duro_ToeBarDeDionAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+duro	Duro_ToeBarDeDionAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+duro	Duro_ToeBarDeDionAxle	Shock|Location Chassis	v	-0.12,0.52000000000000002,0.46800000000000003
+duro	Duro_ToeBarDeDionAxle	Shock|Location Axle	v	-0.10000000000000001,0.55000000000000004,0.124
+duro	Duro_ToeBarDeDionAxle	Shock|Damping Coefficient	n	20792.692149999999
+duro	Duro_ToeBarDeDionAxle	Shock|Degressivity Compression	n	3
+duro	Duro_ToeBarDeDionAxle	Shock|Degressivity Expansion	n	1
+duro	Duro_ToeBarDeDionAxle	Axle|Inertia	n	0.40000000000000002
+unimog	U401_PushPipeAxle	Name	s	U401_PushPipeAxle
+unimog	U401_PushPipeAxle	Type	s	Suspension
+unimog	U401_PushPipeAxle	Template	s	PushPipeAxle
+unimog	U401_PushPipeAxle	Camber Angle (deg)	n	0
+unimog	U401_PushPipeAxle	Toe Angle (deg)	n	0
+unimog	U401_PushPipeAxle	Spindle|Mass	n	14.705
+unimog	U401_PushPipeAxle	Spindle|COM	v	0,0.63500000000000001,0
+unimog	U401_PushPipeAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+unimog	U401_PushPipeAxle	Spindle|Radius	n	0.10000000000000001
+unimog	U401_PushPipeAxle	Spindle|Width	n	0.059999999999999998
+unimog	U401_PushPipeAxle	Axle Tube|Mass	n	124
+unimog	U401_PushPipeAxle	Axle Tube|COM	v	0,0,0
+unimog	U401_PushPipeAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+unimog	U401_PushPipeAxle	Axle Tube|Radius	n	0.047600000000000003
+unimog	U401_PushPipeAxle	Axle Tube|Portal Offset	n	0.050000000000000003
+unimog	U401_PushPipeAxle	Axle Tube|Location Connector Chassis	v	0.68000000000000005,-0.10000000000000001,0.33500000000000002
+unimog	U401_PushPipeAxle	Panhard Rod|Mass	n	15
+unimog	U401_PushPipeAxle	Panhard Rod|Inertia	v	0.10000000000000001,0.02,0.10000000000000001
+unimog	U401_PushPipeAxle	Panhard Rod|Radius	n	0.02
+unimog	U401_PushPipeAxle	Panhard Rod|Location Connector Chassis	v	-0.10000000000000001,0.45000000000000001,0.050000000000000003
+unimog	U401_PushPipeAxle	Panhard Rod|Location Connector Axle	v	-0.10000000000000001,-0.45000000000000001,0.050000000000000003
+unimog	U401_PushPipeAxle	Spring|Location Chassis	v	-0.17999999999999999,0.42420000000000002,0.46800000000000003
+unimog	U401_PushPipeAxle	Spring|Location Axle	v	-0.17999999999999999,0.42420000000000002,0.124
+unimog	U401_PushPipeAxle	Spring|Free Length	n	0.41212255072070836
+unimog	U401_PushPipeAxle	Spring|Spring Coefficient	n	102643.88577132901
+unimog	U401_PushPipeAxle	Spring|Minimum Length	n	0.26999999999999996
+unimog	U401_PushPipeAxle	Spring|Maximum Length	n	0.42999999999999999
+unimog	U401_PushPipeAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+unimog	U401_PushPipeAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+unimog	U401_PushPipeAxle	Shock|Location Chassis	v	0.10000000000000001,0.42420000000000002,0.46800000000000003
+unimog	U401_PushPipeAxle	Shock|Location Axle	v	0.10000000000000001,0.42420000000000002,0.124
+unimog	U401_PushPipeAxle	Shock|Damping Coefficient	n	16336.2817986669
+unimog	U401_PushPipeAxle	Shock|Degressivity Compression	n	3
+unimog	U401_PushPipeAxle	Shock|Degressivity Expansion	n	1
+unimog	U401_PushPipeAxle	Axle|Inertia	n	0.40000000000000002
+unimog	U401_ToeBarPushPipeAxle	Name	s	U401_ToeBarPushPipeAxle
+unimog	U401_ToeBarPushPipeAxle	Type	s	Suspension
+unimog	U401_ToeBarPushPipeAxle	Template	s	ToeBarPushPipeAxle
+unimog	U401_ToeBarPushPipeAxle	Camber Angle (deg)	n	0
+unimog	U401_ToeBarPushPipeAxle	Toe Angle (deg)	n	0
+unimog	U401_ToeBarPushPipeAxle	Spindle|Mass	n	14.705
+unimog	U401_ToeBarPushPipeAxle	Spindle|COM	v	0,0.63500000000000001,0
+unimog	U401_ToeBarPushPipeAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+unimog	U401_ToeBarPushPipeAxle	Spindle|Radius	n	0.10000000000000001
+unimog	U401_ToeBarPushPipeAxle	Spindle|Width	n	0.059999999999999998
+unimog	U401_ToeBarPushPipeAxle	Axle Tube|Mass	n	124
+unimog	U401_ToeBarPushPipeAxle	Axle Tube|COM	v	0,0,0
+unimog	U401_ToeBarPushPipeAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+unimog	U401_ToeBarPushPipeAxle	Axle Tube|Radius	n	0.047600000000000003
+unimog	U401_ToeBarPushPipeAxle	Axle Tube|Portal Offset	n	0.050000000000000003
+unimog	U401_ToeBarPushPipeAxle	Axle Tube|Location Connector Chassis	v	-0.66200000000000003,0.10000000000000001,0.18099999999999999
+unimog	U401_ToeBarPushPipeAxle	Panhard Rod|Mass	n	15
+unimog	U401_ToeBarPushPipeAxle	Panhard Rod|Inertia	v	0.10000000000000001,0.02,0.10000000000000001
+unimog	U401_ToeBarPushPipeAxle	Panhard Rod|Radius	n	0.040000000000000001
+unimog	U401_ToeBarPushPipeAxle	Panhard Rod|Location Connector Chassis	v	0.10000000000000001,-0.45000000000000001,0.050000000000000003
+unimog	U401_ToeBarPushPipeAxle	Panhard Rod|Location Connector Axle	v	0.10000000000000001,0.45000000000000001,0.050000000000000003
+unimog	U401_ToeBarPushPipeAxle	Knuckle|Mass	n	10
+unimog	U401_ToeBarPushPipeAxle	Knuckle|COM	v	0,0.56499999999999995,0
+unimog	U401_ToeBarPushPipeAxle	Knuckle|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+unimog	U401_ToeBarPushPipeAxle	Knuckle|Radius	n	0.050000000000000003
+unimog	U401_ToeBarPushPipeAxle	Knuckle|Location Lower	v	0,0.57480580675690918,-0.10000000000000001
+unimog	U401_ToeBarPushPipeAxle	Knuckle|Location Upper	v	0,0.55519419324309072,0.10000000000000001
+unimog	U401_ToeBarPushPipeAxle	Knuckle|Location Draglink	v	0,0.435,0.20000000000000001
+unimog	U401_ToeBarPushPipeAxle	Tierod|Mass	n	5
+unimog	U401_ToeBarPushPipeAxle	Tierod|Inertia	v	1,0.10000000000000001,1
+unimog	U401_ToeBarPushPipeAxle	Tierod|Location Knuckle	v	-0.19056882661979799,0.50430797152217299,0.10000000000000001
+unimog	U401_ToeBarPushPipeAxle	Tierod|Radius	n	0.02
+unimog	U401_ToeBarPushPipeAxle	Draglink|Mass	n	5
+unimog	U401_ToeBarPushPipeAxle	Draglink|Inertia	v	0.10000000000000001,1,0.10000000000000001
+unimog	U401_ToeBarPushPipeAxle	Draglink|Location Chassis	v	0.59999999999999998,0.435,0.20000000000000001
+unimog	U401_ToeBarPushPipeAxle	Draglink|Radius	n	0.02
+unimog	U401_ToeBarPushPipeAxle	Spring|Location Chassis	v	0.17999999999999999,0.42420000000000002,0.46800000000000003
+unimog	U401_ToeBarPushPipeAxle	Spring|Location Axle	v	0.17999999999999999,0.42420000000000002,0.124
+unimog	U401_ToeBarPushPipeAxle	Spring|Free Length	n	0.38212255072070839
+unimog	U401_ToeBarPushPipeAxle	Spring|Spring Coefficient	n	94748.202250457805
+unimog	U401_ToeBarPushPipeAxle	Spring|Minimum Length	n	0.23999999999999999
+unimog	U401_ToeBarPushPipeAxle	Spring|Maximum Length	n	0.40000000000000002
+unimog	U401_ToeBarPushPipeAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+unimog	U401_ToeBarPushPipeAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+unimog	U401_ToeBarPushPipeAxle	Shock|Location Chassis	v	-0.10000000000000001,0.42420000000000002,0.46800000000000003
+unimog	U401_ToeBarPushPipeAxle	Shock|Location Axle	v	-0.10000000000000001,0.42420000000000002,0.124
+unimog	U401_ToeBarPushPipeAxle	Shock|Damping Coefficient	n	15079.644737230999
+unimog	U401_ToeBarPushPipeAxle	Shock|Degressivity Compression	n	3
+unimog	U401_ToeBarPushPipeAxle	Shock|Degressivity Expansion	n	1
+unimog	U401_ToeBarPushPipeAxle	Axle|Inertia	n	0.40000000000000002
+mtv	MTV_Solid3LinkAxle1	Name	s	MTV_Solid3LinkAxle1
+mtv	MTV_Solid3LinkAxle1	Type	s	Suspension
+mtv	MTV_Solid3LinkAxle1	Template	s	SolidThreeLinkAxle
+mtv	MTV_Solid3LinkAxle1	Camber Angle (deg)	n	0
+mtv	MTV_Solid3LinkAxle1	Toe Angle (deg)	n	0
+mtv	MTV_Solid3LinkAxle1	Spindle|Mass	n	60.290499999999994
+mtv	MTV_Solid3LinkAxle1	Spindle|COM	v	0,1.0349999999999999,0
+mtv	MTV_Solid3LinkAxle1	Spindle|Inertia	v	0.27007519999999996,0.48229119999999998,0.27007519999999996
+mtv	MTV_Solid3LinkAxle1	Spindle|Radius	n	0.10000000000000001
+mtv	MTV_Solid3LinkAxle1	Spindle|Width	n	0.059999999999999998
+mtv	MTV_Solid3LinkAxle1	Axle Tube|Mass	n	709
+mtv	MTV_Solid3LinkAxle1	Axle Tube|COM	v	0,0,0
+mtv	MTV_Solid3LinkAxle1	Axle Tube|Inertia	v	329,16.460000000000001,330
+mtv	MTV_Solid3LinkAxle1	Axle Tube|Radius	n	0.047600000000000003
+mtv	MTV_Solid3LinkAxle1	Triangular Link|Mass	n	50
+mtv	MTV_Solid3LinkAxle1	Triangular Link|Inertia	v	0.20000000000000001,0.20000000000000001,0.20000000000000001
+mtv	MTV_Solid3LinkAxle1	Triangular Link|Location Chassis	v	-0.5,0.29999999999999999,0.26000000000000001
+mtv	MTV_Solid3LinkAxle1	Triangular Link|Location Axle	v	0,0,0.26000000000000001
+mtv	MTV_Solid3LinkAxle1	Longitudinal Link|Mass	n	25
+mtv	MTV_Solid3LinkAxle1	Longitudinal Link|Inertia	v	0.050000000000000003,0.10000000000000001,0.10000000000000001
+mtv	MTV_Solid3LinkAxle1	Longitudinal Link|Location Chassis	v	-0.5,0.41999999999999998,-0.089999999999999997
+mtv	MTV_Solid3LinkAxle1	Longitudinal Link|Location Axle	v	0,0.41999999999999998,-0.089999999999999997
+mtv	MTV_Solid3LinkAxle1	Spring|Location Chassis	v	0,0.52900000000000003,0.40000000000000002
+mtv	MTV_Solid3LinkAxle1	Spring|Location Axle	v	0,0.52900000000000003,0.10000000000000001
+mtv	MTV_Solid3LinkAxle1	Spring|Free Length	n	0.35999999999999999
+mtv	MTV_Solid3LinkAxle1	Spring|Spring Coefficient	n	367000
+mtv	MTV_Solid3LinkAxle1	Spring|Minimum Length	n	0.21999999999999997
+mtv	MTV_Solid3LinkAxle1	Spring|Maximum Length	n	0.38
+mtv	MTV_Solid3LinkAxle1	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	MTV_Solid3LinkAxle1	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	MTV_Solid3LinkAxle1	Shock|Location Chassis	v	0.20000000000000001,0.52900000000000003,0.56999999999999995
+mtv	MTV_Solid3LinkAxle1	Shock|Location Axle	v	0.10000000000000001,0.52900000000000003,-0.10000000000000001
+mtv	MTV_Solid3LinkAxle1	Shock|Damping Coefficient	n	41300
+mtv	MTV_Solid3LinkAxle1	Shock|Degressivity Compression	n	3
+mtv	MTV_Solid3LinkAxle1	Shock|Degressivity Expansion	n	1
+mtv	MTV_Solid3LinkAxle1	Axle|Inertia	n	0.40000000000000002
+mtv	MTV_Solid3LinkAxle2	Name	s	MTV_Solid3LinkAxle2
+mtv	MTV_Solid3LinkAxle2	Type	s	Suspension
+mtv	MTV_Solid3LinkAxle2	Template	s	SolidThreeLinkAxle
+mtv	MTV_Solid3LinkAxle2	Camber Angle (deg)	n	0
+mtv	MTV_Solid3LinkAxle2	Toe Angle (deg)	n	0
+mtv	MTV_Solid3LinkAxle2	Spindle|Mass	n	60.290499999999994
+mtv	MTV_Solid3LinkAxle2	Spindle|COM	v	0,1.0349999999999999,0
+mtv	MTV_Solid3LinkAxle2	Spindle|Inertia	v	0.27007519999999996,0.48229119999999998,0.27007519999999996
+mtv	MTV_Solid3LinkAxle2	Spindle|Radius	n	0.10000000000000001
+mtv	MTV_Solid3LinkAxle2	Spindle|Width	n	0.059999999999999998
+mtv	MTV_Solid3LinkAxle2	Axle Tube|Mass	n	709
+mtv	MTV_Solid3LinkAxle2	Axle Tube|COM	v	0,0,0
+mtv	MTV_Solid3LinkAxle2	Axle Tube|Inertia	v	329,16.460000000000001,330
+mtv	MTV_Solid3LinkAxle2	Axle Tube|Radius	n	0.047600000000000003
+mtv	MTV_Solid3LinkAxle2	Triangular Link|Mass	n	50
+mtv	MTV_Solid3LinkAxle2	Triangular Link|Inertia	v	0.20000000000000001,0.20000000000000001,0.20000000000000001
+mtv	MTV_Solid3LinkAxle2	Triangular Link|Location Chassis	v	0.5,0.29999999999999999,0.26000000000000001
+mtv	MTV_Solid3LinkAxle2	Triangular Link|Location Axle	v	0,0,0.26000000000000001
+mtv	MTV_Solid3LinkAxle2	Longitudinal Link|Mass	n	25
+mtv	MTV_Solid3LinkAxle2	Longitudinal Link|Inertia	v	0.050000000000000003,0.10000000000000001,0.10000000000000001
+mtv	MTV_Solid3LinkAxle2	Longitudinal Link|Location Chassis	v	0.5,0.41999999999999998,-0.089999999999999997
+mtv	MTV_Solid3LinkAxle2	Longitudinal Link|Location Axle	v	0,0.41999999999999998,-0.089999999999999997
+mtv	MTV_Solid3LinkAxle2	Spring|Location Chassis	v	0,0.52900000000000003,0.40000000000000002
+mtv	MTV_Solid3LinkAxle2	Spring|Location Axle	v	0,0.52900000000000003,0.10000000000000001
+mtv	MTV_Solid3LinkAxle2	Spring|Free Length	n	0.35999999999999999
+mtv	MTV_Solid3LinkAxle2	Spring|Spring Coefficient	n	367000
+mtv	MTV_Solid3LinkAxle2	Spring|Minimum Length	n	0.21999999999999997
+mtv	MTV_Solid3LinkAxle2	Spring|Maximum Length	n	0.38
+mtv	MTV_Solid3LinkAxle2	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	MTV_Solid3LinkAxle2	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+mtv	MTV_Solid3LinkAxle2	Shock|Location Chassis	v	-0.20000000000000001,0.52900000000000003,0.56999999999999995
+mtv	MTV_Solid3LinkAxle2	Shock|Location Axle	v	-0.10000000000000001,0.52900000000000003,-0.10000000000000001
+mtv	MTV_Solid3LinkAxle2	Shock|Damping Coefficient	n	41300
+mtv	MTV_Solid3LinkAxle2	Shock|Degressivity Compression	n	3
+mtv	MTV_Solid3LinkAxle2	Shock|Degressivity Expansion	n	1
+mtv	MTV_Solid3LinkAxle2	Axle|Inertia	n	0.40000000000000002
 uaz	UAZBUS_LeafspringAxle	Name	s	UAZBUS_LeafspringAxle
 uaz	UAZBUS_LeafspringAxle	Type	s	Suspension
 uaz	UAZBUS_LeafspringAxle	Template	s	LeafspringAxle
@@ -77,12 +553,12 @@ citybus	CityBus_ToeBarLeafspringAxle	Knuckle|Location Upper	v	0,0.80269419324309
 citybus	CityBus_ToeBarLeafspringAxle	Knuckle|Location Draglink	v	0.058184560000000003,0.51569083000000004,0.20000000000000001
 citybus	CityBus_ToeBarLeafspringAxle	Tierod|Mass	n	20.5
 citybus	CityBus_ToeBarLeafspringAxle	Tierod|Inertia	v	6.5599999999999996,0.65600000000000003,6.5599999999999996
-citybus	CityBus_ToeBarLeafspringAxle	Tierod|Radius	n	0.02
 citybus	CityBus_ToeBarLeafspringAxle	Tierod|Location Knuckle	v	-0.49553999999999998,0.76251550000000001,0
+citybus	CityBus_ToeBarLeafspringAxle	Tierod|Radius	n	0.02
 citybus	CityBus_ToeBarLeafspringAxle	Draglink|Mass	n	20.5
 citybus	CityBus_ToeBarLeafspringAxle	Draglink|Inertia	v	0.65600000000000003,6.5599999999999996,0.65600000000000003
-citybus	CityBus_ToeBarLeafspringAxle	Draglink|Radius	n	0.02
 citybus	CityBus_ToeBarLeafspringAxle	Draglink|Location Chassis	v	1.6000000000000001,0.51569083000000004,0.10000000000000001
+citybus	CityBus_ToeBarLeafspringAxle	Draglink|Radius	n	0.02
 citybus	CityBus_ToeBarLeafspringAxle	Spring|Location Chassis	v	0,0.38240000000000002,0.34760000000000002
 citybus	CityBus_ToeBarLeafspringAxle	Spring|Location Axle	v	0,0.38240000000000002,0.047600000000000003
 citybus	CityBus_ToeBarLeafspringAxle	Spring|Free Length	n	0.4621225507207084
@@ -120,12 +596,12 @@ uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|Location Upper	v	0,0.65269419324309086,0
 uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|Location Draglink	v	0,0.53249999999999997,0.20000000000000001
 uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Mass	n	5
 uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Inertia	v	1,0.10000000000000001,1
-uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Radius	n	0.02
 uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Location Knuckle	v	-0.19056882661979799,0.60180797152217314,0.10000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Radius	n	0.02
 uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Mass	n	5
 uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Inertia	v	0.10000000000000001,1,0.10000000000000001
-uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Radius	n	0.02
 uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Location Chassis	v	0.59999999999999998,0.53249999999999997,0.20000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Radius	n	0.02
 uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Location Chassis	v	0,0.38240000000000002,0.24760000000000001
 uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Location Axle	v	0,0.38240000000000002,0.047600000000000003
 uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Free Length	n	0.26212255072070839

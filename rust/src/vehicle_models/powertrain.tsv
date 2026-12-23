@@ -136,6 +136,54 @@ sedan	Sedan_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpl
 sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.30003000300030003
 sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.26469031233456858,0.48899755501222497,0.78369905956112851,1.0626992561105209,1.2755102040816326,1.4992503748125936
 sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,4000,1200,4500,1400,4500,1600,4500,1800,4500,2000,4500
+kraz	Kraz_tractor_EngineSimpleMap	Name	s	Kraz_tractor_EngineSimpleMap
+kraz	Kraz_tractor_EngineSimpleMap	Type	s	Engine
+kraz	Kraz_tractor_EngineSimpleMap	Template	s	EngineSimpleMap
+kraz	Kraz_tractor_EngineSimpleMap	Maximal Engine Speed RPM	n	2700
+kraz	Kraz_tractor_EngineSimpleMap	Map Full Throttle	t	-100.00023384349969,645.43290000000002,500,634.79999999999995,1000,793.5,1200,907.76400000000001,1400,1053.768,1600,1131.5309999999999,1800,1163.271,2000,1150.575,2100,1137.8789999999999,2200,1122.009,2300,1082.3340000000001,2400,-1269.5999999999999,2500,-430.39439999999996
+kraz	Kraz_tractor_EngineSimpleMap	Map Zero Throttle	t	-100.00023384349969,0,800.00187074799749,-20,1000.0023384349969,-20,1200.0028061219962,-30,1400.0032738089956,-30,1600.003741495995,-30,1800.0042091829944,-40,2000.0046768699938,-50,2199.9955952604078,-70,2399.9960629474067,-100,2699.9967644779058,-800
+kraz	Kraz_tractor_AutomaticTransmissionSimpleMap	Name	s	Kraz_tractor_AutomaticTransmissionSimpleMap
+kraz	Kraz_tractor_AutomaticTransmissionSimpleMap	Type	s	Transmission
+kraz	Kraz_tractor_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+kraz	Kraz_tractor_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.16233766199999999
+kraz	Kraz_tractor_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.16233766199999999,0.22075055199999999,0.283286119,0.41493775900000002,0.571428571,0.78125,1
+kraz	Kraz_tractor_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,2226,1000,2226,1000,2225,1000,2210,1000,2226,1000,2225,1000,2700
+mtv	FMTV_EngineSimpleMap	Name	s	FMTV_EngineSimpleMap
+mtv	FMTV_EngineSimpleMap	Type	s	Engine
+mtv	FMTV_EngineSimpleMap	Template	s	EngineSimpleMap
+mtv	FMTV_EngineSimpleMap	Maximal Engine Speed RPM	n	2300
+mtv	FMTV_EngineSimpleMap	Map Full Throttle	t	-100,0,0,100,200,200,500,300,1000,500,1200,572,1400,664,1600,713,1800,733,2000,725,2100,717,2200,707,2300,682,2500,-271.19999999999999,2700,-800
+mtv	FMTV_EngineSimpleMap	Map Zero Throttle	t	-95.492965855137214,0,0,0,477.46482927568604,0,800.00187074799749,-20,1000.0023384349969,-20,1200.0028061219962,-30,1400.0032738089956,-30,1600.003741495995,-30,1800.0042091829944,-40,2000.0046768699938,-50,2199.9955952604078,-70,2399.9960629474067,-100,2699.9967644779058,-800
+mtv	FMTV_AutomaticTransmissionSimpleMap	Name	s	FMTV_AutomaticTransmissionSimpleMap
+mtv	FMTV_AutomaticTransmissionSimpleMap	Type	s	Transmission
+mtv	FMTV_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+mtv	FMTV_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.089525515
+mtv	FMTV_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.077160493999999996,0.11778563,0.16233766199999999,0.22075055199999999,0.283286119,0.41493775900000002,0.571428571,0.78125,1
+mtv	FMTV_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,2226,1000,2226,1000,2226,1000,2226,1000,2225,1000,2210,1000,2226,1000,2225,1000,2700
+mtv	FMTV_EngineSimple	Name	s	FMTV_EngineSimple
+mtv	FMTV_EngineSimple	Type	s	Engine
+mtv	FMTV_EngineSimple	Template	s	EngineSimple
+mtv	FMTV_EngineSimple	Maximum Engine Torque	n	1160
+mtv	FMTV_EngineSimple	Maximum Engine Power	n	202000
+mtv	FMTV_EngineSimple	Maximum Engine Speed	n	10000
+mtv	FMTV_AutomaticTransmissionSimple	Name	s	FMTV_AutomaticTransmissionSimple
+mtv	FMTV_AutomaticTransmissionSimple	Type	s	Transmission
+mtv	FMTV_AutomaticTransmissionSimple	Template	s	AutomaticTransmissionSimpleMap
+mtv	FMTV_AutomaticTransmissionSimple	Gear Box|Reverse Gear Ratio	n	-0.089525515
+mtv	FMTV_AutomaticTransmissionSimple	Gear Box|Forward Gear Ratios	v	0.077160493999999996
+mtv	FMTV_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	
+unimog	U401_EngineSimpleMap	Name	s	U401_EngineSimpleMap
+unimog	U401_EngineSimpleMap	Type	s	Engine
+unimog	U401_EngineSimpleMap	Template	s	EngineSimpleMap
+unimog	U401_EngineSimpleMap	Maximal Engine Speed RPM	n	3200
+unimog	U401_EngineSimpleMap	Map Full Throttle	t	-10000,44.829999999999998,757.63,44.829999999999998,980.32000000000005,50.770000000000003,1188.75,56.590000000000003,1502.4300000000001,58.460000000000001,1801.97,59.439999999999998,2101.5599999999999,60.039999999999999,2253.8000000000002,59.890000000000001,2577.3099999999999,59.600000000000001,2800.9800000000005,58.939999999999998,3000.8699999999999,58.289999999999999,3099.9999999999995,-50,3200,-100
+unimog	U401_EngineSimpleMap	Map Zero Throttle	t	-10000,0,1000,0,1500.2376354371586,-3,1980.5319424140143,-3,2348.3645267445136,-3,2737.0849651969356,-4,3189.9218510296519,-4,3684.7450081517959,-5,3908.0471179935125,-100
+unimog	U401_AutomaticTransmissionSimpleMap	Name	s	U401_AutomaticTransmissionSimpleMap
+unimog	U401_AutomaticTransmissionSimpleMap	Type	s	Transmission
+unimog	U401_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+unimog	U401_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.069998600027999444
+unimog	U401_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.069998600027999444,0.12000480019200768,0.22002200220022003,0.40000000000000002,0.63979526551503518,1
+unimog	U401_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1200,2800,1200,2800,1200,2800,1200,2800,1200,2800,1200,2800
 hmmwv	HMMWV_EngineSimple	Name	s	HMMWV_EngineSimple
 hmmwv	HMMWV_EngineSimple	Type	s	Engine
 hmmwv	HMMWV_EngineSimple	Template	s	EngineSimple
@@ -228,3 +276,45 @@ hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Minimum Gear Ratio	n	0.17080
 hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Driveshaft Speed End	n	238.09523809523807
 hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Maximum Gear Ratio	n	1.5361
 hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Efficiency	n	0.80000000000000004
+duro	Duro_EngineShafts	Name	s	Duro_EngineShafts
+duro	Duro_EngineShafts	Type	s	Engine
+duro	Duro_EngineShafts	Template	s	EngineShafts
+duro	Duro_EngineShafts	Motor Block Inertia	n	10.5
+duro	Duro_EngineShafts	Motorshaft Inertia	n	1.1000000000000001
+duro	Duro_EngineShafts	Torque Map	t	-100,300,800,398,1000,438,1200,478,1400,500,1600,491,1800,478,2000,462,2200,447,2400,431,2600,414,2800,392,3000.0000000000005,360,3200,150,3300,-400
+duro	Duro_EngineShafts	Losses Map	t	-50,30,0,0,50,-30,1000,-50,2000,-70,3000.0000000000005,-90,4000,-120
+duro	Duro_AutomaticTransmissionShafts	Name	s	Duro_AutomaticTransmissionShafts
+duro	Duro_AutomaticTransmissionShafts	Type	s	Transmission
+duro	Duro_AutomaticTransmissionShafts	Template	s	AutomaticTransmissionShafts
+duro	Duro_AutomaticTransmissionShafts	Transmission Block Inertia	n	10.5
+duro	Duro_AutomaticTransmissionShafts	Input Shaft Inertia	n	0.29999999999999999
+duro	Duro_AutomaticTransmissionShafts	Motorshaft Inertia	n	0.5
+duro	Duro_AutomaticTransmissionShafts	Driveshaft Inertia	n	0.5
+duro	Duro_AutomaticTransmissionShafts	Torque Converter|Capacity Factor Map	t	0,6.5564900000000002,0.10530100000000001,6.5358799999999997,0.20916000000000001,6.5564900000000002,0.320936,6.6389699999999996,0.43568099999999998,6.7420499999999999,0.55636399999999997,6.8863799999999999,0.64736899999999997,6.9688499999999998,0.72452899999999998,7.0925599999999998,0.78684900000000002,7.1750299999999996,0.84323599999999999,7.2781200000000004,0.89171400000000001,7.44306,0.91255200000000003,8.3914899999999992,0.92844400000000005,9.3399099999999997,0.93937999999999999,10.144,1,12.1852
+duro	Duro_AutomaticTransmissionShafts	Torque Converter|Torque Ratio Map	t	0,1.96,0.84999999999999998,1,1,1
+duro	Duro_AutomaticTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.17901897601145719
+duro	Duro_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.25833118057349524,0.44503782821539833,0.69637883008356549,1
+duro	Duro_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	2500
+duro	Duro_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1200
+duro	Duro_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1
+mtv	FMTV_EngineShafts	Name	s	FMTV_EngineShafts
+mtv	FMTV_EngineShafts	Type	s	Engine
+mtv	FMTV_EngineShafts	Template	s	EngineShafts
+mtv	FMTV_EngineShafts	Motor Block Inertia	n	10.5
+mtv	FMTV_EngineShafts	Motorshaft Inertia	n	1.1000000000000001
+mtv	FMTV_EngineShafts	Torque Map	t	-100,200,0,200,500,300,1000,500,1200,572,1400,664,1600,713,1800,733,2000,725,2100,717,2200,707,2400,682,2700,-400
+mtv	FMTV_EngineShafts	Losses Map	t	-50,30,0,0,50,-30,1000,-50,2000,-70,3000.0000000000005,-90
+mtv	FMTV_AutomaticTransmissionShafts	Name	s	FMTV_AutomaticTransmissionShafts
+mtv	FMTV_AutomaticTransmissionShafts	Type	s	Transmission
+mtv	FMTV_AutomaticTransmissionShafts	Template	s	AutomaticTransmissionShafts
+mtv	FMTV_AutomaticTransmissionShafts	Transmission Block Inertia	n	10.5
+mtv	FMTV_AutomaticTransmissionShafts	Input Shaft Inertia	n	0.29999999999999999
+mtv	FMTV_AutomaticTransmissionShafts	Motorshaft Inertia	n	0.5
+mtv	FMTV_AutomaticTransmissionShafts	Driveshaft Inertia	n	0.5
+mtv	FMTV_AutomaticTransmissionShafts	Torque Converter|Capacity Factor Map	t	-10.471975511965976,200,0,200,52.359877559829883,300,104.71975511965977,500,125.66370614359172,572,146.60765716752368,664,167.55160819145561,713,188.49555921538757,733,209.43951023931953,725,219.91148575128551,717,230.38346126325149,707,251.32741228718345,682,282.74333882308139,-400
+mtv	FMTV_AutomaticTransmissionShafts	Torque Converter|Torque Ratio Map	t	0,2.1699999999999999,0.84999999999999998,1,1,1
+mtv	FMTV_AutomaticTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.084745762711864403
+mtv	FMTV_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.083879423328964614,0.18233618233618235,0.33507853403141363,0.44755244755244755,0.64000000000000001,0.86486486486486491,1
+mtv	FMTV_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	2400
+mtv	FMTV_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1200
+mtv	FMTV_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1

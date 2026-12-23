@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+U401_AutomaticTransmissionSimpleMap(const std::string& name)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the values of the constructed class.
+SetGearRatios(std::vector<double>& fwd, double& rev)	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.
+SetShiftPoints(std::vector<std::pair<double, double>>& shift_bands)	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.

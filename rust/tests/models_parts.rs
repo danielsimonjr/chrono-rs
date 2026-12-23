@@ -1,12 +1,17 @@
 //! The chassis, wheel, simple brake and shaft brake classes of the ARTcar, BMW
-//! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan,
-//! MAN, mrole and UAZBUS models against their descriptions in [chrono_rs::vehicle_models], read by
-//! the existing ChassisSpec, WheelSpec, SimpleBrakeSpec and BrakeSpec readers.
+//! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan
+//! models, those of the Duro, Kraz, MTV and Unimog U401 models with their
+//! rear chassis and chassis connectors, then those of the MAN, mrole and
+//! UAZBUS models with the CityBus and HMMWV shaft brakes, against their
+//! descriptions in [chrono_rs::vehicle_models], read by the existing
+//! ChassisSpec, WheelSpec, SimpleBrakeSpec, BrakeSpec and ConnectorSpec readers.
 //! Generator: src/tests/rust/models-parts.sh. Columns: variant, kind (0
-//! chassis, 1 wheel, 2 simple brake, 3 shaft brake), then 23 values, zero
-//! padded: chassis mass, COM, inertia about the COM by rows, driver position
-//! and orientation wxyz, rear connector; wheel mass, inertia, radius and width;
-//! brake maximum torque, and the shaft inertia of a shaft brake.
+//! chassis, 1 wheel, 2 simple brake, 3 shaft brake, 4 rear chassis, 5 torsion
+//! connector, 6 fifth wheel connector), then 23 values, zero padded: chassis
+//! mass, COM, inertia about the COM by rows, driver position and orientation
+//! wxyz, rear connector; wheel mass, inertia, radius and width; brake maximum
+//! torque, and the shaft inertia of a shaft brake; rear chassis mass, COM,
+//! inertia by rows, front and rear connectors; torsional stiffness.
 //!
 //! Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 //! The chassis reader combines its components as CompositeInertia does, which
@@ -14,14 +19,14 @@
 //! FEDA_Chassis in the C++ round trip of the generator).
 use chrono_rs::{
     brake::{BrakeSpec, SimpleBrakeSpec},
-    chassis::ChassisSpec,
+    chassis::{ChassisSpec, ConnectorSpec},
     vehicle_models,
     wheel::WheelSpec,
 };
 
 const TOLERANCE: f64 = 1e-12;
 // Class and kind of each variant, in the order of the generator.
-const CLASSES: [(&str, usize); 56] = [
+const CLASSES: [(&str, usize); 78] = [
     ("ARTcar_Chassis", 0),
     ("BMW_E90_Chassis", 0),
     ("CityBus_Chassis", 0),
@@ -60,6 +65,29 @@ const CLASSES: [(&str, usize); 56] = [
     ("G500_BrakeShaftsRear", 3),
     ("Generic_BrakeShafts", 3),
     ("Cherokee_BrakeShafts", 3),
+    // Duro, Kraz, MTV and Unimog U401.
+    ("Duro_Chassis", 0),
+    ("Kraz_tractor_Chassis", 0),
+    ("FMTV_ChassisFront", 0),
+    ("U401_Chassis", 0),
+    ("Kraz_trailer_Chassis", 4),
+    ("LMTV_ChassisRear", 4),
+    ("MTV_ChassisRear", 4),
+    ("LMTV_ChassisConnector", 5),
+    ("MTV_ChassisConnector", 5),
+    ("Kraz_trailer_Connector", 6),
+    ("Duro_Wheel", 1),
+    ("Kraz_tractor_Wheel", 1),
+    ("Kraz_trailer_Wheel", 1),
+    ("FMTV_Wheel", 1),
+    ("U401_Wheel", 1),
+    ("Kraz_tractor_Brake", 2),
+    ("Kraz_trailer_Brake", 2),
+    ("FMTV_BrakeSimple", 2),
+    ("U401_BrakeSimple", 2),
+    ("Duro_BrakeShafts", 3),
+    ("FMTV_BrakeShafts", 3),
+    ("U401_BrakeShafts", 3),
     // Block of the MAN, mrole, UAZBUS, CityBus and HMMWV parts.
     ("MAN_5t_Chassis", 0),
     ("MAN_7t_Chassis", 0),
@@ -106,9 +134,30 @@ fn values(kind: usize, text: &str) -> Vec<f64> {
             ]
         }
         2 => vec![SimpleBrakeSpec::from_json(text).unwrap().max_torque],
-        _ => {
+        3 => {
             let b = BrakeSpec::from_json(text).unwrap();
             vec![b.max_torque, b.inertia]
+        }
+        4 => {
+            let c = ChassisSpec::from_json(text).unwrap();
+            assert!(c.driver.is_none());
+            let p = c.properties;
+            let f = c.front.unwrap();
+            let mut v = vec![p.mass, p.com.x, p.com.y, p.com.z];
+            v.extend(p.inertia.iter().flatten());
+            v.extend([f.x, f.y, f.z, c.rear.x, c.rear.y, c.rear.z]);
+            v
+        }
+        5 => match ConnectorSpec::from_json(text).unwrap() {
+            ConnectorSpec::Torsion { stiffness } => vec![stiffness],
+            other => panic!("not a torsion connector: {other:?}"),
+        },
+        _ => {
+            assert_eq!(
+                ConnectorSpec::from_json(text).unwrap(),
+                ConnectorSpec::FifthWheel
+            );
+            vec![]
         }
     }
 }

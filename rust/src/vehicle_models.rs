@@ -7,19 +7,29 @@
 //! `EngineSimple`, `AutomaticTransmissionSimpleMap`, the one-gear
 //! `AutomaticTransmissionSimple` and the `AutomaticTransmissionSimpleCVT` of
 //! the HMMWV (`models-powertrain.sh`),
-//! `RigidChassis`, `Wheel`, `BrakeSimple` and `BrakeShafts` (`models-parts.sh`),
-//! the drivelines
+//! `RigidChassis`, `RigidChassisRear`, `ChassisConnectorTorsion`,
+//! `ChassisConnectorFifthWheel`, `Wheel`, `BrakeSimple` and `BrakeShafts`
+//! (`models-parts.sh`), `EngineShafts` and `AutomaticTransmissionShafts`
+//! (`models-powertrain.sh`), the drivelines
 //! `ShaftsDriveline2WD`, `ShaftsDriveline4WD`, `SimpleDriveline` and
 //! `SimpleDrivelineXWD`
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
-//! and the `DoubleWishboneReduced` of the HMMWV and mrole (`models-reduced.sh`)
-//! (`models-wishbones.sh`), the `MultiLink` suspension
-//! (`models-multilink.sh`), the `LeafspringAxle` and `ToeBarLeafspringAxle`
-//! of the CityBus and UAZBUS and the `SAELeafspringAxle` of the UAZBUS
-//! (`models-leafsprings.sh`), for the ARTcar, BMW
-//! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan, MAN
-//! (5t, 7t, 10t), mrole and UAZBUS models, and the tracked
+//! (`models-wishbones.sh`) and the `DoubleWishboneReduced` of the HMMWV and
+//! mrole (`models-reduced.sh`), the `MultiLink` suspension
+//! (`models-multilink.sh`), the tube axles `LeafspringAxle`,
+//! `ToeBarLeafspringAxle`, `SAELeafspringAxle`, `DeDionAxle`,
+//! `ToeBarDeDionAxle`, `PushPipeAxle`, `ToeBarPushPipeAxle` and
+//! `SolidThreeLinkAxle` (`models-leafsprings.sh`),
+//! the anti-roll bar `AntirollBarRSD` and the `Balancer` subchassis
+//! (`models-subsystems.sh`), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
+//! `Kraz_tractor`, `Kraz_trailer` and `MTV_Vehicle` as `WheeledVehicle` and
+//! `WheeledTrailer` descriptions whose `Input File` keys name the part classes
+//! of the tables (`models-vehicles.sh`; see [wheeled_json]),
+//! for the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
+//! Cherokee and Sedan models, then for the Duro, Kraz, MTV (FMTV, LMTV, MTV)
+//! and Unimog U401 models, then for the MAN (5t, 7t, 10t), mrole and UAZBUS
+//! models, and the tracked
 //! parts, track assemblies and vehicles of the M113 and Marder models
 //! (`models-tracked.sh`), whose `Input File` keys name other descriptions of
 //! the table, and their engines and transmissions, with the `EngineShafts` and
@@ -47,10 +57,21 @@
 //!
 //! The Pac02 classes load a TIR file of `data/vehicle`; [tir] returns its text.
 //!
+//! `FMTV_AutomaticTransmissionShafts` fills its torque converter capacity
+//! factor map with the engine torque map of `FMTV_EngineShafts` (speeds of
+//! -100 to 2700 RPM, factors down to -400); its description holds the map as
+//! compiled, and [crate::powertrain::ShaftPowertrainSpec::from_json] refuses
+//! it, because a capacity factor map takes speed ratios from 0 to 1.
+//!
 //! The descriptions leave out what the C++ classes also hold: the chassis
 //! contact shapes and their material, the `use_mesh` option of the rigid tires,
 //! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
-//! and the visualization meshes. `HMMWV_PitmanArmShafts` has no JSON template:
+//! and the visualization meshes. The roll stabilizer that
+//! `Duro_Vehicle::Initialize` adds outside its subsystems (two rockers and four
+//! rods, 90 kg) has no key. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs
+//! are not in the table: no reader takes a rear chassis on a torsion connector
+//! with a steering subsystem and plain axles, or leaf spring axles on a rear
+//! chassis. `HMMWV_PitmanArmShafts` has no JSON template:
 //! its description is the `PitmanArm` of its arm and link, with the arm limit
 //! (the steering wheel limit over the column gear ratio); the column is
 //! [crate::hmmwv::pitman_arm_shafts], which reads its arm from this table.
@@ -59,9 +80,9 @@
 //! `Compliance`; [pitman_column] reads it.
 //! Three suspension force laws have no key of the C++ JSON template and take
 //! port keys of [crate::tsda]: the linear stops of `Sedan_DoubleWishbone`
-//! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle`,
-//! which ends at 12500 N for 0.05 m, as "Bump Stop Curve Data" and "Rebound
-//! Stop Curve Data"; `HMMWV_ShockForce` (other damping rates outside 12.76 to
+//! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle` and
+//! of the other tube axles, which ends at 12500 N for 0.05 m, as "Bump Stop
+//! Curve Data" and "Rebound Stop Curve Data"; `HMMWV_ShockForce` (other damping rates outside 12.76 to
 //! 16.48 in) as its six constructor arguments. The C++ template ignores the
 //! stop tables and applies its default curve.
 
@@ -70,7 +91,7 @@
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object; keys `name[0]`, `name[1]`, ...
 /// in order hold the objects of one array.
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 13] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -81,6 +102,7 @@ const TABLES: [&str; 12] = [
     include_str!("vehicle_models/leafsprings.tsv"),
     include_str!("vehicle_models/tracked.tsv"),
     include_str!("vehicle_models/tracked-powertrain.tsv"),
+    include_str!("vehicle_models/subsystems.tsv"),
     include_str!("vehicle_models/reduced.tsv"),
     include_str!("vehicle_models/vehicles.tsv"),
 ];
@@ -372,22 +394,45 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
 }
 
 /// The description of a wheeled vehicle class of the table, as [json] gives
-/// it or, with `compiled_quirks`, with the parts that the C++ class builds
-/// where the description holds a documented default instead:
-/// `UAZBUS_Vehicle` (and `UAZBUS_Vehicle_Shafts`) builds the front brake
-/// classes on its rear axle (UAZBUS_Vehicle.cpp:89-90 and 95-96), where the
-/// description has the rear classes, as `UAZBUS_SAEVehicle` does. Its
-/// repeated driven axle (UAZBUS_Vehicle.cpp:127, both differentials on the
-/// rear axle) is not given: the readers require one index per axle in order.
-/// `None` for an unknown class.
+/// it or, with `compiled_quirks`, with what the C++ class builds where the
+/// description holds the documented default.
+///
+/// Driven axles: `Duro_Vehicle`, `U401_Vehicle` and `UAZBUS_Vehicle` (with
+/// `UAZBUS_Vehicle_Shafts`) declare a 4WD shaft driveline, whose
+/// ChShaftsDriveline4WD::Initialize connects the front differential to the
+/// first driven suspension and the rear differential to the second
+/// (ChShaftsDriveline4WD.h: "connects to two axles"); their `Initialize`
+/// passes the indexes [1, 1] (UAZBUS_Vehicle.cpp:125-127), which connect both
+/// differentials to the rear axle and leave the front axle undriven. The
+/// table, and so [json], holds the front and rear axles [0, 1]; with
+/// `compiled_quirks` the description holds [1, 1], which
+/// [crate::wheeled::ShaftVehicleSpec::from_json] refuses because a driveline
+/// drives each axle once.
+///
+/// Rear brakes: `UAZBUS_Vehicle` builds the front brake classes on its rear
+/// axle (UAZBUS_Vehicle.cpp:89-90 and 95-96), where the description has the
+/// rear classes (UAZBUS_BrakeSimple.h and UAZBUS_BrakeShafts.h declare front
+/// and rear models), as `UAZBUS_SAEVehicle` does; `compiled_quirks` gives the
+/// front classes there.
+///
+/// Other descriptions are returned unchanged; `None` for a name not in the
+/// table.
 pub fn wheeled_json(class: &str, compiled_quirks: bool) -> Option<String> {
     render(class, |r| {
+        if !compiled_quirks {
+            return None;
+        }
+        let uaz = r.class.starts_with("UAZBUS_Vehicle");
+        if r.path == "Driveline|Suspension Indexes"
+            && (uaz || matches!(r.class, "Duro_Vehicle" | "U401_Vehicle"))
+        {
+            return Some("[1.0,1.0]".to_owned());
+        }
         let rear = matches!(
             r.path,
             "Axles[1]|Left Brake Input File" | "Axles[1]|Right Brake Input File"
         );
-        let quirk = compiled_quirks && r.class.starts_with("UAZBUS_Vehicle") && rear;
-        let class = r.value.strip_suffix("Rear").filter(|_| quirk)?;
+        let class = r.value.strip_suffix("Rear").filter(|_| uaz && rear)?;
         Some(format!("\"{class}Front\""))
     })
 }
@@ -399,7 +444,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 284);
+        assert_eq!(names.len(), 359);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

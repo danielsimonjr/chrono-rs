@@ -1,8 +1,11 @@
 // The chassis, wheel, simple brake and shaft brake classes of the ARTcar, BMW E90, CityBus, FEDA,
-// Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan, MAN, mrole and UAZBUS models against the descriptions that createVehicleModels returns through Wasm:
-// the same CSV as models_parts.rs. Generator: src/tests/rust/models-parts.sh.
+// Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models, of the Duro, Kraz, MTV and Unimog U401
+// models with their rear chassis and chassis connectors, and of the MAN, mrole and UAZBUS models, against the
+// descriptions that createVehicleModels returns through Wasm: the same CSV as models_parts.rs. Generator:
+// src/tests/rust/models-parts.sh.
 // The mass, center and inertia of a chassis and of a wheel are read back from the world that
-// holds them. The brakes are read back from three vehicles of data/vehicle whose part files are
+// holds them; a rear chassis is read by chassisSpec and installed behind FMTV_ChassisFront with the
+// MTV torsion connector, and each connector is installed between FMTV_ChassisFront and MTV_ChassisRear. The brakes are read back from three vehicles of data/vehicle whose part files are
 // replaced by the class descriptions where the table has the class.
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
@@ -23,7 +26,15 @@ const kinds = [
     ["ARTcar", "BMW_E90", "FEDA", "Gator", "G500", "G500", "Generic", "Cherokee"]
         .map((m, i) => `${m}_BrakeShafts${m === "G500" ? ["Front", "Rear"][i - 4] : ""}`),
 ];
-// Block of the MAN, mrole, UAZBUS, CityBus and HMMWV parts, kinds in the same order.
+// Duro, Kraz, MTV and Unimog U401, after the classes above, as [class, kind]; kinds 4 to 6 are the rear chassis,
+// torsion connectors and the fifth wheel connector.
+const late = [["Duro_Chassis", 0], ["Kraz_tractor_Chassis", 0], ["FMTV_ChassisFront", 0], ["U401_Chassis", 0],
+    ["Kraz_trailer_Chassis", 4], ["LMTV_ChassisRear", 4], ["MTV_ChassisRear", 4], ["LMTV_ChassisConnector", 5],
+    ["MTV_ChassisConnector", 5], ["Kraz_trailer_Connector", 6], ["Duro_Wheel", 1], ["Kraz_tractor_Wheel", 1],
+    ["Kraz_trailer_Wheel", 1], ["FMTV_Wheel", 1], ["U401_Wheel", 1], ["Kraz_tractor_Brake", 2],
+    ["Kraz_trailer_Brake", 2], ["FMTV_BrakeSimple", 2], ["U401_BrakeSimple", 2], ["Duro_BrakeShafts", 3],
+    ["FMTV_BrakeShafts", 3], ["U401_BrakeShafts", 3]];
+// Block of the MAN, mrole, UAZBUS, CityBus and HMMWV parts, after those, kinds 0 to 3 in turn.
 const block = [
     ["MAN_5t", "MAN_7t", "MAN_10t", "mrole", "UAZBUS"].map(m => `${m}_Chassis`),
     ["MAN_5t", "mrole", "UAZBUS"].map(m => `${m}_Wheel`),
@@ -31,8 +42,18 @@ const block = [
     ["CityBus", "HMMWV", "MAN_5t", "mrole"].map(m => `${m}_BrakeShafts`)
         .concat(["UAZBUS_BrakeShaftsFront", "UAZBUS_BrakeShaftsRear"]),
 ];
-const classes = [...kinds.flat(), ...block.flat()];
-const kindOf = [...kinds, ...block].flatMap((names, k) => names.map(() => k % 4));
+const classes = [...kinds.flat(), ...late.map(([c]) => c), ...block.flat()];
+const kindOf = [...kinds.flatMap((names, k) => names.map(() => k)), ...late.map(([, k]) => k),
+    ...block.flatMap((names, k) => names.map(() => k))];
+// A rear chassis or a connector is installed behind FMTV_ChassisFront: the rear chassis with the MTV torsion
+// connector, a connector with MTV_ChassisRear.
+const hitch = async (rearJSON, connectorJSON) => {
+    const world = await createSystem(module, [0, 0, -9.81]);
+    const front = world.addChassis(models.json("FMTV_ChassisFront"), { position: [0, 0, 1] });
+    const bare = world.massProperties().mass;
+    world.addRearChassis(front, rearJSON, connectorJSON);
+    return world.massProperties().mass - bare;
+};
 const rows = (await readFile(new URL("models-parts.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);
@@ -67,9 +88,23 @@ for (const [n, row] of rows.entries()) {
     } else if (kind === 2) {
         assert.equal(d.Template, "BrakeSimple");
         actual = [d["Maximum Torque"]];
-    } else {
+    } else if (kind === 3) {
         assert.equal(d.Template, "BrakeShafts");
         actual = [d["Maximum Torque"], d["Shaft Inertia"]];
+    } else if (kind === 4) {
+        const world = await createSystem(module, [0, 0, -9.81]);
+        const c = world.chassisSpec(json);
+        assert.ok(c.rear);
+        // The installed rear chassis adds its mass to the world (the difference of two world totals).
+        const added = await hitch(json, models.json("MTV_ChassisConnector"));
+        assert.ok(Math.abs(added - c.mass) < 1e-12 * c.mass, `${classes[variant]}: ${added} against ${c.mass}`);
+        actual = [c.mass, ...c.com, ...c.inertia, ...c.frontConnector, ...c.rearConnector];
+    } else {
+        assert.equal(d.Template, kind === 5 ? "ChassisConnectorTorsion" : "ChassisConnectorFifthWheel");
+        const rear = models.json("MTV_ChassisRear"), mass = JSON.parse(rear).Components[0].Mass;
+        const added = await hitch(rear, json);
+        assert.ok(Math.abs(added - mass) < 1e-12 * mass, `${classes[variant]}: ${added} against ${mass}`);
+        actual = kind === 5 ? [d["Torsional Stiffness"]] : [];
     }
     assert.ok(row.slice(2 + actual.length).every(x => x === 0), classes[variant]);
     actual.forEach((a, i) => {

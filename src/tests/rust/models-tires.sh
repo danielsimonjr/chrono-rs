@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-tires.sh BUILD OUT
 # Reads the compiled tire classes of chrono_models/vehicle (ARTcar, BMW E90,
-# CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan) and
+# CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan, then
+# Duro, Kraz, MTV and Unimog U401) and
 # writes six files into OUT:
 #  - models.tsv: the parameters of each class after Initialize, as the JSON keys
 #    of its template (FialaTire, TMeasyTire, TMsimpleTire, Pac89Tire, Pac02Tire,
@@ -24,8 +25,9 @@
 #    between the rows of the class and the rows of the C++ JSON template built from the exported keys.
 #    Zero means that the description reproduces the class exactly.
 # Variants count the classes from 0 in the order of main: the handling tires,
-# then the rigid tires, each in alphabetical order of the folder, and then a
-# block of the MAN, mrole and UAZBUS tires in the same order. On the left
+# then the rigid tires, each in alphabetical order of the folder, then the
+# handling and rigid tires of the Duro, Kraz, MTV and Unimog U401 models, and
+# then a block of the MAN, mrole and UAZBUS tires in the same order. On the left
 # side, except right.csv. Only mount.csv has rows of the rigid tires.
 # FEDA_Pac02Tire is left out. With the 40 psi TIR file of the class default
 # (0 Pa) and with the 60 psi file that FEDA sets, the combined slip of
@@ -102,6 +104,17 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/sedan/Sedan_RigidTire.h"
 #include "chrono_models/vehicle/sedan/Sedan_TMeasyTire.h"
 #include "chrono_models/vehicle/sedan/Sedan_TMsimpleTire.h"
+#include "chrono_models/vehicle/duro/Duro_RigidTire.h"
+#include "chrono_models/vehicle/duro/Duro_TMeasyTire.h"
+#include "chrono_models/vehicle/duro/Duro_TMsimpleTire.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_Tire.h"
+#include "chrono_models/vehicle/kraz/Kraz_trailer_Tire.h"
+#include "chrono_models/vehicle/mtv/FMTV_RigidTire.h"
+#include "chrono_models/vehicle/mtv/FMTV_TMeasyTire.h"
+#include "chrono_models/vehicle/unimog/U401_FialaTire.h"
+#include "chrono_models/vehicle/unimog/U401_RigidTire.h"
+#include "chrono_models/vehicle/unimog/U401_TMeasyTire.h"
+#include "chrono_models/vehicle/unimog/U401_TMsimpleTire.h"
 #include "chrono_models/vehicle/man/tire/MAN_RigidTire.h"
 #include "chrono_models/vehicle/man/tire/MAN_TMeasyTire.h"
 #include "chrono_models/vehicle/man/tire/MAN_TMsimpleTire.h"
@@ -475,6 +488,18 @@ int main(int, char** argv) {
     stiff("hmmwv", "HMMWV_RigidTire", Tag<hmmwv::HMMWV_RigidTire>{});
     stiff("jeep", "Cherokee_RigidTire", Tag<jeep::Cherokee_RigidTire>{});
     stiff("sedan", "Sedan_RigidTire", Tag<sedan::Sedan_RigidTire>{});
+    // Duro, Kraz, MTV and Unimog U401, after the classes above: handling, then rigid tires.
+    tme("duro", "Duro_TMeasyTire", Tag<duro::Duro_TMeasyTire>{});
+    tms("duro", "Duro_TMsimpleTire", Tag<duro::Duro_TMsimpleTire>{});
+    tme("kraz", "Kraz_tractor_Tire", Tag<kraz::Kraz_tractor_Tire>{});
+    tme("kraz", "Kraz_trailer_Tire", Tag<kraz::Kraz_trailer_Tire>{});
+    tme("mtv", "FMTV_TMeasyTire", Tag<fmtv::FMTV_TMeasyTire>{});
+    fia("unimog", "U401_FialaTire", Tag<unimog::U401_FialaTire>{});
+    tme("unimog", "U401_TMeasyTire", Tag<unimog::U401_TMeasyTire>{});
+    tms("unimog", "U401_TMsimpleTire", Tag<unimog::U401_TMsimpleTire>{});
+    stiff("duro", "Duro_RigidTire", Tag<duro::Duro_RigidTire>{});
+    stiff("mtv", "FMTV_RigidTire", Tag<fmtv::FMTV_RigidTire>{});
+    stiff("unimog", "U401_RigidTire", Tag<unimog::U401_RigidTire>{});
     // Block of the MAN, mrole and UAZBUS tires: handling tires, then rigid tires.
     tme("man", "MAN_TMeasyTire", Tag<man::MAN_TMeasyTire>{});
     tms("man", "MAN_TMsimpleTire", Tag<man::MAN_TMsimpleTire>{});
@@ -499,7 +524,9 @@ for class in artcar/ARTcar_{TMeasy,Rigid}Tire bmw/BMW_E90_{TMeasyTireFront,TMeas
     citybus/CityBus_{TMeasy,Pac02,Rigid}Tire feda/FEDA_{TMeasy,TMsimple,Rigid}Tire gator/Gator_{TMeasy,Rigid}Tire \
     gclass/G500_{TMeasy,Rigid}Tire generic/tire/Generic_{Fiala,TMeasy,TMsimple,Pac89,Pac02,Rigid,RigidMesh}Tire \
     hmmwv/tire/HMMWV_{Fiala,TMeasy,TMsimple,Pac89,Pac02,Rigid}Tire jeep/Cherokee_{TMeasy,Rigid}Tire \
-    sedan/Sedan_{TMeasy,TMsimple,Pac02,Rigid}Tire man/tire/MAN_{TMeasy,TMsimple,Rigid}Tire \
+    sedan/Sedan_{TMeasy,TMsimple,Pac02,Rigid}Tire duro/Duro_{TMeasy,TMsimple,Rigid}Tire kraz/Kraz_{tractor,trailer}_Tire \
+    mtv/FMTV_{TMeasy,Rigid}Tire unimog/U401_{Fiala,TMeasy,TMsimple,Rigid}Tire \
+    man/tire/MAN_{TMeasy,TMsimple,Rigid}Tire \
     mrole/mrole_{TMeasy,Rigid}Tire uaz/UAZBUS_{TMeasy,Pac02,Rigid}Tire; do
     sources+=("$models/$class.cpp")
 done

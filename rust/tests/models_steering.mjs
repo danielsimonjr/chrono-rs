@@ -1,5 +1,5 @@
 // The steering classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
-// Cherokee and Sedan models against the
+// Cherokee and Sedan models, then the rotary arms of the Duro, Kraz, MTV and Unimog U401 models, against the
 // descriptions that createVehicleModels returns through Wasm: the same CSV as
 // models_steering.rs. Generator: src/tests/rust/models-steering.sh.
 // Each description is installed on a free chassis body of 1000 kg at the
@@ -25,7 +25,8 @@ const models = await createVehicleModels(module);
 // Classes in the order of the generator: Pitman arms, rack-pinions, rotary arms, Pitman arm shafts.
 const classes = ["ARTcar_PitmanArm", "FEDA_PitmanArm", "Generic_PitmanArm", "HMMWV_PitmanArm", "BMW_E90_Steering",
     "CityBus_RackPinion", "Gator_RackPinion", "Generic_RackPinion", "HMMWV_RackPinion", "Sedan_RackPinion",
-    "CityBus_RotaryArm", "G500_RotaryArm", "Cherokee_Steering", "HMMWV_PitmanArmShafts",
+    "CityBus_RotaryArm", "G500_RotaryArm", "Cherokee_Steering", "HMMWV_PitmanArmShafts", "Duro_RotaryArm",
+    "Kraz_tractor_Steering", "FMTV_RotaryArm", "U401_RotaryArm",
     // Block of the MAN, mrole and UAZBUS steering classes.
     "mrole_PitmanArm", "mrole_RackPinion1", "mrole_RackPinion2", "MAN_5t_RotaryArm", "MAN_10t_RotaryArm2",
     "UAZBUS_RotaryArm", "mrole_PitmanArmShafts"];

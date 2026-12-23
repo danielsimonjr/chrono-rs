@@ -469,7 +469,6 @@ modal-slew.csv	modal-slew		cpp.csv
 models-drivelines.csv	models-drivelines		drivelines.csv
 models-leafsprings-forces.csv	models-leafsprings		leafsprings-forces.csv
 models-leafsprings.csv	models-leafsprings		leafsprings.csv
-models-leafsprings-toebar.csv	models-leafsprings		leafsprings-toebar.csv
 models-leafsprings-sae.csv	models-leafsprings		leafsprings-sae.csv
 models-leafsprings-sae-torques.csv	models-leafsprings		leafsprings-sae-torques.csv
 models-multilink-forces.csv	models-multilink		multilink-forces.csv
@@ -799,3 +798,7 @@ wheel-carrier.csv	wheel-rig	--carrier	cpp.csv
 wheel-patch.csv	wheel-patch		wheel-patch.csv
 wheel-test-rig.csv	wheel-test-rig		wheel-test-rig.csv
 wheel-rig.csv	wheel-rig		cpp.csv
+models-leafsprings-steering.csv	models-leafsprings		leafsprings-steering.csv
+models-leafsprings-guides.csv	models-leafsprings		leafsprings-guides.csv
+models-powertrain-shafts.csv	models-powertrain		shafts.csv
+models-subsystems.csv	models-subsystems		subsystems.csv

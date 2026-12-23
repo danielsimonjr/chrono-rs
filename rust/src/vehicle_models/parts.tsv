@@ -271,6 +271,164 @@ jeep	Cherokee_BrakeShafts	Type	s	Brake
 jeep	Cherokee_BrakeShafts	Template	s	BrakeShafts
 jeep	Cherokee_BrakeShafts	Maximum Torque	n	4000
 jeep	Cherokee_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+duro	Duro_Chassis	Name	s	Duro_Chassis
+duro	Duro_Chassis	Type	s	Chassis
+duro	Duro_Chassis	Template	s	RigidChassis
+duro	Duro_Chassis	Components[]|Centroidal Frame|Location	v	-2.2528999999999999,0,0.65859999999999996
+duro	Duro_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+duro	Duro_Chassis	Components[]|Mass	n	4900
+duro	Duro_Chassis	Components[]|Moments of Inertia	v	2629,13484,13502
+duro	Duro_Chassis	Components[]|Products of Inertia	v	0,0,0
+duro	Duro_Chassis	Components[]|Void	b	false
+duro	Duro_Chassis	Driver Position|Location	v	-0.52000000000000002,0.69999999999999996,1.3999999999999999
+duro	Duro_Chassis	Driver Position|Orientation	v	1,0,0,0
+duro	Duro_Chassis	Rear Connector Location	v	-5.25,0,-0.29999999999999999
+kraz	Kraz_tractor_Chassis	Name	s	Kraz_tractor_Chassis
+kraz	Kraz_tractor_Chassis	Type	s	Chassis
+kraz	Kraz_tractor_Chassis	Template	s	RigidChassis
+kraz	Kraz_tractor_Chassis	Components[]|Centroidal Frame|Location	v	-2,0,0.80000000000000004
+kraz	Kraz_tractor_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+kraz	Kraz_tractor_Chassis	Components[]|Mass	n	10000
+kraz	Kraz_tractor_Chassis	Components[]|Moments of Inertia	v	3441,28485,29395
+kraz	Kraz_tractor_Chassis	Components[]|Products of Inertia	v	0,0,0
+kraz	Kraz_tractor_Chassis	Components[]|Void	b	false
+kraz	Kraz_tractor_Chassis	Driver Position|Location	v	-1.5,0.5,1.2
+kraz	Kraz_tractor_Chassis	Driver Position|Orientation	v	1,0,0,0
+kraz	Kraz_tractor_Chassis	Rear Connector Location	v	-4.6399999999999997,0,0.81999999999999995
+mtv	FMTV_ChassisFront	Name	s	FMTV_ChassisFront
+mtv	FMTV_ChassisFront	Type	s	Chassis
+mtv	FMTV_ChassisFront	Template	s	RigidChassis
+mtv	FMTV_ChassisFront	Components[]|Centroidal Frame|Location	v	-0.69720000000000004,0,0.66720000000000002
+mtv	FMTV_ChassisFront	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+mtv	FMTV_ChassisFront	Components[]|Mass	n	3946
+mtv	FMTV_ChassisFront	Components[]|Moments of Inertia	v	3228.1999999999998,5232.3000000000002,4498
+mtv	FMTV_ChassisFront	Components[]|Products of Inertia	v	0,-402.69999999999999,0
+mtv	FMTV_ChassisFront	Components[]|Void	b	false
+mtv	FMTV_ChassisFront	Driver Position|Location	v	0.40000000000000002,0.69999999999999996,1.1799999999999999
+mtv	FMTV_ChassisFront	Driver Position|Orientation	v	1,0,0,0
+mtv	FMTV_ChassisFront	Rear Connector Location	v	-1.8500000000000001,0,0.45000000000000001
+unimog	U401_Chassis	Name	s	U401_Chassis
+unimog	U401_Chassis	Type	s	Chassis
+unimog	U401_Chassis	Template	s	RigidChassis
+unimog	U401_Chassis	Components[]|Centroidal Frame|Location	v	-0.98285714300000004,0,0.29999999999999999
+unimog	U401_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+unimog	U401_Chassis	Components[]|Mass	n	2621
+unimog	U401_Chassis	Components[]|Moments of Inertia	v	785,2612,2761
+unimog	U401_Chassis	Components[]|Products of Inertia	v	0,0,0
+unimog	U401_Chassis	Components[]|Void	b	false
+unimog	U401_Chassis	Driver Position|Location	v	0,0.69999999999999996,0.5
+unimog	U401_Chassis	Driver Position|Orientation	v	1,0,0,0
+unimog	U401_Chassis	Rear Connector Location	v	-3.5,0,-0.050000000000000003
+kraz	Kraz_trailer_Chassis	Name	s	Kraz_trailer_Chassis
+kraz	Kraz_trailer_Chassis	Type	s	ChassisRear
+kraz	Kraz_trailer_Chassis	Template	s	RigidChassisRear
+kraz	Kraz_trailer_Chassis	Components[]|Centroidal Frame|Location	v	-6,0,2
+kraz	Kraz_trailer_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+kraz	Kraz_trailer_Chassis	Components[]|Mass	n	20000
+kraz	Kraz_trailer_Chassis	Components[]|Moments of Inertia	v	23904,322240,320011
+kraz	Kraz_trailer_Chassis	Components[]|Products of Inertia	v	0,0,0
+kraz	Kraz_trailer_Chassis	Components[]|Void	b	false
+kraz	Kraz_trailer_Chassis	Front Connector Location	v	-0.040000000000000001,0,0.81999999999999995
+kraz	Kraz_trailer_Chassis	Rear Connector Location	v	0,0,0
+mtv	LMTV_ChassisRear	Name	s	LMTV_ChassisRear
+mtv	LMTV_ChassisRear	Type	s	ChassisRear
+mtv	LMTV_ChassisRear	Template	s	RigidChassisRear
+mtv	LMTV_ChassisRear	Components[]|Centroidal Frame|Location	v	-3.1919,0,0.84040000000000004
+mtv	LMTV_ChassisRear	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+mtv	LMTV_ChassisRear	Components[]|Mass	n	1938.3330000000001
+mtv	LMTV_ChassisRear	Components[]|Moments of Inertia	v	2446.0999999999999,2460.5,3230
+mtv	LMTV_ChassisRear	Components[]|Products of Inertia	v	0,-105.5,0
+mtv	LMTV_ChassisRear	Components[]|Void	b	false
+mtv	LMTV_ChassisRear	Front Connector Location	v	-1.8500000000000001,0,0.45000000000000001
+mtv	LMTV_ChassisRear	Rear Connector Location	v	0,0,0
+mtv	MTV_ChassisRear	Name	s	MTV_ChassisRear
+mtv	MTV_ChassisRear	Type	s	ChassisRear
+mtv	MTV_ChassisRear	Template	s	RigidChassisRear
+mtv	MTV_ChassisRear	Components[]|Centroidal Frame|Location	v	-3.4918999999999998,0,0.84040000000000004
+mtv	MTV_ChassisRear	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+mtv	MTV_ChassisRear	Components[]|Mass	n	3338.3330000000001
+mtv	MTV_ChassisRear	Components[]|Moments of Inertia	v	2861,2860.5,3630
+mtv	MTV_ChassisRear	Components[]|Products of Inertia	v	0,-105.5,0
+mtv	MTV_ChassisRear	Components[]|Void	b	false
+mtv	MTV_ChassisRear	Front Connector Location	v	-1.8500000000000001,0,0.45000000000000001
+mtv	MTV_ChassisRear	Rear Connector Location	v	0,0,0
+mtv	LMTV_ChassisConnector	Name	s	LMTV_ChassisConnector
+mtv	LMTV_ChassisConnector	Type	s	ChassisConnector
+mtv	LMTV_ChassisConnector	Template	s	ChassisConnectorTorsion
+mtv	LMTV_ChassisConnector	Torsional Stiffness	n	7085
+mtv	MTV_ChassisConnector	Name	s	MTV_ChassisConnector
+mtv	MTV_ChassisConnector	Type	s	ChassisConnector
+mtv	MTV_ChassisConnector	Template	s	ChassisConnectorTorsion
+mtv	MTV_ChassisConnector	Torsional Stiffness	n	7085
+kraz	Kraz_trailer_Connector	Name	s	Kraz_trailer_Connector
+kraz	Kraz_trailer_Connector	Type	s	ChassisConnector
+kraz	Kraz_trailer_Connector	Template	s	ChassisConnectorFifthWheel
+duro	Duro_Wheel	Name	s	Duro_Wheel
+duro	Duro_Wheel	Type	s	Wheel
+duro	Duro_Wheel	Template	s	Wheel
+duro	Duro_Wheel	Mass	n	25
+duro	Duro_Wheel	Inertia	v	0.93999999999999995,1.5900000000000001,0.93999999999999995
+duro	Duro_Wheel	Visualization|Radius	n	0.254
+duro	Duro_Wheel	Visualization|Width	n	0.2286
+kraz	Kraz_tractor_Wheel	Name	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor_Wheel	Type	s	Wheel
+kraz	Kraz_tractor_Wheel	Template	s	Wheel
+kraz	Kraz_tractor_Wheel	Mass	n	30
+kraz	Kraz_tractor_Wheel	Inertia	v	0.59999999999999998,0.63,0.59999999999999998
+kraz	Kraz_tractor_Wheel	Visualization|Radius	n	0.254
+kraz	Kraz_tractor_Wheel	Visualization|Width	n	0.254
+kraz	Kraz_trailer_Wheel	Name	s	Kraz_trailer_Wheel
+kraz	Kraz_trailer_Wheel	Type	s	Wheel
+kraz	Kraz_trailer_Wheel	Template	s	Wheel
+kraz	Kraz_trailer_Wheel	Mass	n	30
+kraz	Kraz_trailer_Wheel	Inertia	v	0.59999999999999998,0.63,0.59999999999999998
+kraz	Kraz_trailer_Wheel	Visualization|Radius	n	0.28575
+kraz	Kraz_trailer_Wheel	Visualization|Width	n	0.29844999999999999
+mtv	FMTV_Wheel	Name	s	FMTV_Wheel
+mtv	FMTV_Wheel	Type	s	Wheel
+mtv	FMTV_Wheel	Template	s	Wheel
+mtv	FMTV_Wheel	Mass	n	30
+mtv	FMTV_Wheel	Inertia	v	0.59999999999999998,0.63,0.59999999999999998
+mtv	FMTV_Wheel	Visualization|Radius	n	0.254
+mtv	FMTV_Wheel	Visualization|Width	n	0.254
+unimog	U401_Wheel	Name	s	U401_Wheel
+unimog	U401_Wheel	Type	s	Wheel
+unimog	U401_Wheel	Template	s	Wheel
+unimog	U401_Wheel	Mass	n	10
+unimog	U401_Wheel	Inertia	v	0.33079999999999998,0.51939999999999997,0.33079999999999998
+unimog	U401_Wheel	Visualization|Radius	n	0.252
+unimog	U401_Wheel	Visualization|Width	n	0.063
+kraz	Kraz_tractor_Brake	Name	s	Kraz_tractor_Brake
+kraz	Kraz_tractor_Brake	Type	s	Brake
+kraz	Kraz_tractor_Brake	Template	s	BrakeSimple
+kraz	Kraz_tractor_Brake	Maximum Torque	n	10000
+kraz	Kraz_trailer_Brake	Name	s	Kraz_trailer_Brake
+kraz	Kraz_trailer_Brake	Type	s	Brake
+kraz	Kraz_trailer_Brake	Template	s	BrakeSimple
+kraz	Kraz_trailer_Brake	Maximum Torque	n	13000
+mtv	FMTV_BrakeSimple	Name	s	FMTV_BrakeSimple
+mtv	FMTV_BrakeSimple	Type	s	Brake
+mtv	FMTV_BrakeSimple	Template	s	BrakeSimple
+mtv	FMTV_BrakeSimple	Maximum Torque	n	7500
+unimog	U401_BrakeSimple	Name	s	U401_BrakeSimple
+unimog	U401_BrakeSimple	Type	s	Brake
+unimog	U401_BrakeSimple	Template	s	BrakeSimple
+unimog	U401_BrakeSimple	Maximum Torque	n	4000
+duro	Duro_BrakeShafts	Name	s	Duro_BrakeShafts
+duro	Duro_BrakeShafts	Type	s	Brake
+duro	Duro_BrakeShafts	Template	s	BrakeShafts
+duro	Duro_BrakeShafts	Maximum Torque	n	4000
+duro	Duro_BrakeShafts	Shaft Inertia	n	0.5
+mtv	FMTV_BrakeShafts	Name	s	FMTV_BrakeShafts
+mtv	FMTV_BrakeShafts	Type	s	Brake
+mtv	FMTV_BrakeShafts	Template	s	BrakeShafts
+mtv	FMTV_BrakeShafts	Maximum Torque	n	7500
+mtv	FMTV_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+unimog	U401_BrakeShafts	Name	s	U401_BrakeShafts
+unimog	U401_BrakeShafts	Type	s	Brake
+unimog	U401_BrakeShafts	Template	s	BrakeShafts
+unimog	U401_BrakeShafts	Maximum Torque	n	4000
+unimog	U401_BrakeShafts	Shaft Inertia	n	0.40000000000000002
 man	MAN_5t_Chassis	Name	s	MAN_5t_Chassis
 man	MAN_5t_Chassis	Type	s	Chassis
 man	MAN_5t_Chassis	Template	s	RigidChassis

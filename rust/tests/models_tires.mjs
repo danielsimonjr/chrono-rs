@@ -17,7 +17,7 @@ const rim = JSON.stringify({ Type: "Wheel", Template: "Wheel", Mass: 1, Inertia:
 const models = await createVehicleModels(module);
 const tolerance = 1e-12;
 
-// Variant numbers of models-tires.sh: the handling tires come first.
+// Variant numbers of models-tires.sh: in each block the handling tires come first.
 const variants = ["ARTcar_TMeasyTire", "BMW_E90_TMeasyTireFront", "BMW_E90_TMeasyTireRear",
     "BMW_E90_TMsimpleTireFront", "BMW_E90_TMsimpleTireRear", "CityBus_TMeasyTire", "CityBus_Pac02Tire",
     "FEDA_TMeasyTire", "FEDA_TMsimpleTire", "Gator_TMeasyTire_Front",
@@ -27,11 +27,15 @@ const variants = ["ARTcar_TMeasyTire", "BMW_E90_TMeasyTireFront", "BMW_E90_TMeas
     "Cherokee_TMeasyTire", "Sedan_TMeasyTire", "Sedan_TMsimpleTire", "Sedan_Pac02Tire", "ARTcar_RigidTire",
     "CityBus_RigidTire", "FEDA_RigidTire", "Gator_RigidTire_Front", "Gator_RigidTire_Rear", "G500_RigidTire",
     "Generic_RigidTire", "Generic_RigidMeshTire", "HMMWV_RigidTire", "Cherokee_RigidTire", "Sedan_RigidTire",
-    // Block of the MAN, mrole and UAZBUS tires: handling tires, then rigid tires.
+    // Duro, Kraz, MTV and Unimog U401: handling tires (variants 38 to 45), then rigid tires.
+    "Duro_TMeasyTire", "Duro_TMsimpleTire", "Kraz_tractor_Tire", "Kraz_trailer_Tire", "FMTV_TMeasyTire",
+    "U401_FialaTire", "U401_TMeasyTire", "U401_TMsimpleTire", "Duro_RigidTire", "FMTV_RigidTire", "U401_RigidTire",
+    // Block of the MAN, mrole and UAZBUS tires: handling tires (variants 49 to 56), then rigid tires.
     "MAN_TMeasyTire", "MAN_TMsimpleTire", "mrole_TMeasyTire", "mrole_TMeasyTireSoil", "mrole_TMeasyTireSand",
     "UAZBUS_TMeasyTireFront", "UAZBUS_TMeasyTireRear", "UAZBUS_Pac02Tire", "MAN_RigidTire", "mrole_RigidTire",
     "UAZBUS_RigidTire"];
-const swept = [...Array(27).keys(), ...Array.from({ length: 8 }, (_, i) => 38 + i)], pac02 = [6, 17, 22, 26, 45];
+const swept = [...Array(27).keys(), ...Array.from({ length: 8 }, (_, i) => 38 + i), ...Array.from({ length: 8 }, (_, i) => 49 + i)],
+    pac02 = [6, 17, 22, 26, 56];
 assert.deepEqual(models.classes().map(c => c.name).filter(name => name.includes("Tire")), variants);
 assert.deepEqual(models.classes()[0], { vehicle: "artcar", name: "ARTcar_TMeasyTire" });
 const unknown = { name: "RangeError", message: /^unknown vehicle model entry/ };

@@ -2,7 +2,9 @@
 # Usage: bash models-powertrain.sh BUILD OUT
 # Reads the EngineSimpleMap, EngineSimple and AutomaticTransmissionSimpleMap
 # classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV,
-# Jeep Cherokee and Sedan models (chrono_models/vehicle) and writes into OUT:
+# Jeep Cherokee and Sedan models, then of the Kraz, MTV and Unimog U401 models,
+# and the EngineShafts and AutomaticTransmissionShafts classes of the Duro and
+# FMTV (chrono_models/vehicle), and writes into OUT:
 #  - models.tsv: their parameters after Initialize, as the JSON keys of the
 #    templates EngineSimpleMap, EngineSimple and AutomaticTransmissionSimpleMap
 #    (see models-doc.h for the columns). Map speeds are in RPM, as the
@@ -22,9 +24,17 @@
 #  - shift.csv: the same columns with the engine speed 1e-9 (relative) below and
 #    above each upshift point, then above and below each downshift point (no
 #    rows for the one-gear boxes and the CVT).
+#  - shafts.csv: the EngineShafts and AutomaticTransmissionShafts classes of
+#    the Duro and FMTV, one row each: index (0 Duro_EngineShafts, 1
+#    Duro_AutomaticTransmissionShafts, 2 FMTV_EngineShafts, 3
+#    FMTV_AutomaticTransmissionShafts), then the numbers of engine_values and
+#    transmission_values of models-powertrain.h. Their descriptions, in the
+#    EngineShafts and AutomaticTransmissionShafts templates, follow the pairs
+#    in models.tsv.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the rows of the classes and the rows of the C++
-#    JSON templates built from the exported keys.
+#    JSON templates built from the exported keys; the shaft classes follow
+#    the pairs.
 # The program reads private members of the compiled objects, so it is built
 # with -fno-access-control. The build needs Chrono_vehicle; the model sources
 # are compiled here.
@@ -51,7 +61,9 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "models-powertrain.h"
 
 #include "chrono_vehicle/ChPowertrainAssembly.h"
+#include "chrono_vehicle/powertrain/AutomaticTransmissionShafts.h"
 #include "chrono_vehicle/powertrain/AutomaticTransmissionSimpleMap.h"
+#include "chrono_vehicle/powertrain/EngineShafts.h"
 #include "chrono_vehicle/powertrain/EngineSimple.h"
 #include "chrono_vehicle/powertrain/EngineSimpleMap.h"
 #include "chrono_models/vehicle/artcar/ARTcar_AutomaticTransmissionSimpleMap.h"
@@ -77,6 +89,18 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/jeep/Cherokee_EngineSimpleMap.h"
 #include "chrono_models/vehicle/sedan/Sedan_AutomaticTransmissionSimpleMap.h"
 #include "chrono_models/vehicle/sedan/Sedan_EngineSimpleMap.h"
+#include "chrono_models/vehicle/duro/Duro_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/duro/Duro_EngineShafts.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_EngineSimpleMap.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimple.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineShafts.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimple.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimpleMap.h"
+#include "chrono_models/vehicle/unimog/U401_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/unimog/U401_EngineSimpleMap.h"
 #include "chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineSimple.h"
 #include "chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleCVT.h"
 #include "chrono_vehicle/powertrain/AutomaticTransmissionSimpleCVT.h"
@@ -99,15 +123,6 @@ using namespace chrono::vehicle;
 using modeldoc::Doc;
 
 using namespace modelpower;
-
-static Doc engine(const std::string& vehicle, const std::string& name, ChEngineSimple& e) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Engine", "EngineSimple");
-    d.n("Maximum Engine Torque", e.GetMaxTorque());
-    d.n("Maximum Engine Power", e.GetMaxPower());
-    d.n("Maximum Engine Speed", e.GetMaxSpeed());
-    return d;
-}
 
 // Top engine speed [rad/s] and the C++ template read from a description.
 static double max_speed(ChEngineSimpleMap& e) {
@@ -187,6 +202,15 @@ int main(int, char** argv) {
          "Cherokee_EngineSimpleMap", "Cherokee_AutomaticTransmissionSimpleMap");
     pair("sedan", sedan::Sedan_EngineSimpleMap("e"), sedan::Sedan_AutomaticTransmissionSimpleMap("t"),
          "Sedan_EngineSimpleMap", "Sedan_AutomaticTransmissionSimpleMap");
+    // Kraz, MTV and Unimog U401, after the pairs above.
+    pair("kraz", kraz::Kraz_tractor_EngineSimpleMap("e"), kraz::Kraz_tractor_AutomaticTransmissionSimpleMap("t"),
+         "Kraz_tractor_EngineSimpleMap", "Kraz_tractor_AutomaticTransmissionSimpleMap");
+    pair("mtv", fmtv::FMTV_EngineSimpleMap("e"), fmtv::FMTV_AutomaticTransmissionSimpleMap("t"), "FMTV_EngineSimpleMap",
+         "FMTV_AutomaticTransmissionSimpleMap");
+    pair("mtv", fmtv::FMTV_EngineSimple("e"), fmtv::FMTV_AutomaticTransmissionSimple("t"), "FMTV_EngineSimple",
+         "FMTV_AutomaticTransmissionSimple");
+    pair("unimog", unimog::U401_EngineSimpleMap("e"), unimog::U401_AutomaticTransmissionSimpleMap("t"),
+         "U401_EngineSimpleMap", "U401_AutomaticTransmissionSimpleMap");
     // Block of the HMMWV, MAN, mrole and UAZBUS pairs.
     pair("hmmwv", hmmwv::HMMWV_EngineSimple("e"), hmmwv::HMMWV_AutomaticTransmissionSimpleMap("t"),
          "HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleMap");
@@ -245,9 +269,43 @@ int main(int, char** argv) {
     };
     cvt("hmmwv", hmmwv::HMMWV_EngineSimple("e"), hmmwv::HMMWV_AutomaticTransmissionSimpleCVT("t"),
         "HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleCVT");
+    // The shaft classes of the Duro and FMTV, after all pairs: their numbers, against the C++ templates
+    // built from the descriptions. Rows of shafts.csv count from 0; roundtrip.csv goes on with the variants.
+    std::ofstream shafts(dir + "/shafts.csv");
+    shafts << std::setprecision(17);
+    int index = 0;
+    auto shaft_row = [&](const std::string& vehicle, const std::string& name, const Doc& d, const Values& v,
+                         const Values& j) {
+        d.tsv(table);
+        shafts << index++;
+        for (double x : v)
+            shafts << ',' << x;
+        shafts << '\n';
+        trip << variant++ << ',' << vehicle << ',' << name << ',' << values_difference(v, j) << '\n';
+    };
+    auto engine_row = [&](const std::string& vehicle, ChEngineShafts& e, const std::string& name) {
+        Doc d = shafts_engine(vehicle, name, e);
+        std::ofstream(dir + "/engine.json") << d.json();
+        EngineShafts j(dir + "/engine.json");
+        shaft_row(vehicle, name, d, engine_values(e), engine_values(j));
+    };
+    auto gearbox_row = [&](const std::string& vehicle, ChAutomaticTransmissionShafts& t, const std::string& name) {
+        Doc d = shafts_transmission(vehicle, name, t);
+        std::ofstream(dir + "/transmission.json") << d.json();
+        AutomaticTransmissionShafts j(dir + "/transmission.json");
+        shaft_row(vehicle, name, d, transmission_values(t), transmission_values(j));
+    };
+    duro::Duro_EngineShafts de("e");
+    duro::Duro_AutomaticTransmissionShafts dt("t");
+    fmtv::FMTV_EngineShafts fe("e");
+    fmtv::FMTV_AutomaticTransmissionShafts ft("t");
+    engine_row("duro", de, "Duro_EngineShafts");
+    gearbox_row("duro", dt, "Duro_AutomaticTransmissionShafts");
+    engine_row("mtv", fe, "FMTV_EngineShafts");
+    gearbox_row("mtv", ft, "FMTV_AutomaticTransmissionShafts");
     std::remove((dir + "/engine.json").c_str());
     std::remove((dir + "/transmission.json").c_str());
-    if (!table || !csv || !trip || !shift)
+    if (!table || !csv || !trip || !shift || !shafts)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
@@ -261,6 +319,10 @@ for class in artcar/ARTcar_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     generic/powertrain/Generic_{EngineSimple,EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     hmmwv/powertrain/HMMWV_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     jeep/Cherokee_{EngineSimpleMap,AutomaticTransmissionSimpleMap} sedan/Sedan_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    duro/Duro_{EngineShafts,AutomaticTransmissionShafts} kraz/Kraz_tractor_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    mtv/powertrain/FMTV_{EngineShafts,EngineSimple,EngineSimpleMap,AutomaticTransmissionShafts} \
+    mtv/powertrain/FMTV_{AutomaticTransmissionSimple,AutomaticTransmissionSimpleMap} \
+    unimog/U401_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     hmmwv/powertrain/HMMWV_{EngineSimple,AutomaticTransmissionSimpleCVT} man/powertrain/MAN_{5t,7t}_{EngineSimple,EngineSimpleMap} \
     man/powertrain/MAN_{5t,7t}_{AutomaticTransmissionSimple,AutomaticTransmissionSimpleMap} \
     mrole/powertrain/mrole_{EngineSimple,EngineSimpleMap,AutomaticTransmissionSimpleMap} \
