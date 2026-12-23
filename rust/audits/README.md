@@ -39,7 +39,7 @@ item or a test that never names the item.
 | src/chrono/serialization | 7 | 417 | 360 | 0 | 57 | 13.7% |
 | src/chrono/solver | 48 | 816 | 429 | 0 | 387 | 47.4% |
 | src/chrono/timestepper | 8 | 316 | 43 | 0 | 273 | 86.4% |
-| src/chrono/utils | 18 | 658 | 381 | 0 | 277 | 42.1% |
+| src/chrono/utils | 18 | 658 | 377 | 0 | 281 | 42.7% |
 | src/chrono_cascade | 7 | 35 | 10 | 11 | 14 | 58.3% |
 | src/chrono_dem | 2 | 44 | 27 | 0 | 17 | 38.6% |
 | src/chrono_dem/gpu | 8 | 73 | 41 | 0 | 32 | 43.8% |
@@ -106,7 +106,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/mtv | 24 | 319 | 104 | 0 | 215 | 67.4% |
 | src/chrono_models/vehicle/mtv/powertrain | 6 | 33 | 0 | 0 | 33 | 100.0% |
 | src/chrono_models/vehicle/sedan | 17 | 174 | 78 | 3 | 93 | 54.4% |
-| src/chrono_models/vehicle/uaz | 20 | 300 | 139 | 0 | 161 | 53.7% |
+| src/chrono_models/vehicle/uaz | 20 | 300 | 101 | 1 | 198 | 66.2% |
 | src/chrono_models/vehicle/unimog | 17 | 193 | 55 | 0 | 138 | 71.5% |
 | src/chrono_multicore | 2 | 11 | 7 | 0 | 4 | 36.4% |
 | src/chrono_multicore/collision | 4 | 30 | 9 | 0 | 21 | 70.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1522 | 30014 | 13433 | 2023 | 14558 | 52.0% |
+| **All folders** | 1522 | 30014 | 13391 | 2024 | 14599 | 52.2% |
 
 ## Entries by header
 
@@ -682,7 +682,7 @@ item or a test that never names the item.
 | [ChControllers.h](ChControllers.h.tsv) | 10 | 4 | 0 | 6 | 1 / 0 / 9 | 3 / 0 / 7 | 2 / 0 / 8 | 90.0% | 70.0% | 80.0% |
 | [ChConvexHull.h](ChConvexHull.h.tsv) | 9 | 2 | 0 | 7 | 2 / 0 / 7 | 2 / 0 / 7 | 2 / 0 / 7 | 77.8% | 77.8% | 77.8% |
 | [ChFilters.h](ChFilters.h.tsv) | 136 | 8 | 0 | 128 | 8 / 0 / 128 | 1 / 0 / 135 | 8 / 0 / 128 | 94.1% | 99.3% | 94.1% |
-| [ChForceFunctors.h](ChForceFunctors.h.tsv) | 97 | 63 | 0 | 34 | 39 / 0 / 58 | 39 / 0 / 58 | 63 / 0 / 34 | 59.8% | 59.8% | 35.1% |
+| [ChForceFunctors.h](ChForceFunctors.h.tsv) | 97 | 59 | 0 | 38 | 37 / 0 / 60 | 37 / 0 / 60 | 59 / 0 / 38 | 61.9% | 61.9% | 39.2% |
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 0 | 36 | 4 / 0 / 36 | 4 / 0 / 36 | 4 / 0 / 36 | 90.0% | 90.0% | 90.0% |
 | [ChSocket.h](ChSocket.h.tsv) | 66 | 66 | 0 | 0 | 66 / 0 / 0 | 66 / 0 / 0 | 66 / 0 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1161,7 +1161,7 @@ item or a test that never names the item.
 | [UAZBUS_RotaryArm.h](UAZBUS_RotaryArm.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_SAE.h](UAZBUS_SAE.h.tsv) | 30 | 30 | 0 | 0 | 30 / 0 / 0 | 30 / 0 / 0 | 30 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [UAZBUS_SAELeafspringAxle.h](UAZBUS_SAELeafspringAxle.h.tsv) | 29 | 0 | 0 | 29 | 0 / 0 / 29 | 0 / 0 / 29 | 0 / 0 / 29 | 100.0% | 100.0% | 100.0% |
-| [UAZBUS_SAEToeBarLeafspringAxle.h](UAZBUS_SAEToeBarLeafspringAxle.h.tsv) | 38 | 38 | 0 | 0 | 38 / 0 / 0 | 38 / 0 / 0 | 38 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [UAZBUS_SAEToeBarLeafspringAxle.h](UAZBUS_SAEToeBarLeafspringAxle.h.tsv) | 38 | 0 | 1 | 37 | 0 / 1 / 37 | 0 / 1 / 37 | 0 / 1 / 37 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_SAEVehicle.h](UAZBUS_SAEVehicle.h.tsv) | 17 | 17 | 0 | 0 | 17 / 0 / 0 | 17 / 0 / 0 | 17 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [UAZBUS_TMeasyTire.h](UAZBUS_TMeasyTire.h.tsv) | 18 | 8 | 0 | 10 | 8 / 0 / 10 | 8 / 0 / 10 | 8 / 0 / 10 | 55.6% | 55.6% | 55.6% |
 | [UAZBUS_ToeBarLeafspringAxle.h](UAZBUS_ToeBarLeafspringAxle.h.tsv) | 26 | 0 | 0 | 26 | 0 / 0 / 26 | 0 / 0 / 26 | 0 / 0 / 26 | 100.0% | 100.0% | 100.0% |
@@ -1722,7 +1722,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30014 | 13433 | 2023 | 14558 | 10568 / 2027 / 17419 | 12335 / 2028 / 15651 | 12319 / 2041 / 15654 | 62.2% | 55.9% | 56.0% |
+| **All reviewed declarations** | 30014 | 13391 | 2024 | 14599 | 10528 / 2028 / 17458 | 12295 / 2029 / 15690 | 12277 / 2042 / 15695 | 62.4% | 56.1% | 56.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

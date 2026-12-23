@@ -682,7 +682,7 @@ impl Builder<'_> {
                 }) => (
                     zero,
                     Response::Degressive {
-                        coefficient: *c,
+                        coefficients: *c,
                         compression: *compression,
                         expansion: *expansion,
                     },

@@ -1,6 +1,6 @@
 // The tube axle classes (CityBus_LeafspringAxle, then the leaf spring, toe-bar leaf spring, De Dion, push
 // pipe and solid three-link axles of the Duro, Kraz, MTV and Unimog U401, then UAZBUS_LeafspringAxle, the
-// toe-bar axles of the CityBus and UAZBUS and UAZBUS_SAELeafspringAxle) against the descriptions that
+// toe-bar axles of the CityBus and UAZBUS and the two SAE axles of the UAZBUS) against the descriptions that
 // createVehicleModels returns through Wasm: the same CSVs as models_leafsprings.rs. Generator:
 // src/tests/rust/models-leafsprings.sh.
 // Geometry: addLeafspringAxle, addGuidedAxle or addTruckAxle on a fixed chassis puts the spindles at their
@@ -36,9 +36,9 @@ const classes = ["CityBus_LeafspringAxle", "Kraz_tractor_FrontSuspension", "Kraz
     "Kraz_trailer_Suspension", "FMTV_ToebarLeafspringAxle", "LMTV_LeafspringAxle", "MTV_LeafspringAxle1",
     "MTV_LeafspringAxle2", "Duro_DeDionAxle", "Duro_ToeBarDeDionAxle", "U401_PushPipeAxle", "U401_ToeBarPushPipeAxle",
     "MTV_Solid3LinkAxle1", "MTV_Solid3LinkAxle2", "UAZBUS_LeafspringAxle", "CityBus_ToeBarLeafspringAxle",
-    "UAZBUS_ToeBarLeafspringAxle", "UAZBUS_SAELeafspringAxle"];
+    "UAZBUS_ToeBarLeafspringAxle", "UAZBUS_SAELeafspringAxle", "UAZBUS_SAEToeBarLeafspringAxle"];
 assert.equal(rows.length, classes.length);
-assert.deepEqual([...sae.keys()], [17]);
+assert.deepEqual([...sae.keys()], [17, 18]);
 const tolerance = 1e-12;
 let worst = 0, count = 0;
 const close = (actual, expected, label) => {
@@ -50,14 +50,14 @@ const close = (actual, expected, label) => {
 const distance = (a, b) => Math.hypot(...a.map((x, k) => x - b[k]));
 
 for (const [n, row] of rows.entries()) {
-    const name = classes[n], json = models.json(name), d = JSON.parse(json);
+    const name = classes[n], json = models.compiledJson(name, true), d = JSON.parse(json);
     assert.deepEqual([row.length, row[0]], [34, n]);
     const v = row.slice(1);
     const system = await createShaftCoupledSystem(module, [0, 0, 0]);
     const { world } = system;
     const chassis = world.addBody({ fixed: true });
     const bare = world.massProperties().mass;
-    const template = d.Template.replace(/^ToeBar/, "");
+    const template = d.Template.replace("ToeBar", "");
     const add = { LeafspringAxle: "addLeafspringAxle", PushPipeAxle: "addGuidedAxle", DeDionAxle: "addGuidedAxle",
         SolidThreeLinkAxle: "addTruckAxle", SAELeafspringAxle: "addSaeAxle" }[template];
     // A toe-bar axle needs the steering link of a rotary arm on the chassis side.
@@ -95,7 +95,7 @@ for (const [n, row] of rows.entries()) {
         const springs = [[side.lateral[0], axle.tube, [0, 0, 1]], [side.lateral[1], axle.tube, [0, 0, 1]],
             [side.vertical[0], side.leaves[0], [0, -1, 0]], [side.vertical[1], side.leaves[1], [0, -1, 0]]];
         for (const [variant, spring, angle, rate, cls] of torques) {
-            assert.equal(variant, n);
+            if (variant !== n) continue;
             const [id, other, axis] = springs[spring];
             const sin = Math.sin(angle / 2);
             world.setOrientation(other, [Math.cos(angle / 2), ...axis.map(a => a * sin)]);
@@ -105,7 +105,7 @@ for (const [n, row] of rows.entries()) {
             world.setOrientation(other, [1, 0, 0, 0]);
             world.setAngularVelocity(other, [0, 0, 0]);
         }
-        assert.equal(torques.length, 48);
+        assert.equal(torques.filter(r => r[0] === n).length, 48);
     }
     if (g) mass += [g[6], g[5] + 2 * g[6], g[2] + 2 * g[12]][g[1]];
     close(world.massProperties().mass - bare - linkMass, mass, `${name} mass`);

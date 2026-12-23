@@ -3,8 +3,8 @@
 //! getAxlehousingCOM and the others of the 23 templates read from JSON. Masses are in kg, lengths in m, angles in
 //! rad, inertias in kg·m² (centroidal, body axes) and positions in the suspension frame of the left side.
 use super::{
-    sae::DAMPING_FACTOR, ControlArm, DoubleSpec, GuidanceSpec, LeafElement, LeafSpec,
-    PanhardSupport, PivotSpec, SaeBody, Spindle, TierodSpec, TruckBody, Upright,
+    ControlArm, DoubleSpec, GuidanceSpec, LeafElement, LeafSpec, PanhardSupport, PivotSpec,
+    SaeBody, Spindle, TierodSpec, TruckBody, Upright,
 };
 use crate::{
     math::Vec3,
@@ -247,23 +247,25 @@ impl SuspensionSpec {
                 t.parts.push(sae("Clamp", &s.half_clamp));
                 t.parts.push(sae("Shackle", &s.shackle_body));
                 let rates = s.rates();
-                let torque = |k: f64, torque| Getter::Torque {
-                    stiffness: k,
-                    damping: DAMPING_FACTOR * k,
+                let torque = |stiffness, damping, torque| Getter::Torque {
+                    stiffness,
+                    damping,
                     torque,
                 };
-                t.values.extend([
-                    ("getLatTorqueFunctorA", torque(rates[0].lateral, 0.)),
-                    ("getLatTorqueFunctorB", torque(rates[1].lateral, 0.)),
-                    (
-                        "getVertTorqueFunctorA",
-                        torque(rates[0].vertical, rates[0].preload),
-                    ),
-                    (
-                        "getVertTorqueFunctorB",
-                        torque(rates[1].vertical, rates[1].preload),
-                    ),
-                ]);
+                for (name, r) in [
+                    ("getLatTorqueFunctorA", rates[0]),
+                    ("getLatTorqueFunctorB", rates[1]),
+                ] {
+                    t.values
+                        .push((name, torque(r.lateral, r.lateral_damping, 0.)));
+                }
+                for (name, r) in [
+                    ("getVertTorqueFunctorA", rates[0]),
+                    ("getVertTorqueFunctorB", rates[1]),
+                ] {
+                    t.values
+                        .push((name, torque(r.vertical, r.vertical_damping, r.preload)));
+                }
                 // The reader refuses bushing data: every joint is kinematic.
                 for name in [
                     "getShackleBushingData",

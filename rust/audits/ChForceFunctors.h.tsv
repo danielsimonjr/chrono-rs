@@ -30,10 +30,10 @@ add_pointC(double x, double y)	134	rust/src/tsda.rs Response::Curve	addTsda	rust
 evaluate(double time,	135	rust/src/tsda.rs ForceLaw::force	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — -f(v).
 exportJSON(rapidjson::Document::AllocatorType& allocator)	141	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout	missing	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout
 class ChApi DegressiveDamperForce	149	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Degressivity Compression and Expansion.
-DegressiveDamperForce(double c_compression)	152	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — One coefficient for both strokes.
-DegressiveDamperForce(double c_compression, double c_expansion)	155	missing — one damping coefficient for both strokes	missing	missing — separate expansion coefficient not ported
-DegressiveDamperForce(double c_compression, double degr_compression, double degr_expansion)	158	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Coefficient with two degressivities.
-DegressiveDamperForce(double c_compression, double degr_compression, double c_expansion, double degr_expansion)	161	missing — separate expansion coefficient not ported	missing	missing — separate expansion coefficient not ported
+DegressiveDamperForce(double c_compression)	152	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/degressive_damper.rs + rust/tests/degressive_damper.mjs — the constructor compared at eleven speeds.
+DegressiveDamperForce(double c_compression, double c_expansion)	155	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/degressive_damper.rs + rust/tests/degressive_damper.mjs — the constructor compared at eleven speeds.
+DegressiveDamperForce(double c_compression, double degr_compression, double degr_expansion)	158	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/degressive_damper.rs + rust/tests/degressive_damper.mjs — the constructor compared at eleven speeds.
+DegressiveDamperForce(double c_compression, double degr_compression, double c_expansion, double degr_expansion)	161	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/degressive_damper.rs + rust/tests/degressive_damper.mjs — the constructor compared at eleven speeds.
 evaluate(double time,	163	rust/src/tsda.rs ForceLaw::force	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — c v / (1 + d |v|), rewritten for |v| > 1 to avoid overflow.
 exportJSON(rapidjson::Document::AllocatorType& allocator)	169	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout	missing	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout
 class ChApi LinearSpringDamperForce	181	rust/src/tsda.rs ForceLaw	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Linear spring and damper together.

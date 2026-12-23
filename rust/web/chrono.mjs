@@ -24084,7 +24084,8 @@ export async function createVehicleModels(source) {
         // documentation when compiledQuirks is set: the driven axles [1, 1] of Duro_Vehicle, U401_Vehicle and
         // UAZBUS_Vehicle, the 2.3 m wheelbase of Duro_Vehicle and U401_Vehicle and the 4.225 m wheelbase of
         // mrole_VehicleReduced, the front brake classes on the rear axle of UAZBUS_Vehicle, the converter
-        // capacity map of FMTV_AutomaticTransmissionShafts.
+        // capacity map of FMTV_AutomaticTransmissionShafts, the rear lateral damping factor of
+        // UAZBUS_SAEToeBarLeafspringAxle.
         compiledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
