@@ -21,7 +21,7 @@ pub struct BushingJacobians {
 pub(crate) struct ImplicitTerms {
     /// `dt R + dt² K`.
     pub matrix: [[f64; 12]; 12],
-    /// `dt R v0` for a damper that acts once, otherwise zero.
+    /// `dt R v0` over the bodies that are not fixed, for a damper that acts once, otherwise zero.
     pub momentum: [f64; 12],
 }
 
@@ -276,7 +276,8 @@ impl Bushing {
             for j in 0..12 {
                 let damper = dt * jacobians.damping[i][j];
                 matrix[i][j] = dt * dt * jacobians.stiffness[i][j] + damper;
-                if self.consistent_damping {
+                // The velocity of a fixed body is data in the force, not an unknown of the solve.
+                if self.consistent_damping && !pair[j / 6].fixed {
                     momentum[i] += damper * start[j];
                 }
             }
