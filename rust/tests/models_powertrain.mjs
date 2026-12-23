@@ -35,6 +35,7 @@ const variants = [
     ["mrole_EngineSimpleMap", "mrole_AutomaticTransmissionSimpleMap"],
     ["mrole_EngineSimple", "mrole_AutomaticTransmissionSimpleMap"],
     ["UAZBUS_EngineSimpleMap", "UAZBUS_AutomaticTransmissionSimpleMap"],
+    ["HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleCVT"],
 ];
 const modes = ["forward", "neutral", "reverse"];
 for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
@@ -61,9 +62,10 @@ for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
         });
     }
     // The one-gear boxes of ARTcar, Gator_AutomaticTransmissionSimple, MAN_5t_AutomaticTransmissionSimple
-    // and MAN_7t_AutomaticTransmissionSimple (variants 0, 4, 14 and 16) have no shift points to probe.
+    // and MAN_7t_AutomaticTransmissionSimple (variants 0, 4, 14 and 16) and the HMMWV CVT (variant 20)
+    // have no shift points to probe.
     const expected = variants.map((_, i) => i)
-        .filter(i => file === "models-powertrain.csv" || ![0, 4, 14, 16].includes(i));
+        .filter(i => file === "models-powertrain.csv" || ![0, 4, 14, 16, 20].includes(i));
     assert.deepEqual(seen, expected);
     console.log(`${file}: ${rows.length} rows, largest relative error ${worst.toExponential(2)}`);
 }

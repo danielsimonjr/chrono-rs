@@ -1,5 +1,6 @@
 //! Replay of the EngineSimpleMap, EngineSimple and
-//! AutomaticTransmissionSimpleMap classes of the ARTcar, BMW E90, CityBus,
+//! AutomaticTransmissionSimpleMap classes, and HMMWV_AutomaticTransmissionSimpleCVT,
+//! of the ARTcar, BMW E90, CityBus,
 //! FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan, MAN, mrole and
 //! UAZBUS models in a
 //! ChPowertrainAssembly. Generator: src/tests/rust/models-powertrain.sh.
@@ -25,7 +26,7 @@ const COLUMNS: usize = 10;
 const SHIFTS: usize = 172;
 const TOLERANCE: f64 = 1e-11;
 /// Engine and transmission classes of each variant, in the order of the generator.
-const VARIANTS: [(&str, &str); 20] = [
+const VARIANTS: [(&str, &str); 21] = [
     (
         "ARTcar_EngineSimpleMap",
         "ARTcar_AutomaticTransmissionSimpleMap",
@@ -92,6 +93,7 @@ const VARIANTS: [(&str, &str); 20] = [
         "UAZBUS_EngineSimpleMap",
         "UAZBUS_AutomaticTransmissionSimpleMap",
     ),
+    ("HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleCVT"),
 ];
 
 fn powertrain((engine, gearbox): (&str, &str)) -> ConfiguredPowertrain {
@@ -164,9 +166,10 @@ fn model_powertrains_match_cpp() {
 fn model_shift_points_match_cpp() {
     // Every upshift and downshift of each gearbox; the one-gear boxes of
     // ARTcar, Gator_AutomaticTransmissionSimple, MAN_5t_AutomaticTransmissionSimple
-    // and MAN_7t_AutomaticTransmissionSimple (variants 0, 4, 14 and 16) have none.
+    // and MAN_7t_AutomaticTransmissionSimple (variants 0, 4, 14 and 16) and the
+    // HMMWV CVT (variant 20) have none.
     let shifting: Vec<usize> = (0..VARIANTS.len())
-        .filter(|v| ![0, 4, 14, 16].contains(v))
+        .filter(|v| ![0, 4, 14, 16, 20].contains(v))
         .collect();
     assert_eq!(
         replay(include_str!("models-powertrain-shift.csv"), &shifting),

@@ -220,3 +220,11 @@ uaz	UAZBUS_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimple
 uaz	UAZBUS_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.19142419601837671
 uaz	UAZBUS_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.12499125061245715,0.24248302618816686,0.37864445285876563,0.63291139240506322,1
 uaz	UAZBUS_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,3000.0000000000005,1000,3700,1000,3700,1000,3700,1000,3700
+hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Name	s	HMMWV_AutomaticTransmissionSimpleCVT
+hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Type	s	Transmission
+hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Template	s	AutomaticTransmissionSimpleCVT
+hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Driveshaft Speed Begin	n	23.809523809523807
+hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Minimum Gear Ratio	n	0.17080000000000001
+hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Driveshaft Speed End	n	238.09523809523807
+hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Maximum Gear Ratio	n	1.5361
+hmmwv	HMMWV_AutomaticTransmissionSimpleCVT	Gear Box|Efficiency	n	0.80000000000000004
