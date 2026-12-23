@@ -91,6 +91,20 @@ const BOUNDS: [Bounds; 5] = [
         torque: 2.9,
     },
 ];
+/// Case 1 up to step 120 (0.12 s), before the brake input turns on: the same
+/// motion values within 1.25 times the largest departure measured there
+/// (native or Wasm). The bounds of case 1 above hold after the brake acts at a
+/// wheel speed through zero, where the sign of the explicit brake torque
+/// (`ChLinkLockBrake::UpdateForces`) follows the solver noise of each run.
+const BRAKE_FREE_STEPS: i32 = 120;
+const BEFORE_BRAKING: Bounds = Bounds {
+    position: 0.00018,
+    rotation: 0.00013,
+    speed: 0.0034,
+    omega: 0.21,
+    engine: 0.051,
+    torque: 9.2,
+};
 /// Spindle poses and velocities and the other values (chassis positions) sent by rank 0; it sends no forces.
 const TRAFFIC: [[f64; 4]; 5] = [
     [0.00087, 0.37, 0., 2e-05],
@@ -393,6 +407,17 @@ fn run_case(
             torque,
         ]) {
             *w = w.max(e);
+        }
+        if case == 1 && k == BRAKE_FREE_STEPS {
+            println!("case 1 before braking: {worst:?}");
+            let b = &BEFORE_BRAKING;
+            let bounds = [b.position, b.rotation, b.speed, b.omega, b.engine, b.torque];
+            for (e, bound) in worst.iter().zip(bounds) {
+                assert!(
+                    *e <= bound,
+                    "case 1 before braking: error {e:e} above {bound:e}"
+                );
+            }
         }
         // OutputData every 150 steps: the records of the frame files.
         if k % 150 == 0 {

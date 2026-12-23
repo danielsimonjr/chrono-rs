@@ -20,6 +20,9 @@ const BOUNDS = [
     { position: 0.00012, rotation: 0.00025, speed: 0.047, omega: 0.12, engine: 0.0077, torque: 3.7 },
     { position: 3.9e-05, rotation: 6.7e-05, speed: 0.0035, omega: 0.096, engine: 0.0074, torque: 2.9 },
 ];
+// Case 1 up to step 120, before the brake input turns on.
+const BRAKE_FREE_STEPS = 120;
+const BEFORE_BRAKING = { position: 0.00018, rotation: 0.00013, speed: 0.0034, omega: 0.21, engine: 0.051, torque: 9.2 };
 const TRAFFIC = [
     { pose: 0.00087, velocity: 0.37, force: 0, other: 2e-05 },
     { pose: 0.034, velocity: 6.2, force: 0, other: 0.00016 },
@@ -112,6 +115,10 @@ for (const [index, c] of cases.entries()) {
         };
         assert.equal(s.gear, row[22], `case ${index} step ${row[0]}: gear`);
         for (const [name, e] of Object.entries(errors)) worst[name] = Math.max(worst[name], e);
+        if (index === 1 && row[0] === BRAKE_FREE_STEPS) {
+            console.log(`case 1 before braking: ${JSON.stringify(worst)}`);
+            for (const [name, x] of Object.entries(worst)) assert.ok(x <= BEFORE_BRAKING[name], `case 1 before braking: ${name} error ${x} above ${BEFORE_BRAKING[name]}`);
+        }
         if (row[0] % 150 === 0) {
             const f = row[0] / 150 - 1, b = c.outputs[f];
             const o = run.output([1e-3, 0, 0, 0]);
