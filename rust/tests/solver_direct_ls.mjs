@@ -230,4 +230,27 @@ for (const line of lines(5)) {
     } else assert.equal(solver.errorMessage(), "LU factorization reported a problem, zero diagonal for instance");
     assert.equal(stable(log), text[`complex ${kind} ${c}`]);
 }
+// The singular QR at its largest accepted size, 1024 unknowns, and one above, as in solver_direct_ls.rs.
+for (const n of [1024, 1025]) {
+    const solver = (await problem(0)).createDirectSolver({ type: "SPARSE_QR" });
+    const entries = [[0, 0, 1], [0, 1, 1], [1, 0, 1], [1, 1, 1], ...range(n - 2).map(i => [i + 2, i + 2, 1])];
+    solver.setMatrix(n, entries);
+    const rhs = range(n).map(i => (i < 2 ? 2 : i));
+    solver.setRhs(rhs);
+    if (n === 1024) {
+        const start = performance.now();
+        assert.ok(solver.setupCurrent().ok);
+        solver.solveCurrent();
+        const x = solver.solution();
+        assert.ok(solver.rankDeficient() && Math.abs(x[0] - 1) < 1e-12 && Math.abs(x[1] - 1) < 1e-12);
+        assert.ok(rhs.slice(2).every((b, i) => Math.abs(x[i + 2] - b) < 1e-12));
+        console.log(`singular QR of 1024 unknowns: ${((performance.now() - start) / 1000).toFixed(1)} s`);
+    } else {
+        assert.equal(solver.setupCurrent().ok, false);
+        const before = Array.from(solver.solution());
+        assert.throws(() => solver.solveCurrent());
+        assert.deepEqual(Array.from(solver.solution()), before);
+        assert.equal(solver.solveCalls(), 0);
+    }
+}
 console.log(`solver_direct_ls.mjs: ${samples} values, largest relative error ${worst}`);

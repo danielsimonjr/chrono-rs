@@ -4,7 +4,7 @@ use chrono_rs::descriptor::{ConstraintFlags, DescriptorRow, KrmBlock, SystemDesc
 use chrono_rs::linear::LinearError;
 use chrono_rs::solver::{
     check_solution, write_matrices, ComplexDirectLs, ComputationInfo, DirectKind, DirectLs,
-    DirectTimer, MatrixSymmetry, SolverType,
+    DirectTimer, MatrixSymmetry, SolverType, MAX_SINGULAR_QR,
 };
 use chrono_rs::sparsity::SparseMatrix;
 use chrono_rs::variables::Variables;
@@ -577,4 +577,46 @@ fn complex_solvers_match_compiled_chrono() {
     solver.solve(&[4.], &[0.]).unwrap();
     assert_eq!(solver.solution(), [&[0.][..], &[-2.][..]]);
     println!("{} values, largest relative error {:e}", worst.0, worst.1);
+}
+
+#[test]
+fn singular_qr_at_the_largest_accepted_size_and_one_above() {
+    // Rows 0 and 1 are equal, the rest is the identity: rank n - 1. The dense QR solves the consistent right side with
+    // x0 = x1 = 1 (least norm); one unknown more is refused with the solution and the counters unchanged.
+    for n in [MAX_SINGULAR_QR, MAX_SINGULAR_QR + 1] {
+        let mut matrix = SparseMatrix::new(n, n, false).unwrap();
+        for (i, j) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            matrix.set_element(i, j, 1., 0., true).unwrap();
+        }
+        for i in 2..n {
+            matrix.set_element(i, i, 1., 0., true).unwrap();
+        }
+        let mut solver = DirectLs::new(DirectKind::SparseQr);
+        solver.set_matrix(matrix).unwrap();
+        let rhs: Vec<f64> = (0..n).map(|i| if i < 2 { 2. } else { i as f64 }).collect();
+        solver.set_rhs(&rhs).unwrap();
+        let result = solver.setup_current(true);
+        if n == MAX_SINGULAR_QR {
+            result.unwrap();
+            assert!(solver.is_rank_deficient());
+            solver.solve_current().unwrap();
+            let x = solver.solution();
+            assert!(
+                (x[0] - 1.).abs() < 1e-12 && (x[1] - 1.).abs() < 1e-12,
+                "{} {}",
+                x[0],
+                x[1]
+            );
+            assert!(x[2..]
+                .iter()
+                .zip(&rhs[2..])
+                .all(|(a, b)| (a - b).abs() < 1e-12));
+        } else {
+            assert_eq!(result, Err(LinearError::StorageLimit));
+            let before = solver.solution().to_vec();
+            assert!(solver.solve_current().is_err());
+            assert_eq!(solver.solution(), &before[..]);
+            assert_eq!(solver.solve_calls(), 0);
+        }
+    }
 }
