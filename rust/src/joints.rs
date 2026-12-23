@@ -161,10 +161,23 @@ pub enum Rotation {
         axis_a: Vec3,
         axis_b: Vec3,
     },
-    /// Initial orientation of B relative to A. ChLinkLockLock and ChLinkMateFix:
-    /// the point rows and the vector part of the relative quaternion are
-    /// expressed in the axes of body B, which turn with it.
+    /// Initial orientation of B relative to A. The point rows and the vector
+    /// part of the relative quaternion are expressed in the axes of body B,
+    /// which turn with it ([Self::LockFixed] with B's axes as marker 2).
     Locked(Quat),
+    /// ChLinkLockLock and ChLinkMateFix: marker orientations in each body's
+    /// local axes. The point rows are expressed in marker B axes and the
+    /// angular rows are the vector part of the quaternion of marker A in
+    /// marker B; on a turning B the point rows gain -omega_B x C.
+    LockFixed {
+        marker_a: Quat,
+        marker_b: Quat,
+    },
+    /// ChLinkLockSpherical and ChLinkMateSpherical: the point rows in the axes
+    /// of a marker on B, given in B's local axes. Rotation is free.
+    LockSpherical {
+        marker_b: Quat,
+    },
 }
 
 fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
@@ -350,13 +363,27 @@ impl Joint {
     }
 
     /// ChLinkLockLock (ChLinkMateFix) at a world point: [Self::weld] with the
-    /// constraint anchored at `point` instead of the bodies' midpoint. The
-    /// residual is measured in the axes of B, so on a turning B its rate gains
-    /// -omega_B x C, as in the C++ rows.
+    /// constraint anchored at `point` instead of the bodies' midpoint. Both
+    /// markers start with world axes, as `Initialize(body1, body2,
+    /// ChFrame(point))` sets them; the residual is measured in marker B axes,
+    /// so on a turning B its rate gains -omega_B x C, as in the C++ rows.
     pub fn weld_at(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
         let (first, second) = pair(a, b, bodies)?;
-        let relative = first.frame().rotation.conjugate() * second.frame().rotation;
-        Self::anchored(a, b, point, bodies, Rotation::Locked(relative))
+        let rotation = Rotation::LockFixed {
+            marker_a: first.frame().rotation.normalized().conjugate(),
+            marker_b: second.frame().rotation.normalized().conjugate(),
+        };
+        Self::anchored(a, b, point, bodies, rotation)
+    }
+
+    /// ChLinkLockSpherical (ChLinkMateSpherical) at a world point with a
+    /// marker of world axes: unlike [Self::spherical], whose rows use world
+    /// axes, the separation is measured in marker B axes, so on a turning B
+    /// its rate gains -omega_B x C.
+    pub fn lock_spherical(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
+        let (_, second) = pair(a, b, bodies)?;
+        let marker_b = second.frame().rotation.normalized().conjugate();
+        Self::anchored(a, b, point, bodies, Rotation::LockSpherical { marker_b })
     }
 }
 
@@ -460,7 +487,17 @@ fn angular_rows(
         constraints.push(Constraint::bilateral(jac, error.dot(n) / dt));
     };
     match rotation {
-        Rotation::Free => (),
+        Rotation::Free | Rotation::LockSpherical { .. } => (),
+        Rotation::LockFixed { marker_a, marker_b } => {
+            lock_rows(
+                [marker_a, marker_b],
+                &[Vec3::X, Vec3::Y, Vec3::Z],
+                indices,
+                orientations,
+                dt,
+                constraints,
+            );
+        }
         Rotation::Universal { axis_a, axis_b } => {
             universal::append([axis_a, axis_b], indices, orientations, dt, constraints)?;
         }
@@ -773,11 +810,20 @@ pub(crate) fn project_stiff(
                 // the rotating marker B axes; differentiating it adds
                 // -omega_B x error to the relative point velocity.
                 let marker_b = match rotation {
-                    Rotation::LockRevolute { marker_a, marker_b } => {
+                    Rotation::LockRevolute { marker_a, marker_b }
+                    | Rotation::LockFixed { marker_a, marker_b } => {
                         if ![marker_a, marker_b]
                             .iter()
                             .all(|q| (q.norm() - 1.).abs() <= 1e-10)
                         {
+                            return Err(fail);
+                        }
+                        Some(marker_b)
+                    }
+                    // ChLinkLockSpherical and ChLinkMateSpherical: frame 2 has
+                    // the axes of body B.
+                    Rotation::LockSpherical { marker_b } => {
+                        if (marker_b.norm() - 1.).abs() > 1e-10 {
                             return Err(fail);
                         }
                         Some(marker_b)

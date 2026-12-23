@@ -3170,6 +3170,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.anchored_joint(0, id(a), id(b), ...vector(point), 0, 0, 0));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockSpherical (ChLinkMateSpherical): the gap is measured in the axes of a marker on body b.
+        addLockSpherical(a, b, point) {
+            check(wasm.anchored_joint(9, id(a), id(b), ...vector(point), 0, 0, 0));
+            return wasm.joint_count() - 1;
+        },
         addRevolute(a, b, point, axis) {
             check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
             return wasm.joint_count() - 1;

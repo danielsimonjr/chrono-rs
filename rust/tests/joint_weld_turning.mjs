@@ -1,5 +1,7 @@
-// A weld on a turning body through Wasm: the table of joint_weld_turning.rs (ChLinkMateFix and ChLinkLockLock with
-// body 1 displaced after the weld is set up). Tolerance 1e-11 relative to the larger of one and the expected value.
+// A weld or ball joint on a turning body through Wasm: the table of joint_weld_turning.rs (ChLinkMateFix,
+// ChLinkLockLock, ChLinkLockSpherical and ChLinkMateSpherical with body 1 displaced after the joint is set up).
+// Tolerance 1e-11 relative to the larger of one and the expected value. A rejected call adds no joint: the next
+// accepted one takes the next index.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -8,7 +10,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("joint-weld-turning.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(",").map(Number));
-assert.equal(rows.length, 600);
+assert.equal(rows.length, 900);
 const TOLERANCE = 1e-11;
 const turn = (axis, a) => [Math.cos(a / 2), ...axis.map(x => x * Math.sin(a / 2))];
 const mul = ([w1, x1, y1, z1], [w2, x2, y2, z2]) => [
@@ -18,8 +20,8 @@ const cross = ([a, b, c], [x, y, z]) => [b * z - c * y, c * x - a * z, a * y - b
 const sub = (u, v) => u.map((x, i) => x - v[i]);
 const sign = (q, ref) => q.reduce((d, v, i) => d + v * ref[i], 0) < 0 ? q.map(v => -v) : q;
 let worst = 0;
-for (let scene = 0; scene < 4; scene++) {
-    const hinged = scene < 2;
+for (let scene = 0; scene < 6; scene++) {
+    const hinged = scene < 2 || scene === 4;
     const world = await createSystem(module, hinged ? [0, -9.81, 0] : [0, 0, 0]);
     world.setNsc();
     world.setJointSolver("chrono-psor");
@@ -35,11 +37,12 @@ for (let scene = 0; scene < 4; scene++) {
     world.setOrientation(b1, q1);
     world.setOrientation(b2, q2);
     if (hinged) world.addLockRevolute(b2, truss, [0, 0, 0], [1, 0, 0, 0]);
-    assert.throws(() => world.addWeld(b1, b1, point), RangeError);
-    assert.throws(() => world.addWeld(b1, 9, point), RangeError);
-    assert.throws(() => world.addWeld(b1, b2, [NaN, 0, 0]), RangeError);
+    const add = scene < 4 ? world.addWeld : world.addLockSpherical;
+    assert.throws(() => add(b1, b1, point), RangeError);
+    assert.throws(() => add(b1, 9, point), RangeError);
+    assert.throws(() => add(b1, b2, [NaN, 0, 0]), RangeError);
     const joints = hinged ? 1 : 0;
-    assert.equal(world.addWeld(b1, b2, point), joints);
+    assert.equal(add(b1, b2, point), joints);
     const centre = hinged ? [0, 0, 0] : p2;
     world.setPosition(b1, [p1[0] + 4e-4, p1[1] - 3e-4, p1[2] + 2e-4]);
     world.setOrientation(b1, mul(q1, turn([0.6, 0, 0.8], 9e-4)));

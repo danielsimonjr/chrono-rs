@@ -571,7 +571,8 @@ impl Builder<'_> {
             let bodies = self.system.bodies();
             let joint = match j.kind {
                 JointType::Lock => Joint::weld_at(a, b, p, bodies),
-                JointType::Spherical => Joint::spherical(a, b, p, bodies),
+                // ChLinkLockSpherical: point rows in the axes of marker 2.
+                JointType::Spherical => Joint::lock_spherical(a, b, p, bodies),
                 JointType::Revolute => Joint::lock_revolute(a, b, f, bodies),
                 JointType::Prismatic => Joint::prismatic(a, b, p, z, bodies),
                 JointType::Cylindrical => Joint::cylindrical(a, b, p, z, bodies),

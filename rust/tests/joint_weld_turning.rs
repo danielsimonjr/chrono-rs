@@ -2,7 +2,8 @@
 //! ChLinkLockLock (scenes 1 and 3): body 1 is moved by under 0.6 mm and turned by under 1 mrad after the weld is set
 //! up, so the residual, expressed in the axes of body 2, gains -omega_2 x C while it decays. Scenes 0 and 1 spin body 2
 //! at 3 rad/s on a ChLinkLockRevolute under gravity; scenes 2 and 3 let both bodies tumble free. 150 steps of 1 ms
-//! with the linearized implicit Euler and a PSOR solver of 2000 sweeps with tolerance zero, as in the C++.
+//! with the linearized implicit Euler and a PSOR solver of 2000 sweeps with tolerance zero, as in the C++. Scenes 4 and
+//! 5 repeat scenes 0 and 2 with `Joint::lock_spherical` against ChLinkLockSpherical and ChLinkMateSpherical.
 //! The tolerance, declared before the comparison, is 1e-11 relative to the larger of one and the expected value.
 use chrono_rs::{
     joints::{Joint, Solver},
@@ -14,9 +15,9 @@ use chrono_rs::{
 const CSV: &str = include_str!("joint-weld-turning.csv");
 const TOLERANCE: f64 = 1e-11;
 
-/// Truss 0, body 1 and body 2; the hinge (scenes 0 and 1) and the weld last.
+/// Truss 0, body 1 and body 2; the hinge (scenes 0, 1 and 4) and the weld or ball joint last.
 fn world(scene: usize) -> System {
-    let hinged = scene < 2;
+    let hinged = scene < 2 || scene == 4;
     let gravity = if hinged {
         Vec3::new(0., -9.81, 0.)
     } else {
@@ -64,8 +65,12 @@ fn world(scene: usize) -> System {
         let hinge = Joint::lock_revolute(2, 0, Frame::new(Vec3::ZERO, Quat::IDENTITY), w.bodies());
         w.joints.push(hinge.unwrap());
     }
-    let weld = Joint::weld_at(1, 2, point, w.bodies()).unwrap();
-    w.joints.push(weld);
+    let joint = if scene < 4 {
+        Joint::weld_at(1, 2, point, w.bodies())
+    } else {
+        Joint::lock_spherical(1, 2, point, w.bodies())
+    };
+    w.joints.push(joint.unwrap());
     let centre = if hinged { Vec3::ZERO } else { p2 };
     let b1 = w.body_mut(1).unwrap();
     b1.position = p1 + Vec3::new(4e-4, -3e-4, 2e-4);
@@ -93,9 +98,9 @@ fn rows() -> Vec<Vec<f64>> {
 #[test]
 fn replays_the_cpp_welds() {
     let rows = rows();
-    assert_eq!(rows.len(), 600);
+    assert_eq!(rows.len(), 900);
     let mut worst = 0f64;
-    for scene in 0..4 {
+    for scene in 0..6 {
         let mut w = world(scene);
         for v in rows.iter().filter(|v| v[0] as usize == scene) {
             let step = v[1] as usize;
@@ -132,10 +137,35 @@ fn replays_the_cpp_welds() {
 fn weld_at_rejects_bad_pairs() {
     let w = world(2);
     let point = Vec3::new(0.1, 0., 0.2);
-    assert!(Joint::weld_at(1, 1, point, w.bodies()).is_none());
-    assert!(Joint::weld_at(1, 9, point, w.bodies()).is_none());
+    for make in [Joint::weld_at, Joint::lock_spherical] {
+        assert!(make(1, 1, point, w.bodies()).is_none());
+        assert!(make(1, 9, point, w.bodies()).is_none());
+        assert!(make(1, 2, Vec3::new(f64::NAN, 0., 0.), w.bodies()).is_none());
+    }
     let mut fixed = world(2);
     fixed.body_mut(1).unwrap().fixed = true;
     fixed.body_mut(2).unwrap().fixed = true;
     assert!(Joint::weld_at(1, 2, point, fixed.bodies()).is_none());
+    assert!(Joint::lock_spherical(1, 2, point, fixed.bodies()).is_none());
+}
+
+/// The marker orientations of both joint kinds survive a checkpoint: the restored
+/// world takes the same next step to the last bit.
+#[test]
+fn checkpoints_keep_the_markers() {
+    for scene in [2, 5] {
+        let mut w = world(scene);
+        w.step(1e-3).unwrap();
+        let mut restored = System::from_checkpoint(&w.checkpoint().unwrap()).unwrap();
+        assert_eq!(restored.joints, w.joints);
+        w.step(1e-3).unwrap();
+        restored.step(1e-3).unwrap();
+        for (a, b) in w.bodies().iter().zip(restored.bodies()) {
+            assert_eq!((a.position, a.orientation), (b.position, b.orientation));
+            assert_eq!(
+                (a.velocity, a.angular_velocity),
+                (b.velocity, b.angular_velocity)
+            );
+        }
+    }
 }

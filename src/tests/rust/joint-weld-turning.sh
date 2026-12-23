@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Usage: bash joint-weld-turning.sh BUILD OUT
-# A weld between body 1 and body 2, where body 2 (which carries frame 2) turns, so the residual expressed in frame 2
+# A weld or a ball joint between body 1 and body 2, where body 2 (which carries frame 2) turns, so the residual expressed in frame 2
 # gains the term -omega_2 x C. The weld is ChLinkMateFix (scenes 0 and 2) or ChLinkLockLock (scenes 1 and 3), set up
 # at one world point; then body 1 is moved by under 0.6 mm and turned by under 1 mrad so that the residual is not zero
 # and stays below the recovery clamp of 0.6 m/s at a step of 1 ms. Linearized implicit Euler, PSOR solver with 2000
 # sweeps and tolerance zero. Scenes 0 and 1: body 2 on a ChLinkLockRevolute about world Z to a fixed truss, spinning
 # at 3 rad/s under gravity -Y. Scenes 2 and 3: both bodies tumble free in zero gravity, rotated at the start, with a
-# rigid initial velocity field. Body 1 is the second body of the scene (index 1), body 2 the third (index 2).
+# rigid initial velocity field. Scenes 4 and 5 repeat scenes 0 and 2 with a ball joint in place of the weld:
+# ChLinkLockSpherical on the spinning body and ChLinkMateSpherical on the tumbling one, whose point rows are the same.
+# Body 1 is the second body of the scene (index 1), body 2 the third (index 2).
 # Headerless cpp.csv, one row per step: scene, step, time, then for body 1 and body 2: position[3], rotation[wxyz],
 # velocity[3], world angular velocity[3].
 set -euo pipefail
@@ -31,7 +33,7 @@ using namespace chrono;
 void run(int scene) {
     constexpr double dt = 1e-3;
     const bool mate = scene % 2 == 0;
-    const bool hinged = scene < 2;
+    const bool hinged = scene < 2 || scene == 4;
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(hinged ? ChVector3d(0, -9.81, 0) : VNULL);
     sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
@@ -64,7 +66,15 @@ void run(int scene) {
         hinge->Initialize(b2, truss, ChFramed(VNULL));
         sys.AddLink(hinge);
     }
-    if (mate) {
+    if (scene == 4) {
+        auto ball = chrono_types::make_shared<ChLinkLockSpherical>();
+        ball->Initialize(b1, b2, ChFramed(point));
+        sys.AddLink(ball);
+    } else if (scene == 5) {
+        auto ball = chrono_types::make_shared<ChLinkMateSpherical>();
+        ball->Initialize(b1, b2, ChFramed(point));
+        sys.AddLink(ball);
+    } else if (mate) {
         auto weld = chrono_types::make_shared<ChLinkMateFix>();
         weld->Initialize(b1, b2, ChFramed(point));
         sys.AddLink(weld);
@@ -98,7 +108,7 @@ void run(int scene) {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 6; i++)
         run(i);
 }
 CPP

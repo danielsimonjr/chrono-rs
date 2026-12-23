@@ -64,7 +64,7 @@ ConstraintsBiLoad_Ct()	295	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_Qc()	296	missing	missing	missing — ChLinkLock
 LoadConstraintJacobians()	297	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal body Jacobians for the three supported masks.
 ConstraintsFetch_react()	298	missing	missing	missing — ChLinkLock
-ChLinkLockLock()	314	rust/src/joints.rs Joint::weld_at (Rotation::Locked)	addWeld(a, b, point)	rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs — weld at one world point on a turning frame-2 body, displaced after setup: rows in the axes of body B (arm r_B + C) and the vector part of the relative quaternion, against the compiled class
+ChLinkLockLock()	314	rust/src/joints.rs Joint::weld_at (Rotation::LockFixed)	addWeld(a, b, point)	rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs — weld at one world point on a turning frame-2 body, displaced after setup: rows in the axes of body B (arm r_B + C) and the vector part of the relative quaternion, against the compiled class
 ChLinkLockLock(copy)	315	missing	missing	missing — ChLinkLockLock
 Clone()	318	missing	missing	missing — ChLinkLockLock
 SetMotionX()	322	missing	missing	missing — ChLinkLockLock
@@ -93,7 +93,7 @@ UpdateState()	380	missing	missing	missing — ChLinkLockLock
 ChLinkLockRevolute()	393	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Factory import for standard enabled revolute only.
 Clone()	396	missing	missing	missing — ChLinkLockRevolute
 Lock()	401	missing	missing	missing — ChLinkLockRevolute
-ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only.
+ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read + rust/src/joints.rs Joint::lock_spherical (Rotation::LockSpherical)	loadSystemArchive · addLockSpherical	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only. rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs (scene 4) — point rows in the axes of the turning body 2 against the compiled class.
 Clone()	411	missing	missing	missing — ChLinkLockSpherical
 Lock()	416	missing	missing	missing — ChLinkLockSpherical
 ChLinkLockCylindrical()	423	missing	missing	missing — ChLinkLockCylindrical

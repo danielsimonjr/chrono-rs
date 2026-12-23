@@ -15,16 +15,8 @@ const TOLERANCE: f64 = 2e-11;
 /// error measured. The cylindrical joint has one sample of 4.4e-11 in the driven
 /// velocity at step 340 and about 1e-12 elsewhere: the 100 iterations stop short of
 /// convergence (the C++ trajectory itself moves by 6.9e-11 with 3000 iterations) and
-/// the rounding of the two solvers differs. The
-/// synthetic model drifts in the angular velocity of the arm, from 1.1e-11 at step 20
-/// to 2.9e-9 at step 400, while its positions match at 1.5e-11. The cause is in the
-/// joint rows of rust/src/joints.rs, not in this builder: `ChLinkLock` writes the point
-/// rows of the spherical and lock joints in the axes of marker 2, which turn with body
-/// 2, so their Jacobian holds a term -omega_2 x C in the position violation C.
-/// `Joint::Anchored` adds that term only for `lock_revolute`. C grows as (omega dt)²
-/// while the TSDA spins the arm up, so the gap grows as omega³. With the term added to
-/// the spherical and lock rows the largest error of the model falls to 3.2e-12.
-const VELOCITY_GAPS: [(&str, f64); 2] = [("cylindrical_joint", 5e-11), ("synthetic", 3e-9)];
+/// the rounding of the two solvers differs.
+const VELOCITY_GAPS: [(&str, f64); 1] = [("cylindrical_joint", 5e-11)];
 
 const WRAPPERS: [&str; 8] = [
     "slider_crank_reduced",
