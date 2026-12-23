@@ -11,7 +11,9 @@
 #   (step 0 is the state after Initialize).
 # Cases: id scheme (0 CONCURRENT, 1 SEQUENTIAL) step_cfd step_mbd coupling_step steps short_step (a coupling step of
 # that length taken in place of step 5, none for 0): 2e-10 s is shorter than 1e-6 of both step sizes, so neither
-# phase advances; 3.5e-10 s with the steps of case 4 advances the fluid and leaves the multibody system.
+# phase advances; 3.5e-10 s with the steps of case 4 advances the fluid and leaves the multibody system. Case 5 has
+# a fluid step of 5e-7 s, below the smallest step of AdvanceCFD (1e-6 s): the fluid takes 100 steps of 1e-6 s per
+# coupling step of 1e-4 s, not 200.
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -28,6 +30,7 @@ cat > "$tmp/cases.txt" <<'TXT'
 2 0 4e-4 3e-4 1e-3 20 0
 3 1 4e-4 3e-4 1e-3 20 2e-10
 4 1 3e-4 4e-4 1e-3 20 3.5e-10
+5 0 5e-7 1e-4 1e-4 20 0
 TXT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cstdio>

@@ -12,7 +12,8 @@
 //! (multibody) at the end of a coupling step of 1e-3 s, and case 3 takes one coupling step of
 //! 2e-10 s, below 1e-6 of both step sizes, in which neither phase advances; case 4 takes one of
 //! 3.5e-10 s with a fluid step of 3e-4 s and a multibody step of 4e-4 s, in which only the fluid
-//! advances.
+//! advances. Case 5 has a fluid step of 5e-7 s, below the smallest step of `AdvanceCFD` (1e-6 s),
+//! so the fluid takes 100 steps per coupling step of 1e-4 s.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for the body states, accelerations, accumulated loads and the fluid clock; the
@@ -111,12 +112,13 @@ impl Check {
 
 /// The cases of fsi-coupling.sh: scheme, fluid step, multibody step, coupling step, steps and
 /// the short step in place of step 5.
-const CASES: [(CouplingScheme, f64, f64, f64, usize, f64); 5] = [
+const CASES: [(CouplingScheme, f64, f64, f64, usize, f64); 6] = [
     (CouplingScheme::Concurrent, 1e-3, 1e-3, 1e-3, 20, 0.),
     (CouplingScheme::Sequential, 1e-3, 1e-3, 1e-3, 20, 0.),
     (CouplingScheme::Concurrent, 4e-4, 3e-4, 1e-3, 20, 0.),
     (CouplingScheme::Sequential, 4e-4, 3e-4, 1e-3, 20, 2e-10),
     (CouplingScheme::Sequential, 3e-4, 4e-4, 1e-3, 20, 3.5e-10),
+    (CouplingScheme::Concurrent, 5e-7, 1e-4, 1e-4, 20, 0.),
 ];
 
 fn replay(case: usize) -> f64 {
@@ -206,4 +208,9 @@ fn sequential_substeps_and_a_short_step_match_the_reference() {
 #[test]
 fn a_step_that_only_the_fluid_takes_matches_the_reference() {
     replay(4);
+}
+
+#[test]
+fn a_fluid_step_below_the_smallest_step_is_raised() {
+    replay(5);
 }
