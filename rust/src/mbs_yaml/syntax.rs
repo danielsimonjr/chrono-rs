@@ -339,6 +339,17 @@ fn stream_float(text: &str) -> Option<&str> {
     (crate::driver::istream_number_len(text)? == text.len()).then_some(text)
 }
 
+/// The scalars that `convert<double>` and `convert<float>` of yaml-cpp accept after the stream fails
+/// (`IsInfinity`, `IsNegativeInfinity` and `IsNaN` of convert.h), matched on the whole scalar.
+fn special_float(text: &str) -> Option<f64> {
+    match text {
+        ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => Some(f64::INFINITY),
+        "-.inf" | "-.Inf" | "-.INF" => Some(f64::NEG_INFINITY),
+        ".nan" | ".NaN" | ".NAN" => Some(f64::NAN),
+        _ => None,
+    }
+}
+
 impl<'a> At<'a> {
     pub(crate) fn root(node: &'a Node, name: &str, ctx: &'a Context) -> Self {
         ctx.used.borrow_mut().insert(name.to_owned());
@@ -449,13 +460,7 @@ impl<'a> At<'a> {
 
     pub(crate) fn f64(&self) -> Result<f64, YamlError> {
         let text = self.text()?;
-        let special = match text {
-            ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => Some(f64::INFINITY),
-            "-.inf" | "-.Inf" | "-.INF" => Some(f64::NEG_INFINITY),
-            ".nan" | ".NaN" | ".NAN" => Some(f64::NAN),
-            _ => None,
-        };
-        if let Some(v) = special {
+        if let Some(v) = special_float(text) {
             return Ok(v);
         }
         stream_float(text)
@@ -464,8 +469,12 @@ impl<'a> At<'a> {
             .ok_or_else(|| self.error(format!("'{text}' is not a double")))
     }
 
+    /// `as<float>()`: the special scalars of [special_float], else the stream read as a float (as `std::strtof`).
     pub(crate) fn f32(&self) -> Result<f32, YamlError> {
         let text = self.text()?;
+        if let Some(v) = special_float(text) {
+            return Ok(v as f32);
+        }
         stream_float(text)
             .and_then(|t| t.parse::<f32>().ok())
             .filter(|v| v.is_finite())
@@ -565,6 +574,23 @@ mod tests {
             assert_eq!(float(bad), None, "{bad}");
             assert_eq!(int(bad), None, "{bad}");
             assert_eq!(single(bad), None, "{bad}");
+        }
+        // `as<float>` takes the same special scalars as `as<double>` (convert.h:190-205) and reads the stream as a
+        // float, as std::strtof: these results are those of yaml-cpp ConvertStreamTo compiled with libstdc++.
+        assert_eq!(single(".inf"), Some(f32::INFINITY));
+        assert_eq!(single("+.INF"), Some(f32::INFINITY));
+        assert_eq!(single("-.Inf"), Some(f32::NEG_INFINITY));
+        assert!(single(".NaN").is_some_and(f32::is_nan));
+        assert_eq!(single("1e-50"), Some(0.));
+        assert_eq!(single("3.4028235e38"), Some(f32::MAX));
+        assert_eq!(float("4.9e-324"), Some(f64::from_bits(1)));
+        assert_eq!(float("1e-999"), Some(0.));
+        assert_eq!(float("+.5"), Some(0.5));
+        for bad in ["3.40282357e38", "1e39", "inf", "nan", "'.inf '", "0x1F", "1,5", "1.5e+", ".", "+"] {
+            assert_eq!(single(bad), None, "{bad}");
+        }
+        for bad in ["'.inf '", "1,5", "1.5e+", ".", "+", "0x", "1e5x"] {
+            assert_eq!(float(bad), None, "{bad}");
         }
         let flag = |v: &str| read(&format!("k: {v}"), "k", |a| a.bool());
         assert_eq!(flag("yes"), Some(true));
