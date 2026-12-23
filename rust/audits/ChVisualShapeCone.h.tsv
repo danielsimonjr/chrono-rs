@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapeCone	25	rust/src/render/model.rs Shape::Cone	createRenderScene.shape cone	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Unit buffer scaled by radius and height.
-ChVisualShapeCone()	27	missing	missing	missing — No empty cone.
+ChVisualShapeCone()	27	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name CONE.
 ChVisualShapeCone(double radius, double height)	28	rust/src/render/model.rs Shape::Cone	createRenderScene.shape cone	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Radius and height.
 ChVisualShapeCone(const ChCone& cone)	29	missing	missing	missing — No geometry object argument.
 ~ChVisualShapeCone()	31	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	34	missing	missing	missing — No geometry object.
-GetRadius	37	rust/src/render/model.rs Shape::Cone	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field radius.
-GetHeight	40	rust/src/render/model.rs Shape::Cone	missing	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Variant field height.
-GetBoundingBox	43	missing	missing	missing — No shape bounds getter.
+GetRadius	37	rust/src/render/model.rs Shape::radius	createVisualShape shape.getRadius	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Radius against C++.
+GetHeight	40	rust/src/render/model.rs Shape::height	createVisualShape shape.getHeight	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Height against C++.
+GetBoundingBox	43	rust/src/render/model.rs Shape::bounding_box	createVisualShape shape.getBoundingBox	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Bounding box against C++; zero and negative sizes have none.
 ArchiveOut	46	missing	missing	missing — Visual asset serialization.
 ArchiveIn	49	missing	missing	missing — Visual asset deserialization.

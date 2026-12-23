@@ -1,62 +1,62 @@
 name	line	rust	js	evidence
 class ChApi ChVisualMaterial	37	rust/src/rays/material.rs Material	createSystem.raySensors materials	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Sensor material. rust/src/render/scene.rs Material and rust/src/assets.rs Material hold display subsets.
 ChVisualMaterial()	39	rust/src/rays/material.rs Material::default	createSystem.raySensors materials	rust/tests/optix_sensors.rs + rust/tests/ray_camera.mjs — Diffuse, specular, emissive, opacity, workflow and principled defaults match. No ambient or Fresnel fields.
-SetAmbientColor	43	rust/src/render/scene.rs Material.ambient	createRenderScene.material ambient	missing — Phong shading only. No test sets it.
+SetAmbientColor	43	rust/src/rays/material.rs Material::set_ambient_color	createVisualMaterial material.ambient	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Defaults, set values, ignored values and clamps replayed to the bit. Rejected unless every component is in [0, 1]; stored in single precision.
 SetDiffuseColor	44	rust/src/rays/material.rs Material.diffuse	createSystem.raySensors materials.color	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Replayed against the OptiX shaders.
 SetSpecularColor	45	rust/src/rays/material.rs Material.specular	createSystem.raySensors materials.specular	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Replayed against the OptiX shaders.
 SetEmissiveColor	46	rust/src/rays/material.rs Material.emissive	createSystem.raySensors materials.emissive	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Replayed against the OptiX shaders.
 SetEmissivePower	47	rust/src/rays/material.rs Material.emissive_power	createSystem.raySensors materials.emissivePower	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Nonzero power in the fixture.
-SetSpecularExponent	49	rust/src/render/scene.rs Material.shininess	createRenderScene.material shininess	missing — Phong exponent. No test sets it.
+SetSpecularExponent	49	rust/src/rays/material.rs Material::set_specular_exponent	createVisualMaterial material.specularExponent	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Defaults, set values, ignored values and clamps replayed to the bit. Rejected outside [0, 1000].
 SetOpacity	50	rust/src/rays/material.rs Material.opacity	createSystem.raySensors materials.opacity	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Replayed against the OptiX shaders.
-SetIllumination	51	missing	missing	missing — No illumination model index.
+SetIllumination	51	rust/src/rays/material.rs Material::set_illumination	createVisualMaterial material.illumination	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Defaults, set values, ignored values and clamps replayed to the bit. Rejected outside 0 to 10.
 SetKdTexture	53	rust/src/rays/material.rs Textures.diffuse	createSystem.raySensors materials.textures.diffuse	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Decoded image, not a file name.
 SetKsTexture	54	rust/src/rays/material.rs Textures.specular	createSystem.raySensors materials.textures.specular	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Decoded image, not a file name.
-SetKeTexture	55	rust/src/render/scene.rs Map::Emissive	createRenderScene.material maps	missing — Display only. Sensors have no emissive map. No test sets it.
+SetKeTexture	55	rust/src/rays/material.rs Material::set_texture_file	createVisualMaterial material.setTexture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map. C++ throws for a missing file; the port refuses an empty or over-long name. Decoded images stay in Material.textures.
 SetNormalMapTexture	56	rust/src/rays/material.rs Textures.normal	createSystem.raySensors materials.textures.normal	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Decoded image, not a file name.
 SetMetallicTexture	57	rust/src/rays/material.rs Textures.metallic	createSystem.raySensors materials.textures.metallic	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Decoded image, not a file name.
 SetRoughnessTexture	58	rust/src/rays/material.rs Textures.roughness	createSystem.raySensors materials.textures.roughness	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Decoded image, not a file name.
 SetOpacityTexture	59	rust/src/rays/material.rs Textures.opacity	createSystem.raySensors materials.textures.opacity	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Decoded image, not a file name.
 SetWeightTexture	60	rust/src/rays/material.rs Textures.weight	createSystem.raySensors materials.textures.weight	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Ignores the texture scale.
-SetDisplacementTexture	61	missing	missing	missing — No displacement map.
-SetAmbientOcclusionTexture	62	rust/src/render/scene.rs Map::Occlusion	createRenderScene.material maps	missing — Display only. No test sets it.
+SetDisplacementTexture	61	rust/src/rays/material.rs Material::set_texture_file	createVisualMaterial material.setTexture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map. C++ throws for a missing file; the port refuses an empty or over-long name. Decoded images stay in Material.textures.
+SetAmbientOcclusionTexture	62	rust/src/rays/material.rs Material::set_texture_file	createVisualMaterial material.setTexture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map. C++ throws for a missing file; the port refuses an empty or over-long name. Decoded images stay in Material.textures.
 SetTextureScale	65	rust/src/rays/material.rs Material.texture_scale	createSystem.raySensors materials.textureScale	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Scales other than one in the fixture.
-SetFresnelExp	67	missing	missing	missing — Fresnel term derived from the workflow.
-SetFresnelMax	68	missing	missing	missing — Fresnel term derived from the workflow.
-SetFresnelMin	69	missing	missing	missing — Fresnel term derived from the workflow.
+SetFresnelExp	67	rust/src/rays/material.rs Material::set_fresnel_exp	createVisualMaterial material.fresnelExp	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Defaults, set values, ignored values and clamps replayed to the bit. Clamped to [1, 1000].
+SetFresnelMax	68	rust/src/rays/material.rs Material::set_fresnel_max	createVisualMaterial material.fresnelMax	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Defaults, set values, ignored values and clamps replayed to the bit. Clamped to [0, 1].
+SetFresnelMin	69	rust/src/rays/material.rs Material::set_fresnel_min	createVisualMaterial material.fresnelMin	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Defaults, set values, ignored values and clamps replayed to the bit. Clamped to [0, 1].
 SetRoughness	70	rust/src/rays/material.rs Material.roughness	createSystem.raySensors materials.roughness	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Replayed against the OptiX shaders.
 SetMetallic	71	rust/src/rays/material.rs Material.metallic	createSystem.raySensors materials.metallic	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Replayed against the OptiX shaders.
-SetAnisotropy	72	missing	missing	missing — No anisotropy.
+SetAnisotropy	72	rust/src/rays/material.rs Material::set_anisotropy	createVisualMaterial material.anisotropy	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Defaults, set values, ignored values and clamps replayed to the bit. Clamped to [0, 1].
 SetUseSpecularWorkflow	73	rust/src/rays/material.rs Material.specular_workflow	createSystem.raySensors materials.specularWorkflow	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Both workflows in the fixture.
 SetBSDF	76	rust/src/rays/material.rs Material.reflectance	createSystem.raySensors materials.reflectance	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Four of eleven types.
 SetClassID	78	rust/src/camera.rs Label.class_id	createSystem.raySensors materials.label	rust/tests/optix_sensors.rs + rust/tests/ray_sensors.mjs — Segmentation labels.
 SetInstanceID	79	rust/src/camera.rs Label.instance_id	createSystem.raySensors materials.label	rust/tests/optix_sensors.rs + rust/tests/ray_sensors.mjs — Segmentation labels.
 SetHapkeParameters	83	rust/src/rays/material.rs Hapke	createSystem.raySensors materials.hapke	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Seven parameters. Selecting Hapke also sets the reflectance.
-GetAmbientColor	95	rust/src/render/scene.rs Material.ambient	missing	missing — Public field. No test reads it.
-GetDiffuseColor	96	rust/src/rays/material.rs Material.diffuse	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
-GetSpecularColor	97	rust/src/rays/material.rs Material.specular	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
-GetEmissiveColor	98	rust/src/rays/material.rs Material.emissive	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
-GetEmissivePower	99	rust/src/rays/material.rs Material.emissive_power	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
-GetSpecularExponent	100	rust/src/render/scene.rs Material.shininess	missing	missing — Public field. No test reads it.
-GetOpacity	101	rust/src/rays/material.rs Material.opacity	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
-GetIllumination	102	missing	missing	missing — No illumination model index.
+GetAmbientColor	95	rust/src/rays/material.rs Material.ambient	createVisualMaterial material.ambient	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetDiffuseColor	96	rust/src/rays/material.rs Material.diffuse	createVisualMaterial material.diffuse	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetSpecularColor	97	rust/src/rays/material.rs Material.specular	createVisualMaterial material.specular	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetEmissiveColor	98	rust/src/rays/material.rs Material.emissive	createVisualMaterial material.emissive	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetEmissivePower	99	rust/src/rays/material.rs Material.emissive_power	createVisualMaterial material.emissivePower	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetSpecularExponent	100	rust/src/rays/material.rs Material.specular_exponent	createVisualMaterial material.specularExponent	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetOpacity	101	rust/src/rays/material.rs Material.opacity	createVisualMaterial material.opacity	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetIllumination	102	rust/src/rays/material.rs Material.illumination	createVisualMaterial material.illumination	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
 GetKdTexture	104	rust/src/assets/tree.rs VisualModel::texture	createVisualModel.texture	rust/tests/asset_tree.rs + rust/tests/asset_tree.mjs — Diffuse texture file name of a model material. Sensor materials hold images.
-GetKsTexture	105	missing	missing	missing — Images are held, not file names.
-GetKeTexture	106	missing	missing	missing — Images are held, not file names.
-GetNormalMapTexture	107	missing	missing	missing — Images are held, not file names.
-GetMetallicTexture	108	missing	missing	missing — Images are held, not file names.
-GetRoughnessTexture	109	missing	missing	missing — Images are held, not file names.
-GetOpacityTexture	110	missing	missing	missing — Images are held, not file names.
-GetWeightTexture	111	missing	missing	missing — Images are held, not file names.
-GetDisplacementTexture	112	missing	missing	missing — No displacement map.
-GetAmbientOcclusionTexture	113	missing	missing	missing — Images are held, not file names.
-GetTextureScale	115	rust/src/rays/material.rs Material.texture_scale	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
-GetFresnelExp	117	missing	missing	missing — Fresnel term derived from the workflow.
-GetFresnelMax	118	missing	missing	missing — Fresnel term derived from the workflow.
-GetFresnelMin	119	missing	missing	missing — Fresnel term derived from the workflow.
-GetRoughness	120	rust/src/rays/material.rs Material.roughness	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
-GetMetallic	121	rust/src/rays/material.rs Material.metallic	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
-GetAnisotropy	122	missing	missing	missing — No anisotropy.
-GetUseSpecularWorkflow	123	rust/src/rays/material.rs Material.specular_workflow	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs + rust/tests/ray_camera.mjs — Public field.
+GetKsTexture	105	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetKeTexture	106	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetNormalMapTexture	107	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetMetallicTexture	108	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetRoughnessTexture	109	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetOpacityTexture	110	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetWeightTexture	111	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetDisplacementTexture	112	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetAmbientOcclusionTexture	113	rust/src/rays/material.rs Material::texture_file	createVisualMaterial material.texture	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — File name of the map, empty when unset.
+GetTextureScale	115	rust/src/rays/material.rs Material.texture_scale	createVisualMaterial material.textureScale	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetFresnelExp	117	rust/src/rays/material.rs Material.fresnel_exp	createVisualMaterial material.fresnelExp	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetFresnelMax	118	rust/src/rays/material.rs Material.fresnel_max	createVisualMaterial material.fresnelMax	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetFresnelMin	119	rust/src/rays/material.rs Material.fresnel_min	createVisualMaterial material.fresnelMin	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetRoughness	120	rust/src/rays/material.rs Material.roughness	createVisualMaterial material.roughness	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetMetallic	121	rust/src/rays/material.rs Material.metallic	createVisualMaterial material.metallic	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetAnisotropy	122	rust/src/rays/material.rs Material.anisotropy	createVisualMaterial material.anisotropy	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
+GetUseSpecularWorkflow	123	rust/src/rays/material.rs Material.specular_workflow	createVisualMaterial material.specularWorkflow	rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Public field, read back after each step of the replay.
 GetUseHapke	124	rust/src/rays/material.rs Reflectance::Hapke	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Match on the variant.
 GetHapkeW	125	rust/src/rays/material.rs Hapke.albedo	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Single scattering albedo.
 GetHapkeB	126	rust/src/rays/material.rs Hapke.shape	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Lobe shape.
@@ -66,8 +66,8 @@ GetHapkeHs	129	rust/src/rays/material.rs Hapke.opposition_width	missing	rust/tes
 GetHapkePhi	130	rust/src/rays/material.rs Hapke.filling	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Filling factor.
 GetHapkeRoughness	131	rust/src/rays/material.rs Hapke.slope	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Radians.
 GetBSDF	134	rust/src/rays/material.rs Material.reflectance	missing	rust/tests/optix_camera.rs + rust/tests/common/studio.rs — Public field.
-GetClassID	136	rust/src/camera.rs Label.class_id	missing	rust/tests/optix_sensors.rs + rust/tests/ray_sensors.mjs — Read back in segmentation pixels.
-GetInstanceID	137	rust/src/camera.rs Label.instance_id	missing	rust/tests/optix_sensors.rs + rust/tests/ray_sensors.mjs — Read back in segmentation pixels.
+GetClassID	136	rust/src/camera.rs Label.class_id	createVisualMaterial material.classId	rust/tests/optix_sensors.rs + rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Read back in segmentation pixels and after each step of the material replay.
+GetInstanceID	137	rust/src/camera.rs Label.instance_id	createVisualMaterial material.instanceId	rust/tests/optix_sensors.rs + rust/tests/assets_material.rs + rust/tests/assets_material.mjs — Read back in segmentation pixels and after each step of the material replay.
 ArchiveOut	140	missing	missing	missing — Visual asset serialization.
 ArchiveIn	143	missing	missing	missing — Visual asset deserialization.
 Default()	157	rust/src/rays/material.rs Material::default	createSystem.raySensors materials	rust/tests/optix_sensors.rs — A fresh value on each call, so no shared object to mutate.

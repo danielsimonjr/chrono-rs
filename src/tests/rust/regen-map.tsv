@@ -170,6 +170,8 @@ core-rotation-rates.csv	core-rotation-rates		cpp.csv
 core-rotation.csv	core-rotation		cpp.csv
 core-scalar.csv	core-scalar		cpp.csv
 core-function-law.csv	core-function-law		cpp.csv
+assets-material.csv	assets-material		cpp.csv
+assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv
 core-sequence-splice.csv	core-sequence-splice		cpp.csv
 core-sequence.csv	core-sequence		cpp.csv

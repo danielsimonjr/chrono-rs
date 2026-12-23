@@ -29,7 +29,59 @@ pub struct Material {
     pub radar_backscatter: f64,
     /// Semantic class and instance for a segmentation camera.
     pub label: crate::camera::Label,
+    /// Ambient color, from 0 to 1 (ChVisualMaterial Ka).
+    pub ambient: Vec3,
+    /// Phong exponent, from 0 to 1000 (Ns).
+    pub specular_exponent: f64,
+    /// Illumination model of the OBJ format, from 0 to 10.
+    pub illumination: i32,
+    /// Exponent, largest and smallest value of the Fresnel term.
+    pub fresnel_exp: f64,
+    pub fresnel_max: f64,
+    pub fresnel_min: f64,
+    pub anisotropy: f64,
+    /// The file names of the texture maps, empty for none.
+    pub texture_files: TextureFiles,
 }
+
+/// The texture maps of ChVisualMaterial, in the order of its setters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureMap {
+    Kd,
+    Ks,
+    Ke,
+    NormalMap,
+    Metallic,
+    Roughness,
+    Opacity,
+    Weight,
+    Displacement,
+    AmbientOcclusion,
+}
+
+impl TextureMap {
+    pub const ALL: [Self; 10] = [
+        Self::Kd,
+        Self::Ks,
+        Self::Ke,
+        Self::NormalMap,
+        Self::Metallic,
+        Self::Roughness,
+        Self::Opacity,
+        Self::Weight,
+        Self::Displacement,
+        Self::AmbientOcclusion,
+    ];
+}
+
+/// The file name of each texture map, as ChVisualMaterial keeps it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextureFiles {
+    names: [String; 10],
+}
+
+/// Longest texture file name, in bytes.
+pub const MAX_TEXTURE_NAME: usize = 4096;
 
 /// Each image replaces the value of the same name. Values with one channel
 /// use the red one.
@@ -80,7 +132,8 @@ impl Default for Material {
     fn default() -> Self {
         Self {
             diffuse: Vec3::new(1., 1., 1.),
-            specular: Vec3::new(0.2, 0.2, 0.2),
+            // ChVisualMaterial stores 0.2f.
+            specular: Vec3::new(0.2f32 as f64, 0.2f32 as f64, 0.2f32 as f64),
             emissive: Vec3::ZERO,
             emissive_power: 0.,
             opacity: 1.,
@@ -93,7 +146,115 @@ impl Default for Material {
             lidar_intensity: 1.,
             radar_backscatter: 1.,
             label: Default::default(),
+            ambient: Vec3::new(0.2f32 as f64, 0.2f32 as f64, 0.2f32 as f64),
+            specular_exponent: 88.,
+            illumination: 0,
+            fresnel_exp: 5.,
+            fresnel_max: 1.,
+            fresnel_min: 0.,
+            anisotropy: 0.,
+            texture_files: TextureFiles::default(),
         }
+    }
+}
+
+// ChVisualMaterial stores single precision values.
+fn single(x: f64) -> f64 {
+    x as f32 as f64
+}
+
+fn unit_color(c: Vec3) -> Option<Vec3> {
+    let ok = [c.x, c.y, c.z].iter().all(|v| (0.0..=1.0).contains(v));
+    ok.then(|| Vec3::new(single(c.x), single(c.y), single(c.z)))
+}
+
+/// The setters of ChVisualMaterial. A value that the C++ setter ignores is
+/// refused with None and the material unchanged; a value that it clamps is
+/// clamped. Values are rounded to single precision, as C++ stores them.
+impl Material {
+    /// SetAmbientColor: each channel in `[0, 1]`.
+    pub fn set_ambient_color(&mut self, c: Vec3) -> Option<()> {
+        self.ambient = unit_color(c)?;
+        Some(())
+    }
+    /// SetDiffuseColor: each channel in `[0, 1]`.
+    pub fn set_diffuse_color(&mut self, c: Vec3) -> Option<()> {
+        self.diffuse = unit_color(c)?;
+        Some(())
+    }
+    /// SetSpecularColor: each channel in `[0, 1]`.
+    pub fn set_specular_color(&mut self, c: Vec3) -> Option<()> {
+        self.specular = unit_color(c)?;
+        Some(())
+    }
+    /// SetEmissiveColor: each channel in `[0, 1]`.
+    pub fn set_emissive_color(&mut self, c: Vec3) -> Option<()> {
+        self.emissive = unit_color(c)?;
+        Some(())
+    }
+    /// SetEmissivePower: C++ takes any value; a negative or non-finite one
+    /// is refused here, since the renderer needs a power of zero or more.
+    pub fn set_emissive_power(&mut self, power: f64) -> Option<()> {
+        (power.is_finite() && power >= 0.).then(|| self.emissive_power = single(power))
+    }
+    /// SetSpecularExponent: from 0 to 1000.
+    pub fn set_specular_exponent(&mut self, e: f64) -> Option<()> {
+        (0.0..=1000.0)
+            .contains(&e)
+            .then(|| self.specular_exponent = single(e))
+    }
+    /// SetOpacity: from 0 (transparent) to 1 (opaque).
+    pub fn set_opacity(&mut self, o: f64) -> Option<()> {
+        (0.0..=1.0).contains(&o).then(|| self.opacity = single(o))
+    }
+    /// SetIllumination: an OBJ illumination model from 0 to 10.
+    pub fn set_illumination(&mut self, i: i32) -> Option<()> {
+        (0..=10).contains(&i).then(|| self.illumination = i)
+    }
+    /// SetFresnelExp, clamped to `[1, 1000]`.
+    pub fn set_fresnel_exp(&mut self, e: f64) -> Option<()> {
+        self.fresnel_exp = single(e.is_finite().then_some(e)?.clamp(1., 1000.));
+        Some(())
+    }
+    /// SetFresnelMax, clamped to `[0, 1]`.
+    pub fn set_fresnel_max(&mut self, v: f64) -> Option<()> {
+        self.fresnel_max = single(v.is_finite().then_some(v)?.clamp(0., 1.));
+        Some(())
+    }
+    /// SetFresnelMin, clamped to `[0, 1]`.
+    pub fn set_fresnel_min(&mut self, v: f64) -> Option<()> {
+        self.fresnel_min = single(v.is_finite().then_some(v)?.clamp(0., 1.));
+        Some(())
+    }
+    /// SetRoughness, clamped to `[0.001, 1]`.
+    pub fn set_roughness(&mut self, r: f64) -> Option<()> {
+        self.roughness = single(r.is_finite().then_some(r)?.clamp(0.001, 1.));
+        Some(())
+    }
+    /// SetMetallic, clamped to `[0.001, 1]`.
+    pub fn set_metallic(&mut self, m: f64) -> Option<()> {
+        self.metallic = single(m.is_finite().then_some(m)?.clamp(0.001, 1.));
+        Some(())
+    }
+    /// SetAnisotropy, clamped to `[0, 1]`.
+    pub fn set_anisotropy(&mut self, a: f64) -> Option<()> {
+        self.anisotropy = single(a.is_finite().then_some(a)?.clamp(0., 1.));
+        Some(())
+    }
+    /// SetTextureScale of every map.
+    pub fn set_texture_scale(&mut self, x: f64, y: f64) -> Option<()> {
+        (x.is_finite() && y.is_finite()).then(|| self.texture_scale = [single(x), single(y)])
+    }
+    /// SetKdTexture and the other texture setters. C++ throws when the
+    /// file does not exist; without a file system the port refuses an
+    /// empty name and a name above [MAX_TEXTURE_NAME] bytes.
+    pub fn set_texture_file(&mut self, map: TextureMap, name: &str) -> Option<()> {
+        (!name.is_empty() && name.len() <= MAX_TEXTURE_NAME && !name.contains('\0'))
+            .then(|| self.texture_files.names[map as usize] = name.to_owned())
+    }
+    /// GetKdTexture and the other texture getters; empty when unset.
+    pub fn texture_file(&self, map: TextureMap) -> &str {
+        &self.texture_files.names[map as usize]
     }
 }
 

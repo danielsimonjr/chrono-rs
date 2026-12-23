@@ -23,5 +23,5 @@ GetNumMaterials	104	missing	missing	missing — One material per mesh.
 GetBoundingBox	108	missing	missing	missing — Shape boxes are internal. Placement bounds are world boxes.
 ArchiveOut	111	missing	missing	missing — Visual asset serialization.
 ArchiveIn	114	missing	missing	missing — Visual asset deserialization.
-GetTypeAsString	117	missing	missing	missing — No type names.
-ReportUnsupported	122	missing	missing	missing — No backend diagnostics.
+GetTypeAsString	117	rust/src/render/model.rs Shape::type_name	createVisualShape typeAsString	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — All 17 names of ChVisualShape::Type, through SHAPE_TYPES and type_name.
+ReportUnsupported	122	rust/src/render/model.rs report_unsupported	createVisualShape reportUnsupported	rust/tests/assets_shapes.rs + rust/tests/assets_shapes.mjs — Once per type and back-end, as the C++ warning.

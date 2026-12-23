@@ -18966,6 +18966,117 @@ export async function createShaftGear(source, options) {
     };
 }
 
+// ChVisualShape::Type names in the C++ order.
+const visualShapeTypes = ["BARREL", "BOX", "CAPSULE", "CONE", "CYLINDER", "DIE", "ELLIPSOID", "GLYPH", "LINE",
+    "MODELFILE", "PATH", "ROUNDEDBOX", "ROUNDEDCYL", "SPHERE", "SURFACE", "TRIANGLEMESH", "UNKNOWN_SHAPE"];
+
+// The primitive visual shapes of chrono/assets with their C++ getters and
+// GetBoundingBox. Arguments are those of the C++ constructors: box lengths,
+// sphere radius, ellipsoid axes, cylinder, capsule and cone radius and
+// height, rounded box lengths and sphere radius, rounded cylinder radius,
+// height and sphere radius, barrel Y_low, Y_high, axis_vert, axis_hor and
+// R_offset.
+export async function createVisualShape(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.visual_shape_query === "function");
+    function make(type, a = 0, b = 0, c = 0, d = 0, e = 0) {
+        const kind = visualShapeTypes.indexOf(type);
+        const v = Array.from(geometryResult(wasm, wasm.visual_shape_query(kind, a, b, c, d, e)));
+        const vec = i => v.slice(i, i + 3);
+        const has = i => !Number.isNaN(v[i]);
+        const shape = {
+            getTypeAsString: () => type,
+            getBoundingBox: () => ({ min: vec(0), max: vec(3) }),
+        };
+        if (has(6)) Object.assign(shape, { getLengths: () => vec(6), getHalflengths: () => vec(9) });
+        if (has(12)) shape.getRadius = () => v[12];
+        if (has(13)) shape.getHeight = () => v[13];
+        if (has(14)) shape.getLength = () => v[14];
+        if (has(15)) Object.assign(shape, { getSemiaxes: () => vec(15), getAxes: () => vec(18) });
+        if (has(21)) shape.getSphereRadius = () => v[21];
+        if (has(22)) Object.assign(shape, { getHlow: () => v[22], getHsup: () => v[23], getRvert: () => v[24],
+            getRhor: () => v[25], getRoffset: () => v[26] });
+        return shape;
+    }
+    const all = (...values) => check(values.every(Number.isFinite));
+    return {
+        box: (lx, ly, lz) => (all(lx, ly, lz), make("BOX", lx, ly, lz)),
+        sphere: r => (all(r), make("SPHERE", r)),
+        ellipsoid: (ax, ay, az) => (all(ax, ay, az), make("ELLIPSOID", ax / 2, ay / 2, az / 2)),
+        cylinder: (r, h) => (all(r, h), make("CYLINDER", r, h)),
+        capsule: (r, h) => (all(r, h), make("CAPSULE", r, h)),
+        cone: (r, h) => (all(r, h), make("CONE", r, h)),
+        roundedBox: (lx, ly, lz, r) => (all(lx, ly, lz, r), make("ROUNDEDBOX", lx, ly, lz, r)),
+        roundedCylinder: (r, h, s) => (all(r, h, s), make("ROUNDEDCYL", r, h, s)),
+        barrel: (low, high, vert, hor, offset) => (all(low, high, vert, hor, offset),
+            make("BARREL", low, high, vert / 2, hor / 2, offset)),
+        // ChVisualShape::GetTypeAsString of a Type value.
+        typeAsString: t => (check(Number.isInteger(t) && t >= 0), visualShapeTypes[Math.min(t, 16)]),
+        // ChVisualShape::ReportUnsupported: true when C++ prints its warning.
+        reportUnsupported(type, backend) {
+            check(typeof backend === "string" && backend.length > 0 && backend.length <= 256);
+            const kind = visualShapeTypes.indexOf(type);
+            check(kind >= 0);
+            writeText(wasm, backend);
+            const r = wasm.visual_shape_report(kind) >>> 0;
+            check(r !== 0xffffffff);
+            return r === 1;
+        },
+    };
+}
+
+// The appearance values of ChVisualMaterial, with its range checks and clamps.
+// A setter that C++ ignores throws and leaves the material unchanged.
+export const visualMaterialFields = ["ambient", "diffuse", "specular", "emissive", "emissivePower", "specularExponent",
+    "opacity", "illumination", "fresnelExp", "fresnelMax", "fresnelMin", "roughness", "metallic", "anisotropy",
+    "specularWorkflow", "textureScale", "classId", "instanceId"];
+export const textureMaps = ["kd", "ks", "ke", "normalMap", "metallic", "roughness", "opacity", "weight",
+    "displacement", "ambientOcclusion"];
+
+export async function createVisualMaterial(source) {
+    const wasm = await instantiate(source);
+    const field = name => {
+        const index = visualMaterialFields.indexOf(name);
+        check(index >= 0);
+        return index;
+    };
+    const map = name => {
+        const index = textureMaps.indexOf(name);
+        check(index >= 0);
+        return index;
+    };
+    return {
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+        reset() { wasm.visual_material_reset(); },
+        set(name, a, b = 0, c = 0) {
+            const value = typeof a === "boolean" ? Number(a) : a;
+            check([value, b, c].every(v => typeof v === "number"));
+            check(wasm.visual_material_set(field(name), value, b, c) === 1);
+        },
+        values() {
+            const v = Array.from(geometryResult(wasm, wasm.visual_material_get()));
+            const rgb = i => v.slice(i, i + 3);
+            return {
+                ambient: rgb(0), diffuse: rgb(3), specular: rgb(6), emissive: rgb(9), emissivePower: v[12],
+                specularExponent: v[13], opacity: v[14], illumination: v[15], fresnelExp: v[16], fresnelMax: v[17],
+                fresnelMin: v[18], roughness: v[19], metallic: v[20], anisotropy: v[21], specularWorkflow: v[22] === 1,
+                textureScale: v.slice(23, 25), classId: v[25], instanceId: v[26], row: v,
+            };
+        },
+        setTexture(name, file) {
+            const index = map(name);
+            check(typeof file === "string" && file.length > 0 && file.length <= 4096);
+            writeText(wasm, file);
+            check(wasm.visual_material_set_texture(index) === 1);
+        },
+        texture(name) {
+            const n = wasm.visual_material_texture(map(name)) >>> 0;
+            check(n !== 0xffffffff);
+            return n === 0 ? "" : pathString(wasm, n);
+        },
+    };
+}
+
 // Shared visual shapes are independent of the rigid system and its colliders.
 // Mesh buffers use local coordinates. A snapshot supplies each world pose.
 export async function createVisualModel(source) {
