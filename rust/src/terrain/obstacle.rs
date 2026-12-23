@@ -32,6 +32,8 @@ impl Terrain {
     /// For `[185, 270)`, length is the trench bottom (zero selects 0.1 m).
     /// Intermediate angles give a flat road. Length and relief (absolute rise
     /// or depth) are nonnegative metres. Friction follows Chrono's float input.
+    /// Like every `add_*` call, it fails once the terrain holds
+    /// [Terrain::MAX_PATCHES] patches.
     pub fn add_obstacle(
         &mut self,
         origin: Vec3,
@@ -50,6 +52,7 @@ impl Terrain {
             || relief < 0.
             || !valid_friction(friction)
             || !(friction as f32).is_finite()
+            || !self.has_room(0)
         {
             return None;
         }
@@ -137,5 +140,26 @@ impl Obstacle {
             return (f64::NAN, Vec3::ZERO);
         }
         (z, n.normalized())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obstacles_stop_at_the_patch_limit() {
+        let mut terrain = Terrain::flat(0., 0.8).unwrap();
+        for i in 0..Terrain::MAX_PATCHES {
+            let origin = Vec3::new(10. * i as f64, 0., 0.);
+            assert!(terrain.add_obstacle(origin, 120., 2., 0.3, 0.8).is_some());
+        }
+        let before = terrain.sample(5., 0.);
+        assert!(terrain
+            .add_obstacle(Vec3::ZERO, 120., 2., 0.3, 0.8)
+            .is_none());
+        assert!(terrain.add_plane(Vec3::ZERO, Vec3::Z, 0.8).is_none());
+        assert_eq!(terrain.patches.len(), Terrain::MAX_PATCHES);
+        assert_eq!(terrain.sample(5., 0.), before);
     }
 }

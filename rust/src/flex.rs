@@ -38,13 +38,17 @@ pub struct Coupling {
 impl Coupling {
     /// Attach one boundary marker to a triangle. The weights must be
     /// nonnegative and sum to one in triangle vertex order. Returns the
-    /// zero-based marker ID. Attach shared edge points only once.
+    /// zero-based marker ID. Attach shared edge points only once. A
+    /// coupling holds at most [crate::bce::MAX_MARKERS] markers.
     pub fn attach(
         &mut self,
         mesh: &Mesh,
         triangle: usize,
         weights: [f64; 3],
     ) -> Result<usize, Error> {
+        if self.attachments.len() >= crate::bce::MAX_MARKERS {
+            return Err(Error::InvalidAttachment);
+        }
         let nodes = mesh
             .triangle_nodes(triangle)
             .ok_or(Error::InvalidAttachment)?;

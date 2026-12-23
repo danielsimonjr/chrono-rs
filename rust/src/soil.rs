@@ -2,6 +2,9 @@
 //! `SCMTerrain::SetSoilParameters` and `SCMLoader::ComputeInternalForces`
 //! in src/chrono_vehicle/terrain/SCMTerrain.cpp. The caller supplies the
 //! contact patch geometry and kinematics. See [crate::scm] for rigid body contact on a grid.
+//! [device] packs many nodes for the WebGPU contact kernel.
+
+pub mod device;
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct Soil {

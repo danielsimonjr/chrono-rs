@@ -38,15 +38,22 @@ impl PositionSample {
         Self::checked(at(0), at(1), at(2))
     }
 
+    /// Position, velocity and acceleration along a line: `p` and `tangent` at the mapped parameter `u`, `speed` its
+    /// rate `u'`, and three line points 1e-4 apart for the second difference. With `parameter_acceleration` (`u''`) the
+    /// points are taken around `u` and the acceleration is `p''(u) u'² + p'(u) u''`; without, the second difference is
+    /// the acceleration, as ChFunctionPositionLine::GetLinAcc computes it around the time.
     pub(crate) fn along(
         p: Vec3,
         tangent: Vec3,
         speed: f64,
-        before: Vec3,
-        center: Vec3,
-        after: Vec3,
+        parameter_acceleration: Option<f64>,
+        [before, center, after]: [Vec3; 3],
     ) -> Option<Self> {
-        let acceleration = (before + after - center * 2.) * (H * H).recip();
+        let second = (before + after - center * 2.) * (H * H).recip();
+        let acceleration = match parameter_acceleration {
+            Some(u2) => second * (speed * speed) + tangent * u2,
+            None => second,
+        };
         Self::checked(p, tangent * speed, acceleration)
     }
 }
@@ -138,11 +145,12 @@ impl TangentLine for LinePath {
     }
 }
 
-/// A trajectory with a scalar law mapping time to the line parameter.
+/// A trajectory with a scalar law mapping time to the line parameter (`ChFunctionPositionLine`).
 #[derive(Clone, Copy)]
 pub struct PositionLine<'a, F> {
     line: &'a dyn TangentLine,
     space: F,
+    compiled_quirks: bool,
 }
 
 impl<'a> PositionLine<'a, fn(f64) -> Sample> {
@@ -153,7 +161,19 @@ impl<'a> PositionLine<'a, fn(f64) -> Sample> {
 
 impl<'a, F: Fn(f64) -> Sample> PositionLine<'a, F> {
     pub fn new(line: &'a dyn TangentLine, space: F) -> Self {
-        Self { line, space }
+        Self {
+            line,
+            space,
+            compiled_quirks: false,
+        }
+    }
+
+    /// Reproduce the acceleration of the compiled ChFunctionPositionLine::GetLinAcc (ChFunctionPositionLine.cpp:62-73):
+    /// the second difference of the line around the time, without the space function. The class documents the
+    /// derivative of the motion, which [`PositionLine::evaluate`] gives by default.
+    pub fn with_compiled_quirks(mut self, compiled_quirks: bool) -> Self {
+        self.compiled_quirks = compiled_quirks;
+        self
     }
 
     fn parameter(&self, t: f64) -> Option<Sample> {
@@ -167,18 +187,23 @@ impl<'a, F: Fn(f64) -> Sample> PositionLine<'a, F> {
             .filter(|p| p.is_finite())
     }
 
-    /// Position and velocity use the mapped parameter. Chrono computes
-    /// acceleration directly on the line at t and t ± 1e-4, ignoring the map.
-    /// These three times must also be in the domain of the line.
+    /// Position, velocity `p'(u) u'` and acceleration `p''(u) u'² + p'(u) u''` at the parameter `u` of the space
+    /// function, with `p''` the second difference of the line 1e-4 around `u`, as Chrono differences it. With
+    /// [`PositionLine::with_compiled_quirks`] the acceleration is the second difference around the time `t`, as
+    /// compiled. The three parameters of the difference must be in the domain of the line.
     pub fn evaluate(&self, t: f64) -> Option<PositionSample> {
-        let [u, speed, ..] = self.parameter(t)?;
+        let [u, speed, u2, _] = self.parameter(t)?;
+        let at = if self.compiled_quirks { t } else { u };
         PositionSample::along(
             self.line.evaluate(u)?,
             self.line.tangent(u)?,
             speed,
-            self.line.evaluate(t - H)?,
-            self.line.evaluate(t)?,
-            self.line.evaluate(t + H)?,
+            (!self.compiled_quirks).then_some(u2),
+            [
+                self.line.evaluate(at - H)?,
+                self.line.evaluate(at)?,
+                self.line.evaluate(at + H)?,
+            ],
         )
     }
 }

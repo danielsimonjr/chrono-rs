@@ -25,9 +25,20 @@ impl Value {
     /// Parse one complete document. `None` for any syntax error, trailing
     /// text, a duplicate key or a document nested deeper than 64 levels.
     pub fn parse(text: &str) -> Option<Self> {
+        Self::document(text, false)
+    }
+
+    /// [`Value::parse`] with `//` line and `/* */` block comments wherever whitespace may stand, as rapidjson
+    /// parses with `kParseCommentsFlag` (Chrono's `ReadFileJSON`). An unterminated block comment is an error.
+    pub fn parse_with_comments(text: &str) -> Option<Self> {
+        Self::document(text, true)
+    }
+
+    fn document(text: &str, comments: bool) -> Option<Self> {
         let mut p = Parser {
             bytes: text.as_bytes(),
             at: 0,
+            comments,
         };
         let value = p.value(0)?;
         p.space();
@@ -146,6 +157,7 @@ pub(crate) fn lex_string(text: &str) -> Option<(String, usize)> {
     let mut p = Parser {
         bytes: text.as_bytes(),
         at: 0,
+        comments: false,
     };
     let value = p.string()?;
     Some((value, p.at))
@@ -157,21 +169,50 @@ pub(crate) fn lex_number(text: &str) -> Option<(usize, bool)> {
     let mut p = Parser {
         bytes: text.as_bytes(),
         at: 0,
+        comments: false,
     };
     let integer = p.number_token()?;
     Some((p.at, integer))
 }
 
+/// Length in bytes of the whitespace at the start of `text` and, with `comments`, of the `//` line and `/* */` block
+/// comments between it, as rapidjson's `SkipWhitespaceAndComments` with `kParseCommentsFlag`. An unterminated block
+/// comment or a lone slash stays in place, so the next token check rejects the document. Shared with the typed reader
+/// of vehicle descriptions.
+pub(crate) fn space_len(text: &[u8], comments: bool) -> usize {
+    let mut at = 0;
+    loop {
+        while matches!(text.get(at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            at += 1;
+        }
+        if !comments || text.get(at) != Some(&b'/') {
+            return at;
+        }
+        match text.get(at + 1) {
+            Some(b'/') => {
+                at = text[at..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(text.len(), |end| at + end);
+            }
+            Some(b'*') => match text[at + 2..].windows(2).position(|w| w == b"*/") {
+                Some(end) => at += 2 + end + 2,
+                None => return at,
+            },
+            _ => return at,
+        }
+    }
+}
+
 struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
+    comments: bool,
 }
 
 impl Parser<'_> {
     fn space(&mut self) {
-        while matches!(self.bytes.get(self.at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.at += 1;
-        }
+        self.at += space_len(&self.bytes[self.at..], self.comments);
     }
 
     fn eat(&mut self, byte: u8) -> Option<()> {
@@ -344,5 +385,28 @@ impl Parser<'_> {
                 _ => return None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comments_stand_where_whitespace_may() {
+        let text = "// head\n{ /* a */ \"k\" : /* b */ \"x//y/*z*/\" // tail\n, \"n\": [1, /**/ 2] } // end";
+        assert!(Value::parse(text).is_none());
+        let v = Value::parse_with_comments(text).unwrap();
+        assert_eq!(v.get("k").and_then(Value::as_str), Some("x//y/*z*/"));
+        assert_eq!(
+            v.get("n"),
+            Some(&Value::Array(vec![Value::Int(1), Value::Int(2)]))
+        );
+        // rapidjson rejects an unterminated block comment and a lone slash, also after the document.
+        for bad in ["{} /* open", "{\"k\": /* open 1}", "{} /", "{\"k\": / 1}"] {
+            assert!(Value::parse_with_comments(bad).is_none(), "{bad}");
+        }
+        assert_eq!(space_len(b"  // x\n /* y */ z", true), 16);
+        assert_eq!(space_len(b"  // x\n /* y */ z", false), 2);
     }
 }
