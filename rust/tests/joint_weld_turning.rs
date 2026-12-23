@@ -4,6 +4,9 @@
 //! at 3 rad/s on a ChLinkLockRevolute under gravity; scenes 2 and 3 let both bodies tumble free. 150 steps of 1 ms
 //! with the linearized implicit Euler and a PSOR solver of 2000 sweeps with tolerance zero, as in the C++. Scenes 4 and
 //! 5 repeat scenes 0 and 2 with `Joint::lock_spherical` against ChLinkLockSpherical and ChLinkMateSpherical.
+//! Scenes 6, 7 and 8 repeat the tumbling scene (ChLinkLockLock, ChLinkMateFix, ChLinkLockSpherical) with ten times the
+//! offset, so every row exceeds the recovery clamp of 0.6 per second; body 2 is turned against the world axes of the
+//! markers, so these scenes fail when the rows use the axes of body 2 in place of the axes of marker 2.
 //! The tolerance, declared before the comparison, is 1e-11 relative to the larger of one and the expected value.
 use chrono_rs::{
     joints::{Joint, Solver},
@@ -17,6 +20,7 @@ const TOLERANCE: f64 = 1e-11;
 
 /// Truss 0, body 1 and body 2; the hinge (scenes 0, 1 and 4) and the weld or ball joint last.
 fn world(scene: usize) -> System {
+    let offset = if scene >= 6 { 10. } else { 1. };
     let hinged = scene < 2 || scene == 4;
     let gravity = if hinged {
         Vec3::new(0., -9.81, 0.)
@@ -30,6 +34,8 @@ fn world(scene: usize) -> System {
         ..Default::default()
     };
     assert!(w.set_nsc(Some(Nsc::default())) && w.set_chrono_psor_settings(settings));
+    // ChSystem clamps each C/dt at max_penetration_recovery_speed, 0.6 by default.
+    assert!(w.set_max_penetration_recovery_speed(Some(0.6)));
     w.joint_solver = Solver::ChronoPsor;
     let mut truss = Body::new(1., Vec3::ZERO).unwrap();
     truss.fixed = true;
@@ -65,7 +71,7 @@ fn world(scene: usize) -> System {
         let hinge = Joint::lock_revolute(2, 0, Frame::new(Vec3::ZERO, Quat::IDENTITY), w.bodies());
         w.joints.push(hinge.unwrap());
     }
-    let joint = if scene < 4 {
+    let joint = if scene < 4 || scene == 6 || scene == 7 {
         Joint::weld_at(1, 2, point, w.bodies())
     } else {
         Joint::lock_spherical(1, 2, point, w.bodies())
@@ -73,8 +79,8 @@ fn world(scene: usize) -> System {
     w.joints.push(joint.unwrap());
     let centre = if hinged { Vec3::ZERO } else { p2 };
     let b1 = w.body_mut(1).unwrap();
-    b1.position = p1 + Vec3::new(4e-4, -3e-4, 2e-4);
-    b1.orientation = q1 * Quat::from_axis_angle(Vec3::new(0.6, 0., 0.8), 9e-4);
+    b1.position = p1 + Vec3::new(4e-4, -3e-4, 2e-4) * offset;
+    b1.orientation = q1 * Quat::from_axis_angle(Vec3::new(0.6, 0., 0.8), 9e-4 * offset);
     b1.angular_velocity = omega;
     b1.velocity = omega.cross(p1 - centre);
     let b2 = w.body_mut(2).unwrap();
@@ -98,9 +104,9 @@ fn rows() -> Vec<Vec<f64>> {
 #[test]
 fn replays_the_cpp_welds() {
     let rows = rows();
-    assert_eq!(rows.len(), 900);
+    assert_eq!(rows.len(), 1350);
     let mut worst = 0f64;
-    for scene in 0..6 {
+    for scene in 0..9 {
         let mut w = world(scene);
         for v in rows.iter().filter(|v| v[0] as usize == scene) {
             let step = v[1] as usize;

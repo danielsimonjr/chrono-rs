@@ -8,6 +8,10 @@
 # at 3 rad/s under gravity -Y. Scenes 2 and 3: both bodies tumble free in zero gravity, rotated at the start, with a
 # rigid initial velocity field. Scenes 4 and 5 repeat scenes 0 and 2 with a ball joint in place of the weld:
 # ChLinkLockSpherical on the spinning body and ChLinkMateSpherical on the tumbling one, whose point rows are the same.
+# Scenes 6, 7 and 8 repeat the tumbling scene with ChLinkLockLock, ChLinkMateFix and ChLinkLockSpherical and with ten
+# times the offset of body 1 (4 mm and 9 mrad), so that each residual row exceeds the recovery clamp of 0.6 per second
+# and is clamped one row at a time. The joint frame has world axes and body 2 is turned by 0.3 rad about X, so the axes
+# of marker 2 differ from the axes of body 2, and the clamp makes the result depend on which axes the rows use.
 # Body 1 is the second body of the scene (index 1), body 2 the third (index 2).
 # Headerless cpp.csv, one row per step: scene, step, time, then for body 1 and body 2: position[3], rotation[wxyz],
 # velocity[3], world angular velocity[3].
@@ -32,8 +36,9 @@ using namespace chrono;
 
 void run(int scene) {
     constexpr double dt = 1e-3;
-    const bool mate = scene % 2 == 0;
+    const bool mate = scene == 7 || (scene < 6 && scene % 2 == 0);
     const bool hinged = scene < 2 || scene == 4;
+    const double offset = scene >= 6 ? 10 : 1;
     ChSystemNSC sys;
     sys.SetGravitationalAcceleration(hinged ? ChVector3d(0, -9.81, 0) : VNULL);
     sys.SetTimestepperType(ChTimestepper::Type::EULER_IMPLICIT_LINEARIZED);
@@ -66,7 +71,7 @@ void run(int scene) {
         hinge->Initialize(b2, truss, ChFramed(VNULL));
         sys.AddLink(hinge);
     }
-    if (scene == 4) {
+    if (scene == 4 || scene == 8) {
         auto ball = chrono_types::make_shared<ChLinkLockSpherical>();
         ball->Initialize(b1, b2, ChFramed(point));
         sys.AddLink(ball);
@@ -84,8 +89,8 @@ void run(int scene) {
         sys.AddLink(weld);
     }
     // Displace body 1 after the weld is set up, then set velocities after the rotations.
-    b1->SetPos(p1 + ChVector3d(4e-4, -3e-4, 2e-4));
-    b1->SetRot(q1 * QuatFromAngleAxis(9e-4, ChVector3d(0.6, 0, 0.8)));
+    b1->SetPos(p1 + offset * ChVector3d(4e-4, -3e-4, 2e-4));
+    b1->SetRot(q1 * QuatFromAngleAxis(offset * 9e-4, ChVector3d(0.6, 0, 0.8)));
     b2->SetAngVelParent(w);
     b2->SetPosDt(Vcross(w, p2 - (hinged ? VNULL : p2)));
     b1->SetAngVelParent(w);
@@ -108,7 +113,7 @@ void run(int scene) {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 9; i++)
         run(i);
 }
 CPP
