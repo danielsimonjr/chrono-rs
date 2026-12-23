@@ -1,0 +1,99 @@
+name	line	rust	js	evidence
+class ChElementData	52	missing: no per-element data object; krm returns the matrix	missing	missing: no port
+GetKRM()	54	missing: no per-element data object; krm returns the matrix	missing	missing: no port
+class ChElementDataNONE	59	missing: no per-element data object; krm returns the matrix	missing	missing: no port
+class ChElementDataKRM	70	missing: no per-element data object; krm returns the matrix	missing	missing: no port
+GetKRM()	72	missing: no per-element data object; krm returns the matrix	missing	missing: no port
+struct tuple_as_sharedptr	84	missing: C++ type helper	missing	missing: not needed
+struct tuple_as_sharedptr<std::tuple<Ts...>>	86	missing: C++ type helper	missing	missing: not needed
+make_basearray_from_tuple_IMPL( const Tuple& t, std::index_sequence<Is...>)	93	missing: C++ type helper	missing	missing: not needed
+make_basearray_from_tuple(const std::tuple<Ts...>& t)	97	missing: C++ type helper	missing	missing: not needed
+class ChFEModel	114	missing: no polymorphic model container	missing	missing: no port
+AddElement(std::shared_ptr<ChFieldElement> melement)	119	rust/src/thermal.rs ThermalMesh::add_tetra	createThermalMesh addTetra	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Thermal tetrahedra only (the replay adds them to ChFEModelThermal).
+RemoveElement(std::shared_ptr<ChFieldElement> melement)	122	missing: elements cannot be removed	missing	missing: no port
+IsElementAdded(std::shared_ptr<ChFieldElement> melement)	125	missing: element indices are range-checked instead	missing	missing: no port
+InitialDataSetup()	129	missing: no per-element data to wire	missing	missing: no port
+GetNumPerNodeCoordsPosLevel()	133	missing: no field bookkeeping	missing	missing: no port
+GetNumPerNodeCoordsVelLevel()	135	missing: no field bookkeeping	missing	missing: no port
+GetNumNodes()	137	missing: no field bookkeeping	missing	missing: no port
+GetNumFields()	140	missing: no field bookkeeping	missing	missing: no port
+GetField(int nfield)	142	missing: no field bookkeeping	missing	missing: no port
+class IteratorOnElements	150	missing: no element iterator	missing	missing: no port
+~IteratorOnElements()	152	missing: no element iterator	missing	missing: no port
+get_element()	153	missing: no element iterator	missing	missing: no port
+get_data_per_element()	154	missing: no element iterator	missing	missing: no port
+get_data_per_matpoint(unsigned int i_matpoint)	155	missing: no element iterator	missing	missing: no port
+get_data_per_matpoint_aux(unsigned int i_matpoint)	156	missing: no element iterator	missing	missing: no port
+get_data_per_node(unsigned int i_node, unsigned int i_field)	157	missing: no element iterator	missing	missing: no port
+next()	158	missing: no element iterator	missing	missing: no port
+is_end()	159	missing: no element iterator	missing	missing: no port
+CreateIteratorOnElements()	161	missing: no element iterator	missing	missing: no port
+GetFieldStateBlock(std::shared_ptr<ChFieldElement> melement, ChVectorDynamic<>& S, unsigned int i_field)	167	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element positions block.
+GetFieldStateBlockDt(std::shared_ptr<ChFieldElement> melement, ChVectorDynamic<>& dSdt, unsigned int i_field)	173	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element velocities block.
+class ChFEModelImpl	206	missing: no generic model template or per-element data	missing	missing: no port
+class DataPerElement	210	missing: no generic model template or per-element data	missing	missing: no port
+DataPerElement(int n_matpoints = 0, int n_nodes = 0)	212	missing: no generic model template or per-element data	missing	missing: no port
+DataPerElement(const DataPerElement&)	223	missing: no generic model template or per-element data	missing	missing: no port
+operator=(const DataPerElement&)	224	missing: no generic model template or per-element data	missing	missing: no port
+DataPerElement(DataPerElement&& other)	226	missing: no generic model template or per-element data	missing	missing: no port
+operator=(DataPerElement&& other)	232	missing: no generic model template or per-element data	missing	missing: no port
+ChFEModelImpl(typename tuple_as_sharedptr<T_per_node>::type mfields)	245	missing: no generic model template or per-element data	missing	missing: no port
+ElementData(std::shared_ptr<ChFieldElement> melement)	249	missing: no generic model template or per-element data	missing	missing: no port
+AddElement(std::shared_ptr<ChFieldElement> melement)	261	rust/src/thermal.rs ThermalMesh::add_tetra	createThermalMesh addTetra	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Thermal tetrahedra only (the replay adds them to ChFEModelThermal).
+RemoveElement(std::shared_ptr<ChFieldElement> melement)	266	missing: elements cannot be removed	missing	missing: no port
+IsElementAdded(std::shared_ptr<ChFieldElement> melement)	269	missing: element indices are range-checked instead	missing	missing: no port
+InitialDataSetup()	274	missing: no per-element data to wire	missing	missing: no port
+GetNumPerNodeCoordsPosLevel()	331	missing: no field bookkeeping	missing	missing: no port
+GetNumPerNodeCoordsVelLevel()	332	missing: no field bookkeeping	missing	missing: no port
+GetNumNodes()	333	missing: no field bookkeeping	missing	missing: no port
+GetNumFields()	335	missing: no field bookkeeping	missing	missing: no port
+GetField(int nfield)	336	missing: no field bookkeeping	missing	missing: no port
+class IteratorOnElements	338	missing: no element iterator	missing	missing: no port
+IteratorOnElements(InternalIterator begin, InternalIterator end)	343	missing: no element iterator	missing	missing: no port
+get_element()	346	missing: no element iterator	missing	missing: no port
+get_data_per_element()	349	missing: no element iterator	missing	missing: no port
+get_data_per_matpoint(unsigned int i_matpoint)	352	missing: no element iterator	missing	missing: no port
+get_data_per_matpoint_aux(unsigned int i_matpoint)	358	missing: no element iterator	missing	missing: no port
+get_data_per_node(unsigned int i_node, unsigned int i_field)	364	missing: no element iterator	missing	missing: no port
+next()	367	missing: no element iterator	missing	missing: no port
+is_end()	370	missing: no element iterator	missing	missing: no port
+CreateIteratorOnElements()	374	missing: no element iterator	missing	missing: no port
+GetFieldStateBlock(std::shared_ptr<ChFieldElement> melement, ChVectorDynamic<>& S, unsigned int i_field)	378	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element positions block.
+GetFieldStateBlockDt(std::shared_ptr<ChFieldElement> melement, ChVectorDynamic<>& dSdt, unsigned int i_field)	389	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element velocities block.
+GetFieldPackedStateBlock(std::shared_ptr<ChFieldElement> melement, DataPerElement& elementdata, ChMatrixDynamic<>& S_hh, unsigned int i_field)	406	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element positions block.
+GetFieldPackedStateBlockDt(std::shared_ptr<ChFieldElement> melement, DataPerElement& elementdata, ChMatrixDynamic<>& dSdt_hh, unsigned int i_field)	419	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — The caller passes the element velocities block.
+ElementComputeInternalLoads(std::shared_ptr<ChFieldElement> melement	431	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Element internal loads of ChFEModelDeformation.
+ElementComputeKRMmatrices(std::shared_ptr<ChFieldElement> melement	439	rust/src/field/deformation.rs krm	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — k K + r R + m M of ChFEModelDeformation.
+ElementIntLoadLumpedMass_Md(std::shared_ptr<ChFieldElement> melement, DataPerElement& data	452	missing: diagonal-scaling lumping is not ported; ThermalMesh lumps as ChElementTetraCorot_4_P	missing	missing: no port
+ElementUpdateEndStep(std::shared_ptr<ChFieldElement> melement, DataPerElement& data, double time	482	missing: no ported material has end-of-step state	missing	missing: no port
+PointUpdateEndStep(std::shared_ptr<ChFieldElement> melement	496	missing: no ported material has end-of-step state	missing	missing: no port
+Setup()	511	missing: no system setup or update	missing	missing: system interface
+SetupInitial()	534	missing: no system setup or update	missing	missing: system interface
+Update(double time, UpdateFlags update_flags)	543	missing: no system setup or update	missing	missing: system interface
+ForceToRest()	556	missing: no system setup or update	missing	missing: system interface
+GetNumCoordsPosLevel()	557	missing: ChSystem state exchange is not ported	missing	missing: system interface
+GetNumCoordsVelLevel()	558	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntStateGather(const unsigned int off_x	561	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntStateScatter(const unsigned int off_x	586	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntStateGatherAcceleration(const unsigned int off_a	612	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntStateScatterAcceleration(const unsigned int off_a	631	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntStateIncrement(const unsigned int off_x	652	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntStateOnEndStep(double T)	675	missing: no ported material has end-of-step state	missing	missing: no port
+IntStateGetIncrement(const unsigned int off_x	684	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntLoadResidual_F(const unsigned int off	709	rust/src/thermal/implicit.rs ThermalMesh::step_implicit	createThermalMesh stepImplicit	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Assembled for thermal tetrahedra only: dt (P - K(T) T) in the residual.
+IntLoadResidual_Mv(const unsigned int off	754	rust/src/thermal/implicit.rs ThermalMesh::step_implicit	createThermalMesh stepImplicit	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Thermal tetrahedra only: C (T - T0) with consistent capacity.
+IntLoadLumpedMass_Md(const unsigned int off	818	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntToDescriptor(	861	missing: ChSystem state exchange is not ported	missing	missing: system interface
+IntFromDescriptor(	885	missing: ChSystem state exchange is not ported	missing	missing: system interface
+InjectVariables(ChSystemDescriptor& descriptor)	906	missing: ChSystem state exchange is not ported	missing	missing: system interface
+LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	919	rust/src/thermal/implicit.rs ThermalMesh::step_implicit	createThermalMesh stepImplicit	rust/tests/thermal_implicit.rs + rust/tests/thermal_implicit.mjs — Thermal tetrahedra only: C + dt K on the free nodes.
+InjectKRMMatrices(ChSystemDescriptor& descriptor)	933	missing: ChSystem state exchange is not ported	missing	missing: system interface
+GetMaterial()	944	missing: no polymorphic material accessor	missing	missing: no port
+class ChFEModelIntegrating	975	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Quadrature loop over FieldElement::quadrature.
+ChFEModelIntegrating(typename tuple_as_sharedptr<T_per_node>::type mfields)	981	missing: no generic model template	missing	missing: no port
+ElementComputeInternalLoads(std::shared_ptr<ChFieldElement> melement	986	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — s = w det J at each point of the element order; Rust rejects det J <= 0 where the class integrates a negative weight.
+ElementComputeKRMmatrices(std::shared_ptr<ChFieldElement> melement	1009	rust/src/field/deformation.rs krm	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Same loop for H.
+PointComputeInternalLoads(std::shared_ptr<ChFieldElement> melement	1041	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Point body inside the loop.
+PointComputeKRMmatrices(std::shared_ptr<ChFieldElement> melement	1055	rust/src/field/deformation.rs krm	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — Point body inside the loop.
+class ChFEModelGeneric	1080	missing: no generic model template	missing	missing: no port
+ChFEModelGeneric(typename tuple_as_sharedptr<T_per_node>::type mfields)	1083	missing: no generic model template	missing	missing: no port

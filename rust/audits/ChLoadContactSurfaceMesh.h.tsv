@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+ChLoadContactSurfaceMesh	33	missing — no load that maps external contact forces on a contact surface mesh; rust/src/fea/projection.rs applies contact forces inside the steps	missing — not ported	missing — not ported
+ChLoadContactSurfaceMesh()	35	missing — no load that maps external contact forces on a contact surface mesh; rust/src/fea/projection.rs applies contact forces inside the steps	missing — not ported	missing — not ported
+~ChLoadContactSurfaceMesh()	37	missing — a destructor	missing — a destructor	missing — a destructor
+SupportsCheckpoint()	40	missing — no checkpoint of this type	missing — no checkpoint	missing — no checkpoint
+Clone()	43	missing — no load that maps external contact forces on a contact surface mesh; rust/src/fea/projection.rs applies contact forces inside the steps	missing — not ported	missing — not ported
+OutputSimpleMesh()	51	missing — no load that maps external contact forces on a contact surface mesh; rust/src/fea/projection.rs applies contact forces inside the steps	missing — not ported	missing — not ported
+InputSimpleForces()	60	missing — no load that maps external contact forces on a contact surface mesh; rust/src/fea/projection.rs applies contact forces inside the steps	missing — not ported	missing — not ported
+SetContactMesh()	66	missing — no load that maps external contact forces on a contact surface mesh; rust/src/fea/projection.rs applies contact forces inside the steps	missing — not ported	missing — not ported
+GetContactMesh()	69	missing — no load that maps external contact forces on a contact surface mesh; rust/src/fea/projection.rs applies contact forces inside the steps	missing — not ported	missing — not ported
+GetForces()	74	missing — no load that maps external contact forces on a contact surface mesh; rust/src/fea/projection.rs applies contact forces inside the steps	missing — not ported	missing — not ported

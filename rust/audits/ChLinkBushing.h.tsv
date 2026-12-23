@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChLinkBushing : public ChLinkLock	31	missing — rust/src/loads/bushing.rs Bushing::new ports ChLoadBodyBodyBushingGeneric, a different class	missing	missing — No ChLinkLock-based bushing.
+enum class Type	33	missing	missing	missing — No bushing type.
+Mount	34	missing	missing	missing — Six compliant directions not ported for this class.
+Spherical	35	missing	missing	missing — Translational-only compliance not ported for this class.
+ChLinkBushing(Type bushing_type = Type::Mount)	39	missing	missing	missing — Default Mount not ported.
+~ChLinkBushing()	41	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+Clone() const	43	missing	missing	missing — No virtual clone API.
+Initialize(body1, body2, frame, K, R)	45	missing	missing	missing — Diagonal ChLinkForce springs on a free ChLinkLock not ported.
+GetForce() const	52	missing	missing	missing — No relM-based force getter.
+GetTorque() const	55	missing	missing	missing — No relRotaxis-based torque getter.
+ArchiveOut(ChArchiveOut& archive_out)	58	missing	missing	missing — No archive of this class.
+ArchiveIn(ChArchiveIn& archive_in)	61	missing	missing	missing — No archive of this class.

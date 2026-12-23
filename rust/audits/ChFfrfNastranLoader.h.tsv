@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+ChFfrfNastranModel	40	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+grid_ids	41	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+positions	42	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+M	43	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+K	44	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+tetrahedra	45	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+element_ids	46	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+GetNodeIndex()	49	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+ChFfrfNastranLoader	61	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
+Load()	64	missing — the Nastran bulk-data loader of the offline FFRF reduction is not ported; rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported

@@ -238,3 +238,299 @@ pub extern "C" fn rm3_query(action: u32, dt: f64) -> usize {
         })
     })
 }
+
+use crate::math::{Quat, Vec3};
+use crate::mbs_yaml::tdpf::{ExcitationInterpolation, ExcitationMethod, Partition, SeaState};
+use crate::tdpf::floating::{FloatingBody, FloatingSystem};
+use crate::tdpf::hydro::{BodyState, HydroModel, HydroOptions, MAX_BODIES};
+use crate::tdpf::waves::MAX_ETA_SAMPLES;
+
+/// Largest number of sea state partitions passed to `tdpf_hydro_init`.
+const MAX_PARTITIONS: usize = 64;
+/// Values before the partitions in `tdpf_hydro_init`.
+const HYDRO_HEAD: usize = 29;
+
+thread_local! {
+    static HYDRO: RefCell<Option<HydroModel>> = const { RefCell::new(None) };
+    static FLOATING: RefCell<Option<FloatingSystem>> = const { RefCell::new(None) };
+}
+
+fn code(value: f64, names: &[&'static str]) -> Option<&'static str> {
+    names.get(super::geometry::index(value)?).copied()
+}
+
+/// The options of `tdpf_hydro_init`: sea state kind (0 none, 1 regular, 2 irregular),
+/// depth, g, amplitude, omega, direction (deg), phase, n_omega, n_theta, omega_min,
+/// omega_max, seed, partition count P, record length E; radiation truncation, smoothing
+/// (0 none, 1 sg, 2 moving_average), window, taper (0 or 1), start, end and final
+/// amplitude; excitation method (0 auto, 1 IRF, 2 frequency domain), interpolation (0
+/// Cartesian, 1 polar), ramp, excitation truncation, gravity x, y, z, compiled quirks (0
+/// or 1); then P × (spectrum
+/// (0 jonswap, 1 pierson_moskowitz), Hs, Tp, gamma, spreading (0 none, 1 cos2s), mean
+/// direction (deg), s) and E × (time, elevation).
+fn hydro_options(data: &[f64]) -> Option<HydroOptions> {
+    let head = data.get(..HYDRO_HEAD)?;
+    let count = |v: f64, max: usize| super::geometry::index(v).filter(|&n| n <= max);
+    let partitions = count(head[12], MAX_PARTITIONS)?;
+    let record = count(head[13], MAX_ETA_SAMPLES)?;
+    let int = |v: f64| (v.fract() == 0. && v.abs() <= f64::from(i32::MAX)).then_some(v as i32);
+    if data.len() != HYDRO_HEAD + 7 * partitions + 2 * record {
+        return None;
+    }
+    let mut sea = SeaState {
+        kind: code(head[0], &["none", "regular", "irregular"])?.into(),
+        depth: head[1],
+        g: head[2],
+        amplitude: head[3],
+        omega: head[4],
+        direction_deg: head[5],
+        phase_rad: head[6],
+        n_omega: int(head[7])?,
+        n_theta: int(head[8])?,
+        omega_min: head[9],
+        omega_max: head[10],
+        seed: int(head[11])?,
+        ..SeaState::default()
+    };
+    let mut o = HydroOptions::default();
+    o.radiation.truncation_time = head[14];
+    o.radiation.smoothing_type = code(head[15], &["none", "sg", "moving_average"])?.into();
+    o.radiation.smoothing_window = int(head[16])?;
+    o.radiation.taper_enabled = code(head[17], &["off", "on"])? == "on";
+    o.radiation.taper_start_fraction = head[18];
+    o.radiation.taper_end_fraction = head[19];
+    o.radiation.taper_final_amplitude = head[20];
+    o.excitation_method = [
+        ExcitationMethod::Auto,
+        ExcitationMethod::IrfConvolution,
+        ExcitationMethod::FrequencyDomain,
+    ][super::geometry::index(head[21]).filter(|&i| i < 3)?];
+    o.excitation_interpolation = [
+        ExcitationInterpolation::Cartesian,
+        ExcitationInterpolation::Polar,
+    ][super::geometry::index(head[22]).filter(|&i| i < 2)?];
+    o.ramp_duration = head[23];
+    o.excitation_truncation_time = head[24];
+    o.gravity = Vec3::new(head[25], head[26], head[27]);
+    o.compiled_quirks = code(head[28], &["off", "on"])? == "on";
+    let rest = &data[HYDRO_HEAD..];
+    for p in rest[..7 * partitions].as_chunks::<7>().0 {
+        sea.partitions.push(Partition {
+            spectrum: code(p[0], &["jonswap", "pierson_moskowitz"])?.into(),
+            hs: p[1],
+            tp: p[2],
+            gamma: p[3],
+            spreading: code(p[4], &["none", "cos2s"])?.into(),
+            mean_direction_deg: p[5],
+            s: p[6],
+        });
+    }
+    if record > 0 {
+        sea.eta_file_path = "eta".into();
+        o.eta_record = Some(rest[7 * partitions..].as_chunks::<2>().0.to_vec());
+    }
+    o.sea_state = sea;
+    Some(o)
+}
+
+/// Input: a BEMIO file and the options of [hydro_options]. Builds the hydrodynamic model
+/// of `ChFsiFluidSystemTDPF` for `bodies` bodies and drops a floating system. Returns the
+/// number of wave components (0 in still water), or -1.
+#[no_mangle]
+pub extern "C" fn tdpf_hydro_init(bodies: usize) -> i32 {
+    if bodies == 0 || bodies > MAX_BODIES {
+        return -1;
+    }
+    let Some(options) = DATA.with_borrow(|d| hydro_options(d)) else {
+        return -1;
+    };
+    let model = INPUT.with_borrow(|bytes| {
+        let data = BemioData::read(bytes, bodies).ok()?;
+        HydroModel::new(&data, bodies, &options).ok()
+    });
+    let Some(model) = model else { return -1 };
+    let Ok(n) = i32::try_from(model.wave().components.len()) else {
+        return -1;
+    };
+    HYDRO.with(|slot| slot.replace(Some(model)));
+    FLOATING.with(|slot| slot.replace(None));
+    n
+}
+
+fn read_state(s: &[f64]) -> BodyState {
+    BodyState {
+        position: Vec3::new(s[0], s[1], s[2]),
+        rotation: Quat::new(s[3], s[4], s[5], s[6]),
+        velocity: Vec3::new(s[7], s[8], s[9]),
+        angular_velocity: Vec3::new(s[10], s[11], s[12]),
+    }
+}
+
+/// Queries of the model of `tdpf_hydro_init`. Action 0: loads at time `argument` for the
+/// 13 values per body of the input (position, quaternion, velocity, angular velocity in
+/// the absolute frame), 6 per body out. 1: added mass blocks (36 per body). 2: wave
+/// elevation, velocity and acceleration at the input (x, y, z) and time `argument`. 3:
+/// reset. 4: equilibrium (center of gravity) per body. 5: wave components (omega, k,
+/// direction, amplitude, phase each). Returns the output length, or 0.
+#[no_mangle]
+pub extern "C" fn tdpf_hydro_query(action: u32, argument: f64) -> usize {
+    HYDRO.with_borrow_mut(|slot| {
+        let Some(m) = slot.as_mut() else { return 0 };
+        DATA.with_borrow_mut(|data| {
+            let mut out = Vec::new();
+            match action {
+                0 => {
+                    if data.len() != 13 * m.bodies() {
+                        return 0;
+                    }
+                    let states: Vec<BodyState> = data
+                        .as_chunks::<13>()
+                        .0
+                        .iter()
+                        .map(|s| read_state(s))
+                        .collect();
+                    let Some(loads) = m.evaluate(&states, argument) else {
+                        return 0;
+                    };
+                    for f in loads {
+                        out.extend([
+                            f.force.x, f.force.y, f.force.z, f.torque.x, f.torque.y, f.torque.z,
+                        ]);
+                    }
+                }
+                1 => (0..m.bodies())
+                    .for_each(|b| out.extend(m.added_mass(b).into_iter().flatten().flatten())),
+                2 => {
+                    let &[x, y, z] = data.as_slice() else {
+                        return 0;
+                    };
+                    let p = Vec3::new(x, y, z);
+                    if !p.is_finite() || !argument.is_finite() {
+                        return 0;
+                    }
+                    let (v, a) = (
+                        m.wave().velocity(p, argument),
+                        m.wave().acceleration(p, argument),
+                    );
+                    out.extend([
+                        m.wave().elevation(p, argument),
+                        v.x,
+                        v.y,
+                        v.z,
+                        a.x,
+                        a.y,
+                        a.z,
+                    ]);
+                }
+                3 => {
+                    m.reset();
+                    out.push(0.);
+                }
+                4 => (0..m.bodies())
+                    .filter_map(|b| m.equilibrium(b))
+                    .for_each(|c| out.extend([c.x, c.y, c.z])),
+                5 => m
+                    .wave()
+                    .components
+                    .iter()
+                    .for_each(|c| out.extend([c.omega, c.k, c.direction, c.amplitude, c.phase])),
+                _ => return 0,
+            }
+            *data = out;
+            data.len()
+        })
+    })
+}
+
+/// Input: per body of the model of `tdpf_hydro_init` the mass, 9 inertia values (row
+/// major), position, quaternion, velocity and angular velocity in body axes (23 values),
+/// then gravity and `refs` reference points (0 or one per body, body axes). Moves the
+/// model into a floating system. Returns false (model kept) on invalid input.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_init(refs: usize) -> bool {
+    let Some(n) = HYDRO.with_borrow(|m| m.as_ref().map(HydroModel::bodies)) else {
+        return false;
+    };
+    if refs != 0 && refs != n {
+        return false;
+    }
+    let parsed = DATA.with_borrow(|d| {
+        if d.len() != 23 * n + 3 + 3 * refs {
+            return None;
+        }
+        let bodies: Vec<FloatingBody> = d[..23 * n]
+            .as_chunks::<23>()
+            .0
+            .iter()
+            .map(|b| FloatingBody {
+                mass: b[0],
+                inertia: [[b[1], b[2], b[3]], [b[4], b[5], b[6]], [b[7], b[8], b[9]]],
+                position: Vec3::new(b[10], b[11], b[12]),
+                rotation: Quat::new(b[13], b[14], b[15], b[16]),
+                velocity: Vec3::new(b[17], b[18], b[19]),
+                angular_velocity: Vec3::new(b[20], b[21], b[22]),
+            })
+            .collect();
+        let g = Vec3::new(d[23 * n], d[23 * n + 1], d[23 * n + 2]);
+        let points: Vec<Vec3> = d[23 * n + 3..]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| Vec3::new(p[0], p[1], p[2]))
+            .collect();
+        Some((bodies, g, points))
+    });
+    let Some((bodies, g, points)) = parsed else {
+        return false;
+    };
+    let Some(model) = HYDRO.with_borrow(|m| m.clone()) else {
+        return false;
+    };
+    let Ok(system) = FloatingSystem::new(model, bodies, g, &points) else {
+        return false;
+    };
+    HYDRO.with(|slot| slot.replace(None));
+    FLOATING.with(|slot| slot.replace(Some(system)));
+    true
+}
+
+/// Floating system of `tdpf_floating_init`. Action 0: state (time, then 13 values per
+/// body: position, quaternion, velocity, angular velocity in body axes). 1: reset, then
+/// the state. 2: one step of length `argument`: the state after it and 6 load values per
+/// body. 3: mass matrix (6N × 6N). Returns the output length, or 0.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_query(action: u32, argument: f64) -> usize {
+    FLOATING.with_borrow_mut(|slot| {
+        let Some(sys) = slot.as_mut() else { return 0 };
+        let mut loads = Vec::new();
+        match action {
+            0 => {}
+            1 => sys.reset(),
+            2 => match sys.step(argument) {
+                Some(l) => loads = l,
+                None => return 0,
+            },
+            3 => {
+                let m = sys.mass_matrix();
+                let len = m.len();
+                DATA.with(|d| d.replace(m));
+                return len;
+            }
+            _ => return 0,
+        }
+        let mut out = vec![sys.time()];
+        for b in sys.bodies() {
+            let (p, q, v, w) = (b.position, b.rotation, b.velocity, b.angular_velocity);
+            out.extend([
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+            ]);
+        }
+        for f in loads {
+            out.extend([
+                f.force.x, f.force.y, f.force.z, f.torque.x, f.torque.y, f.torque.z,
+            ]);
+        }
+        DATA.with(|d| d.replace(out));
+        DATA.with_borrow(Vec::len)
+    })
+}
