@@ -35,7 +35,7 @@ fn chain(points: impl Iterator<Item = Point>, hull: &mut Vec<Point>) -> (i64, f6
     for edge in hull.windows(2) {
         let (a, b) = (edge[0], edge[1]);
         twice_area += a.0 * b.1 - a.1 * b.0;
-        length += ((b.0 - a.0) as f64).hypot((b.1 - a.1) as f64);
+        length += crate::math::hypot((b.0 - a.0) as f64, (b.1 - a.1) as f64);
     }
     (twice_area, length)
 }

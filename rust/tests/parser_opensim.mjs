@@ -68,9 +68,13 @@ const malformed = double.replace("<parent_body>ground", "<parent_body>rod2");
 const mislabelled = double.replace("<gravity>", '<gravity units="cm/s2">');
 const underflow = double.replace("<mass>1", "<mass>1e-320");
 const dangling = double.replace("<coordinate>q2", "<coordinate>missing");
-for (const invalid of [null, "", malformed, mislabelled, underflow, dangling, double.replace("30000", "40000"),
+// The C++ skips a CoordinateActuator and reads only the default value of a
+// coordinate: these decks load.
+for (const skipped of [dangling, double.replace("<locked>false", "<locked>true")])
+    assert.ok((await parseOpenSim(source, skipped)).bodies.length > 0);
+for (const invalid of [null, "", malformed, mislabelled, underflow, double.replace("30000", "40000"),
     double.replaceAll("CoordinateActuator", "PointActuator"), ball.replaceAll("BallJoint", "CustomJoint"),
-    double.replace("<locked>false", "<locked>true"), offset.replace("<mass>2", "<mass>NaN"),
+    offset.replace("<mass>2", "<mass>NaN"),
     offset.replace("<inertia_xy>0", "<inertia_xy>0.5"), "x".repeat(8 * 1024 * 1024 + 1)]) {
     await assert.rejects(parseOpenSim(source, invalid), RangeError);
 }
@@ -86,7 +90,7 @@ assert.equal(load(offset), 68);
 assert.equal(wasm.step(0.001), 1);
 const speed = wasm.state(2, 3);
 assert.ok(Math.abs(speed) > 1e-8);
-for (const invalid of [malformed, mislabelled, underflow, dangling]) assert.equal(load(invalid), 0);
+for (const invalid of [malformed, mislabelled, underflow]) assert.equal(load(invalid), 0);
 assert.equal(wasm.body_count(), 3);
 assert.equal(wasm.state(2, 3), speed);
 assert.equal(wasm.time(), 0.001);

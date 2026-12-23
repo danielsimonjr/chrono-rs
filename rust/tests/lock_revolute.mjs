@@ -39,8 +39,11 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 // Rotate the second marker away from the pin after assembly. For a 90° turn
 // about +Y its arm is now +Z. The rotating basis adds the marker separation
 // to the lever arm. Reversing the bodies makes marker B stationary.
+// The offset asks for more than the default recovery clamp of 0.6 m/s: lift the
+// clamp to check the Jacobian against the whole C/dt.
 for (const mode of ["direct", "lock", "reversed"]) {
     const world = await createSystem(module);
+    world.setMaxPenetrationRecoverySpeed(1e9);
     const ground = world.addBody({ fixed: true }), b = world.addBody({ position: [1, 0, 0] });
     if (mode === "direct") world.addRevolute(ground, b, zero, [0, 1, 0]);
     else if (mode === "lock") world.addLockRevolute(ground, b, zero, zToY);
@@ -53,8 +56,9 @@ for (const mode of ["direct", "lock", "reversed"]) {
 
 {
     // A 60° tilt excites the E1 quaternion constraint. Its linearized
-    // correction about X is -2 tan(30°) / dt.
+    // correction about X is -2 tan(30°) / dt, without the recovery clamp.
     const world = await createSystem(module);
+    world.setMaxPenetrationRecoverySpeed(1e9);
     const ground = world.addBody({ fixed: true }), b = world.addBody();
     world.addLockRevolute(ground, b, zero, [1, 0, 0, 0]);
     world.setOrientation(b, [Math.sqrt(3) / 2, 0.5, 0, 0]);

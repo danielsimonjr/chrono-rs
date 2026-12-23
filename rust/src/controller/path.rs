@@ -75,7 +75,7 @@ fn signed_error(position: Vec3, sentinel: Vec3, target: Vec3) -> Option<f64> {
     Some(if side == 0. {
         0.
     } else {
-        offset.x.hypot(offset.y).copysign(side)
+        crate::math::hypot(offset.x, offset.y).copysign(side)
     })
 }
 

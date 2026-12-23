@@ -47,9 +47,12 @@ async function build(rows, compiledQuirks) {
     return { mesh, kinds, links };
 }
 
-for (const name of ["fea-mixed-step.csv", "fea-mixed-mate.csv", "fea-mixed-pressure.csv"]) {
+for (const [name, solver] of ["fea-mixed-step.csv", "fea-mixed-mate.csv", "fea-mixed-pressure.csv"]
+    .flatMap(name => [[name, "automatic"], [name, "sparse"]])) {
     const rows = await table(name);
     const { mesh, kinds, links } = await build(rows, true);
+    // The sparse LU after its fill-reducing order replays the same tables within the same tolerances.
+    mesh.setLinearSolver(solver);
     // The pressure variant loads the three shells, with the compiled row shift behind the fixed 3833 nodes.
     if (name === "fea-mixed-pressure.csv") {
         assert.equal(mesh.addPressure(1, 200, 2, true), 0);
@@ -79,7 +82,7 @@ for (const name of ["fea-mixed-step.csv", "fea-mixed-mate.csv", "fea-mixed-press
         }
         assert.equal(k, r.length);
     }
-    console.log(`${name}: ${samples} values, largest state error ${state}, reaction error ${reaction}`);
+    console.log(`${name} (${solver}): ${samples} values, largest state error ${state}, reaction error ${reaction}`);
     assert.ok(state < STATE_TOL, `state error ${state}`);
     assert.ok(reaction < REACTION_TOL, `reaction error ${reaction}`);
 }
@@ -137,18 +140,123 @@ const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
     kinds.forEach((kind, id) => assert.deepEqual(mesh.node(id, kindNames[kind]), before[id]));
 }
 
-// The limit of unknowns (1536 coordinates plus three per link in WebAssembly): the largest mesh steps with the memory
-// below 96 MiB, one node more is refused.
+// The limit of unknowns (16384 coordinates plus three per link in WebAssembly): the largest mesh steps by the sparse LU
+// with the memory below 96 MiB, one node more is refused; the dense solver refuses it at the step, which leaves it.
 {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
-    for (let i = 0; i < 512; i++) {
+    for (let i = 0; i < 5461; i++) {
         mesh.addNode("xyz", { x: [i, 0, 0], v: [0, 0, 0] });
         mesh.setMass(i, 1);
     }
     assert.throws(() => mesh.addNode("xyz", { x: [0, 0, 0], v: [0, 0, 0] }));
+    assert.throws(() => mesh.setLinearSolver("lu"));
+    mesh.setLinearSolver("dense");
+    assert.throws(() => mesh.step(1e-3));
+    const kept = mesh.node(5460, "xyz");
+    assert.deepEqual([kept.time, ...kept.x, ...kept.v], [0, 5460, 0, 0, 0, 0, 0]);
+    mesh.setLinearSolver("automatic");
     mesh.step(1e-3);
-    const { v } = mesh.node(511, "xyz");
+    const { v } = mesh.node(5460, "xyz");
     assert.ok(Math.abs(v[2] + 9.81e-3) < 1e-15);
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+}
+
+// A grid of nx x ny ANCF 3833 shells (eight xyzDD nodes each, 0.1 m, the edge x = 0 fixed). Returns the mesh and
+// the id of the free corner.
+async function grid3833(nx, ny) {
+    const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    const id = new Map();
+    for (let i = 0; i <= 2 * nx; i++) {
+        for (let j = 0; j <= 2 * ny; j++) {
+            if (i % 2 && j % 2) continue;
+            id.set(`${i},${j}`, mesh.addNode("xyzDD", { x: [0.05 * i, 0.05 * j, 0, 0, 0, 1, 0, 0, 0], v: new Array(9).fill(0) }, i === 0));
+        }
+    }
+    const layers = [{ thickness: 0.002, angle: 0, density: 500, young: 5e7, poisson: 0.3 }];
+    for (let a = 0; a < nx; a++) {
+        for (let b = 0; b < ny; b++) {
+            const [i, j] = [2 * a, 2 * b];
+            const at = [[i, j], [i + 2, j], [i + 2, j + 2], [i, j + 2], [i + 1, j], [i + 2, j + 1], [i + 1, j + 2], [i, j + 1]];
+            mesh.addShell3833(at.map(([p, q]) => id.get(`${p},${q}`)), { alpha: 0.01, layers });
+        }
+    }
+    return { mesh, corner: id.get(`${2 * nx},${2 * ny}`) };
+}
+
+// The sparse matrix of a step holds at most 786432 entries in WebAssembly and its factors 3 Mi entries: a grid of
+// 15 x 14 ANCF 3833 shells (5940 free unknowns, 779382 entries of the pattern, 2262096 in the factors) steps below
+// 96 MiB, and a grid of
+// 5 x 5 with the same result as the dense solver; a grid of 15 x 15 (6345 unknowns, 834381 entries) exceeds the
+// matrix budget, and its step fails before the allocation with the mesh unchanged.
+{
+    const { mesh, corner } = await grid3833(15, 14);
+    const start = performance.now();
+    mesh.step(1e-3);
+    const elapsed = performance.now() - start;
+    const sparse = mesh.node(corner, "xyzDD");
+    console.log(`15 x 14 ANCF 3833 shells, sparse step: ${elapsed.toFixed(0)} ms, memory ${mesh.memoryBytes()} bytes`);
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+    assert.ok(sparse.x[2] < 0);
+    const dense = (await grid3833(15, 14)).mesh;
+    dense.setLinearSolver("dense");
+    assert.throws(() => dense.step(1e-3));
+    const small = await grid3833(5, 5);
+    small.mesh.step(1e-3);
+    const smallDense = await grid3833(5, 5);
+    smallDense.mesh.setLinearSolver("dense");
+    smallDense.mesh.step(1e-3);
+    const [a, b] = [small.mesh.node(small.corner, "xyzDD"), smallDense.mesh.node(smallDense.corner, "xyzDD")];
+    [...a.x, ...a.v].forEach((value, k) => assert.ok(Math.abs(value - [...b.x, ...b.v][k]) < 1e-12, `${value}`));
+}
+{
+    const { mesh, corner } = await grid3833(15, 15);
+    const before = mesh.node(corner, "xyzDD");
+    assert.throws(() => mesh.step(1e-3));
+    assert.deepEqual(mesh.node(corner, "xyzDD"), before);
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+}
+
+// A strip of 1001 x 2 ANCF 3423 shell nodes (12012 unknowns, 1000 elements), which the sparse LU of natural order
+// could not factor within its budget, steps below 96 MiB: in one step from rest the far end falls by -g dt and the
+// two rows stay mirror images.
+{
+    const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    for (let i = 0; i < 1001; i++) {
+        for (let j = 0; j < 2; j++) mesh.addNode("xyzD", { x: [0.05 * i, 0.05 * j, 0, 0, 0, 1], v: new Array(6).fill(0) }, i === 0);
+    }
+    const layers = [{ thickness: 0.01, angle: 0, density: 500, young: 1e7, poisson: 0.3 }];
+    for (let i = 0; i < 1000; i++) mesh.addShellAncf([2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1], { lengthX: 0.05, lengthY: 0.05, layers });
+    const start = performance.now();
+    mesh.step(1e-3);
+    console.log(`1001 x 2 strip, sparse step: ${(performance.now() - start).toFixed(0)} ms, memory ${mesh.memoryBytes()} bytes`);
+    const [a, b] = [mesh.node(2000, "xyzD"), mesh.node(2001, "xyzD")];
+    assert.ok(Math.abs(a.v[2] + 9.81e-3) < 1e-9, `${a.v[2]}`);
+    assert.ok(Math.abs(a.v[2] - b.v[2]) < 1e-12 && Math.abs(a.v[1] + b.v[1]) < 1e-12);
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+}
+
+// The largest grid of ANCF 3423 shells in WebAssembly, 32 x 32 elements (1024, the limit of elements and of layers;
+// 6534 unknowns), steps by the sparse LU below 96 MiB.
+{
+    const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    const n = 33;
+    for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) mesh.addNode("xyzD", { x: [0.05 * i, 0.05 * j, 0, 0, 0, 1], v: new Array(6).fill(0) }, i === 0);
+    }
+    const layers = [{ thickness: 0.01, angle: 0, density: 500, young: 1e7, poisson: 0.3 }];
+    for (let i = 0; i < n - 1; i++) {
+        for (let j = 0; j < n - 1; j++) {
+            const ids = [i * n + j, (i + 1) * n + j, (i + 1) * n + j + 1, i * n + j + 1];
+            mesh.addShellAncf(ids, { lengthX: 0.05, lengthY: 0.05, layers });
+        }
+    }
+    assert.throws(() => mesh.addShellAncf([0, 1, n + 1, n], { lengthX: 0.05, lengthY: 0.05, layers }));
+    const start = performance.now();
+    mesh.step(1e-3);
+    mesh.step(1e-3);
+    const elapsed = (performance.now() - start) / 2;
+    console.log(`32 x 32 ANCF 3423 shells, sparse step: ${elapsed.toFixed(0)} ms, memory ${mesh.memoryBytes()} bytes`);
+    assert.ok(mesh.node(n * n - 1, "xyzD").x[2] < 0);
     assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
 }
 

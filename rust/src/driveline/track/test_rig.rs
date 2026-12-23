@@ -25,28 +25,13 @@ use super::TrackAssemblyParts;
 use crate::cubic_spline::CubicSpline;
 use crate::math::{Frame, Vec3};
 
-/// The first `count` numbers of a line, or `None` when the line has fewer.
-fn numbers(line: &str, count: usize) -> Option<Vec<f64>> {
-    let mut tokens = line.split_whitespace();
-    (0..count)
-        .map(|_| {
-            let token = tokens.next()?;
-            token
-                .chars()
-                .all(|c| c.is_ascii_digit() || "+-.eE".contains(c))
-                .then(|| token.parse::<f64>().ok())
-                .flatten()
-                .filter(|v| v.is_finite())
-        })
-        .collect()
-}
+/// The most numbers of the table of a data or road driver: 2^18 (2 MiB), with the splines that interpolate them.
+pub const MAX_TABLE_NUMBERS: usize = 1 << 18;
 
-/// The rows of a table with `count` numbers per row. Reading stops at the first
-/// row that does not have them, as the stream loop of Chrono does.
-fn rows(text: &str, count: usize) -> Vec<Vec<f64>> {
-    text.lines()
-        .map_while(|line| numbers(line, count))
-        .collect()
+/// The rows of a table with `count` numbers per row, read as the `std::istringstream >> double` loop of Chrono:
+/// reading stops at the first row that does not have them. `None` above [MAX_TABLE_NUMBERS] numbers.
+fn rows(text: &str, count: usize) -> Option<Vec<Vec<f64>>> {
+    crate::driver::istream_rows(text, count, MAX_TABLE_NUMBERS)
 }
 
 /// What a driver reports after a call to `synchronize`.
@@ -115,7 +100,7 @@ impl TestRigDataDriver {
         if posts == 0 || !delay.is_finite() {
             return None;
         }
-        let mut table = rows(text, posts + 2);
+        let mut table = rows(text, posts.checked_add(2)?)?;
         table.sort_by(|a, b| a[0].total_cmp(&b[0]));
         let first = table.first()?[0];
         let mut times = vec![first - 1.];
@@ -205,7 +190,7 @@ impl TestRigRoadDriver {
         {
             return None;
         }
-        let table = rows(text, 2);
+        let table = rows(text, 2)?;
         let (x, z): (Vec<f64>, Vec<f64>) = table.iter().map(|r| (r[0], r[1])).unzip();
         Some(Self {
             compiled_quirks: false,

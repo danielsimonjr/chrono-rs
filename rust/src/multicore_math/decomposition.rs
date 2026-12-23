@@ -5,7 +5,7 @@ use super::{columns, dot, matrix, multiply, transpose, Matrix, Vector};
 const IDENTITY: Matrix = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
 
 fn norm([x, y, z]: Vector) -> f64 {
-    x.hypot(y).hypot(z)
+    crate::math::hypot(crate::math::hypot(x, y), z)
 }
 
 fn unit(v: Vector) -> Vector {
@@ -43,7 +43,7 @@ fn sweep_pair(a: &mut [Vector; 3], v: &mut [Vector; 3], p: usize, q: usize) -> b
         return false;
     }
     let gap = (y - x) * (y + x);
-    let t = b / (gap + b.hypot(gap).copysign(gap));
+    let t = b / (gap + crate::math::hypot(b, gap).copysign(gap));
     let c = 1. / (1. + t * t).sqrt();
     let s = t * c;
     rotate(a, p, q, c, s);

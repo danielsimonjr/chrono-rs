@@ -93,6 +93,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono message row");
             continue;
         }
+        if (name === "synchrono-approach") {
+            // A case label, then the index, the factory flag and finite numbers.
+            const [label, ...numbers] = fields;
+            assert.ok(/^approach_[a-z]+$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid SynChrono approach row");
+            continue;
+        }
         if (name === "synchrono-controller") {
             // A label, then numbers; NaN is the C++ result for a degenerate line or triangle.
             const [label, ...numbers] = fields;
@@ -154,9 +161,11 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
-            // and the A rows hold actuation names, the empty name included.
+            // and the A rows hold actuation names, the empty name included; a J row is a case
+            // number and the bytes of a specification file in hex.
             const [kind, ...values] = fields;
-            assert.ok(/^[A-Z]$/.test(kind) && values.every(x => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
+            assert.ok(/^[A-Z]$/.test(kind) && values.every((x, i) => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
+                (kind === "J" && i === 1 && /^[0-9a-f]+$/.test(x)) ||
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
@@ -192,6 +201,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid sensor filter row");
             continue;
         }
+        if (name === "phys-camera") {
+            // The gamma curve of the physics-based camera has no finite value for a dark pixel.
+            assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "2" && x === "-nan")),
+                "Invalid physics-based camera row");
+            continue;
+        }
         if (name === "sensor-dynamics") {
             // The compiled magnetometer divides by zero at the magnetic pole (sensor 8).
             assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) ||
@@ -210,6 +225,30 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const texts = { assembly: 0, write: 0, channel: 2, couple: 4, node: 2 }[fields[0]] ?? 2;
             assert.ok(/^(assembly|write|channel|body|shaft|joint|couple|bushing|tsda|rsda|lin_motor|rot_motor|mesh|node)$/.test(fields[0]) &&
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
+            continue;
+        }
+        if (name === "parser-opensim-standin") {
+            // A deck, a row kind and an index, then names, joint types and numbers.
+            assert.ok(/^[0-8]$/.test(fields[0]) && /^(body|joint|force|mass)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
+                "Invalid OpenSim stand-in row");
+            continue;
+        }
+        if (name === "fmi2-visual-shapes") {
+            // A case and a row kind, then description fields, names, shape classes or numbers.
+            assert.ok(/^(archive|archive-integer|visual|visual-real)$/.test(fields[0]) &&
+                /^(item|shape|var|move|value|get|reject)$/.test(fields[1]), "Invalid FMI 2 output row");
+            continue;
+        }
+        if (name === "gnuplot-script") {
+            // Script line number and its bytes in hexadecimal.
+            assert.ok(fields.length === 2 && /^\d+$/.test(fields[0]) && /^(?:[0-9a-f]{2})*$/.test(fields[1]), "Invalid script line row");
+            continue;
+        }
+        if (name === "blender-commands") {
+            // File, owner before the custom line (-1 for none), its key and its number.
+            const [script, owner, key, value] = fields;
+            assert.ok(fields.length === 4 && /^\d$/.test(script) && /^-?\d$/.test(owner) && /^[a-z0-9]+$/.test(key) &&
+                value.trim() && Number.isFinite(Number(value)), "Invalid Blender command row");
             continue;
         }
         if (name === "exchange-povray-program") {
@@ -774,10 +813,16 @@ for (const path of [
     "src/chrono/collision/multicore/ChCollisionSystemMulticore.h",
     "src/chrono/collision/multicore/ChCollisionUtils.h",
     "src/chrono/collision/multicore/ChRayTest.h",
+    "src/chrono_multicore/collision/ChCollisionSystemChronoMulticore.h",
+    "src/chrono_multicore/collision/ChContactContainerMulticore.h",
+    "src/chrono_multicore/collision/ChContactContainerMulticoreNSC.h",
+    "src/chrono_multicore/collision/ChContactContainerMulticoreSMC.h",
     "src/chrono_multicore/solver/ChIterativeSolverMulticore.h",
     "src/chrono_multicore/solver/ChSolverMulticore.h",
     "src/chrono_multicore/ChSettings.h",
     "src/chrono_multicore/ChMeasures.h",
+    "src/chrono_multicore/physics/ChFluidKernels.h",
+    "src/chrono_multicore/constraints/ChConstraintBilateral.h",
     "src/chrono_multicore/constraints/ChConstraintRigidRigid.h",
     "src/chrono_multicore/constraints/ChConstraintUtils.h",
     "src/chrono_multicore/physics/ChSystemMulticore.h",
@@ -1192,6 +1237,9 @@ for (const path of [
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeChrono.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeSCM.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularDEM.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularOMP.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimOtherNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimDBPRig.h",

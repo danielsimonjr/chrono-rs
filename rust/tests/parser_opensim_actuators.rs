@@ -161,22 +161,32 @@ fn rejects_invalid_actuators_and_excitations() {
             "<axis>1 1 0</axis>",
             "<axis>1 1 0</axis><isDisabled>false</isDisabled>",
         ),
-        (
-            "<PointActuator name=\"pull\">",
-            "<PathActuator name=\"pull\">",
-        ),
     ] {
         assert!(DECK.contains(a), "{a}");
-        let mut changed = DECK.replacen(a, b, 1);
-        if b.starts_with("<PathActuator") {
-            changed = changed.replacen(
-                "</PointActuator>\n      <TorqueActuator name=\"twist\">",
-                "</PathActuator>\n      <TorqueActuator name=\"twist\">",
-                1,
-            );
-        }
-        assert!(Model::parse(&changed).is_none(), "{b}");
+        assert!(Model::parse(&DECK.replacen(a, b, 1)).is_none(), "{b}");
     }
+    // An actuator of another type is skipped, as "Unknown actuator type"
+    // (ChParserOpenSim.cpp:300): the other actuators stay.
+    let path = DECK
+        .replacen(
+            "<PointActuator name=\"pull\">",
+            "<PathActuator name=\"pull\">",
+            1,
+        )
+        .replacen(
+            "</PointActuator>\n      <TorqueActuator name=\"twist\">",
+            "</PathActuator>\n      <TorqueActuator name=\"twist\">",
+            1,
+        );
+    let skipped = Model::parse(&path).unwrap();
+    assert_eq!(
+        skipped.skipped,
+        [("PathActuator".to_owned(), "pull".to_owned())]
+    );
+    assert_eq!(
+        skipped.actuators.len(),
+        Model::parse(DECK).unwrap().actuators.len() - 1
+    );
     let model = Model::parse(DECK).unwrap();
     let mut world = model.system().unwrap();
     let before = world.bodies().to_vec();
