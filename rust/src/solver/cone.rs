@@ -26,7 +26,7 @@ pub(super) fn slide([n, u, v]: &mut [f64; 3], mu: f64, cohesion: f64) -> Result<
     // Squaring an extremely small coefficient can erase the cone
     // altogether, even for a positive normal with exactly zero slip.
     if mu2 < f64::MIN_POSITIVE / (ORIGIN * ORIGIN) {
-        let t = finite(u.hypot(*v))?;
+        let t = finite(crate::math::hypot(*u, *v))?;
         if (shifted <= 0. && t * mu < -shifted) || shifted.abs() < ORIGIN {
             [*n, *u, *v] = [0.; 3];
         } else if t > 0. && t >= shifted.abs() * mu {

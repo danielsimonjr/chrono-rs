@@ -56,7 +56,10 @@ for (const line of hex) {
     const bytes = Uint8Array.from(Buffer.from(text, "hex"));
     const expected = rows.filter(r => r[0] === name);
     if (expected[0][2] === "error") {
-        assert.throws(() => codec.decode(bytes), name);
+        // The rows record SynMessageFactory, which throws for a top-level approach.
+        assert.throws(() => codec.decode(bytes, { compiledQuirks: true }), name);
+        assert.deepEqual(Buffer.from(codec.encode(codec.decode(bytes))), Buffer.from(bytes), name);
+        ++exact;
         continue;
     }
     const messages = codec.decode(bytes);
@@ -75,7 +78,7 @@ for (const line of hex) {
     }
 }
 assert.equal(compared, 26);
-assert.equal(exact, 23);
+assert.equal(exact, 24);
 assert.throws(() => codec.decode(new Uint8Array(3)));
 assert.throws(() => codec.encode([{ type: "unknown", source: [0, 0], destination: [0, 0] }]));
 console.log("synchrono messages ok", compared, exact);

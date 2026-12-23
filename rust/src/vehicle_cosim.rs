@@ -20,6 +20,9 @@
 pub mod chrono_terrain;
 pub mod dbp;
 pub mod geometry;
+pub mod granular;
+pub mod granular_dem;
+pub mod granular_omp;
 pub mod message;
 pub mod nodes;
 pub mod replay;
@@ -30,6 +33,7 @@ pub mod rover;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 pub mod scm_terrain;
+pub mod tracked_vehicle;
 pub mod wheeled_vehicle;
 
 pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
@@ -38,6 +42,8 @@ pub use dbp::{
     RampToConstant,
 };
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};
+pub use granular_dem::{DemFriction, GranularDemTerrain};
+pub use granular_omp::{GranularOmpTerrain, Sampling, SettleStats};
 pub use message::{Count, Datatype, Mailbox, Message, Want};
 pub use nodes::{
     straight_path, substeps, BypassTire, OtherNode, Terrain, TerrainNode, TerrainSetup, Tire,
@@ -958,7 +964,9 @@ mod tests {
         fn chassis_position(&self) -> Vec3 {
             Vec3::ZERO
         }
-        fn advance(&mut self, _: f64) {}
+        fn advance(&mut self, _: f64) -> Result<(), CosimError> {
+            Ok(())
+        }
     }
 
     #[test]

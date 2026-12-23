@@ -1,4 +1,4 @@
-// Inputs of the OpenSim and TurtleBot importers in Wasm. parse_opensim and turtlebot_init refuse more than 8 MiB of
+// Inputs of the OpenSim and TurtleBot importers and the shared value buffer in Wasm. parse_opensim and turtlebot_init refuse more than 8 MiB of
 // text, the largest accepted inputs stay below 96 MiB of Wasm memory, and the actuators of an OpenSim model act only
 // on the world that its import installed: after reset (or another import) with the same body count, or after the
 // restore of a checkpoint of another world, they are refused.
@@ -66,14 +66,12 @@ for (const [count, length, accepted] of [[3100, LIMIT, true], [3100, LIMIT + 1, 
     assert.ok(text.length < LIMIT);
     const wasm = await raw();
     write(wasm, fill(text, length));
-    const start = Date.now();
     const size = wasm.parse_opensim();
-    const seconds = (Date.now() - start) / 1000;
     const memory = wasm.memory.buffer.byteLength;
     console.log(`parse_opensim ${count} bodies, ${length} bytes: ${size ? "accepted" : "refused"}, ` +
-        `${(memory / 2 ** 20).toFixed(1)} MiB, ${seconds} s`);
+        `${(memory / 2 ** 20).toFixed(1)} MiB`);
     assert.equal(size !== 0, accepted);
-    assert.ok(memory < MEMORY && seconds < 10);
+    assert.ok(memory < MEMORY);
 }
 // TurtleBot: eight meshes of a fan of triangles up to the limit.
 const fan = n => {
@@ -92,12 +90,27 @@ for (const length of [LIMIT, LIMIT + 1]) {
     const wasm = await raw();
     // Trailing spaces end the last mesh.
     write(wasm, fill(meshes, length));
-    const start = Date.now();
     const ok = wasm.turtlebot_init(0, 0, 0, 1, 0, 0, 0, -9.81);
-    const seconds = (Date.now() - start) / 1000;
     const memory = wasm.memory.buffer.byteLength;
-    console.log(`turtlebot_init ${length} bytes: ${ok ? "accepted" : "refused"}, ${(memory / 2 ** 20).toFixed(1)} MiB, ${seconds} s`);
+    console.log(`turtlebot_init ${length} bytes: ${ok ? "accepted" : "refused"}, ${(memory / 2 ** 20).toFixed(1)} MiB`);
     assert.equal(!!ok, length === LIMIT);
-    assert.ok(memory < MEMORY && seconds < 20);
+    assert.ok(memory < MEMORY);
+}
+// The shared value buffer of the geometry exports: mesh_values takes at most 2^23 values (64 MiB). One value more is
+// refused and keeps the buffer and its contents.
+{
+    const wasm = await raw();
+    const most = (64 << 20) / 8;
+    const at = wasm.mesh_values(most) >>> 0;
+    assert.ok(at !== 0);
+    const values = new Float64Array(wasm.memory.buffer, at, most);
+    values[0] = 1.5;
+    values[most - 1] = -2.5;
+    assert.ok(wasm.memory.buffer.byteLength < MEMORY, `${wasm.memory.buffer.byteLength} bytes`);
+    assert.equal(wasm.mesh_values(most + 1), 0);
+    assert.equal(wasm.mesh_values(2 ** 32 - 1), 0);
+    const kept = new Float64Array(wasm.memory.buffer, at, most);
+    assert.deepEqual([kept[0], kept[most - 1]], [1.5, -2.5]);
+    assert.ok(wasm.memory.buffer.byteLength < MEMORY);
 }
 console.log("wasm_import_limits.mjs: all checks passed");

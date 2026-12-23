@@ -282,6 +282,7 @@ fn physical_filters_match_the_kernels() {
                 dark_currents: three(1),
                 gains: three(4),
                 read_noise: three(7),
+                compiled_quirks: false,
             }
             .apply(&mut image, seed)
             .unwrap(),

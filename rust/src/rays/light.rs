@@ -124,6 +124,8 @@ pub(super) struct Sample {
     /// Radiance times `cosine`.
     pub color: Vec3,
     pub density: f64,
+    /// Metres to the sampled point of the light, 1e16 for a distant light.
+    pub distance: f64,
 }
 
 impl Lamp {
@@ -260,7 +262,30 @@ impl Lamp {
             cosine,
             color: color * cosine,
             density,
+            distance,
         })
+    }
+
+    /// Direction, distance and light of a point, spot or directional light
+    /// at a point of a medium; `None` for the other lights.
+    pub fn punctual(&self, point: Vec3) -> Option<(Vec3, f64, Vec3)> {
+        match &self.light {
+            Light::Point {
+                position,
+                color,
+                constant,
+                ..
+            } => {
+                let to = *position - point;
+                let distance = to.norm();
+                Some((
+                    to / distance,
+                    distance,
+                    *color * self.attenuation(distance, *constant),
+                ))
+            }
+            _ => self.distant(point),
+        }
     }
 
     /// Direction, distance and radiance of a light that is a point or far away.

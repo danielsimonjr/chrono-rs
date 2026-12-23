@@ -1,10 +1,14 @@
-// Copy each shaders/<name>.wgsl into the browser module web/<name>-shader.mjs.
+// Copy each shaders/<name>.wgsl, except the native-only ones, into the browser module web/<name>-shader.mjs.
 // Run with --write after a shader changes. Without it, fail on a stale copy.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const shaders = new URL("shaders/", import.meta.url), web = new URL("../web/", import.meta.url);
 const read = url => readFileSync(url, "utf8").replaceAll("\r\n", "\n");
-const names = readdirSync(shaders).filter(file => file.endsWith(".wgsl")).map(file => file.slice(0, -5));
+// Shaders that only chrono_gpu runs natively have no browser module: the
+// browser color camera denoises on the CPU in Wasm.
+const nativeOnly = ["denoise"];
+const names = readdirSync(shaders).filter(file => file.endsWith(".wgsl")).map(file => file.slice(0, -5))
+    .filter(name => !nativeOnly.includes(name));
 const modules = readdirSync(web).filter(file => file.endsWith("-shader.mjs"));
 const stale = modules.filter(file => !names.includes(file.slice(0, -11)));
 for (const name of names) {
