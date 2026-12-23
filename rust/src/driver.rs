@@ -46,12 +46,13 @@ pub struct DataDriver {
     samples: Vec<(f64, DriverInputs)>,
 }
 
-/// Read one number as `std::istream >> double` does in the "C" locale:
-/// skip white space, then take the longest prefix of the form
-/// `[+-]digits[.digits][(e|E)[+-]digits]`. A prefix without mantissa digits,
-/// an exponent marker without digits, or a value that overflows fails.
-pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
-    let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+/// The white space of `std::isspace` in the "C" locale, which `std::istream` skips.
+pub(crate) const C_SPACE: [char; 6] = [' ', '\t', '\n', '\x0b', '\x0c', '\r'];
+
+/// Length in bytes of the number token at the start of `text` that `std::istream >> double` takes in the "C" locale,
+/// without skipping white space: the longest prefix of the form `[+-]digits[.digits][(e|E)[+-]digits]`. `None` for a
+/// prefix without mantissa digits or an exponent marker without digits. The one grammar of the stream readers.
+pub(crate) fn istream_number_len(text: &str) -> Option<usize> {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
         from + bytes[from..]
@@ -79,6 +80,15 @@ pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
         }
         end = exponent;
     }
+    Some(end)
+}
+
+/// Read one number as `std::istream >> double` does in the "C" locale:
+/// skip white space, then take the token of [istream_number_len]. A value
+/// that overflows fails.
+pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
+    let text = text.trim_start_matches(C_SPACE);
+    let end = istream_number_len(text)?;
     let value: f64 = text[..end].parse().ok()?;
     value.is_finite().then_some((value, &text[end..]))
 }

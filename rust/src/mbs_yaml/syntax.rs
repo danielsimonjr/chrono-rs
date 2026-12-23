@@ -326,37 +326,17 @@ pub struct At<'a> {
     ctx: &'a Context,
 }
 
+/// The scalar as `stream >> std::noskipws >> value` and `(stream >> std::ws).eof()` of yaml-cpp see it
+/// (convert.h:148 and :162): leading white space fails, trailing white space is allowed.
+fn stream_text(text: &str) -> &str {
+    text.trim_end_matches(crate::driver::C_SPACE)
+}
+
+/// The accepted form of `std::stringstream >> double` of yaml-cpp: the whole scalar, up to trailing white space, is
+/// one token of [crate::driver::istream_number_len]. No hex, inf or nan.
 fn stream_float(text: &str) -> Option<&str> {
-    // The accepted form of `std::stringstream >> double`: sign, digits with at
-    // most one point, and an optional exponent. No hex, inf or nan.
-    let b = text.as_bytes();
-    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
-    let digits = |i: &mut usize| {
-        let start = *i;
-        while b.get(*i).is_some_and(u8::is_ascii_digit) {
-            *i += 1;
-        }
-        *i - start
-    };
-    let whole = digits(&mut i);
-    let mut fraction = 0;
-    if b.get(i) == Some(&b'.') {
-        i += 1;
-        fraction = digits(&mut i);
-    }
-    if whole + fraction == 0 {
-        return None;
-    }
-    if matches!(b.get(i), Some(b'e' | b'E')) {
-        i += 1;
-        if matches!(b.get(i), Some(b'+' | b'-')) {
-            i += 1;
-        }
-        if digits(&mut i) == 0 {
-            return None;
-        }
-    }
-    (i == b.len()).then_some(text)
+    let text = stream_text(text);
+    (crate::driver::istream_number_len(text)? == text.len()).then_some(text)
 }
 
 impl<'a> At<'a> {
@@ -494,7 +474,8 @@ impl<'a> At<'a> {
 
     /// `as<int>()`: yaml-cpp lets the stream pick the base, so `0x1F` and `017` convert.
     pub(crate) fn i32(&self) -> Result<i32, YamlError> {
-        let text = self.text()?;
+        let full = self.text()?;
+        let text = stream_text(full);
         let (negative, body) = match text.as_bytes().first() {
             Some(b'-') => (true, &text[1..]),
             Some(b'+') => (false, &text[1..]),
@@ -510,7 +491,7 @@ impl<'a> At<'a> {
             .filter(|_| !digits.starts_with(['+', '-']))
             .map(|v| if negative { -v } else { v })
             .and_then(|v| i32::try_from(v).ok())
-            .ok_or_else(|| self.error(format!("'{text}' is not an int")))
+            .ok_or_else(|| self.error(format!("'{full}' is not an int")))
     }
 
     pub(crate) fn bool(&self) -> Result<bool, YamlError> {
@@ -571,6 +552,19 @@ mod tests {
         assert_eq!(float("1e-400"), Some(0.));
         for bad in ["0x10", "1e999", "1 2", "e5", "inf", "1e", "--1"] {
             assert_eq!(float(bad), None, "{bad}");
+        }
+        // `>> std::noskipws` refuses leading white space, `(stream >> std::ws).eof()` accepts trailing white space
+        // (yaml-cpp convert.h:148 and :162), which a quoted scalar keeps.
+        assert_eq!(float("'1.5 '"), Some(1.5));
+        assert_eq!(float("\"-2e1  \""), Some(-20.));
+        assert_eq!(int("'42 '"), Some(42));
+        assert_eq!(int("'0x1F  '"), Some(31));
+        let single = |v: &str| read(&format!("k: {v}"), "k", |a| a.f32());
+        assert_eq!(single("'0.1 '"), Some(0.1f32));
+        for bad in ["' 1.5'", "'1.5 x'", "' 42'", "'4 2'"] {
+            assert_eq!(float(bad), None, "{bad}");
+            assert_eq!(int(bad), None, "{bad}");
+            assert_eq!(single(bad), None, "{bad}");
         }
         let flag = |v: &str| read(&format!("k: {v}"), "k", |a| a.bool());
         assert_eq!(flag("yes"), Some(true));
