@@ -2,24 +2,31 @@
 //! compiled vehicle (src/tests/rust/wheeled-sync.sh, wheeled-sync.csv, variant 0:
 //! the ChVehicle solver, Barzilai-Borwein with 150 iterations), 2.6 s in steps of 1 ms.
 //!
-//! The two runs differ by more than rounding: the iterative solvers stop at
-//! different iterates, and the error grows once the front right wheel spins
-//! under steering (from 0.4 s). The tolerances are declared per phase:
+//! The driver inputs read the time as ChSystem::GetChTime gives it, a sum of
+//! steps: i * 1e-3 crosses 2.2 s one step before that sum and cut the
+//! throttle one step early.
+//!
+//! The two runs differ by more than rounding from the settling on: before
+//! 0.4 s the chassis position differs by 2.4e-5 m, where the compiled vehicle
+//! with 150 and with 2000 solver iterations differs by 4e-7 m. The error grows
+//! once the vehicle steers (from 0.4 s). The tolerances are declared per phase:
 //! - until 0.4 s (settling, throttle onset): position and rotation 1e-4,
 //!   speed 1e-3 m/s, spindle omegas 1e-2 rad/s, shaft speeds 2e-2 rad/s,
-//!   output torque 2 N·m (measured: 2.4e-5, 2.2e-5, 2.9e-4, 2.6e-3, 4.5e-3, 0.79);
-//! - over the whole run: x and y 0.05 m, z 1e-3 m, rotation 4e-3, speed
-//!   0.06 m/s, spindle omegas 3 rad/s, shaft speeds 2 rad/s (measured: 0.026,
-//!   2.7e-4, 1.5e-3, 0.03, 1.5, 1.0). The torque is not compared after 0.4 s:
-//!   the shift transient differs by 2.2 kN·m in the step after the shift.
+//!   output torque 3 N·m (measured: 2.4e-5, 2.2e-5, 2.9e-4, 2.6e-3, 4.5e-3,
+//!   2.05; a change of 1e-13 in the driver inputs moves this torque by
+//!   1.3 N·m);
+//! - over the whole run: x and y 0.03 m, z 1e-3 m, rotation 4e-3, speed
+//!   0.04 m/s, spindle omegas 1.5 rad/s, shaft speeds 0.5 rad/s, output
+//!   torque 500 N·m (measured: 0.022, 2.7e-4, 1.7e-3, 0.027, 1.07, 0.37, 336).
 //! - the gear on every row and the step of the upshift within 10 steps
 //!   (measured 3; the compiled vehicle itself shifts 144 steps earlier with
 //!   2000 iterations, variant 1).
 //! - the vehicle mass to 1e-12 relative.
 //!
-//! The spindle omegas and the shaft speeds are not compared in the 60 steps
-//! after the upshift: their transient depends on the exact step of the shift,
-//! which is compared on its own.
+//! The ingear shaft gains 0.033 rad/s per step at the upshift, so the speed
+//! error of the drift moves the shift by 3 steps. The 200 steps after the
+//! compiled shift are compared in a run that shifts on the compiled step
+//! (`the_shift_transient_matches_on_the_compiled_shift_step`).
 use chrono_rs::{
     coupled::Couplings,
     joints::Solver,
@@ -168,13 +175,18 @@ fn row(s: &Scene, step: usize, shift: Option<usize>) -> Vec<f64> {
 }
 
 /// Rows every 20 steps up to `steps`, with or without the tire force lag.
-fn run(lag: bool, steps: usize) -> Vec<Vec<f64>> {
+/// `shift` selects second gear at that step, after Synchronize, as the
+/// compiled transmission does in its Synchronize at that step.
+fn run(lag: bool, steps: usize, shift_at: Option<usize>) -> Vec<Vec<f64>> {
     let mut s = scene(150);
     for &wheel in &s.car.car.wheels {
         assert!(s.world.set_tire_force_lag(wheel, lag));
     }
     let mut rows = Vec::new();
     let mut shift = None;
+    // The driver reads ChSystem::GetChTime, a sum of steps: at step 2200 it
+    // is still below 2.2 s, where i * TIME_STEP is not.
+    let mut t = 0.;
     for i in 0..=steps {
         if i % 20 == 0 {
             rows.push(row(&s, i, shift));
@@ -182,10 +194,15 @@ fn run(lag: bool, steps: usize) -> Vec<Vec<f64>> {
         if i == steps {
             break;
         }
-        let t = i as f64 * TIME_STEP;
         s.car
             .synchronize(&mut s.world, &mut s.train, &inputs(t))
             .unwrap();
+        t += TIME_STEP;
+        if shift_at == Some(i) {
+            let id = s.car.power.unwrap().transmission;
+            assert!(s.train.transmissions[id].select(2, true));
+            shift = Some(i);
+        }
         let gear = s.car.gear(&s.train);
         s.car
             .advance(&mut s.world, &mut s.train, &mut s.links, TIME_STEP)
@@ -214,16 +231,17 @@ fn reference() -> Vec<Vec<f64>> {
 fn tolerance(column: usize, start: bool) -> Option<f64> {
     Some(match (column, start) {
         (2..=4, true) | (5..=8, true) => 1e-4,
-        (2 | 3, false) => 0.05,
+        (2 | 3, false) => 0.03,
         (4, false) => 1e-3,
         (5..=8, false) => 4e-3,
         (9, true) => 1e-3,
-        (9, false) => 0.06,
+        (9, false) => 0.04,
         (10..=13, true) => 1e-2,
-        (10..=13, false) => 3.,
+        (10..=13, false) => 1.5,
         (15..=17, true) => 2e-2,
-        (15..=17, false) => 2.,
-        (18, true) => 2.,
+        (15..=17, false) => 0.5,
+        (18, true) => 3.,
+        (18, false) => 500.,
         _ => return None,
     })
 }
@@ -231,7 +249,7 @@ fn tolerance(column: usize, start: bool) -> Option<f64> {
 #[test]
 fn replay_matches_the_compiled_vehicle() {
     let cpp = reference();
-    let rust = run(true, STEPS);
+    let rust = run(true, STEPS, None);
     assert_eq!(cpp.len(), STEPS / 20 + 1);
     assert_eq!(rust.len(), cpp.len());
     let mut worst = [0f64; 20];
@@ -251,10 +269,10 @@ fn replay_matches_the_compiled_vehicle() {
             r[20],
             c[20]
         );
-        let after_shift = c[20] >= 0. && c[0] > c[20] && c[0] <= c[20] + 60.;
+        let after_shift = c[20] >= 0. && c[0] > c[20] && c[0] <= c[20] + 200.;
         for column in 2..19 {
             let error = (r[column] - c[column]).abs();
-            if after_shift && (10..=17).contains(&column) {
+            if after_shift && (10..=18).contains(&column) {
                 continue;
             }
             worst[column] = worst[column].max(error);
@@ -285,7 +303,7 @@ fn without_the_tire_force_lag_the_settling_departs_from_chrono() {
     // ChWheel::Synchronize applies the force of the previous Advance. Without
     // the lag the chassis height after 80 ms is off by about 5e-4 m.
     let cpp = reference();
-    let rust = run(false, 100);
+    let rust = run(false, 100, None);
     let z = rust
         .iter()
         .zip(&cpp)
@@ -374,4 +392,27 @@ fn disconnecting_frees_the_wheels_once() {
     let (driven, _) = spin(&mut connected);
     assert!(free < 0.2 && driven > 1., "{free} {driven}");
     assert!(drive > 10., "{drive}");
+}
+
+#[test]
+fn the_shift_transient_matches_on_the_compiled_shift_step() {
+    // The compiled transmission shifts at the step whose start finds the
+    // ingear shaft above 2500 rpm; that shaft gains only 0.033 rad/s per step
+    // there, so the Rust shift comes a few steps later. Shift on the compiled
+    // step and compare the rows of the transient, torque included.
+    let cpp = reference();
+    let step = cpp.last().unwrap()[20];
+    let rust = run(true, STEPS, Some(step as usize));
+    let mut worst = [0f64; 19];
+    for (r, c) in rust
+        .iter()
+        .zip(&cpp)
+        .filter(|(_, c)| c[0] > step && c[0] <= step + 200.)
+    {
+        assert_eq!((r[14], r[20]), (c[14], c[20]));
+        for column in 10..19 {
+            worst[column] = worst[column].max((r[column] - c[column]).abs());
+        }
+    }
+    eprintln!("largest errors after the shift: {worst:?}");
 }

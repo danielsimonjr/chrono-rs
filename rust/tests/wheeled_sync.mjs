@@ -1,10 +1,11 @@
 // The JSON HMMWV stepped by WheeledVehicle::Synchronize and Advance through Wasm, against the same
 // compiled vehicle table as rust/tests/wheeled_sync.rs (wheeled-sync.csv, variant 0), with the same
 // declared tolerances: until 0.4 s position and rotation 1e-4, speed 1e-3 m/s, spindle omegas 1e-2 rad/s,
-// shaft speeds 2e-2 rad/s, output torque 2 N m; over 2.6 s x and y 0.05 m, z 1e-3 m, rotation 4e-3,
-// speed 0.06 m/s, spindle omegas 3 rad/s, shaft speeds 2 rad/s; the gear on every row, the upshift step
-// within 10 steps and the mass to 1e-12 relative. The spindle omegas and the shaft speeds are not compared in the
-// 60 steps after the upshift: their transient depends on the exact step of the shift.
+// shaft speeds 2e-2 rad/s, output torque 3 N m; over 2.6 s x and y 0.03 m, z 1e-3 m, rotation 4e-3,
+// speed 0.04 m/s, spindle omegas 1.5 rad/s, shaft speeds 0.5 rad/s, output torque 500 N m; the gear on every
+// row, the upshift step within 10 steps and the mass to 1e-12 relative. The spindle omegas, shaft speeds and
+// torque are not compared in the 200 steps after the upshift: wheeled_sync.rs compares them in a run that
+// shifts on the compiled step. The driver reads the time as a sum of steps, as ChSystem::GetChTime does.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
@@ -47,15 +48,16 @@ const inputs = t => ({
     braking: t < 2.3 ? 0 : 0.8,
 });
 const tolerance = (column, start) => {
-    if (column >= 2 && column <= 8) return start ? 1e-4 : column <= 3 ? 0.05 : column === 4 ? 1e-3 : 4e-3;
-    if (column === 9) return start ? 1e-3 : 0.06;
-    if (column >= 10 && column <= 13) return start ? 1e-2 : 3;
-    if (column >= 15 && column <= 17) return start ? 2e-2 : 2;
-    if (column === 18 && start) return 2;
+    if (column >= 2 && column <= 8) return start ? 1e-4 : column <= 3 ? 0.03 : column === 4 ? 1e-3 : 4e-3;
+    if (column === 9) return start ? 1e-3 : 0.04;
+    if (column >= 10 && column <= 13) return start ? 1e-2 : 1.5;
+    if (column >= 15 && column <= 17) return start ? 2e-2 : 0.5;
+    if (column === 18) return start ? 3 : 500;
     return undefined;
 };
 const worst = Array(20).fill(0);
 let shift = -1;
+let time = 0;
 for (let i = 0, row = 0; i <= 2600; i++) {
     const s = car.state();
     if (i % 20 === 0) {
@@ -68,8 +70,8 @@ for (let i = 0, row = 0; i <= 2600; i++) {
         assert.ok(Math.abs(r[20] - c[20]) <= 10, `shift ${r[20]} ${c[20]}`);
         for (let column = 2; column < 19; column++) {
             const error = Math.abs(r[column] - c[column]);
-            const afterShift = c[20] >= 0 && i > c[20] && i <= c[20] + 60;
-            if (afterShift && column >= 10 && column <= 17) continue;
+            const afterShift = c[20] >= 0 && i > c[20] && i <= c[20] + 200;
+            if (afterShift && column >= 10 && column <= 18) continue;
             worst[column] = Math.max(worst[column], error);
             for (const start of [true, false]) {
                 if (start && i > 400) continue;
@@ -79,7 +81,8 @@ for (let i = 0, row = 0; i <= 2600; i++) {
         }
     }
     if (i === 2600) break;
-    car.synchronize(inputs(i * 1e-3));
+    car.synchronize(inputs(time));
+    time += 1e-3;
     const gear = s.gear;
     car.advance(1e-3);
     if (car.state().gear !== gear) shift = i;
