@@ -132,7 +132,7 @@ impl Link {
         let (s, c) = (reference.dot(y), reference.dot(x));
         let angle = match self.convention {
             AngleConvention::Coaxial => {
-                if s.hypot(c) < 1e-12 {
+                if Vec3::new(s, c, 0.).norm() < 1e-12 {
                     return None;
                 }
                 s.atan2(c)
