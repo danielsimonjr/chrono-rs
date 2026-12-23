@@ -195,6 +195,8 @@ fn pure_damper_and_rejections() {
         assert!(Link::elastic_gear(0, 1, bad, &start).is_none(), "{bad:?}");
     }
     assert!(Link::elastic_gear(0, 0, damper, &start).is_none());
+    // The generic compliant gear, and the gear chains and networks built from it, keep a positive stiffness.
+    assert!(Link::compliant_gear(0, 1, 0.4, 0., 1., &start).is_none());
     assert!(Link::elastic_gear(0, 2, damper, &start).is_none());
 }
 

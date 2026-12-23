@@ -220,7 +220,8 @@ impl Link {
     /// Capture the current angles as the unloaded configuration. The signed
     /// ratio is speed_b / speed_a at zero slip. Supply stiffness in N·m/rad
     /// and damping in N·m·s/rad. For tangential tooth stiffness K in N/m,
-    /// use K times the squared pitch radius of gear B.
+    /// use K times the squared pitch radius of gear B. The stiffness must be positive here; only
+    /// [Link::elastic_gear] makes a pure damper.
     pub fn compliant_gear(
         a: usize,
         b: usize,
@@ -233,6 +234,7 @@ impl Link {
         let phase_b = shafts.get(b)?.angle;
         if a == b
             || !valid_gear(ratio, stiffness, damping)
+            || stiffness <= 0.
             || !phase_a.is_finite()
             || !phase_b.is_finite()
         {
@@ -1106,10 +1108,7 @@ mod tests {
     #[test]
     fn invalid_compliance_is_rejected_before_stepping() {
         let mut shafts = [SHAFT; 2];
-        // A pure damper (zero stiffness) is valid; zero stiffness and damping is not.
-        assert!(Link::compliant_gear(0, 1, 1., 0., 1., &shafts).is_some());
-        assert!(Link::compliant_gear(0, 1, 1., 0., 0., &shafts).is_none());
-        assert!(Link::compliant_gear(0, 1, 1., -1., 1., &shafts).is_none());
+        assert!(Link::compliant_gear(0, 1, 1., 0., 1., &shafts).is_none());
         assert!(Link::compliant_gear(0, 1, 1., 1., -1., &shafts).is_none());
         assert!(Link::compliant_gear(0, 2, 1., 1., 0., &shafts).is_none());
         let invalid = Link::CompliantGear {
