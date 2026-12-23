@@ -165,7 +165,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle_ptrain | 1 | 8 | 6 | 0 | 2 | 25.0% |
 | src/chrono_vehicle/fmi/modex/fmu2_path_follower_driver | 1 | 12 | 1 | 0 | 11 | 91.7% |
 | src/chrono_vehicle/powertrain | 14 | 139 | 96 | 0 | 43 | 30.9% |
-| src/chrono_vehicle/terrain | 13 | 244 | 33 | 35 | 176 | 84.2% |
+| src/chrono_vehicle/terrain | 13 | 244 | 33 | 33 | 178 | 84.4% |
 | src/chrono_vehicle/tracked_vehicle | 12 | 273 | 126 | 0 | 147 | 53.8% |
 | src/chrono_vehicle/tracked_vehicle/brake | 4 | 27 | 8 | 0 | 19 | 70.4% |
 | src/chrono_vehicle/tracked_vehicle/driveline | 4 | 41 | 9 | 0 | 32 | 78.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30140 | 13817 | 1974 | 14349 | 50.9% |
+| **All folders** | 1523 | 30140 | 13817 | 1972 | 14351 | 50.9% |
 
 ## Entries by header
 
@@ -1498,7 +1498,7 @@ item or a test that never names the item.
 | [EngineSimple.h](EngineSimple.h.tsv) | 10 | 7 | 0 | 3 | 4 / 0 / 6 | 7 / 0 / 3 | 7 / 0 / 3 | 60.0% | 30.0% | 30.0% |
 | [EngineSimpleMap.h](EngineSimpleMap.h.tsv) | 9 | 1 | 0 | 8 | 1 / 0 / 8 | 1 / 0 / 8 | 1 / 0 / 8 | 88.9% | 88.9% | 88.9% |
 | [ManualTransmissionShafts.h](ManualTransmissionShafts.h.tsv) | 9 | 9 | 0 | 0 | 1 / 0 / 8 | 9 / 0 / 0 | 9 / 0 / 0 | 88.9% | 0.0% | 0.0% |
-| [CRGTerrain.h](CRGTerrain.h.tsv) | 33 | 0 | 3 | 30 | 0 / 3 / 30 | 0 / 3 / 30 | 0 / 3 / 30 | 100.0% | 100.0% | 100.0% |
+| [CRGTerrain.h](CRGTerrain.h.tsv) | 33 | 0 | 1 | 32 | 0 / 1 / 32 | 0 / 1 / 32 | 0 / 1 / 32 | 100.0% | 100.0% | 100.0% |
 | [CRMTerrain.h](CRMTerrain.h.tsv) | 20 | 7 | 0 | 13 | 6 / 0 / 14 | 6 / 0 / 14 | 7 / 0 / 13 | 70.0% | 70.0% | 65.0% |
 | [FEATerrain.h](FEATerrain.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [FlatTerrain.h](FlatTerrain.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30140 | 13817 | 1974 | 14349 | 10659 / 1978 / 17503 | 12499 / 1977 / 15664 | 12697 / 1990 / 15453 | 62.2% | 55.6% | 54.9% |
+| **All reviewed declarations** | 30140 | 13817 | 1972 | 14351 | 10659 / 1976 / 17505 | 12499 / 1975 / 15666 | 12697 / 1988 / 15455 | 62.2% | 55.6% | 54.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

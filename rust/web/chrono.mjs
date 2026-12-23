@@ -11617,20 +11617,22 @@ export async function createRigidTerrain(source, options = {}) {
 
 // CRGTerrain: an OpenCRG road from the bytes of a .crg file (Uint8Array or
 // ArrayBuffer). `name` names the mesh and curve files; `simplified` and
-// `meshVisualization` are SimplifyMesh and UseMeshVisualization. Lengths are
-// metres, headings radians.
+// `meshVisualization` are SimplifyMesh and UseMeshVisualization;
+// `compiledQuirks` reads the file with the checks of the compiled library and
+// sets the compiled quirks. Lengths are metres, headings radians.
 export async function createCrgTerrain(source, bytes, options = {}) {
     check(options && typeof options === "object" && !Array.isArray(options) &&
-        Object.keys(options).every(k => ["name", "simplified", "meshVisualization"].includes(k)));
-    const { name = "crg_road", simplified = false, meshVisualization = true } = options;
-    check(typeof name === "string" && name.length > 0 && typeof simplified === "boolean" && typeof meshVisualization === "boolean");
+        Object.keys(options).every(k => ["name", "simplified", "meshVisualization", "compiledQuirks"].includes(k)));
+    const { name = "crg_road", simplified = false, meshVisualization = true, compiledQuirks = false } = options;
+    check(typeof name === "string" && name.length > 0 && typeof simplified === "boolean" && typeof meshVisualization === "boolean" &&
+        typeof compiledQuirks === "boolean");
     const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
     check(data instanceof Uint8Array);
     const wasm = await instantiate(source);
     const label = new TextEncoder().encode(name);
     check(label.length <= 256);
     writeBytes(wasm, label, data);
-    check(wasm.crg_terrain_new(label.length, simplified, meshVisualization));
+    check(wasm.crg_terrain_new(label.length, simplified, meshVisualization, compiledQuirks));
     const result = count => geometryResult(wasm, count);
     const point = loc => { const p = vector(loc); return p; };
     const text = size => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
@@ -11643,28 +11645,51 @@ export async function createCrgTerrain(source, bytes, options = {}) {
     const triples = v => Array.from({ length: v.length / 3 }, (_, i) => [v[3 * i], v[3 * i + 1], v[3 * i + 2]]);
     return {
         wasm,
-        // GetLength, GetWidth, IsPathClosed, GetStartHeading, GetStartPosition and the road ranges.
+        // GetLength, GetWidth, IsPathClosed, GetStartHeading, GetStartPosition, the road ranges and the
+        // closed-track u range of crgDataGetUtilityDataClosedTrack.
         info() {
             const v = result(wasm.crg_terrain_info());
             return {
                 uRange: [v[0], v[1]], vRange: [v[2], v[3]], increments: [v[4], v[5]], length: v[6], width: v[7],
                 closed: v[8] === 1, startHeading: v[9], startPosition: { position: [v[10], v[11], v[12]], rotation: [v[13], v[14], v[15], v[16]] },
                 friction: v[17], meshVisualization: v[18] === 1, simplified: v[19] === 1, compiledQuirks: v[20] === 1,
+                closedRange: [v[21], v[22]], verbose: v[23] === 1,
             };
         },
         setCompiledQuirks(on) { check(typeof on === "boolean" && wasm.crg_terrain_compiled_quirks(on)); },
-        getHeight: loc => query(loc).height,
-        getPoint: loc => query(loc).point,
-        // null where the C++ GetNormal throws.
-        getNormal: loc => query(loc).normal,
+        // EnableVerbose: a stored flag (no OpenCRG messages are printed).
+        enableVerbose(on) { check(typeof on === "boolean" && wasm.crg_terrain_enable_verbose(on)); },
+        verbose() { return this.info().verbose; },
+        // GetGround: the fixed body named "ground" at the origin, with no collision shape.
+        getGround() {
+            const n = wasm.crg_terrain_ground();
+            check(n === 7);
+            const v = result(n);
+            return { name: text(v[6]), fixed: v[0] === 1, collide: v[1] === 1, position: [v[2], v[3], v[4]], mass: v[5] };
+        },
+        // GetHeight, GetPoint, GetNormal (null where it throws) and GetCoefficientFriction (without the
+        // functor) from one evaluation, in that order.
+        query,
+        // GetHeight, GetPoint and GetNormal (null where the C++ throws), one call each.
+        getHeight: loc => result(wasm.crg_terrain_get(0, ...point(loc)))[0],
+        getPoint: loc => Array.from(result(wasm.crg_terrain_get(1, ...point(loc)))),
+        getNormal(loc) {
+            const n = Array.from(result(wasm.crg_terrain_get(2, ...point(loc))));
+            return Number.isNaN(n[0]) ? null : n;
+        },
         getCoefficientFriction(loc) {
-            const q = query(loc);
-            return functor ? Math.fround(functor(point(loc))) : q.friction;
+            const p = point(loc);
+            return functor ? Math.fround(functor(p)) : result(wasm.crg_terrain_info())[17];
         },
         // ChTerrain::RegisterFrictionFunctor; null removes it.
         registerFrictionFunctor(fn) { check(fn === null || typeof fn === "function"); functor = fn; },
         setContactFrictionCoefficient(friction) { check(Number.isFinite(friction) && wasm.crg_terrain_set_friction(friction)); },
-        uvToXyz(u, v) { check(Number.isFinite(u) && Number.isFinite(v)); return Array.from(result(wasm.crg_terrain_uv_to_xyz(u, v))); },
+        // crgEvaluv2xy, crgEvaluv2z and crgEvaluv2pk: z is null where crgEvaluv2z refuses.
+        uvToXyz(u, v) {
+            check(Number.isFinite(u) && Number.isFinite(v));
+            const r = result(wasm.crg_terrain_uv_to_xyz(u, v));
+            return { x: r[0], y: r[1], z: r[2] === 1 ? r[3] : null, phi: r[4], curvature: r[5] };
+        },
         xyToUv(x, y) { check(Number.isFinite(x) && Number.isFinite(y)); return Array.from(result(wasm.crg_terrain_xy_to_uv(x, y))); },
         setRoadsidePostDistance(d) { check(typeof d === "number" && wasm.crg_terrain_set_post_distance(d)); },
         // Left and right post centres.
@@ -11674,10 +11699,12 @@ export async function createCrgTerrain(source, bytes, options = {}) {
             const v = triples(result(n));
             return Array.from({ length: v.length / 2 }, (_, i) => [v[2 * i], v[2 * i + 1]]);
         },
+        // The points the Bezier curves of the class pass through.
         getRoadCenterLine: () => triples(result(wasm.crg_terrain_curve(0))),
         getRoadBoundaryLeft: () => triples(result(wasm.crg_terrain_curve(1))),
         getRoadBoundaryRight: () => triples(result(wasm.crg_terrain_curve(2))),
-        // GetMesh: vertices, uv and faces; null past 2**18 vertices or for the compiled quirk.
+        // GetMesh: vertices (NaN heights kept), uv and faces; null past 2**18 vertices, where a height
+        // evaluation fails or for the compiled quirk.
         getMesh() {
             const n = wasm.crg_terrain_mesh();
             if (n === 0) return null;
