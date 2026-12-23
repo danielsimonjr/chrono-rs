@@ -23,16 +23,44 @@ pub struct ConvexDecomposition {
     points: Vec<Vec3>,
     parameters: DecompositionParameters,
     hulls: Vec<DecompositionHull>,
+    compiled_quirks: bool,
+    /// Hull pairs and merge costs that `VHACDImpl::Clean` keeps.
+    stale_pairs: Vec<(u32, u32, f64)>,
 }
 
 impl ConvexDecomposition {
     /// Most triangles of one input mesh.
     pub const MAX_TRIANGLES: usize = 1 << 20;
 
+    /// Most hull pairs that `compiled_quirks` keeps from earlier calls.
+    pub const MAX_STALE_PAIRS: usize = 1 << 20;
+
     /// `Reset`: drop the triangles and the hulls; the parameters stay.
     pub fn reset(&mut self) {
         self.points.clear();
         self.hulls.clear();
+    }
+
+    /// Off by default: every `compute` starts with an empty merge queue, so
+    /// one mesh and one set of parameters always give the same hulls. On:
+    /// the queue keeps the pairs that earlier calls did not use, also across
+    /// `reset`, as `VHACDImpl::Clean` (VHACD.h:7018) does in C++, so a later
+    /// call can merge hulls at costs of an earlier mesh. Switching it off
+    /// drops those pairs.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+        if !on {
+            self.stale_pairs = Vec::new();
+        }
+    }
+
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
+    }
+
+    /// Hull pairs kept for the next call with `compiled_quirks`.
+    pub fn stale_pair_count(&self) -> usize {
+        self.stale_pairs.len()
     }
 
     /// `AddTriangle`. The winding must point outward. False, with nothing
@@ -79,23 +107,39 @@ impl ConvexDecomposition {
     ///
     /// Repeated calls give the same hulls. In C++ a second call on one object
     /// can merge other hulls, because `VHACDImpl::Clean` (VHACD.h:7018) keeps
-    /// the queue of merge costs of the first.
+    /// the queue of merge costs of the first; `set_compiled_quirks` gives
+    /// that result.
     pub fn compute(&mut self) -> usize {
         self.compute_within(usize::MAX).unwrap_or(0)
     }
 
     /// `compute` with at most `max_parts` parts before merging, which bounds
     /// the memory: merging keeps a cost for each pair of parts. None, with the
-    /// previous hulls kept, if the splitting makes more.
+    /// previous hulls kept, if the splitting makes more, or with
+    /// `compiled_quirks` if more than `MAX_STALE_PAIRS` pairs are kept.
     pub fn compute_within(&mut self, max_parts: usize) -> Option<usize> {
         if self.points.is_empty() {
             return Some(0);
+        }
+        if self.stale_pairs.len() > Self::MAX_STALE_PAIRS {
+            return None;
         }
         let triangles: Vec<[u32; 3]> = (0..self.points.len() as u32)
             .step_by(3)
             .map(|i| [i, i + 1, i + 2])
             .collect();
-        self.hulls = decompose(&self.points, &triangles, &self.parameters, max_parts)?
+        let mut stale = std::mem::take(&mut self.stale_pairs);
+        let hulls = decompose(
+            &self.points,
+            &triangles,
+            &self.parameters,
+            max_parts,
+            &mut stale,
+        );
+        if self.compiled_quirks {
+            self.stale_pairs = stale;
+        }
+        self.hulls = hulls?
             .into_iter()
             .map(|(points, triangles)| DecompositionHull { points, triangles })
             .collect();

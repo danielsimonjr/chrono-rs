@@ -1027,7 +1027,7 @@ for (let i = 0, n = d.compute(); i < n; i++) console.log(d.hull(i).vertices.leng
 const text = d.toChulls();  // parseConvexHulls reads it back
 ```
 
-[convex-decomposition](tests/convex-decomposition.csv) replays nine compiled decompositions of three meshes, five of them with merging, and both text formats exactly. A second `compute` on one object gives the same hulls; in C++ it can give others, because the merge queue of the first call is kept.
+[convex-decomposition](tests/convex-decomposition.csv) replays nine compiled decompositions of three meshes, five of them with merging, and both text formats exactly. A second `compute` on one object gives the same hulls. In C++ it can give others: `VHACDImpl::Clean` (VHACD.h:7018) keeps the merge queue of the first call, also across `Reset`. `set_compiled_quirks(true)` (`setCompiledQuirks` in JavaScript) keeps it too and replays the compiled second call and the call after `Reset` of three cases; two of them give other hulls. The Wasm export refuses a call while more than 2^18 kept pairs wait.
 
 ### Collision info records and the default curvature radius
 

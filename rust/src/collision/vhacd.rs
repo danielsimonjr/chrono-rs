@@ -377,12 +377,15 @@ impl HullMap {
 /// than a thousandth of the mesh size are welded first. No hulls for a mesh
 /// that welds to nothing. The triangles must index the points and the
 /// parameters must be valid. None if the splitting makes more than
-/// `max_parts` parts; merging needs memory for each pair of them.
+/// `max_parts` parts; merging needs memory for each pair of them. The merge
+/// queue starts with the pairs in `stale`, empty for a fresh object, and the
+/// pairs left after merging are put back there.
 pub(super) fn decompose(
     points: &[Vec3],
     triangles: &[[u32; 3]],
     parameters: &DecompositionParameters,
     max_parts: usize,
+    stale: &mut Vec<(u32, u32, f64)>,
 ) -> Option<Vec<(Vec<Vec3>, Triangles)>> {
     let [lower, upper] = bounds(points.iter().copied());
     let center = (upper + lower) * 0.5;
@@ -404,7 +407,7 @@ pub(super) fn decompose(
         return Some(Vec::new());
     };
     let grid = Grid::new(&tree, parameters.cells());
-    let hulls = split(&grid, parameters, max_parts)?;
+    let hulls = split(&grid, parameters, max_parts, stale)?;
     let mut output = Vec::new();
     let vertices = parameters.max_hull_vertices as usize;
     let reach = grid.scale * 4.;
@@ -429,8 +432,14 @@ pub(super) fn decompose(
     Some(output)
 }
 
-/// `PerformConvexDecomposition` up to the final hulls in unit scale.
-fn split(grid: &Grid, parameters: &DecompositionParameters, max_parts: usize) -> Option<Vec<Hull>> {
+/// `PerformConvexDecomposition` up to the final hulls in unit scale. The
+/// merge queue starts from `stale` and its rest is left there.
+fn split(
+    grid: &Grid,
+    parameters: &DecompositionParameters,
+    max_parts: usize,
+    stale: &mut Vec<(u32, u32, f64)>,
+) -> Option<Vec<Hull>> {
     let whole = Part::whole(grid);
     let overall = whole.volume;
     let mut pending = vec![whole];
@@ -453,7 +462,7 @@ fn split(grid: &Grid, parameters: &DecompositionParameters, max_parts: usize) ->
         return Some(done);
     }
     let hulls: Vec<Candidate> = done.into_iter().map(Candidate::new).collect();
-    let mut queue = Queue::default();
+    let mut queue = Queue(std::mem::take(stale));
     let mut costs = Vec::new();
     for (i, a) in hulls.iter().enumerate() {
         for (j, b) in hulls[..i].iter().enumerate() {
@@ -492,6 +501,7 @@ fn split(grid: &Grid, parameters: &DecompositionParameters, max_parts: usize) ->
         costs.into_iter().for_each(|item| queue.push(item));
         map.insert(next, combined);
     }
+    *stale = queue.0;
     let order = std::mem::take(&mut map.order);
     let hulls = order
         .into_iter()

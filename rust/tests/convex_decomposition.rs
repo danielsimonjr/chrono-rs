@@ -9,8 +9,8 @@ use chrono_rs::{
 
 type Rows = Vec<Vec<f64>>;
 
-fn rows() -> [Rows; 3] {
-    let mut out = [Vec::new(), Vec::new(), Vec::new()];
+fn rows() -> [Rows; 5] {
+    let mut out: [Rows; 5] = Default::default();
     for line in include_str!("convex-decomposition.csv").lines() {
         let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         out[row[0] as usize].push(row);
@@ -47,7 +47,7 @@ fn parameters(r: &[f64]) -> DecompositionParameters {
 
 #[test]
 fn hulls_match_cpp() {
-    let [triangles, cases, corners] = rows();
+    let [triangles, cases, corners, _, _] = rows();
     assert_eq!(cases.len(), 9);
     let (mut worst, mut count) = (0f64, 0);
     for case in &cases {
@@ -83,9 +83,82 @@ fn hulls_match_cpp() {
     );
 }
 
+/// Later calls on one object (kinds 3 and 4): a second compute, then a
+/// reset, the same triangles and a third compute. By default each equals
+/// the first call; with `compiled_quirks` each equals the compiled result,
+/// whose merge queue keeps the pairs of the earlier calls.
+#[test]
+fn repeated_calls_match_cpp_with_compiled_quirks() {
+    let [triangles, cases, corners, again, again_corners] = rows();
+    assert_eq!(again.len(), 6);
+    let (mut worst, mut differ) = (0f64, 0);
+    for quirks in [false, true] {
+        for case in cases.iter().filter(|c| again.iter().any(|a| a[1] == c[1])) {
+            let mut d = input(&triangles, case[2]);
+            d.set_compiled_quirks(quirks);
+            assert!(d.set_parameters(parameters(case)));
+            assert_eq!(d.compute(), case[9] as usize);
+            let first = d.hulls().to_vec();
+            for pass in [1., 2.] {
+                if pass == 2. {
+                    d.reset();
+                    for r in triangles.iter().filter(|r| r[1] == case[2]) {
+                        let t = Triangle([vector(&r[2..]), vector(&r[5..]), vector(&r[8..])]);
+                        assert!(d.add_triangle(t));
+                    }
+                }
+                let n = d.compute();
+                let row = again
+                    .iter()
+                    .find(|a| a[1] == case[1] && a[2] == pass)
+                    .unwrap();
+                let (count, list, pick) = if quirks {
+                    (row[3] as usize, &again_corners, 3)
+                } else {
+                    (case[9] as usize, &corners, 2)
+                };
+                assert_eq!(n, count, "case {} pass {pass} quirks {quirks}", case[1]);
+                if quirks && d.hulls() != first {
+                    differ += 1;
+                }
+                for index in 0..n {
+                    let want: Vec<Vec3> = list
+                        .iter()
+                        .filter(|r| {
+                            r[1] == case[1] && (!quirks || r[2] == pass) && r[pick] == index as f64
+                        })
+                        .map(|r| vector(&r[pick + 1..]))
+                        .collect();
+                    let got = d.hull_corners(index).unwrap();
+                    assert_eq!(
+                        got.len(),
+                        want.len(),
+                        "case {} pass {pass} hull {index}",
+                        case[1]
+                    );
+                    for (a, b) in got.iter().zip(&want) {
+                        let error = (*a - *b).norm();
+                        worst = worst.max(error);
+                        assert!(error <= 1e-14, "case {} pass {pass} hull {index}", case[1]);
+                    }
+                }
+            }
+            assert_eq!(d.stale_pair_count() > 0, quirks, "case {}", case[1]);
+        }
+    }
+    // The quirk changes the hulls of at least one later call.
+    assert!(differ > 0);
+    let mut d = ConvexDecomposition::default();
+    d.set_compiled_quirks(true);
+    assert!(d.compiled_quirks());
+    d.set_compiled_quirks(false);
+    assert_eq!(d.stale_pair_count(), 0);
+    eprintln!("convex-decomposition later calls: largest error {worst:e}, {differ} differ");
+}
+
 #[test]
 fn text_formats_match_cpp() {
-    let [triangles, cases, _] = rows();
+    let [triangles, cases, ..] = rows();
     let mut d = input(&triangles, 0.);
     assert!(d.set_parameters(parameters(&cases[0])));
     let count = d.compute();
@@ -96,7 +169,7 @@ fn text_formats_match_cpp() {
 
 #[test]
 fn mesh_input_limits_and_reset() {
-    let [triangles, _, _] = rows();
+    let [triangles, ..] = rows();
     let mut single = input(&triangles, 0.);
     let corners: Vec<Vec3> = triangles
         .iter()

@@ -19842,6 +19842,9 @@ export async function createConvexDecomposition(source) {
     return {
         // Drop the triangles and hulls and keep the parameters.
         reset() { wasm.convex_decomposition_reset(); triangleCount = 0; },
+        // Off by default. On, the merge queue keeps the pairs that earlier calls left, also across reset, as the
+        // compiled C++ does, so a later compute can give other hulls. Off drops those pairs.
+        setCompiledQuirks(on) { check(typeof on === "boolean"); wasm.convex_decomposition_set_compiled_quirks(on); },
         // Triangles as [[a, b, c], ...] with xyz corners.
         addTriangles(triangles) {
             check(Array.isArray(triangles) && triangles.length <= 2 ** 17 && triangles.every(t => Array.isArray(t) && t.length === 3));
@@ -19860,7 +19863,8 @@ export async function createConvexDecomposition(source) {
                 volumeErrorPercent, count(maxRecursionDepth), shrinkWrap));
         },
         // Replace the hulls; returns their number, 0 without triangles. Throws, with the hulls kept, where the splitting
-        // makes more than 1024 parts: allow a larger error, a lower depth or a coarser grid.
+        // makes more than 1024 parts (allow a larger error, a lower depth or a coarser grid), or with compiled quirks
+        // where more than 2^18 pairs are kept; setCompiledQuirks(false) drops them.
         compute() {
             if (triangleCount === 0) return 0;
             const n = wasm.convex_decomposition_compute();

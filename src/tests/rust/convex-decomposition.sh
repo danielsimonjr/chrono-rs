@@ -10,6 +10,10 @@
 #     max_verts_per_chull, voxel_resolution, min_volume_perc_error,
 #     max_recursion_depth and shrink_wrap, then the returned hull count.
 #   2 a corner of GetConvexHullResult: hull, xyz, three per triangle.
+#   3 a later call of cases 1, 4 and 7 on the same object: case, pass (1 a
+#     second ComputeConvexDecomposition, 2 Reset, the same triangles again
+#     and a third call), then the returned hull count.
+#   4 a corner of such a call: case, pass, hull, xyz.
 # OUT/convex-decomposition.chulls and .obj: WriteConvexHullsAsChullsFile and
 # WriteConvexHullsAsWavefrontObj of case 0.
 set -euo pipefail
@@ -83,6 +87,21 @@ int main(int, char** argv) {
             if (!d.GetConvexHullResult(h, corners)) return 1;
             for (auto& p : corners) std::cout << 2 << ',' << row << ',' << h << ',' << p.x() << ',' << p.y() << ',' << p.z() << '\n';
         }
+        if (row == 1 || row == 4 || row == 7)
+            for (int pass = 1; pass <= 2; pass++) {
+                if (pass == 2) {
+                    d.Reset();
+                    for (auto& t : meshes[c.mesh]) static_cast<ChConvexDecomposition&>(d).AddTriangle(t);
+                }
+                unsigned again = d.ComputeConvexDecomposition();
+                std::cout << 3 << ',' << row << ',' << pass << ',' << again << '\n';
+                for (unsigned h = 0; h < again; h++) {
+                    std::vector<ChVector3d> corners;
+                    if (!d.GetConvexHullResult(h, corners)) return 1;
+                    for (auto& p : corners)
+                        std::cout << 4 << ',' << row << ',' << pass << ',' << h << ',' << p.x() << ',' << p.y() << ',' << p.z() << '\n';
+                }
+            }
         if (row++ == 0) {
             std::ofstream chulls(std::string(argv[1]) + "/convex-decomposition.chulls"), obj(std::string(argv[1]) + "/convex-decomposition.obj");
             d.WriteConvexHullsAsChullsFile(chulls);

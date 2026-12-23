@@ -11,6 +11,9 @@ use std::cell::RefCell;
 const MAX_TRIANGLES: usize = 1 << 17;
 const MAX_CELLS: usize = 110;
 const MAX_PARTS: usize = 1024;
+/// Merge pairs that compiled quirks may carry into a call: one call adds at
+/// most about 2^20 more.
+const MAX_STALE_PAIRS: usize = 1 << 18;
 
 thread_local! {
     static VALUE: RefCell<ConvexDecomposition> = RefCell::default();
@@ -20,6 +23,13 @@ thread_local! {
 #[no_mangle]
 pub extern "C" fn convex_decomposition_reset() {
     VALUE.with_borrow_mut(ConvexDecomposition::reset);
+}
+
+/// `set_compiled_quirks`: keep the unused merge pairs between calls, as C++
+/// does. Off drops them.
+#[no_mangle]
+pub extern "C" fn convex_decomposition_set_compiled_quirks(on: bool) {
+    VALUE.with_borrow_mut(|value| value.set_compiled_quirks(on));
 }
 
 /// Add the triangles in mesh_values, nine corner coordinates each. False,
@@ -67,12 +77,12 @@ pub extern "C" fn convex_decomposition_set_parameters(
 }
 
 /// `ComputeConvexDecomposition`: the number of hulls, or -1, with the
-/// previous hulls kept, without triangles or if the splitting makes more than
-/// 1024 parts.
+/// previous hulls kept, without triangles, if the splitting makes more than
+/// 1024 parts or, with compiled quirks, if more than 2^18 pairs are kept.
 #[no_mangle]
 pub extern "C" fn convex_decomposition_compute() -> i32 {
     VALUE.with_borrow_mut(|value| {
-        if value.triangle_count() == 0 {
+        if value.triangle_count() == 0 || value.stale_pair_count() > MAX_STALE_PAIRS {
             return -1;
         }
         value.compute_within(MAX_PARTS).map_or(-1, |n| n as i32)
