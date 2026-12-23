@@ -146,7 +146,7 @@ item or a test that never names the item.
 | src/chrono_synchrono/flatbuffer | 1 | 15 | 10 | 0 | 5 | 33.3% |
 | src/chrono_synchrono/flatbuffer/message | 12 | 151 | 20 | 0 | 131 | 86.8% |
 | src/chrono_synchrono/utils | 2 | 15 | 5 | 0 | 10 | 66.7% |
-| src/chrono_vehicle | 15 | 393 | 184 | 30 | 179 | 49.3% |
+| src/chrono_vehicle | 15 | 393 | 164 | 50 | 179 | 52.2% |
 | src/chrono_vehicle/chassis | 10 | 81 | 43 | 0 | 38 | 46.9% |
 | src/chrono_vehicle/cosim | 7 | 91 | 65 | 0 | 26 | 28.6% |
 | src/chrono_vehicle/cosim/mbs | 4 | 72 | 27 | 0 | 45 | 62.5% |
@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 1 | 24 | 10 | 1 | 13 | 56.5% |
-| **All folders** | 1426 | 27699 | 13156 | 603 | 13940 | 51.4% |
+| **All folders** | 1426 | 27699 | 13136 | 623 | 13940 | 51.5% |
 
 ## Entries by header
 
@@ -1355,13 +1355,13 @@ item or a test that never names the item.
 | [ChEngine.h](ChEngine.h.tsv) | 11 | 2 | 4 | 5 | 2 / 4 / 5 | 2 / 4 / 5 | 2 / 4 / 5 | 71.4% | 71.4% | 71.4% |
 | [ChPart.h](ChPart.h.tsv) | 43 | 27 | 7 | 9 | 27 / 7 / 9 | 27 / 7 / 9 | 27 / 7 / 9 | 25.0% | 25.0% | 25.0% |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 2 | 2 | 4 | 2 / 2 / 4 | 2 / 2 / 4 | 2 / 2 / 4 | 66.7% | 66.7% | 66.7% |
-| [ChSubsysDefs.h](ChSubsysDefs.h.tsv) | 45 | 22 | 0 | 23 | 5 / 0 / 40 | 20 / 0 / 25 | 21 / 0 / 24 | 88.9% | 55.6% | 53.3% |
-| [ChTerrain.h](ChTerrain.h.tsv) | 25 | 14 | 5 | 6 | 14 / 5 / 6 | 14 / 5 / 6 | 14 / 5 / 6 | 30.0% | 30.0% | 30.0% |
+| [ChSubsysDefs.h](ChSubsysDefs.h.tsv) | 45 | 19 | 3 | 23 | 2 / 3 / 40 | 17 / 3 / 25 | 18 / 3 / 24 | 95.2% | 59.5% | 57.1% |
+| [ChTerrain.h](ChTerrain.h.tsv) | 25 | 12 | 7 | 6 | 12 / 7 / 6 | 12 / 7 / 6 | 12 / 7 / 6 | 33.3% | 33.3% | 33.3% |
 | [ChTransmission.h](ChTransmission.h.tsv) | 52 | 16 | 0 | 36 | 14 / 0 / 38 | 14 / 0 / 38 | 16 / 0 / 36 | 73.1% | 73.1% | 69.2% |
 | [ChVehicle.h](ChVehicle.h.tsv) | 70 | 43 | 0 | 27 | 32 / 0 / 38 | 43 / 0 / 27 | 41 / 0 / 29 | 54.3% | 38.6% | 41.4% |
 | [ChVehicleDataPath.h](ChVehicleDataPath.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChVehicleOutput.h](ChVehicleOutput.h.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVehicleVisualSystem.h](ChVehicleVisualSystem.h.tsv) | 24 | 16 | 1 | 7 | 15 / 1 / 8 | 16 / 1 / 7 | 15 / 1 / 8 | 34.8% | 30.4% | 34.8% |
+| [ChVehicleVisualSystem.h](ChVehicleVisualSystem.h.tsv) | 24 | 1 | 16 | 7 | 0 / 16 / 8 | 1 / 16 / 7 | 0 / 16 / 8 | 100.0% | 87.5% | 100.0% |
 | [ChWorldFrame.h](ChWorldFrame.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
 | [ChChassisConnectorArticulated.h](ChChassisConnectorArticulated.h.tsv) | 8 | 4 | 0 | 4 | 2 / 0 / 6 | 2 / 0 / 6 | 4 / 0 / 4 | 75.0% | 75.0% | 50.0% |
 | [ChChassisConnectorFifthWheel.h](ChChassisConnectorFifthWheel.h.tsv) | 6 | 2 | 0 | 4 | 2 / 0 / 4 | 2 / 0 / 4 | 2 / 0 / 4 | 66.7% | 66.7% | 66.7% |
@@ -1618,7 +1618,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 27699 | 13156 | 603 | 13940 | 10085 / 604 / 17010 | 11867 / 608 / 15224 | 12064 / 621 / 15014 | 62.8% | 56.2% | 55.4% |
+| **All reviewed declarations** | 27699 | 13136 | 623 | 13940 | 10065 / 624 / 17010 | 11847 / 628 / 15224 | 12044 / 641 / 15014 | 62.8% | 56.2% | 55.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
