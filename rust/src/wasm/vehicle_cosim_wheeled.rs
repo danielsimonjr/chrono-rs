@@ -11,6 +11,7 @@ use crate::{
     math::Vec3,
     vehicle_cosim::{
         frame_file,
+        nodes::substeps,
         replay::{OpenLoopReplay, Trace},
         results_frame, CosimError, DataDriverInputs, DbpRig, DbpRigKind, ImposedSlipActuation,
         TerrainForce, WheeledMbs, WheeledMbsNode, WheeledVehicleNode,
@@ -27,6 +28,11 @@ thread_local! {
 
 /// Largest trace text of [cosim_wheeled_replay_open]: 8 MiB.
 const MAX_TRACE_BYTES: usize = 8 << 20;
+
+/// Most vehicle substeps in one [cosim_wheeled_replay_advance] call: 2^16,
+/// tens of seconds of vehicle steps. A tiny node step would otherwise make
+/// one step of the replay run 2^20 substeps.
+const MAX_ADVANCE_SUBSTEPS: u64 = 1 << 16;
 
 /// Values of [cosim_wheeled_state].
 const STATE: usize = 72;
@@ -318,13 +324,25 @@ fn status(r: Result<(), CosimError>) -> i32 {
     }
 }
 
-/// `count` more steps of `step_size` s of the replay (at most 2^20). 0, or
-/// -1 mismatch, -2 census, -3 invalid, -4 phase, -5 no replay. A failed step
-/// stops the replay where it failed, as an MPI rank would abort.
+/// `count` more steps of `step_size` s of the replay (at most 2^20), each in
+/// substeps of at most the node step of [cosim_wheeled_replay_open]. 0, or
+/// -1 mismatch, -2 census, -3 invalid, -4 phase, -5 no replay. More than
+/// [MAX_ADVANCE_SUBSTEPS] vehicle substeps in one call is invalid, with the
+/// replay unchanged. A failed step stops the replay where it failed, as an
+/// MPI rank would abort.
 #[no_mangle]
 pub extern "C" fn cosim_wheeled_replay_advance(count: i32, step_size: f64) -> i32 {
     REPLAY.with_borrow_mut(|r| match r.as_mut() {
-        Some(r) => status(r.advance(count, step_size)),
+        Some(r) => {
+            let per_step = match substeps(step_size, r.node.node.step_size) {
+                Ok(h) => h.len() as u64,
+                Err(e) => return status(Err(e)),
+            };
+            if u64::try_from(count).is_ok_and(|n| n * per_step > MAX_ADVANCE_SUBSTEPS) {
+                return status(Err(CosimError::Invalid("too many substeps in one call")));
+            }
+            status(r.advance(count, step_size))
+        }
         None => -5,
     })
 }

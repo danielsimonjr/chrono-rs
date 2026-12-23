@@ -8,13 +8,16 @@ use chrono_rs::{
 };
 
 // The C++ chain runs the CUDA kernels in f32 on the host, and Rust evaluates
-// the same f32 operations in the same order. Natively (glibc) the largest
-// error is 0: every value and every RGBA16 value is the same. Through Wasm the
-// expf, atanf and cosf of the Rust libm differ in the last place and the
-// largest error is 8.9e-8 of the larger of 1 and the value
-// (phys_camera.mjs). The bound is two f32 epsilons; the parameters that the
-// filters hold are exact.
+// the same f32 operations in the same order. The port rounds exp, atan, cos and
+// log2 once from f64, so its values are the same on each platform and through
+// Wasm (phys_camera.mjs). The bound is two f32 epsilons; the parameters that
+// the filters hold are exact.
 const TOLERANCE: f64 = 2.4e-7;
+// The atanf and cosf of the reference are one step of the last place off for
+// some pixels. In cos(atan(r / f))^4 a step of the angle (1.2e-7) moves the
+// factor by at most 1.3 times that step, and a step of the cosine (6e-8) by at
+// most 4 times it: 3.93e-7 in all, for a largest input of 1.04.
+const VIGNETTED: f64 = 4.1e-7;
 
 struct Table {
     width: usize,
@@ -196,6 +199,11 @@ fn the_chain_matches_the_compiled_sensor() {
             })
             .count();
         let mut worst = 0f64;
+        let bound = if flags.vignetting {
+            VIGNETTED
+        } else {
+            TOLERANCE
+        };
         for (i, (a, e)) in developed.iter().zip(expected).enumerate() {
             let a = f64::from(*a);
             if e.is_nan() {
@@ -203,7 +211,7 @@ fn the_chain_matches_the_compiled_sensor() {
                 continue;
             }
             let error = (a - e).abs() / e.abs().max(1.);
-            assert!(error <= TOLERANCE, "{context} value {i}: {a} {e}");
+            assert!(error <= bound, "{context} value {i}: {a} {e}");
             worst = worst.max(error);
         }
         largest = largest.max(worst);

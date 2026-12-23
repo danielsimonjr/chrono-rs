@@ -91,6 +91,21 @@ const BOUNDS: [Bounds; 5] = [
         torque: 2.9,
     },
 ];
+/// Case 1 up to step 120 (0.12 s), before the brake input turns on: the same
+/// motion values within 1.25 times the largest departure measured there
+/// (native or Wasm). The bounds of case 1 above hold after the brake input
+/// turns on: the spindle speeds depart from step 121, while they cross zero,
+/// by 0.73 rad/s at step 130 and up to 2.2 rad/s later. The cause is not
+/// known.
+const BRAKE_FREE_STEPS: i32 = 120;
+const BEFORE_BRAKING: Bounds = Bounds {
+    position: 0.00018,
+    rotation: 0.00013,
+    speed: 0.0034,
+    omega: 0.21,
+    engine: 0.051,
+    torque: 9.2,
+};
 /// Spindle poses and velocities and the other values (chassis positions) sent by rank 0; it sends no forces.
 const TRAFFIC: [[f64; 4]; 5] = [
     [0.00087, 0.37, 0., 2e-05],
@@ -394,6 +409,17 @@ fn run_case(
         ]) {
             *w = w.max(e);
         }
+        if case == 1 && k == BRAKE_FREE_STEPS {
+            println!("case 1 before braking: {worst:?}");
+            let b = &BEFORE_BRAKING;
+            let bounds = [b.position, b.rotation, b.speed, b.omega, b.engine, b.torque];
+            for (e, bound) in worst.iter().zip(bounds) {
+                assert!(
+                    *e <= bound,
+                    "case 1 before braking: error {e:e} above {bound:e}"
+                );
+            }
+        }
         // OutputData every 150 steps: the records of the frame files.
         if k % 150 == 0 {
             let ours = mbs.physics.output_records().unwrap();
@@ -692,4 +718,52 @@ fn the_documented_axle_direction_departs_from_the_compiled_trace() {
         motion[3] > 10. * b.omega && traffic[1] > 10. * TRAFFIC[2][1],
         "{motion:?} {traffic:?}"
     );
+}
+
+/// The synchronization times and the advanced time of a driver, shared with
+/// the test after the node takes the driver.
+#[derive(Clone, Debug)]
+struct Recording(std::sync::Arc<std::sync::Mutex<(Vec<f64>, f64)>>);
+
+impl VehicleDriver for Recording {
+    fn inputs(&self) -> DriverInputs {
+        DriverInputs {
+            steering: 0.1,
+            throttle: 0.2,
+            brake: 0.,
+            clutch: 0.5,
+        }
+    }
+    fn synchronize(&mut self, time: f64) {
+        self.0.lock().unwrap().0.push(time);
+    }
+    fn advance(&mut self, step: f64) {
+        self.0.lock().unwrap().1 += step;
+    }
+    fn clone_box(&self) -> Box<dyn VehicleDriver> {
+        Box::new(self.clone())
+    }
+}
+
+#[test]
+fn the_node_synchronizes_and_advances_its_driver_each_step() {
+    // ChDataDriver passes the clutch column: 0.5 at its entry time.
+    let mut data = data_driver();
+    data.synchronize(0.12);
+    assert_eq!(data.inputs().clutch, 0.5);
+    let mut node = vehicle();
+    assert_eq!(node.initialize_mbs([20., 6.], 0., &[]), Ok(4));
+    node.apply_tire_info(&[[37.6, 0.4699, 0.254]; 4]);
+    let shared = Recording(Default::default());
+    node.set_driver(Box::new(shared.clone()));
+    node.advance(DT).unwrap();
+    node.advance(DT / 2.).unwrap();
+    // PreAdvance synchronizes at the time before the step; PostAdvance
+    // advances by the step.
+    assert_eq!(shared.0.lock().unwrap().0, [0., DT]);
+    assert_eq!(shared.0.lock().unwrap().1, DT + DT / 2.);
+    assert_eq!(node.last_inputs(), shared.inputs());
+    // A refused step leaves the driver as it was.
+    assert!(node.advance(f64::NAN).is_err());
+    assert_eq!(shared.0.lock().unwrap().0.len(), 2);
 }

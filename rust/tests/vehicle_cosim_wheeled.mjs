@@ -20,6 +20,9 @@ const BOUNDS = [
     { position: 0.00012, rotation: 0.00025, speed: 0.047, omega: 0.12, engine: 0.0077, torque: 3.7 },
     { position: 3.9e-05, rotation: 6.7e-05, speed: 0.0035, omega: 0.096, engine: 0.0074, torque: 2.9 },
 ];
+// Case 1 up to step 120, before the brake input turns on.
+const BRAKE_FREE_STEPS = 120;
+const BEFORE_BRAKING = { position: 0.00018, rotation: 0.00013, speed: 0.0034, omega: 0.21, engine: 0.051, torque: 9.2 };
 const TRAFFIC = [
     { pose: 0.00087, velocity: 0.37, force: 0, other: 2e-05 },
     { pose: 0.034, velocity: 6.2, force: 0, other: 0.00016 },
@@ -112,6 +115,10 @@ for (const [index, c] of cases.entries()) {
         };
         assert.equal(s.gear, row[22], `case ${index} step ${row[0]}: gear`);
         for (const [name, e] of Object.entries(errors)) worst[name] = Math.max(worst[name], e);
+        if (index === 1 && row[0] === BRAKE_FREE_STEPS) {
+            console.log(`case 1 before braking: ${JSON.stringify(worst)}`);
+            for (const [name, x] of Object.entries(worst)) assert.ok(x <= BEFORE_BRAKING[name], `case 1 before braking: ${name} error ${x} above ${BEFORE_BRAKING[name]}`);
+        }
         if (row[0] % 150 === 0) {
             const f = row[0] / 150 - 1, b = c.outputs[f];
             const o = run.output([1e-3, 0, 0, 0]);
@@ -173,6 +180,38 @@ for (const [index, c] of cases.entries()) {
     node.replay(big, { stepSize: DT, sendEvery: 10 }).advance(10);
     assert.ok(node.memoryBytes() <= 96 * 2 ** 20, `${node.memoryBytes()}`);
     assert.throws(() => node.replay(big + "\n"), RangeError);
+}
+// The raw export bounds the work of one advance: a node step of 1e-9 s and replay steps of 1 ms ask for 10^6 vehicle
+// substeps in one call (minutes), which the export refuses at once with the replay unchanged.
+{
+    const raw = (await WebAssembly.instantiate(module)).exports;
+    const put = bytes => {
+        const at = raw.input_buffer(bytes.length) >>> 0;
+        new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+    };
+    const fields = [manifest, engine, transmission, ...Object.entries(parts).flat()];
+    put(new TextEncoder().encode(fields.join("\0")));
+    assert.equal(raw.cosim_wheeled_new(3, 0, 0.45, 0.3), 1);
+    put(new TextEncoder().encode(cases[0].trace.join("\n")));
+    assert.equal(raw.cosim_wheeled_replay_open(1e-9, 10, 0, 0, 0, 0, 0.1, 0.1, 0.2, 0.5, 0), 1);
+    // The state with the steps taken, the last value.
+    const state = () => {
+        const n = raw.cosim_wheeled_replay_state();
+        return Array.from(new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, n));
+    };
+    const before = state();
+    assert.equal(before.at(-1), 0);
+    const start = performance.now();
+    assert.equal(raw.cosim_wheeled_replay_advance(1, DT), -3);
+    assert.equal(raw.cosim_wheeled_replay_advance(2 ** 20, 1e-9), -3);
+    assert.ok(performance.now() - start < 1000, `${performance.now() - start} ms`);
+    assert.deepEqual(state(), before);
+    assert.equal(raw.cosim_wheeled_replay_error(0), 0);
+    // 64 substeps per step stay within the bound.
+    put(new TextEncoder().encode(cases[0].trace.join("\n")));
+    assert.equal(raw.cosim_wheeled_replay_open(DT / 64, 10, 0, 0, 0, 0, 0.1, 0.1, 0.2, 0.5, 0), 1);
+    assert.equal(raw.cosim_wheeled_replay_advance(1, DT), 0);
+    assert.equal(state().at(-1), 1);
 }
 // A replay of an initialized node is refused; the per-node interface stays usable.
 assert.equal(node.initialize(0), 4);
