@@ -25,7 +25,12 @@ pub fn particle_file_json(positions: &[Vec3]) -> Option<String> {
     let mut s = String::from("[\n");
     let last = positions.len() - 1;
     for (i, p) in positions.iter().enumerate() {
-        s.push_str(&format!("[{}, {}, {}]", stream(p.x), stream(p.y), stream(p.z)));
+        s.push_str(&format!(
+            "[{}, {}, {}]",
+            stream(p.x),
+            stream(p.y),
+            stream(p.z)
+        ));
         s.push_str(if i == last { "\n" } else { ",\n" });
     }
     s.push_str("]\n");
@@ -47,7 +52,13 @@ pub struct Splashsurf {
 
 impl Default for Splashsurf {
     fn default() -> Self {
-        Self { radius: -1., smoothing_length: 1.5, cube_size: 0.5, surface_threshold: 0.6, arguments: String::new() }
+        Self {
+            radius: -1.,
+            smoothing_length: 1.5,
+            cube_size: 0.5,
+            surface_threshold: 0.6,
+            arguments: String::new(),
+        }
     }
 }
 
@@ -56,9 +67,24 @@ impl Splashsurf {
     /// command that the C++ passes to `system`, launched in the background with `&`. None
     /// without a positive particle radius (the C++ aborts), for non-finite settings or for texts
     /// longer than [MAX_TEXT].
-    pub fn command(&self, executable: &str, in_filename: &str, out_filename: &str, quiet: bool) -> Option<String> {
-        let finite = [self.radius, self.smoothing_length, self.cube_size, self.surface_threshold].iter().all(|x| x.is_finite());
-        let long = [executable, in_filename, out_filename, &self.arguments].iter().any(|t| t.len() > MAX_TEXT);
+    pub fn command(
+        &self,
+        executable: &str,
+        in_filename: &str,
+        out_filename: &str,
+        quiet: bool,
+    ) -> Option<String> {
+        let finite = [
+            self.radius,
+            self.smoothing_length,
+            self.cube_size,
+            self.surface_threshold,
+        ]
+        .iter()
+        .all(|x| x.is_finite());
+        let long = [executable, in_filename, out_filename, &self.arguments]
+            .iter()
+            .any(|t| t.len() > MAX_TEXT);
         if !finite || self.radius <= 0. || long {
             return None;
         }
@@ -84,7 +110,10 @@ mod tests {
     #[test]
     fn file_and_command_text() {
         let p = [Vec3::new(0.1, -2.5, 1e-7), Vec3::new(1234567., 0., -0.0)];
-        assert_eq!(particle_file_json(&p).unwrap(), "[\n[0.1, -2.5, 1e-07],\n[1.23457e+06, 0, -0]\n]\n");
+        assert_eq!(
+            particle_file_json(&p).unwrap(),
+            "[\n[0.1, -2.5, 1e-07],\n[1.23457e+06, 0, -0]\n]\n"
+        );
         assert_eq!(particle_file_json(&[]), None);
         let mut s = Splashsurf::default();
         assert_eq!(s.command("splashsurf", "a.json", "b.obj", false), None);

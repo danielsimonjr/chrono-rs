@@ -220,14 +220,30 @@ pub extern "C" fn sph_splashsurf_file(count: usize) -> i32 {
 /// separated by NUL bytes, and receives the command. Returns its length, or -1 for a missing
 /// field, a radius that is not positive or a text above `sph::splashsurf::MAX_TEXT` bytes.
 #[no_mangle]
-pub extern "C" fn sph_splashsurf_command(radius: f64, smoothing_length: f64, cube_size: f64, surface_threshold: f64, quiet: bool) -> i32 {
+pub extern "C" fn sph_splashsurf_command(
+    radius: f64,
+    smoothing_length: f64,
+    cube_size: f64,
+    surface_threshold: f64,
+    quiet: bool,
+) -> i32 {
     let fields = super::geometry::INPUT.with_borrow(|b| {
         let text = std::str::from_utf8(b).ok()?;
         let v: Vec<String> = text.split('\0').map(str::to_owned).collect();
         (v.len() == 4).then_some(v)
     });
-    let Some([exe, input, output, arguments]) = fields.and_then(|v| <[String; 4]>::try_from(v).ok()) else { return -1 };
-    let s = crate::sph::splashsurf::Splashsurf { radius, smoothing_length, cube_size, surface_threshold, arguments };
+    let Some([exe, input, output, arguments]) =
+        fields.and_then(|v| <[String; 4]>::try_from(v).ok())
+    else {
+        return -1;
+    };
+    let s = crate::sph::splashsurf::Splashsurf {
+        radius,
+        smoothing_length,
+        cube_size,
+        surface_threshold,
+        arguments,
+    };
     match s.command(&exe, &input, &output, quiet) {
         Some(text) => super::mesh_io::text(text),
         None => -1,
