@@ -60,9 +60,10 @@ for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
             assert.ok(error < 1e-11, [variants[variant], n, 6 + i, a, e].join(" "));
         });
     }
-    // The one-gear boxes of ARTcar and Gator_AutomaticTransmissionSimple (variants 0 and 4) have no
-    // shift points to probe.
-    const expected = variants.map((_, i) => i).filter(i => file === "models-powertrain.csv" || (i !== 0 && i !== 4));
+    // The one-gear boxes of ARTcar, Gator_AutomaticTransmissionSimple, MAN_5t_AutomaticTransmissionSimple
+    // and MAN_7t_AutomaticTransmissionSimple (variants 0, 4, 14 and 16) have no shift points to probe.
+    const expected = variants.map((_, i) => i)
+        .filter(i => file === "models-powertrain.csv" || ![0, 4, 14, 16].includes(i));
     assert.deepEqual(seen, expected);
     console.log(`${file}: ${rows.length} rows, largest relative error ${worst.toExponential(2)}`);
 }
