@@ -34,19 +34,16 @@
 //! and each spring a linear spring between the two points. A steering or
 //! lift angle beyond [`MAX_MOTOR_ANGLE`] is not stepped.
 
+pub use super::rover_step::{default_system, MAX_MOTOR_ANGLE, SHAFT_INERTIA};
 use super::{
-    motor::MotorGauge,
     part::{self, PartState},
     rover::{DriveMode, Link, LinkKind, RoverCommand, RoverControl, VIPER},
+    rover_step::{Angle, RoverSystem},
 };
 use crate::{
-    coupled::{Coupling, Couplings},
-    drive::Drive,
-    joints::{Joint, Solver},
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
-    physics::{Nsc, Spring, System},
-    shaft::{checkpoint::Train, Shaft},
+    physics::{Spring, System},
 };
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::fmt;
@@ -160,23 +157,8 @@ const ARM_Z: f64 = 0.0525;
 const JOINT_Y: f64 = 0.2067 + 0.32;
 // Sign of x and y for LF, RF, LB, RB.
 const SIGNS: [[f64; 2]; 4] = [[1., 1.], [1., -1.], [-1., 1.], [-1., -1.]];
-/// Rotational inertia of each drive shaft in kg m^2.
-pub const SHAFT_INERTIA: f64 = 0.1;
-/// Largest steering or lift angle in rad that a step accepts. The drive row
-/// of an angle motor measures the relative rotation in (-pi, pi).
-pub const MAX_MOTOR_ANGLE: f64 = 3.;
 const SPRING_STIFFNESS: f64 = 800000.;
 const SPRING_DAMPING: f64 = 10000.;
-
-/// Joint indices of the motors of one wheel in [`Viper::system`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Motors {
-    // The speed motor, or the revolute joint under DC motor control.
-    drive: usize,
-    // Drive rows of the angle motors.
-    steer: usize,
-    lift: usize,
-}
 
 /// A Viper rover: parts, links, driver and the rigid-body system that steps them.
 #[derive(Clone, Debug)]
@@ -185,57 +167,12 @@ pub struct Viper {
     links: Vec<Link>,
     control: RoverControl,
     compiled_quirks: bool,
-    state: Box<Dynamics>,
-}
-
-/// The stepped state of a [`Viper`].
-#[derive(Clone, Debug)]
-struct Dynamics {
-    system: System,
-    train: Train,
-    couplings: Couplings,
-    // System index of the chassis; the rover bodies follow in C++ order.
-    first: usize,
-    motors: [Motors; 4],
-    // Steering, lift and drive motor gauges of each wheel.
-    gauges: [[MotorGauge; 3]; 4],
-    // Spring indices in the system.
+    state: Box<RoverSystem>,
+    // Indices of the steering and lift motors of each wheel among the angle
+    // motors, and of the springs in the system.
+    steer: [usize; 4],
+    lift: [usize; 4],
     springs: [usize; 4],
-    // Center of mass acceleration and quaternion second derivative of each
-    // part at the end of the previous step, for the compiled part getters.
-    previous: Vec<(Vec3, Quat)>,
-    // Steering and lift angles that the angle motors held in the last step,
-    // and whether that step had contacts.
-    held: Option<([f64; 4], [f64; 4])>,
-    contacted: bool,
-}
-
-// Second derivative of the rotation quaternion of `body`, as
-// `ChBody::IntStateScatterAcceleration` stores it with `SetAngAccLocal`.
-fn qddot(body: &crate::physics::Body) -> Quat {
-    let q = body.orientation;
-    let w = q.conjugate().rotate(body.angular_velocity) * 0.5;
-    let a = q.conjugate().rotate(body.angular_acceleration) * 0.5;
-    let dt = q * Quat::new(0., w.x, w.y, w.z);
-    let linear = q * Quat::new(0., a.x, a.y, a.z);
-    let quadratic = dt * (q.conjugate() * dt);
-    Quat::new(
-        linear.w + quadratic.w,
-        linear.x + quadratic.x,
-        linear.y + quadratic.y,
-        linear.z + quadratic.z,
-    )
-}
-
-/// The system of [`Viper::new`]: Chrono's `ChSystemNSC` contact settings,
-/// gravity 9.81 m/s^2 along -Z, the recovery speed 0.6 m/s and the
-/// Barzilai-Borwein solve to convergence.
-pub fn default_system() -> System {
-    let mut system = System::new(Vec3::new(0., 0., -9.81));
-    system.set_nsc(Some(Nsc::default()));
-    system.set_max_penetration_recovery_speed(Some(0.6));
-    system.joint_solver = Solver::BarzilaiBorwein;
-    system
 }
 
 impl Viper {
@@ -302,40 +239,26 @@ impl Viper {
         let point = |i: usize, y: f64, z: f64| Vec3::new(SIGNS[i][0] * X, SIGNS[i][1] * y, z);
         for i in 0..4 {
             let side = i % 2;
-            add(
-                &mut system,
-                &mut parts,
-                mesh_part(&wheel, 800., point(i, WHEEL_Y, 0.)),
-            )?;
-            add(
-                &mut system,
-                &mut parts,
-                mesh_part(&upper[side], 2000., point(i, ARM_Y, ARM_Z)),
-            )?;
-            add(
-                &mut system,
-                &mut parts,
-                mesh_part(&lower[side], 4500., point(i, ARM_Y, -ARM_Z)),
-            )?;
-            add(
-                &mut system,
-                &mut parts,
-                mesh_part(&upright[side], 4500., point(i, WHEEL_Y, 0.)),
-            )?;
+            let pieces = [
+                (&wheel, 800., point(i, WHEEL_Y, 0.)),
+                (&upper[side], 2000., point(i, ARM_Y, ARM_Z)),
+                (&lower[side], 4500., point(i, ARM_Y, -ARM_Z)),
+                (&upright[side], 4500., point(i, WHEEL_Y, 0.)),
+            ];
+            for (props, density, offset) in pieces {
+                add(&mut system, &mut parts, mesh_part(props, density, offset))?;
+            }
         }
         // ChBodyEasyBox(0.1, 0.1, 0.1, 1000) at the wheel position, world-aligned.
         let rod_inertia = 1. / 12. * (0.01 + 0.01);
         for i in 0..4 {
             let center = parts[1 + 4 * i].reference.position;
-            add(
-                &mut system,
-                &mut parts,
-                part::fixed_body(
-                    1.,
-                    Vec3::new(rod_inertia, rod_inertia, rod_inertia),
-                    Frame::new(center, Quat::IDENTITY),
-                ),
-            )?;
+            let rod = part::fixed_body(
+                1.,
+                Vec3::new(rod_inertia, rod_inertia, rod_inertia),
+                Frame::new(center, Quat::IDENTITY),
+            );
+            add(&mut system, &mut parts, rod)?;
         }
 
         let z2x = Quat::from_axis_angle(Vec3::Y, FRAC_PI_2);
@@ -349,12 +272,10 @@ impl Viper {
         } else {
             LinkKind::Revolute
         };
+        let mut rs = RoverSystem::new(system, first, 17, speed);
         let mut links = Vec::with_capacity(28);
-        let mut joints = std::mem::take(&mut system.joints);
-        let mut motors = [Motors::default(); 4];
-        let mut gauges = [[MotorGauge::default(); 3]; 4];
-        let mut springs = [0; 4];
-        let assembly = |_| ViperError::Assembly;
+        let (mut steer, mut lift, mut springs) = ([0; 4], [0; 4], [0; 4]);
+        let failed = ViperError::Assembly;
         for i in 0..4 {
             let (wheel, upper, lower, upright, rod) =
                 (1 + 4 * i, 2 + 4 * i, 3 + 4 * i, 4 + 4 * i, 17 + i);
@@ -363,65 +284,28 @@ impl Viper {
             let arm_lower = point(i, ARM_Y, -ARM_Z);
             let arm_upper = point(i, ARM_Y, ARM_Z);
             let center = point(i, WHEEL_Y, 0.);
-            let lift_frame = at(arm_lower, z2x * lift_rot[i]);
-            let drive_frame = at(center, z2y);
-            let steer_frame = at(center, steer_rot[i]);
-            let bodies = system.bodies();
-            let s = |local: usize| first + local;
-            let universal = |a: usize, b: usize, frame: Frame| {
-                Joint::universal(
-                    s(a),
-                    s(b),
-                    frame.position,
-                    frame.rotation.rotate(Vec3::X),
-                    frame.rotation.rotate(Vec3::Y),
-                    bodies,
-                )
-                .ok_or(ViperError::Assembly)
-            };
-            // An angle motor: the revolute rows and a drive row about frame Z.
-            let angle_motor = |a: usize, b: usize, frame: Frame, joints: &mut Vec<Joint>| {
-                let axis = frame.rotation.rotate(Vec3::Z);
-                joints.push(
-                    Joint::lock_revolute(s(a), s(b), frame, bodies).ok_or(ViperError::Assembly)?,
-                );
-                let drive = Drive::angular_constant(s(a), s(b), axis, MAX_MOTOR_ANGLE, bodies)
-                    .ok_or(ViperError::Assembly)?;
-                joints.push(Joint::Drive(drive));
-                Ok::<_, ViperError>(joints.len() - 1)
-            };
-            for (a, frame) in [(lower, upright_lower), (upper, upright_upper)] {
-                let frame = at(frame, Quat::IDENTITY);
-                joints.push(universal(a, upright, frame)?);
-                links.push(Link::at(LinkKind::Universal, a, upright, frame));
+            for (arm, p) in [(lower, upright_lower), (upper, upright_upper)] {
+                let frame = at(p, Quat::IDENTITY);
+                rs.universal(arm, upright, frame).ok_or(failed.clone())?;
+                links.push(Link::at(LinkKind::Universal, arm, upright, frame));
             }
-            motors[i].lift = angle_motor(0, lower, lift_frame, &mut joints)?;
+            let lift_frame = at(arm_lower, z2x * lift_rot[i]);
+            lift[i] = rs
+                .angle_motor(0, lower, lift_frame, Angle::Lift(i))
+                .ok_or(failed.clone())?;
             links.push(Link::at(LinkKind::AngleMotor, 0, lower, lift_frame));
             let hinge = at(arm_upper, z2x);
-            joints.push(
-                Joint::lock_revolute(s(0), s(upper), hinge, bodies).ok_or(ViperError::Assembly)?,
-            );
+            rs.revolute(0, upper, hinge).ok_or(failed.clone())?;
             links.push(Link::at(LinkKind::Revolute, 0, upper, hinge));
-            joints.push(
-                if speed {
-                    Joint::rotation_speed(s(rod), s(wheel), drive_frame, 0., 0., bodies)
-                } else {
-                    Joint::lock_revolute(s(rod), s(wheel), drive_frame, bodies)
-                }
-                .ok_or(ViperError::Assembly)?,
-            );
-            motors[i].drive = joints.len() - 1;
+            let drive_frame = at(center, z2y);
+            // ChShaftBodyRotation about -Z of the wheel center of mass frame.
+            rs.drive(rod, wheel, drive_frame).ok_or(failed.clone())?;
             links.push(Link::at(drive_kind, rod, wheel, drive_frame));
-            motors[i].steer = angle_motor(rod, upright, steer_frame, &mut joints)?;
+            let steer_frame = at(center, steer_rot[i]);
+            steer[i] = rs
+                .angle_motor(rod, upright, steer_frame, Angle::Steer(i))
+                .ok_or(failed.clone())?;
             links.push(Link::at(LinkKind::AngleMotor, rod, upright, steer_frame));
-            let gauge = |a: usize, b: usize, frame: Frame| {
-                MotorGauge::new(s(a), s(b), frame, bodies).ok_or(ViperError::Assembly)
-            };
-            gauges[i] = [
-                gauge(rod, upright, steer_frame)?,
-                gauge(0, lower, lift_frame)?,
-                gauge(rod, wheel, drive_frame)?,
-            ];
             let spring = Link {
                 kind: LinkKind::Spring,
                 first: 0,
@@ -429,53 +313,30 @@ impl Viper {
                 frame: Frame::new(base.transform_point(arm_upper), Quat::IDENTITY),
                 end: base.transform_point(upright_lower),
             };
+            let bodies = rs.system.bodies();
             let geometry = Spring {
-                a: s(0),
-                b: s(upright),
-                local_a: bodies[s(0)].point_to_local(spring.frame.position),
-                local_b: bodies[s(upright)].point_to_local(spring.end),
+                a: first,
+                b: first + upright,
+                local_a: bodies[first].point_to_local(spring.frame.position),
+                local_b: bodies[first + upright].point_to_local(spring.end),
                 rest_length: spring.rest_length(),
                 stiffness: SPRING_STIFFNESS,
                 damping: SPRING_DAMPING,
             };
-            springs[i] = system.spring_count();
-            system.add_link(geometry).map_err(assembly)?;
+            springs[i] = rs.system.spring_count();
+            rs.system.add_link(geometry).map_err(|_| failed.clone())?;
             links.push(spring);
         }
-        system.joints = joints;
-        let mut train = Train::default();
-        let mut couplings = Couplings::default();
-        for i in 0..4 {
-            train.shafts.push(Shaft {
-                inertia: SHAFT_INERTIA,
-                ..Shaft::default()
-            });
-            let link = Coupling::Rotation {
-                shaft: train.shafts.len() - 1,
-                body: first + 1 + 4 * i,
-                axis: -Vec3::Z,
-            };
-            couplings
-                .add(link, &system, &train)
-                .ok_or(ViperError::Assembly)?;
-        }
+        rs.shafts(-Vec3::Z).ok_or(failed)?;
         Ok(Viper {
             parts,
             links,
             control,
             compiled_quirks: false,
-            state: Box::new(Dynamics {
-                system,
-                train,
-                couplings,
-                first,
-                motors,
-                gauges,
-                springs,
-                previous: vec![(Vec3::ZERO, Quat::new(0., 0., 0., 0.)); 17],
-                held: None,
-                contacted: false,
-            }),
+            state: Box::new(rs),
+            steer,
+            lift,
+            springs,
         })
     }
 
@@ -559,78 +420,17 @@ impl Viper {
 
     /// `Viper::Update` and `DoStepDynamics(step)`: the driver update at the
     /// simulation time with the current drive shaft speeds, the commands on
-    /// the motors and shafts, then one step of `step` seconds. Rejects a
+    /// the motors and shafts, then one step of `step` seconds. Without
+    /// contacts a new steering or lift angle acts one step late, as the C++
+    /// angle motors take their residual from the last `Update`. Rejects a
     /// step that is not positive and finite, a command that the motors do
     /// not take (a steering or lift angle beyond [`MAX_MOTOR_ANGLE`]) or a
     /// failed solve, and keeps the state, the driver included.
     pub fn step(&mut self, step: f64) -> Result<(), ViperError> {
-        if !(step.is_finite() && step > 0.) {
-            return Err(ViperError::Step);
-        }
-        let mut control = self.control.clone();
-        let command = control
-            .update(self.state.system.time(), &self.shaft_speeds())
-            .ok_or(ViperError::Step)?;
-        let mut system = self.state.system.clone();
-        let mut train = self.state.train.clone();
-        let mut couplings = self.state.couplings.clone();
-        // ChLinkMotorRotationAngle takes its position residual from the
-        // last Update. DoStepDynamics updates afresh on the first step and
-        // when this step or the last one has NSC contacts
-        // (ChSystem.cpp:1660-1672); otherwise the residual is that of the
-        // end of the last step, which holds the angles of the last command.
-        // A ChFunctionConst has no rate, so the new angles act one step late.
-        let contacted = system.contacts().is_ok_and(|hits| !hits.is_empty());
-        let (steer, lift) = match self.state.held {
-            Some(held) if !contacted && !self.state.contacted => held,
-            _ => (command.steer, command.lift),
-        };
-        for (i, m) in self.state.motors.iter().enumerate() {
-            let angle = |value: f64, index: usize, system: &mut System| {
-                let input = -value / MAX_MOTOR_ANGLE;
-                match system.joints.get_mut(index) {
-                    Some(Joint::Drive(d)) => d.set_steering(input),
-                    _ => false,
-                }
-            };
-            if !angle(steer[i], m.steer, &mut system)
-                || !angle(lift[i], m.lift, &mut system)
-                || command.steer[i].abs() > MAX_MOTOR_ANGLE
-                || command.lift[i].abs() > MAX_MOTOR_ANGLE
-            {
-                return Err(ViperError::Step);
-            }
-            if let Some(drive) = command.drive.get(i) {
-                let set = system
-                    .joints
-                    .get_mut(m.drive)
-                    .is_some_and(|j| j.set_rotation_speed(drive[0]));
-                if !set {
-                    return Err(ViperError::Step);
-                }
-            }
-            if let (Some(shaft), Some(&load)) = (train.shafts.get_mut(i), command.shaft_load.get(i))
-            {
-                shaft.torque = load;
-            }
-        }
-        couplings
-            .step(&mut system, &mut train, step)
-            .map_err(|_| ViperError::Step)?;
-        let mut gauges = self.state.gauges;
-        for gauge in gauges.iter_mut().flatten() {
-            gauge.angle = gauge.counted(system.bodies()).ok_or(ViperError::Step)?;
-        }
-        let parts = &self.state.system.bodies()[self.state.first..self.state.first + 17];
-        self.state.previous = parts.iter().map(|b| (b.acceleration, qddot(b))).collect();
-        self.state.held = Some((command.steer, command.lift));
-        self.state.contacted = contacted;
-        self.control = control;
-        self.state.system = system;
-        self.state.train = train;
-        self.state.couplings = couplings;
-        self.state.gauges = gauges;
-        Ok(())
+        self.state
+            .step(&mut self.control, step)
+            .map(|_| ())
+            .ok_or(ViperError::Step)
     }
 
     /// Simulation time in seconds.
@@ -643,7 +443,7 @@ impl Viper {
         &self.state.system
     }
 
-    /// System index of the body of `part`.
+    /// System index of the body of `part` (`ViperPart::GetBody`).
     pub fn body_index(&self, part: Part) -> usize {
         self.state.first + part.index()
     }
@@ -662,25 +462,7 @@ impl Viper {
     /// `StateScatterAcceleration` stores the new center of mass
     /// acceleration (`ChTimestepperImplicit.cpp:594-595`).
     pub fn part_motion(&self, part: Part) -> Option<MovingFrame> {
-        let body = self.state.system.body(self.body_index(part))?;
-        let mut motion = body.reference_moving_frame();
-        if self.compiled_quirks {
-            let (a, qdd) = *self.state.previous.get(part.index())?;
-            // ChFrameMoving::TransformLocalToParent with the stale second
-            // derivatives and the current pose and first derivatives.
-            let q = body.orientation;
-            let w = q.conjugate().rotate(body.angular_velocity) * 0.5;
-            let qdt = q * Quat::new(0., w.x, w.y, w.z);
-            let r = body.reference_to_com.position;
-            let p = Quat::new(0., r.x, r.y, r.z);
-            motion.acceleration = a
-                + (qdd * p * q.conjugate()).vector() * 2.
-                + (qdt * p * qdt.conjugate()).vector() * 2.;
-            let q_ref = q * body.reference_to_com.rotation;
-            let qdd_ref = qdd * body.reference_to_com.rotation;
-            motion.angular_acceleration = (qdd_ref * q_ref.conjugate()).vector() * 2.;
-        }
-        Some(motion)
+        self.state.motion(part.index(), self.compiled_quirks)
     }
 
     /// Reproduces the compiled C++ where it departs from its documentation:
@@ -691,111 +473,84 @@ impl Viper {
 
     /// Pose and motion of the center of the steering rod of `wheel`.
     pub fn steering_rod_motion(&self, wheel: Wheel) -> Option<MovingFrame> {
-        let body = self.state.system.body(self.steering_rod_index(wheel))?;
-        Some(body.reference_moving_frame())
+        self.state.motion(17 + wheel as usize, false)
     }
 
     /// `ChShaft::GetPosDt` of each drive shaft in rad/s.
     pub fn shaft_speeds(&self) -> [f64; 4] {
-        let speed = |i: usize| self.state.train.shafts.get(i).map_or(0., |s| s.speed);
-        [speed(0), speed(1), speed(2), speed(3)]
+        let speeds = self.state.shaft_speeds();
+        std::array::from_fn(|i| speeds.get(i).copied().unwrap_or(0.))
     }
 
     /// `ChShaft::GetAppliedLoad` of the drive shaft of `wheel` in N m.
     pub fn shaft_load(&self, wheel: Wheel) -> f64 {
-        self.state
-            .train
-            .shafts
-            .get(wheel as usize)
-            .map_or(0., |s| s.torque)
+        self.state.shaft_load(wheel as usize).unwrap_or(0.)
     }
 
     /// `GetWheelContactForce`: contact force on the wheel in N in world axes.
     pub fn wheel_contact_force(&self, wheel: Wheel) -> Vec3 {
-        self.contact(wheel).0
+        self.state.contact(Part::Wheel(wheel).index()).0
     }
 
     /// `GetWheelContactTorque`: contact torque on the wheel in N m about its
     /// center of mass, in the axes of its center of mass frame.
     pub fn wheel_contact_torque(&self, wheel: Wheel) -> Vec3 {
-        self.contact(wheel).1
-    }
-
-    fn contact(&self, wheel: Wheel) -> (Vec3, Vec3) {
-        self.state
-            .system
-            .contact_load(self.body_index(Part::Wheel(wheel)))
-            .map_or((Vec3::ZERO, Vec3::ZERO), |c| (c.force, c.torque))
+        self.state.contact(Part::Wheel(wheel).index()).1
     }
 
     /// `GetWheelAppliedForce`: applied force on the wheel in N in world
     /// axes (`ChSystem::GetBodyAppliedForce`), gravity included.
     pub fn wheel_applied_force(&self, wheel: Wheel) -> Option<Vec3> {
-        self.state
-            .system
-            .applied_load(self.body_index(Part::Wheel(wheel)))
-            .map(|a| a.force)
+        self.state.applied(Part::Wheel(wheel).index()).map(|a| a.0)
     }
 
     /// `GetWheelAppliedTorque`: applied torque on the wheel in N m in the
     /// axes of its center of mass frame, the gyroscopic term included.
     pub fn wheel_applied_torque(&self, wheel: Wheel) -> Option<Vec3> {
-        self.state
-            .system
-            .applied_load(self.body_index(Part::Wheel(wheel)))
-            .map(|a| a.torque)
+        self.state.applied(Part::Wheel(wheel).index()).map(|a| a.1)
     }
 
     /// `GetWheelTracTorque`: `GetMotorTorque` of the drive speed motor in N
     /// m after the last step; zero under DC motor control and before the
     /// first step, as the C++ motor reports then.
     pub fn wheel_traction_torque(&self, wheel: Wheel) -> f64 {
-        let index = self.state.motors[wheel as usize].drive;
-        if !self.control.speed_motors() {
-            return 0.;
-        }
-        let joint = self.state.system.joints.get(index);
-        joint
-            .zip(self.state.system.link_reaction(index))
-            .and_then(|(j, r)| j.rotation_speed_torque(r, self.state.system.bodies()))
-            .unwrap_or(0.)
+        self.state.traction_torque(wheel as usize)
     }
 
     /// `GetSteerMotor(id)->GetMotorAngle()` in rad, counted at the end of the last step.
     pub fn steer_motor_angle(&self, wheel: Wheel) -> f64 {
-        self.state.gauges[wheel as usize][0].angle
+        self.angle_motor(self.steer[wheel as usize]).0
+    }
+
+    /// `GetSteerMotor(id)->GetMotorAngleDt()` in rad/s.
+    pub fn steer_motor_rate(&self, wheel: Wheel) -> f64 {
+        self.angle_motor(self.steer[wheel as usize]).1
     }
 
     /// `GetMotorAngle` of the lift motor of `wheel` in rad.
     pub fn lift_motor_angle(&self, wheel: Wheel) -> f64 {
-        self.state.gauges[wheel as usize][1].angle
+        self.angle_motor(self.lift[wheel as usize]).0
+    }
+
+    fn angle_motor(&self, k: usize) -> (f64, f64) {
+        self.state
+            .angle_motor_state(k)
+            .unwrap_or((f64::NAN, f64::NAN))
     }
 
     /// `GetDriveMotor(id)->GetMotorAngle()` in rad; `None` under DC motor
     /// control, where the C++ returns an empty pointer.
     pub fn drive_motor_angle(&self, wheel: Wheel) -> Option<f64> {
-        self.control
-            .speed_motors()
-            .then(|| self.state.gauges[wheel as usize][2].angle)
+        self.state.drive_motor(wheel as usize).map(|m| m.0)
     }
 
     /// `GetDriveMotor(id)->GetMotorAngleDt()` in rad/s; `None` under DC motor control.
     pub fn drive_motor_rate(&self, wheel: Wheel) -> Option<f64> {
-        if !self.control.speed_motors() {
-            return None;
-        }
-        self.state.gauges[wheel as usize][2].rate(self.state.system.bodies())
-    }
-
-    /// `GetSteerMotor(id)->GetMotorAngleDt()` in rad/s.
-    pub fn steer_motor_rate(&self, wheel: Wheel) -> Option<f64> {
-        self.state.gauges[wheel as usize][0].rate(self.state.system.bodies())
+        self.state.drive_motor(wheel as usize).map(|m| m.1)
     }
 
     /// Length, rate and force of the suspension spring of `wheel`.
     pub fn spring_state(&self, wheel: Wheel) -> Option<crate::physics::SpringState> {
-        self.state
-            .system
-            .spring_state(self.state.springs[wheel as usize])
+        self.state.system.spring_state(self.springs[wheel as usize])
     }
 }

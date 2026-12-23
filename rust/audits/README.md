@@ -571,7 +571,7 @@ test evidence can still have an implementation.
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 4 | 4 | 4 |
 | [Copter.h](Copter.h.tsv) | 32 | 10 | 12 | 10 |
 | [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 4 | 4 |
-| [Curiosity.h](Curiosity.h.tsv) | 89 | 28 | 32 | 28 |
+| [Curiosity.h](Curiosity.h.tsv) | 89 | 10 | 15 | 10 |
 | [IndustrialKinematics.h](IndustrialKinematics.h.tsv) | 5 | 4 | 4 | 4 |
 | [IndustrialKinematics6dofSpherical.h](IndustrialKinematics6dofSpherical.h.tsv) | 13 | 3 | 4 | 4 |
 | [IndustrialKinematicsNdofNumerical.h](IndustrialKinematicsNdofNumerical.h.tsv) | 9 | 2 | 2 | 2 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9654 | 11394 | 10950 |
+| **All reviewed declarations** | 25052 | 9636 | 11377 | 10932 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

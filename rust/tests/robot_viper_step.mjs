@@ -56,6 +56,7 @@ for (const variant of [0, 1]) {
             near(0, POSITION, name, [w.steerAngle, w.driveAngle ?? 0, w.springLength], [v[19], v[20], v[22]]);
             near(3, SPRING_FORCE, name, [w.springForce], [v[23]]);
             assert.equal(w.driveAngle === null, variant === 1);
+            assert.equal(robot.steerMotor(v[3]).angle, w.steerAngle);
             samples++;
         }
     }
@@ -68,6 +69,7 @@ for (const variant of [0, 1]) {
     assert.throws(() => robot.partMotion(21));
     assert.throws(() => robot.partMotion(-1));
     assert.throws(() => robot.wheelState(4));
+    assert.throws(() => robot.steerMotor(4));
     assert.equal(robot.time(), time);
     assert.deepEqual(robot.partMotion(0), before);
     robot.setLifting(0);

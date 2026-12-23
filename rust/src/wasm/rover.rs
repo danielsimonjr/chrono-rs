@@ -5,9 +5,9 @@
 //! Part rows have 17 values and link rows 13: kind, body 1, body 2, frame
 //! position and rotation, and the second spring point. An update returns the value and two derivatives
 //! of each drive motor function (speed motors only), the four steering
-//! angles, the four lift angles and the shaft loads. A Viper steps with
-//! `Update` in the loop (`rover_step`); its part rows have 18 values and its
-//! wheel rows 20.
+//! angles, the four lift angles and the shaft loads. A rover steps with
+//! `Update` in the loop (`rover_step`); its motion rows have 19 values, its
+//! wheel rows 20 (Viper) or 17 (Curiosity) and its steering motor rows 2.
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::{Quat, Vec3},
@@ -219,32 +219,14 @@ pub extern "C" fn rover_steering(angle: f64, wheel: i32) -> bool {
             return rover.control_mut().set_steering(angle);
         }
         match rover {
-            Rover::Curiosity(r) => {
-                let ids = [
-                    curiosity::Wheel::LeftFront,
-                    curiosity::Wheel::RightFront,
-                    curiosity::Wheel::LeftMiddle,
-                    curiosity::Wheel::RightMiddle,
-                    curiosity::Wheel::LeftBack,
-                    curiosity::Wheel::RightBack,
-                ];
-                usize::try_from(wheel)
-                    .ok()
-                    .and_then(|w| ids.get(w))
-                    .is_some_and(|&id| r.set_steering(angle, id))
-            }
-            Rover::Viper(r) => {
-                let ids = [
-                    viper::Wheel::LeftFront,
-                    viper::Wheel::RightFront,
-                    viper::Wheel::LeftBack,
-                    viper::Wheel::RightBack,
-                ];
-                usize::try_from(wheel)
-                    .ok()
-                    .and_then(|w| ids.get(w))
-                    .is_some_and(|&id| r.set_steering(angle, id))
-            }
+            Rover::Curiosity(r) => usize::try_from(wheel)
+                .ok()
+                .and_then(|w| curiosity::Wheel::ALL.get(w))
+                .is_some_and(|&id| r.set_steering(angle, id)),
+            Rover::Viper(r) => usize::try_from(wheel)
+                .ok()
+                .and_then(|w| viper::Wheel::ALL.get(w))
+                .is_some_and(|&id| r.set_steering(angle, id)),
         }
     })
 }
@@ -324,57 +306,70 @@ pub extern "C" fn rover_update(time: f64) -> usize {
     })
 }
 
-/// Viper `Update` and `DoStepDynamics(step)` in seconds. False, with the
-/// state unchanged, for another rover, a step that is not positive and
+/// `Update` and `DoStepDynamics(step)` of the rover in seconds. False, with
+/// the state unchanged, for no rover, a step that is not positive and
 /// finite, a motor angle beyond the range or a failed solve.
 #[no_mangle]
 pub extern "C" fn rover_step(step: f64) -> bool {
     ROVER.with_borrow_mut(|state| match state.as_mut() {
         Some((Rover::Viper(r), _)) => r.step(step).is_ok(),
-        _ => false,
+        Some((Rover::Curiosity(r), _)) => r.step(step).is_ok(),
+        None => false,
     })
 }
 
-/// Simulation time of the Viper in seconds, NaN for another rover.
+/// Simulation time of the rover in seconds, NaN without a rover.
 #[no_mangle]
 pub extern "C" fn rover_time() -> f64 {
     ROVER.with_borrow(|state| match state {
         Some((Rover::Viper(r), _)) => r.time(),
-        _ => f64::NAN,
+        Some((Rover::Curiosity(r), _)) => r.time(),
+        None => f64::NAN,
     })
 }
 
-/// Reference frame motion of Viper body `index` (0 to 20 in C++ order: the
-/// parts, then the four steering rods): position, rotation wxyz, velocity,
-/// angular velocity, acceleration and angular acceleration in the world, 19
-/// values. `compiled` gives the part accelerations of the step before, as
-/// the C++ getters do. 0 for another rover or an index out of range.
+/// Reference frame motion of rover body `index` in C++ order (Viper: 0 to
+/// 20, the parts, then the four steering rods; Curiosity: 0 to 17):
+/// position, rotation wxyz, velocity, angular velocity, acceleration and
+/// angular acceleration in the world, 19 values. `compiled` gives the part
+/// accelerations of the step before, as the C++ getters do. 0 without a
+/// rover or for an index out of range.
 #[no_mangle]
 pub extern "C" fn rover_part_motion(index: usize, compiled: bool) -> usize {
     ROVER.with_borrow_mut(|state| {
-        let Some((Rover::Viper(r), _)) = state.as_mut() else {
-            return 0;
+        let motion = match state.as_mut() {
+            Some((Rover::Viper(r), _)) => {
+                let wheels = viper::Wheel::ALL;
+                let motion = if index == 0 {
+                    r.set_compiled_quirks(compiled);
+                    r.part_motion(Part::Chassis)
+                } else if index < 17 {
+                    let wheel = wheels[(index - 1) / 4];
+                    let part = [
+                        Part::Wheel(wheel),
+                        Part::UpperArm(wheel),
+                        Part::LowerArm(wheel),
+                        Part::Upright(wheel),
+                    ][(index - 1) % 4];
+                    r.set_compiled_quirks(compiled);
+                    r.part_motion(part)
+                } else {
+                    wheels
+                        .get(index - 17)
+                        .and_then(|&w| r.steering_rod_motion(w))
+                };
+                r.set_compiled_quirks(false);
+                motion
+            }
+            Some((Rover::Curiosity(r), _)) => {
+                let part = curiosity::Part::from_index(index);
+                r.set_compiled_quirks(compiled);
+                let motion = part.and_then(|p| r.part_motion(p));
+                r.set_compiled_quirks(false);
+                motion
+            }
+            None => None,
         };
-        let wheels = viper::Wheel::ALL;
-        let motion = if index == 0 {
-            r.set_compiled_quirks(compiled);
-            r.part_motion(Part::Chassis)
-        } else if index < 17 {
-            let wheel = wheels[(index - 1) / 4];
-            let part = [
-                Part::Wheel(wheel),
-                Part::UpperArm(wheel),
-                Part::LowerArm(wheel),
-                Part::Upright(wheel),
-            ][(index - 1) % 4];
-            r.set_compiled_quirks(compiled);
-            r.part_motion(part)
-        } else {
-            wheels
-                .get(index - 17)
-                .and_then(|&w| r.steering_rod_motion(w))
-        };
-        r.set_compiled_quirks(false);
         let Some(m) = motion else {
             return 0;
         };
@@ -395,42 +390,96 @@ pub extern "C" fn rover_part_motion(index: usize, compiled: bool) -> usize {
     })
 }
 
-/// Wheel `wheel` (0 to 3) of the Viper: contact force and torque, applied
-/// force and torque, traction torque, drive shaft speed and load, steering
-/// motor angle, drive motor angle and rate (NaN under DC motor control),
-/// spring length and force; 20 values. 0 for another rover or a wheel out
-/// of range.
+/// Wheel `wheel` of the rover: contact force and torque, applied force and
+/// torque, traction torque, drive shaft speed and load; then for a Viper
+/// (wheels 0 to 3) the steering motor angle, the drive motor angle and rate
+/// (NaN under DC motor control) and the spring length and force, 20 values;
+/// for a Curiosity (wheels 0 to 5) the drive motor angle and rate (NaN under
+/// DC motor control), 17 values. 0 without a rover or for a wheel out of
+/// range.
 #[no_mangle]
 pub extern "C" fn rover_wheel_state(wheel: usize) -> usize {
     ROVER.with_borrow(|state| {
-        let Some((Rover::Viper(r), _)) = state else {
-            return 0;
+        let values = match state {
+            Some((Rover::Viper(r), _)) => viper_wheel(r, wheel),
+            Some((Rover::Curiosity(r), _)) => curiosity_wheel(r, wheel),
+            None => None,
         };
-        let Some(&w) = viper::Wheel::ALL.get(wheel) else {
-            return 0;
-        };
-        let (Some(af), Some(at), Some(spring)) = (
-            r.wheel_applied_force(w),
-            r.wheel_applied_torque(w),
-            r.spring_state(w),
-        ) else {
+        let Some(values) = values else {
             return 0;
         };
         DATA.with_borrow_mut(|out| {
             out.clear();
-            for v in [r.wheel_contact_force(w), r.wheel_contact_torque(w), af, at] {
-                out.extend([v.x, v.y, v.z]);
-            }
-            out.extend([
-                r.wheel_traction_torque(w),
-                r.shaft_speeds()[wheel],
-                r.shaft_load(w),
-                r.steer_motor_angle(w),
-                r.drive_motor_angle(w).unwrap_or(f64::NAN),
-                r.drive_motor_rate(w).unwrap_or(f64::NAN),
-                spring.length,
-                spring.force,
-            ]);
+            out.extend(values);
+            out.len()
+        })
+    })
+}
+
+fn loads(loads: [Vec3; 4]) -> impl Iterator<Item = f64> {
+    loads.into_iter().flat_map(|v| [v.x, v.y, v.z])
+}
+
+fn viper_wheel(r: &Viper, wheel: usize) -> Option<Vec<f64>> {
+    let &w = viper::Wheel::ALL.get(wheel)?;
+    let (af, at) = (r.wheel_applied_force(w)?, r.wheel_applied_torque(w)?);
+    let spring = r.spring_state(w)?;
+    let mut out: Vec<f64> =
+        loads([r.wheel_contact_force(w), r.wheel_contact_torque(w), af, at]).collect();
+    out.extend([
+        r.wheel_traction_torque(w),
+        r.shaft_speeds()[wheel],
+        r.shaft_load(w),
+        r.steer_motor_angle(w),
+        r.drive_motor_angle(w).unwrap_or(f64::NAN),
+        r.drive_motor_rate(w).unwrap_or(f64::NAN),
+        spring.length,
+        spring.force,
+    ]);
+    Some(out)
+}
+
+fn curiosity_wheel(r: &Curiosity, wheel: usize) -> Option<Vec<f64>> {
+    let &w = curiosity::Wheel::ALL.get(wheel)?;
+    let (af, at) = (r.wheel_applied_force(w)?, r.wheel_applied_torque(w)?);
+    let mut out: Vec<f64> =
+        loads([r.wheel_contact_force(w), r.wheel_contact_torque(w), af, at]).collect();
+    out.extend([
+        r.wheel_traction_torque(w),
+        r.shaft_speeds()[wheel],
+        r.shaft_load(w),
+        r.drive_motor_angle(w).unwrap_or(f64::NAN),
+        r.drive_motor_rate(w).unwrap_or(f64::NAN),
+    ]);
+    Some(out)
+}
+
+/// Steering motor `motor` of the rover: `GetMotorAngle` and
+/// `GetMotorAngleDt`, 2 values. Viper: the steering motor of wheel 0 to 3;
+/// Curiosity: 0 and 1 the rocker motors (`GetRockerSteerMotor`), 2 and 3
+/// the bogie motors (`GetBogieSteerMotor`), left then right. 0 without a
+/// rover or for a motor out of range.
+#[no_mangle]
+pub extern "C" fn rover_steer_motor(motor: usize) -> usize {
+    ROVER.with_borrow(|state| {
+        let sides = [curiosity::Side::Left, curiosity::Side::Right];
+        let value = match state {
+            Some((Rover::Viper(r), _)) => viper::Wheel::ALL
+                .get(motor)
+                .map(|&w| (r.steer_motor_angle(w), r.steer_motor_rate(w))),
+            Some((Rover::Curiosity(r), _)) => match motor {
+                0 | 1 => Some(r.rocker_steer_motor(sides[motor])),
+                2 | 3 => Some(r.bogie_steer_motor(sides[motor - 2])),
+                _ => None,
+            },
+            None => None,
+        };
+        let Some((angle, rate)) = value else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend([angle, rate]);
             out.len()
         })
     })

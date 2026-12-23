@@ -1542,10 +1542,19 @@ console.log(command.drive[0], command.steer, rover.parts().length, rover.links()
   C++ part getters read. `wheelState(id)` gives the wheel contact, applied
   and traction loads, the drive shaft, the steering and drive motor angles
   and the suspension spring.
+- `step(dt)` advances the Curiosity the same way with the `ChSolverBB`
+  solve of 2000 iterations (`robot::curiosity::default_system`): its
+  redundant differential loops stall the solve there, and a solve to a fixed
+  tolerance fails beyond about 1.3 rad of steering. Over 200 steps the
+  poses follow the C++ rover at the same iteration count to 4e-11 m and the
+  velocities to 5e-11 under DC motor control and 4.4e-8 under the speed
+  driver (`robot_curiosity_step.rs`). `wheelState(id)` gives the loads, the
+  drive shaft and the drive motor; `steerMotor(k)` the rocker (0, 1) and
+  bogie (2, 3) steering motors.
 - Without contacts a new steering or lift angle acts one step late, as the
   C++ angle motors take their residual from the last `Update`.
 - The wheel collision meshes are not attached, so the contact loads are
-  zero. Curiosity does not step.
+  zero.
 
 Native Rust provides `robot::curiosity::Curiosity` and `robot::viper::Viper`.
 

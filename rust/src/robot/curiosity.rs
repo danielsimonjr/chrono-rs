@@ -18,20 +18,27 @@
 //! steering angle motors; the differential revolute joints; the rocker to
 //! chassis and the bogie to rocker revolute joints. A drive shaft of inertia
 //! 0.1 kg m^2 connects to each wheel about the wheel's local -Y axis. Units
-//! are meters, kilograms, seconds and radians.
+//! are meters, kilograms, seconds and radians. [`Curiosity::step`] runs
+//! `Update` and `DoStepDynamics` on the system of the rover.
 //!
 //! `CuriosityDriver::SetSteering(angle, id)` writes `steer_angles[id]` of a
 //! four-element array, so the back wheels `C_LB` and `C_RB` (4 and 5) write
 //! past its end. [`Curiosity::set_steering`] stores the back wheels in the
-//! slots that `Update` reads for the bogie motors (2 and 3). The assembly
-//! and the driver match the C++; stepping and terrain contact are not
-//! modeled.
+//! slots that `Update` reads for the bogie motors (2 and 3). The wheels
+//! have no collision shape: terrain contact is not modeled.
 
+pub use super::rover_step::SHAFT_INERTIA;
 use super::{
     part::{self, PartState},
     rover::{DriveMode, Link, LinkKind, RoverCommand, RoverControl, CURIOSITY},
+    rover_step::{Angle, RoverSystem},
 };
-use crate::math::{Frame, Quat, Vec3};
+use crate::{
+    joints::Solver,
+    kinematics::MovingFrame,
+    math::{Frame, Quat, Vec3},
+    physics::{BbContactSettings, Body, System},
+};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt;
 
@@ -80,6 +87,83 @@ pub enum Wheel {
     RightBack,
 }
 
+/// Side of a paired part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Left, +Y.
+    Left,
+    /// Right, -Y.
+    Right,
+}
+
+/// A rover part, as the C++ `CuriosityPart` members name them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// `GetChassis`
+    Chassis,
+    /// The differential bar
+    DifferentialBar,
+    /// A suspension rocker
+    Rocker(Side),
+    /// A suspension bogie
+    Bogie(Side),
+    /// A differential link
+    DifferentialLink(Side),
+    /// A front steering upright, on the rocker
+    RockerUpright(Side),
+    /// A back steering upright, on the bogie
+    BogieUpright(Side),
+    /// `GetWheel(id)`
+    Wheel(Wheel),
+}
+
+impl Part {
+    /// Index of the part in C++ body creation order (0 to 17).
+    pub fn index(self) -> usize {
+        let side = |s: Side| 5 * s as usize;
+        match self {
+            Part::Chassis => 0,
+            Part::DifferentialBar => 1,
+            Part::Rocker(s) => 2 + side(s),
+            Part::Bogie(s) => 3 + side(s),
+            Part::DifferentialLink(s) => 4 + side(s),
+            Part::RockerUpright(s) => 5 + side(s),
+            Part::BogieUpright(s) => 6 + side(s),
+            Part::Wheel(w) => 12 + w as usize,
+        }
+    }
+
+    /// The part of C++ body creation order `index`, `None` past 17.
+    pub fn from_index(index: usize) -> Option<Part> {
+        let side = |i: usize| [Side::Left, Side::Right][(i - 2) / 5];
+        Some(match index {
+            0 => Part::Chassis,
+            1 => Part::DifferentialBar,
+            2..=11 => match (index - 2) % 5 {
+                0 => Part::Rocker(side(index)),
+                1 => Part::Bogie(side(index)),
+                2 => Part::DifferentialLink(side(index)),
+                3 => Part::RockerUpright(side(index)),
+                _ => Part::BogieUpright(side(index)),
+            },
+            12..=17 => Part::Wheel(Wheel::ALL[index - 12]),
+            _ => return None,
+        })
+    }
+}
+
+impl Wheel {
+    /// The six wheels in `CuriosityWheelID` order.
+    pub const ALL: [Wheel; 6] = [
+        Wheel::LeftFront,
+        Wheel::RightFront,
+        Wheel::LeftMiddle,
+        Wheel::RightMiddle,
+        Wheel::LeftBack,
+        Wheel::RightBack,
+    ];
+}
+
 /// Reason the rover cannot be built.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CuriosityError {
@@ -91,6 +175,8 @@ pub enum CuriosityError {
     Driver,
     /// A body is invalid.
     Assembly,
+    /// A step is rejected: see [`Curiosity::step`].
+    Step,
 }
 
 impl fmt::Display for CuriosityError {
@@ -100,6 +186,7 @@ impl fmt::Display for CuriosityError {
             CuriosityError::Pose => f.write_str("the base pose is not finite"),
             CuriosityError::Driver => f.write_str("the drive mode is invalid"),
             CuriosityError::Assembly => f.write_str("the rover assembly is invalid"),
+            CuriosityError::Step => f.write_str("the step is rejected"),
         }
     }
 }
@@ -132,24 +219,60 @@ const DIFF_LEFT: [f64; 3] = [0.214, 0.672, 1.144];
 const DIFF_RIGHT: [f64; 3] = [0.214, -0.672, 1.144];
 const DIFF_BAR: [f64; 3] = [-0.142, 0.0, 1.172];
 
+/// Iterations of the `ChSolverBB` solve of [`default_system`].
+pub const BB_ITERATIONS: usize = 2000;
+
+/// The system of [`Curiosity::new`]: Chrono's `ChSystemNSC` contact
+/// settings, gravity 9.81 m/s^2 along -Z, the recovery speed 0.6 m/s and
+/// `ChSolverBB` with [`BB_ITERATIONS`] iterations and its best iterate. The
+/// differential revolute joints close redundant loops, so a solve to a
+/// fixed tolerance can fail; `ChSolverBB` stalls at 2000 iterations, where
+/// more iterations change velocities by less than 4e-8.
+pub fn default_system() -> System {
+    let mut system = super::rover_step::default_system();
+    system.joint_solver = Solver::ChronoBb;
+    let settings = BbContactSettings {
+        max_iterations: BB_ITERATIONS,
+        ..system.bb_contact_settings()
+    };
+    system.set_bb_contact_settings(settings);
+    system
+}
+
 fn v(p: [f64; 3]) -> Vec3 {
     Vec3::new(p[0], p[1], p[2])
 }
 
-/// A Curiosity rover: parts, links and driver.
+/// A Curiosity rover: parts, links, driver and the rigid-body system that steps them.
 #[derive(Clone, Debug)]
 pub struct Curiosity {
     parts: Vec<PartState>,
     links: Vec<Link>,
     control: RoverControl,
+    compiled_quirks: bool,
+    state: Box<RoverSystem>,
 }
 
 impl Curiosity {
-    /// Builds the rover at the chassis reference pose with `mode`, as the
-    /// constructor, `SetDriver` and `Initialize` of `Curiosity` do. The wheel
-    /// type selects only the wheel mesh of the C++, which this port does not
-    /// read: the wheel mass is analytic.
+    /// Builds the rover at the chassis reference pose with `mode` in the
+    /// [`default_system`], as the constructor, `SetDriver` and `Initialize`
+    /// of `Curiosity` do. The wheel type selects only the wheel mesh of the
+    /// C++, which this port does not read: the wheel mass is analytic.
     pub fn new(
+        meshes: &Meshes<'_>,
+        chassis: Chassis,
+        position: Vec3,
+        rotation: Quat,
+        mode: DriveMode,
+    ) -> Result<Curiosity, CuriosityError> {
+        Curiosity::in_system(default_system(), meshes, chassis, position, rotation, mode)
+    }
+
+    /// Builds the rover into `system`, after the bodies that it holds, as
+    /// `Curiosity(&sys)`, `SetDriver` and `Initialize` do. The system keeps
+    /// its gravity, contact and solver settings.
+    pub fn in_system(
+        mut system: System,
         meshes: &Meshes<'_>,
         chassis: Chassis,
         position: Vec3,
@@ -175,35 +298,31 @@ impl Curiosity {
             load(meshes.bar_right, "bar_right")?,
         ];
         let at = |p: [f64; 3], q: Quat| base * Frame::new(v(p), q);
-        let mut parts = Vec::with_capacity(18);
-        let mut mesh = |props, density: f64, offset: [f64; 3]| {
-            let body = part::mesh_body(props, density, at(offset, Quat::IDENTITY))
-                .ok_or(CuriosityError::Assembly)?;
-            parts.push(part::state(&body));
-            Ok::<_, CuriosityError>(())
+        let mesh = |props, density: f64, offset: [f64; 3]| {
+            part::mesh_body(props, density, at(offset, Quat::IDENTITY))
         };
         let fixed = |mass: f64, gyration: Vec3, reference: Frame| {
             part::fixed_body(mass, gyration * mass, reference)
-                .map(|body| part::state(&body))
-                .ok_or(CuriosityError::Assembly)
         };
-        let chassis_part = match chassis {
-            Chassis::FullRover => fixed(750., Vec3::new(0.85, 0.85, 1.), base)?,
-            Chassis::Scarecrow => fixed(200., Vec3::new(0.4, 0.4, 0.5), base)?,
-        };
-        mesh(&balancer, 1000., DIFF_BAR)?;
-        let mut sides = Vec::with_capacity(10);
+        // Creation order: chassis, bar, per side rocker, bogie, link,
+        // uprights, then the wheels.
+        let mut bodies: Vec<Option<Body>> = Vec::with_capacity(18);
+        bodies.push(match chassis {
+            Chassis::FullRover => fixed(750., Vec3::new(0.85, 0.85, 1.), base),
+            Chassis::Scarecrow => fixed(200., Vec3::new(0.4, 0.4, 0.5), base),
+        });
+        bodies.push(mesh(&balancer, 1000., DIFF_BAR));
         let steer_rot = Quat::from_axis_angle(Vec3::Z, PI);
         let upright = Vec3::new(0.007, 0.007, 0.004);
         for i in 0..2 {
-            mesh(&rocker[i], 2000., PIVOTS[i])?;
-            mesh(&bogie[i], 2000., PIVOTS[i + 2])?;
-            mesh(&bar[i], 1000., [DIFF_LEFT, DIFF_RIGHT][i])?;
             let q = if i == 0 { Quat::IDENTITY } else { steer_rot };
-            sides.push((
-                fixed(6., upright, at(UPRIGHTS[i], q))?,
-                fixed(6., upright, at(UPRIGHTS[i + 2], q))?,
-            ));
+            bodies.extend([
+                mesh(&rocker[i], 2000., PIVOTS[i]),
+                mesh(&bogie[i], 2000., PIVOTS[i + 2]),
+                mesh(&bar[i], 1000., [DIFF_LEFT, DIFF_RIGHT][i]),
+                fixed(6., upright, at(UPRIGHTS[i], q)),
+                fixed(6., upright, at(UPRIGHTS[i + 2], q)),
+            ]);
         }
         // Thin aluminum shell: side and one face of a cylinder.
         let (radius, width, thickness, density) = (0.25, 0.40, 0.8e-3, 2700.);
@@ -211,99 +330,132 @@ impl Curiosity {
         let volume = (TAU * radius * width + PI * radius * radius) * thickness;
         let g1 = (3. * (radius * radius + inner * inner) + width * width) / 12.;
         let g2 = (radius * radius + inner * inner) / 2.;
-        let mut wheels = Vec::with_capacity(6);
         for p in WHEELS {
-            wheels.push(fixed(
+            bodies.push(fixed(
                 density * volume,
                 Vec3::new(g1, g2, g1),
                 at(p, Quat::IDENTITY),
-            )?);
+            ));
         }
-        // Creation order: chassis, bar, per side rocker, bogie, link, uprights, then wheels.
-        let mesh_parts = parts;
-        let mut parts = vec![chassis_part, mesh_parts[0]];
-        for (i, (front, back)) in sides.into_iter().enumerate() {
-            parts.extend_from_slice(&mesh_parts[1 + 3 * i..4 + 3 * i]);
-            parts.extend([front, back]);
+        let first = system.bodies().len();
+        let mut parts = Vec::with_capacity(18);
+        for body in bodies {
+            let body = body.ok_or(CuriosityError::Assembly)?;
+            parts.push(part::state(&body));
+            system.add_body(body);
         }
-        parts.extend(wheels);
 
         // Body indices.
         let (rocker, bogie, link) = ([2, 7], [3, 8], [4, 9]);
         let (front, back) = ([5, 10], [6, 11]);
         let wheel = |i: usize| 12 + i;
         let z2y = Quat::from_axis_angle(Vec3::X, FRAC_PI_2);
-        let drive = if control.speed_motors() {
+        let speed = control.speed_motors();
+        let drive = if speed {
             LinkKind::SpeedMotor
         } else {
             LinkKind::Revolute
         };
+        let mut rs = RoverSystem::new(system, first, 18, speed);
+        let failed = CuriosityError::Assembly;
         let mut links = Vec::with_capacity(19);
         let carrier = [front[0], front[1], bogie[0], bogie[1], back[0], back[1]];
         for (i, &c) in carrier.iter().enumerate() {
-            links.push(Link::at(drive, c, wheel(i), at(WHEELS[i], z2y)));
+            let frame = at(WHEELS[i], z2y);
+            rs.drive(c, wheel(i), frame).ok_or(failed.clone())?;
+            links.push(Link::at(drive, c, wheel(i), frame));
         }
+        rs.shafts(-Vec3::Y).ok_or(failed.clone())?;
+        let mut add =
+            |rs: &mut RoverSystem, kind, a: usize, b: usize, frame: Frame, angle: Option<Angle>| {
+                let added = match (kind, angle) {
+                    (LinkKind::AngleMotor, Some(source)) => rs.angle_motor(a, b, frame, source),
+                    (LinkKind::Revolute, _) => rs.revolute(a, b, frame),
+                    _ => None,
+                };
+                links.push(Link::at(kind, a, b, frame));
+                added.map(|_| ()).ok_or(failed.clone())
+            };
         let flip = Quat::from_axis_angle(Vec3::X, PI);
         for i in 0..2 {
-            links.push(Link::at(
+            let frame = at(UPRIGHTS[i], flip);
+            add(
+                &mut rs,
                 LinkKind::AngleMotor,
                 front[i],
                 rocker[i],
-                at(UPRIGHTS[i], flip),
-            ));
+                frame,
+                Some(Angle::Steer(i)),
+            )?;
         }
         for i in 0..2 {
-            links.push(Link::at(
+            let frame = at(UPRIGHTS[i + 2], Quat::IDENTITY);
+            let source = Some(Angle::Steer(i + 2));
+            add(
+                &mut rs,
                 LinkKind::AngleMotor,
                 back[i],
                 bogie[i],
-                at(UPRIGHTS[i + 2], Quat::IDENTITY),
-            ));
+                frame,
+                source,
+            )?;
         }
-        links.push(Link::at(
+        add(
+            &mut rs,
             LinkKind::Revolute,
             1,
             0,
             at(DIFF_BAR, Quat::IDENTITY),
-        ));
+            None,
+        )?;
         let diff = [DIFF_LEFT, DIFF_RIGHT];
         for i in 0..2 {
-            links.push(Link::at(
+            add(
+                &mut rs,
                 LinkKind::Revolute,
                 rocker[i],
                 link[i],
                 at(diff[i], z2y),
-            ));
+                None,
+            )?;
         }
         for (i, d) in diff.iter().enumerate() {
             let p = [d[0] + (DIFF_BAR[0] - d[0]), d[1], d[2]];
-            links.push(Link::at(
+            add(
+                &mut rs,
                 LinkKind::Revolute,
                 link[i],
                 1,
                 at(p, Quat::IDENTITY),
-            ));
+                None,
+            )?;
         }
         for i in 0..2 {
-            links.push(Link::at(
+            add(
+                &mut rs,
                 LinkKind::Revolute,
                 rocker[i],
                 0,
                 at(PIVOTS[i], z2y),
-            ));
+                None,
+            )?;
         }
         for i in 0..2 {
-            links.push(Link::at(
+            add(
+                &mut rs,
                 LinkKind::Revolute,
                 bogie[i],
                 rocker[i],
                 at(PIVOTS[i + 2], z2y),
-            ));
+                None,
+            )?;
         }
         Ok(Curiosity {
             parts,
             links,
             control,
+            compiled_quirks: false,
+            state: Box::new(rs),
         })
     }
 
@@ -364,5 +516,116 @@ impl Curiosity {
     /// `Curiosity::Update` at `time` with the drive shaft speeds in rad/s.
     pub fn update(&mut self, time: f64, shaft_speeds: &[f64; 6]) -> Option<RoverCommand> {
         self.control.update(time, shaft_speeds)
+    }
+
+    /// `Curiosity::Update` and `DoStepDynamics(step)`: the driver update at
+    /// the simulation time with the current drive shaft speeds, the
+    /// commands (steering clamped to 85 degrees) on the motors and shafts,
+    /// then one step of `step` seconds. Without contacts a new steering
+    /// angle acts one step late, as the C++ angle motors take their residual
+    /// from the last `Update`. Rejects a step that is not positive and
+    /// finite or a failed solve, and keeps the state, the driver included.
+    pub fn step(&mut self, step: f64) -> Result<(), CuriosityError> {
+        self.state
+            .step(&mut self.control, step)
+            .map(|_| ())
+            .ok_or(CuriosityError::Step)
+    }
+
+    /// Simulation time in seconds.
+    pub fn time(&self) -> f64 {
+        self.state.system.time()
+    }
+
+    /// The rigid-body system of the rover.
+    pub fn system(&self) -> &System {
+        &self.state.system
+    }
+
+    /// System index of the body of `part` (`CuriosityPart::GetBody`).
+    pub fn body_index(&self, part: Part) -> usize {
+        self.state.first + part.index()
+    }
+
+    /// Pose and motion of the reference frame of `part` in the world, as
+    /// `GetBody()->GetFrameRefToAbs()` documents it: the accelerations of
+    /// the last step. With [`Self::set_compiled_quirks`] those of the step
+    /// before, as compiled (`ChTimestepperImplicit.cpp:594-595`).
+    pub fn part_motion(&self, part: Part) -> Option<MovingFrame> {
+        self.state.motion(part.index(), self.compiled_quirks)
+    }
+
+    /// Reproduces the compiled C++ where it departs from its documentation:
+    /// the part accelerations of the step before (see [`Self::part_motion`]).
+    pub fn set_compiled_quirks(&mut self, quirks: bool) {
+        self.compiled_quirks = quirks;
+    }
+
+    /// `ChShaft::GetPosDt` of each drive shaft in rad/s.
+    pub fn shaft_speeds(&self) -> [f64; 6] {
+        let speeds = self.state.shaft_speeds();
+        std::array::from_fn(|i| speeds.get(i).copied().unwrap_or(0.))
+    }
+
+    /// `ChShaft::GetAppliedLoad` of the drive shaft of `wheel` in N m.
+    pub fn shaft_load(&self, wheel: Wheel) -> f64 {
+        self.state.shaft_load(wheel as usize).unwrap_or(0.)
+    }
+
+    /// `GetWheelContactForce`: contact force on the wheel in N in world axes.
+    pub fn wheel_contact_force(&self, wheel: Wheel) -> Vec3 {
+        self.state.contact(Part::Wheel(wheel).index()).0
+    }
+
+    /// `GetWheelContactTorque`: contact torque on the wheel in N m in the
+    /// axes of its center of mass frame.
+    pub fn wheel_contact_torque(&self, wheel: Wheel) -> Vec3 {
+        self.state.contact(Part::Wheel(wheel).index()).1
+    }
+
+    /// `GetWheelAppliedForce`: applied force on the wheel in N in world
+    /// axes, gravity included.
+    pub fn wheel_applied_force(&self, wheel: Wheel) -> Option<Vec3> {
+        self.state.applied(Part::Wheel(wheel).index()).map(|a| a.0)
+    }
+
+    /// `GetWheelAppliedTorque`: applied torque on the wheel in N m in the
+    /// axes of its center of mass frame, the gyroscopic term included.
+    pub fn wheel_applied_torque(&self, wheel: Wheel) -> Option<Vec3> {
+        self.state.applied(Part::Wheel(wheel).index()).map(|a| a.1)
+    }
+
+    /// `GetWheelTracTorque`: `GetMotorTorque` of the drive speed motor in N
+    /// m after the last step; zero under DC motor control.
+    pub fn wheel_traction_torque(&self, wheel: Wheel) -> f64 {
+        self.state.traction_torque(wheel as usize)
+    }
+
+    /// `GetDriveMotor(id)->GetMotorAngle()` in rad; `None` under DC motor control.
+    pub fn drive_motor_angle(&self, wheel: Wheel) -> Option<f64> {
+        self.state.drive_motor(wheel as usize).map(|m| m.0)
+    }
+
+    /// `GetDriveMotor(id)->GetMotorAngleDt()` in rad/s; `None` under DC motor control.
+    pub fn drive_motor_rate(&self, wheel: Wheel) -> Option<f64> {
+        self.state.drive_motor(wheel as usize).map(|m| m.1)
+    }
+
+    /// `GetRockerSteerMotor(side)`: `GetMotorAngle` in rad and
+    /// `GetMotorAngleDt` in rad/s.
+    pub fn rocker_steer_motor(&self, side: Side) -> (f64, f64) {
+        self.steer_motor(side as usize)
+    }
+
+    /// `GetBogieSteerMotor(side)`: `GetMotorAngle` in rad and
+    /// `GetMotorAngleDt` in rad/s.
+    pub fn bogie_steer_motor(&self, side: Side) -> (f64, f64) {
+        self.steer_motor(2 + side as usize)
+    }
+
+    fn steer_motor(&self, k: usize) -> (f64, f64) {
+        self.state
+            .angle_motor_state(k)
+            .unwrap_or((f64::NAN, f64::NAN))
     }
 }

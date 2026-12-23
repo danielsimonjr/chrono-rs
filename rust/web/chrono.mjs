@@ -16479,18 +16479,17 @@ async function createRover(source, kind, names, meshes, options) {
                 shaftLoad: Array.from(r.slice(n + 8)),
             };
         },
-        // Viper: Update with the simulation time and shaft speeds, then one step of `dt` seconds.
+        // Update with the simulation time and shaft speeds, then one step of `dt` seconds.
         step(dt) {
-            check(kind === "viper" && Number.isFinite(dt) && dt > 0 && wasm.rover_step(dt));
+            check(Number.isFinite(dt) && dt > 0 && wasm.rover_step(dt));
         },
         time() {
-            check(kind === "viper");
             return wasm.rover_time();
         },
-        // Viper body `index` (the 21 C++ bodies): reference frame pose and motion in the world.
+        // Body `index` (the 21 C++ bodies of a Viper, the 18 of a Curiosity): reference frame pose and motion in the world.
         // `compiled` gives the part accelerations of the step before, as the C++ part getters.
         partMotion(index, { compiled = false } = {}) {
-            check(kind === "viper" && Number.isInteger(index) && index >= 0 && index < 21 && typeof compiled === "boolean");
+            check(Number.isInteger(index) && index >= 0 && index < (kind === "viper" ? 21 : 18) && typeof compiled === "boolean");
             const r = geometryResult(wasm, wasm.rover_part_motion(index, compiled));
             check(r.length === 19);
             return {
@@ -16499,18 +16498,28 @@ async function createRover(source, kind, names, meshes, options) {
                 angularAcceleration: Array.from(r.slice(16, 19)),
             };
         },
-        // Viper wheel loads, shaft, motor handles and suspension spring; the drive motor is null under DC motor control.
+        // Wheel loads, shaft and motor handles (the drive motor is null under DC motor control); a Viper adds its
+        // steering motor angle and suspension spring.
         wheelState(id) {
-            check(kind === "viper");
             const r = geometryResult(wasm, wasm.rover_wheel_state(wheel(id)));
-            check(r.length === 20);
+            check(r.length === (kind === "viper" ? 20 : 17));
             const nullable = v => Number.isNaN(v) ? null : v;
-            return {
+            const state = {
                 contactForce: Array.from(r.slice(0, 3)), contactTorque: Array.from(r.slice(3, 6)),
                 appliedForce: Array.from(r.slice(6, 9)), appliedTorque: Array.from(r.slice(9, 12)),
-                tractionTorque: r[12], shaftSpeed: r[13], shaftLoad: r[14], steerAngle: r[15],
-                driveAngle: nullable(r[16]), driveRate: nullable(r[17]), springLength: r[18], springForce: r[19],
+                tractionTorque: r[12], shaftSpeed: r[13], shaftLoad: r[14],
             };
+            if (kind === "curiosity")
+                return { ...state, driveAngle: nullable(r[15]), driveRate: nullable(r[16]) };
+            return { ...state, steerAngle: r[15], driveAngle: nullable(r[16]), driveRate: nullable(r[17]), springLength: r[18], springForce: r[19] };
+        },
+        // Steering motor angle and rate: the motor of wheel 0 to 3 of a Viper; the rocker (0, 1) and bogie (2, 3)
+        // motors of a Curiosity, left then right.
+        steerMotor(motor) {
+            check(Number.isInteger(motor) && motor >= 0 && motor < 4);
+            const r = geometryResult(wasm, wasm.rover_steer_motor(motor));
+            check(r.length === 2);
+            return { angle: r[0], rate: r[1] };
         },
     };
 }
