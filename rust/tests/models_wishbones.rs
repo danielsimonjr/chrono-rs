@@ -1,4 +1,4 @@
-//! The double wishbone classes of the Sedan and HMMWV models against their
+//! The double wishbone classes of the BMW E90, Generic, HMMWV and Sedan models against their
 //! descriptions in [chrono_rs::vehicle_models], read by the existing
 //! DoubleSpec reader. Generator: src/tests/rust/models-wishbones.sh.
 //! models-wishbones.csv: variant, then 88 geometry and inertia values (see the
@@ -9,8 +9,9 @@
 //! The port force law must give the class force at every sample. The table
 //! holds the two class laws that the C++ JSON template cannot express in the
 //! port keys of [chrono_rs::tsda]: the stop curves of Sedan_DoubleWishbone
-//! (set_stops with twice the spring rate) and HMMWV_ShockForce (other rates
-//! outside 12.76 to 16.48 in). The template force, column 6, is reported
+//! and BMW_E90_DoubleWishbone (set_stops with twice the spring rate) and
+//! HMMWV_ShockForce and Generic_ShockForce (other rates outside a length
+//! window). The template force, column 6, is reported
 //! where it differs from the class; it is not compared.
 //!
 //! Tolerance, declared before the comparison: geometry exact (the numbers are
@@ -18,10 +19,14 @@
 //! of the spring and stop curves.
 use chrono_rs::{axle::DoubleSpec, math::Vec3, vehicle_models};
 
-const CLASSES: [&str; 3] = [
-    "Sedan_DoubleWishbone",
+const CLASSES: [&str; 7] = [
+    "BMW_E90_DoubleWishbone",
+    "Generic_DoubleWishbone",
+    "Generic_DoubleWishboneFront",
+    "Generic_DoubleWishboneRear",
     "HMMWV_DoubleWishboneFront",
     "HMMWV_DoubleWishboneRear",
+    "Sedan_DoubleWishbone",
 ];
 const TOLERANCE: f64 = 1e-12;
 
@@ -118,6 +123,6 @@ fn model_wishbone_forces_match_cpp() {
         count += 1;
         gaps += usize::from((class - template).abs() > TOLERANCE * class.abs().max(1.));
     }
-    assert_eq!(count, 268);
+    assert_eq!(count, 590);
     eprintln!("{count} forces, largest relative error {worst:e}; the C++ template differs at {gaps} samples");
 }

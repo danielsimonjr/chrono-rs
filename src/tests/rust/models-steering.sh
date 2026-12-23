@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-steering.sh BUILD OUT
-# Reads the steering classes of the HMMWV, Sedan and CityBus models
-# (chrono_models/vehicle) and writes into OUT:
+# Reads the steering classes of the ARTcar, BMW E90, CityBus, FEDA, Gator,
+# G500, Generic, HMMWV, Jeep Cherokee and Sedan models (chrono_models/vehicle)
+# and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the templates
 #    PitmanArm, RackPinion and RotaryArm (see models-doc.h for the columns).
 #    HMMWV_PitmanArmShafts has no JSON template in Chrono: its arm and link
@@ -25,11 +26,13 @@
 #        of the arm, then the column gear ratio, the column inertia [kg.m2]
 #        and the column compliance [N.m/rad] (named compliance in Chrono, it is
 #        the stiffness of the torsional spring of the column).
-#    Variants: 0 HMMWV_PitmanArm, 1 HMMWV_RackPinion, 2 Sedan_RackPinion,
-#    3 CityBus_RackPinion, 4 CityBus_RotaryArm, 5 HMMWV_PitmanArmShafts.
+#    Variants count the rows from 0: the Pitman arms, rack-pinions, rotary
+#    arms, then HMMWV_PitmanArmShafts, each kind in alphabetical order of the
+#    folder.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
-#    the exported keys (the column values of variant 5 are left out).
+#    the exported keys (the column values of HMMWV_PitmanArmShafts are left
+#    out).
 # The build needs Chrono_vehicle; the model sources are compiled here.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
@@ -51,11 +54,19 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/steering/PitmanArm.h"
 #include "chrono_vehicle/wheeled_vehicle/steering/RackPinion.h"
 #include "chrono_vehicle/wheeled_vehicle/steering/RotaryArm.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_Steering.h"
 #include "chrono_models/vehicle/citybus/CityBus_RackPinion.h"
 #include "chrono_models/vehicle/citybus/CityBus_RotaryArm.h"
+#include "chrono_models/vehicle/artcar/ARTcar_PitmanArm.h"
+#include "chrono_models/vehicle/feda/FEDA_PitmanArm.h"
+#include "chrono_models/vehicle/gator/Gator_RackPinion.h"
+#include "chrono_models/vehicle/gclass/G500_RotaryArm.h"
+#include "chrono_models/vehicle/generic/steering/Generic_PitmanArm.h"
+#include "chrono_models/vehicle/generic/steering/Generic_RackPinion.h"
 #include "chrono_models/vehicle/hmmwv/steering/HMMWV_PitmanArm.h"
 #include "chrono_models/vehicle/hmmwv/steering/HMMWV_PitmanArmShafts.h"
 #include "chrono_models/vehicle/hmmwv/steering/HMMWV_RackPinion.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Steering.h"
 #include "chrono_models/vehicle/sedan/Sedan_RackPinion.h"
 
 using namespace chrono;
@@ -190,31 +201,55 @@ int main(int, char** argv) {
         std::vector<double> head(cls.begin(), cls.begin() + std::min(cls.size(), json.size()));
         trip << variant++ << ',' << d.vehicle << ',' << d.name << ',' << difference(head, json) << '\n';
     };
-    hmmwv::HMMWV_PitmanArm hp("steering");
-    {
-        Doc d = pitman_doc("hmmwv", "HMMWV_PitmanArm", hp, hp.getMaxAngle());
+    auto pitman = [&](const std::string& v, const std::string& n, ChPitmanArm& x) {
+        Doc d = pitman_doc(v, n, x, x.getMaxAngle());
         std::ofstream(file) << d.json();
         PitmanArm j(file);
-        record(0, d, pitman_values(hp, hp.getMaxAngle()), pitman_values(j, j.getMaxAngle()));
-    }
+        record(0, d, pitman_values(x, x.getMaxAngle()), pitman_values(j, j.getMaxAngle()));
+    };
     auto rack = [&](const std::string& v, const std::string& n, ChRackPinion& x) {
         Doc d = rack_doc(v, n, x);
         std::ofstream(file) << d.json();
         RackPinion j(file);
         record(1, d, rack_values(x), rack_values(j));
     };
-    hmmwv::HMMWV_RackPinion hr("steering");
-    sedan::Sedan_RackPinion sr("steering");
-    citybus::CityBus_RackPinion cr("steering");
-    rack("hmmwv", "HMMWV_RackPinion", hr);
-    rack("sedan", "Sedan_RackPinion", sr);
-    rack("citybus", "CityBus_RackPinion", cr);
-    citybus::CityBus_RotaryArm ca("steering");
-    {
-        Doc d = rotary_doc("citybus", "CityBus_RotaryArm", ca);
+    auto rotary = [&](const std::string& v, const std::string& n, ChRotaryArm& x) {
+        Doc d = rotary_doc(v, n, x);
         std::ofstream(file) << d.json();
         RotaryArm j(file);
-        record(2, d, rotary_values(ca), rotary_values(j));
+        record(2, d, rotary_values(x), rotary_values(j));
+    };
+    {
+        artcar::ARTcar_PitmanArm a("steering");
+        feda::FEDA_PitmanArm f("steering");
+        generic::Generic_PitmanArm n("steering");
+        hmmwv::HMMWV_PitmanArm h("steering");
+        pitman("artcar", "ARTcar_PitmanArm", a);
+        pitman("feda", "FEDA_PitmanArm", f);
+        pitman("generic", "Generic_PitmanArm", n);
+        pitman("hmmwv", "HMMWV_PitmanArm", h);
+    }
+    {
+        bmw::BMW_E90_Steering b("steering");
+        citybus::CityBus_RackPinion c("steering");
+        gator::Gator_RackPinion g("steering");
+        generic::Generic_RackPinion n("steering");
+        hmmwv::HMMWV_RackPinion h("steering");
+        sedan::Sedan_RackPinion s("steering");
+        rack("bmw", "BMW_E90_Steering", b);
+        rack("citybus", "CityBus_RackPinion", c);
+        rack("gator", "Gator_RackPinion", g);
+        rack("generic", "Generic_RackPinion", n);
+        rack("hmmwv", "HMMWV_RackPinion", h);
+        rack("sedan", "Sedan_RackPinion", s);
+    }
+    {
+        citybus::CityBus_RotaryArm c("steering");
+        gclass::G500_RotaryArm m("steering");
+        jeep::Cherokee_Steering j("steering");
+        rotary("citybus", "CityBus_RotaryArm", c);
+        rotary("gclass", "G500_RotaryArm", m);
+        rotary("jeep", "Cherokee_Steering", j);
     }
     hmmwv::HMMWV_PitmanArmShafts hs("steering", false);
     {
@@ -234,8 +269,9 @@ int main(int, char** argv) {
 CPP
 models="$root/src/chrono_models/vehicle"
 sources=()
-for class in hmmwv/steering/HMMWV_{PitmanArm,PitmanArmShafts,RackPinion} sedan/Sedan_RackPinion \
-    citybus/CityBus_{RackPinion,RotaryArm}; do
+for class in artcar/ARTcar_PitmanArm bmw/BMW_E90_Steering citybus/CityBus_{RackPinion,RotaryArm} feda/FEDA_PitmanArm \
+    gator/Gator_RackPinion gclass/G500_RotaryArm generic/steering/Generic_{PitmanArm,RackPinion} \
+    hmmwv/steering/HMMWV_{PitmanArm,PitmanArmShafts,RackPinion} jeep/Cherokee_Steering sedan/Sedan_RackPinion; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

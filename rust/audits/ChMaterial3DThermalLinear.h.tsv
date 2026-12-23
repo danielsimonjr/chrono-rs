@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChApi ChMaterial3DThermalLinear	33	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Materials 1 and 3.
+ChMaterial3DThermalLinear()	36	rust/src/field/heat.rs ThermalMaterial::default	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k = 1, c = 1000, ρ = 1000.
+~ChMaterial3DThermalLinear()	38	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
+SetThermalConductivity(double mk)	44	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k ≤ 0 rejected (rust/src/field/heat/tests.rs).
+GetThermalConductivity()	52	rust/src/field/heat.rs ThermalMaterial::conductivity	missing: given by the caller	rust/src/field/heat/tests.rs — Accessor.
+SetSpecificHeatCapacity(double mc)	56	rust/src/field/heat.rs ThermalMaterial::linear	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — c.
+GetSpecificHeatCapacity()	60	rust/src/field/heat.rs ThermalMaterial::specific_heat	missing: given by the caller	rust/src/field/heat/tests.rs — Accessor.
+GetConductivityMatrix()	64	rust/src/field/heat.rs ThermalMaterial::tangent	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — k I.
+Get_DtMultiplier()	67	rust/src/field/heat.rs ThermalMaterial::dt_multiplier	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — ρ c.
+ComputeHeatFlux(ChVector3d& q_flux	77	rust/src/field/heat.rs ThermalMaterial::heat_flux	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — q = −k ∇T.
+ComputeTangentModulus(ChMatrix33d& tangent_matrix	90	rust/src/field/heat.rs ThermalMaterial::tangent	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Constant.
+ComputeDtMultiplier(double& Dt_multiplier	102	rust/src/field/heat.rs ThermalMaterial::dt_multiplier	createFieldHeat material	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — ρ c.

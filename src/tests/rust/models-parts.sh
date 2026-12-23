@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Usage: bash models-parts.sh BUILD OUT
-# Reads the chassis, wheel and simple brake classes of the HMMWV, Sedan and
-# CityBus models (chrono_models/vehicle) and writes into OUT:
+# Reads the chassis, wheel, simple brake and shaft brake classes of the ARTcar,
+# BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan
+# models (chrono_models/vehicle) and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the templates
-#    RigidChassis, Wheel and BrakeSimple (see models-doc.h for the columns).
+#    RigidChassis, Wheel, BrakeSimple and BrakeShafts (see models-doc.h for the
+#    columns). Each kind lists its models in alphabetical order of the folder.
 #    The chassis becomes one component at its center of mass. This is
 #    rust/src/vehicle_models/parts.tsv.
 #  - parts.csv: the values of each class, from its public getters. Columns:
@@ -12,9 +14,11 @@
 #        rows) [kg.m2], driver position xyz [m] and orientation wxyz, rear
 #        connector xyz [m];
 #      kind 1 wheel: mass [kg], inertia xyz [kg.m2], radius and width [m];
-#      kind 2 brake: maximum torque [N.m].
-#    Variants: 0..2 HMMWV, Sedan and CityBus chassis, 3..5 their wheels and
-#    6..8 their brakes.
+#      kind 2 simple brake: maximum torque [N.m];
+#      kind 3 shaft brake: maximum torque [N.m], shaft inertia [kg.m2].
+#    Variants count the rows from 0: chassis, wheels, simple brakes, shaft
+#    brakes. ARTcar_Wheel is ARTcar_WheelLeft, whose parameters are those of
+#    ARTcar_WheelRight.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys.
@@ -38,14 +42,42 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "models-doc.h"
 
 #include "chrono_vehicle/chassis/RigidChassis.h"
+#include "chrono_vehicle/wheeled_vehicle/brake/BrakeShafts.h"
 #include "chrono_vehicle/wheeled_vehicle/brake/BrakeSimple.h"
 #include "chrono_vehicle/wheeled_vehicle/wheel/Wheel.h"
+#include "chrono_models/vehicle/artcar/ARTcar_BrakeShafts.h"
+#include "chrono_models/vehicle/artcar/ARTcar_BrakeSimple.h"
+#include "chrono_models/vehicle/artcar/ARTcar_Chassis.h"
+#include "chrono_models/vehicle/artcar/ARTcar_Wheel.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_BrakeShafts.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_Chassis.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_FrontWheel.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_RearWheel.h"
 #include "chrono_models/vehicle/citybus/CityBus_BrakeSimple.h"
 #include "chrono_models/vehicle/citybus/CityBus_Chassis.h"
 #include "chrono_models/vehicle/citybus/CityBus_Wheel.h"
+#include "chrono_models/vehicle/feda/FEDA_BrakeShafts.h"
+#include "chrono_models/vehicle/feda/FEDA_BrakeSimple.h"
+#include "chrono_models/vehicle/feda/FEDA_Chassis.h"
+#include "chrono_models/vehicle/feda/FEDA_Wheel.h"
+#include "chrono_models/vehicle/gator/Gator_BrakeShafts.h"
+#include "chrono_models/vehicle/gator/Gator_BrakeSimple.h"
+#include "chrono_models/vehicle/gator/Gator_Chassis.h"
+#include "chrono_models/vehicle/gator/Gator_Wheel.h"
+#include "chrono_models/vehicle/gclass/G500_BrakeShafts.h"
+#include "chrono_models/vehicle/gclass/G500_BrakeSimple.h"
+#include "chrono_models/vehicle/gclass/G500_Chassis.h"
+#include "chrono_models/vehicle/gclass/G500_Wheel.h"
+#include "chrono_models/vehicle/generic/Generic_Chassis.h"
+#include "chrono_models/vehicle/generic/Generic_Wheel.h"
+#include "chrono_models/vehicle/generic/brake/Generic_BrakeShafts.h"
+#include "chrono_models/vehicle/generic/brake/Generic_BrakeSimple.h"
 #include "chrono_models/vehicle/hmmwv/HMMWV_Chassis.h"
 #include "chrono_models/vehicle/hmmwv/HMMWV_Wheel.h"
 #include "chrono_models/vehicle/hmmwv/brake/HMMWV_BrakeSimple.h"
+#include "chrono_models/vehicle/jeep/Cherokee_BrakeShafts.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Chassis.h"
+#include "chrono_models/vehicle/jeep/Cherokee_Wheel.h"
 #include "chrono_models/vehicle/sedan/Sedan_BrakeSimple.h"
 #include "chrono_models/vehicle/sedan/Sedan_Chassis.h"
 #include "chrono_models/vehicle/sedan/Sedan_Wheel.h"
@@ -88,6 +120,14 @@ static Doc brake_doc(const std::string& vehicle, const std::string& name, ChBrak
     return d;
 }
 
+static Doc shafts_doc(const std::string& vehicle, const std::string& name, ChBrakeShafts& b) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Brake", "BrakeShafts");
+    d.n("Maximum Torque", b.GetMaxBrakingTorque());
+    d.n("Shaft Inertia", b.GetShaftInertia());
+    return d;
+}
+
 static std::vector<double> chassis_values(ChChassis& c) {
     const ChMatrix33<> j = c.GetBodyInertia();
     const ChVector3d com = c.GetBodyCOMFrame().GetPos(), rear = c.GetLocalPosRearConnector();
@@ -109,6 +149,10 @@ static std::vector<double> wheel_values(ChWheel& w) {
 
 static std::vector<double> brake_values(ChBrakeSimple& b) {
     return {b.GetMaxBrakingTorque()};
+}
+
+static std::vector<double> shafts_values(ChBrakeShafts& b) {
+    return {b.GetMaxBrakingTorque(), b.GetShaftInertia()};
 }
 
 static double difference(const std::vector<double>& a, const std::vector<double>& b) {
@@ -151,24 +195,96 @@ int main(int, char** argv) {
         BrakeSimple j(file);
         record(2, d, brake_values(b), brake_values(j));
     };
-    hmmwv::HMMWV_Chassis hc("chassis");
-    sedan::Sedan_Chassis sc("chassis");
-    citybus::CityBus_Chassis cc("chassis");
-    chassis("hmmwv", "HMMWV_Chassis", hc);
-    chassis("sedan", "Sedan_Chassis", sc);
-    chassis("citybus", "CityBus_Chassis", cc);
-    hmmwv::HMMWV_Wheel hw("wheel");
-    sedan::Sedan_Wheel sw("wheel");
-    citybus::CityBus_Wheel cw("wheel");
-    wheel("hmmwv", "HMMWV_Wheel", hw);
-    wheel("sedan", "Sedan_Wheel", sw);
-    wheel("citybus", "CityBus_Wheel", cw);
-    hmmwv::HMMWV_BrakeSimple hb("brake");
-    sedan::Sedan_BrakeSimple sb("brake");
-    citybus::CityBus_BrakeSimple cb("brake");
-    brake("hmmwv", "HMMWV_BrakeSimple", hb);
-    brake("sedan", "Sedan_BrakeSimple", sb);
-    brake("citybus", "CityBus_BrakeSimple", cb);
+    auto shafts = [&](const std::string& v, const std::string& n, ChBrakeShafts& b) {
+        Doc d = shafts_doc(v, n, b);
+        std::ofstream(file) << d.json();
+        BrakeShafts j(file);
+        record(3, d, shafts_values(b), shafts_values(j));
+    };
+    {
+        artcar::ARTcar_Chassis a("chassis");
+        bmw::BMW_E90_Chassis b("chassis");
+        citybus::CityBus_Chassis c("chassis");
+        feda::FEDA_Chassis f("chassis");
+        gator::Gator_Chassis g("chassis");
+        gclass::G500_Chassis m("chassis");
+        generic::Generic_Chassis n("chassis");
+        hmmwv::HMMWV_Chassis h("chassis");
+        jeep::Cherokee_Chassis j("chassis");
+        sedan::Sedan_Chassis s("chassis");
+        chassis("artcar", "ARTcar_Chassis", a);
+        chassis("bmw", "BMW_E90_Chassis", b);
+        chassis("citybus", "CityBus_Chassis", c);
+        chassis("feda", "FEDA_Chassis", f);
+        chassis("gator", "Gator_Chassis", g);
+        chassis("gclass", "G500_Chassis", m);
+        chassis("generic", "Generic_Chassis", n);
+        chassis("hmmwv", "HMMWV_Chassis", h);
+        chassis("jeep", "Cherokee_Chassis", j);
+        chassis("sedan", "Sedan_Chassis", s);
+    }
+    {
+        artcar::ARTcar_WheelLeft a("wheel");
+        bmw::BMW_E90_FrontWheel bf("wheel");
+        bmw::BMW_E90_RearWheel br("wheel");
+        citybus::CityBus_Wheel c("wheel");
+        feda::FEDA_Wheel f("wheel");
+        gator::Gator_Wheel g("wheel");
+        gclass::G500_Wheel m("wheel");
+        generic::Generic_Wheel n("wheel");
+        hmmwv::HMMWV_Wheel h("wheel");
+        jeep::Cherokee_Wheel j("wheel");
+        sedan::Sedan_Wheel s("wheel");
+        wheel("artcar", "ARTcar_Wheel", a);
+        wheel("bmw", "BMW_E90_FrontWheel", bf);
+        wheel("bmw", "BMW_E90_RearWheel", br);
+        wheel("citybus", "CityBus_Wheel", c);
+        wheel("feda", "FEDA_Wheel", f);
+        wheel("gator", "Gator_Wheel", g);
+        wheel("gclass", "G500_Wheel", m);
+        wheel("generic", "Generic_Wheel", n);
+        wheel("hmmwv", "HMMWV_Wheel", h);
+        wheel("jeep", "Cherokee_Wheel", j);
+        wheel("sedan", "Sedan_Wheel", s);
+    }
+    {
+        artcar::ARTcar_BrakeSimple a("brake");
+        citybus::CityBus_BrakeSimple c("brake");
+        feda::FEDA_BrakeSimple f("brake");
+        gator::Gator_BrakeSimple g("brake");
+        gclass::G500_BrakeSimpleFront mf("brake");
+        gclass::G500_BrakeSimpleRear mr("brake");
+        generic::Generic_BrakeSimple n("brake");
+        hmmwv::HMMWV_BrakeSimple h("brake");
+        sedan::Sedan_BrakeSimple s("brake");
+        brake("artcar", "ARTcar_BrakeSimple", a);
+        brake("citybus", "CityBus_BrakeSimple", c);
+        brake("feda", "FEDA_BrakeSimple", f);
+        brake("gator", "Gator_BrakeSimple", g);
+        brake("gclass", "G500_BrakeSimpleFront", mf);
+        brake("gclass", "G500_BrakeSimpleRear", mr);
+        brake("generic", "Generic_BrakeSimple", n);
+        brake("hmmwv", "HMMWV_BrakeSimple", h);
+        brake("sedan", "Sedan_BrakeSimple", s);
+    }
+    {
+        artcar::ARTcar_BrakeShafts a("brake");
+        bmw::BMW_E90_BrakeShafts b("brake");
+        feda::FEDA_BrakeShafts f("brake");
+        gator::Gator_BrakeShafts g("brake");
+        gclass::G500_BrakeShaftsFront mf("brake");
+        gclass::G500_BrakeShaftsRear mr("brake");
+        generic::Generic_BrakeShafts n("brake");
+        jeep::Cherokee_BrakeShafts j("brake");
+        shafts("artcar", "ARTcar_BrakeShafts", a);
+        shafts("bmw", "BMW_E90_BrakeShafts", b);
+        shafts("feda", "FEDA_BrakeShafts", f);
+        shafts("gator", "Gator_BrakeShafts", g);
+        shafts("gclass", "G500_BrakeShaftsFront", mf);
+        shafts("gclass", "G500_BrakeShaftsRear", mr);
+        shafts("generic", "Generic_BrakeShafts", n);
+        shafts("jeep", "Cherokee_BrakeShafts", j);
+    }
     std::remove(file.c_str());
     if (!table || !csv || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -176,8 +292,11 @@ int main(int, char** argv) {
 CPP
 models="$root/src/chrono_models/vehicle"
 sources=()
-for class in hmmwv/HMMWV_{Chassis,Wheel} hmmwv/brake/HMMWV_BrakeSimple sedan/Sedan_{Chassis,Wheel,BrakeSimple} \
-    citybus/CityBus_{Chassis,Wheel,BrakeSimple}; do
+for class in artcar/ARTcar_{Chassis,Wheel,BrakeSimple,BrakeShafts} bmw/BMW_E90_{Chassis,FrontWheel,RearWheel,BrakeShafts} \
+    citybus/CityBus_{Chassis,Wheel,BrakeSimple} feda/FEDA_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
+    gator/Gator_{Chassis,Wheel,BrakeSimple,BrakeShafts} gclass/G500_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
+    generic/Generic_{Chassis,Wheel} generic/brake/Generic_{BrakeSimple,BrakeShafts} hmmwv/HMMWV_{Chassis,Wheel} \
+    hmmwv/brake/HMMWV_BrakeSimple jeep/Cherokee_{Chassis,Wheel,BrakeShafts} sedan/Sedan_{Chassis,Wheel,BrakeSimple}; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

@@ -898,7 +898,7 @@ pub use gear_network::{GearNetwork, NetworkReport};
 mod gear_chain;
 pub use gear_chain::{GearChain, GearMesh};
 mod gear_pair;
-pub use gear_pair::{GearPair, GearState};
+pub use gear_pair::{ElasticGear, GearPair, GearState};
 mod drive;
 pub use drive::{DrivenMotor, DrivenMotorState, MotorFunction, SpeedReference};
 mod motor;

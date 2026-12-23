@@ -80,14 +80,15 @@ pub struct DoublePinShoe {
 }
 
 impl DoublePinShoe {
-    /// The M113 double-pin shoe with one connector.
-    pub const M113: Self = Self {
-        topology: DoublePinTopology::OneConnector,
-        width: 0.2781,
-        connector_length: 0.054,
-        connector_radius: 0.02,
-        guide_pin: Vec3::new(0.045, 0., 0.0375),
-    };
+    /// The M113 double-pin shoe with one connector (`M113_TrackShoeDoublePin`),
+    /// read from the model table ([crate::vehicle_models]).
+    pub fn m113() -> Option<Self> {
+        let text = crate::vehicle_models::json("M113_TrackShoeDoublePin")?;
+        match super::TrackShoe::from_json(&text)? {
+            super::TrackShoe::DoublePin(shoe) => Some(shoe.shoe),
+            _ => None,
+        }
+    }
 
     pub fn valid(&self) -> bool {
         self.width.is_finite()
@@ -144,16 +145,12 @@ struct Tooth {
 struct Degenerate;
 
 impl DoublePinSprocket {
-    /// The M113 ten-tooth sprocket.
-    pub const M113: Self = Self {
-        teeth: 10,
-        outer_radius: 0.2715,
-        arc_radius: 0.0223,
-        arc_center_height: 0.2371,
-        arc_center_offset: 0.0464,
-        assembly_radius: 0.242,
-        backlash: 0.02,
-    };
+    /// The M113 ten-tooth sprocket (`M113_SprocketDoublePin`), read from the
+    /// model table ([crate::vehicle_models]).
+    pub fn m113() -> Option<Self> {
+        let text = crate::vehicle_models::json("M113_SprocketDoublePinLeft")?;
+        super::TrackSprocket::from_json(&text)?.double_pin()
+    }
 
     pub fn valid(&self) -> bool {
         (3..=4096).contains(&self.teeth)
