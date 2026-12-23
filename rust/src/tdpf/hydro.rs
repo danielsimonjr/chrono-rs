@@ -248,7 +248,9 @@ impl RadiationMemory {
                     };
                     w * o + (1. - w) * n
                 } else {
-                    0.
+                    // InterpolateVelocity6D throws: the query is not bracketed (a kernel
+                    // time before zero asks for a velocity after the newest sample).
+                    return None;
                 };
                 let scale = v * width;
                 if scale == 0. {

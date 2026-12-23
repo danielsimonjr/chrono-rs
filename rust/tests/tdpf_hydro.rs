@@ -571,3 +571,16 @@ fn large_frequency_domain_transfer_is_refused() {
     one.bodies[0].rirf.values.truncate(36);
     assert!(HydroModel::new(&one, 1, &o).is_ok());
 }
+
+/// A RIRF time before zero asks for a velocity after the newest sample, which
+/// `InterpolateVelocity6D` refuses with an exception; the evaluation is refused and the
+/// model keeps its history.
+#[test]
+fn unbracketed_radiation_query_is_refused() {
+    let (mut data, mut o) = sphere();
+    data.bodies[0].rirf_time[0] = -0.1;
+    o.sea_state.kind = "none".into();
+    let mut m = HydroModel::new(&data, 1, &o).unwrap();
+    assert!(m.evaluate(&[still(&m, 0.)], 0.).is_some());
+    assert!(m.evaluate(&[still(&m, 0.1)], 0.1).is_none());
+}
