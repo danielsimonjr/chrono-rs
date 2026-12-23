@@ -25,6 +25,18 @@ thread_local! {
 /// Values of [wheeled_sync_state].
 const STATE: usize = 18;
 
+/// Call `f` with the installed vehicle while its bodies are in its world: a
+/// new world from `reset` or an importer, or a checkpoint restore without
+/// those bodies, leaves no vehicle.
+fn with_vehicle<T>(f: impl FnOnce(&mut WheeledVehicle) -> T) -> Option<T> {
+    VEHICLE.with_borrow_mut(|car| {
+        let (car, source) = car.as_mut()?;
+        let present = *source == super::world_source()
+            && WORLD.with_borrow(|w| car.body_range().end <= w.bodies().len());
+        present.then(|| f(car))
+    })
+}
+
 /// The NUL-separated input of [wheeled_sync_add]: manifest, engine file,
 /// transmission file (both empty for no powertrain), then name/text pairs.
 pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>)> {
@@ -63,12 +75,7 @@ pub extern "C" fn wheeled_sync_add(
     speed: f64,
 ) -> usize {
     let source = super::world_source();
-    let occupied = VEHICLE.with_borrow(|car| {
-        car.as_ref().is_some_and(|(car, world)| {
-            *world == source && WORLD.with_borrow(|w| car.body_range().end <= w.bodies().len())
-        })
-    });
-    if occupied {
+    if with_vehicle(|_| ()).is_some() {
         return 0;
     }
     let Some((spec, power)) = read_vehicle() else {
@@ -107,7 +114,8 @@ pub extern "C" fn wheeled_sync_add(
 
 /// `Synchronize` with steering in [-1, 1] and throttle, braking and clutch
 /// in [0, 1], clamped as ChDriver clamps them. False for a NaN input, no
-/// vehicle or IDs that no longer match the system, with the system unchanged.
+/// vehicle in the world or IDs that no longer match the system, with the
+/// system unchanged.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_synchronize(
     steering: f64,
@@ -123,24 +131,19 @@ pub extern "C" fn wheeled_sync_synchronize(
     {
         return false;
     }
-    VEHICLE.with_borrow(|car| {
-        let Some((car, _)) = car else {
-            return false;
-        };
+    with_vehicle(|car| {
         WORLD.with_borrow_mut(|world| {
             TRAIN.with_borrow_mut(|train| car.synchronize(world, train, &driver).is_some())
         })
     })
+    .unwrap_or(false)
 }
 
 /// `Advance` by `step` seconds. False, with the system unchanged, when the
-/// step fails or there is no vehicle.
+/// step fails or there is no vehicle in the world.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
-    VEHICLE.with_borrow(|car| {
-        let Some((car, _)) = car else {
-            return false;
-        };
+    with_vehicle(|car| {
         WORLD.with_borrow_mut(|world| {
             TRAIN.with_borrow_mut(|train| {
                 COUPLINGS
@@ -148,18 +151,15 @@ pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
             })
         })
     })
+    .unwrap_or(false)
 }
 
 /// `DisconnectDriveline`. False without a vehicle or when the driveline IDs
 /// no longer match the shaft train.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_disconnect() -> bool {
-    VEHICLE.with_borrow_mut(|car| {
-        let Some((car, _)) = car else {
-            return false;
-        };
-        TRAIN.with_borrow_mut(|train| car.disconnect_driveline(train).is_some())
-    })
+    with_vehicle(|car| TRAIN.with_borrow_mut(|train| car.disconnect_driveline(train).is_some()))
+        .unwrap_or(false)
 }
 
 /// `GetMinTurningRadius` and `GetMaxSteeringAngle`: DATA receives the
@@ -167,10 +167,7 @@ pub extern "C" fn wheeled_sync_disconnect() -> bool {
 /// (1 when the default angle has no arcsine), or 0 without a vehicle.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_limits() -> usize {
-    VEHICLE.with_borrow(|car| {
-        let Some((car, _)) = car else {
-            return 0;
-        };
+    with_vehicle(|car| {
         DATA.with_borrow_mut(|data| {
             data.clear();
             data.push(car.min_turning_radius());
@@ -178,6 +175,7 @@ pub extern "C" fn wheeled_sync_limits() -> usize {
             data.len()
         })
     })
+    .unwrap_or(0)
 }
 
 /// DATA receives the reference frame position (m) and rotation (w, x, y, z),
@@ -188,10 +186,7 @@ pub extern "C" fn wheeled_sync_limits() -> usize {
 /// torque are 0. Returns the count, or 0 without a vehicle.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_state() -> usize {
-    VEHICLE.with_borrow(|car| {
-        let Some((car, _)) = car else {
-            return 0;
-        };
+    with_vehicle(|car| {
         WORLD.with_borrow(|world| {
             TRAIN.with_borrow(|train| {
                 let row = (|| {
@@ -224,4 +219,5 @@ pub extern "C" fn wheeled_sync_state() -> usize {
             })
         })
     })
+    .unwrap_or(0)
 }
