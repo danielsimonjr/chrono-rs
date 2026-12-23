@@ -170,6 +170,9 @@ pub struct Config {
     /// multiple of this (at least 1, the default), and after a change of the markers or the domain;
     /// the steps between reuse the sorted order and the neighbor lists of the last search.
     pub proximity_search_steps: u32,
+    /// `use_variable_time_step`: [System::current_step_size] follows the flow. The caller of
+    /// [System::step] gives the step size; the coupling loop of `fsi::FsiSystem` asks for it.
+    pub variable_time_step: bool,
 }
 
 /// A marker state in the layout of the C++ marker arrays.
@@ -315,9 +318,7 @@ pub struct System {
     default_box: Option<Vec3>,
     /// `free_flow_duration` (s): no particle sleeps before it.
     free_flow_duration: f64,
-    /// `use_variable_time_step`, and the least Courant-viscous and acceleration time steps of the
-    /// last step (s).
-    variable_time_step: bool,
+    /// The least Courant-viscous and acceleration time steps of the last step (s).
     time_step_limits: (f64, f64),
 }
 
@@ -665,7 +666,6 @@ impl System {
             listed: 0,
             default_box: None,
             free_flow_duration: 0.,
-            variable_time_step: false,
             time_step_limits: (f64::MAX, f64::MAX),
         })
     }
@@ -857,7 +857,7 @@ impl System {
 
     /// `use_variable_time_step` of `ChFsiParamsSPH`: [Self::current_step_size] follows the flow.
     pub fn set_variable_time_step(&mut self, on: bool) {
-        self.variable_time_step = on;
+        self.config.variable_time_step = on;
     }
 
     /// The least Courant-viscous and acceleration time steps of the fluid markers in the last
@@ -872,7 +872,7 @@ impl System {
     /// first step (the caller's fixed step applies).
     pub fn current_step_size(&self) -> Option<f64> {
         let (c, a) = self.time_step_limits;
-        (self.variable_time_step && self.frame != 0).then(|| 0.3 * c.min(a))
+        (self.config.variable_time_step && self.frame != 0).then(|| 0.3 * c.min(a))
     }
 
     /// `ChFsiFluidSystemSPH::SetActiveDomain`: the active box of every body without its own box,
@@ -1662,8 +1662,8 @@ impl Config {
     /// speed and base pressure of `props` ([Problem::from_description]). The computational
     /// domain is left empty for [System::from_problem]. A setting that this driver does not
     /// honour is refused: a boundary method other than Adami, the VERLET scheme (which has no
-    /// step), the variable time step and the consistent discretizations. A
-    /// `num_proximity_search_steps` below 1 is invalid.
+    /// step) and the consistent discretizations. A `num_proximity_search_steps` below 1 is
+    /// invalid.
     ///
     /// [Problem::from_description]: super::problem::Problem::from_description
     pub fn from_description(
@@ -1686,7 +1686,6 @@ impl Config {
             _ => return Err(problem::Error::Unsupported),
         };
         if sph.boundary_method != Method::Adami
-            || sph.use_variable_time_step
             || sph.use_consistent_gradient_discretization
             || sph.use_consistent_laplacian_discretization
         {
@@ -1750,6 +1749,7 @@ impl Config {
                 .ok()
                 .filter(|&n| n >= 1)
                 .ok_or(problem::Error::InvalidInput)?,
+            variable_time_step: sph.use_variable_time_step,
         };
         if !config.valid() {
             return Err(problem::Error::InvalidInput);
@@ -1848,6 +1848,7 @@ mod tests {
             periodic: [false; 3],
             density_reinit_steps: i32::MAX as u32,
             proximity_search_steps: 1,
+            variable_time_step: false,
         }
     }
 
@@ -1939,11 +1940,23 @@ mod tests {
             [t.config.rho0, 0., t.config.mu0]
         );
         assert_eq!(t.config.domain_min, lo + shift + shift);
-        // A particle far outside the domain fails the search; the system keeps its state.
-        s.state.position[0] = Vec3::new(1e3, 0., 0.);
-        let moved = s.clone();
+        // UpdateActivityD: a particle outside the domain is out of the step, however far; it keeps
+        // its place and density and loses its velocity (calcHashD never sees it).
+        let mut far = s.clone();
+        far.state.position[0] = Vec3::new(1e3, 0., 0.);
+        far.state.velocity[0] = Vec3::new(1., 2., 3.);
+        let before = far.state.clone();
+        far.step(1e-4).unwrap();
+        assert_eq!(far.state.position[0], before.position[0]);
+        assert_eq!(far.state.velocity[0], Vec3::ZERO);
+        assert_eq!(far.state.rho_pres_mu[0], before.rho_pres_mu[0]);
+        assert_ne!(far.state.velocity[1], before.velocity[1]);
+        // A position that is not finite passes UpdateActivityD and fails the search; the system
+        // keeps its state.
+        s.state.position[0] = Vec3::new(f64::NAN, 0., 0.);
+        let (time, velocity) = (s.time, s.state.velocity.clone());
         assert!(matches!(s.step(1e-4), Err(Error::Search(_))));
-        assert_eq!(s, moved);
+        assert_eq!((s.time, &s.state.velocity), (time, &velocity));
     }
 
     #[test]
@@ -2191,10 +2204,9 @@ mod tests {
             Some((shifting::Method::Xsph, [0.5, 3., 1., 1., 2.9, 2.]))
         );
         assert_eq!(c.density_reinit_steps, 200_000_000);
-        let refused: [fn(&mut SphDescription); 5] = [
+        let refused: [fn(&mut SphDescription); 4] = [
             |d| d.sph.boundary_method = Method::Holmes,
             |d| d.sph.integration_scheme = IntegrationScheme::Verlet,
-            |d| d.sph.use_variable_time_step = true,
             |d| d.sph.use_consistent_gradient_discretization = true,
             |d| d.sph.use_consistent_laplacian_discretization = true,
         ];
@@ -2220,6 +2232,19 @@ mod tests {
                 density_projection: true,
                 ..Implicit::default()
             })
+        );
+        // use_variable_time_step passes through.
+        assert!(
+            !Config::from_description(&d, &props())
+                .unwrap()
+                .variable_time_step
+        );
+        let mut e = d.clone();
+        e.sph.use_variable_time_step = true;
+        assert!(
+            Config::from_description(&e, &props())
+                .unwrap()
+                .variable_time_step
         );
         // num_proximity_search_steps: at least 1.
         let mut e = d.clone();

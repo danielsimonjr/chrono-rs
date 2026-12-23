@@ -3,7 +3,7 @@
 // native replay sph_run.rs: counts exact, states, rates and loads within 1e-11 max(1, |reference|) (see sph_run.rs).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSphRun } from "../web/chrono.mjs";
+import { createSphRun, createSphRunFromYaml } from "../web/chrono.mjs";
 import { replay, rows as parse } from "./common/sph_replay.mjs";
 
 const module = await WebAssembly.compile(await readFile(
@@ -84,6 +84,18 @@ function state(crm, m, v, what) {
     }
 }
 
+// The tank of case 18 read from the fluid files of sphere_drop, with the spacing and size of the case row and
+// use_variable_time_step: true.
+async function yamlTank(r) {
+    const read = name => readFile(new URL(`../../data/yaml/fsi/sphere_drop/${name}`, import.meta.url), "utf8");
+    const swap = (text, from, to) => (assert.equal(text.split(from).length, 2, from), text.replace(from, to));
+    let solver = swap(await read("sph_solver.yaml"), "initial_spacing: 0.025", `initial_spacing: ${r[5]}`);
+    solver = swap(solver, "use_variable_time_step: false", "use_variable_time_step: true");
+    let model = swap(await read("sph_model.yaml"), "\n    dimensions: [0.8, 0.8, 1.2]", `\n    dimensions: [${r.slice(19, 22)}]`);
+    model = swap(model, "zero_height: 1.2", `zero_height: ${r[18]}`);
+    return createSphRunFromYaml(module, "sph.yaml", await read("sph.yaml"), { "sph_model.yaml": model, "sph_solver.yaml": solver });
+}
+
 async function replayCase(id) {
     overall = largest();
     current = replay(1e-11);
@@ -92,7 +104,7 @@ async function replayCase(id) {
     const crm = head[2] === 1;
     const motion = mine.filter(r => r[0] === 15);
     const moves = mine.filter(r => r[0] === 17);
-    const run = await createSphRun(module, options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0));
+    const run = id === 18 ? await yamlTank(head) : await createSphRun(module, options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0));
     // Case 17: the active box of SetActiveDomain(0.2, 0.2, 0.2) around its held sphere and a free-flow duration of 2e-4 s.
     if (id === 17) {
         run.setActiveDomain([0.2, 0.2, 0.2]);
@@ -163,12 +175,13 @@ async function replayCase(id) {
                 checked++;
             }
         }
-        run.step(dt, { record: true });
+        // GetCurrentStepSize of case 18, as the file sets it: the fixed step first, then computeTimeStep.
+        run.step(id === 18 ? Math.max(run.timeStep().current ?? dt, 1e-6) : dt, { record: true });
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
-        // Rows 20 (cases 0, 3 and 4): computeTimeStep after the step, the next step size with the variable time step.
+        // Rows 20 (cases 0, 3, 4 and 18): computeTimeStep after the step, the next step size with the variable time step.
         for (const r of at(20)) {
-            const t = run.timeStep(true), what = `case ${id} step ${step} time step`;
+            const t = id === 18 ? run.timeStep() : run.timeStep(true), what = `case ${id} step ${step} time step`;
             close(t.courant, r[3], what);
             close(t.acceleration, r[4], what);
             close(t.current, r[5], what);
@@ -239,7 +252,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 // Refused active domains leave the system unchanged: a negative size, an inverted box, an unknown body, a negative

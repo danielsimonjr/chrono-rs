@@ -144,6 +144,7 @@ fn config(v: &[f64]) -> Option<Config> {
             .ok()
             .filter(|&n| n <= i32::MAX as u32)?,
         proximity_search_steps: u32::try_from(index(v[45])?).ok().filter(|&n| n >= 1)?,
+        variable_time_step: false,
     })
 }
 
@@ -913,14 +914,16 @@ pub extern "C" fn sph_run_terrain_query(x: f64, y: f64, z: f64) -> i32 {
     }
 }
 
-/// `use_variable_time_step` of the system (0 off, 1 on), then publish the least Courant-viscous
+/// `use_variable_time_step` of the system (0 off, 1 on, 2 as it is), then publish the least Courant-viscous
 /// and acceleration time steps of the last step and `GetCurrentStepSize` (s, -1 for the fixed
 /// step). Returns 3, or -1 without a system or for another flag (unchanged).
 #[no_mangle]
 pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
     let out = RUN.with_borrow_mut(|slot| match (slot.as_mut(), variable) {
-        (Some((s, _, _)), 0 | 1) => {
-            s.set_variable_time_step(variable == 1);
+        (Some((s, _, _)), 0..=2) => {
+            if variable < 2 {
+                s.set_variable_time_step(variable == 1);
+            }
             let (c, a) = s.time_step_limits();
             Some(vec![c, a, s.current_step_size().unwrap_or(-1.)])
         }

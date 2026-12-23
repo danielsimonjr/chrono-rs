@@ -6311,12 +6311,12 @@ function sphRunHandle(wasm, markers) {
             check(d.length === 8);
             return { height: d[0], point: Array.from(d.subarray(1, 4)), normal: Array.from(d.subarray(4, 7)), friction: d[7] };
         },
-        // use_variable_time_step (true or false): returns { courant, acceleration, current }, the least Courant-viscous and
-        // acceleration time steps of the last step (s) and GetCurrentStepSize, 0.3 times the smaller from the second step
-        // on (null with the fixed step or before it).
+        // use_variable_time_step (true or false; without an argument it stays, as the fluid file set it): returns
+        // { courant, acceleration, current }, the least Courant-viscous and acceleration time steps of the last step (s)
+        // and GetCurrentStepSize, 0.3 times the smaller from the second step on (null with the fixed step or before it).
         timeStep(variable) {
-            check(typeof variable === "boolean");
-            const d = geometryResult(wasm, wasm.sph_run_time_step(variable ? 1 : 0));
+            check(variable === undefined || typeof variable === "boolean");
+            const d = geometryResult(wasm, wasm.sph_run_time_step(variable === undefined ? 2 : Number(variable)));
             return { courant: d[0], acceleration: d[1], current: d[2] < 0 ? null : d[2] };
         },
         // SetFreeFlowDuration (s): every particle stays active before it.

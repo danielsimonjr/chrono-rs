@@ -27,6 +27,8 @@
 //! turned by 0.6 rad about (1, 2, 2), in the tank of case 1 with the active box of
 //! SetActiveDomain(0.2, 0.2, 0.2) and a free-flow duration of 2e-4 s: from the third step the
 //! particles outside the box sleep and those outside the extended box take no part in the step.
+//! Case 18 is a tank read from the fluid files of sphere_drop with use_variable_time_step: each
+//! step takes the size that computeTimeStep gives after the step before.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
@@ -169,6 +171,8 @@ fn config(r: &[f64]) -> Config {
         },
         // Case 12 searches at every fifth step.
         proximity_search_steps: if r[1] == 12. { 5 } else { 1 },
+        // Cases 0, 3 and 4 record the variable time step after each step; case 18 takes it.
+        variable_time_step: [0., 3., 4., 18.].contains(&r[1]),
     }
 }
 
@@ -199,12 +203,55 @@ fn patch(r: &[f64], c: &Config) -> CrmTerrain {
     t
 }
 
+/// The tank of case 18 read from the fluid files of sphere_drop, with the spacing and size of the
+/// case row and `use_variable_time_step: true`.
+fn yaml_tank(r: &[f64]) -> System {
+    use chrono_rs::mbs_yaml::sph::SphDescription;
+    let swap = |text: &str, from: &str, to: &str| {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replace(from, to)
+    };
+    let solver = include_str!("../../data/yaml/fsi/sphere_drop/sph_solver.yaml");
+    let solver = swap(
+        solver,
+        "initial_spacing: 0.025",
+        &format!("initial_spacing: {}", r[5]),
+    );
+    let solver = swap(
+        &solver,
+        "use_variable_time_step: false",
+        "use_variable_time_step: true",
+    );
+    let model = include_str!("../../data/yaml/fsi/sphere_drop/sph_model.yaml");
+    let size = format!("\n    dimensions: [{}, {}, {}]", r[19], r[20], r[21]);
+    let model = swap(model, "\n    dimensions: [0.8, 0.8, 1.2]", &size);
+    let model = swap(
+        &model,
+        "zero_height: 1.2",
+        &format!("zero_height: {}", r[18]),
+    );
+    let read = |name: &str| match name {
+        "sph_model.yaml" => Some(model.clone()),
+        "sph_solver.yaml" => Some(solver.clone()),
+        _ => None,
+    };
+    let file = include_str!("../../data/yaml/fsi/sphere_drop/sph.yaml");
+    let d = SphDescription::load("sph.yaml", file, &read, Default::default()).unwrap();
+    assert_eq!(d.time_step, r[9]);
+    let (mut p, props) = Problem::from_description(&d).unwrap();
+    let c = Config::from_description(&d, &props).unwrap();
+    System::from_problem(&mut p, c, &props, &[]).unwrap().0
+}
+
 fn build(
     r: &[f64],
     shape: Option<&Vec<f64>>,
     first: Option<&Vec<f64>>,
     terrain: Option<&CrmTerrain>,
 ) -> (System, usize) {
+    if r[1] == 18. {
+        return (yaml_tank(r), r[10] as usize);
+    }
     let c = config(r);
     let (d0, layers) = (r[5], r[7] as usize);
     let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
@@ -275,8 +322,6 @@ fn build(
     };
     // The table is the compiled step: the Cam-Clay RK2 stages read the strain rate as compiled.
     s.set_compiled_quirks(true);
-    // Cases 0, 3 and 4 record the variable time step after each step.
-    s.set_variable_time_step([0., 3., 4.].contains(&r[1]));
     if r[1] == 17. {
         assert!(s.set_active_domain(Vec3::splat(0.2)));
         assert!(s.set_free_flow_duration(2e-4));
@@ -406,7 +451,6 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
         }
         checked += 1;
     }
-    let dt = head[9];
     for step in 0..steps.min(max_steps) {
         let b = motion.iter().find(|b| b[2] == step as f64);
         if step > 0 {
@@ -429,6 +473,11 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
                 checked += 1;
             }
         }
+        // GetCurrentStepSize of case 18: the fixed step first, then computeTimeStep.
+        let dt = match sys.current_step_size() {
+            Some(h) if case == 18. => h.max(1e-6),
+            _ => head[9],
+        };
         let rec = sys.step_recorded(dt).unwrap();
         let at = |tag: f64| {
             mine.iter()
@@ -840,6 +889,12 @@ fn crm_terrain_advances_a_vehicle_with_a_moving_active_domain() {
     }
     assert!(moves > 0);
     assert!(mbs.body(0).unwrap().position.x > wheel.position.x);
+}
+
+#[test]
+fn fluid_tank_of_a_yaml_file_with_the_variable_time_step() {
+    let n = replay_case(&rows(), 18., usize::MAX);
+    println!("case 18: {n} rows, largest relative error {:e}", largest());
 }
 
 /// AdvanceCFD with the variable time step: the first fluid step takes the fixed step, the next

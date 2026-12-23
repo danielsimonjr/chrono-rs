@@ -163,8 +163,7 @@ const rejects = async (files, pattern) => {
 const solver = fluidFiles["sph_solver.yaml"];
 await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("shifting_method: XSPH", "shifting_method: DIFUSSION") },
     /unknown value 'DIFUSSION'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, DIFFUSION_XSPH/);
-await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("use_variable_time_step: false", "use_variable_time_step: true") },
-    /Unsupported/);
+await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("boundary_method: ADAMI", "boundary_method: HOLMES") }, /Unsupported/);
 await rejects({ "sph_model.yaml": files["sph_model.yaml"], "sph_solver.yaml": files["sph_solver.yaml"] }, /InvalidInput|TooLarge/);
 await rejects({ "sph_model.yaml": fluidFiles["sph_model.yaml"] }, /not found/);
 // The compiled parser takes DIFUSSION as XSPH.

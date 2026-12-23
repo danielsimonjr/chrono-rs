@@ -44,7 +44,7 @@
 #   17 c, step, wall shift(3), source box min(3), max(3), destination grid box min(3), max(3), domain min(3), max(3)
 #      a move of the patch before the step
 #   20 c, step, least Courant-viscous time step, least acceleration time step, computeTimeStep   after each step of
-#      cases 0, 3 and 4 (the step size of the next step with use_variable_time_step)
+#      cases 0, 3, 4 and 18 (the step size of the next step with use_variable_time_step)
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -75,7 +75,10 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 #   with the active box of SetActiveDomain(0.2, 0.2, 0.2) and a free-flow duration of 2e-4 s: from the third step the
 #   real UpdateActivityD (SphFluidDynamics.cu) puts the particles outside the box to sleep and leaves those outside the
 #   extended box (TransformAABB of SphDataManager.cu) out of the proximity search (fillActiveListD over the extended
-#   activity, CheckActivityArrayResize), and the kernels run over the listed markers only.
+#   activity, CheckActivityArrayResize), and the kernels run over the listed markers only. Case 18 is a fluid tank
+#   without a body that runs with use_variable_time_step, as a sph_solver.yaml of ChParserSphYAML sets it: the first
+#   step takes dt, each later one GetCurrentStepSize (computeTimeStep of the step before) and at least the 1e-6 s of
+#   ChFsiSystem::AdvanceCFD.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
@@ -95,6 +98,7 @@ cat > "$tmp/cases.txt" <<'TXT'
 15 0 0 1 0.04 4 1e-4 20 0.32 0.32 0.2 0 0 0.2 1 1
 16 0 0 1 0.04 4 1e-4 20 0.32 0.32 0.2 0 0 0.2 1 1
 17 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.06 0.5 0 4
+18 0 0 1 0.04 4 1e-4 20 0.24 0.24 0.32 0 0 0.32 0 1
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -938,13 +942,15 @@ cat <<'CPP'
             // SphFluidDynamics::computeTimeStep after the step (GetCurrentStepSize of the next step with
             // use_variable_time_step): 0.3 times the smaller of the least Courant-viscous and acceleration time steps
             // over the listed markers, which ResetData filled with Real max and the fluid RHS kernels overwrite.
-            if (k.id == 0 || k.id == 3 || k.id == 4) {
+            if (k.id == 0 || k.id == 3 || k.id == 4 || k.id == 18) {
                 Real mc = std::numeric_limits<Real>::max(), ma = mc;
                 for (uint q = 0; q < na; q++) {
                     mc = std::min(mc, courant[q]);
                     ma = std::min(ma, accdt[q]);
                 }
                 row(20, {double(k.id), double(step), double(mc), double(ma), 0.3 * std::min(double(mc), double(ma))});
+                // Case 18 takes it for the next step (AdvanceCFD).
+                if (k.id == 18) k.dt = std::max(0.3 * std::min(double(mc), double(ma)), 1e-6);
             }
             if (isph)
                 launch(na, [&] {

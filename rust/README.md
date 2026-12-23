@@ -8667,7 +8667,8 @@ the `ChFsiSystemSPH` that couples the fluid with the multibody system: it remove
 builds the explicit SPH step (`sph::run::System::from_problem`, with the particle shifting, the periodic axes and the
 density re-initialisation of `config`) and adds a fixed ground body to the system. `sph::run::Config::from_description`
 turns a fluid file of `ChParserSphYAML` into that configuration and refuses what the step does not have (the Holmes
-boundary, the Verlet scheme, the variable time step, the consistent discretizations); an unknown enumeration word, such
+boundary, the Verlet scheme, the consistent discretizations). `use_variable_time_step` passes through as
+`Config::variable_time_step`; an unknown enumeration word, such
 as `shifting_method: DIFUSSION` in data/yaml/fsi/wave_tank, is refused with the word and the valid words. `fsi::FsiSystem::step` is `ChFsiSystem::DoStepDynamics`: with the CONCURRENT scheme of
 `ChFsiSystemSPH` both phases advance from the data of the previous exchange, then the fluid loads go to a force
 accumulator of each body and the body states (angular quantities turned into body axes) to the fluid; with SEQUENTIAL
@@ -8743,9 +8744,12 @@ from the free-flow duration on, a particle outside every active box sleeps (it k
 and one outside every box grown by 2 h_multiplier h takes no part in the step, as UpdateActivityD and the proximity
 search over the extended activity do. The explicit schemes with a proximity search at every step take them; the step
 is refused for the implicit scheme, for a search that skips steps and for a body marker outside the extended boxes.
-Case 17 of `sph-run` replays a held, turned sphere with an active box. `timeStep(variable)` switches use_variable_time_step and returns the
+Case 17 of `sph-run` replays a held, turned sphere with an active box. `timeStep(variable)` switches use_variable_time_step
+(without an argument the setting of the fluid file stays) and returns the
 least Courant-viscous and acceleration time steps of the last step and GetCurrentStepSize, 0.3 times the smaller
 (`System::current_step_size`), which the coupled fluid takes as its sub-step from the second step on.
+Case 18 replays a tank read from the fluid files of sphere_drop with `use_variable_time_step: true`, each step of the size that
+the step before asks for.
 
 With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
 (`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
