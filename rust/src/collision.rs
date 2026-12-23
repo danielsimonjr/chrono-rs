@@ -4,8 +4,10 @@
 
 pub mod broadphase;
 pub mod mpr;
+pub mod pair;
 pub mod prims;
 pub mod ray;
 pub mod system;
 
+pub use pair::CollisionPair;
 pub use prims::{ConvexBody, ConvexShape};

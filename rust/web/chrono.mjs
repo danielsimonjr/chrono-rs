@@ -18591,6 +18591,45 @@ function convexRecord(s, points) {
 // contacts as {normal, pointA, pointB, depth, effectiveRadius}, normals from
 // a to b (from the triangle to the box for a box and a triangle).
 // compiledQuirks reproduces four defects of the C++ code.
+// ChCollisionPair: one collision record between two geometries (indices, or null), with an optional
+// cache of six reactions (speed N, U, V then position N, U, V). The normal and the cache are floats.
+export async function createCollisionPair(source) {
+    const wasm = await instantiate(source);
+    const geometry = g => {
+        check(g === null || (Number.isInteger(g) && g >= 0 && g <= 0xffffffff));
+        return g === null ? -1 : g;
+    };
+    const fetch = position => {
+        const n = wasm.collision_pair_fetch(position);
+        return n ? Array.from(geometryResult(wasm, n)) : null;
+    };
+    return {
+        reset() { wasm.collision_pair_reset(); },
+        intersection(geo1, geo2) { check(wasm.collision_pair_intersection(geometry(geo1), geometry(geo2))); },
+        set(geo1, geo2, p1, p2, normal, reactionsCache = null) {
+            const g1 = geometry(geo1), g2 = geometry(geo2);
+            check(reactionsCache === null || (Array.isArray(reactionsCache) && reactionsCache.length === 6));
+            const values = [...vector(p1), ...vector(p2), ...vector(normal), ...(reactionsCache ?? [])];
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.collision_pair_set(g1, g2, reactionsCache !== null));
+        },
+        swapGeometries() { wasm.collision_pair_swap(); },
+        cacheFetchSpeed: () => fetch(false),
+        cacheFetchPosition: () => fetch(true),
+        cacheStoreSpeed(n, u, v) { return wasm.collision_pair_store(false, n, u, v) === 1; },
+        cacheStorePosition(n, u, v) { return wasm.collision_pair_store(true, n, u, v) === 1; },
+        state() {
+            const d = geometryResult(wasm, wasm.collision_pair_state());
+            const g = x => x === -1 ? null : x;
+            return {
+                geo1: g(d[0]), geo2: g(d[1]), p1: Array.from(d.slice(2, 5)), p2: Array.from(d.slice(5, 8)),
+                normal: Array.from(d.slice(8, 11)), normDist: d[11], justIntersection: d[12] === 1,
+                reactionsCache: d[13] === 1 ? Array.from(d.slice(14, 20)) : null,
+            };
+        },
+    };
+}
+
 export async function collidePrimitives(source, pairs, {compiledQuirks = false} = {}) {
     const wasm = await instantiate(source);
     check(Array.isArray(pairs) && pairs.length <= 4096 && typeof compiledQuirks === "boolean");

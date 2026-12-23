@@ -949,6 +949,19 @@ points = world.updateContactManifold(points, a, { position: [0.01, 0, 0] }, null
 
 Keep the same body order across calls. A nearby candidate replaces the nearest local anchor on A. When the cache is full, Bullet compares stored depths and patch areas before refreshing the points. This query tracks geometry only. Chrono clears its triangle-versus-convex and triangle-versus-triangle manifolds on each collision pass, so the rigid mesh solver rebuilds those contacts.
 
+### Collision pair records
+
+`collision::CollisionPair` (`ChCollisionPair`) is the record the multicore narrowphase fills for one contact. It keeps two optional geometry indices, the two witness points in metres, a single-precision unit normal from the first geometry to the second, the signed distance and an optional link to six single-precision reaction values (three speed impulses, then three position impulses). `set` computes the distance as Chrono does, a dot product rounded to single precision, and rejects non-finite input without changing the record. `swap_geometries` exchanges the geometries and points and flips the normal; the distance is kept. Without a reaction cache, fetches return `None` and stores return `false`.
+
+```js
+const pair = await createCollisionPair(module);
+pair.set(3, 7, [0, 0, 0], [0, 0, 0.01], [0, 0, 1], [0, 0, 0, 0, 0, 0]);
+pair.cacheStoreSpeed(1.5, 0, 0);
+console.log(pair.state().normDist, pair.cacheFetchSpeed());
+```
+
+`intersection(geo1, geo2)` builds the intersection-only record; C++ leaves its cache pointer uninitialized, the port reports no cache. [collision-pair](tests/collision-pair.csv) replays the compiled header exactly.
+
 ### Mesh-to-mesh collision
 
 By default, give one or both meshes a nonnegative `sweepRadius` in metres. The triangle winding defines the outward face for this query. Orient the faces toward each other. A positive gap smaller than the sum of the radii produces a negative contact depth. Two zero-radius surfaces can pass through each other without a contact. Each triangle pair retains up to four contacts. A shared edge can contribute contacts from both of its triangles. Prefer two positive radii when comparing with Bullet. With only one positive radius, Rust retains contacts that Bullet can drop due to roundoff during zero-tolerance refresh. Use small enough timesteps to resolve the contact band before the underlying triangles cross.
