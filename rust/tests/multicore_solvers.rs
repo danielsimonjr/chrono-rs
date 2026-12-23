@@ -568,3 +568,26 @@ fn orthogonalize_switches_axis_below_the_threshold() {
     let (_, w) = orthogonalize(Vec3::new(2e-4, 1., 0.));
     assert_eq!(w, Vec3::new(0., 0., 1.));
 }
+
+#[test]
+fn contact_forces_match_calculate_contact_forces() {
+    let rows = rows();
+    for p in 0..3 {
+        let mine = |tag: f64| rows.iter().filter(move |r| r[0] == tag && r[1] == p as f64);
+        let (built, _) = rigid_rigid(p);
+        let head = mine(0.).next().unwrap();
+        // The impulses of APGD after 100 iterations.
+        let gamma = &mine(5.).find(|r| r[2] == 0. && r[3] == 100.).unwrap()[7..];
+        let forces = built.contact_forces(gamma, head[7]).unwrap();
+        let expect: Vec<f64> = mine(9.).flat_map(|r| r[3..9].to_vec()).collect();
+        assert_eq!(forces.len(), expect.len());
+        for (a, b) in forces.iter().zip(&expect) {
+            assert!((a - b).abs() <= TOL * b.abs(), "problem {p}: {a} vs {b}");
+        }
+        // Newton's third law on the linear part: the bodies' sum is zero.
+        let total: f64 = forces.chunks(6).map(|f| f[2]).sum();
+        assert!(total.abs() < 1e-9 * expect.iter().fold(1_f64, |m, v| m.max(v.abs())));
+        assert!(built.contact_forces(gamma, 0.).is_none());
+        assert!(built.contact_forces(&gamma[1..], head[7]).is_none());
+    }
+}

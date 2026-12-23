@@ -84,7 +84,8 @@ pub extern "C" fn multicore_project(stage: u32) -> bool {
 /// values each). On success DATA receives the entry count of M^-1 D, then
 /// R_full, b and E (one per row), M_invk (six per body) and the entries of
 /// D^T and M^-1 D as (row, column, value); the function returns the entry
-/// count of D^T. It returns -1 and leaves DATA as it was on any error.
+/// count of D^T. Impulses appended to DATA (one per row) add the contact
+/// forces and torques of `CalculateContactForces`, six per body, at the end. It returns -1 and leaves DATA as it was on any error.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn multicore_rigid_rigid(
@@ -106,10 +107,13 @@ pub extern "C" fn multicore_rigid_rigid(
         return -1;
     }
     DATA.with_borrow_mut(|data| {
-        if data.len() != 20 * nc + 30 * nb {
+        let rows = layout.width() * nc;
+        let with_gamma = data.len() == 20 * nc + 30 * nb + rows;
+        if data.len() != 20 * nc + 30 * nb && !with_gamma {
             return -1;
         }
-        let (list, states) = data.split_at(20 * nc);
+        let (list, rest) = data.split_at(20 * nc);
+        let (states, gamma) = rest.split_at(30 * nb);
         let index = |v: f64| {
             ((0. ..MAX_BODIES as f64).contains(&v) && v.fract() == 0.).then_some(v as usize)
         };
@@ -173,6 +177,14 @@ pub extern "C" fn multicore_rigid_rigid(
         let Some(r_full) = built.rhs(&m_invk) else {
             return -1;
         };
+        let forces = if with_gamma {
+            let Some(forces) = built.contact_forces(gamma, dt) else {
+                return -1;
+            };
+            forces
+        } else {
+            Vec::new()
+        };
         let flat = |entries: &[(usize, usize, f64)]| {
             entries
                 .iter()
@@ -187,6 +199,7 @@ pub extern "C" fn multicore_rigid_rigid(
         data.extend_from_slice(&m_invk);
         data.extend(flat(built.d_t()));
         data.extend(flat(built.m_inv_d()));
+        data.extend_from_slice(&forces);
         built.d_t().len() as i32
     })
 }

@@ -19521,9 +19521,9 @@ export async function createContactProjector(source, {
 // and the mass terms of ChIterativeSolverMulticore) from collision contacts
 // and body states. Velocities and hf pack six values per body: linear in the
 // world frame, angular in the body frame. The result feeds
-// solveMulticoreContacts.
+// solveMulticoreContacts; with `gamma` it adds the contact forces.
 export async function buildMulticoreContacts(source, {
-    mode = "sliding", contacts, bodies, dt, alpha = 0.2, recoverySpeed = 0.6, fullInertia = true,
+    mode = "sliding", contacts, bodies, dt, alpha = 0.2, recoverySpeed = 0.6, fullInertia = true, gamma,
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
     const layout = modes.indexOf(mode);
@@ -19543,17 +19543,21 @@ export async function buildMulticoreContacts(source, {
         check(row.length === 30 && row.every(Number.isFinite));
         data.set(row, 20 * contacts.length + 30 * i);
     });
+    const size = contacts.length * [1, 3, 6][layout], dof = 6 * bodies.length;
+    check(gamma === undefined || gamma.length === size);
     const wasm = await instantiate(source);
-    writeVectors(wasm, wasm.mesh_values, data);
+    writeVectors(wasm, wasm.mesh_values, data, gamma ?? []);
     const nd = wasm.multicore_rigid_rigid(layout, contacts.length, bodies.length, dt, alpha, recoverySpeed, fullInertia);
     check(nd >= 0);
-    const size = contacts.length * [1, 3, 6][layout], dof = 6 * bodies.length;
     const [nm] = geometryResult(wasm, 1);
-    const out = geometryResult(wasm, 1 + 3 * size + dof + 3 * (nd + nm));
+    const out = geometryResult(wasm, 1 + 3 * size + dof + 3 * (nd + nm) + (gamma ? dof : 0));
     let at = 1;
     const take = n => out.slice(at, at += n);
     const triples = n => Array.from({ length: n }, () => [...take(3)]);
-    return { r: take(size), b: take(size), e: take(size), freeVelocity: take(dof), dt: triples(nd), mInvD: triples(nm), dof };
+    const result = { r: take(size), b: take(size), e: take(size), freeVelocity: take(dof), dt: triples(nd), mInvD: triples(nm), dof };
+    // CalculateContactForces: force (world) and torque (body frame) per body.
+    if (gamma) result.contactForces = take(dof);
+    return result;
 }
 
 // One ChSolverMulticore* solve of a rigid contact Schur problem in the same

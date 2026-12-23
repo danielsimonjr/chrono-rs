@@ -300,6 +300,22 @@ impl RigidRigid {
         self.problem.rhs(&self.bias, m_invk)
     }
 
+    /// `ChSystemMulticoreNSC::CalculateContactForces`: `Fc = D γ / h`, six
+    /// values per body: the contact force in the world frame (N) and the
+    /// contact torque in the body frame (N·m), as `GetBodyContactForce` and
+    /// `GetBodyContactTorque` read them.
+    pub fn contact_forces(&self, gamma: &[f64], step: f64) -> Option<Vec<f64>> {
+        if gamma.len() != self.problem.size() || !(step.is_finite() && step > 0.) {
+            return None;
+        }
+        let mut sums = vec![0.; self.m_inv.len()];
+        for &(k, d, v) in &self.d_t {
+            sums[d] += v * gamma[k];
+        }
+        let out: Vec<f64> = sums.iter().map(|f| f / step).collect();
+        out.iter().all(|v| v.is_finite()).then_some(out)
+    }
+
     /// `ComputeImpulses`: `v = M_invk + M^-1 D γ`.
     pub fn velocity(&self, m_invk: &[f64], gamma: &[f64]) -> Option<Vec<f64>> {
         self.problem.velocity(m_invk, gamma)

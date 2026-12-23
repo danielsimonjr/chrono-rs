@@ -2537,8 +2537,10 @@ velocity of `ComputeImpulses`. On the same three compiled steps every entry of
 D^T and M^-1 D, b, E, `M_invk` and `R_full` matches bit for bit, and the
 built problem gives the same APGD result as the compiled one;
 `buildMulticoreContacts` returns them in Wasm and feeds
-`solveMulticoreContacts`. A build takes at most 2048 contacts and 4096
-bodies. Mutations of one sign, factor or branch in the solvers, the sum order
+`solveMulticoreContacts`; given the impulses it adds the contact forces of
+`ChSystemMulticoreNSC::CalculateContactForces` (Fc = D γ / h, the values of
+`GetBodyContactForce` and `GetBodyContactTorque`), bit for bit on the same
+steps. A build takes at most 2048 contacts and 4096 bodies. Mutations of one sign, factor or branch in the solvers, the sum order
 and the Jacobian each fail a test.
 
 ### Blender scene options

@@ -22,6 +22,8 @@
 #   7,p,i,body_a,body_b,point_a(3),point_b(3),normal(3),depth,radius,compliance(4)
 #   8,p,body,position(3),rotation(4) before the step,active,inverse mass,inverse inertia(9),
 #     v(6) before the step,hf(6),M_invk(6)
+#   9,p,body,Fc(6)   ChSystemMulticoreNSC::CalculateContactForces with the
+#     impulses of APGD after 100 iterations
 # The header row 0 ends with step, alpha and contact_recovery_speed.
 set -euo pipefail
 build=$(realpath "${1:?Chrono build directory}")
@@ -216,6 +218,16 @@ int main(int argc, char** argv) {
                 for (uint i = 0; i < ncon; ++i)
                     out << ',' << gamma[i];
                 out << '\n';
+                if (s == 0 && limit == 100) {
+                    dm->host_data.gamma = gamma;
+                    sys.CalculateContactForces();
+                    for (uint i = 0; i < dm->num_rigid_bodies; ++i) {
+                        out << "9," << p << ',' << i;
+                        for (int k = 0; k < 6; ++k)
+                            out << ',' << dm->host_data.Fc[6 * i + k];
+                        out << '\n';
+                    }
+                }
                 if (limit == 100)
                     for (size_t k = 0; k < dm->measures.solver.maxd_hist.size(); ++k)
                         out << "6," << p << ',' << s << ',' << k << ',' << dm->measures.solver.maxd_hist[k] << ','

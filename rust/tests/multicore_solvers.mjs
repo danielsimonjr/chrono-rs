@@ -8,7 +8,7 @@ const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("multicore-solvers.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 3621);
+assert.equal(rows.length, 3645);
 // Error relative to the largest impulse of a run, declared before any
 // comparison; the native replay is bit for bit.
 const TOL = 1e-12;
@@ -75,6 +75,13 @@ for (const [p, problem] of problems.entries()) {
     same(built.e, problem.e, "E");
     same(built.b, mine(4).map(r => r[5]), "b");
     same(built.freeVelocity, mine(8).flatMap(r => r.slice(33, 39)), "M_invk");
+    // CalculateContactForces with the impulses of APGD after 100 iterations.
+    const gamma = problem.runs.find(r => r[2] === 0 && r[3] === 100).slice(7);
+    const withForces = await buildMulticoreContacts(wasm, {
+        mode: problem.mode, contacts, bodies, dt: head[7], alpha: head[8], recoverySpeed: head[9], gamma,
+    });
+    same(withForces.contactForces, mine(9).flatMap(r => r.slice(3, 9)), "Fc");
+    await assert.rejects(buildMulticoreContacts(wasm, { mode: problem.mode, contacts, bodies, dt: head[7], gamma: gamma.slice(1) }));
     const chained = await solveMulticoreContacts(wasm, { ...problem, ...built, iterations: 10 });
     const direct = await solveMulticoreContacts(wasm, { ...problem, iterations: 10 });
     assert.deepEqual([...chained.gamma], [...direct.gamma]);
