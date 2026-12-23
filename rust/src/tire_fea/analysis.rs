@@ -245,7 +245,9 @@ fn nodal_masses(
 
 /// Node masses of a lug `ChElementHexaCorot_8`: none as compiled (the class
 /// does not override `ComputeNodalMass`), otherwise its lumped mass `V rho / 8`
-/// on each node, as `ComputeKRMmatricesGlobal` lumps it.
+/// on each node, as `ComputeKRMmatricesGlobal` lumps it. A lug with a
+/// non-positive Jacobian (zero height, inverted) is refused with
+/// [`Error::Element`]; the compiled mode does not look at the lugs.
 fn lug_masses(
     mesh: &TireMesh,
     element: &TireElement,

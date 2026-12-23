@@ -282,3 +282,27 @@ fn empty_lug_ribbons_count_against_the_lug_limit() {
         Ok(())
     );
 }
+
+#[test]
+fn a_flat_lug_has_no_default_mass() {
+    // Lugs of zero height have zero volume: the default mass refuses them,
+    // the compiled mass (zero for every Reissner tire) does not look at them.
+    let text = include_str!("../../../data/vehicle/hmmwv/tire/HMMWV_ReissnerTire.json");
+    let mut s = TireSpec::from_reissner_json(text).unwrap();
+    s.set_divisions(6, 2, 4, 2).unwrap();
+    let lugs = s.lugs.as_mut().unwrap();
+    lugs.copies = 2;
+    for p in lugs.ribbons.iter_mut().flatten() {
+        p.ha = 0.;
+        p.hb = 0.;
+    }
+    let mesh = s.build(&WheelFrame::default(), false).unwrap();
+    assert_eq!(
+        analysis::mass_properties(&mesh, false).map(|m| m.mass),
+        Err(Error::Element)
+    );
+    assert_eq!(
+        analysis::mass_properties(&mesh, true).map(|m| m.mass),
+        Ok(0.)
+    );
+}
