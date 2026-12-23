@@ -26,6 +26,8 @@ def add_mesh(world, lower, flat):
         faces = [(0, 1, 2), (1, 3, 2)]
         world.set_velocity(body, (1.25, -.25, -.125), (.5, 1, 2))
     world.attach_mesh(body, vertices, faces, SWEEP)
+    # mesh-vertex-spin.sh calls SetEnvelope(0).
+    world.set_collision_envelope(body, 0)
     return body
 
 
@@ -145,6 +147,9 @@ def validation(library):
         check.assertRaises(ValueError, world.set_mesh_nsc, -1)
         check.assertRaises(ValueError, world.set_contact_resistance, body, -1)
         check.assertRaises(ValueError, world.set_contact_resistance, body, 0, float("nan"))
+        check.assertRaises(ValueError, world.set_collision_envelope, body, -1)
+        check.assertRaises(ValueError, world.set_collision_envelope, body, float("nan"))
+        check.assertRaises(ValueError, world.set_collision_envelope, other + 1, 0)
         check.assertRaises(IndexError, world.rotation, other + 1)
         check.assertRaises(ValueError, world.set_mesh_nsc, .5, float("inf"))
         check.assertRaises(ValueError, world.set_velocity, body, (1, 2))

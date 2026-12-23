@@ -9006,6 +9006,11 @@ normal force. The smaller length on the two bodies applies for each
 component. A zero disables that component. The net contact moment
 already includes direct couples.
 
+NSC contacts start at the collision envelope of the two bodies, 0.03 m
+for each body by default. Call `set_collision_envelope(body, envelope)` or
+`SetCollisionEnvelope(id, envelope)` to change it. A zero gives contacts
+at overlap only.
+
 ```sh
 python3 -B rust/bindings/test_mesh.py "$PWD/target/debug/libchrono_rs.so" rust/tests
 mcs rust/bindings/ChronoWorld.cs rust/bindings/TestMesh.cs -out:target/TestMesh.exe

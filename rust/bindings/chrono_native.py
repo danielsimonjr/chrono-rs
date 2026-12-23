@@ -148,6 +148,9 @@ class World:
         if hasattr(lib, "chrono_rs_contact_resistance"):
             lib.chrono_rs_contact_resistance.restype = i
             lib.chrono_rs_contact_resistance.argtypes = [u, u, f, f]
+        if hasattr(lib, "chrono_rs_collision_envelope"):
+            lib.chrono_rs_collision_envelope.restype = i
+            lib.chrono_rs_collision_envelope.argtypes = [u, u, f]
         self._has_checkpoint = hasattr(lib, "chrono_rs_checkpoint_save")
         if self._has_checkpoint:
             for name, result, args in [
@@ -284,6 +287,13 @@ class World:
             raise RuntimeError("Native library lacks contact resistance")
         if not self._lib.chrono_rs_contact_resistance(self._id, _index(body), rolling, spinning):
             raise ValueError("Invalid body or contact resistance")
+
+    def set_collision_envelope(self, body, envelope):
+        """Set the distance in metres at which NSC contacts of a body start. The default is 0.03."""
+        if not hasattr(self._lib, "chrono_rs_collision_envelope"):
+            raise RuntimeError("Native library lacks the collision envelope")
+        if not self._lib.chrono_rs_collision_envelope(self._id, _index(body), envelope):
+            raise ValueError("Invalid body or collision envelope")
 
     def rotation(self, body):
         """Return orientation and world angular velocity at the given timestamp."""
