@@ -321,6 +321,16 @@ pub extern "C" fn peri_compiled_quirks(on: i32) -> i32 {
     })
 }
 
+/// [System::force_to_rest]: stop every node in place. Returns 0, or -1
+/// without a network or on a numerical failure with the state kept.
+#[no_mangle]
+pub extern "C" fn peri_force_to_rest() -> i32 {
+    MODEL.with_borrow_mut(|slot| match slot {
+        Some(model) => model.force_to_rest().map_or(-1, |()| 0),
+        None => -1,
+    })
+}
+
 /// [System::set_solver]: the PSOR tolerance (m/s) and sweep limit of an
 /// implicit system or of a composite with an implicit part. Returns 0, or
 /// -1 for another system or invalid values with the settings kept.

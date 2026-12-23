@@ -676,6 +676,29 @@ impl System {
         }
     }
 
+    /// ChPeridynamics::ForceToRest: stop every node, keeping its position,
+    /// and evaluate the forces anew (damping depends on the velocities).
+    /// Obstacles keep their motion. On a numerical failure the state is
+    /// unchanged.
+    pub fn force_to_rest(&mut self) -> Result<(), Error> {
+        let velocities: Vec<Vec3> = self.nodes.iter().map(|n| n.velocity).collect();
+        for node in &mut self.nodes {
+            node.velocity = Vec3::ZERO;
+        }
+        match forces::evaluate(self) {
+            Ok(response) => {
+                self.response = response;
+                Ok(())
+            }
+            Err(error) => {
+                for (node, v) in self.nodes.iter_mut().zip(velocities) {
+                    node.velocity = v;
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Reference density for the current material in kg/m³; for a
     /// composite system the total node mass over the total node volume.
     pub fn density(&self) -> f64 {

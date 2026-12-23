@@ -7077,10 +7077,12 @@ function periRotation(rotation) {
 }
 
 // Generate a configuration for createPeridynamics. For supplied points,
-// volume is the total volume shared equally among the samples.
+// volume is the total volume shared equally among the samples. An optional
+// total mass in kg gives each node mass / count, as ChPeridynamics::Fill, for
+// createPeridynamicsComposite (for a box, lengths product times density).
 export async function fillPeridynamics(source, { type, lengths, radius, height, points, volume,
     spacing, position = [0, 0, 0], rotation = [1, 0, 0, 0], horizonFactor = 1.6,
-    collisionFactor = 0.3, randomness = 0, seed = 0 } = {}) {
+    collisionFactor = 0.3, randomness = 0, seed = 0, mass } = {}) {
     check([spacing, horizonFactor, collisionFactor].every(x => Number.isFinite(x) && x > 0));
     check(Number.isFinite(randomness) && randomness >= 0 && randomness <= 1);
     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
@@ -7113,20 +7115,32 @@ export async function fillPeridynamics(source, { type, lengths, radius, height, 
     const count = (size - 2) / 5;
     check(Number.isInteger(count) && count > 0 && count <= 100000);
     const data = geometryResult(wasm, size);
+    const each = nodeMass(mass, count);
     const nodes = Array.from({ length: count }, (_, i) => {
         const k = 2 + 5 * i;
-        return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0 };
+        return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0,
+            ...(each === undefined ? {} : { mass: each }) };
     });
     return { nodes, horizon: data[0], contact: { radius: data[1] } };
+}
+
+// Cloud::masses: the node mass of a total mass shared by count nodes, or undefined without a total.
+function nodeMass(total, count) {
+    if (total === undefined) return undefined;
+    const each = total / count;
+    check(Number.isFinite(total) && Number.isFinite(each) && each > 0);
+    return each;
 }
 
 // Layered ChPeridynamics::FillBox: thicknesses (m) of the layers along local
 // x from the negative face. Each node reports its layer and the next layer
 // that shares its cell (null for none). compiledQuirks gives the compiled
-// layer ends and the shared cells that only touch an end.
+// layer ends and the shared cells that only touch an end. An optional
+// density in kg/m³ gives each node the mass of FillBox, the box mass over the
+// node count, which a shared node keeps on half the volume.
 export async function fillPeridynamicsLayers(source, { lengths, thicknesses, spacing, position = [0, 0, 0],
     rotation = [1, 0, 0, 0], horizonFactor = 1.6, collisionFactor = 0.3, randomness = 0, seed = 0,
-    compiledQuirks = false } = {}) {
+    compiledQuirks = false, density } = {}) {
     check([spacing, horizonFactor, collisionFactor].every(x => Number.isFinite(x) && x > 0));
     check(Number.isFinite(randomness) && randomness >= 0 && randomness <= 1);
     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff && typeof compiledQuirks === "boolean");
@@ -7140,10 +7154,12 @@ export async function fillPeridynamicsLayers(source, { lengths, thicknesses, spa
     const count = (size - 2) / 7;
     check(Number.isInteger(count) && count > 0 && count <= 100000);
     const data = geometryResult(wasm, size);
+    check(density === undefined || (Number.isFinite(density) && density > 0));
+    const each = density === undefined ? undefined : nodeMass(shape[0] * shape[1] * shape[2] * density, count);
     const nodes = Array.from({ length: count }, (_, i) => {
         const k = 2 + 7 * i;
         return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0,
-            layer: data[k + 5], shared: data[k + 6] < 0 ? null : data[k + 6] };
+            layer: data[k + 5], shared: data[k + 6] < 0 ? null : data[k + 6], ...(each === undefined ? {} : { mass: each }) };
     });
     return { nodes, horizon: data[0], contact: { radius: data[1] } };
 }
@@ -7393,6 +7409,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             if (broken === -2) throw new RangeError("Peridynamics solver did not converge");
             check(broken >= 0);
             return broken;
+        },
+        // ChPeridynamics::ForceToRest: stop every node in place.
+        forceToRest() {
+            check(wasm.peri_force_to_rest() === 0);
         },
         // Committed damage only. Fractured includes broken bonds.
         damage() {
