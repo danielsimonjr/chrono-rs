@@ -182,7 +182,7 @@ test evidence can still have an implementation.
 | [ChRotUtils.h](ChRotUtils.h.tsv) | 27 | 0 | 0 | 1 |
 | [ChTetrahedronFace.h](ChTetrahedronFace.h.tsv) | 19 | 12 | 15 | 12 |
 | [ChUtilsFEA.h](ChUtilsFEA.h.tsv) | 2 | 0 | 0 | 0 |
-| [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 13 | 13 | 13 |
+| [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 10 | 10 | 10 |
 | [ChFieldElementHexahedron8.h](ChFieldElementHexahedron8.h.tsv) | 22 | 7 | 9 | 7 |
 | [ChFieldElementTetrahedron4.h](ChFieldElementTetrahedron4.h.tsv) | 22 | 4 | 5 | 4 |
 | [ChFieldElementTetrahedron4Face.h](ChFieldElementTetrahedron4Face.h.tsv) | 16 | 5 | 5 | 5 |
@@ -764,7 +764,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 16621 | 5629 | 6670 | 5997 |
+| **All reviewed declarations** | 16621 | 5626 | 6667 | 5994 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

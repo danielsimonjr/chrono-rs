@@ -7,6 +7,7 @@
 //! in parallel.
 use super::geometry::{DATA, INPUT};
 use crate::field::deformation::{internal_loads, krm, FieldElement};
+use crate::field::model::DeformationModel;
 use crate::field::stress::{
     Elastic, Ogden, StressMaterial, Viscous, MAX_OGDEN_TERMS, MAX_PARALLEL_DEPTH,
 };
@@ -214,6 +215,126 @@ pub extern "C" fn field_deformation_element(
         let order = (order != 0).then_some(order);
         let mut out = internal_loads(&element, &material, x, v, order).ok()?;
         out.extend(krm(&element, &material, x, v, k, r, m, order).ok()?);
+        Some(out)
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(out);
+        data.len()
+    })
+}
+
+/// Largest model input, in f64 values (8 MiB).
+pub const MAX_MODEL_VALUES: usize = 1 << 20;
+/// Most nodes and elements of one model through WebAssembly; with the
+/// factor limit of `field::model` one call stays below 96 MiB.
+pub const MAX_MODEL_NODES: usize = 2000;
+/// Largest model output, in f64 values (32 MiB).
+pub const MAX_MODEL_OUTPUT: usize = 1 << 22;
+
+fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
+    let count = |v: f64, limit: usize| {
+        (v >= 0. && v.fract() == 0. && v <= limit as f64).then_some(v as usize)
+    };
+    let (&n, rest) = values.split_first()?;
+    let n = count(n, MAX_MODEL_NODES)?;
+    let (nodes, rest) = rest.split_at_checked(7 * n)?;
+    let (&e, mut rest) = rest.split_first()?;
+    let e = count(e, MAX_MODEL_NODES)?;
+    let mut elements = Vec::with_capacity(e);
+    for _ in 0..e {
+        let (&kind, tail) = rest.split_first()?;
+        let size = match kind {
+            4. => 4,
+            8. => 8,
+            _ => return None,
+        };
+        let (ids, tail) = tail.split_at_checked(size)?;
+        elements.push(
+            ids.iter()
+                .map(|&v| count(v, n.checked_sub(1)?))
+                .collect::<Option<Vec<_>>>()?,
+        );
+        rest = tail;
+    }
+    let (head, mut cursor) = rest.split_at_checked(5)?;
+    let mut material = parse(&mut cursor, 0, compiled_quirks)?;
+    if !cursor.is_empty() {
+        return None;
+    }
+    if head[4] != 0. {
+        material.set_density(head[4]).ok()?;
+    }
+    let mut m = DeformationModel::new(material).ok()?;
+    for c in nodes.as_chunks::<7>().0 {
+        let id = m.add_node(Vec3::new(c[0], c[1], c[2])).ok()?;
+        m.set_fixed(id, c[3] != 0.).ok()?;
+        m.set_load(id, Vec3::new(c[4], c[5], c[6])).ok()?;
+    }
+    for ids in elements {
+        if ids.len() == 4 {
+            m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?;
+        } else {
+            m.add_hexahedron(std::array::from_fn(|i| ids[i])).ok()?;
+        }
+    }
+    let points = count(head[0], usize::MAX)?;
+    if points != 0 {
+        m.set_automatic_gravity(Some((Vec3::new(head[1], head[2], head[3]), points)))
+            .ok()?;
+    }
+    Some(m)
+}
+
+/// ChFEModelDeformation over a mesh, solved as a ChSystem with a sparse
+/// direct solver. Input: the node count n, per node the reference position,
+/// a fixed flag and a nodal load (7 values); the element count, per element
+/// 4 or 8 and its node indices; the gravity points (0 off), the gravity
+/// vector, a density (0 keeps the density of the material) and a material
+/// as above. Then `statics` DoStaticLinear solves and `steps` steps of
+/// `dt` of the linearized implicit Euler method. Output per state (the
+/// initial one, then after each solve): time, positions, velocities and
+/// residual (3n values each). Zero means rejected or failed.
+#[no_mangle]
+pub extern "C" fn field_deformation_model(
+    statics: usize,
+    steps: usize,
+    dt: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(out) = INPUT.with_borrow(|bytes| {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        if !rest.is_empty() || chunks.len() > MAX_MODEL_VALUES {
+            return None;
+        }
+        let values: Vec<f64> = chunks.iter().map(|c| f64::from_le_bytes(*c)).collect();
+        let mut m = model(&values, compiled_quirks)?;
+        let states = statics.checked_add(steps)?.checked_add(1)?;
+        let width = 1 + 9 * m.node_count();
+        if states.checked_mul(width)? > MAX_MODEL_OUTPUT
+            || (steps > 0 && !(dt.is_finite() && dt > 0.))
+        {
+            return None;
+        }
+        let mut out = Vec::with_capacity(states * width);
+        let mut record = |m: &DeformationModel| -> Option<()> {
+            out.push(m.time());
+            for list in [m.positions(), m.velocities(), &m.residual().ok()?] {
+                out.extend(list.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+            Some(())
+        };
+        record(&m)?;
+        for _ in 0..statics {
+            m.solve_static_linear().ok()?;
+            record(&m)?;
+        }
+        for _ in 0..steps {
+            m.step_euler_implicit_linearized(dt).ok()?;
+            record(&m)?;
+        }
         Some(out)
     }) else {
         return 0;

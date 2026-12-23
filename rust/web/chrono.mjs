@@ -12953,6 +12953,30 @@ export async function createFieldStressMaterial(source) {
             return { loads: Array.from(d.slice(0, size)),
                 jacobian: Array.from({ length: size }, (_, i) => Array.from(d.slice(size + size * i, size + size * (i + 1)))) };
         },
+        // ChFEModelDeformation over nodes [[x, y, z], ...] and elements of 4 or 8
+        // node indices: `statics` DoStaticLinear solves, then `steps` linearized
+        // implicit Euler steps of `dt`. Returns every state with time,
+        // positions, velocities and residual per node.
+        model(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
+            statics = 0, steps = 0, dt = 0, compiledQuirks = false } = {}) {
+            check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
+            check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
+            check(Array.isArray(fixed) && Array.isArray(loads) && loads.every(l => l?.length === 2 && l[1]?.length === 3));
+            const flags = new Array(nodes.length).fill(0), force = nodes.map(() => [0, 0, 0]);
+            fixed.forEach(i => { check(Number.isInteger(i) && i >= 0 && i < nodes.length); flags[i] = 1; });
+            loads.forEach(([i, f]) => { check(Number.isInteger(i) && i >= 0 && i < nodes.length); force[i] = Array.from(f); });
+            const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
+            check(g.length === 4 && Number.isInteger(statics) && Number.isInteger(steps) && statics >= 0 && steps >= 0);
+            const values = [nodes.length, ...nodes.flatMap((p, i) => [...p, flags[i], ...force[i]]),
+                elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...encode(material)];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_deformation_model(statics, steps, dt, compiledQuirks));
+            const n = nodes.length, width = 1 + 9 * n;
+            const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
+            return Array.from({ length: d.length / width }, (_, k) => ({ time: d[k * width],
+                positions: points(k * width + 1), velocities: points(k * width + 1 + 3 * n), residual: points(k * width + 1 + 6 * n) }));
+        },
         // SetAsEquivalentNeoHookean: Ogden terms [[mu, alpha], ...] and kappa.
         ogdenEquivalent(young, poisson) {
             const d = geometryResult(wasm, wasm.field_ogden_equivalent(young, poisson));

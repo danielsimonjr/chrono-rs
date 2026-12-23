@@ -13,6 +13,7 @@ pub use crate::diffusion::CapacityMode;
 pub mod deformation;
 mod electrodes;
 pub mod heat;
+pub mod model;
 pub mod stress;
 pub use electrodes::{electrostatics, ElectrostaticSolution};
 

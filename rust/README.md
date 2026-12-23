@@ -6731,8 +6731,30 @@ K holds only the material tangent Bᵀ C B (no geometric stiffness), so it is
 exact at the reference state and approximate under stress. Elements with a
 nonpositive reference Jacobian are rejected. In JavaScript call
 `element(material, reference, positions, velocities, {k, r, m})` on
-`createFieldStressMaterial`. Assembly into a mesh and the time integration
-are not ported yet.
+`createFieldStressMaterial`.
+
+### Deformation models on meshes
+
+`field::model::DeformationModel` assembles ChFEModelDeformation over
+tetrahedra and hexahedra of field nodes with one material, fixed nodes,
+nodal loads and the automatic gravity of the class (ChLoaderGravity with 1
+to 5 points). `residual` gives the system residual per node.
+`solve_static_linear` is DoStaticLinear: one solve K dx = F with the sparse
+LU, so repeated calls converge as a modified Newton method.
+`step_euler_implicit_linearized` is one step of
+ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
+solve leaves the state unchanged. At most 4,000 nodes, 2,000 elements and
+1.5 million stored factor entries keep one solve below 96 MiB. The
+[field-model](PARITY.md) replay compares a static and two 50-step
+transient runs of a compiled ChSystemNSC within 1e-11.
+
+```js
+const { model } = await createFieldStressMaterial(wasmBytes);
+const states = model(material, nodes, elements, { fixed: [0, 1, 2, 3],
+    loads: [[12, [0, -20, 5]]], gravity: { acceleration: [0, -9.81, 0], points: 1 },
+    steps: 50, dt: 5e-3 });
+// states[k].time, .positions, .velocities, .residual
+```
 
 ### Thermal materials and heat loads
 

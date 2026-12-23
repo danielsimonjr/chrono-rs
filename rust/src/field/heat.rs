@@ -268,16 +268,7 @@ impl ThermoelasticMaterial {
     pub fn set_density(&mut self, density: f64) -> Result<(), Error> {
         positive(&[density])?;
         let mut stress = self.stress.clone();
-        match &mut stress {
-            StressMaterial::StVenant(e) | StressMaterial::NeoHookean(e) => {
-                e.set_density(density)?
-            }
-            StressMaterial::Ogden(o) => o.set_density(density)?,
-            StressMaterial::ViscoLinear(v) | StressMaterial::ViscoNewton(v) => {
-                v.set_density(density)?
-            }
-            StressMaterial::Parallel(_, _, d) => *d = density,
-        }
+        stress.set_density(density)?;
         self.stress = stress;
         self.thermal.density = density;
         self.density = density;

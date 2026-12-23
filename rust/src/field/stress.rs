@@ -640,6 +640,23 @@ impl StressMaterial {
         }
     }
 
+    /// ChMaterial3DDensity::SetDensity, in kg/m³ (> 0). A parallel
+    /// material sets only its own density, as in the class.
+    pub fn set_density(&mut self, density: f64) -> Result<(), Error> {
+        match self {
+            Self::StVenant(e) | Self::NeoHookean(e) => e.set_density(density),
+            Self::Ogden(o) => o.set_density(density),
+            Self::ViscoLinear(v) | Self::ViscoNewton(v) => v.set_density(density),
+            Self::Parallel(_, _, d) => {
+                if !(density.is_finite() && density > 0.) {
+                    return Err(Error::InvalidParameter);
+                }
+                *d = density;
+                Ok(())
+            }
+        }
+    }
+
     /// IsSpatialVelocityGradientNeeded.
     pub fn needs_velocity_gradient(&self) -> bool {
         match self {
