@@ -627,3 +627,23 @@ fn a_stale_spinning_layout_reports_within_the_impulses_of_the_step() {
     assert_eq!(report.len(), nc);
     assert!(report.iter().all(|c| c.torque == Vec3::ZERO));
 }
+
+#[test]
+fn a_step_with_contacts_and_no_stage_keeps_the_residual() {
+    // PerformStabilization returns at once without bilateral rows, and no
+    // stage runs with zero iterations each: measures.solver.residual keeps
+    // the value of the last solve, although the step has contacts.
+    let mut sys = scene(0);
+    let mut last = sys.step(STEP).unwrap();
+    for _ in 0..9 {
+        last = sys.step(STEP).unwrap();
+    }
+    assert!(last.contacts > 0 && last.residual > 0., "{last:?}");
+    let mut s = *sys.solver_settings();
+    (s.max_iteration_normal, s.max_iteration_sliding) = (0, 0);
+    (s.max_iteration_spinning, s.max_iteration_bilateral) = (0, 0);
+    sys.set_solver_settings(s);
+    let idle = sys.step(STEP).unwrap();
+    assert!(idle.contacts > 0);
+    assert_eq!((idle.iterations, idle.residual), (0, last.residual));
+}
