@@ -3,6 +3,7 @@ pub mod actuation;
 pub mod copter;
 pub mod curiosity;
 pub mod part;
+pub mod robosimian;
 pub mod rover;
 pub mod turtlebot;
 pub mod viper;

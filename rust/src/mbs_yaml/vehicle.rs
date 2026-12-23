@@ -185,7 +185,7 @@ impl VehicleDescription {
 
     /// `ChParserVehicleYAML::ReadVehicleType`.
     fn vehicle_kind(at: &At, json: &str) -> Res<VehicleKind> {
-        let value = Value::parse(&strip_comments(json))
+        let value = Value::parse_with_comments(json)
             .ok_or_else(|| at.error("the vehicle file is not JSON"))?;
         let text = |key: &str| {
             value
@@ -983,44 +983,4 @@ impl WheelRigDescription {
         }
         out
     }
-}
-
-/// The vehicle JSON files carry comments, which the reference reader accepts
-/// (rapidjson `kParseCommentsFlag`). Blank them out, outside strings, and keep the layout.
-fn strip_comments(text: &str) -> String {
-    let b = text.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let (mut i, mut in_string) = (0, false);
-    while i < b.len() {
-        let c = b[i];
-        if in_string {
-            out.push(c);
-            if c == b'\\' && i + 1 < b.len() {
-                out.push(b[i + 1]);
-                i += 1;
-            } else if c == b'"' {
-                in_string = false;
-            }
-            i += 1;
-        } else if c == b'"' {
-            in_string = true;
-            out.push(c);
-            i += 1;
-        } else if c == b'/' && b.get(i + 1) == Some(&b'/') {
-            while i < b.len() && b[i] != b'\n' {
-                i += 1;
-            }
-        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
-            i += 2;
-            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
-                i += 1;
-            }
-            i += 2;
-            out.push(b' ');
-        } else {
-            out.push(c);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }

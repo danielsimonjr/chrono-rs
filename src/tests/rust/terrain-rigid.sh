@@ -7,6 +7,8 @@
 # patch (halfround_100mm.obj) above a box, scene 3 a height-map patch from bump64.bmp.
 # Scene 4 loads terrain/RigidObstacle2.json (a box and the half-round mesh).
 # Scene 5 is the half-round mesh alone with a 2 cm sweep-sphere radius.
+# Scene 6 is the half-round mesh rolled 5 degrees about X, then pitched -3
+# degrees about Y, so that the ray leaves the vertical in the mesh frame.
 # Scene 3 also writes the 16-bit gray levels that STB returns: a row (3, -1000, range,
 # width, height), then one row (3, -1 - iy, Gray(0, iy) ... Gray(w-1, iy))
 # per image row.
@@ -177,6 +179,21 @@ int main(int, char** argv) {
                 Rigid(5, k, t, pose.TransformPointLocalToParent(ChVector3d(x, y, 1.5)));
         for (double x : {-60.0, 0.0, 49.0})
             Rigid(5, k, t, pose.TransformPointLocalToParent(ChVector3d(x, 0.3, 1.5)));
+    }
+    {
+        ChSystemNSC sys;
+        sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+        RigidTerrain t(&sys);
+        const ChFrame<> pose(ChVector3d(2, -1, 0.3), QuatFromAngleX(5 * CH_DEG_TO_RAD) * QuatFromAngleY(-3 * CH_DEG_TO_RAD));
+        t.AddPatch(Material(0.35f), pose.GetCoordsys(), GetVehicleDataFile("terrain/meshes/halfround_100mm.obj"));
+        t.Initialize();
+        sys.DoStepDynamics(1e-3);
+        int k = 0;
+        for (double x = 24.6; x <= 25.4; x += 0.023)
+            for (double y : {-2.6, 0.3, 1.7})
+                Rigid(6, k, t, pose.TransformPointLocalToParent(ChVector3d(x, y, 1.5)));
+        for (double x : {-40.0, 10.0, 45.0})
+            Rigid(6, k, t, pose.TransformPointLocalToParent(ChVector3d(x, 2.2, 1.5)));
     }
     if (!out)
         throw std::runtime_error("cannot write the table");

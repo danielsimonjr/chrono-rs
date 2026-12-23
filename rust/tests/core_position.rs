@@ -47,12 +47,22 @@ fn sample(id: usize, t: f64) -> PositionSample {
                 end: Vec3::new(-3., 1., 1.),
             };
             let path = LinePath::new(vec![(segment, 1.)], false).unwrap();
-            PositionLine::new(&path, space).evaluate(t)
+            PositionLine::new(&path, space)
+                .with_compiled_quirks(true)
+                .evaluate(t)
         }
-        2 => PositionLine::unit_ramp(&cubic(false)).evaluate(t),
-        3 => PositionLine::new(&cubic(false), space).evaluate(t),
-        4 => PositionLine::new(&cubic(true), |s| ramp(s, 1., -1.)).evaluate(t),
-        5 => PositionLine::new(&circle(), |s| ramp(s, 0.125, 0.75)).evaluate(t),
+        2 => PositionLine::unit_ramp(&cubic(false))
+            .with_compiled_quirks(true)
+            .evaluate(t),
+        3 => PositionLine::new(&cubic(false), space)
+            .with_compiled_quirks(true)
+            .evaluate(t),
+        4 => PositionLine::new(&cubic(true), |s| ramp(s, 1., -1.))
+            .with_compiled_quirks(true)
+            .evaluate(t),
+        5 => PositionLine::new(&circle(), |s| ramp(s, 0.125, 0.75))
+            .with_compiled_quirks(true)
+            .evaluate(t),
         6 => PositionFunction::new(|s| Vec3::new(s * s * s, 0.5 - s * s, s + 0.25)).evaluate(t),
         _ => unreachable!(),
     }
@@ -91,9 +101,10 @@ fn compare_cpp_trajectories() {
 
 #[test]
 fn retiming_does_not_change_chronos_line_acceleration() {
+    // ChFunctionPositionLine.cpp:62-73 differences the line around the time and ignores the space function.
     let line = cubic(false);
-    let unit = PositionLine::unit_ramp(&line);
-    let retimed = PositionLine::new(&line, space);
+    let unit = PositionLine::unit_ramp(&line).with_compiled_quirks(true);
+    let retimed = PositionLine::new(&line, space).with_compiled_quirks(true);
     let t = 0.5;
     let a = unit.evaluate(t).unwrap();
     let b = retimed.evaluate(t).unwrap();
@@ -105,6 +116,68 @@ fn retiming_does_not_change_chronos_line_acceleration() {
     let arc = PositionLine::unit_ramp(&circle);
     assert_eq!(arc.position(0.), Some(Vec3::X));
     assert!(arc.evaluate(0.).is_none());
+}
+
+/// The cubic of `cubic(false)` is the Bezier curve of its four points on [0, 1].
+fn bezier(u: f64) -> [Vec3; 3] {
+    let p = [
+        Vec3::new(1., 0., 0.5),
+        Vec3::new(2., -1., 0.),
+        Vec3::new(-1., 1., 1.),
+        Vec3::new(0., 0.5, -1.),
+    ];
+    let v = 1. - u;
+    let position =
+        p[0] * (v * v * v) + p[1] * (3. * v * v * u) + p[2] * (3. * v * u * u) + p[3] * (u * u * u);
+    let first =
+        (p[1] - p[0]) * (3. * v * v) + (p[2] - p[1]) * (6. * v * u) + (p[3] - p[2]) * (3. * u * u);
+    let second = (p[2] - p[1] * 2. + p[0]) * (6. * v) + (p[3] - p[2] * 2. + p[1]) * (6. * u);
+    [position, first, second]
+}
+
+#[test]
+fn acceleration_is_the_derivative_of_the_motion() {
+    // p''(u) u'^2 + p'(u) u'' against the closed form of the cubic, for a space law with u' != 1 and u'' != 0 and for
+    // the unit ramp. The second difference of a cubic is exact up to the roundoff of the points (1e-16 / 1e-8).
+    const TOLERANCE: f64 = 1e-7;
+    let line = cubic(false);
+    let law = PositionLine::new(&line, space);
+    let unit = PositionLine::unit_ramp(&line);
+    for k in 1..16 {
+        let t = f64::from(k) / 16.;
+        let [u, du, ddu, _] = space(t);
+        let [p, dp, ddp] = bezier(u);
+        let s = law.evaluate(t).unwrap();
+        assert!((s.position - p).norm() < 1e-14 && (s.velocity - dp * du).norm() < 1e-13);
+        let expected = ddp * (du * du) + dp * ddu;
+        assert!(
+            (s.acceleration - expected).norm() < TOLERANCE,
+            "{t}: {:?} {expected:?}",
+            s.acceleration
+        );
+        // The compiled value differs where u is not t.
+        let compiled = law.with_compiled_quirks(true).evaluate(t).unwrap();
+        assert!((compiled.acceleration - bezier(t)[2]).norm() < TOLERANCE);
+        assert!((compiled.acceleration - expected).norm() > 0.1);
+        // With u = t both agree.
+        let a = unit.evaluate(t).unwrap().acceleration;
+        assert!((a - bezier(t)[2]).norm() < TOLERANCE);
+        assert_eq!(
+            a,
+            unit.with_compiled_quirks(true)
+                .evaluate(t)
+                .unwrap()
+                .acceleration
+        );
+    }
+    // A segment has no curvature: the acceleration is the tangent times u''.
+    let segment = Piece::Segment {
+        start: Vec3::new(1., -2., 0.5),
+        end: Vec3::new(-3., 1., 1.),
+    };
+    let path = LinePath::new(vec![(segment, 1.)], false).unwrap();
+    let s = PositionLine::new(&path, space).evaluate(0.5).unwrap();
+    assert!((s.acceleration - Vec3::new(-4., 3., 0.5) * space(0.5)[2]).norm() < TOLERANCE);
 }
 
 #[test]

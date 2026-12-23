@@ -10,6 +10,7 @@
 
 use crate::functions::sine_step;
 use crate::math::Vec3;
+use crate::noise::Minstd0;
 use std::f64::consts::TAU;
 
 /// Road presets of `RandomSurfaceTerrain::SurfaceType`, in its order.
@@ -113,25 +114,11 @@ pub const MAX_LENGTH: f64 = 1000.0;
 
 /// libstdc++ `minstd_rand0` with `uniform_real_distribution<double>(0, 2π)`:
 /// `generate_canonical<double, 53>` draws two words of range `2^31 − 2`.
-struct Phases(u64);
+struct Phases(Minstd0);
 
 impl Phases {
     fn next(&mut self) -> f64 {
-        const RANGE: f64 = 2_147_483_646.0;
-        let mut sum = 0.0;
-        let mut scale = 1.0;
-        for _ in 0..2 {
-            self.0 = self.0 * 16_807 % 2_147_483_647;
-            sum += (self.0 - 1) as f64 * scale;
-            scale *= RANGE;
-        }
-        let u = sum / scale;
-        let u = if u >= 1.0 {
-            1.0 - f64::EPSILON / 2.0
-        } else {
-            u
-        };
-        TAU * u
+        TAU * self.0.canonical()
     }
 }
 
@@ -347,7 +334,7 @@ impl RandomSurface {
             self.ck.push((phi * w.powf(-waviness) * self.f_min).sqrt());
             self.omega.push(w);
         }
-        let mut rng = Phases(1);
+        let mut rng = Phases(Minstd0::new(1));
         self.left = (0..self.ck.len()).map(|_| rng.next()).collect();
         self.right = (0..self.ck.len()).map(|_| rng.next()).collect();
         if let Some([track, omega_p, p, a]) = coherence {
@@ -562,7 +549,7 @@ mod tests {
 
     #[test]
     fn minstd_phases_start_from_the_libstdcpp_sequence() {
-        let mut rng = Phases(1);
+        let mut rng = Phases(Minstd0::new(1));
         // First two words of minstd_rand0 seeded with 1: 16807 and 282475249.
         let sum = (16807.0 - 1.0) + (282_475_249.0 - 1.0) * 2_147_483_646.0;
         let expected = TAU * (sum / (2_147_483_646.0f64 * 2_147_483_646.0));
