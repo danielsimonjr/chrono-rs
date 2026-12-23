@@ -4,8 +4,8 @@
 //!
 //! Both solvers take 30 iterations. At the 150 of ChVehicle the chain, which starts with its last road
 //! wheel 7.8 cm inside a shoe, gives a step that means nothing: one unit in the last place of one
-//! position moves the compiled step 1 by 0.23 m/s. At 30 it moves steps 0 to 2 by 1.5e-13,
-//! 4.3e-12 and 1.8e-10 m/s.
+//! position moves the compiled step 2 by 0.58 m/s. At 30 it moves steps 0 to 2 by 1.5e-13,
+//! 1.4e-13 and 3.8e-11 m/s.
 //!
 //! Tolerances per step (m, m/s, rad/s): 4e-14, 2e-11, 2e-10; 1e-13, 5e-11, 5e-10; 8e-12, 4e-9, 4e-8. They were
 //! set after the first comparison, which measured 7.4e-13, 1.1e-11 and 7.6e-10 m/s.

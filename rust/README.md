@@ -5006,8 +5006,8 @@ step 2). `src/tests/rust/track-rig-marder.sh` steps the Marder assembly (77 shoe
 rollers and a `ChTrackBrakeShafts`) with 30 solver iterations: three steps in a row match to 7.6e-10
 m/s. The rig adds the brake shaft and its open clutch (`RigDynamics::brake`), whose rows carry no torque but
 change the iterates of the truncated solver. The Marder chain starts with the last road wheel 7.8 cm
-inside a shoe; at the 150 iterations of `ChVehicle` one unit in the last place moves its compiled step 1 by
-0.23 m/s and the compiled rig diverges within 30 steps, so that count is no reference.
+inside a shoe; at the 150 iterations of `ChVehicle` one unit in the last place moves its compiled step 2 by
+0.58 m/s and the compiled rig diverges within 30 steps, so that count is no reference.
 A double-pin assembly (`ChTrackShoeDoublePin`) adds after each shoe its one connector body, or its left
 and right connectors. With one connector, shoe 0 has a spherical and a universal joint and the others two
 revolutes; with "Bushing Data" (required for two connectors) every pin is a
