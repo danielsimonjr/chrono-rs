@@ -120,6 +120,7 @@ fn sliding_contact_resolves_the_velocity_after_axial_damping() {
         radius: 0.375,
         material: Nsc {
             friction: 0.25,
+            restitution: 0.,
             ..Nsc::default()
         },
     };

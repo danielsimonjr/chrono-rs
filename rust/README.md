@@ -188,13 +188,14 @@ The default contact model uses springs and dampers (10,000 N/m, 10 N s/m, no fri
 
 ```js
 world.setNsc({
-    friction: 0.5, restitution: 0, bounceThreshold: 0.15,
-    recovery: 0.2, maxRecoverySpeed: 0.6
+    friction: Math.fround(0.6), restitution: Math.fround(0.4), bounceThreshold: 0.15,
+    recovery: 1, maxRecoverySpeed: 0.6
 });
 ```
 
-- `setNsc()` uses the defaults above. They are a choice of this port. Chrono materials start with friction 0.6 and restitution 0.4, Chrono corrects the whole gap in one step (`recovery: 1`), and the minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source. The 0.15 m/s default is the value that `ChSystemNSC::SetMinBounceSpeed` documents. Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
-- These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a contact bounces when the rebound speed, restitution times the closing speed, is above the bounce threshold, as in ChContactNSC; the bounce then replaces the recovery. Otherwise recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance, capped by the maximum recovery speed. All speeds are in m/s.
+- `setNsc()` uses the defaults above. Friction and restitution are those of the composite of two default `ChContactMaterialNSC` surfaces: the single-precision `0.6f` and `0.4f`, which `ChContactNSC` widens to 0.6000000238418579 and 0.4000000059604645 (`Nsc::default()` in Rust). Recovery follows `ChContactNSC::ContIntLoadConstraint_C`: the whole gap in one step (`recovery: 1`), clamped at the 0.6 m/s of `ChSystem::SetMaxPenetrationRecoverySpeed`. The minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source (ChContactContainerNSC.h:149). The 0.15 m/s default is the value that `ChSystemNSC::SetMinBounceSpeed` documents. The compiled library reads the uninitialized member (valgrind reports the read) and finds 0 in every measured run, so a replay of a generator that does not call `SetMinBounceSpeed` passes `bounceThreshold: 0` (as `tire_rigid.rs` does). Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
+- These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a contact bounces when the rebound speed, restitution times the closing speed, is above the bounce threshold, as in ChContactNSC; the bounce then replaces the recovery. Otherwise recovery requests separation over one step by the selected fraction of the penetration, capped by the maximum recovery speed. The default solver leaves the first micrometre of each overlap, which Chrono corrects. This allowance replaces contact persistence, not a solver limit: with the whole gap corrected, a resting face overlaps by about 1e-12 m, and with a zero collision envelope the corners whose depth rounds to zero leave the contact set. A box stack then stands on one edge and the step fails with `StepFailure::ContactNotConverged` (three boxes at step 3). A collision envelope of 1 µm or more keeps all four corners, and three- and five-box stacks settle at exact tangency without the allowance. Bullet keeps such corners in its persistent manifold, and `ChSystemNSC` sets a default envelope of 0.03 m where `Body::collision_envelope` defaults to 0. All speeds are in m/s.
+- `nsc-default` compares these defaults with a compiled ChSystemNSC whose materials are default `ChContactMaterialNSC` surfaces: a stack of three spheres with overlaps above and below the clamp, a sphere sliding into rolling and an oblique drop that bounces with restitution 0.4. The `chrono-psor` solver with its default settings (50 sweeps) and PSOR run to convergence match the C++ stack for 19 steps and the slide for 13 to 15 steps within 1e-11. The C++ Bullet works in single precision (`CH_USE_BULLET_DOUBLE` is off by default): at the impact of the drop it tilts the contact normal by 1.2e-7 rad. The normal impulse of 2.95 N s and the sticking condition in that tilted frame shift the velocity by 2.8e-7 m/s along x and 7.0e-8 m/s along z and the spin by 3.65e-7 rad/s, until the second landing (step 27). At step 19 of the stack the single-precision depth is 9.6e-9 m from the exact depth (1.2e-6 m/s at this step). The slide (steps 13 and 15) and the drop (step 27) part where Bullet with zero margin and zero envelope reports no contact for a sphere that overlaps the floor by 1.1 to 3.3 mm, after which the C++ sphere sinks into the floor; a new query at the same pose with a margin of 0.01 m finds the contact. A change of one unit in the last place of an initial position leaves the C++ table unchanged, so the windows do not end at a sensitivity of the C++ itself. The default solver projects friction on a disk at a fixed normal impulse instead of the cone of ChSolverPSOR, and its resting micrometre slows each recovery by up to 1.28e-4 m/s at this step: it matches the converged stack within 2.6e-4.
 - Each active contact adds a normal impulse and two tangential components. Without cohesion the solver limits their combined tangential magnitude to the friction coefficient times the normal impulse. The default `"psor"` and `"bb"` modes both use projected Gauss–Seidel for steps with active NSC contacts. They use their respective joint solvers on other steps. The projected Gauss–Seidel solver targets a maximum projected velocity residual of 1e-9 and accepts up to 1e-7 after 4,096 sweeps. Larger residuals fail the step without committing changes.
 - Collision detection checks overlap at the beginning of a step. With zero envelopes the default solver requires overlap. Coupled NSC (`bb-contact`, `pjacobi`, `chrono-psor` and `apgd`) accepts exact sphere tangency against spheres, boxes and triangle meshes. Choose small steps to avoid missing fast impacts. Deep stacks and redundant constraints can converge slowly.
 - Set rolling and spinning resistance on **both** bodies with `world.setContactResistance(id, { rolling: 0.01, spinning: 0.002 })` or Rust's `body.resistance = ContactResistance { rolling: 0.01, spinning: 0.002 };`. Read back the values with `world.contactResistance(id)`. Each setting is a length in metres. An omitted field resets to zero, and the smaller value on the two bodies applies independently to each mode. Checkpoints store nonzero settings even while NSC is disabled.
@@ -873,7 +874,8 @@ const meshReaction = shellWorld.contactLoad(testBall).force[2];
 - With smooth contact (SMC), `world.setMeshContactMode("scalar")` also tracks contact points between rigid primitives across steps. Both primitives need positive margins for scalar contact. Spheres and capsules use their radii. Boxes and cylinders use their configured rounding margins. A sharp box or cylinder keeps the analytical contact calculation. SMC ignores NSC envelopes and reports only penetrating points, including points that carry zero load during separation.
 - For coupled NSC, use `world.setMeshContactMode("scalar")` with `world.setJointSolver("bb-contact")` to track contact order across mesh bodies. The global tree requires at least two colliders drawn from nonempty meshes, spheres, capsules, boxes and cylinders. Bodies without collision geometry, such as joint anchors, do not occupy tree leaves. Older readers cannot load the new `MT04` tree records for scenes containing those bodies. A [mesh with one box or cylinder](PARITY.md#a-box-and-cylinder-sharing-one-mesh) keeps its tree when another collider joins. Older readers reject checkpoints with these two-body tree records. Earlier versions also reject primitive-only tree checkpoints. For the [rolling and sliding sphere replay](PARITY.md#sustained-mixed-friction), set `world.setMeshBoxMargin(floor, 0.01)` and keep both envelopes at zero. The tree supports [all pairings of boxes, cylinders, spheres and capsules](PARITY.md#direct-contacts-with-spheres-and-capsules). Collision masks control which pairs can make contact. The [rounded stack tests](PARITY.md#rounded-stacks-on-a-four-face-floor) compare free motion and simultaneous contacts against C++ over 3,584 steps. The tree also supports a single mesh with [one sphere or capsule](PARITY.md#moving-mesh-with-a-sphere-and-a-capsule). Older readers cannot load the mixed tree records. Meshes with a zero collision mask still influence tree order without producing contacts. Older readers reject tree records containing those meshes. A fixed-only scene also preserves the tree for later insertions. Fixed compound meshes retain child manifolds without producing solver hits. Older readers that require a mover cannot load fixed-only tree records or dispatcher entries for two fixed meshes. Meshes can have different face counts. Two faces meeting at a seam may each report the same corner. Combining those contacts or grouping them by body pair changes the solver rows. In eight [four-face floor replays](PARITY.md#stack-impacts-on-a-four-face-floor), native Rust and Wasm match all 15,790 ordered C++ contacts and all 8,192 iteration counts. Other mixed scenes use approximate global order.
 - Use `world.setMeshContactMode("scalar")` or `system.mesh_contact_mode = MeshContactMode::Scalar` to reproduce scalar Bullet contacts between a mesh and spheres, capsules, boxes or cylinders. Each step generates and refreshes at most one candidate per triangle, then passes the reported contacts to the active solver. For a new contact on a multi-face mesh, the primitive and triangle bounds must overlap in both mesh and world coordinates. The two faces of a two-triangle mesh are visited in reverse insertion order. For larger meshes, the local bounding-volume tree determines the initial order. Single precision can change whether a near-tangent contact survives. Single triangles follow body order and compound triangles dispatch mesh first. For spheres and capsules, scalar mode includes the collision envelope in the radius and uses Bullet’s single-precision contact refresh. The default `auto` mode retains the analytical distance tests. Each visited triangle replaces its previous contact. A triangle skipped by the local tree can keep a contact while its world bounds still overlap the primitive. Steps and checkpoints preserve [the order of overlapping triangles](PARITY.md#scalar-boxes-and-cylinders-on-a-four-face-fan), including empty slots. Older readers cannot load checkpoints with the new `PC01` section.
-- To reproduce the motion of a Chrono NSC scene with the Bullet collision system, set the scalar mode, a coupled solver (`chrono-psor`, `apgd`, `pjacobi` or `bb-contact`), the collision envelope `0.03` and the rounding margin `0.01` on every box and cylinder (`setCollisionEnvelope`, `setMeshBoxMargin`, `setMeshCylinderMargin`). Bullet reports one witness per pair and keeps up to four in a persistent manifold. On a tire-sized cylinder on a box floor this setting equals the compiled C++ contacts to 2e-16 on 30 static poses ([cylinder-floor](PARITY.md#reference-replays)) and follows the C++ drop of a tilted cylinder, including its topple, to 6e-3 until step 1000 ([cylinder-drop](PARITY.md#reference-replays)). The default `auto` mode with the default solver reports one witness per corner of the contact patch (two at the rim of a cylinder on its side, up to four on a flat face). Its rest heights equal the C++ values (0.467009 against 0.467000 m for the cylinder, 0.474899 against 0.474900 m for a 12-sided prism wheel), and a cylinder dropped with its axis tilted by 0.3 rad topples as in C++, with or without an envelope. Its position differs from the C++ position by up to 1.8e-2 m until step 500. Unlike Bullet, this mode has no rounded rim and keeps no older witnesses.
+- To reproduce the motion of a Chrono NSC scene with the Bullet collision system, set the scalar mode, a coupled solver (`chrono-psor`, `apgd`, `pjacobi` or `bb-contact`), the collision envelope `0.03` and the rounding margin `0.01` on every box and cylinder (`setCollisionEnvelope`, `setMeshBoxMargin`, `setMeshCylinderMargin`). Bullet reports one witness per pair and keeps up to four in a persistent manifold. On a tire-sized cylinder on a box floor this setting equals the compiled C++ contacts to 2e-16 on 30 static poses and on every step of two rolling sequences of 120 steps ([cylinder-floor](PARITY.md#reference-replays)); like ChCollisionModelBullet, the collision uses the quaternion of a body as set, not a normalized copy and, with the compiled NSC material described below, follows the C++ drop of a tilted cylinder, including its topple, to 3.7e-15 until step 1000 ([cylinder-drop](PARITY.md#reference-replays)). The default `auto` mode with the default solver reports one witness per corner of the contact patch (two at the rim of a cylinder on its side, up to four on a flat face). Its rest heights equal the C++ values (0.467009 against 0.467000 m for the cylinder, 0.474899 against 0.474900 m for a 12-sided prism wheel), and a cylinder dropped with its axis tilted by 0.3 rad topples as in C++, with or without an envelope. Its position differs from the C++ position by up to 1.8e-2 m until step 500. Unlike Bullet, this mode has no rounded rim and keeps no older witnesses.
+- With these settings and the material that ChSystemNSC really uses (friction 0.6f and restitution 0.4f, which ChContactMaterialNSC inherits from ChContactMaterial, full recovery, and a rebound threshold of zero), the rigid HMMWV tire that falls 0.01 m onto a box patch ([wheel-patch](PARITY.md#reference-replays), 100 steps of 1 ms) follows the compiled run. ChSystemNSC.h:51 documents a default threshold of 0.15 m/s, but no constructor of ChContactContainerNSC sets `min_bounce_speed` (ChContactContainerNSC.h:149): the compiled threshold is whatever the memory held, and the generator reads zero in each case, which the tilted drop confirms with a bounce at 0.065 m/s. `Nsc::default()` keeps the documented 0.15 m/s; the replays set `bounceThreshold: 0`. The collision uses each quaternion as ChBody stores it: as set, and after a step the product q_old * rel_q of ChBody::IntStateIncrement without a normalization. Tilted, with one contact in each step, the tire matches all 100 steps through the bounce and the second landing: state 4.4e-16, contact point, normal and distance 2.2e-16, force 2.8e-15 relative. Flat, with a persistent manifold of three witnesses, it matches all 100 steps: points 2.2e-16, force 9.8e-14 relative. Tilted with a spin of 50 rad/s about Z it matches all 100 steps (state 4.3e-13), which fixes the instant of the collision. Rolling, it matches until step 89; at step 90 the single witness on the flat side moves 1.3e-5 m along the contact line, less than the C++ moves it itself when the spin of step 46 changes by one unit in the last place. The contact count equals the C++ count on all 400 steps.
 - For smooth contact with Chrono’s independent triangle children, use `world.setMeshContactMode("per-triangle")`. Each penetrating triangle contributes a force with a reported effective radius of 0.1 m. The SMC radius override still takes precedence for forces. A sphere centered over a shared edge can receive two forces. Use `patch` to merge shared supports. Only NSC admits contacts at zero or positive gaps.
 - Against a primitive, both faces of the surface can collide. A body entirely inside a closed shell can move freely until it touches the surface. Choose a short enough step to avoid crossing a thin surface between samples. The mesh is body A, and penetration gives a negative `depth`. By default a box or cylinder can receive up to four contacts per connected coplanar patch. On concave patches the shared normal is approximate. The mesh witness is offset from the triangle by any applicable physical sweep.
 - For spheres, `sweepRadius` offsets both sides of the mesh and rounds the perimeter. Patch mode merges shared witnesses and uses the sphere radius as the effective radius. Per-triangle mode tests each triangle independently, includes exact tangency under NSC, and uses Chrono’s default effective radius of 0.1 m. A square split into two triangles can give two contacts on the diagonal in that mode. With overlapping triangle and sphere bounds, per-triangle NSC can also admit oblique contacts beyond the nominal detection range. Bullet’s extra distance is 30% of the smaller of the mesh sweep plus its envelope and the sphere radius plus its envelope.
@@ -2502,6 +2504,53 @@ friction at zero slip speed with a zero slip threshold gives the limit, no
 tangential force, where Chrono divides 0 by 0. The full SMC
 time step and its stack remain.
 
+### Multicore iterative solvers
+
+`multicore_contact::solver` ports the iterations of Chrono::Multicore on one
+rigid contact Schur problem N = D^T M^-1 D + E: ChSolverMulticoreAPGD,
+APGDREF, BB, SPGQP, Jacobi, GS (Gauss-Seidel), CG and MinRes, with the
+product of ChSchurProduct (including the sub-block products of a stage below
+the layout) and the projection of ChConstraintRigidRigid. `SchurProblem`
+takes D^T and M^-1 D as entries in Eigen storage order; `solveMulticoreContacts`
+is the Wasm entry point. The dense sums follow Eigen's two-lane packet order
+and the sparse sums the storage order, so every branch on a scalar goes the
+compiled way: the [C++ comparison](tests/multicore_solvers.rs) runs each
+solver for 1, 10 and 100 iterations on the problem of one compiled
+ChSystemMulticoreNSC step in the NORMAL, SLIDING and SPINNING layouts (72
+solves, with the residual histories and the early exits at step × tolerance)
+and at the stages below the layout from a nonzero start (24 solves),
+and native and Wasm results match bit for bit under a declared bound of 1e-12.
+The sliding APGD scenes call the same APGD, and the sphere step the same Jacobi. The compiled quirks are kept and
+documented: the APGD and APGDREF step estimates read a product that cleared
+its own input (L = 1), the Armijo test of BB never backtracks below 10e29,
+and CG returns its unset iteration member (0); its convergence norm reads a
+partial last triple past the end of the vector, which the port pads with
+zeros. APGDREF without iterations returns ones (its gamma_hat), as compiled. A problem takes at most
+65536 contacts (2048 through Wasm), 24576 velocities, 2^20 entries per matrix
+(2^18 through Wasm), 2^21 entries of N and 10000 iterations; invalid input
+leaves the impulses unchanged.
+`multicore_contact::settings` holds the defaults of `solver_settings` and
+`solver_measures`, one test each.
+
+`multicore_contact::constraints::RigidRigid` builds the rows of
+ChConstraintRigidRigid from the contacts of the multicore collision system
+(`RigidContact`) and the body states: `Build_D` with `Orthogonalize`, b and E
+of `Build_b` and `Build_E`, the inverse mass matrix with the full or the
+diagonal inertia tensor, M^-1 D, `M_invk = v + M^-1 hf`, `R_full` and the
+velocity of `ComputeImpulses`. On the same three compiled steps every entry of
+D^T and M^-1 D, b, E, `M_invk` and `R_full` matches bit for bit, and the
+built problem gives the same APGD result as the compiled one;
+`buildMulticoreContacts` returns them in Wasm and feeds
+`solveMulticoreContacts`; given the impulses it adds the contact forces of
+`ChSystemMulticoreNSC::CalculateContactForces` (Fc = D γ / h, the values of
+`GetBodyContactForce` and `GetBodyContactTorque`), bit for bit on the same
+steps. A build takes at most 65536 contacts (2048 through Wasm) and 4096
+bodies. Of 44 one-line mutations of the solvers, the sum order, the Jacobian
+and the mass terms, 42 fail a test. The two that pass cannot change a result
+of the tables: the restart of CG every 100 iterations lies beyond the longest
+run, and the product has no sub-block of a SPINNING stage below its layout.
+`ComputeImpulses` has no Wasm export.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.
@@ -3539,6 +3588,12 @@ const hitch = world.pointToWorld(rear.body, rear.front);
 Rust callers use `chassis::ChassisSpec::from_json_with_parts(text, &parts)` with a `BTreeMap<&str, &str>` to resolve collision geometry. The original `from_json` reads the inertial description only. Existing literals need `contact: None` and callers that copied specs by value must now clone them. Use `spec.install(&mut world, frame, speed, fixed)`. Use `install_without_contact` to explicitly omit shapes. Query the vehicle pose with `chassis.reference_frame(&world)`. Pass a parsed `chassis::ConnectorSpec` to `rear_spec.attach(&mut world, &front, connector)` for a rear section.
 
 Run `node articulated.mjs chrono_rs.wasm articulated.bin > articulated.csv` with a new checkpoint filename. The sweep checks hitch alignment and conservation of the overall center of mass. From the repository root run `cargo run --locked --example articulated -- path/to/articulated.bin path/to/articulated.csv` to replay the last 61 samples.
+
+`ChassisSpec::from_json` reads every RigidChassis and RigidChassisRear file of
+`data/vehicle`; `src/tests/rust/rigid-chassis.sh` prints the body mass, COM,
+inertia, driver frame and connectors that the real classes keep, and the replay
+matches them to 1.4e-13. In JavaScript `world.chassisSpec(json)` reads a file
+without installing it.
 
 ### Vehicle base classes
 
@@ -4687,6 +4742,80 @@ message names the active post; the C++ message always names post 0, which
 `world.trackRigInteractive(posts, delay, script, options)` with a list of
 `{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
 real class through the same script.
+
+### Interactive driver
+
+`driver::InteractiveDriver` is `ChInteractiveDriver`: key presses move a target for
+each input (steering in [-1, 1], throttle, braking and clutch in [0, 1]) and
+`advance` moves the inputs toward their targets with `input' = gain (target -
+input)`, integrated by explicit Euler sub-steps of at most the internal step and
+clamped as the setters of `ChDriver` clamp them. In the cumulative keyboard mode a
+press nudges a target by its increment (a throttle press also lowers the braking
+target by three braking increments; at zero throttle a release press raises it); in
+the held mode the targets follow `set_key_state`. The lock mode freezes the inputs
+and the joystick mode is refused, as Chrono refuses it without a joystick. An
+internal step that is not positive is rejected; Chrono's `Advance` loops forever
+with it. In JavaScript `runInteractiveDriver(source, script)` runs a script of key
+actions. `src/tests/rust/interactive-driver.sh` runs the real class; the replay
+matches every number exactly.
+
+### Suspension test rig drivers
+
+`wheeled::SuspensionRigDataDriver` is `ChSuspensionTestRigDataDriver`: it reads a
+table of time, steering and the left and right post input of each axle (further
+columns are ignored, a row with too few numbers ends the read), sorts it by time and
+interpolates each column with a cubic spline that starts one second before the
+first row at zero. Before the delay every input is zero; after the last row the
+inputs keep their last values with zero rates and the driver has ended for good.
+The steering is not clamped. `SuspensionRigInteractiveDriver` is
+`ChSuspensionTestRigInteractiveDriver`: key presses step the steering (1/250) and
+the posts of the active axle (1/100), clamped to [-1, 1]. `SuspensionRigInputs`
+holds the inputs of both and the clamped setters of `ChSuspensionTestRigDriver`;
+`log_line` gives the text of `Log`, whose columns (time, steering, then left and
+right per axle) do not follow the header that `LogInit` writes. An empty table, equal
+times, a time before the first knot and a clamp range whose minimum is above its
+maximum are rejected with the state unchanged.
+
+In JavaScript call `world.suspensionRigData(text, axles, delay, times)` and
+`world.suspensionRigInteractive(axles, delay, script)`. The generator
+`src/tests/rust/suspension-rig-drivers.sh` runs the real classes; the replay matches
+every number exactly.
+
+`wheeled::SuspensionTestRig` is the layout and input stage of
+`ChSuspensionTestRigPlatform` and `ChSuspensionTestRigPushrod` (`SuspensionRigKind`).
+`new` takes the tested axles at the design configuration (spindle positions and tire
+radius), the displacement limit and the ride height; with a ride height above zero the
+delay is 0.5 s and each actuator offset brings the left post (platform: the spindle
+less the tire radius) to minus the ride height, or the spindle to the tire radius
+less the ride height (pushrod). A setpoint is the documented upward displacement;
+`actuator_motion` gives the motion of the post or spindle. `advance` turns the driver inputs read before the
+driver's synchronization into the steering passed to the vehicle and the actuator
+setpoints and rates, ramped to the offsets during the delay. `wheel_travel`,
+`ride_height` and `terrain_height` follow `GetWheelTravel`, `GetRideHeight` and the
+terrain under the tires. Chrono's `Advance` appends the spindle heights of the delay
+phase behind the design heights, so `GetWheelTravel` measures from the design
+configuration and the list grows by one entry per axle and step of the delay; the rig here measures from the heights
+at the end of the delay, and `compiled_quirks` keeps the C++ reference. The compiled
+motors also move the post or spindle down for a positive setpoint, against the comment
+of `UpdateActuators` (the HMMWV platform rig settles at 0.4918 m for a ride height of
+0.5 m), and the C++ pushrod offset is the tire radius less the ride height, a height
+and not a displacement; `compiled_quirks` keeps both.
+`SuspensionRigSpec::from_json` reads a `SuspensionTestRig` file. The vehicle on the
+rig, its dynamics and the actuator forces are not part of it (see below). In JavaScript call
+`world.suspensionTestRig(kind, axles, steps, options)`, `world.suspensionRigSpec(json)` for a rig
+file and `world.suspensionRigLog(time, steering, left, right)` for the line of
+`ChSuspensionTestRigDriver::Log`, which matches the text of the compiled class;
+`src/tests/rust/suspension-test-rig.sh` advances the real rigs with their dynamics,
+and the input stage matches every number exactly. `tests/suspension_rig_dynamics.rs`
+builds the pushrod rig in `physics::System` (the HMMWV front double wishbone and Pitman
+arm on a fixed chassis, a `Drive::linear_position` from the chassis to each spindle,
+the data driver and this input stage) and compares 200 steps with the compiled rig of
+`src/tests/rust/suspension-rig-dynamics.sh`. Chrono's linearized implicit Euler stepper
+corrects each motor toward the setpoint of the previous step (the residual of the last
+update), so the test gives the drive the last setpoint with the new rate. Without
+steering the spindle motion, camber and spring and shock forces match; the wheel spin,
+the reported actuator force and the Pitman motor with steering do not (numbers in
+`PARITY.md`). The platform rig with tire contact is not built.
 
 ### Tracked vehicle files
 
@@ -6712,10 +6841,55 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 - Like Chrono, the matrices use the orientations that the last force evaluation left. Call `state` first.
   The geometric stiffness has blocks that Chrono never fills, so `K` is not symmetric once the element is stressed.
 - `Mesh::solve_static_linear` is one step `K dx = F`, and `Mesh::step_chrono_implicit` is linearized implicit
-  Euler, as the hexahedra. Both solve dense systems with partial pivoting. Rotations advance by right multiplication
-  with the node-frame rotation vector.
+  Euler: the Reissner mesh is a view of the mixed mesh of `fea::step` (below), which solves a dense system with
+  partial pivoting. Rotations advance by right multiplication with the node-frame rotation vector.
 - The enhanced assumed strain of the C++ class is compiled out there and not ported. The shell has no rigid-motion
   invariance on a warped element: the average rotation comes from the mean of the nodal rotation matrices.
+
+### One mesh for every FEA node type
+
+`fea::step::Mesh` (`ancf_core::Mesh` with the elements of `fea::step::Element`) is one `ChMesh` in a `ChSystemSMC`
+with rigid bodies, advanced like `ChTimestepperEulerImplicitLinearized` with a direct solver (`ChSolverSparseLU`) or
+`DoStaticLinear`. It holds xyz nodes (`ChElementTetraCorot_4`), xyzD nodes (`ChElementShellANCF_3423`), xyzDD nodes
+(`ChElementShellANCF_3833` and the other ANCF elements of the solid kit), xyzrot nodes (`ChElementShellReissner4`)
+and bodies (rotation nodes with a mass and an inertia tensor, with the gyroscopic torque of `ChBody`), and the links
+`ChLinkNodeFrame`, `ChLinkNodeSlopeFrame` and `ChLinkMateFix` (an xyzrot node on a body) as rows of the same linear system, with the position recovery
+`C / dt` clamped at 0.6 m/s. The ANCF meshes and the Reissner mesh are views of it.
+
+```js
+const mesh = await createMixedMesh(source, { gravity: [0, 0, -9.81] });
+const body = mesh.addNode("xyzrot", { x: [0, 0, 1, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] });
+mesh.setMass(body, 1, [[0.02, 0, 0], [0, 0.03, 0], [0, 0, 0.04]]);
+// addNode("xyz" | "xyzD" | "xyzDD", { x, v }, fixed), addTetra, addShellAncf, addShell3833, addReissner
+const link = mesh.addFrameLink(node, body);  // addSlopeLink (xyzD slope), addMateLink (xyzrot node)
+mesh.addPressure(shell, 1500, 2);            // ChLoaderPressure, 2 Gauss points per direction
+mesh.step(1e-3);
+const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
+```
+
+- The fixture `fea-mixed-step` steps a body on a tetrahedron and an ANCF 3833 shell, carrying an ANCF 3423 shell by
+  two frame and two slope links, beside a loaded Reissner shell, for 40 steps: positions and velocities agree with
+  the compiled library to 1e-10 and the reactions to 4e-10, natively and in WebAssembly.
+  `fea-mixed-mate` holds the Reissner edge to the body by two `ChLinkMateFix` instead: 1.7e-10 on the states and
+  3.6e-10 on the reactions. A finite-difference
+  test checks every link row with offset frames, which `Initialize(node, body)` never builds.
+- `addPressure(element, pressure, points)` (`Mesh::add_pressure`) adds a `ChLoaderPressure` on an ANCF 3423, ANCF
+  3833 or Reissner shell, evaluated at the state of the step without a Jacobian. `fea-mixed-pressure` loads all three:
+  1e-10 on the states and 3e-10 on the reactions; `fea-mixed-rows` checks the rows of one shell with one fixed node
+  against the compiled `ChLoad`. `ChLoad::LoadIntLoadResidual_F` (`ChLoad.cpp:144-151`) advances its
+  row counter only over active sub-blocks, so a free node receives the rows of an earlier node, shifted by the number
+  of fixed nodes ahead of it (on the 3833 shell with fixed nodes 0, 3 and 7, a midside node receives a corner share);
+  each node receiving its own rows is the default, `compiledQuirks` gives the compiled shift.
+- `ChElementShellReissner4` takes `detJ = lx ly / 4 * thickness` over the volume coordinates in [-1, 1]
+  (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
+  weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.
+- A mesh holds at most 4096 unknowns (velocity coordinates plus the rows of the links: three for a frame link, two
+  for a slope link, six for a mate) and 65536 elements natively, 1536 and 1024 in WebAssembly, where the shells of
+  one mesh hold at most 1024 layers together and one step keeps the memory below 96 MiB (64 MiB with 1024 Reissner
+  shells). The system is dense: a step takes 0.06 s at 200 xyzD
+  nodes and 0.9 s at 680 natively. The sparse LU of `linear` (natural order, no fill-reducing ordering) is slower at
+  these sizes (0.76 s and 10.8 s) and takes 28 s for 2000 nodes, so the dense solve stays. A link whose node and body
+  are both fixed, or a second link of the same kind between the same node and body, is refused.
 
 ### ANCF shell
 

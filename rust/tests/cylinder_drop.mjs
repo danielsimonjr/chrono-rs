@@ -16,21 +16,24 @@ const times = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
     a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
 const aboutX = angle => [Math.cos(angle / 2), Math.sin(angle / 2), 0, 0];
 
-// The scalar mode follows the C++ drop to 1e-2 until step 1000. The analytic contacts of the default mode follow the
+// The scalar mode follows the C++ drop to 3.7e-14 until step 1000. The analytic contacts of the default mode follow the
 // position to 2.5e-2 m until step 500. Both modes give the C++ outcome at step 1500.
 const drops = ["scalar", "auto"].flatMap(mode => TILTS.map((tilt, kase) => [mode, kase, tilt]));
 for (const [mode, kase, tilt] of drops) {
-    const [until, tolerance] = mode === "scalar" ? [1000, 1e-2] : [500, 2.5e-2];
+    const [until, tolerance] = mode === "scalar" ? [1000, 3.7e-14] : [500, 2.5e-2];
     const world = await createSystem(module, [0, 0, -9.81]);
     world.setMeshContactMode(mode);
     world.setJointSolver("chrono-psor");
-    world.setNsc({ friction: 0.6, restitution: 0, bounceThreshold: 0.15 });
+    // The scalar (Bullet) drops take the compiled material and the rotation of step 0 of the table, as cylinder_drop.rs.
+    world.setNsc(mode === "scalar"
+        ? { friction: Math.fround(0.6), restitution: Math.fround(0.4), bounceThreshold: 0, recovery: 1 }
+        : { friction: 0.6, restitution: 0, bounceThreshold: 0.15 });
     world.addBody({ fixed: true, mass: 1, position: [0, 0, -0.5], box: [20, 20, 1] });
     const transverse = MASS * (3 * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12;
     world.addBody({ mass: MASS, cylinder: [RADIUS, HEIGHT], inertia: [transverse, MASS * RADIUS * RADIUS / 2, transverse],
         position: [0, 0, RADIUS + 0.5 * HEIGHT * Math.sin(tilt) + 0.01] });
-    world.setReferenceToWorld(1, { position: [0, 0, RADIUS + 0.5 * HEIGHT * Math.sin(tilt) + 0.01],
-        rotation: times(aboutX(tilt), aboutX(Math.PI / 2)) });
+    world.setReferenceToWorld(1, { position: mode === "scalar" ? rows.find(r => r[0] === kase).slice(2, 5) : [0, 0, RADIUS + 0.5 * HEIGHT * Math.sin(tilt) + 0.01],
+        rotation: mode === "scalar" ? rows.find(r => r[0] === kase).slice(5, 9) : times(aboutX(tilt), aboutX(Math.PI / 2)) });
     world.setCollisionEnvelope(0, 0.03);
     world.setCollisionEnvelope(1, 0.03);
     world.setMeshBoxMargin(0, 0.01);

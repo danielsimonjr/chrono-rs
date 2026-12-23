@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+SetRow3	27	rust/src/multicore_contact/constraints.rs RigidRigid::new (set)	buildMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — the torque rows of the SPINNING layout.
+SetRow6	33	rust/src/multicore_contact/constraints.rs RigidRigid::new (set)	buildMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — normal and tangent rows.
+AppendRow3	43	missing: the 3-DOF rows are not ported	missing	missing: rigid-particle and fluid rows.
+AppendRow6	56	missing: the 3-DOF rows are not ported	missing	missing: rigid-particle and fluid rows.
+AppendRow3Weak	68	missing	missing	missing: rigid-particle rows.
+AppendRow6Weak	74	missing	missing	missing: rigid-particle rows.
+SetRow3Weak	85	missing	missing	missing: rigid-particle rows.
+SetCol3	95	missing	missing	missing: not used by the rigid rows.
+SetCol6	101	missing	missing	missing: not used by the rigid rows.
+Orthogonalize(const real3& Vx, real3& Vy, real3& Vz)	112	rust/src/multicore_contact/constraints.rs orthogonalize	buildMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — tangent rows of every contact; the fallback near the Y axis has an analytic test.
+Compute_Jacobian(const quaternion& quat, const real3& U, const real3& V, const real3& W, const real3& point, real3& T1, real3& T2, real3& T3)	115	missing: Build_D computes the same terms inline, as RigidRigid::new does	missing	missing: used by the rigid-particle rows.
+Compute_Jacobian_Rolling(const quaternion& quat, const real3& U, const real3& V, const real3& W, real3& T1, real3& T2, real3& T3)	118	missing	missing	missing: used by the rigid-particle rows.
+Cone_generalized_rigid(real& gamma_n, real& gamma_u, real& gamma_v, real mu)	148	rust/src/multicore_contact.rs cone	solveMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — every SLIDING and SPINNING projection.
+Cone_single_rigid(real& gamma_n, real& gamma_s, real mu)	151	rust/src/multicore_contact.rs cone (one tangent)	solveMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — spinning projections.
+AppendRigidParticleBoundary	154	missing: the 3-DOF containers are not ported	missing	missing: no fixture.
+ProjectRigidParticleBoundary	157	missing	missing	missing: no fixture.
+ComplianceRigidParticleBoundary	165	missing	missing	missing: no fixture.
+CorrectionRigidParticleBoundary	168	missing	missing	missing: no fixture.
+BuildRigidParticleBoundary	177	missing	missing	missing: no fixture.

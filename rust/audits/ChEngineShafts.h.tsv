@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+~ChEngineShafts(	41	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetTemplateName(	44	missing (a name)	missing	missing — Changes no number.
+GetMotorSpeed(	47	rust/src/shaft/engine.rs	missing	missing — not compared with the compiled class.
+GetOutputMotorshaftTorque(	51	rust/src/shaft/engine.rs	missing	missing — not compared with the compiled class.
+GetChassisReactionTorque(	54	rust/src/powertrain/shafts.rs ShaftPowertrain::coupling	missing	missing — not compared with the compiled class.

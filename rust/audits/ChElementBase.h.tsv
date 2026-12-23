@@ -1,5 +1,7 @@
 name	line	rust	js	evidence
-ChStrainStress3D	34	rust/src/tetra.rs strain and rust/src/hexa.rs strain return the six strains of an element; the stresses follow from each material	missing — per element family	rust/tests/fea_hexa.rs replays strains and stresses of ChElementHexaCorot_8
+ChStrainStress3D	34	rust/src/tetra.rs strain and rust/src/hexa.rs strain return the six strains of an element; the stresses follow from each material	createHexahedra().element().strain returns {strain, stress}	rust/tests/fea_hexa.rs replays strains and stresses of ChElementHexaCorot_8
+strain	35	rust/src/tetra.rs Corotated::strain (engineering strains xx, yy, zz, xy, yz, xz)	createMesh().tetraCorotated().strain	rust/tests/fea_tetra_relax.rs and rust/tests/fea_relax.mjs
+stress	36	rust/src/tetra.rs Corotated::stress (Pa)	createMesh().tetraCorotated().stress	rust/tests/fea_tetra_relax.rs and rust/tests/fea_relax.mjs
 ChElementBase	40	missing — no shared element interface; the concrete elements are in rust/src/tetra.rs, rust/src/hexa.rs, rust/src/shell_ancf.rs and others	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
 ChElementBase()	42	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
 ~ChElementBase()	43	missing — a destructor	missing — a destructor	missing — a destructor
@@ -12,7 +14,7 @@ GetNode()	67	missing — the elements store node indices into their mesh	missing
 GetStateBlock()	74	missing — an assembly interface of the C++ solver; each Rust mesh assembles its own system	missing — assembly interface	missing — assembly interface
 ComputeMmatrixGlobal()	77	rust/src/shell_ancf.rs mass_matrix and rust/src/beam/ancf.rs mass_matrix, per element family	missing — per element family	rust/tests/fea_ancf_shell.rs and rust/tests/fea_cable_element.rs replay the mass matrices
 ComputeNodalMass()	80	rust/src/hexa.rs lumped_node_mass and rust/src/tetra.rs nodal_mass	missing — per element family	rust/tests/fea_hexa.rs
-ComputeKRMmatricesGlobal()	88	per element family, e.g. rust/src/hexa.rs stiffness and rust/src/tetra10/corot.rs	createHexahedra element stiffness	rust/tests/fea_hexa.rs and rust/tests/fea_tetra10_corot.rs replay the stiffness matrices
+ComputeKRMmatricesGlobal()	88	per element family, e.g. rust/src/hexa.rs stiffness and rust/src/tetra10/corot.rs	createHexahedra().element().krm	rust/tests/fea_hexa.rs and rust/tests/fea_tetra10_corot.rs replay the stiffness matrices
 ComputeInternalForces()	92	per element family, e.g. rust/src/tetra10/corot.rs and rust/src/shell_ancf.rs	missing — per element family	rust/tests/fea_tetra10_corot.rs and rust/tests/fea_ancf_shell.rs replay internal forces
 ComputeGravityForces()	96	rust/src/element_load.rs Gravity and the gravity_forces of rust/src/beam/ancf.rs and rust/src/shell_ancf.rs	createElementLoads().tetraGravity	rust/tests/fea_element_load.rs and rust/tests/fea_gravity.rs
 Update()	101	missing — an assembly interface of the C++ solver; each Rust mesh assembles its own system	missing — assembly interface	missing — assembly interface

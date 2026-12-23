@@ -35,6 +35,7 @@ fn scene(mut support: Body, mut probe: Body, reverse: bool) -> System {
     system.set_nsc(Some(Nsc {
         friction: 0.,
         recovery: 1.,
+        restitution: 0.,
         ..Default::default()
     }));
     support.fixed = true;
@@ -288,6 +289,7 @@ fn parallel_capsule_uses_bullet_support_order_for_the_moment_arm() {
             friction: 0.,
             recovery: 1.,
             max_recovery_speed: 8.,
+            restitution: 0.,
             ..Default::default()
         }));
         system.joint_solver = Solver::BarzilaiBorweinContact;

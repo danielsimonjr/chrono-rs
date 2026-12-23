@@ -325,7 +325,7 @@ fn replay_mesh(csv: &str) -> Report {
             .unwrap();
         }
         for ids in &element_nodes {
-            let reference: [Node; 4] = std::array::from_fn(|i| *m.node(ids[i]).unwrap());
+            let reference: [Node; 4] = std::array::from_fn(|i| m.node(ids[i]).unwrap());
             let element = Element::new(&reference, mesh_layers(), None).unwrap();
             m.add_element(*ids, element).unwrap();
         }

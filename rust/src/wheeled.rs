@@ -26,10 +26,16 @@ mod balancer;
 mod json;
 mod simple;
 mod tandem;
+mod test_rig;
 mod trailer;
 mod walking;
 mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
+pub use test_rig::{
+    SuspensionRigAxle, SuspensionRigDataDriver, SuspensionRigInputs,
+    SuspensionRigInteractiveDriver, SuspensionRigKind, SuspensionRigSpec, SuspensionRigStep,
+    SuspensionTestRig,
+};
 
 /// Composite mass properties of a subsystem's bodies in its own frame, as
 /// the UpdateInertiaProperties of ChBalancer and ChAntirollBarRSD compute

@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+EngineShafts(	35	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class; rust/tests/shaft_powertrain.rs builds it from the data files and checks the clutch, the shifts and the engine without a C++ reference. The Rust powertrain shares one housing shaft for the engine and transmission blocks, which Chrono keeps as two shafts each tied to the chassis.
+EngineShafts(	36	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class; rust/tests/shaft_powertrain.rs builds it from the data files and checks the clutch, the shifts and the engine without a C++ reference. The Rust powertrain shares one housing shaft for the engine and transmission blocks, which Chrono keeps as two shafts each tied to the chassis.
+~EngineShafts(	37	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetMotorBlockInertia(	39	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+GetMotorshaftInertia(	40	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+SetEngineTorqueMap(	42	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+SetEngineLossesMap(	43	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
