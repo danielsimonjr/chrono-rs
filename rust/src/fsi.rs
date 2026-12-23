@@ -78,6 +78,89 @@ impl FluidPhase for run::System {
     }
 }
 
+/// The stub fluid of the coupling reference (`src/tests/rust/fsi-coupling.sh`), a
+/// `ChFsiFluidSystem` whose `OnDoStepDynamics` computes, from the last body states that it
+/// received and with the fluid clock `t` at the end of the step, the force
+/// `-(k r + c v + m_a a)(1 + t)` (N) and the torque `-(k_r w + m_r alpha) + t r x axis` (N m) of
+/// each body, `r = position - anchor`, all in absolute axes. It checks which body state each
+/// fluid step sees and which load each multibody step applies, independently of SPH.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpringFluid {
+    states: Vec<BodyState>,
+    loads: Vec<(Vec3, Vec3)>,
+    anchors: Vec<Vec3>,
+    /// k (N/m), c (N s/m), m_a (kg), k_r (N m s), m_r (N m s^2).
+    gains: [f64; 5],
+    axis: Vec3,
+    time: f64,
+    frames: usize,
+}
+
+impl SpringFluid {
+    /// One body per anchor (m); None for a non-finite anchor, gain or axis.
+    pub fn new(anchors: Vec<Vec3>, gains: [f64; 5], axis: Vec3) -> Option<Self> {
+        if !(anchors.iter().all(|a| a.is_finite())
+            && gains.iter().all(|g| g.is_finite())
+            && axis.is_finite())
+        {
+            return None;
+        }
+        Some(Self {
+            states: vec![BodyState::default(); anchors.len()],
+            loads: vec![(Vec3::ZERO, Vec3::ZERO); anchors.len()],
+            anchors,
+            gains,
+            axis,
+            time: 0.,
+            frames: 0,
+        })
+    }
+
+    /// The fluid clock (s) and the number of fluid steps.
+    pub fn clock(&self) -> (f64, usize) {
+        (self.time, self.frames)
+    }
+}
+
+impl FluidPhase for SpringFluid {
+    fn num_bodies(&self) -> usize {
+        self.states.len()
+    }
+
+    fn load_solid_state(&mut self, i: usize, state: BodyState) -> bool {
+        match self.states.get_mut(i) {
+            Some(s) => {
+                *s = state;
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn do_step(&mut self, h: f64) -> Result<(), Error> {
+        let t = self.time + h;
+        let [k, c, ma, kr, mr] = self.gains;
+        for ((s, load), anchor) in self.states.iter().zip(&mut self.loads).zip(&self.anchors) {
+            // The fluid holds the angular quantities in body axes; the stub reads them in
+            // absolute axes, as FsiBodyState holds them.
+            let w = s.orientation.rotate(s.angular_velocity);
+            let alpha = s.orientation.rotate(s.angular_acceleration);
+            let r = s.position - *anchor;
+            *load = (
+                -(r * k + s.velocity * c + s.acceleration * ma) * (1. + t),
+                -(w * kr + alpha * mr) + r.cross(self.axis) * t,
+            );
+        }
+        self.time += h;
+        self.frames += 1;
+        Ok(())
+    }
+
+    fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)> {
+        self.loads.get(i).copied()
+    }
+}
+
 /// `ChFsiSystemSPH`: a fluid phase, by default the explicit SPH step, and the multibody bodies
 /// that it couples. Body `i` of the fluid (in the order of [run::System::add_body]) is the body
 /// `bodies[i]` of the [physics::System], whose markers sit in its center-of-mass frame. Units

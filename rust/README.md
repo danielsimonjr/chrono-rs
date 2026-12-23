@@ -8257,15 +8257,18 @@ the `ChFsiSystemSPH` that couples the fluid with the multibody system: it remove
 builds the explicit SPH step (`sph::run::System::from_problem`, with the particle shifting, the periodic axes and the
 density re-initialisation of `config`) and adds a fixed ground body to the system. `sph::run::Config::from_description`
 turns a fluid file of `ChParserSphYAML` into that configuration and refuses what the step does not have (the Holmes
-boundary, the Verlet, symplectic and implicit schemes, the variable time step, a proximity search that skips steps, the
-consistent discretizations). `fsi::FsiSystem::step` is `ChFsiSystem::DoStepDynamics`: with the CONCURRENT scheme of
+boundary, the Verlet scheme, the variable time step, the consistent discretizations); an unknown enumeration word, such
+as `shifting_method: DIFUSSION` in data/yaml/fsi/wave_tank, is refused with the word and the valid words. `fsi::FsiSystem::step` is `ChFsiSystem::DoStepDynamics`: with the CONCURRENT scheme of
 `ChFsiSystemSPH` both phases advance from the data of the previous exchange, then the fluid loads go to a force
 accumulator of each body and the body states (angular quantities turned into body axes) to the fluid; with SEQUENTIAL
 the states go first, the fluid advances, its loads go to the bodies and the bodies advance. Each phase advances in steps
-of its own size, cut at the end of the coupling step and stopped once less than 1e-6 of its step remains. `fsi-coupling`
+of its own size (the fluid at least 1e-6 s), cut at the end of the coupling step and stopped once less than 1e-6 of its
+step remains; a coupling step of more than `fsi::MAX_SUBSTEPS` (2^16) steps of either phase is refused, since the C++
+loop never ends once `t + h` rounds to `t`. `fsi-coupling`
 compiles the real ChFsiSystem.cpp, ChFsiInterface.cpp and ChFsiFluidSystem.cpp with two free bodies of a ChSystemNSC and
-a stub fluid whose load depends on the body states it was given; the port follows both schemes, the sub-steps and a
-step that only the fluid takes to 4.7e-12 over 20 steps. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20
+a stub fluid whose load depends on the body states it was given; the port follows both schemes, the sub-steps, a
+fluid step below 1e-6 s and a step that only the fluid takes to 4.7e-12 over 20 steps, natively and in Wasm
+(`createFsiSpringCoupling`, the stub fluid `fsi::SpringFluid`). `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20
 coupled steps with the sphere in the fluid and compares the first body force and its torque about the center of mass
 with the Adami state and CfdCalcRHS_D of `sph::boundary` and `sph::cfd`. Each particle starts with the pressure of
 DepthPressurePropertiesCallback, as AddSPHParticle stores it. The compiled `ForceSPH` passes its evaluation counter to
@@ -8281,7 +8284,9 @@ MidpointStep_D), or the implicit step of SphForceISPH (`integrator: "implicit"`,
 densityProjection }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity correction and
 the shifting; `record("solves")` gives the iterations; at most 2^19 neighbor entries in Wasm; the compiled self term of
 the shifting with `compiledQuirks`; `proximitySearchSteps: n` searches neighbors at every n-th step only, as
-`num_proximity_search_steps`) for a fluid (`problem: "cfd"`) or
+`num_proximity_search_steps`; `domain: { min, max, periodic }` is SetComputationalDomain with periodic axes, which
+wrap the fluid after each Euler stage but, as compiled with `compiledQuirks`, not after the midpoint stage of SYMPLECTIC
+(SphFluidDynamics.cu:164); `densityReinitSteps` is density_reinit_steps) for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
 the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13

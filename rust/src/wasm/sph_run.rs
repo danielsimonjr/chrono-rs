@@ -8,6 +8,7 @@ use super::{
 use crate::geometry::Aabb;
 use crate::mbs_yaml::fsi::{FsiDescription, SphFsi};
 use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
+use crate::physics;
 use crate::sph::relocator::DefaultProperties;
 use crate::terrain::crm::CrmTerrain;
 use crate::{
@@ -444,6 +445,131 @@ pub extern "C" fn sph_fsi_state() -> i32 {
         }
         for i in 0..n {
             state_values(&mut out, a, i);
+        }
+        Some(out)
+    });
+    match out {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
+/// Values before the body rows of [fsi_spring_create], values per body row, most bodies.
+const SPRING_HEAD: usize = 15;
+const SPRING_BODY: usize = 20;
+const SPRING_BODIES: usize = 64;
+
+thread_local! {
+    static SPRING: RefCell<Option<(crate::fsi::FsiSystem<crate::fsi::SpringFluid>, physics::System)>> =
+        const { RefCell::new(None) };
+}
+
+fn spring_create(
+    v: &[f64],
+) -> Option<(
+    crate::fsi::FsiSystem<crate::fsi::SpringFluid>,
+    physics::System,
+)> {
+    use crate::fsi::{CouplingScheme, FsiSystem, SpringFluid};
+    let head = v.get(..SPRING_HEAD)?;
+    let n = index(head[14])?;
+    if n > SPRING_BODIES
+        || v.len() != SPRING_HEAD + SPRING_BODY * n
+        || !v.iter().all(|x| x.is_finite())
+    {
+        return None;
+    }
+    let scheme = match index(head[0])? {
+        0 => CouplingScheme::Concurrent,
+        1 => CouplingScheme::Sequential,
+        _ => return None,
+    };
+    let mut system = physics::System::new(v3(&head[3..6]));
+    let mut anchors = Vec::with_capacity(n);
+    for r in v[SPRING_HEAD..].as_chunks::<SPRING_BODY>().0 {
+        // Mass, inertia (3), position (3), quaternion (4), velocity (3), angular velocity (3,
+        // absolute axes), anchor (3).
+        let mut b = physics::Body::new(r[0], v3(&r[4..7])).ok()?;
+        b.inertia = v3(&r[1..4]);
+        b.orientation = Quat::new(r[7], r[8], r[9], r[10]);
+        b.velocity = v3(&r[11..14]);
+        b.angular_velocity = v3(&r[14..17]);
+        system.add_body(b);
+        anchors.push(v3(&r[17..20]));
+    }
+    let fluid = SpringFluid::new(
+        anchors,
+        [head[6], head[7], head[8], head[9], head[10]],
+        v3(&head[11..14]),
+    )?;
+    let ids: Vec<usize> = (0..n).collect();
+    let mut fsi = FsiSystem::new(fluid, &mut system, &ids, head[1]).ok()?;
+    fsi.set_coupling_scheme(scheme);
+    if !fsi.set_step_size_mbd(head[2]) {
+        return None;
+    }
+    Some((fsi, system))
+}
+
+/// The coupling of `ChFsiSystem` with the stub fluid of src/tests/rust/fsi-coupling.sh
+/// ([crate::fsi::SpringFluid]) and free bodies of a [physics::System]. `mesh_values` holds the
+/// scheme (0 CONCURRENT, 1 SEQUENTIAL), the fluid and multibody steps (s), the gravity (3), the
+/// gains k, c, m_a, k_r, m_r, the torque axis (3) and the body count (at most 64), then per body
+/// the mass (kg), inertia (3, kg m^2), position (3), quaternion (4), velocity (3), angular
+/// velocity (3, absolute axes) and anchor (3). Returns the body count, or -1 (previous system
+/// kept) for rejected input.
+#[no_mangle]
+pub extern "C" fn fsi_spring_create() -> i32 {
+    let input = DATA.with_borrow_mut(std::mem::take);
+    match spring_create(&input) {
+        Some(s) => {
+            let n = s.0.bodies().count() as i32;
+            SPRING.with_borrow_mut(|slot| *slot = Some(s));
+            n
+        }
+        None => -1,
+    }
+}
+
+/// `ChFsiSystem::DoStepDynamics` of [fsi_spring_create] by `dt` (s). Returns 1, or -1 without a
+/// system or for a refused or failed step (both phases unchanged).
+#[no_mangle]
+pub extern "C" fn fsi_spring_step(dt: f64) -> i32 {
+    SPRING.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((fsi, system)) => match fsi.step(system, dt) {
+            Ok(()) => 1,
+            Err(_) => -1,
+        },
+        None => -1,
+    })
+}
+
+/// Publish the system of [fsi_spring_create]: the coupling time, the fluid clock and step count,
+/// then per body its position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute
+/// axes), acceleration, angular acceleration (absolute axes) and the force (N, absolute axes)
+/// and torque (N m, body axes) of its FSI force accumulator (25 values). Returns the number of
+/// values, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn fsi_spring_state() -> i32 {
+    let out = SPRING.with_borrow(|slot| {
+        let (fsi, system) = slot.as_ref()?;
+        let (clock, frames) = fsi.fluid().clock();
+        let mut out = vec![fsi.time(), clock, frames as f64];
+        for id in fsi.bodies() {
+            let b = system.body(id)?;
+            let acc = b.accumulator(0)?;
+            let q = b.orientation;
+            out.extend([b.position.x, b.position.y, b.position.z, q.w, q.x, q.y, q.z]);
+            for v in [
+                b.velocity,
+                b.angular_velocity,
+                b.acceleration,
+                b.angular_acceleration,
+                acc.force,
+                acc.torque,
+            ] {
+                out.extend([v.x, v.y, v.z]);
+            }
         }
         Some(out)
     });

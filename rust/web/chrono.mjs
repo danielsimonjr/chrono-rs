@@ -6074,6 +6074,43 @@ function sphYamlInput(wasm, kind, label, text, catalog, reference, compiledQuirk
     return markers;
 }
 
+// The coupling of ChFsiSystem::DoStepDynamics (fsi::FsiSystem) with the stub fluid of src/tests/rust/fsi-coupling.sh
+// (fsi::SpringFluid: from the last body states, the force -(k r + c v + ma a)(1 + t) and the torque -(kr w + mr alpha) +
+// t r x axis, r = position - anchor, absolute axes) and free bodies { mass, inertia, pos, rot, velocity, angularVelocity
+// (absolute axes), anchor } under gravity. scheme "concurrent" or "sequential"; at most 64 bodies. state() gives the
+// coupling time, the fluid clock and step count, and per body its pose, velocities, accelerations and the force
+// (absolute axes) and torque (body axes) of its FSI force accumulator.
+export async function createFsiSpringCoupling(source, { scheme = "concurrent", stepCfd, stepMbd = stepCfd,
+    gravity = [0, 0, -9.81], k, c, ma, kr, mr, axis, bodies }) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.fsi_spring_create === "function" && Array.isArray(bodies) && bodies.length <= 64);
+    const s = ["concurrent", "sequential"].indexOf(scheme);
+    check(s >= 0);
+    const rows = bodies.map(b => {
+        check(b && typeof b === "object" && Array.isArray(b.rot) && b.rot.length === 4);
+        return [b.mass, ...vector(b.inertia), ...vector(b.pos), ...b.rot, ...vector(b.velocity ?? [0, 0, 0]),
+            ...vector(b.angularVelocity ?? [0, 0, 0]), ...vector(b.anchor)];
+    });
+    writeVectors(wasm, wasm.mesh_values, [s, stepCfd, stepMbd, ...vector(gravity), k, c, ma, kr, mr, ...vector(axis),
+        bodies.length], rows.flat());
+    check(wasm.fsi_spring_create() === bodies.length);
+    const v3 = (d, at) => Array.from(d.subarray(at, at + 3));
+    return {
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0 && wasm.fsi_spring_step(dt) === 1);
+        },
+        state() {
+            const d = geometryResult(wasm, wasm.fsi_spring_state());
+            return { time: d[0], fluidTime: d[1], fluidSteps: d[2], bodies: bodies.map((_, i) => {
+                const at = 3 + 25 * i;
+                return { pos: v3(d, at), rot: Array.from(d.subarray(at + 3, at + 7)), velocity: v3(d, at + 7),
+                    angularVelocity: v3(d, at + 10), acceleration: v3(d, at + 13), angularAcceleration: v3(d, at + 16),
+                    force: v3(d, at + 19), torque: v3(d, at + 22) };
+            }) };
+        },
+    };
+}
+
 // The explicit step of a fluid file of ChParserSphYAML (`SphDescription`, `Problem::from_description` and
 // `Config::from_description` in Rust): `catalog` maps the names of its model and solver files to their texts,
 // `reference` is its folder. Returns the object of createSphRun for the fluid and walls of the file, without bodies.

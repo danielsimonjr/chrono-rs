@@ -1,7 +1,7 @@
 //! Replays fsi-coupling.csv: steps of `ChFsiSystem::DoStepDynamics` compiled from the REAL
 //! ChFsiSystem.cpp, ChFsiInterface.cpp and ChFsiFluidSystem.cpp on the host
 //! (src/tests/rust/fsi-coupling.sh) with two free bodies of a ChSystemNSC under gravity and a stub
-//! fluid, against `fsi::FsiSystem` with the same stub and two bodies of a `physics::System`. The
+//! fluid, against `fsi::FsiSystem` with the same stub (`fsi::SpringFluid`) and two bodies of a `physics::System`. The
 //! stub computes, at the end of each fluid step, from the last body states that it received,
 //! the force -(k r + c v + m_a a)(1 + t) and the torque -(k_r w + m_r alpha) + t r x (0.3, -0.2,
 //! 0.1) in absolute axes, so the replay checks which body state each fluid step sees (the
@@ -21,62 +21,12 @@
 //! linearized step of ChSystemNSC, whose free-body update rounds differently (measured largest
 //! difference printed).
 use chrono_rs::{
-    fsi::{CouplingScheme, Error, FluidPhase, FsiSystem},
+    fsi::{CouplingScheme, FsiSystem, SpringFluid},
     math::{Quat, Vec3},
     physics::{Body, System},
-    sph::run::BodyState,
 };
 
 const TOLERANCE: f64 = 1e-11;
-
-/// The stub fluid of fsi-coupling.sh.
-#[derive(Clone, Debug, PartialEq)]
-struct Stub {
-    states: Vec<BodyState>,
-    loads: Vec<(Vec3, Vec3)>,
-    time: f64,
-    frames: usize,
-}
-
-const ANCHOR: [Vec3; 2] = [Vec3::new(0.1, -0.2, 0.25), Vec3::new(-0.3, 0.1, 0.5)];
-
-impl FluidPhase for Stub {
-    fn num_bodies(&self) -> usize {
-        self.states.len()
-    }
-
-    fn load_solid_state(&mut self, i: usize, state: BodyState) -> bool {
-        match self.states.get_mut(i) {
-            Some(s) => {
-                *s = state;
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn do_step(&mut self, h: f64) -> Result<(), Error> {
-        let t = self.time + h;
-        let (k, c, ma, kr, mr) = (50., 3., 0.2, 0.07, 0.002);
-        for (i, s) in self.states.iter().enumerate() {
-            // The stub reads the angular quantities in absolute axes, as FsiBodyState holds them.
-            let w = s.orientation.rotate(s.angular_velocity);
-            let alpha = s.orientation.rotate(s.angular_acceleration);
-            let r = s.position - ANCHOR[i];
-            self.loads[i] = (
-                -(r * k + s.velocity * c + s.acceleration * ma) * (1. + t),
-                -(w * kr + alpha * mr) + r.cross(Vec3::new(0.3, -0.2, 0.1)) * t,
-            );
-        }
-        self.time += h;
-        self.frames += 1;
-        Ok(())
-    }
-
-    fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)> {
-        self.loads.get(i).copied()
-    }
-}
 
 fn read() -> Vec<Vec<f64>> {
     let text = include_str!("fsi-coupling.csv");
@@ -137,12 +87,12 @@ fn replay(case: usize) -> f64 {
         b.angular_velocity = v3(&r[14..17]);
         system.add_body(b);
     }
-    let stub = Stub {
-        states: vec![BodyState::default(); 2],
-        loads: vec![(Vec3::ZERO, Vec3::ZERO); 2],
-        time: 0.,
-        frames: 0,
-    };
+    let stub = SpringFluid::new(
+        vec![Vec3::new(0.1, -0.2, 0.25), Vec3::new(-0.3, 0.1, 0.5)],
+        [50., 3., 0.2, 0.07, 0.002],
+        Vec3::new(0.3, -0.2, 0.1),
+    )
+    .unwrap();
     let mut fsi = FsiSystem::new(stub, &mut system, &[0, 1], step_cfd).unwrap();
     fsi.set_coupling_scheme(scheme);
     assert!(fsi.set_step_size_mbd(step_mbd));
@@ -177,8 +127,8 @@ fn replay(case: usize) -> f64 {
             let acc = b.accumulator(0).unwrap();
             check.close3(acc.force, &r[23..26], &format!("{what} force"));
             check.close3(acc.torque, &r[26..29], &format!("{what} torque"));
-            check.close(fsi.fluid().time, r[29], &format!("{what} fluid time"));
-            assert_eq!(fsi.fluid().frames as f64, r[30], "{what} fluid steps");
+            check.close(fsi.fluid().clock().0, r[29], &format!("{what} fluid time"));
+            assert_eq!(fsi.fluid().clock().1 as f64, r[30], "{what} fluid steps");
         }
     }
     println!("case {case}: largest difference {}", check.largest);
