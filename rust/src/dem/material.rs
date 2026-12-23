@@ -43,13 +43,14 @@ impl Material {
 /// (`addBCForces_Sphere_matBased` and the plane and cylinder kernels of
 /// `ChDemBoundaryConditions.cuh`) every operation is `float`, with
 /// `GPU_PI_F`. `rust/tests/dem_restitution.rs` replays the host build of
-/// both lines; the double formula differs from them by up to 8.5e-8
-/// relative. Returns NaN for a NaN restitution.
+/// both lines to one float ulp; the double formula differs from them by up
+/// to 8.5e-8 relative. Returns NaN for a NaN restitution.
 pub fn restitution_beta(restitution: f64, boundary: bool) -> f64 {
     let e = restitution as f32;
-    // A double logarithm rounded to float is the correctly rounded logf of
-    // the host build on every target; the f32 logarithm of the Wasm target
-    // is off by an ulp for some inputs.
+    // A double logarithm rounded to float is the correctly rounded float
+    // logarithm on every target. The logf of the host build and of CUDA is
+    // not correctly rounded: at 0.915, 0.975 and 0.985 the host value is one
+    // ulp away.
     let log = if f64::from(e) < 1e-7 {
         1e-7_f64.ln() as f32
     } else {

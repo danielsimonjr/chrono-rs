@@ -3139,8 +3139,11 @@ The material-based law derives its damping factor beta = ln e / sqrt(ln² e +
 pi²) from the restitution as the compiled C++ does, with float logarithms,
 `PI_F` = 3.1415926 for grain pairs and float arithmetic throughout for
 boundaries; `demRestitutionBeta` and `dem::restitution_beta` give it, and
-`rust/tests/dem_restitution.rs` matches the host build of both lines exactly
-(the double formula differs by up to 8.5e-8 relative).
+`rust/tests/dem_restitution.rs` matches the host build of both lines to one
+float ulp (the double formula differs by up to 8.5e-8 relative). The port
+takes the correctly rounded float logarithm; the `logf` of the host build is
+one ulp away from it at the restitutions 0.915, 0.975 and 0.985, and the
+CUDA `logf` is not correctly rounded either.
 `demMaterialPropertyCombine` and `demPrettyFormatBytes` (`dem::utilities`)
 are `materialPropertyCombine` and `pretty_format_bytes` of
 `ChDemUtilities.h`, replayed against the header compiled as it is.
