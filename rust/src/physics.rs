@@ -35,8 +35,7 @@ pub mod contact_material;
 pub mod link_mask;
 mod physical_smc;
 pub use physical_smc::{
-    physical_smc_force, PhysicalSmcComposite, PhysicalSmcError, PhysicalSmcLaw,
-    PhysicalSmcSettings, TangentialModel,
+    physical_smc_force, PhysicalSmcError, PhysicalSmcLaw, PhysicalSmcSettings, TangentialModel,
 };
 mod material;
 pub mod object;

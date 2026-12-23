@@ -1,6 +1,9 @@
 //! Smooth contact laws for Chrono's sequential rigid-body solver.
 //! See ChContactMaterialSMC.cpp and ChContactSMC.cpp in src/chrono/physics.
 
+use super::contact_material::{
+    CompositeSmc, ContactMaterialSmc, DefaultComposition, SurfaceFriction,
+};
 use super::Body;
 use crate::{geometry::Contact, math::Vec3};
 
@@ -28,15 +31,6 @@ impl HertzMaterial {
         let young = self.young as f32;
         let poisson = self.poisson as f32;
         young.is_finite() && young > 0. && poisson > -1. && poisson < 0.5
-    }
-
-    // ChContactMaterialCompositeSMC stores and combines surfaces as floats.
-    fn compliance(self) -> f32 {
-        super::contact_material::normal_compliance(self.young as f32, self.poisson as f32)
-    }
-
-    fn shear_compliance(self) -> f32 {
-        super::contact_material::shear_compliance(self.young as f32, self.poisson as f32)
     }
 }
 
@@ -173,10 +167,41 @@ impl From<&Body> for Surface {
     }
 }
 
+impl Surface {
+    /// The ChContactMaterialSMC of the surface: friction and restitution from [super::Material] (0.6 and 0.4 when
+    /// unset), the elastic constants and the four coefficients with the two adhesions. The rigid surfaces carry no
+    /// Perko adhesion and no rolling or spinning resistance.
+    fn material(&self) -> ContactMaterialSmc {
+        ContactMaterialSmc {
+            friction: SurfaceFriction {
+                static_friction: self.material.friction.unwrap_or(0.6) as f32,
+                sliding_friction: self.material.friction.unwrap_or(0.6) as f32,
+                restitution: self.material.restitution.unwrap_or(0.4) as f32,
+                ..SurfaceFriction::default()
+            },
+            young_modulus: self.hertz_material.young as f32,
+            poisson_ratio: self.hertz_material.poisson as f32,
+            constant_adhesion: self.smc_material.adhesion as f32,
+            adhesion_mult_dmt: self.smc_material.adhesion_dmt as f32,
+            adhesion_s_perko: 0.,
+            kn: self.smc_material.kn as f32,
+            kt: self.smc_material.kt as f32,
+            gn: self.smc_material.gn as f32,
+            gt: self.smc_material.gt as f32,
+        }
+    }
+}
+
+/// ChContactMaterialCompositeSMC of two surfaces under the default composition strategy.
+pub(crate) fn composite(a: &Surface, b: &Surface) -> CompositeSmc {
+    CompositeSmc::combine(&DefaultComposition, &a.material(), &b.material())
+}
+
 fn coefficients(
     settings: Smc,
     a: &Surface,
     b: &Surface,
+    pair: &CompositeSmc,
     radius: f64,
     overlap: f64,
 ) -> Option<Coefficients> {
@@ -184,11 +209,12 @@ fn coefficients(
     let small = a.mass.min(b.mass);
     let mass = small / (1. + small / a.mass.max(b.mass));
     if !settings.use_material_properties {
-        let (x, y) = (a.smc_material, b.smc_material);
-        let mean = |u: f64, v: f64| {
-            use super::contact_material::{CompositionStrategy, DefaultComposition};
-            f64::from(DefaultComposition.combine_stiffness_coefficient(u as f32, v as f32))
-        };
+        let (kn, kt, gn, gt) = (
+            f64::from(pair.kn),
+            f64::from(pair.kt),
+            f64::from(pair.gn),
+            f64::from(pair.gt),
+        );
         let (k, g) = match settings.model {
             SmcModel::Hooke | SmcModel::Flores => (1., mass),
             SmcModel::Hertz => {
@@ -198,30 +224,25 @@ fn coefficients(
             SmcModel::PlainCoulomb => {
                 let scale = overlap.sqrt();
                 return Some(Coefficients {
-                    kn: scale * mean(x.kn, y.kn),
-                    gn: scale * mean(x.gn, y.gn),
+                    kn: scale * kn,
+                    gn: scale * gn,
                     kt: 0.,
                     gt: 0.,
                 });
             }
         };
         return Some(Coefficients {
-            kn: k * mean(x.kn, y.kn),
-            kt: k * mean(x.kt, y.kt),
-            gn: g * mean(x.gn, y.gn),
-            gt: g * mean(x.gt, y.gt),
+            kn: k * kn,
+            kt: k * kt,
+            gn: g * gn,
+            gt: g * gt,
         });
     }
-    let (p, q) = (a.hertz_material, b.hertz_material);
-    let young = (p.compliance() + q.compliance()).recip();
+    let young = pair.e_eff;
     if young <= 0. || !young.is_finite() {
         return None;
     }
-    let restitution = a
-        .material
-        .restitution
-        .unwrap_or(0.4)
-        .min(b.material.restitution.unwrap_or(0.4)) as f32;
+    let restitution = pair.cr_eff;
     // C++ calls log(double) at the floor and log(float) otherwise.
     let log = if f64::from(restitution) < f64::EPSILON {
         f64::EPSILON.ln()
@@ -247,7 +268,7 @@ fn coefficients(
     let damping = |s: f64| -2. * beta * ((5. / 6.) * mass * s).sqrt();
     let (root, kt) = if settings.model == SmcModel::Hertz {
         let root = (radius * overlap).sqrt();
-        let kt = f64::from(8. * (p.shear_compliance() + q.shear_compliance()).recip()) * root;
+        let kt = f64::from(8. * pair.g_eff) * root;
         if kt <= 0. {
             return None;
         }
@@ -294,25 +315,20 @@ pub(crate) fn surface_force(
     if !radius.is_finite() || radius <= 0. || !dt.is_finite() || dt <= 0. {
         return None;
     }
-    let Coefficients { kn, kt, gn, gt } = coefficients(settings, a, b, radius, overlap)?;
+    let pair = composite(a, b);
+    let Coefficients { kn, kt, gn, gt } = coefficients(settings, a, b, &pair, radius, overlap)?;
     let speed = relative.dot(contact.normal);
     let load = kn * overlap - gn * speed;
     if !load.is_finite() || !kt.is_finite() || !gt.is_finite() {
         return None;
     }
-    let (x, y) = (a.smc_material, b.smc_material);
     let adhesion = match settings.adhesion {
-        SmcAdhesion::Constant | SmcAdhesion::Perko => f64::from(x.adhesion.min(y.adhesion) as f32),
-        SmcAdhesion::Dmt => f64::from(x.adhesion_dmt.min(y.adhesion_dmt) as f32) * radius.sqrt(),
+        SmcAdhesion::Constant | SmcAdhesion::Perko => f64::from(pair.adhesion_eff),
+        SmcAdhesion::Dmt => f64::from(pair.adhesion_mult_dmt_eff) * radius.sqrt(),
     };
     let normal = load.max(0.) - adhesion;
     let mut result = contact.normal * normal;
-    let mu = f64::from(
-        a.material
-            .friction
-            .unwrap_or(0.6)
-            .min(b.material.friction.unwrap_or(0.6)) as f32,
-    );
+    let mu = f64::from(pair.mu_eff);
     let tangent = relative - contact.normal * speed;
     let slip = tangent.norm();
     if load >= 0. && mu > 0. && slip >= settings.slip_threshold {
@@ -339,9 +355,7 @@ pub(crate) fn surface_force(
 }
 
 /// The force on B of `ChContactForcePhysicalSMC` installed with `ChSystemSMC::SetContactForceTorqueAlgorithm`, for
-/// the relative witness velocity B minus A. The composite follows ChContactMaterialCompositeSMC under the default
-/// strategy: the means of `kn`, `kt`, `gn` and `gt`, the smaller friction (0.6 when a body sets none) and the smaller
-/// adhesions. The model and the use of material properties in `settings` are not read; `one_step` selects OneStep
+/// the relative witness velocity B minus A, with the pair values of [composite]. The model and the use of material properties in `settings` are not read; `one_step` selects OneStep
 /// or None, and the step `dt` in s is the history of OneStep.
 pub(super) fn physical_force(
     law: super::PhysicalSmcLaw,
@@ -352,40 +366,8 @@ pub(super) fn physical_force(
     relative: Vec3,
     dt: f64,
 ) -> Result<Vec3, super::PhysicalSmcError> {
-    use super::contact_material::{CompositionStrategy, DefaultComposition};
-    use super::physical_smc::{PhysicalSmcComposite, PhysicalSmcSettings, TangentialModel};
-    let s = DefaultComposition;
-    let (x, y) = (a.smc_material, b.smc_material);
-    let pair = |f: fn(&DefaultComposition, f32, f32) -> f32, u: f64, v: f64| {
-        f64::from(f(&s, u as f32, v as f32))
-    };
-    let friction = |m: super::Material| m.friction.unwrap_or(0.6);
-    let composite = PhysicalSmcComposite {
-        kn: pair(
-            DefaultComposition::combine_stiffness_coefficient,
-            x.kn,
-            y.kn,
-        ),
-        kt: pair(
-            DefaultComposition::combine_stiffness_coefficient,
-            x.kt,
-            y.kt,
-        ),
-        gn: pair(DefaultComposition::combine_damping_coefficient, x.gn, y.gn),
-        gt: pair(DefaultComposition::combine_damping_coefficient, x.gt, y.gt),
-        mu: pair(
-            DefaultComposition::combine_friction,
-            friction(a.material),
-            friction(b.material),
-        ),
-        adhesion: pair(DefaultComposition::combine_cohesion, x.adhesion, y.adhesion),
-        adhesion_dmt: pair(
-            DefaultComposition::combine_adhesion_multiplier,
-            x.adhesion_dmt,
-            y.adhesion_dmt,
-        ),
-        ..PhysicalSmcComposite::default()
-    };
+    use super::physical_smc::{PhysicalSmcSettings, TangentialModel};
+    let composite = composite(&a.into(), &b.into());
     let physical = PhysicalSmcSettings {
         tangential: if settings.one_step {
             TangentialModel::OneStep
@@ -398,7 +380,7 @@ pub(super) fn physical_force(
     super::physical_smc_force(
         law,
         physical,
-        composite,
+        &composite,
         contact.normal,
         Vec3::ZERO,
         relative,
