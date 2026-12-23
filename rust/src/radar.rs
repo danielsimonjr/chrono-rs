@@ -10,7 +10,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 mod dbscan;
 
-pub use dbscan::{run as dbscan, VISIT_LIMIT};
+pub use dbscan::{run as dbscan, CHECK_LIMIT, VISIT_LIMIT};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Return {
@@ -112,9 +112,12 @@ pub const SAMPLE_THRESHOLD: usize = 10_000;
 /// needs `min_neighbors` other points within `epsilon`. Only core points
 /// are kept, numbered by cluster. Sums run in f32 in member order.
 ///
-/// Inputs are rounded to f32. Returns `None` for an invalid return, a
-/// value that does not fit f32, a non-finite statistic, invalid settings
-/// or a tree that passes the visit limit of the DBSCAN.
+/// Inputs are rounded to f32. Where the tree of the DBSCAN passes
+/// [VISIT_LIMIT], a grid gives the same clusters with the members of each
+/// cluster in input order, so the f32 sums can differ in the last bits.
+/// Returns `None` for an invalid return, a value that does not fit f32, a
+/// non-finite statistic, invalid settings or a grid that passes
+/// [CHECK_LIMIT].
 pub fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option<Processed> {
     let eps = epsilon as f32;
     if returns.len() > MAX_RAYS

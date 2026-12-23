@@ -235,6 +235,35 @@ fn neighbor_count_and_radius_change_the_grouping() {
 }
 
 #[test]
+fn a_wall_over_many_bodies_passes_the_visit_limit_and_still_clusters() {
+    // A wall 10 m ahead in a 512 by 256 scan, row by row, over 16 bodies of
+    // 8192 returns, so that no bin is sampled. The tree of the C++ degenerates
+    // in scan order.
+    let (w, h) = (512, 256);
+    let wall: Vec<Return> = (0..w * h)
+        .map(|i| {
+            let azimuth = -0.6 + 1.2 * (i % w) as f64 / (w - 1) as f64;
+            let elevation = -0.15 + 0.3 * (i / w) as f64 / (h - 1) as f64;
+            Return {
+                range: 10. / (azimuth.cos() * elevation.cos()),
+                azimuth,
+                elevation,
+                velocity: Vec3::ZERO,
+                rcs: 1.,
+                body: Some(i * 16 / (w * h)),
+                radial_speed: 0.,
+            }
+        })
+        .collect();
+    let out = process(&wall, 1., 1).unwrap();
+    assert_eq!((out.points.len(), out.invalid), (w * h, 0));
+    assert_eq!(out.clusters.len(), 1);
+    // Past the limit the members are in input order.
+    assert!(out.points.windows(2).all(|p| p[0].ray < p[1].ray));
+    assert!((out.clusters[0].centroid.x - 10.).abs() < 1e-3);
+}
+
+#[test]
 fn invalid_input_is_rejected() {
     let s0 = scan(0);
     for (eps, min) in [
