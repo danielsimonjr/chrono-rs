@@ -1,23 +1,23 @@
 name	line	rust	js	evidence
 PhysicsProblem	30	rust/src/sph/boundary.rs Problem	"cfd" | "crm"	rust/tests/sph_boundary.rs + rust/tests/sph_boundary.mjs
-IntegrationScheme	42	rust/src/mbs_yaml/sph.rs IntegrationScheme; rust/src/sph/dynamics.rs Step runs EULER and the midpoint stage of RK2	missing	rust/tests/parser_fluid_yaml.rs + rust/tests/parser_fluid_yaml.mjs — VERLET has no case in the compiled step; IMPLICIT_SPH is not ported.
+IntegrationScheme	42	rust/src/mbs_yaml/sph.rs IntegrationScheme; rust/src/sph/dynamics.rs Step runs EULER and the midpoint stage of RK2	describeMbsYaml (row integration_scheme of the sph kind)	rust/tests/parser_fluid_yaml.rs + rust/tests/parser_fluid_yaml.mjs — the parsed scheme name of every SPH file (EULER, RK2, VERLET, SYMPLECTIC, IMPLICIT_SPH) against ChParserSphYAML in parser-fluid-yaml.csv. Reached through SphDescription::load. partial: VERLET has no case in the compiled step; IMPLICIT_SPH is not ported; the Step stages are not compared here.
 ShiftingMethod	51	rust/src/sph/shifting.rs Method (NONE is None)	createSph shifting names	rust/tests/sph_shifting.rs + rust/tests/sph_shifting.mjs
 EosType	56	rust/src/sph.rs Eos	"tait" | "isothermal"	rust/tests/sph_kernels.rs + rust/tests/sph_kernels.mjs
 KernelType	59	rust/src/sph.rs Kernel	createSph kernel names	rust/tests/sph_kernels.rs + rust/tests/sph_kernels.mjs
-ViscosityMethod	62	rust/src/sph/crm.rs Viscosity	createSph viscosity names	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs
+ViscosityMethod	62	rust/src/sph/crm.rs Viscosity	createSph viscosity names	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — the viscosity code of each reference configuration selects the CRM rates compared. Reached through Params::from_values.
 BoundaryMethod	65	rust/src/sph/boundary.rs Method	"adami" | "holmes"	rust/tests/sph_boundary.rs + rust/tests/sph_boundary.mjs
 Rheology	68	missing — INERTIA_RHEOLOGY and NONLOCAL_FLUIDITY are not read by the compiled kernels	missing	missing
 FrictionLaw	71	rust/src/sph/crm.rs FrictionLaw	createSph frictionCoefficient	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs
 SolverType	74	missing — only JACOBI runs upstream (SphForceISPH.cu:908); the implicit step is not ported	missing	missing
-RheologyCRM	79	rust/src/sph/crm.rs Rheology	createSph rheology names	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs
+RheologyCRM	79	rust/src/sph/crm.rs Rheology	createSph rheology names	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs — the rheology code of each reference configuration selects the CRM rates and stress steps compared. Reached through Params::from_values.
 PeriodicSide	85	missing — periodic axes are [bool; 3] (rust/src/sph/dynamics.rs Domain::periodic)	missing	rust/tests/sph_dynamics.rs + rust/tests/sph_dynamics.mjs
 BCType	96	rust/src/mbs_yaml/sph.rs BcType (re-exported by rust/src/sph/problem.rs)	buildSphProblem domain bc names	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 BoundaryConditions	103	[BcType; 3] (rust/src/sph/problem.rs Markers::bc)	buildSphProblem().bc	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 BC_NONE	109	rust/src/sph/problem.rs Problem::initialize (no boundary conditions on the default domain)	missing	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — The default computational domain.
 BC_ALL_PERIODIC	113	missing — [BcType::Periodic; 3]	missing	missing
-BoxSide	117	rust/src/mbs_yaml/sph.rs box_side; ALL is rust/src/sph/problem.rs ALL_SIDES	buildSphProblem sides	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Each side alone and every side.
-CylSide	133	rust/src/mbs_yaml/sph.rs cyl_side	buildSphProblem sides	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
-NodeDirections	138	rust/src/mbs_yaml/fsi.rs NodeDirections	missing	rust/tests/parser_fluid_yaml.rs + rust/tests/parser_fluid_yaml.mjs
+BoxSide	117	rust/src/mbs_yaml/sph.rs box_side; ALL is rust/src/sph/problem.rs ALL_SIDES	buildSphProblem sides	rust/src/sph/problem.rs tests::box_with_container_counts_and_offsets + rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — ALL_SIDES without Z_POS in the unit test; the fixture side codes of boxes and containers against ChFsiProblemCartesian. Reached through Problem::construct_box.
+CylSide	133	rust/src/mbs_yaml/sph.rs cyl_side	buildSphProblem sides	rust/tests/parser_fluid_yaml.rs + rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — cyl_side bits of a parsed cylindrical domain; the fixture side codes of cylinders against ChFsiProblemCylindrical. Reached through Problem::construct_cylinder.
+NodeDirections	138	rust/src/mbs_yaml/fsi.rs NodeDirections	describeMbsYaml (row node_directions of the fsi kind)	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — partial: the fixture parser-mbs-yaml.csv has NONE for every FSI file; an unknown mode is rejected. AVERAGE and EXACT are parsed but not compared. Reached through FsiDescription::load.
 BcePatternMesh1D	152	rust/src/bce.rs CablePattern	bceCable pattern	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs
 BcePatternMesh2D	175	rust/src/bce.rs ShellPattern	bceShell pattern	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs
 OutputLevel	178	missing — no marker output files	missing	missing

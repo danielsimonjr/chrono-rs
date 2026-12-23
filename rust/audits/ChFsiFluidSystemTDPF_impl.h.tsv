@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChFsiFluidSystemTDPF_impl()	42	rust/src/tdpf/hydro.rs HydroModel	createTdpfHydro	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Defaults of the constructor: gravity (0, 0, -9.8), RIRF, AUTO, Cartesian.
-~ChFsiFluidSystemTDPF_impl()	43	rust/src/tdpf/hydro.rs drop	createTdpfHydro	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Automatic cleanup.
+~ChFsiFluidSystemTDPF_impl()	43	missing — Rust drop; no owned resources	createTdpfHydro	missing — Rust drop; nothing to compare.
 Initialize(const std::string& hydro_filename, unsigned int num_bodies)	48	rust/src/tdpf/hydro.rs HydroModel::new	createTdpfHydro	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — HydroModelBuilder::Build: hydrostatics, radiation, excitation.
 CalculateHydroForces(double time)	51	rust/src/tdpf/hydro.rs HydroModel::evaluate	createTdpfHydro().evaluate	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — 535 samples, 5.5e-16 relative.
-GetHydroData() const	55	rust/src/tdpf/bemio.rs BemioData	readBemio	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Added mass and equilibrium of the data.
+GetHydroData() const	55	rust/src/tdpf/bemio.rs BemioData	createTdpfHydro().addedMass and equilibrium	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Added mass and equilibrium of the data.
 GetWaves() const	58	rust/src/tdpf/hydro.rs HydroModel::wave	createTdpfHydro().waveComponents	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — The components of LinearDirectionalWaveField.
