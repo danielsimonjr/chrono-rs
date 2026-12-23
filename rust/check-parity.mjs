@@ -1,10 +1,11 @@
 // Keep the migration summary and its reference links in sync with the inventory.
-// Run with --write to refresh the counts and index, or --csv to export the index.
+// Run with --write to refresh the counts, --csv to export the inventory or
+// --rows to list the audit rows that name absent items or tests.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { declarationRows, fileRows, reviewSummary } from "./parity-files.mjs";
-import { csv, sourceIndex } from "./parity-index.mjs";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { auditFindings } from "./audit-rows.mjs";
+import { csv, declarationRows, fileRows, reviewSummary } from "./parity-files.mjs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 const file = path => new URL(path, root);
@@ -31,7 +32,7 @@ for (const row of section("## Core library", "## Maintaining the inventory").spl
     if (!row.startsWith("| ") || row.startsWith("| ---") || row.startsWith("| C++ area")) continue;
     const [, area, status, track, evidence, next] = row.split("|").map(x => x.trim());
     assert.ok(area && !inventory.has(area), `Duplicate or blank area in ${row}`);
-    inventory.set(area, { status, track });
+    inventory.set(area, { status, track, evidence, next });
     assert.ok(tracks.has(track) && evidence && next, `Missing track, evidence or next check in ${row}`);
     if (!status.startsWith("Complete ")) tracks.get(track).push({ area, status, next });
     if (status === "External") {
@@ -159,9 +160,9 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
-        if (name === "smc-physical" || name === "shafts-loads") {
-            // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given and the
-            // NaN loads of a zero gear ratio.
+        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits") {
+            // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
+            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
             continue;
@@ -317,17 +318,10 @@ const summary = [
     "",
 ].join("\n");
 const current = section("<!-- inventory:start -->", "<!-- inventory:end -->");
-const indexPath = "rust/PARITY_SOURCES.md";
-const original = read(indexPath);
-const index = sourceIndex(original, inventory, path =>
-    (!full && path.startsWith("src/")) || statSync(file(path), { throwIfNoEntry: false })?.isFile());
 if (process.argv[2] === "--write") {
     writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
-    if (index.text !== original) writeFileSync(file(indexPath), index.text);
 } else {
-    const update = "Refresh the inventory with node rust/check-parity.mjs --write";
-    assert.equal(current, summary, update);
-    assert.ok(original === index.text, update);
+    assert.equal(current, summary, "Refresh the inventory with node rust/check-parity.mjs --write");
 }
 // Headers of src/ by file name, without hidden folders such as test stubs.
 const headerPaths = new Map();
@@ -780,6 +774,11 @@ for (const path of [
     "src/chrono/collision/multicore/ChRayTest.h",
     "src/chrono_multicore/solver/ChIterativeSolverMulticore.h",
     "src/chrono_multicore/solver/ChSolverMulticore.h",
+    "src/chrono_multicore/ChSettings.h",
+    "src/chrono_multicore/ChMeasures.h",
+    "src/chrono_multicore/constraints/ChConstraintRigidRigid.h",
+    "src/chrono_multicore/constraints/ChConstraintUtils.h",
+    "src/chrono_multicore/physics/ChSystemMulticore.h",
     "src/chrono/collision/ChCollisionInfo.h",
     "src/chrono/collision/ChCollisionModel.h",
     "src/chrono/collision/ChCollisionPair.h",
@@ -831,6 +830,7 @@ for (const path of [
     "src/chrono_dem/physics/ChSystemDem_impl.h",
     "src/chrono_dem/gpu/ChDemSMC.cuh",
     "src/chrono_dem/gpu/ChDemHelpers.cuh",
+    "src/chrono_dem/utils/ChDemJsonParser.h",
     "src/chrono/physics/ChProximityContainer.h",
     "src/chrono/physics/ChBodyAuxRef.h",
     "src/chrono/fea/ChElementBeamIGA.h",
@@ -1179,6 +1179,7 @@ for (const path of [
     "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimWheeledMBSNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimWheeledVehicleNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTrackedMBSNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTireNode.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
@@ -1424,6 +1425,90 @@ for (const path of [
     "src/chrono_sensor/filters/ChFilterRadarProcess.h",
     "src/chrono_sensor/utils/Dbscan.h",
     "src/chrono_sensor/utils/Kdtree.h",
+    "src/chrono_dem/gpu/ChDemBoundaryConditions.cuh",
+    "src/chrono_dem/gpu/ChDemBoxTriangle.cuh",
+    "src/chrono_dem/gpu/ChDemCollision.cuh",
+    "src/chrono_dem/gpu/ChDemGpuMathUtils.cuh",
+    "src/chrono_dem/gpu/ChDemSMCtrimesh.cuh",
+    "src/chrono_dem/physics/ChSystemDem.h",
+    "src/chrono_dem/physics/ChSystemDemMesh_impl.h",
+    "src/chrono_dem/utils/ChDemSphereDecomp.h",
+    "src/chrono_dem/utils/ChDemUtilities.h",
+    "src/chrono_dem/visualization/ChDemVisualizationVSG.h",
+    "src/chrono_sensor/ChSensorManager.h",
+    "src/chrono_sensor/cuda/camera_noise.cuh",
+    "src/chrono_sensor/cuda/cuda_utils.cuh",
+    "src/chrono_sensor/cuda/curand_utils.cuh",
+    "src/chrono_sensor/cuda/fsi_sph_render.cuh",
+    "src/chrono_sensor/cuda/grayscale.cuh",
+    "src/chrono_sensor/cuda/image_ops.cuh",
+    "src/chrono_sensor/cuda/lidar_clip.cuh",
+    "src/chrono_sensor/cuda/lidar_noise.cuh",
+    "src/chrono_sensor/cuda/lidar_reduce.cuh",
+    "src/chrono_sensor/cuda/nn_prep.cuh",
+    "src/chrono_sensor/cuda/phys_cam_ops.cuh",
+    "src/chrono_sensor/cuda/pointcloud.cuh",
+    "src/chrono_sensor/cuda/radarprocess.cuh",
+    "src/chrono_sensor/filters/ChFilterRadarVisualizeCluster.h",
+    "src/chrono_sensor/filters/ChFilterRadarXYZVisualize.h",
+    "src/chrono_sensor/filters/ChFilterVisualize.h",
+    "src/chrono_sensor/filters/ChFilterVisualizeGuards.h",
+    "src/chrono_sensor/filters/ChFilterVisualizePointCloud.h",
+    "src/chrono_sensor/metal/ChFilterMetalRTRender.h",
+    "src/chrono_sensor/metal/ChFilterMetalVisualize.h",
+    "src/chrono_sensor/metal/ChFilterMetalVisualizePointCloud.h",
+    "src/chrono_sensor/metal/ChMetalPerfOverlay.h",
+    "src/chrono_sensor/metal/ChMetalPhysCamOps.h",
+    "src/chrono_sensor/metal/ChMetalRTDefinitions.h",
+    "src/chrono_sensor/metal/ChMetalRTDevice.h",
+    "src/chrono_sensor/metal/ChMetalRTEngine.h",
+    "src/chrono_sensor/metal/ChMetalRTRenderer.h",
+    "src/chrono_sensor/metal/ChMetalRTScene.h",
+    "src/chrono_sensor/metal/ChMetalRenderTypes.h",
+    "src/chrono_sensor/metal/ChMetalSceneBuilder.h",
+    "src/chrono_sensor/metal/ChOrbitCameraControl.h",
+    "src/chrono_sensor/metal/shaders/ChMetalPhysCamOpsMSL.h",
+    "src/chrono_sensor/metal/shaders/ChMetalRTShaderMSL.h",
+    "src/chrono_sensor/optix/ChFilterOptixRender.h",
+    "src/chrono_sensor/optix/ChNVDBVolume.h",
+    "src/chrono_sensor/optix/ChOptixDefinitions.h",
+    "src/chrono_sensor/optix/ChOptixEngine.h",
+    "src/chrono_sensor/optix/ChOptixGeometry.h",
+    "src/chrono_sensor/optix/ChOptixPipeline.h",
+    "src/chrono_sensor/optix/ChOptixScene.h",
+    "src/chrono_sensor/optix/ChOptixUtils.h",
+    "src/chrono_sensor/optix/ChVisualSystemOptix.h",
+    "src/chrono_sensor/optix/shaders/ChOptixDirectionalLight.cuh",
+    "src/chrono_sensor/optix/shaders/ChOptixDiskLight.cuh",
+    "src/chrono_sensor/optix/shaders/ChOptixEnvironmentLight.cuh",
+    "src/chrono_sensor/optix/shaders/ChOptixLightHubs.cuh",
+    "src/chrono_sensor/optix/shaders/ChOptixLightStructs.h",
+    "src/chrono_sensor/optix/shaders/ChOptixPointLight.cuh",
+    "src/chrono_sensor/optix/shaders/ChOptixRectangleLight.cuh",
+    "src/chrono_sensor/optix/shaders/ChOptixSpotLight.cuh",
+    "src/chrono_sensor/optix/shaders/camera_hapke_shader.cuh",
+    "src/chrono_sensor/optix/shaders/camera_legacy_shader.cuh",
+    "src/chrono_sensor/optix/shaders/camera_path_shader.cuh",
+    "src/chrono_sensor/optix/shaders/camera_shader.cuh",
+    "src/chrono_sensor/optix/shaders/camera_utils.cuh",
+    "src/chrono_sensor/optix/shaders/camera_volumetric_shader.cuh",
+    "src/chrono_sensor/optix/shaders/depth_cam_shader.cuh",
+    "src/chrono_sensor/optix/shaders/device_utils.cuh",
+    "src/chrono_sensor/optix/shaders/lidar_shader.cuh",
+    "src/chrono_sensor/optix/shaders/normal_cam_shader.cuh",
+    "src/chrono_sensor/optix/shaders/radar_shader.cuh",
+    "src/chrono_sensor/optix/shaders/segment_cam_shader.cuh",
+    "src/chrono_sensor/optix/shaders/shader_utils.cuh",
+    "src/chrono_sensor/optix/shaders/shadow_shader.cuh",
+    "src/chrono_sensor/sensors/ChVulkanCameraSensor.h",
+    "src/chrono_sensor/sensors/Sensor.h",
+    "src/chrono_sensor/vulkan/ChFilterVulkanRTRender.h",
+    "src/chrono_sensor/vulkan/ChVulkanRTBuffer.h",
+    "src/chrono_sensor/vulkan/ChVulkanRTDefinitions.h",
+    "src/chrono_sensor/vulkan/ChVulkanRTDevice.h",
+    "src/chrono_sensor/vulkan/ChVulkanRTEngine.h",
+    "src/chrono_sensor/vulkan/ChVulkanRTScene.h",
+    "src/chrono_sensor/vulkan/ChVulkanRTUtils.h",
     "src/chrono_sensor/utils/ChSensorImageCompare.h",
     "src/chrono_sensor/filters/ChFilterRadarXYZReturn.h",
     "src/chrono_sensor/sensors/ChCameraSensor.h",
@@ -1543,6 +1628,64 @@ if (process.argv[2] === "--write") {
 } else {
     assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
 }
+// Rows that name an absent Rust item, JavaScript function or test file, or a
+// test that never names the item. --rows lists them for every audit and
+// fails on any; the default run fails on the audits of the reviewed folders,
+// except the pending audits that other work changes at the same time.
+const reviewedFolders = ["src/chrono/core/", "src/chrono/geometry/", "src/chrono/physics/", "src/chrono/functions/",
+    "src/chrono/solver/", "src/chrono/timestepper/", "src/chrono/collision/", "src/chrono/fea/", "src/chrono_modal/"];
+const pendingAudits = new Set([
+    "src/chrono/collision/ChCollisionModel.h",
+    "src/chrono/fea/ChBeamSectionShape.h",
+    "src/chrono/fea/ChContactSurfaceMesh.h",
+    "src/chrono/fea/ChContactSurfaceSegmentSet.h",
+    "src/chrono/fea/ChElementBase.h",
+    "src/chrono/fea/ChElementGeneric.h",
+    "src/chrono/fea/ChLinkNodeFrame.h",
+    "src/chrono/fea/ChLinkNodeSlopeFrame.h",
+    "src/chrono/fea/ChLoaderPressure.h",
+    "src/chrono/fea/ChMaterialFEA.h",
+    "src/chrono/fea/ChMesh.h",
+    "src/chrono/fea/ChNodeFEAbase.h",
+    "src/chrono/fea/ChNodeFEAxyz.h",
+    "src/chrono/fea/ChNodeFEAxyzD.h",
+    "src/chrono/fea/ChNodeFEAxyzrot.h",
+    "src/chrono/fea/multiphysics/ChFEModelThermal.h",
+    "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
+    "src/chrono/physics/ChContactForcePhysicalSMC.h",
+    "src/chrono/physics/ChContactMaterial.h",
+    "src/chrono/physics/ChContactMaterialNSC.h",
+    "src/chrono/physics/ChContactMaterialSMC.h",
+    "src/chrono/physics/ChContactNSC.h",
+    "src/chrono/physics/ChLinkMate.h",
+    "src/chrono/physics/ChSystemSMC.h",
+    "src/chrono/solver/ChConstraint.h",
+]);
+const reviewedAudits = [...audits.keys()].filter(path =>
+    reviewedFolders.some(folder => path.startsWith(folder)) && !pendingAudits.has(path));
+{
+    const walk = (dir, ext) => readdirSync(file(dir), { withFileTypes: true }).flatMap(entry =>
+        entry.isDirectory() ? walk(`${dir}/${entry.name}`, ext) : entry.name.endsWith(ext) ? [`${dir}/${entry.name}`] : []);
+    const texts = (dir, ext) => new Map(walk(dir, ext).map(path => [path, read(path)]));
+    const findings = auditFindings(declarations, texts("rust/src", ".rs"), texts("rust/web", ".mjs"),
+        path => existsSync(file(path)) ? read(path) : undefined);
+    const reviewed = new Set(reviewedAudits);
+    const listed = process.argv[2] === "--rows" ? findings : findings.filter(f => reviewed.has(f.source));
+    for (const f of listed) console.log(`${f.source}:${f.line}\t${f.name}\t${f.kind}\t${f.detail}`);
+    if (process.argv[2] === "--rows") {
+        const kinds = new Map();
+        for (const f of findings) kinds.set(f.kind, (kinds.get(f.kind) ?? 0) + 1);
+        console.log(`${findings.length} findings in ${new Set(findings.map(f => f.source + ":" + f.line)).size} of ` +
+            `${declarations.length} rows: ${[...kinds].map(([k, n]) => `${k} ${n}`).join(", ")}`);
+    }
+    // Fail through the exit code: a thrown error ends the process before a
+    // long listing written to a pipe has drained.
+    if (listed.length > 0) {
+        console.error(`Correct the ${listed.length} audit rows above`);
+        process.exitCode = 1;
+    }
+    for (const path of pendingAudits) assert.ok(audits.has(path), `No audit for pending header ${path}`);
+}
 const checkout = full && existsSync(file(".git"));
 if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");
 let files;
@@ -1558,8 +1701,11 @@ if (process.argv[2] === "--files") {
 } else if (process.argv[2] === "--declarations") {
     process.stdout.write(csv(declarations, ["Source", "Line", "Declaration", "Rust", "JavaScript", "Evidence"]));
 } else if (process.argv[2] === "--csv") {
-    process.stdout.write(csv(index.rows));
-} else {
+    process.stdout.write(csv([...inventory].map(([area, { status, track, evidence, next }]) => {
+        const [state, priority = ""] = status.split(" ");
+        return [priority, state, track, area, evidence, next];
+    }), ["Priority", "Status", "Track", "Area", "Rust evidence", "Next gap"]));
+} else if (!process.exitCode) {
     console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +
         `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
         `industrial robot files with ${robots.samples} samples. ` +

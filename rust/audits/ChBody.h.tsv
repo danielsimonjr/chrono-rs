@@ -1,19 +1,84 @@
 name	line	rust	js	evidence
+ChBody()	54	rust/src/physics.rs Body::new	createSystem world.addBody	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Rust requires the mass and COM position (kg, m); C++ starts at mass 1 and unit inertia, which Body::new also uses. JS addBody defaults mass to 1.
+ChBody(const ChBody& other)	55	rust/src/physics.rs Body::clone	missing	missing — The copy starts without force accumulators, as the copy constructor of ChBodyFrame. No test compares a copied body.
+~ChBody()	57	missing	missing	missing — Value lifetime. Not needed in Rust.
+Clone() const	60	rust/src/physics.rs Body::clone	missing	missing — Copy by value. No test compares a copied body.
 SetFixed(bool state)	66	rust/src/physics.rs Body::fixed	world.setFixed	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Pose and stored velocities kept while fixed; TSDA damping and SMC contacts read the stored velocity (conveyor), the NSC solver does not; released body continues with it.
+IsFixed() const	69	rust/src/physics.rs Body::fixed	createSystem world.setFixed	rust/tests/distance_constraints.rs + rust/tests/distance_constraints.mjs — Read the public field. JS has no getter.
+EnableCollision(bool state)	72	missing — a body collides when it has a shape; rust/src/physics.rs Body::mask and family filter pairs	missing	missing — No switch that keeps the shape but disables its contacts.
+IsCollisionEnabled() const	75	missing	missing	missing — No collision switch.
+SetLimitSpeed(bool state)	78	rust/src/physics.rs Body::limit_speed	createSystem world.setSpeedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default false as in C++.
+SetUseGyroTorque(bool state)	85	rust/src/physics.rs Body::use_gyro_torque	createSystem world.setUseGyroTorque	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default true as in C++.
+IsUsingGyroTorque() const	88	rust/src/physics.rs Body::use_gyro_torque	createSystem world.usesGyroTorque	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default true.
 SetSleepingAllowed(bool state)	93	rust/src/physics/sleep.rs Sleep::allowed	world.setSleepLimits	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Default true; the evidence uses the default. Thresholds are rejected when negative or not finite as floats.
+IsSleepingAllowed() const	96	missing	missing	missing — No sleeping in the rigid step.
 SetSleeping(bool state)	100	rust/src/physics/sleep.rs Sleep::asleep	world.setAsleep, world.asleep	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Put to sleep by hand before step 10 and woken before step 20; an asleep body is woken through a TSDA by a moving body.
+IsSleeping() const	103	missing	missing	missing — No sleeping in the rigid step.
 TrySleeping()	107	rust/src/physics/sleep.rs Body::try_sleeping	world.step	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Largest velocity component and twice the largest quaternion-rate component against the float thresholds; sleep clock kept as a float. The body falls asleep at step 601 for a 0.6 s sleep time.
-IsActive()	111	rust/src/physics/sleep.rs Body::is_active	world.asleep	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Neither fixed nor asleep; inactive bodies are left out of the dynamics and keep their state.
+IsActive() const	111	rust/src/physics/sleep.rs Body::is_active	world.asleep	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Neither fixed nor asleep; inactive bodies are left out of the dynamics and keep their state.
+GetIndex()	114	rust/src/physics.rs System::add_body	createSystem world.addBody	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — The returned index addresses the body in System::bodies.
+GetNumCoordsPosLevel()	117	rust/src/physics/state.rs System::state_gather	createSystem world.stateGather	rust/tests/system_state.rs + rust/tests/system_state.mjs — Seven coordinates per active body: COM position and quaternion.
+GetNumCoordsVelLevel()	120	rust/src/physics/state.rs System::state_gather	createSystem world.stateGather	rust/tests/system_state.rs + rust/tests/system_state.mjs — Six coordinates per active body: world velocity and local angular velocity.
+Variables()	124	missing	missing	missing — No ChVariables object: the descriptor rows of a body are built directly.
+ForceToRest()	127	missing	missing	missing — No body method. Set Body::velocity and Body::angular_velocity to zero.
+AddCollisionModelsToSystem(ChCollisionSystem* coll_sys) const	130	missing	missing	missing — The collision shapes are part of Body and the broadphase of System.
+RemoveCollisionModelsFromSystem(ChCollisionSystem* coll_sys) const	133	missing	missing	missing — The collision shapes are part of Body and the broadphase of System.
+SyncCollisionModels()	136	missing	missing	missing — Every step rebuilds the bounds from the body pose.
+GetFrameCOMToAbs() const	142	rust/src/physics.rs Body::position and Body::orientation	createSystem world.state	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — COM pose in world axes; the orientation is the principal-axis rotation.
+GetFrameRefToAbs() const	146	rust/src/kinematics.rs Body::reference_moving_frame	createSystem world.referenceFrame	rust/tests/mesh_balance.rs + rust/tests/body_reference.mjs — The reference frame is Body::reference_to_com relative to the COM; identity for a plain body.
+GetVisualModelFrame(unsigned int nclone = 0) const	150	missing	missing	missing — No visual model on a rigid body.
+GetTotalAABB() const	154	rust/src/physics/collision_bounds.rs System::collision_bounds	createSystem world.collisionBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Bounds of the whole system; no per-body query.
+AddMarker(std::shared_ptr<ChMarker> amarker)	159	missing — markers exist only in the archive replay: rust/src/chrono_archive/marker.rs (crate-private)	missing	missing — No public marker API on a rigid body.
+AddForce(std::shared_ptr<ChForce> aforce)	162	missing — ChForce exists only in the archive replay: rust/src/chrono_archive/force.rs (crate-private)	missing	missing — No public ChForce API; Body::apply_force adds a load for one step.
+RemoveMarker(std::shared_ptr<ChMarker> amarker)	166	missing	missing	missing — No public marker API.
+RemoveForce(std::shared_ptr<ChForce> aforce)	170	missing	missing	missing — No public ChForce API.
+RemoveAllForces()	174	missing	missing	missing — No public ChForce API.
+RemoveAllMarkers()	178	missing	missing	missing — No public marker API.
+SearchMarker(const std::string& name) const	181	missing	missing	missing — No public marker API.
+SearchMarker(int id) const	184	missing	missing	missing — No public marker API.
+SearchForce(const std::string& name) const	187	missing	missing	missing — No public ChForce API.
+GetMarkers() const	192	missing	missing	missing — No public marker API.
+GetForces() const	197	missing	missing	missing — No public ChForce API.
+SetMass(double newmass)	201	rust/src/physics.rs Body::new	createSystem world.addBody	missing — The mass is fixed when the body is created (kg); no setter.
+GetMass() const	204	rust/src/physics.rs Body::mass	createSystem world.massProperties	rust/tests/archive_free.rs — kg.
+SetInertia(const ChMatrix33<>& newXInertia)	214	rust/src/physics.rs Body::from_local_inertia	createSystem world.addBody inertiaXY	rust/tests/mesh_torque.rs — Full tensor in the given axes (kg m²). Rust diagonalizes it: the principal axes become the COM axes and the given axes become the reference frame. JS takes products only with a mesh body.
+GetInertia() const	223	missing	missing	missing — Rust keeps the principal moments (Body::inertia) in principal axes; no getter returns the tensor in the axes that SetInertia used.
+GetInvInertia() const	226	missing	missing	missing — No inverse tensor getter.
+SetInertiaXX(const ChVector3d& iner)	233	rust/src/physics.rs Body::inertia	createSystem world.addBody inertia	rust/tests/body_speed.rs (not named) — Principal moments in kg m². C++ keeps the products when it sets the diagonal; Rust has none after diagonalization.
+GetInertiaXX() const	240	rust/src/physics.rs Body::inertia	createSystem world.massProperties	rust/tests/body_speed.rs (not named) — Principal moments, equal to the C++ diagonal only for a body without products of inertia.
+SetInertiaXY(const ChVector3d& iner)	248	rust/src/physics.rs Body::from_local_inertia	createSystem world.addBody inertiaXY	rust/tests/mesh_torque.rs — Signed matrix entries xy, xz, yz, as the C++ comment gives them.
+GetInertiaXY() const	255	missing	missing	missing — No getter: the products are removed by the diagonalization.
+SetMaxLinVel(float m_max_speed)	259	rust/src/physics.rs Body::max_linear_speed	createSystem world.setSpeedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — f32 in m/s, default 0.5 as in C++.
+GetMaxLinVel() const	260	rust/src/physics.rs Body::max_linear_speed	createSystem world.speedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — f32 in m/s.
+SetMaxAngVel(float m_max_wvel)	264	rust/src/physics.rs Body::max_angular_speed	createSystem world.setSpeedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — f32 in rad/s, default 2π as in C++.
+GetMaxAngVel() const	265	rust/src/physics.rs Body::max_angular_speed	createSystem world.speedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — f32 in rad/s.
+ClampSpeed()	271	rust/src/physics.rs Body::clamp_speed	createSystem world.clampSpeed	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Clamps only with limit_speed set.
 SetSleepTime(float m_t)	275	rust/src/physics/sleep.rs Sleep::time	world.setSleepLimits	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Default 0.6 s used; rejection of a negative time.
+GetSleepTime() const	276	missing	missing	missing — No sleeping in the rigid step.
 SetSleepMinLinVel(float m_t)	279	rust/src/physics/sleep.rs Sleep::min_speed	world.setSleepLimits	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Default 0.1 m/s used; rejection of a value that overflows a float.
+GetSleepMinLinVel() const	280	missing	missing	missing — No sleeping in the rigid step.
 SetSleepMinAngVel(float m_t)	283	rust/src/physics/sleep.rs Sleep::min_angular_speed	world.setSleepLimits	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Default 0.04 used; rejection of NaN.
+GetSleepMinAngVel() const	284	missing	missing	missing — No sleeping in the rigid step.
+ComputeQInertia(ChMatrix44<>& mQInertia)	287	missing	missing	missing — No quaternion-space inertia.
 ComputeGyro()	293	rust/src/chrono_archive/body.rs gyro	loadSystemArchive, step, checkpointJson	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Recompute from nonzero initial angular velocity before motion even when the archive has a zero cached vector.
+UpdateMarkers(double time, UpdateFlags update_flags)	298	missing	missing	missing — No public marker API.
+UpdateForces(double time, UpdateFlags update_flags)	301	missing	missing	missing — No public ChForce API; gravity and loads enter System::step.
+Update(double time, UpdateFlags update_flags)	304	rust/src/physics.rs System::step	createSystem world.step	rust/tests/body_speed.rs (not named) — Part of the step; no separate update of one body.
 GetAppliedForce()	310	rust/src/physics/applied.rs System::applied_load	world.appliedLoad	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — World force includes gravity, accumulators, springs and penalty contacts. NSC reactions are excluded.
 GetAppliedTorque()	316	rust/src/physics/applied.rs System::applied_load	world.appliedLoad	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Torque in body axes includes the optional gyroscopic term. Accumulators sampled once per step.
 GetContactForce()	319	rust/src/physics/contact.rs System::contact_wrench	world.contactWrench	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Compare independent contact forces from both contact models after the solve.
 GetContactTorque()	322	rust/src/physics/contact.rs System::contact_wrench	world.contactWrench	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — World moment of the reported forces about the updated center, with direct couples separate.
-ArchiveOut(ChArchiveOut& archive_out)	344	rust/src/chrono_archive/body.rs save_motion	checkpointJson	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — C++ reloaded JSON after eight steps with tilted frames and off-center force. Collision-free subset.
-ArchiveIn(ChArchiveIn& archive_in)	347	rust/src/chrono_archive/body.rs body and restore_motion	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Collision-free ChBody motion at initialization and restart. Initial rates for PSOR trees with only spherical constraints or none.
+GetPhysicsItem()	325	missing	missing	missing — No item hierarchy.
+SaveInternalState(ChCheckpointWriter& writer) const	332	rust/src/physics/checkpoint.rs System::checkpoint	missing	rust/tests/body_speed.rs (not named) — The whole system state; no per-body checkpoint.
+LoadInternalState(ChCheckpointReader& reader)	335	rust/src/physics/checkpoint.rs System::from_checkpoint	missing	rust/tests/body_speed.rs (not named) — The whole system state; no per-body checkpoint.
+SupportsCheckpoint() const	339	missing	missing	missing — Every System supports a checkpoint.
+ArchiveOut(ChArchiveOut& archive_out)	344	rust/src/chrono_archive/body.rs save_motion	checkpointJson	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs — C++ reloaded JSON after eight steps with tilted frames and off-center force. Collision-free subset.
+ArchiveIn(ChArchiveIn& archive_in)	347	rust/src/chrono_archive/body.rs body and restore_motion	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs — Collision-free ChBody motion at initialization and restart. Initial rates for PSOR trees with only spherical constraints or none.
+LoadableGetVariables(std::vector<ChVariables*>& mvars)	354	missing	missing	missing — No ChVariables objects.
+LoadableStateIncrement(const unsigned int off_x,	357	missing	missing	missing — No loadable interface; rust/src/loads/body.rs BodyLoad applies loads to bodies directly.
+LoadableGetStateBlockPosLevel(int block_offset, ChState& mD)	364	missing	missing	missing — No loadable interface.
+LoadableGetStateBlockVelLevel(int block_offset, ChStateDelta& mD)	367	missing	missing	missing — No loadable interface.
+ComputeNF(	371	missing	missing	missing — No loadable interface.
 IntStateGather(...)	408	rust/src/physics/state.rs System::state_gather	world.stateGather	rust/tests/system_state.rs + rust/tests/system_state.mjs — COM x and v for active rigid bodies. World linear velocity and local spin, fixed body skipped.
 IntStateScatter(...)	413	rust/src/physics/state.rs System::state_scatter	world.stateScatter	rust/tests/system_state.rs + rust/tests/system_state.mjs — Simultaneous pose, velocities and nonnegative time on active rigid bodies. Unit quaternions, speed clamping, retained qddot. No arbitrary scene callbacks.
 IntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a)	419	rust/src/physics/state.rs System::state_gather_acceleration	world.stateGatherAcceleration	rust/tests/system_state.rs + rust/tests/system_state.mjs — World translation and local angular accelerations including sign changes and checkpoint restores.

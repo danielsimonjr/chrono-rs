@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 class ChApi ChTriangleMeshSoup	28	rust/src/surface/soup.rs TriangleSoup	createTriangleSoup	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — Standalone finite ordered triangle list.
 ChTriangleMeshSoup()	30	rust/src/surface/soup.rs TriangleSoup::default	createTriangleSoup	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — Empty soup.
-ChTriangleMeshSoup(source)	31	rust/src/surface/soup.rs TriangleSoup::clone	clone	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — Deep copy with independent lifetime.
-Clone	34	rust/src/surface/soup.rs TriangleSoup::clone	clone	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — Survives clearing original.
+ChTriangleMeshSoup(source)	31	rust/src/surface/soup.rs TriangleSoup::clone	clone	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs (not named) — Deep copy with independent lifetime.
+Clone	34	rust/src/surface/soup.rs TriangleSoup::clone	clone	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs (not named) — Survives clearing original.
 GetType	37	rust/src/surface/archive/write.rs TriangleSoup::to_archive	toArchive	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — Type encoded as TRIANGLEMESH_SOUP, no runtime factory.
 GetNumTriangles	40	rust/src/surface/soup.rs TriangleSoup::triangles().len()	count	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — Count after each update.
 GetTriangle	43	rust/src/surface/soup.rs TriangleSoup::triangles().get(i)	triangle	rust/tests/triangle_soup.rs + rust/tests/triangle_soup.mjs — Zero-based indexed access.

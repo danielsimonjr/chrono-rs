@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Wheel(const std::string& filename)	39	rust/src/wheel/json.rs WheelSpec::from_json	addWheel	rust/src/wheel/json.rs tests — Reads the file text.
 Wheel(const rapidjson::Document& d)	40	rust/src/wheel/json.rs WheelSpec::from_json	addWheel	rust/src/wheel/json.rs tests — Parsed document form.
-~Wheel()	41	rust/src/wheel.rs drop	addWheel	rust/src/wheel/json.rs tests — Automatic cleanup.
+~Wheel()	41	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetWheelMass()	43	rust/src/wheel.rs WheelSpec::mass	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Mass in kg from the compiled HMMWV, Sedan and CityBus wheels.
 GetWheelInertia()	44	rust/src/wheel.rs WheelSpec::inertia	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Inertia in kg m^2.
 GetRadius()	45	rust/src/wheel.rs WheelSpec::radius	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Visualization Radius, zero without it.

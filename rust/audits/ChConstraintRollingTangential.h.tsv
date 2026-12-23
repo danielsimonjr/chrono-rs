@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChConstraintRollingTangential()	24	rust/src/solver.rs Constraint::bilateral (roll row after the spin row)	solveChronoPsor rows	rust/tests/pjacobi_resistance.rs + rust/tests/pjacobi_resistance.mjs — Replays pjacobi-resistance.sh: rolling tangent rows in PSOR and Jacobi.
+ChConstraintRollingTangential()	24	rust/src/solver.rs Constraint::bilateral (roll row after the spin row)	solveChronoPsor rows	rust/tests/pjacobi_resistance.rs + rust/tests/pjacobi_resistance.mjs (not named) — Replays pjacobi-resistance.sh: rolling tangent rows in PSOR and Jacobi.
 ChConstraintRollingTangential(const ChConstraintRollingTangential& other)	26	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
 virtual ~ChConstraintRollingTangential()	28	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
 virtual ChConstraintRollingTangential* Clone() const override	31	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.

@@ -482,6 +482,25 @@ impl Element {
         self.thickness
     }
 
+    /// Generalized gravity force (N, six values per node: force, then a zero torque) of the automatic gravity of
+    /// `ChMesh` for the acceleration `g` (m/s²): `ChElementGeneric::ComputeGravityForces` with a one-point
+    /// `ChLoaderGravity` on the volume `ComputeNF` of the element, which gives each node the shape function value
+    /// 1/4 of the weight at the centre.
+    ///
+    /// `ChElementShellReissner4.cpp:1228-1229` takes `detJ = lx ly / 4 * thickness` for the volume coordinates
+    /// U, V, W in [-1, 1], so the one-point rule of weight 8 integrates twice the volume: each node gets
+    /// `rho t lx ly g / 2` and the element weighs twice its mass (a 0.3 x 0.3 x 0.01 shell of 500 kg/m³, 0.45 kg,
+    /// feels 8.829 N under 9.81 m/s²). The weight `m g` is the default; `compiled_quirks` gives the compiled force.
+    pub fn gravity_forces(&self, g: Vec3, compiled_quirks: bool) -> [f64; 24] {
+        let volume_scale = if compiled_quirks { 0.5 } else { 0.25 };
+        let w = g * (self.density() * self.thickness * self.len_x * self.len_y * volume_scale);
+        let mut out = [0.; 24];
+        for node in 0..4 {
+            out[6 * node..6 * node + 3].copy_from_slice(&[w.x, w.y, w.z]);
+        }
+        out
+    }
+
     /// Average density, weighted by layer thickness.
     pub fn density(&self) -> f64 {
         let mut total = 0.;

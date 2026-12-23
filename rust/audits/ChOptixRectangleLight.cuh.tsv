@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+IntersectRectangle()	37	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CheckVisibleAndSampleRectangleLight()	77	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CheckVisualizeRectangleLight()	223	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer

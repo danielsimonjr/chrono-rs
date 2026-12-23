@@ -34,13 +34,13 @@ pub fn joints(world: &System) -> Vec<Summary> {
                 let body = &bodies[a];
                 let dir = |v: Vec3| body.orientation.rotate(v);
                 let (code, axis) = match rotation {
-                    Rotation::Free => (1, None),
+                    Rotation::Free | Rotation::LockSpherical { .. } => (1, None),
                     Rotation::Hinge { axis_a, .. } => (0, Some(dir(axis_a))),
                     Rotation::LockRevolute { marker_a, .. } => {
                         (0, Some(dir(marker_a.rotate(Vec3::Z))))
                     }
                     Rotation::Universal { .. } => (2, None),
-                    Rotation::Locked(_) => (7, None),
+                    Rotation::Locked(_) | Rotation::LockFixed { .. } => (7, None),
                 };
                 (code, world_point(body, local_a), axis, None)
             }

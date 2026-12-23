@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 BrakeShafts(const std::string& filename)	37	rust/src/brake/json.rs BrakeSpec::from_json	addBrake	rust/tests/brake_files.rs — Reads the file text.
 BrakeShafts(const rapidjson::Document& d)	38	rust/src/brake/json.rs BrakeSpec::from_json	addBrake	rust/tests/brake_files.rs — Parsed document form.
-~BrakeShafts()	39	rust/src/brake.rs drop	addBrake	rust/tests/brake_files.rs — Automatic cleanup.
+~BrakeShafts()	39	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetShaftInertia()	41	rust/src/brake.rs BrakeSpec::inertia	addBrake	rust/tests/brake_files.rs — Shaft Inertia in kg m^2.
 GetMaxBrakingTorque()	42	rust/src/brake.rs BrakeSpec::max_torque	addBrake	rust/tests/brake_files.rs — Maximum Torque in N m.
 Create(const rapidjson::Document& d)	45	rust/src/brake/json.rs BrakeSpec::from_json	addBrake	rust/tests/brake_files.rs — Type Brake, Template BrakeShafts, nonpositive values rejected.

@@ -132,6 +132,10 @@ pub extern "C" fn anchored_joint(
             5 => Joint::point_plane(a, b, point, Vec3::new(u, v, w), bodies),
             6 => Joint::cylindrical(a, b, point, Vec3::new(u, v, w), bodies),
             7 => Joint::planar(a, b, point, Vec3::new(u, v, w), bodies),
+            // ChLinkLockLock (or ChLinkMateFix) at a world point.
+            8 => Joint::weld_at(a, b, point, bodies),
+            // ChLinkLockSpherical (or ChLinkMateSpherical) at a world point.
+            9 => Joint::lock_spherical(a, b, point, bodies),
             _ => None,
         };
         let Some(j) = joint else { return false };

@@ -56,7 +56,8 @@ impl Drive {
                 law,
                 recovery_speed,
             } => {
-                w.u8(10)?;
+                // Tag 14 keeps the residual of the last Update.
+                w.u8(if self.stale { 14 } else { 10 })?;
                 w.vec3(local_a)?;
                 w.vec3(local_b)?;
                 let (kind, values) = law.packed();
@@ -89,9 +90,15 @@ impl Drive {
                 setpoint,
             } => {
                 // A constant function has tag 12. A motor that did not step has no history and keeps the original tag 7.
-                let history = setpoint.filter(|s| s.dt > 0.);
+                // A motor with the residual of the last Update has tag 13 and always stores its history.
+                let history = if self.stale {
+                    setpoint
+                } else {
+                    setpoint.filter(|s| s.dt > 0.)
+                };
                 w.u8(match setpoint {
                     None => 12,
+                    Some(_) if self.stale => 13,
                     Some(_) if history.is_some() => 11,
                     Some(_) => 7,
                 })?;
@@ -134,6 +141,7 @@ impl Drive {
         frames(a, b, bodies)?;
         let axis_a = unit_axis(r)?;
         let speed = r.f64()?;
+        let mut stale = false;
         let limit = if r.bool()? {
             let value = r.f64()?;
             if value < 0.0 {
@@ -229,20 +237,21 @@ impl Drive {
                     input,
                 }
             }
-            tag @ (7 | 11 | 12) if speed == 0. && limit.is_none() => {
+            tag @ (7 | 11 | 12 | 13) if speed == 0. && limit.is_none() => {
                 let neutral = r.quat()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
+                stale = tag == 13;
                 let setpoint = if tag == 12 {
                     None
-                } else if tag == 11 {
+                } else if tag == 11 || tag == 13 {
                     let setpoint = Setpoint {
                         input: r.f64()?,
                         dt: r.f64()?,
                     };
-                    if !(-1.0..=1.).contains(&setpoint.input)
-                        || !(setpoint.dt > 0. && setpoint.dt.is_finite())
-                    {
+                    let dt_ok = setpoint.dt.is_finite()
+                        && (setpoint.dt > 0. || (stale && setpoint.dt == 0.));
+                    if !(-1.0..=1.).contains(&setpoint.input) || !dt_ok {
                         return None;
                     }
                     Some(setpoint)
@@ -263,7 +272,8 @@ impl Drive {
                     setpoint,
                 }
             }
-            10 if speed == 0. && limit.is_none() => {
+            tag @ (10 | 14) if speed == 0. && limit.is_none() => {
+                stale = tag == 14;
                 let local_a = r.vec3()?;
                 let local_b = r.vec3()?;
                 let kind = r.u8()?;
@@ -272,7 +282,8 @@ impl Drive {
                     [r.f64()?, r.f64()?, r.f64()?, r.f64()?],
                 )?;
                 let recovery_speed = r.f64()?;
-                if recovery_speed < 0. || law.sample(0.).is_none() {
+                let setpoint_law = matches!(law, crate::shaft::MotorFunction::Setpoint { .. });
+                if recovery_speed < 0. || law.sample(0.).is_none() || (stale && !setpoint_law) {
                     return None;
                 }
                 Kind::PositionLinear {
@@ -292,6 +303,7 @@ impl Drive {
             limit,
             kind,
             work: None,
+            stale,
         })
     }
 }
