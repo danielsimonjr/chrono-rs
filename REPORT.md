@@ -1,6 +1,6 @@
 # Lane report: sensor-rest
 
-Branch `rust-sensor-rest`, last pushed commit `450c04f6`. Every gate below was run on that tree.
+Branch `rust-sensor-rest`, last pushed commit `3588f5de`. This report replaces the first version on `report-rust-sensor-rest` (commit `d4015d18`), which went out before the last four commits.
 
 ## Classes ported, with their fixtures
 
@@ -12,7 +12,7 @@ Every comparison is exact. The tolerance declared before comparing is zero, or a
 | ChFsiSphRender: sprite instances of fsi_sph_render.cu, EstimateFsiSphRenderCount | fsi-sph-render.csv (fsi-sph-render.sh) | 189 rows (169 sprites, 14 counts) | 0 (f32 equal) | 0 |
 | ChFilter::Initialize of all 35 filter classes and 16 access filters × 12 sensor classes × 19 input buffers (OptiX build compiled for the host) | sensor-graph.csv (sensor-graph.sh) | 11,628 rows | 0 | 0 |
 | ChSensorUtils: the five AsString functions | sensor-names.csv (sensor-graph.sh) | 30 rows | 0 | 0 |
-| Kdtree.h: insert, bounding box, kd_nearest_range in list order, kd_nearest with ties, cursor, clear | sensor-kdtree.csv (sensor-kdtree.sh) | 543 rows (158 ranges, 284 nearest) | 0 | 0 |
+| Kdtree.h: insert, bounding box, kd_nearest_range in list order, kd_nearest with ties (210 queries halfway between grid points), cursor, clear | sensor-kdtree.csv (sensor-kdtree.sh) | 543 rows (158 ranges, 284 nearest) | 0 | 0 |
 
 Each generator was rerun against the C++ build and gave a byte-identical CSV.
 
@@ -21,7 +21,7 @@ Mutation checks: each mutation below made a test fail.
 - Sign of the 1e-7 slack in the schedule.
 - Push order of PushFilterFront.
 - Engine limit changed to ≤ 1000.
-- Tie rule of kd_nearest changed from `<` to `<=`. This needed the 105 tie queries that were added for it.
+- Tie rule of kd_nearest changed from `<` to `<=`. This needed the 210 tie queries that were added for it.
 - Reverting either graph.rs fix (25 and 44 rows fail).
 
 One mutation survives, and it cannot change a result: the box pruning of kd_nearest from `<` to `<=` only visits more nodes, and those cannot hold a strictly nearer point.
@@ -84,6 +84,8 @@ These were committed together with the tests that found them. There was no separ
   - the private k-d tree inside `radar/dbscan.rs`, replaced by `sensor::kdtree::KdTree`
   - the second `MAX_FILTERS` constant (json.rs re-exports the one in base.rs)
   - the `FILTERS` table of the Wasm file, moved to `FilterKind::NAMED`
+  - the second f32 squared distance in `radar/dbscan.rs`, which now uses `kdtree::dist_sq`
+- **Renamed:** `sensor::json::FilterKind` became `FilterSpec`, so that the name `FilterKind` is not used twice
 - **New:**
   - `sensor::base` (Sensor, Filter, FilterKind, BufferKind)
   - `sensor::graph`
@@ -97,17 +99,19 @@ These were committed together with the tests that found them. There was no separ
 
 ## Audit rows
 
-There are 58 headers in src/chrono_sensor/{., filters, sensors, utils}. Open means any column open.
+There are 58 headers in src/chrono_sensor/{., filters, sensors, utils}. Open means any column open, counted with the same rules as check-parity.
 
 | | Open rows | Rows without a Rust item | Entries |
 |---|---|---|---|
 | Before | 628 | 397 | 1,002 |
-| After | 482 | 319 | 1,050 |
+| After | 418 | 319 | 1,050 |
 
-- Open rows by folder, before and after: filters 275 → 238, sensors 254 → 215, utils 40 → 5, root 59 → 24.
+- Open rows by folder, before and after: filters 275 → 174, sensors 254 → 215, utils 40 → 5, root 59 → 24.
+- `node rust/check-parity.mjs --rows` lists no row of these headers after the last commits. Before them it listed 28 rows whose cited test did not name the item.
 - The brief counted 457 rows without a Rust item at the start; the 397 here comes from the README columns.
 - The entry count grew because the ChSensorManager audit now lists all 74 declarations.
-- These headers are now fully closed or closed with n/a reasons: ChSensorManager.h, ChFsiSphRender.h, ChFilter.h, ChSensor.h (except GetMostRecentBuffer, kept open as partial), Kdtree.h, Dbscan.h, ChSensorUtils.h.
+- These headers are fully closed or closed with n/a reasons: ChSensorManager.h, ChFsiSphRender.h, ChFilter.h, Kdtree.h, Dbscan.h and ChSensorUtils.h. ChSensor.h is closed except GetMostRecentBuffer, which stays open as partial: only dynamic sensors keep buffers.
+- 64 rows were closed as handles of a replaced back-end: the CUDA stream, cuRAND state and device buffer members of the 17 filters whose Apply already has a Rust item. Each row names that item. Filters whose Apply is not ported keep these rows open.
 
 ## What remains
 
@@ -116,25 +120,28 @@ There are 58 headers in src/chrono_sensor/{., filters, sensors, utils}. Open mea
   - the lag queues of ChFilterAccess for the rendered sensors (`GetMostRecentBuffer` of camera, lidar and radar)
   - the Apply rows of the image ops, camera noise, PC-from-depth and radar processing that are not yet named
   - the n/a rows of the CUDA stream, device buffer and NPP members
-- **Step 5:** ChFilterVisualize (9 open) and ChFilterVisualizeGuards.h (9).
-  - The Apply of the GLFW build converts R8 to grey, RGBDHalf4 by ToByte, Semantic by a hash colour, Depth, and so on. A browser-canvas display function could port these conversions.
-  - The Cocoa/GL guards would then be n/a, as handles of the replaced window back-end.
+- **Step 5:** ChFilterVisualize (9 open) and ChFilterVisualizeGuards.h (9 open).
+  - No browser page shows sensor buffers yet: color-camera.mjs and its siblings write PPM files. So a browser canvas does not replace the window yet, and these rows cannot name a replacement.
+  - The Apply of the GLFW build converts R8 to grey, RGBDHalf4 by ToByte, Semantic by a hash colour, Depth, and so on. Once a canvas display ports these conversions, the Cocoa/GL guard and window rows become n/a.
 - **Step 1 items listed above.**
 - **C++ defect 3:** the documented default plus `compiled_quirks` split is still to do.
+- **Not started:** the lidar getters of ChLidarSensor.h (GetHFOV, the elevation limits, GetMaxDistance, GetClipNear). These need public getters on `lidar::Lidar` and a C++ replay.
 - **Commit split:** the ChSensorManager, ChSensor, ChFilter and ChFsiSphRender work is one commit, as are the k-d tree and the enum names, instead of one commit per class.
 
 ## Gates
 
-All passed on `450c04f6`:
-- `cargo clippy --locked --all-targets -- -D warnings`
-- `cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings`
-- `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps`
-- the tests of the changed modules: `--lib sensor::` and `radar::`; `--test sensor_manager`, `fsi_sph_render`, `sensor_graph`, `sensor_kdtree`, `sensor_formulas`, `sensor_dynamics`, `sensor_json`, `radar_process`
-- the Wasm replays of the same nine tables (.mjs)
-- `rustfmt --edition 2021` on lib.rs and the new tests
-- `node rust/check-parity.mjs`
-- `node rust/web/test.mjs`
-- `node rust/tests/boundary_fuzz.mjs`: 0 defects
-- `bash rust/check-portable.sh`
+- **Native and Wasm source:** `rust/src` has not changed since `f7eabac3`. On that tree these passed:
+  - `cargo clippy --locked --all-targets -- -D warnings`
+  - `cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings`
+  - `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps`
+  - `cargo build --locked --release --target wasm32-unknown-unknown`
+  - `node rust/web/test.mjs`
+  - `node rust/tests/boundary_fuzz.mjs`: 0 defects
+  - `bash rust/check-portable.sh`
+- **Tests:** the commits after `f7eabac3` change only tests and audits.
+  - `cargo clippy --all-targets` passed again after them.
+  - These native tests pass on `3588f5de`: `--lib sensor::` and `radar::`; `--test sensor_manager`, `fsi_sph_render`, `sensor_graph`, `sensor_kdtree`, `sensor_formulas`, `sensor_dynamics`, `sensor_json`, `radar_process`.
+  - The Wasm replays of the same eight tables pass. `sensor_manager.mjs` now also fills the pending pool (4,064 sensors) and the filter name budget (7,981 names of 4,096 bytes), goes one past each, and keeps Wasm memory under 96 MiB.
+- **Format and parity:** `rustfmt --edition 2021` on lib.rs and the changed tests, and `node rust/check-parity.mjs`, both pass on `3588f5de`.
 
 None were left unrun or failing.
