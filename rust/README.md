@@ -4555,7 +4555,7 @@ setpoints and rates, ramped to the offsets during the delay. `wheel_travel`,
 `ride_height` and `terrain_height` follow `GetWheelTravel`, `GetRideHeight` and the
 terrain under the tires. Chrono's `Advance` appends the spindle heights of the delay
 phase behind the design heights, so `GetWheelTravel` measures from the design
-configuration and the list grows every step; the rig here measures from the heights
+configuration and the list grows by one entry per axle and step of the delay; the rig here measures from the heights
 at the end of the delay, and `compiled_quirks` keeps the C++ reference. The compiled
 motors also move the post or spindle down for a positive setpoint, against the comment
 of `UpdateActuators` (the HMMWV platform rig settles at 0.4918 m for a ride height of
@@ -4563,7 +4563,9 @@ of `UpdateActuators` (the HMMWV platform rig settles at 0.4918 m for a ride heig
 and not a displacement; `compiled_quirks` keeps both.
 `SuspensionRigSpec::from_json` reads a `SuspensionTestRig` file. The vehicle on the
 rig, its dynamics and the actuator forces are not part of it (see below). In JavaScript call
-`world.suspensionTestRig(kind, axles, steps, options)`;
+`world.suspensionTestRig(kind, axles, steps, options)`, `world.suspensionRigSpec(json)` for a rig
+file and `world.suspensionRigLog(time, steering, left, right)` for the line of
+`ChSuspensionTestRigDriver::Log`, which matches the text of the compiled class;
 `src/tests/rust/suspension-test-rig.sh` advances the real rigs with their dynamics,
 and the input stage matches every number exactly. `tests/suspension_rig_dynamics.rs`
 builds the pushrod rig in `physics::System` (the HMMWV front double wishbone and Pitman
