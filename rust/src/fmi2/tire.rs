@@ -146,19 +146,20 @@ impl ForceElementTire {
             .then_some(point)
     }
 
-    /// The compiled contact point: `DiscTerrainCollision1pt` projects the
-    /// wheel center on the plane, then queries the terrain at that point
-    /// again. The road returns the height of the plane there, the compiled
-    /// `GetPoint` returns 0; the vertical shift moves the lever arm of the
-    /// moment.
-    fn compiled_point_shift(&self, plane: Vec3) -> Vec3 {
+    /// The contact point of `DiscTerrainCollision1pt`: it projects the wheel
+    /// center on the plane, then queries the terrain at that point again. The
+    /// road returns the height of the tilted plane there, while `GetPoint` of
+    /// the local terrain returns the height of the patch, `terrain_height`
+    /// (0 in the compiled unit, which `plane` then passes through); the
+    /// vertical shift moves the lever arm of the moment.
+    fn point_shift(&self, plane: Vec3) -> Vec3 {
         let dn = self.rotation.rotate(Vec3::Y);
         let n = self.terrain_normal.normalized();
         let np = (n - n.dot(dn) * dn).normalized();
         let c = self.position;
         let p = c - (c - plane).dot(np) * np;
         let height = plane.z - (n.x * (p.x - plane.x) + n.y * (p.y - plane.y)) / n.z;
-        Vec3::new(0., 0., -height)
+        Vec3::new(0., 0., plane.z - height)
     }
 }
 
@@ -291,11 +292,7 @@ impl Model for ForceElementTire {
             // ChTMeasyTire::Advance: the force of the bristles before the update.
             let s = world.wheel_state(0)?;
             load = if s.depth > 0. {
-                let shift = if quirks {
-                    self.compiled_point_shift(plane)
-                } else {
-                    Vec3::ZERO
-                };
+                let shift = self.point_shift(plane);
                 [s.position, s.force, s.moment + shift.cross(s.force)]
             } else {
                 [Vec3::ZERO; 3]

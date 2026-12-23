@@ -1,5 +1,6 @@
 // Replays fmu-tire.csv through Wasm: the compiled FMU_ForceElementTire (compiledQuirks) on every
-// scene and the documented unit on scenes 0 and 4, where both agree. Tolerances as in fmu_tire.rs:
+// scene and the documented unit on scenes 0 and 4, where both agree; then fmu-tire-plane.csv, the
+// documented unit on every scene against the corrected C++ class. Tolerances as in fmu_tire.rs:
 // 1e-9 N or N m absolute on the wheel load, 1e-13 m on the points.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -7,8 +8,10 @@ import { createFmiForceElementTire } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const rows = (await readFile(new URL("fmu-tire.csv", import.meta.url), "utf8"))
+const csv = async name => (await readFile(new URL(name, import.meta.url), "utf8"))
     .trim().split("\n").map(l => l.split(",").map(Number));
+const rows = await csv("fmu-tire.csv");
+const plane = await csv("fmu-tire-plane.csv");
 const tire = await readFile(new URL("../../data/vehicle/fmi/handling_tire/TMeasyTire.json", import.meta.url), "utf8");
 const TOL_LOAD = 1e-9;
 const TOL_POINT = 1e-13;
@@ -26,9 +29,9 @@ async function unit(compiledQuirks, stepSize) {
 }
 
 let worstLoad = 0, worstPoint = 0, samples = 0;
-for (const [quirks, scenes] of [[true, [0, 1, 2, 3, 4]], [false, [0, 4]]]) {
+for (const [quirks, scenes, source] of [[true, [0, 1, 2, 3, 4], rows], [false, [0, 4], rows], [false, [0, 1, 2, 3, 4], plane]]) {
     for (const scene of scenes) {
-        const table = rows.filter(r => r[0] === scene);
+        const table = source.filter(r => r[0] === scene);
         const u = await unit(quirks, table[0][4]);
         for (const r of table) {
             INPUTS.forEach((n, i) => u.setReal(n, r[5 + i]));
@@ -43,7 +46,7 @@ for (const [quirks, scenes] of [[true, [0, 1, 2, 3, 4]], [false, [0, 4]]]) {
         }
     }
 }
-assert.equal(samples, rows.length + rows.filter(r => r[0] === 0 || r[0] === 4).length);
+assert.equal(samples, rows.length + rows.filter(r => r[0] === 0 || r[0] === 4).length + plane.length);
 
 // Refusals leave the unit as it was.
 const u = await unit(true, 1e-3);

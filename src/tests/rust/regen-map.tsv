@@ -363,6 +363,7 @@ fmi-vehicle.csv	fmi-drive	?	-
 fmi-description.csv	fmi-description	-	fmi-description.csv
 fmi-units.csv	fmi-units	-	fmi-units.csv
 fmu-tire.csv	fmu-tire	-	fmu-tire.csv
+fmu-tire-plane.csv	fmu-tire-plane		fmu-tire-plane.csv
 fmi-external.csv	fmi-external		fmi-external.csv
 hdf5-utils.csv	hdf5-utils		cpp.csv
 hht-archive.csv	hht-archive		hht-archive.csv

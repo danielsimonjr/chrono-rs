@@ -14,6 +14,9 @@ use chrono_rs::{
 };
 
 const TABLE: &str = include_str!("fmu-tire.csv");
+/// The same inputs through the real ChTMeasyTire with a terrain whose GetPoint passes through
+/// terrain_height and with SetStepsize(h) before each Advance(h) (fmu-tire-plane.sh).
+const PLANE: &str = include_str!("fmu-tire-plane.csv");
 const TIRE: &str = include_str!("../../data/vehicle/fmi/handling_tire/TMeasyTire.json");
 /// Wheel load force (N) and moment (N m), absolute: the tolerance of the tire-tmeasy replay.
 const TOL_LOAD: f64 = 1e-9;
@@ -56,8 +59,11 @@ const OUTPUTS: [&str; 12] = [
 ];
 
 fn rows() -> Vec<Vec<f64>> {
-    TABLE
-        .lines()
+    table(TABLE)
+}
+
+fn table(text: &str) -> Vec<Vec<f64>> {
+    text.lines()
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .collect()
 }
@@ -87,9 +93,13 @@ fn unit(quirks: bool, step_size: f64) -> Component<ForceElementTire> {
 
 /// Replay the scenes; the largest load and point errors and the sample count.
 fn replay(quirks: bool, scenes: &[f64]) -> (f64, f64, usize) {
+    replay_table(TABLE, quirks, scenes)
+}
+
+fn replay_table(text: &str, quirks: bool, scenes: &[f64]) -> (f64, f64, usize) {
     let (mut load, mut point, mut n) = (0f64, 0f64, 0);
     for &scene in scenes {
-        let rows: Vec<_> = rows().into_iter().filter(|r| r[0] == scene).collect();
+        let rows: Vec<_> = table(text).into_iter().filter(|r| r[0] == scene).collect();
         assert!(!rows.is_empty());
         let mut c = unit(quirks, rows[0][4]);
         for r in &rows {
@@ -130,6 +140,15 @@ fn compiled_unit_matches_every_scene() {
 fn documented_unit_matches_where_both_agree() {
     let (load, point, n) = replay(false, &[0., 4.]);
     println!("fmu-tire default: {n} steps, load {load:.1e} N, point {point:.1e} m");
+}
+
+#[test]
+fn documented_unit_matches_the_corrected_class() {
+    // Every scene of the default against the real ChTMeasyTire with the contact plane at
+    // terrain_height and the bristles integrated over each step, with the tolerances above.
+    let (load, point, n) = replay_table(PLANE, false, &[0., 1., 2., 3., 4.]);
+    assert_eq!(n, table(PLANE).len());
+    println!("fmu-tire-plane default: {n} steps, load {load:.1e} N, point {point:.1e} m");
 }
 
 #[test]
