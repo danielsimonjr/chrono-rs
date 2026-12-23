@@ -16,7 +16,7 @@
 #   5, step, target speed, throttle, braking: ChPathFollowerDriver on the same vehicle with the speed gains (0.4, 0, 0),
 #      SetThresholdThrottle(0.4) and SetDesiredSpeed of the row before each Advance.
 #   6, group, the values of the enumeration in the order of ChSubsysDefs.h: 0 VehicleSide, 1 WheelLocation,
-#      2 VehiclePartTag, 3 TrackedCollisionFlag, 4 VehicleCollisionFamily.
+#      2 VehiclePartTag, 3 TrackedCollisionFlag, 4 VehicleCollisionFamily, 5 OutputInformation.
 # OUT/path.inc: ExportPathPovray, the same text for the three drivers.
 # OUT/functors.csv: RigidTerrain with one tilted patch and the registered functors of the bits of a mask (1 height,
 #   2 point, 4 normal, 8 friction): mask, location xyz, height, point xyz, normal xyz, friction. GetProperties and the
@@ -197,6 +197,7 @@ int main(int argc, char** argv) {
     using namespace VehicleCollisionFamily;
     std::fprintf(csv, "\n6,4,%d,%d,%d,%d,%d,%d,%d\n", CHASSIS_FAMILY, TIRE_FAMILY, WHEEL_FAMILY, IDLER_FAMILY, TRACK_WHEEL_FAMILY,
                  ROLLER_FAMILY, SHOE_FAMILY);
+    std::fprintf(csv, "6,5,%d,%d,%d,%d\n", OUT_SPRINGS, OUT_SHOCKS, OUT_CONSTRAINTS, OUT_TESTRIG);
     std::fclose(csv);
 
     csv = std::fopen((dir + "/functors.csv").c_str(), "w");

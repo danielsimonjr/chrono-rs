@@ -80,7 +80,7 @@ for (const [, , target, throttle, braking] of rows(5)) {
 }
 
 const constants = (await createVehicleCore(module)).constants();
-["side", "wheelLocation", "partTag", "collisionFlag", "collisionFamily"].forEach((name, k) =>
+["side", "wheelLocation", "partTag", "collisionFlag", "collisionFamily", "outputInformation"].forEach((name, k) =>
     assert.deepEqual(Object.values(constants[name]), rows(6)[k].slice(2), name));
 assert.equal(constants.collisionFamily.TIRE, 1);
 assert.equal(constants.collisionFlag.SHOES_LEFT, 128);

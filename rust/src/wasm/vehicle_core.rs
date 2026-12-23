@@ -8,10 +8,10 @@ use crate::{
     mbd_matrix::{Matrix, Matrix33},
     powertrain::DriveMode,
     vehicle_core::{
-        collision_family, extract_part_tag, extract_vehicle_tag, generate_tag, part_tag,
-        transform_inertia_matrix, BaseTerrain, ChassisKinematics, DriverCommands, GearBox,
-        InertiaSum, PartInertia, ShiftEvent, ShiftMode, TransmissionKind, WorldFrame, LOG_HEADER,
-        MAX_FORWARD_GEARS,
+        collision_family, extract_part_tag, extract_vehicle_tag, generate_tag, output_information,
+        part_tag, transform_inertia_matrix, BaseTerrain, ChassisKinematics, DriverCommands,
+        GearBox, InertiaSum, PartInertia, ShiftEvent, ShiftMode, TransmissionKind, WorldFrame,
+        LOG_HEADER, MAX_FORWARD_GEARS,
     },
 };
 use std::cell::RefCell;
@@ -160,6 +160,15 @@ fn operation(op: u32, d: &[f64]) -> Option<Vec<f64>> {
             let mut out: Vec<f64> = tags.map(f64::from).to_vec();
             out.extend(flags.map(f64::from));
             out.extend(families.map(f64::from));
+            out.extend(
+                [
+                    output_information::SPRINGS,
+                    output_information::SHOCKS,
+                    output_information::CONSTRAINTS,
+                    output_information::TESTRIG,
+                ]
+                .map(f64::from),
+            );
             Some(out)
         }
         // ChWorldFrame and the base ChTerrain: kind (0 ISO, 1 Y up, 2 a

@@ -30,7 +30,9 @@ pub use chassis::ChassisKinematics;
 pub use clock::{next_vehicle_tag, StepClock};
 pub use driver::{DriverCommands, LOG_HEADER};
 pub use part::{transform_inertia_matrix, InertiaSum, PartInertia};
-pub use tag::{collision_family, extract_part_tag, extract_vehicle_tag, generate_tag};
+pub use tag::{
+    collision_family, extract_part_tag, extract_vehicle_tag, generate_tag, output_information,
+};
 pub use terrain::{BaseTerrain, TerrainFunctors, DEFAULT_FRICTION};
 pub use transmission::{
     GearBox, ShiftEvent, ShiftMode, TransmissionKind, MAX_FORWARD_GEARS, NEUTRAL_GEAR_RATIO,

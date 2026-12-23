@@ -10782,7 +10782,8 @@ export async function createVehicleCore(source) {
     };
     return {
         // VehicleObjTag::Generate, with the tags it decodes to.
-        // The constants of ChSubsysDefs.h by name: { partTag, collisionFlag, collisionFamily, side, wheelLocation }.
+        // The constants of ChSubsysDefs.h by name: { partTag, collisionFlag, collisionFamily, outputInformation, side,
+        // wheelLocation }.
         constants() {
             const v = run(5, []);
             const named = names => Object.fromEntries(names.split(" ").map(name => [name, v.shift()]));
@@ -10792,6 +10793,7 @@ export async function createVehicleCore(source) {
                 collisionFlag: named("NONE CHASSIS SPROCKET_LEFT SPROCKET_RIGHT IDLER_LEFT IDLER_RIGHT WHEELS_LEFT " +
                     "WHEELS_RIGHT SHOES_LEFT SHOES_RIGHT ROLLERS_LEFT ROLLERS_RIGHT ALL"),
                 collisionFamily: named("CHASSIS TIRE WHEEL IDLER TRACK_WHEEL ROLLER SHOE"),
+                outputInformation: named("OUT_SPRINGS OUT_SHOCKS OUT_CONSTRAINTS OUT_TESTRIG"),
                 side: { LEFT: 0, RIGHT: 1 },
                 wheelLocation: { SINGLE: 0, INNER: 1, OUTER: 2 },
             };

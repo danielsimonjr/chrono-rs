@@ -238,11 +238,11 @@ fn closed_loop_throttle_threshold_matches_cpp() {
 fn vehicle_constants_match_cpp() {
     use chrono_rs::{
         driveline::track::flag,
-        vehicle_core::{collision_family as family, part_tag as tag},
+        vehicle_core::{collision_family as family, output_information as out, part_tag as tag},
         wheel::Side,
     };
     let rows = rows(6.);
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 6);
     assert_eq!([Side::Left as usize, Side::Right as usize], [0, 1]);
     assert_eq!(rows[0][2..], [0., 1.]);
     let tags = [
@@ -287,6 +287,8 @@ fn vehicle_constants_match_cpp() {
         family::SHOE,
     ];
     assert_eq!(families.map(f64::from), rows[4][2..]);
+    let outputs = [out::SPRINGS, out::SHOCKS, out::CONSTRAINTS, out::TESTRIG];
+    assert_eq!(outputs.map(f64::from), rows[5][2..]);
 }
 
 #[test]

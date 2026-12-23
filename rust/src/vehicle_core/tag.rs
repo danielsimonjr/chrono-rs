@@ -14,6 +14,19 @@ pub mod collision_family {
     pub const SHOE: u8 = 6;
 }
 
+/// `OutputInformation`: the output flags of `ChSubsysDefs.h`, which a caller
+/// ORs into a mask.
+pub mod output_information {
+    /// `OUT_SPRINGS`: suspension spring information.
+    pub const SPRINGS: u32 = 1 << 0;
+    /// `OUT_SHOCKS`: suspension shock information.
+    pub const SHOCKS: u32 = 1 << 1;
+    /// `OUT_CONSTRAINTS`: constraint violation information.
+    pub const CONSTRAINTS: u32 = 1 << 2;
+    /// `OUT_TESTRIG`: test-rig specific information.
+    pub const TESTRIG: u32 = 1 << 3;
+}
+
 /// `VehicleObjTag::Generate`. A vehicle tag of 0x8000 or more gives a
 /// negative tag, as the C++ cast to `int32_t` does.
 pub fn generate_tag(vehicle_tag: u16, part_tag: u16) -> i32 {
