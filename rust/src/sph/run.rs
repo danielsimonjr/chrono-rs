@@ -525,10 +525,14 @@ impl System {
     /// the fluid particles inside the closed box `src_min`..`src_max` onto the grid points of
     /// `dest` at `spacing` (m, [relocator::move_aabb_to_aabb]), and the computational domain
     /// translates by `wall_shift` ([Self::set_domain]). The moved markers get zero velocity,
-    /// pressure and stress, the reference density and viscosity (the relocator properties of
-    /// `CreateParticleRelocator`); their Cam-Clay state moves with them, unchanged, as the six
-    /// zipped arrays of the C++ do. Returns the number of moved particles, or None, with the
-    /// system unchanged, for the input that the relocator rejects.
+    /// pressure, stress and Cam-Clay state (pcEvSv), and the reference density and viscosity
+    /// (the relocator properties of `CreateParticleRelocator`). `shift_op` and `togrid_op`
+    /// (SphParticleRelocator.cu:52 and :120) say "Reset all other marker properties" of the six
+    /// zipped marker arrays but leave the sixth, pcEvSv, as it was: a particle taken from the rear
+    /// slab lands at another depth with the consolidation pressure and specific volume of its old
+    /// place. With `compiled_quirks` the moved markers keep pcEvSv, as compiled. Returns the
+    /// number of moved particles, or None, with the system unchanged, for the input that the
+    /// relocator rejects.
     ///
     /// [relocator::move_aabb_to_aabb]: super::relocator::move_aabb_to_aabb
     pub fn move_patch(
@@ -538,6 +542,7 @@ impl System {
         src_max: Vec3,
         dest: crate::geometry::IntAabb,
         spacing: f64,
+        compiled_quirks: bool,
     ) -> Option<usize> {
         use super::relocator;
         let nf = self.num_fluid;
@@ -560,6 +565,9 @@ impl System {
             a.rho_pres_mu[i] = [c.rho0, 0., c.mu0, a.rho_pres_mu[i][3]];
             a.tau_diag[i] = Vec3::ZERO;
             a.tau_off[i] = Vec3::ZERO;
+            if !compiled_quirks {
+                a.pc_ev_sv[i] = Vec3::ZERO;
+            }
         };
         let a = &mut next.state;
         for i in nf..nf + self.num_wall {
@@ -1205,19 +1213,19 @@ mod tests {
             max: [1, 1, 1],
         };
         let shift = Vec3::new(0.02, 0., 0.);
-        assert_eq!(s.move_patch(shift, lo, hi, inverted, 0.02), None);
+        assert_eq!(s.move_patch(shift, lo, hi, inverted, 0.02, false), None);
         assert_eq!(
-            s.move_patch(Vec3::splat(f64::NAN), lo, hi, dest, 0.02),
+            s.move_patch(Vec3::splat(f64::NAN), lo, hi, dest, 0.02, false),
             None
         );
-        assert_eq!(s.move_patch(shift, lo, hi, dest, 0.), None);
+        assert_eq!(s.move_patch(shift, lo, hi, dest, 0., false), None);
         assert_eq!(s, before);
         // An accepted translation moves the search grid with the domain; a move of the whole
         // fluid puts the particles on the destination grid with the reference state.
         let mut t = s.clone();
         assert!(t.set_domain(lo + shift, hi + shift));
         assert_eq!(t.config.domain_min, lo + shift);
-        let n = t.move_patch(shift, lo, hi, dest, 0.02).unwrap();
+        let n = t.move_patch(shift, lo, hi, dest, 0.02, false).unwrap();
         assert_eq!(n, t.num_fluid);
         assert_eq!(t.state.position[1], Vec3::new(0.02, 0., 0.));
         assert_eq!(

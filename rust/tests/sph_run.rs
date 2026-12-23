@@ -440,3 +440,68 @@ fn granular_block_cam_clay_euler() {
     let n = replay_case(&rows(), 4., usize::MAX);
     println!("case 4: {n} rows, largest relative error {:e}", largest());
 }
+
+/// Five moves of the Cam-Clay patch of case 6 under the defaults of `CrmTerrain` (indices advanced
+/// by `shift + 1`, relocated particles reset), one step after each. Closed forms: the particle
+/// count stays the number of grid points of the block and the mass `n m` stays constant; no two particles come closer than half
+/// a spacing (each move fills empty grid points ahead of the front); every particle that lands on
+/// the destination grid has the reset state of togrid_op, its MCC state (pcEvSv) included, as the
+/// comment "Reset all other marker properties" of SphParticleRelocator.cu:64 and :146 says of the
+/// six zipped marker arrays. With the compiled quirks the moved particles keep their pcEvSv.
+#[test]
+fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
+    let all = rows();
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 6.).unwrap();
+    for quirks in [false, true] {
+        let mut t = patch(head, &config(head));
+        t.set_compiled_quirks(quirks);
+        let (mut sys, _) = build(head, None, None, Some(&t));
+        let (nf, mass, s) = (sys.num_fluid(), sys.marker_mass(), head[5]);
+        // The grid points of the 0.2 x 0.1 x 0.08 m block at 0.01 m, without the wheel of the case.
+        let points = [19, 20, 21].map(|k| (head[k] / s).round() as usize + 1);
+        assert_eq!((nf, mass), (points.iter().product(), head[14]));
+        for mv in 0..5 {
+            let before = sys.state().pc_ev_sv.clone();
+            let dest = t.patch().front_grid;
+            let body_x = s * f64::from(t.patch().front) - 0.5 * t.patch().buffer;
+            assert!(t.synchronize_system(&mut sys, body_x), "move {mv}");
+            let a = sys.state();
+            let on_dest = |p: Vec3| {
+                [p.x, p.y, p.z].iter().enumerate().all(|(k, &x)| {
+                    let i = (x / s).round();
+                    (x - i * s).abs() < 1e-12
+                        && i >= f64::from(dest.min[k])
+                        && i <= f64::from(dest.max[k])
+                })
+            };
+            let moved: Vec<usize> = (0..nf).filter(|&i| on_dest(a.position[i])).collect();
+            assert!(!moved.is_empty(), "move {mv}");
+            for &i in &moved {
+                if quirks {
+                    // As compiled the destination overlaps the particles of the previous move
+                    // (CRMTerrain.cpp:159-160), which kept their grid points over one step.
+                    assert!(before.contains(&a.pc_ev_sv[i]));
+                    continue;
+                }
+                assert_eq!(a.velocity[i], Vec3::ZERO, "move {mv} particle {i}");
+                assert_eq!(a.rho_pres_mu[i][..3], [head[16], 0., head[17]]);
+                assert_eq!(a.pc_ev_sv[i], Vec3::ZERO, "move {mv} particle {i}");
+            }
+            if quirks && mv == 0 {
+                // The first move takes particles that never moved: their pcEvSv is the depth state.
+                assert!(moved.iter().all(|&i| a.pc_ev_sv[i].x > 0.));
+            }
+            if !quirks {
+                let mut closest = f64::INFINITY;
+                for i in 0..nf {
+                    for j in i + 1..nf {
+                        closest = closest.min((a.position[i] - a.position[j]).norm());
+                    }
+                }
+                assert!(closest > 0.5 * s, "move {mv}: particles {closest} m apart");
+            }
+            sys.step(head[9]).unwrap();
+            assert_eq!(sys.num_fluid() as f64 * sys.marker_mass(), nf as f64 * mass);
+        }
+    }
+}

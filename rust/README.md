@@ -8098,7 +8098,10 @@ With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of C
 (`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
 rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a
 Cam-Clay patch that the real Synchronize moves twice; with `compiledQuirks: true` the port moves it as compiled, and
-the step stays finite even though the second slab lands on particles of the first move. Run `node crm-wheel.mjs chrono_rs.wasm > crm-wheel.csv` in
+the step stays finite even though the second slab lands on particles of the first move. By default the moved
+particles also lose their Cam-Clay state (pcEvSv), as the relocator functors of SphParticleRelocator.cu say they reset
+every other marker property; as compiled they keep it, so a particle from the rear lands at another depth with the
+consolidation pressure of its old place. Run `node crm-wheel.mjs chrono_rs.wasm > crm-wheel.csv` in
 the Wasm package to drive a wheel at 2 m/s over a 0.3 m mu(I) patch for 200 steps (two patch moves, the force and
 torque on the wheel every 10 steps); `cargo run --locked --example crm_wheel -- crm-wheel.csv` runs the same steps
 natively and compares the rows to 1e-9 (measured 5.6e-15).
