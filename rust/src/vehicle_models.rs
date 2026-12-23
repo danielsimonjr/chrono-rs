@@ -69,7 +69,7 @@ const TABLES: [&str; 10] = [
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
-const TIR: [(&str, &str); 4] = [
+const TIR: [(&str, &str); 5] = [
     (
         "hmmwv/tire/HMMWV_Pac02Tire.tir",
         include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir"),
@@ -85,6 +85,10 @@ const TIR: [(&str, &str); 4] = [
     (
         "generic/tire/Generic_Pac02Tire.tir",
         include_str!("../../data/vehicle/generic/tire/Generic_Pac02Tire.tir"),
+    ),
+    (
+        "uaz/tire/UAZBUS_Pac02Tire.tir",
+        include_str!("../../data/vehicle/uaz/tire/UAZBUS_Pac02Tire.tir"),
     ),
 ];
 
@@ -315,7 +319,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 223);
+        assert_eq!(names.len(), 234);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);
