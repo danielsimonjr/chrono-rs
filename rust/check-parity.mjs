@@ -326,7 +326,9 @@ function auditFile(path) {
     const name = parts.at(-1);
     const others = (headerPaths.get(name) ?? []).filter(p => p !== path).map(p => p.split("/").slice(0, -1));
     const folders = parts.slice(1, -1).filter(f => !others.some(o => o.includes(f)));
-    const candidates = others.length ? folders.map(f => `${f}.${name}.tsv`) : [`${name}.tsv`];
+    // Without src/ the other headers are unknown: accept the one audit present.
+    const candidates = !full ? [`${name}.tsv`, ...folders.map(f => `${f}.${name}.tsv`)]
+        : others.length ? folders.map(f => `${f}.${name}.tsv`) : [`${name}.tsv`];
     const found = [...new Set(candidates)].filter(f => existsSync(file(`rust/audits/${f}`)));
     assert.ok(found.length === 1, `${found.length ? "Ambiguous" : "Missing"} audit for ${path}: ` +
         `expected one of ${candidates.join(", ") || "(no distinguishing folder)"}`);
