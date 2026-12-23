@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ~ChDrivelineWV(	35	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetNumDrivenAxles(	38	rust/src/driveline.rs ShaftDriveline	missing	missing — not compared with the compiled class.
-Initialize(	42	rust/src/driveline.rs ShaftDriveline	missing	missing — not compared with the compiled class.
+Initialize(	42	rust/src/driveline.rs ShaftDriveline + ShaftDriveline::compiled_quirks	addDriveline, addDrivelineJSON compiledQuirks	rust/tests/driveline_initial.rs + rust/tests/driveline_initial.mjs — the 2WD, 4WD, 6WD and 8WD initial shaft speeds on spinning axles and their first step.
 LockAxleDifferential(	49	rust/src/driveline.rs ShaftDriveline	missing	missing — not compared with the compiled class.
 LockCentralDifferential(	53	rust/src/driveline.rs ShaftDriveline	missing	missing — not compared with the compiled class.
 GetDrivenAxleIndexes(	56	rust/src/driveline.rs ShaftDriveline	missing	missing — not compared with the compiled class.

@@ -898,14 +898,14 @@ test evidence can still have an implementation.
 | [SynLog.h](SynLog.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChApiVehicle.h](ChApiVehicle.h.tsv) | 4 | 4 | 4 | 4 |
 | [ChChassis.h](ChChassis.h.tsv) | 62 | 25 | 36 | 34 |
-| [ChDriveline.h](ChDriveline.h.tsv) | 8 | 6 | 7 | 6 |
+| [ChDriveline.h](ChDriveline.h.tsv) | 8 | 3 | 4 | 3 |
 | [ChDriver.h](ChDriver.h.tsv) | 18 | 4 | 4 | 4 |
-| [ChEngine.h](ChEngine.h.tsv) | 11 | 7 | 7 | 7 |
+| [ChEngine.h](ChEngine.h.tsv) | 11 | 6 | 6 | 6 |
 | [ChPart.h](ChPart.h.tsv) | 43 | 34 | 34 | 34 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
 | [ChSubsysDefs.h](ChSubsysDefs.h.tsv) | 29 | 11 | 16 | 14 |
 | [ChTerrain.h](ChTerrain.h.tsv) | 17 | 11 | 11 | 11 |
-| [ChTransmission.h](ChTransmission.h.tsv) | 52 | 15 | 15 | 15 |
+| [ChTransmission.h](ChTransmission.h.tsv) | 52 | 14 | 14 | 14 |
 | [ChVehicle.h](ChVehicle.h.tsv) | 70 | 33 | 43 | 43 |
 | [ChVehicleDataPath.h](ChVehicleDataPath.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChVehicleOutput.h](ChVehicleOutput.h.tsv) | 2 | 2 | 2 | 2 |
@@ -1051,7 +1051,7 @@ test evidence can still have an implementation.
 | [ChAntirollBar.h](ChAntirollBar.h.tsv) | 7 | 1 | 1 | 1 |
 | [ChAxle.h](ChAxle.h.tsv) | 9 | 4 | 9 | 9 |
 | [ChBrake.h](ChBrake.h.tsv) | 12 | 1 | 1 | 1 |
-| [ChDrivelineWV.h](ChDrivelineWV.h.tsv) | 7 | 1 | 7 | 7 |
+| [ChDrivelineWV.h](ChDrivelineWV.h.tsv) | 7 | 1 | 6 | 6 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
 | [ChSteering.h](ChSteering.h.tsv) | 11 | 1 | 1 | 1 |
 | [ChSubchassis.h](ChSubchassis.h.tsv) | 8 | 0 | 0 | 0 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23732 | 8797 | 10477 | 9661 |
+| **All reviewed declarations** | 23732 | 8792 | 10471 | 9655 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
