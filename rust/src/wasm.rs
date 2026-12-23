@@ -262,6 +262,7 @@ mod chrono_archive;
 mod chrono_checkpoint;
 mod cms;
 mod collision;
+mod collision_info;
 mod collision_pair;
 mod composite;
 mod connected;

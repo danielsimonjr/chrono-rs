@@ -3,11 +3,13 @@
 //! MPR narrowphase of the multicore collision system.
 
 pub mod broadphase;
+pub mod info;
 pub mod mpr;
 pub mod pair;
 pub mod prims;
 pub mod ray;
 pub mod system;
 
+pub use info::CollisionInfo;
 pub use pair::CollisionPair;
 pub use prims::{ConvexBody, ConvexShape};

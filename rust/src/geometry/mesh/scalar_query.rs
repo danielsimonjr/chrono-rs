@@ -230,7 +230,8 @@ impl Primitive {
                 point_a: hit.point_a - normal * f64::from(ea),
                 point_b: hit.point_b + normal * f64::from(eb),
                 depth: hit.distance + f64::from(ea) + f64::from(eb),
-                effective_radius: 0.1,
+                effective_radius:
+                    crate::collision::CollisionInfo::default_effective_curvature_radius(),
             });
         }
         *manifold = next;
@@ -475,7 +476,8 @@ impl CollisionMesh {
                     point_a: p - normal * f64::from(em),
                     point_b: q + normal * f64::from(ep),
                     depth: refreshed.distance + f64::from(em) + f64::from(ep),
-                    effective_radius: 0.1,
+                    effective_radius:
+                        crate::collision::CollisionInfo::default_effective_curvature_radius(),
                 });
             }
             if history.is_some() && compound.is_some() {

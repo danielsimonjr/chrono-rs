@@ -962,6 +962,19 @@ console.log(pair.state().normDist, pair.cacheFetchSpeed());
 
 `intersection(geo1, geo2)` builds the intersection-only record; C++ leaves its cache pointer uninitialized, the port reports no cache. [collision-pair](tests/collision-pair.csv) replays the compiled header exactly.
 
+### Collision info records and the default curvature radius
+
+`collision::CollisionInfo` (`ChCollisionInfo`) is the record a collision system reports for one contact: optional model and shape indices, the two absolute points in metres, the normal with respect to A, the signed distance, the effective radius of curvature used by smooth contact, and an optional six-value reaction cache. `copied(true)` and `swap_models` exchange A and B and negate the normal. `CollisionInfo::set_default_effective_curvature_radius` sets the radius that new records start with (0.1 m in C++); the scalar Bullet mesh contacts and each new multicore `CollisionSystem` read it. It is kept per thread, so a Wasm instance has one value. A radius that is not positive and finite is rejected.
+
+```js
+const info = await createCollisionInfo(module);
+info.setDefaultEffectiveCurvatureRadius(0.05);
+info.reset();
+console.log(info.state().effRadius);  // 0.05
+```
+
+[collision-info](tests/collision-info.csv) replays the compiled class bit for bit.
+
 ### Mesh-to-mesh collision
 
 By default, give one or both meshes a nonnegative `sweepRadius` in metres. The triangle winding defines the outward face for this query. Orient the faces toward each other. A positive gap smaller than the sum of the radii produces a negative contact depth. Two zero-radius surfaces can pass through each other without a contact. Each triangle pair retains up to four contacts. A shared edge can contribute contacts from both of its triangles. Prefer two positive radii when comparing with Bullet. With only one positive radius, Rust retains contacts that Bullet can drop due to roundoff during zero-tolerance refresh. Use small enough timesteps to resolve the contact band before the underlying triangles cross.

@@ -18593,6 +18593,42 @@ function convexRecord(s, points) {
 // compiledQuirks reproduces four defects of the C++ code.
 // ChCollisionPair: one collision record between two geometries (indices, or null), with an optional
 // cache of six reactions (speed N, U, V then position N, U, V). The normal and the cache are floats.
+// ChCollisionInfo: one record {modelA, modelB, shapeA, shapeB (indices or
+// null), vpA, vpB, vN, distance, effRadius, reactionCache (six values or
+// null)} and the default effective radius of curvature in meters, which
+// the Bullet mesh contacts of every system in this instance use.
+export async function createCollisionInfo(source) {
+    const wasm = await instantiate(source);
+    const index = g => {
+        check(g === null || (Number.isInteger(g) && g >= 0 && g <= 0xffffffff));
+        return g === null ? -1 : g;
+    };
+    return {
+        reset() { wasm.collision_info_reset(); },
+        set({modelA = null, modelB = null, shapeA = null, shapeB = null, vpA, vpB, vN, distance, effRadius,
+            reactionCache = null}) {
+            const ids = [modelA, modelB, shapeA, shapeB].map(index);
+            check(reactionCache === null || (Array.isArray(reactionCache) && reactionCache.length === 6));
+            const values = [...vector(vpA), ...vector(vpB), ...vector(vN), distance, effRadius, ...(reactionCache ?? [])];
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.collision_info_set(...ids, reactionCache !== null));
+        },
+        copy(swap = false) { check(typeof swap === "boolean"); wasm.collision_info_copy(swap); },
+        swapModels() { wasm.collision_info_swap(); },
+        setDefaultEffectiveCurvatureRadius(radius) { check(wasm.collision_info_set_default_radius(radius)); },
+        defaultEffectiveCurvatureRadius: () => wasm.collision_info_default_radius(),
+        state() {
+            const d = geometryResult(wasm, wasm.collision_info_state());
+            const g = x => x === -1 ? null : x;
+            return {
+                modelA: g(d[0]), modelB: g(d[1]), shapeA: g(d[2]), shapeB: g(d[3]),
+                vpA: Array.from(d.slice(4, 7)), vpB: Array.from(d.slice(7, 10)), vN: Array.from(d.slice(10, 13)),
+                distance: d[13], effRadius: d[14], reactionCache: d[15] === 1 ? Array.from(d.slice(16, 22)) : null,
+            };
+        },
+    };
+}
+
 export async function createCollisionPair(source) {
     const wasm = await instantiate(source);
     const geometry = g => {
