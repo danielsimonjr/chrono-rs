@@ -407,6 +407,18 @@ mod tests {
         assert_eq!(run(short, 0.5, 1).unwrap()[0].len(), 1 << 12);
     }
 
+    #[test]
+    fn a_point_at_epsilon_behind_a_plane_follows_the_compiled_tree() {
+        // Kdtree.cpp tests distances with <= but prunes the far side with
+        // fabs(dx) < range: the query of point 2 skips point 1 at exactly
+        // epsilon behind the plane x = 0 of point 0, while point 1 sees point
+        // 2. The compiled DBSCAN gives the cluster [1] only; the grid keeps
+        // the inclusive range of both points.
+        let points = [[0., 5., 5.], [0., 0., 0.], [-1., 0., 0.]];
+        assert_eq!(run(&points, 1., 1).unwrap(), [vec![1]]);
+        assert_eq!(grid(&points, 1., 1).unwrap(), [vec![1, 2]]);
+    }
+
     /// The members of each cluster in increasing order.
     fn sorted(mut clusters: Vec<Vec<u32>>) -> Vec<Vec<u32>> {
         clusters.iter_mut().for_each(|c| c.sort_unstable());
