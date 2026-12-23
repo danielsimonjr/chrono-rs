@@ -1,6 +1,6 @@
 //! The denoiser of denoise.wgsl against the f64 filter of chrono_rs.
 mod common;
-use chrono_gpu::{denoise::denoise, Error};
+use chrono_gpu::{denoise::denoise, Error, Gpu, Options};
 use chrono_rs::{
     camera::{Denoiser, MAX_PASSES},
     math::Vec3,
@@ -95,4 +95,25 @@ fn invalid_input_is_refused() {
     ));
     // The device still works after a refusal.
     assert_eq!(denoise(&gpu, &base, 4, 3, &pixels).unwrap().len(), 12);
+}
+
+#[test]
+fn a_lost_device_is_an_error() {
+    if common::gpu().is_none() {
+        return;
+    }
+    // A device of its own: the shared one serves the other tests.
+    let gpu = Gpu::new(Options::from_env().unwrap()).unwrap();
+    let pixels = image(4, 3);
+    assert!(denoise(&gpu, &Denoiser::default(), 4, 3, &pixels).is_ok());
+    // A destroyed device fails like a reset one: every later call returns an
+    // error and none panics. wgpu reports the destroyed buffers as invalid.
+    gpu.device().destroy();
+    for _ in 0..2 {
+        let result = denoise(&gpu, &Denoiser::default(), 4, 3, &pixels);
+        assert!(
+            matches!(result, Err(Error::Lost(_) | Error::Validation(_))),
+            "{result:?}"
+        );
+    }
 }

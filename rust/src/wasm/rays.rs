@@ -478,7 +478,7 @@ pub extern "C" fn rays_radar(
 }
 
 /// Trace depth, normal and label of each pixel on the CPU, or prepare the job
-/// of the entry point `surfaces`.
+/// of the entry point `surfaces`. At most 2^19 pixels.
 #[no_mangle]
 pub extern "C" fn rays_camera(
     width: usize,
@@ -493,6 +493,10 @@ pub extern "C" fn rays_camera(
     seed: u32,
     gpu: bool,
 ) -> i32 {
+    // The image and its rows in the shared output take 96 bytes a pixel.
+    if width.checked_mul(height).is_none_or(|n| n > COLOR_PIXELS) {
+        return 0;
+    }
     let camera = decode_lens(lens, [k1, k2, k3])
         .and_then(|lens| DepthCamera::new(width, height, fov, near, max_depth, lens));
     RAYS.with_borrow_mut(|slot| {
@@ -556,8 +560,8 @@ pub extern "C" fn rays_denoiser(
     1
 }
 
-/// The most pixels of rays_color: 160 bytes a pixel for the image and its
-/// copy in the shared output, 80 MiB.
+/// The most pixels of rays_color and rays_camera: 160 bytes a pixel for a
+/// color image and its copy in the shared output, 80 MiB.
 const COLOR_PIXELS: usize = 1 << 19;
 
 /// The camera of rays_color and rays_transient, `None` for invalid flags or
