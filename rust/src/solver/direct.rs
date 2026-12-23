@@ -218,7 +218,7 @@ pub struct DirectLs {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn clock() -> u64 {
+pub(super) fn clock() -> u64 {
     static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     ORIGIN
         .get_or_init(std::time::Instant::now)
@@ -228,7 +228,7 @@ fn clock() -> u64 {
 
 // The host supplies the clock through DirectLs::timer_mut.
 #[cfg(target_arch = "wasm32")]
-fn clock() -> u64 {
+pub(super) fn clock() -> u64 {
     0
 }
 

@@ -740,6 +740,7 @@ solver-sweep-archive.csv	solver-sweep-archive		cpp.csv
 solver-sweep.csv	solver-sweep		cpp.csv
 solver-constraint-rows.csv	solver-constraint-rows		solver-constraint-rows.csv
 solver-direct-ls.csv	solver-direct-ls		solver-direct-ls.csv
+solver-eigen.csv	solver-eigen		solver-eigen.csv
 solver-variable-kinds.csv	solver-variable-kinds		solver-variable-kinds.csv
 solver-variables.csv	solver-variables		cpp.csv
 sph-bce.csv	sph-bce		sph-bce.csv

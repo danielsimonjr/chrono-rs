@@ -37,7 +37,7 @@ item or a test that never names the item.
 | src/chrono/particlefactory | 9 | 170 | 96 | 0 | 74 | 43.5% |
 | src/chrono/physics | 110 | 3593 | 2157 | 0 | 1436 | 40.0% |
 | src/chrono/serialization | 7 | 417 | 360 | 0 | 57 | 13.7% |
-| src/chrono/solver | 48 | 816 | 131 | 49 | 636 | 82.9% |
+| src/chrono/solver | 48 | 816 | 64 | 57 | 695 | 91.6% |
 | src/chrono/timestepper | 8 | 316 | 43 | 0 | 273 | 86.4% |
 | src/chrono/utils | 18 | 658 | 381 | 0 | 277 | 42.1% |
 | src/chrono_cascade | 7 | 35 | 10 | 11 | 14 | 58.3% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1522 | 30014 | 13604 | 2015 | 14395 | 51.4% |
+| **All folders** | 1522 | 30014 | 13537 | 2023 | 14454 | 51.6% |
 
 ## Entries by header
 
@@ -637,18 +637,18 @@ item or a test that never names the item.
 | [ChConstraintTwoTuples.h](ChConstraintTwoTuples.h.tsv) | 16 | 5 | 1 | 10 | 0 / 1 / 15 | 0 / 1 / 15 | 5 / 1 / 10 | 100.0% | 100.0% | 66.7% |
 | [ChDirectSolverLS.h](ChDirectSolverLS.h.tsv) | 50 | 0 | 3 | 47 | 0 / 3 / 47 | 0 / 3 / 47 | 0 / 3 / 47 | 100.0% | 100.0% | 100.0% |
 | [ChDirectSolverLScomplex.h](ChDirectSolverLScomplex.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
-| [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 1 | 0 | 11 | 0 / 0 / 12 | 1 / 0 / 11 | 0 / 0 / 12 | 100.0% | 91.7% | 100.0% |
-| [ChGeneralizedEigenSolverBase.h](ChGeneralizedEigenSolverBase.h.tsv) | 26 | 21 | 0 | 5 | 18 / 0 / 8 | 18 / 0 / 8 | 21 / 0 / 5 | 30.8% | 30.8% | 19.2% |
-| [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 5 | 0 | 5 | 3 / 0 / 7 | 5 / 0 / 5 | 3 / 0 / 7 | 70.0% | 50.0% | 70.0% |
+| [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChGeneralizedEigenSolverBase.h](ChGeneralizedEigenSolverBase.h.tsv) | 26 | 0 | 5 | 21 | 0 / 5 / 21 | 0 / 5 / 21 | 0 / 5 / 21 | 100.0% | 100.0% | 100.0% |
+| [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 0 | 2 | 8 | 0 / 2 / 8 | 0 / 2 / 8 | 0 / 2 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChIterativeSolver.h](ChIterativeSolver.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChIterativeSolverLS.h](ChIterativeSolverLS.h.tsv) | 31 | 0 | 4 | 27 | 0 / 4 / 27 | 0 / 4 / 27 | 0 / 4 / 27 | 100.0% | 100.0% | 100.0% |
 | [ChIterativeSolverVI.h](ChIterativeSolverVI.h.tsv) | 18 | 3 | 1 | 14 | 0 / 1 / 17 | 0 / 1 / 17 | 3 / 1 / 14 | 100.0% | 100.0% | 82.4% |
 | [ChKRMBlock.h](ChKRMBlock.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
-| [ChKrylovSchurEig.h](ChKrylovSchurEig.h.tsv) | 21 | 19 | 0 | 2 | 4 / 0 / 17 | 19 / 0 / 2 | 8 / 0 / 13 | 81.0% | 9.5% | 61.9% |
-| [ChModalProblem.h](ChModalProblem.h.tsv) | 18 | 10 | 0 | 8 | 0 / 0 / 18 | 10 / 0 / 8 | 4 / 0 / 14 | 100.0% | 44.4% | 77.8% |
-| [ChModeSearch.h](ChModeSearch.h.tsv) | 7 | 7 | 0 | 0 | 2 / 0 / 5 | 7 / 0 / 0 | 2 / 0 / 5 | 71.4% | 0.0% | 71.4% |
+| [ChKrylovSchurEig.h](ChKrylovSchurEig.h.tsv) | 21 | 0 | 1 | 20 | 0 / 1 / 20 | 0 / 1 / 20 | 0 / 1 / 20 | 100.0% | 100.0% | 100.0% |
+| [ChModalProblem.h](ChModalProblem.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 0 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChModeSearch.h](ChModeSearch.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChNlsolver.h](ChNlsolver.h.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChRigidBodyModes.h](ChRigidBodyModes.h.tsv) | 11 | 4 | 0 | 7 | 0 / 0 / 11 | 4 / 0 / 7 | 2 / 0 / 9 | 100.0% | 63.6% | 81.8% |
+| [ChRigidBodyModes.h](ChRigidBodyModes.h.tsv) | 11 | 0 | 0 | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChSolver.h](ChSolver.h.tsv) | 18 | 0 | 2 | 16 | 0 / 2 / 16 | 0 / 2 / 16 | 0 / 2 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChSolverADMM.h](ChSolverADMM.h.tsv) | 34 | 0 | 1 | 33 | 0 / 1 / 33 | 0 / 1 / 33 | 0 / 1 / 33 | 100.0% | 100.0% | 100.0% |
 | [ChSolverAPGD.h](ChSolverAPGD.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
@@ -1722,7 +1722,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30014 | 13604 | 2015 | 14395 | 10516 / 2019 / 17479 | 12330 / 2020 / 15664 | 12504 / 2033 / 15477 | 62.4% | 56.0% | 55.3% |
+| **All reviewed declarations** | 30014 | 13537 | 2023 | 14454 | 10489 / 2027 / 17498 | 12266 / 2028 / 15720 | 12464 / 2041 / 15509 | 62.5% | 56.2% | 55.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -283,6 +283,7 @@ mod display;
 mod distribution;
 mod double;
 mod eigen3;
+mod eigen_solver;
 mod element_load;
 mod emitter;
 mod explicit;

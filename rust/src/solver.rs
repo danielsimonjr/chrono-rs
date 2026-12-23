@@ -20,6 +20,7 @@ pub use constraint_row::{
 mod descriptor;
 mod direct;
 mod direct_complex;
+mod eigen;
 mod kinds;
 mod lumped;
 #[cfg(target_arch = "wasm32")]
@@ -29,6 +30,12 @@ pub use direct::{
     DIRECT_LS_MAX_ENTRIES, MAX_SINGULAR_QR,
 };
 pub use direct_complex::ComplexDirectLs;
+pub use eigen::{
+    max_residual_damped, max_residual_undamped, sort_ritz_pairs, EigenMethod, EigenPencil,
+    EigenSolver, EigenTimer, RigidBodySummary, ShiftInvertOperator,
+};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use eigen::{EigenSearch, EigenTask};
 pub use kinds::{check_solution, write_matrices, MatrixDump, SolverType, MAX_DUMP};
 pub use lumped::{lumped_acceleration, LumpedSolver};
 mod pjacobi;

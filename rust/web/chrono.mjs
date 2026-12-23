@@ -7214,6 +7214,204 @@ export async function createModalEigen(source) {
     };
 }
 
+// The matrices of modalSystem for the exports of eigen_solver.rs, with further values.
+function eigenInput(wasm, name, first, system, ...extra) {
+    const { size, constraints, parts } = modalSystem(system);
+    writeVectors(wasm, wasm.mesh_values, ...parts, ...extra);
+    return wasm[name](first, size, constraints, ...parts.map(p => p.length / 3));
+}
+const complexPairs = v => {
+    check(Array.isArray(v) && v.length <= 100000 && v.every(z => z?.length === 2));
+    return v.flatMap(z => [z[0], z[1]]);
+};
+const pairList = v => Array.from({ length: v.length / 2 }, (_, i) => [v[2 * i], v[2 * i + 1]]);
+const tripletList = (v, start) => {
+    const n = v[start];
+    return Array.from({ length: n }, (_, i) => Array.from(v.slice(start + 1 + 3 * i, start + 4 + 3 * i)));
+};
+function eigenModes(v, start = 0) {
+    const [count, size] = v.slice(start, start + 2), values = start + 2, vectors = values + 2 * count;
+    return {
+        eigenvalues: pairList(v.slice(values, vectors)),
+        vectors: Array.from({ length: count }, (_, i) => pairList(v.slice(vectors + 2 * i * size, vectors + 2 * (i + 1) * size))),
+    };
+}
+
+// ChGeneralizedEigenSolverKrylovSchur ("krylov") or ChGeneralizedEigenSolverLanczos ("lanczos") with the settings, timers and
+// text of ChGeneralizedEigenSolverBase. Systems are those of createModalEigen; requests are [count, frequency in Hz]. A
+// system has at most 400 unknowns, a solve at most 100 modes. now returns nanoseconds as a BigInt.
+export async function createEigenSolver(source, { method = "krylov",
+    now = () => BigInt(Math.trunc(performance.now() * 1e6)), ...rest } = {}) {
+    const kind = ["krylov", "lanczos"].indexOf(method);
+    check(!Object.keys(rest).length && kind >= 0 && typeof now === "function");
+    const wasm = await instantiate(source);
+    check(wasm.eigen_new(kind));
+    const timed = (timer, phase) => {
+        const clock = start => {
+            const ns = now();
+            check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n && wasm.eigen_time(timer, ns, start));
+        };
+        clock(true);
+        try {
+            return phase();
+        } finally {
+            clock(false);
+        }
+    };
+    const run = () => {
+        check(timed(1, () => wasm.eigen_phase(0)));
+        check(timed(2, () => wasm.eigen_phase(1)));
+        check(timed(3, () => wasm.eigen_phase(2)));
+        return eigenModes(geometryResult(wasm, wasm.eigen_modes()));
+    };
+    const solve = task => (system, { requests, scaleConstraints = true, positionsOnly = false } = {}) => {
+        const list = modeRequests(requests);
+        check([scaleConstraints, positionsOnly].every(f => typeof f === "boolean"));
+        const load = () => eigenInput(wasm, "eigen_task", task, system,
+            [Number(scaleConstraints), Number(positionsOnly), list.length], list.flat());
+        check(task === 2 ? timed(0, load) : load());
+        return run();
+    };
+    const get = () => geometryResult(wasm, wasm.eigen_get());
+    const set = (field, value) => check(Number.isFinite(value) && wasm.eigen_set(field, value));
+    const flag = field => value => {
+        check(typeof value === "boolean");
+        set(field, Number(value));
+    };
+    return {
+        method,
+        setTolerance: tolerance => set(0, tolerance),
+        tolerance: () => get()[0],
+        setMaxIterations(n) {
+            check(Number.isInteger(n));
+            set(1, n);
+        },
+        maxIterations: () => get()[1],
+        setSortRitzPairs: flag(2),
+        setVerbose: flag(3),
+        isVerbose: () => get()[2] === 1,
+        log: () => matrixText(wasm, wasm.eigen_log()),
+        // Cumulative seconds.
+        times() {
+            const [, , , matrixAssembly, setup, solver, postProcessing] = get();
+            return { matrixAssembly, setup, solver, postProcessing };
+        },
+        // Count of the rigid-body modes and first elastic frequency (rad/s) of the last system, or null.
+        rigidBodyModes() {
+            const v = get();
+            return v[7] < 0 ? null : { count: v[7], firstElasticFrequency: v[8] };
+        },
+        // GetNaturalFrequencies in Hz: |lambda| / 2 pi, or sqrt(|lambda|) / 2 pi for lanczos.
+        naturalFrequencies(eigenvalues) {
+            if (eigenvalues?.length === 0) return [];
+            writeVectors(wasm, wasm.mesh_values, complexPairs(eigenvalues));
+            return Array.from(geometryResult(wasm, wasm.eigen_frequencies()));
+        },
+        solveUndamped: solve(0),
+        solveQuadratic: solve(1),
+        // The default ChGeneralizedEigenSolver::SolveUndamped on the assembled pencil.
+        solveUndampedGeneralized: solve(2),
+        // SolveEigenProblem: a x = lambda b x for requests [count, [re, im]]. clip keeps the leading rows of the vectors.
+        solveEigenProblem({ size, a, b }, requests, { uniquify = true, clip = 0 } = {}) {
+            check(Array.isArray(requests) && requests.length <= 1000 && requests.every(r => r?.length === 2 && r[1]?.length === 2));
+            check(typeof uniquify === "boolean" && Number.isInteger(clip) && clip >= 0);
+            check(eigenInput(wasm, "eigen_task", 3, { size, mass: b, stiffness: a },
+                [Number(uniquify), clip, requests.length], requests.flatMap(r => [r[0], r[1][0], r[1][1]])));
+            return run();
+        },
+    };
+}
+
+// BuildUndampedSystem or, with damped, BuildDampedSystem: the pencil a x = lambda b x of a system of createModalEigen.
+export async function eigenPencil(source, system, { damped = false, scaleConstraints = true } = {}) {
+    check(typeof damped === "boolean" && typeof scaleConstraints === "boolean");
+    const wasm = await instantiate(source);
+    const v = geometryResult(wasm, eigenInput(wasm, "eigen_compute", Number(damped), system, [Number(scaleConstraints)]));
+    const a = tripletList(v, 1);
+    return { size: (damped ? 2 : 1) * system.size + (system.constraints ?? 0), a, b: tripletList(v, 2 + 3 * a.length), scaling: v[0] };
+}
+
+// GetMaxResidual of { eigenvalues, vectors } for a pencil { size, a, b }, or for a system with vectors [u; mu] or, with
+// damped, [u; lambda u; mu].
+export async function maxEigenResidual(source, problem, { eigenvalues, vectors }, { damped = false } = {}) {
+    check(typeof damped === "boolean" && eigenvalues?.length === vectors?.length);
+    const pencil = problem?.a !== undefined, size = vectors[0]?.length ?? 0;
+    check(vectors.every(x => x.length === size) && !(pencil && damped));
+    const wasm = await instantiate(source);
+    const system = pencil ? { size: problem.size, mass: problem.b, stiffness: problem.a } : problem;
+    return geometryResult(wasm, eigenInput(wasm, "eigen_compute", pencil ? 2 : 3 + Number(damped), system,
+        [vectors.length, size], complexPairs(eigenvalues), ...vectors.map(complexPairs)))[0];
+}
+
+// The operators of ChKrylovSchurEig: "shiftInvert" of a pencil { size, a, b }, "constrained" and "quadratic" (velocity scale g)
+// of a system, or "system", the ConstrainedSystem of factors [M, R, K]. Complex values are [re, im] pairs.
+export async function createEigenOperator(source, problem, { kind = "constrained", shift = [0, 0], g = 1, factors } = {}) {
+    const k = ["shiftInvert", "constrained", "quadratic", "system"].indexOf(kind);
+    check(k >= 0 && (k !== 3 || factors?.length === 3));
+    const wasm = await instantiate(source);
+    const system = k === 0 ? { size: problem.size, mass: problem.b, stiffness: problem.a } : problem;
+    const extra = k === 3 ? complexPairs(factors) : [...complexPairs([shift]), ...(k === 2 ? [g] : [])];
+    check(eigenInput(wasm, "eigen_operator", k, system, extra));
+    const call = (name, ...values) => {
+        writeVectors(wasm, wasm.mesh_values, ...values);
+        return geometryResult(wasm, wasm[name]());
+    };
+    return {
+        // The product, or { positions, multipliers } of a ConstrainedSystem.
+        apply(x) {
+            const y = pairList(call("eigen_apply", complexPairs(x)));
+            return k === 3 ? { positions: y.slice(0, system.size), multipliers: y.slice(system.size) } : y;
+        },
+        multipliers: (lambda, u) => pairList(call("eigen_multipliers", complexPairs([lambda]), complexPairs(u)).slice(1)),
+        // ChKrylovSchurEig::Solve: the count eigenvalues of largest magnitude. leftOut holds orthonormal vectors of an
+        // invariant subspace.
+        largestEigenvalues(start, { count, subspace, maxIterations = 500, tolerance = 1e-6, leftOut = [] } = {}) {
+            check([count, subspace, maxIterations].every(n => Number.isInteger(n) && n > 0) && Number.isFinite(tolerance));
+            writeVectors(wasm, wasm.mesh_values, complexPairs(start), ...leftOut.map(complexPairs));
+            const v = geometryResult(wasm, wasm.eigen_krylov(count, subspace, maxIterations, tolerance));
+            return { converged: v[0] === 1, iterations: v[1], missed: v[2], completeMagnitude: v[3] < 0 ? Infinity : v[3],
+                ...eigenModes(v, 4) };
+        },
+    };
+}
+
+// ChModalProblem, with ChRigidBodyModes after findRigidBodyModes, for a system of at most 400 unknowns.
+export async function createModalProblem(source, system, { scaleConstraints = true } = {}) {
+    check(typeof scaleConstraints === "boolean");
+    const wasm = await instantiate(source);
+    check(eigenInput(wasm, "modal_problem_new", scaleConstraints, system));
+    const get = (field, value = 0) => {
+        check(Number.isFinite(value));
+        return geometryResult(wasm, wasm.modal_problem_get(field, value));
+    };
+    const matrix = field => () => tripletList(get(field), 0);
+    return {
+        numCoordinates: () => get(0)[0],
+        numConstraints: () => get(0)[1],
+        numMasses: () => get(0)[2],
+        frequencyLimit: () => get(0)[3],
+        shift: () => get(0)[4],
+        isFactorized: w2 => get(0, w2)[5] === 1,
+        factorize(w2) {
+            check(Number.isFinite(w2) && wasm.modal_problem_run(0, w2));
+        },
+        clearFactorization() {
+            check(wasm.modal_problem_run(1, 0));
+        },
+        massMatrix: matrix(1),
+        stiffnessMatrix: matrix(2),
+        constraintJacobian: matrix(3),
+        // Scale of the damping matrix.
+        scaledDamping: matrix(4),
+        findRigidBodyModes() {
+            check(wasm.modal_problem_run(2, 0));
+            const [count, firstElasticFrequency, roundingError] = get(5);
+            return { count, firstElasticFrequency, roundingError,
+                shiftDistance: w2 => get(5, w2)[3], shift: w2 => get(5, w2)[4] };
+        },
+    };
+}
+
 // The input allocation can grow Wasm memory. Take a view only afterwards.
 function suspensionRigRows(data, axles, count, head) {
     const width = head + 4 + 4 * axles;

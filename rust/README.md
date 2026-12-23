@@ -492,6 +492,22 @@ IsIterative, IsDirect and SolveRequiresMatrix for each ChSolver type.
 `solver::check_solution` and `write_matrices` (`checkSolution`,
 `writeMatrices`) are the debugging checks of ChIterativeSolver.
 
+### Eigenvalue solvers with the state of ChGeneralizedEigenSolverBase
+
+`solver::EigenSolver` (`createEigenSolver`) puts the settings, four timers
+and the summary text of ChGeneralizedEigenSolverBase around the Krylov-Schur
+and Lanczos solvers of `modal_eigen`. `solve_eigen_problem` is
+SolveEigenProblem: it merges the modes of several shifts of a pencil, keeps
+one of each conjugate pair, and refuses a mode whose Rayleigh quotient does
+not match its eigenvalue. `EigenPencil::undamped` and `damped`
+(`eigenPencil`) assemble the pencils of a system with constraints, and
+`max_residual*` (`maxEigenResidual`) measure modes. `createEigenOperator`
+exposes the shift-and-invert operators and the counters of ChKrylovSchurEig,
+`createModalProblem` the scaled matrices of ChModalProblem and the shifts of
+ChRigidBodyModes. The timer of the matrix assembly runs here; C++ never
+starts it. The set-up phase finds the rigid-body modes for the summary, and
+the search finds them again.
+
 ### Active-set correction of singular joint sets
 
 `solver::refine` and `solveRefine` correct the impulses of scalar rows
