@@ -15088,6 +15088,21 @@ export async function createRotationSpline(source, options) {
     writeVectors(wasm, wasm.mesh_values, controls, knots ?? []);
     check(wasm.rotation_spline_new?.(degree, count, Number(closed)));
     return {
+        knotUFromU(u) {
+            check(Number.isFinite(u));
+            return geometryResult(wasm, wasm.rotation_spline_info(0, u))[0];
+        },
+        uFromKnotU(u) {
+            check(Number.isFinite(u));
+            return geometryResult(wasm, wasm.rotation_spline_info(1, u))[0];
+        },
+        getOrder: () => geometryResult(wasm, wasm.rotation_spline_info(2, 0))[0],
+        getClosed: () => geometryResult(wasm, wasm.rotation_spline_info(2, 0))[1] === 1,
+        knots: () => Array.from(geometryResult(wasm, wasm.rotation_spline_info(3, 0))),
+        rotations() {
+            const v = geometryResult(wasm, wasm.rotation_spline_info(4, 0));
+            return Array.from({ length: v.length / 4 }, (_, i) => Array.from(v.subarray(4 * i, 4 * i + 4)));
+        },
         orientation(s) {
             check(Number.isFinite(s));
             return Array.from(geometryResult(wasm, wasm.rotation_spline_sample(s, 0, 0, 0)));
@@ -15721,6 +15736,21 @@ export async function createSquad(source, options) {
     writeVectors(wasm, wasm.mesh_values, controls, knots ?? []);
     check(wasm.squad_new?.(count, Number(closed)));
     return {
+        knotUFromU(u) {
+            check(Number.isFinite(u));
+            return geometryResult(wasm, wasm.squad_info(0, u))[0];
+        },
+        uFromKnotU(u) {
+            check(Number.isFinite(u));
+            return geometryResult(wasm, wasm.squad_info(1, u))[0];
+        },
+        getOrder: () => geometryResult(wasm, wasm.squad_info(2, 0))[0],
+        getClosed: () => geometryResult(wasm, wasm.squad_info(2, 0))[1] === 1,
+        knots: () => Array.from(geometryResult(wasm, wasm.squad_info(3, 0))),
+        rotations() {
+            const v = geometryResult(wasm, wasm.squad_info(4, 0));
+            return Array.from({ length: v.length / 4 }, (_, i) => Array.from(v.subarray(4 * i, 4 * i + 4)));
+        },
         orientation(s) {
             check(Number.isFinite(s));
             return Array.from(geometryResult(wasm, wasm.squad_sample(s, 0, 0, 0)));
@@ -15991,6 +16021,136 @@ export async function createScalarFunctions(source) {
         sineStep: (x, x1, y1, x2, y2) => sample(7, x, x1, y1, x2, y2),
         interpolator,
         interpolate: (x, points, extrapolate) => interpolator(points, extrapolate)(x)
+    };
+}
+
+// ChFunction::Type values in their C++ order.
+const functionTypes = ["BSPLINE", "CONSTANT", "CONSTACC", "CONSTJERK", "CUSTOM", "CYCLOIDAL", "DERIVATIVE",
+    "FILLET3", "INTEGRAL", "INTERP", "LAMBDA", "MIRROR", "OPERATOR", "POLY", "POLY23", "POLY345", "RAMP", "REPEAT",
+    "SEQUENCE", "SINE", "SINE_STEP"];
+// [getter, setter or null, field of function_law_get and function_law_set].
+const motionFactors = [["getPositiveAccelerationCoeff", null, 10], ["getNegativeAccelerationCoeff", null, 11],
+    ["getVelocityCoefficient", null, 12]];
+const functionLawFields = {
+    CONSTANT: [["getConstant", "setConstant", 0]],
+    RAMP: [["getStartVal", "setStartVal", 0], ["getAngularCoeff", "setAngularCoeff", 1]],
+    SINE: [["getAmplitude", "setAmplitude", 0], ["getFrequency", "setFrequency", 1],
+        ["getAngularRate", "setAngularRate", 2], ["getPhase", "setPhase", 3], ["getShift", "setShift", 4]],
+    POLY: [["getOrder", null, 0], ["getDegree", null, 1]],
+    POLY23: [["getStart", "setStartArg", 0], ["getEnd", "setEndArg", 1], ["getAmplitude", "setAmplitude", 2],
+        ...motionFactors],
+    POLY345: [["getWidth", "setWidth", 0], ["getHeight", "setHeight", 1], ...motionFactors],
+    CYCLOIDAL: [["getWidth", "setWidth", 0], ["getHeight", "setHeight", 1]],
+    CONSTACC: [["getDuration", "setDuration", 0], ["getFirstAccelerationEnd", "setFirstAccelerationEnd", 1],
+        ["getSecondAccelerationStart", "setSecondAccelerationStart", 2], ["getDisplacement", "setDisplacement", 3],
+        ...motionFactors],
+    FILLET3: [["getWidth", "setWidth", 0], ["getStartVal", "setStartVal", 1], ["getEndVal", "setEndVal", 2],
+        ["getStartDer", "setStartDer", 3], ["getEndDer", "setEndDer", 4]],
+    SINE_STEP: [],
+    INTERP: [["getStart", null, 0], ["getEnd", null, 1], ["getMax", null, 2], ["getMin", null, 3],
+        ["getCount", null, 4], ["getCursor", null, 6]],
+    CONSTJERK: [["getDuration", null, 0], ["getDisplacement", null, 1]],
+    MIRROR: [["getMirrorAxis", "setMirrorAxis", 1]],
+    REPEAT: [["getSliceStart", "setSliceStart", 2], ["getSliceWidth", "setSliceWidth", 3],
+        ["getSliceShift", "setSliceShift", 4]],
+    OPERATOR: [["getOperationType", "setOperationType", 0]],
+};
+
+// ChFunction classes with the getters, setters and defaults of C++. Each
+// law object has getType, sample and the accessors of its class, named as
+// in C++. Operators read their operand laws of the same factory at each
+// sample, like shared C++ operands. At most 256 laws and one million
+// coefficients and table values in one factory.
+export async function createFunctionLaw(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.function_law_create === "function");
+    const handles = new Map();
+    const list = handle => {
+        const n = wasm.function_law_list(handle);
+        return n ? Array.from(geometryResult(wasm, n)) : [];
+    };
+    function wrap(handle) {
+        check(handle > 0);
+        const type = functionTypes[wasm.function_law_type(handle)];
+        const law = {
+            getType: () => type,
+            sample(x) {
+                check(Number.isFinite(x));
+                return Array.from(geometryResult(wasm, wasm.function_law_sample(handle, x)));
+            },
+        };
+        for (const [getter, setter, field] of functionLawFields[type]) {
+            law[getter] = () => wasm.function_law_get(handle, field);
+            if (setter) law[setter] = value => {
+                check(Number.isFinite(value) && wasm.function_law_set(handle, field, value));
+            };
+        }
+        const pair = field => p => {
+            check(p?.length === 2 && wasm.function_law_set2(handle, field, p[0], p[1]));
+        };
+        const operand = which => other => {
+            check(other === null || handles.has(other));
+            check(wasm.function_law_operand(handle, which, other === null ? 0 : handles.get(other)));
+        };
+        if (type === "POLY") {
+            law.getCoefficients = () => list(handle);
+            law.setCoefficients = coefficients => {
+                check((Array.isArray(coefficients) || ArrayBuffer.isView(coefficients)) &&
+                    coefficients.length <= 1_000_000);
+                writeVectors(wasm, wasm.mesh_values, coefficients);
+                check(wasm.function_law_set_coefficients(handle));
+            };
+        } else if (type === "CONSTACC") {
+            law.setAccelerationPoints = (end, start) => pair(0)([end, start]);
+        } else if (type === "SINE_STEP") {
+            law.setFirstPoint = pair(0);
+            law.setSecondPoint = pair(1);
+            law.getFirstPoint = () => [0, 1].map(f => wasm.function_law_get(handle, f));
+            law.getSecondPoint = () => [2, 3].map(f => wasm.function_law_get(handle, f));
+        } else if (type === "FILLET3") {
+            law.setup = () => check(wasm.function_law_call(handle, 0));
+            law.getCubic = () => list(handle);
+        } else if (type === "INTERP") {
+            law.addPoint = (x, y, overwrite = false) => {
+                check(typeof overwrite === "boolean" && wasm.function_law_add_point(handle, x, y, overwrite));
+            };
+            law.reset = () => check(wasm.function_law_call(handle, 1));
+            law.getTable = () => {
+                const v = list(handle);
+                return Array.from({ length: v.length / 2 }, (_, i) => [v[2 * i], v[2 * i + 1]]);
+            };
+            law.setExtrapolate = on => check(typeof on === "boolean" && wasm.function_law_set(handle, 5, Number(on)));
+            law.getExtrapolate = () => wasm.function_law_get(handle, 5) === 1;
+        } else if (type === "CONSTJERK") {
+            law.getBoundaryConditions = () => list(handle);
+            law.setupLimits = (q0, q1, vmax, amax, jmax) => {
+                check([q0, q1, vmax, amax, jmax].every(Number.isFinite));
+                check(wasm.function_law_jerk_setup(handle, 1, q0, q1, vmax, amax, jmax));
+            };
+        } else if (type === "OPERATOR") {
+            law.setFirstOperandFunction = operand(0);
+            law.setSecondOperandFunction = operand(1);
+        } else if (type === "MIRROR") {
+            law.setOperandFunction = operand(0);
+        } else if (type === "REPEAT") {
+            law.setRepeatedFunction = operand(0);
+        }
+        handles.set(law, handle);
+        return law;
+    }
+    return {
+        // Default construction by the C++ type name, such as "SINE".
+        create(type) {
+            const kind = functionTypes.indexOf(type);
+            check(kind >= 0 && functionLawFields[type] !== undefined && type !== "SINE_STEP");
+            return wrap(wasm.function_law_create(kind));
+        },
+        sineStep(p1, p2) {
+            check(p1?.length === 2 && p2?.length === 2);
+            return wrap(wasm.function_law_sine_step(p1[0], p1[1], p2[0], p2[1]));
+        },
+        types: functionTypes,
+        memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }
 

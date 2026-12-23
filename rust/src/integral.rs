@@ -34,6 +34,9 @@ fn spacing(start: f64, end: f64, samples: usize) -> Option<f64> {
 }
 
 impl Integral {
+    pub fn function_type(&self) -> crate::function_law::FunctionType {
+        crate::function_law::FunctionType::Integral
+    }
     /// Build the initial table. For consistency with Chrono, evaluate
     /// both ends of each interval, including the repeated interior points.
     pub fn new(
@@ -184,6 +187,9 @@ pub struct LinkedIntegral<F> {
 }
 
 impl<F: ScalarFunction> LinkedIntegral<F> {
+    pub fn function_type(&self) -> crate::function_law::FunctionType {
+        crate::function_law::FunctionType::Integral
+    }
     pub fn new(start: f64, end: f64, samples: usize, offset: f64, integrand: F) -> Option<Self> {
         let table = Integral::new(start, end, samples, offset, |x| integrand.value(x))?;
         Some(Self { table, integrand })

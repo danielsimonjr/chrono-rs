@@ -1,24 +1,24 @@
 name	line	rust	js	evidence
 class ChApi ChFunctionFillet3	31	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Stateless cubic Hermite law; fixture kind 1.
-ChFunctionFillet3()	33	missing	missing	missing — The stateless law takes width, end values and slopes as arguments.
-ChFunctionFillet3(const ChFunctionFillet3& other)	35	missing	missing	missing — not needed: plain values are Copy.
-~ChFunctionFillet3()	36	missing	missing	missing — not needed: automatic cleanup.
-Clone()	39	missing	missing	missing — not needed: plain values are Copy.
-GetType()	41	missing	missing	missing — No runtime ChFunction type discriminator; archive tags name the class.
+ChFunctionFillet3()	33	rust/src/function_law.rs Fillet3Function::default	createFunctionLaw law.getWidth	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Width 1, ends 0 and a zero cubic until Setup.
+ChFunctionFillet3(const ChFunctionFillet3& other)	35	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+~ChFunctionFillet3()	36	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	39	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+GetType()	41	rust/src/function_law.rs Fillet3Function::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	43	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 0, both ends and outside.
 GetDer(double x)	44	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 1.
 GetDer2(double x)	45	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 2.
 GetDer3(double x)	46	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 3.
 SetWidth(double width)	48	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument. A zero width gives NaN; C++ accepts it and divides by zero in Setup.
-GetWidth()	50	missing	missing	missing — The stateless law takes the width as an argument.
+GetWidth()	50	rust/src/function_law.rs Fillet3Function::width	createFunctionLaw law.getWidth	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — A negative width refused; a zero width refused too (C++ solves a singular system).
 Setup()	54	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Coefficients are computed per sample.
 SetStartVal(double val_start)	57	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument.
 SetEndVal(double val_end)	60	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument.
 SetStartDer(double der_start)	63	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument.
 SetEndDer(double der_end)	66	rust/src/motion_profile.rs fillet3	createMotionProfiles.fillet3	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument.
-GetStartVal()	69	missing	missing	missing — The stateless law takes it as an argument.
-GetEndVal()	72	missing	missing	missing — The stateless law takes it as an argument.
-GetStartDer()	75	missing	missing	missing — The stateless law takes it as an argument.
-GetEndDer()	78	missing	missing	missing — The stateless law takes it as an argument.
+GetStartVal()	69	rust/src/function_law.rs Fillet3Function::start_val	createFunctionLaw law.getStartVal	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Stored at once; the cubic changes only at Setup.
+GetEndVal()	72	rust/src/function_law.rs Fillet3Function::end_val	createFunctionLaw law.getEndVal	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Stored at once; the cubic changes only at Setup.
+GetStartDer()	75	rust/src/function_law.rs Fillet3Function::start_der	createFunctionLaw law.getStartDer	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Stored at once; the cubic changes only at Setup.
+GetEndDer()	78	rust/src/function_law.rs Fillet3Function::end_der	createFunctionLaw law.getEndDer	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Stored at once; the cubic changes only at Setup.
 ArchiveOut(ChArchiveOut& archive_out)	81	rust/src/chrono_archive/sequence.rs SequenceArchive::to_json	missing	rust/tests/sequence_edit.rs + rust/tests/sequence_edit.mjs — Only as a node of an archived ChFunctionSequence.
 ArchiveIn(ChArchiveIn& archive_in)	84	rust/src/chrono_archive/sequence.rs SequenceArchive::from_json	missing	rust/tests/sequence_edit.rs + rust/tests/sequence_edit.mjs — Only as a node of an archived ChFunctionSequence.

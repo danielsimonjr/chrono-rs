@@ -9937,6 +9937,17 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   are accepted in JavaScript. Coefficients start with the constant term.
   Use `chronoPolynomial` or Rust's `chrono_polynomial` to reproduce
   Chrono's sums of powers and numerical third derivative.
+- `function_law` holds the ChFunction classes with their C++ getters,
+  setters and defaults (`SineFunction`, `ConstAccFunction`,
+  `Fillet3Function` and the others); `FunctionType` is ChFunction::Type,
+  and each class answers `function_type`. Setters that C++ guards with an
+  exception return `None` and keep the state. `Interpolator` adds
+  `add_point`, `reset`, `table`, `start`, `end`, `max` and `min` and keeps
+  the C++ lookup cursor, which picks the segment at an interior knot.
+  `createFunctionLaw(source)` creates laws by C++ type name, such as
+  `laws.create("SINE")`, with methods named as in C++ (`getAmplitude`,
+  `setFrequency`, `addPoint`, `setOperandFunction`). The replay
+  core-function-law checks them against the compiled classes.
 - `functions::sample` and `createFunctionLambda(source, f)` compute
   forward differences for a scalar callback. Use a pure function as it
   can be evaluated several times per sample. `function_operator::Operator`

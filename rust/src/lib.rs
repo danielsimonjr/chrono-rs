@@ -58,6 +58,7 @@ pub mod fmi2;
 pub mod fmi3;
 pub mod fsi;
 pub mod function_analysis;
+pub mod function_law;
 pub mod function_operator;
 pub mod functions;
 pub mod gauss_rule;

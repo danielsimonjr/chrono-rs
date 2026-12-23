@@ -2,10 +2,10 @@ name	line	rust	js	evidence
 class ChApi ChFunctionConstAcc	36	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Stateless law; fixture kind 0.
 ChFunctionConstAcc()	38	rust/src/chrono_archive/functions/library.rs FunctionLibrary::create	createFunctionLibrary.create	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Default construction sampled against C++ defaults: displacement 1, ramps 0.5 and 0.5, duration 1.
 ChFunctionConstAcc(double displacement, double acceleration1_end, double acceleration2_start, double duration)	39	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument order x, displacement, ramp ends, duration. Rejects a zero first ramp and a zero duration, which C++ accepts and divides by.
-ChFunctionConstAcc(const ChFunctionConstAcc& other)	40	missing	missing	missing — not needed: plain values are Copy.
-~ChFunctionConstAcc()	41	missing	missing	missing — not needed: automatic cleanup.
-Clone()	44	missing	missing	missing — not needed: plain values are Copy.
-GetType()	46	missing	missing	missing — No runtime ChFunction type discriminator; archive tags name the class.
+ChFunctionConstAcc(const ChFunctionConstAcc& other)	40	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+~ChFunctionConstAcc()	41	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	44	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+GetType()	46	rust/src/function_law.rs ConstAccFunction::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	48	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 0.
 GetDer(double x)	49	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 1.
 GetDer2(double x)	50	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Sample index 2.
@@ -15,10 +15,10 @@ SetFirstAccelerationEnd(double acceleration1_end)	58	rust/src/motion_profile.rs 
 SetSecondAccelerationStart(double acceleration2_start)	62	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument. C++ clamps it to the first ramp end; Rust rejects the inverted pair.
 SetDisplacement(double displacement)	66	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Argument.
 SetAccelerationPoints(double acceleration1_end, double acceleration2_start)	69	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Arguments. An inverted pair gives NaN, where C++ throws.
-GetDuration()	72	missing	missing	missing — The stateless law takes the duration as an argument.
-GetFirstAccelerationEnd()	75	missing	missing	missing — The stateless law takes it as an argument.
-GetSecondAccelerationStart()	78	missing	missing	missing — The stateless law takes it as an argument.
-GetDisplacement()	81	missing	missing	missing — The stateless law takes it as an argument.
+GetDuration()	72	rust/src/function_law.rs ConstAccFunction::duration	createFunctionLaw law.getDuration	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 1; a zero duration is refused (C++ accepts it against its message).
+GetFirstAccelerationEnd()	75	rust/src/function_law.rs ConstAccFunction::first_acceleration_end	createFunctionLaw law.getFirstAccelerationEnd	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Clamped to the second ramp start, as in C++.
+GetSecondAccelerationStart()	78	rust/src/function_law.rs ConstAccFunction::second_acceleration_start	createFunctionLaw law.getSecondAccelerationStart	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Clamped to the first ramp end, as in C++.
+GetDisplacement()	81	rust/src/function_law.rs ConstAccFunction::displacement	createFunctionLaw law.getDisplacement	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — Default 1, then -2.
 GetPositiveAccelerationCoeff()	84	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.
 GetNegativeAccelerationCoeff()	87	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.
 GetVelocityCoefficient()	90	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.

@@ -293,6 +293,7 @@ mod fluid;
 mod fmi2;
 mod fmi_units;
 mod function_analysis;
+mod function_law;
 mod function_operator;
 mod gauss_rule;
 mod geometry;
