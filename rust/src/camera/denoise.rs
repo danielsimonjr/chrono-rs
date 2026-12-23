@@ -271,6 +271,22 @@ mod tests {
     }
 
     #[test]
+    fn the_color_sigma_halves_with_each_pass() {
+        let denoiser = Denoiser {
+            passes: 4,
+            sigma_color: 0.5,
+            sigma_albedo: 0.25,
+            sigma_normal: 2.,
+        };
+        let schedule = denoiser.schedule().unwrap();
+        for (i, pass) in schedule.iter().enumerate() {
+            assert_eq!(pass.step, 1 << i);
+            assert_eq!(pass.color, 4. * 4f64.powi(i as i32));
+            assert_eq!((pass.albedo, pass.normal), (16., 0.25));
+        }
+    }
+
+    #[test]
     fn a_constant_image_stays_constant() {
         let mut pixels = image(37, 23, |_| Vec3::new(0.25, 0.5, 0.75));
         Denoiser::default().apply(37, 23, &mut pixels).unwrap();

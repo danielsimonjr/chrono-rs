@@ -390,6 +390,31 @@ fn the_medium_scatters_a_directional_light() {
         (rule - integral).abs() <= 2e-3 * integral,
         "{rule} {integral}"
     );
+    // With falloff the point light of range 10 m sends color 0.01 range^2 / r^2
+    // to a point r away, before the loss in the fog.
+    point.lights = vec![Light::Point {
+        position: lamp,
+        color,
+        range: 10.,
+        constant: false,
+    }];
+    let falling = camera(Integrator::Volumetric)
+        .render(&scene, &back, &point, 1)
+        .unwrap()[3 * 9 + 4]
+        .color;
+    let rule = (0..16)
+        .map(|k| {
+            let u = (k as f64 + 0.5) / 16.;
+            let r = (Vec3::new((1. - u).ln() / 0.1, 0., 0.) - lamp).norm();
+            through(u) * 0.01 * 100. / (r * r)
+        })
+        .sum::<f64>()
+        / 16.;
+    assert!(
+        (falling - lit * rule).norm() <= 1e-12 * lit.norm(),
+        "{falling:?} {:?}",
+        lit * rule
+    );
     // A roof in the way of the light leaves the medium below it dark.
     let objects = vec![
         scene.objects()[0].clone(),
