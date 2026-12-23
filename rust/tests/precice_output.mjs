@@ -158,6 +158,10 @@ assert.equal((await tracePreciceOutput(wasm, { xml, ...solid, fileName: "p".repe
         assert.equal(call(bad), 0, JSON.stringify(Object.keys(bad)));
     }
     assert.ok(call({ window: 0.1, step: 0.1, end: 2000 * 0.1 }) > 0);
+    put(["3\n1 2 3\n4 5 6\n7 8 9\n"]);
+    assert.equal(raw.precice_points(3, 0), 9);
+    assert.equal(raw.precice_points(1, 0), -1);
+    assert.equal(raw.precice_points(3, 2), -1);
 }
 
 console.log(`precice_output: ${cases.length} cases, ${lines} terminal lines, largest relative error ${worst.toExponential(2)}`);

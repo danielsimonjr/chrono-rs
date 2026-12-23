@@ -2,8 +2,8 @@
 //! verbose ChPreciceAdapter, its output frames and the ASCII output file.
 use chrono_rs::math::Vec3;
 use chrono_rs::precice::{
-    reset_compiled_frame_counters, Adapter, Error, OutputFormat, OutputMode, OutputProbe,
-    OutputSettings, ProbeOptions, Script, ScriptedPartner, Trace,
+    reset_compiled_frame_counters, Adapter, DataBlock, Error, Mesh, OutputFormat, OutputMode,
+    OutputProbe, OutputSettings, ProbeOptions, Scheme, Script, ScriptedPartner, Trace,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -238,6 +238,7 @@ fn compare(id: usize, reference: &[Row], got: &Produced, numbers: bool) {
 /// The compiled adapter: the function-static frame counter of Output carries
 /// from one adapter to the next (case 1 goes on at frame 6, case 5 writes no frame) and the
 /// cumulative "Write data"/"Read data" message is printed once per mesh.
+/// OnWriteOutput is `on_write_output` of [OutputProbe]: rows 40 and the file.
 #[test]
 fn compiled_messages_and_frames_match_the_reference() {
     let reference = reference();
@@ -300,7 +301,10 @@ fn invalid_output_settings_are_refused() {
     let mut adapter = Adapter::<ScriptedPartner>::new(XML_SERIAL, "").unwrap();
     assert!(adapter.messages().is_empty());
     // RegisterMesh of a mesh without interface: the C++ only asserts m_interfaces_created.
-    assert_eq!(adapter.register_mesh("SolidMesh", &[Vec3::ZERO]), Err(Error::State));
+    assert_eq!(
+        adapter.register_mesh("SolidMesh", &[Vec3::ZERO]),
+        Err(Error::State)
+    );
     let before = adapter.output_settings().clone();
     for fps in [0., -1., f64::NAN, f64::INFINITY] {
         assert_eq!(
@@ -507,6 +511,35 @@ fn getters_match_the_registration_messages() {
             )
         );
     }
+    // CouplingMeshInfo, CouplingDataInfo, CouplingSchemeInfo and the added-mass flags.
+    let mesh: &Mesh = adapter.mesh("SolidMesh").unwrap();
+    let force: &DataBlock = &mesh.data["Force"];
+    assert_eq!(
+        (mesh.kind.as_str(), mesh.vertex_ids.len()),
+        ("RIGID_BODY_REFS", 3)
+    );
+    assert_eq!(
+        (force.kind.as_str(), force.used, force.values.len()),
+        ("FORCES", true, 9)
+    );
+    let config = adapter.configuration();
+    assert!(!config.added_mass && !config.dynamic_added_mass);
+    let scheme: &Scheme = &config.schemes[0];
+    assert_eq!(
+        (scheme.kind.as_str(), scheme.serial, scheme.second.as_str()),
+        ("serial-implicit", true, "Solid")
+    );
+    // WriteDataBlock after SetDataBlock, as a derived adapter writes one block.
+    adapter
+        .set_data_block("SolidMesh", "Displacement", &[0.5; 9])
+        .unwrap();
+    adapter
+        .write_data_block("SolidMesh", "Displacement")
+        .unwrap();
+    assert_eq!(
+        adapter.write_data_block("SolidMesh", "Ghost"),
+        Err(Error::InvalidInput)
+    );
     assert_eq!(adapter.max_time_step(), Some(0.1));
     assert!(adapter.is_coupling_ongoing());
     assert!(!adapter.is_time_window_complete());

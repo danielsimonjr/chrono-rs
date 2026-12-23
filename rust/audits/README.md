@@ -986,7 +986,7 @@ item or a test that never names the item.
 | [ChPostProcessBase.h](ChPostProcessBase.h.tsv) | 7 | 6 | 7 | 7 | 0 |
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 3 | 11 | 3 | 23 |
 | [ChApiPrecice.h](ChApiPrecice.h.tsv) | 1 | 1 | 1 | 1 | 0 |
-| [ChPreciceAdapter.h](ChPreciceAdapter.h.tsv) | 127 | 4 | 7 | 4 | 12 |
+| [ChPreciceAdapter.h](ChPreciceAdapter.h.tsv) | 127 | 4 | 4 | 4 | 11 |
 | [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 41 | 43 | 11 | 17 |
 | [ChPreciceAdapterSph.h](ChPreciceAdapterSph.h.tsv) | 47 | 47 | 47 | 47 | 0 |
 | [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 10 | 11 | 8 | 7 |
@@ -1445,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27833 | 10543 | 12315 | 11797 | 2393 |
+| **All reviewed declarations** | 27833 | 10543 | 12312 | 11797 | 2392 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

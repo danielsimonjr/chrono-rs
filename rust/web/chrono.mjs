@@ -19663,6 +19663,18 @@ export async function tracePreciceAdapter(source, { xml, yaml = "", participant 
     return { rows, error };
 }
 
+// ReadPoints of ChPreciceAdapter (a point count, then one point per line, at most 64 MiB of text), then
+// SetVerticesToData: the coordinates flattened for a preCICE mesh of `dimensions` 2 (x, y per point) or 3 (x, y, z).
+// With compiledQuirks a last line without a line end is refused, as the C++ stream throws there.
+export async function readPrecicePoints(source, text, { dimensions = 3, compiledQuirks = false } = {}) {
+    check(typeof text === "string" && (dimensions === 2 || dimensions === 3) && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    writeBytes(wasm, new TextEncoder().encode(text));
+    const n = wasm.precice_points(dimensions, compiledQuirks ? 1 : 0);
+    check(n >= 0);
+    return n === 0 ? [] : Array.from(geometryResult(wasm, n));
+}
+
 // The verbose ChPreciceAdapter (SetVerbose, SetModelName, EnableOutput, SetOutputDir, SetOutputSettings,
 // EnableVisualization, SetVisualizationSettings) with the probe of precice-output.sh, whose OnWriteOutput writes the
 // channel "x" (m). `fileName` is the configuration file the messages name; format "NONE" | "ASCII" | "HDF5", mode

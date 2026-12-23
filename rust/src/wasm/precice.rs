@@ -102,6 +102,34 @@ pub extern "C" fn precice_trace(
     len
 }
 
+/// ReadPoints of ChPreciceAdapter on the text in the shared byte buffer (a
+/// count, then one point per line), then SetVerticesToData: the coordinates
+/// flattened for a mesh of `dimensions` 2 (x, y) or 3 (x, y, z). With
+/// `compiled` a last line without a line end is refused, as the C++ stream
+/// throws there. Returns the number of values, -1 for invalid input.
+#[no_mangle]
+pub extern "C" fn precice_points(dimensions: u32, compiled: u32) -> i32 {
+    if !(2..=3).contains(&dimensions) || compiled > 1 {
+        return -1;
+    }
+    let points = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        crate::precice::read_points(text, compiled == 1).ok()
+    });
+    let Some(points) = points else { return -1 };
+    let out = if dimensions == 3 {
+        crate::precice::vertices_to_data(&points)
+    } else {
+        let flat: Vec<[f64; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
+        crate::precice::vertices_to_data_2d(&flat)
+    };
+    let Ok(n) = i32::try_from(out.len()) else {
+        return -1;
+    };
+    DATA.with(|slot| slot.replace(out));
+    n
+}
+
 /// The state of an initialized adapter as JSON for [precice_output_trace]:
 /// names, read time, time step (s), switches, output settings, the parsed
 /// configuration and each coupling mesh with its data.
