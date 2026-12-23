@@ -249,8 +249,10 @@ fn largest_eigenvalue(
 /// per entry of `boundary` (composed friction and cohesion) with two
 /// tangent rows each when `boundary_friction`, then `pairs`
 /// particle-particle contacts with the container's friction and cohesion
-/// (two tangent rows each when the friction is not zero). `particles` is
-/// the particle count that `SetR` reads.
+/// (two tangent rows each when the friction is not zero), then `free` rows
+/// without projection (the density and viscous rows of
+/// `ChFluidContainer`). `particles` is the particle count that `SetR`
+/// reads.
 ///
 /// With `compiled_quirks` false a stage below `solver_mode` keeps these
 /// rows in its product and right-hand side; with true it gives the
@@ -266,6 +268,9 @@ pub struct NodeRows {
     pub pairs: usize,
     pub pair_friction: f64,
     pub pair_cohesion: f64,
+    /// Rows after the pairs that no projection acts on (the density and
+    /// viscous rows of a fluid).
+    pub free: usize,
     pub particles: usize,
     pub compiled_quirks: bool,
 }
@@ -277,7 +282,7 @@ impl NodeRows {
 
     /// Number of rows.
     pub fn rows(&self) -> usize {
-        self.boundary_rows() + self.pairs * if self.pair_friction != 0. { 3 } else { 1 }
+        self.boundary_rows() + self.pairs * if self.pair_friction != 0. { 3 } else { 1 } + self.free
     }
 
     fn valid(&self) -> bool {

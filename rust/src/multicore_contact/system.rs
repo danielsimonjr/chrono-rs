@@ -672,6 +672,13 @@ impl SystemNsc {
         let problem = rows.problem();
         let n = problem.size();
         let mut gamma = vec![0.; n];
+        // PreSolve of a fluid: the warm start of its density rows.
+        let density_start = problem.unilaterals()
+            + problem.bilaterals()
+            + node_rows.as_ref().map_or(0, |r| r.density_start);
+        if let Some(p) = particles {
+            p.warm_start(&mut gamma, density_start);
+        }
         let mut memory = self.memory.clone();
         let mut local = self.solver.local_solver_mode;
         let mut report = StepReport {
@@ -679,6 +686,7 @@ impl SystemNsc {
             iterations: 0,
             residual: self.residual,
         };
+        let mut fluid = None;
         let velocity = if n > 0 {
             let r_full = rows.rhs(&m_invk)?;
             // PerformStabilization: MINRES on the bilateral rows alone.
@@ -722,6 +730,19 @@ impl SystemNsc {
                 report.iterations += out.performed;
                 report.residual = out.residual;
             }
+            // PostSolve of a fluid, before ComputeImpulses.
+            if let (Some(p), Some(nb), Some(r)) = (particles, &neighbors, &node_rows) {
+                if p.fluid_settings().is_some() {
+                    let density = r.density.clone();
+                    fluid = Some(p.post_solve(
+                        nb,
+                        &mut gamma,
+                        density_start,
+                        density,
+                        self.compiled_quirks,
+                    )?);
+                }
+            }
             rows.velocity(&m_invk, &gamma)?
         } else {
             m_invk
@@ -729,7 +750,7 @@ impl SystemNsc {
 
         // AdvanceDynamics, then UpdatePosition of the particles.
         let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
-        let moved = match (particles, &neighbors) {
+        let moved = match (fluid.as_ref().or(particles), &neighbors) {
             (Some(p), Some(n)) => {
                 let mut p = p.clone();
                 if !p.advance(n, &velocity[6 * self.bodies.len()..], dt) {

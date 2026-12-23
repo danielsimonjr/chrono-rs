@@ -23928,17 +23928,33 @@ function multicoreRows(wasm, n) {
 // Add3DOFContainer with a ChParticleContainer: {positions, velocities,
 // settings} with the fields of Ch3DOFContainer and ChParticleContainer and
 // their C++ defaults; family is [group, mask] bits.
-function setMulticoreParticles(wasm, { positions, velocities = [], ...settings }) {
+// A fluid takes {fluid: {rho, viscosity, epsilon, tau, artificialPressure,
+// artificialPressureK, artificialPressureDq, artificialPressureN,
+// enableViscosity}} with the ChFluidContainer defaults, and mass 1 by default.
+function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...settings }) {
     check(Array.isArray(positions) && positions.length <= 4096 && Array.isArray(velocities) && velocities.length <= positions.length);
     const {
         kernelRadius = .04, collisionEnvelope = 0, contactRecoverySpeed = 10, contactCohesion = 0, contactCompliance = 0,
-        contactMu = 0, maxVelocity = 20, alpha = 0, family = [1, 0x7fff], mass = .037037, mu = 0, cohesion = 0, compliance = 0,
+        contactMu = 0, maxVelocity = 20, alpha = 0, family = [1, 0x7fff], mass = fluid ? 1 : .037037, mu = 0, cohesion = 0,
+        compliance = 0,
     } = settings;
     check(Array.isArray(family) && family.length === 2);
     const records = positions.flatMap((p, i) => [...vector(p), ...vector(velocities[i] ?? [0, 0, 0])]);
-    writeVectors(wasm, wasm.mesh_values, [kernelRadius, collisionEnvelope, contactRecoverySpeed, contactCohesion,
-        contactCompliance, contactMu, maxVelocity, alpha, ...family, mass, mu, cohesion, compliance], records);
-    check(wasm.multicore_nsc_set_particles(positions.length));
+    const base = [kernelRadius, collisionEnvelope, contactRecoverySpeed, contactCohesion, contactCompliance, contactMu,
+        maxVelocity, alpha, ...family, mass, mu, cohesion, compliance];
+    if (fluid === undefined) {
+        writeVectors(wasm, wasm.mesh_values, base, records);
+        check(wasm.multicore_nsc_set_particles(positions.length));
+        return;
+    }
+    const {
+        rho = 1000, viscosity = 0, epsilon = 1e-3, tau = .004, artificialPressure = false, artificialPressureK = .01,
+        artificialPressureDq = .008, artificialPressureN = 4, enableViscosity = false,
+    } = fluid;
+    check(typeof artificialPressure === "boolean" && typeof enableViscosity === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [...base, rho, viscosity, epsilon, tau, artificialPressure ? 1 : 0,
+        artificialPressureK, artificialPressureDq, artificialPressureN, enableViscosity ? 1 : 0], records);
+    check(wasm.multicore_nsc_set_fluid(positions.length));
 }
 
 // ChSystemMulticoreNSC: rigid bodies with primitive collision shapes, the
@@ -24012,6 +24028,12 @@ export async function createMulticoreSystem(source, {
             return Array.from({ length: n / 6 }, (_, i) => ({
                 position: Array.from(out.subarray(6 * i, 6 * i + 3)), velocity: Array.from(out.subarray(6 * i + 3, 6 * i + 6)),
             }));
+        },
+        // GetFluidDensity: the densities of a fluid after the last step (sorted order).
+        density() {
+            const n = wasm.multicore_nsc_density();
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
         },
         // The impulses of all rows of the last step (contacts, bilateral rows, particle rows).
         impulses() {

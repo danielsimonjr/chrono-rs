@@ -2673,14 +2673,25 @@ the rigid grid, which the particle box widens; PRIMS with MPR fallback), and
 ChConstraintUtils and the particle-particle rows after the bilateral rows,
 with three velocity columns per particle in sorted order and the projection
 of `ChParticleContainer::Project`. `UpdatePosition` limits the speed and
-moves the particles back in insertion order. The [C++
+moves the particles back in insertion order. `ParticleContainer::fluid`
+with `FluidSettings` gives the rows of `ChFluidContainer` in place of the
+particle-particle rows: one density row per particle (poly6 densities,
+normalized, with the compiled gradient `container_spiky_gradient`, the
+`KGSPIKY * xij` of ChFluidContainer.cpp:229 and :297 without the 1/d of the
+header gradient), three viscous rows per particle with viscosity, the
+compliance of epsilon and tau, the warm start of `PreSolve` and the
+artificial pressure of `PostSolve`. The [C++
 comparison](tests/multicore_particles.rs) replays four compiled scenes of 27
 particles (alone without friction and with a speed limit, alone with
 friction, cohesion and compliance, on a floor box under a falling sphere,
 and that scene with a normal stage below SLIDING): every body and particle
 state and the impulses of all rows agree bit for bit natively and through
 the `particles` option, `setParticles`, `particles` and `impulses` of
-`createMulticoreSystem` in Wasm.
+`createMulticoreSystem` in Wasm. [Three fluid scenes](tests/multicore_fluid.rs)
+after demo_MCORE_fluidNSC (artificial pressure, viscous rows, a floor and a
+sphere) agree with the compiled steps to 1.4e-17 on every state, impulse
+and density natively, and to 6.8e-13 (the `powf` of the Wasm math
+library) with the `fluid` field of `particles` and `density` in Wasm.
 
 Three compiled defects are not reproduced unless `compiled_quirks` is set,
 or are refused: particles without any rigid shape crash the compiled step
@@ -2693,8 +2704,12 @@ and the documented step replaces by the whole rows; when that count passes
 the rows, the compiled copy runs past R and corrupts the heap, and the step
 is refused. A neighbour list that would pass 64 entries (C++ cuts it and
 miscounts its rows) refuses the step. Jacobi and Gauss-Seidel refuse
-particle rows; `ChFluidContainer` is not ported yet. A container holds at
-most 4096 particles.
+particle rows. `Normalize_Density_Fluid` divides the densities in place
+while later sums read them, a race between threads that one thread turns
+into reading lower neighbours already normalized
+(ChFluidContainer.cpp:242-257): the documented sums read the raw
+densities, and `compiled_quirks` gives the one-thread order the fluid
+replays use. A container holds at most 4096 particles.
 
 ### Multicore contact reports
 

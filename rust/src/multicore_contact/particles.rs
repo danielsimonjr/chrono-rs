@@ -1,6 +1,7 @@
 // Copyright (c) 2016 projectchrono.org. BSD license, see LICENSE.
 //! The 3-DOF particles of Chrono::Multicore: `Ch3DOFContainer` with
-//! `ChParticleContainer` (ChParticleContainer.cpp), the pass
+//! `ChParticleContainer` (ChParticleContainer.cpp) or `ChFluidContainer`
+//! (ChFluidContainer.cpp), the pass
 //! `ChNarrowphase::ProcessParticles` (ChNarrowphase.cpp:398) with the box of
 //! `ChBroadphase::ParticleBoundingBox`, and the rigid-particle rows of
 //! ChConstraintUtils (`BuildRigidParticleBoundary`,
@@ -15,15 +16,21 @@
 //! particle is a sphere of radius `kernel_radius / 2`. The rows follow the
 //! bilateral rows of a step: rigid-particle rows (one normal row per
 //! contact, then two tangent rows per contact when `contact_mu` is not
-//! zero), then particle-particle rows (one normal row per pair, then two
-//! tangent rows per pair when `mu` is not zero). Velocity columns of the
+//! zero), then for particles the particle-particle rows (one normal row per
+//! pair, then two tangent rows per pair when `mu` is not zero) and for a
+//! fluid one density row per particle and, with viscosity, three viscous
+//! rows per particle. Velocity columns of the
 //! particles follow the six of every body, in the sorted order of the
 //! pass; [`ParticleContainer::advance`] maps them back.
 
 use super::constraints::{orthogonalize, Body};
+use super::fluid_kernels::poly6;
 use super::solver::NodeRows;
 use crate::collision::system::ParticleContact;
 use crate::math::Vec3;
+
+/// `F_PI` of ChFluidKernels.h.
+const F_PI: f64 = std::f64::consts::PI;
 
 /// Most particles of one container.
 pub const MAX_PARTICLES: usize = 4096;
@@ -108,13 +115,79 @@ impl ParticleSettings {
     }
 }
 
-/// `ChParticleContainer` of one system: settings, positions (m) and
-/// velocities (m/s) in insertion order (`pos_3dof`, `vel_3dof`).
+/// The fields of `ChFluidContainer` beyond those of [`ParticleSettings`],
+/// with their C++ defaults. A fluid reads `mass` of [`ParticleSettings`]
+/// as its particle mass (1 kg in the C++ constructor) and none of the
+/// particle-particle fields.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FluidSettings {
+    /// Rest density, kg/m³ (1000).
+    pub rho: f64,
+    /// Viscosity of the viscous rows (0).
+    pub viscosity: f64,
+    /// Compliance of the density rows (1e-3).
+    pub epsilon: f64,
+    /// Relaxation time of the density rows, s (0.004).
+    pub tau: f64,
+    /// Add the artificial pressure after the solve (false).
+    pub artificial_pressure: bool,
+    /// Its scale k (0.01), reference distance dq (m, 0.2 times the
+    /// kernel radius at construction: 0.008) and exponent n (4).
+    pub artificial_pressure_k: f64,
+    pub artificial_pressure_dq: f64,
+    pub artificial_pressure_n: f64,
+    /// Three viscous rows per particle (false).
+    pub enable_viscosity: bool,
+}
+
+impl Default for FluidSettings {
+    fn default() -> Self {
+        Self {
+            rho: 1000.,
+            viscosity: 0.,
+            epsilon: 1e-3,
+            tau: 4. * 0.001,
+            artificial_pressure: false,
+            artificial_pressure_k: 0.01,
+            artificial_pressure_dq: 0.2 * 0.04,
+            artificial_pressure_n: 4.,
+            enable_viscosity: false,
+        }
+    }
+}
+
+impl FluidSettings {
+    /// Positive finite density; the other values finite and not negative,
+    /// with a positive reference distance.
+    pub fn valid(&self) -> bool {
+        let others = [
+            self.viscosity,
+            self.epsilon,
+            self.tau,
+            self.artificial_pressure_k,
+            self.artificial_pressure_n,
+        ];
+        self.rho.is_finite()
+            && self.rho > 0.
+            && self.artificial_pressure_dq.is_finite()
+            && self.artificial_pressure_dq > 0.
+            && others.iter().all(|v| v.is_finite() && *v >= 0.)
+    }
+}
+
+/// `Ch3DOFContainer` of one system, with the rows of `ChParticleContainer`
+/// or, given [`FluidSettings`], of `ChFluidContainer`: settings, positions
+/// (m) and velocities (m/s) in insertion order (`pos_3dof`, `vel_3dof`),
+/// and for a fluid the density rows' impulses of the last solve
+/// (`gamma_old`) and the densities of the last step (sorted order).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParticleContainer {
     settings: ParticleSettings,
+    fluid: Option<FluidSettings>,
     positions: Vec<Vec3>,
     velocities: Vec<Vec3>,
+    gamma_old: Vec<f64>,
+    density: Vec<f64>,
 }
 
 /// Result of [`particle_neighbors`]: `particle_indices_3dof` (insertion
@@ -153,6 +226,10 @@ pub struct ParticleRows {
     pub bias: Vec<f64>,
     pub compliance: Vec<f64>,
     pub block: NodeRows,
+    /// Fluid: the row of the first density row in the block, and the
+    /// normalized density of every sorted particle (`density`).
+    pub density_start: usize,
+    pub density: Vec<f64>,
 }
 
 fn length(v: Vec3) -> f64 {
@@ -285,13 +362,175 @@ pub fn particle_neighbors(
     })
 }
 
+// The density and viscous rows of a fluid in one build.
+struct FluidRows<'a> {
+    rows: &'a mut [Vec<(usize, f64)>],
+    bias: &'a mut [f64],
+    compliance: &'a mut [f64],
+}
+
+// `mass * KPOLY6` and `mass * CPOLY6 * H6` of ChFluidContainer.cpp as the
+// macros expand them: ((m 315) / (64 π h⁹)) (h² − d²)³, and h⁶ factor by
+// factor for the particle itself.
+fn mass_poly6(m: f64, dist: Option<f64>, h: f64) -> f64 {
+    let den = 64.0 * F_PI * h * h * h * h * h * h * h * h * h;
+    let c = m * 315.0 / den;
+    match dist {
+        Some(d) => c * (h * h - d * d).powf(3.),
+        None => c * h * h * h * h * h * h,
+    }
+}
+
+/// `KGSPIKY * xij` as ChFluidContainer.cpp:229 and :297 expand it:
+/// (−45 / (π h⁶)) (h − d)² xij, the spiky gradient times d (the header
+/// gradient of [`super::fluid_kernels::grad_spiky`] divides by d) and
+/// without its cutoff at h. The density and viscous rows use this compiled
+/// form. m⁻³ (1/m⁴ times m).
+pub fn container_spiky_gradient(xij: Vec3, dist: f64, h: f64) -> Vec3 {
+    let c = -45.0 / (F_PI * h * h * h * h * h * h) * (h - dist).powf(2.);
+    Vec3::new(c * xij.x, c * xij.y, c * xij.z)
+}
+
+// Density_Fluid, Normalize_Density_Fluid, the viscous rows of Build_D and
+// the density parts of Build_b and Build_E, into the rows after the
+// boundary rows. Returns the normalized densities (sorted order).
+//
+// Normalize_Density_Fluid divides each density in place while the sums of
+// later particles read the densities of their neighbours, so with one
+// thread a neighbour of lower index enters already normalized and with more
+// the result depends on the schedule (a race, ChFluidContainer.cpp:242-257).
+// The documented sums read the densities of Density_Fluid alone;
+// `compiled_quirks` gives the in-place order of one thread.
+fn fluid_rows(
+    s: &ParticleSettings,
+    f: &FluidSettings,
+    neighbors: &ParticleNeighbors,
+    offset: usize,
+    dt: f64,
+    compiled_quirks: bool,
+    out: FluidRows,
+) -> Option<Vec<f64>> {
+    let np = neighbors.sorted.len();
+    let h = s.kernel_radius;
+    let mass = s.mass;
+    let mass_over_density = mass * (1.0 / f.rho);
+    let sorted = &neighbors.sorted;
+    let put = |row: &mut Vec<(usize, f64)>, values: &[(usize, Vec3)]| {
+        let mut values = values.to_vec();
+        values.sort_by_key(|e| e.0);
+        for (b, v) in values {
+            let col = offset + 3 * b;
+            row.extend([(col, v.x), (col + 1, v.y), (col + 2, v.z)]);
+        }
+    };
+    // Density_Fluid.
+    let mut raw = vec![0.; np];
+    for (a, list) in neighbors.lists.iter().enumerate() {
+        let mut dens = 0.;
+        let mut diag = Vec3::ZERO;
+        let mut entries = Vec::with_capacity(list.len());
+        for &b in list {
+            if a == b {
+                dens += mass_poly6(mass, None, h);
+                continue;
+            }
+            let xij = sorted[a] - sorted[b];
+            let dist = length(xij);
+            dens += mass_poly6(mass, Some(dist), h);
+            let k = container_spiky_gradient(xij, dist, h);
+            let od = Vec3::new(
+                mass_over_density * k.x,
+                mass_over_density * k.y,
+                mass_over_density * k.z,
+            );
+            diag -= od;
+            entries.push((b, od));
+        }
+        entries.push((a, diag));
+        put(&mut out.rows[a], &entries);
+        raw[a] = dens;
+    }
+    // Normalize_Density_Fluid.
+    let mut density = raw.clone();
+    for (a, list) in neighbors.lists.iter().enumerate() {
+        let mut dens = 0.;
+        for &b in list {
+            let rho_b = if compiled_quirks { density[b] } else { raw[b] };
+            if a == b {
+                dens += mass_poly6(mass / rho_b, None, h);
+                continue;
+            }
+            let dist = length(sorted[a] - sorted[b]);
+            dens += mass_poly6(mass / rho_b, Some(dist), h);
+        }
+        density[a] = raw[a] / dens;
+    }
+    // Viscous rows.
+    if f.enable_viscosity {
+        let eta: f64 = 0.01;
+        let eta_2 = eta * eta;
+        let mass_2 = mass * mass;
+        let part_b = f.viscosity + f.viscosity;
+        for (a, list) in neighbors.lists.iter().enumerate() {
+            let mut diag = [Vec3::ZERO; 3];
+            let mut entries: [Vec<(usize, Vec3)>; 3] = Default::default();
+            for &b in list.iter().filter(|&&b| b != a) {
+                let xij = sorted[a] - sorted[b];
+                let dist = length(xij);
+                let k = container_spiky_gradient(xij, dist, h);
+                let part_a = 8.0 / (density[a] + density[b]);
+                let part_c = 1.0 / (h * ((dist * dist / (h * h)) + eta_2));
+                let scalar = -mass_2 * part_a * part_b * part_c;
+                for (axis, x) in [xij.x, xij.y, xij.z].into_iter().enumerate() {
+                    let r = Vec3::new(x * k.x * scalar, x * k.y * scalar, x * k.z * scalar);
+                    diag[axis] -= r;
+                    entries[axis].push((b, r));
+                }
+            }
+            for axis in 0..3 {
+                entries[axis].push((a, diag[axis]));
+                put(&mut out.rows[np + 3 * a + axis], &entries[axis]);
+            }
+        }
+    }
+    // Build_b and Build_E.
+    let zeta = 1.0 / (1.0 + 4.0 * f.tau / dt);
+    let f_compliance = 4.0 / (dt * dt) * (f.epsilon * zeta);
+    for a in 0..np {
+        out.bias[a] = -(density[a] / f.rho - 1.0);
+        out.compliance[a] = f_compliance;
+    }
+    density.iter().all(|d| d.is_finite()).then_some(density)
+}
+
 impl ParticleContainer {
-    /// An empty container. `None` for invalid settings.
+    /// An empty particle container. `None` for invalid settings.
     pub fn new(settings: ParticleSettings) -> Option<Self> {
         settings.valid().then(|| Self {
             settings,
             ..Self::default()
         })
+    }
+
+    /// An empty fluid container (`ChFluidContainer`). `None` for invalid
+    /// settings.
+    pub fn fluid(settings: ParticleSettings, fluid: FluidSettings) -> Option<Self> {
+        (settings.valid() && fluid.valid()).then(|| Self {
+            settings,
+            fluid: Some(fluid),
+            ..Self::default()
+        })
+    }
+
+    /// The fluid settings of a fluid container.
+    pub fn fluid_settings(&self) -> Option<&FluidSettings> {
+        self.fluid.as_ref()
+    }
+
+    /// `GetFluidDensity`: the densities of the last step, sorted order
+    /// (empty before the first step and for particles).
+    pub fn density(&self) -> &[f64] {
+        &self.density
     }
 
     /// `AddBodies`: append particles; missing velocities are zero. False,
@@ -386,13 +625,19 @@ impl ParticleContainer {
             return None;
         }
         let offset = 6 * bodies.len();
-        let pairs = neighbors.pairs();
+        let fluid = self.fluid;
+        let pairs = if fluid.is_some() {
+            Vec::new()
+        } else {
+            neighbors.pairs()
+        };
+        let free = fluid.map_or(0, |f| if f.enable_viscosity { 4 * np } else { np });
         let nfc = contacts.len();
         let boundary_friction = s.contact_mu != 0.;
         let pair_friction = s.mu != 0.;
         let nb_rows = if boundary_friction { 3 * nfc } else { nfc };
         let npp = pairs.len();
-        let total = nb_rows + if pair_friction { 3 * npp } else { npp };
+        let total = nb_rows + if pair_friction { 3 * npp } else { npp } + free;
         let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); total];
         let mut bias = vec![0.; total];
         let mut compliance = vec![0.; total];
@@ -465,8 +710,25 @@ impl ParticleContainer {
             bias[row] = cmax(inv_hpa * depth, -s.contact_recovery_speed);
             compliance[row] = com(s.compliance);
         }
+        let density = match fluid {
+            Some(f) => {
+                let start = nb_rows;
+                let out = FluidRows {
+                    rows: &mut rows[start..],
+                    bias: &mut bias[start..],
+                    compliance: &mut compliance[start..],
+                };
+                fluid_rows(s, &f, neighbors, offset, dt, compiled_quirks, out)?
+            }
+            None => Vec::new(),
+        };
         let finite = rows.iter().flatten().all(|e| e.1.is_finite())
             && bias.iter().chain(&compliance).all(|v| v.is_finite());
+        let pair_rows = if fluid.is_some() {
+            (0., 0.)
+        } else {
+            (s.mu, s.cohesion)
+        };
         finite.then_some(ParticleRows {
             rows,
             bias,
@@ -475,12 +737,81 @@ impl ParticleContainer {
                 boundary,
                 boundary_friction,
                 pairs: npp,
-                pair_friction: s.mu,
-                pair_cohesion: s.cohesion,
+                pair_friction: pair_rows.0,
+                pair_cohesion: pair_rows.1,
+                free,
                 particles: np,
                 compiled_quirks,
             },
+            density_start: nb_rows,
+            density,
         })
+    }
+
+    /// `ChFluidContainer::PreSolve`: the impulses of the density (and
+    /// viscous) rows of the last solve, times 0.9, as the start of the
+    /// rows from `density_start`; nothing for particles or when the row
+    /// count changed.
+    pub fn warm_start(&self, gamma: &mut [f64], density_start: usize) {
+        let Some(f) = self.fluid else {
+            return;
+        };
+        let rows = if f.enable_viscosity {
+            4 * self.len()
+        } else {
+            self.len()
+        };
+        if self.gamma_old.len() == rows && density_start + rows <= gamma.len() {
+            for (g, &old) in gamma[density_start..].iter_mut().zip(&self.gamma_old) {
+                *g = old * 0.9;
+            }
+        }
+    }
+
+    /// `ChFluidContainer::PostSolve`: keep the impulses of the density
+    /// (and viscous) rows from `density_start` for the next warm start,
+    /// then add the artificial pressure `Σ k (W(d) / W(dq))^n` over the
+    /// neighbours of every particle to its density row (W the poly6 kernel
+    /// of `KERNEL`; past the kernel radius it is zero unless
+    /// `compiled_quirks`, see [`super::fluid_kernels::poly6`]). Returns the
+    /// container with the kept impulses and `density`; `None` for a
+    /// particle container, a size mismatch or a non-finite result.
+    pub fn post_solve(
+        &self,
+        neighbors: &ParticleNeighbors,
+        gamma: &mut [f64],
+        density_start: usize,
+        density: Vec<f64>,
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let f = self.fluid?;
+        let np = self.len();
+        let rows = if f.enable_viscosity { 4 * np } else { np };
+        if neighbors.sorted.len() != np || density_start + rows > gamma.len() {
+            return None;
+        }
+        let mut next = self.clone();
+        next.gamma_old = gamma[density_start..density_start + rows].to_vec();
+        next.density = density;
+        if f.artificial_pressure {
+            let h = self.settings.kernel_radius;
+            let reference = poly6(f.artificial_pressure_dq, h, compiled_quirks)?;
+            let mut out = gamma[density_start..density_start + np].to_vec();
+            for (a, list) in neighbors.lists.iter().enumerate() {
+                let mut corr = 0.;
+                for &b in list.iter().filter(|&&b| b != a) {
+                    let dist = length(neighbors.sorted[a] - neighbors.sorted[b]);
+                    let w = poly6(dist, h, compiled_quirks)?;
+                    corr += f.artificial_pressure_k * (w / reference).powf(f.artificial_pressure_n);
+                }
+                out[a] += corr;
+            }
+            if !out.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            gamma[density_start..density_start + np].copy_from_slice(&out);
+        }
+        Some(next)
     }
 
     /// `UpdatePosition`: the particle velocities of the solve (three per

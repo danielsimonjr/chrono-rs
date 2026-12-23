@@ -6,7 +6,9 @@ use crate::collision::system::{ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
 use crate::multicore_contact::links::{LinkLock, LockKind};
-use crate::multicore_contact::particles::{ParticleContainer, ParticleSettings, MAX_PARTICLES};
+use crate::multicore_contact::particles::{
+    FluidSettings, ParticleContainer, ParticleSettings, MAX_PARTICLES,
+};
 use crate::multicore_contact::settings::SolverType;
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
 use crate::multicore_contact::system::{ContactReport, RigidBody, SystemNsc, SystemSmc};
@@ -442,13 +444,37 @@ const PARTICLE_SETTINGS: usize = 14;
 /// an invalid value.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_set_particles(count: usize) -> bool {
+    set_container(count, false)
+}
+
+/// `Add3DOFContainer` with a `ChFluidContainer` of `count` particles: DATA
+/// holds the record of [`multicore_nsc_set_particles`] (its friction,
+/// cohesion and compliance unused) with, after the 14 settings, the 9
+/// fluid settings (rest density, viscosity, epsilon, tau, artificial
+/// pressure 0 or 1, its k, dq and n, viscous rows 0 or 1), then six values
+/// per particle. False, with the system unchanged, as for
+/// [`multicore_nsc_set_particles`].
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_fluid(count: usize) -> bool {
+    set_container(count, true)
+}
+
+/// Values of the fluid record of [`multicore_nsc_set_fluid`].
+const FLUID_SETTINGS: usize = 9;
+
+fn set_container(count: usize, fluid: bool) -> bool {
     if count > MAX_PARTICLES {
         return false;
     }
+    let extra = if fluid { FLUID_SETTINGS } else { 0 };
     let Some(container) = DATA.with_borrow(|d| {
-        if d.len() != PARTICLE_SETTINGS + 6 * count {
+        if d.len() != PARTICLE_SETTINGS + extra + 6 * count {
             return None;
         }
+        let flag = |v: f64| match code(v, 2)? {
+            0 => Some(false),
+            _ => Some(true),
+        };
         let bits = |v: f64| code(v, 0x8000).map(|b| b as i16);
         let settings = ParticleSettings {
             kernel_radius: d[0],
@@ -465,8 +491,24 @@ pub extern "C" fn multicore_nsc_set_particles(count: usize) -> bool {
             cohesion: d[12],
             compliance: d[13],
         };
-        let mut c = ParticleContainer::new(settings)?;
-        let records = d[PARTICLE_SETTINGS..].as_chunks::<6>().0;
+        let mut c = if fluid {
+            let f = &d[PARTICLE_SETTINGS..PARTICLE_SETTINGS + FLUID_SETTINGS];
+            let fluid = FluidSettings {
+                rho: f[0],
+                viscosity: f[1],
+                epsilon: f[2],
+                tau: f[3],
+                artificial_pressure: flag(f[4])?,
+                artificial_pressure_k: f[5],
+                artificial_pressure_dq: f[6],
+                artificial_pressure_n: f[7],
+                enable_viscosity: flag(f[8])?,
+            };
+            ParticleContainer::fluid(settings, fluid)?
+        } else {
+            ParticleContainer::new(settings)?
+        };
+        let records = d[PARTICLE_SETTINGS + extra..].as_chunks::<6>().0;
         let pos: Vec<Vec3> = records
             .iter()
             .map(|r| Vec3::new(r[0], r[1], r[2]))
@@ -499,6 +541,22 @@ pub extern "C" fn multicore_nsc_particles() -> i32 {
             for (p, v) in c.positions().iter().zip(c.velocities()) {
                 out.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
             }
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
+/// `GetFluidDensity`: DATA receives the density of every particle of a
+/// fluid container after the last step, in the sorted order of the
+/// neighbour pass; returns the DATA length, or -1 without a system or a
+/// container.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_density() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let out = slot.as_ref()?.particles()?.density().to_vec();
             let n = out.len() as i32;
             DATA.set(out);
             Some(n)
