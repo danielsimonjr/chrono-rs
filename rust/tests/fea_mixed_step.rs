@@ -341,3 +341,47 @@ fn pressure_loads_on_the_shells_match_chrono() {
     let (state, _, _) = replay(&rows, &mut mesh, &ids);
     assert!(state > 1e-3, "state error {state:e}");
 }
+
+/// Links that make the system singular are refused when they are added, with the mesh unchanged: a link whose node
+/// and body are both fixed (`ChSystemDescriptor` keeps its row active, an all-zero row of the KKT matrix) and a second
+/// link of the same kind between the same node and body (two equal rows). A singular step (a free node without mass
+/// and without element) fails with the state unchanged, and the mesh still steps once the cause is gone.
+#[test]
+fn singular_links_are_refused_and_a_singular_step_leaves_the_state() {
+    use chrono_rs::ancf_core::Error;
+    let rows = csv::rows(FIXTURE);
+    let (mut mesh, ids) = build(&rows, false);
+    // Node 1 (tetrahedron) is fixed; so is a new fixed body.
+    let fixed_body = mesh
+        .add_rotation_node([0., 0., 2.], [1., 0., 0., 0.], [0.; 3], [0.; 3], true)
+        .unwrap();
+    let link = mesh.node_frame_link(1, fixed_body, None).unwrap();
+    assert_eq!(mesh.add_link(link), Err(Error::InvalidInput));
+    // A link from the fixed node to the free body is a valid link of Chrono.
+    let held = mesh.node_frame_link(1, 0, None).unwrap();
+    // The links of the fixture again, between the same node and body.
+    let again = [
+        mesh.node_frame_link(4, 0, None).unwrap(),
+        mesh.node_slope_frame_link(5, 0, None).unwrap(),
+    ];
+    for link in again {
+        assert_eq!(mesh.add_link(link), Err(Error::InvalidInput));
+    }
+    assert_eq!(mesh.link(ids.len()), None);
+    let id = mesh.add_link(held).unwrap();
+    assert_eq!(id, ids.len());
+    mesh.step_chrono_implicit(1e-3).unwrap();
+    // A free node with no mass and no element: the step fails and leaves every node and the time as they were.
+    let lone = mesh.add_node(&[5., 5., 5.], &[0.; 3], false).unwrap();
+    let before: Vec<Vec<f64>> = (0..mesh.node_count())
+        .map(|i| mesh.node(i).unwrap().0.to_vec())
+        .collect();
+    let time = mesh.time();
+    assert_eq!(mesh.step_chrono_implicit(1e-3), Err(Error::SolveFailed));
+    assert_eq!(mesh.time(), time);
+    for (i, x) in before.iter().enumerate() {
+        assert_eq!(mesh.node(i).unwrap().0, x.as_slice());
+    }
+    mesh.set_node_mass(lone, 1., [[0.; 3]; 3]).unwrap();
+    mesh.step_chrono_implicit(1e-3).unwrap();
+}

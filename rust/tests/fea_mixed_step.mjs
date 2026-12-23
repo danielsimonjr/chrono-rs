@@ -101,6 +101,11 @@ const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
     assert.throws(() => mesh.step(0));
     assert.throws(() => mesh.addFrameLink(0, 4));
     assert.throws(() => mesh.addSlopeLink(4, 0));
+    // The same link twice, and a link between two fixed nodes, would make every step singular.
+    assert.throws(() => mesh.addFrameLink(4, 0));
+    assert.throws(() => mesh.addSlopeLink(5, 0));
+    const fixedBody = mesh.addNode("xyzrot", { x: [0, 0, 2, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }, true);
+    assert.throws(() => mesh.addFrameLink(1, fixedBody));
     assert.throws(() => mesh.addTetra([1, 2, 3, 99], { density: 1000, young: 2e6, poisson: 0.3 }));
     assert.throws(() => mesh.addReissner([5, 6, 7, 8], { layers: [{ thickness: 0.01, density: 500, young: 1e6, poisson: 0.3 }] }));
     assert.throws(() => mesh.setLoad(5, [0, 0, 1], [1, 0, 0]));

@@ -448,7 +448,9 @@ impl<E: Element> Mesh<E> {
     }
 
     /// Add a link. `NodeFrame` takes an additive node, `NodeSlopeFrame` a node with at least one slope vector, and
-    /// both a rotation node as the body; the frame rotation must be a unit quaternion.
+    /// both a rotation node as the body; the frame rotation must be a unit quaternion. A link whose node and body are
+    /// both fixed, or a second link of the same kind between the same node and body, is refused: its rows would make
+    /// every step singular.
     pub fn add_link(&mut self, link: Link) -> Result<usize, Error> {
         let rotates = |id: usize| self.nodes.get(id).map(|n| n.rotates);
         let ok = match link {
@@ -489,7 +491,18 @@ impl<E: Element> Mesh<E> {
                     && unit_quaternion(rotation2).is_some()
             }
         };
-        if !ok {
+        let ends = |l: &Link| match *l {
+            Link::NodeFrame { node, body, .. } => (0, node, body),
+            Link::NodeSlopeFrame { node, body, .. } => (1, node, body),
+            Link::MateFix { node, body, .. } => (2, node, body),
+        };
+        let (kind, node, body) = ends(&link);
+        // A link between two fixed nodes keeps an all-zero row (`ChSystemDescriptor` counts it), and a second link of
+        // the same kind between the same node and body repeats rows: either makes every later step singular.
+        let singular = ok
+            && ((self.nodes[node].fixed && self.nodes[body].fixed)
+                || self.links.iter().any(|l| ends(l) == (kind, node, body)));
+        if !ok || singular {
             return Err(Error::InvalidInput);
         }
         self.check_capacity(Self::link_rows(&link))?;
