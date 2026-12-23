@@ -2659,6 +2659,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Chrono stores the force in world axes and the torque in body axes.
         accumulator: (body, slot) => bodyLoad(wasm.accumulator, body, index(slot, 2 ** 32)),
+        // ChBodyFrame of a body for a force (N) and a point (m): the wrench of a local force at a
+        // local point and of a world force at a world point (both in world axes, moment about the
+        // body origin), and the point and the force direction mapped each way between the frames.
+        bodyFrame(body, force, point) {
+            check(wasm.body_frame_values?.(id(body), ...vector(force), ...vector(point)) === 24);
+            const d = Array.from(geometryResult(wasm, 24));
+            const at = k => d.slice(3 * k, 3 * k + 3);
+            return {
+                localWrench: { force: at(0), torque: at(1) },
+                parentWrench: { force: at(2), torque: at(3) },
+                pointToParent: at(4), pointToLocal: at(5), directionToParent: at(6), directionToLocal: at(7),
+            };
+        },
         addSpring(a, b, length, stiffness, damping) {
             check([length, stiffness, damping].every(Number.isFinite));
             const handle = wasm.spring_count();
@@ -13637,6 +13650,240 @@ export async function compositeInertia(source, components) {
     const matrix = start => [0, 3, 6].map(i => result.slice(start + i, start + i + 3));
     return { mass: result[0], center: result.slice(1, 4), inertia: matrix(4), moments: result.slice(13, 16),
         axes: matrix(16), orientation: result.slice(25, 29), referenceInertia: matrix(29) };
+}
+
+// 3×3 arrays of rows for the ChInertiaUtils helpers.
+const tensorValues = m => {
+    check(Array.isArray(m) && m.length === 3 && m.every(r => Array.isArray(r) && r.length === 3));
+    return m.flat();
+};
+const tensorRows = v => [0, 3, 6].map(i => Array.from(v.slice(i, i + 3)));
+async function inertiaCall(source, name, values, count) {
+    const wasm = await instantiate(source);
+    check(typeof wasm[name] === "function");
+    writeVectors(wasm, wasm.mesh_values, values);
+    const n = count === undefined ? wasm[name]() : wasm[name](count);
+    check(n > 0);
+    return geometryResult(wasm, n);
+}
+
+// ChInertiaUtils::RotateInertia: R J Rᵀ for any finite matrix R.
+export async function rotateInertia(source, inertia, rotation) {
+    return tensorRows(await inertiaCall(source, "inertia_rotate", [...tensorValues(inertia), ...tensorValues(rotation)]));
+}
+
+// ChInertiaUtils::TranslateInertia: the Huygens-Steiner shift of a mass at `offset`.
+export async function translateInertia(source, inertia, offset, mass) {
+    check(Number.isFinite(mass));
+    return tensorRows(await inertiaCall(source, "inertia_translate", [...tensorValues(inertia), ...vector(offset), mass]));
+}
+
+// CompositeInertia::InertiaShiftMatrix: |v|² I - v vᵀ.
+export async function inertiaShiftMatrix(source, v) {
+    return tensorRows(await inertiaCall(source, "inertia_shift", vector(v)));
+}
+
+// ChInertiaUtils::InertiaFromCluster for bodies { position, rotation (3×3), inertia (3×3), mass }.
+export async function inertiaFromCluster(source, bodies) {
+    check(Array.isArray(bodies) && bodies.length > 0 && bodies.length <= 100000);
+    const data = new Float64Array(22 * bodies.length);
+    for (const [i, body] of bodies.entries()) {
+        check(Object.prototype.toString.call(body) === "[object Object]");
+        const { position, rotation, inertia, mass, ...unknown } = body;
+        check(Object.keys(unknown).length === 0 && Number.isFinite(mass) && mass > 0);
+        data.set([...vector(position), ...tensorValues(rotation), ...tensorValues(inertia), mass], 22 * i);
+    }
+    const out = await inertiaCall(source, "inertia_from_cluster", data, bodies.length);
+    return { mass: out[0], center: Array.from(out.slice(1, 4)), inertia: tensorRows(out.slice(4)) };
+}
+
+// ChContactMaterialNSC and ChContactMaterialSMC fields in the order of their
+// declarations; ChContactMaterialData fields mu, cr, Y, nu, kn, gn, kt, gt.
+const CONTACT_MATERIAL_FIELDS = {
+    nsc: ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution",
+        "cohesion", "dampingF", "compliance", "complianceT", "complianceRolling", "complianceSpinning"],
+    smc: ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution",
+        "youngModulus", "poissonRatio", "adhesion", "adhesionMultDMT", "adhesionSPerko", "kn", "kt", "gn", "gt"],
+    nscComposite: ["staticFriction", "slidingFriction", "rollingFriction", "spinningFriction", "restitution",
+        "cohesion", "dampingF", "compliance", "complianceT", "complianceRolling", "complianceSpinning"],
+    smcComposite: ["E", "G", "mu", "muRoll", "muSpin", "cr", "adhesion", "adhesionMultDMT", "adhesionSPerko",
+        "kn", "kt", "gn", "gt"],
+    data: ["mu", "cr", "Y", "nu", "kn", "gn", "kt", "gt"],
+    laws: ["friction", "cohesion", "restitution", "damping", "compliance", "adhesionMultiplier",
+        "stiffnessCoefficient", "dampingCoefficient"],
+};
+const COMBINE_LAWS = ["min", "max", "sum", "mean"];
+const contactMethodCode = method => {
+    check(method === "nsc" || method === "smc");
+    return method === "nsc" ? 0 : 1;
+};
+const contactMaterialObject = (names, values) => Object.fromEntries(names.map((k, i) => [k, values[i]]));
+
+// DefaultMaterial("nsc" or "smc"): the C++ default coefficients.
+export async function defaultContactMaterial(source, method) {
+    const code = contactMethodCode(method);
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_default === "function");
+    const count = wasm.contact_material_default(code);
+    check(count === CONTACT_MATERIAL_FIELDS[method].length);
+    return contactMaterialObject(CONTACT_MATERIAL_FIELDS[method], geometryResult(wasm, count));
+}
+
+// ChContactMaterialData::CreateMaterial; omitted data fields keep their defaults.
+export async function createContactMaterial(source, method, data = {}) {
+    const code = contactMethodCode(method);
+    check(data && typeof data === "object" && !Array.isArray(data) &&
+        Object.keys(data).every(k => CONTACT_MATERIAL_FIELDS.data.includes(k)));
+    const defaults = { mu: 0.8, cr: 0.01, Y: 2e7, nu: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
+    const values = CONTACT_MATERIAL_FIELDS.data.map(k => data[k] ?? defaults[k]);
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_create === "function");
+    writeVectors(wasm, wasm.mesh_values, Object.keys(data).length === 0 ? [] : values);
+    const count = wasm.contact_material_create(code);
+    check(count === CONTACT_MATERIAL_FIELDS[method].length);
+    return contactMaterialObject(CONTACT_MATERIAL_FIELDS[method], geometryResult(wasm, count));
+}
+
+// ChContactMaterialCompositeNSC or ChContactMaterialCompositeSMC of two surfaces.
+// Omitted material fields keep the C++ defaults. `laws` replaces the law of a
+// coefficient group by "min", "max", "sum" or "mean", as a derived
+// ChContactMaterialCompositionStrategy would.
+export async function combineContactMaterials(source, method, a = {}, b = {}, laws = {}) {
+    const code = contactMethodCode(method);
+    const names = CONTACT_MATERIAL_FIELDS[method];
+    for (const m of [a, b, laws])
+        check(m && typeof m === "object" && !Array.isArray(m));
+    check([a, b].every(m => Object.keys(m).every(k => names.includes(k))));
+    check(Object.keys(laws).every(k => CONTACT_MATERIAL_FIELDS.laws.includes(k)) &&
+        Object.values(laws).every(v => COMBINE_LAWS.includes(v)));
+    const plain = ["min", "min", "min", "min", "sum", "min", "mean", "mean"];
+    const codes = CONTACT_MATERIAL_FIELDS.laws.map((k, i) => COMBINE_LAWS.indexOf(laws[k] ?? plain[i]));
+    const wasm = await instantiate(source);
+    check(typeof wasm.contact_material_composite === "function" && wasm.contact_material_default(code) > 0);
+    const defaults = geometryResult(wasm, names.length);
+    const values = m => names.map((k, i) => m[k] ?? defaults[i]);
+    writeVectors(wasm, wasm.mesh_values, codes, values(a), values(b));
+    const count = wasm.contact_material_composite(code);
+    const out = method === "nsc" ? CONTACT_MATERIAL_FIELDS.nscComposite : CONTACT_MATERIAL_FIELDS.smcComposite;
+    check(count === out.length);
+    return contactMaterialObject(out, geometryResult(wasm, count));
+}
+
+// UpdateFlags bit sets as numbers 0 to 255: NONE 0, DYNAMICS 1, JACOBIANS 2,
+// VISUAL_ASSETS 4, UPDATE_ALL 7, UPDATE_ALL_NO_VISUAL 3. `op` is "or", "and",
+// "xor", "not" or "has"; "has" is has_flag, true when any bit is shared.
+export const UPDATE_FLAGS = Object.freeze({ NONE: 0, DYNAMICS: 1, JACOBIANS: 2, VISUAL_ASSETS: 4,
+    UPDATE_ALL: 7, UPDATE_ALL_NO_VISUAL: 3 });
+export async function updateFlags(source, op, a, b = 0) {
+    const code = ["or", "and", "xor", "not", "has"].indexOf(op);
+    check(code >= 0 && [a, b].every(v => Number.isInteger(v) && v >= 0 && v <= 255));
+    const wasm = await instantiate(source);
+    check(typeof wasm.update_flags === "function");
+    const result = wasm.update_flags(code, a, b);
+    check(result >= 0);
+    return op === "has" ? result === 1 : result;
+}
+
+// ChObj identity records: create() and duplicate(i) return record indices.
+// Identifiers come from one counter per Wasm instance, starting at 1; a new
+// record is named `_obj_<identifier>` with tag -1, and a duplicate takes a new
+// identifier, keeps the name and time and resets the tag. At most 4096 records.
+export async function createObjectRegistry(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.object_create === "function");
+    const index = i => {
+        check(Number.isInteger(i) && i >= 0 && Number.isFinite(wasm.object_identifier(i)));
+        return i;
+    };
+    return {
+        create() {
+            const i = wasm.object_create();
+            check(i >= 0);
+            return i;
+        },
+        duplicate(i) {
+            const j = wasm.object_duplicate(index(i));
+            check(j >= 0);
+            return j;
+        },
+        identifier: i => wasm.object_identifier(index(i)),
+        tag: i => wasm.object_tag(index(i)),
+        setTag(i, tag) {
+            check(Number.isInteger(tag) && tag >= -(2 ** 31) && tag < 2 ** 31);
+            check(wasm.object_set_tag(index(i), tag));
+        },
+        name(i) {
+            const size = wasm.object_name(index(i));
+            check(size >= 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+        },
+        setName(i, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.object_set_name(index(i)));
+        },
+        time: i => wasm.object_time(index(i)),
+        // ChObj::Update: true when the C++ would refresh visual models and cameras.
+        update(i, time, flags) {
+            check(Number.isFinite(time) && Number.isInteger(flags) && flags >= 0 && flags <= 255);
+            const result = wasm.object_update(index(i), time, flags);
+            check(result >= 0);
+            return result === 1;
+        },
+    };
+}
+
+// Two ChLinkMask objects in one instance, so that one can be copied into or
+// compared with the other. Modes: 0 FREE, 1 LOCK, 2 UNILATERAL, 3 FRICTION.
+// A new row is active although not valid, as in C++. `copyFrom` keeps every
+// flag; the C++ copy constructor of ChConstraint leaves the active flag
+// indeterminate.
+export async function createLinkMasks(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.link_mask_op === "function");
+    const handle = slot => {
+        const op = (code, i, value) => {
+            check(Number.isInteger(i) && i >= 0 && Number.isFinite(value));
+            const r = wasm.link_mask_op(slot, code, i, value);
+            check(!Number.isNaN(r));
+            return r;
+        };
+        const bool = on => {
+            check(typeof on === "boolean");
+            return Number(on);
+        };
+        const mask = {
+            reset(rows) { op(0, 0, rows); },
+            lf() { op(1, 0, 0); },
+            setLockMask(lock) {
+                check(Array.isArray(lock) && lock.length === 7);
+                op(2, 0, lock.reduce((bits, on, k) => bits | (bool(on) << k), 0));
+            },
+            setValid: (i, on) => void op(3, i, bool(on)),
+            setDisabled: (i, on) => void op(4, i, bool(on)),
+            setRedundant: (i, on) => void op(5, i, bool(on)),
+            setBroken: (i, on) => void op(6, i, bool(on)),
+            setActive: (i, on) => void op(7, i, bool(on)),
+            setMode: (i, mode) => void op(8, i, mode),
+            setCompliance: (i, cfm) => void op(9, i, cfm),
+            setAllDisabled: on => op(10, 0, bool(on)),
+            setAllBroken: on => op(11, 0, bool(on)),
+            setLength: rows => void op(12, 0, rows),
+            add: (valid, mode) => void op(13, bool(valid), mode),
+            copyFrom: other => void op(14, other.slot, 0),
+            isEqual: other => op(15, other.slot, 0) === 1,
+            // Rows, active, unilateral and bilateral active counts, then per row valid, disabled,
+            // redundant, broken, active, mode and compliance, then GetActiveConstraint(0 .. rows).
+            state() {
+                const n = wasm.link_mask_state(slot);
+                check(n > 0);
+                return Array.from(geometryResult(wasm, n));
+            },
+            slot,
+        };
+        return mask;
+    };
+    return { a: handle(0), b: handle(1) };
 }
 
 // Rational surface with normalized U,V and a control net indexed points[u][v].

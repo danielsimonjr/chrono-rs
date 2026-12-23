@@ -473,7 +473,7 @@ impl Simulation {
             let ids = self.angle_drives.iter().map(|&(i, _)| self.commands[i]);
             let mut targets = self.functions.angle_commands(ids, t, end)?.into_iter();
             let mut trial = anchors.clone();
-            let mut bodies = self.bodies().to_vec();
+            let mut bodies: Vec<Body> = self.bodies().iter().map(Body::snapshot).collect();
             let mut values = speeds.iter();
             let commands = trial
                 .iter()

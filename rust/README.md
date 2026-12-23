@@ -782,6 +782,38 @@ console.log(world.surfaceSettings(block), world.contacts());
 
 Rust callers can set `Body::material`, `family` and `mask` directly. Use `physics::Material::default()` to inherit all coefficients. `System::contacts()` returns a borrowed slice of `physics::Hit` records on success.
 
+### Contact material records and pair composites
+
+`physics::contact_material` holds the single-precision records of ChContactMaterialNSC, ChContactMaterialSMC and ChContactMaterialData, and the pair composites ChContactMaterialCompositeNSC and ChContactMaterialCompositeSMC. The defaults are those of the C++ constructors: friction 0.6, restitution 0.4, and for SMC a Young's modulus of 2e5 Pa, a Poisson ratio of 0.3, kn = kt = 2e5, gn = 40 and gt = 20.
+
+```js
+const pair = await combineContactMaterials(wasm, "smc", { youngModulus: 2e7, kn: 1e5 }, { poissonRatio: 0.25 });
+const custom = await combineContactMaterials(wasm, "nsc", { compliance: 1e-5 }, {}, { compliance: "min" });
+const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 });
+```
+
+- The default strategy takes the smaller friction, cohesion, restitution, damping factor and adhesion multiplier, adds the NSC compliances in series and averages the SMC stiffness and damping coefficients. `E` and `G` invert the summed surface compliances `(1 - nu^2) / E` and `2 (2 - nu)(1 + nu) / E`.
+- The SMC friction `mu` combines the static coefficients only.
+- The `laws` argument replaces the law of a group by `min`, `max`, `sum` or `mean`, as a derived ChContactMaterialCompositionStrategy would. In Rust, implement `CompositionStrategy` for any other law.
+- A negative or non-finite coefficient, a restitution above one, a Poisson ratio outside (-1, 0.5), a zero modulus and a composite that overflows single precision are rejected. ChContactMaterialData::CreateMaterial rejects data that makes such a material. The C++ stores these values.
+- The rigid solver's NSC compliance and damping laws, its SMC effective moduli and its user SMC coefficient means call the same functions; its per-body `physics::Material` friction, restitution and penalty means remain f64 laws of their own. [core_contact_material.rs](tests/core_contact_material.rs) and [its Wasm replay](tests/core_contact_material.mjs) compare 102 rows with the compiled classes with zero tolerance.
+
+### Update flags
+
+`physics::update_flags::UpdateFlags` and `updateFlags(source, op, a, b)` reproduce the ChUpdateFlags bit set and its operators, with `UPDATE_FLAGS` naming NONE 0, DYNAMICS 1, JACOBIANS 2, VISUAL_ASSETS 4, UPDATE_ALL 7 and UPDATE_ALL_NO_VISUAL 3. `has` is `has_flag`: true when any bit is shared, so it is false for NONE and true for DYNAMICS against UPDATE_ALL. Only VISUAL_ASSETS changes behaviour in Chrono; DYNAMICS and JACOBIANS are carried without effect. [core_update_flags.rs](tests/core_update_flags.rs) compares 64 operand pairs with the C++.
+
+### Object identity
+
+`physics::object::ObjectInfo` and `createObjectRegistry(source)` carry the ChObj identity: identifiers from one counter starting at 1 (one per process natively, one per Wasm instance), the default name `_obj_<identifier>`, the default tag -1 and the time stamp that `update(i, time, flags)` sets whatever the flags. `duplicate(i)` follows the C++ copy constructor: a new identifier, tag -1, and the name and time of the source. Names are limited to 4096 bytes and a registry to 4096 records. [core_object.rs](tests/core_object.rs) replays the C++ sequence.
+
+### Body frames
+
+`Body::applied_force_local_to_wrench_parent` and `Body::applied_force_parent_to_wrench_parent` are the two wrench functions of ChBodyFrame: a force in N at a point in m, both in body axes or both in world coordinates, becomes the force and its moment about the body origin in world axes. `Body::point_local_to_parent`, `point_parent_to_local`, `direction_local_to_parent` and `direction_parent_to_local` map points and directions between the body frame and the world. `accumulate_force` and `accumulate_torque` use the same functions, so an accumulator keeps the force in world axes and the torque in body axes, as in C++. A copied body starts with no accumulators, as ChBodyFrame documents; a `System` clone keeps them. In Wasm, `world.bodyFrame(body, force, point)` returns the same values. [core_body_frame.rs](tests/core_body_frame.rs) and [core_body_frame.mjs](tests/core_body_frame.mjs) replay 9 poses with a tolerance of 1e-14 times (1 + |value|); Chrono rotates with the frame matrix and Rust with the quaternion.
+
+### Link constraint masks
+
+`physics::link_mask::LinkMask` and `createLinkMasks(source)` hold the ChLinkMask rows of a link with the ChConstraint flags. A row is active when it is valid and not disabled, redundant, broken or FREE; the flag is cached and recomputed by every setter, so a new row is active before it is valid, and `SetLockMask` on new rows leaves none active until `setValid`. Bilateral counts include FRICTION rows. A copy keeps every flag. The C++ copy leaves the active flags uninitialized, so the table holds no read of them. [core_link_mask.rs](tests/core_link_mask.rs) replays 15 steps.
+
 ### Measuring contact forces and torques
 
 To measure the load on a fixed support, step the world and query the support body. Here a 1 kg ball hits a floor 0.25 m from its center at 2 m/s. With restitution 0.5 the impulse on the floor is −3 N·s along Z. Over a 1 ms step that gives a force of −3000 N and a moment of +750 N·m about Y.
@@ -8792,6 +8824,16 @@ The normal is undefined for degenerate patches.
   and optional `inertiaXY: [xy, xz, yz]` as signed matrix entries.
   `position` and `rotation` locate each centroid. Set `isVoid: true` to
   subtract a component with positive mass. The caller checks containment.
+  Unlike the incremental C++ class, whose COM stays NaN once a void
+  cancels the mass, the batch combines all components at once.
+- `composite::rotate_inertia`, `translate_inertia`, `inertia_from_cluster`
+  and `inertia_shift_matrix`, with `rotateInertia(source, J, R)`,
+  `translateInertia(source, J, offset, mass)`, `inertiaFromCluster(source,
+  bodies)` and `inertiaShiftMatrix(source, v)`, are the ChInertiaUtils and
+  CompositeInertia helpers. Tensors are 3×3 arrays of rows. A cluster takes
+  1 to 100000 bodies with positive masses and accumulates the barycenter
+  one body at a time; [core_mass_properties.rs](tests/core_mass_properties.rs)
+  compares 79 rows within 1e-12 of the row scale.
 - `sparsity::SparsityPattern::learn` and `createSparsity(source, rows, columns, entries)`
   learn a fixed pattern from zero-based index pairs. `assemble(values)`
   clears prior values and adds duplicate writes in the original order.

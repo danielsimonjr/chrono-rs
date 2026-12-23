@@ -1,59 +1,56 @@
 name	line	rust	js	evidence
-enum class ChContactMethod	32	rust/src/chrono_io/utils.rs ContactMethod + rust/src/physics.rs System::set_nsc/set_smc	setNsc, setSmc	rust/tests/exchange_text.rs + rust/tests/hertz.rs — Checkpoint writes NSC 0 and SMC 1; contact_modes_are_mutually_exclusive.
-NSC,	33	rust/src/chrono_io/utils.rs ContactMethod::Nsc	setNsc	rust/tests/exchange_text.rs — Written as 0.
-SMC	34	rust/src/chrono_io/utils.rs ContactMethod::Smc	setSmc	rust/tests/exchange_text.rs — Written as 1.
-class ChApi ChContactMaterial	38	rust/src/physics/material.rs Material	setMaterial	rust/src/physics/material.rs (unit tests) + rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Optional per-body friction and restitution; unset fields inherit the system values.
-virtual ~ChContactMaterial()	40	missing	missing	missing — Plain value type.
-Clone() const = 0	43	rust/src/physics/material.rs Material (Copy)	missing	missing — Copy semantics, nothing to test.
-GetContactMethod() const = 0	45	missing	missing	missing — Materials are method-neutral; the system selects the method.
-SetStaticFriction(float val)	49	rust/src/physics/material.rs Material.friction	setMaterial({ friction })	rust/tests/nsc.rs — box_sticks_on_incline_but_slides_without_friction. Single coefficient for static and sliding.
-GetStaticFriction() const	52	rust/src/physics/material.rs Material.friction	missing	rust/src/physics/material.rs (unit tests) — Field read; no JavaScript getter.
-SetSlidingFriction(float val)	55	missing	missing	missing — No numeric effect in C++ physics: only static_friction enters the composites (ChContactMaterialNSC.cpp:100 sets sliding_friction, never read by ChContactNSC).
-GetSlidingFriction() const	58	missing	missing	missing — See SetSlidingFriction.
-SetFriction(float val)	61	rust/src/physics/material.rs Material.friction	setMaterial({ friction })	rust/src/physics/material.rs (unit tests) — explicit_values_replace_defaults_and_zero_is_distinct_from_missing.
-SetRollingFriction(float val)	65	rust/src/physics/material.rs ContactResistance.rolling	setContactResistance({ rolling })	rust/tests/nsc.rs + rust/tests/pjacobi_resistance.rs + rust/tests/pjacobi_resistance.mjs — Length in m; smaller surface wins; NSC only (SMC default law ignores it, as in C++).
-GetRollingFriction() const	68	rust/src/physics/material.rs ContactResistance.rolling	contactResistance	rust/tests/compliance.mjs + rust/tests/resistance.mjs — Read back after setting.
-SetSpinningFriction(float val)	72	rust/src/physics/material.rs ContactResistance.spinning	setContactResistance({ spinning })	rust/tests/nsc.rs + rust/tests/pjacobi_resistance.rs + rust/tests/pjacobi_resistance.mjs — angular_resistance_limits_each_couple_and_stops_without_reversal.
-GetSpinningFriction() const	75	rust/src/physics/material.rs ContactResistance.spinning	contactResistance	rust/tests/compliance.mjs + rust/tests/resistance.mjs — Read back after setting.
-SetRestitution(float val)	79	rust/src/physics/material.rs Material.restitution	setMaterial({ restitution })	rust/tests/hertz.rs + rust/tests/hertz.mjs + rust/tests/nsc.rs — Validated to [0, 1] (C++ does not clamp).
-GetRestitution() const	82	rust/src/physics/material.rs Material.restitution	missing	rust/src/physics/material.rs (unit tests) — Field read; no JavaScript getter.
-ArchiveOut(ChArchiveOut& archive_out)	85	rust/src/chrono_io/utils.rs ContactMaterial (checkpoint text)	missing	rust/tests/exchange_text.rs — Body-shape checkpoint stores the friction set and restitution; no ChArchive class.
-ArchiveIn(ChArchiveIn& archive_in)	88	rust/src/chrono_io/utils.rs read_body_shapes_checkpoint	missing	rust/tests/exchange_text.rs — Round trip of the checkpoint text.
-DefaultMaterial(ChContactMethod contact_method)	91	rust/src/physics/material.rs Material::default + rust/src/physics.rs Nsc::default	missing	missing — Rust NSC fallback friction 0.5 and restitution 0 differ from 0.6/0.4 (documented); not compared with C++.
-static_friction	94	rust/src/physics/material.rs Material.friction	setMaterial({ friction })	rust/src/physics/material.rs (unit tests) — Combined by minimum.
-sliding_friction	95	missing	missing	missing — No numeric effect in C++ physics.
-rolling_friction	96	rust/src/physics/material.rs ContactResistance.rolling	setContactResistance	rust/tests/nsc.rs — Combined by minimum.
-spinning_friction	97	rust/src/physics/material.rs ContactResistance.spinning	setContactResistance	rust/tests/nsc.rs — Combined by minimum.
-restitution	98	rust/src/physics/material.rs Material.restitution	setMaterial({ restitution })	rust/src/physics/material.rs (unit tests) — Combined by minimum.
-ChContactMaterial()	101	rust/src/physics/material.rs Material::default	missing	rust/src/physics/material.rs (unit tests) — All fields unset; SMC falls back to 0.6/0.4 as C++, NSC to Nsc::default 0.5/0.
-ChContactMaterial(const ChContactMaterial& other)	102	rust/src/physics/material.rs Material (Copy)	missing	missing — Copy semantics, nothing to test.
-class ChApi ChContactMaterialData	110	rust/src/mbs_yaml/utils.rs ContactMaterial	missing	missing — Defaults mu 0.8, cr 0.01, Y 2e7, nu 0.3, kn 2e5, gn 40, kt 2e5, gt 20 match C++ but no test compares them.
-mu;	112	rust/src/mbs_yaml/utils.rs ContactMaterial.mu	missing	missing — Default 0.8 not tested.
-cr;	113	rust/src/mbs_yaml/utils.rs ContactMaterial.cr	missing	missing — Default 0.01 not tested.
-Y;	114	rust/src/mbs_yaml/utils.rs ContactMaterial.young	missing	missing — Default 2e7 not tested.
-nu;	115	rust/src/mbs_yaml/utils.rs ContactMaterial.poisson	missing	missing — Default 0.3 not tested.
-kn;	116	rust/src/mbs_yaml/utils.rs ContactMaterial.kn	missing	missing — Default 2e5 not tested.
-gn;	117	rust/src/mbs_yaml/utils.rs ContactMaterial.gn	missing	missing — Default 40 not tested.
-kt;	118	rust/src/mbs_yaml/utils.rs ContactMaterial.kt	missing	missing — Default 2e5 not tested.
-gt;	119	rust/src/mbs_yaml/utils.rs ContactMaterial.gt	missing	missing — Default 20 not tested.
-ChContactMaterialData()	122	rust/src/mbs_yaml/utils.rs ContactMaterial::default	missing	missing — Not compared with C++.
-ChContactMaterialData(float mu, float cr, float Y, float nu, float kn, float gn, float kt, float gt)	125	rust/src/mbs_yaml/utils.rs read_contact_material	missing	missing — Parsed fields not compared with C++.
-CreateMaterial(ChContactMethod contact_method) const	128	missing	missing	missing — YAML material not converted to a body Material by a tested path.
-ArchiveOut(ChArchiveOut& archive_out)	131	missing	missing	missing — Not archived.
-ArchiveIn(ChArchiveIn& archive_in)	134	missing	missing	missing — Not archived.
-class ChApi ChContactMaterialComposite	140	missing	missing	missing — Composition is done inline (Material::nsc, smc coefficients); no composite object.
-virtual ~ChContactMaterialComposite()	142	missing	missing	missing — No composite object.
-ArchiveOut(ChArchiveOut& archive_out)	145	missing	missing	missing — No composite object.
-ArchiveIn(ChArchiveIn& archive_in)	148	missing	missing	missing — No composite object.
-class ChApi ChContactMaterialCompositionStrategy	157	rust/src/physics/material.rs (fixed default strategy)	missing	rust/src/physics/material.rs (unit tests) — Only the default strategy; no user strategy.
-virtual ~ChContactMaterialCompositionStrategy()	159	missing	missing	missing — No strategy object.
-CombineFriction(float a1, float a2) const	161	rust/src/physics/material.rs Material::nsc (min) + rust/src/physics/smc.rs surface_force (min as f32)	missing	rust/src/physics/material.rs (unit tests) — inherits_per_surface_before_combining. NSC minimum is taken in f64 without float narrowing.
-CombineCohesion(float a1, float a2) const	162	rust/src/joints/contact.rs append (cohesion_impulse min as f32) + rust/src/physics/smc.rs surface_force (adhesion min)	setCohesionImpulse, setSmcMaterial({ adhesion })	rust/tests/cohesion.rs + rust/tests/cohesion.mjs — sliding_cone_shifts_by_smaller_surface_impulse.
-CombineRestitution(float a1, float a2) const	163	rust/src/physics/material.rs Material::nsc (min) + rust/src/physics/smc.rs coefficients (min as f32)	missing	rust/src/physics/material.rs (unit tests) — Minimum of the two surfaces.
-CombineDamping(float a1, float a2) const	164	rust/src/physics/material.rs ContactCompliance::combine (damping min)	missing	rust/tests/compliance.rs + rust/tests/compliance.mjs — Smaller time constant applies.
-CombineCompliance(float a1, float a2) const	165	rust/src/physics/material.rs ContactCompliance::combine (f32 sum)	missing	rust/tests/compliance.rs + rust/tests/compliance.mjs — Series compliance against the implicit spring law.
-CombineAdhesionMultiplier(float a1, float a2) const	167	rust/src/physics/smc.rs surface_force (adhesion_dmt min)	missing	rust/tests/smc.rs + rust/tests/smc.mjs — DMT adhesion uses the smaller multiplier times sqrt(R).
-CombineStiffnessCoefficient(float a1, float a2) const	168	rust/src/physics/smc.rs coefficients (mean in f32)	missing	rust/tests/smc.rs + rust/tests/smc.mjs — kn 800 and 1200 average to 1000 in direct-coefficient laws.
-CombineDampingCoefficient(float a1, float a2) const	169	rust/src/physics/smc.rs coefficients (mean in f32)	missing	rust/tests/smc.rs + rust/tests/smc.mjs — gn and gt averaged.
-ArchiveOut(ChArchiveOut& archive_out)	172	missing	missing	missing — No strategy object.
-ArchiveIn(ChArchiveIn& archive_in)	175	missing	missing	missing — No strategy object.
+ChContactMethod	32	rust/src/physics/contact_material.rs ContactMethod	"nsc" and "smc" method arguments	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — DefaultMaterial and CreateMaterial method codes 0 and 1 against the C++; chrono_io re-exports the same enum for checkpoints.
+ChContactMaterial	38	rust/src/physics/contact_material.rs SurfaceFriction	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — The shared five coefficients are one record held by both method structs.
+~ChContactMaterial()	40	missing	missing	missing — Value records; Rust ownership ends their lifetime.
+Clone() const	43	rust/src/physics/contact_material.rs ContactMaterial (Copy)	missing	missing — Abstract virtual copy; the Rust records are Copy values.
+GetContactMethod() const	45	rust/src/physics/contact_material.rs ContactMaterial::method, ContactMaterialNsc::METHOD, ContactMaterialSmc::METHOD	missing	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Four method codes against the C++.
+SetStaticFriction(float val)	49	rust/src/physics/contact_material.rs SurfaceFriction::static_friction	combineContactMaterials staticFriction	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Distinct static and sliding values in every composite row; SMC mu_eff reads the static value only.
+GetStaticFriction() const	52	rust/src/physics/contact_material.rs SurfaceFriction::static_friction	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default 0.6 in single precision.
+SetSlidingFriction(float val)	55	rust/src/physics/contact_material.rs SurfaceFriction::sliding_friction	combineContactMaterials slidingFriction	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — 50 NSC composite rows.
+GetSlidingFriction() const	58	rust/src/physics/contact_material.rs SurfaceFriction::sliding_friction	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default 0.6.
+SetFriction(float val)	61	rust/src/physics/contact_material.rs SurfaceFriction::set_friction	createContactMaterial mu	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — CreateMaterial sets static and sliding together; a negative or non-finite value is rejected with both unchanged (unit test), where the C++ stores it.
+SetRollingFriction(float val)	65	rust/src/physics/contact_material.rs SurfaceFriction::rolling_friction	combineContactMaterials rollingFriction	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Rolling lengths 0 to 0.02 m.
+GetRollingFriction() const	68	rust/src/physics/contact_material.rs SurfaceFriction::rolling_friction	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default 0.
+SetSpinningFriction(float val)	72	rust/src/physics/contact_material.rs SurfaceFriction::spinning_friction	combineContactMaterials spinningFriction	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Spinning lengths 0 to 0.03 m.
+GetSpinningFriction() const	75	rust/src/physics/contact_material.rs SurfaceFriction::spinning_friction	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default 0.
+SetRestitution(float val)	79	rust/src/physics/contact_material.rs SurfaceFriction::restitution	combineContactMaterials restitution	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Restitution 0 to 1; above 1 rejected by valid() and by the Wasm export.
+GetRestitution() const	82	rust/src/physics/contact_material.rs SurfaceFriction::restitution	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default 0.4.
+ArchiveOut(ChArchiveOut& archive_out)	85	missing	missing	missing — No class-factory archive of a material; rust/src/chrono_io/utils.rs ContactMaterial writes the checkpoint record.
+ArchiveIn(ChArchiveIn& archive_in)	88	missing	missing	missing — See ArchiveOut.
+DefaultMaterial(ChContactMethod contact_method)	91	rust/src/physics/contact_material.rs ContactMaterial::default_material	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default NSC and SMC records and their method codes against the C++.
+static_friction	94	rust/src/physics/contact_material.rs SurfaceFriction fields	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Public members kept public, in single precision.
+sliding_friction	95	rust/src/physics/contact_material.rs SurfaceFriction fields	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Public members kept public, in single precision.
+rolling_friction	96	rust/src/physics/contact_material.rs SurfaceFriction fields	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Public members kept public, in single precision.
+spinning_friction	97	rust/src/physics/contact_material.rs SurfaceFriction fields	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Public members kept public, in single precision.
+restitution	98	rust/src/physics/contact_material.rs SurfaceFriction fields	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Public members kept public, in single precision.
+ChContactMaterial()	101	rust/src/physics/contact_material.rs SurfaceFriction::default	defaultContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — 0.6, 0.6, 0, 0, 0.4.
+ChContactMaterial(const ChContactMaterial& other)	102	rust/src/physics/contact_material.rs SurfaceFriction (Copy)	missing	missing — Member-wise copy is the derived Copy.
+ChContactMaterialData	110	rust/src/physics/contact_material.rs ContactMaterialData	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — rust/src/mbs_yaml/utils.rs ContactMaterial is now an alias of this record.
+mu	112	rust/src/physics/contact_material.rs ContactMaterialData fields	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default and explicit records against the C++.
+cr	113	rust/src/physics/contact_material.rs ContactMaterialData fields	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default and explicit records against the C++.
+Y	114	rust/src/physics/contact_material.rs ContactMaterialData fields	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default and explicit records against the C++.
+nu	115	rust/src/physics/contact_material.rs ContactMaterialData fields	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default and explicit records against the C++.
+kn	116	rust/src/physics/contact_material.rs ContactMaterialData fields	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default and explicit records against the C++.
+gn	117	rust/src/physics/contact_material.rs ContactMaterialData fields	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default and explicit records against the C++.
+kt	118	rust/src/physics/contact_material.rs ContactMaterialData fields	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default and explicit records against the C++.
+gt	119	rust/src/physics/contact_material.rs ContactMaterialData fields	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Default and explicit records against the C++.
+ChContactMaterialData()	122	rust/src/physics/contact_material.rs ContactMaterialData::default	createContactMaterial (no data)	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — 0.8, 0.01, 2e7, 0.3, 2e5, 40, 2e5, 20.
+ChContactMaterialData(float mu, float cr, float Y, float nu, float kn, float gn, float kt, float gt)	125	rust/src/physics/contact_material.rs ContactMaterialData literal	createContactMaterial data	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Explicit record 0.35, 0.15, 3.5e8, 0.27, 7e4, 12.5, 6e4, 7.25.
+CreateMaterial(ChContactMethod contact_method) const	128	rust/src/physics/contact_material.rs ContactMaterialData::create_material	createContactMaterial	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — NSC takes friction and restitution only; SMC also the elastic constants and coefficients. Data giving an invalid material is rejected (Poisson 0.5, negative friction), where the C++ builds it.
+ArchiveOut(ChArchiveOut& archive_out)	131	missing	missing	missing — No class-factory archive; the YAML and JSON readers in rust/src/mbs_yaml/utils.rs and rust/src/chassis/json.rs read the same fields.
+ArchiveIn(ChArchiveIn& archive_in)	134	missing	missing	missing — No class-factory archive; the YAML and JSON readers in rust/src/mbs_yaml/utils.rs and rust/src/chassis/json.rs read the same fields.
+ChContactMaterialComposite	140	rust/src/physics/contact_material.rs CompositeNsc, CompositeSmc	combineContactMaterials	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Abstract base with no members; the two composites are separate records.
+ArchiveOut(ChArchiveOut& archive_out)	145	missing	missing	missing — Writes only a version number.
+ArchiveIn(ChArchiveIn& archive_in)	148	missing	missing	missing — Writes only a version number.
+ChContactMaterialCompositionStrategy	157	rust/src/physics/contact_material.rs CompositionStrategy, DefaultComposition, CompositionLaws	combineContactMaterials laws	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Trait with the C++ laws as default methods; CompositionLaws chooses min, max, sum or mean per law, which the table exercises with an override of all eight laws.
+CombineFriction(float a1, float a2) const	161	rust/src/physics/contact_material.rs CompositionStrategy::combine_friction	laws.friction	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Minimum by default; maximum in the override; governs four NSC and three SMC members (each_law_reaches_its_own_members).
+CombineCohesion(float a1, float a2) const	162	rust/src/physics/contact_material.rs CompositionStrategy::combine_cohesion	laws.cohesion	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — NSC cohesion and SMC constant adhesion; sum in the override.
+CombineRestitution(float a1, float a2) const	163	rust/src/physics/contact_material.rs CompositionStrategy::combine_restitution	laws.restitution	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Mean in the override.
+CombineDamping(float a1, float a2) const	164	rust/src/physics/contact_material.rs CompositionStrategy::combine_damping	laws.damping	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — NSC dampingf; rust/src/physics/material.rs ContactCompliance::combine now calls it.
+CombineCompliance(float a1, float a2) const	165	rust/src/physics/contact_material.rs CompositionStrategy::combine_compliance	laws.compliance	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Four NSC compliances in series; rust/src/physics/material.rs ContactCompliance::combine now calls it.
+CombineAdhesionMultiplier(float a1, float a2) const	167	rust/src/physics/contact_material.rs CompositionStrategy::combine_adhesion_multiplier	laws.adhesionMultiplier	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — DMT and Perko multipliers.
+CombineStiffnessCoefficient(float a1, float a2) const	168	rust/src/physics/contact_material.rs CompositionStrategy::combine_stiffness_coefficient	laws.stiffnessCoefficient	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Sum then halve in float, so two values near FLT_MAX overflow; the composite rejects that result. rust/src/physics/smc.rs uses it for user coefficients.
+CombineDampingCoefficient(float a1, float a2) const	169	rust/src/physics/contact_material.rs CompositionStrategy::combine_damping_coefficient	laws.dampingCoefficient	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — gn and gt.
+ArchiveOut(ChArchiveOut& archive_out)	172	missing	missing	missing — Writes only a version number.
+ArchiveIn(ChArchiveIn& archive_in)	175	missing	missing	missing — Writes only a version number.
+ChContactMaterialSharedPtr	180	missing	missing	missing — Shared-pointer alias; Rust passes the records by value or reference.
