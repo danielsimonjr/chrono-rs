@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
-ChShaftsDriveline4WD(	39	rust/src/driveline/json.rs ShaftSpec::install	shaftDriveline	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV, Sedan and CityBus classes installed on a fixed chassis and read back from the shaft train exactly.
+ChShaftsDriveline4WD(	39	rust/src/driveline/json.rs ShaftSpec::install	addDrivelineJSON(chassis, axles, json)	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV_Driveline4WD class installed on a fixed chassis and read back from the shaft train exactly.
 ~ChShaftsDriveline4WD(	41	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetTemplateName(	44	missing (a name)	missing	missing — Changes no number.
-SetMotorBlockDirection(	50	rust/src/driveline/json.rs ShaftSpec "Shaft Direction"	json	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV, Sedan and CityBus classes installed on a fixed chassis and read back from the shaft train exactly.
-SetAxleDirection(	56	rust/src/driveline/json.rs ShaftSpec "Shaft Direction"	json	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV, Sedan and CityBus classes installed on a fixed chassis and read back from the shaft train exactly.
+SetMotorBlockDirection(	50	rust/src/driveline/json.rs ShaftSpec "Shaft Direction"	json	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV_Driveline4WD class installed on a fixed chassis and read back from the shaft train exactly.
+SetAxleDirection(	56	rust/src/driveline/json.rs ShaftSpec "Shaft Direction"	json	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV_Driveline4WD class installed on a fixed chassis and read back from the shaft train exactly.
 LockAxleDifferential(	63	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
 LockCentralDifferential(	68	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; rust/tests/driveline.rs locks it.
 GetNumDrivenAxles(	72	rust/src/driveline.rs ShaftDriveline::carriers (one per driven axle)	missing	missing — not compared with the compiled class.
-Initialize(	76	rust/src/driveline/json.rs ShaftSpec::install	missing	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV, Sedan and CityBus classes installed on a fixed chassis and read back from the shaft train exactly.
+Initialize(	76	rust/src/driveline/json.rs ShaftSpec::install	missing	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV_Driveline4WD class installed on a fixed chassis and read back from the shaft train exactly.
 Synchronize(	84	rust/src/shaft/checkpoint.rs Train (torque of the drive shaft)	missing	missing — not compared with the compiled class.
 GetSpindleTorque(	90	rust/src/driveline/torque.rs spindle_torque	missing	missing — not compared with the compiled class.
 Disconnect(	93	missing	missing	missing — Disabling the differentials is not ported.

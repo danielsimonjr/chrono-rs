@@ -566,7 +566,7 @@ test evidence can still have an implementation.
 | [AutomaticTransmissionShafts.h](AutomaticTransmissionShafts.h.tsv) | 12 | 1 | 12 | 12 |
 | [AutomaticTransmissionSimpleCVT.h](AutomaticTransmissionSimpleCVT.h.tsv) | 3 | 1 | 3 | 3 |
 | [AutomaticTransmissionSimpleMap.h](AutomaticTransmissionSimpleMap.h.tsv) | 5 | 1 | 1 | 1 |
-| [ChAutomaticTransmissionShafts.h](ChAutomaticTransmissionShafts.h.tsv) | 13 | 2 | 13 | 13 |
+| [ChAutomaticTransmissionShafts.h](ChAutomaticTransmissionShafts.h.tsv) | 13 | 3 | 13 | 13 |
 | [ChAutomaticTransmissionSimpleCVT.h](ChAutomaticTransmissionSimpleCVT.h.tsv) | 11 | 2 | 11 | 11 |
 | [ChAutomaticTransmissionSimpleMap.h](ChAutomaticTransmissionSimpleMap.h.tsv) | 15 | 9 | 9 | 9 |
 | [ChEngineShafts.h](ChEngineShafts.h.tsv) | 5 | 2 | 5 | 5 |
@@ -652,9 +652,9 @@ test evidence can still have an implementation.
 | [ChSpeedController.h](ChSpeedController.h.tsv) | 18 | 0 | 0 | 0 |
 | [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 10 | 7 | 8 |
 | [ChVehiclePath.h](ChVehiclePath.h.tsv) | 3 | 0 | 0 | 0 |
-| [ChVehicleUtilsJSON.h](ChVehicleUtilsJSON.h.tsv) | 19 | 9 | 18 | 18 |
+| [ChVehicleUtilsJSON.h](ChVehicleUtilsJSON.h.tsv) | 19 | 0 | 18 | 18 |
 | [ChAntirollBar.h](ChAntirollBar.h.tsv) | 7 | 1 | 1 | 1 |
-| [ChAxle.h](ChAxle.h.tsv) | 9 | 2 | 9 | 9 |
+| [ChAxle.h](ChAxle.h.tsv) | 9 | 4 | 9 | 9 |
 | [ChBrake.h](ChBrake.h.tsv) | 12 | 1 | 1 | 1 |
 | [ChDrivelineWV.h](ChDrivelineWV.h.tsv) | 7 | 1 | 7 | 7 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 |
@@ -671,7 +671,7 @@ test evidence can still have an implementation.
 | [BrakeSimple.h](BrakeSimple.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChBrakeShafts.h](ChBrakeShafts.h.tsv) | 13 | 2 | 2 | 2 |
 | [ChBrakeSimple.h](ChBrakeSimple.h.tsv) | 13 | 1 | 1 | 1 |
-| [ChShaftsDriveline2WD.h](ChShaftsDriveline2WD.h.tsv) | 13 | 3 | 10 | 9 |
+| [ChShaftsDriveline2WD.h](ChShaftsDriveline2WD.h.tsv) | 13 | 4 | 10 | 9 |
 | [ChShaftsDriveline4WD.h](ChShaftsDriveline4WD.h.tsv) | 13 | 3 | 10 | 9 |
 | [ChShaftsDriveline6WD.h](ChShaftsDriveline6WD.h.tsv) | 13 | 3 | 13 | 13 |
 | [ChShaftsDriveline8WD.h](ChShaftsDriveline8WD.h.tsv) | 13 | 3 | 13 | 13 |
@@ -763,7 +763,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15937 | 4817 | 5872 | 5397 |
+| **All reviewed declarations** | 15937 | 4812 | 5872 | 5397 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

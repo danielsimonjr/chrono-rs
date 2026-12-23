@@ -3,10 +3,10 @@ ChAutomaticTransmissionShafts(	44	rust/src/powertrain/shafts/json.rs ShaftPowert
 ~ChAutomaticTransmissionShafts(	46	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetTemplateName(	49	missing (a name)	missing	missing — Changes no number.
 HasTorqueConverter(	53	rust/src/powertrain/shafts.rs ShaftPowertrain::converter	missing	missing — not compared with the compiled class.
-GetTorqueConverterSlippage(	56	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
-GetTorqueConverterInputTorque(	59	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
-GetTorqueConverterOutputTorque(	64	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
-GetTorqueConverterOutputSpeed(	69	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+GetTorqueConverterSlippage(	56	rust/src/shaft/converter.rs ConverterState::slippage	missing	missing — not compared with the compiled class.
+GetTorqueConverterInputTorque(	59	rust/src/shaft/converter.rs Converter::evaluate (pump torque in ConverterState torques)	missing	missing — not compared with the compiled class.
+GetTorqueConverterOutputTorque(	64	rust/src/shaft/converter.rs Converter::evaluate (turbine torque in ConverterState torques)	missing	missing — not compared with the compiled class.
+GetTorqueConverterOutputSpeed(	69	missing: no query; the speed of the gearbox input shaft is read from the shaft train	missing	missing — not compared with the compiled class.
 SetGearShiftLatency(	72	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class.
 GetGearShiftLatency(	75	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec	missing	missing — not compared with the compiled class.
 GetOutputDriveshaftTorque(	80	rust/src/shaft/automatic.rs (output torque of the gearbox)	missing	missing — not compared with the compiled class.
