@@ -598,6 +598,15 @@ impl Body {
         self.apply_torque((world_point - self.position).cross(force));
     }
 
+    /// ChBody::ForceToRest: no velocity and no acceleration, at the same pose. Loads are kept.
+    pub fn force_to_rest(&mut self) {
+        self.velocity = Vec3::ZERO;
+        self.angular_velocity = Vec3::ZERO;
+        self.acceleration = Vec3::ZERO;
+        self.angular_acceleration = Vec3::ZERO;
+        self.scatter_qddot = None;
+    }
+
     /// Clear one-step loads. Indexed accumulators persist until emptied.
     pub fn clear_loads(&mut self) {
         self.force = Vec3::ZERO;

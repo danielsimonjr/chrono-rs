@@ -2458,13 +2458,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // or the centers of the two hemispheres of a capsule.
         // Explicit principal moments override any shape defaults. Mesh
         // vertices are local to the body and default to unit moments.
-        // For a mesh with inertiaXY = [xy,xz,yz], inertia is the diagonal
-        // in the supplied reference axes. Entries use their actual matrix
-        // signs. state() returns the principal pose, referenceFrame() the mesh.
+        // With inertiaXY = [xy,xz,yz] (ChBody::SetInertiaXY), inertia is the diagonal
+        // in the axes of the shape. Entries use their actual matrix
+        // signs. state() returns the principal pose, referenceFrame() the shape.
         // A positive mesh.sweepRadius enables contact with other meshes.
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0,
             box, capsule, cylinder, mesh, inertia, inertiaXY } = {}) {
-            if (inertiaXY !== undefined) check(mesh !== undefined && inertia !== undefined);
+            if (inertiaXY !== undefined) check(inertia !== undefined);
             check(Number.isFinite(mass) && Number.isFinite(1 / mass) && Number.isFinite(radius) && typeof fixed === "boolean");
             const p = vector(position);
             const moments = inertia === undefined ? undefined : vector(inertia);
@@ -2484,6 +2484,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 else if (sweepRadius > 0) args.push(sweepRadius);
                 writeVectors(wasm, wasm.mesh_values, ...data);
                 i = add(...args);
+            } else if (inertiaXY !== undefined) {
+                const shapes = [[1, radius || undefined], [2, box], [3, capsule], [4, cylinder]].filter(s => s[1] !== undefined);
+                check(shapes.length <= 1 && radius >= 0 && typeof wasm.add_body_tensor === "function");
+                const [shape, size = []] = shapes[0] ?? [0];
+                const sizes = shape === 1 ? [size] : Array.from(size);
+                check(sizes.length === [0, 1, 3, 2, 2][shape] && sizes.every(Number.isFinite));
+                while (sizes.length < 3) sizes.push(0);
+                i = wasm.add_body_tensor(mass, ...p, fixed, shape, ...sizes, ...moments, ...vector(inertiaXY));
             } else if (capsule !== undefined || cylinder !== undefined) {
                 check(radius === 0 && box === undefined && (capsule === undefined || cylinder === undefined));
                 const dimensions = cylinder === undefined ? capsule : cylinder;
@@ -2499,7 +2507,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 i = wasm.add_body(mass, ...p, fixed, radius);
             }
             check(i >= 0);
-            if (mesh === undefined && moments) check(wasm.set_vector(i, 4, ...moments));
+            if (mesh === undefined && inertiaXY === undefined && moments) check(wasm.set_vector(i, 4, ...moments));
             counts.bodies++;
             return i;
         },
@@ -2762,6 +2770,18 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // ChBody::SetMass in kg; the inertia is unchanged.
         setMass(body, mass) {
             check(Number.isFinite(mass) && wasm.body_set_mass(id(body), mass));
+        },
+        // ChBody::GetInertia and GetInvInertia in the axes of referenceFrame(), and ComputeQInertia for the derivative
+        // of its quaternion, as rows.
+        inertiaTensors(body) {
+            const data = geometryResult(wasm, wasm.body_inertia_tensors?.(id(body)));
+            check(data.length === 34);
+            const rows = (start, n) => Array.from({ length: n }, (_, i) => Array.from(data.slice(start + n * i, start + n * (i + 1))));
+            return { inertia: rows(0, 3), inverse: rows(9, 3), quaternion: rows(18, 4) };
+        },
+        // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
+        forceToRest(body) {
+            check(wasm.body_force_to_rest?.(id(body)));
         },
         // ChSystem::SetGravitationalAcceleration in m/s².
         setGravity(g) {
