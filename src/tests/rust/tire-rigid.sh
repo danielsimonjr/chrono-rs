@@ -12,7 +12,7 @@
 #       count 0 has no contact.
 #   D, variant, floor collision, spindle collision, floor family group, mask, spindle family group, mask
 #   B, variant, step, position XYZ, velocity XYZ, angular velocity XYZ
-#       A free spindle dropped 0.02 m onto the floor, step 1e-3 s, NSC with the default solver.
+#       A free spindle dropped 0.02 m onto the floor, step 1e-3 s, NSC with the default solver and SetMinBounceSpeed(0.15) (ChContactContainerNSC::min_bounce_speed is otherwise uninitialized).
 # Variants: 0 cylinder, offset 0; 1 cylinder, offset 0.1; 2 contact mesh (a 12-sided prism), offset 0;
 # 3 contact mesh, offset 0.1. The wheel is the left one, so the offset is positive along the spindle Y axis.
 # Usage: bash tire-rigid.sh BUILD OUT
@@ -95,6 +95,8 @@ struct Scene {
     std::shared_ptr<Mounted> tire;
     Scene(const std::string& json, double offset, double z, bool fixed) {
         sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+        // ChContactContainerNSC leaves min_bounce_speed uninitialized; set the documented value.
+        sys.SetMinBounceSpeed(0.15);
         sys.SetGravitationalAcceleration({0, 0, -9.81});
         auto material = chrono_types::make_shared<ChContactMaterialNSC>();
         floor->SetFixed(true);
@@ -225,7 +227,7 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$here" -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
     "$root/src/chrono_vehicle/wheeled_vehicle/ChTire.cpp" \
-    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/reference"
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 # The first column becomes a number (M 0, S 1, A 2, D 3, B 4) and every row is padded with zeros to 15 columns.
 "$tmp/reference" "$(cygpath -m "$out" 2>/dev/null || echo "$out")" "$data" "$(cd "$tmp" && pwd -W 2>/dev/null || pwd)"
 awk -F, -v OFS=, '{ $1 = index("MSADB", $1) - 1; for (i = NF + 1; i <= 15; i++) $i = 0; print }' "$out/rigid.csv" > "$tmp/rigid.csv"

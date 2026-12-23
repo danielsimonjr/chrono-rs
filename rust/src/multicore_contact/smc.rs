@@ -63,6 +63,16 @@ pub struct Settings {
     pub min_spin_velocity: f64,
     /// Integration step, s.
     pub step: f64,
+    /// The multistep history of a shape pair is one slot that all contact
+    /// points of the pair share. The compiled kernel adds a step to its
+    /// duration for every point (ChIterativeSolverMulticoreSMC.cpp:207),
+    /// so with k points the duration grows k steps per step and rolling
+    /// and spinning friction, held back while the duration is below the
+    /// collision time (:372-381, :490-498), start k times too early. With
+    /// `compiled_quirks` false the duration advances once per pair and
+    /// step (the first point of the pair in a call); with true it grows
+    /// as compiled. `SystemSmc` sets it from its own `compiled_quirks`.
+    pub compiled_quirks: bool,
 }
 
 impl Default for Settings {
@@ -77,6 +87,7 @@ impl Default for Settings {
             min_roll_velocity: 1e-4,
             min_spin_velocity: 1e-4,
             step: 1e-3,
+            compiled_quirks: false,
         }
     }
 }
@@ -252,6 +263,7 @@ fn contact_force(
     bodies: &[Body],
     c: &Contact,
     history: &mut [Slot],
+    advanced: &mut [bool],
 ) -> (ContactForce, bool) {
     let [b1, b2] = c.bodies;
     if c.depth >= 0. {
@@ -298,7 +310,9 @@ fn contact_force(
             let base = MAX_SHEAR * shear_body1;
             let slots = &mut history[base..base + MAX_SHEAR];
             if let Some(i) = slots.iter().position(|h| h.neighbor == key) {
-                slots[i].duration += s.step;
+                if s.compiled_quirks || !advanced[base + i] {
+                    slots[i].duration += s.step;
+                }
                 slot = Some(base + i);
             } else if let Some(i) = slots.iter().position(|h| h.neighbor[0] == -1) {
                 slots[i] = Slot {
@@ -316,6 +330,7 @@ fn contact_force(
                     relvel_init = char_vel;
                 }
                 Some(k) => {
+                    advanced[k] = true;
                     let h = &mut history[k];
                     h.touch = true;
                     if shear_body1 == b1 {
@@ -545,10 +560,11 @@ pub fn contact_forces(
         return None;
     }
     let mut overflows = 0;
+    let mut advanced = vec![false; history.len()];
     let forces = contacts
         .iter()
         .map(|c| {
-            let (f, o) = contact_force(s, bodies, c, history);
+            let (f, o) = contact_force(s, bodies, c, history, &mut advanced);
             overflows += usize::from(o);
             f
         })

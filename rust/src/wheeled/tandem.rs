@@ -32,6 +32,13 @@ pub struct MultiAxleDefinition<D> {
     pub tire: Option<FialaTire>,
     /// Declared wheelbase or first-to-last suspension spacing in metres.
     pub wheelbase: f64,
+    /// `Minimum Turning Radius` in metres, 20 when the file has none
+    /// (`ChWheeledVehicle::GetMinTurningRadius`). Any number is kept.
+    pub turning_radius: f64,
+    /// `Maximum Steering Angle (deg)` in radians, None when the file has
+    /// none: the installation then takes the estimate of
+    /// `ChWheeledVehicle::GetMaxSteeringAngle`.
+    pub steering_angle: Option<f64>,
 }
 
 /// Installed component IDs for a [MultiAxleDefinition]. The wheels and brakes
@@ -49,6 +56,13 @@ pub struct MultiAxleAssembly<L> {
     pub line: L,
     pub driven: Vec<usize>,
     pub wheelbase: f64,
+    /// `GetMinTurningRadius` in metres.
+    pub turning_radius: f64,
+    /// `GetMaxSteeringAngle` in radians: the declared angle, or else
+    /// `asin(wheelbase / (radius - track / 2))` with the track of the first
+    /// axle. None when that ratio lies outside [-1, 1], where the compiled
+    /// class returns NaN.
+    pub steering_angle: Option<f64>,
 }
 
 impl MultiAxleSpec {
@@ -203,6 +217,16 @@ impl<D> MultiAxleDefinition<D> {
             wheels.extend(inner);
             outer_wheels.push(outer);
         }
+        let steering_angle = match self.steering_angle {
+            Some(angle) => Some(angle),
+            None => super::estimate_steering_angle(
+                scene,
+                &chassis,
+                axles.first()?.spindles(),
+                self.wheelbase,
+                self.turning_radius,
+            )?,
+        };
         Some(MultiAxleAssembly {
             chassis,
             steering,
@@ -215,6 +239,8 @@ impl<D> MultiAxleDefinition<D> {
             line,
             driven: self.driven.clone(),
             wheelbase: self.wheelbase,
+            turning_radius: self.turning_radius,
+            steering_angle,
         })
     }
 }

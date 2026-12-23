@@ -40,6 +40,10 @@ for (const r of csv.filter(r => r[0] === "error" && r[1] === "truncated")) {
 await assert.rejects(rosCdrRead(wasm, "0000" + all.slice(4), types), /encapsulation/);
 await assert.rejects(rosCdrRead(wasm, "00010000020000006162", [["string"]]), /string/);
 assert.equal((await rosCdrRead(wasm, "0001000000000000", [["string"]]))[0].value, "");
+// ReadString keeps a NUL inside and bytes that are not UTF-8 (ChROSCdr.cpp:226).
+assert.equal((await rosCdrRead(wasm, "0001000004000000610062" + "00", [["string"]]))[0].value, "a\u0000b");
+assert.deepEqual(await rosCdrRead(wasm, "0001000002000000ff00", [["stringBytes"]]), [{ value: "ff", position: 10, remaining: 0 }]);
+await assert.rejects(rosCdrRead(wasm, "0001000002000000ff00", [["string"]]), /string/);
 await assert.rejects(rosCdrWrite(wasm, [["string", "a\u0000"]]), /string/);
 await assert.rejects(rosCdrWrite(wasm, [["u8", 256]]), /out of range/);
 // The largest input, 2 MiB: a blob in hexadecimal; one byte more is refused.
@@ -57,7 +61,22 @@ assert.ok(call({ fields: [["blob", blob + "ab"]] }, 0) < 0);
 // The lists that take the most memory: the shortest fields, and the smallest JSON objects.
 const bytes = "00".repeat(400000), room = (2 << 20) - bytes.length - 60;
 const many = field => Array(Math.floor(room / (JSON.stringify(field).length + 1))).fill(field);
-assert.ok(call({ encapsulation: false, bytes, fields: many(["u8"]) }, 1) > 0);
+assert.ok(call({ encapsulation: false, bytes, fields: many(["u8"]) }, 1) < 0);
 assert.ok(call({ fields: many({ "": 0 }) }, 0) < 0);
 assert.ok(raw.memory.buffer.byteLength < 96 << 20, `${raw.memory.buffer.byteLength} bytes`);
+// At most 65536 fields in one call: 2 MiB of fields that read or write no byte would
+// grow the memory above 96 MiB.
+for (const [op, field, bytes] of [[1, ["skip", 0], ""], [1, ["align", 1], ""], [0, ["align", 1], undefined], [0, ["u8", 0], undefined]]) {
+    const r = (await WebAssembly.instantiate(wasm, {})).exports;
+    const run = n => {
+        const text = new TextEncoder().encode(JSON.stringify({ encapsulation: false, bytes, fields: Array(n).fill(field) }));
+        const at = r.input_buffer(text.length) >>> 0;
+        new Uint8Array(r.memory.buffer, at, text.length).set(text);
+        return r.ros_cdr_run(op);
+    };
+    assert.ok(run(65536) > 0, `${field} 65536`);
+    assert.ok(run(65537) < 0, `${field} 65537`);
+    assert.ok(r.memory.buffer.byteLength < 96 << 20, `${field}: ${r.memory.buffer.byteLength} bytes`);
+}
+await assert.rejects(rosCdrRead(wasm, "", Array(65537).fill(["skip", 0]), { encapsulation: false }), /65536 fields/);
 console.log(`ros-cdr: ${checked} values`);

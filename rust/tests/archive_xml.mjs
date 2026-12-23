@@ -53,4 +53,8 @@ for (const bad of [xml.slice(0, xml.length >> 1), xml.replace("</motion>", "</mo
 }
 // A member name with a space is not an XML name.
 await assert.rejects(jsonArchiveToXml(module, await local("archive-math-3.json")), RangeError);
+// A container of containers writes nested elements named by index, as ChArchiveOutXML does.
+const grid = await jsonArchiveToXml(module, '{"root":{"grid":[[1],[2,3],[]]}}');
+assert.equal(grid, "<root>\n\t<grid>\n\t\t<0>\n\t\t\t<0>1</0>\n\t\t</0>\n\t\t<1>\n\t\t\t<0>2</0>\n\t\t\t<1>3</1>\n\t\t</1>\n\t\t<2>\n\t\t</2>\n\t</grid>\n</root>\n");
+assert.equal(await xmlArchiveToJson(module, grid), '{"root":{"grid":[[1.0],[2.0,3.0],[]]}}');
 console.log("archive-xml: 12 values, largest difference 0");

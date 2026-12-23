@@ -742,3 +742,40 @@ fn json_models_keep_64_bit_values_above_i64() {
         );
     }
 }
+
+/// The nine `out(ChNameValue<FunGetSet<T>>)` of ChArchiveOut (ChArchive.h:1044-1052) are
+/// empty: GetSet::Bool, GetSet::Int, GetSet::Double, GetSet::Float, GetSet::Char,
+/// GetSet::Unsigned, GetSet::Text, GetSet::UnsignedLong and GetSet::UnsignedLongLong
+/// write nothing in ChArchiveOutASCII, and the members around them are written as
+/// without them.
+#[test]
+fn every_getter_and_setter_pair_writes_nothing() {
+    let kinds = [
+        GetSet::Bool,
+        GetSet::Int,
+        GetSet::Double,
+        GetSet::Float,
+        GetSet::Char,
+        GetSet::Unsigned,
+        GetSet::Text,
+        GetSet::UnsignedLong,
+        GetSet::UnsignedLongLong,
+    ];
+    let dump = |with: bool| {
+        let mut archive = Archive::default();
+        let mut members = vec![NameValue::new("a", Value::Int(1))];
+        if with {
+            for (k, kind) in kinds.iter().enumerate() {
+                members.push(NameValue::new(&format!("g{k}"), Value::GetSet(*kind)));
+            }
+        }
+        members.push(NameValue::new("z", Value::Double(2.5)));
+        let holder = archive.add(ClassObject::new("H", members));
+        let mut out = ArchiveOutAscii::new();
+        out.write(&archive, &NameValue::new("h", Value::Object(holder)))
+            .unwrap();
+        out.text().to_owned()
+    };
+    assert_eq!(dump(true), dump(false));
+    assert_eq!(dump(true), "h  [H] \n\ta\t1\n\tz\t2.5\n");
+}

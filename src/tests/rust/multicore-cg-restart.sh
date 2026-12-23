@@ -10,12 +10,10 @@
 # for 100, 101, 150 and 400 iterations: past 100 the restart of CG
 # recomputes the residual and resets the search direction. The size is a
 # multiple of 3, so Convergence_Norm reads no entry past the vector.
+# The replays build the problem with a step of SystemNsc from the same
+# scene, so only the header and the results are written.
 # Rows (first column is the tag), as in multicore-solvers.csv:
 #   0,0,mode,contacts,dof,constraints,tol_speed,step,alpha,recovery speed
-#   1,0,i,sliding,rolling,spinning,cohesion
-#   2,0,row,col,value          one entry of D^T
-#   3,0,row,col,value          one entry of M^-1 D
-#   4,0,i,E,R,b
 #   5,0,6,limit,iterations,residual,objective,gamma...
 set -euo pipefail
 build=$(realpath "${1:?Chrono build directory}")
@@ -101,14 +99,6 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < 5; ++i)
                     sphere(sys, ball_mat, 0.1, (i + j + k) % 2 ? 1e4 : 1.0, {0.2 * i, 0.2 * j, 0.0995 + 0.199 * k}, {0, 0, -0.1 * k}, unit,
                            {0, 0, 0});
-        std::vector<ChVector3d> lin, ang, pos;
-        std::vector<ChQuaterniond> rot;
-        for (auto& b : sys.GetBodies()) {
-            pos.push_back(b->GetPos());
-            rot.push_back(b->GetRot());
-            lin.push_back(b->GetPosDt());
-            ang.push_back(b->GetAngVelLocal());
-        }
         sys.DoStepDynamics(cfg.step_size);
 
         auto* dm = sys.data_manager;
@@ -118,49 +108,6 @@ int main(int argc, char** argv) {
         out << "0," << p << ',' << int(modes[p]) << ',' << nc << ',' << dm->num_dof << ',' << ncon << ','
             << dm->settings.solver.tol_speed << ',' << cfg.step_size << ',' << cfg.solver.alpha << ','
             << cfg.solver.contact_recovery_speed << '\n';
-        for (uint i = 0; i < nc; ++i) {
-            const real3 f = h.fric_rigid_rigid[i];
-            out << "1," << p << ',' << i << ',' << f.x << ',' << f.y << ',' << f.z << ',' << h.coh_rigid_rigid[i] << '\n';
-        }
-        for (int k = 0; k < h.D_T.outerSize(); ++k)
-            for (SparseMatrixType::InnerIterator it(h.D_T, k); it; ++it)
-                out << "2," << p << ',' << it.row() << ',' << it.col() << ',' << it.value() << '\n';
-        for (int k = 0; k < h.M_invD.outerSize(); ++k)
-            for (SparseMatrixType::InnerIterator it(h.M_invD, k); it; ++it)
-                out << "3," << p << ',' << it.row() << ',' << it.col() << ',' << it.value() << '\n';
-        for (uint i = 0; i < ncon; ++i)
-            out << "4," << p << ',' << i << ',' << h.E[i] << ',' << h.R_full[i] << ',' << h.b[i] << '\n';
-        const auto& cd = *dm->cd_data;
-        for (uint i = 0; i < nc; ++i) {
-            const real4 c = h.compliance_rigid_rigid[i];
-            out << "7," << p << ',' << i << ',' << cd.bids_rigid_rigid[i].x << ',' << cd.bids_rigid_rigid[i].y;
-            for (const real3& v : {cd.cpta_rigid_rigid[i], cd.cptb_rigid_rigid[i], cd.norm_rigid_rigid[i]})
-                out << ',' << v.x << ',' << v.y << ',' << v.z;
-            out << ',' << cd.dpth_rigid_rigid[i] << ',' << cd.erad_rigid_rigid[i] << ',' << c.x << ',' << c.y << ',' << c.z << ',' << c.w
-                << '\n';
-        }
-        for (uint i = 0; i < dm->num_rigid_bodies; ++i) {
-            auto body = sys.GetBodies()[i];
-            // pos_rigid and rot_rigid hold the state after the step.
-            const ChVector3d x = pos[i];
-            const ChQuaterniond q = rot[i];
-            const ChMatrix33<> J = body->GetInvInertia();
-            out << "8," << p << ',' << i << ',' << x.x() << ',' << x.y() << ',' << x.z() << ',' << q.e0() << ',' << q.e1() << ',' << q.e2()
-                << ',' << q.e3()
-                << ',' << int(h.active_rigid[i]) << ',' << 1.0 / body->GetMass();
-            for (int r = 0; r < 3; ++r)
-                for (int c = 0; c < 3; ++c)
-                    out << ',' << J(r, c);
-            const ChVector3d v6[2] = {lin[i], ang[i]};
-            for (const auto& v : v6)
-                out << ',' << v.x() << ',' << v.y() << ',' << v.z();
-            for (int k = 0; k < 6; ++k)
-                out << ',' << h.hf[6 * i + k];
-            for (int k = 0; k < 6; ++k)
-                out << ',' << h.M_invk[6 * i + k];
-            out << '\n';
-        }
-
         dm->settings.solver.local_solver_mode = dm->settings.solver.solver_mode;
         ChSchurProduct schur;
         schur.Setup(dm);

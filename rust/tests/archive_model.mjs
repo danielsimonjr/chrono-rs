@@ -81,6 +81,16 @@ for (const mode of [0, 1, 2]) {
 const documented = await archiveUniqueTags(wasm, model, { startingId: 100, skipAlreadyTagged: false, processObjectsByValue: false });
 assert.deepEqual([label("leafA"), label("leafB"), label("free"), label("shallowLeaf")].map(i => documented.tags[i]), [100, 101, 102, 103]);
 
+// The nine getter and setter pairs (FunGetSet of ChArchive.h:1044-1052) write nothing.
+{
+    const kinds = ["bool", "int", "double", "float", "char", "unsigned", "string", "unsigned_long", "unsigned_long_long"];
+    const holder = members => ({ objects: [{ type: "H", members }], root: 0 });
+    const plain = [{ name: "a", kind: "int", value: 1 }, { name: "z", kind: "double", value: 2.5 }];
+    const pairs = [plain[0], ...kinds.map((type, k) => ({ name: `g${k}`, kind: "getset", type })), plain[1]];
+    assert.equal(await archiveAscii(wasm, holder(pairs)), await archiveAscii(wasm, holder(plain)));
+    assert.equal(await archiveAscii(wasm, holder(pairs)), "root  [H] \n\ta\t1\n\tz\t2.5\n");
+    await assert.rejects(archiveAscii(wasm, holder([{ name: "g", kind: "getset", type: "long" }])), /unknown getter/);
+}
 // Refusals and limits: a missing object, unknown options, 4 MiB of input and the Wasm memory.
 await assert.rejects(archiveAscii(wasm, { objects: [], root: 0 }), RangeError);
 await assert.rejects(archiveAscii(wasm, model, { cutPointers: [99] }), RangeError);

@@ -6,9 +6,25 @@ use super::geometry::INPUT;
 use crate::json::Value as Json;
 use crate::ros::{CdrError, CdrReader, CdrWriter};
 
-/// Largest input, bytes. The list of fields sets it: 2 MiB of the shortest fields and their
-/// results take about 62 MiB of Wasm memory.
+/// Largest input, bytes: the JSON tree of 2 MiB of the smallest objects takes 51 MiB of
+/// Wasm memory, that of 4 MiB more than 96 MiB.
 const MAX_INPUT: usize = 2 << 20;
+
+/// Most fields of one call: 2 MiB of fields that read or write no byte would grow the
+/// JSON trees of the input and of the result above 96 MiB of Wasm memory.
+const MAX_FIELDS: usize = 1 << 16;
+
+/// The `fields` list of the input, at most [MAX_FIELDS] long.
+fn fields(input: &Json) -> Result<&[Json], String> {
+    let fields = input
+        .get("fields")
+        .and_then(Json::as_array)
+        .ok_or("fields is not a list")?;
+    if fields.len() > MAX_FIELDS {
+        return Err("a call takes at most 65536 fields".into());
+    }
+    Ok(fields)
+}
 
 pub(super) fn put_text(text: String) -> usize {
     let n = text.len();
@@ -70,11 +86,7 @@ fn write(input: &Json) -> Result<String, String> {
     } else {
         CdrWriter::without_encapsulation()
     };
-    for field in input
-        .get("fields")
-        .and_then(Json::as_array)
-        .ok_or("fields is not a list")?
-    {
+    for field in fields(input)? {
         let pair = field
             .as_array()
             .filter(|p| p.len() == 2)
@@ -147,13 +159,8 @@ fn read(input: &Json) -> Result<String, String> {
     } else {
         CdrReader::without_encapsulation(&bytes)
     };
-    // Written as text at once: a list of small JSON objects would take far more memory.
-    let mut out = String::from("[");
-    for field in input
-        .get("fields")
-        .and_then(Json::as_array)
-        .ok_or("fields is not a list")?
-    {
+    let mut out = Vec::new();
+    for field in fields(input)? {
         let field = field
             .as_array()
             .filter(|p| !p.is_empty())
@@ -179,6 +186,7 @@ fn read(input: &Json) -> Result<String, String> {
             "f32" => Json::Float(r.f32().map_err(error)?.into()),
             "f64" => Json::Float(r.f64().map_err(error)?),
             "string" => Json::Str(r.string().map_err(error)?),
+            "stringBytes" => Json::Str(hex(r.string_bytes().map_err(error)?)),
             "bytes" => Json::Str(hex(r.take(n()?).map_err(error)?)),
             "blob" => Json::Str(hex(r.blob().map_err(error)?)),
             "skip" => {
@@ -195,26 +203,23 @@ fn read(input: &Json) -> Result<String, String> {
             }
             _ => return Err(format!("unknown field type {kind}")),
         };
-        if out.len() > 1 {
-            out.push(',');
-        }
-        let row = vec![
+        out.push(Json::object(vec![
             ("value", value),
             ("position", Json::Int(r.position() as i64)),
             ("remaining", Json::Int(r.remaining() as i64)),
-        ];
-        Json::object(row).write(&mut out);
+        ]));
     }
-    out.push(']');
-    Ok(out)
+    Ok(Json::Array(out).to_text())
 }
 
 /// `op` 0 writes `{ encapsulation, fields: [[type, value]] }` and returns `{ bytesWritten,
 /// bytes }` (hexadecimal); 1 reads `{ encapsulation, bytes, fields: [[type, size?]] }` and
-/// returns `[{ value, position, remaining }]`. Integers of 64 bits are decimal strings.
+/// returns `[{ value, position, remaining }]`. Integers of 64 bits are decimal strings;
+/// `stringBytes` reads a string as the hexadecimal bytes that C++ keeps (a NUL inside, text
+/// that is not UTF-8).
 /// The INPUT buffer then holds the JSON result; returns its byte count, or minus the length
 /// of the error text: "short", "encapsulation", "string" or "length" for a CDR error. The
-/// input is at most 2 MiB.
+/// input is at most 2 MiB with at most 65536 fields.
 #[no_mangle]
 pub extern "C" fn ros_cdr_run(op: u32) -> isize {
     let input = INPUT.with_borrow(|b| {

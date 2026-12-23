@@ -111,6 +111,42 @@ pub extern "C" fn body_set_fixed(id: usize, flag: u32) -> bool {
     })
 }
 
+/// ChBody::SetMass in kg. False, with the body unchanged, for an unknown body or a mass that is not positive.
+#[no_mangle]
+pub extern "C" fn body_set_mass(id: usize, mass: f64) -> bool {
+    WORLD.with_borrow_mut(|world| world.body_mut(id).is_some_and(|body| body.set_mass(mass)))
+}
+
+/// ChSystem::SetGravitationalAcceleration in m/s². False, with the system unchanged, for a vector that is not finite.
+#[no_mangle]
+pub extern "C" fn system_set_gravity(x: f64, y: f64, z: f64) -> bool {
+    let gravity = Vec3::new(x, y, z);
+    if !gravity.is_finite() {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| world.gravity = gravity);
+    true
+}
+
+/// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`. Other bits are refused.
+#[no_mangle]
+pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
+    if bits > 1 {
+        return false;
+    }
+    let quirks = crate::physics::CompiledQuirks {
+        cached_weight: bits & 1 != 0,
+    };
+    WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
+    true
+}
+
+/// ChSystem::ForceUpdate.
+#[no_mangle]
+pub extern "C" fn system_force_update() {
+    WORLD.with_borrow_mut(System::force_update);
+}
+
 #[no_mangle]
 pub extern "C" fn set_speed_limits(id: usize, enabled: u32, linear: f64, angular: f64) -> bool {
     // A positive limit rounded to zero would stop that motion entirely.
@@ -256,6 +292,7 @@ mod brake;
 mod bspline;
 mod bullet_queries;
 mod cam;
+mod camera;
 mod chassis;
 mod checkpoint;
 mod chrono_archive;
@@ -292,6 +329,7 @@ mod field_stress;
 mod filters;
 mod fluid;
 mod fmi2;
+mod fmi_external;
 mod fmi_output;
 mod fmi_units;
 mod function_analysis;
@@ -389,6 +427,8 @@ mod triangle;
 mod turtlebot;
 mod vehicle_core;
 mod vehicle_cosim;
+mod vehicle_cosim_granular;
+mod vehicle_cosim_tracked;
 mod vehicle_cosim_wheeled;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;

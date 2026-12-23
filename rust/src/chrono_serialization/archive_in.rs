@@ -1,7 +1,7 @@
-//! `ChArchiveIn` (chrono/serialization/ChArchive.h) and the reader of `ChArchiveInJSON`
-//! (ChArchiveJSON.h) over the archive [model](super::model): a document written by
-//! `ChArchiveOutJSON` is read into the values of a model, as the `ArchiveIn` functions of
-//! the classes read it. The members of an object are read in the order of its
+//! `ChArchiveIn` (chrono/serialization/ChArchive.h) with the readers of `ChArchiveInJSON`
+//! (ChArchiveJSON.h) and `ChArchiveInXML` (ChArchiveXML.h) over the archive
+//! [model](super::model): a document written by `ChArchiveOutJSON` or `ChArchiveOutXML`
+//! is read into the values of a model, as the `ArchiveIn` functions of the classes read it. The members of an object are read in the order of its
 //! [ClassObject::members]; a [Value::Version] member is `VersionRead<T>()`.
 //!
 //! A pointer whose object is written in full creates an object: a copy of a template of
@@ -21,19 +21,34 @@
 //! records no version: the compiled reader records the indeterminate value of an
 //! uninitialized `int` (ChArchive.cpp:68).
 //!
-//! The items of a container are kept in the order of the document: the order in which a
-//! `std::map` sorts and a `std::unordered_map` or `std::unordered_set` hashes its items,
-//! and the merging of repeated keys, are not part of the model.
+//! The items of a container keep the order of the document, except that a `std::map`
+//! (`typeid` name `St3map...`) sorts its pairs by key (`std::less`) and keeps the last
+//! value of a repeated key (`operator[]`); a `std::unordered_map` keeps one pair for a
+//! repeated key, at its first place, with the last value; a `std::unordered_set` keeps
+//! the first of equal items. The order of hashing of the unordered containers is not
+//! specified by the C++ standard: they keep the order of the document.
 //!
-//! The JSON reader is the one of [crate::json]: unlike RapidJSON it refuses a document
-//! that repeats a key in one object, and its syntax errors do not quote the text.
+//! The JSON reader is the one of [crate::json]: as RapidJSON, it keeps a repeated key and
+//! finds the first; its syntax errors do not quote the text.
+//!
+//! The XML reader reads the text of an element by the C++ type of the value, with the
+//! functions of [super::number_text]: a number may have other text behind it, a minus
+//! sign wraps an unsigned number, and an unsigned int keeps the low 32 bits. As
+//! compiled, a bool compares as many characters as the text has, so an empty text and
+//! `t` are true; a text ends at a NUL; the items of a container are counted with the
+//! texts between them and found by the names 0, 1 and so on; an object is not checked to
+//! have members; an object ID that is missing is 0, which is the null pointer. A string
+//! with a reference to half a surrogate pair is refused: a model holds UTF-8 only.
 
 use super::model::{Archive, ClassObject, NameValue, Value, MAX_DEPTH, MAX_STEPS, MAX_VALUES};
+use super::number_text::{from_chars_f32, from_chars_f64, stoi, stoull};
+use super::rapidxml::Document;
 use crate::json::Value as Json;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
-/// Largest document text that [ArchiveIn::read_json] parses, bytes: its JSON tree, the
-/// values read and their ChArchiveOutASCII text stay below 96 MiB of Wasm memory.
+/// Largest document text that [ArchiveIn::read_json] and [ArchiveIn::read_xml] parse,
+/// bytes: its tree, the values read and their ChArchiveOutASCII text stay below 96 MiB of Wasm memory.
 pub const MAX_DOCUMENT: usize = 1 << 20;
 
 /// Most values that one read adds to the model (items read and copies of templates): with
@@ -54,8 +69,8 @@ struct Maps {
     counter_external_conflict_rebind: i32,
 }
 
-/// `ChArchiveIn` with the token lookup of `ChArchiveInJSON` (or the tolerance flags of
-/// `ChArchiveInBinary`).
+/// `ChArchiveIn` with the token lookup of `ChArchiveInJSON` and `ChArchiveInXML` (or the
+/// tolerance flags of `ChArchiveInBinary`).
 #[derive(Clone, Debug)]
 pub struct ArchiveIn {
     /// `SetUseVersions` (default true).
@@ -98,6 +113,12 @@ impl ArchiveIn {
 
     /// `ChArchiveInJSON`: it can tolerate missing tokens.
     pub fn json() -> Self {
+        Self::with_tolerance(true)
+    }
+
+    /// `ChArchiveInXML`: it can tolerate missing tokens. The document text comes with
+    /// [ArchiveIn::read_xml].
+    pub fn xml() -> Self {
         Self::with_tolerance(true)
     }
 
@@ -183,11 +204,32 @@ impl ArchiveIn {
         if text.len() > MAX_DOCUMENT {
             return Err("the document is over 1 MiB".into());
         }
-        let document = Json::parse(text).ok_or("ERROR: the file has bad JSON syntax")?;
+        let document =
+            Json::parse_keep_duplicates(text).ok_or("ERROR: the file has bad JSON syntax")?;
         if !matches!(document, Json::Object(_)) {
             return Err("ERROR: the file is not a valid JSON document".into());
         }
         self.read(archive, value, &document)
+    }
+
+    /// `archive_in >> CHNVP(value, name)` on a `ChArchiveInXML` of `text`, at most
+    /// [MAX_DOCUMENT] bytes. Ok(false) when no top element has the name and missing
+    /// tokens are tolerated.
+    pub fn read_xml(
+        &mut self,
+        archive: &mut Archive,
+        value: &mut NameValue,
+        text: &str,
+    ) -> Result<bool, String> {
+        if text.len() > MAX_DOCUMENT {
+            return Err("the document is over 1 MiB".into());
+        }
+        let document = Document::parse(text.as_bytes())
+            .map_err(|e| format!("XML parsing error: {} at: \n{}", e.what, e.line))?;
+        if document.child_count(0) == 0 {
+            return Err("The file is not a valid XML document".into());
+        }
+        self.read_level(archive, value, Node::Xml(&document, 0))
     }
 
     /// `archive_in >> CHNVP(value, name)` with the document level `level`. The model must
@@ -199,6 +241,15 @@ impl ArchiveIn {
         archive: &mut Archive,
         value: &mut NameValue,
         level: &Json,
+    ) -> Result<bool, String> {
+        self.read_level(archive, value, Node::Json(level))
+    }
+
+    fn read_level(
+        &mut self,
+        archive: &mut Archive,
+        value: &mut NameValue,
+        level: Node,
     ) -> Result<bool, String> {
         archive.validate()?;
         let n = archive.objects.len();
@@ -213,7 +264,7 @@ impl ArchiveIn {
         self.budget = (MAX_VALUES - archive.size()).min(MAX_READ_VALUES);
         self.bytes = MAX_READ_BYTES;
         let mut v = value.value.clone();
-        let result = match self.find(level, &value.name) {
+        let result = match self.find(&Level::new(level), &value.name) {
             Ok(Some(node)) => self
                 .read_value(archive, &before, &mut v, &value.name, value.flags, node, 0)
                 .map(|()| true),
@@ -237,7 +288,7 @@ impl ArchiveIn {
     }
 
     /// `GetValueFromNameOrArray` in an object level, with `token_notfound`.
-    fn find<'d>(&self, level: &'d Json, name: &str) -> Result<Option<&'d Json>, String> {
+    fn find<'d>(&self, level: &Level<'d>, name: &str) -> Result<Option<Node<'d>>, String> {
         match level.get(name) {
             Some(v) => Ok(Some(v)),
             None if self.try_tolerate_missing_tokens => Ok(None),
@@ -357,13 +408,14 @@ impl ArchiveIn {
         archive: &mut Archive,
         before: &Archive,
         object: usize,
-        level: &Json,
+        level: Node,
         depth: usize,
     ) -> Result<(), String> {
+        let level = Level::new(level);
         let mut members = std::mem::take(&mut archive.objects[object].members);
         let mut result = Ok(());
         for m in &mut members {
-            result = self.read_member(archive, before, m, level, depth + 1);
+            result = self.read_member(archive, before, m, &level, depth + 1);
             if result.is_err() {
                 break;
             }
@@ -377,7 +429,7 @@ impl ArchiveIn {
         archive: &mut Archive,
         before: &Archive,
         member: &mut NameValue,
-        level: &Json,
+        level: &Level,
         depth: usize,
     ) -> Result<(), String> {
         if let Value::Version(class, _) = &member.value {
@@ -395,7 +447,8 @@ impl ArchiveIn {
             let version = match self.find(level, &name)? {
                 None => None,
                 Some(node) => Some(
-                    int(node).ok_or_else(|| format!("Invalid integer number after '{name}'"))?,
+                    node.int()
+                        .ok_or_else(|| format!("Invalid integer number after '{name}'"))?,
                 ),
             };
             if self.cluster_class_versions {
@@ -429,7 +482,7 @@ impl ArchiveIn {
         value: &mut Value,
         name: &str,
         flags: u8,
-        node: &Json,
+        node: Node,
         depth: usize,
     ) -> Result<(), String> {
         if depth > MAX_DEPTH {
@@ -442,59 +495,61 @@ impl ArchiveIn {
         let bad = |what: &str| Err(format!("{what} after '{name}'"));
         let shared = matches!(value, Value::Shared(_));
         match value {
-            Value::Bool(b) => match node {
-                Json::Bool(x) => *b = *x,
-                _ => return bad("Invalid true/false flag"),
+            Value::Bool(b) => match node.flag() {
+                Some(x) => *b = x,
+                None => return bad("Invalid true/false flag"),
             },
-            Value::Int(i) => match int(node) {
+            Value::Int(i) => match node.int() {
                 Some(x) => *i = x,
                 None => return bad("Invalid integer number"),
             },
-            Value::Double(d) => match node.as_f64() {
+            Value::Double(d) => match node.double() {
                 Some(x) => *d = x,
                 None => return bad("Invalid number"),
             },
-            Value::Float(f) => match node.as_f64() {
-                Some(x) => *f = x as f32,
+            Value::Float(f) => match node.float() {
+                Some(x) => *f = x,
                 None => return bad("Invalid number"),
             },
             // static_cast<char> of an int keeps the low byte.
-            Value::Char(c) => match int(node) {
+            Value::Char(c) => match node.int() {
                 Some(x) => *c = x as i8,
                 None => return bad("Invalid char code"),
             },
-            Value::Unsigned(u) => match node {
-                Json::Int(x) if u32::try_from(*x).is_ok() => *u = *x as u32,
-                _ => return bad("Invalid unsigned integer number"),
-            },
-            Value::Text(s) => match node {
-                Json::Str(x) => s.clone_from(x),
-                _ => return bad("Invalid string"),
-            },
-            Value::UnsignedLong(u) => match uint64(node) {
+            Value::Unsigned(u) => match node.unsigned() {
                 Some(x) => *u = x,
-                None => return bad("Invalid unsigned long number"),
+                None => return bad("Invalid unsigned integer number"),
             },
-            Value::UnsignedLongLong(u) => match uint64(node) {
-                Some(x) => *u = x,
-                None => return bad("Invalid unsigned long long number"),
+            Value::Text(s) => match node.text() {
+                Some(x) => s.replace_range(.., x),
+                None => return bad("Invalid string"),
             },
-            Value::Enum(m) => match node {
-                Json::Str(x) => {
+            Value::UnsignedLong(u) => match (node.unsigned_long(), node) {
+                (Some(x), _) => *u = x,
+                (None, Node::Json(_)) => return bad("Invalid unsigned long number"),
+                (None, Node::Xml(..)) => return bad("Invalid unsigned long integer number"),
+            },
+            Value::UnsignedLongLong(u) => match (node.unsigned_long(), node) {
+                (Some(x), _) => *u = x,
+                (None, Node::Json(_)) => return bad("Invalid unsigned long long number"),
+                (None, Node::Xml(..)) => return bad("Invalid unsigned long long integer number"),
+            },
+            Value::Enum(m) => match node.text() {
+                Some(x) => {
                     if !m.set_value_as_string(x) {
                         return Err(format!("Not recognized enum type '{x}'"));
                     }
                 }
-                _ => return bad("Invalid string"),
+                None => return bad("Invalid string"),
             },
             // ChArchiveIn has no `in` for getter and setter pairs; VersionRead is read by
             // the members of a class.
             Value::GetSet(_) | Value::Version(..) => {}
             Value::Container(c) => {
-                let Json::Array(items) = node else {
+                let Some(count) = node.count() else {
                     return bad("Invalid array [...]");
                 };
-                if c.fixed && items.len() != c.items.len() {
+                if c.fixed && count != c.items.len() {
                     return Err(format!(
                         "Size of [] saved array does not match size of receiver array {name}."
                     ));
@@ -502,46 +557,49 @@ impl ArchiveIn {
                 let element = match (&c.item, c.items.first()) {
                     (Some(item), _) => item.as_ref().clone(),
                     (None, Some(first)) => first.clone(),
-                    (None, None) if items.is_empty() => Value::Bool(false),
+                    (None, None) if count == 0 => Value::Bool(false),
                     (None, None) => {
                         return Err(format!("the container '{name}' has no item to read into"))
                     }
                 };
-                if items.len() > self.budget {
+                if count > self.budget {
                     return Err("the archive model holds too many values".into());
                 }
-                let mut read = Vec::with_capacity(items.len());
-                for (k, node) in items.iter().enumerate() {
+                let level = Level::new(node);
+                let mut read = Vec::with_capacity(count);
+                for k in 0..count {
                     let mut item = self.instantiate(archive, before, &element, depth + 1)?;
-                    self.read_value(
-                        archive,
-                        before,
-                        &mut item,
-                        &k.to_string(),
-                        0,
-                        node,
-                        depth + 1,
-                    )?;
+                    let name = k.to_string();
+                    let node = match node {
+                        Node::Json(Json::Array(items)) => items.get(k).map(Node::Json),
+                        _ => self.find(&level, &name)?,
+                    };
+                    match node {
+                        Some(node) => {
+                            self.read_value(archive, before, &mut item, &name, 0, node, depth + 1)?
+                        }
+                        None => missing(&mut item),
+                    }
                     read.push(item);
                 }
-                c.items = read;
+                c.items = merge_keys(archive, &c.type_name, read);
             }
             Value::Object(i) => {
-                if !matches!(node, Json::Object(_)) {
+                if !node.is_object() {
                     return bad("Invalid object {...}");
                 }
-                if flags & super::model::NVP_TRACK_OBJECT != 0 {
-                    let id = match node.get("_object_ID") {
-                        Some(v) => uint64(v)
-                            .ok_or_else(|| format!("Wrong _object_ID for entry: '{name}'"))?,
-                        None => return Err(format!("Missing _object_ID for entry: '{name}'")),
-                    };
-                    self.put_new_pointer(*i, id)?;
+                // ChArchiveInXML reads the ID of an object that is not tracked too.
+                let tracked = flags & super::model::NVP_TRACK_OBJECT != 0;
+                if tracked || matches!(node, Node::Xml(..)) {
+                    let id = node.object_id(name)?;
+                    if tracked {
+                        self.put_new_pointer(*i, id)?;
+                    }
                 }
                 self.read_members(archive, before, *i, node, depth)?;
             }
             Value::Shared(p) | Value::Raw(p) => {
-                if !matches!(node, Json::Object(_)) {
+                if !node.is_object() {
                     return bad("Invalid object {...}");
                 }
                 let polymorphic = self
@@ -549,25 +607,12 @@ impl ArchiveIn {
                     .is_some_and(|t| archive.objects[t].registered.is_some());
                 let mut classname = String::new();
                 if polymorphic {
-                    if let Some(t) = node.get("_type") {
-                        classname = t
-                            .as_str()
-                            .map(str::to_owned)
-                            .ok_or_else(|| format!("Invalid string after '{name}'"))?;
-                    }
+                    classname = node.class_name(name)?.unwrap_or_default().to_owned();
                 }
-                let id = |key: &str| -> Result<Option<u64>, String> {
-                    node.get(key)
-                        .map(|v| {
-                            uint64(v).ok_or_else(|| format!("Wrong {key} for entry: '{name}'"))
-                        })
-                        .transpose()
-                };
-                let ref_id = id("_reference_ID")?;
-                let ext_id = id("_external_ID")?;
+                let ref_id = node.id("_reference_ID", name)?;
+                let ext_id = node.id("_external_ID", name)?;
                 if ref_id.is_none() && ext_id.is_none() {
-                    let obj_id = id("_object_ID")?
-                        .ok_or_else(|| format!("Missing _object_ID for entry: '{name}'"))?;
+                    let obj_id = node.object_id(name)?;
                     let template = self.template(archive, &classname, &p.static_type).ok_or_else(|| {
                         format!("Cannot call CallConstructorDefault(). Class {classname} not registered, and is without default constructor.")
                     })?;
@@ -627,6 +672,79 @@ impl ArchiveIn {
     }
 }
 
+/// The order of two scalar keys: `std::less` of the C++ type (a string compares its
+/// bytes as unsigned characters, as `std::char_traits<char>`). None for other values.
+fn key_order(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::Bool(x), Value::Bool(y)) => Some(x.cmp(y)),
+        (Value::Int(x), Value::Int(y)) => Some(x.cmp(y)),
+        (Value::Char(x), Value::Char(y)) => Some(x.cmp(y)),
+        (Value::Unsigned(x), Value::Unsigned(y)) => Some(x.cmp(y)),
+        (Value::UnsignedLong(x), Value::UnsignedLong(y))
+        | (Value::UnsignedLongLong(x), Value::UnsignedLongLong(y)) => Some(x.cmp(y)),
+        (Value::Double(x), Value::Double(y)) => x.partial_cmp(y),
+        (Value::Float(x), Value::Float(y)) => x.partial_cmp(y),
+        (Value::Text(x), Value::Text(y)) => Some(x.as_bytes().cmp(y.as_bytes())),
+        (Value::Enum(x), Value::Enum(y)) => Some(x.value_as_int().cmp(&y.value_as_int())),
+        _ => None,
+    }
+}
+
+/// The container items as the C++ container holds them after `ChArchiveIn::in`: see the
+/// module documentation. Items whose keys do not compare keep the order of the document.
+fn merge_keys(archive: &Archive, type_name: &str, items: Vec<Value>) -> Vec<Value> {
+    let sorted = type_name.starts_with("St3map");
+    let unordered_map = type_name.starts_with("St13unordered_map");
+    if !(sorted || unordered_map || type_name.starts_with("St13unordered_set")) {
+        return items;
+    }
+    let key = |v: &Value| -> Option<Value> {
+        if sorted || unordered_map {
+            let Value::Object(i) = v else { return None };
+            archive.objects[*i]
+                .members
+                .iter()
+                .find(|m| m.name == "first")
+                .map(|m| m.value.clone())
+        } else {
+            Some(v.clone())
+        }
+    };
+    let keys: Vec<Option<Value>> = items.iter().map(key).collect();
+    if keys.iter().any(Option::is_none)
+        || keys
+            .iter()
+            .flatten()
+            .any(|k| key_order(k, k) != Some(Ordering::Equal))
+    {
+        return items;
+    }
+    let keys: Vec<Value> = keys.into_iter().flatten().collect();
+    let order = |a: &usize, b: &usize| key_order(&keys[*a], &keys[*b]).unwrap_or(Ordering::Equal);
+    // Runs of equal keys, by a stable sort: (first place, place of the item kept).
+    let mut by_key: Vec<usize> = (0..items.len()).collect();
+    by_key.sort_by(order);
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for k in by_key {
+        match runs.last_mut() {
+            Some(run) if order(&run.0, &k) == Ordering::Equal => {
+                // operator[] assigns the value of a repeated key; insert keeps the first.
+                if sorted || unordered_map {
+                    run.1 = k;
+                }
+            }
+            _ => runs.push((k, k)),
+        }
+    }
+    if !sorted {
+        runs.sort_by_key(|run| run.0);
+    }
+    let mut items: Vec<Option<Value>> = items.into_iter().map(Some).collect();
+    runs.into_iter()
+        .filter_map(|(_, kept)| items[kept].take())
+        .collect()
+}
+
 /// A tolerated missing token: standard containers are cleared before the lookup, the
 /// rest keeps its value.
 fn missing(value: &mut Value) {
@@ -637,11 +755,176 @@ fn missing(value: &mut Value) {
     }
 }
 
-/// RapidJSON `IsInt()`.
-fn int(node: &Json) -> Option<i32> {
-    match node {
-        Json::Int(x) => i32::try_from(*x).ok(),
-        _ => None,
+/// A token of a document: a JSON value or an XML element.
+#[derive(Clone, Copy)]
+enum Node<'d> {
+    Json(&'d Json),
+    Xml(&'d Document, u32),
+}
+
+/// A text as the C string that `value()` of rapidxml is read as.
+fn c_string(text: &[u8]) -> &[u8] {
+    let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+    &text[..end]
+}
+
+/// `!strncmp(value, flag, value_size)`.
+fn is_flag(value: &[u8], flag: &[u8]) -> bool {
+    let at = |text: &[u8], k: usize| text.get(k).copied().unwrap_or(0);
+    // The NUL that ends the flag is compared too; strings equal up to a NUL are equal.
+    let n = value.len().min(flag.len() + 1);
+    (0..n).all(|k| at(value, k) == at(flag, k))
+}
+
+impl<'d> Node<'d> {
+    fn find(self, name: &str) -> Option<Self> {
+        match self {
+            Node::Json(j) => j.get(name).map(Node::Json),
+            Node::Xml(d, k) => d.first_node(k, name.as_bytes()).map(|k| Node::Xml(d, k)),
+        }
+    }
+
+    fn is_object(self) -> bool {
+        !matches!(self, Node::Json(j) if !matches!(j, Json::Object(_)))
+    }
+
+    /// The count of items of a container.
+    fn count(self) -> Option<usize> {
+        match self {
+            Node::Json(Json::Array(items)) => Some(items.len()),
+            Node::Json(_) => None,
+            Node::Xml(d, k) => Some(d.child_count(k)),
+        }
+    }
+
+    fn flag(self) -> Option<bool> {
+        match self {
+            Node::Json(j) => j.as_bool(),
+            Node::Xml(d, k) if is_flag(d.value(k), b"true") => Some(true),
+            Node::Xml(d, k) if is_flag(d.value(k), b"false") => Some(false),
+            Node::Xml(..) => None,
+        }
+    }
+
+    /// RapidJSON `IsInt()`, or `std::stoi`.
+    fn int(self) -> Option<i32> {
+        match self {
+            Node::Json(Json::Int(x)) => i32::try_from(*x).ok(),
+            Node::Json(_) => None,
+            Node::Xml(d, k) => stoi(c_string(d.value(k))),
+        }
+    }
+
+    /// RapidJSON `IsUint()`, or the low half of `std::stoul`.
+    fn unsigned(self) -> Option<u32> {
+        match self {
+            Node::Json(Json::Int(x)) => u32::try_from(*x).ok(),
+            Node::Json(_) => None,
+            Node::Xml(d, k) => stoull(c_string(d.value(k))).map(|x| x as u32),
+        }
+    }
+
+    /// RapidJSON `IsUint64()`, or `std::stoull`.
+    fn unsigned_long(self) -> Option<u64> {
+        match self {
+            Node::Json(j) => uint64(j),
+            Node::Xml(d, k) => stoull(c_string(d.value(k))),
+        }
+    }
+
+    fn double(self) -> Option<f64> {
+        match self {
+            Node::Json(j) => j.as_f64(),
+            Node::Xml(d, k) => from_chars_f64(d.value(k)),
+        }
+    }
+
+    fn float(self) -> Option<f32> {
+        match self {
+            Node::Json(j) => j.as_f64().map(|x| x as f32),
+            Node::Xml(d, k) => from_chars_f32(d.value(k)),
+        }
+    }
+
+    fn text(self) -> Option<&'d str> {
+        match self {
+            Node::Json(j) => j.as_str(),
+            Node::Xml(d, k) => std::str::from_utf8(c_string(d.value(k))).ok(),
+        }
+    }
+
+    /// `_type` of the token `name`.
+    fn class_name(self, name: &str) -> Result<Option<&'d str>, String> {
+        let text = match self {
+            Node::Json(j) => j.get("_type").map(Json::as_str),
+            Node::Xml(d, k) => d
+                .first_attribute(k, b"_type")
+                .map(|t| std::str::from_utf8(c_string(t)).ok()),
+        };
+        text.map(|t| t.ok_or_else(|| format!("Invalid string after '{name}'")))
+            .transpose()
+    }
+
+    /// The ID `key` of the token `name`.
+    fn id(self, key: &str, name: &str) -> Result<Option<u64>, String> {
+        match self {
+            Node::Json(j) => j
+                .get(key)
+                .map(|v| uint64(v).ok_or_else(|| format!("Wrong {key} for entry: '{name}'")))
+                .transpose(),
+            Node::Xml(d, k) => d
+                .first_attribute(k, key.as_bytes())
+                .map(|v| stoull(c_string(v)).ok_or_else(|| format!("Invalid {key} in '{name}'")))
+                .transpose(),
+        }
+    }
+
+    /// `_object_ID`: an error when a JSON object has none, 0 when an XML element has none.
+    fn object_id(self, name: &str) -> Result<u64, String> {
+        match (self.id("_object_ID", name)?, self) {
+            (Some(id), _) => Ok(id),
+            (None, Node::Xml(..)) => Ok(0),
+            (None, Node::Json(_)) => Err(format!("Missing _object_ID for entry: '{name}'")),
+        }
+    }
+}
+
+/// Fewest tokens of a level that are found with an index.
+const INDEXED: usize = 32;
+
+/// An object, or an XML element whose children are looked up by name. The first token of
+/// a name counts; a large level has an index, so that a hostile document with many
+/// members or items takes no quadratic time.
+struct Level<'d> {
+    node: Node<'d>,
+    index: Option<HashMap<&'d [u8], Node<'d>>>,
+}
+
+impl<'d> Level<'d> {
+    fn new(node: Node<'d>) -> Self {
+        let mut index = HashMap::new();
+        match node {
+            Node::Json(Json::Object(fields)) if fields.len() >= INDEXED => {
+                for (name, value) in fields {
+                    index.entry(name.as_bytes()).or_insert(Node::Json(value));
+                }
+            }
+            Node::Xml(d, k) if d.child_count(k) >= INDEXED => {
+                for child in d.children(k) {
+                    index.entry(d.name(child)).or_insert(Node::Xml(d, child));
+                }
+            }
+            _ => return Self { node, index: None },
+        }
+        let index = Some(index);
+        Self { node, index }
+    }
+
+    fn get(&self, name: &str) -> Option<Node<'d>> {
+        match &self.index {
+            Some(index) => index.get(name.as_bytes()).copied(),
+            None => self.node.find(name),
+        }
     }
 }
 
