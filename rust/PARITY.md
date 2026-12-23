@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13441 | 2057 | 14516 | 51.9% |
-| Rust items | 10447 | 2062 | 17505 | 62.6% |
-| JavaScript items | 12159 | 2063 | 15792 | 56.5% |
-| Tests | 12356 | 2075 | 15583 | 55.8% |
+| Entries | 13401 | 2058 | 14555 | 52.1% |
+| Rust items | 10418 | 2063 | 17533 | 62.7% |
+| JavaScript items | 12122 | 2064 | 15828 | 56.6% |
+| Tests | 12322 | 2076 | 15616 | 55.9% |
 
 The audits of 1522 headers have 30014 entries.
 <!-- audits:end -->
@@ -310,6 +310,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [direct-diagnostics](tests/direct-diagnostics.csv) | 4 × 17/21/993 | Direct solve diagnostics, rank loss and factor reuse on two wheel snapshots | [Rust](tests/direct_diagnostics.rs) · [Wasm](tests/direct_diagnostics.mjs) | [Generator](../src/tests/rust/direct-diagnostics.sh) |
 | [multicore-contact](tests/multicore-contact.csv) | 24 × 175/279/435 | Sliding, spinning and cohesive impulse projection on supplied contacts | [Rust](tests/multicore_contact.rs) · [Wasm](tests/multicore_contact.mjs) | [Generator](../src/tests/rust/multicore-contact.sh) |
 | [tire-sweep](tests/tire-sweep.csv) | 513 × 21 | Single-point, four-point and envelope tire geometry through terrain transitions | [Rust](tests/tire_sweep.rs) · [Wasm](tests/tire_sweep.mjs) | [Generator](../src/tests/rust/tire-sweep.sh) |
+| [tire-fea-links](tests/tire-fea-links.csv) | 2026 × 6/8/9/11/12/15/21 | ChFEATire::Initialize of the five small tires of tire-fea on a real wheel: the default switches, pressure, contact material and node cloud, the triangles of GetSurfaceMesh and of a TRIANGLE_MESH contact surface, the rim connections with their constraint violations after a motion, and ReportTireForce for set reactions | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea-links.sh) |
 | [tire-fea](tests/tire-fea.csv) | 5315 × 4/7/9/11/12/13/15/16/19/21/22/23/26 | ANCFTire (4 and 8 nodes), ReissnerTire with lugs, ANCFToroidalTire, ReissnerToroidalTire and the HMMWV ANCF, ANCF4 lumped and Reissner classes in a rotated, moving wheel frame: node states, element layers, rim nodes, lug links, mass and inertia, pressure loads and internal forces at a perturbed state | [Rust](tests/tire_fea.rs) · [Wasm](tests/tire_fea.mjs) | [Generator](../src/tests/rust/tire-fea.sh) |
 | [tire-estimate-inertia](tests/tire-estimate-inertia.csv) | 48 × 8 | Static ChTire::EstimateInertia for twelve passenger, truck and small tires with thickness factors 1, 2, 2.5 and 3, one heavier than its solid section (compiled mode only); the documented spin inertia is compared where the factor is 2 | [Rust](tests/tire_estimate_inertia.rs) · [Wasm](tests/tire_estimate_inertia.mjs) | [Generator](../src/tests/rust/tire-estimate-inertia.sh) |
 | [tire-queries](tests/tire-queries.csv) | 241 × 3/5/7/8/35 | The queries of one HMMWV wheel over FlatTerrain at 40 prescribed states with a tire step of 0.4 ms in steps of 2 ms: ReportTireForceLocal with its frame, GetDeflection, GetTireOmega, the grip saturations of ChPac02Tire and the internal states of the TMeasy, Fiala, Pac89, Pac02 and TMsimple tires, the numbers of their WriteCheckpoint files, the slips of a RigidTire, GetMeshVertexStates of its contact mesh and one step of a bare rim under ChWheel::Synchronize(TerrainForce). The WritePlots files of the Fiala, TMeasy and TMsimple tires are in [tire-plots.txt](tests/tire-plots.txt) | [Rust](tests/tire_queries.rs) · [Wasm](tests/tire_queries.mjs) | [Generator](../src/tests/rust/tire-queries.sh) |

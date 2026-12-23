@@ -21574,6 +21574,11 @@ export async function createFeaTire(source, tire) {
     const read = n => (n > 0 ? geometryResult(wasm, n) : null);
     const NODE = 26;
     const count = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+    const triples = (v, start, n) => Array.from({ length: n }, (_, i) => Array.from(v.slice(start + 3 * i, start + 3 * i + 3)));
+    const frameValues = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] }) => {
+        check(rotation.length === 4);
+        return [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity)];
+    };
     return {
         spec() {
             const v = read(wasm.tire_fea_spec());
@@ -21595,9 +21600,54 @@ export async function createFeaTire(source, tire) {
         // Frame: { position, rotation [w, x, y, z], velocity, angularVelocity }. Returns the node count, 0 if refused.
         build({ position = [0, 0, 0], rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = {},
             compiledQuirks = false) {
-            const values = [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity)];
-            check(rotation.length === 4 && values.every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            const values = frameValues({ position, rotation, velocity, angularVelocity });
+            check(values.every(Number.isFinite) && typeof compiledQuirks === "boolean");
             return wasm.tire_fea_build(...values, compiledQuirks);
+        },
+        // ChFEATire::Initialize: build the mesh for the spindle frame and a wheel offset (m), with the pressure in Pa
+        // (0 the default pressure, null disabled), the contact surface { surface "nodes" or "triangles", size (m),
+        // family } or null, and the rim connections. Null when refused; the previous mesh is kept.
+        assemble(frame = {}, { offset = 0, pressure = 0, contact = {}, rim = true } = {}, compiledQuirks = false) {
+            const { surface = "nodes", size = 0.01, family = 13 } = contact ?? {};
+            const kind = contact === null ? 0 : ["nodes", "triangles"].indexOf(surface) + 1;
+            check((contact === null || kind > 0) && typeof rim === "boolean" && (pressure === null || pressure >= 0));
+            writeVectors(wasm, wasm.mesh_values, frameValues(frame), [offset, pressure ?? -1, kind, size, family, Number(rim)]);
+            const v = read(wasm.tire_fea_assemble(compiledQuirks));
+            if (!v) return null;
+            const [, faces, count] = v;
+            const links = 3 + 3 * faces;
+            return {
+                pressure: v[0] < 0 ? null : v[0],
+                contact: contact === null ? null : { surface, size, family, faces: triples(v, 3, faces) },
+                rim: Array.from({ length: count }, (_, i) => {
+                    const r = Array.from(v.slice(links + 9 * i, links + 9 * i + 9));
+                    return { node: r[0], point: r.slice(1, 4), rotation: r.slice(4, 8), fixed: r[8] === 1 };
+                }),
+            };
+        },
+        // ChFEATire::GetSurfaceMesh: the outward triangles of the mesh as node indices.
+        surfaceFaces() {
+            const n = wasm.tire_fea_faces();
+            return n > 0 ? triples(geometryResult(wasm, n), 0, n / 3) : [];
+        },
+        // GetConstraintViolation of each rim connection for a spindle frame and node states (as nodes() returns them,
+        // by default those of the mesh): [position error, slope or rotation error].
+        rimViolations(frame = {}, state = []) {
+            check(Array.isArray(state));
+            writeVectors(wasm, wasm.mesh_values, frameValues(frame), state.flatMap(n => Array.from(n)));
+            const n = wasm.tire_fea_rim_violations();
+            check(n > 0);
+            const v = triples(geometryResult(wasm, n), 0, n / 3);
+            return v.flatMap((x, i) => (i % 2 ? [] : [[x, v[i + 1]]]));
+        },
+        // ChFEATire::ReportTireForce from the reactions { force, moment } of the rim connections on the wheel, in link
+        // axes: point, force (N) and moment (N m) in world axes.
+        rimForce(reactions, frame = {}, offset = 0) {
+            check(Array.isArray(reactions) && reactions.every(r => r?.force?.length === 3 && r?.moment?.length === 3));
+            writeVectors(wasm, wasm.mesh_values, frameValues(frame), [offset], ...reactions.flatMap(r => [r.force, r.moment]));
+            check(wasm.tire_fea_rim_force() === 9);
+            const [point, force, moment] = triples(geometryResult(wasm, 9), 0, 3);
+            return { point, force, moment };
         },
         nodes() {
             const v = read(wasm.tire_fea_nodes());

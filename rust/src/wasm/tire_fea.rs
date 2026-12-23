@@ -3,12 +3,19 @@
 //! A JSON file is read from the text input; results go to the output buffer.
 use super::geometry::{DATA, INPUT};
 use crate::math::{Quat, Vec3};
-use crate::tire_fea::{analysis, NodeKind, Region, TireMesh, TireNode, TireSpec, WheelFrame};
+use crate::tire_fea::{
+    analysis,
+    links::{
+        self, ContactSettings, ContactSurface, ContactSurfaceType, RimConnection, TireOptions,
+    },
+    NodeKind, Region, TireMesh, TireNode, TireSpec, WheelFrame,
+};
 use std::cell::RefCell;
 
 thread_local! {
     static SPEC: RefCell<Option<TireSpec>> = const { RefCell::new(None) };
     static MESH: RefCell<Option<TireMesh>> = const { RefCell::new(None) };
+    static RIM: RefCell<Vec<RimConnection>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Values per node of `tire_fea_nodes` and per element of `tire_fea_elements`.
@@ -182,6 +189,7 @@ pub extern "C" fn tire_fea_build(
     };
     let count = mesh.nodes.len();
     MESH.with(|m| m.replace(Some(mesh)));
+    RIM.take();
     count
 }
 
@@ -324,35 +332,34 @@ pub extern "C" fn tire_fea_state(len: usize) -> *mut f64 {
     })
 }
 
+fn node_states(mesh: &TireMesh, values: &[f64]) -> Option<Vec<TireNode>> {
+    if values.len() != NODE_STRIDE * mesh.nodes.len() {
+        return None;
+    }
+    let mut state: Vec<TireNode> = mesh.nodes.clone();
+    let (chunks, _) = values.as_chunks::<NODE_STRIDE>();
+    for (n, v) in state.iter_mut().zip(chunks) {
+        if v[0] != kind_code(n.kind) {
+            return None;
+        }
+        let at = |k: usize| Vec3::new(v[k], v[k + 1], v[k + 2]);
+        n.position = at(1);
+        n.slope = at(4);
+        n.curvature = at(7);
+        n.rotation = Quat::new(v[10], v[11], v[12], v[13]);
+        n.velocity = at(14);
+        n.slope_velocity = at(17);
+        n.curvature_velocity = at(20);
+        n.angular_velocity = at(23);
+    }
+    Some(state)
+}
+
 /// Internal forces of the shells for the state in the buffer of
 /// `tire_fea_state` (the kind column must match the mesh).
 #[no_mangle]
 pub extern "C" fn tire_fea_internal(compiled_quirks: bool) -> usize {
-    let state = DATA.with_borrow(|values| {
-        MESH.with_borrow(|mesh| {
-            let mesh = mesh.as_ref()?;
-            if values.len() != NODE_STRIDE * mesh.nodes.len() {
-                return None;
-            }
-            let mut state: Vec<TireNode> = mesh.nodes.clone();
-            let (chunks, _) = values.as_chunks::<NODE_STRIDE>();
-            for (n, v) in state.iter_mut().zip(chunks) {
-                if v[0] != kind_code(n.kind) {
-                    return None;
-                }
-                let at = |k: usize| Vec3::new(v[k], v[k + 1], v[k + 2]);
-                n.position = at(1);
-                n.slope = at(4);
-                n.curvature = at(7);
-                n.rotation = Quat::new(v[10], v[11], v[12], v[13]);
-                n.velocity = at(14);
-                n.slope_velocity = at(17);
-                n.curvature_velocity = at(20);
-                n.angular_velocity = at(23);
-            }
-            Some(state)
-        })
-    });
+    let state = DATA.with_borrow(|v| MESH.with_borrow(|m| node_states(m.as_ref()?, v)));
     let Some(state) = state else {
         return 0;
     };
@@ -366,4 +373,146 @@ pub extern "C" fn tire_fea_internal(compiled_quirks: bool) -> usize {
         }))
     })
     .unwrap_or(0)
+}
+
+/// `TireSpec::assemble` with the values of
+/// DATA: position, rotation wxyz, velocity, angular velocity,
+/// the wheel offset (m), the pressure (Pa, a negative value disables it), the
+/// contact surface (0 none, 1 node cloud, 2 triangles), its size (m), its
+/// family and the rim switch. Replaces the mesh and the connections. DATA
+/// receives the pressure (-1 disabled), the triangle count, the connection
+/// count, then per triangle three nodes and per connection the node, the
+/// point, the rotation wxyz and the fixed flag. Returns the count, 0 when
+/// refused (the previous mesh is kept).
+#[no_mangle]
+pub extern "C" fn tire_fea_assemble(compiled_quirks: bool) -> usize {
+    let input = DATA.take();
+    let Some((frame, rest)) = wheel_frame(&input) else {
+        return 0;
+    };
+    let &[offset, pressure, surface, size, family, rim] = rest else {
+        return 0;
+    };
+    let surface = match surface {
+        0. => None,
+        1. => Some(ContactSurfaceType::NodeCloud),
+        2. => Some(ContactSurfaceType::TriangleMesh),
+        _ => return 0,
+    };
+    if !(0. ..=15.).contains(&family) || family.fract() != 0. {
+        return 0;
+    }
+    let options = TireOptions {
+        pressure: (pressure >= 0.).then_some(pressure),
+        contact: surface.map(|surface| ContactSettings {
+            surface,
+            size,
+            family: family as u8,
+        }),
+        rim: rim != 0.,
+    };
+    let built = SPEC.with_borrow(|s| {
+        s.as_ref()?
+            .assemble(&frame, offset, &options, compiled_quirks)
+            .ok()
+    });
+    let Some(tire) = built else {
+        return 0;
+    };
+    let faces = match &tire.contact {
+        Some(ContactSurface::Faces(faces, _)) => faces.as_slice(),
+        _ => &[],
+    };
+    let mut out = vec![
+        tire.pressure.unwrap_or(-1.),
+        faces.len() as f64,
+        tire.rim.len() as f64,
+    ];
+    out.extend(faces.iter().flatten().map(|&n| n as f64));
+    for c in &tire.rim {
+        let (p, q) = (c.point, c.rotation);
+        out.extend([c.node as f64, p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+        out.push(f64::from(u8::from(c.fixed)));
+    }
+    MESH.set(Some(tire.mesh));
+    RIM.set(tire.rim);
+    let size = out.len();
+    DATA.set(out);
+    size
+}
+
+fn wheel_frame(d: &[f64]) -> Option<(WheelFrame, &[f64])> {
+    let (f, rest) = d.split_at_checked(13)?;
+    let v = |i: usize| Vec3::new(f[i], f[i + 1], f[i + 2]);
+    let frame = WheelFrame {
+        position: v(0),
+        rotation: Quat::new(f[3], f[4], f[5], f[6]),
+        velocity: v(7),
+        angular_velocity: v(10),
+    };
+    Some((frame, rest))
+}
+
+/// `TireMesh::surface_faces`: three nodes per triangle. Returns the count, 0
+/// without a mesh.
+#[no_mangle]
+pub extern "C" fn tire_fea_faces() -> usize {
+    MESH.with_borrow(|mesh| {
+        mesh.as_ref().map_or(0, |mesh| {
+            let faces = mesh.surface_faces();
+            DATA.set(faces.iter().flatten().map(|&n| n as f64).collect());
+            3 * faces.len()
+        })
+    })
+}
+
+/// `TireMesh::rim_violation` of every connection: DATA holds the wheel frame
+/// (13 values) and then either nothing, for the states of the mesh, or the node
+/// states as `tire_fea_nodes` writes them. DATA receives six values per
+/// connection. Returns the count, or 0.
+#[no_mangle]
+pub extern "C" fn tire_fea_rim_violations() -> usize {
+    let input = DATA.take();
+    let Some((frame, states)) = wheel_frame(&input) else {
+        return 0;
+    };
+    let out = MESH.with_borrow(|mesh| {
+        let mut mesh = mesh.clone()?;
+        if !states.is_empty() {
+            mesh.nodes = node_states(&mesh, states)?;
+        }
+        RIM.with_borrow(|rim| {
+            let violation = |c| mesh.rim_violation(c, &frame);
+            rim.iter().map(violation).collect::<Option<Vec<_>>>()
+        })
+    });
+    put_vectors(out.unwrap_or_default().into_iter().flatten())
+}
+
+/// `links::rim_force` for the wheel frame, the offset and six reaction values
+/// per connection in DATA: point, force and moment. Returns 9, or 0.
+#[no_mangle]
+pub extern "C" fn tire_fea_rim_force() -> usize {
+    let input = DATA.take();
+    let Some((frame, [offset, rest @ ..])) = wheel_frame(&input) else {
+        return 0;
+    };
+    let (rows, []) = rest.as_chunks::<6>() else {
+        return 0;
+    };
+    let reactions: Vec<_> = rows
+        .iter()
+        .map(|r| [Vec3::new(r[0], r[1], r[2]), Vec3::new(r[3], r[4], r[5])])
+        .collect();
+    match RIM.with_borrow(|rim| links::rim_force(rim, &reactions, &frame, *offset)) {
+        Some(f) => put_vectors([f.point, f.force, f.moment].into_iter()),
+        None => 0,
+    }
+}
+
+fn put_vectors(values: impl Iterator<Item = Vec3>) -> usize {
+    let out: Vec<f64> = values.flat_map(|v| [v.x, v.y, v.z]).collect();
+    let size = out.len();
+    DATA.set(out);
+    size
 }

@@ -220,4 +220,40 @@ console.log(report.join("\n"));
     assert.ok(t.memoryBytes() < 96 * 1024 * 1024, `memory ${t.memoryBytes()}`);
     console.log(`largest mesh: memory ${(t.memoryBytes() / 1048576).toFixed(1)} MiB`);
 }
+// ChFEATire::Initialize, the rim connections and ReportTireForce (tire-fea-links.csv, tire-fea-links.sh).
+const linkCsv = (await readFile(new URL("tire-fea-links.csv", import.meta.url), "utf8")).trim().split("\n")
+    .map(l => l.split(",").map(Number));
+const linkRows = (id, record) => linkCsv.filter(r => r[0] === id && r[1] === record).map(r => r.slice(3));
+for (let id = 0; id < 5; id++) {
+    const t = await tire(id);
+    const f = rows(id, 11)[0][1];
+    const frame = { position: f.slice(0, 3), rotation: f.slice(3, 7), velocity: f.slice(7, 10), angularVelocity: f.slice(10, 13) };
+    const skin = t.assemble(frame, { offset: 0.1, contact: { surface: "triangles", size: 0.004 } }, true);
+    assert.deepEqual(skin.contact.faces, linkRows(id, 2));
+    const a = t.assemble(frame, { offset: 0.1 }, true);
+    const summary = linkRows(id, 0)[0];
+    assert.equal(a.pressure, summary[3]);
+    assert.deepEqual([a.contact.surface, a.contact.size, t.nodes().length], ["nodes", summary[17], summary[16]]);
+    assert.deepEqual(t.surfaceFaces(), linkRows(id, 1));
+    linkRows(id, 3).forEach((r, k) => {
+        const c = a.rim[k];
+        assert.deepEqual([c.node, c.fixed], [r[0], id >= 3]);
+        c.point.forEach((x, i) => close(x, r[1 + i], 1e-12, "link point"));
+    });
+    const moved = t.rimViolations(frame, stateFrom(t.nodes(), rows(id, 10)));
+    linkRows(id, 4).forEach((r, k) => r.forEach((x, i) => close(moved[k].flat()[i], x, 1e-12, "violation")));
+    assert.ok(t.rimViolations(frame).every(([gap]) => Math.hypot(...gap) < 1e-12));
+    const reactions = linkRows(id, 6).map(r => ({ force: r.slice(0, 3), moment: r.slice(3) }));
+    const total = t.rimForce(reactions, frame, 0.1);
+    [...total.point, ...total.force, ...total.moment]
+        .forEach((x, i) => close(x, linkRows(id, 5)[0][i], 1e-10, "tire force"));
+    assert.throws(() => t.rimForce(reactions.slice(1), frame), RangeError);
+    // A refused tire keeps the mesh.
+    const kept = t.nodes().length;
+    assert.equal(t.assemble(frame, { contact: { size: -1 } }), null);
+    assert.equal(t.assemble(frame, { contact: { family: 16 } }), null);
+    assert.equal(t.nodes().length, kept);
+    const bare = t.assemble(frame, { pressure: null, contact: null, rim: false });
+    assert.deepEqual([bare.pressure, bare.contact, bare.rim], [null, null, []]);
+}
 console.log("tire_fea.mjs: ok");

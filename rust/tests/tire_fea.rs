@@ -13,7 +13,9 @@
 //!   magnitude; the largest measured difference is 3.1e-13 (tire 0).
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::tire_fea::{
-    analysis, NodeKind, Region, Shell, TireMesh, TireNode, TireSpec, WheelFrame,
+    analysis,
+    links::{self, ContactSettings, ContactSurface, ContactSurfaceType, TireOptions},
+    NodeKind, Region, Shell, TireMesh, TireNode, TireSpec, WheelFrame,
 };
 use std::collections::BTreeMap;
 
@@ -352,4 +354,169 @@ fn full_size_lug_links_match_cpp() {
             "tire 10 lug link {k} triangle"
         );
     }
+}
+
+/// Violations reach 0.03 and forces 500 N after the motion.
+const LINK_FORCE: f64 = 1e-10;
+
+/// The values of a record of tire-fea-links.csv in index order.
+fn link_rows(id: usize, record: usize) -> Vec<Vec<f64>> {
+    let prefix = format!("{id},{record},");
+    include_str!("tire-fea-links.csv")
+        .lines()
+        .filter_map(|l| l.strip_prefix(&prefix))
+        .map(|l| l.split(',').skip(1).map(|x| x.parse().unwrap()).collect())
+        .collect()
+}
+
+fn faces(rows: Vec<Vec<f64>>) -> Vec<[usize; 3]> {
+    rows.iter()
+        .map(|r| [r[0], r[1], r[2]].map(|x| x as usize))
+        .collect()
+}
+
+/// Rotations up to their sign.
+fn same_rotation(a: Quat, b: &[f64]) {
+    let sign = if a.w * b[0] + a.x * b[1] + a.y * b[2] + a.z * b[3] < 0. {
+        -1.
+    } else {
+        1.
+    };
+    for (x, y) in [a.w, a.x, a.y, a.z].into_iter().zip(b) {
+        close(sign * x, *y, GEOMETRY, "rotation");
+    }
+}
+
+#[test]
+fn initialized_tires_match_cpp() {
+    let t = table();
+    let mut worst = [0_f64; 2];
+    for id in 0..5 {
+        let s = spec(id);
+        let wheel = frame(&t, id);
+        let cloud = s
+            .assemble(&wheel, 0.1, &TireOptions::default(), true)
+            .unwrap();
+        let summary = &link_rows(id, 0)[0];
+        assert_eq!(summary[..3], [1.; 3], "the C++ defaults enable all three");
+        assert_eq!(cloud.pressure, Some(summary[3]));
+        let c = s.contact.unwrap();
+        let material = [c.friction, c.restitution, c.stiffness, c.damping].map(Option::unwrap);
+        assert_eq!(
+            material.map(|x| x as f32),
+            [8, 9, 12, 13].map(|i| summary[i] as f32)
+        );
+        assert_eq!(cloud.contact, Some(ContactSurface::Nodes(summary[17])));
+        assert_eq!(cloud.mesh.nodes.len() as f64, summary[16]);
+        assert_eq!(cloud.mesh.surface_faces(), faces(link_rows(id, 1)));
+
+        let surface = ContactSettings {
+            surface: ContactSurfaceType::TriangleMesh,
+            size: 0.004,
+            family: 13,
+        };
+        let options = TireOptions {
+            contact: Some(surface),
+            ..TireOptions::default()
+        };
+        let skin = s.assemble(&wheel, 0.1, &options, true).unwrap();
+        let want = faces(link_rows(id, 2));
+        assert_eq!(skin.contact, Some(ContactSurface::Faces(want, 0.004)));
+
+        let rows = link_rows(id, 3);
+        assert_eq!(cloud.rim.len(), rows.len());
+        for (c, r) in cloud.rim.iter().zip(&rows) {
+            assert_eq!((c.node as f64, c.fixed), (r[0], id >= 3));
+            for (a, b) in [c.point.x, c.point.y, c.point.z].into_iter().zip(&r[1..]) {
+                close(a, *b, GEOMETRY, "link point");
+            }
+            // The position link of an ANCF node has the axes of the wheel.
+            let rotation = if c.fixed { &r[4..8] } else { &r[8..12] };
+            same_rotation(c.rotation, rotation);
+            assert!(cloud.mesh.rim_violation(c, &wheel).unwrap()[0].norm() < GEOMETRY);
+        }
+
+        let mut moved = cloud.mesh.clone();
+        moved.nodes = state_from(&cloud.mesh, &t[&(id, 10)]);
+        for (c, r) in cloud.rim.iter().zip(link_rows(id, 4)) {
+            let [gap, turn] = moved.rim_violation(c, &wheel).unwrap();
+            let found = [gap.x, gap.y, gap.z, turn.x, turn.y, turn.z];
+            assert_eq!(r.len(), if c.fixed { 6 } else { 5 });
+            for (a, b) in found.iter().zip(&r) {
+                worst[0] = worst[0].max(close(*a, *b, GEOMETRY, "violation"));
+            }
+        }
+
+        let reactions: Vec<_> = link_rows(id, 6)
+            .iter()
+            .map(|r| [v3(&r[..3]), v3(&r[3..])])
+            .collect();
+        let total = links::rim_force(&cloud.rim, &reactions, &wheel, 0.1).unwrap();
+        let want = &link_rows(id, 5)[0];
+        let found = [total.point, total.force, total.moment];
+        for (a, b) in found.iter().flat_map(|v| [v.x, v.y, v.z]).zip(want) {
+            worst[1] = worst[1].max(close(a, *b, LINK_FORCE, "tire force"));
+        }
+        assert!(links::rim_force(&cloud.rim, &reactions[1..], &wheel, 0.).is_none());
+    }
+    eprintln!("violation {:e}, force {:e}", worst[0], worst[1]);
+}
+
+#[test]
+fn tire_switches_and_offset() {
+    let s = spec(0);
+    let wheel = WheelFrame::default();
+    let none = TireOptions {
+        pressure: None,
+        contact: None,
+        rim: false,
+    };
+    let bare = s.assemble(&wheel, 0., &none, false).unwrap();
+    assert_eq!((bare.pressure, &bare.contact), (None, &None));
+    assert!(bare.rim.is_empty());
+    assert_eq!(bare.mesh, s.build(&wheel, false).unwrap());
+    // The default places the mesh at the wheel centre, the C++ class at the spindle.
+    let shifted = s.assemble(&wheel, 0.1, &none, false).unwrap();
+    let compiled = s.assemble(&wheel, 0.1, &none, true).unwrap();
+    for ((a, b), c) in shifted
+        .mesh
+        .nodes
+        .iter()
+        .zip(&bare.mesh.nodes)
+        .zip(&compiled.mesh.nodes)
+    {
+        assert!((a.position - b.position - 0.1 * Vec3::Y).norm() < GEOMETRY);
+        assert_eq!(b.position, c.position);
+    }
+    let pressure = |p| TireOptions {
+        pressure: Some(p),
+        ..none
+    };
+    let own = s.assemble(&wheel, 0., &pressure(150e3), false).unwrap();
+    assert_eq!(own.pressure, Some(150e3));
+    assert!(s.assemble(&wheel, 0., &pressure(f64::NAN), false).is_err());
+    assert!(s.assemble(&wheel, f64::NAN, &none, false).is_err());
+    for (size, family) in [(-1., 0), (f64::NAN, 0), (0.01, 16)] {
+        let contact = ContactSettings {
+            size,
+            family,
+            ..ContactSettings::default()
+        };
+        let options = TireOptions {
+            contact: Some(contact),
+            ..none
+        };
+        assert!(s.assemble(&wheel, 0., &options, false).is_err());
+    }
+    let mut plain = TireSpec::ancf_toroidal();
+    assert_eq!(
+        (plain.alpha, TireSpec::reissner_toroidal().alpha),
+        (0.15, 0.015)
+    );
+    assert!(bare.mesh.rim_connections(&wheel).unwrap().len() == bare.mesh.rim_nodes.len());
+    assert_eq!(plain.contact, Some(TireSpec::default_contact()));
+    plain.contact = None;
+    assert!(plain
+        .assemble(&wheel, 0., &TireOptions::default(), false)
+        .is_err());
 }

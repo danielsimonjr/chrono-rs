@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 enum class CollisionType	54	rust/src/terrain/disc.rs DiscMethod	createSystem().setWheelDiscMethod	rust/tests/tire_sweep.rs + rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — SINGLE_POINT, FOUR_POINTS and ENVELOPE as Single, FourPoints and Envelope; tire_sweep.rs compares DiscTerrainCollision for each, tire_methods replays mounted tires with each method.
-enum class ContactSurfaceType	58	missing: deformable tires are not ported	missing	missing: Used only by the FEA tires.
+enum class ContactSurfaceType	58	rust/src/tire_fea/links.rs ContactSurfaceType	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Node cloud and triangle mesh of five tires.
 virtual ~ChTire()	60	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetStepsize(double val)	64	rust/src/wheel/queries.rs System::set_tire_step	createSystem world.setTireStep	rust/tests/tire_queries.rs + rust/tests/tire_queries.mjs — Bristle states after steps of 2 ms with a tire step of 0.4 ms; the default follows the system step where C++ starts with 1 ms.
 GetStepsize()	67	rust/src/wheel/queries.rs System::tire_step	createSystem world.tireStep	rust/tests/tire_queries.rs + rust/tests/tire_queries.mjs — None for the step of the system.
 SetCollisionType(CollisionType collision_type)	71	rust/src/wheel.rs System::set_wheel_disc_method	setWheelDiscMethod	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Mounted Fiala and TMeasy loads with each method.
-SetContactSurfaceType(ContactSurfaceType type, double dim = 0.01, int collision_family = 13)	76	missing: deformable tires are not ported	missing	missing: FEA tires only.
+SetContactSurfaceType(ContactSurfaceType type, double dim = 0.01, int collision_family = 13)	76	rust/src/tire_fea/links.rs ContactSettings	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Defaults NODE_CLOUD, 0.01 m and family 13; TRIANGLE_MESH with 4 mm.
 SetPressure(double pressure)	80	rust/src/wheel/pac02.rs Pac02Tire pressure	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Only the Pac02 force element reads a pressure; it comes from the TIR or JSON data.
 GetPressure()	83	rust/src/wheel/pac02.rs Pac02Tire pressure	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — See SetPressure.
 GetRadius() = 0	86	rust/src/wheel.rs Tire radius per model	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Unloaded radius of each force element.
@@ -41,12 +41,12 @@ AddVisualizationMesh(const std::string& mesh_file_left, ...)	265	rust/src/wheel/
 m_wheel	267	rust/src/wheel.rs Wheel (the tire is held by its wheel; no back reference)	createSystem().addWheel	rust/tests/tire_methods.rs (not named) + rust/tests/tire_methods.mjs — See GetWheel. Reached through System::add_wheel.
 m_stepsize	268	rust/src/wheel/queries.rs System::tire_step	createSystem world.tireStep	rust/tests/tire_queries.rs + rust/tests/tire_queries.mjs — Kept in checkpoints.
 m_pressure	269	rust/src/wheel/pac02.rs Pac02Tire pressure	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — See SetPressure.
-m_contact_surface_dim	272	missing: deformable tires are not ported	missing	missing: FEA tires only.
-m_collision_family	273	missing: deformable tires are not ported	missing	missing: FEA tires only.
+m_contact_surface_dim	272	rust/src/tire_fea/links.rs ContactSettings::size	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The default 0.01 m of the compiled class.
+m_collision_family	273	rust/src/tire_fea/links.rs ContactSettings::family	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Kept for the caller; the C++ contact surface never receives it.
 m_vis_mesh_file	274	rust/src/wheel/visual.rs SpindleVisual::tire_mesh_file	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Side mesh file once the tire added its mesh.
 m_slip_angle	276	rust/src/wheel.rs FialaKinematics::slip_angle	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — See GetSlipAngle.
 m_longitudinal_slip	277	rust/src/wheel.rs FialaKinematics::longitudinal_slip	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — See GetLongitudinalSlip.
 m_camber_angle	278	rust/src/wheel.rs FialaKinematics::camber	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — See GetCamberAngle.
 m_collision_type	270	rust/src/wheel.rs System::wheel_disc_method	createSystem().setWheelDiscMethod	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Per wheel disc method; C++ default SINGLE_POINT (ChTire.cpp:36). See SetCollisionType.
-m_contact_surface_type	271	missing — deformable tires are not ported	missing — deformable tires are not ported	missing — FEA tires only (default NODE_CLOUD); no test compares it.
+m_contact_surface_type	271	rust/src/tire_fea/links.rs ContactSettings::surface	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The default is the node cloud.
 typedef std::vector<std::shared_ptr<ChTire> > ChTireList	286	rust/src/vehicle_core/record/vehicle.rs AxleRecord::wheels	createVehicleRecord car.axles	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The tires of the wheels.
