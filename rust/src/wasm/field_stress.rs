@@ -248,13 +248,19 @@ pub const MAX_MODEL_NODES: usize = 2000;
 /// Largest model output, in f64 values (8 MiB).
 pub const MAX_MODEL_OUTPUT: usize = 1 << 20;
 
-fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
-    let count = |v: f64, limit: usize| {
-        (v >= 0. && v.fract() == 0. && v <= limit as f64).then_some(v as usize)
-    };
+pub(super) fn count(v: f64, limit: usize) -> Option<usize> {
+    (v >= 0. && v.fract() == 0. && v <= limit as f64).then_some(v as usize)
+}
+
+// The node count n, n records of `width` values, the element count, per
+// element 4 or 8 and its node indices, then with `orders` its quadrature
+// order (0 keeps the default; 0 for every element without `orders`).
+pub(super) type Mesh<'a> = (&'a [f64], Vec<(Vec<usize>, usize)>, &'a [f64]);
+
+pub(super) fn mesh(values: &[f64], width: usize, orders: bool) -> Option<(usize, Mesh<'_>)> {
     let (&n, rest) = values.split_first()?;
     let n = count(n, MAX_MODEL_NODES)?;
-    let (nodes, rest) = rest.split_at_checked(7 * n)?;
+    let (nodes, rest) = rest.split_at_checked(width * n)?;
     let (&e, mut rest) = rest.split_first()?;
     let e = count(e, MAX_MODEL_NODES)?;
     let mut elements = Vec::with_capacity(e);
@@ -266,13 +272,24 @@ fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
             _ => return None,
         };
         let (ids, tail) = tail.split_at_checked(size)?;
-        elements.push(
-            ids.iter()
-                .map(|&v| count(v, n.checked_sub(1)?))
-                .collect::<Option<Vec<_>>>()?,
-        );
+        let ids = ids
+            .iter()
+            .map(|&v| count(v, n.checked_sub(1)?))
+            .collect::<Option<Vec<_>>>()?;
+        let (order, tail) = if orders {
+            let (&order, tail) = tail.split_first()?;
+            (count(order, usize::MAX)?, tail)
+        } else {
+            (0, tail)
+        };
+        elements.push((ids, order));
         rest = tail;
     }
+    Some((n, (nodes, elements, rest)))
+}
+
+fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
+    let (_, (nodes, elements, rest)) = mesh(values, 7, false)?;
     let (head, mut cursor) = rest.split_at_checked(5)?;
     let mut material = parse(&mut cursor, 0, compiled_quirks)?;
     if !cursor.is_empty() {
@@ -287,7 +304,7 @@ fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
         m.set_fixed(id, c[3] != 0.).ok()?;
         m.set_load(id, Vec3::new(c[4], c[5], c[6])).ok()?;
     }
-    for ids in elements {
+    for (ids, _) in elements {
         if ids.len() == 4 {
             m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?;
         } else {

@@ -1,7 +1,7 @@
 //! WebAssembly access to `crate::field::heat`: thermal materials, the older
 //! scalar continua and the heat loaders on tetrahedra.
 use super::field_stress::{
-    parse, MAX_MODEL_NODES, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES, MAX_NEWTON_TOTAL,
+    count, mesh, parse, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES, MAX_NEWTON_TOTAL,
 };
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
@@ -250,41 +250,6 @@ fn element_loads(cursor: &mut &[f64]) -> Option<Vec<ElementLoad>> {
         .collect()
 }
 
-fn count(v: f64, limit: usize) -> Option<usize> {
-    (v >= 0. && v.fract() == 0. && v <= limit as f64).then_some(v as usize)
-}
-
-// The node count n, n records of `width` values, the element count, per
-// element 4 or 8, its node indices and its quadrature order (0 keeps the
-// default).
-type Mesh<'a> = (&'a [f64], Vec<(Vec<usize>, usize)>, &'a [f64]);
-
-fn mesh(values: &[f64], width: usize) -> Option<(usize, Mesh<'_>)> {
-    let (&n, rest) = values.split_first()?;
-    let n = count(n, MAX_MODEL_NODES)?;
-    let (nodes, rest) = rest.split_at_checked(width * n)?;
-    let (&e, mut rest) = rest.split_first()?;
-    let e = count(e, MAX_MODEL_NODES)?;
-    let mut elements = Vec::with_capacity(e);
-    for _ in 0..e {
-        let (&kind, tail) = rest.split_first()?;
-        let size = match kind {
-            4. => 4,
-            8. => 8,
-            _ => return None,
-        };
-        let (ids, tail) = tail.split_at_checked(size)?;
-        let ids = ids
-            .iter()
-            .map(|&v| count(v, n.checked_sub(1)?))
-            .collect::<Option<Vec<_>>>()?;
-        let (&order, tail) = tail.split_first()?;
-        elements.push((ids, count(order, usize::MAX)?));
-        rest = tail;
-    }
-    Some((n, (nodes, elements, rest)))
-}
-
 fn settings(max_iterations: usize, tolerance: f64, accept_terminated: bool) -> ImplicitSettings {
     ImplicitSettings {
         max_iterations,
@@ -370,7 +335,7 @@ fn thermal_model(
             return None;
         }
         let v = values(MAX_MODEL_VALUES)?;
-        let (n, (nodes, elements, mut rest)) = mesh(&v, 6)?;
+        let (n, (nodes, elements, mut rest)) = mesh(&v, 6, true)?;
         let loads = element_loads(&mut rest)?;
         let material = thermal_material(&mut rest)?;
         let links = if with_links {
@@ -488,7 +453,7 @@ pub extern "C" fn field_thermo_model(
             return None;
         }
         let v = values(MAX_MODEL_VALUES)?;
-        let (n, (nodes, elements, mut rest)) = mesh(&v, 10)?;
+        let (n, (nodes, elements, mut rest)) = mesh(&v, 10, true)?;
         let loads = element_loads(&mut rest)?;
         let (head, mut rest) = rest.split_at_checked(7)?;
         let thermal = thermal_material(&mut rest)?;
@@ -625,7 +590,7 @@ pub extern "C" fn field_surface_faces(boundary: bool, compiled_quirks: bool) -> 
         return 0;
     };
     let Some(faces) = (|| {
-        let (n, (nodes, elements, rest)) = mesh(&v, 3)?;
+        let (n, (nodes, elements, rest)) = mesh(&v, 3, true)?;
         let (&k, set) = rest.split_first()?;
         let k = count(k, n)?;
         if set.len() != k {
