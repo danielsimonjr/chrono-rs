@@ -170,6 +170,7 @@ core-rotation-rates.csv	core-rotation-rates		cpp.csv
 core-rotation.csv	core-rotation		cpp.csv
 core-scalar.csv	core-scalar		cpp.csv
 core-function-law.csv	core-function-law		cpp.csv
+utils-torque-functors.csv	utils-torque-functors		cpp.csv
 core-utils.csv	core-utils		cpp.csv
 assets-color.csv	assets-color		cpp.csv
 assets-data-shapes.csv	assets-data-shapes		cpp.csv

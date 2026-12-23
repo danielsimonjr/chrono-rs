@@ -480,6 +480,12 @@ impl Interpolator {
         y0 + (p[c].1 - y0) * (x - x0) / (p[c].0 - x0)
     }
 
+    /// ChFunctionInterp::GetVal alone, moving the lookup cursor as C++
+    /// does: 0 for an empty table.
+    pub fn get_val(&self, x: f64) -> f64 {
+        self.value(x)
+    }
+
     /// GetVal and GetDer, in this order.
     pub(crate) fn value_slope(&self, x: f64) -> (f64, f64) {
         let y = self.value(x);

@@ -9984,6 +9984,15 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   `laws.create("SINE")`, with methods named as in C++ (`getAmplitude`,
   `setFrequency`, `addPoint`, `setOperandFunction`). The replay
   core-function-law checks them against the compiled classes.
+- `torque_functors::TorqueFunctor` holds the rotational functors of
+  ChForceFunctors for a ChLinkRSDA (`linear_spring`, `nonlinear_spring`,
+  `linear_damper`, `nonlinear_damper`, `linear_spring_damper`,
+  `nonlinear_spring_damper`) with `evaluate(time, rest_angle, angle,
+  vel)`, the C++ setters and `add_point_k`/`add_point_c`, and
+  `export_json` in the text of the rapidjson Writer.
+  `await createTorqueFunctors(source)` creates them by C++ class name.
+  The replay utils-torque-functors checks torques to the bit and the JSON
+  byte for byte.
 - `math::utils` holds the constants of ChConstants.h (`PI_3` keeps the
   C++ literal, one unit in the last place below `FRAC_PI_3`) and the
   helpers of ChUtils.h: `clamp` and `clamp_value` accept an empty range

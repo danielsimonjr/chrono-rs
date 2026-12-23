@@ -410,6 +410,7 @@ mod semi;
 mod shell;
 mod thermal;
 mod three;
+mod torque_functors;
 mod vector;
 
 #[no_mangle]

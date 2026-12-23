@@ -14457,6 +14457,36 @@ export async function createPhysicalSmcForce(source) {
     };
 }
 
+// The rotational torque functors of ChForceFunctors for a ChLinkRSDA, with
+// the C++ class names, setters and exportJSON text.
+export async function createTorqueFunctors(source) {
+    const wasm = await instantiate(source);
+    const number = v => { check(typeof v === "number"); return v; };
+    const make = (kind, k = 0, c = 0, p = 0) => {
+        const h = wasm.torque_functor_create(kind, number(k), number(c), number(p)) >>> 0;
+        check(h !== 0xffffffff);
+        return {
+            evaluate: (time, restAngle, angle, vel) => wasm.torque_functor_evaluate(h, number(time), number(restAngle), number(angle), number(vel)),
+            setSpringCoefficient: v => check(wasm.torque_functor_set(h, 0, number(v)) === 1),
+            setDampingCoefficient: v => check(wasm.torque_functor_set(h, 1, number(v)) === 1),
+            setPreload: v => check(wasm.torque_functor_set(h, 2, number(v)) === 1),
+            addPointK: (x, y) => check(wasm.torque_functor_add_point(h, 0, number(x), number(y)) === 1),
+            addPointC: (x, y) => check(wasm.torque_functor_add_point(h, 1, number(x), number(y)) === 1),
+            exportJSON: () => pathString(wasm, wasm.torque_functor_json(h)),
+        };
+    };
+    return {
+        linearSpringTorque: (k, preload = 0) => make(0, k, 0, preload),
+        nonlinearSpringTorque: (preload = 0) => make(1, 0, 0, preload),
+        linearDamperTorque: c => make(2, 0, c),
+        nonlinearDamperTorque: () => make(3),
+        linearSpringDamperTorque: (k, c, preload = 0) => make(4, k, c, preload),
+        nonlinearSpringDamperTorque: (preload = 0) => make(5, 0, 0, preload),
+        clear: () => wasm.torque_functor_clear(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 export async function createSpring(source) {
     const wasm = await instantiate(source);
     const pair = p => (check(Array.isArray(p) && p.length === 2 && p.every(v => v?.length === 3 && Array.from(v).every(Number.isFinite))), p.flat());
