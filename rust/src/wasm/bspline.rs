@@ -52,7 +52,8 @@ pub extern "C" fn bspline_basis_rational(u: f64, derivatives: usize) -> usize {
 
 /// `surface_basis`: read the U knots, the V knots and, with `rational`, one
 /// weight per control (V fastest) from mesh_values. Writes the first U and V
-/// controls and the rows, or returns 0 for invalid input.
+/// controls and the rows, or returns 0 for invalid input or more than 2^21
+/// numbers.
 #[no_mangle]
 pub extern "C" fn bspline_surface_basis(
     degree_u: usize,
@@ -66,6 +67,10 @@ pub extern "C" fn bspline_surface_basis(
 ) -> usize {
     let data = DATA.with_borrow_mut(std::mem::take);
     let basis = || {
+        // The knots are copied; keep both copies well below the memory limit.
+        if data.len() > 1 << 21 {
+            return None;
+        }
         let ku = count_u.checked_add(degree_u)?.checked_add(1)?;
         let kv = count_v.checked_add(degree_v)?.checked_add(1)?;
         let grid = if rational {

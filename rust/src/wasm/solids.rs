@@ -143,15 +143,16 @@ pub extern "C" fn aabb_archive(integer: bool) -> usize {
 /// does, or return 0 for invalid text.
 #[no_mangle]
 pub extern "C" fn aabb_from_archive(integer: bool) -> usize {
-    let text = INPUT.with_borrow(|b| std::str::from_utf8(b).ok().map(str::to_owned));
-    let Some(text) = text else {
-        return 0;
-    };
-    if integer {
-        IntAabb::from_archive(&text).map_or(0, int_out)
-    } else {
-        Aabb::from_archive(&text).map_or(0, box_out)
-    }
+    INPUT.with_borrow(|bytes| {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return 0;
+        };
+        if integer {
+            IntAabb::from_archive(text).map_or(0, int_out)
+        } else {
+            Aabb::from_archive(text).map_or(0, box_out)
+        }
+    })
 }
 
 fn int_out(b: IntAabb) -> usize {

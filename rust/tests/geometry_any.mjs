@@ -158,4 +158,43 @@ await assert.rejects(createCam(module, {archive: text.item0}), RangeError);
 await assert.rejects(createCollisionShape(module, {archive: "{}"}), RangeError);
 assert.throws(() => models.fromArchive(text.item0), RangeError);
 assert.throws(() => boxes.fromArchive(text["int-aabb"]), RangeError);
+// The largest input that the boundary accepts is refused without a copy of it.
+const imports = Object.fromEntries(WebAssembly.Module.imports(module).map(i => [i.module, {}]));
+for (const [name, bytes, call, refused] of [
+    ["aabb_from_archive", true, w => w.aabb_from_archive(0), 0],
+    ["any_geometry_new_archive", true, w => w.any_geometry_new_archive(), 0],
+    ["collision_shape_new_archive", true, w => w.collision_shape_new_archive(), 0],
+    ["collision_model_new_archive", true, w => w.collision_model_new_archive(), -1],
+    ["cam_new_archive", true, w => w.cam_new_archive(), 0],
+    ["mesh_property_set_size", false, w => w.mesh_property_set_size(0, 1, 0), -1],
+    ["bspline_surface_basis", false, w => w.bspline_surface_basis(1, 4194302, 1, 4194302, 0, 0, 0, 0), 0],
+]) {
+    const wasm = (await WebAssembly.instantiate(module, imports)).exports;
+    const size = 64 * 2 ** 20;
+    const offset = (bytes ? wasm.input_buffer(size) : wasm.mesh_values(size / 8)) >>> 0;
+    assert.notEqual(offset, 0);
+    if (bytes) {
+        new Uint8Array(wasm.memory.buffer, offset, size).fill(32);
+    } else {
+        // Two valid uniform knot vectors.
+        new Float64Array(wasm.memory.buffer, offset, size / 8).forEach((_, i, a) => { a[i] = i % (size / 16); });
+    }
+    assert.equal(call(wasm), refused, name);
+    assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${name}: ${wasm.memory.buffer.byteLength / 2 ** 20} MiB`);
+}
+// A document near the 2 MiB limit is read within the same memory.
+{
+    const wasm = (await WebAssembly.instantiate(module, imports)).exports;
+    const vertex = '{"x":1,"y":0,"z":0}';
+    const hull = Object.fromEntries(collision).hull;
+    const count = Math.floor((2 ** 21 - 2000) / (vertex.length + 1));
+    const points = `"points":[{"_version_N6chrono9ChVector3IdEE":0,"x":0,"y":0,"z":0}${`,${vertex}`.repeat(count)}]`;
+    const document = new TextEncoder().encode(hull.replace(/"points": \[.*\]/, points));
+    assert.ok(document.length > 2 ** 21 - 2000 && document.length <= 2 ** 21, `${document.length} bytes`);
+    const offset = wasm.input_buffer(document.length) >>> 0;
+    new Uint8Array(wasm.memory.buffer, offset, document.length).set(document);
+    assert.equal(wasm.collision_shape_new_archive(), 1);
+    const memory = wasm.memory.buffer.byteLength / 2 ** 20;
+    assert.ok(memory < 96, `${memory} MiB`);
+}
 console.log(`geometry-any: ${count} geometries, ${archives.length + collision.length} archives, 5 cams, ${bases} surface bases, largest error ${worst}`);

@@ -492,7 +492,11 @@ pub extern "C" fn mesh_property_set_size(kind: u32, count: usize, compiled_quirk
         _ => return -1,
     };
     DATA.with_borrow_mut(|data| {
-        if data.len() % kind.width() != 0 || !data.iter().all(|x| x.is_finite()) {
+        // As many values as MeshProperty::set_size can hold.
+        if data.len() > 4 << 20
+            || data.len() % kind.width() != 0
+            || !data.iter().all(|x| x.is_finite())
+        {
             return -1;
         }
         let mut property = MeshProperty {
@@ -500,12 +504,13 @@ pub extern "C" fn mesh_property_set_size(kind: u32, count: usize, compiled_quirk
             kind,
             min: 0.,
             max: 1.,
-            data: data.clone(),
+            data: std::mem::take(data),
         };
-        if !property.set_size(count, compiled_quirks) {
+        let ok = property.set_size(count, compiled_quirks);
+        *data = property.data;
+        if !ok {
             return -1;
         }
-        *data = property.data;
         data.len() as i32
     })
 }
