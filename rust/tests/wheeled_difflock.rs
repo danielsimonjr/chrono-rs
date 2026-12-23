@@ -6,7 +6,8 @@
 //! 1 ms with throttle 0.5 and, from 0.3 s, steering 0.5. Variant 0 locks the
 //! rear, then the central, then both axle differentials and releases them all;
 //! variant 1 disconnects the driveline, then locks both axle differentials,
-//! which stay open, and the central one, which Disconnect leaves enabled.
+//! which are disabled and transmit nothing, and the central one, which
+//! Disconnect leaves enabled.
 //!
 //! The steering phase carries the drift of the Pitman arm motor of
 //! wheeled_sync.rs. Tolerances, declared before the comparison, by column after
@@ -21,7 +22,7 @@ use chrono_rs::{
     math::{Frame, Quat, Vec3},
     physics::{BbContactSettings, System},
     powertrain::ShaftPowertrainSpec,
-    shaft::{checkpoint::Train, Link},
+    shaft::checkpoint::Train,
     terrain::Terrain,
     vehicle_core::DriverCommands,
     wheel::TMeasyTire,
@@ -197,13 +198,10 @@ fn differential_locks_match_the_compiled_vehicle() {
 }
 
 #[test]
-fn locks_refuse_an_undriven_axle_and_stay_open_after_disconnect() {
+fn locks_refuse_an_undriven_axle_and_stay_disabled_after_disconnect() {
     let (_, mut train, _, mut car) = scene();
     let line = car.car.line.clone();
-    let modulation = |train: &Train, id: usize| match train.links[id] {
-        Link::Clutch { modulation, .. } => modulation,
-        _ => panic!("clutch"),
-    };
+    let modulation = |train: &Train, id: usize| train.clutch_state(id).unwrap().modulation;
     // Central, front and rear clutches of ChShaftsDriveline4WD, open at start.
     assert_eq!(line.locks.len(), 3);
     assert!(line.locks.iter().all(|&id| modulation(&train, id) == 0.));
@@ -234,16 +232,25 @@ fn locks_refuse_an_undriven_axle_and_stay_open_after_disconnect() {
     assert_eq!(format!("{train:?}"), before);
     assert_eq!(format!("{empty:?}"), format!("{:?}", Train::default()));
 
-    // Disconnect opens the axle clutches and keeps them open; the central
-    // clutch stays as it was and can still be locked.
-    car.disconnect_driveline(&mut train).unwrap();
-    assert_eq!(state(&train), [1., 0., 0.]);
-    car.lock_axle_differential(&mut train, None, true).unwrap();
+    // Disconnect disables the axle clutches, as ChShaftsClutch::SetDisabled
+    // does: a later modulation, from a lock or set on the train directly,
+    // is stored but transmits nothing. The central clutch stays enabled and
+    // can still be locked.
     car.lock_axle_differential(&mut train, Some(1), true)
         .unwrap();
-    assert_eq!(state(&train), [1., 0., 0.]);
+    car.disconnect_driveline(&mut train).unwrap();
+    let disabled = |train: &Train| {
+        line.locks
+            .iter()
+            .map(|&id| train.clutch_state(id).unwrap().disabled)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(disabled(&train), [false, true, true]);
+    car.lock_axle_differential(&mut train, None, true).unwrap();
+    assert!(train.set_clutch_modulation(line.locks[1], 1.));
+    assert_eq!(disabled(&train), [false, true, true]);
     car.lock_central_differential(&mut train, false).unwrap();
-    assert_eq!(state(&train), [0., 0., 0.]);
+    assert_eq!(state(&train), [0., 1., 1.]);
 
     // A single driven axle: any index addresses its one differential, and
     // there is no central differential.

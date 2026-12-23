@@ -9667,7 +9667,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
                 },
                 // ChWheeledVehicle::LockAxleDifferential: axle 0 (front), 1 (rear) or -1 (every driven axle);
-                // after disconnectDriveline the axle clutches stay open.
+                // after disconnectDriveline the axle clutches are disabled and transmit nothing.
                 lockAxleDifferential(axle, lock) {
                     check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
                     check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));

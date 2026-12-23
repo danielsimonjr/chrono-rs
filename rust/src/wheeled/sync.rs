@@ -337,7 +337,8 @@ impl WheeledVehicle {
     }
 
     /// `DisconnectDriveline`: disable the axle differentials and their
-    /// locking clutches, as ChShaftsDriveline2WD/4WD/6WD/8WD::Disconnect do.
+    /// locking clutches (`SetDisabled`, which keeps the modulation), as
+    /// ChShaftsDriveline2WD/4WD/6WD/8WD::Disconnect do.
     /// The wheels then turn free of the driveline. Repeated calls change
     /// nothing. Returns None, with the train unchanged, for IDs that do not
     /// match it.
@@ -359,9 +360,8 @@ impl WheeledVehicle {
             }
             let disabled = trial.links.pop()?;
             trial.links[planetary] = disabled;
-            match trial.links.get_mut(clutch) {
-                Some(Link::Clutch { modulation, .. }) => *modulation = 0.,
-                _ => return None,
+            if !trial.set_clutch_disabled(clutch, true) {
+                return None;
             }
         }
         *train = trial;
@@ -377,7 +377,8 @@ impl WheeledVehicle {
     /// ChShaftsDriveline2WD ignores the argument. With two driven axles, an
     /// axle that is not driven is refused, where ChShaftsDriveline4WD prints a
     /// warning and changes nothing. After [Self::disconnect_driveline] the
-    /// axle clutches are disabled and stay open. None, with the train
+    /// axle clutches are disabled: the modulation is stored but transmits
+    /// nothing, as in C++. None, with the train
     /// unchanged, for such an axle or IDs that do not match the train.
     pub fn lock_axle_differential(
         &self,
@@ -396,8 +397,7 @@ impl WheeledVehicle {
                 vec![*all.get(k)?]
             }
         };
-        let modulation = if lock && !self.disconnected { 1. } else { 0. };
-        Self::set_clutches(train, &chosen, modulation)
+        Self::set_clutches(train, &chosen, if lock { 1. } else { 0. })
     }
 
     /// `LockCentralDifferential(0, lock)`: engage or release the locking
