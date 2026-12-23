@@ -22,6 +22,7 @@ mod csv;
 const STATE_TOL: f64 = 1e-9;
 const REACTION_TOL: f64 = 1e-7;
 const FIXTURE: &str = include_str!("fea-mixed-step.csv");
+const MATE_FIXTURE: &str = include_str!("fea-mixed-mate.csv");
 
 /// Position-level and velocity-level sizes of a node kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body).
 fn sizes(kind: f64) -> (usize, usize) {
@@ -128,6 +129,14 @@ pub fn build(rows: &[Vec<f64>], compiled_quirks: bool) -> (Mesh, Vec<usize>) {
         .into_iter()
         .map(|l| mesh.add_link(l.unwrap()).unwrap())
         .collect();
+    // The mate variant frees the Reissner nodes 17 and 18 and holds them to the body by ChLinkMateFix.
+    let mates = rows.iter().any(|r| r[0] == 1. && r[1] == 17. && r[3] == 0.);
+    if mates {
+        for node in [17, 18] {
+            let link = mesh.mate_fix_link(node, 0).unwrap();
+            mesh.add_link(link).unwrap();
+        }
+    }
     (mesh, ids)
 }
 
@@ -282,4 +291,19 @@ fn rejected_calls_leave_the_mesh_unchanged() {
         Err(Error::InvalidInput)
     );
     assert_eq!(big.node_count(), count);
+}
+
+/// The same mesh with the Reissner edge held to the body by two ChLinkMateFix links (src/tests/rust/fea-mixed-step.sh
+/// --mate): the body now also carries the shell.
+#[test]
+fn mate_fix_links_of_rotation_nodes_match_chrono() {
+    let rows = csv::rows(MATE_FIXTURE);
+    let (mut mesh, ids) = build(&rows, true);
+    assert_eq!(mesh.reactions(ids.len() + 1).map(<[f64]>::len), Some(6));
+    let (state, reaction, samples) = replay(&rows, &mut mesh, &ids);
+    println!("{samples} samples, largest state error {state:e}, reaction error {reaction:e}");
+    assert!(state < STATE_TOL, "state error {state:e}");
+    assert!(reaction < REACTION_TOL, "reaction error {reaction:e}");
+    // A mate needs two distinct rotation nodes.
+    assert!(mesh.mate_fix_link(5, 0).is_err() && mesh.mate_fix_link(0, 0).is_err());
 }

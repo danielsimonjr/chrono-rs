@@ -12308,7 +12308,7 @@ export async function createReissnerShell(source) {
 
 // One ChMesh with every node type and rigid bodies (fea::step): xyz, xyzD, xyzDD and xyzrot nodes, bodies (xyzrot
 // nodes with a mass), ChElementTetraCorot_4, ChElementShellANCF_3423, ChElementShellANCF_3833 and
-// ChElementShellReissner4, the links ChLinkNodeFrame and ChLinkNodeSlopeFrame, advanced by
+// ChElementShellReissner4, the links ChLinkNodeFrame, ChLinkNodeSlopeFrame and ChLinkMateFix, advanced by
 // ChTimestepperEulerImplicitLinearized. Node kinds: "xyz", "xyzD", "xyzDD", "xyzrot". A node state is
 // { x, v }: the position-level and velocity-level coordinates (an xyzrot node: position and quaternion w x y z,
 // velocity and angular velocity in the node frame). An ANCF layer is { thickness, angle, density, young, poisson };
@@ -12365,6 +12365,10 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         },
         addSlopeLink(node, body) {
             return id(wasm.fea_step_slope_link(node, body));
+        },
+        // ChLinkMateFix of an xyzrot node on a body.
+        addMateLink(node, body) {
+            return id(wasm.fea_step_mate_link(node, body));
         },
         step(dt) {
             check(Number.isFinite(dt) && wasm.fea_step_step(dt));

@@ -11,12 +11,12 @@ const STATE_TOL = 1e-9;
 const REACTION_TOL = 1e-7;
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const csv = await readFile(new URL("fea-mixed-step.csv", import.meta.url), "utf8");
-const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+const table = async name => (await readFile(new URL(name, import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
 const kindNames = ["xyz", "xyzD", "xyzDD", "xyzrot", "xyzrot"];
 const sizes = [[3, 3], [6, 6], [9, 9], [7, 6], [7, 6]];
 
-async function build(compiledQuirks) {
+async function build(rows, compiledQuirks) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
     const kinds = [];
     for (const r of rows.filter(r => r[0] === 1)) {
@@ -38,40 +38,52 @@ async function build(compiledQuirks) {
         mesh.addFrameLink(4, 0), mesh.addFrameLink(5, 0), mesh.addSlopeLink(5, 0),
         mesh.addFrameLink(8, 0), mesh.addSlopeLink(8, 0), mesh.addFrameLink(14, 0),
     ];
+    // The mate variant frees the Reissner nodes 17 and 18 and holds them to the body by ChLinkMateFix.
+    if (rows.some(r => r[0] === 1 && r[1] === 17 && r[3] === 0)) {
+        mesh.addMateLink(17, 0);
+        mesh.addMateLink(18, 0);
+    }
     return { mesh, kinds, links };
 }
 
-const { mesh, kinds, links } = await build(true);
-let [state, reaction, samples] = [0, 0, 0];
-for (const r of rows.filter(r => r[0] === 2)) {
-    mesh.step(1e-3);
-    let k = 3;
-    for (const [id, kind] of kinds.entries()) {
-        const { time, x, v } = mesh.node(id, kindNames[kind]);
-        assert.ok(Math.abs(time - r[2]) < 1e-15);
-        const [np, nv] = sizes[kind];
-        [...x, ...v].forEach((a, j) => {
-            state = Math.max(state, Math.abs(a - r[k + j]));
-            samples++;
-        });
-        k += np + nv;
+for (const name of ["fea-mixed-step.csv", "fea-mixed-mate.csv"]) {
+    const rows = await table(name);
+    const { mesh, kinds, links } = await build(rows, true);
+    let [state, reaction, samples] = [0, 0, 0];
+    for (const r of rows.filter(r => r[0] === 2)) {
+        mesh.step(1e-3);
+        let k = 3;
+        for (const [id, kind] of kinds.entries()) {
+            const { time, x, v } = mesh.node(id, kindNames[kind]);
+            assert.ok(Math.abs(time - r[2]) < 1e-15);
+            const [np, nv] = sizes[kind];
+            [...x, ...v].forEach((a, j) => {
+                state = Math.max(state, Math.abs(a - r[k + j]));
+                samples++;
+            });
+            k += np + nv;
+        }
+        for (const link of links) {
+            mesh.reaction(link).forEach((a, j) => {
+                reaction = Math.max(reaction, Math.abs(a - r[k + j]));
+                samples++;
+            });
+            k += 3;
+        }
+        assert.equal(k, r.length);
     }
-    for (const link of links) {
-        mesh.reaction(link).forEach((a, j) => {
-            reaction = Math.max(reaction, Math.abs(a - r[k + j]));
-            samples++;
-        });
-        k += 3;
-    }
-    assert.equal(k, r.length);
+    console.log(`${name}: ${samples} values, largest state error ${state}, reaction error ${reaction}`);
+    assert.ok(state < STATE_TOL, `state error ${state}`);
+    assert.ok(reaction < REACTION_TOL, `reaction error ${reaction}`);
 }
-console.log(`fea-mixed-step: ${samples} values, largest state error ${state}, reaction error ${reaction}`);
-assert.ok(state < STATE_TOL, `state error ${state}`);
-assert.ok(reaction < REACTION_TOL, `reaction error ${reaction}`);
+const rows = await table("fea-mixed-step.csv");
+const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
 
 // Rejected calls leave the mesh as it was.
 {
-    const { mesh } = await build(false);
+    const { mesh } = await build(rows, false);
+    assert.throws(() => mesh.addMateLink(5, 0));
+    assert.throws(() => mesh.addMateLink(0, 0));
     const before = kinds.map((kind, id) => mesh.node(id, kindNames[kind]));
     assert.throws(() => mesh.step(-1e-3));
     assert.throws(() => mesh.step(0));

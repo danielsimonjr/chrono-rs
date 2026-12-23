@@ -85,6 +85,18 @@ pub enum Link {
         body: usize,
         rotation: [f64; 4],
     },
+    /// `ChLinkMateFix` (`ChLinkMateGeneric` with all six rows) between a rotation node (body 1) and a body (body 2):
+    /// the frame (`position1`, `rotation1`) of the node, in node coordinates, stays on the frame (`position2`,
+    /// `rotation2`) of the body, in body coordinates. Rows: the position of frame 1 in frame 2, then the vector part
+    /// of the relative quaternion.
+    MateFix {
+        node: usize,
+        body: usize,
+        position1: [f64; 3],
+        rotation1: [f64; 4],
+        position2: [f64; 3],
+        rotation2: [f64; 4],
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -239,8 +251,8 @@ impl<E: Element> Mesh<E> {
     }
 
     fn check_capacity(&self, extra: usize) -> Result<(), Error> {
-        let used: usize =
-            self.nodes.iter().map(|n| n.v.len()).sum::<usize>() + 3 * self.links.len();
+        let used: usize = self.nodes.iter().map(|n| n.v.len()).sum::<usize>()
+            + self.links.iter().map(Self::link_rows).sum::<usize>();
         if used + extra > MAX_UNKNOWNS {
             return Err(Error::InvalidInput);
         }
@@ -420,11 +432,26 @@ impl<E: Element> Mesh<E> {
                     && rotates(body) == Some(true)
                     && unit_quaternion(rotation).is_some()
             }
+            Link::MateFix {
+                node,
+                body,
+                position1,
+                rotation1,
+                position2,
+                rotation2,
+            } => {
+                node != body
+                    && rotates(node) == Some(true)
+                    && rotates(body) == Some(true)
+                    && position1.iter().chain(&position2).all(|a| a.is_finite())
+                    && unit_quaternion(rotation1).is_some()
+                    && unit_quaternion(rotation2).is_some()
+            }
         };
         if !ok {
             return Err(Error::InvalidInput);
         }
-        self.check_capacity(3)?;
+        self.check_capacity(Self::link_rows(&link))?;
         self.links.push(link);
         self.reactions.push(vec![0.; Self::link_rows(&link)]);
         Ok(self.links.len() - 1)
@@ -490,13 +517,38 @@ impl<E: Element> Mesh<E> {
         })
     }
 
+    /// A `ChLinkMateFix` as `Initialize(node, body)` builds it from the current state: both frames are the frame of
+    /// the node, `ChFrame(*body1)`.
+    pub fn mate_fix_link(&self, node: usize, body: usize) -> Result<Link, Error> {
+        let n = self
+            .nodes
+            .get(node)
+            .filter(|n| n.rotates)
+            .ok_or(Error::InvalidInput)?;
+        let b = self
+            .nodes
+            .get(body)
+            .filter(|b| b.rotates && body != node)
+            .ok_or(Error::InvalidInput)?;
+        let local = mul_t(&matrix(b.rotation()), n.position() - b.position());
+        let q = b.rotation().conjugate() * n.rotation();
+        Ok(Link::MateFix {
+            node,
+            body,
+            position1: [0.; 3],
+            rotation1: [1., 0., 0., 0.],
+            position2: [local.x, local.y, local.z],
+            rotation2: [q.w, q.x, q.y, q.z],
+        })
+    }
+
     /// The link `id`.
     pub fn link(&self, id: usize) -> Option<&Link> {
         self.links.get(id)
     }
 
     /// The reaction of a link after the last step: the multipliers of its rows (N), `GetReactionOnNode` in the link
-    /// frame for `NodeFrame`, the Y and Z components for `NodeSlopeFrame`.
+    /// frame for `NodeFrame`, the Y and Z components for `NodeSlopeFrame`, the six rows of `MateFix`.
     pub fn reactions(&self, link: usize) -> Option<&[f64]> {
         self.reactions.get(link).map(Vec::as_slice)
     }
@@ -508,6 +560,7 @@ impl<E: Element> Mesh<E> {
         let l = self.reactions.get(link)?;
         match *self.links.get(link)? {
             Link::NodeFrame { .. } => Some([l[0], l[1], l[2]]),
+            Link::MateFix { .. } => None,
             Link::NodeSlopeFrame {
                 node,
                 body,
@@ -531,6 +584,7 @@ impl<E: Element> Mesh<E> {
         match link {
             Link::NodeFrame { .. } => 3,
             Link::NodeSlopeFrame { .. } => 2,
+            Link::MateFix { .. } => 6,
         }
     }
 
@@ -572,6 +626,20 @@ impl<E: Element> Mesh<E> {
                         });
                     }
                 }
+                Link::MateFix {
+                    node,
+                    body,
+                    position1,
+                    rotation1,
+                    position2,
+                    rotation2,
+                } => rows.extend(self.mate_rows(
+                    id,
+                    node,
+                    body,
+                    [position1, position2],
+                    [rotation1, rotation2],
+                )),
                 Link::NodeSlopeFrame {
                     node,
                     body,
@@ -603,6 +671,66 @@ impl<E: Element> Mesh<E> {
                     }
                 }
             }
+        }
+        rows
+    }
+
+    /// The rows of `ChLinkMateGeneric::Update` with all six constrained, body 1 the node and body 2 the body.
+    fn mate_rows(
+        &self,
+        id: usize,
+        node: usize,
+        body: usize,
+        p: [[f64; 3]; 2],
+        q: [[f64; 4]; 2],
+    ) -> Vec<Row> {
+        let (b1, b2) = (&self.nodes[node], &self.nodes[body]);
+        let vec = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
+        let quat = |a: [f64; 4]| Quat::new(a[0], a[1], a[2], a[3]);
+        let skew = |v: Vec3| [[0., -v.z, v.y], [v.z, 0., -v.x], [-v.y, v.x, 0.]];
+        let transpose = |a: [[f64; 3]; 3]| -> [[f64; 3]; 3] {
+            std::array::from_fn(|i| std::array::from_fn(|j| a[j][i]))
+        };
+        let (ra, rb) = (matrix(b1.rotation()), matrix(b2.rotation()));
+        let f1_pos = b1.position() + mul(&ra, vec(p[0]));
+        let f2_pos = b2.position() + mul(&rb, vec(p[1]));
+        let f2_rot = b2.rotation() * quat(q[1]);
+        let rel_rot = f2_rot.conjugate() * (b1.rotation() * quat(q[0]));
+        let r2t = transpose(matrix(f2_rot));
+        let rel_pos = mul(&r2t, f1_pos - f2_pos);
+        // Jr1 = -R2^T Ra ~p1, Jr2 = Rf2^T ~(p2 + Rb^T (F1 - F2)), Jw1 = P^T R2^T Ra, Jw2 = -P^T R2^T Rb with
+        // P = (e0 I + ~e) / 2 of the relative quaternion.
+        let jr1 = mat_mul3(&mat_mul3(&r2t, &ra), &skew(vec(p[0])));
+        let r12 = mul_t(&rb, f1_pos - f2_pos);
+        let jr2 = mat_mul3(&transpose(matrix(quat(q[1]))), &skew(vec(p[1]) + r12));
+        let sv = skew(Vec3::new(rel_rot.x, rel_rot.y, rel_rot.z));
+        let pm: [[f64; 3]; 3] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| 0.5 * (if i == j { rel_rot.w } else { 0. } + sv[i][j]))
+        });
+        let pr = mat_mul3(&transpose(pm), &r2t);
+        let (jw1, jw2) = (mat_mul3(&pr, &ra), mat_mul3(&pr, &rb));
+        let values = [
+            rel_pos.x, rel_pos.y, rel_pos.z, rel_rot.x, rel_rot.y, rel_rot.z,
+        ];
+        let mut rows = Vec::with_capacity(6);
+        for (k, value) in values.into_iter().enumerate() {
+            let mut jacobian = Vec::with_capacity(12);
+            for j in 0..3 {
+                if k < 3 {
+                    jacobian.push((node, j, r2t[k][j]));
+                    jacobian.push((node, 3 + j, -jr1[k][j]));
+                    jacobian.push((body, j, -r2t[k][j]));
+                    jacobian.push((body, 3 + j, jr2[k][j]));
+                } else {
+                    jacobian.push((node, 3 + j, jw1[k - 3][j]));
+                    jacobian.push((body, 3 + j, -jw2[k - 3][j]));
+                }
+            }
+            rows.push(Row {
+                link: id,
+                value,
+                jacobian,
+            });
         }
         rows
     }
@@ -997,6 +1125,89 @@ mod tests {
             Vec3::new(expect[3], expect[4], expect[5]) * dt,
         );
         assert!((x[3] - q.w).abs() < 1e-15 && (x[6] - q.z).abs() < 1e-15);
+    }
+
+    /// The Jacobian of every link row against central differences of its value along each velocity coordinate (the
+    /// increment of `NodeIntStateIncrement`), at a state that violates the links: a `MateFix` with offset frames and
+    /// a relative rotation of about 0.6 rad, a `NodeFrame` and a `NodeSlopeFrame` with offset frames.
+    #[test]
+    fn link_jacobians_are_the_derivatives_of_the_rows() {
+        let mut mesh: Mesh<Counting> = Mesh::new_mixed([0.; 3]).unwrap();
+        let q = |v: Vec3| {
+            let q = advance_rotation(Quat::IDENTITY, v);
+            [q.w, q.x, q.y, q.z]
+        };
+        let a = mesh
+            .add_rotation_node(
+                [0.1, -0.2, 0.3],
+                q(Vec3::new(0.3, -0.2, 0.5)),
+                [0.; 3],
+                [0.; 3],
+                false,
+            )
+            .unwrap();
+        let b = mesh
+            .add_rotation_node(
+                [0.4, 0.1, -0.1],
+                q(Vec3::new(-0.1, 0.4, 0.2)),
+                [0.; 3],
+                [0.; 3],
+                false,
+            )
+            .unwrap();
+        let n = mesh
+            .add_node(&[0.5, 0.3, 0.2, 0.1, 0.2, 0.9], &[0.; 6], false)
+            .unwrap();
+        mesh.add_link(Link::MateFix {
+            node: a,
+            body: b,
+            position1: [0.1, 0.2, -0.3],
+            rotation1: q(Vec3::new(0.2, 0.1, -0.3)),
+            position2: [-0.2, 0.05, 0.1],
+            rotation2: q(Vec3::new(-0.3, 0.2, 0.1)),
+        })
+        .unwrap();
+        mesh.add_link(Link::NodeFrame {
+            node: n,
+            body: b,
+            position: [0.1, 0.2, 0.3],
+            rotation: q(Vec3::new(0.1, 0.2, 0.3)),
+        })
+        .unwrap();
+        mesh.add_link(Link::NodeSlopeFrame {
+            node: n,
+            body: a,
+            rotation: q(Vec3::new(0.2, -0.1, 0.4)),
+        })
+        .unwrap();
+        let rows = mesh.rows();
+        assert_eq!(rows.len(), 11);
+        let h = 1e-6;
+        for node in 0..mesh.node_count() {
+            for j in 0..mesh.nodes[node].v.len() {
+                let value = |sign: f64| {
+                    let mut m = mesh.clone();
+                    let mut d = vec![0.; m.nodes[node].v.len()];
+                    d[j] = sign * h;
+                    m.nodes[node].increment(&d);
+                    m.rows().iter().map(|r| r.value).collect::<Vec<_>>()
+                };
+                let (plus, minus) = (value(1.), value(-1.));
+                for (r, row) in rows.iter().enumerate() {
+                    let exact: f64 = row
+                        .jacobian
+                        .iter()
+                        .filter(|e| e.0 == node && e.1 == j)
+                        .map(|e| e.2)
+                        .sum();
+                    let numeric = (plus[r] - minus[r]) / (2. * h);
+                    assert!(
+                        (exact - numeric).abs() < 1e-8,
+                        "row {r} node {node} coordinate {j}: {exact} {numeric}"
+                    );
+                }
+            }
+        }
     }
 
     /// A massive node held by a `NodeFrame` link on a fixed body: the node does not move, and the multiplier balances

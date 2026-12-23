@@ -1,7 +1,7 @@
 //! WebAssembly access to the mixed mesh of `crate::fea::step`: one `ChMesh` with xyz, xyzD, xyzDD and xyzrot
 //! nodes and rigid bodies, the elements `ChElementTetraCorot_4`, `ChElementShellANCF_3423`,
-//! `ChElementShellANCF_3833` and `ChElementShellReissner4`, the links `ChLinkNodeFrame` and
-//! `ChLinkNodeSlopeFrame`, stepped by `ChTimestepperEulerImplicitLinearized`. One mesh lives in each instance.
+//! `ChElementShellANCF_3833` and `ChElementShellReissner4`, the links `ChLinkNodeFrame`, `ChLinkNodeSlopeFrame`
+//! and `ChLinkMateFix`, stepped by `ChTimestepperEulerImplicitLinearized`. One mesh lives in each instance.
 //!
 //! Arrays cross the boundary as little-endian f64 values in the shared input buffer; results are read from the
 //! shared output buffer. A call that returns an id returns `-code` when it fails; a call that returns a count
@@ -321,6 +321,15 @@ pub extern "C" fn fea_step_frame_link(node: u32, body: u32) -> i32 {
 pub extern "C" fn fea_step_slope_link(node: u32, body: u32) -> i32 {
     id_result(with_mesh(|mesh| {
         let link = mesh.node_slope_frame_link(index(node), index(body), None)?;
+        mesh.add_link(link)
+    }))
+}
+
+/// A `ChLinkMateFix` of a rotation node (body 1) on a body (body 2), initialized from the current state.
+#[no_mangle]
+pub extern "C" fn fea_step_mate_link(node: u32, body: u32) -> i32 {
+    id_result(with_mesh(|mesh| {
+        let link = mesh.mate_fix_link(index(node), index(body))?;
         mesh.add_link(link)
     }))
 }

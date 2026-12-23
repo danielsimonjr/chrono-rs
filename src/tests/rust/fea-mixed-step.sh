@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash fea-mixed-step.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# Usage: bash fea-mixed-step.sh BUILD OUT [--mate] (FEA-enabled shared Chrono_core)
 # One ChMesh with every node type, together with a rigid body, in a ChSystemSMC with
 # ChTimestepperEulerImplicitLinearized and ChSolverSparseLU, gravity (0, 0, -9.81), 40 steps of 1 ms:
 #   node 0       ChBody, mass 1, inertia [[0.02, 0.002, -0.001], [0.002, 0.03, 0.0015], [-0.001, 0.0015, 0.04]],
@@ -17,6 +17,8 @@
 #                ChElasticityReissnerIsothropic E 1e6, nu 0.3, shear factor 1, torque factor 0.1, Rayleigh
 #                beta 0.01); nodes 17 and 18 fixed, node 19 loaded by the force (0, 0, -0.5) and the torque
 #                (0.01, 0, 0), node 20 starts with the angular velocity (0.2, 0, 0) set after its rotation.
+# With --mate, nodes 17 and 18 are free and each is held to the body by a ChLinkMateFix (Initialize(node, body)),
+# created after the other links, and the table is OUT/fea-mixed-mate.csv (the reactions of the mates are not written).
 # OUT/fea-mixed-step.csv, headerless, 17 significant digits:
 #   1, node, kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body), fixed, position-level coordinates, velocity-level
 #      coordinates (the initial state);
@@ -31,12 +33,19 @@ set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
+mate=0
+table=fea-mixed-step
+if [ "${3:-}" = "--mate" ]; then
+    mate=1
+    table=fea-mixed-mate
+fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 cat > "$out/mixed.cpp" <<'CPP'
 #include <iomanip>
+#include <string>
 #include <iostream>
 #include <vector>
 
@@ -51,6 +60,7 @@ cat > "$out/mixed.cpp" <<'CPP'
 #include "chrono/fea/ChMesh.h"
 #include "chrono/fea/ChNodeFEAxyzDD.h"
 #include "chrono/fea/ChNodeFEAxyzrot.h"
+#include "chrono/physics/ChLinkMate.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/timestepper/ChTimestepper.h"
@@ -72,7 +82,8 @@ static void put(std::vector<double>& row, const ChQuaterniond& q) {
     row.push_back(q.e3());
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool mate = argc > 1 && std::string(argv[1]) == "1";
     std::cout << std::setprecision(17);
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration(Vec(0., 0., -9.81));
@@ -151,8 +162,8 @@ int main() {
         rnodes.push_back(chrono_types::make_shared<ChNodeFEAxyzrot>(ChFrame<>(p, QUNIT)));
         mesh->AddNode(rnodes.back());
     }
-    rnodes[0]->SetFixed(true);
-    rnodes[1]->SetFixed(true);
+    rnodes[0]->SetFixed(!mate);
+    rnodes[1]->SetFixed(!mate);
     rnodes[2]->SetForce(Vec(0., 0., -0.5));
     rnodes[2]->SetTorque(Vec(0.01, 0., 0.));
     rnodes[3]->SetRot(QUNIT);
@@ -187,6 +198,13 @@ int main() {
     frame(shell[3]);
     slope(shell[3]);
     frame(quad[5]);
+    if (mate) {
+        for (int i = 0; i < 2; ++i) {
+            auto link = chrono_types::make_shared<ChLinkMateFix>();
+            link->Initialize(rnodes[i], body);
+            sys.Add(link);
+        }
+    }
 
     auto state = [&](std::vector<double>& row, int node) {
         if (node == 0) {
@@ -250,4 +268,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
     -I"$root/src" -I"$build" -isystem "$eigen" "$out/mixed.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/mixed"
-"$out/mixed" > "$out/fea-mixed-step.csv"
+"$out/mixed" "$mate" > "$out/$table.csv"
