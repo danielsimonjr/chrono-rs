@@ -11,17 +11,11 @@ use chrono_rs::physics::contact_material::ContactMaterialNsc;
 
 /// Largest absolute difference of the contact force on the bin (N), its
 /// torque (N·m), and the position (m), linear velocity (m/s) and angular
-/// velocity (rad/s) of the probed balls, declared before any comparison,
-/// for the tilted bin and the translating bin. They are the limits of the
-/// earlier replay of this table. The replay is not bit for bit: the forces
-/// differ at contact onset by about 1e-12 relative (step 383 of the tilted
-/// bin, step 1 of the translating bin), and the APGD of 100 iterations at a
-/// tolerance of 1e-6 m/s keeps the best iterate, whose choice amplifies the
-/// difference in the pile. Measured: 8.2e-4, 2.1e-4, 1.3e-11, 2.5e-8,
-/// 4.6e-8 (tilted) and 1.2e-7, 2.3e-7, 1.3e-12, 7.8e-11, 1.3e-9
-/// (translating).
-const TILTED: [f64; 5] = [1e-3, 1e-3, 1e-9, 2e-7, 2e-7];
-const TRANSLATING: [f64; 5] = [1e-6, 1e-6, 1e-10, 1e-9, 1e-8];
+/// velocity (rad/s) of the probed balls, declared before any comparison.
+/// The step follows the compiled operation order; the bound leaves room
+/// for the rounding of `GetAngVelParent`, which the test forms as R ω of
+/// the body-frame angular velocity.
+const TOL: f64 = 1e-12;
 const DT: f64 = 0.001;
 const BELT: Vec3 = Vec3::new(0.5, 0.125, 0.0625);
 
@@ -53,12 +47,18 @@ fn walls() -> Vec<(ShapeInstance, ContactMaterialNsc)> {
         };
         (shape, material())
     };
+    // The frame (0, 0, 0.5) plus the wall offsets ±(size / 2 + thickness
+    // / 2), in the operation order of AddBoxContainer: the floor center is
+    // 0.5 + (-0.6) = -0.09999999999999998, not -0.1.
+    let (hsize, ht) = (Vec3::new(4., 4., 1.) / 2., 0.2 / 2.);
+    let frame = Vec3::new(0., 0., 0.5);
+    let at = |x: f64, y: f64, z: f64| frame + Vec3::new(x, y, z);
     vec![
-        wall(Vec3::new(0., 0., -0.1), Vec3::new(4., 4., 0.2)),
-        wall(Vec3::new(-2.1, 0., 0.5), Vec3::new(0.2, 4., 1.)),
-        wall(Vec3::new(2.1, 0., 0.5), Vec3::new(0.2, 4., 1.)),
-        wall(Vec3::new(0., -2.1, 0.5), Vec3::new(4., 0.2, 1.)),
-        wall(Vec3::new(0., 2.1, 0.5), Vec3::new(4., 0.2, 1.)),
+        wall(at(0., 0., -hsize.z - ht), Vec3::new(4., 4., 0.2)),
+        wall(at(-hsize.x - ht, 0., 0.), Vec3::new(0.2, 4., 1.)),
+        wall(at(hsize.x + ht, 0., 0.), Vec3::new(0.2, 4., 1.)),
+        wall(at(0., -hsize.y - ht, 0.), Vec3::new(4., 0.2, 1.)),
+        wall(at(0., hsize.y + ht, 0.), Vec3::new(4., 0.2, 1.)),
     ]
 }
 
@@ -137,10 +137,9 @@ fn scene(moving: bool) -> SystemNsc {
 #[test]
 fn tilted_bin_and_translating_bin_follow_the_compiled_system() {
     let mut csv = include_str!("multicore-bin.csv").lines();
-    let mut worst = [[0_f64; 5]; 2];
+    let mut worst: f64 = 0.;
     let mut rows = 0;
     for moving in [false, true] {
-        let limits = if moving { TRANSLATING } else { TILTED };
         let mut sys = scene(moving);
         for step in 1..=if moving { 128 } else { 512 } {
             if moving {
@@ -184,16 +183,14 @@ fn tilted_bin_and_translating_bin_follow_the_compiled_system() {
                 }
             }
             for (j, (a, e)) in got.iter().zip(&values[3..]).enumerate() {
-                let kind = if j < 6 { j / 3 } else { 2 + (j - 6) % 9 / 3 };
                 let err = (a - e).abs();
-                let peak = &mut worst[usize::from(moving)][kind];
-                *peak = peak.max(err);
-                assert!(err < limits[kind], "{what} value {j}: {a} vs {e}");
+                worst = worst.max(err);
+                assert!(err < TOL, "{what} value {j}: {a} vs {e}");
             }
             rows += 1;
         }
     }
     assert_eq!(csv.next(), None);
     assert_eq!(rows, 143 + 128);
-    eprintln!("multicore bin: {rows} rows, largest errors {worst:?}");
+    eprintln!("multicore bin: {rows} rows, largest error {worst:e}");
 }
