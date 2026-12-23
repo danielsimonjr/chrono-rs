@@ -2330,6 +2330,36 @@ capsule caps and gives unit normals. A segment of zero length misses
 65536 shapes and bodies, 2^18 hull points, 2^17 contacts, 65536 rays and,
 in Wasm, 2^20 input values.
 
+### Multicore smooth contact forces
+
+`createMulticoreSmc(module, {bodies})` returns `forces(settings, states,
+contacts)` and `reset()`, the contact force kernel of
+`ChIterativeSolverMulticoreSMC` (`function_CalcContactForces`); natively
+`multicore_contact::smc::contact_forces` and the per-body totals of
+`ProcessContacts` in `body_forces`. Settings name the force model (`hooke`,
+`hertz`, `plainCoulomb`, `flores`), the adhesion model (`constant`, `dmt`,
+`perko`), the tangential displacement (`none`, `oneStep`, `multiStep`),
+whether coefficients come from material properties, the characteristic,
+slip, rolling and spinning thresholds and the step. A state is the mass
+(kg), position, rotation, velocity and local angular velocity of a body; a
+contact gives the bodies, shapes, composite friction, moduli (Pa),
+adhesion, restitution, user coefficients, both points, the unit normal, the
+signed depth and the effective radius in SI units. Each result is the force
+on body A in the absolute frame and both torques in body frames. The
+multistep model keeps 20 history slots per body between calls and counts
+contacts that find none, as Chrono does.
+
+The [C++ comparison](tests/multicore_smc.rs) calls the exported kernel 508
+times: every force model with each adhesion model, user and material
+coefficients and no or one-step displacement, four multistep histories over
+40 steps with Coulomb clipping of the stored displacement and a separation,
+and a body whose 20 slots overflow. 181 calls need rolling or spinning
+resistance. Native results match exactly and Wasm within a relative 1e-14.
+Analytic tests check the Hertz and Hooke closed forms, the Coulomb bound and
+the per-body sums. A request takes at most 16384 bodies and 65536 contacts;
+invalid input is rejected with the history unchanged. The full SMC time
+step and its stack remain.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

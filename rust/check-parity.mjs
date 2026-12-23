@@ -505,6 +505,7 @@ for (const path of [
     "src/chrono/collision/multicore/ChCollisionSystemMulticore.h",
     "src/chrono/collision/multicore/ChCollisionUtils.h",
     "src/chrono/collision/multicore/ChRayTest.h",
+    "src/chrono_multicore/solver/ChIterativeSolverMulticore.h",
     "src/chrono/collision/ChCollisionInfo.h",
     "src/chrono/collision/ChCollisionModel.h",
     "src/chrono/collision/ChCollisionPair.h",
