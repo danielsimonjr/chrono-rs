@@ -1251,7 +1251,7 @@ item or a test that never names the item.
 | [SCMGpuTypes.h](SCMGpuTypes.h.tsv) | 4 | 4 | 4 | 4 | 0 |
 | [SCMRaycastGpu.h](SCMRaycastGpu.h.tsv) | 6 | 6 | 6 | 6 | 0 |
 | [SCMRaycastGpuTypes.h](SCMRaycastGpuTypes.h.tsv) | 6 | 6 | 6 | 6 | 0 |
-| [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 38 | 43 | 40 | 1 |
+| [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 21 | 23 | 22 | 1 |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 2 | 2 | 2 | 1 |
 | [ChIdler.h](ChIdler.h.tsv) | 16 | 10 | 10 | 10 | 0 |
 | [ChSprocket.h](ChSprocket.h.tsv) | 32 | 11 | 11 | 11 | 6 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27703 | 10596 | 12346 | 11849 | 2378 |
+| **All reviewed declarations** | 27703 | 10579 | 12326 | 11831 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

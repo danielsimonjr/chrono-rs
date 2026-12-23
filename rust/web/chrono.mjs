@@ -1322,6 +1322,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check(Number.isInteger(i) && i >= 0 && i < counts.bodies);
         return i;
     };
+    // SCMTerrain friction functor (ChTerrain::RegisterFrictionFunctor), evaluated in JavaScript.
+    let scmFriction = null;
+    const scmText = n => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
     function readBounds(size) {
         check(size === 6);
         const data = geometryResult(wasm, size);
@@ -3224,10 +3227,126 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { level, plasticSinkage, yieldPressure, shearDisplacement, pressure, shear,
                 elasticSinkage, plasticFlow, body: body < 0 ? null : body };
         },
+        // rayCasts is GetNumRayCasts; deformedNodes is GetNumDeformedNodes (nodes ever recorded).
         scmStats() {
-            check(typeof wasm.scm_stats === "function" && wasm.scm_stats() === 3);
-            const [hits, patches, active] = geometryResult(wasm, 3);
-            return { hits, patches, active };
+            check(typeof wasm.scm_stats === "function" && wasm.scm_stats() === 5);
+            const [hits, patches, active, rayCasts, deformedNodes] = geometryResult(wasm, 5);
+            return { hits, patches, active, rayCasts, deformedNodes };
+        },
+        // SCMTerrain::RemoveActiveDomain: removes every domain of the body, returns their number.
+        scmRemoveActiveDomain(body) {
+            check(Number.isInteger(body) && body >= 0);
+            return wasm.scm_remove_active_domains(body);
+        },
+        // Bytes of Wasm memory, for the limit tests of the SCM lists and meshes.
+        scmMemoryBytes() { return wasm.memory.buffer.byteLength; },
+        // The active domains (GetNumActiveDomains is the length), as { body, center, dimensions }.
+        scmActiveDomains() {
+            const n = wasm.scm_active_domains();
+            const d = geometryResult(wasm, n);
+            const domains = [];
+            for (let i = 0; i < n; i += 7)
+                domains.push({ body: d[i], center: Array.from(d.slice(i + 1, i + 4)), dimensions: Array.from(d.slice(i + 4, i + 7)) });
+            return domains;
+        },
+        // SCMTerrain::SetTestHeight: ray origin height above the surface, in metres.
+        scmSetTestHeight(offset) {
+            check(Number.isFinite(offset) && wasm.scm_set_test_height(offset));
+        },
+        // SCMTerrain::SetBoundary in the terrain frame; only X and Y limit the rays.
+        scmSetBoundary(min, max) {
+            check(wasm.scm_set_boundary(...vector(min), ...vector(max)));
+        },
+        // Loads are computed and reported by scmLoad but not applied to the bodies.
+        scmSetCosimulationMode(on) {
+            check(typeof on === "boolean" && wasm.scm_set_cosimulation(on));
+        },
+        scmSettings() {
+            check(wasm.scm_settings?.() === 9);
+            const d = Array.from(geometryResult(wasm, 9));
+            return { testHeight: d[0], cosimulation: d[1] === 1,
+                boundary: d[2] === 1 ? { min: d.slice(3, 6), max: d.slice(6, 9) } : null };
+        },
+        // SCMTerrain::GetModifiedNodes: lattice indices x, y (node at x δ, y δ) and level, in grid order.
+        scmModifiedNodes(all = false) {
+            check(typeof all === "boolean");
+            const n = wasm.scm_modified_nodes(all);
+            const d = geometryResult(wasm, n);
+            const nodes = [];
+            for (let i = 0; i < n; i += 3) nodes.push({ x: d[i], y: d[i + 1], level: d[i + 2] });
+            return nodes;
+        },
+        // SCMTerrain::SetModifiedNodes: resets each node's history; the whole list is rejected on any bad entry.
+        scmSetModifiedNodes(nodes) {
+            check(Array.isArray(nodes) && nodes.length <= 2 ** 18);
+            const values = nodes.flatMap(n => {
+                check(Number.isInteger(n?.x) && Number.isInteger(n?.y) && Number.isFinite(n?.level));
+                return [n.x, n.y, n.level];
+            });
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.scm_set_modified_nodes(nodes.length));
+        },
+        // The visualization_mesh argument of the SCMTerrain constructor.
+        scmEnableVisualizationMesh(on) {
+            check(typeof on === "boolean" && wasm.scm_enable_visualization(on));
+        },
+        // SetPlotType (plot 0-13, min, max), SetColormap (index of ChColormap::Type), SetColor, SetTexture,
+        // SetMeshWireframe. Omitted fields keep their values; vertices keep their colours.
+        scmSetVisualSettings(settings) {
+            const s = { ...this.scmVisualSettings(), ...settings };
+            check(Number.isInteger(s.plot) && Number.isInteger(s.colormap) && s.color?.length === 3
+                && typeof s.wireframe === "boolean");
+            const texture = s.texture ?? null;
+            check(texture === null || (typeof texture.file === "string" && texture.file.length > 0));
+            if (texture !== null) writeText(wasm, texture.file);
+            writeVectors(wasm, wasm.mesh_values, [s.plot, s.min, s.max, s.colormap, ...s.color, s.wireframe ? 1 : 0,
+                texture === null ? 0 : 1, texture?.scaleX ?? 1, texture?.scaleY ?? 1]);
+            check(wasm.scm_set_visual());
+        },
+        scmVisualSettings() {
+            check(wasm.scm_visual?.() === 12);
+            const d = Array.from(geometryResult(wasm, 12));
+            const file = d[8] === 1 ? scmText(d[11]) : null;
+            return { plot: d[0], min: d[1], max: d[2], colormap: d[3], color: d.slice(4, 7), wireframe: d[7] === 1,
+                texture: d[8] === 1 ? { file, scaleX: d[9], scaleY: d[10] } : null };
+        },
+        // SCMTerrain::GetMesh in the world frame: per-vertex position, normal, RGB and UV in grid
+        // order, and two triangles per cell.
+        scmVisualizationMesh() {
+            const n = wasm.scm_visual_mesh();
+            check(n > 0);
+            const d = geometryResult(wasm, n);
+            const { columns, rows } = this.scmGrid();
+            const vertices = [], normals = [], colors = [], uv = [], faces = [];
+            for (let i = 0; i < n; i += 11) {
+                vertices.push(Array.from(d.slice(i, i + 3)));
+                normals.push(Array.from(d.slice(i + 3, i + 6)));
+                colors.push(Array.from(d.slice(i + 6, i + 9)));
+                uv.push(Array.from(d.slice(i + 9, i + 11)));
+            }
+            for (let r = 0; r + 1 < rows; r++) {
+                for (let c = 0; c + 1 < columns; c++) {
+                    const v = r * columns + c;
+                    faces.push([v, v + 1, v + columns + 1], [v, v + columns + 1, v + columns]);
+                }
+            }
+            return { vertices, normals, colors, uv, faces };
+        },
+        // SCMTerrain::WriteMesh as Wavefront OBJ text (at most 65,536 vertices and triangles: 182 x 182 nodes).
+        scmWriteMesh() {
+            const n = wasm.scm_write_mesh();
+            check(n > 0);
+            return scmText(n);
+        },
+        // Location-dependent friction for scmCoefficientFriction; SCM soil forces never use it.
+        scmRegisterFrictionFunctor(functor) {
+            check(functor === null || typeof functor === "function");
+            scmFriction = functor;
+        },
+        // SCMTerrain::GetCoefficientFriction: the functor's value, else 0.8 (single precision).
+        scmCoefficientFriction(location) {
+            const p = Array.from(vector(location));
+            return Math.fround(scmFriction ? scmFriction(p) : 0.8);
         },
         // Mesh-local triangle against a box or local-Z cylinder. Half sizes
         // describe the core before either margin is applied.

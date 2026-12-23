@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
+// The ray-cast and recorded-node counters are checked by terrain_scm.mjs.
+const contactCounts = ({ hits, patches, active }) => ({ hits, patches, active });
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -54,7 +56,7 @@ for (const elevation of [
 // sinkage onto the original normal and applies force at the old surface.
 const dt = 0.01;
 world.step(dt);
-assert.deepEqual(world.scmStats(), { hits: 1, patches: 1, active: 1 });
+assert.deepEqual(contactCounts(world.scmStats()), { hits: 1, patches: 1, active: 1 });
 const cell = world.scmNode(1, 1);
 assert.equal(cell.body, plate);
 near(cell.level, 11 / 16);

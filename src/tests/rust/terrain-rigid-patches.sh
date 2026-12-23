@@ -10,8 +10,8 @@
 # 2 shape: scene, patch, shape, shape position xyz, box lengths xyz (zeros
 #   for a mesh shape).
 # 3 query: scene, k, location xyz, FindPoint hit, GetProperties height,
-#   point xyz, normal xyz, friction; columns 16-21 hold GetHeight,
-#   GetPoint xyz-free height... see Query below.
+#   point xyz, normal xyz, friction (the FindPoint flag, then GetProperties;
+#   the generator checks that the single getters agree with it).
 # 4 mesh: scene, vertex count, face count, m_radius; 5 vertex: scene, k, xyz;
 #   6 face: scene, k, three vertex indices.
 # 7 export: scene, kind (0 Wavefront, 1 POV-Ray flat, 2 POV-Ray smoothed),
