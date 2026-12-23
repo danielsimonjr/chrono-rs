@@ -83,7 +83,7 @@ impl Defocus {
             let coefficient = 1. / ((std::f64::consts::TAU as f32).sqrt() * sigma);
             let weight = |k: usize| {
                 let k = k as f32;
-                coefficient * (-(k * k) / (2. * sigma * sigma)).exp()
+                coefficient * once(f64::exp, -(k * k) / (2. * sigma * sigma))
             };
             let half = (size / 2).min(limit);
             let (x, y) = (i % width, i / width);
@@ -130,11 +130,19 @@ pub fn vignette(
     for (i, pixel) in rgbd.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = ((i % width) as f32 - (w - 1.) / 2.) / w * sensor_width;
         let y = ((i / width) as f32 - (h - 1.) / 2.) / w * sensor_width;
-        let cosine = ((x * x + y * y).sqrt() / focal_length).atan().cos();
+        let angle = once(f64::atan, (x * x + y * y).sqrt() / focal_length);
+        let cosine = once(f64::cos, angle);
         let factor = f64::from(1. - gain) + f64::from(gain) * f64::from(cosine).powf(4.);
         scale(pixel, [factor as f32; 3]);
     }
     Some(())
+}
+
+/// A single-precision function as its f64 form rounded once. The last place of
+/// `atanf`, `cosf`, `expf` and `log2f` depends on the math library and its
+/// version, and the fourth power of a small cosine makes that place visible.
+fn once(function: fn(f64) -> f64, x: f32) -> f32 {
+    function(f64::from(x)) as f32
 }
 
 fn scale(pixel: &mut [f32; 4], factors: [f32; 3]) {
@@ -254,8 +262,13 @@ impl Response {
             for (c, value) in pixel[..3].iter_mut().enumerate() {
                 let (gain, bias) = (self.gains[c], self.biases[c]);
                 *value = match self.curve {
-                    Curve::Gamma(gamma) => gain * (self.iso * *value).log2().powf(gamma) + bias,
-                    Curve::Sigmoid => 1. / (1. + (-(gain * self.iso * *value + bias)).exp()),
+                    Curve::Gamma(gamma) => {
+                        let level = f64::from(once(f64::log2, self.iso * *value));
+                        gain * level.powf(f64::from(gamma)) as f32 + bias
+                    }
+                    Curve::Sigmoid => {
+                        1. / (1. + once(f64::exp, -(gain * self.iso * *value + bias)))
+                    }
                     Curve::Linear => gain * self.iso * *value + bias,
                 };
             }
