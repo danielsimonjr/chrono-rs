@@ -557,7 +557,7 @@ item or a test that never names the item.
 | [SphLinearSolver.h](SphLinearSolver.h.tsv) | 11 | 1 | 8 | 1 | 0 |
 | [SphLinearSolverBiCGStab.h](SphLinearSolverBiCGStab.h.tsv) | 3 | 0 | 3 | 0 | 0 |
 | [SphLinearSolverGMRES.h](SphLinearSolverGMRES.h.tsv) | 3 | 0 | 3 | 0 | 0 |
-| [SphBceManager.cu](SphBceManager.cu.tsv) | 15 | 10 | 10 | 10 | 0 |
+| [SphBceManager.cu](SphBceManager.cu.tsv) | 15 | 0 | 0 | 0 | 0 |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 1 | 1 | 1 | 0 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 17 | 1 | 1 | 1 | 0 |
 | [SphForceISPH.cu](SphForceISPH.cu.tsv) | 16 | 9 | 9 | 9 | 0 |
@@ -1445,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27812 | 10583 | 12405 | 11845 | 2396 |
+| **All reviewed declarations** | 27812 | 10573 | 12395 | 11835 | 2396 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

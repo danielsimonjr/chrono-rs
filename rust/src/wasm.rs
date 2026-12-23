@@ -368,6 +368,7 @@ mod sph_boundary;
 mod sph_cfd;
 mod sph_crm;
 mod sph_dynamics;
+mod sph_fea;
 mod sph_gpu;
 mod sph_problem;
 mod sph_run;
