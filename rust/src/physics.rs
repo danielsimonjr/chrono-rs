@@ -171,6 +171,10 @@ pub struct Body {
     pub family: u8,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
     pub mask: u16,
+    /// ChBody::EnableCollision: a disabled body keeps its shape and its filter, but it has no contacts and no ray
+    /// hits. A new body is enabled, unlike a new ChBody, and collides as soon as it has a shape.
+    /// [System::set_collision_enabled] also keeps the order of calls between two steps.
+    pub collide: bool,
     /// The ChObj identity: identifier, name and tag.
     info: object::ObjectInfo,
     accumulators: Vec<BodyAccumulator>,
@@ -217,6 +221,7 @@ impl Body {
             smc_material,
             family,
             mask,
+            collide,
             info,
             accumulators,
             force,
@@ -257,6 +262,7 @@ impl Body {
             smc_material: *smc_material,
             family: *family,
             mask: *mask,
+            collide: *collide,
             info: info.snapshot(),
             accumulators: accumulators.clone(),
             force: *force,
@@ -435,6 +441,7 @@ impl Body {
             smc_material: SmcMaterial::default(),
             family: 0,
             mask: u16::MAX,
+            collide: true,
             info: object::ObjectInfo::new(),
             accumulators: Vec::new(),
             force: Vec3::ZERO,
@@ -518,6 +525,15 @@ impl Body {
 
     pub(crate) fn frame(&self) -> Frame {
         Frame::new(self.position, self.orientation)
+    }
+
+    /// The partner families that collision detection admits: [Self::mask], or none while [Self::collide] is off.
+    pub(crate) fn partners(&self) -> u16 {
+        if self.collide {
+            self.mask
+        } else {
+            0
+        }
     }
 
     pub fn mass(&self) -> f64 {
@@ -1802,12 +1818,39 @@ impl System {
     /// for repeated values. Returns false without modifying the body for an
     /// invalid ID, family above 15 or more than 65,536 pending rebindings.
     pub fn set_collision_filter(&mut self, id: usize, family: u8, mask: u16) -> bool {
-        let Some(body) = self.bodies.get_mut(id) else {
+        let Some(body) = self.bodies.get(id) else {
             return false;
         };
-        if family >= 16 {
+        let partners = if body.collide { mask } else { 0 };
+        if family >= 16 || !self.rebind(id, family, partners) {
             return false;
         }
+        let body = &mut self.bodies[id];
+        body.family = family;
+        body.mask = mask;
+        true
+    }
+
+    /// ChBody::EnableCollision. Disabling removes the body from collision detection and keeps its shape and filter;
+    /// enabling adds it behind the other bodies, as ChCollisionSystemBullet::Add does. An unchanged state does
+    /// nothing. Returns false without a change for an invalid ID or more than 65,536 pending rebindings.
+    pub fn set_collision_enabled(&mut self, id: usize, enabled: bool) -> bool {
+        let Some(body) = self.bodies.get(id) else {
+            return false;
+        };
+        if body.collide == enabled {
+            return true;
+        }
+        let (family, partners) = (body.family, if enabled { body.mask } else { 0 });
+        if !self.rebind(id, family, partners) {
+            return false;
+        }
+        self.bodies[id].collide = enabled;
+        true
+    }
+
+    // Queue one filter for the bound proxies of a body in both trees, or change neither.
+    fn rebind(&mut self, id: usize, family: u8, partners: u16) -> bool {
         let mut trees = [self.sweep.mesh_tree.as_mut(), self.proximity.tree.as_mut()];
         // Reserve both edits before changing either history.
         for tree in trees
@@ -1826,10 +1869,8 @@ impl System {
             .flatten()
             .filter(|tree| tree.leaf_index(id).is_some())
         {
-            tree.filter_edits.push((id, family, mask));
+            tree.filter_edits.push((id, family, partners));
         }
-        body.family = family;
-        body.mask = mask;
         true
     }
 

@@ -788,6 +788,10 @@ console.log(world.surfaceSettings(block), world.contacts());
 
 Rust callers can set `Body::material`, `family` and `mask` directly. Use `physics::Material::default()` to inherit all coefficients. `System::contacts()` returns a borrowed slice of `physics::Hit` records on success.
 
+### Collision switch of a body
+
+`System::set_collision_enabled` (`setCollisionEnabled`) is ChBody::EnableCollision. A disabled body keeps its shape, family and mask, but it has no contacts, no ray hits, no proximities and no load from SCM terrain; `model_bounds` returns None for it. Enabling it again puts it behind the other bodies in the order of the contacts, as ChCollisionSystemBullet::Add does. A new `Body` is enabled and collides as soon as it has a shape, while a new ChBody starts disabled: `Body::collide = false` gives that state. A checkpoint stores the switch. The [reference](tests/core-collision-switch.csv) disables and enables the floor, the sphere and the box of a stack under NSC and SMC contacts. The largest difference is 1.4e-13 until a contact distance rounds to the neighbouring single-precision value; after that it is 3.2e-8, and 6.6e-7 for one step when the box of the last scene lands again.
+
 ### Contact material records and pair composites
 
 `physics::contact_material` holds the single-precision records of ChContactMaterialNSC, ChContactMaterialSMC and ChContactMaterialData, and the pair composites ChContactMaterialCompositeNSC and ChContactMaterialCompositeSMC. The defaults are those of the C++ constructors: friction 0.6, restitution 0.4, and for SMC a Young's modulus of 2e5 Pa, a Poisson ratio of 0.3, kn = kt = 2e5, gn = 40 and gt = 20.

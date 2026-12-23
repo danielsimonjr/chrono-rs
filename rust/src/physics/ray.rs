@@ -60,7 +60,7 @@ impl System {
             if body.family >= 16 {
                 return Err(Error::InvalidBody);
             }
-            if body.mask & filter.group == 0 || filter.mask & (1 << body.family) == 0 {
+            if body.partners() & filter.group == 0 || filter.mask & (1 << body.family) == 0 {
                 continue;
             }
             // The models of a ChSystemSMC have no envelope.

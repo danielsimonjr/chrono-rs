@@ -3085,6 +3085,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);
             check(wasm.collision_filter(id(body), family, mask));
         },
+        // ChBody::EnableCollision: a disabled body keeps its shape and filter but has no contacts and no ray hits.
+        // A new body is enabled. Enabling puts the body behind the others in the order of the contacts.
+        setCollisionEnabled(body, enabled) {
+            check(typeof enabled === "boolean" && wasm.set_collision_enabled?.(id(body), enabled));
+        },
+        collisionEnabled(body) {
+            const state = wasm.collision_enabled?.(id(body));
+            check(state === 0 || state === 1);
+            return state === 1;
+        },
         surfaceSettings(body) {
             const [family, mask, ...values] = geometryResult(wasm, wasm.surface_settings(id(body)));
             const material = {};
