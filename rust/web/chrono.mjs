@@ -11035,19 +11035,50 @@ export async function createRigidTerrain(source, options = {}) {
         check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite));
         return [...vector(position), ...rotation];
     };
+    const index = i => { check(i >= 0); return i; };
+    const patchIndex = i => { check(Number.isInteger(i) && i >= 0 && i <= 0xffffffff); return i; };
+    const text = (size) => {
+        check(size > 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    };
+    // ChTerrain functors registered in JavaScript; they replace the patch values as in RigidTerrain.
+    const functors = {};
+    const registerFunctor = (kind, fn) => { check(typeof fn === "function"); functors[kind] = fn; };
+    let initialized = false, useFriction = false;
+    const findPoint = location => {
+        const [hit, h, px, py, pz, nx, ny, nz, mu] =
+            geometryResult(wasm, wasm.rigid_terrain_query(...vector(location)));
+        return { hit: hit === 1, height: h, point: [px, py, pz], normal: [nx, ny, nz], friction: mu };
+    };
+    const apply = (location, q) => {
+        if (functors.height) q.height = functors.height(location);
+        if (functors.point) q.point = functors.point(location);
+        if (functors.normal) q.normal = functors.normal(location);
+        if (functors.friction) q.friction = Math.fround(functors.friction(location));
+        return q;
+    };
     return {
         // Box patch: the pose is the centre of its top face.
         addBox(pose, length, width, friction = Math.fround(0.8)) {
             check(wasm.rigid_terrain_box(...poseArguments(pose), length, width, friction));
         },
-        // Wavefront text in patch coordinates, read in single precision as Chrono does.
-        addMesh(obj, pose, { sweep = 0, friction = Math.fround(0.8) } = {}) {
-            writeText(wasm, obj);
-            check(wasm.rigid_terrain_mesh(...poseArguments(pose), sweep, friction));
+        // AddPatch(material, position, length, width, thickness, tiled, max_tile_size): `tile`
+        // is the maximum tile size of a tiled patch. Returns the patch index.
+        addBoxPatch(pose, length, width, { thickness = 1, tile = 0, friction = Math.fround(0.8) } = {}) {
+            check(Number.isFinite(tile) && tile >= 0);
+            return index(wasm.rigid_terrain_box_patch(...poseArguments(pose), length, width, thickness, tile, friction));
+        },
+        // Wavefront text in patch coordinates, read in single precision as Chrono does. `name`
+        // is the mesh name of the exports. Returns the patch index.
+        addMesh(obj, pose, { sweep = 0, friction = Math.fround(0.8), name = "" } = {}) {
+            check(typeof name === "string" && !name.includes("\0") && typeof obj === "string");
+            writeText(wasm, name + "\0" + obj);
+            return index(wasm.rigid_terrain_mesh_named(...poseArguments(pose), sweep, friction));
         },
         // Gray levels in reading order: a Uint16Array (STB 16-bit levels) or a
-        // Uint8Array, whose levels g read as 257 g. Black maps to hMin.
-        addHeightMap(levels, columns, pose, { length, width, hMin, hMax, sweep = 0, friction = Math.fround(0.8) }) {
+        // Uint8Array, whose levels g read as 257 g. Black maps to hMin. Returns the patch index.
+        addHeightMap(levels, columns, pose, { length, width, hMin, hMax, sweep = 0, friction = Math.fround(0.8),
+            connected = true, name } = {}) {
             check(levels instanceof Uint16Array || levels instanceof Uint8Array);
             const wide = levels instanceof Uint16Array ? levels : Uint16Array.from(levels, g => 257 * g);
             const bytes = new Uint8Array(wide.length * 2);
@@ -11057,6 +11088,26 @@ export async function createRigidTerrain(source, options = {}) {
             writeBytes(wasm, bytes);
             check(wasm.rigid_terrain_height_map(...poseArguments(pose), columns, length, width, hMin, hMax, sweep,
                 friction));
+            const i = this.patchCount - 1;
+            if (!connected) check(wasm.rigid_terrain_set_connected(i, false));
+            if (name !== undefined) this.setMeshName(i, name);
+            return i;
+        },
+        // The point-cloud patch: [x, y, height] points in the patch frame, refined by
+        // longest-edge bisection and smoothed. `compiledQuirks` keeps the C++ face skip
+        // test and winged-edge map. Returns the patch index.
+        addPointCloud(points, pose, { length, width, unrefinedResolution, heightmapResolution, maxRefinements = 5,
+            refineAngleLimit = 30, smoothingFactor = 0.25, maxEdgeLength = 1, sweep = 0.001, compiledQuirks = false,
+            friction = Math.fround(0.8) } = {}) {
+            check(Array.isArray(points) && points.length > 0 && points.length <= 1 << 19);
+            const flat = new Float64Array(points.length * 3);
+            points.forEach((p, i) => flat.set(vector(p), 3 * i));
+            check([unrefinedResolution, heightmapResolution, maxRefinements].every(Number.isInteger) &&
+                unrefinedResolution >= 0 && heightmapResolution >= 0);
+            writeBytes(wasm, new Uint8Array(flat.buffer));
+            return index(wasm.rigid_terrain_point_cloud(...poseArguments(pose), length, width, unrefinedResolution,
+                heightmapResolution, maxRefinements, refineAngleLimit, smoothingFactor, maxEdgeLength, sweep,
+                !!compiledQuirks, friction));
         },
         // Replace all patches with a RigidTerrain JSON description. `meshes`
         // maps each "Mesh Filename" to its Wavefront text; height-map files
@@ -11068,11 +11119,91 @@ export async function createRigidTerrain(source, options = {}) {
             writeText(wasm, [json, ...files.flat()].join("\0"));
             check(wasm.rigid_terrain_json());
         },
-        // FindPoint and GetProperties below `location`, a world point.
+        get patchCount() {
+            const n = wasm.rigid_terrain_patch(0);
+            return n > 0 ? geometryResult(wasm, n)[0] : 0;
+        },
+        // GetPatch(i): PatchType (null for the planes, grids and obstacles of the port), the
+        // ground body name, friction, visual material, radius and ground body index.
+        patch(i) {
+            const r = geometryResult(wasm, wasm.rigid_terrain_patch(patchIndex(i)));
+            const types = ["BOX", "MESH", "HEIGHT_MAP"];
+            return { type: types[r[1]] ?? null, name: `patch_${r[2]}`, friction: r[3], visualize: r[4] === 1,
+                color: [r[5], r[6], r[7]], texture: r[8] === 1 ? { scale: [r[9], r[10]] } : null, radius: r[11],
+                thickness: r[12], connected: r[13] === 1, groundBody: r[14] < 0 ? null : r[14], tiles: r[15] };
+        },
+        // The collision boxes of a box patch in the patch frame.
+        tiles(i) {
+            const r = geometryResult(wasm, wasm.rigid_terrain_tiles(patchIndex(i)));
+            return Array.from({ length: r.length / 6 },
+                (_, k) => ({ center: [...r.subarray(6 * k, 6 * k + 3)], size: [...r.subarray(6 * k + 3, 6 * k + 6)] }));
+        },
+        setColor(i, [r, g, b]) { check(wasm.rigid_terrain_set_color(patchIndex(i), r, g, b)); },
+        setTexture(i, filename, scaleX = 1, scaleY = 1) {
+            check(typeof filename === "string" && filename.length > 0 && filename.length <= 4096);
+            writeText(wasm, filename);
+            check(wasm.rigid_terrain_set_texture(patchIndex(i), scaleX, scaleY));
+        },
+        setVisualization(i, on) { check(wasm.rigid_terrain_set_visualization(patchIndex(i), !!on)); },
+        setMeshName(i, name) {
+            check(typeof name === "string" && name.length > 0 && name.length <= 4096);
+            writeText(wasm, name);
+            check(wasm.rigid_terrain_set_mesh_name(patchIndex(i)));
+        },
+        setConnectedMesh(i, on) { check(wasm.rigid_terrain_set_connected(patchIndex(i), !!on)); },
+        // RemovePatch: a bound ground body stays in the world without collisions.
+        removePatch(i) { check(wasm.rigid_terrain_remove(patchIndex(i))); },
+        setCollisionFamily(family) { check(Number.isInteger(family) && wasm.rigid_terrain_collision_family(family)); },
+        useLocationDependentFriction(on) { useFriction = !!on; check(wasm.rigid_terrain_use_friction(useFriction)); },
+        // Initialize: ground bodies of all patches in this module's world. False without patches.
+        initialize() {
+            const r = wasm.rigid_terrain_initialize();
+            check(r >= 0);
+            if (r === 1 && !initialized) {
+                initialized = true;
+                if (!functors.friction) useFriction = false;
+            }
+            return r === 1;
+        },
+        // BindPatch: false before Initialize.
+        bindPatch(i) { return !!wasm.rigid_terrain_bind(patchIndex(i)); },
+        // Position, rotation, fixed flag, collision family and mask of a ground body.
+        groundBody(id) {
+            const r = geometryResult(wasm, wasm.rigid_terrain_body(patchIndex(id)));
+            return { position: [r[0], r[1], r[2]], rotation: [r[3], r[4], r[5], r[6]], fixed: r[7] === 1,
+                family: r[8], mask: r[9] };
+        },
+        registerHeightFunctor(fn) { registerFunctor("height", fn); },
+        registerPointFunctor(fn) { registerFunctor("point", fn); },
+        registerNormalFunctor(fn) { registerFunctor("normal", fn); },
+        registerFrictionFunctor(fn) { registerFunctor("friction", fn); },
+        // FindPoint and GetProperties below `location`, a world point; registered functors
+        // replace the patch values.
         query(location) {
-            const [hit, height, px, py, pz, nx, ny, nz, friction] =
-                geometryResult(wasm, wasm.rigid_terrain_query(...vector(location)));
-            return { hit: hit === 1, height, point: [px, py, pz], normal: [nx, ny, nz], friction };
+            return apply(location, findPoint(location));
+        },
+        height(location) { return functors.height ? functors.height(location) : findPoint(location).height; },
+        point(location) { return functors.point ? functors.point(location) : findPoint(location).point; },
+        normal(location) { return functors.normal ? functors.normal(location) : findPoint(location).normal; },
+        coefficientFriction(location) {
+            return functors.friction ? Math.fround(functors.friction(location)) : findPoint(location).friction;
+        },
+        // Friction of a terrain contact with location-dependent friction: the functor at
+        // the contact point and the other surface's friction combined by the smaller value.
+        contactFriction(location, other) {
+            if (!(initialized && useFriction && functors.friction)) return null;
+            return Math.min(Math.fround(functors.friction(location)), Math.fround(other));
+        },
+        // ExportMeshWavefront / ExportMeshPovray: { name: text } per mesh and height-map patch.
+        exportMeshWavefront() { return this._export(0); },
+        exportMeshPovray(smoothed = false) { return this._export(smoothed ? 2 : 1); },
+        // Bytes of Wasm memory, for the limit tests.
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+        _export(kind) {
+            const parts = text(wasm.rigid_terrain_export(kind)).split("\0");
+            const files = {};
+            for (let k = 0; k + 1 < parts.length; k += 2) files[parts[k]] = parts[k + 1];
+            return files;
         },
     };
 }

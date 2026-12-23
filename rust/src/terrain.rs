@@ -9,11 +9,18 @@ mod checkpoint;
 pub mod crm;
 mod disc;
 mod obstacle;
+mod patches;
+mod point_cloud;
 mod random_surface;
 mod rigid;
 pub use disc::{DiscContact, DiscError, DiscMethod};
 use obstacle::Obstacle;
 pub use obstacle::ObstacleDimensions;
+pub use patches::{
+    FrictionFunctor, HeightFunctor, NormalFunctor, PatchType, PointFunctor, RigidPatch, Tile,
+    DEFAULT_COLLISION_FAMILY,
+};
+pub use point_cloud::{PointCloudOptions, MAX_POINTS as POINT_CLOUD_MAX_POINTS};
 pub use random_surface::{
     RandomSurface, RandomSurfaceMesh, RandomSurfacePreset, MAX_LENGTH as RANDOM_SURFACE_MAX_LENGTH,
 };
@@ -118,12 +125,16 @@ impl Surface {
     }
 }
 
-/// A set of rigid patches with an infinite horizontal fallback on misses.
+/// A set of rigid patches with an infinite horizontal fallback on misses:
+/// `RigidTerrain` and `FlatTerrain`.
 #[derive(Clone, Debug)]
 pub struct Terrain {
     height: f64,
     friction: f64,
-    patches: Vec<(Surface, f64)>,
+    patches: Vec<RigidPatch>,
+    /// The registered `ChTerrain` functors and the RigidTerrain settings
+    /// that a checkpoint does not keep.
+    setup: patches::Setup,
 }
 
 impl Default for Terrain {
@@ -132,6 +143,7 @@ impl Default for Terrain {
             height: 0.0,
             friction: 0.8,
             patches: Vec::new(),
+            setup: patches::Setup::default(),
         }
     }
 }
@@ -156,7 +168,7 @@ impl Terrain {
         let used: usize = self
             .patches
             .iter()
-            .map(|(p, _)| match p {
+            .map(|p| match &p.surface {
                 Surface::Mesh(m) => m.faces(),
                 _ => 0,
             })
@@ -166,10 +178,10 @@ impl Terrain {
 
     /// Set the elevation and friction returned outside all patches.
     pub fn flat(height: f64, friction: f64) -> Option<Self> {
-        (height.is_finite() && valid_friction(friction)).then_some(Self {
+        (height.is_finite() && valid_friction(friction)).then(|| Self {
             height,
             friction,
-            patches: Vec::new(),
+            ..Self::default()
         })
     }
 
@@ -188,13 +200,14 @@ impl Terrain {
         if normal.z <= 0.0 {
             return None;
         }
-        self.patches
-            .push((Surface::Plane { point, normal }, friction));
+        self.push(Surface::Plane { point, normal }, friction, None);
         Some(())
     }
 
     /// Top face of a box. The frame origin is the face center. Its local X
     /// and Y axes span the full length and width, and local Z points upward.
+    /// `RigidTerrain::AddPatch` with the default thickness of 1 m and one
+    /// collision box; [Terrain::add_box_patch] takes them all.
     pub fn add_patch(
         &mut self,
         frame: Frame,
@@ -202,28 +215,52 @@ impl Terrain {
         width: f64,
         friction: f64,
     ) -> Option<()> {
+        self.add_box_patch(frame, length, width, 1.0, None, friction)
+            .map(|_| ())
+    }
+
+    /// `RigidTerrain::AddPatch(material, position, length, width, thickness,
+    /// tiled, max_tile_size)`: a [PatchType::Box] patch whose collision box
+    /// is `thickness` m deep below the top face. `tile` is the maximum tile
+    /// size of a tiled patch (`tiled = true`), `None` for one box. Returns
+    /// the patch index.
+    pub fn add_box_patch(
+        &mut self,
+        frame: Frame,
+        length: f64,
+        width: f64,
+        thickness: f64,
+        tile: Option<f64>,
+        friction: f64,
+    ) -> Option<usize> {
         if !frame.position.is_finite()
             || !frame.rotation.is_finite()
             || frame.rotation.norm() < f64::MIN_POSITIVE
             || !valid_size(length * 0.5, width * 0.5)
             || !valid_friction(friction)
+            || !(thickness.is_finite() && thickness > 0.0)
             || !self.has_room(0)
         {
             return None;
         }
+        let tiles = match tile {
+            Some(size) => Some(patches::tile_counts(length, width, size)?),
+            None => None,
+        };
         let frame = Frame::new(frame.position, frame.rotation);
         if frame.rotation.rotate(Vec3::Z).z <= f64::EPSILON {
             return None;
         }
-        self.patches.push((
-            Surface::Rectangle {
-                frame,
-                half_length: length * 0.5,
-                half_width: width * 0.5,
-            },
-            friction,
-        ));
-        Some(())
+        let surface = Surface::Rectangle {
+            frame,
+            half_length: length * 0.5,
+            half_width: width * 0.5,
+        };
+        let id = self.push(surface, friction, Some(PatchType::Box));
+        let patch = &mut self.patches[id];
+        patch.thickness = thickness;
+        patch.tiles = tiles;
+        Some(id)
     }
 
     /// Axis-aligned grid of vertex elevations relative to center.z. This is
@@ -253,16 +290,14 @@ impl Terrain {
         {
             return None;
         }
-        self.patches.push((
-            Surface::Grid(Heightfield {
-                center,
-                length,
-                width,
-                cols,
-                heights: Arc::new(heights),
-            }),
-            friction,
-        ));
+        let grid = Heightfield {
+            center,
+            length,
+            width,
+            cols,
+            heights: Arc::new(heights),
+        };
+        self.push(Surface::Grid(grid), friction, None);
         Some(())
     }
 
@@ -291,8 +326,9 @@ impl Terrain {
 
     fn locate(&self, x: f64, y: f64, z: Option<f64>) -> Option<Option<Sample>> {
         let mut best: Option<Sample> = None;
-        for (patch, friction) in &self.patches {
-            if let Some((p, n)) = patch.sample(x, y, z) {
+        for patch in &self.patches {
+            let friction = &patch.friction;
+            if let Some((p, n)) = patch.surface.sample(x, y, z) {
                 if !p.is_finite() || !n.is_finite() {
                     return None;
                 }
