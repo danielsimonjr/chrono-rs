@@ -315,7 +315,8 @@ fn plastic_shear_cycle_follows_the_closed_form() {
     // unloading is elastic and reverse loading yields at −τy. Each strain
     // commits its trial, as the end of a step does.
     let (young, poisson, yield_strain) = (2e7, 0.3, 5e-3);
-    let p = VonMisesPlastic::new(Elastic::new(young, poisson, 100.).unwrap(), yield_strain).unwrap();
+    let p =
+        VonMisesPlastic::new(Elastic::new(young, poisson, 100.).unwrap(), yield_strain).unwrap();
     let mu = young / (2. * (1. + poisson));
     let tau_y = 2. * mu * yield_strain / 3f64.sqrt();
     let gamma_y = tau_y / mu;
@@ -339,7 +340,10 @@ fn plastic_shear_cycle_follows_the_closed_form() {
             assert!(s[k].abs() < 1e-9 * tau_y, "{g}: {s:?}");
         }
         assert!((trial[3] - gp).abs() < 1e-12, "{g}: {trial:?} {gp}");
-        assert!(trial.iter().enumerate().all(|(k, v)| k == 3 || v.abs() < 1e-15));
+        assert!(trial
+            .iter()
+            .enumerate()
+            .all(|(k, v)| k == 3 || v.abs() < 1e-15));
         committed = trial;
     }
     assert!(plastic_steps > 60, "{plastic_steps}");
