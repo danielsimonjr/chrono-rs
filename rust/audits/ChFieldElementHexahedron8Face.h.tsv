@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
-class ChApi ChFieldHexahedron8Face	36	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
-ChFieldHexahedron8Face(std::shared_ptr<ChFieldElementHexahedron8> element, char id)	46	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
-~ChFieldHexahedron8Face()	48	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
-GetNumNodes()	54	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
-GetNode(unsigned int i)	56	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
+class ChApi ChFieldHexahedron8Face	36	rust/src/field/heat.rs hexa_face_load	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Face functions take the hexahedron nodes and a face id; the face is not an object.
+ChFieldHexahedron8Face(std::shared_ptr<ChFieldElementHexahedron8> element, char id)	46	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — The face id selects the node mapping.
+~ChFieldHexahedron8Face()	48	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — No object to destroy.
+GetNumNodes()	54	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Four nodes.
+GetNode(unsigned int i)	56	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Node indices of all six faces against the compiled GetNode.
 GetSpatialDimensions()	62	missing: always three	missing	missing: constant
-ComputeN(const ChVector3d eta, ChRowVectorDynamic<>& N)	64	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
+ComputeN(const ChVector3d eta, ChRowVectorDynamic<>& N)	64	rust/src/field/heat.rs hexa_face_shape	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — At (0.3, −0.2) on all faces.
 ComputedNde(const ChVector3d eta, ChMatrixDynamic<>& dNde)	77	missing: throws in the class	missing	missing: not implemented upstream
-ComputeJ(const ChVector3d eta, ChMatrix33d& J)	78	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
+ComputeJ(const ChVector3d eta, ChMatrix33d& J)	78	rust/src/field/heat.rs hexa_face_jacobian	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — |∂X/∂a × ∂X/∂b| at (0.3, −0.2) on all faces.
 ComputeJinv(const ChVector3d eta, ChMatrix33d& Jinv)	103	missing: throws in the class	missing	missing: not implemented upstream
 GetNumQuadraturePointsForOrder(const int order)	104	missing: throws in the class	missing	missing: not implemented upstream
 GetMaterialPointWeight(const int order, const int i, double& weight, ChVector3d& coords)	105	missing: throws in the class	missing	missing: not implemented upstream
 IsTriangleIntegrationCompatible()	108	missing: always false	missing	missing: constant
-ComputeNormal(const double U, const double V)	110	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
-GetFaceNodeMapping(int faceId)	130	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
-ConvertFaceToVolumeCoords(int faceId, const ChVector3d& eta_face)	149	missing: Hexahedron8 faces are not ported	missing	missing: no port; rust/src/hexa/face.rs ports ChHexahedronFace, whose face numbering differs
+ComputeNormal(const double U, const double V)	110	rust/src/field/heat.rs hexa_face_normal	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Outward normals at (0.3, −0.2) on all faces.
+GetFaceNodeMapping(int faceId)	130	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — HEX_FACE_NODES.
+ConvertFaceToVolumeCoords(int faceId, const ChVector3d& eta_face)	149	rust/src/field/heat.rs hexa_face_shape	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Private hexa_face_coords.

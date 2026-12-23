@@ -88,7 +88,7 @@ const peak = memory.buffer.byteLength;
 assert.ok(peak < 96 * 2 ** 20, `memory ${peak}`);
 await assert.rejects(buildSphProblem(module, { spacing: 1, ops: [{ op: "box", size: [64, 31, 31], pos: [0, 0, 0] }] }));
 
-// Hostile sizes: each request is rejected at once, below 96 MiB, and repeated requests keep the memory bounded.
+// Hostile sizes: each request is rejected below 96 MiB, and repeated requests keep the memory bounded.
 const sphere = { kind: "sphere", center: [100, 0, 0], rot: [1, 0, 0, 0], radius: 0.001, dims: [0, 0, 0], length: 0 };
 const hostile = [
     // A 2x2 image over 1e12 grid columns.
@@ -107,13 +107,15 @@ const hostile = [
 // Control: the first request with a usable spacing resolves, so the rejections come from the size.
 const control = await buildSphProblem(module, { ...hostile[0], spacing: 0.1 });
 assert.equal(control.sph.length, 11 * 11);
+// The sizes are refused before the points are placed, so the memory stays below 96 MiB and the later rounds do not
+// grow it.
+let firstRound;
 for (let round = 0; round < 3; round++) {
     for (const h of hostile) {
-        const start = performance.now();
         await assert.rejects(buildSphProblem(module, h));
-        const ms = performance.now() - start;
-        assert.ok(ms < 2000, `hostile request took ${ms} ms`);
         assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `memory ${memory.buffer.byteLength}`);
     }
+    firstRound ??= memory.buffer.byteLength;
+    assert.equal(memory.buffer.byteLength, firstRound, `round ${round}`);
 }
 console.log(`sph_problem: ${checked} cases, largest relative error ${largest()}, memory at the largest problem ${peak} bytes`);

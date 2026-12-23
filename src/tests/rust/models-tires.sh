@@ -26,7 +26,8 @@
 #    Zero means that the description reproduces the class exactly.
 # Variants count the classes from 0 in the order of main: the handling tires,
 # then the rigid tires, each in alphabetical order of the folder, then the
-# handling and rigid tires of the Duro, Kraz, MTV and Unimog U401 models. On the left
+# handling and rigid tires of the Duro, Kraz, MTV and Unimog U401 models, and
+# then a block of the MAN, mrole and UAZBUS tires in the same order. On the left
 # side, except right.csv. Only mount.csv has rows of the rigid tires.
 # FEDA_Pac02Tire is left out. With the 40 psi TIR file of the class default
 # (0 Pa) and with the 60 psi file that FEDA sets, the combined slip of
@@ -114,6 +115,14 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/unimog/U401_RigidTire.h"
 #include "chrono_models/vehicle/unimog/U401_TMeasyTire.h"
 #include "chrono_models/vehicle/unimog/U401_TMsimpleTire.h"
+#include "chrono_models/vehicle/man/tire/MAN_RigidTire.h"
+#include "chrono_models/vehicle/man/tire/MAN_TMeasyTire.h"
+#include "chrono_models/vehicle/man/tire/MAN_TMsimpleTire.h"
+#include "chrono_models/vehicle/mrole/mrole_RigidTire.h"
+#include "chrono_models/vehicle/mrole/mrole_TMeasyTire.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_Pac02Tire.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_RigidTire.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_TMeasyTire.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -491,6 +500,18 @@ int main(int, char** argv) {
     stiff("duro", "Duro_RigidTire", Tag<duro::Duro_RigidTire>{});
     stiff("mtv", "FMTV_RigidTire", Tag<fmtv::FMTV_RigidTire>{});
     stiff("unimog", "U401_RigidTire", Tag<unimog::U401_RigidTire>{});
+    // Block of the MAN, mrole and UAZBUS tires: handling tires, then rigid tires.
+    tme("man", "MAN_TMeasyTire", Tag<man::MAN_TMeasyTire>{});
+    tms("man", "MAN_TMsimpleTire", Tag<man::MAN_TMsimpleTire>{});
+    tme("mrole", "mrole_TMeasyTire", Tag<mrole::mrole_TMeasyTire>{});
+    tme("mrole", "mrole_TMeasyTireSoil", Tag<mrole::mrole_TMeasyTireSoil>{});
+    tme("mrole", "mrole_TMeasyTireSand", Tag<mrole::mrole_TMeasyTireSand>{});
+    tme("uaz", "UAZBUS_TMeasyTireFront", Tag<uaz::UAZBUS_TMeasyTireFront>{});
+    tme("uaz", "UAZBUS_TMeasyTireRear", Tag<uaz::UAZBUS_TMeasyTireRear>{});
+    p02("uaz", "UAZBUS_Pac02Tire", Tag<uaz::UAZBUS_Pac02Tire>{}, "uaz/tire/UAZBUS_Pac02Tire.tir");
+    stiff("man", "MAN_RigidTire", Tag<man::MAN_RigidTire>{});
+    stiff("mrole", "mrole_RigidTire", Tag<mrole::mrole_RigidTire>{});
+    stiff("uaz", "UAZBUS_RigidTire", Tag<uaz::UAZBUS_RigidTire>{});
     std::remove((dir + "/doc.json").c_str());
     if (!table || !csv || !trip || !deep || !right || !mounts)
         throw std::runtime_error("failed to write the outputs");
@@ -504,7 +525,9 @@ for class in artcar/ARTcar_{TMeasy,Rigid}Tire bmw/BMW_E90_{TMeasyTireFront,TMeas
     gclass/G500_{TMeasy,Rigid}Tire generic/tire/Generic_{Fiala,TMeasy,TMsimple,Pac89,Pac02,Rigid,RigidMesh}Tire \
     hmmwv/tire/HMMWV_{Fiala,TMeasy,TMsimple,Pac89,Pac02,Rigid}Tire jeep/Cherokee_{TMeasy,Rigid}Tire \
     sedan/Sedan_{TMeasy,TMsimple,Pac02,Rigid}Tire duro/Duro_{TMeasy,TMsimple,Rigid}Tire kraz/Kraz_{tractor,trailer}_Tire \
-    mtv/FMTV_{TMeasy,Rigid}Tire unimog/U401_{Fiala,TMeasy,TMsimple,Rigid}Tire; do
+    mtv/FMTV_{TMeasy,Rigid}Tire unimog/U401_{Fiala,TMeasy,TMsimple,Rigid}Tire \
+    man/tire/MAN_{TMeasy,TMsimple,Rigid}Tire \
+    mrole/mrole_{TMeasy,Rigid}Tire uaz/UAZBUS_{TMeasy,Pac02,Rigid}Tire; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

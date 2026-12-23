@@ -18,6 +18,10 @@ pub struct Segment {
     /// Declared mass. A zero mass identifies the fixed base.
     pub mass: f64,
     pub inertia: Vec3,
+    /// `inertia_xy`, `inertia_xz` and `inertia_yz`: the signed off-diagonal
+    /// entries of the inertia tensor about the mass center (kg m²), as
+    /// ChBody::SetInertiaXY takes them.
+    pub products: Vec3,
     pub mass_center: Vec3,
     /// Initial world pose of the body reference frame.
     pub reference: Frame,
@@ -35,6 +39,11 @@ pub enum Kind {
 #[derive(Clone, Debug)]
 pub struct Attachment {
     pub name: String,
+    /// The joint element of the file, as `JointInfo::type`.
+    pub type_name: String,
+    /// `JointInfo::standin`: a joint type other than PinJoint, WeldJoint,
+    /// UniversalJoint and BallJoint, replaced with a spherical joint.
+    pub standin: bool,
     pub kind: Kind,
     pub parent: usize,
     pub child: usize,
@@ -66,6 +75,21 @@ pub enum ActuatorLoad {
     },
 }
 
+/// A controller of the ControllerSet. ChParserOpenSim reads none of them
+/// (the reader is commented out in ChParserOpenSim.cpp:145): the record is
+/// kept, and the excitations come from [Model::apply_actuators] as in C++.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Controller {
+    /// The controller element, such as `PrescribedController`.
+    pub type_name: String,
+    pub name: String,
+    /// `actuator_list`: actuator names, or `ALL`.
+    pub actuators: Vec<String>,
+    /// The value of each `Constant` of the `FunctionSet` of a
+    /// PrescribedController, in order; `None` for another function.
+    pub constants: Vec<Option<f64>>,
+}
+
 /// A named actuator of the ForceSet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Actuator {
@@ -79,11 +103,21 @@ pub struct Model {
     pub gravity: Vec3,
     pub bodies: Vec<Segment>,
     pub joints: Vec<Attachment>,
-    /// ChParserOpenSim does not install CoordinateActuator loads.
+    /// ChParserOpenSim does not install CoordinateActuator loads: the ones
+    /// whose coordinate names a single coordinate of the model.
     pub ignored_coordinate_actuators: Vec<String>,
     /// Point and torque actuators in document order.
     pub actuators: Vec<Actuator>,
-    /// Set to true for the compiled C++ result. ChLoadBodyForce places a
+    /// The records that ChParserOpenSim does not read, as (type, name) in
+    /// document order: the objects of ConstraintSet and ContactGeometrySet
+    /// and the forces other than PointActuator, TorqueActuator and a
+    /// well-formed CoordinateActuator ("Unknown actuator type",
+    /// ChParserOpenSim.cpp:300).
+    pub skipped: Vec<(String, String)>,
+    /// The ControllerSet records in document order; they drive nothing.
+    pub controllers: Vec<Controller>,
+    /// Set to true for the compiled C++ result ([Model::parse_with] also
+    /// keeps the CustomJoint quaternions of non-unit axes). ChLoadBodyForce places a
     /// local `PointActuator` point in the frame of the center of mass
     /// (ChParserOpenSim.cpp:270), not in the body reference frame that
     /// OpenSim documents; the two differ by the `mass_center` offset.
@@ -174,6 +208,10 @@ fn xyz(v: Vec3) -> Quat {
 }
 
 fn coordinate(c: &Node) -> Option<f64> {
+    coordinate_of(c, &["rotational"])
+}
+
+fn coordinate_of(c: &Node, motions: &[&str]) -> Option<f64> {
     fields(
         c,
         &[
@@ -190,39 +228,179 @@ fn coordinate(c: &Node) -> Option<f64> {
     if c.name != "Coordinate" || name(c).is_none() {
         return None;
     }
-    for (key, expected) in [
-        ("motion_type", "rotational"),
-        ("clamped", "false"),
-        ("locked", "false"),
-        ("prescribed", "false"),
-        ("prescribed_function", ""),
-    ] {
-        if let Some(n) = find(c, key) {
-            if text(n)? != expected {
-                return None;
-            }
-        }
-    }
-    if let Some(speed) = find(c, "default_speed_value") {
-        if scalar(text(speed)?)? != 0. {
+    if let Some(n) = find(c, "motion_type") {
+        if !motions.contains(&text(n)?) {
             return None;
         }
     }
-    if let Some(range) = find(c, "range") {
-        let mut values = text(range)?.split_whitespace();
-        let min = scalar(values.next()?)?;
-        let max = scalar(values.next()?)?;
-        if min > max || values.next().is_some() {
-            return None;
-        }
-    }
+    // ChParserOpenSim reads the default value only: the clamp, lock,
+    // prescription, range and default speed of a coordinate are skipped (the
+    // model starts at rest).
     number(c, "default_value")
 }
 
+/// ChQuaternion::Rotate and the rotation matrix of a ChFrame
+/// (ChMatrix33::SetFromQuaternion), which agree with [Quat::rotate] for a
+/// unit quaternion only. Used under compiled_quirks, where a non-unit
+/// CustomJoint quaternion reaches the body frames.
+fn chrono_rotate(q: Quat, a: Vec3) -> Vec3 {
+    let (e0, e1, e2, e3) = (q.w, q.x, q.y, q.z);
+    let (e0e0, e1e1, e2e2, e3e3) = (e0 * e0, e1 * e1, e2 * e2, e3 * e3);
+    let (e0e1, e0e2, e0e3) = (e0 * e1, e0 * e2, e0 * e3);
+    let (e1e2, e1e3, e2e3) = (e1 * e2, e1 * e3, e2 * e3);
+    Vec3::new(
+        ((e0e0 + e1e1) * 2. - 1.) * a.x + ((e1e2 - e0e3) * 2.) * a.y + ((e1e3 + e0e2) * 2.) * a.z,
+        ((e1e2 + e0e3) * 2.) * a.x + ((e0e0 + e2e2) * 2. - 1.) * a.y + ((e2e3 - e0e1) * 2.) * a.z,
+        ((e1e3 - e0e2) * 2.) * a.x + ((e2e3 + e0e1) * 2.) * a.y + ((e0e0 + e3e3) * 2. - 1.) * a.z,
+    )
+}
+
+/// `a * b` of ChFrame (TransformLocalToParent), or of [Frame] by default.
+fn compose(a: Frame, b: Frame, compiled_quirks: bool) -> Frame {
+    if compiled_quirks {
+        Frame {
+            position: a.position + chrono_rotate(a.rotation, b.position),
+            rotation: a.rotation * b.rotation,
+        }
+    } else {
+        a * b
+    }
+}
+
+/// ChFrame::GetInverse (the conjugate and the transposed matrix), or
+/// [Frame::inverse] by default.
+fn invert(f: Frame, compiled_quirks: bool) -> Frame {
+    if compiled_quirks {
+        let rotation = f.rotation.conjugate();
+        Frame {
+            position: -chrono_rotate(rotation, f.position),
+            rotation,
+        }
+    } else {
+        f.inverse()
+    }
+}
+
+/// `Quat` of `QuatFromAngleAxis`, which does not normalize the axis.
+fn angle_axis(angle: f64, axis: Vec3) -> Quat {
+    let (sin, cos) = (angle / 2.).sin_cos();
+    Quat {
+        w: cos,
+        x: axis.x * sin,
+        y: axis.y * sin,
+        z: axis.z * sin,
+    }
+}
+
+/// The initial offset `X_F_M` of a CustomJoint from its SpatialTransform:
+/// the first three TransformAxis rotate, the next ones translate, each applied
+/// on the left. An axis with no coordinates is skipped unless its function is a
+/// Constant; a LinearFunction, Constant, NaturalCubicSpline or SimmSpline
+/// (a natural cubic spline) of the first coordinate gives the value. An axis
+/// with another function is skipped, as ChParserOpenSim.cpp:548 documents (the
+/// compiled loop never advances there and does not return).
+fn custom_offset(j: &Node, values: &BTreeMap<&str, f64>, compiled_quirks: bool) -> Option<Frame> {
+    let transform = find(j, "SpatialTransform")?;
+    if !transform.attrs.is_empty()
+        || !transform.text.trim().is_empty()
+        || transform.children.len() > 6
+    {
+        return None;
+    }
+    let mut offset = Frame::IDENTITY;
+    for (index, axis_node) in transform.children.iter().enumerate() {
+        fields(axis_node, &["coordinates", "axis", "function"])?;
+        if axis_node.name != "TransformAxis" {
+            return None;
+        }
+        let coordinates: Vec<&str> = text(find(axis_node, "coordinates")?)?
+            .split_whitespace()
+            .collect();
+        let function = find(axis_node, "function")?;
+        let [f] = function.children.as_slice() else {
+            return None;
+        };
+        if coordinates.is_empty() && f.name != "Constant" {
+            continue;
+        }
+        let axis = vector(axis_node, "axis")?;
+        // OpenSim normalizes the axis of a TransformAxis. QuatFromAngleAxis
+        // (ChParserOpenSim.cpp:556) does not: a rotation about an axis that
+        // is not a unit vector gives a quaternion that is not a unit one
+        // (ScapulothorachicJoint_Shoulder.osim has such axes). The default
+        // normalizes the axis; compiled_quirks keeps the C++ quaternion.
+        let axis = if index < 3 && !compiled_quirks {
+            let norm = axis.norm();
+            if norm <= 0. || !norm.is_finite() {
+                return None;
+            }
+            axis / norm
+        } else {
+            axis
+        };
+        // A coordinate that the joint does not list has the value 0, as the
+        // C++ map lookup gives.
+        let q = coordinates
+            .first()
+            .map_or(0., |c| values.get(c).copied().unwrap_or(0.));
+        let numbers = |key: &str| -> Option<Vec<f64>> {
+            text(find(f, key)?)?
+                .split_whitespace()
+                .map(scalar)
+                .collect()
+        };
+        let value = match f.name.as_str() {
+            "LinearFunction" => {
+                fields(f, &["coefficients"])?;
+                let [a, b] = numbers("coefficients")?[..] else {
+                    return None;
+                };
+                a * q + b
+            }
+            "Constant" => {
+                fields(f, &["value"])?;
+                number(f, "value")?
+            }
+            "NaturalCubicSpline" | "SimmSpline" => {
+                fields(f, &["x", "y"])?;
+                let (x, y) = (numbers("x")?, numbers("y")?);
+                if x.len() != y.len() || x.len() > 4096 {
+                    return None;
+                }
+                let natural = crate::cubic_spline::Boundary::Second(0.);
+                crate::cubic_spline::CubicSpline::with_boundaries(&x, &y, natural, natural)?
+                    .evaluate(q)?[0]
+            }
+            _ => continue,
+        };
+        offset = if index < 3 {
+            let r = angle_axis(value, axis);
+            Frame {
+                position: if compiled_quirks {
+                    chrono_rotate(r, offset.position)
+                } else {
+                    r.rotate(offset.position)
+                },
+                rotation: r * offset.rotation,
+            }
+        } else {
+            Frame {
+                position: offset.position + axis * value,
+                rotation: offset.rotation,
+            }
+        };
+    }
+    offset.position.is_finite().then_some(offset)
+}
+
+/// Kind, initial offset `X_F_M` and stand-in flag of a joint. A joint type
+/// other than the four known ones becomes a spherical stand-in: a CustomJoint
+/// with the offset of its SpatialTransform, any other type with none.
 fn joint_offset<'a>(
     j: &'a Node,
     coordinate_counts: &mut BTreeMap<&'a str, usize>,
-) -> Option<(Kind, Quat)> {
+    compiled_quirks: bool,
+) -> Option<(Kind, Frame, bool)> {
     let coordinates = match find(j, "CoordinateSet") {
         None => &[][..],
         Some(set) => objects(set)?,
@@ -237,56 +415,135 @@ fn joint_offset<'a>(
         }
         *coordinate_counts.entry(key).or_default() += 1;
     }
+    let rotation = |q: Quat| Frame {
+        position: Vec3::ZERO,
+        rotation: q,
+    };
     Some(match (j.name.as_str(), coordinates) {
-        ("PinJoint", [z]) => (Kind::Pin, Quat::from_axis_angle(Vec3::Z, coordinate(z)?)),
+        ("PinJoint", [z]) => (
+            Kind::Pin,
+            rotation(Quat::from_axis_angle(Vec3::Z, coordinate(z)?)),
+            false,
+        ),
         ("BallJoint", [x, y, z]) => (
             Kind::Ball,
-            xyz(Vec3::new(coordinate(x)?, coordinate(y)?, coordinate(z)?)),
+            rotation(xyz(Vec3::new(
+                coordinate(x)?,
+                coordinate(y)?,
+                coordinate(z)?,
+            ))),
+            false,
         ),
         ("UniversalJoint", [x, y]) => (
             Kind::Universal,
-            xyz(Vec3::new(coordinate(x)?, coordinate(y)?, 0.)),
+            rotation(xyz(Vec3::new(coordinate(x)?, coordinate(y)?, 0.))),
+            false,
         ),
-        ("WeldJoint", []) => (Kind::Weld, Quat::IDENTITY),
+        ("WeldJoint", []) => (Kind::Weld, Frame::IDENTITY, false),
+        ("PinJoint" | "BallJoint" | "UniversalJoint" | "WeldJoint", _) => return None,
+        ("CustomJoint", _) => {
+            let mut values = BTreeMap::new();
+            for c in coordinates {
+                values.insert(
+                    name(c)?,
+                    coordinate_of(c, &["rotational", "translational", "coupled"])?,
+                );
+            }
+            (
+                Kind::Ball,
+                custom_offset(j, &values, compiled_quirks)?,
+                true,
+            )
+        }
+        (other, _) if !other.is_empty() && other.ends_with("Joint") => {
+            (Kind::Ball, Frame::IDENTITY, true)
+        }
         _ => return None,
     })
+}
+
+fn controller(c: &Node) -> Option<Controller> {
+    let mut record = Controller {
+        type_name: c.name.clone(),
+        name: name(c)?.into(),
+        actuators: vec![],
+        constants: vec![],
+    };
+    if c.name == "PrescribedController" {
+        fields(c, &["actuator_list", "FunctionSet", "isDisabled"])?;
+        record.actuators = text(find(c, "actuator_list")?)?
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        if let Some(set) = find(c, "FunctionSet") {
+            let functions = objects(set)?;
+            if functions.len() > 4096 {
+                return None;
+            }
+            for f in functions {
+                record.constants.push(match f.name.as_str() {
+                    "Constant" => {
+                        fields(f, &["value"])?;
+                        Some(number(f, "value")?)
+                    }
+                    _ => None,
+                });
+            }
+        }
+    }
+    Some(record)
 }
 
 impl Model {
     /// Parse an OpenSimDocument version 30000 in meters and newtons.
     /// The fixed base comes first. Each child must follow its parent.
     pub fn parse(xml: &str) -> Option<Self> {
+        Self::parse_with(xml, false)
+    }
+
+    /// [Model::parse] with [Model::compiled_quirks] set from the start: a
+    /// CustomJoint rotation about an axis that is not a unit vector then
+    /// keeps the quaternion of the C++, which is not a unit one.
+    pub fn parse_with(xml: &str, compiled_quirks: bool) -> Option<Self> {
         let doc = parse_data(xml).ok()?;
         fields(&doc, &["Model"])?;
         if doc.name != "OpenSimDocument" || doc.attr("Version")? != "30000" {
             return None;
         }
         let model = find(&doc, "Model")?;
-        fields(
-            model,
-            &[
-                "credits",
-                "publications",
-                "length_units",
-                "force_units",
-                "gravity",
-                "BodySet",
-                "ConstraintSet",
-                "ControllerSet",
-                "ForceSet",
-                "MarkerSet",
-                "ContactGeometrySet",
-            ],
-        )?;
+        // The parser reads the units, the gravity, the BodySet and the
+        // ForceSet; each must be unique. It ignores every other field of the
+        // model (defaults, MarkerSet, ComponentSet, ProbeSet, ...), which may
+        // repeat (the actuator demo decks repeat the ControllerSet).
+        let read = [
+            "length_units",
+            "force_units",
+            "gravity",
+            "BodySet",
+            "ConstraintSet",
+            "ForceSet",
+            "ContactGeometrySet",
+        ];
+        if model.attrs.keys().any(|key| key != "name") || !model.text.trim().is_empty() {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        for n in &model.children {
+            if read.contains(&n.name.as_str()) && !seen.insert(&n.name) {
+                return None;
+            }
+        }
         if text(find(model, "length_units")?)? != "meters"
             || text(find(model, "force_units")?)? != "N"
         {
             return None;
         }
-        for key in ["ConstraintSet", "ControllerSet", "ContactGeometrySet"] {
+        let mut skipped = Vec::new();
+        for key in ["ConstraintSet", "ContactGeometrySet"] {
             if let Some(set) = find(model, key) {
-                if !objects(set)?.is_empty() {
-                    return None;
+                // The C++ never reads these records: a nameless one is skipped too.
+                for c in objects(set)? {
+                    skipped.push((c.name.clone(), name(c).unwrap_or_default().to_owned()));
                 }
             }
         }
@@ -297,14 +554,23 @@ impl Model {
             joints: vec![],
             ignored_coordinate_actuators: vec![],
             actuators: vec![],
-            compiled_quirks: false,
+            skipped,
+            controllers: vec![],
+            compiled_quirks,
         };
+        for set in model.children.iter().filter(|n| n.name == "ControllerSet") {
+            for c in objects(set)? {
+                if result.controllers.len() >= 4096 {
+                    return None;
+                }
+                result.controllers.push(controller(c)?);
+            }
+        }
         let bodies = objects(find(model, "BodySet")?)?;
         if !(1..=4096).contains(&bodies.len()) {
             return None;
         }
         let mut indices = BTreeMap::new();
-        let mut joint_names = BTreeSet::new();
         let mut coordinate_counts = BTreeMap::new();
         for (i, b) in bodies.iter().enumerate() {
             if b.name != "Body" {
@@ -333,10 +599,13 @@ impl Model {
                 number(b, "inertia_yy")?,
                 number(b, "inertia_zz")?,
             );
-            for k in ["inertia_xy", "inertia_xz", "inertia_yz"] {
-                if number(b, k)? != 0. {
-                    return None;
-                }
+            let products = Vec3::new(
+                number(b, "inertia_xy")?,
+                number(b, "inertia_xz")?,
+                number(b, "inertia_yz")?,
+            );
+            if !products.is_finite() || (i == 0 && products != Vec3::ZERO) {
+                return None;
             }
             let joint = find(b, "Joint")?;
             if !joint.attrs.is_empty() || !joint.text.trim().is_empty() {
@@ -358,39 +627,80 @@ impl Model {
                 let [j] = joint.children.as_slice() else {
                     return None;
                 };
-                fields(
-                    j,
-                    &[
-                        "parent_body",
-                        "location_in_parent",
-                        "orientation_in_parent",
-                        "location",
-                        "orientation",
-                        "CoordinateSet",
-                        "reverse",
-                    ],
-                )?;
-                if !joint_names.insert(name(j)?)
-                    || find(j, "reverse").is_some_and(|r| text(r) != Some("false"))
-                {
+                let known = [
+                    "parent_body",
+                    "location_in_parent",
+                    "orientation_in_parent",
+                    "location",
+                    "orientation",
+                    "CoordinateSet",
+                    "reverse",
+                    "SpatialTransform",
+                ];
+                match j.name.as_str() {
+                    // A SpatialTransform of a known type is ignored, as in C++.
+                    "CustomJoint" | "PinJoint" | "BallJoint" | "UniversalJoint" | "WeldJoint" => {
+                        fields(j, &known)?
+                    }
+                    // A stand-in ignores the fields of its own type; the
+                    // fields that it reads must still be unique.
+                    _ => {
+                        for key in &known[..7] {
+                            if j.children.iter().filter(|n| n.name == *key).count() > 1 {
+                                return None;
+                            }
+                        }
+                    }
+                }
+                // A repeated joint name keeps both joints, as the links of the
+                // C++ system (its report keeps the first, ChParserOpenSim.cpp:648).
+                name(j)?;
+                if find(j, "reverse").is_some_and(|r| text(r) != Some("false")) {
                     return None;
                 }
                 let parent: usize = *indices.get(text(find(j, "parent_body")?)?)?;
-                let frame = result.bodies[parent].reference
-                    * Frame::new(
+                let frame = compose(
+                    result.bodies[parent].reference,
+                    Frame::new(
                         vector(j, "location_in_parent")?,
                         xyz(vector(j, "orientation_in_parent")?),
-                    );
-                let (kind, offset) = joint_offset(j, &mut coordinate_counts)?;
+                    ),
+                    compiled_quirks,
+                );
+                let (kind, offset, standin) =
+                    joint_offset(j, &mut coordinate_counts, compiled_quirks)?;
                 let child = Frame::new(vector(j, "location")?, xyz(vector(j, "orientation")?));
+                let reference = compose(
+                    compose(frame, offset, compiled_quirks),
+                    invert(child, compiled_quirks),
+                    compiled_quirks,
+                );
+                // The marker of the link on the child body (GetFrame2Abs):
+                // ChMarker::ImposeAbsoluteTransform takes the joint frame into
+                // the frame of the mass center and back. With a unit
+                // quaternion that returns the joint frame; under
+                // compiled_quirks a non-unit quaternion scales it.
+                let frame = if compiled_quirks {
+                    let center = compose(reference, Frame::new(mass_center, Quat::IDENTITY), true);
+                    let q = center.rotation;
+                    let local = Frame {
+                        position: chrono_rotate(q.conjugate(), frame.position - center.position),
+                        rotation: q.conjugate() * frame.rotation,
+                    };
+                    compose(center, local, true)
+                } else {
+                    frame
+                };
                 result.joints.push(Attachment {
                     name: name(j)?.into(),
+                    type_name: j.name.clone(),
+                    standin,
                     kind,
                     parent,
                     child: i,
                     frame,
                 });
-                frame * Frame::new(Vec3::ZERO, offset) * child.inverse()
+                reference
             };
             if !reference.transform_point(mass_center).is_finite()
                 || indices.insert(name(b)?, i).is_some()
@@ -402,6 +712,7 @@ impl Model {
                 mass,
                 mass_center,
                 inertia,
+                products,
                 reference,
             });
         }
@@ -457,24 +768,31 @@ impl Model {
                             global: flag(f, "torque_is_global")?,
                         }
                     }
+                    // A CoordinateActuator of one known coordinate is listed
+                    // apart; any other one is skipped like the unknown forces.
                     "CoordinateActuator" => {
-                        fields(
-                            f,
-                            &[
-                                "isDisabled",
-                                "min_control",
-                                "max_control",
-                                "coordinate",
-                                "optimal_force",
-                            ],
-                        )?;
-                        if coordinate_counts.get(text(find(f, "coordinate")?)?) != Some(&1) {
-                            return None;
+                        let keys = [
+                            "isDisabled",
+                            "min_control",
+                            "max_control",
+                            "coordinate",
+                            "optimal_force",
+                        ];
+                        let unique = fields(f, &keys).is_some()
+                            && find(f, "coordinate")
+                                .and_then(text)
+                                .is_some_and(|c| coordinate_counts.get(c) == Some(&1));
+                        if unique {
+                            result.ignored_coordinate_actuators.push(name(f)?.into());
+                        } else {
+                            result.skipped.push((f.name.clone(), name(f)?.to_owned()));
                         }
-                        result.ignored_coordinate_actuators.push(name(f)?.into());
                         continue;
                     }
-                    _ => return None,
+                    _ => {
+                        result.skipped.push((f.name.clone(), name(f)?.to_owned()));
+                        continue;
+                    }
                 };
                 let finite = match load {
                     ActuatorLoad::Point { point, force, .. } => {
@@ -578,19 +896,28 @@ impl Model {
 
     /// Build a new collision-free, gravity-loaded world. The fixed base
     /// keeps the solver's unit placeholder for mass and principal moments.
+    /// A body with products of inertia gets its principal axes.
     pub fn system(&self) -> Option<System> {
         let mut world = System::new(self.gravity);
         world.joint_solver = Solver::ChronoPsor;
         for b in &self.bodies {
             let fixed = b.mass == 0.;
-            let mut body = Body::new(if fixed { 1. } else { b.mass }, Vec3::ZERO).ok()?;
-            body.fixed = fixed;
-            if !fixed {
-                body.inertia = b.inertia;
-            }
-            body.set_com_to_reference(Frame::new(b.mass_center, Quat::IDENTITY))
-                .ok()?;
-            body.set_reference_to_world(b.reference).ok()?;
+            let body = if !fixed && b.products != Vec3::ZERO {
+                // A full inertia tensor: the body frame is the frame of the
+                // principal axes at the mass center.
+                let center = b.reference * Frame::new(b.mass_center, Quat::IDENTITY);
+                Body::from_local_inertia(b.mass, center, b.inertia, b.products).ok()?
+            } else {
+                let mut body = Body::new(if fixed { 1. } else { b.mass }, Vec3::ZERO).ok()?;
+                body.fixed = fixed;
+                if !fixed {
+                    body.inertia = b.inertia;
+                }
+                body.set_com_to_reference(Frame::new(b.mass_center, Quat::IDENTITY))
+                    .ok()?;
+                body.set_reference_to_world(b.reference).ok()?;
+                body
+            };
             world.add_body(body);
         }
         for link in &self.joints {

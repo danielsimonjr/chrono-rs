@@ -119,10 +119,6 @@ fn reject_unsupported_physics_and_inconsistent_trees() {
         ("<inertia_xy>0", "<inertia_xy>1e-500"),
         ("<gravity>", r#"<gravity units="cm/s2">"#),
         (r#"name="pin1""#, r#"name="pin1" reverse="true""#),
-        ("<locked>", r#"<locked value="true">"#),
-        ("<range>-1.57079633 1.57079633", "<range>2 1"),
-        ("<coordinate>q2", "<coordinate>missing"),
-        (r#"name="q2""#, r#"name="q1""#),
         (r#"name="Torq2""#, r#"name="Torq1""#),
         ("<mass>1</mass>", "<mass>1</mass><mass>2</mass>"),
         ("<inertia_xz>0", "<inertia_xz>.125"),
@@ -130,13 +126,8 @@ fn reject_unsupported_physics_and_inconsistent_trees() {
         ("<location>0 0.5 0", "<location>0 0.5"),
         ("<parent_body>ground", "<parent_body>rod2"),
         ("name=\"rod2\"", "name=\"rod1\""),
-        ("name=\"pin2\"", "name=\"pin1\""),
         ("PinJoint", "CustomJoint"),
-        ("<clamped>false", "<clamped>true"),
-        ("<locked>false", "<locked>true"),
-        ("<prescribed>false", "<prescribed>true"),
         ("<reverse>false", "<reverse>true"),
-        ("<default_speed_value>0", "<default_speed_value>1"),
         ("<default_value>-0.78539816", "<default_value>Inf"),
         ("CoordinateActuator", "PointActuator"),
         (
@@ -146,6 +137,23 @@ fn reject_unsupported_physics_and_inconsistent_trees() {
     ] {
         assert!(DOUBLE.contains(a));
         assert!(Model::parse(&DOUBLE.replace(a, b)).is_none(), "{a} -> {b}");
+    }
+    // ChParserOpenSim reads the default value of a coordinate only, keeps
+    // every joint of a repeated name and skips a CoordinateActuator: these
+    // records do not stop the model.
+    for (a, b) in [
+        ("<locked>", r#"<locked value="true">"#),
+        ("<range>-1.57079633 1.57079633", "<range>2 1"),
+        ("<coordinate>q2", "<coordinate>missing"),
+        (r#"name="q2""#, r#"name="q1""#),
+        ("name=\"pin2\"", "name=\"pin1\""),
+        ("<clamped>false", "<clamped>true"),
+        ("<locked>false", "<locked>true"),
+        ("<prescribed>false", "<prescribed>true"),
+        ("<default_speed_value>0", "<default_speed_value>1"),
+    ] {
+        assert!(DOUBLE.contains(a));
+        assert!(Model::parse(&DOUBLE.replace(a, b)).is_some(), "{a} -> {b}");
     }
     assert!(Model::parse(&OFFSET.replace("UniversalJoint", "PinJoint")).is_none());
     assert!(Model::parse(&SPHERICAL.replace("BallJoint", "UniversalJoint")).is_none());

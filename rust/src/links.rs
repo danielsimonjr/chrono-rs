@@ -36,6 +36,11 @@ fn orientation(body: &Body) -> Option<Quat> {
 }
 
 impl Link {
+    /// The bodies A and B of the torsion link (ChLink::GetBody1 and GetBody2), as given to the constructor.
+    pub fn bodies(&self) -> [usize; 2] {
+        [self.a, self.b]
+    }
+
     /// Set zero deflection at the supplied pose. The world axis follows body A
     /// thereafter. Stiffness is in N m/rad and damping is in N m s/rad.
     pub fn torsion(
@@ -127,7 +132,7 @@ impl Link {
         let (s, c) = (reference.dot(y), reference.dot(x));
         let angle = match self.convention {
             AngleConvention::Coaxial => {
-                if s.hypot(c) < 1e-12 {
+                if crate::math::hypot(s, c) < 1e-12 {
                     return None;
                 }
                 s.atan2(c)

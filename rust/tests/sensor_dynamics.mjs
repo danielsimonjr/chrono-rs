@@ -129,6 +129,19 @@ for (const rate of [Infinity, -10]) {
     for (let i = 0; i < 1024; i++) extra.addNoiseModel(null);
     assert.throws(() => extra.addNoiseModel(null), RangeError);
 }
+// One update takes at most 2^15 bodies of 19 numbers; one more is refused, and the memory stays below 96 MiB.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(module);
+    const update = n => {
+        const at = wasm.mesh_values(19 * n) >>> 0;
+        const values = new Float64Array(wasm.memory.buffer, at, 19 * n);
+        for (let i = 0; i < n; i++) values[19 * i + 3] = 1;
+        return wasm.dynamics_update(0.1, 0, 0, -9.81);
+    };
+    assert.equal(update(2 ** 15), 1);
+    assert.equal(update(2 ** 15 + 1), 0);
+    assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength} bytes`);
+}
 // The raw exports of the noise models with the largest 32-bit codes and indices.
 {
     const { exports: wasm } = await WebAssembly.instantiate(module);

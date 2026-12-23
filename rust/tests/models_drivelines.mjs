@@ -11,9 +11,10 @@
 // differential to the driveshaft. The simple driveline is evaluated by
 // simpleDriveline at equal and unequal wheel speeds against ChSimpleDriveline.
 // Tolerance, declared before the comparison: 1e-12 relative for the torque
-// split, which is closed form; 1e-8 relative for the speeds of the one-step
+// split, which is closed form; 5e-10 relative for the speeds of the one-step
 // solve, whose gear and differential constraints the shaft-coupled step
-// solves iteratively (it leaves up to 1.04e-10).
+// solves iteratively (it leaves up to 1.04e-10). A conical gear ratio changed
+// by 7e-8 relative moves the speeds by 8.5e-10, which 1e-8 did not catch.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs";
@@ -27,7 +28,10 @@ const classes = ["BMW_E90_Driveline", "CityBus_Driveline2WD", "Gator_Driveline2W
     "HMMWV_Driveline2WD", "Sedan_Driveline2WD", "ARTcar_Driveline4WD", "FEDA_Driveline4WD", "G500_Driveline4WD",
     "Generic_Driveline4WD", "HMMWV_Driveline4WD", "Cherokee_Driveline4WD", "Generic_SimpleDriveline",
     "HMMWV_SimpleDriveline", "U401_Driveline2WD", "Duro_Driveline4WD", "Kraz_tractor_Driveline", "FMTV_Driveline4WD",
-    "U401_Driveline4WD", "FMTV_SimpleDriveline"];
+    "U401_Driveline4WD", "FMTV_SimpleDriveline",
+    // Block of the MAN, mrole and UAZBUS drivelines.
+    "mrole_Driveline2WD", "UAZBUS_Driveline2WD", "MAN_5t_Driveline4WD", "mrole_Driveline4WD", "UAZBUS_Driveline4WD",
+    "MAN_5t_SimpleDriveline", "mrole_SimpleDriveline", "MAN_5t_SimpleDrivelineXWD", "mrole_SimpleDrivelineXWD"];
 const rows = (await readFile(new URL("models-drivelines.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);
@@ -44,6 +48,21 @@ for (const [n, row] of rows.entries()) {
     assert.equal(row.length, 18, `row ${n}`);
     const [variant, kind, ...v] = row;
     const json = models.json(classes[variant]);
+    if (kind === 3) {
+        // SimpleDrivelineXWD: equal torque per driven axle, split by the one maximum bias.
+        const [bias] = v;
+        assert.equal(JSON.parse(json)["Differential Max Bias"], bias);
+        const system = await createShaftCoupledSystem(module);
+        const run = speeds => system.simpleDriveline(
+            speeds.map(speed => system.train.addShaft({ speed })), torque, json);
+        const equal = run([4, 4, 4, 4]);
+        close(equal.speed, 4, "XWD speed");
+        equal.torques.forEach((t, i) => close(t, torque / 4, `XWD ${i}`));
+        const slip = run([8, 4, 4, 4]), share = bias / (1 + bias);
+        close(slip.torques[0], (1 - share) * torque / 2, "XWD slipping wheel");
+        close(slip.torques[1], share * torque / 2, "XWD gripping wheel");
+        continue;
+    }
     if (kind === 2) {
         const [fraction, frontBias, rearBias, frontRatio, rearRatio] = v;
         const system = await createShaftCoupledSystem(module);
@@ -82,9 +101,9 @@ for (const [n, row] of rows.entries()) {
     system.train.setTorque(line.drive, torque);
     system.step(dt);
     const speed = system.train.state(line.drive).speed;
-    close(speed, torque * dt / inertia, `${classes[variant]} driveshaft`, 1e-8);
+    close(speed, torque * dt / inertia, `${classes[variant]} driveshaft`, 5e-10);
     for (const id of axles) {
-        close(Math.abs(system.train.state(id).speed), ratio * speed, `${classes[variant]} axle`, 1e-8);
+        close(Math.abs(system.train.state(id).speed), ratio * speed, `${classes[variant]} axle`, 5e-10);
     }
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);

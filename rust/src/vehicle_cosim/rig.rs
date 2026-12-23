@@ -173,6 +173,7 @@ impl WheeledMbs for TestRig {
             point_local: false,
             reaction: None,
             modulation: Modulation::Constant(1.),
+            compiled_frame: None,
         };
         self.force_load = sys
             .add_load(load(Vec3::ZERO, Some(origin)))
@@ -312,6 +313,7 @@ impl WheeledMbs for TestRig {
                     point_local: true,
                     reaction: None,
                     modulation: Modulation::Constant(1.),
+                    compiled_frame: None,
                 };
                 self.dbp_load = Some(sys.add_load(load).ok_or(CosimError::Invalid("rig load"))?);
                 self.force_func = rig.force_function();

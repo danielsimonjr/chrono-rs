@@ -80,14 +80,25 @@ for (let first = 0; first < lines.length; first += 4) {
         q.done();
         return { state, x, v, loads, expected };
     });
-    const result = await reduceCms(module, {
+    const fullModel = {
         boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb, internalConstraints: nci,
         mass: m.data, stiffness: k.data, jacobian: cq.data, positions, framePosition, frameRotation,
-    }, {
+    };
+    const settings = {
         reduction: herting ? "herting" : "craig-bampton", staticCorrection: correction,
-        internalNodesUpdate: correction || kind === 1, automaticGravity: kind === 1, damping, compiledQuirks: true,
+        internalNodesUpdate: correction || kind === 1, damping, compiledQuirks: true,
         modes: { eigenvalues, vectors: columns }, gravity, states,
-    });
+    };
+    const result = await reduceCms(module, fullModel, { ...settings, automaticGravity: kind === 1 });
+    if (kind === 1) {
+        // SetModalAutomaticGravity is on by default (ChCmsAssembly.h:734): an omitted option gives the gravity run,
+        // and switching it off changes the forces of the reduced state.
+        assert.ok(norm(gravity) > 0);
+        const forces = r => r.states.map(s => Array.from(s.forces));
+        assert.deepEqual(forces(await reduceCms(module, fullModel, settings)), forces(result));
+        assert.notDeepEqual(forces(await reduceCms(module, fullModel, { ...settings, automaticGravity: false })),
+            forces(result));
+    }
     const tag = s => `model ${id} ${s}`;
     compare(tag("frequencies"), result.frequencies, r.vec(), 1e-14);
     assert.equal(result.constraintScale, r.next());

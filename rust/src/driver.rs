@@ -46,12 +46,13 @@ pub struct DataDriver {
     samples: Vec<(f64, DriverInputs)>,
 }
 
-/// Read one number as `std::istream >> double` does in the "C" locale:
-/// skip white space, then take the longest prefix of the form
-/// `[+-]digits[.digits][(e|E)[+-]digits]`. A prefix without mantissa digits,
-/// an exponent marker without digits, or a value that overflows fails.
-pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
-    let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+/// The white space of `std::isspace` in the "C" locale, which `std::istream` skips.
+pub(crate) const C_SPACE: [char; 6] = [' ', '\t', '\n', '\x0b', '\x0c', '\r'];
+
+/// Length in bytes of the number token at the start of `text` that `std::istream >> double` takes in the "C" locale,
+/// without skipping white space: the longest prefix of the form `[+-]digits[.digits][(e|E)[+-]digits]`. `None` for a
+/// prefix without mantissa digits or an exponent marker without digits. The one grammar of the stream readers.
+pub(crate) fn istream_number_len(text: &str) -> Option<usize> {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
         from + bytes[from..]
@@ -79,8 +80,42 @@ pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
         }
         end = exponent;
     }
+    Some(end)
+}
+
+/// Read one number as `std::istream >> double` does in the "C" locale:
+/// skip white space, then take the token of [istream_number_len]. A value
+/// that overflows fails.
+pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
+    let text = text.trim_start_matches(C_SPACE);
+    let end = istream_number_len(text)?;
     let value: f64 = text[..end].parse().ok()?;
     value.is_finite().then_some((value, &text[end..]))
+}
+
+/// The rows of `text` with `count` numbers each, as a `std::getline` loop that reads each line with
+/// `std::istringstream >> double` and stops at the first line that fails (the data and road drivers of the test
+/// rigs): each number is the token of [istream_double], the rest of a line is ignored. `None` when the rows would hold
+/// more than `max_numbers` numbers.
+pub(crate) fn istream_rows(text: &str, count: usize, max_numbers: usize) -> Option<Vec<Vec<f64>>> {
+    let mut rows = Vec::new();
+    let mut total = 0usize;
+    for line in text.lines() {
+        let mut rest = line;
+        let Some(row) = (0..count)
+            .map(|_| {
+                let (value, tail) = istream_double(rest)?;
+                rest = tail;
+                Some(value)
+            })
+            .collect::<Option<Vec<f64>>>()
+        else {
+            break;
+        };
+        total = total.checked_add(count).filter(|&t| t <= max_numbers)?;
+        rows.push(row);
+    }
+    Some(rows)
 }
 
 impl DataDriver {

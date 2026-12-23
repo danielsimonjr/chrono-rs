@@ -12,7 +12,6 @@ use crate::json::Value;
 use crate::lidar::{Beam, BeamShape, Lidar, ReturnMode};
 use crate::math::{Frame, Vec3};
 use crate::radar::Radar;
-use std::f64::consts::TAU;
 
 /// Why a sensor file was rejected.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -290,9 +289,9 @@ fn return_mode(name: &str, fallback: ReturnMode, compiled: bool) -> ReturnMode {
 /// Required members have the types of the C++ getters; the asserts of the
 /// C++ on `Type` and `Template` are kept as checks. A camera of more than
 /// [MAX_CAMERA_RAYS] rays and a lidar or radar that [Lidar::new] or
-/// [Radar::new] rejects are invalid. A horizontal field of view of a lidar
-/// or radar that rounds in f32 to above one turn, as the 6.28318530718 of
-/// the files in `data/sensor/json`, is one turn. Like Chrono, the lidar
+/// [Radar::new] rejects are invalid. The horizontal field of view is kept
+/// in f32 as the C++ stores it, so the one turn 6.28318530718 of the files
+/// in `data/sensor/json` is [crate::lidar::MAX_H_FOV]. Like Chrono, the lidar
 /// reader does not read `Collection Time`, `Divergence Angle` or a beam
 /// shape, and the radar reader does not read `Lag`, whatever its type.
 ///
@@ -337,15 +336,6 @@ pub fn read_optical_sensor_json(
     let size = |key| integer(p, key, 1, i64::from(u32::MAX));
     let (width, height) = (size("Width")?, size("Height")?);
     let h_fov = finite(p, "Horizontal Field of View")?;
-    // One turn rounded to f32 lies above TAU.
-    let turn = |fov: f32| {
-        let f = f64::from(fov);
-        if f > TAU && fov <= TAU as f32 {
-            TAU
-        } else {
-            f
-        }
-    };
     // The radar reader does not read `Lag` (ChSensorUtilsJSON.cpp:245-289).
     let lag = if name == "Radar" {
         None
@@ -421,7 +411,7 @@ pub fn read_optical_sensor_json(
             let lidar = Lidar::new(
                 width as usize,
                 height as usize,
-                turn(h_fov),
+                f64::from(h_fov),
                 min_v,
                 max_v,
                 near,
@@ -443,7 +433,7 @@ pub fn read_optical_sensor_json(
             let radar = Radar::new(
                 width as usize,
                 height as usize,
-                turn(h_fov),
+                f64::from(h_fov),
                 v_fov,
                 near,
                 far,

@@ -58,7 +58,7 @@ pub fn analyze(
     let tangential = torque_b / radius_b;
     let radial = tangential.abs() * (pressure_angle.tan() / helix_angle.cos());
     let axial = tangential * helix_angle.tan();
-    let normal = tangential.hypot(radial).hypot(axial);
+    let normal = crate::math::hypot(crate::math::hypot(tangential, radial), axial);
 
     // Both the displacement and the tooth force are projected onto the tangent.
     let projection = pressure_angle.cos() * helix_angle.cos();

@@ -14,7 +14,7 @@
 //! `add_lane` also refuses a lane that would take the MAP past
 //! [MAX_MAP_SLOTS] intersections and approaches, blank ones included: the
 //! C++ code adds blank entries up to any index.
-use super::manager::Agent;
+use super::manager::{Agent, AGENT_START_KEY};
 use super::messages::{
     AgentKey, ApproachLane, Envelope, EnvironmentState, Payload, GREEN, RED, YELLOW,
 };
@@ -50,12 +50,25 @@ pub fn next_color(color: i8) -> i8 {
 
 /// SynEnvironmentAgent with the simulation time given by [EnvironmentAgent::set_time]
 /// in place of the ChSystem.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct EnvironmentAgent {
     key: AgentKey,
+    source: AgentKey,
     time: f64,
     lanes: Vec<LaneSchedule>,
     state: EnvironmentState,
+}
+
+impl Default for EnvironmentAgent {
+    fn default() -> Self {
+        Self {
+            key: AGENT_START_KEY,
+            source: AgentKey::default(),
+            time: 0.,
+            lanes: Vec::new(),
+            state: EnvironmentState::default(),
+        }
+    }
 }
 
 impl EnvironmentAgent {
@@ -156,6 +169,7 @@ impl EnvironmentAgent {
         &self.state
     }
 
+    /// SynAgent::GetKey.
     pub fn key(&self) -> AgentKey {
         self.key
     }
@@ -163,7 +177,7 @@ impl EnvironmentAgent {
     /// The environment message of this agent (GatherMessages).
     pub fn message(&self) -> Envelope {
         Envelope {
-            source: self.key,
+            source: self.source,
             destination: AgentKey::default(),
             payload: Payload::Environment(self.state.clone()),
         }
@@ -183,8 +197,13 @@ impl Agent for EnvironmentAgent {
     /// SetKey: the agent, its MAP and its SPAT take the key.
     fn set_key(&mut self, key: AgentKey) {
         self.key = key;
+        self.source = key;
         self.state.map.source = key;
         self.state.spat.source = key;
+    }
+
+    fn key(&self) -> AgentKey {
+        self.key
     }
 
     fn update(&mut self) {

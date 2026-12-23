@@ -2,7 +2,7 @@
 // parameters exactly with the compiled ChSensorUtilsJSON, as sensor_json.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDynamicsManager, readSensorJson } from "../web/chrono.mjs";
+import { createDynamicsManager, createSystem, readSensorJson } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -71,8 +71,6 @@ const optical = [
   {"Filter": "ChFilterRadarSavePC", "Data Path": "radar/"}, {"Filter": "ChFilterRadarAccess"},
   {"Filter": "ChFilterRadarXYZAccess"}]}`, false],
 ];
-// One turn rounded to single precision is one turn.
-const turn = fov => fov > 2 * Math.PI && Math.fround(fov) <= Math.fround(2 * Math.PI) ? 2 * Math.PI : fov;
 const filterNames = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePixDep", "ChFilterLidarNoiseXYZI",
     "ChFilterVisualize", "ChFilterSave", "ChFilterSavePtCloud", "ChFilterGrayscale", "ChFilterR8Access",
     "ChFilterRGBA8Access", "ChFilterXYZIAccess", "ChFilterDIAccess", "ChFilterAccelAccess", "ChFilterGyroAccess",
@@ -94,7 +92,7 @@ for (const [k, [file, differs]] of optical.entries()) {
     } else if (s.template === "lidar") {
         assert.deepEqual([1, ...head, t.width, t.height, t.fov, t.maxElevation, t.minElevation, t.far, 0, t.sampleRadius,
             t.verticalDivergence, t.horizontalDivergence, t.returnMode, t.near],
-            [...r.slice(2, 8), turn(r[8]), ...r.slice(9)], `file ${k}`);
+            r.slice(2), `file ${k}`);
     } else {
         assert.deepEqual([2, ...head, t.width, t.height, t.fov, t.verticalFov, t.far, t.near], r.slice(2), `file ${k}`);
     }
@@ -104,6 +102,14 @@ for (const [k, [file, differs]] of optical.entries()) {
         expected[i].slice(1), `file ${k} filter ${i}`));
 }
 assert.equal(differing, 2);
+// The one turn of the lidar file is the f32 of the C++, 1.75e-7 rad above 2 pi, not 2 pi.
+{
+    const fov = (await readSensorJson(module, optical[3][0])).settings.fov;
+    assert.equal(fov, 6.2831854820251465);
+    assert.equal(fov, Math.fround(2 * Math.PI));
+    assert.ok(fov - 2 * Math.PI > 1.7e-7);
+    await assert.rejects(readSensorJson(module, optical[3][0].replace("6.28318530718", "6.2831858")), RangeError);
+}
 assert.equal((await readSensorJson(module, optical[1][0])).settings.lens, "fov");
 // A file without a filter list whose text holds "Filters" as a value is
 // read as natively; the export does not search the text for the key.
@@ -114,6 +120,22 @@ assert.equal((await readSensorJson(module, optical[1][0])).settings.lens, "fov")
     assert.equal(read.filters.length, 0);
 }
 assert.equal((await readSensorJson(module, optical[9][0])).settings.returnMode, 4);
+// `mode` names the same return mode as the beam option of scan, so a file drives a scan directly.
+{
+    const modes = { STRONGEST_RETURN: "strongest", MEAN_RETURN: "mean", FIRST_RETURN: "first", LAST_RETURN: "last",
+        DUAL_RETURN: "dual" };
+    for (const [key, name] of Object.entries(modes)) {
+        const s = (await readSensorJson(module, lidarModes.replace("MEAN_RETURN", key))).settings;
+        assert.equal(s.mode, name, key);
+        assert.equal(s.returnMode, Object.keys(modes).indexOf(key));
+    }
+    const world = await createSystem(module);
+    world.addBody({ mass: 1, position: [5, 0, 0], radius: 1 });
+    const s = (await readSensorJson(module, lidarModes.replace("MEAN_RETURN", "DUAL_RETURN"))).settings;
+    const frame = world.scan({ width: s.width, height: s.height, fov: s.fov, far: s.far,
+        beam: { sampleRadius: s.sampleRadius, mode: s.mode } });
+    assert.equal(frame.returnsPerBeam, 2);
+}
 // Rejections: another template for a typed reader, an unknown filter, a bad
 // size, a lidar beyond the ray limit, and the text limit.
 await assert.rejects(readSensorJson(module, optical[3][0], { template: "Camera" }), RangeError);
@@ -142,5 +164,12 @@ await assert.rejects(readSensorJson(module, " ".repeat((1 << 20) + 1)), RangeErr
     const list = n => optical[0][0].replace(/"Filters":\s*\[[^]*\]/, `"Filters": [${Array(n).fill('{"Filter": "ChFilterGrayscale"}').join(",")}]`);
     assert.equal((await readSensorJson(module, list(256))).filters.length, 256);
     await assert.rejects(readSensorJson(module, list(257)), RangeError);
+    // 50,000 keys in one object (0.6 MiB): the duplicate check sorts the keys once, so the call is accepted, and one
+    // repeated key, also the first one at the end, is still a rejected file.
+    const keys = Array.from({ length: 50000 }, (_, i) => `"k${i}":${i}`).join(",");
+    const many = optical[0][0].replace(/^\{/, `{"Junk": {${keys}},`);
+    assert.ok(many.length > 600000 && many.length <= 1 << 20, `${many.length}`);
+    assert.equal((await readSensorJson(module, many)).settings.width, 1280);
+    await assert.rejects(readSensorJson(module, many.replace(`"k49999":49999}`, `"k49999":49999,"k0":0}`)), RangeError);
 }
 console.log(`${optical.length} optical sensor files`);
