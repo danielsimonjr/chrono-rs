@@ -4,8 +4,8 @@ ChPeridynamics()	43	rust/src/peridynamics.rs System::new, new_linear, new_liquid
 ChPeridynamics(const ChPeridynamics& other)	44	rust/src/peridynamics.rs System (derived Clone)	missing — no JavaScript counterpart	missing — C++ copies share node and material pointers; Rust clones are independent
 ~ChPeridynamics()	45	missing — not needed: owned value	missing — no JavaScript counterpart	missing — not needed: automatic cleanup
 Clone()	48	rust/src/peridynamics.rs System (derived Clone)	missing — no JavaScript counterpart	missing — see the copy constructor
-AddMatter(std::shared_ptr<ChMatterPeriBase> mmatter)	54	missing — one material law per System; mixed materials in one cloud are not ported	missing — no JavaScript counterpart	missing — single-material clouds only
-GetMaterials()	57	missing — one material per System	missing — no JavaScript counterpart	missing — single-material clouds only
+AddMatter(std::shared_ptr<ChMatterPeriBase> mmatter)	54	rust/src/peridynamics.rs System::new_composite with one Part per ChMatterPeriBB (micro-brittle matters)	createPeridynamicsComposite parts	rust/tests/peri_composite.rs + rust/tests/peri_composite.mjs — two matters, fragments in contact and the layered FillBox
+GetMaterials()	57	rust/src/peridynamics.rs System::parts	createPeridynamicsComposite parts	rust/tests/peri_composite.rs + rust/tests/peri_composite.mjs
 AddNode(std::shared_ptr<ChNodePeri> m_node)	61	rust/src/peridynamics.rs System::new (nodes are given at construction)	createPeridynamics nodes	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
 GetNodes()	64	rust/src/peridynamics.rs System::nodes	state().nodes	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
 GetNnodes()	67	rust/src/peridynamics.rs System::nodes().len()	state().nodes.length	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
@@ -18,7 +18,7 @@ ArchiveIn(ChArchiveIn& marchive)	141	missing — serialization is not ported for
 GetNproximities()	146	missing — Rust holds bonds, not broadphase proximities	missing — no JavaScript counterpart	missing — count of broadphase calls only
 RemoveAllProximities()	149	missing — broadphase protocol	missing — no JavaScript counterpart	missing — resets a counter
 BeginAddProximities()	153	missing — broadphase protocol	missing — no JavaScript counterpart	missing — resets a counter
-AddProximity(ChCollisionModel* modA,	156	rust/src/peridynamics.rs System::new bonds every pair within or at the horizon (NeighborGrid)	state().bonds	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — the replay uses the bonds the C++ broadphase created; rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs lists every initial bond
+AddProximity(ChCollisionModel* modA,	156	rust/src/peridynamics.rs System::new bonds every pair within or at the horizon (NeighborGrid); System::new_composite forwards each pair to every part, which bonds it only when both nodes are its own	state().bonds (part with createPeridynamicsComposite)	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — the replay uses the bonds the C++ broadphase created; rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs lists every initial bond; rust/tests/peri_composite.rs + rust/tests/peri_composite.mjs — bonds_stay_inside_one_matter, intact bond counts per matter
 EndAddProximities()	163	missing — broadphase protocol	missing — no JavaScript counterpart	missing — sets a flag
 ReportAllProximities(ReportProximityCallback* mcallback)	168	missing — empty in C++	missing — no JavaScript counterpart	missing — empty
 SetupInitialBonds(ChSystem* sys, std::shared_ptr<ChPeridynamics> peri)	177	rust/src/peridynamics.rs System::new	createPeridynamics	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — bonds after SetupInitialBonds
@@ -49,7 +49,7 @@ InjectVariables(ChSystemDescriptor& mdescriptor)	268	missing — Chrono's descri
 ForceToRest()	273	missing — no Rust counterpart; callers can rebuild nodes with zero velocity	missing — no JavaScript counterpart	missing — not ported
 SyncCollisionModels()	276	missing — Bullet synchronisation; Rust queries current positions	missing — no JavaScript counterpart	missing — bookkeeping
 SetupInitial()	286	rust/src/peridynamics.rs System::new	createPeridynamics	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
-materials	289	missing — one material per System	missing — no JavaScript counterpart	missing — single-material clouds only
+materials	289	rust/src/peridynamics.rs Law::Composite parts	createPeridynamicsComposite parts	rust/tests/peri_composite.rs + rust/tests/peri_composite.mjs
 vnodes	290	rust/src/peridynamics.rs System::nodes	state().nodes	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
 n_added	292	missing — broadphase counter	missing — no JavaScript counterpart	missing — counter
 is_updated	293	missing — flag	missing — no JavaScript counterpart	missing — flag

@@ -87,6 +87,9 @@ pub struct Bond {
     pub a: usize,
     pub b: usize,
     pub rest: f64,
+    /// Index of the [Part] (the matter) that holds the bond; 0 in a system
+    /// of one law.
+    pub material: usize,
     /// True after loss of tensile strength, including after complete breakage.
     pub fractured: bool,
     /// A fully broken bond cannot transmit any force.
@@ -184,23 +187,47 @@ const PAIR_LIMIT: usize = if cfg!(target_arch = "wasm32") {
     usize::MAX
 };
 
+/// One ChMatterPeriBB of a composite cloud ([System::new_composite]): its
+/// micro-brittle material and the indices of its nodes. The density of the
+/// material is not used: a composite system takes one mass per node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub material: Material,
+    pub nodes: Vec<usize>,
+}
+
+/// Most parts of [System::new_composite].
+pub const MAX_PARTS: usize = 64;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Law {
     Liquid(Liquid, f64),
     Brittle(Material),
+    /// Several ChMatterPeriBB matters, with one mass per node.
+    Composite(Vec<Part>, Vec<f64>),
     Linear(LinearLaw),
     Springs(Springs),
 }
 
 impl Law {
-    fn density(&self) -> f64 {
+    /// Reference density in kg/m³; `None` for a composite.
+    fn density(&self) -> Option<f64> {
         match self {
-            Self::Brittle(m) => m.density,
-            Self::Linear(m) => m.density,
-            Self::Springs(m) => m.density,
-            Self::Liquid(m, _) => m.density,
+            Self::Brittle(m) => Some(m.density),
+            Self::Linear(m) => Some(m.density),
+            Self::Springs(m) => Some(m.density),
+            Self::Liquid(m, _) => Some(m.density),
+            Self::Composite(..) => None,
         }
     }
+}
+
+fn valid_brittle(material: &Material) -> bool {
+    material.young.is_finite()
+        && material.young > 0.
+        && [material.max_stretch, material.damping]
+            .iter()
+            .all(|x| x.is_finite() && *x >= 0.)
 }
 
 /// Isotropic state-based material following ChMatterPeriLinearElastic.
@@ -344,6 +371,47 @@ impl System {
         )
     }
 
+    /// Several ChMatterPeriBB matters in one ChPeridynamics: each [Part]
+    /// bonds the pairs of its own nodes within or exactly at the horizon (m),
+    /// so a node shared by two parts, as at the interface of the layered
+    /// FillBox ([Fill::layered_box]), carries the bonds of both, a pair of
+    /// shared nodes is bonded once per part, and nodes of different parts
+    /// meet only through contact. Each part normalizes its bond stiffness
+    /// with the volumes of its own intact family, as each matter of the C++
+    /// accumulates its own. `masses` holds the mass of each node in kg (the
+    /// layered FillBox keeps the full mass on a half-volume shared node). A
+    /// node in no part has no bonds. At most [MAX_PARTS] parts; Wasm also
+    /// limits the bonds of all parts together to 1,000,000. Explicit
+    /// integration only: [System::set_normalization] is rejected.
+    pub fn new_composite(
+        nodes: Vec<Node>,
+        masses: Vec<f64>,
+        parts: Vec<Part>,
+        horizon: f64,
+        gravity: Vec3,
+    ) -> Result<Self, Error> {
+        let mut seen = vec![0u64; nodes.len()];
+        if parts.is_empty()
+            || parts.len() > MAX_PARTS
+            || masses.len() != nodes.len()
+            || masses.iter().any(|m| !m.is_finite() || *m <= 0.)
+        {
+            return Err(Error::InvalidInput);
+        }
+        for (k, part) in parts.iter().enumerate() {
+            if !valid_brittle(&part.material) || part.nodes.len() > nodes.len() {
+                return Err(Error::InvalidInput);
+            }
+            for &i in &part.nodes {
+                match seen.get_mut(i) {
+                    Some(bits) if *bits & (1 << k) == 0 => *bits |= 1 << k,
+                    _ => return Err(Error::InvalidInput),
+                }
+            }
+        }
+        Self::build(nodes, Law::Composite(parts, masses), horizon, gravity, None)
+    }
+
     /// Start an explicit state-based solid with a fixed reference
     /// neighborhood. As in Chrono's linear elastic force calculation, the
     /// material has no bond damage or viscous damping.
@@ -442,9 +510,47 @@ impl System {
         }
     }
 
-    /// Reference density for the current material in kg/m³.
+    /// Reference density for the current material in kg/m³; for a
+    /// composite system the total node mass over the total node volume.
     pub fn density(&self) -> f64 {
-        self.law.density()
+        self.law.density().unwrap_or_else(|| {
+            let mass: f64 = (0..self.nodes.len()).map(|i| self.node_mass(i)).sum();
+            mass / self.nodes.iter().map(|n| n.volume).sum::<f64>()
+        })
+    }
+
+    /// Mass of node `i` in kg: the given mass in a composite system, else
+    /// density times volume.
+    pub fn mass(&self, i: usize) -> Option<f64> {
+        (i < self.nodes.len()).then(|| self.node_mass(i))
+    }
+
+    fn node_mass(&self, i: usize) -> f64 {
+        match &self.law {
+            Law::Composite(_, masses) => masses[i],
+            law => law.density().unwrap_or(f64::NAN) * self.nodes[i].volume,
+        }
+    }
+
+    /// Whether a bond of any part that is not completely broken joins nodes
+    /// `a < b`. The bonds of each part are sorted by node pair.
+    fn joined(&self, a: usize, b: usize) -> bool {
+        self.bonds
+            .chunk_by(|x, y| x.material == y.material)
+            .any(|group| {
+                group
+                    .binary_search_by_key(&(a, b), |bond| (bond.a, bond.b))
+                    .is_ok_and(|k| !group[k].broken)
+            })
+    }
+
+    /// The parts of a composite system ([System::new_composite]); empty for
+    /// a system of one law.
+    pub fn parts(&self) -> &[Part] {
+        match &self.law {
+            Law::Composite(parts, _) => parts,
+            _ => &[],
+        }
     }
 
     fn build(
@@ -455,16 +561,13 @@ impl System {
         implicit: Option<Implicit>,
     ) -> Result<Self, Error> {
         if let Law::Brittle(material) = &law {
-            if !material.young.is_finite()
-                || material.young <= 0.
-                || ![material.max_stretch, material.damping]
-                    .iter()
-                    .all(|x| x.is_finite() && *x >= 0.)
-            {
+            if !valid_brittle(material) {
                 return Err(Error::InvalidInput);
             }
         }
-        let density = law.density();
+        // A composite has validated masses; its volumes only need to be
+        // positive for the stiffness normalization.
+        let density = law.density().unwrap_or(1.);
         if nodes.is_empty()
             || (cfg!(target_arch = "wasm32") && nodes.len() > 100_000)
             || !gravity.is_finite()
@@ -517,6 +620,9 @@ impl System {
         let pairs = grid
             .search(&positions, horizon, true, PAIR_LIMIT)
             .ok_or(Error::InvalidInput)?;
+        if let Law::Composite(parts, _) = law {
+            return Self::composite_bonds(&positions, pairs, parts);
+        }
         let mut bonds = Vec::with_capacity(pairs.len());
         for &(a, b) in pairs {
             let rest = (positions[b] - positions[a]).norm();
@@ -538,9 +644,54 @@ impl System {
                 a,
                 b,
                 rest,
+                material: 0,
                 fractured: false,
                 broken: false,
             });
+        }
+        Ok(bonds)
+    }
+
+    /// The bonds of each part in turn, so the bonds of one part are
+    /// contiguous and in pair order. The count is checked before allocating.
+    fn composite_bonds(
+        positions: &[Vec3],
+        pairs: &[(usize, usize)],
+        parts: &[Part],
+    ) -> Result<Vec<Bond>, Error> {
+        let mut member = vec![0u64; positions.len()];
+        for (k, part) in parts.iter().enumerate() {
+            for &i in &part.nodes {
+                member[i] |= 1 << k;
+            }
+        }
+        let common = |&(a, b): &(usize, usize)| member[a] & member[b];
+        let count: usize = pairs.iter().map(|p| common(p).count_ones() as usize).sum();
+        if count.saturating_sub(PAIR_LIMIT) > 0 {
+            return Err(Error::InvalidInput);
+        }
+        let mut bonds = Vec::new();
+        bonds
+            .try_reserve_exact(count)
+            .map_err(|_| Error::InvalidInput)?;
+        for k in 0..parts.len() {
+            for pair @ &(a, b) in pairs {
+                if common(pair) & (1 << k) == 0 {
+                    continue;
+                }
+                let rest = (positions[b] - positions[a]).norm();
+                if rest == 0. {
+                    return Err(Error::InvalidInput);
+                }
+                bonds.push(Bond {
+                    a,
+                    b,
+                    rest,
+                    material: k,
+                    fractured: false,
+                    broken: false,
+                });
+            }
         }
         Ok(bonds)
     }
@@ -665,6 +816,46 @@ mod tests {
             Err(Error::InvalidInput)
         );
         assert!(model.nodes()[0].boundary);
+    }
+
+    #[test]
+    fn a_pair_is_joined_while_any_part_keeps_its_bond() {
+        let node = |x: f64| Node {
+            position: Vec3::X * x,
+            velocity: Vec3::ZERO,
+            volume: 1.,
+            fixed: false,
+            boundary: true,
+        };
+        let m = Material {
+            young: 1.,
+            density: 1.,
+            damping: 0.,
+            max_stretch: 1.,
+        };
+        let parts = vec![
+            Part {
+                material: m,
+                nodes: vec![0, 1, 2],
+            },
+            Part {
+                material: m,
+                nodes: vec![1, 2],
+            },
+        ];
+        let nodes = vec![node(0.), node(1.), node(2.)];
+        let mut model = System::new_composite(nodes, vec![1.; 3], parts, 1.5, Vec3::ZERO).unwrap();
+        // Part 0 bonds 0-1 and 1-2, part 1 bonds 1-2 again: not sorted by pair.
+        let pairs: Vec<_> = model
+            .bonds()
+            .iter()
+            .map(|b| (b.a, b.b, b.material))
+            .collect();
+        assert_eq!(pairs, [(0, 1, 0), (1, 2, 0), (1, 2, 1)]);
+        model.bonds[1].broken = true;
+        assert!(model.joined(1, 2) && model.joined(0, 1) && !model.joined(0, 2));
+        model.bonds[2].broken = true;
+        assert!(!model.joined(1, 2));
     }
 
     #[test]
