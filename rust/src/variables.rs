@@ -7,7 +7,10 @@
 //! The disabled flag is a descriptor filter. Individual block operations
 //! still apply when disabled, just as in Chrono.
 use crate::{linear::LinearError, sparsity::SparseMatrix, vehicle_json::Object};
-use std::{borrow::Cow, cell::Cell, rc::Rc};
+use std::{
+    borrow::Cow,
+    sync::{Arc, Mutex},
+};
 
 /// A 3 × 3 matrix by rows.
 pub type Matrix3 = [[f64; 3]; 3];
@@ -130,8 +133,40 @@ fn read_body_mass(record: &Object, object: bool) -> Result<f64, LinearError> {
 }
 
 /// The shared record of ChVariablesBodySharedMass: blocks that hold clones of one handle read the same mass and inertia,
-/// and an edit through [Cell::set] reaches all of them, as an edit of the C++ ChSharedMassBody does.
-pub type SharedBodyMass = Rc<Cell<BodyMass>>;
+/// and an edit through [SharedBodyMass::set] reaches all of them, as an edit of the C++ ChSharedMassBody does. Two handles
+/// compare equal when their records are equal.
+#[derive(Clone, Debug, Default)]
+pub struct SharedBodyMass(Arc<Mutex<BodyMass>>);
+
+impl SharedBodyMass {
+    pub fn new(record: BodyMass) -> Self {
+        Self(Arc::new(Mutex::new(record)))
+    }
+    /// A copy of the shared record.
+    pub fn get(&self) -> BodyMass {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+    /// Replace the shared record for every block that holds this handle.
+    pub fn set(&self, record: BodyMass) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = record;
+    }
+    /// True when both handles refer to one record.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl PartialEq for SharedBodyMass {
+    fn eq(&self, other: &Self) -> bool {
+        self.same(other) || self.get() == other.get()
+    }
+}
 
 /// The C++ class of a block and the data that its products read.
 #[derive(Clone, Debug, PartialEq)]
@@ -474,9 +509,18 @@ impl Variables {
     pub fn force(&self) -> &[f64] {
         &self.force
     }
-    /// The mass matrix: row-major for a dense block, the diagonal for a diagonal one. Body blocks give their 6 × 6 matrix
-    /// diag(m, m, m, J); a shared body block without its record gives an empty slice.
-    pub fn mass(&self) -> Cow<'_, [f64]> {
+    /// The stored mass of a generic block: row-major for a dense block, the diagonal for a diagonal one. The other kinds keep
+    /// their mass in the fields of their class and give an empty slice: read [Self::mass_matrix].
+    pub fn mass(&self) -> &[f64] {
+        &self.mass
+    }
+    /// The stored inverse of a dense generic block; None for the other blocks (see [Self::inverse_mass_matrix]).
+    pub fn inverse_mass(&self) -> Option<&[f64]> {
+        self.inverse.as_deref()
+    }
+    /// The mass matrix of any block in the layout of [Self::mass]: body blocks give their 6 × 6 matrix diag(m, m, m, J), node
+    /// and shaft blocks their diagonal; a shared body block without its record gives an empty vector.
+    pub fn mass_matrix(&self) -> Cow<'_, [f64]> {
         match &self.kind {
             Kind::Generic => Cow::Borrowed(&self.mass),
             Kind::OwnBody(_) | Kind::SharedBody(_) => Cow::Owned(
@@ -487,8 +531,8 @@ impl Variables {
             Kind::Shaft { inertia, .. } => Cow::Owned(vec![*inertia]),
         }
     }
-    /// The inverse mass matrix of a dense block; body blocks give diag(1/m, 1/m, 1/m, J⁻¹).
-    pub fn inverse_mass(&self) -> Option<Cow<'_, [f64]>> {
+    /// The inverse mass matrix of a dense generic block or of a body block (diag(1/m, 1/m, 1/m, J⁻¹)).
+    pub fn inverse_mass_matrix(&self) -> Option<Cow<'_, [f64]>> {
         match &self.kind {
             Kind::Generic => self.inverse.as_deref().map(Cow::Borrowed),
             Kind::OwnBody(_) | Kind::SharedBody(_) => body_record(&self.kind)
@@ -503,8 +547,6 @@ impl Variables {
     pub fn set_force(&mut self, v: &[f64]) -> Result<(), LinearError> {
         assign(&mut self.force, v)
     }
-    /// Set the row-major dense mass or just the diagonal. This leaves any
-    /// stored dense inverse untouched. No positivity assumption is imposed.
     /// Generic blocks only: the other kinds use their own setters.
     pub fn set_mass(&mut self, v: &[f64]) -> Result<(), LinearError> {
         if self.kind != Kind::Generic {
@@ -684,20 +726,24 @@ impl Variables {
                 scale,
             ),
             Kind::OwnBody(_) | Kind::SharedBody(_) => {
-                // C++ sets the 3 mass entries, then the 9 entries of the inertia, zeros included. Check the whole block
-                // first so that a refused paste changes nothing.
+                // C++ sets the 3 mass entries, then the 9 entries of the inertia, zeros included. Both go into a copy that
+                // replaces the matrix only when both succeed, so that a refused paste changes nothing.
                 let m = body_record(&self.kind)?;
-                let fits =
-                    |start: usize, size: usize| start.checked_add(6).is_some_and(|end| end <= size);
-                if !fits(row, matrix.rows()) || !fits(col, matrix.columns()) || !scale.is_finite() {
-                    return Err(LinearError::InvalidInput);
-                }
-                let mut test = SparseMatrix::new(matrix.rows(), matrix.columns(), false)?;
-                test.overwrite_block([row, col], 3, true, &[m.mass; 3], scale)?;
                 let inertia: Vec<f64> = m.inertia.iter().flatten().copied().collect();
-                test.overwrite_block([row + 3, col + 3], 3, false, &inertia, scale)?;
-                matrix.overwrite_block([row, col], 3, true, &[m.mass; 3], scale)?;
-                matrix.overwrite_block([row + 3, col + 3], 3, false, &inertia, scale)
+                let mut copy = matrix.clone();
+                copy.overwrite_block([row, col], 3, true, &[m.mass; 3], scale)?;
+                copy.overwrite_block(
+                    [
+                        row.checked_add(3).ok_or(LinearError::InvalidInput)?,
+                        col + 3,
+                    ],
+                    3,
+                    false,
+                    &inertia,
+                    scale,
+                )?;
+                *matrix = copy;
+                Ok(())
             }
             Kind::Node(mass) => matrix.overwrite_block([row, col], 3, true, &[*mass; 3], scale),
             Kind::Shaft { inertia, .. } => {
@@ -807,7 +853,7 @@ impl Variables {
                         .ok_or(LinearError::InvalidInput)?,
                     true,
                 )?)?;
-                next.kind = Kind::SharedBody(Some(Rc::new(Cell::new(mass))));
+                next.kind = Kind::SharedBody(Some(SharedBodyMass::new(mass)));
             }
             Kind::Node(_) => {
                 next.set_node_mass(record.number("mass").ok_or(LinearError::InvalidInput)?)?
@@ -876,4 +922,19 @@ pub fn canonical_archive(text: &str) -> Option<String> {
         return None;
     }
     Object::parse_archive(text)?.to_archive()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Blocks, descriptors and their shared mass records can move to another thread, as before the shared kinds.
+    #[test]
+    fn variables_and_descriptors_are_send() {
+        fn send<T: Send>() {}
+        send::<Variables>();
+        send::<SharedBodyMass>();
+        send::<crate::descriptor::SystemDescriptor>();
+        send::<crate::physics::System>();
+    }
 }

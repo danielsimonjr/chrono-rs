@@ -115,12 +115,9 @@ fn singular_ladders_match_the_best_cpp_solve() {
         let v = refine(&inverse, &free, &mut rows, 1e-10)
             .unwrap_or_else(|| panic!("{cells} cells at {ratio}"));
         let ours = residual(&rows, &v);
-        // The heavy rung needs impulses of the order of its mass to hold its free velocity out of the plane, and each post
-        // velocity is the free velocity plus such impulses of opposite sign: in double precision the velocity carries the
-        // rounding error of the impulses, 16 ε max|λ| times the largest inverse mass (1 for a post). C++ solves for the
-        // velocities themselves and has no such floor.
-        let largest = rows.iter().map(|r| r.lambda.abs()).fold(0., f64::max);
-        let tolerance = 16. * f64::EPSILON * largest + 1e-12;
+        // The velocity is unique: it must agree with the C++ solve of least residual within 1e-9 m/s (the speeds are of
+        // order 1, the C++ residuals reach 6e-11 times the mass ratio of the rungs in the velocities they move).
+        let tolerance = 1e-9;
         let error = v
             .iter()
             .zip(&best.q)

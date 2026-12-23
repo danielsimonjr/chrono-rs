@@ -14923,13 +14923,14 @@ export async function createSparseMatrix(source, options) {
 
 const variableInstances = new WeakSet();
 const sharedRecords = new WeakMap();
+const variableInternals = new WeakMap();
 
 // ChSharedMassBody: a mass (kg) and inertia (kg m^2) that blocks of kind "sharedBody" read after setSharedMass. An edit
 // reaches every such block. A zero or nonfinite mass and a singular inertia are refused with the record unchanged.
 export async function createSharedBodyMass(source) {
     const holder = await createVariables(source, { kind: "sharedBody" });
     const blocks = new Set();
-    const wasm = holder.wasmInstance;
+    const { wasm, setSharedRecord } = variableInternals.get(holder);
     const record = {
         mass: () => holder.bodyMass(),
         inverseMass: () => 1 / holder.bodyMass(),
@@ -14957,10 +14958,9 @@ export async function createSharedBodyMass(source) {
             check(wasm.variables_shared_read(bytes.length));
             for (const b of blocks) b.setSharedMass(record);
         },
-        detach: block => blocks.delete(block),
     };
     const update = values => {
-        holder.setSharedRecord(values);
+        setSharedRecord(values);
         for (const b of blocks) b.setSharedMass(record);
     };
     sharedRecords.set(record, blocks);
@@ -15069,13 +15069,11 @@ export async function createVariables(source, options = {}) {
         setSharedMass(record) {
             check(kindIndex === 1 && sharedRecords.has(record));
             kindSet(2, [record.mass(), ...record.inertia()]);
-            if (shared !== record) shared?.detach(block);
+            if (shared !== record) sharedRecords.get(shared)?.delete(block);
             sharedRecords.get(record).add(block);
             shared = record;
         },
         sharedMass: () => shared,
-        setSharedRecord: values => kindSet(2, values),
-        wasmInstance: wasm,
         nodeMass: () => kindGet(3)[0],
         setNodeMass: mass => kindSet(3, [mass]),
         shaftInertia: () => kindGet(4)[0],
@@ -15152,6 +15150,7 @@ export async function createVariables(source, options = {}) {
         }
     };
     variableInstances.add(block);
+    variableInternals.set(block, { wasm, setSharedRecord: values => kindSet(2, values) });
     return block;
 }
 

@@ -6,7 +6,6 @@ use chrono_rs::{
     sparsity::SparseMatrix,
     variables::{canonical_archive, BodyMass, Matrix3, SharedBodyMass, Variables},
 };
-use std::{cell::Cell, rc::Rc};
 
 const ARCHIVES: [(usize, &str); 6] = [
     (0, include_str!("solver-variable-kinds-0.json")),
@@ -97,7 +96,7 @@ fn cases() -> (Vec<Vec<f64>>, Vec<(usize, Variables)>, SharedBodyMass) {
     let mut record = BodyMass::default();
     record.set_mass(3.).unwrap();
     record.set_inertia(inertia(2.)).unwrap();
-    let shared: SharedBodyMass = Rc::new(Cell::new(record));
+    let shared = SharedBodyMass::new(record);
     let (mut a, mut b) = (Variables::shared_body(), Variables::shared_body());
     a.set_shared_mass(shared.clone()).unwrap();
     b.set_shared_mass(shared.clone()).unwrap();
@@ -198,7 +197,7 @@ fn archives_match_cpp_and_read_back() {
             assert_eq!(fresh.body_mass(), v.body_mass());
             assert_eq!(fresh.body_inertia(), BodyMass::default().inertia().into());
         } else {
-            assert_eq!(fresh.mass(), v.mass());
+            assert_eq!(fresh.mass_matrix(), v.mass_matrix());
         }
         assert_eq!(fresh.offset(), v.offset());
     }
@@ -253,13 +252,15 @@ fn refused_inputs_leave_the_block() {
 
     let mut lone = Variables::shared_body();
     assert!(lone.inverse_times(&[0.; 6]).is_err());
-    assert!(lone.body_mass().is_none() && lone.shared_mass().is_none() && lone.mass().is_empty());
+    assert!(
+        lone.body_mass().is_none() && lone.shared_mass().is_none() && lone.mass_matrix().is_empty()
+    );
     assert!(lone.archive_json().is_none());
     let mut record = BodyMass::default();
     assert!(record.set_mass(0.).is_err() && record.set_inertia([[0.; 3]; 3]).is_err());
     assert!(record.read_archive(ARCHIVES[0].1, "shared").is_err());
     assert_eq!(record, BodyMass::default());
-    lone.set_shared_mass(Rc::new(Cell::new(record))).unwrap();
+    lone.set_shared_mass(SharedBodyMass::new(record)).unwrap();
     lone.set_user_data(Some(9)).unwrap();
     assert_eq!(lone.body_mass(), Some(1.));
     assert_eq!(Variables::default().class_name(), "ChVariablesGeneric");

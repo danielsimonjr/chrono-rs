@@ -1,8 +1,7 @@
 //! Stateful bindings for a solver block: generic, body (own or shared mass), node or shaft.
 use super::geometry::{DATA, INPUT};
-use crate::variables::{BodyMass, Matrix3, Variables};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use crate::variables::{BodyMass, Matrix3, SharedBodyMass, Variables};
+use std::cell::RefCell;
 
 thread_local! {
     static BLOCK:RefCell<Variables>=RefCell::new(Variables::default());
@@ -28,7 +27,7 @@ pub extern "C" fn variables_new_kind(kind: u32) -> bool {
         0 => Variables::body(),
         1 => {
             let mut v = Variables::shared_body();
-            let _ = v.set_shared_mass(Rc::new(Cell::new(BodyMass::default())));
+            let _ = v.set_shared_mass(SharedBodyMass::new(BodyMass::default()));
             v
         }
         2 => Variables::node(),
@@ -178,7 +177,7 @@ pub extern "C" fn variables_assign(compiled: u32) -> bool {
             2. => Variables::body(),
             3. => {
                 let mut b = Variables::shared_body();
-                b.set_shared_mass(Rc::new(Cell::new(BodyMass::default())))
+                b.set_shared_mass(SharedBodyMass::new(BodyMass::default()))
                     .ok()?;
                 b
             }
@@ -336,8 +335,8 @@ pub extern "C" fn variables_get(field: u32) -> usize {
             let v: std::borrow::Cow<[f64]> = match field {
                 0 => b.state().into(),
                 1 => b.force().into(),
-                2 => b.mass(),
-                3 => b.inverse_mass().unwrap_or_default(),
+                2 => b.mass_matrix(),
+                3 => b.inverse_mass_matrix().unwrap_or_default(),
                 _ => return 0,
             };
             out.clear();

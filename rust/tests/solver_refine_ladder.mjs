@@ -57,14 +57,14 @@ for (let g = 0; g < 12; g += 3) {
     assert.equal(group[1][4], 0);
     const best = group.filter(c => c[4] === 1).sort((a, b) => a[5] - b[5])[0];
     const { velocity, lambda } = await solveRefine(module, inverse, free, rows, { tolerance: 1e-10 });
-    // The floor of solver_refine_ladder.rs: the rounding error of the impulses that hold the heavy rung.
-    const largest = Math.max(...Array.from(lambda, Math.abs));
-    const tolerance = 16 * Number.EPSILON * largest + 1e-12;
+    // The tolerances of solver_refine_ladder.rs: 1e-9 m/s on the unique velocity, 1e-10 on each row.
+    assert.ok(lambda.every(Number.isFinite));
+    const tolerance = 1e-9;
     const error = Math.max(...Array.from(velocity, (x, i) => Math.abs(x - best[6 + i])));
     const ours = residual(rows, velocity);
     console.log(`${cells} cells, ratio ${ratio}: residual ${ours.toExponential(3)}, C++ ${best[5].toExponential(3)}, velocity error ${error.toExponential(3)}`);
     assert.ok(error <= tolerance, `${cells} ${ratio}: ${error}`);
-    assert.ok(ours <= Math.max(best[5], 1e-10, tolerance));
+    assert.ok(ours <= 1e-10);
 }
 
 // Rows that contradict each other and too many rows are refused; the input rows stay unchanged.

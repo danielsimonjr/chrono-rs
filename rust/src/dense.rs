@@ -86,114 +86,187 @@ impl Cholesky {
     }
 }
 
-/// Solve `A x = b` for a symmetric positive semidefinite `A` by Cholesky factorization with complete (diagonal) pivoting,
-/// as LAPACK `dpstrf` does. Elimination stops at the first pivot at or below `n ε` times the largest diagonal entry: the
-/// pivots before it give the numerical rank. Of the solutions of the leading block, the one of least Euclidean norm is
-/// returned, so the dependent unknowns share the load. A consistent singular system, such as a set of redundant joint rows,
-/// then has a solution whose residual is at roundoff. The caller must check the
-/// equations: an inconsistent right side leaves a residual. `limit` bounds the dimension. Returns the solution and the rank.
-pub(crate) fn solve_semidefinite(
+/// Householder reflections of a QR factorization of a column-major `m × n` matrix, applied to `z` from the last to the
+/// first (`z ← Q z`). `a` holds the vectors below the diagonal with an implicit unit head; `tau` their factors.
+fn apply_q(a: &[f64], m: usize, tau: &[f64], z: &mut [f64]) {
+    for (k, &t) in tau.iter().enumerate().rev() {
+        let column = &a[k * m..(k + 1) * m];
+        let dot = z[k] + (k + 1..m).map(|i| column[i] * z[i]).sum::<f64>();
+        let factor = t * dot;
+        z[k] -= factor;
+        for i in k + 1..m {
+            z[i] -= factor * column[i];
+        }
+    }
+}
+
+/// Reduce column `k` of a column-major `m × n` matrix to `[β, 0, ...]` from row `k` down by a Householder reflection and apply
+/// it to the columns after `k`. Returns the factor τ (zero for a column that is already reduced).
+fn householder_step(a: &mut [f64], m: usize, n: usize, k: usize) -> f64 {
+    let column = &mut a[k * m..(k + 1) * m];
+    let tail = (k + 1..m).fold(0_f64, |r, i| crate::math::hypot(r, column[i]));
+    if tail == 0. {
+        return 0.;
+    }
+    let alpha = column[k];
+    let norm = crate::math::hypot(alpha, tail);
+    let beta = if alpha >= 0. { -norm } else { norm };
+    let tau = (beta - alpha) / beta;
+    let scale = 1. / (alpha - beta);
+    for v in &mut column[k + 1..] {
+        *v *= scale;
+    }
+    column[k] = beta;
+    let (head, rest) = a.split_at_mut((k + 1) * m);
+    let v = &head[k * m..];
+    for other in rest.chunks_exact_mut(m).take(n - k - 1) {
+        let dot = other[k] + (k + 1..m).map(|i| v[i] * other[i]).sum::<f64>();
+        let factor = tau * dot;
+        other[k] -= factor;
+        for i in k + 1..m {
+            other[i] -= factor * v[i];
+        }
+    }
+    tau
+}
+
+/// The least change `u` with `Aᵀ u = b` and its impulses `x` with `u = A x`, for the column-major `m × n` matrix `A` whose
+/// columns are scaled constraint rows, by QR factorization with column pivoting (rank revealing). The columns after the
+/// numerical rank (`max(m, n) ε |R₁₁|`) depend on the leading ones; the equations are met in the least-squares sense, so two
+/// copies of a row whose targets differ share the difference. Of the impulses that give `u`, the ones of least norm are
+/// returned: dependent rows share their impulse. `u` is formed from the orthogonal factor, so its rounding error is ε times
+/// the size of `u`, also when the impulses are large and cancel. Refused when `m · n` exceeds `limit` entries.
+pub(crate) fn constrained_correction(
     matrix: &[f64],
+    m: usize,
+    n: usize,
     rhs: &[f64],
     limit: usize,
-) -> Result<(Vec<f64>, usize), LinearError> {
-    let n = validate_with_limit(matrix, limit)?;
-    if rhs.len() != n || !rhs.iter().all(|x| x.is_finite()) {
+) -> Result<(Vec<f64>, Vec<f64>), LinearError> {
+    if n == 0
+        || m == 0
+        || m.checked_mul(n)
+            .is_none_or(|size| size > limit || size != matrix.len())
+        || rhs.len() != n
+    {
+        return Err(LinearError::InvalidInput);
+    }
+    if !matrix.iter().chain(rhs).all(|x| x.is_finite()) {
         return Err(LinearError::InvalidInput);
     }
     let mut a = matrix.to_vec();
     let mut order: Vec<usize> = (0..n).collect();
-    let largest = (0..n).map(|i| a[i * n + i]).fold(0_f64, f64::max);
-    let floor = n as f64 * f64::EPSILON * largest;
+    let mut tau = Vec::with_capacity(n.min(m));
+    let column_norm = |a: &[f64], j: usize, k: usize| {
+        (k..m).fold(0_f64, |r, i| crate::math::hypot(r, a[j * m + i]))
+    };
+    let mut floor = 0.;
     let mut rank = 0;
-    while rank < n {
+    while rank < n.min(m) {
         let k = rank;
-        let p = (k..n)
-            .max_by(|&i, &j| a[i * n + i].total_cmp(&a[j * n + j]))
-            .unwrap_or(k);
-        if a[p * n + p] <= floor || a[p * n + p].is_nan() {
+        let norms: Vec<f64> = (k..n).map(|j| column_norm(&a, j, k)).collect();
+        let (offset, &largest) = norms
+            .iter()
+            .enumerate()
+            .max_by(|x, y| x.1.total_cmp(y.1))
+            .unwrap_or((0, &0.));
+        if k == 0 {
+            floor = m.max(n) as f64 * f64::EPSILON * largest;
+        }
+        if largest <= floor || largest == 0. {
             break;
         }
+        let p = k + offset;
         if p != k {
-            for j in 0..n {
-                a.swap(k * n + j, p * n + j);
-            }
-            for i in 0..n {
-                a.swap(i * n + k, i * n + p);
+            for i in 0..m {
+                a.swap(k * m + i, p * m + i);
             }
             order.swap(k, p);
         }
-        let pivot = a[k * n + k].sqrt();
-        a[k * n + k] = pivot;
-        for i in k + 1..n {
-            a[i * n + k] /= pivot;
-        }
-        for j in k + 1..n {
-            let ljk = a[j * n + k];
-            for i in j..n {
-                a[i * n + j] -= a[i * n + k] * ljk;
-            }
-            // Keep the trailing block symmetric for the next pivot search.
-            for i in j + 1..n {
-                a[j * n + i] = a[i * n + j];
-            }
-        }
+        tau.push(householder_step(&mut a, m, n, k));
         rank += 1;
     }
-    let mut y: Vec<f64> = order[..rank].iter().map(|&i| rhs[i]).collect();
-    for i in 0..rank {
-        for j in 0..i {
-            y[i] -= a[i * n + j] * y[j];
-        }
-        y[i] /= a[i * n + i];
+    if rank == 0 {
+        return Ok((vec![0.; m], vec![0.; n]));
     }
-    for i in (0..rank).rev() {
-        for j in i + 1..rank {
-            y[i] -= a[j * n + i] * y[j];
+    let r = rank;
+    let at = |i: usize, j: usize| a[j * m + i];
+    // T = [R11ᵀ; R12ᵀ] (n × r) has full column rank: solve T w = Pᵀ b in the least-squares sense by its own QR.
+    let mut t = vec![0.; n * r];
+    for j in 0..r {
+        for i in 0..n {
+            t[j * n + i] = if i >= j { at(j, i) } else { 0. };
         }
-        y[i] /= a[i * n + i];
     }
-    // The basic solution leaves the dependent unknowns at zero. Remove its part in the null space [-W; I] with
-    // W = L11⁻ᵀ L21ᵀ, which gives the solution of least norm: duplicate rows share their impulse equally.
-    let free = n - rank;
-    if free > 0 && rank > 0 {
-        let mut w = vec![0.; rank * free];
+    let mut y: Vec<f64> = order.iter().map(|&i| rhs[i]).collect();
+    let mut t_tau = Vec::with_capacity(r);
+    for k in 0..r {
+        t_tau.push(householder_step(&mut t, n, r, k));
+    }
+    // y ← Q_Tᵀ y: the reflections in order.
+    for (k, &h) in t_tau.iter().enumerate() {
+        let v = &t[k * n..(k + 1) * n];
+        let dot = y[k] + (k + 1..n).map(|i| v[i] * y[i]).sum::<f64>();
+        let factor = h * dot;
+        y[k] -= factor;
+        for i in k + 1..n {
+            y[i] -= factor * v[i];
+        }
+    }
+    let mut w = vec![0.; r];
+    for i in (0..r).rev() {
+        let sum: f64 = (i + 1..r).map(|j| t[j * n + i] * w[j]).sum();
+        w[i] = (y[i] - sum) / t[i * n + i];
+    }
+    // u = Q [w; 0].
+    let mut u = vec![0.; m];
+    u[..r].copy_from_slice(&w);
+    apply_q(&a, m, &tau, &mut u);
+    // Impulses: R11 x1 + R12 x2 = w, of least norm through W = R11⁻¹ R12.
+    let back = |b: &mut [f64]| {
+        for i in (0..r).rev() {
+            let sum: f64 = (i + 1..r).map(|j| at(i, j) * b[j]).sum();
+            b[i] = (b[i] - sum) / at(i, i);
+        }
+    };
+    let mut x = w;
+    back(&mut x);
+    let free = n - r;
+    if free > 0 {
+        let mut columns = vec![0.; r * free];
         for c in 0..free {
-            let row = (rank + c) * n;
-            for i in (0..rank).rev() {
-                let mut v = a[row + i];
-                for j in i + 1..rank {
-                    v -= a[j * n + i] * w[j * free + c];
-                }
-                w[i * free + c] = v / a[i * n + i];
-            }
+            let mut b: Vec<f64> = (0..r).map(|i| at(i, r + c)).collect();
+            back(&mut b);
+            columns[c * r..(c + 1) * r].copy_from_slice(&b);
         }
         let mut gram = vec![0.; free * free];
         for p in 0..free {
             for q in 0..=p {
-                let dot: f64 = (0..rank).map(|i| w[i * free + p] * w[i * free + q]).sum();
+                let dot: f64 = (0..r)
+                    .map(|i| columns[p * r + i] * columns[q * r + i])
+                    .sum();
                 let value = dot + f64::from(u8::from(p == q));
                 gram[p * free + q] = value;
                 gram[q * free + p] = value;
             }
         }
         let t: Vec<f64> = (0..free)
-            .map(|c| (0..rank).map(|i| w[i * free + c] * y[i]).sum())
+            .map(|c| (0..r).map(|i| columns[c * r + i] * x[i]).sum())
             .collect();
-        let s = Cholesky::with_limit(&gram, limit)?.solve(&t)?;
-        for (i, yi) in y.iter_mut().enumerate() {
-            *yi -= (0..free).map(|c| w[i * free + c] * s[c]).sum::<f64>();
+        let s = Cholesky::with_limit(&gram, n)?.solve(&t)?;
+        for (i, xi) in x.iter_mut().enumerate() {
+            *xi -= (0..free).map(|c| columns[c * r + i] * s[c]).sum::<f64>();
         }
-        y.extend(s);
+        x.extend(s);
     }
-    let mut x = vec![0.; n];
-    for (k, &i) in order[..y.len()].iter().enumerate() {
-        x[i] = y[k];
+    let mut impulses = vec![0.; n];
+    for (k, &i) in order.iter().enumerate() {
+        impulses[i] = x[k];
     }
-    if !x.iter().all(|v| v.is_finite()) {
+    if !u.iter().chain(&impulses).all(|v| v.is_finite()) {
         return Err(LinearError::NumericalBreakdown);
     }
-    Ok((x, rank))
+    Ok((u, impulses))
 }
 
 /// Solve `A X = B` for a square `A` without symmetry, by Gaussian elimination with row pivoting. `rhs` holds the rows of `B`. The

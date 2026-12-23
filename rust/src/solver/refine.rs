@@ -54,7 +54,7 @@ pub fn refine(
             .map(|(i, &(diagonal, _))| (i, diagonal.abs().sqrt()))
             .collect();
         if !unknown.is_empty() {
-            let values = free_step(inverse, constraints, &unknown, &velocity, &impulse)?;
+            let (values, change) = free_step(inverse, constraints, &unknown, &velocity, &impulse)?;
             // Stop at the first bound on the path to the free minimizer.
             // Stepping all the way then clamping individual impulses would
             // leave the other rows unsatisfied.
@@ -83,9 +83,22 @@ pub fn refine(
                 active[id] = true;
                 impulse[id] = bound;
             }
-            velocity.copy_from_slice(free);
-            for (c, &lambda) in constraints.iter().zip(&impulse) {
-                c.increment(&mut velocity, inverse, lambda).ok()?;
+            match change {
+                // A singular step moves the velocity by its own change, not by the sum of the large impulses.
+                Some(change) => {
+                    for (k, x) in change {
+                        velocity[k] += fraction * x;
+                        if !velocity[k].is_finite() {
+                            return None;
+                        }
+                    }
+                }
+                None => {
+                    velocity.copy_from_slice(free);
+                    for (c, &lambda) in constraints.iter().zip(&impulse) {
+                        c.increment(&mut velocity, inverse, lambda).ok()?;
+                    }
+                }
             }
             if hit.is_some() {
                 sets.next()?;
@@ -123,37 +136,10 @@ pub fn refine(
             // No bound changes. The linear solution meets a target relative to its right side, so a poor start leaves rows
             // above the absolute tolerance. Solve again for the rest. Rows that contradict each other do not improve.
             error = largest;
-        } else if largest <= roundoff(inverse, free, constraints, &impulse) {
-            // The rows stall at the rounding error of their own terms: heavy and light bodies in one loop give impulses whose
-            // velocity changes cancel. No arithmetic in double precision gets below this floor.
-            for (c, lambda) in constraints.iter_mut().zip(impulse) {
-                c.lambda = lambda;
-            }
-            return Some(velocity);
         } else {
             return None;
         }
     }
-}
-
-/// The rounding error of the largest row residual: ε times the sum of `|J|` and the magnitudes that make up each velocity,
-/// the free velocity and the change from each impulse.
-fn roundoff(inverse: &[f64], free: &[f64], constraints: &[Constraint], impulse: &[f64]) -> f64 {
-    let mut magnitude: Vec<f64> = free.iter().map(|x| x.abs()).collect();
-    for (c, &lambda) in constraints.iter().zip(impulse) {
-        for (k, x) in c.column(inverse) {
-            magnitude[k] += (x * lambda).abs();
-        }
-    }
-    let row = |c: &Constraint| -> f64 {
-        let terms: f64 = c
-            .jacobian
-            .iter()
-            .map(|&(k, j)| (j * magnitude[k]).abs())
-            .sum();
-        terms + (c.bias.abs() + (c.compliance * c.lambda).abs())
-    };
-    f64::EPSILON * constraints.iter().map(row).fold(0., f64::max)
 }
 
 fn free_step(
@@ -162,7 +148,7 @@ fn free_step(
     unknown: &[(usize, f64)],
     velocity: &[f64],
     impulse: &[f64],
-) -> Option<Vec<f64>> {
+) -> Option<Step> {
     let n = unknown.len();
     // Scale to a unit diagonal before factoring. Bodies and shafts
     // can have very different inertias, especially across reductions.
@@ -200,27 +186,67 @@ fn free_step(
     }
     if !symmetric {
         // Redundant rows are consistent up to rounding. The caller checks every row.
-        return solve_general(&matrix, &rhs, n);
+        return solve_general(&matrix, &rhs, n).map(|values| (values, None));
     }
-    correction(&matrix, &rhs)
-}
-
-fn correction(matrix: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
-    let n = rhs.len();
-    if let Ok(factor) = Cholesky::with_limit(matrix, MAX_ROWS) {
+    if let Ok(factor) = Cholesky::with_limit(&matrix, MAX_ROWS) {
         // Reject tiny pivots that could yield large cancelling reactions.
         if (0..n).all(|i| factor.lower()[i * n + i].powi(2) > n as f64 * f64::EPSILON) {
-            return factor.solve(rhs).ok();
+            return factor.solve(&rhs).ok().map(|values| (values, None));
         }
     }
+    singular_step(inverse, constraints, unknown, &rhs)
+}
 
-    // Differential locks become redundant when all hubs are locked, and a closed loop of revolute joints with parallel axes
-    // repeats its out-of-plane rows. Cholesky with complete pivoting reveals the rank of the consistent singular system and
-    // leaves the impulses of dependent rows at zero, even for badly scaled masses where an iterative solve stalls. The caller
-    // checks every original row and repeats the correction for what is left.
-    crate::dense::solve_semidefinite(matrix, rhs, MAX_ROWS)
-        .ok()
-        .map(|(x, _)| x)
+/// Scaled impulses of the free rows and, from a singular set, the velocity change as (degree of freedom, value).
+type Step = (Vec<f64>, Option<Vec<(usize, f64)>>);
+
+// Entries of the dense matrix of a singular step: 64 Mi bytes in f64.
+const MAX_SINGULAR_ENTRIES: usize = 1 << 23;
+
+/// Differential locks become redundant when all hubs are locked, and a closed loop of revolute joints with parallel axes
+/// repeats its out-of-plane rows. QR with column pivoting of the columns M^-1/2 Jᵀ / scale (with √compliance / scale below)
+/// reveals the rank and gives the least velocity change in the scaled velocities M^1/2 v. The impulses that hold a heavy body
+/// can be large and cancel on a light one; the velocity change comes from the orthogonal factor and does not carry their
+/// rounding error.
+fn singular_step(
+    inverse: &[f64],
+    constraints: &[Constraint],
+    unknown: &[(usize, f64)],
+    rhs: &[f64],
+) -> Option<Step> {
+    let n = unknown.len();
+    let mut dofs: Vec<usize> = unknown
+        .iter()
+        .flat_map(|&(id, _)| constraints[id].jacobian.iter().map(|&(k, _)| k))
+        .collect();
+    dofs.sort_unstable();
+    dofs.dedup();
+    let compliant: Vec<usize> = (0..n)
+        .filter(|&i| constraints[unknown[i].0].compliance > 0.)
+        .collect();
+    let m = dofs.len() + compliant.len();
+    if m.checked_mul(n)? > MAX_SINGULAR_ENTRIES {
+        return None;
+    }
+    let mut a = vec![0.; m * n];
+    for (j, &(id, scale)) in unknown.iter().enumerate() {
+        let c = &constraints[id];
+        for &(k, x) in &c.jacobian {
+            let row = dofs.binary_search(&k).ok()?;
+            a[j * m + row] = inverse[k].sqrt() * x / scale;
+        }
+        if let Ok(slot) = compliant.binary_search(&j) {
+            a[j * m + dofs.len() + slot] = c.compliance.sqrt() / scale;
+        }
+    }
+    let (u, values) =
+        crate::dense::constrained_correction(&a, m, n, rhs, MAX_SINGULAR_ENTRIES).ok()?;
+    let change = dofs
+        .iter()
+        .zip(&u)
+        .map(|(&k, &x)| (k, inverse[k].sqrt() * x))
+        .collect();
+    Some((values, Some(change)))
 }
 
 #[cfg(test)]
@@ -324,19 +350,21 @@ mod tests {
 
     #[test]
     fn redundant_rows_can_have_roundoff_below_the_absolute_tolerance() {
-        // Two copies of a row whose targets differ by 1e-12: no velocity meets both. The pivoted factorization meets the
-        // row that it pivots on, which leaves 1e-12 on the other, below the absolute tolerance, and the copies share the impulse.
+        // A tiny correction with an irreducible 5e-13 velocity residual: the copies share the difference of their targets.
         let row = Constraint::bilateral(vec![(0, 1.)], -1e-6);
         let mut rows = [row.clone(), row];
         rows[1].bias += 1e-12;
         let v = refine(&[1.], &[0.], &mut rows, 1e-10).unwrap();
-        let errors = rows.each_ref().map(|r| r.residual(&v, 0.).unwrap().abs());
-        assert!(
-            errors.iter().all(|&e| e < 1e-12 + 1e-18) && errors.iter().any(|&e| e < 1e-18),
-            "{errors:?}"
-        );
-        assert!((rows[0].lambda - rows[1].lambda).abs() < 1e-18);
-        assert!((rows[0].lambda + rows[1].lambda - v[0]).abs() < 1e-18);
+        assert!((v[0] - (1e-6 - 5e-13)).abs() < 1e-15);
+        assert!((rows[0].lambda - rows[1].lambda).abs() < 1e-12);
+        // Targets 1.5 times the tolerance apart: each copy keeps 0.75 times the tolerance.
+        let row = Constraint::bilateral(vec![(0, 1.)], -1e-3);
+        let mut rows = [row.clone(), row];
+        rows[1].bias += 1.5e-10;
+        let v = refine(&[1.], &[0.], &mut rows, 1e-10).unwrap();
+        for r in &rows {
+            assert!((r.residual(&v, 0.).unwrap().abs() - 0.75e-10).abs() < 1e-16);
+        }
     }
 
     #[test]
