@@ -35,8 +35,8 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13842 | 1971 | 14327 | 50.9% |
-| Rust items | 10684 | 1975 | 17481 | 62.1% |
+| Entries | 13842 | 1973 | 14325 | 50.9% |
+| Rust items | 10684 | 1977 | 17479 | 62.1% |
 | JavaScript items | 12524 | 1976 | 15640 | 55.5% |
 | Tests | 12722 | 1989 | 15429 | 54.8% |
 
