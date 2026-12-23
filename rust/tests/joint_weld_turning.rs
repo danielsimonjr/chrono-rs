@@ -175,7 +175,7 @@ fn checkpoints_keep_the_markers() {
 /// states after one more step of 1 ms. Scene 0 holds a `Joint::weld` (anchored subtag 2), scene 1 a `Joint::prismatic`,
 /// scenes 2 to 4 an angle drive with the drive tags 7, 11 and 12, scene 5 a linear position drive with a setpoint law
 /// (tag 10). A reader must take the same next step to the last bit, and refuse every cut file.
-const BEFORE: &str = include_str!("checkpoints-before-lock-fixed.csv");
+const BEFORE: &str = include_str!("checkpoints-before-lock-fixed.txt");
 
 #[test]
 fn checkpoints_written_before_lock_fixed_take_the_same_step() {
@@ -184,7 +184,9 @@ fn checkpoints_written_before_lock_fixed_take_the_same_step() {
             .iter()
             .flat_map(|b| {
                 let (p, q, v, o) = (b.position, b.orientation, b.velocity, b.angular_velocity);
-                [p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, o.x, o.y, o.z]
+                [
+                    p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, o.x, o.y, o.z,
+                ]
             })
             .map(f64::to_bits)
             .collect()
