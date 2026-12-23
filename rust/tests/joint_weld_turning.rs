@@ -156,13 +156,18 @@ fn weld_at_rejects_bad_pairs() {
 }
 
 /// The marker orientations of both joint kinds survive a checkpoint: the restored
-/// world takes the same next step to the last bit.
+/// world takes the same next step to the last bit, and a cut file is refused.
 #[test]
 fn checkpoints_keep_the_markers() {
     for scene in [2, 5] {
         let mut w = world(scene);
         w.step(1e-3).unwrap();
-        let mut restored = System::from_checkpoint(&w.checkpoint().unwrap()).unwrap();
+        let bytes = w.checkpoint().unwrap();
+        // Anchored subtags 5 and 6: every cut file is refused.
+        for n in 0..bytes.len() {
+            assert!(System::from_checkpoint(&bytes[..n]).is_none());
+        }
+        let mut restored = System::from_checkpoint(&bytes).unwrap();
         assert_eq!(restored.joints, w.joints);
         w.step(1e-3).unwrap();
         restored.step(1e-3).unwrap();

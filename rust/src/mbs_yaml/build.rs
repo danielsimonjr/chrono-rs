@@ -1180,6 +1180,21 @@ mod tests {
         let axis1 = turned.orientation.rotate(frame[2]);
         assert!((rotation - relative.dot(axis1)).abs() < 1e-15);
         assert!((rotation - relative.dot(second.orientation.rotate(axis2))).abs() > 0.1);
+        // Once body 1 moves off the frame point of body 2, the turning frame 2
+        // adds -omega_2 x (p1 - p2) to the speed of a linear motor.
+        let mut moved = first.clone();
+        moved.position += Vec3::new(0.05, -0.1, 0.2);
+        let mut spun = second.clone();
+        spun.angular_velocity = Vec3::new(0., 1.5, 0.5);
+        let speed = frame_speed([&moved, &spun], true, axis2, frame);
+        let p1 = moved.position + moved.orientation.rotate(frame[0]);
+        let p2 = spun.position + spun.orientation.rotate(frame[1]);
+        let v1 = moved.velocity + moved.angular_velocity.cross(p1 - moved.position);
+        let v2 = spun.velocity + spun.angular_velocity.cross(p2 - spun.position);
+        let relative = v1 - v2 - spun.angular_velocity.cross(p1 - p2);
+        let axis = spun.orientation.rotate(axis2);
+        assert!((speed - relative.dot(axis)).abs() < 1e-15);
+        assert!((speed - (v1 - v2).dot(axis)).abs() > 0.1);
         // A fixed body neither moves nor spins.
         let mut ground = second.clone();
         ground.fixed = true;

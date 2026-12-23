@@ -44,6 +44,12 @@ for (let scene = 0; scene < 9; scene++) {
     assert.throws(() => add(b1, b1, point), RangeError);
     assert.throws(() => add(b1, 9, point), RangeError);
     assert.throws(() => add(b1, b2, [NaN, 0, 0]), RangeError);
+    assert.throws(() => add(b1, b2, [Infinity, 0, 0]), RangeError);
+    if (scene === 0) {
+        // A pair of fixed bodies is refused; the extra body comes last, so the other handles stay.
+        const ground = world.addBody({ mass: 1, fixed: true });
+        assert.throws(() => add(truss, ground, point), RangeError);
+    }
     const joints = hinged ? 1 : 0;
     assert.equal(add(b1, b2, point), joints);
     const centre = hinged ? [0, 0, 0] : p2;
