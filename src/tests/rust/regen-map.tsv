@@ -52,6 +52,7 @@ beam-sections.csv	beam-sections		beam-sections.csv
 beam-spin.csv	beam-spin		beam-spin.csv
 beam-transient.csv	beam-transient		beam-transient.csv
 binding-pendulum.csv	binding-pendulum		binding-pendulum.csv
+blender-commands.csv	blender-commands		blender-commands.csv
 blender-contacts.csv	blender-contacts		blender-contacts.csv
 blender-deform.csv	blender-deform		blender-deform.csv
 blender-export.csv	blender-export		cpp.csv
@@ -224,6 +225,7 @@ euler-winding.csv	euler-frame		euler-winding.csv
 exchange-path-samples.csv	exchange-text		path-samples.csv
 exchange-povray-program.csv	exchange-povray		povray-program.csv
 exchange-output-program.csv	exchange-output		output-program.csv
+gnuplot-script.csv	gnuplot-script		gnuplot-script.csv
 explicit-archive.csv	explicit-archive		explicit-archive.csv
 explicit-slider-bias.csv	slider-assembly	--explicit	explicit-slider-bias.csv
 explicit-slider.csv	slider-assembly	--explicit	explicit-slider.csv
@@ -376,6 +378,7 @@ fmi-drive.csv	fmi-drive	?	-
 fmi-vehicle.csv	fmi-drive	?	-
 fmi-description.csv	fmi-description	-	fmi-description.csv
 fmi-units.csv	fmi-units	-	fmi-units.csv
+fmi2-visual-shapes.csv	fmi2-visual-shapes		fmi2-visual-shapes.csv
 hdf5-utils.csv	hdf5-utils		cpp.csv
 hht-archive.csv	hht-archive		hht-archive.csv
 hht-checkpoint.csv	slider-assembly	--checkpoint	hht-checkpoint.csv
@@ -561,6 +564,7 @@ parser-cable-spatial.csv	parser-cable	?	-
 parser-cable.csv	parser-cable	?	-
 parser-opensim.csv	parser-opensim		cpp.csv
 parser-opensim-actuators.csv	parser-opensim-actuators		cpp.csv
+parser-opensim-standin.csv	parser-opensim-standin		parser-opensim-standin.csv
 parser-yaml.csv	parser-yaml	?	-
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv
@@ -619,6 +623,7 @@ robot-torque.csv	robot-torque	?	-
 robot-viper.csv	robot-viper		cpp.csv
 ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv and ros-handlers.hex
 ros-imu.csv	ros-imu	?	-
+ros-manager.csv	ros-manager		ros-manager.csv
 ros-vehicle.csv	ros-vehicle	?	-
 rotating-mesh-sweep.csv	rotating-mesh-sweep		rotating-mesh-sweep.csv
 rotating-sweep.csv	rotating-sweep		rotating-sweep.csv
@@ -626,6 +631,7 @@ rounded-solids.csv	rounded-solids		rounded-solids.csv
 scalar-cohesion.csv	nsc-cohesion		contacts.csv
 scalar-compliance.csv	nsc-compliance	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 scalar-mixed.csv	nsc-mixed	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
+gps-utils.csv	gps-utils		gps-utils.csv
 sensor-dynamics.csv	sensor-dynamics		cpp.csv
 sensor-image-compare.csv	sensor-image-compare		cpp.csv
 sensor-json.csv	sensor-json		cpp.csv
@@ -737,6 +743,8 @@ static-relaxing.csv	slider-assembly	--relaxing	static-relaxing.csv
 step-control-policy.csv	step-control	--policy	step-control-policy.csv
 step-control.csv	step-control		step-control.csv
 synchrono-messages.csv	synchrono-messages		synchrono-messages.csv
+synchrono-approach.csv	synchrono-approach		synchrono-approach.csv and synchrono-approach.hex
+synchrono-agent-keys.csv	synchrono-agent-keys		synchrono-agent-keys.csv
 synchrono-controller.csv	synchrono-controller		synchrono-controller.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-environment.csv	synchrono-environment		synchrono-environment.csv and synchrono-environment.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-zombies.csv	synchrono-zombies		synchrono-zombies.csv and synchrono-zombies.hex (build configured with CH_ENABLE_MODULE_VEHICLE)

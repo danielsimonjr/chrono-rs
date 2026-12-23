@@ -1,0 +1,383 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<OpenSimDocument Version="30000">
+	<Model name="standin_me">
+		<credits>Conlain Kelly</credits>
+		<publications>For testing</publications>
+		<length_units>meters</length_units>
+		<force_units>N</force_units>
+		<gravity> 0 -9.80665 0</gravity>
+		<BodySet>
+			<objects>
+				<Body name="ground">
+					<mass>0</mass>
+					<mass_center> 0 0 0</mass_center>
+					<inertia_xx>0</inertia_xx>
+					<inertia_yy>0</inertia_yy>
+					<inertia_zz>0</inertia_zz>
+					<inertia_xy>0</inertia_xy>
+					<inertia_xz>0</inertia_xz>
+					<inertia_yz>0</inertia_yz>
+					<Joint />
+					<VisibleObject>
+						<GeometrySet>
+							<objects>
+								<DisplayGeometry>
+									<geometry_file>Unassigned</geometry_file>
+									<color> 1 1 1</color>
+									<texture_file />
+									<transform> 0 0 0 0 0 0</transform>
+									<scale_factors> 1 1 1</scale_factors>
+									<display_preference>4</display_preference>
+									<opacity>1</opacity>
+								</DisplayGeometry>
+							</objects>
+							<groups />
+						</GeometrySet>
+						<scale_factors> 1 1 1</scale_factors>
+						<transform> 0 0 0 0 0 0</transform>
+						<show_axes>true</show_axes>
+						<display_preference>4</display_preference>
+					</VisibleObject>
+					<WrapObjectSet>
+						<objects />
+						<groups />
+					</WrapObjectSet>
+				</Body>
+				<Body name="rod">
+					<mass>1</mass>
+					<mass_center> 0 0 0</mass_center>
+					<inertia_xx>1</inertia_xx>
+					<inertia_yy>1</inertia_yy>
+					<inertia_zz>1</inertia_zz>
+					<inertia_xy>0</inertia_xy>
+					<inertia_xz>0</inertia_xz>
+					<inertia_yz>0</inertia_yz>
+					<Joint>
+						<CustomJoint name="pin1">
+							<parent_body>ground</parent_body>
+							<location_in_parent>0 0 0</location_in_parent>
+							<orientation_in_parent>0 0 0</orientation_in_parent>
+							<location>0 .5 0</location>
+							<orientation>0 0 0 </orientation>
+							<CoordinateSet>
+								<objects>
+									<Coordinate name="q1">
+										<motion_type>rotational</motion_type>
+										<default_value>1.35</default_value>
+										<default_speed_value>0</default_speed_value>
+										<range>-1.54 1.54</range>
+										<clamped>false</clamped>
+										<locked>false</locked>
+										<prescribed_function />
+										<prescribed>false</prescribed>
+									</Coordinate>
+								</objects>
+								<groups />
+							</CoordinateSet>
+							<SpatialTransform>
+								<TransformAxis name="rotation1">
+									<coordinates>q1</coordinates>
+									<axis>1 0 0</axis>
+									<function>
+										<SimmSpline name="f11">
+											<x> 0 0.174533 0.349066 0.523599 0.698132 0.872665 1.0472 1.22173 1.39626 1.5708 1.74533 1.91986 2.0944</x>
+											<y> 0.00113686 -0.00629212 -0.105582 -0.253683 -0.414245 -0.579047 -0.747244 -0.91799 -1.09044 -1.26379 -1.43763 -1.61186 -1.78634</y>
+										</SimmSpline>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="rotation2">
+									<coordinates></coordinates>
+									<axis>0 0 1</axis>
+									<function>
+										<Constant>
+											<value>0</value>
+										</Constant>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="rotation3">
+									<coordinates></coordinates>
+									<axis>0 1 0</axis>
+									<function>
+										<Constant>
+											<value>0</value>
+										</Constant>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="translation1">
+									<coordinates></coordinates>
+									<axis>0 1 0</axis>
+									<function>
+										<Constant>
+											<value>0</value>
+										</Constant>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="translation2">
+									<coordinates></coordinates>
+									<axis>0 0 1</axis>
+									<function>
+										<Constant>
+											<value>0</value>
+										</Constant>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="translation3">
+									<coordinates></coordinates>
+									<axis>1 0 0</axis>
+									<function>
+										<Constant>
+											<value>0</value>
+										</Constant>
+									</function>
+								</TransformAxis>
+							</SpatialTransform>
+							<reverse>false</reverse>
+						</CustomJoint>
+					</Joint>
+					<VisibleObject>
+						<GeometrySet>
+							<objects>
+								<DisplayGeometry>
+									<geometry_file>cylinder.vtp</geometry_file>
+									<color> 1 1 1</color>
+									<texture_file />
+									<transform> 0 0 0 0 0.25 0</transform>
+									<scale_factors> 0.02 0.5 0.02</scale_factors>
+									<display_preference>4</display_preference>
+									<opacity>1</opacity>
+								</DisplayGeometry>
+								<DisplayGeometry>
+									<geometry_file>sphere.vtp</geometry_file>
+									<color> 1 1 1</color>
+									<texture_file />
+									<transform> 0 0 0 0 0 0</transform>
+									<scale_factors> 0.1 0.1 0.1</scale_factors>
+									<display_preference>4</display_preference>
+									<opacity>1</opacity>
+								</DisplayGeometry>
+							</objects>
+							<groups />
+						</GeometrySet>
+						<scale_factors> 1 1 1</scale_factors>
+						<transform> 0 0 0 0 0 0</transform>
+						<show_axes>true</show_axes>
+						<display_preference>4</display_preference>
+					</VisibleObject>
+					<WrapObjectSet>
+						<objects />
+						<groups />
+					</WrapObjectSet>
+				</Body>
+				<Body name="rod2">
+					<mass>1</mass>
+					<mass_center> 0 0 0</mass_center>
+					<inertia_xx>1</inertia_xx>
+					<inertia_yy>1</inertia_yy>
+					<inertia_zz>1</inertia_zz>
+					<inertia_xy>0</inertia_xy>
+					<inertia_xz>0</inertia_xz>
+					<inertia_yz>0</inertia_yz>
+					<Joint>
+						<CustomJoint name="slide2">
+							<parent_body>rod</parent_body>
+							<location_in_parent>0 -0.5 0.25</location_in_parent>
+							<orientation_in_parent>0.1 0.2 -0.3</orientation_in_parent>
+							<location>0 .5 0</location>
+							<orientation>0 0 0 </orientation>
+							<CoordinateSet>
+								<objects>
+									<Coordinate name="q2">
+										<motion_type>rotational</motion_type>
+										<default_value>0.4</default_value>
+										<default_speed_value>0</default_speed_value>
+										<range>-1.54 1.54</range>
+										<clamped>false</clamped>
+										<locked>false</locked>
+										<prescribed_function />
+										<prescribed>false</prescribed>
+									</Coordinate>
+								</objects>
+								<groups />
+							</CoordinateSet>
+							<SpatialTransform>
+								<TransformAxis name="rotation1">
+									<coordinates>q2</coordinates>
+									<axis>1 0 0</axis>
+									<function>
+										<SimmSpline name="f11">
+											<x> 0 0.174533 0.349066 0.523599 0.698132 0.872665 1.0472 1.22173 1.39626 1.5708 1.74533 1.91986 2.0944</x>
+											<y> 0.00113686 -0.00629212 -0.105582 -0.253683 -0.414245 -0.579047 -0.747244 -0.91799 -1.09044 -1.26379 -1.43763 -1.61186 -1.78634</y>
+										</SimmSpline>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="rotation2">
+									<coordinates></coordinates>
+									<axis>0 0 1</axis>
+									<function>
+										<Constant><value>0.3</value></Constant>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="rotation3">
+									<coordinates></coordinates>
+									<axis>0 1 0</axis>
+									<function>
+										<Constant>
+											<value>0</value>
+										</Constant>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="translation1">
+									<coordinates>q2 q9</coordinates>
+									<axis>0 2 0</axis>
+									<function>
+										<LinearFunction><coefficients> 0.5 -0.125</coefficients></LinearFunction>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="translation2">
+									<coordinates>q9</coordinates>
+									<axis>0 0 1</axis>
+									<function>
+										<LinearFunction><coefficients> 3 0.5</coefficients></LinearFunction>
+									</function>
+								</TransformAxis>
+								<TransformAxis name="translation3">
+									<coordinates></coordinates>
+									<axis>1 0 0</axis>
+									<function>
+										<Constant><value>0.75</value></Constant>
+									</function>
+								</TransformAxis>
+							</SpatialTransform>
+							<reverse>false</reverse>
+						</CustomJoint>
+					</Joint>
+					<VisibleObject>
+						<GeometrySet>
+							<objects>
+								<DisplayGeometry>
+									<geometry_file>cylinder.vtp</geometry_file>
+									<color> 1 1 1</color>
+									<texture_file />
+									<transform> 0 0 0 0 0.25 0</transform>
+									<scale_factors> 0.02 0.5 0.02</scale_factors>
+									<display_preference>4</display_preference>
+									<opacity>1</opacity>
+								</DisplayGeometry>
+								<DisplayGeometry>
+									<geometry_file>sphere.vtp</geometry_file>
+									<color> 1 1 1</color>
+									<texture_file />
+									<transform> 0 0 0 0 0 0</transform>
+									<scale_factors> 0.1 0.1 0.1</scale_factors>
+									<display_preference>4</display_preference>
+									<opacity>1</opacity>
+								</DisplayGeometry>
+							</objects>
+							<groups />
+						</GeometrySet>
+						<scale_factors> 1 1 1</scale_factors>
+						<transform> 0 0 0 0 0 0</transform>
+						<show_axes>true</show_axes>
+						<display_preference>4</display_preference>
+					</VisibleObject>
+					<WrapObjectSet>
+						<objects />
+						<groups />
+					</WrapObjectSet>
+				</Body>
+				<Body name="rod3">
+					<mass>1</mass>
+					<mass_center> 0 0 0</mass_center>
+					<inertia_xx>1</inertia_xx>
+					<inertia_yy>1</inertia_yy>
+					<inertia_zz>1</inertia_zz>
+					<inertia_xy>0</inertia_xy>
+					<inertia_xz>0</inertia_xz>
+					<inertia_yz>0</inertia_yz>
+					<Joint>
+						<FreeJoint name="free3">
+							<parent_body>rod2</parent_body>
+							<location_in_parent>0.2 0 0</location_in_parent>
+							<orientation_in_parent>0 0.5 0</orientation_in_parent>
+							<location>0 0.25 0</location>
+							<orientation>0.3 0 0</orientation>
+							<CoordinateSet>
+								<objects>
+									<Coordinate name="free_x">
+										<motion_type>translational</motion_type>
+										<default_value>7</default_value>
+									</Coordinate>
+								</objects>
+								<groups />
+							</CoordinateSet>
+							<reverse>false</reverse>
+						</FreeJoint>
+					</Joint>
+					<VisibleObject>
+						<GeometrySet>
+							<objects>
+								<DisplayGeometry>
+									<geometry_file>cylinder.vtp</geometry_file>
+									<color> 1 1 1</color>
+									<texture_file />
+									<transform> 0 0 0 0 0.25 0</transform>
+									<scale_factors> 0.02 0.5 0.02</scale_factors>
+									<display_preference>4</display_preference>
+									<opacity>1</opacity>
+								</DisplayGeometry>
+								<DisplayGeometry>
+									<geometry_file>sphere.vtp</geometry_file>
+									<color> 1 1 1</color>
+									<texture_file />
+									<transform> 0 0 0 0 0 0</transform>
+									<scale_factors> 0.1 0.1 0.1</scale_factors>
+									<display_preference>4</display_preference>
+									<opacity>1</opacity>
+								</DisplayGeometry>
+							</objects>
+							<groups />
+						</GeometrySet>
+						<scale_factors> 1 1 1</scale_factors>
+						<transform> 0 0 0 0 0 0</transform>
+						<show_axes>true</show_axes>
+						<display_preference>4</display_preference>
+					</VisibleObject>
+					<WrapObjectSet>
+						<objects />
+						<groups />
+					</WrapObjectSet>
+				</Body>
+
+			</objects>
+			<groups />
+		</BodySet>
+		<ConstraintSet>
+			<objects />
+			<groups />
+		</ConstraintSet>
+		<ForceSet>
+			<objects>
+
+			</objects>
+			<groups />
+		</ForceSet>
+		<MarkerSet>
+			<objects>
+				<Marker name="body1">
+					<body>rod</body>
+					<location> 0 0 0</location>
+					<fixed>false</fixed>
+				</Marker>
+			</objects>
+			<groups />
+		</MarkerSet>
+		<ContactGeometrySet>
+			<objects />
+			<groups />
+		</ContactGeometrySet>
+		<ControllerSet name="Controllers">
+			<objects />
+			<groups />
+		</ControllerSet>
+	</Model>
+</OpenSimDocument>

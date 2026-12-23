@@ -10601,6 +10601,27 @@ export async function readSensorJson(source, text, { template = "", compiledQuir
     return { template: kind, updateRate: d[1], lag: none(d[2]), collectionWindow: none(d[3]), settings, filters };
 }
 
+// The coordinate conversions of ChGPSUtils on a spherical Earth: GPS points
+// are [longitude, latitude, altitude] in degrees and metres, Cartesian and
+// east-north-up points in metres; the reference is a GPS point that also
+// serves as the Cartesian origin, as in C++. gpsToCartesian takes the short
+// longitude difference across the antimeridian; with { compiledQuirks: true }
+// it takes the raw difference and cartesianToGps wraps by one turn at most,
+// as the compiled C++ does.
+export async function gpsUtils(source, { compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    const convert = kind => (coords, reference) => {
+        check([coords, reference].every(v => Array.isArray(v) && v.length === 3));
+        const n = wasm.gps_utils_convert(kind, ...coords, ...reference, compiledQuirks ? 1 : 0);
+        check(n === 3);
+        return Array.from(geometryResult(wasm, n));
+    };
+    return {
+        cartesianToGps: convert(0), gpsToCartesian: convert(1), cartesianToEnu: convert(2),
+        enuToCartesian: convert(3), enuToGps: convert(4), gpsToEnu: convert(5),
+    };
+}
+
 // ChDynamicsManager with GPS, accelerometer, gyroscope, magnetometer and
 // tachometer sensors. Body states are { position, rotation (wxyz), velocity,
 // angularVelocity, acceleration, angularAcceleration } in world axes.
@@ -17945,10 +17966,12 @@ export async function createOutput(source, { format = "hdf5", mode = "frames", c
 // The result is text. Nothing starts gnuplot.
 export async function writeGnuPlot(source, operations) {
     check(Array.isArray(operations) && operations.length > 0 && operations.length <= 100000);
+    // String(-0) is "0": keep the sign that std::to_string prints.
+    const number = v => Object.is(v, -0) ? "-0" : String(v);
     const cell = a => {
-        if (Array.isArray(a)) { check(a.every(Number.isFinite)); return a.join(" "); }
+        if (Array.isArray(a)) { check(a.every(Number.isFinite)); return a.map(number).join(" "); }
         if (typeof a === "boolean") return a ? "1" : "0";
-        if (typeof a === "number") { check(Number.isFinite(a)); return String(a); }
+        if (typeof a === "number") { check(Number.isFinite(a)); return number(a); }
         check(typeof a === "string" && !/[\t\n\r\0\uD800-\uDFFF]/u.test(a));
         return a;
     };
@@ -19016,7 +19039,40 @@ export async function createVisualModel(source) {
         }
         return packet;
     }
-    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs, geometry, items, links) {
+    // ChBlender custom command hooks: one assets script, frame data and one
+    // command text per body for each frame, written verbatim as Python.
+    function blenderCommands(frames, count, customScript = "", frameData, frameCommands, background = [1, 1, 1],
+        compiledQuirks = false) {
+        const encoder = new TextEncoder();
+        const parts = [];
+        let size = 0;
+        const text = value => {
+            check(typeof value === "string" && !value.includes("\0"));
+            const bytes = encoder.encode(value);
+            size += bytes.length + 1;
+            check(bytes.length <= 1024 * 1024 && size <= 4 * 1024 * 1024);
+            parts.push(bytes);
+        };
+        text(customScript);
+        check(frameData === undefined || (Array.isArray(frameData) && frameData.length === frames));
+        check(frameCommands === undefined || (Array.isArray(frameCommands) && frameCommands.length === frames));
+        for (let i = 0; i < frames; i++) {
+            text(frameData?.[i] ?? "");
+            const row = frameCommands?.[i] ?? [];
+            check(Array.isArray(row) && row.length <= count);
+            for (let j = 0; j < count; j++) text(row[j] ?? "");
+        }
+        const rgb = vector(background);
+        check(rgb.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && typeof compiledQuirks === "boolean");
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of parts) {
+            bytes.set(part, offset);
+            offset += part.length + 1;
+        }
+        return { bytes, args: [frames, count, ...rgb, Number(compiledQuirks)] };
+    }
+    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs, geometry, items, links, custom) {
         check(typeof wasm.visual_blender_mapped === "function");
         check(materials.length === 0 || Array.isArray(materials[0]));
         const width = materials[0]?.length ?? 0;
@@ -19071,8 +19127,12 @@ export async function createVisualModel(source) {
             }
         }
         paths.push("");
-        writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
         const header = scene === undefined && !glyphs && !geometry && !items && !links ? [] : blenderScene(scene === undefined ? {} : scene);
+        if (custom) {
+            writeBytes(wasm, custom.bytes);
+            check(wasm.visual_blender_commands(...custom.args));
+        }
+        writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
         writeVectors(wasm, wasm.mesh_values, links ?? [], items ?? [], geometry ?? [], glyphs ?? [], header, owners, data, [layers.length, width], uv, values);
         if (links) return wasm.visual_blender_links(owners.length, count, yUp, frames, glyphs?.length ?? 0,
             geometry?.length ?? 0, items?.length ?? 0, links.length);
@@ -19294,7 +19354,8 @@ export async function createVisualModel(source) {
         // frameContacts[i] accepts the result of world.contactReports().
         exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [],
             scene, frameContacts, contactStyle, frameMeshes, frameBodies, rank = -1, bodyTags, visibleOnly = false,
-            frameLinks, linkSize } = {}) {
+            frameLinks, linkSize, customScript, frameData, frameCommands, background, compiledQuirks } = {}) {
+            wasm.visual_blender_commands(0, 0, 1, 1, 1, 0);
             check(Array.isArray(uvMaps) && uvMaps.length <= 100_000 && Array.isArray(frameMaterials));
             check(Array.isArray(frames) && frames.length > 0 && Array.isArray(frames[0]));
             const count = frames[0].length;
@@ -19306,6 +19367,8 @@ export async function createVisualModel(source) {
             const items = blenderItems(frames.length, count, rank, visibleOnly, bodyTags, frameBodies);
             const geometry = frameMeshes === undefined ? null : blenderMeshes(frames.length, frameMeshes);
             const glyphs = frameContacts === undefined ? null : blenderContacts(frames.length, frameContacts, contactStyle);
+            const custom = [customScript, frameData, frameCommands, background, compiledQuirks].every(v => v === undefined)
+                ? null : blenderCommands(frames.length, count, customScript, frameData, frameCommands, background, compiledQuirks);
             check(Number.isInteger(startFrame) && startFrame >= 0 &&
                 startFrame + frames.length <= 0x100000000 && (up === "Y" || up === "Z"));
             check(Array.isArray(owners) && owners.length <= 100_000 && owners.every(validId));
@@ -19321,8 +19384,9 @@ export async function createVisualModel(source) {
                 }
             }
             let n;
-            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs || geometry || items || links) {
-                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs, geometry, items, links);
+            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs || geometry || items || links || custom) {
+                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs, geometry,
+                    items, links, custom);
             } else {
                 writeVectors(wasm, wasm.mesh_values, owners, data);
                 n = wasm.visual_blender(owners.length, count, up === "Y");
@@ -19955,7 +20019,7 @@ export async function createSynLanes(source) {
 // (RED a, GREEN b, YELLOW c, ...). update(time) changes each due lane once and
 // measures the next change from that time, as the C++ class does. message()
 // gives the environment message in the JSON form of createSynMessages and
-// packet() its size-prefixed SynFlatBuffers buffer.
+// packet() its size-prefixed SynFlatBuffers buffer. key() gives { key, id }.
 export async function createSynEnvironment(source) {
     const wasm = await instantiate(source);
     wasm.syn_env_init();
@@ -19973,7 +20037,13 @@ export async function createSynEnvironment(source) {
             check(index >= 0);
             return index;
         },
-        setKey([node, agent]) { check(wasm.syn_env_set_key(node, agent)); },
+        setKey([node, agent]) { check([node, agent].every(v => (v | 0) === v) && wasm.syn_env_set_key(node, agent)); },
+        // GetKey and GetID: the key starts at [0, 0] and messages carry the
+        // source [-1, -1] until setKey, as the C++ SynAgent.
+        key() {
+            const [node, agent, id] = Array.from(geometryResult(wasm, wasm.syn_env_key()));
+            return { key: [node, agent], id };
+        },
         setColor(intersection, approach, lane, color) {
             check([intersection, approach, lane, color].every(Number.isInteger));
             check(wasm.syn_env_set_color(intersection, approach, lane, color));
@@ -20162,7 +20232,11 @@ export async function createSynMessages(source) {
             check(Array.isArray(messages));
             return run(new TextEncoder().encode(JSON.stringify(messages)), () => wasm.syn_messages_from_json());
         },
-        decode: packet => JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json()))),
+        // compiledQuirks refuses a top-level approach message, as SynMessageFactory throws.
+        decode(packet, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json(Number(compiledQuirks)))));
+        },
     };
 }
 
@@ -20171,19 +20245,22 @@ export async function createSynMessages(source) {
  * `advance({ time, dt, ... }, payload)` returns { publications: [{ topic, type, reliable, latched, depth, bytes }], ... }.
  * Publish each one with node.publish(topic, type, { reliable, latched, depth }, bytes).
  */
+// `[json length u32][json][payload]` in INPUT, then run().
+function rosCall(wasm, json, payload = new Uint8Array(0), run) {
+    const text = new TextEncoder().encode(JSON.stringify(json));
+    check(payload instanceof Uint8Array && text.length + payload.length <= 16 * 1024 * 1024);
+    const bytes = new Uint8Array(4 + text.length + payload.length);
+    new DataView(bytes.buffer).setUint32(0, text.length, true);
+    bytes.set(text, 4);
+    bytes.set(payload, 4 + text.length);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    return run();
+}
 export async function createRosHandler(source, description) {
     const wasm = await instantiate(source);
-    function call(json, payload = new Uint8Array(0), run) {
-        const text = new TextEncoder().encode(JSON.stringify(json));
-        const bytes = new Uint8Array(4 + text.length + payload.length);
-        new DataView(bytes.buffer).setUint32(0, text.length, true);
-        bytes.set(text, 4);
-        bytes.set(payload, 4 + text.length);
-        const at = wasm.input_buffer(bytes.length) >>> 0;
-        check(at !== 0);
-        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
-        return run();
-    }
+    const call = (json, payload, run) => rosCall(wasm, json, payload, run);
     const id = call(description, undefined, () => wasm.ros_handler_open());
     check(id !== 0);
     return {
@@ -20211,7 +20288,69 @@ export async function createRosHandler(source, description) {
     };
 }
 export async function createNetNode(source, config) {
+    return netNode(await instantiate(source), config);
+}
+/**
+ * ChROSManager on a group node: `node` is the createNetNode interface of its
+ * transport. `register(description)` opens a handler of createRosHandler and
+ * moves it into the manager (returns its index); `initialize()` subscribes
+ * the subscribing handlers and joins the group; `update(time, dt, inputs,
+ * payloads)` delivers the received samples, then advances every handler in
+ * registration order with its createRosHandler input and publishes. It
+ * returns { alive, ticks, rates, outputs }: the tick counts, update rates and
+ * the driver inputs or Viper actions of each handler.
+ */
+export async function createRosManager(source, { nodeName = "", ...config } = {}) {
     const wasm = await instantiate(source);
+    check(typeof nodeName === "string" && nodeName.length <= 255);
+    const node = netNode(wasm, config);
+    const name = new TextEncoder().encode(nodeName);
+    const at = wasm.input_buffer(name.length) >>> 0;
+    check(at !== 0 || name.length === 0);
+    new Uint8Array(wasm.memory.buffer, at, name.length).set(name);
+    const id = wasm.ros_manager_open(node.id);
+    check(id !== 0);
+    return {
+        node,
+        register(description) {
+            const handler = rosCall(wasm, description, undefined, () => wasm.ros_handler_open());
+            check(handler !== 0);
+            const index = wasm.ros_manager_register(id, handler);
+            if (index < 0) wasm.ros_handler_close(handler);
+            check(index >= 0);
+            return index;
+        },
+        initialize: () => check(wasm.ros_manager_initialize(id) === 1),
+        get initialized() {
+            return wasm.ros_manager_initialized(id) === 1;
+        },
+        update(time, dt, inputs = [], payloads = []) {
+            check(Array.isArray(inputs) && Array.isArray(payloads) && payloads.length <= inputs.length);
+            check(payloads.every(p => p instanceof Uint8Array));
+            const total = payloads.reduce((n, p) => n + p.length, 0);
+            check(total <= 16 * 1024 * 1024);
+            const joined = new Uint8Array(total);
+            let offset = 0;
+            const json = inputs.map((input, i) => {
+                check(input && typeof input === "object" && !Array.isArray(input));
+                const payload = payloads[i] ?? new Uint8Array(0);
+                joined.set(payload, offset);
+                offset += payload.length;
+                return { ...input, payload: payload.length };
+            });
+            const length = rosCall(wasm, { time, dt, inputs: json }, joined, () => wasm.ros_manager_update(id));
+            check(length > 0);
+            const bytes = new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, length).slice();
+            const jsonLength = new DataView(bytes.buffer).getUint32(0, true);
+            return JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + jsonLength)));
+        },
+        close() {
+            wasm.ros_manager_close(id);
+            node.close();
+        },
+    };
+}
+function netNode(wasm, config) {
     const { rank, founders = [], keepaliveMs = 0, timeoutMs = 0, maxFrame = 0 } = config;
     check(Number.isInteger(rank) && rank >= 0 && rank < 2 ** 32 - 1 && Array.isArray(founders));
     function put(bytes) {
@@ -20252,6 +20391,7 @@ export async function createNetNode(source, config) {
     }
     const status = code => (code < 0 ? fail(code) : code);
     return {
+        id,
         rank,
         peerUp: (peer, now) => wasm.net_peer_up(id, peer, now),
         peerDown: (peer, now) => wasm.net_peer_down(id, peer, now),
@@ -21010,9 +21150,12 @@ export async function parseAdams(source, text) {
 // OpenSim 30000 rigid tree. Reference and joint frames are initial world
 // poses. massCenter is expressed in the body's reference frame. actuators
 // names the point and torque actuators that applyActuators loads.
-export async function parseOpenSim(source, text) {
-    const { name, gravity, world, n, m, ids, read, vector, frame, wasm } =
-        await importWorld(source, text, "parse_opensim", 8 * 1024 * 1024, 14, 10);
+// { compiledQuirks: true } keeps the non-unit quaternions that the compiled
+// C++ builds for a CustomJoint rotation about an axis that is not a unit vector.
+export async function parseOpenSim(source, text, { compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean");
+    const { name, gravity, world, n, m, ids, read, vector, frame, wasm } = await importWorld(source, text,
+        compiledQuirks ? "parse_opensim_compiled" : "parse_opensim", 8 * 1024 * 1024, 14, 10);
     const bodies = Array.from({ length: n }, (_, i) => {
         const mass = read();
         return { name: ids[i], fixed: mass === 0, mass, massCenter: vector(), inertia: vector(), reference: frame() };
@@ -21031,7 +21174,23 @@ export async function parseOpenSim(source, text) {
         writeVectors(wasm, wasm.mesh_values, Array.from(excitations));
         check(wasm.opensim_apply(compiledQuirks));
     }
-    return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, applyActuators, world };
+    // JointInfo type and standin of each joint (a joint type other than the
+    // four kinds is a spherical stand-in), and the ControllerSet records,
+    // which drive nothing: { type, name, actuators, constants (null for a
+    // function other than Constant) }.
+    const size = wasm.opensim_records();
+    const records = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size))
+        .split("\n").filter(line => line.length > 0).map(line => line.split("\t"));
+    const words = text => text.split(" ").filter(w => w.length > 0);
+    records.filter(r => r[0] === "joint").forEach(([, type, standin], i) => Object.assign(joints[i], { type, standin: standin === "1" }));
+    const controllers = records.filter(r => r[0] === "controller").map(([, type, name, list, values]) => ({
+        type, name, actuators: words(list), constants: words(values).map(v => v === "-" ? null : Number(v)),
+    }));
+    // The records that the C++ does not read: constraints, contact geometry
+    // and forces other than the point and torque actuators.
+    const skipped = records.filter(r => r[0] === "skipped").map(([, type, name]) => ({ type, name }));
+    return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, controllers,
+        skipped, applyActuators, world };
 }
 
 // Marker playback of absolute body poses, one array per fixed time step.
@@ -21490,6 +21649,43 @@ function fmiRows(text) {
 
 function fmiText(wasm, size) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size));
+}
+
+// ChOutputFMU and AddFmuVisualShapes of Chrono::FMI 2 on a component that
+// starts with `time`. Both return { rows, values }: the description rows of
+// readModelDescription and a Map from each variable name to its value (a
+// number, or a string for a String variable). The JSON input is at most 1 MiB.
+function fmi2Output(wasm, kind, input, quirks) {
+    writeText(wasm, JSON.stringify(input));
+    const size = wasm.fmi2_output(kind, quirks ? 1 : 0);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    const all = fmiRows(fmiText(wasm, size));
+    const types = new Map(all.filter(r => r[0] === "var").map(r => [r[2], r[4]]));
+    const values = new Map(all.filter(r => r[0] === "value")
+        .map(([, name, value]) => [name, types.get(name) === "String" ? value : Number(value)]));
+    return { rows: all.filter(r => r[0] !== "value"), values };
+}
+
+// ChOutputFMU: entries are archived name-value pairs { name, type, value,
+// causality, variability } with type bool, int, char, unsigned, unsigned_long
+// (at most 2^53), real, float, string, enum (no variable), array (value: a
+// list of { type, value }, named by index) or object (value: entries). The
+// defaults are local and continuous, so an int, bool or string member needs
+// another variability. A member at the root is named with a leading dot.
+export async function fmi2ArchiveVariables(source, entries) {
+    check(Array.isArray(entries));
+    return fmi2Output(await instantiate(source), 0, { entries }, false);
+}
+
+// AddFmuVisualShapes: items are { name, identifier, customName, frame, shapes }
+// in the order of the assembly (bodies, links, shafts, meshes, others); frame
+// is GetVisualModelFrame as [x, y, z, e0, e1, e2, e3] (m), shapes null for no
+// visual model or a list of { class, frame } with the Chrono shape class name.
+// moves [{ identifier, frame }] then move items: their VISUALIZER frames
+// follow. compiledQuirks gives the throw of the compiled function.
+export async function fmi2VisualShapes(source, items, { moves = [], compiledQuirks = false } = {}) {
+    check(Array.isArray(items) && Array.isArray(moves) && typeof compiledQuirks === "boolean");
+    return fmi2Output(await instantiate(source), 1, { items, moves }, compiledQuirks);
 }
 
 // Read an FMI 2.0 or 3.0 modelDescription.xml (at most 4 MiB) into its rows.
