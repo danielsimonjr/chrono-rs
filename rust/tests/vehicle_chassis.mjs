@@ -9,12 +9,15 @@ const rows = (await readFile(new URL("vehicle-chassis.csv", import.meta.url), "u
     .trim().split("\n").map(line => line.split(",").map(Number));
 const core = await createVehicleCore(module);
 
-// Closed-form rigid-body kinematics: 1e-11 absolute (see vehicle_chassis.rs).
-const TOLERANCE = 1e-11;
+// Closed-form rigid-body kinematics: 2e-13 absolute; the largest measured
+// error is 1.5e-14 (see vehicle_chassis.rs).
+const TOLERANCE = 2e-13;
 const POINTS = [[0.7, -0.4, 0.3], [-2, 1, -0.5]];
 const positive = q => (q[0] < 0 ? q.map(x => -x) : q);
+let worst = 0;
 function close(actual, expected, what) {
     assert.equal(actual.length, expected.length, what);
+    actual.forEach((a, i) => (worst = Math.max(worst, Math.abs(a - expected[i]))));
     actual.forEach((a, i) => assert.ok(Math.abs(a - expected[i]) <= TOLERANCE, `${what} ${i}: ${a} vs ${expected[i]}`));
 }
 const states = new Map();
@@ -65,3 +68,4 @@ assert.throws(() => core.chassisQueries(s, { velocity: [Infinity, 0, 0] }), Rang
 assert.throws(() => core.chassisQueries(s, {}, { drag: [1, NaN, 1] }), RangeError);
 assert.throws(() => core.initializeRearChassis(s, [0, 0], [0, 0, 0], { position: [0, 0, 0], rotation: [1, 0, 0, 0] }), RangeError);
 assert.ok(core.chassisQueries(s, {}, { drag: [0.5, 2, 1.2] }).dragForce[0] === 0);
+console.log(`vehicle-chassis: largest error ${worst}`);

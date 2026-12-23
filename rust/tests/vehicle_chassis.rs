@@ -7,9 +7,10 @@ use chrono_rs::{
 };
 
 /// Closed-form rigid-body kinematics with lengths up to 5 m and rates up to
-/// 8 m/s²: 1e-11 absolute. The C++ frames go through rotation matrices and
-/// quaternion products in another order, which differs in the last bits.
-const TOLERANCE: f64 = 1e-11;
+/// 8 m/s²: 2e-13 absolute. The C++ frames go through rotation matrices and
+/// quaternion products in another order, which differs in the last bits; the
+/// largest measured error is 1.5e-14.
+const TOLERANCE: f64 = 2e-13;
 const POINTS: [Vec3; 2] = [Vec3::new(0.7, -0.4, 0.3), Vec3::new(-2., 1., -0.5)];
 
 fn rows() -> Vec<Vec<f64>> {

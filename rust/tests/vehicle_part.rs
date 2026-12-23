@@ -10,8 +10,9 @@ use chrono_rs::{
 
 /// Tags are integers and must match exactly. Rotated tensors use at most a
 /// few dozen rounded operations per entry; entries are compared within
-/// 1e-12 times the largest entry of the same matrix (at least 1).
-const RELATIVE: f64 = 1e-12;
+/// 1e-14 times the largest entry of the same matrix (at least 1). The
+/// largest measured error is 3.6e-16, a few rounding steps.
+const RELATIVE: f64 = 1e-14;
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("vehicle-part.csv")

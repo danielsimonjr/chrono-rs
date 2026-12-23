@@ -6,8 +6,10 @@ use chrono_rs::{
 };
 
 /// Closed-form products of unit vectors with coordinates up to 2e3 m:
-/// compared within 1e-11 absolute, scaled by the location magnitude (at least 1).
-const TOLERANCE: f64 = 1e-11;
+/// compared within 1e-15 absolute, scaled by the location magnitude (at least
+/// 1). The measured error is 0: both sides do the same operations in the same
+/// order; the bound leaves room for a few rounding steps.
+const TOLERANCE: f64 = 1e-15;
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("vehicle-world-frame.csv")

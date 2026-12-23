@@ -9,8 +9,10 @@ const rows = (await readFile(new URL("vehicle-world-frame.csv", import.meta.url)
     .trim().split("\n").map(line => line.split(",").map(Number));
 const core = await createVehicleCore(module);
 
-// Closed-form products of unit vectors: 1e-11 times the location magnitude (at least 1).
-const TOLERANCE = 1e-11;
+// Closed-form products of unit vectors: 1e-15 times the location magnitude (at
+// least 1); the measured error is 0 (see vehicle_world_frame.rs).
+const TOLERANCE = 1e-15;
+let worst = 0;
 assert.equal(rows.length, 35);
 for (const r of rows) {
     const options = r[0] === 0 ? {} : r[0] === 1 ? { yUp: true } : { rotation: r.slice(1, 10) };
@@ -22,6 +24,7 @@ for (const r of rows) {
     const expected = r.slice(13);
     assert.equal(actual.length, expected.length);
     const scale = Math.max(1, Math.hypot(...loc));
+    actual.forEach((a, i) => (worst = Math.max(worst, Math.abs(a - expected[i]) / scale)));
     actual.forEach((a, i) => assert.ok(Math.abs(a - expected[i]) <= TOLERANCE * scale,
         `frame ${r[0]} field ${i}: ${a} vs ${expected[i]}`));
     // Without the quirk, the point is the projection onto the world horizontal plane.
@@ -37,3 +40,4 @@ for (const options of [{ rotation: [2, 0, 0, 0, 2, 0, 0, 0, 2] }, { rotation: [1
     assert.throws(() => core.worldFrame([0, 0, 0], options), RangeError);
 }
 assert.throws(() => core.worldFrame([0, NaN, 0]), RangeError);
+console.log(`vehicle-world-frame: largest scaled error ${worst}`);

@@ -9,11 +9,13 @@ const rows = (await readFile(new URL("vehicle-part.csv", import.meta.url), "utf8
     .trim().split("\n").map(line => line.split(",").map(Number));
 const core = await createVehicleCore(module);
 
-// Tags are integers: exact. Tensors: 1e-12 of the largest entry of the matrix (at least 1).
-const RELATIVE = 1e-12;
+// Tags are integers: exact. Tensors: 1e-14 of the largest entry of the matrix (at least 1).
+const RELATIVE = 1e-14; // largest measured error 3.6e-16 (see vehicle_part.rs)
+let worst = 0;
 function closeAll(actual, expected, what) {
     assert.equal(actual.length, expected.length);
     const scale = Math.max(1, ...expected.map(Math.abs));
+    actual.forEach((a, i) => (worst = Math.max(worst, Math.abs(a - expected[i]) / scale)));
     actual.forEach((a, i) => assert.ok(Math.abs(a - expected[i]) <= RELATIVE * scale,
         `${what} ${i}: ${a} vs ${expected[i]}`));
 }
@@ -58,3 +60,4 @@ assert.throws(() => core.composeInertia([{ ...part, com: frame([0, 0, 0, 0, 0, 0
 assert.throws(() => core.composeInertia([]), RangeError);
 // The memory stays bounded after the largest accepted composition.
 assert.ok(core.composeInertia([part]).length === 1);
+console.log(`vehicle-part: largest relative error ${worst}`);
