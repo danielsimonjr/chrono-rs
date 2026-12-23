@@ -2543,8 +2543,8 @@ built problem gives the same APGD result as the compiled one;
 `ChSystemMulticoreNSC::CalculateContactForces` (Fc = D γ / h, the values of
 `GetBodyContactForce` and `GetBodyContactTorque`), bit for bit on the same
 steps. A build takes at most 65536 contacts (2048 through Wasm) and 4096
-bodies. Of 45 one-line mutations of the solvers, the sum order, the Jacobian
-and the mass terms, 43 fail a test. The two that pass cannot change a result
+bodies. Of 44 one-line mutations of the solvers, the sum order, the Jacobian
+and the mass terms, 42 fail a test. The two that pass cannot change a result
 of the tables: the restart of CG every 100 iterations lies beyond the longest
 run, and the product has no sub-block of a SPINNING stage below its layout.
 `ComputeImpulses` has no Wasm export.
