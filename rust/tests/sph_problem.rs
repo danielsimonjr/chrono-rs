@@ -853,7 +853,15 @@ fn fsi_wrappers_build_their_coupled_systems() {
     assert!(reason("fsi_baffle_flow.yaml").contains("contact 'baffle1'"));
     assert!(reason("fsi_cylinder_drop.yaml").contains("contact 'object'"));
     // DIFUSSION is no shifting method; the compiled parser takes XSPH without a message.
-    assert!(reason("fsi_wave_tank.yaml").contains("DIFUSSION"));
+    // The refusal names the word and the valid words.
+    assert!(
+        reason("fsi_wave_tank.yaml").contains(
+            "unknown value 'DIFUSSION'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, \
+             DIFFUSION_XSPH"
+        ),
+        "{}",
+        reason("fsi_wave_tank.yaml")
+    );
     for f in ["fsi_flexible_cable_cfd.yaml", "fsi_flexible_cable_crm.yaml"] {
         assert!(reason(f).contains("FSI meshes"), "{f}");
     }
