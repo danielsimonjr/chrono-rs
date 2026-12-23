@@ -468,3 +468,51 @@ fn a_new_solver_restarts_the_power_vector() {
     // lambda_max stays in the measures.
     assert_eq!(sys.solver_memory().lambda_max, lambda);
 }
+
+#[test]
+fn a_settings_change_of_solver_type_restarts_the_power_vector_unless_compiled() {
+    // The documented system makes a new solver object when the settings
+    // name another solver type, so the next power iteration starts from
+    // ones: a change to BB and back to the type of the scene between two
+    // steps moves the second step away from the one without the change.
+    let run = |quirks: bool, change: bool| {
+        let mut sys = scene_on(5, SystemNsc::with_quirks(quirks));
+        sys.step(STEP).unwrap();
+        let s = *sys.solver_settings();
+        if change {
+            let other = SolverSettings {
+                solver_type: if s.solver_type == SolverType::Bb {
+                    SolverType::Apgd
+                } else {
+                    SolverType::Bb
+                },
+                ..s
+            };
+            sys.set_solver_settings(other);
+            assert_eq!(sys.solver_memory().power_vector().is_empty(), !quirks);
+            sys.set_solver_settings(s);
+        }
+        // The same type keeps the vector.
+        sys.set_solver_settings(s);
+        assert_eq!(
+            sys.solver_memory().power_vector().is_empty(),
+            change && !quirks
+        );
+        sys.step(STEP).unwrap();
+        (state(&sys), sys.solver_memory().clone())
+    };
+    let (kept, restarted) = (run(false, false), run(false, true));
+    assert_ne!(kept, restarted);
+    // ChangeSolverType restarts it the same way.
+    let mut changed = scene(5);
+    changed.step(STEP).unwrap();
+    let kind = changed.solver_settings().solver_type;
+    changed.change_solver_type(kind);
+    changed.step(STEP).unwrap();
+    assert_eq!(
+        (state(&changed), changed.solver_memory().clone()),
+        restarted
+    );
+    // The compiled system keeps its solver object and the vector.
+    assert_eq!(run(true, true), run(true, false));
+}

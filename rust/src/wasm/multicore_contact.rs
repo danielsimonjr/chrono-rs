@@ -7,6 +7,9 @@ use std::cell::RefCell;
 
 /// Contacts of one Wasm solve or build, and entries of each input matrix.
 const WASM_CONTACTS: usize = 2048;
+/// Largest number of bodies of one build from raw rows (the systems take
+/// [`crate::multicore_contact::constraints::MAX_BODIES`]).
+const WASM_BODIES: usize = 4096;
 const WASM_ENTRIES: usize = 1 << 18;
 
 thread_local! {
@@ -98,12 +101,12 @@ pub extern "C" fn multicore_rigid_rigid(
     full_inertia: bool,
 ) -> i32 {
     use crate::collision::system::RigidContact;
-    use crate::multicore_contact::constraints::{Body, RigidRigid, MAX_BODIES};
+    use crate::multicore_contact::constraints::{Body, RigidRigid};
     let Some(layout) = mode(layout) else {
         return -1;
     };
     let (nc, nb) = (contacts as usize, bodies as usize);
-    if nc > WASM_CONTACTS || nb > MAX_BODIES {
+    if nc > WASM_CONTACTS || nb > WASM_BODIES {
         return -1;
     }
     DATA.with_borrow_mut(|data| {
@@ -115,7 +118,7 @@ pub extern "C" fn multicore_rigid_rigid(
         let (list, rest) = data.split_at(20 * nc);
         let (states, gamma) = rest.split_at(30 * nb);
         let index = |v: f64| {
-            ((0. ..MAX_BODIES as f64).contains(&v) && v.fract() == 0.).then_some(v as usize)
+            ((0. ..WASM_BODIES as f64).contains(&v) && v.fract() == 0.).then_some(v as usize)
         };
         let mut rigid = Vec::with_capacity(nc);
         let mut materials = Vec::with_capacity(nc);
@@ -316,6 +319,8 @@ pub extern "C" fn multicore_smc_reset(bodies: usize) -> bool {
 }
 
 /// SMC settings from the codes of `multicore_smc_forces`, or `None` for an unknown code.
+/// `properties` holds `use_material_properties` in bit 0 and `compiled_quirks` (the
+/// compiled growth of the multistep contact duration) in bit 1.
 #[allow(clippy::too_many_arguments)]
 fn smc_settings(
     model: u32,
@@ -352,8 +357,7 @@ fn smc_settings(
         .get(displacement as usize)
         .copied()?,
         use_material_properties: match properties {
-            0 => false,
-            1 => true,
+            0..=3 => properties & 1 == 1,
             _ => return None,
         },
         characteristic_velocity: characteristic,
@@ -361,6 +365,7 @@ fn smc_settings(
         min_roll_velocity: roll,
         min_spin_velocity: spin,
         step,
+        compiled_quirks: properties & 2 == 2,
     })
 }
 
@@ -416,7 +421,8 @@ fn smc_inputs(data: &[f64]) -> Option<(Vec<smc::Body>, Vec<smc::Contact>)> {
 /// ChIterativeSolverMulticoreSMC contact forces (`host_CalcContactForces`). DATA input is the
 /// body count, 14 values per body (mass, position, rotation wxyz, velocity, local angular
 /// velocity), then 28 values per contact (bodies, shapes, friction 3, E, G, adhesion 3,
-/// restitution, kn, kt, gn, gt, two points, normal, depth, radius). DATA output is force on
+/// restitution, kn, kt, gn, gt, two points, normal, depth, radius); `properties` is 0 to 3
+/// (bit 0 material properties, bit 1 compiled duration growth). DATA output is force on
 /// body A, both torques, nine values per contact, then the overflow count. The history keeps
 /// every slot. Returns the output length, or -1 leaving DATA and the history unchanged.
 #[no_mangle]
@@ -581,326 +587,6 @@ pub extern "C" fn multicore_spheres_step(
             };
             let n = h.normal;
             data.extend([h.sphere as f64, other, n.x, n.y, n.z, h.gap, h.impulse]);
-        }
-        Some(data.len())
-    })
-    .unwrap_or(0)
-}
-
-/// DATA input: gravity, envelope, recovery, friction, tolerance, then
-/// spheres (position, velocity, world angular velocity, radius, mass)
-/// and walls (center, half lengths, orientation WXYZ, velocity).
-/// Output: two iteration counts and residual, then nine-component sphere
-/// states, wall centers and ten-component contact records.
-#[no_mangle]
-pub extern "C" fn multicore_sliding_step(
-    count: usize,
-    dt: f64,
-    normal_iterations: usize,
-    iterations: usize,
-    partitions: usize,
-) -> usize {
-    sliding_step(
-        count,
-        dt,
-        normal_iterations,
-        iterations,
-        None,
-        partitions,
-        Boxes::Prescribed,
-    )
-}
-
-/// Same records as multicore_sliding_step plus rolling and spinning
-/// coefficients and a block of wall angular velocities between the
-/// sphere and wall records. Zero spinning iterations disables resistance.
-/// Output adds the spinning iteration count after residual, orientation
-/// after each wall center and direct angular impulse after each hit.
-#[no_mangle]
-pub extern "C" fn multicore_rotating_step(
-    count: usize,
-    dt: f64,
-    normal_iterations: usize,
-    iterations: usize,
-    spinning_iterations: usize,
-    partitions: usize,
-) -> usize {
-    sliding_step(
-        count,
-        dt,
-        normal_iterations,
-        iterations,
-        Some(spinning_iterations),
-        partitions,
-        Boxes::Prescribed,
-    )
-}
-
-/// Same as multicore_rotating_step with one box, followed by mass,
-/// diagonal inertia and signed XY, XZ, YZ product entries. Output also
-/// includes linear and angular velocity following the orientation.
-#[no_mangle]
-pub extern "C" fn multicore_dynamic_step(
-    count: usize,
-    dt: f64,
-    normal_iterations: usize,
-    iterations: usize,
-    spinning_iterations: usize,
-    partitions: usize,
-) -> usize {
-    sliding_step(
-        count,
-        dt,
-        normal_iterations,
-        iterations,
-        Some(spinning_iterations),
-        partitions,
-        Boxes::Single,
-    )
-}
-
-/// Extended layout for 1–64 dynamic boxes. Inputs pack wall spin,
-/// shape and mass properties separately. Output adds a box hit count
-/// after solver diagnostics, then 19-component box hits after all states
-/// and before the standard sphere contacts.
-#[no_mangle]
-pub extern "C" fn multicore_assembly_step(
-    count: usize,
-    dt: f64,
-    normal_iterations: usize,
-    iterations: usize,
-    spinning_iterations: usize,
-    partitions: usize,
-) -> usize {
-    sliding_step(
-        count,
-        dt,
-        normal_iterations,
-        iterations,
-        Some(spinning_iterations),
-        partitions,
-        Boxes::Assembly,
-    )
-}
-
-#[derive(PartialEq)]
-enum Boxes {
-    Prescribed,
-    Single,
-    Assembly,
-}
-
-fn sliding_step(
-    count: usize,
-    dt: f64,
-    normal_iterations: usize,
-    iterations: usize,
-    spinning_iterations: Option<usize>,
-    partitions: usize,
-    mode: Boxes,
-) -> usize {
-    use crate::math::{Quat, Vec3};
-    use crate::multicore_contact::{
-        sliding::{Ball, DynamicBox, Resistance, Sliding, Wall},
-        spheres::{FixedBox, Partner, Settings, Sphere},
-    };
-    DATA.with_borrow_mut(|data| {
-        let &[gx, gy, gz, envelope, recovery_speed, friction, tolerance, ref records @ ..] =
-            &data[..]
-        else {
-            return None;
-        };
-        let assembly = mode == Boxes::Assembly;
-        let dynamic = mode != Boxes::Prescribed;
-        if count > 4096 || (count == 0 && !assembly) {
-            return None;
-        }
-        let (spheres, boxes) = records.split_at_checked(11 * count)?;
-        let (boxes, properties) = if dynamic {
-            let n = boxes.len().checked_sub(2)? / 23;
-            if !(1..=64).contains(&n) || (!assembly && n != 1) || boxes.len() != 2 + 23 * n {
-                return None;
-            }
-            boxes.split_at(2 + 16 * n)
-        } else {
-            (boxes, &[][..])
-        };
-        let extended = spinning_iterations.is_some();
-        let mut spin = Vec::new();
-        let mut resistance = None;
-        let boxes = if let Some(iterations) = spinning_iterations {
-            let &[rolling, spinning, ref rows @ ..] = boxes else {
-                return None;
-            };
-            let count = rows.len() / 16;
-            if count > 64 || !rows.len().is_multiple_of(16) {
-                return None;
-            }
-            let (angles, boxes) = rows.split_at(3 * count);
-            spin.extend(
-                angles
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|&[x, y, z]| Vec3::new(x, y, z)),
-            );
-            if iterations > 0 {
-                resistance = Some(Resistance {
-                    rolling,
-                    spinning,
-                    iterations,
-                });
-            }
-            boxes
-        } else {
-            boxes
-        };
-        let (boxes, tail) = boxes.as_chunks::<13>();
-        if !tail.is_empty() || boxes.len() > 64 {
-            return None;
-        }
-        let mut balls: Vec<_> = spheres
-            .as_chunks::<11>()
-            .0
-            .iter()
-            .map(|&[x, y, z, vx, vy, vz, wx, wy, wz, radius, mass]| Ball {
-                sphere: Sphere {
-                    position: Vec3::new(x, y, z),
-                    velocity: Vec3::new(vx, vy, vz),
-                    radius,
-                    mass,
-                },
-                angular_velocity: Vec3::new(wx, wy, wz),
-            })
-            .collect();
-        let mut walls: Vec<_> = boxes
-            .iter()
-            .map(|&[x, y, z, hx, hy, hz, w, i, j, k, vx, vy, vz]| Wall {
-                shape: FixedBox {
-                    center: Vec3::new(x, y, z),
-                    half: Vec3::new(hx, hy, hz),
-                },
-                orientation: Quat::new(w, i, j, k),
-                velocity: Vec3::new(vx, vy, vz),
-            })
-            .collect();
-        let solver = Sliding {
-            settings: Settings {
-                gravity: Vec3::new(gx, gy, gz),
-                envelope,
-                recovery_speed,
-                iterations,
-            },
-            friction,
-            tolerance,
-            normal_iterations,
-        };
-        let mut box_hits = Vec::new();
-        let result = if dynamic {
-            let mut bodies: Vec<_> = properties
-                .as_chunks::<7>()
-                .0
-                .iter()
-                .enumerate()
-                .map(|(i, &[mass, xx, yy, zz, xy, xz, yz])| DynamicBox {
-                    shape: walls[i].shape,
-                    orientation: walls[i].orientation,
-                    velocity: walls[i].velocity,
-                    angular_velocity: spin[i],
-                    mass,
-                    inertia: Vec3::new(xx, yy, zz),
-                    inertia_xy: Vec3::new(xy, xz, yz),
-                })
-                .collect();
-            let result =
-                solver.step_assembly(&mut balls, &mut bodies, resistance, dt, partitions)?;
-            for (i, body) in bodies.iter().enumerate() {
-                walls[i].shape = body.shape;
-                walls[i].orientation = body.orientation;
-                walls[i].velocity = body.velocity;
-                spin[i] = body.angular_velocity;
-            }
-            box_hits = result.box_hits;
-            result.solution
-        } else if extended {
-            solver.step_rotating(&mut balls, &mut walls, &spin, resistance, dt, partitions)?
-        } else {
-            solver.step(&mut balls, &mut walls, dt, partitions)?
-        };
-        data.clear();
-        data.try_reserve_exact(
-            5 + count * 9 + walls.len() * 13 + 13 * result.hits.len() + 19 * box_hits.len(),
-        )
-        .ok()?;
-        data.extend([
-            result.iterations[0] as f64,
-            result.iterations[1] as f64,
-            result.residual,
-        ]);
-        if extended {
-            data.push(result.spinning_iterations as f64);
-        }
-        if assembly {
-            data.push(box_hits.len() as f64);
-        }
-        for b in balls {
-            for v in [b.sphere.position, b.sphere.velocity, b.angular_velocity] {
-                data.extend([v.x, v.y, v.z]);
-            }
-        }
-        for (i, wall) in walls.into_iter().enumerate() {
-            let p = wall.shape.center;
-            data.extend([p.x, p.y, p.z]);
-            if extended {
-                let q = wall.orientation;
-                data.extend([q.w, q.x, q.y, q.z]);
-            }
-            if dynamic {
-                for v in [wall.velocity, spin[i]] {
-                    data.extend([v.x, v.y, v.z]);
-                }
-            }
-        }
-        for h in box_hits {
-            data.extend([
-                h.boxes[0] as f64,
-                h.boxes[1] as f64,
-                h.gap,
-                h.normal_impulse,
-            ]);
-            for v in [
-                h.points[0],
-                h.points[1],
-                h.normal,
-                h.impulse,
-                h.angular_impulse,
-            ] {
-                data.extend([v.x, v.y, v.z]);
-            }
-        }
-        for h in result.hits {
-            let c = h.contact;
-            let other = match c.partner {
-                Partner::Sphere(i) => i as f64,
-                Partner::Box(i) => -1. - i as f64,
-            };
-            let (n, p) = (c.normal, h.impulse);
-            data.extend([
-                c.sphere as f64,
-                other,
-                n.x,
-                n.y,
-                n.z,
-                c.gap,
-                c.impulse,
-                p.x,
-                p.y,
-                p.z,
-            ]);
-            if extended {
-                let t = h.angular_impulse;
-                data.extend([t.x, t.y, t.z]);
-            }
         }
         Some(data.len())
     })

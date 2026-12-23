@@ -2388,37 +2388,6 @@ force, torque, displacement and small rotation. The element coordinate
 `distributedLoad(element, perUnitLength)` for the equivalent pair
 of endpoint loads. The uniform rule samples the midpoint.
 
-### Frictional bins
-
-`createMulticoreSliding(module, {spheres, boxes, friction, partitions})`
-uses a normal pass followed by sliding APGD. Supply a position, mass
-and radius per sphere, with optional velocity and angular velocity.
-Boxes take `center` and `half` triples plus optional scalar-first
-orientation and constant velocity. `step(dt)` returns the updated state,
-contacts, iteration counts and residual. Rust assembles contacts in
-up to eight workers. Wasm processes the same partitions serially.
-The [native comparison](tests/multicore_bin.rs) replays the same 271
-rows with `SystemNsc` from shapes to motion, with a largest error of
-4.4 × 10⁻¹⁶. The [Wasm comparison](tests/multicore_bin.mjs) still replays this older
-step. The solver uses one friction
-coefficient. Optional `angularVelocity` rotates each box about its
-translating center. Add `resistance: {rolling, spinning, iterations}`
-for a third APGD pass. `angularImpulse` is the direct contact couple
-on a sphere and excludes the moment of the force. Omit `resistance`
-to disable these couples. In Chrono's spinning mode a zero spinning
-coefficient leaves the twist impulse unclamped.
-
-Supply `dynamicBox` instead of `boxes` to couple a single free box to
-the spheres. Add positive `mass` and a diagonal `inertia` triple to the
-shape. Optional `inertiaXY` supplies signed local XY, XZ and YZ entries.
-The complete inertia must be positive definite. See the [144-step
-comparison](tests/multicore_inertia.rs) for angular impulse balance.
-
-For several free boxes use `dynamicBoxes` with one to 64 entries
-and an optional sphere batch. Supply only one box representation.
-In `boxContacts`, witness coordinates use incoming poses. Impulses
-act on the second listed box. The angular impulse excludes force arms.
-
 ### Multicore primitive narrowphase
 
 `collidePrimitives(module, pairs, {compiledQuirks})` runs the PRIMS
@@ -2634,15 +2603,28 @@ of three boxes and two spheres that settles and 50 of a sphere with rolling
 and spinning friction, a spinning box with a full inertia tensor and a second
 sphere on a slope; contacts, iterations, residual and every position,
 quaternion and velocity agree bit for bit, natively and through
-`createMulticoreSystem` in Wasm. ChSettings.h documents `solver_type` as the
+`createMulticoreSystem` in Wasm. `RigidBody::set_pose` (`setBody` in Wasm,
+which also sets the velocity and the world angular velocity after the pose)
+prescribes a body for the next step, and the `narrowphase` option selects
+MPR, PRIMS or the hybrid dispatch. The record parsers of the multicore
+exports (settings, bodies, shapes, mesh bodies, families, links, bilateral
+rows, particles, fluids and the SMC kernel codes) are checked case by case
+against the raw exports in [multicore_parsers](tests/multicore_parsers.mjs).
+Four more compiled scenes replay the same
+way natively and in Wasm within 1.1e-14: the bins of demo_MCORE_ballsNSC
+([multicore_bin](tests/multicore_bin.rs)), rotating walls with contact
+couples ([multicore_resistance](tests/multicore_resistance.rs)), a free box
+with a full inertia tensor ([multicore_inertia](tests/multicore_inertia.rs))
+and changing box manifolds ([multicore_assembly](tests/multicore_assembly.rs)).
+ChSettings.h documents `solver_type` as the
 solver of the step, but the compiled step runs the solver of the last
 `ChangeSolverType` (APGD by default); the port follows the field unless the
 system is built with `compiled_quirks`, and accepts CG and MINRES, for which
 `ChangeSolverType` creates no solver. A step that fails leaves the system
 unchanged; contact forces of the last step follow `CalculateContactForces`.
 A Wasm step takes at most 8192 contacts: 2048 boxes on a floor use 39.6 MiB.
-Bilateral constraints, shafts, motors and 3-DOF containers are not part of
-the step.
+Shafts and motors are not part of the step; links and particle containers
+are described below.
 
 ### Multicore SMC time step
 
@@ -2664,9 +2646,20 @@ and velocity and `GetBodyContactForce` and `GetBodyContactTorque` of every
 body agree bit for bit natively; through `createMulticoreSmcSystem` in Wasm,
 whose math functions come from another library, the largest
 difference is 4.4e-16. In the compiled kernel all contact points of one
-shape pair share one history slot, so a box on a floor counts its contact
-duration and tangential displacement once per point; the port keeps that
-behavior. A step that fails leaves the system unchanged. A Wasm step takes
+shape pair share one history slot, so a box on a floor counts its
+tangential displacement once per point, as the port does. The kernel also
+adds a step to the contact duration for every point
+(ChIterativeSolverMulticoreSMC.cpp:207): with k points the duration grows
+k steps per step, and rolling and spinning friction, held back while the
+duration is below the collision time (:372-381, :490-498), start k times
+too early. The port advances the duration once per pair and step;
+`SystemSmc::with_quirks(true)` (`compiledQuirks` in Wasm, and
+`smc::Settings::compiled_quirks` of the kernel alone) gives the compiled
+growth. [80 compiled steps](tests/multicore_smc_step.rs) of a box spinning
+on four corners with rolling and spinning friction agree bit for bit
+natively and in Wasm with the compiled growth, and the documented growth
+moves the box differently from the second step. A step that fails leaves
+the system unchanged. A Wasm step takes
 at most 8192 contacts: 2048 boxes on a floor use 14.6 MiB.
 
 ### Multicore link constraints
@@ -2690,10 +2683,120 @@ stabilization iterations, BB in SPINNING without stabilization or clamp,
 Gauss-Seidel with diagonal inertia, and the SMC step with 50 stabilization
 iterations. Contacts, iterations, residual, every state and the Lagrange
 multipliers agree bit for bit natively and through `setBilaterals` of
-`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm. Link
-kinematics stay with the caller: the rows of ChLinkLock, ChLinkMate or
-ChLinkDistance are computed outside the step. Rows of shafts and motors are
-not part of the port. A step takes at most 16384 rows.
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm.
+
+`SystemNsc::add_link` and `SystemSmc::add_link` take `ChLinkLock` links
+(`multicore_contact::links::LinkLock`: lock, spherical, point-plane,
+point-line, revolute, cylindrical, prismatic, planar, Oldham, align,
+parallel, perpendicular and revolute-prismatic masks), whose rows every step
+computes from the poses at its start as `UpdateLinks` does
+(`UpdateRelMarkerCoords`, `UpdateState`, `Transform_Cq_to_Cqw`,
+`ConstraintsBiLoad_C` with `bilateral_clamp_speed` and `clamp_bilaterals`),
+ahead of the rows of `set_bilaterals`. `LinkLock::initialize` places the
+markers as `Initialize(body1, body2, false, frame1, frame2)`;
+`LinkLock::from_joint` takes the spherical, revolute and lock joints of
+`joints`. The same chain built from its initial state and three links runs
+the 200 steps with every row, state and multiplier bit for bit natively and
+through the `links` option, `addLink` and `bilateralRows` in Wasm. The
+compiled sum of two products in `UpdateState` evaluates rows 0 and 1 of its
+second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). Rows of
+shafts, motors and the other link families are not part of the port. A step
+takes at most 4096 links and 16384 rows.
+
+### Multicore moving meshes
+
+`SystemNsc::set_body_triangles` and `SystemSmc::set_body_triangles`
+(`CollisionSystem::set_body_triangles`) move the triangle shapes of a body
+between steps: the vertices of each, relative to the body frame, in the
+order the body added them. They are the writes into
+`shape_data.triangle_rigid` with which
+`ChVehicleCosimTerrainNodeGranularOMP::UpdateMeshProxy` moves a tire mesh:
+one proxy body per triangle (`CreateMeshProxy`), set to the centroid, the
+identity rotation and the mean vertex velocity with `body_mut`, its
+vertices relative to the centroid. `CollisionSystem::set_family` gives the
+proxies their family (`SetFamily`, `DisallowCollisionsWith`). The [C++
+comparison](tests/multicore_mesh_proxy.rs) replays 60 compiled steps of a
+rising mesh of 8 triangles under three falling spheres, with free proxies
+in the NSC system and fixed ones in the SMC system, bit for bit natively
+and through `createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm
+(bodies with `triangles` and `material` in place of shapes, `family`, and
+`setTriangles`). A mesh body holds at most 4096 triangles in Wasm; the
+step keeps the bounds of the broadphase, which refuses a grid of zero
+extent on an axis (a flat mesh alone) and more than 2^20 pair tests in the
+bins (4096 triangles in one bin). Moving
+a body to another triangle count, a vertex that is not finite or a
+degenerate triangle is refused with the mesh unchanged.
+
+### Multicore particle containers
+
+`multicore_contact::particles::ParticleContainer` is the
+`ChParticleContainer` of `Add3DOFContainer`: points of one mass with the
+settings of `Ch3DOFContainer` (kernel radius as the contact distance,
+collision envelope, recovery speed, rigid-particle friction, cohesion and
+compliance, speed limit, alpha, collision family) and of the particle
+container (friction, cohesion and compliance between particles).
+`SystemNsc::set_particles` adds it to every later step:
+`particle_neighbors` is `ProcessParticles` (a grid over the particle box of
+`ParticleBoundingBox`, a stable sort by cell, 27-cell neighbour lists with
+the particle itself), `CollisionSystem::rigid_particle` is
+`ProcessRigidParticle` (each particle a sphere of half the kernel radius on
+the rigid grid, which the particle box widens; PRIMS with MPR fallback), and
+`ParticleContainer::rows` builds the rigid-particle rows of
+ChConstraintUtils and the particle-particle rows after the bilateral rows,
+with three velocity columns per particle in sorted order and the projection
+of `ChParticleContainer::Project`. `UpdatePosition` limits the speed and
+moves the particles back in insertion order. `ParticleContainer::fluid`
+with `FluidSettings` gives the rows of `ChFluidContainer` in place of the
+particle-particle rows: one density row per particle (poly6 densities,
+normalized, with the compiled gradient `container_spiky_gradient`, the
+`KGSPIKY * xij` of ChFluidContainer.cpp:229 and :297 without the 1/d of the
+header gradient), three viscous rows per particle with viscosity, the
+compliance of epsilon and tau, the warm start of `PreSolve` and the
+artificial pressure of `PostSolve`. The [C++
+comparison](tests/multicore_particles.rs) replays four compiled scenes of 27
+particles (alone without friction and with a speed limit, alone with
+friction, cohesion and compliance, on a floor box under a falling sphere,
+and that scene with a normal stage below SLIDING): every body and particle
+state and the impulses of all rows agree bit for bit natively and through
+the `particles` option, `setParticles`, `particles` and `impulses` of
+`createMulticoreSystem` in Wasm. [Three fluid scenes](tests/multicore_fluid.rs)
+after demo_MCORE_fluidNSC (artificial pressure, viscous rows, a floor and a
+sphere) agree with the compiled steps to 1.4e-17 on every state, impulse
+and density natively. With the `fluid` field of `particles` and `density`
+in Wasm the first five steps agree bit for bit and later ones within a few
+ulps (at most 6.8e-13 on densities near 1000 kg/m³); the cause is not
+established, the Wasm `pow` being the likely one.
+
+Three compiled defects are not reproduced unless `compiled_quirks` is set,
+or are refused: particles without any rigid shape crash the compiled step
+(ChNarrowphase.cpp:71 clears the rigid-particle counts that
+ChConstraintUtils.cpp:126 reads), where the documented step runs; a stage
+below `solver_mode` leaves the particle rows out of its product and keeps
+`3 nfc + particles` of their right-hand side (ChSchurProduct.cpp:81,
+ChIterativeSolverMulticoreNSC.cpp:327-330), which `compiled_quirks` gives
+and the documented step replaces by the whole rows; when that count passes
+the rows, the compiled copy runs past R and corrupts the heap, and the step
+is refused. A neighbour list that would pass 64 entries (C++ cuts it and
+miscounts its rows) refuses the step. Jacobi and Gauss-Seidel refuse
+particle rows. `Normalize_Density_Fluid` divides the densities in place
+while later sums read them, a race between threads that one thread turns
+into reading lower neighbours already normalized
+(ChFluidContainer.cpp:242-257): the documented sums read the raw
+densities, and `compiled_quirks` gives the one-thread order the fluid
+replays use. With a collision envelope the neighbour list reaches past the
+kernel radius h, where the KPOLY6 and KGSPIKY macros have no cutoff
+(ChFluidContainer.cpp:227, :229, :256, :297): the documented rows give such
+a neighbour zero coefficients, and `compiled_quirks` gives the compiled
+values. A container holds at most 4096 particles.
+
+After a step, `SystemNsc::particle_contact_forces` gives
+`CalculateContactForces` of the container (`D γ / h` over the
+rigid-particle rows: force in the world frame and torque in the body frame
+for each body, as `GetBodyContactForce` and `GetBodyContactTorque` read
+them, `particle_body_contact`), `fluid_forces` gives `GetFluidForce` and
+`pressure_forces` gives `GetPressureForce` (one force per sorted particle).
+The fixtures compare them after every step (error 0 for particles,
+4.2e-17 for the fluid).
 
 ### Multicore contact reports
 
