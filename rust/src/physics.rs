@@ -2455,11 +2455,9 @@ impl System {
             body.rotation_state = None;
             body.scatter_qddot = None;
             body.orientation = body.orientation.normalized();
-            if !body.is_active() {
-                // Only springs and SMC contacts read the stored velocities.
-                body.velocity = Vec3::ZERO;
-                body.angular_velocity = Vec3::ZERO;
-            } else if body.limit_speed {
+            // An inactive body keeps its stored velocities up to the solve: springs, loads, bushings and SMC
+            // contacts read them (ChLoadable::LoadableGetStateBlockVelLevel), the solver does not.
+            if body.is_active() && body.limit_speed {
                 body.limit_velocities();
             }
         }
@@ -2618,9 +2616,14 @@ impl System {
             if !body.is_active() {
                 inactive.push((id, body.fixed));
                 body.fixed = true;
-                body.velocity = Vec3::ZERO;
-                body.angular_velocity = Vec3::ZERO;
             }
+        }
+        // The bushings evaluate their force at the stored velocities of inactive bodies; their matrix blocks keep
+        // the active bodies only.
+        let stiffness = self.implicit_stiffness(&self.next, dt)?;
+        for &(id, _) in &inactive {
+            self.next[id].velocity = Vec3::ZERO;
+            self.next[id].angular_velocity = Vec3::ZERO;
         }
         let mut material = self.nsc.filter(|_| !self.hits.is_empty());
         if let (Some(nsc), Some(limit)) = (&mut material, self.solver_settings.recovery_speed) {
@@ -2636,7 +2639,6 @@ impl System {
             }
             local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
-        let stiffness = self.implicit_stiffness(&self.next, dt)?;
         let step_gravity = self.step_gravity(!self.hits.is_empty());
         for (id, body) in self.next.iter_mut().enumerate() {
             let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
