@@ -148,6 +148,7 @@ async function replayMesh(url, d, makeApi, element) {
     const fixed = new Set(all.filter(r => r[0] === 10 && r[2 + d] === 1).map(r => r[1]));
     const build = async method => {
         const mesh = (await makeApi()).mesh([0, 0, -9.81]);
+        mesh.setCompiledQuirks(true);
         for (const r of all.filter(r => r[0] === 10)) mesh.addNode({ coordinates: r.slice(2, 2 + d), force: r.slice(3 + d, 6 + d) }, r[2 + d] === 1);
         for (const r of all.filter(r => r[0] === 11)) mesh.addElement(r.slice(2), element(method));
         return mesh;
