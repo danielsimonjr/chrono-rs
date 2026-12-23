@@ -15,7 +15,7 @@ pub const MAX_ROWS: usize = 512;
 ///
 /// `inverse` is the diagonal inverse mass (per degree of freedom), `free` the velocity without impulses and `tolerance` the
 /// absolute limit on each row residual `J v + bias + compliance λ`, in the units of the row. A consistent singular set of
-/// rows, such as a closed loop of revolute joints with parallel axes, is solved by Cholesky factorization with complete
+/// rows, such as a closed loop of revolute joints with parallel axes, is solved by QR factorization with column
 /// pivoting, which reveals its rank: the dependent rows share their impulse. Rows that stall at the rounding error of their own
 /// terms (light and heavy bodies in one loop) are accepted there. Returns the velocity and writes each `lambda`, or returns
 /// None with the impulses unchanged: more than [MAX_ROWS] rows, an invalid row or tolerance, rows that contradict each other.

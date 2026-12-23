@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13828 | 1974 | 14212 | 50.7% |
-| Rust items | 10696 | 1978 | 17340 | 61.8% |
-| JavaScript items | 12550 | 1979 | 15485 | 55.2% |
-| Tests | 12699 | 1992 | 15323 | 54.7% |
+| Entries | 13701 | 1997 | 14316 | 51.1% |
+| Rust items | 10580 | 2001 | 17433 | 62.2% |
+| JavaScript items | 12423 | 2002 | 15589 | 55.7% |
+| Tests | 12572 | 2015 | 15427 | 55.1% |
 
 The audits of 1522 headers have 30014 entries.
 <!-- audits:end -->
@@ -515,6 +515,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [solver-sweep](tests/solver-sweep.csv) | 144 × 23/26/29/32/35/38/41/44/45/48/51/54/61/64/67/70/121/124/127/130/1021/1024/1027/1030 | Projected Jacobi and SOR updates at 1, 7, 12, 20, 50 and 500 sweeps, cold and warm, violation histories and cone constraints | [Rust](tests/solver_sweep.rs) · [Wasm](tests/solver_sweep.mjs) | [Generator](../src/tests/rust/solver-sweep.sh) |
 | [solver-sweep-archive](tests/solver-sweep-archive.csv) | 10 × 19 | Warm starts, relaxation and stopping controls after loading solver JSON | [Rust](tests/solver_sweep_archive.rs) · [Wasm](tests/solver_sweep_archive.mjs) | [Generator](../src/tests/rust/solver-sweep-archive.sh) |
 | [solver-variable-kinds](tests/solver-variable-kinds.csv) | 13 × 32/41/92 | ChVariablesBodyOwnMass, ChVariablesBodySharedMass with ChSharedMassBody, ChVariablesNode and ChVariablesShaft: getters, the four mass products, the paste, assignment (with the shaft inverse that C++ keeps) and JSON archives | [Rust](tests/solver_variable_kinds.rs) · [Wasm](tests/solver_variable_kinds.mjs) | [Generator](../src/tests/rust/solver-variable-kinds.sh) |
+| [solver-constraint-rows](tests/solver-constraint-rows.csv) | 180 × 6/7/8/9/10/11/90/98/111/133/147/154/161/174 | ChConstraintNgeneric, TwoGeneric, ThreeGeneric, TwoBodies, ThreeBBShaft, TwoGenericBoxed, TwoTuples and the contact and rolling rows: auxiliary terms, products, pastes, projections, violations, flags and JSON archives | [Rust](tests/solver_constraint_rows.rs) · [Wasm](tests/solver_constraint_rows.mjs) | [Generator](../src/tests/rust/solver-constraint-rows.sh) |
 | [solver-variables](tests/solver-variables.csv) | 6 × 27/41/49/60/64 | Dense and diagonal variable blocks, mass products, sparse assembly and metadata | [Rust](tests/solver_variables.rs) · [Wasm](tests/solver_variables.mjs) | [Generator](../src/tests/rust/solver-variables.sh) |
 | [core-data-path](tests/core-data-path.csv) | 8 × 5 | Chrono path concatenation and independent data and output directories | [Rust](tests/core_data_path.rs) · [Wasm](tests/core_data_path.mjs) | [Generator](../src/tests/rust/core-data-path.sh) |
 | [core-data-samples](tests/core-data-samples.csv) | 14 × 3/4 | Loading a single OBJ face and sampling a Bézier path by resource name | [Rust](tests/core_data_path.rs) · [Wasm](tests/core_data_path.mjs) | [Generator](../src/tests/rust/core-data-path.sh) |

@@ -456,6 +456,20 @@ are refused with the block unchanged. ChVariablesShaft::operator= of C++
 does not copy the inverse inertia; `assign_from(other, true)` reproduces
 that, `false` copies it.
 
+### Constraint rows over any number of blocks
+
+`solver::ConstraintRow` (and `createConstraintRows`) is one row of each
+ChConstraint class: `Ngeneric`, `TwoGeneric`, `ThreeGeneric`, `TwoBodies`,
+`ThreeBBShaft`, `TwoGenericBoxed`, `TwoTuples` (tuples of one, two or three
+blocks) and the contact and rolling rows. A row names its blocks by index in
+a slice of `variables::Variables`, so a scene adds its own rows with
+`set_variables` and `set_jacobian`. `project_rows` projects a contact or
+rolling normal row together with the rows it links. A wrong block or degree
+count, a non-finite value and a bad archive are refused with the row
+unchanged. ChConstraintTwoTuples::operator= of C++ skips the ChConstraint
+base; `assign_from(other, true)` reproduces that, `false` copies the flags
+and the multiplier. `solver_constraint_rows.rs` replays 1849 C++ values.
+
 ### Active-set correction of singular joint sets
 
 `solver::refine` and `solveRefine` correct the impulses of scalar rows
@@ -479,46 +493,6 @@ Largest row residual against compiled C++:
 The velocities agree with the C++ solve of least residual within 1.2e-10.
 `refine` refuses rows that contradict each other by more than the
 tolerance and more than 512 rows, with the impulses unchanged.
-
-### Body, node and shaft variable blocks
-
-`variables::Variables::body`, `shared_body`, `node` and `shaft` (and the
-`kind` option of `createVariables`) are ChVariablesBodyOwnMass,
-ChVariablesBodySharedMass, ChVariablesNode and ChVariablesShaft. Each kind
-keeps the operation order of its C++ products, so `solver_variable_kinds.rs`
-replays the products, the paste, the getters and the JSON archives of 13
-C++ cases bit for bit. A `BodyMass` (ChSharedMassBody,
-`createSharedBodyMass`) is shared through `SharedBodyMass` handles: an edit
-reaches every block that holds it. A zero body mass gets the inverse 1e32
-as in C++; a singular inertia, a zero shared mass and a zero shaft inertia
-are refused with the block unchanged. ChVariablesShaft::operator= of C++
-does not copy the inverse inertia; `assign_from(other, true)` reproduces
-that, `false` copies it.
-
-### Active-set correction of singular joint sets
-
-`solver::refine` and `solveRefine` correct the impulses of scalar rows
-after a projected solve stalls. The free rows are solved by Cholesky
-factorization with complete pivoting, which reveals the rank of a
-consistent singular set; of its solutions it takes the one of least norm,
-so duplicate rows share their impulse. `solver_refine_ladder.rs` replays
-ladders of four-bar cells with parallel revolute axes (3 dependent rows
-per cell). Largest row residual against compiled C++:
-
-| Cells, rung mass ratio | Rows | `refine` | ChSolverSparseQR | ChSolverMINRES | ChSolverSparseLU |
-| --- | ---: | ---: | ---: | ---: | --- |
-| 3, 1e5 | 60 | 5.8e-11 | 6.4e-11 | 2.5e-11 | refuses |
-| 1, 1e8 | 20 | 4.6e-8 | 0.81 | 5.8e-11 | refuses |
-| 8, 1e4 | 160 | 2.9e-11 | 8.1e-12 | 1.5e-11 | refuses |
-| 3, 1 | 60 | 8.0e-15 | 5.5e-16 | 1.1e-14 | refuses |
-
-The velocities agree with the C++ solve of least residual within
-16 ε max|λ|. At a mass ratio of 1e8 the impulses that hold the rung are
-5e7 and each post velocity is the free velocity plus such impulses of
-opposite sign, so the residual stops at their rounding error; C++ MINRES
-solves for the velocities themselves. `refine` accepts a residual at the
-rounding error of the terms of each row and refuses rows that contradict
-each other or more than 512 rows, with the impulses unchanged.
 
 ### Krylov linear solvers of ChIterativeSolverLS
 

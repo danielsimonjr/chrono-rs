@@ -12,7 +12,11 @@ mod admm_warm;
 mod apgd;
 mod bb;
 mod cone;
+mod constraint_row;
 pub(crate) use cone::project as project_cones;
+pub use constraint_row::{
+    project_rows, ConstraintClass, ConstraintRow, MAX_SIDES as CONSTRAINT_ROW_MAX_SIDES,
+};
 mod descriptor;
 mod lumped;
 pub use lumped::{lumped_acceleration, LumpedSolver};

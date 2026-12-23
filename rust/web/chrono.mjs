@@ -15154,6 +15154,208 @@ export async function createVariables(source, options = {}) {
     return block;
 }
 
+// ChConstraint rows over a pool of solver blocks in one instance: ChConstraintNgeneric,
+// TwoGeneric, ThreeGeneric, TwoBodies, ThreeBBShaft, TwoGenericBoxed, TwoTuples and the
+// contact and rolling rows. Blocks and rows are addressed by their index.
+const constraintRowClasses = ["Ngeneric", "TwoGeneric", "ThreeGeneric", "TwoBodies", "ThreeBBShaft", "TwoGenericBoxed",
+    "TwoTuples", "ContactNormal", "ContactTangential", "RollingNormal", "RollingTangential"];
+const constraintModes = ["FREE", "LOCK", "UNILATERAL", "FRICTION"];
+const constraintBlockKinds = ["generic", "diagonal", "body", "shaft", "node"];
+
+export async function createConstraintRows(source) {
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    const wasm = await instantiate(module);
+    wasm.crow_reset();
+    const values = v => {
+        check(Number.isInteger(v?.length) && v.length <= 1 << 20);
+        writeVectors(wasm, wasm.mesh_values, Array.from(v));
+    };
+    const result = n => (n > 0 ? geometryResult(wasm, n) : new Float64Array(0));
+    const index = i => {
+        check(Number.isInteger(i) && i >= 0);
+        return i;
+    };
+    const blockSet = (i, field, v) => {
+        values(v);
+        check(wasm.crow_block_set(index(i), field));
+    };
+    const blockGet = (i, field) => {
+        const n = wasm.crow_block_get(index(i), field);
+        check(n > 0);
+        return geometryResult(wasm, n);
+    };
+    const block = i => ({
+        index: i,
+        dof: () => blockGet(i, 8)[0],
+        state: () => blockGet(i, 0),
+        setState: v => blockSet(i, 0, v),
+        mass: () => blockGet(i, 1),
+        inverseMass: () => blockGet(i, 2),
+        offset: () => blockGet(i, 6)[0],
+        setOffset: value => blockSet(i, 6, [value]),
+        disabled: () => blockGet(i, 7)[0] === 1,
+        setDisabled(value) {
+            check(typeof value === "boolean");
+            blockSet(i, 7, [Number(value)]);
+        },
+    });
+    const rowGet = (i, field, side = 0) => result(wasm.crow_row_get(index(i), field, index(side)));
+    const rowSet = (i, field, v) => {
+        values(v);
+        check(wasm.crow_row_set(index(i), field));
+    };
+    const op = (i, code, input = []) => {
+        values(input);
+        const n = wasm.crow_row_op(index(i), code);
+        check(n >= 1);
+        return n;
+    };
+    const entries = (i, code, { rows, columns, startRow = 0, startColumn = 0 }) => {
+        const out = geometryResult(wasm, op(i, code, [rows, columns, startRow, startColumn]));
+        const list = [];
+        for (let k = 0; k < out[0]; k++) list.push([out[1 + 3 * k], out[2 + 3 * k], out[3 + 3 * k]]);
+        return list;
+    };
+    const flag = (i, field) => value => {
+        check(typeof value === "boolean");
+        rowSet(i, field, [Number(value)]);
+    };
+    const scalars = i => rowGet(i, 3);
+    const row = i => {
+        const handle = {
+            index: i,
+            className: () => "ChConstraint" + constraintRowClasses[scalars(i)[13]],
+            setVariables(blocks) {
+                check(Array.isArray(blocks) && blocks.every(b => b === null || Number.isInteger(b)));
+                values(blocks.map(b => (b === null ? -1 : b)));
+                check(wasm.crow_row_set_variables(i));
+            },
+            setTuples(a, b) {
+                check(Array.isArray(a) && Array.isArray(b));
+                values([...a, ...b]);
+                check(wasm.crow_row_set_tuples(i, a.length));
+            },
+            variables: () => Array.from(rowGet(i, 2)),
+            tupleSizes: () => Array.from(rowGet(i, 8)),
+            jacobian: side => rowGet(i, 0, side),
+            setJacobian(side, v) {
+                values(v);
+                check(wasm.crow_row_set_jacobian(i, index(side)));
+            },
+            eq: side => rowGet(i, 1, side),
+            updateAuxiliary: () => void op(i, 0),
+            schurComplement: () => scalars(i)[0],
+            setSchurComplement: g => rowSet(i, 3, [g]),
+            jacobianTimesState: () => geometryResult(wasm, op(i, 1))[0],
+            computeResidual: () => geometryResult(wasm, op(i, 2))[0],
+            residual: () => scalars(i)[1],
+            incrementState: deltal => void op(i, 3, [deltal]),
+            addJacobianTimesVectorInto: (result, vect) => geometryResult(wasm, op(i, 4, [result, ...vect]))[0],
+            addJacobianTransposedTimesScalarInto: (result, l) => geometryResult(wasm, op(i, 5, [l, ...result])),
+            pasteJacobianInto: options => entries(i, 6, options),
+            pasteJacobianTransposedInto: options => entries(i, 7, options),
+            project: () => void op(i, 8),
+            projectRows: () => void op(i, 9),
+            violation: mc => geometryResult(wasm, op(i, 10, [mc]))[0],
+            rightHandSide: () => scalars(i)[2],
+            setRightHandSide: b => rowSet(i, 0, [b]),
+            lagrangeMultiplier: () => scalars(i)[3],
+            setLagrangeMultiplier: l => rowSet(i, 1, [l]),
+            complianceTerm: () => scalars(i)[4],
+            setComplianceTerm: cfm => rowSet(i, 2, [cfm]),
+            offset: () => scalars(i)[5],
+            setOffset: value => rowSet(i, 4, [value]),
+            isValid: () => scalars(i)[6] === 1,
+            isDisabled: () => scalars(i)[7] === 1,
+            isRedundant: () => scalars(i)[8] === 1,
+            isBroken: () => scalars(i)[9] === 1,
+            isActive: () => scalars(i)[10] === 1,
+            isLinear: () => scalars(i)[12] === 1,
+            setValid: flag(i, 5),
+            setDisabled: flag(i, 6),
+            setRedundant: flag(i, 7),
+            setBroken: flag(i, 8),
+            setActive: flag(i, 9),
+            mode: () => constraintModes[scalars(i)[11]],
+            setMode(name) {
+                check(constraintModes.includes(name));
+                rowSet(i, 10, [constraintModes.indexOf(name)]);
+            },
+            boxedMinMax: () => Array.from(rowGet(i, 4)),
+            setBoxedMinMax: (min, max) => rowSet(i, 11, [min, max]),
+            frictionCohesion: () => Array.from(rowGet(i, 5)),
+            setFrictionCohesion: (friction, cohesion) => rowSet(i, 12, [friction, cohesion]),
+            rollingSpinning: () => Array.from(rowGet(i, 6)),
+            setRollingSpinning: (rolling, spinning) => rowSet(i, 13, [rolling, spinning]),
+            links: () => Array.from(rowGet(i, 7), l => (l < 0 ? null : l)),
+            setLinks(links) {
+                check(Array.isArray(links) && links.length <= 3);
+                const three = [0, 1, 2].map(k => links[k] ?? null);
+                check(three.every(l => l === null || Number.isInteger(l)));
+                rowSet(i, 14, three.map(l => (l === null ? -1 : l)));
+            },
+            assignFrom(other, { compiledQuirks = false } = {}) {
+                check(rowHandles.has(other) && typeof compiledQuirks === "boolean");
+                check(wasm.crow_row_assign(i, other.index, compiledQuirks));
+            },
+            sameFlags(other) {
+                check(rowHandles.has(other));
+                return wasm.crow_row_same_flags(i, other.index) === 1;
+            },
+            archiveJSON() {
+                const n = wasm.crow_row_archive(i);
+                check(n > 0);
+                return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+            },
+            readArchive(text) {
+                check(typeof text === "string" && text.length <= 4096);
+                writeText(wasm, text);
+                check(wasm.crow_row_read(i));
+            },
+        };
+        rowHandles.add(handle);
+        return handle;
+    };
+    const rowHandles = new WeakSet();
+    return {
+        // kind: generic (dense mass and inverse), diagonal, body (mass and 3x3 inertia), shaft or node.
+        addBlock({ kind = "generic", dof = 1, mass, inverseMass, inertia, disabled = false, offset, state } = {}) {
+            check(constraintBlockKinds.includes(kind));
+            const k = constraintBlockKinds.indexOf(kind);
+            const i = wasm.crow_add_block(k, k < 2 ? dof : 0);
+            check(i >= 0);
+            if (kind === "body") {
+                if (mass !== undefined || inertia !== undefined) {
+                    const flat = Array.isArray(inertia) && inertia.length === 3 ? inertia.flat() : Array.from(inertia ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+                    check(flat.length === 9);
+                    blockSet(i, 3, [mass ?? 1, ...flat]);
+                }
+            } else if (kind === "shaft") {
+                if (inertia !== undefined) blockSet(i, 4, [inertia]);
+            } else if (kind === "node") {
+                if (mass !== undefined) blockSet(i, 5, [mass]);
+            } else {
+                if (mass !== undefined) blockSet(i, 1, mass);
+                if (inverseMass !== undefined) blockSet(i, 2, inverseMass);
+            }
+            const b = block(i);
+            if (offset !== undefined) b.setOffset(offset);
+            if (state !== undefined) b.setState(state);
+            b.setDisabled(disabled);
+            return b;
+        },
+        block: i => block(index(i)),
+        // className: one of Ngeneric ... RollingTangential, with or without the ChConstraint prefix.
+        addRow(className) {
+            const name = typeof className === "string" ? className.replace(/^ChConstraint/, "") : "";
+            check(constraintRowClasses.includes(name));
+            const i = wasm.crow_row_new(constraintRowClasses.indexOf(name));
+            check(i >= 0);
+            return row(i);
+        },
+    };
+}
+
 // Snapshot createVariables instances in insertion order, with optional local
 // KRM blocks and scalar two-variable Jacobians. Input objects stay independent.
 function loadDescriptor(wasm, options, editing = false) {

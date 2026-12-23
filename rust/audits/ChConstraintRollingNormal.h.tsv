@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChConstraintRollingNormal()	33	rust/src/solver.rs Constraint::bilateral (spin row after N,U,V)	solveChronoPsor rows + options.friction [mu, rolling, spinning]	rust/tests/pjacobi_resistance.rs + rust/tests/pjacobi_resistance.mjs (not named) — Replays pjacobi-resistance.sh: spin rows of rolling contacts in PSOR and Jacobi.
 ChConstraintRollingNormal(const ChConstraintRollingNormal& other)	35	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
-virtual ~ChConstraintRollingNormal()	37	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ~ChConstraintRollingNormal()	37	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 virtual ChConstraintRollingNormal* Clone() const override	40	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
 ChConstraintRollingNormal& operator=(const ChConstraintRollingNormal& other)	43	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
 float GetRollingFrictionCoefficient()	46	rust/src/solver/pjacobi.rs ProjectedSweep::solve_resistance friction[1]	options.friction[i][1]	missing — Input only; no getter is compared.

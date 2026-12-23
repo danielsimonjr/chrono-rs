@@ -101,7 +101,7 @@ impl BodyMass {
 }
 
 /// A number as the C++ JSON archive writes it: an integral value without a fraction.
-fn archive_number(record: &mut Object, key: &str, value: f64) {
+pub(crate) fn archive_number(record: &mut Object, key: &str, value: f64) {
     if value.fract() == 0. && value.abs() < 2_147_483_648. {
         record.insert_signed(key, value as i32);
     } else {
@@ -109,7 +109,7 @@ fn archive_number(record: &mut Object, key: &str, value: f64) {
     }
 }
 
-fn archive_root(text: &str) -> Result<Object, LinearError> {
+pub(crate) fn archive_root(text: &str) -> Result<Object, LinearError> {
     if text.len() > 4096 {
         return Err(LinearError::InvalidInput);
     }

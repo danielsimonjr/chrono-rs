@@ -1,0 +1,14 @@
+{
+	"constraint"	:
+	{
+		"_version_ChConstraintThreeBBShaft"	: 0,
+		"_version_N6chrono17ChConstraintThreeE"	: 0,
+		"_version_N6chrono12ChConstraintE"	: 0,
+		"cfm_i"	: 0,
+		"valid"	: true,
+		"disabled"	: false,
+		"redundant"	: false,
+		"broken"	: false,
+		"mode"	: "UNILATERAL"
+	}
+}

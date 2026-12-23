@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChConstraintContactNormal()	33	rust/src/solver.rs Constraint::bounded (lower -cohesion, upper infinity)	solveChronoPsor rows lower + options.friction	rust/tests/solver_sweep.rs + rust/tests/solver_sweep.mjs — Replays solver-sweep.sh: normal rows with lower bound -0.125 (cohesion 0.125) and friction 0.5.
 ChConstraintContactNormal(const ChConstraintContactNormal& other)	35	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
-virtual ~ChConstraintContactNormal()	37	missing	missing	missing — Managed by Rust ownership or Wasm lifetime.
+virtual ~ChConstraintContactNormal()	37	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 virtual ChConstraintContactNormal* Clone() const override	40	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
 ChConstraintContactNormal& operator=(const ChConstraintContactNormal& other)	43	rust/src/solver.rs Constraint::clone	solveChronoPsor rows	missing — Derived Clone, not compared.
 double GetFrictionCoefficient() const	46	rust/src/descriptor/projection.rs ProjectionRule::Contact.friction + rust/src/solver/pjacobi.rs ProjectedSweep::solve_resistance friction argument	options.friction + projectMultipliers({friction})	missing — The coefficient is an input only; no getter is compared.
