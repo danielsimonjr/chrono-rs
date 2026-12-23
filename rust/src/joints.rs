@@ -1450,6 +1450,9 @@ mod tests {
     #[test]
     fn lock_revolute_differentiates_all_five_marker_coordinates() {
         let mut system = System::new(Vec3::ZERO);
+        // The disturbance asks for about 1 m/s, above the default recovery clamp of 0.6 m/s: lift the clamp to check
+        // the Jacobian against the whole C/dt.
+        assert!(system.set_max_penetration_recovery_speed(Some(1e9)));
         let pivot = Frame::new(Vec3::Y, Quat::new(0.5, -0.5, 0.5, 0.5));
         let mut a = Body::new(1., Vec3::X).unwrap();
         let mut b = Body::new(2., -Vec3::Z).unwrap();
