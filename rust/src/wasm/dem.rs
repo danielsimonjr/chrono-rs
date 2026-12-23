@@ -112,6 +112,119 @@ pub extern "C" fn dem_add(x: f64, y: f64, z: f64, u: f64, v: f64, w: f64) -> boo
     })
 }
 
+fn surface(kind: u32) -> Option<crate::dem::Surface> {
+    use crate::dem::Surface;
+    [Surface::Pair, Surface::Wall, Surface::Mesh]
+        .get(kind as usize)
+        .copied()
+}
+
+/// SetKn, SetGn, SetStaticFrictionCoeff, SetKt, SetGt and SetSpinningCoeff of
+/// one surface (0 SPH2SPH, 1 SPH2WALL, 2 SPH2MESH).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn dem_set_surface(
+    kind: u32,
+    normal_stiffness: f64,
+    normal_damping: f64,
+    friction: f64,
+    tangential_stiffness: f64,
+    tangential_damping: f64,
+    spinning: f64,
+) -> bool {
+    let Some(surface) = surface(kind) else {
+        return false;
+    };
+    let c = crate::dem::SurfaceCoefficients {
+        normal_stiffness,
+        normal_damping,
+        friction,
+        tangential_stiffness,
+        tangential_damping,
+        spinning,
+    };
+    SYSTEM.with_borrow_mut(|s| {
+        s.as_mut()
+            .is_some_and(|sim| sim.set_surface_coefficients(surface, c))
+    })
+}
+
+/// The six coefficients of one surface; returns 6, or 0 for a bad surface.
+#[no_mangle]
+pub extern "C" fn dem_surface(kind: u32) -> usize {
+    let values = surface(kind).and_then(|surface| {
+        SYSTEM.with_borrow(|s| {
+            s.as_ref().map(|sim| {
+                let c = sim.surface_coefficients(surface);
+                [
+                    c.normal_stiffness,
+                    c.normal_damping,
+                    c.friction,
+                    c.tangential_stiffness,
+                    c.tangential_damping,
+                    c.spinning,
+                ]
+            })
+        })
+    });
+    let Some(values) = values else { return 0 };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(values);
+        out.len()
+    })
+}
+
+/// SetYoungModulus_MESH, SetPoissonRatio_MESH and SetRestitution_MESH (set 1),
+/// or the wall material again (set 0).
+#[no_mangle]
+pub extern "C" fn dem_set_mesh_material(
+    young: f64,
+    poisson: f64,
+    restitution: f64,
+    set: u32,
+) -> bool {
+    let material = match set {
+        0 => None,
+        1 => Some(Material {
+            young,
+            poisson,
+            restitution,
+        }),
+        _ => return false,
+    };
+    SYSTEM.with_borrow_mut(|s| {
+        s.as_mut()
+            .is_some_and(|sim| sim.set_mesh_material(material))
+    })
+}
+
+/// EnableMeshCollision (flag 0 or 1); -1 reads. Returns the flag, or -1 for
+/// another value or without a system.
+#[no_mangle]
+pub extern "C" fn dem_mesh_collision(flag: i32) -> i32 {
+    SYSTEM.with_borrow_mut(|s| {
+        let Some(sim) = s.as_mut() else { return -1 };
+        match flag {
+            0 | 1 => sim.set_mesh_collision(flag == 1),
+            -1 => {}
+            _ => return -1,
+        }
+        i32::from(sim.mesh_collision())
+    })
+}
+
+/// SetAdhesionRatio_SPH2MESH (set 1), or the wall ratio again (set 0).
+#[no_mangle]
+pub extern "C" fn dem_set_mesh_adhesion(ratio: f64, set: u32) -> bool {
+    let ratio = match set {
+        0 => None,
+        1 => Some(ratio),
+        _ => return false,
+    };
+    SYSTEM.with_borrow_mut(|s| s.as_mut().is_some_and(|sim| sim.set_mesh_adhesion(ratio)))
+}
+
 /// SetSimTime: returns false for a negative or non-finite time.
 #[no_mangle]
 pub extern "C" fn dem_set_time(time: f64) -> bool {

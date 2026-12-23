@@ -86,8 +86,11 @@ impl Dem {
     /// `CHDEM_FRICTION_MODE` of the current contact law: multi-step with a
     /// shear history, single-step with friction, otherwise frictionless.
     pub fn friction_mode(&self) -> FrictionMode {
-        let friction = self.friction.is_some_and(|f| f.coefficient > 0.)
-            || self.materials.is_some_and(|(_, mu)| mu > 0.);
+        let coefficients = match self.surfaces {
+            Some(surfaces) => surfaces.iter().any(|c| c.friction > 0.),
+            None => self.friction.is_some_and(|f| f.coefficient > 0.),
+        };
+        let friction = coefficients || self.materials.is_some_and(|(_, mu)| mu > 0.);
         match (self.multi_step, friction) {
             (true, _) => FrictionMode::MultiStep,
             (false, true) => FrictionMode::SingleStep,

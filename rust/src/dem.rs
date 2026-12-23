@@ -19,6 +19,7 @@ mod plane;
 mod queries;
 pub mod record;
 mod sphere;
+mod surface;
 pub mod units;
 pub mod utilities;
 use crate::{math::Vec3, neighbors::NeighborGrid};
@@ -32,6 +33,7 @@ pub use mesh::{Mesh, MeshContact};
 pub use plane::Plane;
 pub use sphere::Sphere;
 use std::collections::BTreeMap;
+pub use surface::{Surface, SurfaceCoefficients};
 
 // Matches the capacity of the optional WebGPU boundary array.
 const MAX_BOUNDARIES: usize = 64;
@@ -173,6 +175,13 @@ pub struct Dem {
     accelerations: Vec<Vec3>,
     trial_linear: Vec<Vec3>,
     durations: BTreeMap<Contact, f64>,
+    // Coefficients of the pair, wall and mesh surfaces when set apart, the
+    // mesh material and the mesh adhesion ratio.
+    surfaces: Option<[SurfaceCoefficients; 3]>,
+    mesh_material: Option<Material>,
+    mesh_adhesion: Option<f64>,
+    // EnableMeshCollision: false skips every mesh contact.
+    mesh_collision: bool,
 }
 
 impl Dem {
@@ -262,6 +271,10 @@ impl Dem {
             accelerations: Vec::new(),
             trial_linear: Vec::new(),
             durations: BTreeMap::new(),
+            surfaces: None,
+            mesh_material: None,
+            mesh_adhesion: None,
+            mesh_collision: true,
         })
     }
 
@@ -344,6 +357,13 @@ impl Dem {
         self.history.clear();
         self.multi_step = false;
         self.friction = Some(friction);
+        if let Some(surfaces) = &mut self.surfaces {
+            for s in surfaces {
+                s.friction = friction.coefficient;
+                s.tangential_stiffness = friction.stiffness;
+                s.tangential_damping = friction.damping;
+            }
+        }
         true
     }
 
@@ -599,6 +619,10 @@ impl Dem {
         let materials = self.materials.is_some();
         // History slots shared by grains and boundaries (findContactPairInfo).
         let frictional = self.friction_mode() != json::FrictionMode::Frictionless;
+        let cone_law = {
+            let wall = self.surface_coefficients(Surface::Wall);
+            [wall.normal_stiffness, wall.normal_damping]
+        };
         let boundary_slots = frictional && (materials || self.multi_step);
         self.trial_spheres.clear();
         for (i, sphere) in self.spheres.iter().enumerate() {
@@ -647,6 +671,14 @@ impl Dem {
             mesh_rolling: self.mesh_rolling.unwrap_or(self.rolling[1]),
             frictional,
             attraction,
+            mesh_attraction: self
+                .mesh_adhesion
+                .map(|ratio| ratio * self.mass * self.gravity.norm()),
+            mesh_effective: self
+                .mesh_material
+                .zip(self.materials)
+                .and_then(|(mesh, ([sphere, _], _))| sphere.combine(mesh, true)),
+            surfaces: self.surfaces,
             materials: self
                 .effective
                 .zip(self.materials)
@@ -866,7 +898,7 @@ impl Dem {
                     radius,
                     self.mass,
                     self.effective.map(|laws| laws[1]),
-                    [self.stiffness, self.damping],
+                    cone_law,
                     attraction[1],
                 )?;
                 force += load;
@@ -907,7 +939,12 @@ impl Dem {
                     }
                 }
             }
-            for (id, mesh) in self.meshes.iter().enumerate() {
+            let meshes = if self.mesh_collision {
+                &self.meshes[..]
+            } else {
+                &[]
+            };
+            for (id, mesh) in meshes.iter().enumerate() {
                 // One history slot per mesh, whatever the faces touched.
                 let mut touched = false;
                 mesh.contacts(

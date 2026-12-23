@@ -3022,6 +3022,16 @@ Between steps, `setTime`, `setGravity`, `setParticlePosition`,
 `mass`, `gravity` and `particleCount` read the settings back
 (`rust/tests/dem_system.rs`). The WebGPU backend refuses them.
 
+`setSurfaceCoefficients("pair" | "wall" | "mesh", { normalStiffness,
+normalDamping, friction, tangentialStiffness, tangentialDamping, spinning })`
+and `dem::Dem::set_surface_coefficients` set the coefficient-based law of one
+surface apart, as `SetKn_SPH2SPH`, `SetKn_SPH2WALL`, `SetKn_SPH2MESH` and
+their `Gn`, `Kt`, `Gt`, friction and spinning siblings do; the spinning
+coefficient is kept but, as in the compiled SCHWARTZ kernel, has no effect.
+`setMeshMaterial` and `setMeshAdhesion` are the `_MESH` material setters and
+`SetAdhesionRatio_SPH2MESH` (`rust/tests/dem_surfaces.rs`). The WebGPU
+backend refuses these settings.
+
 A grain has at most 12 contact partners in one step
 (`MAX_SPHERES_TOUCHED_BY_SPHERE`, `dem::MAX_PARTNERS`): every touching grain
 counts, and with friction the walls, planes, cylinders, boundary spheres and

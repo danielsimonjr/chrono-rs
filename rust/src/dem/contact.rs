@@ -89,7 +89,13 @@ pub(super) struct ContactSolver<'a> {
     // resistance with the friction branch.
     pub frictional: bool,
     pub attraction: [f64; 2],
+    // Adhesion of mesh contacts when set apart from the walls (N).
+    pub mesh_attraction: Option<f64>,
     pub materials: Option<([Effective; 2], f64)>,
+    // The law of mesh contacts when a mesh material is set.
+    pub mesh_effective: Option<Effective>,
+    // Pair, wall and mesh coefficients when set apart.
+    pub surfaces: Option<[super::SurfaceCoefficients; 3]>,
     pub dt: f64,
     pub spins: &'a [Vec3],
     pub cylinders: &'a [Cylinder],
@@ -139,7 +145,23 @@ impl ContactSolver<'_> {
         } else {
             self.rolling[wall]
         };
-        let attraction = self.attraction[wall];
+        let attraction = match (key, self.mesh_attraction) {
+            (Contact::Mesh(..), Some(force)) => force,
+            _ => self.attraction[wall],
+        };
+        let surface = match key {
+            Contact::Pair(..) => 0,
+            Contact::Mesh(..) => 2,
+            _ => 1,
+        };
+        let (stiffness, damping, friction_law) = match self.surfaces {
+            Some(s) => (
+                s[surface].normal_stiffness,
+                s[surface].normal_damping,
+                s[surface].friction_law(),
+            ),
+            None => (self.stiffness, self.damping, self.friction),
+        };
         let speed = relative.dot(normal);
         let mut effective_mass = if wall == 1 { self.mass } else { self.mass / 2. };
         let mut scale_radius = self.radius;
@@ -165,7 +187,11 @@ impl ContactSolver<'_> {
                 self.radius / 2.
             };
             // Reversing the spring must leave the damping term unchanged.
-            let (load, friction) = properties[wall].response(
+            let law = match (key, self.mesh_effective) {
+                (Contact::Mesh(..), Some(mesh)) => mesh,
+                _ => properties[wall],
+            };
+            let (load, friction) = law.response(
                 effective_radius,
                 effective_mass,
                 overlap,
@@ -175,9 +201,9 @@ impl ContactSolver<'_> {
             (spring_sign * load, friction, 1.)
         } else {
             let scale = (overlap / scale_radius).sqrt();
-            let load = scale
-                * (spring_sign * self.stiffness * overlap - self.damping * effective_mass * speed);
-            (load, self.friction, scale)
+            let load =
+                scale * (spring_sign * stiffness * overlap - damping * effective_mass * speed);
+            (load, friction_law, scale)
         };
         // ChDemSMCtrimesh.cu limits friction and rolling after adhesion.
         // Other surfaces and grains use the original compression load.

@@ -13,7 +13,7 @@ pub struct Material {
 }
 
 impl Material {
-    fn valid(self) -> bool {
+    pub(super) fn valid(self) -> bool {
         self.young.is_finite()
             && self.young > 0.
             && self.poisson > -1.
@@ -22,7 +22,7 @@ impl Material {
     }
 
     // ChDemUtilities.h::materialPropertyCombine and ChSystemDem_impl.cpp.
-    fn combine(self, other: Self, boundary: bool) -> Option<Effective> {
+    pub(super) fn combine(self, other: Self, boundary: bool) -> Option<Effective> {
         let (e, g) = super::utilities::material_property_combine(
             self.young,
             other.young,
@@ -140,6 +140,10 @@ impl Dem {
         self.materials = Some(([sphere, wall], coefficient));
         self.effective = Some([pair, boundary]);
         self.friction = None;
+        // Coefficients set apart belong to the coefficient-based law, and a
+        // mesh material to the previous sphere material.
+        self.surfaces = None;
+        self.mesh_material = None;
         self.multi_step = coefficient > 0.;
         self.history.clear();
         true

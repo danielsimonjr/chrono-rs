@@ -500,6 +500,17 @@ impl Dem {
                 "the rolling delay of the material-based law",
             ));
         }
+        if self.surfaces.is_some() {
+            return Err(DeviceError::Unsupported(
+                "coefficients set apart per surface",
+            ));
+        }
+        if !self.mesh_collision {
+            return Err(DeviceError::Unsupported("disabled mesh collision"));
+        }
+        if self.mesh_material.is_some() || self.mesh_adhesion.is_some() {
+            return Err(DeviceError::Unsupported("a mesh material or mesh adhesion"));
+        }
         Ok(())
     }
 

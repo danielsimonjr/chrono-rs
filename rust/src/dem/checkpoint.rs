@@ -5,7 +5,7 @@ use super::boundary::{BoundaryEntry, BoundaryKind, PositionFunction, MAX_POSITIO
 use super::record::ContactRecord;
 use super::{
     Acceleration, Cone, Contact, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane,
-    Sphere, MAX_BOUNDARIES, MAX_MESH_FACES, MAX_MESH_VERTICES,
+    Sphere, Surface, SurfaceCoefficients, MAX_BOUNDARIES, MAX_MESH_FACES, MAX_MESH_VERTICES,
 };
 use crate::archive::{Reader, Writer};
 use crate::math::{Frame, Vec3};
@@ -39,6 +39,8 @@ const ENTRY_BYTES: usize = 1 + 4 + 3 + 11 * size_of::<f64>() + 4;
 const SAMPLE_BYTES: usize = 4 * size_of::<f64>();
 // Recording flag, durations, accelerations, partner keys and records.
 const CONTACT_STATE_TAG: [u8; 4] = *b"DK01";
+// Coefficients set apart per surface, the mesh material and mesh adhesion.
+const SURFACE_TAG: [u8; 4] = *b"DQ01";
 const KEY_BYTES: usize = 1 + 2 * 4;
 const RECORD_BYTES: usize = 2 * 4 + 1 + 15 * size_of::<f64>() + size_of::<f64>();
 const FRICTION: u8 = 1;
@@ -207,6 +209,7 @@ impl Dem {
                 }
             }
         }
+        self.write_surfaces(&mut w)?;
         self.write_boundary_state(&mut w)?;
         self.write_contact_state(&mut w)?;
         Some(w.finish())
@@ -341,6 +344,10 @@ impl Dem {
                 }
             }
             dem.read_motion(&mut r, flags)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(SURFACE_TAG) {
+            dem.read_surfaces(&mut r)?;
             tag = next_tag(&mut r)?;
         }
         if tag == Some(BOUNDARY_TAG) {
@@ -882,6 +889,81 @@ impl Dem {
             4 if a < n && b < self.meshes.len() => Contact::Mesh(a, b),
             _ => return None,
         })
+    }
+
+    // Flags 1: three surfaces of six coefficients; 2: the mesh material;
+    // 4: the mesh adhesion ratio; 8: mesh collision off. Written only when
+    // one is set.
+    fn write_surfaces(&self, w: &mut Writer) -> Option<()> {
+        let flags = u8::from(self.surfaces.is_some())
+            | u8::from(self.mesh_material.is_some()) << 1
+            | u8::from(self.mesh_adhesion.is_some()) << 2
+            | u8::from(!self.mesh_collision) << 3;
+        if flags == 0 {
+            return Some(());
+        }
+        for byte in SURFACE_TAG {
+            w.u8(byte)?;
+        }
+        w.u8(flags)?;
+        for c in self.surfaces.iter().flatten() {
+            for v in [
+                c.normal_stiffness,
+                c.normal_damping,
+                c.friction,
+                c.tangential_stiffness,
+                c.tangential_damping,
+                c.spinning,
+            ] {
+                w.f64(v)?;
+            }
+        }
+        if let Some(m) = self.mesh_material {
+            for v in [m.young, m.poisson, m.restitution] {
+                w.f64(v)?;
+            }
+        }
+        if let Some(ratio) = self.mesh_adhesion {
+            w.f64(ratio)?;
+        }
+        Some(())
+    }
+
+    fn read_surfaces(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let flags = r.u8()?;
+        if flags == 0 || flags > 15 {
+            return None;
+        }
+        self.mesh_collision = flags & 8 == 0;
+        if flags & 1 != 0 {
+            for surface in [Surface::Pair, Surface::Wall, Surface::Mesh] {
+                let c = SurfaceCoefficients {
+                    normal_stiffness: r.f64()?,
+                    normal_damping: r.f64()?,
+                    friction: r.f64()?,
+                    tangential_stiffness: r.f64()?,
+                    tangential_damping: r.f64()?,
+                    spinning: r.f64()?,
+                };
+                if !self.set_surface_coefficients(surface, c) {
+                    return None;
+                }
+            }
+        }
+        if flags & 2 != 0 {
+            let material = Material {
+                young: r.f64()?,
+                poisson: r.f64()?,
+                restitution: r.f64()?,
+            };
+            if !self.set_mesh_material(Some(material)) {
+                return None;
+            }
+        }
+        if flags & 4 != 0 && !self.set_mesh_adhesion(Some(r.f64()?)) {
+            return None;
+        }
+        Some(())
     }
 
     // The contact state of the last step: recording flag, durations of the

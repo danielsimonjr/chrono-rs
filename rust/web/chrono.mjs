@@ -11267,6 +11267,7 @@ function demHost(wasm) {
 
 const demBoundaryKinds = ["wall", "plane", "cylinder", "cone", "sphere"];
 const demFrictionModes = ["frictionless", "singleStep", "multiStep"];
+const demSurfaces = ["pair", "wall", "mesh"];
 const demStepErrors = [null, "invalidStep", "nonFinite", "crowded", "tooManyPartners", "noSystem"];
 const demContactValues = ["normalForce", "slidingFrictionForce", "rollingFrictionTorque", "rollingVelocity",
     "collisionTime"];
@@ -11641,6 +11642,39 @@ function demApi(wasm, gpu, data) {
             index(id, data.length / 6);
             check(!busy && !disposed && !gpu && wasm.dem_set_particle(1, id, ...vector(velocity)));
             data = geometryResult(wasm, wasm.dem_particles());
+        },
+        // SetKn, SetGn, SetStaticFrictionCoeff, SetKt, SetGt and SetSpinningCoeff of
+        // one surface ("pair", "wall" or "mesh") of the coefficient-based law.
+        setSurfaceCoefficients(surface, { normalStiffness, normalDamping = 0, friction = 0, tangentialStiffness = 0,
+            tangentialDamping = 0, spinning = 0 }) {
+            const kind = demSurfaces.indexOf(surface);
+            check(kind >= 0 && !busy && !disposed && !gpu);
+            const values = [normalStiffness, normalDamping, friction, tangentialStiffness, tangentialDamping, spinning];
+            check(values.every(Number.isFinite) && wasm.dem_set_surface(kind, ...values));
+        },
+        surfaceCoefficients(surface) {
+            const kind = demSurfaces.indexOf(surface);
+            check(kind >= 0);
+            const [normalStiffness, normalDamping, friction, tangentialStiffness, tangentialDamping, spinning] =
+                geometryResult(wasm, wasm.dem_surface(kind));
+            return { normalStiffness, normalDamping, friction, tangentialStiffness, tangentialDamping, spinning };
+        },
+        // SetYoungModulus_MESH, SetPoissonRatio_MESH and SetRestitution_MESH; null
+        // returns to the wall material.
+        setMeshMaterial(material) {
+            check(!busy && !disposed && !gpu);
+            const values = material === null ? [0, 0, 0, 0] : [...demMaterial(material), 1];
+            check(wasm.dem_set_mesh_material(...values));
+        },
+        // EnableMeshCollision.
+        setMeshCollision(on) {
+            check(!busy && !disposed && !gpu && typeof on === "boolean" && wasm.dem_mesh_collision(on ? 1 : 0) >= 0);
+        },
+        get meshCollision() { return wasm.dem_mesh_collision(-1) === 1; },
+        // SetAdhesionRatio_SPH2MESH; null returns to the wall ratio.
+        setMeshAdhesion(ratio) {
+            check(!busy && !disposed && !gpu && (ratio === null || Number.isFinite(ratio)));
+            check(wasm.dem_set_mesh_adhesion(ratio ?? 0, ratio === null ? 0 : 1));
         },
         // SetParticleFixed and the angular velocity of SetParticles.
         setFixed(id, fixed) {
