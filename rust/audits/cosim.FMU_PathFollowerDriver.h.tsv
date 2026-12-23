@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class FmuComponent : public chrono::fmi2::FmuChronoComponentBase	51	rust/src/fmi2/driver.rs PathFollowerCosim	createFmiPathFollower	rust/tests/fmi_units.rs + rust/tests/fmi_units.mjs — Co-simulation unit; the model-exchange unit of fmi/modex (same file name) is PathFollowerModex, replayed with compiled_quirks in the same tests.
-FmuComponent(fmi2String instanceName,	53	rust/src/fmi2/driver.rs PathFollowerCosim::new	createFmiPathFollower	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Variable table and constructor values; the path file is passed as text.
+FmuComponent(fmi2String instanceName,	53	rust/src/fmi2/driver.rs PathFollowerCosim::new	createFmiPathFollower	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Variable table and constructor values; the path file is passed as text. The Wasm table is reached through fmiUnitDescription, which builds PathFollowerCosim::new with no resources.
 ~FmuComponent() {}	60	missing	missing	missing — Rust drop.
 virtual fmi2Status doStepIMPL(...)	63	rust/src/fmi2/driver.rs PathFollowerCosim::advance	createFmiPathFollower.doStep	rust/tests/fmi_units.rs + rust/tests/fmi_units.mjs — Fixed-step loop with a final partial step; at most 1e5 internal steps a call.
 virtual fmi2Status enterInitializationModeIMPL() override	66	rust/src/fmi2/units.rs Component::enter_initialization_mode	createFmiPathFollower.enterInitializationMode	rust/tests/fmi_units.rs + rust/tests/fmi_units.mjs — Life cycle.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChDeformableTire()	42	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Base data of every tire.
-~ChDeformableTire()	44	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+~ChDeformableTire()	44	missing — Rust drop; no owned resources	createFeaTire	missing — Rust drop; nothing to compare.
 GetTireMass()	47	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — ComputeMassProperties mass; Reissner zero as compiled, lumped by default (rust/src/tire_fea/tests.rs).
 GetTireInertia()	50	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Inertia about the absolute origin, as ComputeMassProperties.
 GetContactMaterial()	54	rust/src/tire_fea.rs TireSpec::contact	missing	rust/src/tire_fea/tests.rs — The JSON contact material through the chassis reader; no JavaScript accessor.
@@ -15,7 +15,7 @@ WriteCheckpoint()	82	missing — no checkpoint of a running mesh	missing	missing
 ReadCheckpoint()	87	missing — no checkpoint of a running mesh	missing	missing
 ReportTireForceLocal()	91	missing — throws in C++	missing	missing
 GetDefaultPressure()	95	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
-CreateContactMaterial()	98	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs — Read with the chassis contact reader; the SMC material is not created.
+CreateContactMaterial()	98	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs tests::json_contact_and_isotropic_materials_are_read — partial: the contact values are read from the JSON file or set by the HMMWV class constants; the SMC material is not created.
 GetAddedMass()	107	rust/src/tire_fea.rs TireSpec	missing	missing — always zero in C++
 GetAddedInertia()	108	rust/src/tire_fea.rs TireSpec	missing	missing — always zero in C++
 Initialize()	112	rust/src/tire_fea.rs TireSpec::build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — CreateMesh in a moving wheel frame; pressure fallback in effective_pressure.

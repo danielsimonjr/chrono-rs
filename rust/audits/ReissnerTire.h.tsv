@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ReissnerTire()	37	rust/src/tire_fea.rs TireSpec::from_reissner_json	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 3 with two lug copies.
 ReissnerTire()	38	rust/src/tire_fea.rs TireSpec::from_reissner_json	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 3 with two lug copies.
-~ReissnerTire()	39	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+~ReissnerTire()	39	missing — Rust drop; no owned resources	createFeaTire	missing — Rust drop; nothing to compare.
 GetRadius()	42	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetRimRadius()	44	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetWidth()	46	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
@@ -9,4 +9,4 @@ GetDefaultPressure()	48	rust/src/tire_fea.rs TireSpec::default_pressure	createFe
 GetConnectedNodes()	51	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
 CreateMesh()	55	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
 ProcessJSON()	60	rust/src/tire_fea/json.rs reissner	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 3, lugs included.
-CreateContactMaterial()	61	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs — Read with the chassis contact reader; the SMC material is not created.
+CreateContactMaterial()	61	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs tests::json_contact_and_isotropic_materials_are_read — partial: the reader shared with the ANCF files is tested on the HMMWV ANCF4 file (friction, restitution, stiffness, damping); the SMC material is not created.

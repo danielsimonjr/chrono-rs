@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChAntirollBarRSD(const std::string& name)	48	rust/src/antiroll.rs AntirollBarSpec	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The name is not stored.
-virtual ~ChAntirollBarRSD()	50	rust/src/antiroll.rs drop	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Bodies and joints belong to the System.
+virtual ~ChAntirollBarRSD()	50	missing — no Drop impl; the bar bodies and joints belong to the System	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
 GetTemplateName()	53	rust/src/antiroll.rs AntirollBarSpec::from_json Template AntirollBarRSD	addAntirollBar	rust/src/antiroll/tests.rs — Another template is rejected.
 Construct(std::shared_ptr<ChChassis> chassis, ...)	60	rust/src/antiroll.rs AntirollBarSpec::install	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs + rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Two arms at plus and minus half the length, a revolute to the chassis and one between the arms about chassis -Y, two droplink distance rods and a rotational spring-damper; arm positions to 6.7e-15 on three poses. The arms start with the chassis velocity at their place (C++ at rest).
 LogConstraintViolations()	66	missing: no console output	missing	missing: Diagnostic printing only.
@@ -16,9 +16,9 @@ getSpringCoefficient() const = 0	87	rust/src/antiroll.rs AntirollBarSpec::stiffn
 getDampingCoefficient() const = 0	89	rust/src/antiroll.rs AntirollBarSpec::damping	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — N m s/rad.
 m_arm_left	91	rust/src/antiroll.rs AntirollBar::arms	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Left arm handle.
 m_arm_right	92	rust/src/antiroll.rs AntirollBar::arms	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Right arm handle.
-m_revolute_ch	93	rust/src/antiroll.rs AntirollBar::hinges	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Left arm to chassis.
-m_revolute	94	rust/src/antiroll.rs AntirollBar::hinges	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Left arm to right arm.
-m_link_left	95	rust/src/antiroll.rs AntirollBar::droplinks	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Left droplink.
-m_link_right	96	rust/src/antiroll.rs AntirollBar::droplinks	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Right droplink.
+m_revolute_ch	93	rust/src/antiroll.rs AntirollBar::hinges	createSystem().addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Left arm to chassis; the joint acts in the replayed wishbone cases with an anti-roll bar, the index itself is not compared. Reached through AntirollBarSpec::install.
+m_revolute	94	rust/src/antiroll.rs AntirollBar::hinges	createSystem().addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Left arm to right arm; the joint acts in the replayed wishbone cases with an anti-roll bar, the index itself is not compared. Reached through AntirollBarSpec::install.
+m_link_left	95	rust/src/antiroll.rs AntirollBar::droplinks	createSystem().addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Left droplink; the joint acts in the replayed wishbone cases with an anti-roll bar, the index itself is not compared. Reached through AntirollBarSpec::install.
+m_link_right	96	rust/src/antiroll.rs AntirollBar::droplinks	createSystem().addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Right droplink; the joint acts in the replayed wishbone cases with an anti-roll bar, the index itself is not compared. Reached through AntirollBarSpec::install.
 AddVisualizationArm(std::shared_ptr<ChBody> arm, ...)	99	missing (visualization is out of scope)	missing	missing: Display only.
 PopulateComponentList()	106	missing: no component list output	missing	missing: Output of bodies and joints in the vehicle JSON report.

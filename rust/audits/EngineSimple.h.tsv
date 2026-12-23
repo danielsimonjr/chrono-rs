@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 EngineSimple(const std::string& filename)	36	rust/src/powertrain/engine.rs EngineModel::from_json	createPowertrain	rust/tests/powertrain_json.rs — Reads the file text.
 EngineSimple(const rapidjson::Document& d)	37	rust/src/powertrain/engine.rs EngineModel::from_json	createPowertrain	rust/tests/powertrain_json.rs — Parsed document form.
-~EngineSimple()	38	rust/src/powertrain/engine.rs drop	createPowertrain	rust/tests/powertrain_json.rs — Automatic cleanup.
+~EngineSimple()	38	missing — Rust drop; no owned resources	createPowertrain	missing — Rust drop; nothing to compare.
 GetMaxTorque()	40	rust/src/powertrain.rs SimpleEngine	createPowertrain	rust/src/powertrain/engine.rs tests — Maximum Engine Torque in N m.
 GetMaxPower()	41	rust/src/powertrain.rs SimpleEngine	createPowertrain	rust/src/powertrain/engine.rs tests — Maximum Engine Power in W.
 GetMaxSpeed()	42	rust/src/powertrain.rs SimpleEngine	createPowertrain	rust/src/powertrain/engine.rs tests — Maximum Engine Speed in rad/s (not RPM).

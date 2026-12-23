@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChTMsimpleTire(const std::string& name)	53	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
-~ChTMsimpleTire()	55	rust/src/wheel/tmsimple.rs drop	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Automatic cleanup.
-GetTireMaxLoad(unsigned int li)	80	rust/src/wheel/tmsimple.rs max_load	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Load index table, variants 0, 3.
+~ChTMsimpleTire()	55	missing — Rust drop; no owned resources	addHandlingWheel	missing — Rust drop; nothing to compare.
+GetTireMaxLoad(unsigned int li)	80	rust/src/wheel/tmsimple.rs TMsimpleTire::max_load	createSystem().addHandlingWheel	rust/tests/tire_handling_model.rs — Load index table in kg times 9.81; the first entry and an index beyond the table (last entry, as in C++) are checked.
 SetVerticalStiffness(double Cz)	123	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Constant stiffness, variants 0, 2-4.
-SetVerticalStiffness(std::vector<double>& defl, std::vector<double>& frc)	130	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Fitted spring curve, variant 1, tolerance 1e-9.
+SetVerticalStiffness(std::vector<double>& defl, std::vector<double>& frc)	133	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Fitted spring curve, variant 1, tolerance 1e-9.
 SetHorizontalCoefficients()	136	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Truck and passenger guesses.
 SetFrictionCoefficient(double coef)	139	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Coefficient of Friction entry.
 SetRollingResistanceCoefficient(double coef)	142	rust/src/wheel/tmsimple.rs TMsimpleTire::from_json	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Rolling Resistance Coefficient entry.

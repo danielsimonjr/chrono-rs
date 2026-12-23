@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 BrakeSimple(const std::string& filename)	36	rust/src/brake/simple.rs SimpleBrakeSpec::from_json	addSimpleBrake	rust/tests/brake_files.rs — Reads the file text.
 BrakeSimple(const rapidjson::Document& d)	37	rust/src/brake/simple.rs SimpleBrakeSpec::from_json	addSimpleBrake	rust/tests/brake_files.rs — Parsed document form.
-~BrakeSimple()	38	rust/src/brake/simple.rs drop	addSimpleBrake	rust/tests/brake_files.rs — Automatic cleanup.
-GetMaxBrakingTorque()	40	rust/src/brake/simple.rs SimpleBrakeSpec::max_torque	addSimpleBrake	rust/tests/brake_files.rs + rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Maximum Torque in N m; nonpositive values are rejected.
+~BrakeSimple()	38	missing — Rust drop; no owned resources	addSimpleBrake	missing — Rust drop; nothing to compare.
+GetMaxBrakingTorque()	40	rust/src/brake/simple.rs SimpleBrakeSpec::max_torque	createSystem().addSimpleBrake	rust/tests/brake_files.rs + rust/tests/models_parts.rs — Maximum Torque in N m; nonpositive values are rejected. models_parts.rs compares the value read by SimpleBrakeSpec with the compiled classes; the Wasm replay reads the description text itself and does not reach the Rust reader.
 Create(const rapidjson::Document& d)	43	rust/src/brake/simple.rs SimpleBrakeSpec::from_json	addSimpleBrake	rust/tests/brake_files.rs — Type Brake, Template BrakeSimple and Maximum Torque.
 m_maxtorque	45	rust/src/brake/simple.rs SimpleBrakeSpec::max_torque	addSimpleBrake	rust/tests/brake_files.rs — See GetMaxBrakingTorque.

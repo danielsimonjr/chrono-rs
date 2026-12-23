@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChPac02Tire(const std::string& name)	55	rust/src/wheel/pac02.rs Pac02Tire::from_json_with	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
-~ChPac02Tire()	57	rust/src/wheel/pac02.rs drop	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Automatic cleanup.
+~ChPac02Tire()	57	missing — Rust drop; no owned resources	addHandlingWheel	missing — Rust drop; nothing to compare.
 SetGammaLimit(double gamma_limit)	66	rust/src/wheel/pac02.rs Pac02Tire::gamma_limit	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Camber rows beyond the limit.
 GetNormalStiffnessForce(double depth) const override	86	rust/src/wheel/pac02.rs Pac02Tire::vertical_force	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Force column; the stale camber and pressure ratio of the C++ with compiled_quirks.
 GetNormalDampingForce(double depth, double velocity) const override	87	rust/src/wheel/pac02.rs Pac02Tire::vertical_force	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Fast unloading rows of the sweep.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChRigidTire(const std::string& name)	43	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Parameter files.
-~ChRigidTire()	46	rust/src/wheel/rigid.rs drop	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Automatic cleanup.
+~ChRigidTire()	46	missing — Rust drop; no owned resources	addRigidWheel	missing — Rust drop; nothing to compare.
 SetContactMesh(const std::string& mesh_file, double sweep_sphere_radius)	52	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid.rs + rust/tests/tire_rigid.mjs — Mesh variants 2 and 3 of the replay.
 ReportTireForce(ChTerrain* terrain) const override	63	rust/src/wheel.rs System::wheel_state	wheelState	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Zero tire force: the contact solver makes the wheel load.
 ReportTireForceLocal(ChTerrain* terrain, ChCoordsys<>& tire_frame) const override	67	rust/src/wheel.rs System::wheel_state	wheelState	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Zero tire force: the contact solver makes the wheel load.

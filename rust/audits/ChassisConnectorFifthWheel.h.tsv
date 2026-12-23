@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
 ChassisConnectorFifthWheel(const std::string& filename)	36	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/connectors.rs — Reads the file text.
 ChassisConnectorFifthWheel(const rapidjson::Document& d)	37	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/connectors.rs — Parsed document form.
-~ChassisConnectorFifthWheel()	38	rust/src/chassis/connector.rs drop	addRearChassis	rust/tests/connectors.rs — Automatic cleanup.
-Create(const rapidjson::Document& d)	41	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Type ChassisConnector, Template ChassisConnectorFifthWheel, no parameters.
+~ChassisConnectorFifthWheel()	38	missing — Rust drop; no owned resources	addRearChassis	missing — Rust drop; nothing to compare.
+Create(const rapidjson::Document& d)	41	rust/src/chassis/connector.rs ConnectorSpec::from_json	createShaftCoupledSystem().addTrailer	rust/tests/axle_replay.mjs — Type ChassisConnector, Template ChassisConnectorFifthWheel, no parameters. axle_replay.mjs rewrites the trailer connector file to this Template before addTrailer and replays trailer-fifth.csv; axle_replay.rs sets the variant directly and does not read the file.

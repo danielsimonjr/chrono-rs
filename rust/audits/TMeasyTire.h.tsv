@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 TMeasyTire(const std::string& filename)	36	rust/src/wheel/tmeasy/full.rs TMeasyModel::from_json	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs — Reads the file text; both the full and the load forms.
 TMeasyTire(const rapidjson::Document& d)	37	rust/src/wheel/tmeasy.rs TMeasyTire::from_json	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Load index or bearing capacity form.
-~TMeasyTire()	38	rust/src/wheel/tmeasy.rs drop	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Automatic cleanup.
+~TMeasyTire()	38	missing — Rust drop; no owned resources	addWheel	missing — Rust drop; nothing to compare.
 SetTMeasyParams()	40	rust/src/wheel/tmeasy/full.rs TMeasyModel::from_json	addWheel	rust/tests/tire_full.rs + rust/tests/tire_full.mjs — Parameters come from Create.
 GetTireMass()	41	rust/src/wheel/tmeasy.rs TMeasyTire::mass	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Design Mass [kg].
 GetTireInertia()	42	rust/src/wheel/tmeasy.rs TMeasyTire::inertia	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Design Inertia [kg.m2].

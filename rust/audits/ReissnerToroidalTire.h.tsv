@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ReissnerToroidalTire()	33	rust/src/tire_fea.rs TireSpec::reissner_toroidal	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 4.
-~ReissnerToroidalTire()	34	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+~ReissnerToroidalTire()	34	missing — Rust drop; no owned resources	createFeaTire	missing — Rust drop; nothing to compare.
 GetRadius()	36	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetRimRadius()	37	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetWidth()	38	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
@@ -15,4 +15,4 @@ SetContactMaterial()	49	missing — no contact surface	missing	missing
 SetDefaultPressure()	51	missing — set TireSpec::default_pressure	missing	missing
 SetAlpha()	52	rust/src/tire_fea.rs TireSpec::alpha	missing	rust/src/tire_fea/tests.rs — Public field.
 CreateMesh()	53	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
-CreateContactMaterial()	56	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs — Read with the chassis contact reader; the SMC material is not created.
+CreateContactMaterial()	56	missing — TireSpec::reissner_toroidal leaves contact as None; the default ChContactMaterialSMC is not created	missing	missing — the toroidal spec carries no contact material; no test compares it.

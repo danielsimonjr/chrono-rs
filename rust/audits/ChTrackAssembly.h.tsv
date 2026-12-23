@@ -14,7 +14,7 @@ GetRoller()	81	missing	missing	missing — The M113 rig has no return rollers.
 GetRoadWheel()	84	rust/src/driveline/track/drive/pair.rs M113TrackPair::wheels	state().left.wheels and right.wheels	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Five front-to-rear road wheels followed by the idler wheel.
 GetTrackShoe()	87	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Ordered shoe states for one planar chain, without mutable body handles.
 GetTrackShoePos()	91	rust/src/driveline/track/drive.rs ShoeState::frame.position	state().shoes[i].position	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — World center of the shoe in metres.
-GetTrackShoeRot()	97	rust/src/driveline/track/drive.rs ShoeState::frame.rotation	state().shoes[i].orientation	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Dynamic tests check quaternion norm. The layout tests compare the assembled orientations to C++.
+GetTrackShoeRot()	97	rust/src/driveline/track/drive.rs ShoeState::frame (its rotation)	createM113Track().state, shoes[i].orientation	rust/tests/track_drive.mjs — partial: for the drive shoes of this item, the Wasm replay checks only that each shoe quaternion has unit norm, and the native track_drive replay compares positions, velocities and spin but not the rotation. Shoe orientations of assembled chains are compared with C++ through other types (the single-pin layout of track_single_pin.rs, the rig bodies of track_rig_dynamics.rs).
 GetTrackShoeLinVel()	102	rust/src/driveline/track/drive.rs ShoeState::velocity	state().shoes[i].velocity	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — World velocity in m/s, planar XZ.
 GetTrackShoeAngVel()	107	rust/src/driveline/track/drive.rs ShoeState::speed	state().shoes[i].speed	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Only the signed world Y angular component is free.
 GetTrackShoeTension()	111	rust/src/driveline/track/drive.rs ShoeState::tension	state().shoes[i].tension	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Magnitude only at the outgoing pin. No reaction vector.
@@ -46,7 +46,7 @@ Assemble()	212	rust/src/driveline/track/single_pin.rs SinglePinSpec::assemble	si
 RemoveTrackShoes()	215	missing	missing	missing — No removal of shoes while the pair exists.
 InitializeOutput()	217	missing	missing	missing — No Chrono output-database integration in the track rig.
 WriteOutput()	223	missing	missing	missing — No Chrono output-database integration in the track rig.
-GetBodyList()	225	rust/src/driveline/track/components.rs M113Side	m113Components().left and right	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Read-only component snapshots grouped by subsystem, without a flat list of body handles.
+GetBodyList()	225	rust/src/driveline/track/components.rs M113Side	createSystem().m113Components, left and right	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — partial: read-only component snapshots grouped by subsystem (sprocket, idler, suspensions, shoes), compared with m113-components.csv, without a flat list of body handles. Reached through m113_components.
 ExportComponentList()	226	missing	missing	missing — No component-list JSON exporter.
 SaveCheckpoint()	227	missing	missing	missing — No track checkpoint format.
 LoadCheckpoint()	228	missing	missing	missing — No track checkpoint format.

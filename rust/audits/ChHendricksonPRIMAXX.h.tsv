@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 AddVisualizationAssets(VisualizationType vis)	84	missing (visualization is out of scope)	missing	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — No Rust counterpart; rendering needs a visual system.
 RemoveVisualizationAssets()	87	missing (visualization is out of scope)	missing	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — No Rust counterpart; rendering needs a visual system.
-GetTrack()	90	rust/src/axle/generic/primaxx.rs GenericSpec::install, spindle separation	spindle states	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Track compared at assembly and over the load phases.
+GetTrack()	90	rust/src/axle/generic.rs GenericSpec::install (spindle separation)	createShaftCoupledSystem().addGenericAxle, spindles	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — No track getter; the spindle positions, whose lateral separation is the track, are compared at assembly and over the load phases of axle-generic.csv.
 ReportSuspensionForce(VehicleSide side)	93	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
 LogConstraintViolations(VehicleSide side)	123	missing (diagnostic output)	missing	missing — Not replayed.
 InitializeInertiaProperties()	166	rust/src/axle/generic/primaxx.rs GenericSpec field read by from_json	sim.addGenericAxle json	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Chrono's assembled bodies, joints and spring-dampers and the settling run of the generic family. Reached through SuspensionSpec::from_json.

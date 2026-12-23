@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Balancer(const std::string& filename)	36	rust/src/wheeled/balancer.rs BalancerSpec::from_json	placeBalancer balancerJson	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — MTV_Balancer.json and a skewed file with an offset COM, an offset pin and a pin direction.
 Balancer(const rapidjson::Document& d)	37	rust/src/wheeled/balancer.rs BalancerSpec::from_json	placeBalancer balancerJson	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Same reader from text.
-~Balancer()	38	rust/src/wheeled/balancer.rs BalancerSpec drop	placeBalancer	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Automatic cleanup.
+~Balancer()	38	rust/src/wheeled/balancer.rs BalancerSpec drop	placeBalancer	missing — Rust drop; nothing to compare.
 GetBalancerBeamMass() const override	40	rust/src/wheeled/balancer.rs BalancerSpec::mass	placeBalancer()[side].mass	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Beam Mass.
 GetBalancerBeamInertia() const override	41	rust/src/wheeled/balancer.rs BalancerSpec::inertia	placeBalancer()[side].inertia	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Beam Inertia.
 GetBalancerMaxPitch() const override	42	rust/src/wheeled/balancer.rs BalancerSpec::maximum_pitch	placeBalancer()[side].pitchLimits	rust/tests/vehicle_balancer.rs + rust/tests/vehicle_balancer.mjs — Maximum Pitch.
