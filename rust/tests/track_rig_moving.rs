@@ -25,6 +25,10 @@
 //! the compiled ChContactContainerNSC leaves the member uninitialized (0 in the reference
 //! build), and with 0 the C++ step 3 itself moves by 0.0995 m/s. A rig with 0 differs from the
 //! table by 0.12 m/s in step 3, which the test checks.
+//!
+//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
+//! the native and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 2e-10,
+//! 1e-7, 1e-6, step 3 4e-9, 2e-6, 2e-5.
 use chrono_rs::{
     driveline::track::{RigCommand, RigDynamics, TrackAssemblyDescription, TrackTestRig},
     geometry::Contact,
@@ -36,9 +40,9 @@ const FILE: &str = "M113/track_assembly/M113_TrackAssemblySinglePin_Left.json";
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 4] = [
     [1e-13, 1e-11, 1e-10],
-    [4e-10, 2e-7, 4e-6],
-    [2e-8, 1e-5, 2e-4],
-    [2e-7, 1e-4, 2e-3],
+    [4e-11, 2e-8, 2e-7],
+    [2e-10, 1e-7, 1e-6],
+    [4e-9, 2e-6, 2e-5],
 ];
 const STEPS: usize = TOLERANCE.len();
 

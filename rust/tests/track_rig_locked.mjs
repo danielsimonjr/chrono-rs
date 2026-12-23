@@ -3,6 +3,8 @@
 // (track-rig-locked.json, a ChLinkLockLock in place of the arm revolute), three steps of 2 ms in a row with the
 // contacts of each C++ step. Tolerances, as in the native test, per step (m, m/s, rad/s): 2e-13, 1e-10, 1e-9;
 // 4e-10, 2e-7, 4e-6; 2e-8, 1e-5, 2e-4.
+// Tightened after the measurement with Joint::lock_spherical to about three times the larger of the native
+// and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 3e-10, 1.5e-7, 1e-6.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -12,7 +14,7 @@ const world = await createSystem(await readFile(
 const data = path => readFile(new URL(`../../data/vehicle/${path}`, import.meta.url), "utf8");
 const rows = (await readFile(new URL("track-rig-locked.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = [[2e-13, 1e-10, 1e-9], [4e-10, 2e-7, 4e-6], [2e-8, 1e-5, 2e-4]];
+const TOLERANCE = [[2e-13, 1e-10, 1e-9], [4e-11, 2e-8, 2e-7], [3e-10, 1.5e-7, 1e-6]];
 
 async function catalog(text, parts = {}) {
     for (const [, name] of text.matchAll(/"(?:Input File|Idler Wheel Input File|Road Wheel Input File)"\s*:\s*"([^"]+)"/g)) {

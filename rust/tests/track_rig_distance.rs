@@ -20,6 +20,10 @@
 //! 2.2e-9, 1.1e-6 and 2.1e-5. The tensioner length and rate enter the position and velocity
 //! errors. The actuator force of step 0 (27.9 kN) is held to 1e-8 of its size; that bound was set
 //! after the first comparison, which measured 1.2e-10.
+//!
+//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
+//! the native and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 8e-9,
+//! 4e-6, 8e-5.
 use chrono_rs::{
     driveline::track::{
         RigCommand, RigDynamics, SinglePinAssembly, TensionerLink, TrackAssemblyDescription,
@@ -33,8 +37,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [6e-13, 3e-10, 3e-9],
-    [4e-10, 2e-7, 4e-6],
-    [2e-8, 1e-5, 2e-4],
+    [4e-11, 2e-8, 2e-7],
+    [8e-9, 4e-6, 8e-5],
 ];
 
 fn data(path: &str) -> Option<String> {

@@ -14,6 +14,10 @@
 //! (it stops at 150 iterations with an error of 2.5). The rollers themselves match to 6e-14 m/s. Measured with
 //! `Joint::lock_spherical` for shoe 0: step 0 2.8e-14, 1.4e-11 and 9.0e-11; step 1 2.4e-11, 1.4e-8
 //! and 5.3e-8; step 2 2.2e-9, 1.1e-6 and 7.2e-6.
+//!
+//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
+//! the native and Wasm errors (position dt times velocity): step 1 8e-11, 4e-8, 2e-7, step 2 8e-9,
+//! 4e-6, 3e-5.
 use chrono_rs::{
     driveline::track::{
         RigCommand, RigDynamics, SinglePinAssembly, TrackAssemblyDescription, TrackTestRig,
@@ -26,8 +30,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [1e-13, 4e-11, 1e-10],
-    [4e-10, 2e-7, 4e-6],
-    [2e-8, 1e-5, 2e-4],
+    [8e-11, 4e-8, 2e-7],
+    [8e-9, 4e-6, 3e-5],
 ];
 
 fn data(path: &str) -> Option<String> {

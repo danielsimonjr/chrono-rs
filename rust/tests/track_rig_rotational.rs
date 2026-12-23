@@ -13,6 +13,10 @@
 //! m/s, 4.7e-13 m/s and 1.7e-11 m/s in steps 0 to 2 when one arm moves by one unit in the last
 //! place (PERTURB=2 of track-rig-dynamics.sh). Measured: step 0 1.0e-15, 3.4e-13 and 2.2e-12;
 //! step 1 1.3e-11, 6.4e-9 and 4.9e-8; step 2 3.2e-11, 1.5e-8 and 1.0e-7.
+//!
+//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
+//! the native and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2
+//! 1.2e-10, 6e-8, 4e-7.
 use chrono_rs::{
     driveline::track::{
         RateLaw, RigCommand, RigDynamics, Shock, ShockLink, SinglePinAssembly,
@@ -26,8 +30,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [1e-13, 1e-11, 1e-10],
-    [4e-10, 2e-7, 4e-6],
-    [2e-8, 1e-5, 2e-4],
+    [4e-11, 2e-8, 2e-7],
+    [1.2e-10, 6e-8, 4e-7],
 ];
 
 fn data(path: &str) -> Option<String> {

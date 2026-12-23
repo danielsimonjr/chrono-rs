@@ -13,6 +13,10 @@
 //! difference of the shoe rig: 4e-10, 2e-7 and 4e-6, then 2e-8, 1e-5 and 2e-4. Measured natively:
 //! step 0 3.8e-15, 1.9e-12 and 1.3e-11; step 1 1.3e-11, 6.6e-9 and 5.0e-8; step 2 8.1e-11, 3.9e-8
 //! and 2.5e-7; through Wasm step 0 2.2e-14, 1.1e-11 and 7.4e-11.
+//!
+//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
+//! the native and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 3e-10,
+//! 1.5e-7, 1e-6.
 use chrono_rs::{
     driveline::track::{
         RigCommand, RigDynamics, TrackAssemblyDescription, TrackAssemblyParts, TrackTestRig,
@@ -25,8 +29,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [2e-13, 1e-10, 1e-9],
-    [4e-10, 2e-7, 4e-6],
-    [2e-8, 1e-5, 2e-4],
+    [4e-11, 2e-8, 2e-7],
+    [3e-10, 1.5e-7, 1e-6],
 ];
 
 fn data(path: &str) -> Option<String> {

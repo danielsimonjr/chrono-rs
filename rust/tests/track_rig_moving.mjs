@@ -4,6 +4,9 @@
 // 2e-8, 1e-5, 2e-4; 2e-7, 1e-4, 2e-3. The minimum bounce speed of 0.15 m/s decides step 3: with 0, the value
 // that the compiled container reads, step 3 differs by 0.12 m/s. The raw export refuses counts that would wrap a 32-bit length and more than 4,096
 // contacts in one call.
+// Tightened after the measurement with Joint::lock_spherical to about three times the larger of the native
+// and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 2e-10, 1e-7, 1e-6, step 3
+// 4e-9, 2e-6, 2e-5.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -22,7 +25,7 @@ const data = path => readFile(new URL(`../../data/vehicle/${path}`, import.meta.
 const FILE = "M113/track_assembly/M113_TrackAssemblySinglePin_Left.json";
 const rows = (await readFile(new URL("track-rig-moving.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = [[1e-13, 1e-11, 1e-10], [4e-10, 2e-7, 4e-6], [2e-8, 1e-5, 2e-4], [2e-7, 1e-4, 2e-3]];
+const TOLERANCE = [[1e-13, 1e-11, 1e-10], [4e-11, 2e-8, 2e-7], [2e-10, 1e-7, 1e-6], [4e-9, 2e-6, 2e-5]];
 
 async function catalog(path, parts = {}) {
     const text = await data(path);
