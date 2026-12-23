@@ -411,6 +411,7 @@ fn coupled(quirks: bool) -> Mbs {
 #[test]
 fn solver_calls_follow_the_compiled_adapter() {
     let mut mbs = coupled(false);
+    assert_eq!((mbs.time_step(), mbs.num_bodies()), (0.05, 2));
     assert_eq!(<Mbs as Solver<Partner>>::time_step(&mbs, 0.01), 0.01);
     assert_eq!(<Mbs as Solver<Partner>>::time_step(&mbs, 1.), 0.05);
     let pose = |mbs: &Mbs| {

@@ -34,13 +34,18 @@ fn material(young: f64, damping: f64, max_stretch: f64) -> Material {
 
 /// Scene 0: one exposed two-node fragment per matter.
 fn fragments() -> System {
+    fragments_at([-1.6, -1.4])
+}
+
+/// The fragments with the second one at the given vertical speeds (m/s).
+fn fragments_at(second: [f64; 2]) -> System {
     let mut nodes = Vec::new();
     for k in 0..2 {
         let x = (2. * k as f64 - 1.) * 5. / 64.;
         for j in 0..2 {
             nodes.push(Node {
                 position: Vec3::new(x, 0.25 + j as f64 * 5. / 32., 0.),
-                velocity: Vec3::new(0.5 - k as f64, [[-2., -1.], [-1.6, -1.4]][k][j], 0.),
+                velocity: Vec3::new(0.5 - k as f64, [[-2., -1.], second][k][j], 0.),
                 volume: 1. / 512.,
                 fixed: false,
                 boundary: true,
@@ -125,8 +130,18 @@ fn intact(model: &System, material: usize) -> usize {
 fn two_matters_match_cpp_for_50_steps() {
     let mut rows = include_str!("peri-composite.csv").lines();
     let mut worst = 0f64;
-    for scene in 0..2 {
-        let mut model = if scene == 0 { fragments() } else { layered() };
+    for scene in 0..3 {
+        let mut model = match scene {
+            0 => fragments(),
+            1 => layered(),
+            _ => {
+                // Scene 2: the bonded nodes of the second fragment collide
+                // under the compiled contact.
+                let mut model = fragments_at([-2., -1.]);
+                model.set_contact_quirks(true).unwrap();
+                model
+            }
+        };
         let mut events = Vec::new();
         let mut cross = false;
         for step in 0..=50 {
@@ -177,14 +192,21 @@ fn two_matters_match_cpp_for_50_steps() {
                 cross |= h.a < 2 && h.b >= 2 && h.impulse.norm() > 0.;
             }
         }
-        if scene == 0 {
-            // Matter 0 breaks, matter 1 holds, and the matters collide.
-            assert_eq!((intact(&model, 0), intact(&model, 1)), (0, 1));
-            assert_eq!(events, [5]);
-            assert!(cross);
-        } else {
-            assert_eq!((intact(&model, 0), intact(&model, 1)), (18, 80));
-            assert!(events.is_empty());
+        match scene {
+            0 => {
+                // Matter 0 breaks, matter 1 holds, and the matters collide.
+                assert_eq!((intact(&model, 0), intact(&model, 1)), (0, 1));
+                assert_eq!(events, [5]);
+                assert!(cross);
+            }
+            1 => {
+                assert_eq!((intact(&model, 0), intact(&model, 1)), (18, 80));
+                assert!(events.is_empty());
+            }
+            _ => {
+                assert_eq!((intact(&model, 1), events), (1, vec![5, 32]));
+                assert!(model.impacts().is_empty());
+            }
         }
     }
     assert!(rows.next().is_none());
@@ -401,4 +423,39 @@ fn a_bond_of_the_second_part_breaks() {
         .map(|b| (b.a, b.b, b.material, b.broken))
         .collect();
     assert_eq!(broken, [(0, 1, 0, false), (1, 2, 1, true)]);
+}
+
+/// By default two nodes joined by an intact bond never collide: scene 2
+/// without the compiled contact has no hit at step 32, where the bond of
+/// the second fragment is compressed to a gap of 2.5 mm, and the bond
+/// alone pushes the nodes apart again. The setting is refused without
+/// contact and after the first step.
+#[test]
+fn intact_bonds_exclude_contact_unless_compiled() {
+    let mut model = fragments_at([-2., -1.]);
+    let mut hits = Vec::new();
+    for step in 1..=50 {
+        model.step(DT, &[]).unwrap();
+        if !model.impacts().is_empty() {
+            hits.push(step);
+        }
+        if step == 32 {
+            let gap = (model.nodes()[3].position - model.nodes()[2].position).norm()
+                - 2. * CONTACT.radius;
+            assert!(gap < 0.01, "{gap}");
+        }
+    }
+    assert_eq!(hits, [5]);
+    assert_eq!(model.set_contact_quirks(true), Err(Error::InvalidInput));
+    let mut bare = System::new_composite(
+        model.nodes().to_vec(),
+        vec![1.; 4],
+        model.parts().to_vec(),
+        3. / 16.,
+        Vec3::ZERO,
+    )
+    .unwrap();
+    let before = bare.clone();
+    assert_eq!(bare.set_contact_quirks(true), Err(Error::InvalidInput));
+    assert_eq!(bare, before);
 }

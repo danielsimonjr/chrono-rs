@@ -65,7 +65,7 @@ pub(super) fn append(
             continue;
         }
         // A fractured but unbroken bond already carries compression.
-        if model.joined(a, b) {
+        if !model.bonded_contact && model.joined(a, b) {
             continue;
         }
         if let Some([envelope, ..]) = model.fragment_envelopes {

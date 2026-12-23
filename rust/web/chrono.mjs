@@ -6959,6 +6959,8 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     const partData = [];
     if (composite) {
         check(Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && density === undefined);
+        // At most 1,000,000 node indices in all parts together.
+        check(parts.every(p => Array.isArray(p?.nodes)) && parts.reduce((s, p) => s + p.nodes.length, 0) <= 1000000);
         check([young, damping, maxStretch, implicit, linearElastic, springs, liquid].every(v => v === undefined));
         check(normalization === "intact");
     } else if (springs !== undefined || fluid) {
@@ -7049,6 +7051,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
         check(wasm.peri_contact(radius, ...material) === 0);
+        // Compiled contact across intact bonds (System::set_contact_quirks).
+        const { compiledQuirks = false } = contact;
+        check(typeof compiledQuirks === "boolean");
+        if (compiledQuirks) check(wasm.peri_contact_quirks(1) === 0);
         // Optional Bullet sphere queries use [node, projectile] envelopes in meters.
         const envelopes = contact.projectileEnvelopes;
         if (envelopes !== undefined) {

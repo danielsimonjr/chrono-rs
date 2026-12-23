@@ -187,12 +187,16 @@ pub extern "C" fn peri_fill_layers(
     })
 }
 
+/// Most node indices of all parts of [peri_new_composite] together.
+const MAX_MEMBERS: usize = 1_000_000;
+
 /// Several ChMatterPeriBB matters in one network ([System::new_composite]).
 /// The buffer holds `nodes` rows of peri_new, one mass (kg) per node, then
 /// per part its Young's modulus (Pa), damping (s), stretch limit, node count
-/// and node indices. At most 100,000 nodes and [MAX_PARTS] parts; Wasm
-/// limits the bonds to 1,000,000. Returns the bond count, or -1 for invalid
-/// input with the previous network kept.
+/// and node indices. At most 100,000 nodes, [MAX_PARTS] parts and
+/// [MAX_MEMBERS] indices in all parts together, checked before any
+/// allocation; Wasm limits the bonds to 1,000,000. Returns the bond count,
+/// or -1 for invalid input with the previous network kept.
 #[no_mangle]
 pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64, gz: f64) -> i32 {
     let n = nodes as usize;
@@ -202,6 +206,21 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
         }
         let (rows, rest) = data.split_at(8 * n);
         let (masses, mut rest) = rest.split_at(n);
+        // The part headers first: counts, then the total, before allocating.
+        let (mut scan, mut members) = (rest, 0usize);
+        for _ in 0..=MAX_PARTS {
+            let Some(&count) = scan.get(3) else { break };
+            if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
+                || scan.len() < 4 + count as usize
+            {
+                return None;
+            }
+            members += count as usize;
+            scan = &scan[4 + count as usize..];
+        }
+        if !scan.is_empty() || members > MAX_MEMBERS {
+            return None;
+        }
         let mut parts = Vec::new();
         while !rest.is_empty() {
             if parts.len() == MAX_PARTS || rest.len() < 4 {
@@ -477,6 +496,17 @@ pub extern "C" fn peri_contact(
             };
             model.set_contact(contact, &flags).map_or(-1, |()| 0)
         })
+    })
+}
+
+/// [System::set_contact_quirks]: 1 lets nodes joined by an intact bond
+/// collide, as compiled; 0 restores the default. Returns 0, or -1 without
+/// contact, after the first step or for another value.
+#[no_mangle]
+pub extern "C" fn peri_contact_quirks(on: i32) -> i32 {
+    MODEL.with_borrow_mut(|slot| match (slot, on) {
+        (Some(model), 0 | 1) => model.set_contact_quirks(on == 1).map_or(-1, |()| 0),
+        _ => -1,
     })
 }
 

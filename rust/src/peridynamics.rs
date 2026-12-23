@@ -331,6 +331,8 @@ pub struct System {
     obstacles: Vec<Obstacle>,
     /// ChMatterPeriSpringsBreakable as compiled; see [System::set_compiled_quirks].
     springs_quirks: bool,
+    /// Contact across intact bonds, as compiled; see [System::set_contact_quirks].
+    bonded_contact: bool,
 }
 
 impl System {
@@ -535,13 +537,20 @@ impl System {
     /// Whether a bond of any part that is not completely broken joins nodes
     /// `a < b`. The bonds of each part are sorted by node pair.
     fn joined(&self, a: usize, b: usize) -> bool {
-        self.bonds
-            .chunk_by(|x, y| x.material == y.material)
-            .any(|group| {
-                group
-                    .binary_search_by_key(&(a, b), |bond| (bond.a, bond.b))
-                    .is_ok_and(|k| !group[k].broken)
-            })
+        let mut start = 0;
+        while let Some(first) = self.bonds.get(start) {
+            let part = first.material;
+            let end = start + self.bonds[start..].partition_point(|x| x.material == part);
+            let group = &self.bonds[start..end];
+            if group
+                .binary_search_by_key(&(a, b), |bond| (bond.a, bond.b))
+                .is_ok_and(|k| !group[k].broken)
+            {
+                return true;
+            }
+            start = end;
+        }
+        false
     }
 
     /// The parts of a composite system ([System::new_composite]); empty for
@@ -605,6 +614,7 @@ impl System {
             impacts: Vec::new(),
             obstacles: Vec::new(),
             springs_quirks: false,
+            bonded_contact: false,
             nodes,
             bonds,
             gravity,
@@ -743,6 +753,21 @@ impl System {
             node.boundary = flag;
         }
         self.contact = Some(contact);
+        Ok(())
+    }
+
+    /// Reproduce the compiled contact of exposed nodes:
+    /// ChMatterPeriBase::ComputeCollisionStateChanges gives every boundary
+    /// node a collision sphere and nothing excludes two nodes joined by an
+    /// intact bond, so a compressed bond also gets a hard contact on top of
+    /// the compression it carries. By default (off) two nodes joined by a
+    /// bond that is not completely broken never collide. Rejected, with the
+    /// system unchanged, without [System::set_contact] or after the first step.
+    pub fn set_contact_quirks(&mut self, on: bool) -> Result<(), Error> {
+        if self.contact.is_none() || self.time != 0. {
+            return Err(Error::InvalidInput);
+        }
+        self.bonded_contact = on;
         Ok(())
     }
 

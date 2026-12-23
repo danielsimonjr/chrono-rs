@@ -284,6 +284,8 @@ fn without_body_data_the_initial_frames_are_evaluated() {
     }
     adapter.initialize(partner, &mut tdpf).unwrap();
     assert_eq!(adapter.run(&mut tdpf, 1000), Err(Error::Solver));
+    // The first step ran; the second found no refreshed states.
+    assert_eq!(tdpf.time(), 0.1);
     let states = frames().map(|f| BodyState {
         position: f.position,
         rotation: f.rotation,

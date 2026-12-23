@@ -13,6 +13,9 @@
 # stretch limits 0.01 and 0.05, damping 0 and 0.002 s), with gravity
 # (0, -9.81, 0), boundary flags cleared and an initial stretching velocity
 # 0.4 x along x.
+# Scene 2: scene 0 with the second fragment at -2 and -1 m/s like the first:
+# its nodes, joined by an intact bond, come into contact, which the compiled
+# ChMatterPeriBase::ComputeCollisionStateChanges does not exclude.
 # Rows: scene, step, intact bonds of matter 0 and 1, node count, each xyz and
 # vxyz, loaded contact count, then each ordered pair i,j, signed gap, unit
 # normal i to j and impulse on j.
@@ -61,6 +64,7 @@ void run(int scene) {
     ChSystemNSC sys;
     sys.SetNumThreads(1);
     sys.SetGravitationalAcceleration(scene==1 ? ChVector3d(0,-9.81,0) : VNULL);
+    const bool fragments=scene!=1;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     auto solver=chrono_types::make_shared<ChSolverPSOR>();
     solver->SetMaxIterations(100);
@@ -81,7 +85,7 @@ void run(int scene) {
         m[k]->SetContactMaterial(surface);
         cloud->AddMatter(m[k]);
     }
-    if(scene==0) {
+    if(fragments) {
         m[0]->SetYoungModulus(128.); m[0]->damping=0;   m[0]->max_stretch=.02;
         m[1]->SetYoungModulus(512.); m[1]->damping=.01; m[1]->max_stretch=.5;
         for(int k=0;k<2;k++){
@@ -99,9 +103,9 @@ void run(int scene) {
     const auto count=nodes.size();
     for(size_t i=0;i<count;i++){
         auto p=nodes[i];
-        if(scene==0){
+        if(fragments){
             p->is_boundary=true;
-            p->SetPosDt({i<2 ? .5:-.5,i<2 ? (i%2 ? -1.:-2.) : (i%2 ? -1.4:-1.6),0});
+            p->SetPosDt({i<2 ? .5:-.5,i<2 || scene==2 ? (i%2 ? -1.:-2.) : (i%2 ? -1.4:-1.6),0});
         } else {
             p->is_boundary=false;
             p->SetPosDt({.4*p->GetPos().x(),0,0});
@@ -132,7 +136,7 @@ void run(int scene) {
         std::cout<<'\n';
     }
 }
-int main(){std::cout<<std::setprecision(17);for(int i=0;i<2;i++)run(i);}
+int main(){std::cout<<std::setprecision(17);for(int i=0;i<3;i++)run(i);}
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -DCH_API_COMPILE_PERIDYNAMICS \
     -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" \
