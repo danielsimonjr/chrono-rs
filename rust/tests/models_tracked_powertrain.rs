@@ -179,6 +179,36 @@ fn single_gear_and_mixed_pairs() {
         p.synchronize(speed, 1., DriveMode::Forward).unwrap();
         assert_eq!(p.gear(), 1);
     }
+    // The single-gear classes have no shift points (ChAutomaticTransmissionSimpleMap
+    // reads them only for more than one forward gear), and their descriptions
+    // hold none. Several gears need one band each.
+    let engine = vehicle_models::json("M113_EngineSimple").unwrap();
+    for gearbox in [
+        "M113_AutomaticTransmissionSimple",
+        "Marder_AutomaticTransmissionSimple",
+    ] {
+        let text = vehicle_models::json(gearbox).unwrap();
+        assert!(
+            text.contains("\"Shift Points Map RPM\":[]"),
+            "{gearbox}: {text}"
+        );
+    }
+    let gearbox = |ratios: &str, shifts: &str| {
+        format!(
+            "{{\"Name\":\"g\",\"Type\":\"Transmission\",\"Template\":\"AutomaticTransmissionSimpleMap\",\
+             \"Gear Box\":{{\"Reverse Gear Ratio\":-0.1,\"Forward Gear Ratios\":[{ratios}]{shifts}}}}}"
+        )
+    };
+    let one = |shifts: &str| ConfiguredPowertrain::from_json(&engine, &gearbox("0.2", shifts));
+    assert!(one(",\"Shift Points Map RPM\":[]").is_some());
+    assert!(one(",\"Shift Points Map RPM\":[[100,200]]").is_some());
+    // The C++ template reads the key whatever the gear count.
+    assert!(one("").is_none());
+    assert!(one(",\"Shift Points Map RPM\":[[100,200],[100,200]]").is_none());
+    let two = |shifts: &str| ConfiguredPowertrain::from_json(&engine, &gearbox("0.2,0.4", shifts));
+    assert!(two(",\"Shift Points Map RPM\":[]").is_none());
+    assert!(two(",\"Shift Points Map RPM\":[[100,200]]").is_none());
+    assert!(two(",\"Shift Points Map RPM\":[[100,200],[100,200]]").is_some());
     // A shaft engine is not a simple engine, and a map gearbox is not a shafts gearbox.
     let shafts = vehicle_models::json("M113_EngineShafts").unwrap();
     let map = vehicle_models::json("M113_AutomaticTransmissionSimpleMap").unwrap();

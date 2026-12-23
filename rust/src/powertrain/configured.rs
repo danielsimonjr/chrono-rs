@@ -38,18 +38,22 @@ impl TransmissionModel {
             ("Transmission", "AutomaticTransmissionSimpleMap") => {
                 let reverse = g.number("Reverse Gear Ratio")?;
                 let ratios = g.numbers("Forward Gear Ratios")?;
+                // ChAutomaticTransmissionSimpleMap::Initialize asks for shift
+                // bands only with more than one forward gear; the JSON template
+                // reads the key in any case, so one gear may give an empty list.
                 let shifts = g.pairs("Shift Points Map RPM")?;
-                if reverse >= 0.
-                    || ratios.is_empty()
-                    || ratios.len() != shifts.len()
-                    || ratios.len() > i32::MAX as usize
+                let bands =
+                    shifts.len() == ratios.len() || (ratios.len() == 1 && shifts.is_empty());
+                if reverse >= 0. || ratios.is_empty() || !bands || ratios.len() > i32::MAX as usize
                 {
                     return None;
                 }
                 let rpm = std::f64::consts::TAU / 60.;
                 let mut forward = Vec::with_capacity(ratios.len());
-                for (&ratio, &[down, up]) in ratios.iter().zip(shifts) {
-                    if ratio <= 0. || down < 0. || down >= up {
+                for (i, &ratio) in ratios.iter().enumerate() {
+                    // A single gear never shifts: no band.
+                    let [down, up] = shifts.get(i).copied().unwrap_or([0., f64::INFINITY]);
+                    if ratio <= 0. || down < 0. || down >= up || up.is_nan() {
                         return None;
                     }
                     forward.push(Gear {

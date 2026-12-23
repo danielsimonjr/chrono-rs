@@ -29,6 +29,11 @@
 #        the origin.
 #  - shoes.csv: the shoe bodies of M113_Vehicle_SinglePin after Initialize at the origin: side (0 left, 1 right),
 #    shoe index, position xyz [m] and rotation e0..e3.
+#  - bodies.csv: every body of the four vehicles (M113_Vehicle_SinglePin, _DoublePin, _BandBushing, Marder_Vehicle,
+#    vehicle index 0 to 3) after Initialize at the origin: vehicle, side (-1 chassis, 0 left, 1 right), kind (0 chassis,
+#    1 sprocket gear, 2 idler carrier, 3 idler wheel, 4 suspension arm, 5 road wheel, 6 roller, 7 shoe, 8 left and
+#    9 right double-pin connector, 10 band web segment), index (a web segment: shoe index * 1000 + segment), mass [kg],
+#    centre of mass xyz [m], reference frame position xyz [m] and rotation e0..e3.
 #  - roundtrip.csv: per description, the largest difference, relative to max(1, |value|), between the numbers of
 #    the class and those of the C++ JSON template built from the description (vehicles: the parts that the file
 #    constructor reads; the vehicle row compares the TrackedVehicle built from the description, initialized at the
@@ -633,7 +638,8 @@ static double difference(const Values& a, const Values& b) {
 }
 
 static std::string dir;
-static std::ofstream table, csv, trip, shoes;
+static std::ofstream table, csv, trip, shoes, bodies;
+static int vehicle_index = 0;
 static std::map<std::string, std::string> written;  // description name -> JSON file
 static int row = 0;
 static std::map<std::string, Values> first;  // description name -> numbers of the class described
@@ -850,6 +856,41 @@ static void describe_vehicle(const std::string& v, const std::string& n, ChTrack
                 shoes << side << ',' << i << ',' << p.x() << ',' << p.y() << ',' << p.z() << ',' << q.e0() << ','
                       << q.e1() << ',' << q.e2() << ',' << q.e3() << '\n';
             }
+    // Every body after Initialize at the origin.
+    auto put = [&](int side, int kind, size_t index, const ChBody& b) {
+        const ChFrame<> com = b.GetFrameCOMToAbs(), ref = b.GetFrameRefToAbs();
+        const ChVector3d c = com.GetPos(), p = ref.GetPos();
+        const ChQuaternion<> q = ref.GetRot();
+        bodies << vehicle_index << ',' << side << ',' << kind << ',' << index << ',' << b.GetMass() << ',' << c.x()
+               << ',' << c.y() << ',' << c.z() << ',' << p.x() << ',' << p.y() << ',' << p.z() << ',' << q.e0()
+               << ',' << q.e1() << ',' << q.e2() << ',' << q.e3() << '\n';
+    };
+    put(-1, 0, 0, *t.GetChassisBody());
+    for (auto side : {LEFT, RIGHT}) {
+        auto a = t.GetTrackAssembly(side);
+        put(side, 1, 0, *a->GetSprocket()->GetGearBody());
+        put(side, 2, 0, *a->GetIdler()->GetCarrierBody());
+        put(side, 3, 0, *a->GetIdler()->GetWheelBody());
+        for (size_t i = 0; i < a->GetTrackSuspensions().size(); i++) {
+            put(side, 4, i, *a->GetTrackSuspension(i)->GetCarrierBody());
+            put(side, 5, i, *a->GetTrackSuspension(i)->GetWheelBody());
+        }
+        for (size_t i = 0; i < a->GetNumRollers(); i++)
+            put(side, 6, i, *a->GetRoller(i)->GetBody());
+        for (size_t i = 0; i < a->GetNumTrackShoes(); i++) {
+            auto s = a->GetTrackShoe(i);
+            put(side, 7, i, *s->GetShoeBody());
+            if (auto dp = std::dynamic_pointer_cast<ChTrackShoeDoublePin>(s)) {
+                put(side, 8, i, *dp->m_connector_L);
+                if (dp->m_connector_R)
+                    put(side, 9, i, *dp->m_connector_R);
+            } else if (auto bb = std::dynamic_pointer_cast<ChTrackShoeBandBushing>(s)) {
+                for (size_t k = 0; k < bb->m_web_segments.size(); k++)
+                    put(side, 10, i * 1000 + k, *bb->m_web_segments[k]);
+            }
+        }
+    }
+    vehicle_index++;
     Doc d;
     modeldoc::header(d, v, n, "Vehicle", "TrackedVehicle");
     d.s("Chassis|Input File", cn);
@@ -875,6 +916,8 @@ int main(int, char** argv) {
     trip.open(dir + "/roundtrip.csv");
     shoes.open(dir + "/shoes.csv");
     shoes << std::setprecision(17);
+    bodies.open(dir + "/bodies.csv");
+    bodies << std::setprecision(17);
     csv << std::setprecision(17);
     trip << std::setprecision(17);
     using namespace chrono::vehicle::m113;
@@ -932,7 +975,7 @@ int main(int, char** argv) {
         auto& b = *new Marder_BrakeSimple("brake");
         brake("marder", "Marder_BrakeSimple", b);
     }
-    if (!table || !csv || !trip || !shoes)
+    if (!table || !csv || !trip || !shoes || !bodies)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
@@ -947,4 +990,4 @@ done
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 mkdir -p "$tmp/files"
 "$tmp/reference" "$tmp/files" "$root/data" > "$tmp/log.txt"
-mv "$tmp/files/tracked.tsv" "$tmp/files/tracked.csv" "$tmp/files/roundtrip.csv" "$tmp/files/shoes.csv" "$out/"
+mv "$tmp/files/tracked.tsv" "$tmp/files/tracked.csv" "$tmp/files/roundtrip.csv" "$tmp/files/shoes.csv" "$tmp/files/bodies.csv" "$out/"

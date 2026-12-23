@@ -177,13 +177,8 @@ int main(int, char** argv) {
             max_speed = m->GetMaxEngineSpeed();
         }
         Doc dt = transmission(vehicle, tn, *t);
-        // A gearbox with one forward gear never shifts, and Initialize leaves its shift points empty. The port
-        // reader takes one shift band per forward gear, so the description gives the single gear the band from
-        // zero to the maximum engine speed, which the C++ template ignores as the class does.
-        if (t->m_shift_points.empty())
-            for (auto& r : dt.rows)
-                if (r.path.back() == "Shift Points Map RPM")
-                    r.v = {0, max_speed / rpm};
+        // A gearbox with one forward gear never shifts: Initialize leaves its shift points empty, and the
+        // description holds an empty list, which the C++ template reads.
         de.tsv(tsv);
         dt.tsv(tsv);
         std::ofstream(ej) << de.json();

@@ -435,6 +435,7 @@ models-multilink.csv	models-multilink		multilink.csv
 models-parts.csv	models-parts		parts.csv
 models-tracked.csv	models-tracked		tracked.csv
 models-tracked-shoes.csv	models-tracked		shoes.csv
+models-tracked-bodies.csv	models-tracked		bodies.csv
 models-tracked-powertrain.csv	models-tracked-powertrain		sweep.csv
 models-tracked-shafts.csv	models-tracked-powertrain		shafts.csv
 models-powertrain-shift.csv	models-powertrain		shift.csv
