@@ -120,7 +120,7 @@ item or a test that never names the item.
 | src/chrono_parsers/yaml | 8 | 207 | 86 | 1 | 120 | 58.3% |
 | src/chrono_peridynamics | 9 | 248 | 139 | 0 | 109 | 44.0% |
 | src/chrono_postprocess | 5 | 148 | 32 | 0 | 116 | 78.4% |
-| src/chrono_precice | 5 | 288 | 101 | 5 | 182 | 64.3% |
+| src/chrono_precice | 5 | 288 | 96 | 10 | 182 | 65.5% |
 | src/chrono_ros | 9 | 101 | 69 | 0 | 32 | 31.7% |
 | src/chrono_ros/core | 6 | 162 | 103 | 0 | 59 | 36.4% |
 | src/chrono_ros/core/transport | 3 | 3 | 3 | 0 | 0 | 0.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13826 | 1974 | 14336 | 50.9% |
+| **All folders** | 1523 | 30136 | 13821 | 1979 | 14336 | 50.9% |
 
 ## Entries by header
 
@@ -1234,9 +1234,9 @@ item or a test that never names the item.
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 15 | 0 | 31 | 3 / 0 / 43 | 11 / 0 / 35 | 7 / 0 / 39 | 93.5% | 76.1% | 84.8% |
 | [ChApiPrecice.h](ChApiPrecice.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChPreciceAdapter.h](ChPreciceAdapter.h.tsv) | 127 | 0 | 4 | 123 | 0 / 4 / 123 | 0 / 4 / 123 | 0 / 4 / 123 | 100.0% | 100.0% | 100.0% |
-| [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 43 | 0 | 38 | 41 / 0 / 40 | 43 / 0 / 38 | 11 / 0 / 70 | 49.4% | 46.9% | 86.4% |
-| [ChPreciceAdapterSph.h](ChPreciceAdapterSph.h.tsv) | 47 | 47 | 0 | 0 | 47 / 0 / 0 | 47 / 0 / 0 | 47 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 11 | 0 | 21 | 10 / 0 / 22 | 11 / 0 / 21 | 8 / 0 / 24 | 68.8% | 65.6% | 75.0% |
+| [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 40 | 3 | 38 | 38 / 3 / 40 | 40 / 3 / 38 | 8 / 3 / 70 | 51.3% | 48.7% | 89.7% |
+| [ChPreciceAdapterSph.h](ChPreciceAdapterSph.h.tsv) | 47 | 46 | 1 | 0 | 46 / 1 / 0 | 46 / 1 / 0 | 46 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 10 | 1 | 21 | 9 / 1 / 22 | 10 / 1 / 21 | 7 / 1 / 24 | 71.0% | 67.7% | 77.4% |
 | [ChApiROS.h](ChApiROS.h.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
 | [ChROSBridge.h](ChROSBridge.h.tsv) | 21 | 16 | 0 | 5 | 4 / 0 / 17 | 16 / 0 / 5 | 5 / 0 / 16 | 81.0% | 23.8% | 76.2% |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 1 | 0 | 7 | 1 / 0 / 7 | 1 / 0 / 7 | 1 / 0 / 7 | 87.5% | 87.5% | 87.5% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13826 | 1974 | 14336 | 10724 / 1978 / 17434 | 12513 / 1979 / 15644 | 12745 / 1992 / 15399 | 61.9% | 55.6% | 54.7% |
+| **All reviewed declarations** | 30136 | 13821 | 1979 | 14336 | 10719 / 1983 / 17434 | 12508 / 1984 / 15644 | 12740 / 1997 / 15399 | 61.9% | 55.6% | 54.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
