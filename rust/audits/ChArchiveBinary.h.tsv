@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-StreamSwapBytes(T* ptData)	26	missing - Little-endian streams only.	missing - Little-endian streams only.	rust/tests/archive_binary.rs + rust/tests/archive_binary.mjs — The layout is 64-bit little endian. Big-endian hosts are not supported.
+StreamSwapBytes(T* ptData)	26	rust/src/chrono_serialization/binary.rs BinaryReader	readMathArchiveBinary	rust/tests/archive_binary.rs + rust/tests/archive_binary.mjs — BinaryReader and BinaryWriter convert from and to little endian on every host, the swap that StreamSwapBytes makes on a big-endian machine: the bytes of every scalar kind and the C++ vector and quaternion streams.
 class ChApi ChArchiveOutBinary	48	rust/src/chrono_serialization/binary.rs BinaryWriter	writeMathArchiveBinary	rust/tests/archive_binary.rs + rust/tests/archive_binary.mjs — Layout-driven encoder with shapes for the standalone math values.
 ChArchiveOutBinary(std::ostream& stream_out)	52	rust/src/chrono_serialization/binary.rs BinaryWriter	writeMathArchiveBinary	rust/tests/archive_binary.rs + rust/tests/archive_binary.mjs — Returns the bytes. unsigned long width is a parameter.
 ~ChArchiveOutBinary()	54	rust/src/chrono_serialization/binary.rs BinaryWriter	writeMathArchiveBinary	rust/tests/archive_binary.rs + rust/tests/archive_binary.mjs — Automatic cleanup.

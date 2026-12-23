@@ -1,4 +1,4 @@
-use super::{super::geometry::DATA, TRAIN};
+use super::{super::geometry::DATA, has_room, TRAIN};
 use crate::shaft::{MotorFunction, MotorMode};
 
 fn decode(kind: u32, values: [f64; 4]) -> Option<MotorFunction> {
@@ -16,6 +16,9 @@ pub extern "C" fn shaft_drive_add(
     z: f64,
     w: f64,
 ) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     let mode = match mode {
         0 => MotorMode::Speed,
         1 => MotorMode::Position,

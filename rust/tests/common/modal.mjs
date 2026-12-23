@@ -80,7 +80,8 @@ export function undampedResidual(sys, lambda, x) {
 // Replay the rows of an undamped fixture with the Wasm solver `solve(system, options)`, with the
 // declared tolerances of the native replay: eigenvalues within 100 tol, cluster subspaces within
 // 1e4 tol plus 100 times the equation residual of Chrono's vectors, equations within 1e3 tol, and a
-// rejected request (count -1) throws a RangeError.
+// rejected request (count -1) throws a RangeError. Returns the largest eigenvalue and subspace
+// differences as fractions of these bounds.
 export function replayUndamped(lines, solve, assert) {
     let worstValue = 0, worstVector = 0;
     for (const line of lines) {
@@ -104,7 +105,7 @@ export function replayUndamped(lines, solve, assert) {
         const magnitude = Math.max(1e-300, ...reference.map(z => Math.hypot(...z)));
         result.eigenvalues.forEach((a, i) => {
             const d = Math.hypot(a[0] - reference[i][0], a[1] - reference[i][1]) / magnitude;
-            worstValue = Math.max(worstValue, d / tol);
+            worstValue = Math.max(worstValue, d / (100 * tol));
             assert.ok(d <= 100 * tol, `case ${id}`);
         });
         let theirs = 0;
@@ -116,7 +117,7 @@ export function replayUndamped(lines, solve, assert) {
             theirs = Math.max(...reference.map((l, i) => undampedResidual(system, l, vectors[i])[0]));
         }
         const { left, start, end } = worstSpan(reference, magnitude, result.vectors, vectors, n);
-        worstVector = Math.max(worstVector, left / tol);
+        worstVector = Math.max(worstVector, left / (1e4 * tol + 100 * theirs));
         assert.ok(left <= 1e4 * tol + 100 * theirs, `case ${id}: cluster ${start}..${end} left ${left}`);
     }
     return { worstValue, worstVector };

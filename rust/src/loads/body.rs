@@ -145,6 +145,41 @@ mod tests {
     };
     use std::f64::consts::FRAC_PI_2;
 
+    /// The one decoder of the flat modulation record of the Wasm exports.
+    #[test]
+    fn modulation_records_unpack_by_kind() {
+        let p = [1.5, -2., 0.25, 4.];
+        assert_eq!(Modulation::unpack(0., p), Some(Modulation::Constant(1.5)));
+        assert_eq!(
+            Modulation::unpack(1., p),
+            Some(Modulation::Ramp {
+                intercept: 1.5,
+                slope: -2.
+            })
+        );
+        assert_eq!(
+            Modulation::unpack(2., p),
+            Some(Modulation::Sine {
+                amplitude: 1.5,
+                frequency_hz: -2.,
+                phase: 0.25,
+                shift: 4.
+            })
+        );
+        assert_eq!(
+            Modulation::unpack(3., p),
+            Some(Modulation::SineStep {
+                start: 1.5,
+                end: -2.,
+                from: 0.25,
+                to: 4.
+            })
+        );
+        for kind in [4., 0.5, -1., f64::NAN, f64::INFINITY] {
+            assert_eq!(Modulation::unpack(kind, p), None, "{kind}");
+        }
+    }
+
     fn load() -> BodyLoad {
         BodyLoad {
             body: 0,

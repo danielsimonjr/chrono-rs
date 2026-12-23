@@ -9,21 +9,57 @@ thread_local! {
     pub(super) static TRAIN:RefCell<Train>=RefCell::new(Train::default());
 }
 
+/// The most shafts, links, converters, engines and transmissions that the exports add to the train of an instance; one
+/// step of that many keeps the Wasm memory far below its limit.
+pub(super) const MAX_ITEMS: usize = 1 << 16;
+
+/// Whether the train has room for one more item.
+pub(super) fn has_room(t: &Train) -> bool {
+    t.shafts.len() + t.links.len() + t.converters.len() + t.engines.len() + t.transmissions.len()
+        < MAX_ITEMS
+}
+
 #[no_mangle]
-pub extern "C" fn shaft_add(inertia: f64, angle: f64, speed: f64, torque: f64, fixed: bool) {
-    TRAIN.with_borrow_mut(|t| {
-        t.shafts.push(Shaft {
-            inertia,
-            angle,
-            speed,
-            torque,
-            fixed,
+pub extern "C" fn shaft_add(
+    inertia: f64,
+    angle: f64,
+    speed: f64,
+    torque: f64,
+    fixed: bool,
+) -> bool {
+    if !TRAIN.with_borrow(has_room) {
+        return false;
+    }
+    let shaft = Shaft {
+        inertia,
+        angle,
+        speed,
+        torque,
+        fixed,
+    };
+    shaft.valid()
+        && TRAIN.with_borrow_mut(|t| {
+            t.shafts.try_reserve(1).is_ok() && {
+                t.shafts.push(shaft);
+                true
+            }
         })
-    });
 }
 #[no_mangle]
-pub extern "C" fn shaft_link(a: usize, b: usize, clutch: bool, value: f64, modulation: f64) {
+pub extern "C" fn shaft_link(
+    a: usize,
+    b: usize,
+    clutch: bool,
+    value: f64,
+    modulation: f64,
+) -> bool {
+    if !TRAIN.with_borrow(has_room) {
+        return false;
+    }
     TRAIN.with_borrow_mut(|t| {
+        if a == b || a >= t.shafts.len() || b >= t.shafts.len() || t.links.try_reserve(1).is_err() {
+            return false;
+        }
         t.links.push(if clutch {
             Link::Clutch {
                 a,
@@ -34,7 +70,8 @@ pub extern "C" fn shaft_link(a: usize, b: usize, clutch: bool, value: f64, modul
         } else {
             Link::Gear { a, b, ratio: value }
         });
-    });
+        true
+    })
 }
 /// Return the new component index, or -1 without changing the train.
 fn append_id<T>(items: &mut Vec<T>, item: T) -> i32 {
@@ -52,6 +89,9 @@ fn append_id<T>(items: &mut Vec<T>, item: T) -> i32 {
 /// Positive infinity denotes a motor with no torque limit.
 #[no_mangle]
 pub extern "C" fn shaft_motor_add(a: usize, b: usize, mode: u32, target: f64, limit: f64) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     let mode = match mode {
         0 => MotorMode::Speed,
         1 => MotorMode::Position,
@@ -111,6 +151,9 @@ pub extern "C" fn shaft_torsion_add(
     damping: f64,
     rest: f64,
 ) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     TRAIN.with_borrow_mut(|train| {
         let Some(link) = Link::torsion(a, b, stiffness, damping, rest, &train.shafts) else {
             return -1;
@@ -149,6 +192,9 @@ pub extern "C" fn shaft_freewheel(
     pitch: f64,
     phase: f64,
 ) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     TRAIN.with_borrow_mut(|train| {
         let Some(link) = Link::freewheel(a, b, forward, pitch, phase, &train.shafts) else {
             return -1;
@@ -178,6 +224,9 @@ pub extern "C" fn shaft_freewheel_read(id: usize, field: usize) -> f64 {
 
 #[no_mangle]
 pub extern "C" fn shaft_planetary(a: usize, b: usize, c: usize, r1: f64, r2: f64, r3: f64) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     TRAIN.with_borrow_mut(|train| {
         let ratios = [r1, r2, r3];
         if !shaft::valid_planetary(a, b, c, ratios, train.shafts.len()) {
@@ -298,6 +347,9 @@ pub extern "C" fn shaft_converter_add(
     n_capacity: usize,
     n_ratio: usize,
 ) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     let Some((capacity, torque_ratio)) = read_tables(n_capacity, n_ratio) else {
         return -1;
     };
@@ -345,6 +397,9 @@ pub extern "C" fn shaft_engine_add(
     n_losses: usize,
     throttle: f64,
 ) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     let Some((torque, losses)) = read_tables(n_torque, n_losses) else {
         return -1;
     };
@@ -407,6 +462,9 @@ pub extern "C" fn shaft_automatic_add(
     upshift: f64,
     latency: f64,
 ) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     let forward = super::geometry::INPUT.with_borrow(|bytes| {
         if n.checked_mul(8)? != bytes.len() {
             return None;
@@ -485,6 +543,9 @@ pub extern "C" fn shaft_modulation(id: usize, value: f64) -> bool {
 
 #[no_mangle]
 pub extern "C" fn shaft_clutch_add(a: usize, b: usize) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     TRAIN.with_borrow_mut(|train| {
         let Ok(id) = i32::try_from(train.links.len()) else {
             return -1;
@@ -578,6 +639,9 @@ pub extern "C" fn shaft_compliant(
     stiffness: f64,
     damping: f64,
 ) -> bool {
+    if !TRAIN.with_borrow(has_room) {
+        return false;
+    }
     TRAIN.with_borrow_mut(|train| {
         let Some(link) = Link::compliant_gear(a, b, ratio, stiffness, damping, &train.shafts)
         else {
@@ -728,6 +792,9 @@ pub extern "C" fn shaft_try_sleeping(id: usize, time: f64) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn shaft_torsion_load_add(a: usize, b: usize, stiffness: f64, damping: f64) -> i32 {
+    if !TRAIN.with_borrow(has_room) {
+        return -1;
+    }
     TRAIN.with_borrow_mut(|t| {
         let Some(link) = Link::torsion_load(a, b, stiffness, damping, &t.shafts) else {
             return -1;

@@ -3,17 +3,27 @@
 //! Local Cartesian coordinates are in metres. Like ChGPSUtils, this spherical
 //! approximation is for local motion away from the poles.
 
+pub mod base;
 pub mod dynamic;
 mod formulas;
+pub mod fsi_render;
+pub mod graph;
 pub mod json;
+pub mod kdtree;
+pub mod manager;
 pub mod noise_model;
 pub mod save;
+pub mod utils;
 
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;
 
+pub use base::{BufferKind, Filter, FilterKind, Sensor};
 pub use dynamic::{DynamicSensor, DynamicsManager};
 pub use formulas::Formulas;
+pub use fsi_render::{FsiSphRenderOptions, FsiSphRenderSource, SpriteShape};
+pub use graph::{GraphError, SensorClass};
+pub use manager::{AddError, ManagedSensor, RenderedSensor, RngUsage, SensorManager};
 pub use noise_model::{Minstd, NoiseModel};
 
 /// CH_RAD_S_TO_RPM.
