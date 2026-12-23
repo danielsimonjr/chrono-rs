@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
-using CUstream = void*	26	missing: not needed	missing: not needed	missing: placeholder type for builds without CUDA.
-struct NppStreamContext	27	missing: not needed	missing: not needed	missing: placeholder type for builds without CUDA.
+using CUstream = void*	26	missing — n/a: handle of a replaced back-end: the CUDA stream type of builds without CUDA; rust/src/image.rs rgba8 does the work on host memory	missing — n/a: handle of a replaced back-end: the CUDA stream type of builds without CUDA; rust/src/image.rs rgba8 does the work on host memory	missing — n/a: handle of a replaced back-end: the CUDA stream type of builds without CUDA; rust/src/image.rs rgba8 does the work on host memory
+struct NppStreamContext	27	missing — n/a: handle of a replaced back-end: the NPP stream context; rust/src/image.rs rgba8 does the work on host memory	missing — n/a: handle of a replaced back-end: the NPP stream context; rust/src/image.rs rgba8 does the work on host memory	missing — n/a: handle of a replaced back-end: the NPP stream context; rust/src/image.rs rgba8 does the work on host memory
 class ChSensor	34	missing: not needed	missing: not needed	missing: forward declaration.
 class CH_SENSOR_API ChFilterImageHalf4ToRGBA8	40	rust/src/image.rs rgba8	rgba8	rust/tests/image.mjs — Hand values: clamp to [0, 1] then truncate 255 x, as image_half4_to_uchar4_kernel. The input is f32, not half. The non-OptiX C++ branch rounds instead.
 ChFilterImageHalf4ToRGBA8(std::string name = {})	44	rust/src/image.rs rgba8	rgba8	rust/tests/image.mjs — No state; the name argument has no counterpart.
