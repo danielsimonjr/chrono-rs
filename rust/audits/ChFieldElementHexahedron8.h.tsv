@@ -19,5 +19,5 @@ Update()	94	missing: no per-step element state	missing	missing: empty upstream
 IsTetrahedronIntegrationCompatible()	97	missing: always false	missing	missing: constant
 IsTrianglePrismIntegrationCompatible()	98	missing: always false	missing	missing: constant
 GetNumFaces()	100	rust/src/field/heat.rs hexa_face_nodes	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Six faces.
-BuildFace(int i_face	101	rust/src/field/heat.rs face_load	createFieldHeat faceLoad	rust/tests/field_faces.rs + rust/tests/field_faces.mjs — Face loads take the element and a face id; rust/src/field/thermal_model.rs ElementLoad::Face on a model.
+BuildFace(int i_face	101	rust/src/field/heat.rs face_load	createFieldHeat faceLoad	rust/tests/field_faces.rs (not named) + rust/tests/field_faces.mjs — Face loads take the element and a face id; rust/src/field/thermal_model.rs ElementLoad::Face on a model.
 SetupInitial(ChSystem* system)	107	missing: no system setup	missing	missing: empty upstream

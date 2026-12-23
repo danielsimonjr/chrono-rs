@@ -195,31 +195,31 @@ item or a test that never names the item.
 | [ChUtilsFEA.h](ChUtilsFEA.h.tsv) | 2 | 0 | 0 | 0 | 0 |
 | [ChBuilderVolume.h](ChBuilderVolume.h.tsv) | 22 | 11 | 11 | 11 | 0 |
 | [ChDrawer.h](ChDrawer.h.tsv) | 36 | 36 | 36 | 36 | 0 |
-| [ChFEModel.h](ChFEModel.h.tsv) | 98 | 72 | 72 | 72 | 0 |
-| [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 9 | 9 | 9 | 0 |
+| [ChFEModel.h](ChFEModel.h.tsv) | 98 | 72 | 72 | 72 | 3 |
+| [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 9 | 9 | 9 | 1 |
 | [ChFEModelThermal.h](ChFEModelThermal.h.tsv) | 9 | 4 | 4 | 4 | 0 |
 | [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 19 | 20 | 19 | 0 |
 | [ChField.h](ChField.h.tsv) | 59 | 54 | 54 | 54 | 0 |
-| [ChFieldData.h](ChFieldData.h.tsv) | 100 | 75 | 76 | 75 | 0 |
+| [ChFieldData.h](ChFieldData.h.tsv) | 100 | 75 | 76 | 75 | 5 |
 | [ChFieldElement.h](ChFieldElement.h.tsv) | 40 | 18 | 19 | 18 | 2 |
-| [ChFieldElementHexahedron8.h](ChFieldElementHexahedron8.h.tsv) | 22 | 5 | 7 | 5 | 1 |
+| [ChFieldElementHexahedron8.h](ChFieldElementHexahedron8.h.tsv) | 22 | 5 | 7 | 5 | 2 |
 | [ChFieldElementHexahedron8Face.h](ChFieldElementHexahedron8Face.h.tsv) | 16 | 6 | 6 | 6 | 0 |
 | [ChFieldElementLoadableSurface.h](ChFieldElementLoadableSurface.h.tsv) | 19 | 10 | 10 | 10 | 0 |
 | [ChFieldElementLoadableVolume.h](ChFieldElementLoadableVolume.h.tsv) | 19 | 11 | 11 | 11 | 0 |
 | [ChFieldElementTetrahedron4.h](ChFieldElementTetrahedron4.h.tsv) | 22 | 4 | 5 | 4 | 2 |
 | [ChFieldElementTetrahedron4Face.h](ChFieldElementTetrahedron4Face.h.tsv) | 16 | 5 | 5 | 5 | 4 |
-| [ChLinkFieldNode.h](ChLinkFieldNode.h.tsv) | 109 | 57 | 57 | 57 | 0 |
+| [ChLinkFieldNode.h](ChLinkFieldNode.h.tsv) | 109 | 57 | 57 | 57 | 14 |
 | [ChLoaderHeatConvection.h](ChLoaderHeatConvection.h.tsv) | 10 | 0 | 2 | 0 | 1 |
 | [ChLoaderHeatFlux.h](ChLoaderHeatFlux.h.tsv) | 8 | 0 | 1 | 0 | 1 |
 | [ChLoaderHeatRadiation.h](ChLoaderHeatRadiation.h.tsv) | 10 | 0 | 2 | 0 | 1 |
 | [ChLoaderHeatVolumetricSource.h](ChLoaderHeatVolumetricSource.h.tsv) | 9 | 0 | 1 | 0 | 0 |
-| [ChMaterial.h](ChMaterial.h.tsv) | 4 | 0 | 0 | 0 | 0 |
+| [ChMaterial.h](ChMaterial.h.tsv) | 4 | 0 | 0 | 0 | 1 |
 | [ChMaterial3DDensity.h](ChMaterial3DDensity.h.tsv) | 5 | 0 | 1 | 0 | 0 |
 | [ChMaterial3DHyperelastic.h](ChMaterial3DHyperelastic.h.tsv) | 8 | 0 | 0 | 0 | 2 |
-| [ChMaterial3DStress.h](ChMaterial3DStress.h.tsv) | 9 | 2 | 2 | 2 | 0 |
+| [ChMaterial3DStress.h](ChMaterial3DStress.h.tsv) | 9 | 2 | 2 | 2 | 1 |
 | [ChMaterial3DStressNeoHookean.h](ChMaterial3DStressNeoHookean.h.tsv) | 18 | 0 | 5 | 0 | 2 |
 | [ChMaterial3DStressOgden.h](ChMaterial3DStressOgden.h.tsv) | 9 | 0 | 0 | 0 | 1 |
-| [ChMaterial3DStressParallel.h](ChMaterial3DStressParallel.h.tsv) | 15 | 0 | 2 | 0 | 1 |
+| [ChMaterial3DStressParallel.h](ChMaterial3DStressParallel.h.tsv) | 15 | 0 | 2 | 0 | 6 |
 | [ChMaterial3DStressStVenant.h](ChMaterial3DStressStVenant.h.tsv) | 19 | 0 | 5 | 0 | 3 |
 | [ChMaterial3DStressViscoLinear.h](ChMaterial3DStressViscoLinear.h.tsv) | 12 | 2 | 4 | 2 | 0 |
 | [ChMaterial3DStressViscoNewton.h](ChMaterial3DStressViscoNewton.h.tsv) | 12 | 2 | 4 | 2 | 0 |
@@ -1341,7 +1341,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 26375 | 10034 | 11798 | 11342 | 2266 |
+| **All reviewed declarations** | 26375 | 10034 | 11798 | 11342 | 2297 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
