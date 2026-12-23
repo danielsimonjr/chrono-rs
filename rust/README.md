@@ -2285,11 +2285,23 @@ inertia is added unrotated, as Chrono does, and the axes then match Chrono's up
 to order and signs). `forceToRest` stops the system (`ForceToRest`); `lumpedMass` gives the diagonal
 of the modal mass (`IntLoadLumpedMass_Md`) and its error estimate, with
 `compiledQuirks` Chrono's, which sums every entry of the vector but the first,
-otherwise the off-diagonal sum of the modal mass. `saveReducedModel` and
+otherwise the upper off-diagonal sum of the modal mass (as `ChBody` adds the upper
+off-diagonal entries of its inertia). `internalReactions` recovers the multipliers of
+the internal constraints from the reduced state (`IntStateScatterReactions`),
+`stateIncrement` gives `IntStateGetIncrement` between two reduced states,
+`quadraticVelocityJacobian` gives `ComputeQuadraticVelocityJacobian` and
+`supportsCheckpoint` is false once reduced. `reduce({ modalSolver: "lu" })` factors
+`K_IIc` by sparse LU (`SetModalSolver(ChSolverSparseLU)`); the default is sparse QR,
+as in Chrono. `CmsSystem::new` refuses active boundary links: the step moves the
+boundary items freely. Natively, `CmsAssembly::reduce_with_clock` reads the timers
+of the reduction from a clock that the caller gives (`std::time::Instant` or a
+replay clock); Chrono starts only the timer of the modal solver, and
+`compiled_quirks` keeps the other two at zero. `saveReducedModel` and
 `loadReducedModel` (natively `CmsAssembly::save_reduced_model` and
 `load_reduced_model`, `SaveReducedModel` and `LoadReducedModel`) archive the
-reduced assembly with its state in the shared checkpoint envelope; the loaded
-assembly equals the saved one in every member and steps on bit for bit.
+reduced assembly with its state and modal accelerations in the shared checkpoint
+envelope; the loaded assembly equals the saved one in every member and steps on bit
+for bit.
 
 ### Damped modes by Krylov-Schur
 

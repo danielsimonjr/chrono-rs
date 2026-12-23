@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13816 | 1983 | 14215 | 50.7% |
-| Rust items | 10680 | 1987 | 17347 | 61.9% |
-| JavaScript items | 12524 | 1990 | 15500 | 55.3% |
-| Tests | 12691 | 2003 | 15320 | 54.7% |
+| Entries | 13811 | 1983 | 14220 | 50.7% |
+| Rust items | 10671 | 1987 | 17356 | 61.9% |
+| JavaScript items | 12519 | 1990 | 15505 | 55.3% |
+| Tests | 12682 | 2003 | 15329 | 54.7% |
 
 The audits of 1522 headers have 30014 entries.
 <!-- audits:end -->
@@ -564,7 +564,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [modal-damped](tests/modal-damped.csv) | 16 × 345/371/397/409/436/471/525/615/693/1233/1305/1398/1469/1619/2506/5909 | Damped modes by Krylov-Schur: eigenvalues, natural and damped frequencies, damping ratios and the states [u; λu; μ] of free, clamped, tied, pinned, massless, spinning and 150-coordinate systems | [Rust](tests/modal_damped.rs) · [Wasm](tests/modal_damped.mjs) | [Generator](../src/tests/rust/modal-damped.sh) |
 | [modal-generic](tests/modal-generic.csv) | 17 × 149/213/247/253/279/293/461/977/1601 | Generic problems A x = λ B x by Krylov-Schur and Lanczos: symmetric, constrained, massless, gyroscopic and damped state-space pencils, complex shifts, modes beyond the rank of B, no modes and unsorted results | [Rust](tests/modal_generic.rs) · [Wasm](tests/modal_generic.mjs) | [Generator](../src/tests/rust/modal-generic.sh) |
 | [modal-cms](tests/modal-cms.csv) | 40 × 1680/2058/2149/2357/2575/3041/3547/4583/5531/8311/9045/9153/9453/9479/9941/11027/12132/20024/22134 | `ChCmsAssembly` reductions (Craig-Bampton, Herting, static correction, the six damping models) of a slewing-beam part (two boundary nodes), a free floating beam with an internal body and a Reissner shell (several boundary nodes), the static correction mode also with the Herting basis and with several boundary items, each with three reduced states: floating frame, local deformations, quadratic velocity terms, forces, tangent matrices and full state | [Rust](tests/modal_cms.rs) · [Wasm](tests/modal_cms.mjs) | [Generator](../src/tests/rust/modal-cms.sh) |
-| [modal-cms-system](tests/modal-cms-system.csv) | 75 × 21/26/27/34/45/58/80/442/1845/5805 | Item lists of `ChCmsAssembly` (counts after 12 list operations, the full matrices of `GetSubassemblyMatrices` from bodies, a beam mesh, links and a load container) and the reduced assembly stepped 40 times in a `ChSystemNSC` with a spinning boundary body, then its lumped mass (`IntLoadLumpedMass_Md`, with Chrono's error estimate) and `ForceToRest` | [Rust](tests/modal_cms_system.rs) · [Wasm](tests/modal_cms_system.mjs) | [Generator](../src/tests/rust/modal-cms-system.sh) |
+| [modal-cms-system](tests/modal-cms-system.csv) | 119 × 3/14/21/26/27/34/45/58/59/80/277/442/1642/1845/5805 | Item lists of `ChCmsAssembly` (counts after 12 list operations, the full matrices of `GetSubassemblyMatrices` from bodies, a beam mesh, links and a load container) and the reduced assembly stepped 40 times in a `ChSystemNSC` with a spinning boundary body, then its lumped mass (`IntLoadLumpedMass_Md`, with Chrono's error estimate) and `ForceToRest`; the internal reactions after each step (`IntStateScatterReactions`), `IntStateGetIncrement`, `SupportsCheckpoint`, `ComputeQuadraticVelocityJacobian` and the reduction with `SetModalSolver(ChSolverSparseLU)` | [Rust](tests/modal_cms_system.rs) · [Wasm](tests/modal_cms_system.mjs) | [Generator](../src/tests/rust/modal-cms-system.sh) |
 | [nurbs-elevate](tests/nurbs-elevate.csv) | 45 × 11 | Curve position and derivatives before and after degree elevation or redundant knot removal | [Rust](tests/nurbs_elevate.rs) · [Wasm](tests/nurbs_elevate.mjs) | [Generator](../src/tests/rust/nurbs-elevate.sh) |
 | [slider-assembly-step](tests/slider-assembly-step.csv) | 764 × 63 | Stepwise Jacobian reuse, factorization and solve counts for both slider formulations | [Rust](tests/slider_assembly.rs) · [Wasm](tests/slider_assembly.mjs) | [Generator](../src/tests/rust/slider-assembly.sh) |
 | [solver-schur](tests/solver-schur.csv) | 6 × 25/26/34 | Scalar Schur systems with local and supplied inverse mass, diagonal, state increments and feasibility | [Rust](tests/solver_schur.rs) · [Wasm](tests/solver_schur.mjs) | [Generator](../src/tests/rust/solver-schur.sh) |
