@@ -4,21 +4,19 @@ use crate::{math::Vec3, vehicle_json::Object};
 
 impl PitmanPart {
     fn from_object(part: &Object) -> Option<Self> {
-        if part.vector("Products of Inertia")? != Vec3::ZERO {
-            return None;
-        }
         Some(Self {
             mass: part.number("Mass")?,
             com: part.vector("COM")?,
             inertia: part.vector("Moments of Inertia")?,
+            products: part.vector("Products of Inertia")?,
             radius: part.number("Radius")?,
         })
     }
 }
 
 impl PitmanSpec {
-    /// Read a Chrono PitmanArm steering with diagonal inertia in each body's
-    /// centroidal frame. The revolute joint limit is stored in radians.
+    /// Read a Chrono PitmanArm steering with the moments and products of
+    /// inertia of each body in the steering frame. The revolute joint limit is stored in radians.
     pub fn from_json(text: &str) -> Option<Self> {
         let part = Object::parse_suspension(text)?;
         if part.part()? != ("Steering", "PitmanArm")
@@ -110,7 +108,8 @@ mod tests {
             HMMWV.replace(r#""Steering""#, r#""Suspension""#),
             HMMWV.replace("false", "true"),
             HMMWV.replace("false", "0"),
-            HMMWV.replacen("[0, 0, 0]", "[1, 0, 0]", 1),
+            // Products on the Pitman arm.
+            HMMWV.replace("[0, 0, 0]", "[0, 0.0001, 0]"),
             HMMWV.replace("Products of Inertia", "Products"),
             HMMWV.replace("1.605", "-1"),
             HMMWV.replace("Idler Side", "Other Side"),
