@@ -150,6 +150,72 @@ fn run(driver: &mut SuspensionRigInteractiveDriver, op: i64, arg: f64) -> Option
 /// wheel travel, the ride height and the terrain height under the left and right
 /// spindle. No numbers when an input is rejected or the output would pass 2^22
 /// numbers.
+/// `ChSuspensionTestRig` file constructor: read the `SuspensionTestRig` JSON text of the
+/// text input (at most 1 MiB). DATA receives the displacement limit in m, the ride height in
+/// m (-1 when absent), the length in bytes of the vehicle file name, then the count and the
+/// indices of the test axles, of the test steering mechanisms and of the test subchassis; the
+/// text input receives the vehicle file name.
+/// Returns the number count, or zero for a rejected file.
+#[no_mangle]
+pub extern "C" fn suspension_rig_spec() -> usize {
+    use crate::wheeled::SuspensionRigSpec;
+    let spec = INPUT.with_borrow(|bytes| {
+        if bytes.len() > TABLE_TEXT_LIMIT {
+            return None;
+        }
+        SuspensionRigSpec::from_json(std::str::from_utf8(bytes).ok()?)
+    });
+    let Some(spec) = spec else {
+        return 0;
+    };
+    let name = spec.vehicle_file.into_bytes();
+    let mut out = vec![spec.displacement_limit, spec.ride_height, name.len() as f64];
+    for list in [&spec.axles, &spec.steerings, &spec.subchassis] {
+        out.push(list.len() as f64);
+        out.extend(list.iter().map(|&i| i as f64));
+    }
+    INPUT.with_borrow_mut(|bytes| *bytes = name);
+    publish(out)
+}
+
+/// `ChSuspensionTestRigDriver::Log`: DATA holds the time in s, the steering, the axle count
+/// (1 to 64), then the left and the right input of each axle. The text input receives the
+/// line that `Log` appends. Returns its length in bytes, or zero for rejected input (a
+/// time that is not finite, which Chrono writes as `nan` or `inf`).
+#[no_mangle]
+pub extern "C" fn suspension_rig_log() -> usize {
+    use crate::wheeled::SuspensionRigInteractiveDriver;
+    let input = DATA.with_borrow_mut(std::mem::take);
+    let [time, steering, n, values @ ..] = input.as_slice() else {
+        return 0;
+    };
+    let Some(n) = axles(*n) else {
+        return 0;
+    };
+    if values.len() != 2 * n || !time.is_finite() {
+        return 0;
+    }
+    let Some(mut driver) = SuspensionRigInteractiveDriver::new(n, 0.) else {
+        return 0;
+    };
+    let (left, right) = values.split_at(n);
+    let wide = f64::INFINITY;
+    for i in 0..n {
+        if driver.set_left(i, left[i], -wide, wide).is_none()
+            || driver.set_right(i, right[i], -wide, wide).is_none()
+        {
+            return 0;
+        }
+    }
+    if driver.set_steering(*steering, -wide, wide).is_none() {
+        return 0;
+    }
+    let line = driver.inputs().log_line(*time).into_bytes();
+    let size = line.len();
+    INPUT.with_borrow_mut(|bytes| *bytes = line);
+    size
+}
+
 #[no_mangle]
 pub extern "C" fn suspension_test_rig() -> usize {
     use crate::math::Vec3;

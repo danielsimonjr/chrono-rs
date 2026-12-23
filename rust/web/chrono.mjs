@@ -2206,6 +2206,35 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { delay: d[0], offsets: layout.map(a => a[0]),
                 posts: layout.map(a => [a.slice(1, 4), a.slice(4, 7)]), steps: results };
         },
+        // Read a SuspensionTestRig JSON file (at most 1 MiB), as the file constructor of
+        // ChSuspensionTestRig: { vehicleFile, axles, steerings, subchassis, displacementLimit (m),
+        // rideHeight (m, -1 when absent) }.
+        suspensionRigSpec(json) {
+            check(typeof json === "string" && json.length > 0);
+            writeText(wasm, json);
+            const d = Array.from(geometryResult(wasm, wasm.suspension_rig_spec()));
+            check(d.length >= 6);
+            const vehicleFile = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,
+                wasm.surface_bytes() >>> 0, d[2]));
+            const lists = [];
+            let k = 3;
+            for (let i = 0; i < 3; i++) {
+                lists.push(d.slice(k + 1, k + 1 + d[k]));
+                k += 1 + d[k];
+            }
+            return { vehicleFile, axles: lists[0], steerings: lists[1], subchassis: lists[2],
+                displacementLimit: d[0], rideHeight: d[1] };
+        },
+        // The line that ChSuspensionTestRigDriver::Log appends at time in s for the steering and
+        // the left and right inputs of each axle (1 to 64 axles), in the default C++ stream format.
+        // The columns do not follow the header that LogInit writes, as in Chrono.
+        suspensionRigLog(time, steering, left, right) {
+            check(Array.isArray(left) && Array.isArray(right) && left.length === right.length);
+            writeVectors(wasm, wasm.mesh_values, [time, steering, left.length], left, right);
+            const size = wasm.suspension_rig_log();
+            check(size > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, size));
+        },
         // Run a ChTrackContactManager over steps of reported contacts. setup holds mode
         // ("vehicle", "rigLeft" or "rigRight"), compiledQuirks (the sprocket torque of the C++
         // code, which adds the forces on body B where the sprocket is body A), shoeIndex

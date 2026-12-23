@@ -91,5 +91,18 @@ const wideStep = { ...zeroStep, axles: new Array(64).fill(zeroStep.axles[0]) };
 const most = Math.floor((2 ** 22 - (1 + 7 * 64)) / (1 + 11 * 64));
 assert.equal(world.suspensionTestRig("platform", wide, new Array(most).fill(wideStep)).steps.length, most);
 assert.throws(() => world.suspensionTestRig("platform", wide, new Array(most + 1).fill(wideStep)));
+// The rig file of case 0 and the log text of the compiled ChSuspensionTestRigDriver (a probe of Log).
+const spec = world.suspensionRigSpec(await readFile(new URL("../../data/vehicle/hmmwv/suspensionTest/HMMWV_ST_front.json",
+    import.meta.url), "utf8"));
+assert.deepEqual(spec, { vehicleFile: "hmmwv//vehicle/HMMWV_Vehicle.json", axles: [0], steerings: [0], subchassis: [],
+    displacementLimit: 0.15, rideHeight: 0.5 });
+assert.throws(() => world.suspensionRigSpec('{"Type": "Rig"}'));
+assert.throws(() => world.suspensionRigSpec("x".repeat(2 ** 20 + 1)));
+for (const [time, line] of [[0.5, "0.5\t0.333333\t0\t-1e-07\t0.123457\t0\t\n"],
+    [123456789, "1.23457e+08\t0.333333\t0\t-1e-07\t0.123457\t0\t\n"], [1e-5, "1e-05\t0.333333\t0\t-1e-07\t0.123457\t0\t\n"]])
+    assert.equal(world.suspensionRigLog(time, 1 / 3, [0, 0.123456789], [-1e-7, 0]), line);
+assert.throws(() => world.suspensionRigLog(0, 0, [], []));
+assert.throws(() => world.suspensionRigLog(0, 0, new Array(65).fill(0), new Array(65).fill(0)));
+assert.throws(() => world.suspensionRigLog(NaN, 0, [0], [0]));
 assert.ok(memoryBytes() < 96 * 2 ** 20, `${memoryBytes()} bytes`);
 console.log(`suspension test rig through Wasm: ${count} steps, largest relative error ${worst.toExponential(3)}`);
