@@ -7412,8 +7412,8 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             check(part.nodes.every(i => Number.isInteger(i) && i >= 0 && i < nodes.length));
             // A ChMatterPeriBB part by default, or one of linearElastic { young, poisson }, springs { stiffness,
             // damping, maxStretch } (breakable with a stretch limit), liquid { density, viscosity,
-            // pressureStiffness, compiledQuirks } and implicit { young, damping, maxStretch, breakStretch }
-            // (ChMatterPeriBBimplicit, with the fracture and break stretches).
+            // pressureStiffness, compiledQuirks } and implicit { young, damping, maxStretch, breakStretch,
+            // compiledQuirks } (ChMatterPeriBBimplicit, with the fracture and break stretches).
             const kinds = ["linearElastic", "springs", "liquid", "implicit"].filter(k => part[k] !== undefined);
             check(kinds.length <= 1);
             let head;
@@ -7439,12 +7439,19 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 check(typeof compiledQuirks === "boolean");
                 head = [3, rho, viscosity, pressureStiffness, Number(compiledQuirks)];
             } else if (kinds[0] === "implicit") {
-                const { young: e, damping: c = 0.001, maxStretch: fracture = 1e30, breakStretch = fracture } =
-                    part.implicit;
+                const { young: e, damping: c = 0.001, maxStretch: fracture = 1e30, breakStretch = fracture,
+                    compiledQuirks } = part.implicit;
                 check([e, c, fracture, breakStretch].every(Number.isFinite) && e > 0 && c >= 0 && fracture >= 0);
                 check(breakStretch >= fracture);
                 extended = true;
                 head = [4, e, c, fracture, breakStretch];
+                // The compiled breaking step (System::set_compiled_quirks) is one switch with the compiled
+                // breakable springs: when given, it must agree with every other part that gives it.
+                if (compiledQuirks !== undefined) {
+                    check(typeof compiledQuirks === "boolean");
+                    check(quirks === undefined || quirks === Number(compiledQuirks));
+                    quirks = Number(compiledQuirks);
+                }
             } else {
                 const { young: e, damping: c = 0, maxStretch: limit = 1e30 } = part;
                 check([e, c, limit].every(Number.isFinite) && e > 0 && c >= 0 && limit >= 0);
@@ -7497,7 +7504,8 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     if (fluid || springs !== undefined) properties.push(quirks);
     if (useImplicit && !composite) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
-        const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200 } = implicit;
+        const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200, compiledQuirks = false } =
+            implicit;
         check(Number.isFinite(breakStretch) && breakStretch >= maxStretch);
         check(Number.isFinite(tolerance) && tolerance > 0);
         check(Number.isInteger(maxIterations) && maxIterations >= 1 && maxIterations <= 100000);
@@ -7508,6 +7516,9 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     const flags = material && new Float64Array(n);
     const radius = contact?.radius;
     if (material) check(Number.isFinite(radius) && radius > 0);
+        // The breaking step as compiled (System::set_compiled_quirks).
+        check(typeof compiledQuirks === "boolean");
+        quirks = Number(compiledQuirks);
     check(obstacles === undefined || material);
     const obstacleData = obstacles === undefined ? null : packObstacles(obstacles);
     const obstacleCount = obstacleData ? obstacleData.length / 12 : 0;
@@ -7529,7 +7540,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     const read = extended ? wasm.peri_state_implicit : wasm.peri_state;
     const bonds = wasm[constructor](...properties);
     check(bonds >= 0);
-    if (composite && quirks === 1) check(wasm.peri_compiled_quirks(1) === 0);
+    if ((composite || useImplicit) && quirks === 1) check(wasm.peri_compiled_quirks(1) === 0);
     if (composite && useImplicit) {
         check(typeof implicit === "object" && !Array.isArray(implicit));
         const { tolerance = 1e-12, maxIterations = 1000, ...unknown } = implicit;

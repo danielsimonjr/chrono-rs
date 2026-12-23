@@ -433,8 +433,9 @@ pub struct System {
     fragment_envelopes: Option<[f64; 3]>,
     impacts: Vec<Impact>,
     obstacles: Vec<Obstacle>,
-    /// ChMatterPeriSpringsBreakable as compiled; see [System::set_compiled_quirks].
-    springs_quirks: bool,
+    /// ChMatterPeriSpringsBreakable and the breaking step of
+    /// ChMatterPeriBBimplicit as compiled; see [System::set_compiled_quirks].
+    compiled_quirks: bool,
     /// The compiled contact; see [System::set_contact_quirks].
     contact_quirks: bool,
     /// Horizon of the nodes outside every part with a horizon, in m.
@@ -714,31 +715,44 @@ impl System {
     /// spring inside its range loop (ChMatterPeriSprings.cpp:71), which is
     /// undefined behaviour; here the bond stays marked broken.
     ///
-    /// By default (off) forces are in newtons and a broken spring drops only
-    /// its own force. Rejected, with the system unchanged, for any other law,
-    /// for springs without a limit (the plain ChMatterPeriSprings) and for a
-    /// composite system without such a part, or when the forces of the
-    /// current state are not finite.
+    /// The same switch reproduces the step in which a bond of
+    /// ChMatterPeriBBimplicit breaks (an implicit system or a
+    /// [Matter::Implicit] part): ChMatterPeriBBimplicit::ComputeForces marks
+    /// the bond BROKEN, but its constraint row stays in the descriptor with
+    /// the push-only box of a fracture until the Setup of the next step erases
+    /// it (ChMatterPeriBBimplicit.cpp:109-133), so in that step the broken
+    /// bond still resists closure. The header documents a broken bond as one
+    /// that transmits no force.
+    ///
+    /// By default (off) forces are in newtons, a broken spring drops only
+    /// its own force and a bond beyond its break stretch has no row from the
+    /// step in which it breaks. Rejected, with the system unchanged, for a
+    /// system with neither breakable springs (the plain ChMatterPeriSprings
+    /// has no limit) nor implicit bonds, or when the forces of the current
+    /// state are not finite.
     pub fn set_compiled_quirks(&mut self, on: bool) -> Result<(), Error> {
         let breakable = |law: &Springs| law.max_stretch.is_some();
         let accepted = match &self.law {
             Law::Springs(law) => breakable(law),
-            Law::Composite(parts, _) => parts
-                .iter()
-                .any(|p| matches!(&p.matter, Matter::Springs(law) if breakable(law))),
+            Law::Brittle(_) => self.implicit.is_some(),
+            Law::Composite(parts, _) => parts.iter().any(|p| match &p.matter {
+                Matter::Springs(law) => breakable(law),
+                Matter::Implicit { .. } => true,
+                _ => false,
+            }),
             _ => false,
         };
         if !accepted {
             return Err(Error::InvalidInput);
         }
-        let previous = std::mem::replace(&mut self.springs_quirks, on);
+        let previous = std::mem::replace(&mut self.compiled_quirks, on);
         match forces::evaluate(self) {
             Ok(response) => {
                 self.response = response;
                 Ok(())
             }
             Err(error) => {
-                self.springs_quirks = previous;
+                self.compiled_quirks = previous;
                 Err(error)
             }
         }
@@ -880,7 +894,7 @@ impl System {
             fragment_envelopes: None,
             impacts: Vec::new(),
             obstacles: Vec::new(),
-            springs_quirks: false,
+            compiled_quirks: false,
             contact_quirks: false,
             horizon,
             surfaces: None,

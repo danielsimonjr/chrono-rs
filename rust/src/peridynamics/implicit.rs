@@ -189,8 +189,9 @@ fn append_bonds(
 
 /// The compliant rows of the bonds of one ChMatterPeriBBimplicit matter
 /// (ChMatterPeriBBimplicit::IntLoadConstraint_C). A bond beyond
-/// `break_stretch` has no row from the step in which it breaks; the C++
-/// keeps its row, which only pushes, until the next Setup.
+/// `break_stretch` has no row from the step in which it breaks; with
+/// [System::set_compiled_quirks] it keeps a row that only pushes for that
+/// step, as the C++ does until the next Setup erases it.
 fn bond_rows(
     model: &System,
     bonds: &[Bond],
@@ -217,7 +218,7 @@ fn bond_rows(
         if length == 0. || !stretch.is_finite() {
             return Err(Error::NumericalFailure);
         }
-        if stretch > break_stretch {
+        if stretch > break_stretch && !model.compiled_quirks {
             continue;
         }
         let direction = delta / length;

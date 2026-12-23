@@ -337,8 +337,9 @@ fn composite(n: usize, horizon: Option<f64>, gravity: Vec3) -> i32 {
 }
 
 /// [System::set_compiled_quirks]: 1 gives the compiled
-/// ChMatterPeriSpringsBreakable, 0 the default. Returns 0, or -1 without a
-/// system with breakable springs or for another value.
+/// ChMatterPeriSpringsBreakable and breaking step of ChMatterPeriBBimplicit,
+/// 0 the default. Returns 0, or -1 without a system with breakable springs
+/// or implicit bonds or for another value.
 #[no_mangle]
 pub extern "C" fn peri_compiled_quirks(on: i32) -> i32 {
     MODEL.with_borrow_mut(|slot| match (slot, on) {

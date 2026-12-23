@@ -52,7 +52,7 @@ pub(super) fn group(
             return Err(Error::NumericalFailure);
         }
         let extension = length - bond.rest;
-        if model.springs_quirks && law.max_stretch.is_some() {
+        if model.compiled_quirks && law.max_stretch.is_some() {
             // ChMatterPeriSpringsBreakable::ComputeForces as compiled.
             let direction = delta / length;
             let speed = direction.dot(b.velocity - a.velocity);
