@@ -718,3 +718,51 @@ fn the_documented_axle_direction_departs_from_the_compiled_trace() {
         "{motion:?} {traffic:?}"
     );
 }
+
+/// The synchronization times and the advanced time of a driver, shared with
+/// the test after the node takes the driver.
+#[derive(Clone, Debug)]
+struct Recording(std::sync::Arc<std::sync::Mutex<(Vec<f64>, f64)>>);
+
+impl VehicleDriver for Recording {
+    fn inputs(&self) -> DriverInputs {
+        DriverInputs {
+            steering: 0.1,
+            throttle: 0.2,
+            brake: 0.,
+            clutch: 0.5,
+        }
+    }
+    fn synchronize(&mut self, time: f64) {
+        self.0.lock().unwrap().0.push(time);
+    }
+    fn advance(&mut self, step: f64) {
+        self.0.lock().unwrap().1 += step;
+    }
+    fn clone_box(&self) -> Box<dyn VehicleDriver> {
+        Box::new(self.clone())
+    }
+}
+
+#[test]
+fn the_node_synchronizes_and_advances_its_driver_each_step() {
+    // ChDataDriver passes the clutch column: 0.5 at its entry time.
+    let mut data = data_driver();
+    data.synchronize(0.12);
+    assert_eq!(data.inputs().clutch, 0.5);
+    let mut node = vehicle();
+    assert_eq!(node.initialize_mbs([20., 6.], 0., &[]), Ok(4));
+    node.apply_tire_info(&[[37.6, 0.4699, 0.254]; 4]);
+    let shared = Recording(Default::default());
+    node.set_driver(Box::new(shared.clone()));
+    node.advance(DT).unwrap();
+    node.advance(DT / 2.).unwrap();
+    // PreAdvance synchronizes at the time before the step; PostAdvance
+    // advances by the step.
+    assert_eq!(shared.0.lock().unwrap().0, [0., DT]);
+    assert_eq!(shared.0.lock().unwrap().1, DT + DT / 2.);
+    assert_eq!(node.last_inputs(), shared.inputs());
+    // A refused step leaves the driver as it was.
+    assert!(node.advance(f64::NAN).is_err());
+    assert_eq!(shared.0.lock().unwrap().0.len(), 2);
+}
