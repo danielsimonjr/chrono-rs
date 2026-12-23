@@ -69,4 +69,23 @@ assert.equal((await createPeridynamicsComposite(wasm, base)).state().bonds.lengt
 const { createPeridynamics } = await import("../web/chrono.mjs");
 await assert.rejects(createPeridynamics(wasm, { nodes: base.nodes.map(({ mass, ...n }) => n), young: 1, density: 1,
     horizon: 0.6 }));
+// The raw export: [x, y, z, vx, vy, vz, volume, fixed] per node, the masses, the node horizons, then the parts of
+// [kind, four parameters, part horizon, count, node indices]. A valid liquid part, a part horizon and a short
+// buffer are rejected with the previous network kept.
+const raw = (await WebAssembly.instantiate(wasm, {})).exports;
+function rawComposite(kind, partHorizon, cut = 0) {
+    const data = [0, 0, 0, 0, 0, 0, 0.1, 0, 0.5, 0, 0, 0, 0, 0, 0.1, 0, 1, 1, 0.6, 1.2];
+    const params = kind === 3 ? [1000, 0, 1, 0] : [2e3, 0.25, 0, 0];
+    data.push(kind, ...params, partHorizon, 2, 0, 1);
+    const values = data.slice(0, data.length - cut);
+    const offset = raw.mesh_values(values.length) >>> 0;
+    new Float64Array(raw.memory.buffer, offset, values.length).set(values);
+    return raw.peri_new_composite_horizons(2, 0, 0, 0);
+}
+assert.equal(rawComposite(1, 0), 1);
+assert.equal(raw.peri_bond_parts(), 1);
+assert.equal(rawComposite(3, 0), -1);
+assert.equal(rawComposite(1, 0.6), -1);
+assert.equal(rawComposite(1, 0, 1), -1);
+assert.equal(raw.peri_bond_parts(), 1);
 console.log(`peri_horizons: ok, largest error ${worst.toExponential(2)}`);

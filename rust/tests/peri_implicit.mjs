@@ -141,4 +141,20 @@ assert.equal(raw.peri_step(1e-3), 0);
 assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
 assert.equal(chain(62500, [...largest, 2]), -1);
 assert.equal(raw.peri_bond_parts(), 250000);
+// A single implicit matter has the same limit: the chain above with `pairs` separate bonded pairs.
+function single(pairs) {
+    const n = 62500 + 2 * pairs;
+    const data = new Float64Array(8 * n);
+    for (let i = 0; i < 62500; i++) data.set([0.25 * i, 0, 0, 0, 0, 0, 1, 0], 8 * i);
+    for (let k = 0; k < 2 * pairs; k++) data.set([0.25 * (k % 2), 10 * (1 + (k >> 1)), 0, 0, 0, 0, 1, 0], 8 * (62500 + k));
+    const offset = raw.mesh_values(data.length) >>> 0;
+    new Float64Array(raw.memory.buffer, offset, data.length).set(data);
+    return raw.peri_new_implicit(1, 1, 1, 0, 1, 0, 0, 0, 1, 1e-12, 10);
+}
+assert.equal(single(10), 250000);
+raw.mesh_values(0);
+assert.equal(raw.peri_step(1e-3), 0);
+assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
+assert.equal(single(11), -1);
+assert.equal(raw.peri_bond_parts(), 250000);
 console.log(`peri_implicit: ok, largest error ${worst.toExponential(2)}`);
