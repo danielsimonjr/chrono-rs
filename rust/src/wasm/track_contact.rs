@@ -2,17 +2,9 @@
 //! `ChTrackCollisionManager` and the loads of `ChTrackCustomContact`. Each export
 //! reads its numbers and returns numbers; zero numbers mean that the input was
 //! rejected.
-use super::geometry::DATA;
+use super::track_parts::{Input, MAX_OUTPUT};
 use crate::driveline::track;
 use crate::math::{Frame, Quat, Vec3};
-
-fn publish(numbers: Vec<f64>) -> usize {
-    DATA.with_borrow_mut(|data| {
-        data.clear();
-        data.extend(numbers);
-        data.len()
-    })
-}
 
 /// Reads numbers in order.
 struct Reader<'a>(&'a [f64]);
@@ -92,8 +84,8 @@ fn push_collision(out: &mut Vec<f64>, c: &track::Collision) {
 /// step (0 for none) and the row.
 #[no_mangle]
 pub extern "C" fn track_contact_manager() -> usize {
-    let input = DATA.with_borrow(|data| data.clone());
-    run_contact_manager(&input).map_or(0, publish)
+    let input = Input::take();
+    run_contact_manager(&input).map_or(0, |out| input.publish(out))
 }
 
 const FLAGS: [u32; 13] = [
@@ -200,6 +192,10 @@ fn run_contact_manager(input: &[f64]) -> Option<Vec<f64>> {
             }
             None => out.push(0.),
         }
+        // A step of three numbers writes at least 28: bound the output as it grows.
+        if out.len() > MAX_OUTPUT {
+            return None;
+        }
     }
     Some(out)
 }
@@ -216,8 +212,8 @@ fn run_contact_manager(input: &[f64]) -> Option<Vec<f64>> {
 /// body B.
 #[no_mangle]
 pub extern "C" fn track_collision_manager() -> usize {
-    let input = DATA.with_borrow(|data| data.clone());
-    run_collision_manager(&input).map_or(0, publish)
+    let input = Input::take();
+    run_collision_manager(&input).map_or(0, |out| input.publish(out))
 }
 
 fn kinds(r: &mut Reader) -> Option<[bool; 3]> {
@@ -250,6 +246,10 @@ fn run_collision_manager(input: &[f64]) -> Option<Vec<f64>> {
         out.extend(kept.map(|list| list.len() as f64));
         for c in kept.into_iter().flatten() {
             push_collision(&mut out, c);
+        }
+        // A round of one number writes at least three: bound the output as it grows.
+        if out.len() > MAX_OUTPUT {
+            return None;
         }
     }
     Some(out)
@@ -302,8 +302,8 @@ impl track::TrackCustomContact for Given {
 /// per load the body, the force xyz and the point xyz.
 #[no_mangle]
 pub extern "C" fn track_custom_contact_forces() -> usize {
-    let input = DATA.with_borrow(|data| data.clone());
-    run_custom_forces(&input).map_or(0, publish)
+    let input = Input::take();
+    run_custom_forces(&input).map_or(0, |out| input.publish(out))
 }
 
 fn run_custom_forces(input: &[f64]) -> Option<Vec<f64>> {

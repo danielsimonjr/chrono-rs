@@ -17,6 +17,49 @@ fn publish(numbers: Vec<f64>) -> usize {
     })
 }
 
+/// The largest output of a track export that reads its numbers through [Input]: 2^20 numbers (8 MiB). With the
+/// shared buffer at its largest (64 MiB) and a copy of the output in a manager, one call stays below 96 MiB.
+pub(super) const MAX_OUTPUT: usize = 1 << 20;
+
+/// The numbers of DATA, taken for one call instead of copied. Dropping it puts them back, so a rejected call leaves
+/// DATA as it was; [Input::publish] replaces them with the result.
+pub(super) struct Input(Option<Vec<f64>>);
+
+impl Input {
+    pub(super) fn take() -> Self {
+        Self(Some(DATA.with_borrow_mut(std::mem::take)))
+    }
+
+    /// Publish `numbers` and return their count, or keep the input and return 0 when there are more than `limit`.
+    pub(super) fn publish_within(mut self, numbers: Vec<f64>, limit: usize) -> usize {
+        if numbers.len() > limit {
+            return 0;
+        }
+        self.0 = None;
+        publish(numbers)
+    }
+
+    /// [Input::publish_within] with [MAX_OUTPUT].
+    pub(super) fn publish(self, numbers: Vec<f64>) -> usize {
+        self.publish_within(numbers, MAX_OUTPUT)
+    }
+}
+
+impl std::ops::Deref for Input {
+    type Target = [f64];
+    fn deref(&self) -> &[f64] {
+        self.0.as_deref().unwrap_or_default()
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        if let Some(numbers) = self.0.take() {
+            DATA.set(numbers);
+        }
+    }
+}
+
 /// Read a Chrono TrackShoeSinglePin or TrackShoeDoublePin file. Return the
 /// numbers of [track::TrackShoe::to_numbers].
 #[no_mangle]
@@ -99,11 +142,15 @@ pub extern "C" fn track_bending_torque() -> usize {
 /// numbers when the table or a time is rejected.
 #[no_mangle]
 pub extern "C" fn track_rig_data() -> usize {
-    let input = DATA.with_borrow(|data| data.clone());
-    let [posts, delay, times @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [posts, delay, times @ ..] = &input[..] else {
         return 0;
     };
-    if !(1. ..=1e6).contains(posts) || posts.fract() != 0. {
+    // One row of 4 + 2 posts numbers per time, at most MAX_OUTPUT numbers in all.
+    if !(1. ..=1e6).contains(posts)
+        || posts.fract() != 0.
+        || times.len().saturating_mul(4 + 2 * *posts as usize) > MAX_OUTPUT
+    {
         return 0;
     }
     let Some(mut driver) =
@@ -118,7 +165,7 @@ pub extern "C" fn track_rig_data() -> usize {
         }
         out.extend(driver.inputs().to_numbers(*delay));
     }
-    publish(out)
+    input.publish(out)
 }
 
 /// Run a track test rig road driver over a road profile. The text input is the
@@ -128,14 +175,18 @@ pub extern "C" fn track_rig_data() -> usize {
 /// of [track_rig_data].
 #[no_mangle]
 pub extern "C" fn track_rig_road() -> usize {
-    let input = DATA.with_borrow(|data| data.clone());
-    let [speed, delay, quirks, posts, rest @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [speed, delay, quirks, posts, rest @ ..] = &input[..] else {
         return 0;
     };
     if posts.fract() != 0. || *posts < 1. || *posts > rest.len() as f64 {
         return 0;
     }
     let (locations, times) = rest.split_at(*posts as usize);
+    // One row of 4 + 2 posts numbers per time, at most MAX_OUTPUT numbers in all.
+    if times.len().saturating_mul(4 + 2 * locations.len()) > MAX_OUTPUT {
+        return 0;
+    }
     let Some(mut driver) =
         parse(|text| track::TestRigRoadDriver::from_text(text, *speed, locations, *delay))
     else {
@@ -149,7 +200,7 @@ pub extern "C" fn track_rig_road() -> usize {
         }
         out.extend(driver.inputs().to_numbers(*delay));
     }
-    publish(out)
+    input.publish(out)
 }
 
 /// The largest sum of the repeat counts of one [track_rig_interactive] call.
@@ -168,8 +219,8 @@ const RIG_REPEAT_LIMIT: f64 = (1 << 24) as f64;
 /// repeat counts add up to more than 2^24.
 #[no_mangle]
 pub extern "C" fn track_rig_interactive() -> usize {
-    let input = DATA.with_borrow(|data| data.clone());
-    let [posts, delay, quirks, script @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [posts, delay, quirks, script @ ..] = &input[..] else {
         return 0;
     };
     if !(1. ..=1e6).contains(posts) || posts.fract() != 0. || script.len() % 3 != 0 {
@@ -245,7 +296,7 @@ pub extern "C" fn track_rig_interactive() -> usize {
         out.extend(&inputs.displacement);
         out.extend(&inputs.speed);
     }
-    publish(out)
+    input.publish_within(out, 1 << 22)
 }
 
 /// Build a track test rig on a track assembly file and run its input stage. The
@@ -261,8 +312,8 @@ pub extern "C" fn track_rig_interactive() -> usize {
 /// the setpoint and the setpoint rate.
 #[no_mangle]
 pub extern "C" fn track_test_rig() -> usize {
-    let input = DATA.with_borrow(|data| data.clone());
-    let [track, quirks, ride, limit, delay, torque, steps @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [track, quirks, ride, limit, delay, torque, steps @ ..] = &input[..] else {
         return 0;
     };
     let parts = parse(catalog);
@@ -280,7 +331,9 @@ pub extern "C" fn track_test_rig() -> usize {
     };
     let n = rig.posts().len();
     let width = 2 + 2 * n;
-    if steps.len() % width != 0 {
+    // 4 n + 4 numbers, then 2 + 3 n per step: at most MAX_OUTPUT numbers in all.
+    let rows = steps.len() / width;
+    if steps.len() % width != 0 || rows.saturating_mul(2 + 3 * n).saturating_add(4 + 4 * n) > MAX_OUTPUT {
         return 0;
     }
     let mut out = vec![
@@ -312,7 +365,7 @@ pub extern "C" fn track_test_rig() -> usize {
             ]);
         }
     }
-    publish(out)
+    input.publish(out)
 }
 
 // An assembly file followed by pairs of file name and file text, all separated by NUL.
@@ -389,8 +442,8 @@ fn rig_step_input<'a>(
 /// Returns 0 for invalid input or a failed step.
 #[no_mangle]
 pub extern "C" fn track_rig_step() -> usize {
-    let input = DATA.with_borrow(|data| data.clone());
-    let [ride, limit, delay, torque, dt, speed, n, k, rest @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [ride, limit, delay, torque, dt, speed, n, k, rest @ ..] = &input[..] else {
         return 0;
     };
     let mut rest = rest;
@@ -437,7 +490,7 @@ pub extern "C" fn track_rig_step() -> usize {
         }
         Some(out)
     });
-    out.map_or(0, publish)
+    out.map_or(0, |out| input.publish(out))
 }
 
 /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts file. Return the numbers of
@@ -476,8 +529,7 @@ pub extern "C" fn track_assembly() -> usize {
 /// positions of the sprocket gear and of the idler wheel.
 #[no_mangle]
 pub extern "C" fn track_vehicle() -> usize {
-    let pose = DATA.with_borrow(|data| data.clone());
-    let &[x, y, z, e0, e1, e2, e3] = pose.as_slice() else {
+    let Ok([x, y, z, e0, e1, e2, e3]) = DATA.with_borrow(|data| <[f64; 7]>::try_from(data.as_slice())) else {
         return 0;
     };
     let chassis = crate::math::Frame {
@@ -523,8 +575,7 @@ fn vehicle_parts() -> Option<track::TrackedVehicleParts> {
 /// and rotation e0 e1 e2 e3. Return 0 for invalid input.
 #[no_mangle]
 pub extern "C" fn track_vehicle_bodies() -> usize {
-    let pose = DATA.with_borrow(|data| data.clone());
-    let &[x, y, z, e0, e1, e2, e3] = pose.as_slice() else {
+    let Ok([x, y, z, e0, e1, e2, e3]) = DATA.with_borrow(|data| <[f64; 7]>::try_from(data.as_slice())) else {
         return 0;
     };
     let chassis = crate::math::Frame {
