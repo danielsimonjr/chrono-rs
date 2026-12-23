@@ -161,8 +161,24 @@ pub enum Rotation {
         axis_a: Vec3,
         axis_b: Vec3,
     },
-    /// Initial orientation of B relative to A.
+    /// Initial orientation of B relative to A. The point rows and the
+    /// rotation-vector error are expressed in world axes. [Joint::weld]
+    /// stored this before it took [Self::LockFixed]; checkpoints with
+    /// anchored subtag 2 and the rows of [Joint::Prismatic] keep it.
     Locked(Quat),
+    /// ChLinkLockLock and ChLinkMateFix: marker orientations in each body's
+    /// local axes. The point rows are expressed in marker B axes and the
+    /// angular rows are the vector part of the quaternion of marker A in
+    /// marker B; on a turning B the point rows gain -omega_B x C.
+    LockFixed {
+        marker_a: Quat,
+        marker_b: Quat,
+    },
+    /// ChLinkLockSpherical and ChLinkMateSpherical: the point rows in the axes
+    /// of a marker on B, given in B's local axes. Rotation is free.
+    LockSpherical {
+        marker_b: Quat,
+    },
 }
 
 fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
@@ -205,6 +221,28 @@ impl DistanceData {
 }
 
 impl Joint {
+    /// The two bodies of the joint (ChLink::GetBody1 and GetBody2), in the order of its constructor: the bodies that a
+    /// sleeping system wakes together. A [Joint::Guide] holds one body to the world and names it twice.
+    pub fn bodies(&self) -> [usize; 2] {
+        match *self {
+            Self::Distance { a, b, .. }
+            | Self::DistanceAt { a, b, .. }
+            | Self::Anchored { a, b, .. }
+            | Self::Prismatic { a, b, .. }
+            | Self::LimitedPrismatic { a, b, .. }
+            | Self::Screw { a, b, .. }
+            | Self::Slide { a, b, .. }
+            | Self::RevolutePrismatic { a, b, .. }
+            | Self::RevoluteSpherical { a, b, .. }
+            | Self::RevoluteTranslational { a, b, .. } => [a, b],
+            Self::Marker(link) => [link.a, link.b],
+            Self::MotionImposed(link) => [link.a, link.b],
+            Self::RotationSpeed(link) => [link.mate.a, link.mate.b],
+            Self::Drive(drive) => drive.bodies(),
+            Self::Guide { body, .. } => [body, body],
+        }
+    }
+
     pub(crate) fn distance_data(self) -> Option<DistanceData> {
         let (a, b, local, length, mode) = match self {
             Self::Distance { a, b, length, mode } => (a, b, [Vec3::ZERO; 2], length, mode),
@@ -347,12 +385,28 @@ impl Joint {
         Self::weld_at(a, b, point, bodies)
     }
 
-    /// ChLinkLockLock at a world point: [Self::weld] with the constraint
-    /// anchored at `point` instead of the bodies' midpoint.
+    /// ChLinkLockLock (ChLinkMateFix) at a world point: [Self::weld] with the
+    /// constraint anchored at `point` instead of the bodies' midpoint. Both
+    /// markers start with world axes, as `Initialize(body1, body2,
+    /// ChFrame(point))` sets them; the residual is measured in marker B axes,
+    /// so on a turning B its rate gains -omega_B x C, as in the C++ rows.
     pub fn weld_at(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
         let (first, second) = pair(a, b, bodies)?;
-        let relative = first.frame().rotation.conjugate() * second.frame().rotation;
-        Self::anchored(a, b, point, bodies, Rotation::Locked(relative))
+        let rotation = Rotation::LockFixed {
+            marker_a: first.frame().rotation.normalized().conjugate(),
+            marker_b: second.frame().rotation.normalized().conjugate(),
+        };
+        Self::anchored(a, b, point, bodies, rotation)
+    }
+
+    /// ChLinkLockSpherical (ChLinkMateSpherical) at a world point with a
+    /// marker of world axes: unlike [Self::spherical], whose rows use world
+    /// axes, the separation is measured in marker B axes, so on a turning B
+    /// its rate gains -omega_B x C.
+    pub fn lock_spherical(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
+        let (_, second) = pair(a, b, bodies)?;
+        let marker_b = second.frame().rotation.normalized().conjugate();
+        Self::anchored(a, b, point, bodies, Rotation::LockSpherical { marker_b })
     }
 }
 
@@ -418,6 +472,29 @@ fn perpendiculars(axis: Vec3) -> [Vec3; 2] {
     [u, axis.cross(u)]
 }
 
+/// ChLinkLock rotation rows: the listed vector components of the quaternion
+/// of marker A in marker B axes, which is the identity when the markers agree.
+fn lock_rows(
+    markers: [Quat; 2],
+    axes: &[Vec3],
+    indices: [usize; 2],
+    orientations: [Quat; 2],
+    dt: f64,
+    constraints: &mut Vec<Constraint>,
+) {
+    let ([a, b], [qa, qb], [marker_a, marker_b]) = (indices, orientations, markers);
+    let basis = qb * marker_b;
+    let delta = basis.conjugate() * (qa * marker_a);
+    // In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
+    for &axis in axes {
+        let gradient = 0.5 * (delta.w * axis + delta.vector().cross(axis));
+        let n = basis.rotate(gradient);
+        let mut jac = components(6 * a + 3, qa.conjugate().rotate(n)).to_vec();
+        jac.extend(components(6 * b + 3, qb.conjugate().rotate(-n)));
+        constraints.push(Constraint::bilateral(jac, delta.vector().dot(axis) / dt));
+    }
+}
+
 fn angular_rows(
     rotation: Rotation,
     indices: [usize; 2],
@@ -433,7 +510,17 @@ fn angular_rows(
         constraints.push(Constraint::bilateral(jac, error.dot(n) / dt));
     };
     match rotation {
-        Rotation::Free => (),
+        Rotation::Free | Rotation::LockSpherical { .. } => (),
+        Rotation::LockFixed { marker_a, marker_b } => {
+            lock_rows(
+                [marker_a, marker_b],
+                &[Vec3::X, Vec3::Y, Vec3::Z],
+                indices,
+                orientations,
+                dt,
+                constraints,
+            );
+        }
         Rotation::Universal { axis_a, axis_b } => {
             universal::append([axis_a, axis_b], indices, orientations, dt, constraints)?;
         }
@@ -462,17 +549,14 @@ fn angular_rows(
             }
         }
         Rotation::LockRevolute { marker_a, marker_b } => {
-            let basis = qb * marker_b;
-            let delta = basis.conjugate() * (qa * marker_a);
-            // In marker B axes, delta_dot = (0, omega_A - omega_B) * delta / 2.
-            // Differentiate the X and Y quaternion components (E1 and E2).
-            for axis in [Vec3::X, Vec3::Y] {
-                let gradient = 0.5 * (delta.w * axis + delta.vector().cross(axis));
-                let n = basis.rotate(gradient);
-                let mut jac = components(6 * a + 3, qa.conjugate().rotate(n)).to_vec();
-                jac.extend(components(6 * b + 3, qb.conjugate().rotate(-n)));
-                constraints.push(Constraint::bilateral(jac, delta.vector().dot(axis) / dt));
-            }
+            lock_rows(
+                [marker_a, marker_b],
+                &[Vec3::X, Vec3::Y],
+                indices,
+                orientations,
+                dt,
+                constraints,
+            );
         }
         Rotation::Locked(relative) => {
             if !relative.is_finite() || relative.norm() == 0. {
@@ -661,6 +745,9 @@ pub(crate) fn project_stiff(
             inv.extend([1.0 / i.x, 1.0 / i.y, 1.0 / i.z]);
         }
     }
+    // ChSystem::AdvanceDynamics updates afresh before the step when an NSC
+    // system has contacts, so motors then load the residual of this pose.
+    let fresh = contacts.as_ref().is_some_and(|c| !c.hits.is_empty());
     let mut constraints = Vec::new();
     let mut drives = Vec::new();
     let mut sliders = Vec::new();
@@ -745,16 +832,31 @@ pub(crate) fn project_stiff(
                     universals.push((index, constraints.len()));
                 }
                 let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-                let (axes, arm_b) = if let Rotation::LockRevolute { marker_a, marker_b } = rotation
-                {
-                    if ![marker_a, marker_b]
-                        .iter()
-                        .all(|q| (q.norm() - 1.).abs() <= 1e-10)
-                    {
-                        return Err(fail);
+                // ChLinkLock and ChLinkMateGeneric express the separation in
+                // the rotating marker B axes; differentiating it adds
+                // -omega_B x error to the relative point velocity.
+                let marker_b = match rotation {
+                    Rotation::LockRevolute { marker_a, marker_b }
+                    | Rotation::LockFixed { marker_a, marker_b } => {
+                        if ![marker_a, marker_b]
+                            .iter()
+                            .all(|q| (q.norm() - 1.).abs() <= 1e-10)
+                        {
+                            return Err(fail);
+                        }
+                        Some(marker_b)
                     }
-                    // Differentiating the separation in rotating marker B axes
-                    // adds -omega_B x error to the relative point velocity.
+                    // ChLinkLockSpherical and ChLinkMateSpherical: frame 2 has
+                    // the axes of body B.
+                    Rotation::LockSpherical { marker_b } => {
+                        if (marker_b.norm() - 1.).abs() > 1e-10 {
+                            return Err(fail);
+                        }
+                        Some(marker_b)
+                    }
+                    _ => None,
+                };
+                let (axes, arm_b) = if let Some(marker_b) = marker_b {
                     let basis = qb * marker_b;
                     (axes.map(|n| basis.rotate(n)), rb + error)
                 } else {
@@ -855,6 +957,7 @@ pub(crate) fn project_stiff(
                         settings.time,
                         dt,
                         settings.recovery_speed,
+                        fresh,
                         &mut constraints,
                     )
                     .map_err(|()| fail)?;
@@ -936,23 +1039,21 @@ pub(crate) fn project_stiff(
                 }
             }
         }
-        if let Some(limit) = settings.recovery_speed {
-            // ChLink::IntLoadConstraint_C limits each C/dt independently.
-            // A unilateral row must retain positive slack even at limit 0.
-            let upper = match joint {
-                Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. }
-                    if mode != Mode::Rod =>
-                {
-                    f64::INFINITY
-                }
-                _ => limit,
-            };
-            for row in &mut constraints[start..] {
-                if !row.bias.is_finite() {
-                    return Err(fail);
-                }
-                row.bias = row.bias.clamp(-limit, upper);
+        // ChLink::IntLoadConstraint_C limits each C/dt independently at the recovery speed of the system, 0.6 m/s by
+        // default: ChSystem sets Qc_do_clamp for the linearized implicit Euler (ChSystem.cpp:1685-1687,
+        // ChLinkUniversal.cpp:284-289, ChLinkLock.cpp:1033). A unilateral row must retain positive slack even at limit 0.
+        let limit = link_speed;
+        let upper = match joint {
+            Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. } if mode != Mode::Rod => {
+                f64::INFINITY
             }
+            _ => limit,
+        };
+        for row in &mut constraints[start..] {
+            if !row.bias.is_finite() {
+                return Err(fail);
+            }
+            row.bias = row.bias.clamp(-limit, upper);
         }
     }
     let start = constraints.len();
@@ -1349,6 +1450,9 @@ mod tests {
     #[test]
     fn lock_revolute_differentiates_all_five_marker_coordinates() {
         let mut system = System::new(Vec3::ZERO);
+        // The disturbance asks for about 1 m/s, above the default recovery clamp of 0.6 m/s: lift the clamp to check
+        // the Jacobian against the whole C/dt.
+        assert!(system.set_max_penetration_recovery_speed(Some(1e9)));
         let pivot = Frame::new(Vec3::Y, Quat::new(0.5, -0.5, 0.5, 0.5));
         let mut a = Body::new(1., Vec3::X).unwrap();
         let mut b = Body::new(2., -Vec3::Z).unwrap();

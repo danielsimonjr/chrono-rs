@@ -11,7 +11,7 @@ use crate::{
     drive::Drive,
     joints::Joint,
     kinematics::MovingFrame,
-    math::{Quat, Vec3, Wrench},
+    math::{Frame, Quat, Vec3, Wrench},
     physics::{Body, System},
     vehicle_json::Object,
 };
@@ -289,11 +289,23 @@ impl Simulation {
             first,
             second,
             frame,
+            angle,
             ..
         } in centered
         {
             let bodies = system.bodies();
-            let axis = frame.rotation.normalized().rotate(Vec3::Z);
+            let frame = Frame::new(frame.position, frame.rotation.normalized());
+            if angle.is_none() {
+                // ChLinkMotorRotationSpeed with its REVOLUTE spindle: one joint, first body driven relative to the
+                // second. Both markers start on the archived frame, so the motor holds the loaded angle, as the
+                // anchor path does with the saved angle on the archived markers.
+                drives.push(system.joints.len());
+                system
+                    .joints
+                    .push(Joint::rotation_speed(first, second, frame, 0., 0., bodies)?);
+                continue;
+            }
+            let axis = frame.rotation.rotate(Vec3::Z);
             // Drive enforces B relative to A, whereas Chrono drives the first
             // relative to the second. Swapping the pair also gives the correct
             // sign for GetMotorTorque on the first body.
@@ -412,13 +424,15 @@ impl Simulation {
     fn advance(system: &mut System, drives: &[usize], speeds: &[f64], dt: f64) -> Option<()> {
         let mut updates = Vec::with_capacity(drives.len());
         for (&id, &speed) in drives.iter().zip(speeds) {
-            let Joint::Drive(mut drive) = system.joints[id] else {
-                return None;
+            let mut joint = system.joints[id];
+            let set = match &mut joint {
+                Joint::Drive(drive) => drive.set_speed(speed),
+                motor => motor.set_rotation_speed(speed),
             };
-            if !drive.set_speed(speed) {
+            if !set {
                 return None;
             }
-            updates.push(Joint::Drive(drive));
+            updates.push(joint);
         }
         // The solver rolls back motion and reactions on failure. Restore the
         // old motor targets too, without cloning bodies or the command graph.
@@ -688,6 +702,12 @@ impl Simulation {
         let joint = *self.drives.get(index)?;
         // The archive clock may already be positive when this simulation
         // starts. No solved reaction exists until its first successful step.
+        if let Joint::RotationSpeed(_) = self.system.joints[joint] {
+            let reaction = self.system.link_reaction(joint);
+            let torque = reaction
+                .and_then(|r| self.system.joints[joint].rotation_speed_torque(r, self.bodies()));
+            return Some(torque.unwrap_or_default());
+        }
         Some(self.system.drive_reaction(joint).unwrap_or_default() * self.torque_scales[index])
     }
 }
@@ -695,10 +715,7 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        chrono_archive::SystemArchive,
-        math::{Frame, Quat},
-    };
+    use crate::{chrono_archive::SystemArchive, math::Quat};
     use std::f64::consts::{FRAC_PI_2, PI};
 
     fn fixture() -> (Vec<Body>, [Link; 2]) {

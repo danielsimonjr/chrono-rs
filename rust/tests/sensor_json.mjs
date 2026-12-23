@@ -2,7 +2,7 @@
 // parameters exactly with the compiled ChSensorUtilsJSON, as sensor_json.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDynamicsManager } from "../web/chrono.mjs";
+import { createDynamicsManager, readSensorJson } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -38,3 +38,109 @@ assert.throws(() => dynamics.addSensorJson("{"), RangeError);
 assert.throws(() => dynamics.addSensorJson(files[0].replace('"Lag": 0.1', '"Lag": 1e30')), RangeError);
 assert.equal(dynamics.describe(dynamics.addSensorJson(files[3], { template: "Magnetometer" })).kind, "magnetometer");
 console.log(`${rows.length} rows matched`);
+
+// The camera, lidar and radar files of rows 2 and 3, as sensor_json.rs.
+const data = path => readFile(new URL(`../../data/sensor/json/${path}.json`, import.meta.url), "utf8");
+const lidarModes = `{"Type": "Sensor", "Template": "Lidar",
+ "Properties": {"Update Rate": 10, "Width": 20, "Height": 4, "Horizontal Field of View": 1.5,
+  "Max Vertical Angle": 0.3, "Min Vertical Angle": -0.1, "Max Distance": 40.5, "Sample Radius": 3,
+  "Vertical Divergence Angle": 0.002, "Horizontal Divergence Angle": 0.004, "Return Mode": "MEAN_RETURN",
+  "Near Clip": 0.25, "Lag": 0.05, "Collection Window": 0.1},
+ "Filters": [{"Filter": "ChFilterDIAccess"}, {"Filter": "ChFilterLidarIntensityClip", "Intensity Threshold": 0.1,
+   "Default Distance": 0}, {"Filter": "ChFilterLidarReduce", "Reduce Radius": 2},
+  {"Filter": "ChFilterLidarReduce", "Return Mode": "DUAL_RETURN", "Reduce Radius": 1, "Name": "Dual"},
+  {"Filter": "ChFilterSavePtCloud", "Data Path": "out/"}, {"Filter": "ChFilterXYZIAccess"}]}`;
+const optical = [
+    [await data("generic/Camera"), false],
+    [`{"Type": "Sensor", "Template": "Camera",
+ "Properties": {"Update Rate": 12.5, "Width": 64, "Height": 48, "Horizontal Field of View": 2.1, "Lens Model": "FOV_LENS"}}`, true],
+    [`{"Type": "Sensor", "Template": "Camera",
+ "Properties": {"Update Rate": 7, "Width": 3, "Height": 2, "Horizontal Field of View": 0.7, "Supersample Factor": 3,
+  "Lens Type": "", "Lens Model": "FOV_LENS", "Lag": 0.125, "Exposure Time": 0.01}}`, false],
+    [await data("generic/Lidar"), false],
+    [await data("Velodyne/HDL-32E"), false],
+    [await data("Velodyne/VLP-16"), false],
+    [lidarModes, false],
+    [lidarModes.replace("MEAN_RETURN", "FIRST_RETURN"), false],
+    [lidarModes.replace("MEAN_RETURN", "LAST_RETURN"), false],
+    [lidarModes.replace("MEAN_RETURN", "DUAL_RETURN"), true],
+    [`{"Type": "Sensor", "Template": "Radar",
+ "Properties": {"Update Rate": 25, "Width": 30, "Height": 10, "Horizontal Field of View": 0.8,
+  "Vertical Field of View": 0.15, "Max Distance": 120, "Near Clip": 0.5, "Lag": 0.3, "Collection Window": 0.02},
+ "Filters": [{"Filter": "ChFilterRadarProcess"}, {"Filter": "ChFilterRadarXYZReturn", "Name": "xyz"},
+  {"Filter": "ChFilterRadarSavePC", "Data Path": "radar/"}, {"Filter": "ChFilterRadarAccess"},
+  {"Filter": "ChFilterRadarXYZAccess"}]}`, false],
+];
+// One turn rounded to single precision is one turn.
+const turn = fov => fov > 2 * Math.PI && Math.fround(fov) <= Math.fround(2 * Math.PI) ? 2 * Math.PI : fov;
+const filterNames = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePixDep", "ChFilterLidarNoiseXYZI",
+    "ChFilterVisualize", "ChFilterSave", "ChFilterSavePtCloud", "ChFilterGrayscale", "ChFilterR8Access",
+    "ChFilterRGBA8Access", "ChFilterXYZIAccess", "ChFilterDIAccess", "ChFilterAccelAccess", "ChFilterGyroAccess",
+    "ChFilterMagnetAccess", "ChFilterGPSAccess", "ChFilterPCfromDepth", "ChFilterLidarIntensityClip",
+    "ChFilterLidarReduce", "ChFilterRadarXYZReturn", "ChFilterRadarProcess", "ChFilterRadarSavePC",
+    "ChFilterRadarAccess", "ChFilterRadarXYZAccess", "ChFilterVisualizePointCloud", "ChFilterImageResize"];
+let differing = 0;
+for (const [k, [file, differs]] of optical.entries()) {
+    const r = rows.find(row => row[0] === 2 && row[1] === k);
+    const s = await readSensorJson(module, file, { compiledQuirks: true });
+    const inclusive = await readSensorJson(module, file);
+    assert.equal(JSON.stringify(s) !== JSON.stringify(inclusive), differs, `file ${k}`);
+    differing += differs;
+    const head = [s.lag ?? -1, s.collectionWindow ?? -1, s.updateRate];
+    const t = s.settings;
+    if (s.template === "camera") {
+        assert.deepEqual([0, ...head, t.width, t.height, t.fov, t.supersample, ["pinhole", "fov"].indexOf(t.lens)],
+            r.slice(2), `file ${k}`);
+    } else if (s.template === "lidar") {
+        assert.deepEqual([1, ...head, t.width, t.height, t.fov, t.maxElevation, t.minElevation, t.far, 0, t.sampleRadius,
+            t.verticalDivergence, t.horizontalDivergence, t.returnMode, t.near],
+            [...r.slice(2, 8), turn(r[8]), ...r.slice(9)], `file ${k}`);
+    } else {
+        assert.deepEqual([2, ...head, t.width, t.height, t.fov, t.verticalFov, t.far, t.near], r.slice(2), `file ${k}`);
+    }
+    const expected = rows.filter(row => row[0] === 3 && row[1] === k);
+    assert.equal(s.filters.length, expected.length, `file ${k}`);
+    s.filters.forEach((f, i) => assert.deepEqual([k, i, filterNames.indexOf(f.filter), ...f.arguments, +f.named],
+        expected[i].slice(1), `file ${k} filter ${i}`));
+}
+assert.equal(differing, 2);
+assert.equal((await readSensorJson(module, optical[1][0])).settings.lens, "fov");
+// A file without a filter list whose text holds "Filters" as a value is
+// read as natively; the export does not search the text for the key.
+{
+    const named = optical[1][0].replace('"Lens Model"', '"Name": "Filters", "Lens Model"');
+    const read = await readSensorJson(module, named);
+    assert.equal(read.settings.lens, "fov");
+    assert.equal(read.filters.length, 0);
+}
+assert.equal((await readSensorJson(module, optical[9][0])).settings.returnMode, 4);
+// Rejections: another template for a typed reader, an unknown filter, a bad
+// size, a lidar beyond the ray limit, and the text limit.
+await assert.rejects(readSensorJson(module, optical[3][0], { template: "Camera" }), RangeError);
+await assert.rejects(readSensorJson(module, optical[0][0].replace("ChFilterGrayscale", "ChFilterSobel")), RangeError);
+await assert.rejects(readSensorJson(module, optical[0][0].replace('"Width": 1280', '"Width": 0')), RangeError);
+// A ray count of 2^31 x 2^31 x 2 x 2 = 2^64 must not wrap to zero.
+await assert.rejects(readSensorJson(module, optical[0][0].replace('"Width": 1280', '"Width": 2147483648')
+    .replace('"Height": 720', '"Height": 2147483648')), RangeError);
+await assert.rejects(readSensorJson(module, optical[3][0].replace('"Sample Radius": 2', '"Sample Radius": 3')), RangeError);
+await assert.rejects(readSensorJson(module, optical[0][0], { compiledQuirks: 1 }), RangeError);
+await assert.rejects(readSensorJson(module, " ".repeat((1 << 20) + 1)), RangeError);
+{
+    // The largest text: a camera file padded to 1 MiB, then one byte more;
+    // the raw export rejects a quirks value above 1.
+    const padded = optical[0][0].padEnd(1 << 20, " ");
+    assert.equal((await readSensorJson(module, padded)).settings.width, 1280);
+    await assert.rejects(readSensorJson(module, padded + " "), RangeError);
+    const { exports: raw } = await WebAssembly.instantiate(module, {});
+    const bytes = new TextEncoder().encode(padded);
+    const at = raw.input_buffer(bytes.length) >>> 0;
+    new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+    assert.equal(raw.sensor_json_read(2), 0);
+    assert.ok(raw.sensor_json_read(0) > 0);
+    assert.ok(raw.memory.buffer.byteLength <= 96 << 20, `${raw.memory.buffer.byteLength >> 20} MiB`);
+    // A list of 257 filters is refused, 256 are read.
+    const list = n => optical[0][0].replace(/"Filters":\s*\[[^]*\]/, `"Filters": [${Array(n).fill('{"Filter": "ChFilterGrayscale"}').join(",")}]`);
+    assert.equal((await readSensorJson(module, list(256))).filters.length, 256);
+    await assert.rejects(readSensorJson(module, list(257)), RangeError);
+}
+console.log(`${optical.length} optical sensor files`);

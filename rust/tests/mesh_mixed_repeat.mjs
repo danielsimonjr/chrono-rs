@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope and no margin unless a case sets them.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    if (spec.box !== undefined) world.setMeshBoxMargin(id, 0);
+    if (spec.cylinder !== undefined) world.setMeshCylinderMargin(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const zero = [0, 0, 0];
@@ -40,11 +49,11 @@ async function replay(name, passes, shapes = bodies, anchors = false) {
         // Match mesh-mixed-direct.sh --anchors. The CSV labels colliders
         // by shape while the API uses IDs for all bodies, including anchors.
         const body = {};
-        if (anchors) world.addBody({ fixed: true });
+        if (anchors) addSharp(world, { fixed: true });
         for (const key of order) {
-            const id = world.addBody(shapes[key]);
+            const id = addSharp(world, shapes[key]);
             body[key] = id;
-            if (anchors) world.addBody({ fixed: true });
+            if (anchors) addSharp(world, { fixed: true });
             if (key !== "m") world.setInertia(id, [1, 1, 1]);
             if (direct && shapes[key].box) world.setMeshBoxMargin(id, 1 / 128);
             if (direct && shapes[key].cylinder) world.setMeshCylinderMargin(id, 1 / 128);

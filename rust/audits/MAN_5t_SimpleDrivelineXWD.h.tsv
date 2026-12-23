@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+MAN_5t_SimpleDrivelineXWD(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The description holds the values of the constructed class.
+~MAN_5t_SimpleDrivelineXWD()	38	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Automatic cleanup.
+GetDifferentialMaxBias()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the compiled class by models-drivelines.sh and compared after the port reader.

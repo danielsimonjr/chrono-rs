@@ -15,7 +15,7 @@
 //! the vertical curves and onto the bottoming springs. models-tires-right.csv
 //! holds the sweep of the Pac02 classes on the right side, where the coefficients
 //! of the left side are mirrored. models-tires-mount.csv holds the mass, inertia,
-//! size and contact material of the 38 mounted tires.
+//! size and contact material of the 60 mounted tires.
 use chrono_rs::{
     math::{Quat, Vec3},
     physics::{Body, System},
@@ -32,7 +32,7 @@ const WRENCH: std::ops::Range<usize> = 12..18;
 const LOAD: usize = 14;
 
 /// Variant numbers of models-tires.sh.
-const VARIANTS: [&str; 38] = [
+const VARIANTS: [&str; 60] = [
     "ARTcar_TMeasyTire",
     "BMW_E90_TMeasyTireFront",
     "BMW_E90_TMeasyTireRear",
@@ -71,18 +71,49 @@ const VARIANTS: [&str; 38] = [
     "HMMWV_RigidTire",
     "Cherokee_RigidTire",
     "Sedan_RigidTire",
+    // Duro, Kraz, MTV and Unimog U401: handling tires, then rigid tires.
+    "Duro_TMeasyTire",
+    "Duro_TMsimpleTire",
+    "Kraz_tractor_Tire",
+    "Kraz_trailer_Tire",
+    "FMTV_TMeasyTire",
+    "U401_FialaTire",
+    "U401_TMeasyTire",
+    "U401_TMsimpleTire",
+    "Duro_RigidTire",
+    "FMTV_RigidTire",
+    "U401_RigidTire",
+    // Block of the MAN, mrole and UAZBUS tires: handling tires, then rigid tires.
+    "MAN_TMeasyTire",
+    "MAN_TMsimpleTire",
+    "mrole_TMeasyTire",
+    "mrole_TMeasyTireSoil",
+    "mrole_TMeasyTireSand",
+    "UAZBUS_TMeasyTireFront",
+    "UAZBUS_TMeasyTireRear",
+    "UAZBUS_Pac02Tire",
+    "MAN_RigidTire",
+    "mrole_RigidTire",
+    "UAZBUS_RigidTire",
 ];
-/// Variant numbers of models-tires.sh: the handling tires come first.
-const SWEPT: [usize; 27] = {
-    let mut v = [0; 27];
+/// Variant numbers of models-tires.sh: the handling tires of each block come
+/// before its rigid tires (variants 0 to 26, 38 to 45, then 49 to 56).
+const SWEPT: [usize; 43] = {
+    let mut v = [0; 43];
     let mut i = 0;
     while i < v.len() {
-        v[i] = i;
+        v[i] = if i < 27 {
+            i
+        } else if i < 35 {
+            i + 11
+        } else {
+            i + 14
+        };
         i += 1;
     }
     v
 };
-const PAC02: [usize; 4] = [6, 17, 22, 26];
+const PAC02: [usize; 5] = [6, 17, 22, 26, 56];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {

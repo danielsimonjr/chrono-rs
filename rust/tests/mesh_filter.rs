@@ -21,6 +21,8 @@ fn scene(reverse: bool) -> System {
     for id in 0..3 {
         let role = if reverse { 2 - id } else { id };
         let mut b = Body::new(2., Vec3::ZERO).unwrap();
+        // mesh-filter.sh uses no envelope unless the case sets one.
+        b.collision_envelope = 0.;
         b.fixed = role == 0;
         b.inertia = Vec3::new(1., 1., 1.);
         b.mesh_sweep_radius = 0.0625;

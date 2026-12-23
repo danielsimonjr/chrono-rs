@@ -140,18 +140,92 @@ pub fn write_curve_povray(
     Some(out)
 }
 
-/// `ChContactMethod` of a checkpoint: NSC is written as 0 and SMC as 1.
-pub use crate::physics::contact_material::ContactMethod;
+/// `ChContactMethod` of a checkpoint (NSC is written as 0 and SMC as 1) and the
+/// `ChContactMaterial` of a collision shape.
+pub use crate::physics::contact_material::{ContactMaterial, ContactMethod};
+use crate::physics::contact_material::{ContactMaterialNsc, ContactMaterialSmc, SurfaceFriction};
 
-/// Collision material, in the order the checkpoint stores its fields.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ContactMaterial {
-    /// static, sliding, rolling and spinning friction, restitution, cohesion, damping,
-    /// compliance (normal, tangent, rolling, spinning).
-    Nsc([f64; 11]),
-    /// Young modulus, Poisson ratio, static and sliding friction, restitution, adhesion
-    /// constant, DMT adhesion multiplier, kn, gn, kt, gt.
-    Smc([f64; 11]),
+/// The eleven material fields in the order of `WriteBodyShapesCheckpoint`. NSC: static,
+/// sliding, rolling and spinning friction, restitution, cohesion, damping, compliance (normal,
+/// tangent, rolling, spinning). SMC: Young modulus, Poisson ratio, static and sliding friction,
+/// restitution, adhesion constant, DMT adhesion multiplier, kn, gn, kt, gt.
+fn material_fields(material: &ContactMaterial) -> [f32; 11] {
+    match material {
+        ContactMaterial::Nsc(m) => {
+            let f = &m.friction;
+            [
+                f.static_friction,
+                f.sliding_friction,
+                f.rolling_friction,
+                f.spinning_friction,
+                f.restitution,
+                m.cohesion,
+                m.dampingf,
+                m.compliance,
+                m.compliance_t,
+                m.compliance_rolling,
+                m.compliance_spinning,
+            ]
+        }
+        ContactMaterial::Smc(m) => {
+            let f = &m.friction;
+            [
+                m.young_modulus,
+                m.poisson_ratio,
+                f.static_friction,
+                f.sliding_friction,
+                f.restitution,
+                m.constant_adhesion,
+                m.adhesion_mult_dmt,
+                m.kn,
+                m.gn,
+                m.kt,
+                m.gt,
+            ]
+        }
+    }
+}
+
+/// The material that `ReadBodyShapesCheckpoint` builds from the eleven fields with the float
+/// setters of ChContactMaterial; the fields that the file omits keep their defaults. A value
+/// that is not finite in single precision is rejected.
+fn material_from_fields(method: ContactMethod, v: [f64; 11]) -> Option<ContactMaterial> {
+    let v = v.map(|x| x as f32);
+    v.iter().all(|x| x.is_finite()).then_some(())?;
+    Some(match method {
+        ContactMethod::Nsc => ContactMaterial::Nsc(ContactMaterialNsc {
+            friction: SurfaceFriction {
+                static_friction: v[0],
+                sliding_friction: v[1],
+                rolling_friction: v[2],
+                spinning_friction: v[3],
+                restitution: v[4],
+            },
+            cohesion: v[5],
+            dampingf: v[6],
+            compliance: v[7],
+            compliance_t: v[8],
+            compliance_rolling: v[9],
+            compliance_spinning: v[10],
+        }),
+        ContactMethod::Smc => ContactMaterial::Smc(ContactMaterialSmc {
+            friction: SurfaceFriction {
+                static_friction: v[2],
+                sliding_friction: v[3],
+                restitution: v[4],
+                ..SurfaceFriction::default()
+            },
+            young_modulus: v[0],
+            poisson_ratio: v[1],
+            constant_adhesion: v[5],
+            adhesion_mult_dmt: v[6],
+            kn: v[7],
+            gn: v[8],
+            kt: v[9],
+            gt: v[10],
+            ..ContactMaterialSmc::default()
+        }),
+    })
 }
 
 /// Collision shape with the dimensions the checkpoint stores.
@@ -313,13 +387,8 @@ pub fn write_body_shapes_checkpoint(
         csv.int(i64::try_from(b.shapes.len()).ok()?)?.endl()?;
         for s in &b.shapes {
             csv.vec3(s.position)?.quat(s.rotation)?.text(tab)?;
-            match (method, s.material) {
-                (ContactMethod::Nsc, ContactMaterial::Nsc(m))
-                | (ContactMethod::Smc, ContactMaterial::Smc(m)) => {
-                    csv.reals(&m)?;
-                }
-                _ => return None,
-            }
+            (s.material.method() == method).then_some(())?;
+            csv.reals(&material_fields(&s.material).map(f64::from))?;
             csv.text(tab)?;
             let (kind, dims) = s.shape.record();
             csv.int(kind)?.reals(&dims)?.endl()?;
@@ -369,10 +438,7 @@ pub fn read_body_shapes_checkpoint(text: &str, method: ContactMethod) -> Option<
             shapes.push(ShapeRecord {
                 position: Vec3::new(pose[0], pose[1], pose[2]),
                 rotation: Quat::new(pose[3], pose[4], pose[5], pose[6]),
-                material: match method {
-                    ContactMethod::Nsc => ContactMaterial::Nsc(material),
-                    ContactMethod::Smc => ContactMaterial::Smc(material),
-                },
+                material: material_from_fields(method, material)?,
                 shape: CollisionShape::parse(kind as i64, dims)?,
             });
         }
@@ -426,8 +492,18 @@ mod tests {
 
     #[test]
     fn checkpoint_round_trips_every_shape_with_full_precision() {
-        let nsc = ContactMaterial::Nsc([0.5, 0.25, 0., 0., 0.125, 0., 0., 1e-5, 1e-5, 0., 0.]);
-        let smc = ContactMaterial::Smc([2e7, 0.3, 0.4, 0.4, 0.1, 0., 0., 1e5, 1e3, 1e5, 1e3]);
+        let nsc = material_from_fields(
+            ContactMethod::Nsc,
+            [0.5, 0.25, 0., 0., 0.125, 0., 0., 1e-5, 1e-5, 0., 0.],
+        )
+        .unwrap();
+        let smc = material_from_fields(
+            ContactMethod::Smc,
+            [2e7, 0.3, 0.4, 0.4, 0.1, 0., 0., 1e5, 1e3, 1e5, 1e3],
+        )
+        .unwrap();
+        assert_eq!(material_fields(&smc)[7..], [1e5, 1e3, 1e5, 1e3]);
+        assert!(material_from_fields(ContactMethod::Nsc, [1e39; 11]).is_none());
         let shapes = [
             CollisionShape::Sphere { radius: 0.1 },
             CollisionShape::Ellipsoid {

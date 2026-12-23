@@ -35,13 +35,13 @@ pub mod contact_material;
 pub mod link_mask;
 mod physical_smc;
 pub use physical_smc::{
-    physical_smc_force, PhysicalSmcComposite, PhysicalSmcError, PhysicalSmcLaw,
-    PhysicalSmcSettings, TangentialModel,
+    physical_smc_force, PhysicalSmcError, PhysicalSmcLaw, PhysicalSmcSettings, TangentialModel,
 };
 mod material;
 pub mod object;
-pub mod update_flags;
+mod sleep;
 pub use material::{ContactCompliance, ContactResistance, Material};
+pub use sleep::Sleep;
 
 use crate::broadphase::Sweep;
 use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
@@ -119,7 +119,11 @@ pub struct Body {
     pub use_gyro_torque: bool,
     /// Positive moments of inertia in the local frame.
     pub inertia: Vec3,
+    /// ChBody::SetFixed: the body is inactive and keeps its pose and stored
+    /// velocities, which SMC contacts and springs read (a conveyor surface).
     pub fixed: bool,
+    /// ChBody sleeping state and thresholds.
+    pub sleep: Sleep,
     /// Radius of a sphere centered at REF. Zero disables the sphere.
     pub radius: f64,
     /// Collision box centered and aligned with REF. Requires zero radius.
@@ -134,16 +138,20 @@ pub struct Body {
     /// Sweep radius in metres against spheres, boxes, capsules, cylinders and other meshes. A zero sum
     /// leaves two triangle surfaces without a penetrating contact band.
     pub mesh_sweep_radius: f64,
-    /// Additional NSC collision detection distance in metres.
+    /// Additional NSC collision detection distance in metres. A new body
+    /// takes [Body::NSC_ENVELOPE]; SMC contacts ignore it, as the zero
+    /// envelope of ChSystemSMC.
     pub collision_envelope: f64,
     /// Internal Bullet rounding margin in metres for box contacts with
     /// triangle meshes and direct pairs in the scalar BB mesh tree.
-    /// Must be smaller than every box half-length.
+    /// Must be smaller than every box half-length. [Body::cuboid] sets
+    /// [Body::SAFE_MARGIN].
     /// Zero disables rounding and is required on other shapes.
     pub mesh_box_margin: f64,
     /// Internal Bullet rounding margin in metres for cylinder contacts with
     /// triangle meshes and direct pairs in the scalar BB mesh tree.
-    /// Must be smaller than the radius and half-height.
+    /// Must be smaller than the radius and half-height. [Body::cylinder]
+    /// sets [Body::SAFE_MARGIN].
     /// Zero disables rounding and is required on other shapes.
     pub mesh_cylinder_margin: f64,
     /// Per-surface overrides of the world's contact parameters.
@@ -163,6 +171,8 @@ pub struct Body {
     pub family: u8,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
     pub mask: u16,
+    /// The ChObj identity: identifier, name and tag.
+    info: object::ObjectInfo,
     accumulators: Vec<BodyAccumulator>,
     force: Vec3,
     torque: Vec3,
@@ -189,6 +199,7 @@ impl Body {
             use_gyro_torque,
             inertia,
             fixed,
+            sleep,
             radius,
             cuboid,
             capsule,
@@ -206,6 +217,7 @@ impl Body {
             smc_material,
             family,
             mask,
+            info,
             accumulators,
             force,
             torque,
@@ -227,6 +239,7 @@ impl Body {
             use_gyro_torque: *use_gyro_torque,
             inertia: *inertia,
             fixed: *fixed,
+            sleep: *sleep,
             radius: *radius,
             cuboid: *cuboid,
             capsule: *capsule,
@@ -244,6 +257,7 @@ impl Body {
             smc_material: *smc_material,
             family: *family,
             mask: *mask,
+            info: info.snapshot(),
             accumulators: accumulators.clone(),
             force: *force,
             torque: *torque,
@@ -251,12 +265,42 @@ impl Body {
     }
 }
 
+impl Body {
+    /// `ChObj::GetIdentifier`: unique among the objects of the process (of the Wasm instance).
+    pub fn identifier(&self) -> u32 {
+        self.info.identifier()
+    }
+
+    /// `ChObj::GetTag`, -1 until set.
+    pub fn tag(&self) -> i32 {
+        self.info.tag()
+    }
+
+    /// `ChObj::SetTag`.
+    pub fn set_tag(&mut self, tag: i32) {
+        self.info.set_tag(tag);
+    }
+
+    /// `ChObj::GetName`, `_obj_<identifier>` until set.
+    pub fn name(&self) -> std::borrow::Cow<'_, str> {
+        self.info.name()
+    }
+
+    /// `ChObj::SetName`. A name longer than [object::MAX_NAME] bytes is rejected and the old one kept.
+    pub fn set_name(&mut self, name: &str) -> bool {
+        self.info.set_name(name)
+    }
+}
+
 impl Clone for Body {
-    /// `ChBodyFrame(const ChBodyFrame&)`: the accumulators are not copied.
-    /// The one-step loads of [Body::apply_force] are copied.
+    /// `ChBody(const ChBody&)`: the accumulators are not copied, and the
+    /// copy takes a new identifier and tag -1 with the same name, as
+    /// `ChObj(const ChObj&)` does. The one-step loads of [Body::apply_force]
+    /// are copied.
     fn clone(&self) -> Self {
         Self {
             accumulators: Vec::new(),
+            info: self.info.duplicate(),
             ..self.snapshot()
         }
     }
@@ -309,7 +353,49 @@ impl From<Vec<Body>> for Bodies {
 }
 
 impl Body {
-    /// Create a stationary body with unit principal moments and no collision shape.
+    /// Collision envelope in metres that ChSystemNSC suggests to every new
+    /// collision model (`ChCollisionModel::SetDefaultSuggestedEnvelope(0.03)`,
+    /// ChSystemNSC.cpp:41).
+    pub const NSC_ENVELOPE: f64 = 0.03;
+    /// Inward safe margin in metres that ChSystemNSC and ChSystemSMC suggest
+    /// (`SetDefaultSuggestedMargin(0.01)`, ChSystemNSC.cpp:42). Bullet rounds
+    /// boxes and cylinders by the envelope plus this value, computed before
+    /// ChCollisionModelBullet::Populate clamps the model margin; the clamped
+    /// value only sets the reporting distance (ChCollisionSystemBullet.cpp:252).
+    pub const SAFE_MARGIN: f64 = 0.01;
+
+    /// Set the Bullet rounding of a box or cylinder from a suggested safe
+    /// margin in metres, as `ChCollisionModel::SetSafeMargin` before the
+    /// shape is added. The rounding is the suggested value; when it is not
+    /// below the shortest half-extent, where Bullet's core box or cylinder
+    /// vanishes, it takes the clamp of ChCollisionModelBullet::Populate: a
+    /// tenth of the shortest box side, a fifth of the smaller of cylinder
+    /// radius and half-height. Other shapes are left as they are. Returns
+    /// false, with the body unchanged, for a negative or non-finite margin.
+    pub fn set_safe_margin(&mut self, suggested: f64) -> bool {
+        if !nonnegative(suggested) {
+            return false;
+        }
+        let rounding = |half_extent: f64, clamp: f64| {
+            if suggested < half_extent {
+                suggested
+            } else {
+                clamp
+            }
+        };
+        if let Some(shape) = self.cuboid {
+            let lengths = shape.lengths();
+            let shortest = lengths.x.min(lengths.y).min(lengths.z);
+            self.mesh_box_margin = rounding(0.5 * shortest, 0.1 * shortest);
+        } else if let Some(shape) = self.cylinder {
+            let smaller = shape.radius().min(0.5 * shape.height());
+            self.mesh_cylinder_margin = rounding(smaller, 0.2 * smaller);
+        }
+        true
+    }
+
+    /// Create a stationary body with unit principal moments and no collision
+    /// shape. The envelope is [Self::NSC_ENVELOPE].
     pub fn new(mass: f64, position: Vec3) -> Result<Self, Error> {
         if !mass.is_finite() || mass <= 0.0 || !position.is_finite() {
             return Err(Error::InvalidBody);
@@ -331,13 +417,14 @@ impl Body {
             use_gyro_torque: true,
             inertia: Vec3::new(1.0, 1.0, 1.0),
             fixed: false,
+            sleep: Sleep::default(),
             radius: 0.0,
             cuboid: None,
             capsule: None,
             cylinder: None,
             mesh: None,
             mesh_sweep_radius: 0.,
-            collision_envelope: 0.,
+            collision_envelope: Self::NSC_ENVELOPE,
             mesh_box_margin: 0.,
             mesh_cylinder_margin: 0.,
             material: Material::default(),
@@ -348,6 +435,7 @@ impl Body {
             smc_material: SmcMaterial::default(),
             family: 0,
             mask: u16::MAX,
+            info: object::ObjectInfo::new(),
             accumulators: Vec::new(),
             force: Vec3::ZERO,
             torque: Vec3::ZERO,
@@ -355,11 +443,14 @@ impl Body {
     }
 
     /// Homogeneous solid with full local side lengths. Sphere–box contacts
-    /// require the sphere center to be outside the solid.
+    /// require the sphere center to be outside the solid. The Bullet margin is
+    /// [Self::SAFE_MARGIN]; a box whose shortest half-side is not larger takes
+    /// the clamp of ChCollisionModelBullet.cpp:137, a tenth of that side.
     pub fn cuboid(mass: f64, position: Vec3, lengths: Vec3) -> Result<Self, Error> {
         let shape = Cuboid::new(lengths).ok_or(Error::InvalidBody)?;
         let mut body = Self::new(mass, position)?;
         body.cuboid = Some(shape);
+        body.set_safe_margin(Self::SAFE_MARGIN);
         body.inertia = shape.gyration() * mass;
         body.validate()?;
         Ok(body)
@@ -412,11 +503,15 @@ impl Body {
     }
 
     /// Homogeneous cylinder with two flat faces at ±height/2 on local Z.
+    /// The Bullet margin is [Self::SAFE_MARGIN]; when the radius or the
+    /// half-height is not larger, it takes the clamp of
+    /// ChCollisionModelBullet.cpp:147, a fifth of the smaller one.
     pub fn cylinder(mass: f64, position: Vec3, radius: f64, height: f64) -> Result<Self, Error> {
         let shape = Cylinder::new(radius, height).ok_or(Error::InvalidBody)?;
         let mut body = Self::new(mass, position)?;
         body.inertia = shape.gyration() * mass;
         body.cylinder = Some(shape);
+        body.set_safe_margin(Self::SAFE_MARGIN);
         body.validate()?;
         Ok(body)
     }
@@ -565,6 +660,7 @@ impl Body {
             && nonnegative(self.radius)
             && nonnegative(self.mesh_sweep_radius)
             && nonnegative(self.collision_envelope)
+            && self.sleep.is_valid()
             && self.valid_mesh_box_margin(self.mesh_box_margin)
             && self.valid_mesh_cylinder_margin(self.mesh_cylinder_margin)
             && (self.mesh_sweep_radius == 0. || self.mesh.is_some())
@@ -662,7 +758,13 @@ pub struct SpringState {
 impl SpringLink {
     // Step already normalizes all body rotations. A query normalizes just
     // the two endpoint orientations, which may have been edited by the user.
-    fn evaluate(&self, bodies: &[Body], [qa, qb]: [Quat; 2]) -> (SpringState, [Vec3; 2], Vec3) {
+    // `stored` holds the committed bodies, whose velocities an inactive body keeps.
+    fn evaluate(
+        &self,
+        bodies: &[Body],
+        stored: &[Body],
+        [qa, qb]: [Quat; 2],
+    ) -> (SpringState, [Vec3; 2], Vec3) {
         let a = &bodies[self.geometry.a];
         let b = &bodies[self.geometry.b];
         let ra = qa.rotate(self.geometry.local_a);
@@ -674,14 +776,16 @@ impl SpringLink {
             return (SpringState::default(), [pa, pb], Vec3::ZERO);
         }
         let axis = (pb - pa) / length;
-        let speed = |body: &Body, arm: Vec3| {
-            if body.fixed {
-                Vec3::ZERO
+        // ChLinkTSDA reads the stored speeds, also those of a fixed or asleep body.
+        let speed = |id: usize, arm: Vec3| {
+            let body = if bodies[id].is_active() {
+                &bodies[id]
             } else {
-                body.velocity + body.angular_velocity.cross(arm)
-            }
+                &stored[id]
+            };
+            body.velocity + body.angular_velocity.cross(arm)
         };
-        let velocity = axis.dot(speed(b, rb) - speed(a, ra));
+        let velocity = axis.dot(speed(self.geometry.b, rb) - speed(self.geometry.a, ra));
         let force = match &self.law {
             Some(law) => law.force(length, velocity),
             None => {
@@ -700,12 +804,12 @@ impl SpringLink {
         )
     }
 
-    fn apply(&self, bodies: &mut [Body]) {
+    fn apply(&self, bodies: &mut [Body], stored: &[Body]) {
         let rotations = [
             bodies[self.geometry.a].orientation,
             bodies[self.geometry.b].orientation,
         ];
-        let (state, [pa, pb], axis) = self.evaluate(bodies, rotations);
+        let (state, [pa, pb], axis) = self.evaluate(bodies, stored, rotations);
         if state.length == 0.0 {
             return;
         }
@@ -790,7 +894,7 @@ mod bounce_rule_tests {
         };
         // Approach 0.2 m/s: rebound 0.1 m/s is below the threshold, so the contact settles at the recovery speed.
         let settle = nsc.separation_speed(-0.2, 1e-4, 0.01).unwrap();
-        assert_eq!(settle, (1e-4 - Nsc::RESTING_OVERLAP) * 0.01f64.recip());
+        assert_eq!(settle, 1e-4 * 0.01f64.recip());
         // Approach 0.4 m/s: rebound 0.2 m/s bounces, even where the recovery speed would be larger.
         assert_eq!(nsc.separation_speed(-0.4, 0.1, 0.01), Some(0.2));
     }
@@ -802,41 +906,37 @@ mod recovery_rule_tests {
 
     #[test]
     fn default_recovery_corrects_the_whole_gap_up_to_the_clamp() {
-        // ChContactNSC.cpp:166-174: max(c * norm_dist, -recovery_clamp) with c = 1 / h, here beyond the
-        // resting micrometre of the disk solver.
+        // ChContactNSC.cpp:166-174: max(c * norm_dist, -recovery_clamp) with c = 1 / h, from the first
+        // micrometre on: ChContactNSC leaves no resting overlap.
         let nsc = Nsc::default();
         let dt = 1. / 128.;
-        let gap = 1. / 512. + Nsc::RESTING_OVERLAP;
-        assert_eq!(nsc.separation_speed(0., gap, dt), Some((gap - 1e-6) * 128.));
+        let gap = 1. / 512.;
+        assert_eq!(nsc.separation_speed(0., gap, dt), Some(0.25));
         assert_eq!(nsc.separation_speed(0., 1. / 64., dt), Some(0.6));
         assert_eq!(nsc.separation_speed(0., 0., dt), Some(0.));
-        assert_eq!(nsc.separation_speed(0., 1e-6, 0.01), Some(0.));
+        assert_eq!(
+            nsc.separation_speed(0., 1e-6, 0.01),
+            Some(1e-6 * 0.01f64.recip())
+        );
+        assert_eq!(
+            nsc.separation_speed(0., 2f64.powi(-30), dt),
+            Some(2f64.powi(-23))
+        );
         // A fraction below one scales the gap before the clamp.
         let partial = Nsc {
             recovery: 0.5,
             ..nsc
         };
-        assert_eq!(
-            partial.separation_speed(0., gap, dt),
-            Some(0.5 * (gap - 1e-6) * 128.)
-        );
+        assert_eq!(partial.separation_speed(0., gap, dt), Some(0.125));
         assert_eq!(nsc.separation_speed(0., 1e-3, 0.), None);
     }
 }
 
 impl Nsc {
-    /// Overlap in metres that the disk solver does not correct. It replaces
-    /// contact persistence: with a zero collision envelope, a face that rests
-    /// at an overlap that rounds to zero loses corners from the contact set.
-    pub(crate) const RESTING_OVERLAP: f64 = 1e-6;
-
     /// Target normal velocity for rigid and particle contacts of the disk
     /// solver: the rebound of a bounce, else the recovery of `penetration`
     /// (in metres) over one step, clamped by `max_recovery_speed`. As in
     /// ChContactNSC, the gap is multiplied by the reciprocal of the step.
-    /// Unlike ChContactNSC, the first micrometre of overlap is left: without
-    /// it a face stack at a zero envelope stands on single edges and the
-    /// step fails (see [Self::RESTING_OVERLAP]).
     pub(crate) fn separation_speed(self, speed: f64, penetration: f64, dt: f64) -> Option<f64> {
         if !speed.is_finite() || !penetration.is_finite() || !dt.is_finite() || dt <= 0. {
             return None;
@@ -844,8 +944,8 @@ impl Nsc {
         // ChContactNSC.cpp:131-137: a penetrating contact bounces when the rebound speed e·|v| exceeds the
         // threshold, and the bounce replaces the settle term.
         let rebound = -speed * self.restitution;
-        let recovery = ((penetration - Self::RESTING_OVERLAP).max(0.) * self.recovery * dt.recip())
-            .min(self.max_recovery_speed);
+        let recovery =
+            (penetration.max(0.) * self.recovery * dt.recip()).min(self.max_recovery_speed);
         let target = if rebound > self.bounce_threshold {
             rebound
         } else {
@@ -944,6 +1044,7 @@ pub struct System {
     slip_speed: f64,
     bodies: Bodies,
     springs: Vec<SpringLink>,
+    sleeping: bool,
     torsion: Vec<crate::links::Link>,
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
@@ -976,6 +1077,7 @@ pub struct System {
     applied: Option<applied::Applied>,
     pub(crate) nsc: Option<Nsc>,
     smc: Option<Smc>,
+    smc_force: Option<PhysicalSmcLaw>,
 }
 
 impl Default for System {
@@ -999,7 +1101,7 @@ impl System {
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
-            mesh_contact_mode: MeshContactMode::Auto,
+            mesh_contact_mode: MeshContactMode::Scalar,
             joint_solver: Default::default(),
             solver_settings: Default::default(),
             joints: Vec::new(),
@@ -1019,6 +1121,7 @@ impl System {
             slip_speed: 0.2,
             bodies: Bodies::default(),
             springs: Vec::new(),
+            sleeping: false,
             torsion: Vec::new(),
             loads: Vec::new(),
             link_loads: Vec::new(),
@@ -1047,6 +1150,7 @@ impl System {
             applied: None,
             nsc: None,
             smc: None,
+            smc_force: None,
         }
     }
 
@@ -1064,16 +1168,69 @@ impl System {
 
     /// Select a smooth contact law. Clear NSC before enabling SMC.
     /// Invalid settings leave the active law unchanged.
+    /// Disabling SMC also removes the force law of [Self::set_smc_force_law].
     pub fn set_smc(&mut self, settings: Option<Smc>) -> bool {
         if settings.is_some_and(|s| self.nsc.is_some() || !s.valid()) {
             return false;
         }
         self.smc = settings;
+        if settings.is_none() {
+            self.smc_force = None;
+        }
         true
     }
 
     pub fn smc(&self) -> Option<Smc> {
         self.smc
+    }
+
+    /// ChSystem::SetSleepingAllowed: let slow bodies fall asleep and wake them
+    /// through springs and contacts (ChSystem::ManageSleepingBodies, before
+    /// each step). A step with sleeping allowed rejects joints and torsion
+    /// links, whose waking is not modelled, with [Error::InvalidEnvironment].
+    pub fn set_sleeping_allowed(&mut self, allowed: bool) {
+        self.sleeping = allowed;
+    }
+
+    /// ChSystem::IsSleepingAllowed.
+    pub fn sleeping_allowed(&self) -> bool {
+        self.sleeping
+    }
+
+    // Sleeping allowed or a body asleep: the steppers without the
+    // inactive-body handling of the implicit step reject the state.
+    pub(crate) fn sleeping_in_use(&self) -> bool {
+        self.sleeping || self.bodies.iter().any(|b| b.sleep.asleep)
+    }
+
+    /// `ChSystemSMC::SetContactForceTorqueAlgorithm` with a `ChContactForcePhysicalSMC` of the given law, or the
+    /// default ChContactSMC force with `None`. The physical law uses the `kn`, `kt`, `gn` and `gt` of each body's
+    /// [SmcMaterial] as given, without masses or effective radius, and the `one_step` and `slip_threshold` of the
+    /// active [Smc] settings. Rejected, with the state unchanged, while SMC is disabled. A step whose composite
+    /// has adhesion, a nonpositive `kn` or a negative coefficient fails with [Error::InvalidBody], where C++ throws.
+    pub fn set_smc_force_law(&mut self, law: Option<PhysicalSmcLaw>) -> bool {
+        if law.is_some() && self.smc.is_none() {
+            return false;
+        }
+        self.smc_force = law;
+        true
+    }
+
+    /// `ChAssembly::SearchBody`: the index of the first body with this name.
+    pub fn search_body(&self, name: &str) -> Option<usize> {
+        self.bodies.iter().position(|b| b.name() == name)
+    }
+
+    /// `ChAssembly::SearchBodyID`: the index of the body with this identifier.
+    pub fn search_body_id(&self, identifier: u32) -> Option<usize> {
+        self.bodies
+            .iter()
+            .position(|b| b.identifier() == identifier)
+    }
+
+    /// The force law of [Self::set_smc_force_law].
+    pub fn smc_force_law(&self) -> Option<PhysicalSmcLaw> {
+        self.smc_force
     }
 
     /// Use hard contact impulses. Passing None restores the existing penalty
@@ -1623,7 +1780,7 @@ impl System {
     }
 
     /// Sample a translational spring by zero-based insertion order without applying loads.
-    /// Fixed anchors are stationary. Coincident anchors have no defined axis,
+    /// A fixed or asleep body moves at its stored velocities. Coincident anchors have no defined axis,
     /// so their speed and force are zero. Unknown IDs or invalid states return None.
     pub fn spring_state(&self, id: usize) -> Option<SpringState> {
         let spring = self.springs.get(id)?;
@@ -1632,7 +1789,7 @@ impl System {
         a.validate().ok()?;
         b.validate().ok()?;
         let rotations = [a.orientation.normalized(), b.orientation.normalized()];
-        let (state, _, _) = spring.evaluate(&self.bodies, rotations);
+        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations);
         (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
             .then_some(state)
     }
@@ -1975,10 +2132,22 @@ impl System {
             } else {
                 Vec3::ZERO
             };
-            let va = a.velocity + a.angular_velocity.cross(ra);
-            let vb = b.velocity + b.angular_velocity.cross(rb);
+            // ChContactSMC reads the stored velocities of an inactive body (a conveyor).
+            let stored = |body: &Body, id: usize| {
+                if body.is_active() {
+                    (body.velocity, body.angular_velocity)
+                } else {
+                    (self.bodies[id].velocity, self.bodies[id].angular_velocity)
+                }
+            };
+            let ((va, wa), (vb, wb)) = (stored(a, i), stored(b, j));
+            let va = va + wa.cross(ra);
+            let vb = vb + wb.cross(rb);
             let relative = vb - va;
-            let force = if let Some(settings) = self.smc {
+            let force = if let (Some(settings), Some(law)) = (self.smc, self.smc_force) {
+                smc::physical_force(law, settings, a, b, c, relative, dt)
+                    .map_err(|_| Error::InvalidBody)?
+            } else if let Some(settings) = self.smc {
                 smc::force(settings, a, b, c, relative, dt).ok_or(Error::InvalidBody)?
             } else {
                 let speed = c.normal.dot(relative);
@@ -2133,7 +2302,8 @@ impl System {
             body.rotation_state = None;
             body.scatter_qddot = None;
             body.orientation = body.orientation.normalized();
-            if body.fixed {
+            if !body.is_active() {
+                // Only springs and SMC contacts read the stored velocities.
                 body.velocity = Vec3::ZERO;
                 body.angular_velocity = Vec3::ZERO;
             } else if body.limit_speed {
@@ -2176,7 +2346,7 @@ impl System {
             self.trial_plastic.push(plastic);
         }
         for spring in &self.springs {
-            spring.apply(&mut self.next);
+            spring.apply(&mut self.next, &self.bodies);
         }
         for link in &self.torsion {
             let loads = link.loads(&self.next).ok_or(Error::InvalidSpring)?;
@@ -2218,6 +2388,43 @@ impl System {
         // collision system has reported its contacts: the broadphase and narrowphase
         // callbacks of the collision system do not see them.
         self.hits.extend_from_slice(&self.custom_hits);
+        if self.next.iter().any(|b| b.sleep.asleep) {
+            // ChContactContainer::AddContact drops a pair whose bodies are both inactive.
+            let bodies = &self.next;
+            self.hits
+                .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
+        }
+        if self.sleeping {
+            if !self.joints.is_empty() || !self.torsion.is_empty() {
+                return Err(Error::InvalidEnvironment);
+            }
+            let links: Vec<[usize; 2]> = self
+                .springs
+                .iter()
+                .map(|s| [s.geometry.a, s.geometry.b])
+                .collect();
+            sleep::manage(
+                &mut self.next,
+                self.time,
+                links,
+                self.hits.iter().map(|h| [h.a, h.b]),
+            );
+            // A body put to sleep by this pass keeps no contact row: the solver
+            // cannot load a row between two inactive bodies.
+            let bodies = &self.next;
+            self.hits
+                .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
+            // A woken body enters the dynamics with its stored velocities.
+            for (body, old) in self.next.iter_mut().zip(&self.bodies) {
+                if body.is_active() && !old.is_active() {
+                    body.velocity = old.velocity;
+                    body.angular_velocity = old.angular_velocity;
+                    if body.limit_speed {
+                        body.limit_velocities();
+                    }
+                }
+            }
+        }
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();
@@ -2240,6 +2447,17 @@ impl System {
         }
         if self.nsc.is_none() {
             self.apply_contacts(dt)?;
+        }
+        // ChAssembly leaves inactive bodies out of the state: the solver sees
+        // them at rest, and they keep their stored velocities after the step.
+        let mut inactive = Vec::new();
+        for (id, body) in self.next.iter_mut().enumerate() {
+            if !body.is_active() {
+                inactive.push((id, body.fixed));
+                body.fixed = true;
+                body.velocity = Vec3::ZERO;
+                body.angular_velocity = Vec3::ZERO;
+            }
         }
         let mut material = self.nsc.filter(|_| !self.hits.is_empty());
         if let (Some(nsc), Some(limit)) = (&mut material, self.solver_settings.recovery_speed) {
@@ -2359,8 +2577,8 @@ impl System {
         // Keep solved displacements and impulses, then cap the stored rates.
         for (body, old) in self.next.iter_mut().zip(&self.bodies) {
             if body.fixed {
-                body.acceleration = Vec3::ZERO;
-                body.angular_acceleration = Vec3::ZERO;
+                // ChAssembly::IntStateScatterAcceleration skips inactive bodies (ChAssembly.cpp:946-948):
+                // a fixed or asleep body keeps the acceleration it stores.
                 continue;
             }
             // Chrono differences generalized speeds before the outgoing cap.
@@ -2469,6 +2687,12 @@ impl System {
             link.track(&self.next);
         }
         std::mem::swap(&mut self.bodies, &mut self.next);
+        for (id, fixed) in inactive {
+            let (old, body) = (&self.next[id], &mut self.bodies[id]);
+            body.fixed = fixed;
+            body.velocity = old.velocity;
+            body.angular_velocity = old.angular_velocity;
+        }
         self.time = time;
         self.custom_hits.clear();
         Ok(())

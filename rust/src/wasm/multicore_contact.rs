@@ -5,6 +5,10 @@ use crate::math::{Quat, Vec3};
 use crate::multicore_contact::{smc, Contact, ContactBatch, Mode};
 use std::cell::RefCell;
 
+/// Contacts of one Wasm solve or build, and entries of each input matrix.
+const WASM_CONTACTS: usize = 2048;
+const WASM_ENTRIES: usize = 1 << 18;
+
 thread_local! {
     static CONTACTS: RefCell<Option<ContactBatch>>=const{RefCell::new(None)};
 }
@@ -68,6 +72,228 @@ pub extern "C" fn multicore_project(stage: u32) -> bool {
             *data = projected;
             true
         })
+    })
+}
+
+/// The rigid contact rows of one multicore NSC step
+/// (`ChConstraintRigidRigid`, `ComputeInvMassMatrix`, `M_invD`, `R_full`).
+/// DATA holds 20 values per contact (bodies a and b, point on a, point on
+/// b, normal, depth, sliding, rolling and spinning friction, cohesion and
+/// four compliances), then 30 per body (position, wxyz rotation, active
+/// flag, inverse mass, inverse inertia row by row, velocity and hf of six
+/// values each). On success DATA receives the entry count of M^-1 D, then
+/// R_full, b and E (one per row), M_invk (six per body) and the entries of
+/// D^T and M^-1 D as (row, column, value); the function returns the entry
+/// count of D^T. Impulses appended to DATA (one per row) add the contact
+/// forces and torques of `CalculateContactForces`, six per body, at the end. It returns -1 and leaves DATA as it was on any error.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn multicore_rigid_rigid(
+    layout: u32,
+    contacts: u32,
+    bodies: u32,
+    dt: f64,
+    alpha: f64,
+    recovery_speed: f64,
+    full_inertia: bool,
+) -> i32 {
+    use crate::collision::system::RigidContact;
+    use crate::multicore_contact::constraints::{Body, RigidRigid, MAX_BODIES};
+    let Some(layout) = mode(layout) else {
+        return -1;
+    };
+    let (nc, nb) = (contacts as usize, bodies as usize);
+    if nc > WASM_CONTACTS || nb > MAX_BODIES {
+        return -1;
+    }
+    DATA.with_borrow_mut(|data| {
+        let rows = layout.width() * nc;
+        let with_gamma = data.len() == 20 * nc + 30 * nb + rows;
+        if data.len() != 20 * nc + 30 * nb && !with_gamma {
+            return -1;
+        }
+        let (list, rest) = data.split_at(20 * nc);
+        let (states, gamma) = rest.split_at(30 * nb);
+        let index = |v: f64| {
+            ((0. ..MAX_BODIES as f64).contains(&v) && v.fract() == 0.).then_some(v as usize)
+        };
+        let mut rigid = Vec::with_capacity(nc);
+        let mut materials = Vec::with_capacity(nc);
+        for c in list.as_chunks::<20>().0 {
+            let (Some(a), Some(b)) = (index(c[0]), index(c[1])) else {
+                return -1;
+            };
+            let v = |k: usize| Vec3::new(c[k], c[k + 1], c[k + 2]);
+            rigid.push(RigidContact {
+                bodies: (a, b),
+                point_a: v(2),
+                point_b: v(5),
+                normal: v(8),
+                depth: c[11],
+                ..RigidContact::default()
+            });
+            materials.push(Contact {
+                friction: [c[12], c[13], c[14]],
+                cohesion: c[15],
+                compliance: [c[16], c[17], c[18], c[19]],
+                ..Contact::default()
+            });
+        }
+        let mut list = Vec::with_capacity(nb);
+        let (mut v, mut hf) = (Vec::with_capacity(6 * nb), Vec::with_capacity(6 * nb));
+        for s in states.as_chunks::<30>().0 {
+            if s[7] != 0. && s[7] != 1. {
+                return -1;
+            }
+            list.push(Body {
+                position: Vec3::new(s[0], s[1], s[2]),
+                rotation: Quat::new(s[3], s[4], s[5], s[6]),
+                active: s[7] == 1.,
+                inverse_mass: s[8],
+                inverse_inertia: [
+                    [s[9], s[10], s[11]],
+                    [s[12], s[13], s[14]],
+                    [s[15], s[16], s[17]],
+                ],
+            });
+            v.extend_from_slice(&s[18..24]);
+            hf.extend_from_slice(&s[24..30]);
+        }
+        let Some(built) = RigidRigid::new(
+            layout,
+            &rigid,
+            &materials,
+            &list,
+            dt,
+            alpha,
+            recovery_speed,
+            full_inertia,
+        ) else {
+            return -1;
+        };
+        let Some(m_invk) = built.free_velocity(&v, &hf) else {
+            return -1;
+        };
+        let Some(r_full) = built.rhs(&m_invk) else {
+            return -1;
+        };
+        let forces = if with_gamma {
+            let Some(forces) = built.contact_forces(gamma, dt) else {
+                return -1;
+            };
+            forces
+        } else {
+            Vec::new()
+        };
+        let flat = |entries: &[(usize, usize, f64)]| {
+            entries
+                .iter()
+                .flat_map(|&(i, j, x)| [i as f64, j as f64, x])
+                .collect::<Vec<_>>()
+        };
+        data.clear();
+        data.push(built.m_inv_d().len() as f64);
+        data.extend_from_slice(&r_full);
+        data.extend_from_slice(built.bias());
+        data.extend_from_slice(built.problem().compliance());
+        data.extend_from_slice(&m_invk);
+        data.extend(flat(built.d_t()));
+        data.extend(flat(built.m_inv_d()));
+        data.extend_from_slice(&forces);
+        built.d_t().len() as i32
+    })
+}
+
+/// One `ChSolverMulticore*` solve of a rigid contact Schur problem. DATA
+/// holds the contacts (sliding, rolling, spinning friction, cohesion), the
+/// `nd` entries of D^T and the `nm` entries of M^-1 D as (row, column,
+/// value) in storage order, then E, the stage right-hand side and the
+/// initial impulses, one value per row each. On success DATA receives the
+/// returned and performed iteration counts, residual, objective, the
+/// impulses and both histories, and the function returns the history
+/// length; it returns -1 and leaves DATA as it was on any error.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn multicore_solve(
+    layout: u32,
+    contacts: u32,
+    dof: u32,
+    nd: u32,
+    nm: u32,
+    kind: u32,
+    stage: u32,
+    iterations: u32,
+    tol_speed: f64,
+) -> i32 {
+    use crate::multicore_contact::settings::{SolverSettings, SolverType};
+    use crate::multicore_contact::solver::SchurProblem;
+    let kinds = [
+        SolverType::Apgd,
+        SolverType::ApgdRef,
+        SolverType::Bb,
+        SolverType::Spgqp,
+        SolverType::Jacobi,
+        SolverType::GaussSeidel,
+        SolverType::ConjugateGradient,
+        SolverType::MinRes,
+    ];
+    let (Some(layout), Some(stage), Some(&kind)) =
+        (mode(layout), mode(stage), kinds.get(kind as usize))
+    else {
+        return -1;
+    };
+    let (nc, nd, nm) = (contacts as usize, nd as usize, nm as usize);
+    if nc > WASM_CONTACTS || nd > WASM_ENTRIES || nm > WASM_ENTRIES || !tol_speed.is_finite() {
+        return -1;
+    }
+    let rows = layout.width() * nc;
+    DATA.with_borrow_mut(|data| {
+        if data.len() != 4 * nc + 3 * (nd + nm) + 3 * rows {
+            return -1;
+        }
+        let (list, rest) = data.split_at(4 * nc);
+        let (d_t, rest) = rest.split_at(3 * nd);
+        let (m_inv_d, rest) = rest.split_at(3 * nm);
+        let (e, rest) = rest.split_at(rows);
+        let (r, start) = rest.split_at(rows);
+        let index =
+            |v: f64| ((0. ..2_147_483_648.).contains(&v) && v.fract() == 0.).then_some(v as usize);
+        let entries = |flat: &[f64]| -> Option<Vec<(usize, usize, f64)>> {
+            flat.as_chunks::<3>()
+                .0
+                .iter()
+                .map(|&[i, j, v]| Some((index(i)?, index(j)?, v)))
+                .collect()
+        };
+        let contacts: Vec<[f64; 4]> = list.as_chunks::<4>().0.to_vec();
+        let (Some(d_t), Some(m_inv_d)) = (entries(d_t), entries(m_inv_d)) else {
+            return -1;
+        };
+        let Some(problem) = SchurProblem::new(layout, &contacts, dof as usize, &d_t, &m_inv_d, e)
+        else {
+            return -1;
+        };
+        let settings = SolverSettings {
+            tol_speed,
+            ..SolverSettings::default()
+        };
+        let mut gamma = start.to_vec();
+        let Some(out) = problem.solve(kind, stage, iterations as usize, r, &mut gamma, &settings)
+        else {
+            return -1;
+        };
+        let length = out.maxd_hist.len();
+        data.clear();
+        data.extend_from_slice(&[
+            out.iterations as f64,
+            out.performed as f64,
+            out.residual,
+            out.objective,
+        ]);
+        data.extend_from_slice(&gamma);
+        data.extend_from_slice(&out.maxd_hist);
+        data.extend_from_slice(&out.maxdeltalambda_hist);
+        length as i32
     })
 }
 

@@ -17,5 +17,5 @@ GetHeight()	55	missing	missing	missing — The stateless law takes the height as
 GetPositiveAccelerationCoeff()	57	rust/src/functions.rs MotionCoefficients::POLY345	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 5.8.
 GetNegativeAccelerationCoeff()	58	rust/src/functions.rs MotionCoefficients::POLY345	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 5.8.
 GetVelocityCoefficient()	59	rust/src/functions.rs MotionCoefficients::POLY345	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — 1.9.
-ArchiveOut(ChArchiveOut& archive_out)	62	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Writes m_height and m_width.
-ArchiveIn(ChArchiveIn& archive_in)	65	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Reads m_height and m_width; rejects a width that is not positive.
+ArchiveOut(ChArchiveOut& archive_out)	62	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Writes m_height and m_width.
+ArchiveIn(ChArchiveIn& archive_in)	65	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Reads m_height and m_width; rejects a width that is not positive.

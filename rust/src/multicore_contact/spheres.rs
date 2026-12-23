@@ -1,7 +1,12 @@
 // Copyright (c) 2016, 2021 projectchrono.org. BSD license, see LICENSE.
 //! Frictionless spheres and static axis-aligned boxes. Discrete PRIMS tests
-//! and a cold, fixed-budget ChSolverMulticoreJacobi normal solve. No spin,
+//! and a cold, fixed-budget ChSolverMulticoreJacobi normal solve through
+//! [`super::solver::SchurProblem`], which forms N = D^T M^-1 D with at most
+//! [`super::solver::MAX_SCHUR_ENTRIES`] entries (about 1448 contacts on one
+//! sphere); a step above that returns `None`. No spin,
 //! damping, restitution, adhesion, compliance, or continuous collision.
+use super::settings::{SolverSettings, SolverType};
+use super::solver::SchurProblem;
 use super::{Contact, ContactBatch, Mode};
 use crate::math::{Quat, Vec3};
 
@@ -287,49 +292,60 @@ impl Settings {
             .iter()
             .map(|s| s.velocity + self.gravity * dt)
             .collect();
-        let mut correction = vec![Vec3::ZERO; balls.len()];
-        let mut solve = Vec::with_capacity(hits.len());
-        for (c, &bias) in hits.iter().zip(batch.bias()) {
-            let mut inv = balls[c.sphere].mass.recip();
-            let mut v = free[c.sphere];
+        // One row per contact: +n on the sphere, -n on a partner sphere
+        // (boxes are fixed), three linear unknowns per sphere.
+        let mut d_t = Vec::with_capacity(6 * hits.len());
+        let mut columns: Vec<Vec<(usize, f64)>> = vec![Vec::new(); 3 * balls.len()];
+        for (k, c) in hits.iter().enumerate() {
+            let mut row = vec![(c.sphere, 1.)];
             if let Partner::Sphere(j) = c.partner {
-                inv += balls[j].mass.recip();
-                v -= free[j];
+                row.push((j, -1.));
             }
-            let diagonal = inv * c.normal.norm_squared();
-            if !diagonal.is_finite() || !diagonal.recip().is_finite() {
-                return None;
+            row.sort_by_key(|e| e.0);
+            for (b, sign) in row {
+                for (a, n) in [c.normal.x, c.normal.y, c.normal.z].into_iter().enumerate() {
+                    d_t.push((k, 3 * b + a, sign * n));
+                    columns[3 * b + a].push((k, sign * n * balls[b].mass.recip()));
+                }
             }
-            solve.push((diagonal.recip(), c.normal.dot(v) + bias));
         }
-        // Matrix-free Nγ = Dᵀ(M⁻¹Dγ). Each iteration uses only the
-        // preceding correction until every projected impulse is ready.
-        if !hits.is_empty() {
-            for _ in 0..self.iterations {
-                for (c, &(inverse, rhs)) in hits.iter_mut().zip(&solve) {
-                    let mut dv = correction[c.sphere];
-                    if let Partner::Sphere(j) = c.partner {
-                        dv -= correction[j];
-                    }
-                    let trial = c.impulse - 0.2 * (inverse * (c.normal.dot(dv) + rhs));
-                    if !trial.is_finite() {
-                        return None;
-                    }
-                    c.impulse = trial.max(0.);
-                }
-                correction.fill(Vec3::ZERO);
-                for c in &hits {
-                    let p = c.normal * c.impulse;
-                    correction[c.sphere] += p / balls[c.sphere].mass;
-                    if let Partner::Sphere(j) = c.partner {
-                        correction[j] -= p / balls[j].mass;
-                    }
-                }
-            }
+        let m_inv_d: Vec<_> = columns
+            .iter()
+            .enumerate()
+            .flat_map(|(d, col)| col.iter().map(move |&(k, v)| (d, k, v)))
+            .collect();
+        let none = vec![[0.; 4]; hits.len()];
+        let problem = SchurProblem::new(
+            Mode::Normal,
+            &none,
+            3 * balls.len(),
+            &d_t,
+            &m_inv_d,
+            &vec![0.; hits.len()],
+        )?;
+        let v_free: Vec<f64> = free.iter().flat_map(|v| [v.x, v.y, v.z]).collect();
+        let r = problem.rhs(batch.bias(), &v_free)?;
+        let mut gamma = vec![0.; hits.len()];
+        // A fixed budget: the residual never falls below a zero tolerance.
+        let settings = SolverSettings {
+            tol_speed: 0.,
+            ..SolverSettings::default()
+        };
+        problem.solve(
+            SolverType::Jacobi,
+            Mode::Normal,
+            self.iterations,
+            &r,
+            &mut gamma,
+            &settings,
+        )?;
+        let velocity = problem.velocity(&v_free, &gamma)?;
+        for (c, &g) in hits.iter_mut().zip(&gamma) {
+            c.impulse = g;
         }
         let mut next = balls.to_vec();
-        for ((s, v), dv) in next.iter_mut().zip(free).zip(correction) {
-            s.velocity = v + dv;
+        for (s, v) in next.iter_mut().zip(velocity.as_chunks::<3>().0) {
+            s.velocity = Vec3::new(v[0], v[1], v[2]);
             s.position += s.velocity * dt;
             if !s.velocity.is_finite() || !s.position.is_finite() {
                 return None;

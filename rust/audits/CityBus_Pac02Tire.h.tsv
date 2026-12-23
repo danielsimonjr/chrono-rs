@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 CityBus_Pac02Tire(const std::string& name, unsigned int pressure_level = 2)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the parameters of the constructed class.
-~CityBus_Pac02Tire()	39	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+~CityBus_Pac02Tire()	39	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared as the mass and inertia of the spindle after the mount (models-tires-mount.csv).
 GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Compared as the mass and inertia of the spindle after the mount (models-tires-mount.csv).
 GetVisualizationWidth()	44	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.

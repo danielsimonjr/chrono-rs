@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Usage: bash models-drivelines.sh BUILD OUT
 # Reads the driveline classes of the ARTcar, BMW E90, CityBus, FEDA, Gator,
-# G500, Generic, HMMWV, Jeep Cherokee and Sedan models (chrono_models/vehicle)
+# G500, Generic, HMMWV, Jeep Cherokee and Sedan models, then of the Duro, Kraz,
+# MTV and Unimog U401 models (chrono_models/vehicle)
 # and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the templates
-#    ShaftsDriveline2WD, ShaftsDriveline4WD and SimpleDriveline (see
+#    ShaftsDriveline2WD, ShaftsDriveline4WD, SimpleDriveline and
+#    SimpleDrivelineXWD (see
 #    models-doc.h for the columns). This is
 #    rust/src/vehicle_models/drivelines.tsv.
 #  - drivelines.csv: the values of each class, from its getters. Columns:
@@ -18,9 +20,15 @@
 #        front and rear conical gear ratios, the axle and central differential
 #        locking limits [N.m];
 #      kind 2 SimpleDriveline: front torque fraction, front and rear
-#        differential maximum biases, front and rear conical gear ratios.
+#        differential maximum biases, front and rear conical gear ratios;
+#      kind 3 SimpleDrivelineXWD: differential maximum bias.
 #    Variants count the rows from 0: the 2WD classes, the 4WD classes, then
-#    the simple drivelines, each kind in alphabetical order of the folder.
+#    the simple drivelines, each kind in alphabetical order of the folder,
+#    then those of the Duro, Kraz, MTV and Unimog U401 models in the same order,
+#    then one block of the MAN, mrole and UAZBUS classes, kinds 0 to 3 in
+#    turn. mrole_Driveline6WD and mrole_Driveline8WD are left out: the C++
+#    has no JSON template for ChShaftsDriveline6WD and ChShaftsDriveline8WD,
+#    and the port no reader.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys.
@@ -45,6 +53,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/driveline/ShaftsDriveline2WD.h"
 #include "chrono_vehicle/wheeled_vehicle/driveline/ShaftsDriveline4WD.h"
 #include "chrono_vehicle/wheeled_vehicle/driveline/SimpleDriveline.h"
+#include "chrono_vehicle/wheeled_vehicle/driveline/SimpleDrivelineXWD.h"
 #include "chrono_models/vehicle/artcar/ARTcar_Driveline4WD.h"
 #include "chrono_models/vehicle/bmw/BMW_E90_Driveline.h"
 #include "chrono_models/vehicle/citybus/CityBus_Driveline2WD.h"
@@ -59,6 +68,21 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/hmmwv/driveline/HMMWV_SimpleDriveline.h"
 #include "chrono_models/vehicle/jeep/Cherokee_Driveline4WD.h"
 #include "chrono_models/vehicle/sedan/Sedan_Driveline2WD.h"
+#include "chrono_models/vehicle/duro/Duro_Driveline4WD.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_Driveline.h"
+#include "chrono_models/vehicle/mtv/FMTV_Driveline4WD.h"
+#include "chrono_models/vehicle/mtv/FMTV_SimpleDriveline.h"
+#include "chrono_models/vehicle/unimog/U401_Driveline2WD.h"
+#include "chrono_models/vehicle/unimog/U401_Driveline4WD.h"
+#include "chrono_models/vehicle/man/MAN_5t_Driveline4WD.h"
+#include "chrono_models/vehicle/man/MAN_5t_SimpleDriveline.h"
+#include "chrono_models/vehicle/man/MAN_5t_SimpleDrivelineXWD.h"
+#include "chrono_models/vehicle/mrole/driveline/mrole_Driveline2WD.h"
+#include "chrono_models/vehicle/mrole/driveline/mrole_Driveline4WD.h"
+#include "chrono_models/vehicle/mrole/driveline/mrole_SimpleDriveline.h"
+#include "chrono_models/vehicle/mrole/driveline/mrole_SimpleDrivelineXWD.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_Driveline2WD.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_Driveline4WD.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -131,6 +155,17 @@ static std::vector<double> values4(ChShaftsDriveline4WD& x) {
                      x.GetAxleDifferentialLockingLimit(), x.GetCentralDifferentialLockingLimit()})
         v.push_back(y);
     return v;
+}
+
+static Doc docx(const std::string& vehicle, const std::string& name, ChSimpleDrivelineXWD& x) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Driveline", "SimpleDrivelineXWD");
+    d.n("Differential Max Bias", x.GetDifferentialMaxBias());
+    return d;
+}
+
+static std::vector<double> valuesx(ChSimpleDrivelineXWD& x) {
+    return {x.GetDifferentialMaxBias()};
 }
 
 static std::vector<double> valuess(ChSimpleDriveline& x) {
@@ -212,6 +247,48 @@ int main(int, char** argv) {
         simple("generic", "Generic_SimpleDriveline", n);
         simple("hmmwv", "HMMWV_SimpleDriveline", h);
     }
+    // Duro, Kraz, MTV and Unimog U401, after the classes above: 2WD, 4WD, simple.
+    {
+        unimog::U401_Driveline2WD u2("driveline");
+        duro::Duro_Driveline4WD d("driveline");
+        kraz::Kraz_tractor_Driveline k("driveline");
+        fmtv::FMTV_Driveline4WD f("driveline");
+        unimog::U401_Driveline4WD u4("driveline");
+        fmtv::FMTV_SimpleDriveline fs("driveline");
+        two("unimog", "U401_Driveline2WD", u2);
+        four("duro", "Duro_Driveline4WD", d);
+        four("kraz", "Kraz_tractor_Driveline", k);
+        four("mtv", "FMTV_Driveline4WD", f);
+        four("unimog", "U401_Driveline4WD", u4);
+        simple("mtv", "FMTV_SimpleDriveline", fs);
+    }
+    auto xwd = [&](const std::string& v, const std::string& n, ChSimpleDrivelineXWD& x) {
+        Doc d = docx(v, n, x);
+        std::ofstream(file) << d.json();
+        SimpleDrivelineXWD j(file);
+        record(3, d, valuesx(x), valuesx(j));
+    };
+    {
+        // Block of the MAN, mrole and UAZBUS drivelines, kinds in the order above.
+        mrole::mrole_Driveline2WD r2("driveline");
+        uaz::UAZBUS_Driveline2WD u2("driveline");
+        two("mrole", "mrole_Driveline2WD", r2);
+        two("uaz", "UAZBUS_Driveline2WD", u2);
+        man::MAN_5t_Driveline4WD m4("driveline");
+        mrole::mrole_Driveline4WD r4("driveline");
+        uaz::UAZBUS_Driveline4WD u4("driveline");
+        four("man", "MAN_5t_Driveline4WD", m4);
+        four("mrole", "mrole_Driveline4WD", r4);
+        four("uaz", "UAZBUS_Driveline4WD", u4);
+        man::MAN_5t_SimpleDriveline ms("driveline");
+        mrole::mrole_SimpleDriveline rs("driveline");
+        simple("man", "MAN_5t_SimpleDriveline", ms);
+        simple("mrole", "mrole_SimpleDriveline", rs);
+        man::MAN_5t_SimpleDrivelineXWD mx("driveline");
+        mrole::mrole_SimpleDrivelineXWD rx("driveline");
+        xwd("man", "MAN_5t_SimpleDrivelineXWD", mx);
+        xwd("mrole", "mrole_SimpleDrivelineXWD", rx);
+    }
     std::remove(file.c_str());
     if (!table || !csv || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -221,7 +298,10 @@ models="$root/src/chrono_models/vehicle"
 sources=()
 for class in artcar/ARTcar_Driveline4WD bmw/BMW_E90_Driveline citybus/CityBus_Driveline2WD feda/FEDA_Driveline4WD \
     gator/Gator_Driveline2WD gclass/G500_Driveline4WD generic/driveline/Generic_{Driveline2WD,Driveline4WD,SimpleDriveline} \
-    hmmwv/driveline/HMMWV_{Driveline2WD,Driveline4WD,SimpleDriveline} jeep/Cherokee_Driveline4WD sedan/Sedan_Driveline2WD; do
+    hmmwv/driveline/HMMWV_{Driveline2WD,Driveline4WD,SimpleDriveline} jeep/Cherokee_Driveline4WD sedan/Sedan_Driveline2WD \
+    duro/Duro_Driveline4WD kraz/Kraz_tractor_Driveline mtv/FMTV_{Driveline4WD,SimpleDriveline} unimog/U401_Driveline{2WD,4WD} \
+    man/MAN_5t_{Driveline4WD,SimpleDriveline,SimpleDrivelineXWD} \
+    mrole/driveline/mrole_{Driveline2WD,Driveline4WD,SimpleDriveline,SimpleDrivelineXWD} uaz/UAZBUS_Driveline{2WD,4WD}; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

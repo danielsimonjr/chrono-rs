@@ -96,8 +96,9 @@ fn fixed_ports_override_initial_speeds_and_allow_zero_ratio_on_idle_port() {
     // inertia is 1/2 + 4 = 4.5, giving a -2/3 N m s impulse.
     let reaction = step(&mut shafts, &[link], DT).unwrap();
     close(reaction[0] * DT, -2. / 3.);
+    // A fixed ChShaft is not in the state (ChAssembly.cpp:713, :886): it keeps its angle and its stored speed.
     close(shafts[0].angle, 1.25);
-    close(shafts[0].speed, 0.);
+    close(shafts[0].speed, 50.);
     close(shafts[1].speed, 8. / 3.);
     close(shafts[2].speed, -4. / 3.);
     shafts[1].fixed = true;

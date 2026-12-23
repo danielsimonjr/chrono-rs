@@ -90,6 +90,15 @@ impl Joint {
                         w.quat(marker_a)?;
                         w.quat(marker_b)
                     }
+                    Rotation::LockFixed { marker_a, marker_b } => {
+                        w.u8(5)?;
+                        w.quat(marker_a)?;
+                        w.quat(marker_b)
+                    }
+                    Rotation::LockSpherical { marker_b } => {
+                        w.u8(6)?;
+                        w.quat(marker_b)
+                    }
                 }
             }
             Self::Prismatic {
@@ -193,8 +202,18 @@ impl Joint {
                 w.f64(length)
             }
             Self::RotationSpeed(link) => {
-                // Tag 15: the mate as a masked motion record, then the speed and the angle.
-                w.u8(15)?;
+                // Tag 15: the mate as a masked motion record, then the speed and the angle. Tag 16, for a spindle
+                // other than REVOLUTE, puts the spindle code (0 FREE, 2 CYLINDRICAL, 3 OLDHAM) in front.
+                if link.spindle == crate::coupled::Spindle::Revolute {
+                    w.u8(15)?;
+                } else {
+                    w.u8(16)?;
+                    w.u8(match link.spindle {
+                        crate::coupled::Spindle::Free => 0,
+                        crate::coupled::Spindle::Cylindrical => 2,
+                        _ => 3,
+                    })?;
+                }
                 Self::MotionImposed(link.mate).write(w)?;
                 w.f64(link.speed)?;
                 w.f64(link.target)
@@ -407,6 +426,13 @@ impl Joint {
                         marker_a: relative_rotation(r)?,
                         marker_b: relative_rotation(r)?,
                     },
+                    5 => Rotation::LockFixed {
+                        marker_a: relative_rotation(r)?,
+                        marker_b: relative_rotation(r)?,
+                    },
+                    6 => Rotation::LockSpherical {
+                        marker_b: relative_rotation(r)?,
+                    },
                     _ => return None,
                 };
                 Self::Anchored {
@@ -574,7 +600,18 @@ impl Joint {
                 Self::Marker(link)
             }
             tag @ (13 | 14) => Self::MotionImposed(read_motion_imposed(tag, r, bodies)?),
-            15 => {
+            tag @ (15 | 16) => {
+                use crate::coupled::Spindle;
+                let spindle = if tag == 15 {
+                    Spindle::Revolute
+                } else {
+                    match r.u8()? {
+                        0 => Spindle::Free,
+                        2 => Spindle::Cylindrical,
+                        3 => Spindle::Oldham,
+                        _ => return None,
+                    }
+                };
                 // The mate of a motor is always a masked motion record (tag 14).
                 if r.u8()? != 14 {
                     return None;
@@ -584,6 +621,7 @@ impl Joint {
                     mate,
                     speed: r.f64()?,
                     target: r.f64()?,
+                    spindle,
                 };
                 if !link.valid() {
                     return None;

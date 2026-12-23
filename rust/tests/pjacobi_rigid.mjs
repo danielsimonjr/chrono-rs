@@ -4,6 +4,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = 1 / 512, mass = 2, inertia = 0.05, sweep = 1 / 32;
@@ -16,10 +23,10 @@ async function replayFixture(file, resistant) {
     world.setJointSolver("pjacobi");
     world.setMeshContactMode("scalar");
     world.setNsc({ friction: 0.5, restitution: 0, recovery: 0, maxRecoverySpeed: 0 });
-    const floor = world.addBody({ fixed: true, mesh: {
+    const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0]], triangles: [[0, 1, 2]], sweepRadius: sweep,
     } });
-    const ball = world.addBody({ mass, radius: 0.25, position: [0.5, 0.5, 0.25 + sweep - 1 / 128] });
+    const ball = addSharp(world, { mass, radius: 0.25, position: [0.5, 0.5, 0.25 + sweep - 1 / 128] });
     world.setInertia(ball, [inertia, inertia, inertia]);
     world.setVelocity(ball, [0.5, 0, 0]);
     if (resistant) {

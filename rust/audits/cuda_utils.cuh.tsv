@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+cuda_convert_float_buffer_to_NVDBVec3f()	32	missing: no port of the device code; WGSL has no CUDA error handling	missing: WGSL has no CUDA error handling	missing — device or engine code without a numeric result; WGSL has no CUDA error handling
+createNanoVDBGridHandle()	34	missing: no port of the device code; WGSL has no CUDA error handling	missing: WGSL has no CUDA error handling	missing — device or engine code without a numeric result; WGSL has no CUDA error handling

@@ -88,3 +88,45 @@ marder	Marder_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.27000
 marder	Marder_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	2000
 marder	Marder_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1200
 marder	Marder_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1
+hmmwv	HMMWV_EngineShafts	Name	s	HMMWV_EngineShafts
+hmmwv	HMMWV_EngineShafts	Type	s	Engine
+hmmwv	HMMWV_EngineShafts	Template	s	EngineShafts
+hmmwv	HMMWV_EngineShafts	Motor Block Inertia	n	10.5
+hmmwv	HMMWV_EngineShafts	Motorshaft Inertia	n	1.1000000000000001
+hmmwv	HMMWV_EngineShafts	Torque Map	t	-100,300,800,382,900,490,1000,579,1100,650,1200,706,1300,746,1400,774,1500.0000000000002,789,1600,793,1700,788,1800,774,1900,754,2000,728,2100,697,2200,664,2300,628,2400,593,2500,558,2700,-400
+hmmwv	HMMWV_EngineShafts	Losses Map	t	-50,30,0,0,50,-30,1000,-50,2000,-70,3000.0000000000005,-90
+hmmwv	HMMWV_AutomaticTransmissionShafts	Name	s	HMMWV_AutomaticTransmissionShafts
+hmmwv	HMMWV_AutomaticTransmissionShafts	Type	s	Transmission
+hmmwv	HMMWV_AutomaticTransmissionShafts	Template	s	AutomaticTransmissionShafts
+hmmwv	HMMWV_AutomaticTransmissionShafts	Transmission Block Inertia	n	10.5
+hmmwv	HMMWV_AutomaticTransmissionShafts	Input Shaft Inertia	n	0.29999999999999999
+hmmwv	HMMWV_AutomaticTransmissionShafts	Motorshaft Inertia	n	0.5
+hmmwv	HMMWV_AutomaticTransmissionShafts	Driveshaft Inertia	n	0.5
+hmmwv	HMMWV_AutomaticTransmissionShafts	Torque Converter|Capacity Factor Map	t	0,15,0.25,15,0.5,15,0.75,16,0.90000000000000002,18,1,35
+hmmwv	HMMWV_AutomaticTransmissionShafts	Torque Converter|Torque Ratio Map	t	0,2,0.25,1.8,0.5,1.5,0.75,1.1499999999999999,1,1
+hmmwv	HMMWV_AutomaticTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.10000000000000001
+hmmwv	HMMWV_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.20000000000000001,0.40000000000000002,0.80000000000000004
+hmmwv	HMMWV_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	2500
+hmmwv	HMMWV_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1200
+hmmwv	HMMWV_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1
+mrole	mrole_EngineShafts	Name	s	mrole_EngineShafts
+mrole	mrole_EngineShafts	Type	s	Engine
+mrole	mrole_EngineShafts	Template	s	EngineShafts
+mrole	mrole_EngineShafts	Motor Block Inertia	n	10.5
+mrole	mrole_EngineShafts	Motorshaft Inertia	n	2.1000000000000001
+mrole	mrole_EngineShafts	Torque Map	t	-100,600,702.25999999999999,700,1099,2044,1158,2149,1207,2250,1233,2350,1263,2450,1300,2545,1352,2628,1403,2683,1499,2702,1628,2683,1757,2650,1901,2569,2004,2472,2099,2386,2195,2298,2323,2154,2450,-1000
+mrole	mrole_EngineShafts	Losses Map	t	-50,30,0,0,50,-300,1000,-500,2000,-700,3000.0000000000005,-900
+mrole	mrole_AutomaticTransmissionShafts	Name	s	mrole_AutomaticTransmissionShafts
+mrole	mrole_AutomaticTransmissionShafts	Type	s	Transmission
+mrole	mrole_AutomaticTransmissionShafts	Template	s	AutomaticTransmissionShafts
+mrole	mrole_AutomaticTransmissionShafts	Transmission Block Inertia	n	10.5
+mrole	mrole_AutomaticTransmissionShafts	Input Shaft Inertia	n	0.59999999999999998
+mrole	mrole_AutomaticTransmissionShafts	Motorshaft Inertia	n	0.5
+mrole	mrole_AutomaticTransmissionShafts	Driveshaft Inertia	n	0.5
+mrole	mrole_AutomaticTransmissionShafts	Torque Converter|Capacity Factor Map	t	0,3.0230000000000001,0.10530100000000001,3.01349,0.20916000000000001,3.0230000000000001,0.320936,3.0610200000000001,0.43568099999999998,3.1085600000000002,0.55636399999999997,3.1751,0.64736899999999997,3.21312,0.72452899999999998,3.2701600000000002,0.78684900000000002,3.3081900000000002,0.84323599999999999,3.3557199999999998,0.89171400000000001,3.4317700000000002,0.91255200000000003,3.8690600000000002,0.92844400000000005,4.3063500000000001,0.93937999999999999,4.6770899999999997,1,5.61822
+mrole	mrole_AutomaticTransmissionShafts	Torque Converter|Torque Ratio Map	t	0,2,0.84999999999999998,1,1,1
+mrole	mrole_AutomaticTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.25
+mrole	mrole_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.27000000000000002,0.37,0.45000000000000001,0.56000000000000005,0.63,0.79000000000000004,1
+mrole	mrole_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	2000
+mrole	mrole_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1200
+mrole	mrole_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1

@@ -23,16 +23,15 @@ macro_rules! part {
     };
 }
 
-/// Pitman arm and steering column of HMMWV_PitmanArmShafts and of mrole_PitmanArmShafts, which has the same numbers.
-/// Full lock is 780 degrees at the steering wheel and 30 degrees at the arm. The arm is the
-/// `HMMWV_PitmanArmShafts` description of [crate::vehicle_models], read from the compiled class.
+/// Pitman arm and steering column of `hmmwv::HMMWV_PitmanArmShafts` (from
+/// ChPitmanArmShafts), both read from its description in
+/// [crate::vehicle_models]: the arm by [PitmanSpec::from_json], the column
+/// (gear ratio 780/30, inertia 0.05 kg.m2, torsional stiffness 2 * 180/pi
+/// N.m/rad) by [crate::vehicle_models::pitman_column]. A `rigid_column` has no
+/// spring, as with `rigid_connection` in the C++ constructor.
 pub fn pitman_arm_shafts(rigid_column: bool) -> Option<(PitmanSpec, ColumnSpec)> {
     let arm = PitmanSpec::from_json(&crate::vehicle_models::json("HMMWV_PitmanArmShafts")?)?;
-    let column = ColumnSpec {
-        ratio: 26.,
-        inertia: 0.05,
-        stiffness: (!rigid_column).then(|| 2_f64.to_degrees()),
-    };
+    let column = crate::vehicle_models::pitman_column("HMMWV_PitmanArmShafts", rigid_column)?;
     Some((arm, column))
 }
 
@@ -105,6 +104,9 @@ impl HmmwvReduced {
             driven: vec![0, 1],
             tire: Some(FialaTire::from_json(part!("tire/HMMWV_FialaTire"))?),
             wheelbase: 3.378,
+            // HMMWV_Vehicle.h: GetMinTurningRadius and GetMaxSteeringAngle.
+            turning_radius: 7.62,
+            steering_angle: Some(30.23 * (std::f64::consts::PI / 180.)),
         };
         spec.install_with(
             (world, train, couplings),

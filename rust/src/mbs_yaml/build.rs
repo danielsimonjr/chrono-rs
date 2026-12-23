@@ -16,6 +16,7 @@ use super::description::{
 };
 use super::utils::FunctionSpec;
 use super::YamlError;
+use crate::coupled::Spindle;
 use crate::drive::Drive;
 use crate::function_operator::Operator;
 use crate::functions::{self, Interpolator};
@@ -27,6 +28,7 @@ use crate::physics::{Body, System};
 use crate::shaft::MotorFunction;
 use crate::tsda::{ForceLaw, Response};
 use std::collections::BTreeMap;
+use std::f64::consts::FRAC_PI_2;
 use std::fmt;
 
 /// The kind of description part that a [`BuildError`] refers to.
@@ -202,6 +204,8 @@ enum Drives {
     Speed(usize),
     /// Index of a position drive in the joint list; its law is fixed when built.
     Position(usize),
+    /// Index of a ChLinkMotorRotationSpeed in the joint list, set from the function at each step.
+    RotationSpeed(usize),
     /// Index of a link load in the link-load list, set at each step.
     Force(usize),
 }
@@ -218,8 +222,51 @@ pub struct BuiltMotor {
     pub axis: Vec3,
     pub function: FunctionSpec,
     drive: Drives,
+    /// Motor frame origin in the frames of body 1 and body 2, and the axis in
+    /// the frame of body 1 (frame 1 of ChLinkMotor).
+    frame: [Vec3; 3],
     /// The last external actuation, for a motor driven by a controller.
     setpoint: f64,
+}
+
+/// Speed of a ChLinkMotor from body 1 relative to body 2: for a linear motor the
+/// Z of the velocity of frame 1 in the turning frame 2, with the velocities of
+/// the frame points (ChLinkMotorLinear::Update), for a rotation motor the
+/// relative spin about the Z axis of frame 1 (ChLinkMotorRotation::Update).
+/// `axis2` is the motor axis in body 2, `frame` the frame origin in body 1 and
+/// body 2 and the axis in body 1.
+fn frame_speed([first, second]: [&Body; 2], linear: bool, axis2: Vec3, frame: [Vec3; 3]) -> f64 {
+    let [local1, local2, axis1] = frame;
+    let spin = |b: &Body| {
+        if b.fixed {
+            Vec3::ZERO
+        } else {
+            b.angular_velocity
+        }
+    };
+    if !linear {
+        return (spin(first) - spin(second)).dot(first.orientation.rotate(axis1));
+    }
+    let p1 = first.position + first.orientation.rotate(local1);
+    let p2 = second.position + second.orientation.rotate(local2);
+    let velocity = |b: &Body, p: Vec3| {
+        if b.fixed {
+            Vec3::ZERO
+        } else {
+            b.velocity + b.angular_velocity.cross(p - b.position)
+        }
+    };
+    let relative = velocity(first, p1) - velocity(second, p2) - spin(second).cross(p1 - p2);
+    relative.dot(second.orientation.rotate(axis2))
+}
+
+fn motor_frame(bodies: &[Body], [b1, b2]: [usize; 2], point: Vec3, axis: Vec3) -> [Vec3; 3] {
+    let local = |b: &Body| b.orientation.conjugate().rotate(point - b.position);
+    [
+        local(&bodies[b1]),
+        local(&bodies[b2]),
+        bodies[b1].direction_to_local(axis),
+    ]
 }
 
 /// A built external load controller (`ChLoadBodyForce` or `ChLoadBodyTorque` of zero value).
@@ -571,7 +618,8 @@ impl Builder<'_> {
             let bodies = self.system.bodies();
             let joint = match j.kind {
                 JointType::Lock => Joint::weld_at(a, b, p, bodies),
-                JointType::Spherical => Joint::spherical(a, b, p, bodies),
+                // ChLinkLockSpherical: point rows in the axes of marker 2.
+                JointType::Spherical => Joint::lock_spherical(a, b, p, bodies),
                 JointType::Revolute => Joint::lock_revolute(a, b, f, bodies),
                 JointType::Prismatic => Joint::prismatic(a, b, p, z, bodies),
                 JointType::Cylindrical => Joint::cylindrical(a, b, p, z, bodies),
@@ -730,6 +778,7 @@ impl Builder<'_> {
             point_local: l.local_point,
             reaction: None,
             modulation,
+            compiled_frame: None,
         };
         match self.system.add_load(load) {
             Some(id) => Ok(id),
@@ -785,14 +834,14 @@ impl Builder<'_> {
                 fail("the actuation function cannot be evaluated")?;
             }
             // The guide or spindle constraint, then the motor row; body 2 carries the motor frame.
-            let guide = if m.linear { m.guide } else { m.spindle };
+            // A SPEED rotation motor is one ChLinkMotorRotationSpeed with its spindle rows (below).
+            let speed_rotation = !m.linear && m.actuation == MotorActuation::Speed;
             let bodies = self.system.bodies();
-            let constraint = match (m.linear, guide) {
+            let constraint = match (m.linear, m.guide) {
+                _ if !m.linear => None,
                 (_, 0) => None,
                 (true, 1) => Some(Joint::prismatic(b2, b1, p, axis, bodies)),
                 (true, 2) => Some(Joint::spherical(b2, b1, p, bodies)),
-                (false, 1) => Some(Joint::revolute(b2, b1, p, axis, bodies)),
-                (false, 2) => Some(Joint::cylindrical(b2, b1, p, axis, bodies)),
                 _ => None,
             };
             if let Some(c) = constraint {
@@ -808,8 +857,33 @@ impl Builder<'_> {
                     fail("no actuation type")?;
                     unreachable!()
                 }
-                (false, MotorActuation::Speed) => Drive::rotation(b2, b1, axis, 0., None, bodies)
-                    .map(|d| (Joint::Drive(d), false)),
+                (false, MotorActuation::Speed) => {
+                    // ChParserMbsYAML: the frame is SetFromAxisX(axis) * QuatFromAngleY(pi/2), whose Z is the axis.
+                    let spindle = match m.spindle {
+                        0 => Spindle::Free,
+                        2 => Spindle::Cylindrical,
+                        _ => Spindle::Revolute,
+                    };
+                    let rotation =
+                        super::utils::quat_from_axis_x(super::description::unit_or_x(m.axis))
+                            .ok()
+                            .map(|q| {
+                                self.frame.rotation * q * Quat::from_axis_angle(Vec3::Y, FRAC_PI_2)
+                            });
+                    rotation
+                        .and_then(|q| {
+                            Joint::rotation_speed_spindle(
+                                b1,
+                                b2,
+                                Frame::new(p, q),
+                                0.,
+                                0.,
+                                spindle,
+                                bodies,
+                            )
+                        })
+                        .map(|j| (j, false))
+                }
                 (false, _) => {
                     fail("only SPEED rotation motors are supported")?;
                     unreachable!()
@@ -846,6 +920,7 @@ impl Builder<'_> {
                         body1: b1,
                         body2: b2,
                         axis: self.system.bodies()[b2].direction_to_local(axis),
+                        frame: motor_frame(self.system.bodies(), [b1, b2], p, axis),
                         function: m.function.clone(),
                         drive: Drives::Force(id),
                         setpoint: 0.,
@@ -868,9 +943,12 @@ impl Builder<'_> {
                 body1: b1,
                 body2: b2,
                 axis: self.system.bodies()[b2].direction_to_local(axis),
+                frame: motor_frame(self.system.bodies(), [b1, b2], p, axis),
                 function: m.function.clone(),
                 drive: if position {
                     Drives::Position(index)
+                } else if speed_rotation {
+                    Drives::RotationSpeed(index)
                 } else {
                     Drives::Speed(index)
                 },
@@ -1013,13 +1091,8 @@ impl Model {
     /// rotation motor, m/s of the motor point for a linear motor.
     pub fn motor_speed(&self, motor: &BuiltMotor) -> f64 {
         let bodies = self.system.bodies();
-        let (first, second) = (&bodies[motor.body1], &bodies[motor.body2]);
-        let axis = second.orientation.rotate(motor.axis);
-        if motor.linear {
-            (first.velocity - second.velocity).dot(axis)
-        } else {
-            (first.angular_velocity - second.angular_velocity).dot(axis)
-        }
+        let pair = [&bodies[motor.body1], &bodies[motor.body2]];
+        frame_speed(pair, motor.linear, motor.axis, motor.frame)
     }
     /// Reaction of a drive row: torque in N·m or force in N on body 1; zero before the first step.
     pub fn motor_reaction(&self, motor: &BuiltMotor) -> f64 {
@@ -1027,6 +1100,12 @@ impl Model {
             Drives::Speed(i) | Drives::Position(i) => {
                 self.system.drive_reaction(i).unwrap_or_default()
             }
+            // GetMotorTorque: the torque on body 1 about Z of frame 2.
+            Drives::RotationSpeed(i) => self
+                .system
+                .link_reaction(i)
+                .and_then(|r| self.system.joints[i].rotation_speed_torque(r, self.system.bodies()))
+                .unwrap_or_default(),
             Drives::Force(_) => f64::NAN,
         }
     }
@@ -1081,6 +1160,11 @@ impl Model {
                         return None;
                     }
                 }
+                Drives::RotationSpeed(i) => {
+                    if !trial.joints.get_mut(i)?.set_rotation_speed(value) {
+                        return None;
+                    }
+                }
                 Drives::Position(_) => {}
                 Drives::Force(id) => {
                     if m.function == FunctionSpec::Controller
@@ -1100,5 +1184,71 @@ impl Model {
             c.previous = Some(c.value);
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+
+    /// Body 1 spins off the motor axis with the frame point away from its centre
+    /// and body 2 turns; the speeds are the closed forms of ChLinkMotorLinear.cpp:86
+    /// and ChLinkMotorRotation.cpp:96 and differ from the centre velocity and the
+    /// frame-2 projection.
+    #[test]
+    fn motor_speeds_follow_the_motor_frames() {
+        let mut first = Body::new(1., Vec3::new(0.2, 0.1, 0.)).unwrap();
+        first.orientation = Quat::from_axis_angle(Vec3::Y, 0.3);
+        first.velocity = Vec3::new(0.5, -0.2, 0.1);
+        first.angular_velocity = Vec3::new(0., 2., 1.);
+        let mut second = Body::new(1., Vec3::new(-0.1, 0., 0.3)).unwrap();
+        second.orientation = Quat::from_axis_angle(Vec3::Z, 0.4);
+        second.velocity = Vec3::new(0., 0.3, 0.);
+        second.angular_velocity = Vec3::new(1.5, 0., 0.);
+        let (point, axis) = (Vec3::new(0.5, 0.4, -0.2), Vec3::X);
+        let frame = motor_frame(&[first.clone(), second.clone()], [0, 1], point, axis);
+        let axis2 = second.orientation.conjugate().rotate(axis);
+        let linear = frame_speed([&first, &second], true, axis2, frame);
+        // Frame 1 and frame 2 coincide at the point now, so p1 - p2 = 0.
+        let v1 = first.velocity + first.angular_velocity.cross(point - first.position);
+        let v2 = second.velocity + second.angular_velocity.cross(point - second.position);
+        assert!((linear - (v1 - v2).dot(axis)).abs() < 1e-15);
+        assert!((linear - (first.velocity - second.velocity).dot(axis)).abs() > 0.1);
+        // Rotation motor: the axis of frame 1 and of frame 2 differ once body 1 turns.
+        let mut turned = first.clone();
+        turned.orientation = Quat::from_axis_angle(Vec3::Z, 0.5) * first.orientation;
+        let rotation = frame_speed([&turned, &second], false, axis2, frame);
+        let relative = turned.angular_velocity - second.angular_velocity;
+        let axis1 = turned.orientation.rotate(frame[2]);
+        assert!((rotation - relative.dot(axis1)).abs() < 1e-15);
+        assert!((rotation - relative.dot(second.orientation.rotate(axis2))).abs() > 0.1);
+        // Once body 1 moves off the frame point of body 2, the turning frame 2
+        // adds -omega_2 x (p1 - p2) to the speed of a linear motor.
+        let mut moved = first.clone();
+        moved.position += Vec3::new(0.05, -0.1, 0.2);
+        let mut spun = second.clone();
+        spun.angular_velocity = Vec3::new(0., 1.5, 0.5);
+        let speed = frame_speed([&moved, &spun], true, axis2, frame);
+        let p1 = moved.position + moved.orientation.rotate(frame[0]);
+        let p2 = spun.position + spun.orientation.rotate(frame[1]);
+        let v1 = moved.velocity + moved.angular_velocity.cross(p1 - moved.position);
+        let v2 = spun.velocity + spun.angular_velocity.cross(p2 - spun.position);
+        let relative = v1 - v2 - spun.angular_velocity.cross(p1 - p2);
+        let axis = spun.orientation.rotate(axis2);
+        assert!((speed - relative.dot(axis)).abs() < 1e-15);
+        assert!((speed - (v1 - v2).dot(axis)).abs() > 0.1);
+        // A fixed body neither moves nor spins.
+        let mut ground = second.clone();
+        ground.fixed = true;
+        let still = frame_speed([&first, &ground], false, axis2, frame);
+        assert!(
+            (still
+                - first
+                    .angular_velocity
+                    .dot(first.orientation.rotate(frame[2])))
+            .abs()
+                < 1e-15
+        );
     }
 }

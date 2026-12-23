@@ -254,7 +254,7 @@ const MAX_PARTITIONS: usize = 64;
 const HYDRO_HEAD: usize = 34;
 
 thread_local! {
-    static HYDRO: RefCell<Option<HydroModel>> = const { RefCell::new(None) };
+    pub(super) static HYDRO: RefCell<Option<HydroModel>> = const { RefCell::new(None) };
     static FLOATING: RefCell<Option<FloatingSystem>> = const { RefCell::new(None) };
 }
 

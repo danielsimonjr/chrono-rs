@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChElementCableANCF	38	rust/src/beam/ancf.rs CableElement	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Two-node ANCF cable, 12 coordinates [pA, dA, pB, dB]. The chain integrator Cable (rust/tests/ancf_cable.rs) uses the same internals.
+class ChApi ChElementCableANCF	38	rust/src/beam/ancf.rs CableElement	createCableElement element	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Two-node ANCF cable, 12 coordinates [pA, dA, pB, dB]. The chain integrator Cable (rust/tests/ancf_cable.rs (not named)) uses the same internals.
 using ShapeVector	40	rust/src/beam/ancf.rs cable_shape	createCableElement shape	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Arrays of four values.
 bool m_use_damping;	42	rust/src/beam/ancf.rs CableElement::uses_damping	element.usesDamping	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — True when |alpha| > 1e-10 (cases 1 and 3; 1e-11 in case 2 stays off). Chrono never clears the flag once set; the Rust element is immutable.
 double m_alpha;	43	rust/src/beam/ancf.rs CableSection::alpha	element({alpha})	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Negative alpha is accepted as compiled (case 3).
@@ -16,7 +16,7 @@ SetSection(std::shared_ptr<ChBeamSectionCableANCF> section)	70	rust/src/beam/anc
 GetSection()	73	missing — a constructor argument	missing	missing — No accessor.
 GetNodeA()	76	missing — nodes are coordinates passed to each call	missing	missing — No node objects in Rust.
 GetNodeB()	79	missing — nodes are coordinates passed to each call	missing	missing — No node objects in Rust.
-GetCurrLength()	82	rust/src/beam/ancf.rs CableElement::current_length	missing	rust/tests/fea_cable_element.rs — Chord between the end points.
+GetCurrLength()	82	rust/src/beam/ancf.rs CableElement::current_length	missing	rust/tests/fea_cable_element.rs (not named) — Chord between the end points.
 ShapeFunctions(ShapeVector& N, double xi)	88	rust/src/beam/ancf.rs cable_shape	createCableElement shape	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Hermite cubics at xi in 0..1 (record 4).
 ShapeFunctionsDerivatives(ShapeVector& Nd, double xi)	93	rust/src/beam/ancf.rs cable_shape_derivatives	createCableElement shape	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Per unit length.
 ShapeFunctionsDerivatives2(ShapeVector& Ndd, double xi)	98	rust/src/beam/ancf.rs cable_shape_derivatives2	createCableElement shape	rust/tests/fea_cable_element.rs + rust/tests/fea_cable_element.mjs — Per unit length squared.

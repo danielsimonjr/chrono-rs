@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ShapeFunctionGroupFPM	47	rust/src/beam/timoshenko.rs Station	station(eta)	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Returns both shape matrices as fields.
+ShapeFunctionGroupFPM	47	rust/src/beam/timoshenko.rs Station	station(eta)	rust/tests/tapered_fpm.rs (not named) + rust/tests/tapered_fpm.mjs — Returns both shape matrices as fields.
 ChElementBeamTaperedTimoshenkoFPM()	49	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Requires positive length, end sections, and quadrature order (JS default 4).
 ~ChElementBeamTaperedTimoshenkoFPM()	51	missing	missing	missing — No mutable builder or pointer ownership interface.
 SetTaperedSection(...)	58	rust/src/beam/timoshenko.rs Element::new	createTaperedTimoshenko	rust/tests/tapered_fpm.rs + rust/tests/tapered_fpm.mjs — Two immutable sections.

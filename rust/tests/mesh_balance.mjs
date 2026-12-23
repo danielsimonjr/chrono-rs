@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const wasm = new WebAssembly.Module(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("mesh-balance.csv", import.meta.url), "utf8"))
@@ -24,7 +31,7 @@ async function setup(order, perturb = false) {
         const { inertia, inertiaXY, v, w, vertices } = shapes[i];
         const triangles = i === 1 ? [[0,1,2],[3,4,5]] : [[0,1,2]];
         const mass = perturb && i === 1 ? 4 + 4*Number.EPSILON : 5-i;
-        const id = world.addBody({ mass, inertia, inertiaXY, position: [0,0,i*(.1875-dt)],
+        const id = addSharp(world, { mass, inertia, inertiaXY, position: [0,0,i*(.1875-dt)],
             mesh: { vertices, triangles, sweepRadius: 1/32 } });
         world.setVelocity(id, v);
         world.setAngularVelocity(id, w);

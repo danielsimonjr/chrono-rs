@@ -22,5 +22,5 @@ GetDisplacement()	81	missing	missing	missing — The stateless law takes it as a
 GetPositiveAccelerationCoeff()	84	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.
 GetNegativeAccelerationCoeff()	87	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.
 GetVelocityCoefficient()	90	rust/src/functions.rs MotionCoefficients::const_acc	createFunctionAnalysis.coefficients	rust/tests/core_function.rs + rust/tests/core_function.mjs — Two ramp pairs.
-ArchiveOut(ChArchiveOut& archive_out)	93	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Writes displacement, ramps and duration.
-ArchiveIn(ChArchiveIn& archive_in)	96	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Reads displacement, ramps and duration.
+ArchiveOut(ChArchiveOut& archive_out)	93	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Writes displacement, ramps and duration.
+ArchiveIn(ChArchiveIn& archive_in)	96	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Reads displacement, ramps and duration.

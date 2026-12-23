@@ -7,6 +7,8 @@ use chrono_rs::{
 
 fn fixture(solver: Solver, friction: f64, speed: f64) -> System {
     let mut world = System::new(Vec3::ZERO);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.joint_solver = solver;
     assert!(world.set_nsc(Some(Nsc {
         friction,
@@ -14,10 +16,14 @@ fn fixture(solver: Solver, friction: f64, speed: f64) -> System {
         ..Nsc::default()
     })));
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(4., 4., 1.)).unwrap();
+    // This scene uses no envelope unless a case sets one.
+    floor.collision_envelope = 0.;
     floor.fixed = true;
     floor.cohesion_impulse = 0.5;
     world.add_body(floor);
     let mut ball = Body::new(2., 0.499 * Vec3::Z).unwrap();
+    // This scene uses no envelope unless a case sets one.
+    ball.collision_envelope = 0.;
     ball.inertia = Vec3::new(0.2, 0.2, 0.2);
     ball.velocity = speed * Vec3::Z;
     ball.radius = 0.5;

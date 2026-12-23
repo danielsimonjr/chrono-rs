@@ -1081,6 +1081,8 @@ mod tests {
             let mut body = Body::new(1., Vec3::Z * z).unwrap();
             body.mesh = Some(mesh.clone());
             body.mesh_sweep_radius = 1. / 32.;
+            // mesh-proxies.sh uses no envelope.
+            body.collision_envelope = 0.;
             body
         })
     }

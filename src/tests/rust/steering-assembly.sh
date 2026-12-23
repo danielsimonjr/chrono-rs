@@ -196,7 +196,7 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$root/src/chrono_vehicle/ChVehicle.cpp" \
     "$root/src/chrono_models/vehicle/hmmwv/steering/HMMWV_PitmanArmShafts.cpp" \
-    -Wl,-rpath,"$build/lib" -o "$tmp/reference"
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 for family in $families; do
     [[ -n ${FILES[$family]:-} ]] || { echo "unknown family: $family" >&2; exit 2; }
     files=()

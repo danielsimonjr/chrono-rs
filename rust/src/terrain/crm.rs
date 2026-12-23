@@ -9,7 +9,9 @@
 //! `shift + 1` grid cells and the particles of the rear slab move onto the grid points ahead of
 //! the front, with their state reset (`sph::relocator`). Lengths are in m, densities in kg/m³,
 //! viscosities in Pa·s. The particle dynamics run elsewhere (`sph::crm`); the markers here are
-//! the state that a step reads and writes.
+//! the state that a step reads and writes. [CrmTerrain::system] builds the explicit SPH step
+//! (`sph::run::System`) on the same grids, with rigid bodies processed into it, and
+//! [CrmTerrain::synchronize_system] moves the patch in that system in place of the markers here.
 //!
 //! Upstream, `Synchronize` moves the walls, the domain and `shift + 1` columns of particles by
 //! `shift + 1` cells but advances the rear and front indices by `shift` only
@@ -18,12 +20,16 @@
 //! points (1 m patch, spacing 0.1 m, shift 0.3 m: 9 coincident particles after the second move),
 //! and with a shift below half the spacing the particles stop following the walls. The indices
 //! advance by `shift + 1` here; [CrmTerrain::set_compiled_quirks] restores the compiled update.
+//! The relocator functors of SphParticleRelocator.cu reset every marker array of a moved particle
+//! but its Cam-Clay state (pcEvSv), against their own comment; [CrmTerrain::synchronize_system]
+//! resets it too unless the compiled quirks are on.
 
 use crate::geometry::{Aabb, IntAabb};
 use crate::math::Vec3;
 use crate::sph::dynamics::Marker;
-use crate::sph::problem::{box_side, BcType, Error, Grid, Problem, ALL_SIDES};
+use crate::sph::problem::{box_side, cells, BcType, Error, Grid, Problem, ALL_SIDES};
 use crate::sph::relocator::{self, DefaultProperties, Tau};
+use crate::sph::run::{self, ProblemBody, System};
 
 /// The moving-patch parameters of `CRMTerrain`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +60,15 @@ pub struct CrmTerrain {
     patch: MovingPatch,
     moved: bool,
     compiled_quirks: bool,
+    /// The grids of `ConstructMovingPatch`, before `Initialize`, for [CrmTerrain::system].
+    problem: Problem,
+}
+
+/// One move of the patch: the next rear and front indices and the shift (m) of the walls.
+struct Move {
+    rear: i32,
+    front: i32,
+    step: f64,
 }
 
 fn markers(points: &[Vec3], code: f64, props: DefaultProperties) -> (Vec<Marker>, Vec<Tau>) {
@@ -88,14 +103,7 @@ impl CrmTerrain {
         }
         let mut problem =
             Problem::new(Grid::Cartesian, spacing, layers).ok_or(Error::InvalidInput)?;
-        let cells = |x: f64| -> Result<i32, Error> {
-            let r = (x / spacing).round();
-            if r.is_finite() && r.abs() < f64::from(1 << 30) {
-                Ok(r as i32)
-            } else {
-                Err(Error::InvalidInput)
-            }
-        };
+        let cells = |x: f64| cells(x, spacing);
         let (size_y, size_z) = (cells(box_size.y)?, cells(box_size.z)?);
         let shift = cells(shift_distance)?;
         let front = cells(box_size.x)?;
@@ -143,7 +151,21 @@ impl CrmTerrain {
             patch,
             moved: false,
             compiled_quirks: false,
+            problem,
         })
+    }
+
+    /// The explicit SPH step on the grids of the patch (`ChFsiProblemSPH::Initialize` with the
+    /// rigid bodies of `bodies`, see [System::from_problem]); `config.d0` must be the spacing of
+    /// the patch, `props` gives the initial particle state. The relocated particles take the
+    /// density and viscosity of `config`.
+    pub fn system(
+        &self,
+        config: run::Config,
+        props: &crate::sph::problem::ParticleProperties,
+        bodies: &[ProblemBody],
+    ) -> Result<(System, Vec<usize>), Error> {
+        System::from_problem(&mut self.problem.clone(), config, props, bodies)
     }
 
     /// `UpdateAABBs`: the source and destination boxes of the next move.
@@ -163,34 +185,14 @@ impl CrmTerrain {
     /// patch moved; a non-finite position moves nothing.
     pub fn synchronize(&mut self, body_x: f64) -> bool {
         self.moved = false;
+        let Some(mv) = self.next_move(body_x) else {
+            return false;
+        };
         let s = self.spacing;
-        let dist = s * f64::from(self.patch.front) - body_x;
-        if !dist.is_finite() || dist >= self.patch.buffer {
-            return false;
-        }
-        let advance = if self.compiled_quirks {
-            self.patch.shift
-        } else {
-            self.patch.shift + 1
-        };
-        let Some(rear) = self.patch.rear.checked_add(advance) else {
-            return false;
-        };
-        let Some(front) = self.patch.front.checked_add(advance) else {
-            return false;
-        };
-        if front
-            .checked_add(self.patch.shift)
-            .and_then(|f| f.checked_add(1))
-            .is_none()
-        {
-            return false;
-        }
-        let step = s * f64::from(self.patch.shift + 1);
         relocator::shift(
             &mut self.bce,
             &mut self.bce_tau,
-            Vec3::new(step, 0., 0.),
+            Vec3::new(mv.step, 0., 0.),
             self.props,
         );
         let (lo, hi) = (self.patch.rear_box.min, self.patch.rear_box.max);
@@ -203,17 +205,71 @@ impl CrmTerrain {
             s,
             self.props,
         );
-        self.patch.rear = rear;
-        self.patch.front = front;
-        Self::update_boxes(&mut self.patch, s);
-        self.domain.min.x += step;
-        self.domain.max.x += step;
-        self.moved = true;
+        self.commit(mv);
         true
     }
 
-    /// Advance the rear and front indices by `shift` cells per move, as compiled (see the module
-    /// documentation).
+    /// [Self::synchronize] on the marker state of `system` (built by [Self::system]) instead of
+    /// the markers here: the walls, the rear slab of particles and the computational domain of
+    /// the system move ([System::move_patch]). Returns whether the patch moved; with the system
+    /// rejecting the move (a non-finite position), nothing changes.
+    pub fn synchronize_system(&mut self, system: &mut System, body_x: f64) -> bool {
+        self.moved = false;
+        let Some(mv) = self.next_move(body_x) else {
+            return false;
+        };
+        let p = &self.patch;
+        let moved = system.move_patch(
+            Vec3::new(mv.step, 0., 0.),
+            p.rear_box.min,
+            p.rear_box.max,
+            p.front_grid,
+            self.spacing,
+            self.compiled_quirks,
+        );
+        if moved.is_none() {
+            return false;
+        }
+        self.commit(mv);
+        true
+    }
+
+    /// The move of `Synchronize` for the body at `body_x` (m), or None when the body is at least
+    /// the buffer distance from the front, its position is not finite or the indices overflow.
+    fn next_move(&self, body_x: f64) -> Option<Move> {
+        let s = self.spacing;
+        let dist = s * f64::from(self.patch.front) - body_x;
+        if !dist.is_finite() || dist >= self.patch.buffer {
+            return None;
+        }
+        let advance = if self.compiled_quirks {
+            self.patch.shift
+        } else {
+            self.patch.shift + 1
+        };
+        let rear = self.patch.rear.checked_add(advance)?;
+        let front = self.patch.front.checked_add(advance)?;
+        front.checked_add(self.patch.shift)?.checked_add(1)?;
+        Some(Move {
+            rear,
+            front,
+            step: s * f64::from(self.patch.shift + 1),
+        })
+    }
+
+    /// The bookkeeping after a move: indices, boxes and domain.
+    fn commit(&mut self, mv: Move) {
+        self.patch.rear = mv.rear;
+        self.patch.front = mv.front;
+        Self::update_boxes(&mut self.patch, self.spacing);
+        self.domain.min.x += mv.step;
+        self.domain.max.x += mv.step;
+        self.moved = true;
+    }
+
+    /// Advance the rear and front indices by `shift` cells per move, and keep the Cam-Clay state
+    /// (pcEvSv) of the particles that [Self::synchronize_system] moves, as compiled (see the
+    /// module documentation and [System::move_patch]).
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -346,6 +402,13 @@ mod tests {
             0.3
         )
         .is_err());
+        // A shift of more cells than a problem can hold is rejected with the error of the
+        // problem's cell count, before any marker is made.
+        let shift = 1.01 * crate::sph::problem::MAX_POINTS as f64 * 0.1;
+        assert_eq!(
+            CrmTerrain::moving_patch(0.1, 1, PROPS, Vec3::new(0.3, 0.2, 0.1), 0.1, shift).err(),
+            Some(Error::TooLarge)
+        );
         let mut t =
             CrmTerrain::moving_patch(0.1, 1, PROPS, Vec3::new(0.3, 0.2, 0.1), 0.1, 0.1).unwrap();
         let before = t.clone();

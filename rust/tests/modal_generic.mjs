@@ -120,7 +120,7 @@ const arrowSystem = (n, m = 0) => {
 };
 for (const [kind, n, m] of [["undampedModes", 390, 10], ["lanczosModes", 390, 10], ["dampedModes", 195, 10]]) {
     const start = Date.now();
-    const modes = modal[kind](arrowSystem(n, m), { requests: [[60, 0.5], [40, 3]] });
+    const modes = modal[kind](arrowSystem(n, m), { requests: [[60, 0.5 / (2 * Math.PI)], [40, 3 / (2 * Math.PI)]] });
     const seconds = (Date.now() - start) / 1000;
     assert.ok(modes.eigenvalues.length >= 1, kind);
     console.log(`largest ${kind}: ${seconds.toFixed(1)} s`);

@@ -12,14 +12,19 @@ use crate::{
     },
 };
 
+mod assembly;
 mod json;
+pub use assembly::ShaftPowertrainAssembly;
 
-/// Validated vehicle component files. The two motor inertias and the two
-/// housing inertias each act on a common shaft in the coupled solve.
+/// Validated vehicle component files. [ShaftPowertrainSpec::install] puts
+/// the two motor inertias and the two housing inertias each on a common shaft
+/// in the coupled solve; [ShaftPowertrainSpec::install_assembly] keeps them apart.
 #[derive(Clone, Debug)]
 pub struct ShaftPowertrainSpec {
-    motor_inertia: f64,
-    block_inertia: f64,
+    /// Engine and transmission motorshaft inertias in kg·m².
+    motor_inertias: [f64; 2],
+    /// Engine block and transmission block inertias in kg·m².
+    block_inertias: [f64; 2],
     input_inertia: f64,
     drive_inertia: f64,
     torque: Vec<[f64; 2]>,
@@ -80,8 +85,8 @@ impl ShaftPowertrainSpec {
     // inertia. Adding two positive inertias can still overflow.
     fn valid(&self) -> bool {
         let (down, up, latency) = self.shifts();
-        self.motor_inertia.is_finite()
-            && self.block_inertia.is_finite()
+        (self.motor_inertias[0] + self.motor_inertias[1]).is_finite()
+            && (self.block_inertias[0] + self.block_inertias[1]).is_finite()
             && valid_parameters(&self.forward, self.reverse, down, up, latency)
             && match &self.connection {
                 Connection::Automatic {
@@ -127,8 +132,8 @@ impl ShaftPowertrainSpec {
         let input = motor + 2;
         train.shafts[drive].inertia = inertia;
         for (inertia, speed) in [
-            (self.motor_inertia, ingear),
-            (self.block_inertia, housing),
+            (self.motor_inertias[0] + self.motor_inertias[1], ingear),
+            (self.block_inertias[0] + self.block_inertias[1], housing),
             (self.input_inertia, ingear),
         ] {
             train.shafts.push(Shaft {
@@ -246,27 +251,24 @@ pub(crate) fn shaft_controls(
     ) else {
         return false;
     };
-    let [motor, block] = engine.shafts;
+    // The converter or clutch joins a motorshaft to the gearbox input; the
+    // converter reacts on the gearbox housing. The engine may sit on its own
+    // shafts (ShaftPowertrainAssembly) or share them (ShaftPowertrain).
     let [input, _, housing] = gearbox.shafts;
-    if housing != block || !(0.0..=1.).contains(&throttle) || !(0.0..=1.).contains(&clutch_pedal) {
+    if !(0.0..=1.).contains(&throttle) || !(0.0..=1.).contains(&clutch_pedal) {
         return false;
     }
     let pedal = match (converter, clutch) {
         (Some(id), None)
             if clutch_pedal == 0.
-                && matches!(train.converters.get(id), Some(c) if c.shafts == [motor,input,block]) =>
+                && matches!(train.converters.get(id), Some(c) if c.shafts[1..] == [input, housing]) =>
         {
             None
         }
         (None, Some(id)) if gear.is_some() => match train.links.get_mut(id) {
             Some(
-                Link::ControlledClutch {
-                    a, b, modulation, ..
-                }
-                | Link::Clutch {
-                    a, b, modulation, ..
-                },
-            ) if *a == motor && *b == input => Some(modulation),
+                Link::ControlledClutch { b, modulation, .. } | Link::Clutch { b, modulation, .. },
+            ) if *b == input => Some(modulation),
             _ => return false,
         },
         _ => return false,

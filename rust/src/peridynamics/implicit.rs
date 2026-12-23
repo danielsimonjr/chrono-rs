@@ -21,7 +21,7 @@ pub(super) fn advance(
             free.extend([0.; 3]);
             continue;
         }
-        let mass = model.density() * node.volume;
+        let mass = model.node_mass(i);
         let external = loads.get(i).copied().unwrap_or(Vec3::ZERO);
         let force = if options.is_none() {
             model.response.forces[i] + external

@@ -291,8 +291,10 @@ fn write_train(
                 damping,
                 phase_a,
                 phase_b,
+                compiled_quirks,
             } => {
-                w.u8(1)?;
+                // Tag 14 for the compiled quirks (not read by older readers).
+                w.u8(if compiled_quirks { 14 } else { 1 })?;
                 w.usize(a)?;
                 w.usize(b)?;
                 w.f64(ratio)?;
@@ -517,7 +519,7 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 b,
                 ratio: r.f64()?,
             },
-            1 => Link::CompliantGear {
+            tag @ (1 | 14) => Link::CompliantGear {
                 a,
                 b,
                 ratio: r.f64()?,
@@ -525,6 +527,7 @@ pub fn load(bytes: &[u8]) -> Option<Train> {
                 damping: r.f64()?,
                 phase_a: r.f64()?,
                 phase_b: r.f64()?,
+                compiled_quirks: tag == 14,
             },
             7 | 8 => Link::ControlledClutch {
                 a,
