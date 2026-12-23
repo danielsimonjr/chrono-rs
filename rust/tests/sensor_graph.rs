@@ -55,6 +55,18 @@ fn every_filter_on_every_sensor_and_buffer() {
         rows += 1;
     }
     assert_eq!(rows, 11628);
+    // chrono_sensor declares no access filter for Half4 and Float4, so the
+    // table has no such rows: the kinds that name one must be refused.
+    for b in [BufferKind::Half4, BufferKind::Float4] {
+        assert!(!b.has_access_filter());
+        for c in SensorClass::ALL {
+            let got = initialize_filter(FilterKind::Access(b), "F", "S", c, Some(b));
+            assert!(
+                matches!(got, Err(GraphError::BufferTypeMismatch { .. })),
+                "{b:?} {c:?}"
+            );
+        }
+    }
     assert!(
         wrong.is_empty(),
         "{} rows differ:\n{}",
