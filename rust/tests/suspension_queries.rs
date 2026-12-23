@@ -493,8 +493,16 @@ fn constraint_violations_match_chrono() {
                         assert!(v.rotation >= c[2].abs() - LOGS);
                         (norm(&c[..2]), None)
                     }
-                    // The first row; the log reads five more values past the end of the vector.
-                    "point-plane" => (c[0].abs(), Some(0.)),
+                    // The one row of the vector. The log reads five more values past its end (ChSolidAxle.cpp:593-599),
+                    // memory that differs between runs: the table keeps the row only.
+                    "point-plane" => {
+                        assert_eq!(
+                            c.len(),
+                            1,
+                            "{file}: {name} holds values past the end of the vector"
+                        );
+                        (c[0].abs(), Some(0.))
+                    }
                     kind => panic!("unknown joint {kind}"),
                 };
                 let errors = [

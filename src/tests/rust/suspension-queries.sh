@@ -13,7 +13,8 @@
 # OUT/suspension-logs.csv holds the reports of the same suspensions at assembly, again after the case index and a kind:
 #  0 LogConstraintViolations(side), once every free body is displaced by 1e-3 (sin a, sin(2a + 1), sin(3a + 2)) m and turned
 #    by the rotation vector 1e-2 (cos a, cos(2a + 1), cos(3a + 2)) in world axes, a = 37 x + 11 y + 5 z + mass of its center
-#    and mass: side, label, then the printed components
+#    and mass: side, label, then the printed components (of the ChSolidAxle point-plane joint the one component of its
+#    vector: the log reads five more values past its end)
 #  1 LogHardpointLocations(ref = (0.1, 0.2, 0.3), inches), of the templates that declare it: inches, name, x, y, z (of
 #    ChThreeLinkIRS the formula of the method over its PointId names)
 #  2 GetAntirollBody(side) of the templates that declare it: side, center xyz of the body
@@ -283,8 +284,14 @@ static void logs(ChSystem& sys, ChSuspension* s, int id, std::ostream& csv) {
     }
     sys.Update(UpdateFlags::UPDATE_ALL);
     for (int side = 0; side < 2; side++)
-        for (auto& l : printed([&] { s->LogConstraintViolations(static_cast<VehicleSide>(side)); }))
-            csv << id << ",0," << side << ',' << fields(l) << '\n';
+        for (auto& l : printed([&] { s->LogConstraintViolations(static_cast<VehicleSide>(side)); })) {
+            std::string row = fields(l);
+            // ChSolidAxle.cpp:593-599 prints six values of the one-row point-plane violation. The five past the end of
+            // the vector are whatever memory follows it and differ between runs: keep the value of the vector.
+            if (row.rfind("Bell Crank point-plane,", 0) == 0)
+                row = row.substr(0, row.find(',', row.find(',') + 1));
+            csv << id << ",0," << side << ',' << row << '\n';
+        }
 }
 
 int main(int argc, char** argv) {
