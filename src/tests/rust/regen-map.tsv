@@ -128,6 +128,7 @@ core-inertia.csv	core-inertia		cpp.csv
 core-mass-properties.csv	core-mass-properties		cpp.csv
 core-body-identity.csv	core-body-identity		cpp.csv
 core-inactive-body.csv	core-inactive-body		core-inactive-body.csv
+core-system-timestepper.csv	core-system-timestepper		core-system-timestepper.csv
 core-nsc-restitution.csv	core-nsc-restitution		core-nsc-restitution.csv
 core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv

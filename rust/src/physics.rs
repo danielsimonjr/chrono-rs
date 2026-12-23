@@ -1028,6 +1028,7 @@ pub struct System {
     pub gravity: Vec3,
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
+    timestepper: crate::timestepper::Type,
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
@@ -1103,6 +1104,7 @@ impl System {
             gravity,
             mesh_contact_mode: MeshContactMode::Scalar,
             joint_solver: Default::default(),
+            timestepper: Default::default(),
             solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
@@ -2206,14 +2208,62 @@ impl System {
         result
     }
 
-    /// Advance by semi-implicit Euler. Choose a step small enough to resolve the
-    /// fastest spring or contact oscillation. Errors leave the state unchanged.
-    /// Bushings enter the system matrix of the step as linearised implicit terms
-    /// (see `joints::implicit`), as in Chrono's implicit Euler step, with joints,
-    /// shafts and contacts alike. [Self::step_failure] names the cause of a
-    /// constraint failure.
+    /// `ChSystem::SetTimestepperType`, with the switch of ChSystem.cpp:474-524: [Type::Custom] changes nothing, and
+    /// [Type::EulerExplicitI] and [Type::EulerSemiImplicit], which C++ refuses with an exception, are refused here
+    /// with [Error::InvalidStep] and the state unchanged. The iteration limits that the switch sets (4 for
+    /// EULER_IMPLICIT, TRAPEZOIDAL, TRAPEZOIDAL_LINEARIZED and HHT) belong to the type.
+    ///
+    /// [Type]: crate::timestepper::Type
+    /// [Type::Custom]: crate::timestepper::Type::Custom
+    /// [Type::EulerExplicitI]: crate::timestepper::Type::EulerExplicitI
+    /// [Type::EulerSemiImplicit]: crate::timestepper::Type::EulerSemiImplicit
+    pub fn set_timestepper_type(&mut self, kind: crate::timestepper::Type) -> Result<(), Error> {
+        use crate::timestepper::Type;
+        match kind {
+            Type::Custom => {}
+            Type::EulerExplicitI | Type::EulerSemiImplicit => return Err(Error::InvalidStep),
+            _ => self.timestepper = kind,
+        }
+        Ok(())
+    }
+
+    /// `ChSystem::GetTimestepperType`. A new system uses EULER_IMPLICIT_LINEARIZED, as a ChSystem does.
+    pub fn timestepper_type(&self) -> crate::timestepper::Type {
+        self.timestepper
+    }
+
+    /// `ChSystem::DoStepDynamics` with the timestepper of [Self::set_timestepper_type]. Errors leave the state
+    /// unchanged; [Self::step_failure] names the cause of a constraint failure.
+    ///
+    /// - EULER_IMPLICIT_LINEARIZED (the default) solves one linear system for the velocities at the end of the
+    ///   step and moves the positions with them. Bushings enter its matrix as linearised implicit terms (see
+    ///   `joints::implicit`), with joints, shafts and contacts alike. Choose a step small enough to resolve the
+    ///   fastest spring or contact oscillation.
+    /// - EULER_EXPLICIT_II, RUNGE_KUTTA, HEUN and LEAPFROG take the stages of [Self::step_explicit] and serve the
+    ///   same systems: free bodies, rods and springs, without contacts. Any other content fails with
+    ///   [Error::ConstraintFailure].
+    /// - The other implicit types are not connected to the rigid world yet and fail with
+    ///   [Error::InvalidEnvironment]. So do [Self::step_filtered] and the coupled steps of other modules for any
+    ///   type but the default.
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
-        self.step_with_loads(dt, |_| {})
+        use crate::timestepper::Type;
+        match self.timestepper {
+            Type::EulerImplicitLinearized => self.step_with_loads(dt, |_| {}),
+            kind => match kind.explicit() {
+                Some(method) => {
+                    self.step_failure = None;
+                    let stepper = crate::timestepper::ExplicitStepper {
+                        method,
+                        ..Default::default()
+                    };
+                    self.advance_explicit(dt, stepper, None).map(|_| ())
+                }
+                None => {
+                    self.step_failure = None;
+                    Err(Error::InvalidEnvironment)
+                }
+            },
+        }
     }
 
     // A YAML BB profile uses the requested iteration budget and accepts
@@ -2282,6 +2332,10 @@ impl System {
         select: impl FnOnce(&mut Vec<Hit>, &[ContactManifold]) -> Result<(), Error>,
     ) -> Result<(), Error> {
         self.step_failure = None;
+        // The filtered, coupled and loaded steps are EULER_IMPLICIT_LINEARIZED steps: refuse them for another type.
+        if self.timestepper != crate::timestepper::Type::EulerImplicitLinearized {
+            return Err(Error::InvalidEnvironment);
+        }
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);

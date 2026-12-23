@@ -83,6 +83,8 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 /// Names and tags of bodies that set them (`ChObj::ArchiveOut` writes `m_name` and `m_tag`).
 const OBJECT_TAG: [u8; 4] = *b"OB01";
+// The ChTimestepper::Type value of a system whose type is not the default.
+const TIMESTEPPER_TAG: [u8; 4] = *b"TT01";
 /// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
 const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
@@ -2473,6 +2475,12 @@ impl System {
                 }
             }
         }
+        if self.timestepper != crate::timestepper::Type::default() {
+            for byte in TIMESTEPPER_TAG {
+                w.u8(byte)?;
+            }
+            w.u8(self.timestepper.id() as u8)?;
+        }
         // The identifier is not stored: a restored body is a new object, as after a C++ archive.
         let named = self
             .bodies
@@ -2629,6 +2637,7 @@ impl System {
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
             PROXIMITY_TAG,
+            TIMESTEPPER_TAG,
             OBJECT_TAG,
             RAW_HISTORY_TAG,
         ]
@@ -3053,6 +3062,16 @@ impl System {
                             crate::loads::LinkLoad::read(&mut r, &system.joints, &system.bodies)?;
                         system.link_loads.push(load);
                     }
+                }
+                TIMESTEPPER_TAG => {
+                    let kind = crate::timestepper::Type::from_id(usize::from(r.u8()?))?;
+                    // The default is encoded by omission; CUSTOM is never stored.
+                    if kind == crate::timestepper::Type::default()
+                        || kind == crate::timestepper::Type::Custom
+                    {
+                        return None;
+                    }
+                    system.set_timestepper_type(kind).ok()?;
                 }
                 OBJECT_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 8 + 1, |r, body| {
@@ -7297,6 +7316,36 @@ mod tests {
         let n = u32::from_le_bytes(longer[size..size + 4].try_into().unwrap());
         longer[size..size + 4].copy_from_slice(&(n + 1).to_le_bytes());
         assert!(System::from_checkpoint(&seal(longer)).is_none());
+    }
+
+    #[test]
+    fn timestepper_section_holds_a_stored_type() {
+        use crate::timestepper::Type;
+        let seal = |mut bytes: Vec<u8>| {
+            bytes.truncate(bytes.len() - 4);
+            bytes.extend(crate::archive::crc32(&bytes).to_le_bytes());
+            bytes
+        };
+        let mut world = System::from_checkpoint(&legacy_bodies(2).finish()).unwrap();
+        world.set_timestepper_type(Type::Heun).unwrap();
+        let saved = world.checkpoint().unwrap();
+        let at = saved.windows(4).position(|w| w == TIMESTEPPER_TAG).unwrap();
+        assert_eq!(saved[at + 4], Type::Heun.id() as u8);
+        assert_eq!(
+            System::from_checkpoint(&saved).unwrap().timestepper_type(),
+            Type::Heun
+        );
+        let with = |id: u8| {
+            let mut bytes = saved.clone();
+            bytes[at + 4] = id;
+            System::from_checkpoint(&seal(bytes)).map(|s| s.timestepper_type())
+        };
+        assert_eq!(with(Type::Hht.id() as u8), Some(Type::Hht));
+        // The default is stored by omission, CUSTOM is never stored, C++ refuses the first-order explicit and the
+        // semi-implicit types, and 14 is no type.
+        for id in [7, 13, 0, 2, 14, 255] {
+            assert_eq!(with(id), None, "{id}");
+        }
     }
 
     #[test]

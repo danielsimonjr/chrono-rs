@@ -422,7 +422,7 @@ item or a test that never names the item.
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 5 | 5 | 5 | 1 |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 3 | 3 | 3 | 3 |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 | 0 |
-| [ChSystem.h](ChSystem.h.tsv) | 194 | 111 | 125 | 115 | 13 |
+| [ChSystem.h](ChSystem.h.tsv) | 194 | 109 | 123 | 113 | 13 |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 2 | 8 | 7 | 0 |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 7 | 7 | 7 | 0 |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 15 | 15 | 15 | 0 |
@@ -1341,7 +1341,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 26376 | 10181 | 11951 | 11484 | 2275 |
+| **All reviewed declarations** | 26376 | 10179 | 11949 | 11482 | 2275 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

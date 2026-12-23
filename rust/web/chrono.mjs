@@ -688,6 +688,12 @@ function rigidStateApi(wasm, counts) {
             const [solveCalls, lumpingError] = geometryResult(wasm, 2);
             return { solveCalls, lumpingError };
         },
+        // ChSystem::SetTimestepperType by enumerator name; step(dt) then uses that type. CUSTOM keeps the type.
+        setTimestepperType(name) {
+            const id = timestepperTypes.indexOf(name);
+            check(id >= 0 && wasm.system_set_timestepper(id));
+        },
+        timestepperType: () => timestepperTypes[wasm.system_timestepper()],
         stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", options = {}) {
             check(isArchiveRecord(options));
             const { penalty = null, ...projection } = options;
@@ -21250,6 +21256,9 @@ async function writeSettingsArchive(source, values, writer) {
 
 const explicitMethods = ["EULER_EXPLICIT_I", "EULER_EXPLICIT_II", "EULER_SEMI_IMPLICIT",
     "RUNGE_KUTTA", "HEUN", "LEAPFROG"];
+// ChTimestepper::Type in the order of its declaration.
+const timestepperTypes = [...explicitMethods, "EULER_IMPLICIT", "EULER_IMPLICIT_LINEARIZED",
+    "EULER_IMPLICIT_PROJECTED", "TRAPEZOIDAL", "TRAPEZOIDAL_LINEARIZED", "NEWMARK", "HHT", "CUSTOM"];
 
 function explicitPenalty(input) {
     if (input === null) return null;

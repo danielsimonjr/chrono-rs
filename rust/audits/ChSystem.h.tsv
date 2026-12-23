@@ -6,8 +6,8 @@ Clone() const = 0	79	rust/src/physics.rs System::clone	missing	missing — Copy 
 Create(ChContactMethod contact_method)	81	rust/src/physics.rs System::new then System::set_nsc or System::set_smc	createSystem then world.setNsc or world.setSmc	rust/tests/bushing_contact.rs (not named) — No factory: the contact method is chosen after creation.
 SetName(const std::string& name)	84	missing	missing	missing — No system name.
 GetName() const	87	missing	missing	missing — No system name.
-SetTimestepperType(ChTimestepper::Type type)	94	missing	missing	missing — System::step is semi-implicit Euler with linearised bushings; System::step_explicit and rust/src/physics/explicit.rs give the explicit methods. The implicit Euler, trapezoidal, Newmark and HHT steppers run only on rust/src/constrained_hht.rs State and SliderAssembly. C++ defaults to EULER_IMPLICIT_LINEARIZED.
-GetTimestepperType() const	97	missing	missing	missing — No timestepper object on System.
+SetTimestepperType(ChTimestepper::Type type)	94	rust/src/physics.rs System::set_timestepper_type	setTimestepperType	rust/tests/core_system_timestepper.rs + rust/tests/core_system_timestepper.mjs — The switch of ChSystem.cpp:474-524 (CUSTOM keeps the type, EULER_EXPLICIT_I and EULER_SEMI_IMPLICIT refused). System::step steps EULER_IMPLICIT_LINEARIZED and the four explicit types; EULER_IMPLICIT, EULER_IMPLICIT_PROJECTED, TRAPEZOIDAL, TRAPEZOIDAL_LINEARIZED, NEWMARK and HHT are stored but a step fails with InvalidEnvironment.
+GetTimestepperType() const	97	rust/src/physics.rs System::timestepper_type	timestepperType	rust/tests/core_system_timestepper.rs + rust/tests/core_system_timestepper.mjs — The type as timestepper::Type; checkpoints keep it.
 SetTimestepper(std::shared_ptr<ChTimestepper> stepper)	100	missing	missing	missing — No timestepper object on System.
 GetTimestepper() const	103	missing	missing	missing — No timestepper object on System.
 SetCollisionSystemType(ChCollisionSystem::Type type)	106	missing	missing	missing — One built-in collision system: sweep-and-prune broadphase with the multicore-style narrowphase. rust/src/collision Bullet pairs are not selectable on System.
