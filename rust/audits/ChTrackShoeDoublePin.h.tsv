@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChTrackShoeDoublePin()	36	rust/src/driveline/track/double_pin.rs DoublePinShoe	doublePinTrack()	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — Topology as a value: one connector or two connectors. The mass and inertia of the bodies are not ported.
 ~ChTrackShoeDoublePin()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName()	43	missing	missing	missing — No runtime template-name query.
+GetTemplateName()	43	rust/src/driveline/track/shoe.rs TrackShoe::template_name	trackShoe().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — TrackShoeDoublePin of the M113 double-pin shoe.
 GetPitch()	47	rust/src/driveline/track/double_pin/assembly.rs DoublePinSpec::assemble	doublePinTrack()	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — The chain advance per shoe is the shoe length plus the connector length, checked through the pin chain.
 GetTension()	52	missing	missing	missing — The layout carries no joint forces. A moving double-pin chain is not ported.
 Construct()	60	rust/src/driveline/track/double_pin/assembly.rs DoublePinSpec::assemble	doublePinTrack()	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — Body poses only. No collision families, materials or joint objects.

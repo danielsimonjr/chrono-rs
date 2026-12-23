@@ -386,6 +386,15 @@ pub enum TrackShoe {
 }
 
 impl TrackShoe {
+    /// `GetTemplateName` of ChTrackShoeSinglePin, ChTrackShoeDoublePin and ChTrackShoeBandBushing.
+    pub fn template_name(&self) -> &'static str {
+        match self {
+            Self::SinglePin(_) => "TrackShoeSinglePin",
+            Self::DoublePin(_) => "TrackShoeDoublePin",
+            Self::Band(_) => "TrackShoeBandBushing",
+        }
+    }
+
     /// Read a TrackShoeSinglePin or TrackShoeDoublePin description.
     pub fn from_json(text: &str) -> Option<Self> {
         match Object::parse_vehicle(text)?.part()? {

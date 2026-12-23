@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChTrackAssemblyDoublePin()	47	rust/src/driveline/track/double_pin/assembly.rs DoublePinSpec::m113	doublePinTrack("left")	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — M113 left and right presets and custom specifications. No subsystem objects.
 ~ChTrackAssemblyDoublePin()	51	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName()	54	missing	missing	missing — No runtime template-name query.
+GetTemplateName()	54	rust/src/driveline/track/description.rs ChainKind::template_name	trackAssembly().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — TrackAssemblyDoublePin of the M113 double-pin assembly.
 GetNumTrackShoes()	57	rust/src/driveline/track/double_pin/assembly.rs DoublePinLayout::shoes	doublePinTrack().shoes	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — The number of laid-out shoes.
 GetSprocket()	60	rust/src/driveline/track/double_pin.rs DoublePinSprocket	doublePinSprocketContacts()	rust/tests/track_double_sprocket.rs + rust/tests/track_double_sprocket.mjs — The sprocket enters the assembly as a gear specification.
 GetTrackShoe()	63	rust/src/driveline/track/double_pin/assembly.rs DoublePinLayout::shoes	doublePinTrack().shoes[i]	rust/tests/track_double_pin.rs + rust/tests/track_double_pin.mjs — Body frames of each shoe, in assembly order.

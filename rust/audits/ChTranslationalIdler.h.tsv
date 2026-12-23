@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChTranslationalIdler()	53	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
 ~ChTranslationalIdler()	54	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName()	57	missing	missing	missing — No runtime template-name query.
+GetTemplateName()	57	rust/src/driveline/track/idler.rs Idler::template_name	trackIdler().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — TranslationalIdler of the M113 idler.
 GetCarrierBody()	60	rust/src/driveline/track/idler.rs CarrierPose::carrier	trackIdler().carrier	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The carrier frame at the carrier centre of mass. No body object.
 GetTensioner()	63	rust/src/driveline/track/idler.rs Idler::tension	trackIdlerTension()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — The spring-damper force of the tensioner. The joint and the link are not solved.
 AddVisualizationAssets()	77	missing	missing	missing — Visualization is out of scope.

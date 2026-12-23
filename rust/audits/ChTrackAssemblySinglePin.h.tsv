@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChTrackAssemblySinglePin()	45	rust/src/driveline/track/drive/pair.rs M113TrackPair::new and suspended	createM113TrackPair	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Constructs two single-pin M113 chains, coaxial gear shafts and a planar chassis together.
 ~ChTrackAssemblySinglePin()	49	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName()	52	missing	missing	missing — No runtime template-name query.
+GetTemplateName()	52	rust/src/driveline/track/description.rs ChainKind::template_name	trackAssembly().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — TrackAssemblySinglePin of the M113 single-pin assembly.
 GetNumTrackShoes()	55	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes.length	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — The left and right chains hold 63 and 64 shoes, respectively.
 GetSprocket()	58	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks and M113Chassis::gear_positions	state().left and right	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Sprocket states embedded in each track.
 GetTrackShoe()	61	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Ordered shoe states for one planar chain, without mutable body handles.

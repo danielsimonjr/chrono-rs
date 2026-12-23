@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChTrackShoeSinglePin()	40	rust/src/driveline/track/components.rs M113Side::shoes	m113Components().left.shoes	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Preset shoe geometry and mass properties as component snapshots.
 ~ChTrackShoeSinglePin()	43	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName()	46	missing	missing	missing — No runtime template-name query.
+GetTemplateName()	46	rust/src/driveline/track/shoe.rs TrackShoe::template_name	trackShoe().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — TrackShoeSinglePin of the M113 single-pin shoe.
 GetTension()	50	rust/src/driveline/track/drive.rs ShoeState::tension	state().shoes[i].tension	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Outgoing joint force magnitude only.
 Construct()	57	rust/src/driveline/track/drive.rs M113Track::new	createM113Track	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Single-pin M113 shoe poses. The planar solver has separate sprocket and pad contacts. No full collision-family registry.
 InitializeInertiaProperties()	63	rust/src/driveline/track/components.rs M113Side::shoes	m113Components().left.shoes	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Preset shoe geometry and mass properties as component snapshots.

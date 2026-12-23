@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChSingleTrackWheel()	37	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
 ~ChSingleTrackWheel()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName()	43	missing	missing	missing — No runtime template-name query.
+GetTemplateName()	43	rust/src/driveline/track/wheel.rs TrackWheel::template_name	trackWheel().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — SingleTrackWheel of a wheel file with that template.
 GetType()	46	rust/src/driveline/track/wheel.rs TrackWheel::double	trackWheel().template	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The guide pin type follows the wheel topology.
 Construct()	49	rust/src/driveline/track/wheel.rs TrackWheel::local_cylinders	trackWheel().cylinders	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Contact cylinders against the real Construct code read back from a rigid body. Source: Single track wheel .cpp.
 AddVisualizationAssets()	56	missing	missing	missing — Visualization is out of scope.

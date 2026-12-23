@@ -75,6 +75,18 @@ pub enum ChainKind {
     BandBushing,
 }
 
+impl ChainKind {
+    /// `GetTemplateName` of ChTrackAssemblySinglePin, ChTrackAssemblyDoublePin and
+    /// ChTrackAssemblyBandBushing.
+    pub fn template_name(self) -> &'static str {
+        match self {
+            Self::SinglePin => "TrackAssemblySinglePin",
+            Self::DoublePin => "TrackAssemblyDoublePin",
+            Self::BandBushing => "TrackAssemblyBandBushing",
+        }
+    }
+}
+
 /// A part file and its location in the assembly frame in m.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartRef {
@@ -293,6 +305,14 @@ pub enum TrackBrake {
 }
 
 impl TrackBrake {
+    /// `GetTemplateName` of ChTrackBrakeSimple and ChTrackBrakeShafts.
+    pub fn template_name(&self) -> &'static str {
+        match self {
+            Self::Simple(_) => "TrackBrakeSimple",
+            Self::Shafts(_) => "TrackBrakeShafts",
+        }
+    }
+
     /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts description.
     pub fn from_json(text: &str) -> Option<Self> {
         match SimpleBrakeSpec::from_json(text) {
@@ -470,6 +490,14 @@ pub enum TrackDriveline {
 }
 
 impl TrackDriveline {
+    /// `GetTemplateName` of ChSimpleTrackDriveline and ChTrackDrivelineBDS.
+    pub fn template_name(&self) -> &'static str {
+        match self {
+            Self::Simple { .. } => "SimpleTrackDriveline",
+            Self::Bds(_) => "TrackDrivelineBDS",
+        }
+    }
+
     /// Read a Chrono SimpleTrackDriveline or TrackDrivelineBDS description.
     pub fn from_json(text: &str) -> Option<Self> {
         super::simple_bias(text)
