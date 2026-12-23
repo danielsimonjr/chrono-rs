@@ -24,7 +24,10 @@ const models = await createVehicleModels(module);
 // Classes in the order of the generator: Pitman arms, rack-pinions, rotary arms, Pitman arm shafts.
 const classes = ["ARTcar_PitmanArm", "FEDA_PitmanArm", "Generic_PitmanArm", "HMMWV_PitmanArm", "BMW_E90_Steering",
     "CityBus_RackPinion", "Gator_RackPinion", "Generic_RackPinion", "HMMWV_RackPinion", "Sedan_RackPinion",
-    "CityBus_RotaryArm", "G500_RotaryArm", "Cherokee_Steering", "HMMWV_PitmanArmShafts"];
+    "CityBus_RotaryArm", "G500_RotaryArm", "Cherokee_Steering", "HMMWV_PitmanArmShafts",
+    // Block of the MAN, mrole and UAZBUS steering classes.
+    "mrole_PitmanArm", "mrole_RackPinion1", "mrole_RackPinion2", "MAN_5t_RotaryArm", "MAN_10t_RotaryArm2",
+    "UAZBUS_RotaryArm", "mrole_PitmanArmShafts"];
 const rows = (await readFile(new URL("models-steering.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);

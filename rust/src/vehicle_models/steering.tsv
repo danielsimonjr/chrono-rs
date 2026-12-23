@@ -219,3 +219,109 @@ hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Location Link	v	0.129,-0.32
 hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Direction	v	0,0,1
 hmmwv	HMMWV_PitmanArmShafts	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
 hmmwv	HMMWV_PitmanArmShafts	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
+mrole	mrole_PitmanArm	Name	s	mrole_PitmanArm
+mrole	mrole_PitmanArm	Type	s	Steering
+mrole	mrole_PitmanArm	Template	s	PitmanArm
+mrole	mrole_PitmanArm	Vehicle-Frame Inertia	b	false
+mrole	mrole_PitmanArm	Steering Link|Mass	n	3.6814844109
+mrole	mrole_PitmanArm	Steering Link|COM	v	0.129,0,0
+mrole	mrole_PitmanArm	Steering Link|Moments of Inertia	v	0.252,0.00233,0.254
+mrole	mrole_PitmanArm	Steering Link|Products of Inertia	v	0,0,0
+mrole	mrole_PitmanArm	Steering Link|Radius	n	0.029999999999999999
+mrole	mrole_PitmanArm	Pitman Arm|Mass	n	1.605
+mrole	mrole_PitmanArm	Pitman Arm|COM	v	0.064000000000000001,0.249,0
+mrole	mrole_PitmanArm	Pitman Arm|Moments of Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+mrole	mrole_PitmanArm	Pitman Arm|Products of Inertia	v	0,0,0
+mrole	mrole_PitmanArm	Pitman Arm|Radius	n	0.02
+mrole	mrole_PitmanArm	Revolute Joint|Location	v	0,0.249,0
+mrole	mrole_PitmanArm	Revolute Joint|Direction	v	0,0,1
+mrole	mrole_PitmanArm	Revolute Joint|Maximum Angle (deg)	n	29.999999999999996
+mrole	mrole_PitmanArm	Universal Joint|Location	v	0.129,0.249,0
+mrole	mrole_PitmanArm	Universal Joint|Direction Arm	v	0,0,1
+mrole	mrole_PitmanArm	Universal Joint|Direction Link	v	1,0,0
+mrole	mrole_PitmanArm	Revolute-Spherical Joint|Location Chassis	v	0,-0.32500000000000001,0
+mrole	mrole_PitmanArm	Revolute-Spherical Joint|Location Link	v	0.129,-0.32500000000000001,0
+mrole	mrole_PitmanArm	Revolute-Spherical Joint|Direction	v	0,0,1
+mrole	mrole_PitmanArm	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
+mrole	mrole_PitmanArm	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
+mrole	mrole_RackPinion1	Name	s	mrole_RackPinion1
+mrole	mrole_RackPinion1	Type	s	Steering
+mrole	mrole_RackPinion1	Template	s	RackPinion
+mrole	mrole_RackPinion1	Steering Link|Mass	n	9.0719999999999992
+mrole	mrole_RackPinion1	Steering Link|COM	n	0
+mrole	mrole_RackPinion1	Steering Link|Inertia	v	1,1,1
+mrole	mrole_RackPinion1	Steering Link|Radius	n	0.029999999999999999
+mrole	mrole_RackPinion1	Steering Link|Length	n	1
+mrole	mrole_RackPinion1	Pinion|Radius	n	0.10000000000000001
+mrole	mrole_RackPinion1	Pinion|Maximum Angle (deg)	n	119.99999999999999
+mrole	mrole_RackPinion2	Name	s	mrole_RackPinion2
+mrole	mrole_RackPinion2	Type	s	Steering
+mrole	mrole_RackPinion2	Template	s	RackPinion
+mrole	mrole_RackPinion2	Steering Link|Mass	n	9.0719999999999992
+mrole	mrole_RackPinion2	Steering Link|COM	n	0
+mrole	mrole_RackPinion2	Steering Link|Inertia	v	1,1,1
+mrole	mrole_RackPinion2	Steering Link|Radius	n	0.029999999999999999
+mrole	mrole_RackPinion2	Steering Link|Length	n	1
+mrole	mrole_RackPinion2	Pinion|Radius	n	0.10000000000000001
+mrole	mrole_RackPinion2	Pinion|Maximum Angle (deg)	n	79.7681379534108
+man	MAN_5t_RotaryArm	Name	s	MAN_5t_RotaryArm
+man	MAN_5t_RotaryArm	Type	s	Steering
+man	MAN_5t_RotaryArm	Template	s	RotaryArm
+man	MAN_5t_RotaryArm	Vehicle-Frame Inertia	b	false
+man	MAN_5t_RotaryArm	Pitman Arm|Mass	n	1.605
+man	MAN_5t_RotaryArm	Pitman Arm|Radius	n	0.02
+man	MAN_5t_RotaryArm	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+man	MAN_5t_RotaryArm	Pitman Arm|Inertia Products	v	0,0,0
+man	MAN_5t_RotaryArm	Pitman Arm|Point of Rotation	v	0.84999999999999998,-0.028000000000000001,0.16600000000000001
+man	MAN_5t_RotaryArm	Pitman Arm|Point to Draglink	v	0.74099999999999999,-0.217,0.088999999999999996
+man	MAN_5t_RotaryArm	Pitman Arm|Axis of Rotation	v	0,0,1
+man	MAN_5t_RotaryArm	Pitman Arm|Maximum Angle (deg)	n	39
+man	MAN_10t_RotaryArm2	Name	s	MAN_10t_RotaryArm2
+man	MAN_10t_RotaryArm2	Type	s	Steering
+man	MAN_10t_RotaryArm2	Template	s	RotaryArm
+man	MAN_10t_RotaryArm2	Vehicle-Frame Inertia	b	false
+man	MAN_10t_RotaryArm2	Pitman Arm|Mass	n	1.605
+man	MAN_10t_RotaryArm2	Pitman Arm|Radius	n	0.02
+man	MAN_10t_RotaryArm2	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+man	MAN_10t_RotaryArm2	Pitman Arm|Inertia Products	v	0,0,0
+man	MAN_10t_RotaryArm2	Pitman Arm|Point of Rotation	v	0.84999999999999998,-0.028000000000000001,0.16600000000000001
+man	MAN_10t_RotaryArm2	Pitman Arm|Point to Draglink	v	0.74099999999999999,-0.217,0.088999999999999996
+man	MAN_10t_RotaryArm2	Pitman Arm|Axis of Rotation	v	0,0,1
+man	MAN_10t_RotaryArm2	Pitman Arm|Maximum Angle (deg)	n	28.370000000000001
+uaz	UAZBUS_RotaryArm	Name	s	UAZBUS_RotaryArm
+uaz	UAZBUS_RotaryArm	Type	s	Steering
+uaz	UAZBUS_RotaryArm	Template	s	RotaryArm
+uaz	UAZBUS_RotaryArm	Vehicle-Frame Inertia	b	false
+uaz	UAZBUS_RotaryArm	Pitman Arm|Mass	n	1.605
+uaz	UAZBUS_RotaryArm	Pitman Arm|Radius	n	0.02
+uaz	UAZBUS_RotaryArm	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+uaz	UAZBUS_RotaryArm	Pitman Arm|Inertia Products	v	0,0,0
+uaz	UAZBUS_RotaryArm	Pitman Arm|Point of Rotation	v	0.59999999999999998,0.53249999999999997,0.40000000000000002
+uaz	UAZBUS_RotaryArm	Pitman Arm|Point to Draglink	v	0.59999999999999998,0.53249999999999997,0.20000000000000001
+uaz	UAZBUS_RotaryArm	Pitman Arm|Axis of Rotation	v	0,1,0
+uaz	UAZBUS_RotaryArm	Pitman Arm|Maximum Angle (deg)	n	12.5
+mrole	mrole_PitmanArmShafts	Name	s	mrole_PitmanArmShafts
+mrole	mrole_PitmanArmShafts	Type	s	Steering
+mrole	mrole_PitmanArmShafts	Template	s	PitmanArm
+mrole	mrole_PitmanArmShafts	Vehicle-Frame Inertia	b	false
+mrole	mrole_PitmanArmShafts	Steering Link|Mass	n	3.6814844109
+mrole	mrole_PitmanArmShafts	Steering Link|COM	v	0.129,0,0
+mrole	mrole_PitmanArmShafts	Steering Link|Moments of Inertia	v	0.252,0.00233,0.254
+mrole	mrole_PitmanArmShafts	Steering Link|Products of Inertia	v	0,0,0
+mrole	mrole_PitmanArmShafts	Steering Link|Radius	n	0.029999999999999999
+mrole	mrole_PitmanArmShafts	Pitman Arm|Mass	n	1.605
+mrole	mrole_PitmanArmShafts	Pitman Arm|COM	v	0.064000000000000001,0.249,0
+mrole	mrole_PitmanArmShafts	Pitman Arm|Moments of Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+mrole	mrole_PitmanArmShafts	Pitman Arm|Products of Inertia	v	0,0,0
+mrole	mrole_PitmanArmShafts	Pitman Arm|Radius	n	0.02
+mrole	mrole_PitmanArmShafts	Revolute Joint|Location	v	0,0.249,0
+mrole	mrole_PitmanArmShafts	Revolute Joint|Direction	v	0,0,1
+mrole	mrole_PitmanArmShafts	Revolute Joint|Maximum Angle (deg)	n	30.000000000000004
+mrole	mrole_PitmanArmShafts	Universal Joint|Location	v	0.129,0.249,0
+mrole	mrole_PitmanArmShafts	Universal Joint|Direction Arm	v	0,0,1
+mrole	mrole_PitmanArmShafts	Universal Joint|Direction Link	v	1,0,0
+mrole	mrole_PitmanArmShafts	Revolute-Spherical Joint|Location Chassis	v	0,-0.32500000000000001,0
+mrole	mrole_PitmanArmShafts	Revolute-Spherical Joint|Location Link	v	0.129,-0.32500000000000001,0
+mrole	mrole_PitmanArmShafts	Revolute-Spherical Joint|Direction	v	0,0,1
+mrole	mrole_PitmanArmShafts	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
+mrole	mrole_PitmanArmShafts	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
