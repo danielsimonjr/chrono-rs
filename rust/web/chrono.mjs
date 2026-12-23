@@ -20494,6 +20494,13 @@ export async function createVehicleModels(source) {
             });
         },
         json(name) { return get(1, name); },
+        // The description with the track brake of brake ("shafts" or "simple"); the M113 and Marder
+        // assemblies build one brake whatever their brake type, which compiledQuirks gives.
+        trackedJson(name, brake, compiledQuirks = false) {
+            check(brake === "shafts" || brake === "simple");
+            check(typeof compiledQuirks === "boolean");
+            return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
+        },
         tir(file) { return get(2, file); },
     };
 }

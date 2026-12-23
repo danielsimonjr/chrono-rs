@@ -136,6 +136,26 @@ assert.throws(() => world.trackAssembly(left, { ...parts, M113_SprocketSinglePin
 assert.equal(world.trackAssembly(left, parts).shoes, 63);
 console.log("tracked model rejections: ok");
 
+// BrakeType: the M113 and Marder assemblies build one brake whatever their brake type. trackedJson gives the brake
+// of the requested type, and with compiledQuirks the brake of the classes.
+function brakeOf(name, brake, quirks) {
+    const text = models.trackedJson(name, brake, quirks);
+    const file = JSON.parse(text).Brake["Input File"];
+    return world.trackBrake(models.trackedJson(file, brake, quirks)).template;
+}
+for (const name of ["M113_TrackAssemblySinglePinLeft", "M113_TrackAssemblyDoublePinRight",
+    "M113_TrackAssemblyBandBushingLeft", "Marder_TrackAssemblySinglePinRight"]) {
+    assert.equal(brakeOf(name, "shafts", false), "TrackBrakeShafts", name);
+    assert.equal(brakeOf(name, "simple", false), "TrackBrakeSimple", name);
+    const built = name.startsWith("M113") ? "TrackBrakeSimple" : "TrackBrakeShafts";
+    assert.equal(brakeOf(name, "shafts", true), built, name);
+    assert.equal(brakeOf(name, "simple", true), built, name);
+}
+assert.equal(models.trackedJson("M113_Idler_Left", "shafts"), models.json("M113_Idler_Left"));
+assert.throws(() => models.trackedJson("M113_Idler", "shafts"), RangeError);
+assert.throws(() => models.trackedJson("M113_Idler_Left", "band"));
+console.log("tracked brake types: ok");
+
 // The 127 shoes of M113_Vehicle_SinglePin after Initialize at the origin (models-tracked-shoes.csv) against the
 // chain that singlePinTrack lays out from the table: the sprocket, idler and road wheel centres of each track
 // description at its offset, the sprocket and wheel radii and the shoe pitch and height.

@@ -244,14 +244,56 @@ fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
 /// The description of one class (e.g. `"HMMWV_TMeasyTire"`) as JSON text in
 /// the schema of its template, or `None` for a name not in the table.
 pub fn json(class: &str) -> Option<String> {
+    render(class, |_| None)
+}
+
+// The description of `class`, with the value of a row replaced where `edit`
+// returns one.
+fn render(class: &str, edit: impl Fn(&Row) -> Option<String>) -> Option<String> {
     let rows: Vec<(Vec<&str>, String)> = rows()
         .filter(|r| r.class == class)
-        .map(|r| Some((r.path.split('|').collect(), value(&r)?)))
+        .map(|r| Some((r.path.split('|').collect(), edit(&r).or_else(|| value(&r))?)))
         .collect::<Option<_>>()?;
     if rows.is_empty() {
         return None;
     }
     object(&rows, 0)
+}
+
+/// The brake template of a track assembly (`BrakeType` of ChSubsysDefs.h).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrakeType {
+    /// `BrakeType::SHAFTS`: a clutch between two shafts (ChTrackBrakeShafts).
+    Shafts,
+    /// `BrakeType::SIMPLE`: a speed-dependent torque (ChTrackBrakeSimple).
+    Simple,
+}
+
+/// The description of `class` as [json] gives it, with the brake of a track
+/// assembly of the M113 or Marder models chosen by `brake`.
+///
+/// The constructors of `M113_TrackAssemblySinglePin`, `_DoublePin`,
+/// `_BandBushing` and `Marder_TrackAssemblySinglePin` take a `BrakeType` and
+/// ignore it: the M113 assemblies always build `M113_BrakeSimple` and the
+/// Marder assembly always builds `Marder_BrakeShafts`, which the table records.
+/// By default the brake follows `brake`, as `M113::SetBrakeType` and
+/// `Marder::SetBrakeType` document; with `compiled_quirks` the description
+/// names the brake that the compiled classes build, whatever `brake` is.
+/// Other descriptions are returned unchanged; `None` for a name not in the table.
+pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Option<String> {
+    render(class, |r| {
+        let prefix = match r.vehicle {
+            "m113" => "M113",
+            "marder" => "Marder",
+            _ => return None,
+        };
+        let template = match brake {
+            BrakeType::Shafts => "BrakeShafts",
+            BrakeType::Simple => "BrakeSimple",
+        };
+        (r.path == "Brake|Input File" && !compiled_quirks)
+            .then(|| format!("\"{prefix}_{template}\""))
+    })
 }
 
 #[cfg(test)]

@@ -244,6 +244,78 @@ fn sides_and_variants_differ() {
     assert_eq!(brake(&marder), 1.);
 }
 
+/// BrakeType: the M113 and Marder track assemblies take a brake type and build
+/// the same brake for both (M113_TrackAssemblySinglePin.cpp:62, Marder_TrackAssemblySinglePin.cpp:74).
+/// [vehicle_models::tracked_json] gives the brake of the requested type, and with
+/// `compiled_quirks` the brake that the classes build.
+#[test]
+fn brake_type_selects_the_brake() {
+    use vehicle_models::BrakeType::{Shafts, Simple};
+    let kind = |name: &str, brake, quirks| {
+        let text = vehicle_models::tracked_json(name, brake, quirks).unwrap();
+        let assembly = TrackAssemblyDescription::from_json(&text).unwrap();
+        let parts = assembly
+            .load(|f| vehicle_models::tracked_json(f, brake, quirks))
+            .unwrap();
+        parts.brake.to_numbers()
+    };
+    for name in [
+        "M113_TrackAssemblySinglePinLeft",
+        "M113_TrackAssemblyDoublePinRight",
+        "M113_TrackAssemblyBandBushingLeft",
+    ] {
+        assert_eq!(kind(name, Simple, false), [0., 10000., 0.], "{name}");
+        assert_eq!(kind(name, Shafts, false)[0], 1., "{name}");
+        assert_eq!(
+            kind(name, Shafts, true),
+            kind(name, Simple, false),
+            "{name}"
+        );
+        assert_eq!(
+            kind(name, Simple, true),
+            kind(name, Simple, false),
+            "{name}"
+        );
+    }
+    let marder = "Marder_TrackAssemblySinglePinRight";
+    assert_eq!(kind(marder, Simple, false)[0], 0.);
+    assert_eq!(kind(marder, Shafts, false)[0], 1.);
+    assert_eq!(kind(marder, Simple, true), kind(marder, Shafts, false));
+    // The brakes are those of the table.
+    let brake = |n: &str| {
+        TrackBrake::from_json(&read(n).unwrap())
+            .unwrap()
+            .to_numbers()
+    };
+    assert_eq!(kind(marder, Simple, false), brake("Marder_BrakeSimple"));
+    assert_eq!(
+        kind("M113_TrackAssemblySinglePinLeft", Shafts, false),
+        brake("M113_BrakeShafts")
+    );
+    // Other descriptions are unchanged, and unknown names are rejected.
+    for quirks in [false, true] {
+        assert_eq!(
+            vehicle_models::tracked_json("M113_Idler_Left", Shafts, quirks),
+            read("M113_Idler_Left")
+        );
+        assert_eq!(
+            vehicle_models::tracked_json("M113_Idler", Shafts, quirks),
+            None
+        );
+    }
+    // A whole vehicle follows the brake type on both sides.
+    for (brake, quirks, expected) in [(Shafts, false, 1.), (Simple, false, 0.), (Simple, true, 1.)]
+    {
+        let parts = TrackedVehicleDescription::from_json(&read("Marder_Vehicle").unwrap())
+            .unwrap()
+            .load(|f| vehicle_models::tracked_json(f, brake, quirks))
+            .unwrap();
+        for track in &parts.tracks {
+            assert_eq!(track.brake.to_numbers()[0], expected);
+        }
+    }
+}
+
 #[test]
 fn unknown_and_broken_parts_are_rejected() {
     assert_eq!(read("M113_TrackAssemblySinglePin"), None);
