@@ -71,6 +71,8 @@ pub enum DeviceError {
     /// More than [MAX_FIXED_PER_CELL](super::MAX_FIXED_PER_CELL) fixed grains
     /// share one broadphase cell. Each grain near them would scan them all.
     FixedCrowd,
+    /// The named setting has no device counterpart; the CPU solver runs it.
+    Unsupported(&'static str),
 }
 
 impl fmt::Display for DeviceError {
@@ -82,6 +84,7 @@ impl fmt::Display for DeviceError {
             Self::Step => f.write_str("Invalid DEM step count or duration"),
             Self::NonFinite => f.write_str("Nonfinite DEM result"),
             Self::Crowded => write!(f, "More than {MAX_PARTNERS} DEM grains touch one grain"),
+            Self::Unsupported(what) => write!(f, "The WebGPU DEM does not support {what}"),
             Self::FixedCrowd => write!(
                 f,
                 "More than {} fixed DEM grains share one cell",
@@ -219,6 +222,7 @@ impl Setup {
         if history > 32 << 20 {
             return Err(DeviceError::History);
         }
+        dem.device_support()?;
         let densest = dem.fixed_cells()?;
         dem.pack_parameters()?;
         dem.pack_state()?;
@@ -283,6 +287,7 @@ impl Batch {
             }
             time = next;
         }
+        dem.device_support()?;
         dem.fixed_cells()?;
         let mut parameters = dem.pack_parameters()?;
         parameters[7] = positive(dt).ok_or(DeviceError::Step)?;
@@ -456,6 +461,29 @@ pub fn restore_history(dem: &mut Dem, data: &[f32]) -> Result<(), DeviceError> {
 }
 
 impl Dem {
+    // Settings that the kernels of dem.wgsl do not implement. A scene with
+    // one of them fails instead of running without it.
+    fn device_support(&self) -> Result<(), DeviceError> {
+        if self.boundaries.iter().any(|e| !e.active) {
+            return Err(DeviceError::Unsupported("disabled boundaries"));
+        }
+        if self.boundaries.iter().any(|e| !e.tracked) {
+            return Err(DeviceError::Unsupported(
+                "boundaries without force tracking",
+            ));
+        }
+        if self.boundaries.iter().any(|e| !e.offset.is_zero()) {
+            return Err(DeviceError::Unsupported("boundary position functions"));
+        }
+        if self.boundaries.iter().any(|e| e.rotation.is_some()) {
+            return Err(DeviceError::Unsupported("plane rotation about a centre"));
+        }
+        if self.box_velocity != Vec3::ZERO || (!self.box_fixed && !self.box_motion.is_zero()) {
+            return Err(DeviceError::Unsupported("box motion"));
+        }
+        Ok(())
+    }
+
     // Slots of one grain: the partners, then the box faces and planes,
     // cylinders, cones (which have no friction), spheres and meshes.
     fn history_row(&self) -> usize {

@@ -1,6 +1,7 @@
 //! Restart the DEM solver from the last published state. The spatial grid,
 //! force accumulators and trial particles are rebuilt on the next step.
 
+use super::boundary::{BoundaryEntry, BoundaryKind, PositionFunction, MAX_POSITION_SAMPLES};
 use super::{
     Acceleration, Cone, Contact, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane,
     Sphere, MAX_BOUNDARIES, MAX_MESH_FACES, MAX_MESH_VERTICES,
@@ -30,6 +31,11 @@ const MIN_MESH_BYTES: usize =
     20 * size_of::<f64>() + 3 * size_of::<u32>() + 3 * VERTEX_BYTES + FACE_BYTES;
 const MESH_ROLLING_TAG: [u8; 4] = *b"DR01";
 const FRICTION_TAG: [u8; 4] = *b"DF01";
+// Boundary IDs, switches, position functions and the motion of the box.
+const BOUNDARY_TAG: [u8; 4] = *b"DB01";
+// Kind, index, three flags and the origin, heights and rotation.
+const ENTRY_BYTES: usize = 1 + 4 + 3 + 11 * size_of::<f64>() + 4;
+const SAMPLE_BYTES: usize = 4 * size_of::<f64>();
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
 const HISTORY: u8 = 4;
@@ -205,6 +211,7 @@ impl Dem {
                 }
             }
         }
+        self.write_boundary_state(&mut w)?;
         Some(w.finish())
     }
 
@@ -265,10 +272,7 @@ impl Dem {
             }
             tag = next_tag(&mut r)?;
         }
-        if let Some(tag) = tag {
-            if tag != FRICTION_TAG {
-                return None;
-            }
+        if tag == Some(FRICTION_TAG) {
             let flags = r.u8()?;
             let multi_step = flags & HISTORY != 0;
             if flags == 0
@@ -340,6 +344,14 @@ impl Dem {
                 }
             }
             dem.read_motion(&mut r, flags)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(BOUNDARY_TAG) {
+            dem.read_boundary_state(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag.is_some() {
+            return None;
         }
         // Reactions are accumulated across contacts with signed normal
         // damping. Opposing normal terms can cancel while shear remains.
@@ -516,6 +528,7 @@ impl Dem {
             // Re-normalizing would perturb an exact restart.
             self.planes.push(plane);
             self.plane_forces.push(force);
+            self.register_boundary(BoundaryKind::Plane(self.planes.len() - 1));
         }
         Some(())
     }
@@ -710,6 +723,147 @@ impl Dem {
             }
         }
         self.valid_motion_history().then_some(())
+    }
+
+    // The state of [super::boundary], written only when it differs from that
+    // of a system rebuilt from the boundary sections.
+    fn write_boundary_state(&self, w: &mut Writer) -> Option<()> {
+        let kinds = (0..self.planes.len())
+            .map(BoundaryKind::Plane)
+            .chain((0..self.cylinders.len()).map(BoundaryKind::Cylinder))
+            .chain((0..self.cones.len()).map(BoundaryKind::Cone))
+            .chain((0..self.spheres.len()).map(BoundaryKind::Sphere));
+        let canonical: Vec<_> = kinds.filter_map(|k| self.new_entry(k)).collect();
+        let same = |a: &BoundaryEntry, b: &BoundaryEntry| {
+            a.kind == b.kind
+                && a.active == b.active
+                && a.tracked == b.tracked
+                && a.offset.is_zero()
+                && a.rotation.is_none()
+        };
+        let plain = self.boundaries.len() == canonical.len()
+            && self
+                .boundaries
+                .iter()
+                .zip(&canonical)
+                .all(|(a, b)| same(a, b))
+            && self.box_fixed
+            && self.box_motion.is_zero()
+            && self.box_velocity == Vec3::ZERO
+            && self.box_rest == [self.min, self.max]
+            && !self.compiled_quirks;
+        if plain {
+            return Some(());
+        }
+        for byte in BOUNDARY_TAG {
+            w.u8(byte)?;
+        }
+        let samples = |w: &mut Writer, f: &PositionFunction| -> Option<()> {
+            let list = f.samples()?;
+            w.usize(list.len())?;
+            for (t, p) in list {
+                w.f64(t)?;
+                w.vec3(p)?;
+            }
+            Some(())
+        };
+        w.usize(self.boundaries.len())?;
+        for e in &self.boundaries {
+            let (kind, index) = match e.kind {
+                BoundaryKind::Plane(k) => (0, k),
+                BoundaryKind::Cylinder(k) => (1, k),
+                BoundaryKind::Cone(k) => (2, k),
+                BoundaryKind::Sphere(k) => (3, k),
+                BoundaryKind::Wall(_) => return None,
+            };
+            w.u8(kind)?;
+            w.usize(index)?;
+            w.bool(e.active)?;
+            w.bool(e.tracked)?;
+            w.bool(e.rotation.is_some())?;
+            w.vec3(e.origin)?;
+            w.f64(e.heights[0])?;
+            w.f64(e.heights[1])?;
+            let (center, omega) = e.rotation.unwrap_or((Vec3::ZERO, Vec3::ZERO));
+            w.vec3(center)?;
+            w.vec3(omega)?;
+            samples(w, &e.offset)?;
+        }
+        w.bool(self.box_fixed)?;
+        w.bool(self.compiled_quirks)?;
+        w.vec3(self.box_rest[0])?;
+        w.vec3(self.box_rest[1])?;
+        w.vec3(self.box_velocity)?;
+        samples(w, &self.box_motion)
+    }
+
+    fn read_boundary_state(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let samples = |r: &mut Reader<'_>| -> Option<PositionFunction> {
+            let count = r.count(SAMPLE_BYTES)?;
+            if count == 0 {
+                return Some(PositionFunction::Zero);
+            }
+            if count > MAX_POSITION_SAMPLES {
+                return None;
+            }
+            let mut list = Vec::new();
+            list.try_reserve_exact(count).ok()?;
+            for _ in 0..count {
+                list.push((r.f64()?, r.vec3()?));
+            }
+            PositionFunction::table(&list)
+        };
+        let count = r.count(ENTRY_BYTES)?;
+        if count != self.boundaries.len() {
+            return None;
+        }
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            let kind = r.u8()?;
+            let index = r.usize()?;
+            let kind = match kind {
+                0 if index < self.planes.len() => BoundaryKind::Plane(index),
+                1 if index < self.cylinders.len() => BoundaryKind::Cylinder(index),
+                2 if index < self.cones.len() => BoundaryKind::Cone(index),
+                3 if index < self.spheres.len() => BoundaryKind::Sphere(index),
+                _ => return None,
+            };
+            let mut e = BoundaryEntry::new(kind, Vec3::ZERO, [0.; 2]);
+            e.active = r.bool()?;
+            e.tracked = r.bool()?;
+            let rotation = r.bool()?;
+            e.origin = r.vec3()?;
+            e.heights = [r.f64()?, r.f64()?];
+            let (center, omega) = (r.vec3()?, r.vec3()?);
+            if !e.origin.is_finite()
+                || !e.heights.iter().all(|h| h.is_finite())
+                || !center.is_finite()
+                || !omega.is_finite()
+                || (!rotation && (center != Vec3::ZERO || omega != Vec3::ZERO))
+                || (rotation && !matches!(kind, BoundaryKind::Plane(_)))
+                || entries.iter().any(|x: &BoundaryEntry| x.kind == kind)
+            {
+                return None;
+            }
+            e.rotation = rotation.then_some((center, omega));
+            e.offset = samples(r)?;
+            entries.push(e);
+        }
+        let fixed = r.bool()?;
+        let quirks = r.bool()?;
+        let rest = [r.vec3()?, r.vec3()?];
+        let velocity = r.vec3()?;
+        let motion = samples(r)?;
+        if !rest.iter().all(|v| v.is_finite()) || !velocity.is_finite() {
+            return None;
+        }
+        self.boundaries = entries;
+        self.box_fixed = fixed;
+        self.compiled_quirks = quirks;
+        self.box_rest = rest;
+        self.box_velocity = velocity;
+        self.box_motion = motion;
+        Some(())
     }
 
     fn read_history(&mut self, r: &mut Reader<'_>) -> Option<()> {
@@ -1174,6 +1328,7 @@ mod tests {
             spin: 0.1,
         });
         dem.plane_forces.push(Vec3::ZERO);
+        dem.register_boundary(BoundaryKind::Plane(0));
         dem.step(0.001).unwrap();
         assert!(dem.history.contains_key(&Contact::Wall(0, 6)));
         assert_ne!(dem.plane_forces[0], Vec3::ZERO);

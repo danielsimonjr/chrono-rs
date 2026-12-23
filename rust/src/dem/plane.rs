@@ -31,6 +31,7 @@ impl Dem {
         plane.normal = plane.normal.normalized();
         self.planes.push(plane);
         self.plane_forces.push(Vec3::ZERO);
+        self.register_boundary(super::BoundaryKind::Plane(id));
         Some(id)
     }
 

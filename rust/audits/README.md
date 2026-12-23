@@ -515,7 +515,7 @@ item or a test that never names the item.
 | [ChCascadeTriangulate.h](ChCascadeTriangulate.h.tsv) | 4 | 0 | 0 | 0 | 0 |
 | [ChVisualShapeCascade.h](ChVisualShapeCascade.h.tsv) | 5 | 5 | 5 | 5 | 0 |
 | [ChApiDem.h](ChApiDem.h.tsv) | 6 | 5 | 5 | 5 | 0 |
-| [ChDemDefines.h](ChDemDefines.h.tsv) | 38 | 19 | 22 | 20 | 3 |
+| [ChDemDefines.h](ChDemDefines.h.tsv) | 38 | 17 | 19 | 17 | 3 |
 | [ChDemBoundaryConditions.cuh](ChDemBoundaryConditions.cuh.tsv) | 11 | 0 | 0 | 11 | 0 |
 | [ChDemBoxTriangle.cuh](ChDemBoxTriangle.cuh.tsv) | 2 | 2 | 2 | 2 | 0 |
 | [ChDemCollision.cuh](ChDemCollision.cuh.tsv) | 4 | 2 | 2 | 4 | 0 |
@@ -524,8 +524,8 @@ item or a test that never names the item.
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 0 | 1 |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 | 1 |
 | [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 6 | 6 | 8 | 0 |
-| [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 5 | 5 | 5 | 0 |
-| [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 0 | 0 | 139 | 0 |
+| [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 0 | 0 | 0 | 0 |
+| [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 0 | 0 | 121 | 0 |
 | [ChSystemDemMesh_impl.h](ChSystemDemMesh_impl.h.tsv) | 16 | 0 | 0 | 16 | 0 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 | 2 |
 | [ChDemJsonParser.h](ChDemJsonParser.h.tsv) | 6 | 1 | 1 | 1 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10610 | 12361 | 11863 | 2378 |
+| **All reviewed declarations** | 27699 | 10603 | 12353 | 11837 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

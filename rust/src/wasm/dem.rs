@@ -1,6 +1,7 @@
 use super::geometry::{DATA, INPUT};
 use crate::{
     dem::{
+        boundary::{BoundaryKind, Plate, PositionFunction, MAX_POSITION_SAMPLES},
         device::{largest_transfer, Batch, DeviceError, Setup},
         Cone, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane, Sphere, MAX_MESH_FACES,
         MAX_MESH_VERTICES,
@@ -329,6 +330,229 @@ pub extern "C" fn dem_sphere(id: usize) -> usize {
             }
             out.len()
         })
+    })
+}
+
+fn vector_out(v: Option<Vec3>) -> usize {
+    let Some(v) = v else { return 0 };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([v.x, v.y, v.z]);
+        out.len()
+    })
+}
+
+fn with_dem<T>(fallback: T, f: impl FnOnce(&mut Dem) -> T) -> T {
+    SYSTEM.with_borrow_mut(|slot| slot.as_mut().map_or(fallback, f))
+}
+
+/// Kind code of a boundary ID (0 wall, 1 plane, 2 cylinder, 3 cone,
+/// 4 sphere) times 65536 plus its index, or -1 for an unused ID.
+#[no_mangle]
+pub extern "C" fn dem_boundary_kind(id: usize) -> i64 {
+    with_dem(-1, |sim| {
+        let (code, index) = match sim.boundary_kind(id) {
+            Some(BoundaryKind::Wall(k)) => (0, k),
+            Some(BoundaryKind::Plane(k)) => (1, k),
+            Some(BoundaryKind::Cylinder(k)) => (2, k),
+            Some(BoundaryKind::Cone(k)) => (3, k),
+            Some(BoundaryKind::Sphere(k)) => (4, k),
+            None => return -1,
+        };
+        code * 65536 + index as i64
+    })
+}
+
+/// CreateCustomizedPlate: refused, -1, as the C++ cannot run a plate.
+#[no_mangle]
+pub extern "C" fn dem_add_plate(
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    nx: f64,
+    ny: f64,
+    nz: f64,
+    h: f64,
+) -> i64 {
+    let plate = Plate {
+        center: Vec3::new(cx, cy, cz),
+        normal: Vec3::new(nx, ny, nz),
+        half_width: h,
+    };
+    with_dem(-1, |sim| sim.add_plate(plate).map_or(-1, |id| id as i64))
+}
+
+/// Number of boundary IDs, the six walls included.
+#[no_mangle]
+pub extern "C" fn dem_boundary_id_count() -> usize {
+    with_dem(0, |sim| sim.boundary_id_count())
+}
+
+/// The ID of a boundary from the codes of dem_boundary_kind, or -1.
+#[no_mangle]
+pub extern "C" fn dem_boundary_id(code: u32, index: usize) -> i64 {
+    let kind = match code {
+        0 => BoundaryKind::Wall(index),
+        1 => BoundaryKind::Plane(index),
+        2 => BoundaryKind::Cylinder(index),
+        3 => BoundaryKind::Cone(index),
+        4 => BoundaryKind::Sphere(index),
+        _ => return -1,
+    };
+    with_dem(-1, |sim| sim.boundary_id(kind).map_or(-1, |id| id as i64))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_boundary_active(id: usize, active: u32) -> bool {
+    with_dem(false, |sim| match active {
+        0 => sim.disable_boundary(id),
+        1 => sim.enable_boundary(id),
+        _ => false,
+    })
+}
+
+/// 1 active, 0 inactive, -1 for an unused ID.
+#[no_mangle]
+pub extern "C" fn dem_boundary_active(id: usize) -> i32 {
+    with_dem(-1, |sim| sim.is_boundary_active(id).map_or(-1, i32::from))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_boundary_tracking(id: usize, track: u32) -> bool {
+    track <= 1 && with_dem(false, |sim| sim.set_boundary_force_tracking(id, track == 1))
+}
+
+/// 1 tracked, 0 untracked, -1 for a wall or unused ID.
+#[no_mangle]
+pub extern "C" fn dem_boundary_tracking(id: usize) -> i32 {
+    with_dem(-1, |sim| {
+        sim.boundary_force_tracking(id).map_or(-1, i32::from)
+    })
+}
+
+/// Read `count` samples of (time, x, y, z) from mesh_values: up to
+/// MAX_POSITION_SAMPLES of them; zero samples select the zero function.
+fn read_samples(count: usize) -> Option<PositionFunction> {
+    if count > MAX_POSITION_SAMPLES {
+        return None;
+    }
+    DATA.with_borrow(|data| {
+        if data.len() != 4 * count {
+            return None;
+        }
+        if count == 0 {
+            return Some(PositionFunction::Zero);
+        }
+        let samples: Vec<_> = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[t, x, y, z]| (t, Vec3::new(x, y, z)))
+            .collect();
+        PositionFunction::table(&samples)
+    })
+}
+
+/// SetBCOffsetFunction from `count` samples in mesh_values.
+#[no_mangle]
+pub extern "C" fn dem_set_boundary_offset(id: usize, count: usize) -> bool {
+    let Some(function) = read_samples(count) else {
+        return false;
+    };
+    with_dem(false, |sim| sim.set_boundary_offset(id, function))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_boundary_offset(id: usize) -> usize {
+    vector_out(with_dem(None, |sim| sim.boundary_offset(id)))
+}
+
+/// GetBCReactionForces: 3, or 0 where C++ returns false.
+#[no_mangle]
+pub extern "C" fn dem_boundary_reaction(id: usize) -> usize {
+    vector_out(with_dem(None, |sim| sim.boundary_reaction(id)))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_boundary_position(id: usize) -> usize {
+    vector_out(with_dem(None, |sim| sim.boundary_position(id)))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_plane_rotation(
+    id: usize,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    wx: f64,
+    wy: f64,
+    wz: f64,
+) -> bool {
+    with_dem(false, |sim| {
+        sim.set_plane_rotation(id, Vec3::new(cx, cy, cz), Vec3::new(wx, wy, wz))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_sphere_position(id: usize, x: f64, y: f64, z: f64) -> bool {
+    with_dem(false, |sim| sim.set_sphere_position(id, Vec3::new(x, y, z)))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_sphere_velocity(id: usize, x: f64, y: f64, z: f64) -> bool {
+    with_dem(false, |sim| sim.set_sphere_velocity(id, Vec3::new(x, y, z)))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_sphere_velocity(id: usize) -> usize {
+    vector_out(with_dem(None, |sim| sim.sphere_velocity(id)))
+}
+
+/// SetBDFixed; -1 reads the flag without a change.
+#[no_mangle]
+pub extern "C" fn dem_box_fixed(fixed: i32) -> i32 {
+    with_dem(-1, |sim| {
+        match fixed {
+            0 | 1 => sim.set_box_fixed(fixed == 1),
+            -1 => {}
+            _ => return -1,
+        }
+        i32::from(sim.box_fixed())
+    })
+}
+
+/// setBDWallsMotionFunction from `count` samples in mesh_values.
+#[no_mangle]
+pub extern "C" fn dem_set_box_motion(count: usize) -> bool {
+    let Some(function) = read_samples(count) else {
+        return false;
+    };
+    with_dem(false, |sim| {
+        sim.set_box_motion(function);
+        true
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn dem_set_box_center(x: f64, y: f64, z: f64) -> bool {
+    with_dem(false, |sim| sim.set_box_center(Vec3::new(x, y, z)))
+}
+
+#[no_mangle]
+pub extern "C" fn dem_box_center() -> usize {
+    vector_out(with_dem(None, |sim| Some(sim.box_center())))
+}
+
+/// Set (0 or 1) or read (-1) the choice of the C++ results.
+#[no_mangle]
+pub extern "C" fn dem_compiled_quirks(on: i32) -> i32 {
+    with_dem(-1, |sim| {
+        match on {
+            0 | 1 => sim.set_compiled_quirks(on == 1),
+            -1 => {}
+            _ => return -1,
+        }
+        i32::from(sim.compiled_quirks())
     })
 }
 

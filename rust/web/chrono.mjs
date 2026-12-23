@@ -11265,6 +11265,18 @@ function demHost(wasm) {
     };
 }
 
+const demBoundaryKinds = ["wall", "plane", "cylinder", "cone", "sphere"];
+
+// Samples of a DEM position function as (time, x, y, z) rows in mesh_values.
+function writeDemSamples(wasm, samples) {
+    check(Array.isArray(samples) && samples.length <= 4096);
+    const rows = samples.map(sample => {
+        check(Array.isArray(sample) && sample.length === 2 && typeof sample[0] === "number");
+        return [sample[0], ...vector(sample[1])];
+    });
+    writeVectors(wasm, wasm.mesh_values, ...rows);
+}
+
 function addDemBoundaries(wasm, planes, cylinders, cones, spheres) {
     for (const [id, plane] of planes.entries()) {
         check(plane && typeof plane === "object" && !Array.isArray(plane));
@@ -11392,7 +11404,7 @@ export async function createDemUnits(source, { radius, density, size, origin = [
 // The WebAssembly reference backend and the optional WebGPU backend share
 // validation, particle order and a transactional asynchronous batch API.
 export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
-    min, max, particles, planes = [], cylinders = [], cones = [], spheres = [], meshes = [],
+    min, max, particles, planes = [], cylinders = [], cones = [], spheres = [], meshes = [], plates = [],
     material, wallMaterial = material, friction, rollingResistance,
     cohesionRatio = 0, adhesionRatio = 0, integrator = "centeredDifference", backend = "wasm", device }) {
     const wasm = await instantiate(source);
@@ -11444,6 +11456,11 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         check(typeof wasm.dem_attraction === "function" && wasm.dem_attraction(cohesionRatio, adhesionRatio));
     }
     addDemBoundaries(wasm, planes, cylinders, cones, spheres);
+    // CreateCustomizedPlate: the C++ stops at Initialize, the port refuses.
+    check(Array.isArray(plates));
+    for (const { center, normal, halfWidth } of plates) {
+        check(wasm.dem_add_plate(...vector(center), ...vector(normal), halfWidth) >= 0);
+    }
     addDemMeshes(wasm, meshes);
     const data = new Float64Array(particles.length * 6);
     for (const [i, particle] of particles.entries()) {
@@ -11580,6 +11597,102 @@ function demApi(wasm, gpu, data) {
         wallForces() {
             return geometryResult(wasm, wasm.dem_reactions());
         },
+        // ChSystemDem boundary IDs: the six walls 0 to 5, then the planes,
+        // cylinders, cones and spheres in the order of creation.
+        get boundaryIdCount() { return wasm.dem_boundary_id_count(); },
+        boundaryKind(id) {
+            const code = Number(wasm.dem_boundary_kind(index(id, wasm.dem_boundary_id_count())));
+            check(code >= 0);
+            return { kind: demBoundaryKinds[Math.floor(code / 65536)], index: code % 65536 };
+        },
+        boundaryId(kind, local) {
+            const code = demBoundaryKinds.indexOf(kind);
+            check(code >= 0 && Number.isInteger(local) && local >= 0);
+            const id = Number(wasm.dem_boundary_id(code, local));
+            check(id >= 0);
+            return id;
+        },
+        // DisableBCbyID and EnableBCbyID: false for a wall or unused ID.
+        disableBoundary(id) {
+            check(!busy && !disposed && Number.isInteger(id) && id >= 0);
+            return !!wasm.dem_set_boundary_active(id, 0);
+        },
+        enableBoundary(id) {
+            check(!busy && !disposed && Number.isInteger(id) && id >= 0);
+            return !!wasm.dem_set_boundary_active(id, 1);
+        },
+        isBoundaryActive(id) {
+            const flag = wasm.dem_boundary_active(index(id, wasm.dem_boundary_id_count()));
+            check(flag >= 0);
+            return flag === 1;
+        },
+        setBoundaryForceTracking(id, track) {
+            check(!busy && !disposed && Number.isInteger(id) && id >= 0 && typeof track === "boolean");
+            return !!wasm.dem_set_boundary_tracking(id, track ? 1 : 0);
+        },
+        boundaryForceTracking(id) {
+            const flag = wasm.dem_boundary_tracking(index(id, wasm.dem_boundary_id_count()));
+            return flag < 0 ? null : flag === 1;
+        },
+        // SetBCOffsetFunction: samples [time, [x, y, z]] with increasing
+        // times, linear between them; an empty list is the zero function.
+        setBoundaryOffset(id, samples) {
+            check(!busy && !disposed && Number.isInteger(id) && id >= 0);
+            writeDemSamples(wasm, samples);
+            return !!wasm.dem_set_boundary_offset(id, samples.length);
+        },
+        boundaryOffset(id) {
+            const n = wasm.dem_boundary_offset(index(id, wasm.dem_boundary_id_count()));
+            return n ? Array.from(geometryResult(wasm, n)) : null;
+        },
+        // GetBCReactionForces: null where C++ returns false.
+        boundaryReaction(id) {
+            check(!busy && !disposed);
+            const n = wasm.dem_boundary_reaction(index(id, wasm.dem_boundary_id_count()));
+            return n ? Array.from(geometryResult(wasm, n)) : null;
+        },
+        // GetBCPlanePosition and GetBCSpherePosition.
+        boundaryPosition(id) {
+            check(!busy && !disposed);
+            return Array.from(geometryResult(wasm, wasm.dem_boundary_position(index(id, wasm.dem_boundary_id_count()))));
+        },
+        setPlaneRotation(id, center, omega) {
+            check(!busy && !disposed && Number.isInteger(id) && id >= 0);
+            return !!wasm.dem_set_plane_rotation(id, ...vector(center), ...vector(omega));
+        },
+        setSpherePosition(id, position) {
+            check(!busy && !disposed && Number.isInteger(id) && id >= 0);
+            return !!wasm.dem_set_sphere_position(id, ...vector(position));
+        },
+        setSphereVelocity(id, velocity) {
+            check(!busy && !disposed && Number.isInteger(id) && id >= 0);
+            return !!wasm.dem_set_sphere_velocity(id, ...vector(velocity));
+        },
+        sphereVelocity(id) {
+            const n = wasm.dem_sphere_velocity(index(id, wasm.dem_boundary_id_count()));
+            return n ? Array.from(geometryResult(wasm, n)) : null;
+        },
+        // SetBDFixed, setBDWallsMotionFunction and SetBDCenter.
+        setBoxFixed(fixed) {
+            check(!busy && !disposed && typeof fixed === "boolean");
+            check(wasm.dem_box_fixed(fixed ? 1 : 0) >= 0);
+        },
+        get boxFixed() { return wasm.dem_box_fixed(-1) === 1; },
+        setBoxMotion(samples) {
+            check(!busy && !disposed);
+            writeDemSamples(wasm, samples);
+            check(wasm.dem_set_box_motion(samples.length));
+        },
+        setBoxCenter(center) {
+            check(!busy && !disposed);
+            return !!wasm.dem_set_box_center(...vector(center));
+        },
+        boxCenter() { return Array.from(geometryResult(wasm, wasm.dem_box_center())); },
+        setCompiledQuirks(on) {
+            check(!busy && !disposed && typeof on === "boolean");
+            check(wasm.dem_compiled_quirks(on ? 1 : 0) >= 0);
+        },
+        get compiledQuirks() { return wasm.dem_compiled_quirks(-1) === 1; },
         async step(dt, steps = 1) {
             check(!busy && !disposed && Number.isInteger(steps) && steps >= 1 && steps <= 4096);
             check(Number.isFinite(dt) && dt > 0 && time + dt > time && Number.isFinite(time + dt * steps));

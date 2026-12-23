@@ -6,6 +6,7 @@
 //! Wall contacts are compliant. Choose a step small enough to resolve each
 //! collision, since a large step can tunnel through neighboring particles.
 
+pub mod boundary;
 mod contact;
 mod curved;
 pub mod decomp;
@@ -19,6 +20,7 @@ mod queries;
 mod sphere;
 pub mod units;
 use crate::{math::Vec3, neighbors::NeighborGrid};
+use boundary::{BoundaryEntry, BoundaryKind, PositionFunction};
 use contact::ContactSolver;
 pub use curved::{Cone, Cylinder};
 use integration::Acceleration;
@@ -140,6 +142,13 @@ pub struct Dem {
     positions: Vec<Vec3>,
     forces: Vec<Vec3>,
     next: Vec<Particle>,
+    // Boundary conditions after the six walls, in the order of their IDs.
+    boundaries: Vec<BoundaryEntry>,
+    box_fixed: bool,
+    box_motion: PositionFunction,
+    box_rest: [Vec3; 2],
+    box_velocity: Vec3,
+    compiled_quirks: bool,
 }
 
 impl Dem {
@@ -215,6 +224,12 @@ impl Dem {
             positions: Vec::new(),
             forces: Vec::new(),
             next: Vec::new(),
+            boundaries: Vec::new(),
+            box_fixed: true,
+            box_motion: PositionFunction::Zero,
+            box_rest: [min, max],
+            box_velocity: Vec3::ZERO,
+            compiled_quirks: false,
         })
     }
 
@@ -419,11 +434,28 @@ impl Dem {
     /// contacts against the initial grain positions and integrate grains
     /// using the selected [Integrator]. Failed steps preserve particle states,
     /// contact and acceleration history, boundary positions, time and reactions.
+    /// Boundaries with a position function take their place for the step
+    /// first (`ChSystemDem_impl::updateBCPositions`).
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
         }
+        let saved = self.prescribe(dt)?;
+        match self.advance(dt) {
+            Ok(()) => {
+                self.keep_prescribed(&saved);
+                Ok(())
+            }
+            Err(e) => {
+                self.restore_prescribed(saved);
+                Err(e)
+            }
+        }
+    }
+
+    fn advance(&mut self, dt: f64) -> Result<(), Error> {
+        let time = self.time + dt;
         let radius = self.radius;
         let diameter = 2. * radius;
         // The neighbor grid has cells of one diameter.
@@ -431,8 +463,35 @@ impl Dem {
             return Err(Error::Crowded);
         }
         let attraction = self.attraction_forces();
+        let mask = |kind: fn(usize) -> BoundaryKind, n: usize, f: &dyn Fn(BoundaryKind) -> bool| {
+            (0..n).map(|k| f(kind(k))).collect::<Vec<_>>()
+        };
+        let counts = [
+            self.planes.len(),
+            self.cylinders.len(),
+            self.cones.len(),
+            self.spheres.len(),
+        ];
+        let kinds: [fn(usize) -> BoundaryKind; 4] = [
+            BoundaryKind::Plane,
+            BoundaryKind::Cylinder,
+            BoundaryKind::Cone,
+            BoundaryKind::Sphere,
+        ];
+        let active: [Vec<bool>; 4] =
+            std::array::from_fn(|k| mask(kinds[k], counts[k], &|b| self.boundary_active(b)));
+        let tracked: [Vec<bool>; 4] =
+            std::array::from_fn(|k| mask(kinds[k], counts[k], &|b| self.boundary_tracked(b)));
+        let rotations: Vec<_> = (0..self.planes.len())
+            .map(|k| self.plane_rotation(k))
+            .collect();
         self.trial_spheres.clear();
         for (i, sphere) in self.spheres.iter().enumerate() {
+            // An inactive sphere stays where it is (setBCOffset).
+            if !self.boundary_active(BoundaryKind::Sphere(i)) {
+                self.trial_spheres.push(*sphere);
+                continue;
+            }
             self.trial_spheres.push(sphere.advance(
                 dt,
                 self.gravity,
@@ -557,7 +616,7 @@ impl Dem {
                         ContactGeometry {
                             normal,
                             overlap: radius - distance,
-                            relative: p.velocity,
+                            relative: p.velocity - self.box_velocity,
                             arm: -normal * distance,
                             surface_rotation: Vec3::ZERO,
                         },
@@ -568,12 +627,23 @@ impl Dem {
             // Planes follow the six box faces. Cylinders have a distinct key
             // so adding a plane after a step cannot reassign a shear spring.
             for (id, plane) in self.planes.iter().enumerate() {
+                if !active[0][id] {
+                    continue;
+                }
                 let offset = p.position - plane.position;
                 let gap = offset.dot(plane.normal);
                 if !gap.is_finite() {
                     return Err(Error::NonFinite);
                 }
                 if gap < radius {
+                    // SetBCPlaneRotation: omega x (contact point - centre).
+                    let surface_rotation = match rotations[id] {
+                        Some((center, omega)) => {
+                            omega.cross(p.position - plane.normal * radius - center)
+                        }
+                        None => plane.normal.cross(offset) * plane.spin,
+                    };
+                    let mut sink = Vec3::ZERO;
                     apply(
                         Contact::Wall(i, faces.len() + id),
                         ContactGeometry {
@@ -581,18 +651,34 @@ impl Dem {
                             overlap: radius - gap,
                             relative: p.velocity - plane.velocity,
                             arm: -plane.normal * gap,
-                            surface_rotation: plane.normal.cross(offset) * plane.spin,
+                            surface_rotation,
                         },
-                        &mut planes[id],
+                        if tracked[0][id] {
+                            &mut planes[id]
+                        } else {
+                            &mut sink
+                        },
                     )?;
                 }
             }
             for (id, cylinder) in self.cylinders.iter().enumerate() {
+                if !active[1][id] {
+                    continue;
+                }
                 if let Some(geometry) = cylinder.contact(*p, radius)? {
-                    apply(Contact::Cylinder(i, id), geometry, &mut cylinders[id])?;
+                    let mut sink = Vec3::ZERO;
+                    let reaction = if tracked[1][id] {
+                        &mut cylinders[id]
+                    } else {
+                        &mut sink
+                    };
+                    apply(Contact::Cylinder(i, id), geometry, reaction)?;
                 }
             }
-            for (cone, reaction) in self.cones.iter().zip(cones.iter_mut()) {
+            for (id, (cone, reaction)) in self.cones.iter().zip(cones.iter_mut()).enumerate() {
+                if !active[2][id] {
+                    continue;
+                }
                 let load = cone.force(
                     *p,
                     radius,
@@ -602,15 +688,22 @@ impl Dem {
                     attraction[1],
                 )?;
                 force += load;
-                *reaction -= load;
+                if tracked[2][id] {
+                    *reaction -= load;
+                }
             }
             for (id, sphere) in self.trial_spheres.iter().enumerate() {
+                if !active[3][id] {
+                    continue;
+                }
                 if let Some((geometry, arm)) = sphere.contact(*p, radius)? {
                     let hit = solver.contact(Contact::Sphere(i, id), geometry)?;
                     force += hit.force;
                     self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
-                    sphere_forces[id] -= hit.force;
-                    sphere_torques[id] -= arm.cross(hit.tangent) + hit.rolling_torque;
+                    if tracked[3][id] {
+                        sphere_forces[id] -= hit.force;
+                        sphere_torques[id] -= arm.cross(hit.tangent) + hit.rolling_torque;
+                    }
                 }
             }
             for (id, mesh) in self.meshes.iter().enumerate() {

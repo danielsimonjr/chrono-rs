@@ -2978,6 +2978,22 @@ contact witnesses and grain energy. For peridynamics,
 `contact.fragmentEnvelopes` configures node and wall detection distances
 and a box safety margin. The reference uses frictionless scalar contacts.
 
+DEM boundaries carry the IDs of `ChSystemDem`: the six box walls hold 0 to 5
+and every plane, cylinder, cone and sphere takes the next ID in the order of
+creation (`boundaryKind`, `boundaryId`, `dem::boundary`). `disableBoundary`
+and `enableBoundary` switch a boundary off and on (`DisableBCbyID`), and
+`setBoundaryForceTracking` is the `track_forces` flag of `CreateBC*`:
+`boundaryReaction` returns null where `GetBCReactionForces` returns false.
+`setBoundaryOffset(id, [[time, [x, y, z]], ...])` is `SetBCOffsetFunction`
+with a linear table: each step starts with the boundary at its offset and
+moves it with the midpoint velocity of `setBCOffset`. `setPlaneRotation`,
+`setSpherePosition`, `setSphereVelocity`, `setBoxFixed`, `setBoxMotion` and
+`setBoxCenter` follow `SetBCPlaneRotation`, the sphere setters and the
+big-domain functions; with `setCompiledQuirks(true)` the rotation centre and
+the box walls behave as the C++ compiles them. Plates are refused: the C++
+stops at `Initialize` for one. The WebGPU backend refuses these settings.
+`rust/tests/dem_boundaries.rs` checks each against closed-form forces.
+
 ### Granular simulation units
 
 `parseDemJson(source, text)` and `dem::json::parse_json(text, &mut params)` read the settings files of the DEM demos (`data/dem/*.json`) as `ParseJSON` of ChDemJsonParser.h: comments are allowed, a member of another type is skipped, `float` members are rounded to single precision, and an unknown enumeration name rejects the file. The C++ writes the members before an unknown name and wraps a negative `psi_T`; the port rejects such a file with the parameters unchanged. `rust/tests/dem_json.rs` compares all 42 members with the compiled parser.
