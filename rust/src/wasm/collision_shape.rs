@@ -164,7 +164,11 @@ fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
     })
 }
 
-fn build(kind: ShapeType, material: Option<ContactMaterial>, d: &[f64]) -> Option<CollisionShape> {
+pub(super) fn build(
+    kind: ShapeType,
+    material: Option<ContactMaterial>,
+    d: &[f64],
+) -> Option<CollisionShape> {
     let n = |len: usize| (d.len() == len).then_some(());
     match kind {
         ShapeType::Sphere => n(1).and_then(|_| CollisionShape::sphere(material, d[0])),
@@ -186,27 +190,34 @@ fn build(kind: ShapeType, material: Option<ContactMaterial>, d: &[f64]) -> Optio
     }
 }
 
+/// A default material of method code -1 (none), 0 (NSC) or 1 (SMC).
+pub(super) fn material(code: i32) -> Option<Option<ContactMaterial>> {
+    Some(match code {
+        -1 => None,
+        0 => Some(ContactMaterial::default_material(ContactMethod::Nsc)),
+        1 => Some(ContactMaterial::default_material(ContactMethod::Smc)),
+        _ => return None,
+    })
+}
+
+/// The shape `collision_shape_new` builds, from DATA unless `empty`.
+pub(super) fn from_input(kind: u32, material_code: i32, empty: bool) -> Option<CollisionShape> {
+    let kind = ShapeType::from_code(kind)?;
+    let material = material(material_code)?;
+    if empty {
+        material.is_none().then(|| CollisionShape::empty(kind))
+    } else {
+        DATA.with_borrow(|d| build(kind, material, d))
+    }
+}
+
 /// Build a shape of type `kind` (the C++ code). `material` is -1 for none,
 /// 0 for a default NSC and 1 for a default SMC material. With `empty` the
 /// class's default constructor is used and DATA is ignored. False, with the
 /// previous shape kept, for invalid input.
 #[no_mangle]
 pub extern "C" fn collision_shape_new(kind: u32, material: i32, empty: bool) -> bool {
-    let Some(kind) = ShapeType::from_code(kind) else {
-        return false;
-    };
-    let material = match material {
-        -1 => None,
-        0 => Some(ContactMaterial::default_material(ContactMethod::Nsc)),
-        1 => Some(ContactMaterial::default_material(ContactMethod::Smc)),
-        _ => return false,
-    };
-    let shape = if empty {
-        (material.is_none()).then(|| CollisionShape::empty(kind))
-    } else {
-        DATA.with_borrow(|d| build(kind, material, d))
-    };
-    match shape {
+    match from_input(kind, material, empty) {
         Some(shape) => {
             SHAPE.set(Some(shape));
             true
@@ -352,6 +363,36 @@ fn parameters(shape: &CollisionShape, out: &mut Vec<f64>) {
     }
 }
 
+/// Write a shape's state (21 values) and parameters to `out`.
+pub(super) fn write_state(s: &CollisionShape, out: &mut Vec<f64>) {
+    let method = s
+        .contact_method()
+        .map_or(-1., |m| f64::from(u8::from(m == ContactMethod::Smc)));
+    let b = s.bounding_box();
+    out.extend([
+        f64::from(s.kind().code()),
+        f64::from(u8::from(s.material().is_some())),
+        method,
+        f64::from(u8::from(s.is_mutable())),
+        s.parent_shape().map_or(-1., |p| p as f64),
+        b.min.x,
+        b.min.y,
+        b.min.z,
+        b.max.x,
+        b.max.y,
+        b.max.z,
+        s.radius().unwrap_or(f64::NAN),
+        s.height().unwrap_or(f64::NAN),
+        s.capsule_length().unwrap_or(f64::NAN),
+    ]);
+    let nan = Vec3::new(f64::NAN, f64::NAN, f64::NAN);
+    for p in [s.lengths().unwrap_or(nan), s.half_lengths().unwrap_or(nan)] {
+        out.extend([p.x, p.y, p.z]);
+    }
+    out.push(s.sweep_radius().unwrap_or(f64::NAN));
+    parameters(s, out);
+}
+
 /// The shape's state (21 values) and parameters, or 0 without a shape.
 #[no_mangle]
 pub extern "C" fn collision_shape_state() -> usize {
@@ -361,32 +402,7 @@ pub extern "C" fn collision_shape_state() -> usize {
         };
         DATA.with_borrow_mut(|out| {
             out.clear();
-            let method = s
-                .contact_method()
-                .map_or(-1., |m| f64::from(u8::from(m == ContactMethod::Smc)));
-            let b = s.bounding_box();
-            out.extend([
-                f64::from(s.kind().code()),
-                f64::from(u8::from(s.material().is_some())),
-                method,
-                f64::from(u8::from(s.is_mutable())),
-                s.parent_shape().map_or(-1., |p| p as f64),
-                b.min.x,
-                b.min.y,
-                b.min.z,
-                b.max.x,
-                b.max.y,
-                b.max.z,
-                s.radius().unwrap_or(f64::NAN),
-                s.height().unwrap_or(f64::NAN),
-                s.capsule_length().unwrap_or(f64::NAN),
-            ]);
-            let nan = Vec3::new(f64::NAN, f64::NAN, f64::NAN);
-            for p in [s.lengths().unwrap_or(nan), s.half_lengths().unwrap_or(nan)] {
-                out.extend([p.x, p.y, p.z]);
-            }
-            out.push(s.sweep_radius().unwrap_or(f64::NAN));
-            parameters(s, out);
+            write_state(s, out);
             out.len()
         })
     })

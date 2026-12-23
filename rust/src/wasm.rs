@@ -263,6 +263,7 @@ mod chrono_checkpoint;
 mod cms;
 mod collision;
 mod collision_info;
+mod collision_model;
 mod collision_pair;
 mod collision_shape;
 mod composite;

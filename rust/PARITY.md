@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13738 | 1984 | 14292 | 51.0% |
-| Rust items | 10617 | 1988 | 17409 | 62.1% |
-| JavaScript items | 12446 | 1989 | 15579 | 55.6% |
-| Tests | 12632 | 2002 | 15380 | 54.9% |
+| Entries | 13718 | 1991 | 14305 | 51.0% |
+| Rust items | 10604 | 1995 | 17415 | 62.2% |
+| JavaScript items | 12423 | 1996 | 15595 | 55.7% |
+| Tests | 12618 | 2009 | 15387 | 54.9% |
 
 The audits of 1522 headers have 30014 entries.
 <!-- audits:end -->
@@ -834,6 +834,7 @@ adjustment. These comparisons used CPU Cycles in Blender 4.3.2.
 | [iga-supports](tests/iga-supports.csv) | 48 × 100 | Translating and rotating beam supports under both lumped and consistent mass formulations | [Rust](tests/iga_motion.rs) · [Wasm](tests/iga_motion.mjs) | [Generator](../src/tests/rust/iga-motion.sh) |
 | [collision-info](tests/collision-info.csv) | 10 × 24 | ChCollisionInfo default record before and after SetDefaultEffectiveCurvatureRadius, copies with and without swap and SwapModels, with signed zeros | [Rust](tests/collision_info.rs) · [Wasm](tests/collision_info.mjs) | [Generator](../src/tests/rust/collision-info.sh) |
 | [collision-shapes](tests/collision-shapes.csv) | 46 × 23 | Every ChCollisionShape class: default and geometry constructors, type, material and contact method, mutable flag, parent link, GetBoundingBox and the class getters | [Rust](tests/collision_shapes.rs) · [Wasm](tests/collision_shapes.mjs) | [Generator](../src/tests/rust/collision-shapes.sh) |
+| [collision-model](tests/collision-model.csv) | 11 × 32 | ChCollisionModel: shapes added by frame, end points and from another model, family calls and bits, envelope and safe margin, both GetBoundingBox calls, copy, SetAllShapesMaterial and Clear | [Rust](tests/collision_model.rs) · [Wasm](tests/collision_model.mjs) | [Generator](../src/tests/rust/collision-model.sh) |
 | [collision-pair](tests/collision-pair.csv) | 8 × 37 | ChCollisionPair constructors, Set with its float distance, SwapGeometries and the reaction cache with and without a cache | [Rust](tests/collision_pair.rs) · [Wasm](tests/collision_pair.mjs) | [Generator](../src/tests/rust/collision-pair.sh) |
 | [mesh-viper-box](tests/mesh-viper-box.csv) | 8538 × 25 | Viper wheel collision mesh over a box, Bullet narrow phase: the whole mesh and each of the 2499 triangles alone, with Viper's envelope and margin in both insertion orders and with the ChSystemNSC defaults | [Rust](tests/mesh_viper_box.rs) · [Wasm](tests/mesh_viper_box.mjs) | [Generator](../src/tests/rust/mesh-viper-box.sh) |
 | [mesh-manifolds](tests/mesh-manifolds.csv) | 264 × 4/7/10/16/28 | Dispatcher callbacks for individual compound faces and empty slots in both body insertion orders | [Rust](tests/mesh_manifolds.rs) · [Wasm](tests/mesh_manifolds.mjs) | [Generator](../src/tests/rust/mesh-manifolds.sh) |

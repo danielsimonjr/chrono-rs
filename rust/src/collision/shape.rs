@@ -427,6 +427,11 @@ impl CollisionShape {
         self.material.as_ref()
     }
 
+    /// Replace the material, as `ChCollisionModel::SetAllShapesMaterial` does.
+    pub fn set_material(&mut self, material: Option<ContactMaterial>) {
+        self.material = material;
+    }
+
     /// `GetContactMethod`, the method of the material. C++ dereferences a
     /// missing material; None here.
     pub fn contact_method(&self) -> Option<ContactMethod> {

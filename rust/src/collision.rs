@@ -4,6 +4,7 @@
 
 pub mod broadphase;
 pub mod info;
+pub mod model;
 pub mod mpr;
 pub mod pair;
 pub mod prims;
@@ -12,6 +13,7 @@ pub mod shape;
 pub mod system;
 
 pub use info::CollisionInfo;
+pub use model::{CollisionModel, ShapeInstance};
 pub use pair::CollisionPair;
 pub use prims::{ConvexBody, ConvexShape};
 pub use shape::{CollisionShape, ShapeGeometry, ShapeType};

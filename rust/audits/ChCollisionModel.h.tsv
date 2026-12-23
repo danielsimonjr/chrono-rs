@@ -1,26 +1,26 @@
 name	line	rust	js	evidence
-struct ChApi ChCollisionShapeInstance	39	rust/src/chrono_io/utils.rs ShapeRecord	missing	rust/tests/exchange_text.rs — Checkpoint record of one shape in the body frame. A simulated body holds one shape at its reference frame.
-shape	40	rust/src/chrono_io/utils.rs ShapeRecord.shape	missing	rust/tests/exchange_text.rs — Eight shape types in the checkpoint fixtures, covered by the text round trip.
-frame	41	rust/src/chrono_io/utils.rs ShapeRecord.position + ShapeRecord.rotation	missing	rust/tests/exchange_text.rs — Position and rotation in the body frame, covered by the text round trip.
+struct ChApi ChCollisionShapeInstance	39	rust/src/collision/model.rs ShapeInstance	createCollisionModels shapeInstance	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — A shape and its frame in the model.
+shape	40	rust/src/collision/model.rs ShapeInstance.shape	createCollisionModels shapeInstance shape	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
+frame	41	rust/src/collision/model.rs ShapeInstance.frame	createCollisionModels shapeInstance frame	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Position and rotation in the model frame.
 ArchiveOut	43	missing	missing	missing — No collision model archive output.
 ArchiveIn	44	missing	missing	missing — No collision model archive input.
 class ChApi ChCollisionModel	48	rust/src/physics.rs Body	createSystem.addBody	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Collision fields of the body: one shape, envelope, margins, family and mask.
 ChCollisionModel()	50	rust/src/physics.rs Body::new	createSystem.addBody	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — A new body has no collision shape.
-ChCollisionModel(other)	51	rust/src/physics.rs Body	missing	missing — Derived Clone. No test copies a body to compare collision fields.
-~ChCollisionModel()	52	missing	missing	missing — Managed by Rust and JS lifetimes.
-Clear	55	missing	missing	missing — No shape list. Clearing the one shape field of the body removes it.
+ChCollisionModel(other)	51	rust/src/collision/model.rs CollisionModel::copied	createCollisionModels copy	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Shapes, families, envelope and margin; no contactable.
+~ChCollisionModel()	52	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clear	55	rust/src/collision/model.rs CollisionModel::clear	createCollisionModels clear	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
 AddShape	58	rust/src/physics.rs Body.radius + Body.cuboid + Body.capsule + Body.cylinder + Body.mesh	createSystem.addBody	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — One shape per body, centered on the reference frame. No shape frame.
-AddCylinder	63	missing	missing	missing — No end-point cylinder. Body.cylinder is centered on local Z.
-AddShapes	70	missing	missing	missing — One shape per body.
-SetContactable	75	missing	missing	missing — Collision fields live on the body.
-GetContactable	78	missing	missing	missing — Collision fields live on the body.
-SyncPosition	81	missing	missing	missing — Each collision pass reads the body pose directly.
+AddCylinder	63	rust/src/collision/model.rs CollisionModel::add_cylinder	createCollisionModels addCylinder	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — From two end points; coincident points are refused.
+AddShapes	70	rust/src/collision/model.rs CollisionModel::add_shapes	createCollisionModels addShapes	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Shapes of another model placed by a frame.
+SetContactable	75	rust/src/collision/model.rs CollisionModel::set_contactable	createCollisionModels setContactable	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Owner by index.
+GetContactable	78	rust/src/collision/model.rs CollisionModel::contactable	createCollisionModels state contactable	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Owner by index.
+SyncPosition	81	missing — n/a: handle of the replaced Bullet back-end; each collision pass reads the body pose in rust/src/broadphase.rs Sweep	missing — n/a: handle of the replaced Bullet back-end; each collision pass reads the body pose in rust/src/broadphase.rs Sweep	missing — n/a: handle of the replaced Bullet back-end; each collision pass reads the body pose in rust/src/broadphase.rs Sweep
 SetFamily	85	rust/src/physics.rs System::set_collision_filter	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Sets family and mask together. Families 0 to 2 assigned at setup.
 GetFamily	88	rust/src/physics.rs Body.family	createSystem.surfaceSettings	rust/tests/materials.rs — Public field, default 0.
 DisallowCollisionsWith	93	rust/src/physics.rs Body.mask	createSystem.setCollisionFilter	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs + rust/tests/materials.rs — Clear the family bit in the mask.
 AllowCollisionsWith	94	rust/src/physics.rs Body.mask	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Set the family bit in the mask.
-CollidesWith	97	rust/src/broadphase.rs Sweep::try_candidates	missing	rust/tests/materials.rs + rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Pair test inline: each mask must admit the other family. Also rust/src/broadphase/mesh_tree.rs for tree proxies. No per-model query.
-GetFamilyGroup	101	rust/src/chrono_io/utils.rs BodyRecord.family_group	missing	rust/tests/exchange_text.rs — Checkpoint record only, covered by the text round trip. A body stores the family index.
+CollidesWith	97	rust/src/collision/model.rs CollisionModel::collides_with	createCollisionModels collidesWith	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — The broadphase tests both masks inline in rust/src/broadphase.rs Sweep::try_candidates.
+GetFamilyGroup	101	rust/src/collision/model.rs CollisionModel::family_group	createCollisionModels state familyGroup	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
 SetFamilyGroup	106	rust/src/physics.rs Body.family	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Family index instead of a one-bit group.
 GetFamilyMask	110	rust/src/physics.rs Body.mask	createSystem.surfaceSettings	rust/tests/collision_proximities.rs — Public u16 field read back.
 SetFamilyMask	114	rust/src/physics.rs System::set_collision_filter	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Mask of one body changes during the replay.
@@ -30,17 +30,17 @@ SetEnvelope	136	rust/src/physics.rs Body.collision_envelope	createSystem.setColl
 GetEnvelope	139	rust/src/physics.rs Body.collision_envelope	createSystem.collisionEnvelope	rust/tests/envelope.rs + rust/tests/envelope.mjs — Public field in metres.
 SetDefaultSuggestedEnvelope	144	rust/src/physics.rs Body::NSC_ENVELOPE + rust/src/particle.rs Emitter::set_particle_collision	createSystem.addBody	rust/tests/envelope.rs + rust/tests/envelope.mjs — Body::new starts at the 0.03 of ChSystemNSC; no process-wide setter: a scene sets the field of each body, an emitter the value of its particles.
 SetDefaultSuggestedMargin	149	rust/src/physics.rs Body::SAFE_MARGIN + rust/src/particle.rs Emitter::set_particle_collision	createSystem.addBody	rust/tests/envelope.rs + rust/tests/envelope.mjs — Body::cuboid and Body::cylinder start at the 0.01 of ChSystemNSC; no process-wide setter.
-GetDefaultSuggestedEnvelope	152	rust/src/physics.rs Body::NSC_ENVELOPE	missing	rust/tests/envelope.rs — Constant of the suggested envelope.
-GetDefaultSuggestedMargin	155	rust/src/physics.rs Body::SAFE_MARGIN	missing	rust/tests/envelope.rs — Constant of the suggested margin.
+GetDefaultSuggestedEnvelope	152	rust/src/physics.rs Body::NSC_ENVELOPE	createCollisionModels state envelope	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — A new model starts with the suggested envelope. Constant, no process-wide setter.
+GetDefaultSuggestedMargin	155	rust/src/physics.rs Body::SAFE_MARGIN	createCollisionModels state safeMargin	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — A new model starts with the suggested margin. Constant, no process-wide setter.
 GetBoundingBox	160	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local or world bounds. World bounds include mesh sweep and the NSC envelope.
 ArchiveOut	163	missing	missing	missing — No collision model archive output.
 ArchiveIn	166	missing	missing	missing — No collision model archive input. A body archive must have a null collision model.
-GetNumShapes	169	missing	missing	missing — One shape per body.
-GetShapeInstances	172	rust/src/chrono_io/utils.rs BodyRecord.shapes	missing	rust/tests/exchange_text.rs — Checkpoint record only.
-GetShapeInstance	175	rust/src/chrono_io/utils.rs BodyRecord.shapes	missing	rust/tests/exchange_text.rs — Checkpoint record only. Index the vector.
+GetNumShapes	169	rust/src/collision/model.rs CollisionModel::num_shapes	createCollisionModels state numShapes	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
+GetShapeInstances	172	rust/src/collision/model.rs CollisionModel::shape_instances	createCollisionModels shapeInstance	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — JS reads the list by index.
+GetShapeInstance	175	rust/src/collision/model.rs CollisionModel::shape_instance	createCollisionModels shapeInstance	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — None past the end; C++ does not check.
 SetAllShapesMaterial	180	rust/src/physics.rs Body.material	createSystem.setMaterial	rust/tests/materials.rs + rust/tests/hertz.mjs — One material per body.
-HasImplementation	184	missing	missing	missing — No separate collision backend object.
-GetImplementation	185	missing	missing	missing — No separate collision backend object.
-RemoveImplementation	186	missing	missing	missing — No separate collision backend object.
-class ChCollisionModelImpl	204	missing	missing	missing — No separate collision backend object.
-~ChCollisionModelImpl()	209	missing	missing	missing — No separate collision backend object.
+HasImplementation	184	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly
+GetImplementation	185	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly
+RemoveImplementation	186	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly	missing — n/a: handle of the replaced Bullet back-end; rust/src/broadphase.rs Sweep reads bodies directly
+class ChCollisionModelImpl	204	missing — n/a: handle of the replaced Bullet back-end; replaced by rust/src/broadphase.rs Sweep	missing — n/a: handle of the replaced Bullet back-end; replaced by rust/src/broadphase.rs Sweep	missing — n/a: handle of the replaced Bullet back-end; replaced by rust/src/broadphase.rs Sweep
+~ChCollisionModelImpl()	209	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor

@@ -18615,12 +18615,7 @@ const COLLISION_SHAPE_TYPES = ["sphere", "ellipsoid", "box", "roundedBox", "cyli
 const COLLISION_SHAPE_NAMES = ["SPHERE", "ELLIPSOID", "BOX", "ROUNDEDBOX", "CYLINDER", "ROUNDEDCYL", "CAPSULE",
     "CONVEXHULL", "TRIANGLEMESH", "BARREL", "POINT", "SEGMENT", "TRIANGLE", "CONNECTEDTRIANGLE", "CONE",
     "TETRAHEDRON", "PATH2D", "SEGMENT2D", "ARC2D", "UNKNOWN_SHAPE"];
-export async function createCollisionShape(source, options) {
-    check(Object.prototype.toString.call(options) === "[object Object]");
-    const {type, material = null, empty = false, ...p} = options;
-    const kind = COLLISION_SHAPE_TYPES.indexOf(type);
-    const method = [null, "nsc", "smc"].indexOf(material) - 1;
-    check(kind >= 0 && method >= -1 && typeof empty === "boolean");
+function collisionShapeValues(type, p) {
     const bit = b => (check(typeof b === "boolean"), Number(b));
     const list = (a, n) => (check(Array.isArray(a) && (n === undefined || a.length === n) && a.length <= 65536), a);
     const points = a => list(a).flatMap(vector);
@@ -18647,11 +18642,20 @@ export async function createCollisionShape(source, options) {
         segment2D: () => [...vector(p.start), ...vector(p.end), p.sweepRadius],
         arc2D: () => [...arc(p), p.sweepRadius], tetrahedron: () => [], unknown: () => [],
     };
+    return encode[type]();
+}
+export async function createCollisionShape(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const {type, material = null, empty = false, ...p} = options;
+    const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+    const method = [null, "nsc", "smc"].indexOf(material) - 1;
+    check(kind >= 0 && method >= -1 && typeof empty === "boolean");
+    const bit = b => (check(typeof b === "boolean"), Number(b));
     const wasm = await instantiate(source);
     if (empty) {
         check(Object.keys(p).length === 0);
     } else {
-        writeVectors(wasm, wasm.mesh_values, encode[type]());
+        writeVectors(wasm, wasm.mesh_values, collisionShapeValues(type, p));
     }
     check(wasm.collision_shape_new(kind, method, empty));
     const value = x => Number.isNaN(x) ? null : x;
@@ -18673,6 +18677,80 @@ export async function createCollisionShape(source, options) {
             };
         },
     };
+}
+
+// ChCollisionModel: up to 64 models in one instance. create() returns a
+// model; its shapes take the options of createCollisionShape, placed by a
+// frame {position = [0, 0, 0], rotation = [1, 0, 0, 0]} (unit quaternion
+// w, x, y, z). Lengths in meters.
+export async function createCollisionModels(source) {
+    const wasm = await instantiate(source);
+    const frameArgs = ({position = [0, 0, 0], rotation = [1, 0, 0, 0]} = {}) => {
+        check(Array.isArray(rotation) && rotation.length === 4 && rotation.every(Number.isFinite));
+        return [...vector(position), ...rotation];
+    };
+    const methodCode = m => { const c = [null, "nsc", "smc"].indexOf(m) - 1; check(c >= -1); return c; };
+    const box = d => ({min: Array.from(d.slice(0, 3)), max: Array.from(d.slice(3, 6))});
+    const wrap = index => {
+        check(index >= 0);
+        const shapeState = d => {
+            const value = x => Number.isNaN(x) ? null : x;
+            return {
+                type: COLLISION_SHAPE_TYPES[d[0]], typeName: COLLISION_SHAPE_NAMES[d[0]], hasMaterial: d[1] === 1,
+                contactMethod: [null, "nsc", "smc"][d[2] + 1], boundingBox: box(d.slice(5, 11)), radius: value(d[11]),
+                height: value(d[12]), sweepRadius: value(d[20]), parameters: Array.from(d.slice(21)),
+            };
+        };
+        return {
+            index,
+            copy: () => wrap(wasm.collision_model_copy(index)),
+            clear() { check(wasm.collision_model_clear(index)); },
+            addShape(options, frame) {
+                check(Object.prototype.toString.call(options) === "[object Object]");
+                const {type, material = null, empty = false, ...p} = options;
+                const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+                check(kind >= 0 && typeof empty === "boolean");
+                if (!empty) writeVectors(wasm, wasm.mesh_values, collisionShapeValues(type, p));
+                check(wasm.collision_model_add_shape(index, kind, methodCode(material), empty, ...frameArgs(frame)));
+            },
+            addCylinder(material, radius, p1, p2) {
+                check(wasm.collision_model_add_cylinder(index, methodCode(material), radius, ...vector(p1), ...vector(p2)));
+            },
+            addShapes(model, frame) {
+                check(Number.isInteger(model?.index));
+                check(wasm.collision_model_add_shapes(index, model.index, ...frameArgs(frame)));
+            },
+            setFamily(family) { check(wasm.collision_model_set_family(index, family)); },
+            allowCollisionsWith(family) { check(wasm.collision_model_allow(index, family, true)); },
+            disallowCollisionsWith(family) { check(wasm.collision_model_allow(index, family, false)); },
+            collidesWith(family) { const r = wasm.collision_model_collides_with(index, family); check(r >= 0); return r === 1; },
+            setFamilyGroup(group) { check(Number.isInteger(group) && wasm.collision_model_set_family_bits(index, group, false)); },
+            setFamilyMask(mask) { check(Number.isInteger(mask) && wasm.collision_model_set_family_bits(index, mask, true)); },
+            setEnvelope(envelope) { check(wasm.collision_model_set_layer(index, envelope, false)); },
+            setSafeMargin(margin) { check(wasm.collision_model_set_layer(index, margin, true)); },
+            setContactable(contactable) {
+                check(contactable === null || Number.isInteger(contactable));
+                check(wasm.collision_model_set_contactable(index, contactable ?? -1));
+            },
+            setAllShapesMaterial(material) { check(material !== null && wasm.collision_model_set_all_shapes_material(index, methodCode(material))); },
+            state() {
+                const d = geometryResult(wasm, wasm.collision_model_state(index));
+                check(d.length === 19);
+                return {
+                    numShapes: d[0], family: d[1], familyGroup: d[2], familyMask: d[3], envelope: d[4], safeMargin: d[5],
+                    contactable: d[6] === -1 ? null : d[6], localBoundingBox: box(d.slice(7, 13)), boundingBox: box(d.slice(13, 19)),
+                };
+            },
+            shapeInstance(k) {
+                check(Number.isInteger(k) && k >= 0);
+                const n = wasm.collision_model_shape(index, k);
+                if (n === 0) return null;
+                const d = geometryResult(wasm, n);
+                return {frame: {position: Array.from(d.slice(0, 3)), rotation: Array.from(d.slice(3, 7))}, shape: shapeState(d.slice(7))};
+            },
+        };
+    };
+    return {create: () => wrap(wasm.collision_model_new())};
 }
 
 // ChCollisionInfo: one record {modelA, modelB, shapeA, shapeB (indices or
