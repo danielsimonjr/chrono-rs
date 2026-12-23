@@ -106,6 +106,14 @@ fn bonds_and_motion_follow_the_lower_address_horizon() {
         assert_eq!(expected.len(), count);
         let mut model = system(run == 0, &rank);
         assert_eq!(created(run == 0).1, horizons);
+        // The index stands for the address: fed in creation order, the
+        // port bonds the pairs of the run whose addresses follow that order,
+        // so run 1 (addresses not in creation order) gets another bond set.
+        let identity: Vec<usize> = (0..n).collect();
+        let unranked = system(run == 0, &identity);
+        let mut plain: Vec<(usize, usize)> = unranked.bonds().iter().map(|b| (b.a, b.b)).collect();
+        plain.sort_unstable();
+        assert_eq!(plain == expected, rank == identity, "run {run}");
         // Bonds back in creation order.
         let mut creation = vec![0; n];
         for (j, &r) in rank.iter().enumerate() {

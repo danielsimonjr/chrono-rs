@@ -3,7 +3,7 @@
 // (compiledQuirks); by default the broken bond transmits no force.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createPeridynamicsComposite } from "../web/chrono.mjs";
+import { createPeridynamics, createPeridynamicsComposite } from "../web/chrono.mjs";
 
 const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -47,6 +47,20 @@ plain.step(dt);
 assert.ok(error(plain, rows[1]) <= TOLERANCE);
 plain.step(dt);
 assert.ok(plain.state().nodes[0].velocity[0] - rows[2][7] > 0.3);
+
+// A single implicit matter takes the switch from implicit.compiledQuirks: a load that closes the nodes in the
+// breaking step meets the push-only row only with it.
+const single = async compiledQuirks => {
+    const sim = await createPeridynamics(wasm, {
+        nodes: [[0, -1], [1, 1]].map(([x, v]) => ({ position: [x, 0, 0], velocity: [v, 0, 0], volume: 1e-3 })),
+        young: 1e5, density: 1000, damping: 0, maxStretch: 0.005, horizon: 1.5,
+        implicit: { breakStretch: 0.01, tolerance: 1e-15, maxIterations: 10000, compiledQuirks } });
+    sim.step(dt);
+    sim.step(dt, [600, 0, 0, -600, 0, 0]);
+    return sim.state().nodes[1].velocity[0];
+};
+assert.ok(await single(true) - await single(false) > 0.1);
+await assert.rejects(single(1));
 
 // One switch for the whole system: an implicit part and a breakable spring part must agree.
 await assert.rejects(createPeridynamicsComposite(wasm, {

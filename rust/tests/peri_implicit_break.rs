@@ -149,3 +149,47 @@ fn compiled_quirks_need_breakable_springs_or_implicit_bonds() {
     assert_eq!(implicit.set_compiled_quirks(true), Ok(()));
     assert_eq!(implicit.set_compiled_quirks(false), Ok(()));
 }
+
+/// A single implicit matter (System::new_implicit): an external load that
+/// closes the nodes in the breaking step meets the push-only row only with
+/// compiled quirks.
+#[test]
+fn a_single_implicit_matter_keeps_the_breaking_row_under_quirks() {
+    use chrono_rs::peridynamics::Implicit;
+    let run = |quirks: bool| {
+        let node = |x: f64, v: f64| Node {
+            position: Vec3::new(x, 0., 0.),
+            velocity: Vec3::new(v, 0., 0.),
+            volume: 1e-3,
+            fixed: false,
+            boundary: false,
+        };
+        let material = Material {
+            young: 1e5,
+            density: 1000.,
+            damping: 0.,
+            max_stretch: 0.005,
+        };
+        let options = Implicit {
+            break_stretch: 0.01,
+            tolerance: 1e-15,
+            max_iterations: 10000,
+        };
+        let nodes = vec![node(0., -1.), node(1., 1.)];
+        let mut model = System::new_implicit(nodes, material, 1.5, Vec3::ZERO, options).unwrap();
+        model.set_compiled_quirks(quirks).unwrap();
+        model.step(DT, &[]).unwrap();
+        let extension = model.nodes()[1].position.x - model.nodes()[0].position.x - 1.;
+        assert!(extension > 0.01);
+        // 600 N toward each other: free closing speed 12 m/s - 2 v.
+        let v = model.nodes()[1].velocity.x;
+        let push = [Vec3::new(600., 0., 0.), Vec3::new(-600., 0., 0.)];
+        model.step(DT, &push).unwrap();
+        assert!(model.bonds()[0].broken);
+        (v, model.nodes()[1].velocity.x)
+    };
+    let (v, plain) = run(false);
+    assert!((plain - (v - 600. * DT)).abs() <= TOL);
+    let (_, compiled) = run(true);
+    assert!(compiled - plain > 0.1, "{compiled} {plain}");
+}
