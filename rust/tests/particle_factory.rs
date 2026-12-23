@@ -570,6 +570,32 @@ fn processors_match_chrono() {
 }
 
 #[test]
+fn a_wider_margin_does_not_reach_back_to_the_last_scan() {
+    let scan = |p: &mut Processor, z: f64| {
+        let mut bodies = vec![Tracked {
+            id: 4,
+            position: Vec3::Z * z,
+            mass: 1.,
+        }];
+        p.process_particles(&mut bodies).unwrap()
+    };
+    // 0.5 m above the plane is outside the default margin of 0.1 m, so the
+    // first scan does not keep the body, as SetupPostProcess in C++.
+    for (height, events) in [(0.5, 0), (0.05, 1)] {
+        let mut p = Processor {
+            trigger: EventTrigger::FlowInRectangle(FlowInRectangle::default()),
+            event: ProcessEvent::Count(0),
+        };
+        assert_eq!(scan(&mut p, height), 0);
+        let EventTrigger::FlowInRectangle(gate) = &mut p.trigger else {
+            unreachable!()
+        };
+        gate.margin = 1.;
+        assert_eq!(scan(&mut p, -0.05), events);
+    }
+}
+
+#[test]
 fn random_generate_skips_only_the_own_callback() {
     let calls = Rc::new(RefCell::new(0.));
     let spheres = creators(&calls).remove(1);
