@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+class CH_MODELS_API IndustrialRobot6dofCAD	30	missing — CAD import not ported	missing	missing — Requires CAD-imported bodies and markers.
+IndustrialRobot6dofCAD()	33	missing	missing	missing — No empty state; construction requires the full geometry.
+IndustrialRobot6dofCAD(ChSystem* sys, const ChFramed& base_frame = ChFramed(), unsigned int id = 0, const std::vector<std::string>& bodynames = {...})	36	missing	missing	missing — Searches bodies by name in a system; not ported.
+GetGround()	49	missing	missing	missing — Not ported.
+Add1dShapes(const ChColor& col = ChColor(0.0f, 0.0f, 0.0f)) override	53	missing	missing	missing — Visual shapes only; no numeric effect.
+Add3dShapes(double rad, const ChColor& col = ChColor(0.2f, 0.2f, 0.2f)) override	54	missing	missing	missing — Visual shapes only; no numeric effect.

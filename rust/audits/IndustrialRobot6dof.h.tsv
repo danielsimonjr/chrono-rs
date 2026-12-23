@@ -1,0 +1,31 @@
+name	line	rust	js	evidence
+class CH_MODELS_API IndustrialRobot6dof	30	rust/src/industrial_arm.rs IndustrialArm	createIndustrialArm	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — 2 bases by 25 postures vs C++ assembly.
+IndustrialRobot6dof()	33	missing	missing	missing — No empty state; construction requires the full geometry.
+IndustrialRobot6dof(ChSystem* sys, const std::array<double, 4>& lengths, const ChFramed& base_frame = ChFramed())	41	rust/src/industrial_arm.rs IndustrialArm::new	createIndustrialArm({lengths, base}) (base defaults to identity)	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — Identity and rotated, translated base. Rust requires all four lengths > 0; C++ accepts zero H or L3.
+GetShoulder()	49	rust/src/industrial_arm.rs ArmState::centers[0]	sample().centers[0]	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — Position only, within 1e-10; no body rotation.
+GetBiceps()	50	rust/src/industrial_arm.rs ArmState::centers[1]	sample().centers[1]	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — Position only, within 1e-10.
+GetForearm()	51	rust/src/industrial_arm.rs ArmState::centers[3]	sample().centers[3]	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — Position only, within 1e-10.
+GetElbow()	52	rust/src/industrial_arm.rs ArmState::centers[2]	sample().centers[2]	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — Position only, within 1e-10.
+GetWrist()	53	rust/src/industrial_arm.rs ArmState::centers[4]	sample().centers[4]	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — Position only, within 1e-10.
+GetMarkerBaseShoulder() const	56	rust/src/spherical_arm.rs SphericalArm::frames(q)[0] via IndustrialArm::kinematics	createIndustrialArm().frames[0] (home pose)	rust/tests/robot_arm.mjs — Home frames build a createSphericalArm whose forward pose equals sample().tool within 1e-10; not compared with C++ markers.
+GetMarkerShoulderBiceps() const	57	rust/src/spherical_arm.rs SphericalArm::frames(q)[1] via IndustrialArm::kinematics	createIndustrialArm().frames[1] (home pose)	rust/tests/robot_arm.mjs — Home frames build a createSphericalArm whose forward pose equals sample().tool within 1e-10; not compared with C++ markers.
+GetMarkerBicepsElbow() const	58	rust/src/spherical_arm.rs SphericalArm::frames(q)[2] via IndustrialArm::kinematics	createIndustrialArm().frames[2] (home pose)	rust/tests/robot_arm.mjs — Home frames build a createSphericalArm whose forward pose equals sample().tool within 1e-10; not compared with C++ markers.
+GetMarkerElbowForearm() const	59	rust/src/spherical_arm.rs SphericalArm::frames(q)[3] via IndustrialArm::kinematics	createIndustrialArm().frames[3] (home pose)	rust/tests/robot_arm.mjs — Home frames build a createSphericalArm whose forward pose equals sample().tool within 1e-10; not compared with C++ markers.
+GetMarkerForearmWrist() const	60	rust/src/spherical_arm.rs SphericalArm::frames(q)[4] via IndustrialArm::kinematics	createIndustrialArm().frames[4] (home pose)	rust/tests/robot_arm.mjs — Home frames build a createSphericalArm whose forward pose equals sample().tool within 1e-10; not compared with C++ markers.
+GetMarkerWristEndeffector() const	61	rust/src/spherical_arm.rs SphericalArm::frames(q)[5] via IndustrialArm::kinematics	createIndustrialArm().frames[5] (home pose)	rust/tests/robot_arm.mjs — Home frames build a createSphericalArm whose forward pose equals sample().tool within 1e-10; not compared with C++ markers.
+GetMotorBaseShoulder()	64	missing — No motor objects; joint 1 torque is inverse_dynamics()[0]	missing	missing — Not exposed.
+GetMotorShoulderBiceps()	65	missing — No motor objects; joint 2 torque is inverse_dynamics()[1]	missing	missing — Not exposed.
+GetMotorBicepsElbow()	66	missing — No motor objects; joint 3 torque is inverse_dynamics()[2]	missing	missing — Not exposed.
+GetMotorElbowForearm()	67	missing — No motor objects; joint 4 torque is inverse_dynamics()[3]	missing	missing — Not exposed.
+GetMotorForearmWrist()	68	missing — No motor objects; joint 5 torque is inverse_dynamics()[4]	missing	missing — Not exposed.
+GetMotorWristEndeffector()	69	missing — No motor objects; joint 6 torque is inverse_dynamics()[5]	missing	missing — Not exposed.
+GetMotorsPos(bool wrap_angles = false) const override	72	rust/src/industrial_arm/drive.rs DriveState::joints (unwrapped only)	torqueDrive().state().joints	rust/tests/robot_torque.rs + rust/tests/robot_torque.mjs — Torque-motor angles within 1e-11; no wrapped variant.
+GetMotorsPosDt() const override	73	rust/src/industrial_arm/drive.rs DriveState::rates	torqueDrive().state().rates	rust/tests/robot_torque.rs + rust/tests/robot_torque.mjs — within 1e-11.
+GetMotorsPosDt2() const override	74	missing — Input of IndustrialArm::inverse_dynamics only	missing	missing — No Rust output; robot_reversal only checks the C++ reading against the analytic acceleration.
+GetMotorsForce() const override	75	rust/src/industrial_arm.rs IndustrialArm::inverse_dynamics, inverse_dynamics_loaded	inverseDynamics	rust/tests/robot_reversal.rs + rust/tests/robot_reversal.mjs — 4 arms (masses, payload) by 33 times, plus three tool wrenches, within 2e-7.
+GetLengths() const	78	rust/src/spherical_arm.rs SphericalArm::lengths via IndustrialArm::kinematics	missing — createSphericalArm().lengths only	rust/tests/robot_spherical.rs — lengths() equals the input within 1e-15.
+Add1dShapes(const ChColor& col = ChColor(0.0f, 0.0f, 0.0f)) override	81	missing	missing	missing — Visual shapes only; no numeric effect.
+Add3dShapes(double rad, const ChColor& col = ChColor(0.2f, 0.2f, 0.2f)) override	84	missing	missing	missing — Visual shapes only; no numeric effect.
+SetupBodies()	88	rust/src/industrial_arm.rs IndustrialArm::centers (unit masses, unit isotropic inertia)	createIndustrialArm	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — Body centers vs C++; non-uniform masses checked by virtual work.
+SetupMarkers()	89	rust/src/industrial_arm.rs IndustrialArm::new (marker frames)	createIndustrialArm().frames	rust/tests/robot_arm.rs + rust/tests/robot_arm.mjs — TCP pose of the marker chain vs C++ within 1e-10.
+SetupLinks()	90	rust/src/industrial_arm/drive.rs ArmDrive (passive revolutes plus torque motors; no angle motors)	torqueDrive	rust/tests/robot_torque.rs + rust/tests/robot_torque.mjs — Only the disabled-motor configuration is modelled.

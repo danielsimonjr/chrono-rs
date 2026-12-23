@@ -1,5 +1,7 @@
 use super::{super::geometry::DATA, TRAIN};
-use crate::shaft::{GearChain, GearMesh, GearNetwork, GearPair, GearState, Shaft};
+use crate::shaft::{
+    ElasticGear, GearChain, GearMesh, GearNetwork, GearPair, GearState, Link, Shaft,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -28,6 +30,64 @@ pub extern "C" fn shaft_compliant_state(id: usize) -> usize {
             DATA.with_borrow_mut(|values| {
                 values.clear();
                 values.extend(fields(state));
+                Some(values.len())
+            })
+        })
+        .unwrap_or(0)
+}
+
+/// ChShaftsElasticGear between shafts `a` and `b` of the train: tooth stiffness in N/m, damping in N·s/m, radius
+/// of A in m, signed ratio and rest phase of A in rad. Returns false and adds nothing for invalid values.
+#[no_mangle]
+pub extern "C" fn shaft_elastic_gear(
+    a: usize,
+    b: usize,
+    stiffness: f64,
+    damping: f64,
+    radius_a: f64,
+    ratio: f64,
+    rest: f64,
+) -> bool {
+    let gear = ElasticGear {
+        stiffness,
+        damping,
+        radius_a,
+        ratio,
+        rest,
+    };
+    TRAIN.with_borrow_mut(|train| {
+        let Some(link) = Link::elastic_gear(a, b, gear, &train.shafts) else {
+            return false;
+        };
+        train.links.push(link);
+        true
+    })
+}
+
+/// The compliant gear fields of link `id`, then `GetContactForce` in N for the radius of A in m given at creation.
+/// Returns 8, or 0 for another link or an invalid radius.
+#[no_mangle]
+pub extern "C" fn shaft_elastic_gear_state(id: usize, radius_a: f64) -> usize {
+    TRAIN
+        .with_borrow(|train| {
+            let link = train.links.get(id)?;
+            let &Link::CompliantGear { ratio, .. } = link else {
+                return None;
+            };
+            let state = link.compliant_gear_state(&train.shafts)?;
+            let gear = ElasticGear {
+                stiffness: 0.,
+                damping: 0.,
+                radius_a,
+                ratio,
+                rest: 0.,
+            };
+            let force =
+                (radius_a.is_finite() && radius_a > 0.).then(|| gear.contact_force(state))??;
+            DATA.with_borrow_mut(|values| {
+                values.clear();
+                values.extend(fields(state));
+                values.push(force);
                 Some(values.len())
             })
         })

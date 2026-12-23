@@ -1963,7 +1963,7 @@ for (const speed of [10, -10]) {
         assert.throws(() => wheel.addFreewheel(a, b, bad), RangeError);
     }
     assert.throws(() => wheel.addFreewheel(a, a), RangeError);
-    const jam = wheel.addFreewheel(a, b);
+    const jam = wheel.addFreewheel(a, b, { pitch: 0 });
     wheel.step(0.1);
     near(wheel.state(a).speed, 0);
     near(wheel.reaction(jam), 4);
@@ -1972,6 +1972,23 @@ for (const speed of [10, -10]) {
     near(wheel.state(a).speed, 0.4);
     near(wheel.reaction(jam), 0);
     near(wheel.freewheelState(jam).gap, 0);
+}
+
+{
+    // Without options ChShaftsFreewheel is a ratchet of 24 teeth (ChShaftsFreewheel.cpp:46-47, jamming_mode false).
+    const states = [];
+    for (const options of [undefined, { teeth: 24 }, { pitch: 0 }]) {
+        const wheel = await createShaftSystem(module);
+        const a = wheel.addShaft({ inertia: 1, speed: 6 });
+        const b = wheel.addShaft({ inertia: 1, fixed: true });
+        const link = options === undefined ? wheel.addFreewheel(a, b) : wheel.addFreewheel(a, b, options);
+        wheel.step(0.1);
+        wheel.setTorque(a, -70);
+        wheel.step(0.1);
+        states.push([wheel.state(a).speed, wheel.freewheelState(link).gap]);
+    }
+    assert.deepEqual(states[0], states[1]);
+    assert.notDeepEqual(states[1], states[2]);
 }
 
 for (const sign of [1, -1]) {
@@ -3468,11 +3485,12 @@ for (const helix of [-0.3, 0, 0.3]) {
         nodes: [anchor, tip], bars: [bar], gravity: [1, 0, 0], ...options,
     });
     const truss = await create({ hhtAlpha: -0.2 });
-    // Each node carries half the bar's 2 kg. Gravity and the persistent tip
-    // force supply 2 N. A 3 N additional load balances the 5 N axial force.
+    // Each node carries half the bar's 2 kg, and gravity gives a bar no weight,
+    // as in ChMesh. The persistent tip force supplies 1 N. A 4 N additional
+    // load balances the 5 N axial force.
     truss.initialize();
-    assert.deepEqual(truss.state().acceleration, new Float64Array([2, 0, 0]));
-    const load = [3, 0, 0];
+    assert.deepEqual(truss.state().acceleration, new Float64Array([1, 0, 0]));
+    const load = [4, 0, 0];
     truss.initialize({ displacement: [0.05, 0, 0], load });
     truss.step(0.01, load);
     assert.equal(truss.stepRamp(0.02, load), 1);
@@ -3496,7 +3514,7 @@ for (const helix of [-0.3, 0, 0.3]) {
     truss.initialize({ displacement: [-1, 1, 0], velocity: [0, 0.25, 0] });
     near(truss.bar(0).force, 2.5);
     near(truss.bar(0).stress, 0);
-    assert.deepEqual(truss.state().acceleration, new Float64Array([2, -2.5, 0]));
+    assert.deepEqual(truss.state().acceleration, new Float64Array([1, -2.5, 0]));
 
     // Free coordinates skip the middle support and follow node order.
     const two = await create({ nodes: [tip, anchor, { position: [0, 1, 0] }],

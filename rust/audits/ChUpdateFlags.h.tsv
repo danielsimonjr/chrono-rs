@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+UpdateFlags	33	rust/src/physics/update_flags.rs UpdateFlags	UPDATE_FLAGS, updateFlags	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — u8 newtype; all 256 patterns are values, as the C++ operators make them.
+NONE	34	rust/src/physics/update_flags.rs UpdateFlags::NONE	UPDATE_FLAGS.NONE	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — has_flag with NONE is always false.
+DYNAMICS	35	rust/src/physics/update_flags.rs UpdateFlags::DYNAMICS	UPDATE_FLAGS.DYNAMICS	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Combined like the C++, but no compiled code branches on it: it changes no number.
+JACOBIANS	36	rust/src/physics/update_flags.rs UpdateFlags::JACOBIANS	UPDATE_FLAGS.JACOBIANS	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Combined like the C++; no compiled code branches on it.
+VISUAL_ASSETS	37	rust/src/physics/update_flags.rs UpdateFlags::VISUAL_ASSETS	UPDATE_FLAGS.VISUAL_ASSETS	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — The only tested flag in C++: ChObj::Update refreshes visual models and cameras, ChSystem::Update notifies the visual system, ChLinkLockGear and ChLinkLockPulley re-place markers (rust/src/joints/gear.rs marker placement).
+UPDATE_ALL	38	rust/src/physics/update_flags.rs UpdateFlags::UPDATE_ALL	UPDATE_FLAGS.UPDATE_ALL	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Value 7.
+UPDATE_ALL_NO_VISUAL	39	rust/src/physics/update_flags.rs UpdateFlags::UPDATE_ALL_NO_VISUAL	UPDATE_FLAGS.UPDATE_ALL_NO_VISUAL	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Value 3.
+operator|(UpdateFlags lhs, UpdateFlags rhs)	42	rust/src/physics/update_flags.rs BitOr	updateFlags("or")	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 64 operand pairs.
+operator&(UpdateFlags lhs, UpdateFlags rhs)	46	rust/src/physics/update_flags.rs BitAnd	updateFlags("and")	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 64 operand pairs.
+operator^(UpdateFlags lhs, UpdateFlags rhs)	50	rust/src/physics/update_flags.rs BitXor	updateFlags("xor")	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — 64 operand pairs.
+operator~(UpdateFlags flag)	54	rust/src/physics/update_flags.rs Not	updateFlags("not")	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — Flips the five unnamed bits too: ~NONE is 255.
+operator|=(UpdateFlags& lhs, UpdateFlags rhs)	58	rust/src/physics/update_flags.rs BitOrAssign	updateFlags("or")	rust/tests/core_update_flags.rs — 64 pairs.
+operator&=(UpdateFlags& lhs, UpdateFlags rhs)	61	rust/src/physics/update_flags.rs BitAndAssign	updateFlags("and")	rust/tests/core_update_flags.rs — 64 pairs.
+operator^=(UpdateFlags& lhs, UpdateFlags rhs)	64	rust/src/physics/update_flags.rs BitXorAssign	updateFlags("xor")	rust/tests/core_update_flags.rs — 64 pairs.
+has_flag(Enum flags, Enum flag)	68	rust/src/physics/update_flags.rs UpdateFlags::has	updateFlags("has")	rust/tests/core_update_flags.rs + rust/tests/core_update_flags.mjs — True when any bit is shared: has_flag(DYNAMICS, UPDATE_ALL) is true. The template accepts any enum; Rust provides it for UpdateFlags only.

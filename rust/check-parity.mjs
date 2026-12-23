@@ -121,12 +121,49 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid description row");
             continue;
         }
+        if (name === "fmi-description") {
+            // Model, row kind, then description text (names, descriptions and quoted starts).
+            const [model, kind] = fields;
+            assert.ok(/^[A-Za-z0-9_-]+$/.test(model) && /^(model|unit|var|output|derivative|unknown|reject)$/.test(kind),
+                "Invalid model description row");
+            continue;
+        }
+        if (name === "fmi-units") {
+            const [kind, ...numbers] = fields;
+            assert.ok(/^(cs|cs2|me)$/.test(kind) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid FMU unit row");
+            continue;
+        }
+        if (name === "vehicle-cosim-terrain-types") {
+            // N code,name / S name,code / F source,code,length,width; the source is a data path or hex text.
+            const [kind, a, b, ...rest] = fields;
+            const name = /^[A-Za-z_ ]*$/, number = x => x.trim() && Number.isFinite(Number(x));
+            assert.ok((kind === "N" && number(a) && name.test(b) && !rest.length) ||
+                (kind === "S" && name.test(a) && number(b) && !rest.length) ||
+                (kind === "F" && /^(data\/[A-Za-z0-9_\/.-]+\.json|hex:[0-9a-f]*)$/.test(a) && [b, ...rest].length === 3 &&
+                    [b, ...rest].every(number)), "Invalid terrain type row");
+            continue;
+        }
+        if (name === "wheel-test-rig") {
+            // I (setup), S (step) and F (function) rows of numbers; -1e300 marks a missing motor.
+            const [kind, ...numbers] = fields;
+            assert.ok(/^[ISF]$/.test(kind) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid wheel test rig row");
+            continue;
+        }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
             // and the A rows hold actuation names, the empty name included.
             const [kind, ...values] = fields;
             assert.ok(/^[A-Z]$/.test(kind) && values.every(x => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
+            continue;
+        }
+        if (name === "smc-physical" || name === "shafts-loads") {
+            // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given and the
+            // NaN loads of a zero gear ratio.
+            assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
+                `Invalid data in ${name}`);
             continue;
         }
         if (name === "ros-handlers") {
@@ -292,6 +329,35 @@ if (process.argv[2] === "--write") {
     assert.equal(current, summary, update);
     assert.ok(original === index.text, update);
 }
+// Headers of src/ by file name, without hidden folders such as test stubs.
+const headerPaths = new Map();
+if (full) {
+    const walk = dir => {
+        for (const entry of readdirSync(file(dir), { withFileTypes: true })) {
+            if (entry.name.startsWith(".")) continue;
+            const path = `${dir}/${entry.name}`;
+            if (entry.isDirectory()) walk(path);
+            else if (entry.name.endsWith(".h")) headerPaths.set(entry.name, [...(headerPaths.get(entry.name) ?? []), path]);
+        }
+    };
+    walk("src");
+}
+// The audit of a header is rust/audits/<name>.tsv. When another header of src/ has the same
+// name, it is rust/audits/<folder>.<name>.tsv, with a folder of this path that no other header
+// of that name has. A missing or ambiguous audit is an error.
+function auditFile(path) {
+    const parts = path.split("/");
+    const name = parts.at(-1);
+    const others = (headerPaths.get(name) ?? []).filter(p => p !== path).map(p => p.split("/").slice(0, -1));
+    const folders = parts.slice(1, -1).filter(f => !others.some(o => o.includes(f)));
+    // Without src/ the other headers are unknown: accept the one audit present.
+    const candidates = !full ? [`${name}.tsv`, ...folders.map(f => `${f}.${name}.tsv`)]
+        : others.length ? folders.map(f => `${f}.${name}.tsv`) : [`${name}.tsv`];
+    const found = [...new Set(candidates)].filter(f => existsSync(file(`rust/audits/${f}`)));
+    assert.ok(found.length === 1, `${found.length ? "Ambiguous" : "Missing"} audit for ${path}: ` +
+        `expected one of ${candidates.join(", ") || "(no distinguishing folder)"}`);
+    return `rust/audits/${found[0]}`;
+}
 const audits = new Map();
 const declarations = [];
 for (const path of [
@@ -306,9 +372,122 @@ for (const path of [
     "src/chrono_fsi/sph/math/SphExactLinearSolvers.cuh",
     "src/chrono_fsi/sph/physics/SphFluidDynamics.cu",
     "src/chrono_fsi/sph/ChFsiFluidSystemSPH.h",
+    "src/chrono_fsi/tdpf/ChFsiFluidSystemTDPF.h",
+    "src/chrono_fsi/tdpf/ChFsiInterfaceTDPF.h",
+    "src/chrono_fsi/tdpf/ChFsiSystemTDPF.h",
+    "src/chrono_fsi/tdpf/ChFsiTdpfTypes.h",
+    "src/chrono_fsi/tdpf/impl/ChFsiFluidSystemTDPF_impl.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
     "src/chrono/physics/ChShaftsClutch.h",
+    "src/chrono/physics/ChShaftsLoads.h",
+    "src/chrono/physics/ChContactForcePhysicalSMC.h",
+    "src/chrono/physics/ChBodyEasy.h",
+    "src/chrono/physics/ChBodyFrame.h",
+    "src/chrono/physics/ChForce.h",
+    "src/chrono/physics/ChLoad.h",
+    "src/chrono/physics/ChLoadContainer.h",
+    "src/chrono/physics/ChLoadHydrodynamics.h",
+    "src/chrono/physics/ChLoadable.h",
+    "src/chrono/physics/ChLoadsBody.h",
+    "src/chrono/physics/ChLoadsNodeXYZ.h",
+    "src/chrono/physics/ChNodeBase.h",
+    "src/chrono/physics/ChNodeXYZ.h",
+    "src/chrono/physics/ChObject.h",
+    "src/chrono/physics/ChPhysicsItem.h",
+    "src/chrono/physics/ChUpdateFlags.h",
+    "src/chrono/physics/ChIndexedNodes.h",
+    "src/chrono/physics/ChIndexedParticles.h",
+    "src/chrono/physics/ChParticleCloud.h",
+    "src/chrono/physics/ChMassProperties.h",
+    "src/chrono/gpu/ChGpuPrimitives.h",
+    "src/chrono/gpu/ChGpuRuntime.h",
+    "src/chrono/physics/ChConveyor.h",
+    "src/chrono/physics/ChFeeder.h",
+    "src/chrono/physics/ChExternalDynamicsDAE.h",
+    "src/chrono/physics/ChExternalDynamicsODE.h",
+    "src/chrono/physics/ChHydraulicCircuit.h",
+    "src/chrono/physics/ChModalAnalysis.h",
+    "src/chrono/physics/ChModalAnalysisDamped.h",
+    "src/chrono/physics/ChModalAnalysisUndamped.h",
+    "src/chrono/physics/ChShaftsFreewheel.h",
+    "src/chrono_models/robot/industrial/IndustrialKinematics.h",
+    "src/chrono_models/robot/industrial/IndustrialKinematics6dofSpherical.h",
+    "src/chrono_models/robot/industrial/IndustrialKinematicsNdofNumerical.h",
+    "src/chrono_models/robot/industrial/IndustrialKinematicsSCARA.h",
+    "src/chrono_models/robot/industrial/IndustrialRobot.h",
+    "src/chrono_models/robot/industrial/IndustrialRobot6dof.h",
+    "src/chrono_models/robot/industrial/IndustrialRobot6dofCAD.h",
+    "src/chrono_models/robot/industrial/IndustrialRobotSCARA.h",
+    "src/chrono_models/robot/industrial/IndustrialRobotSCARA_CAD.h",
+    "src/chrono_models/robot/industrial/TrajectoryInterpolator.h",
+    "src/chrono/physics/ChJoint.h",
+    "src/chrono/physics/ChLinkBase.h",
+    "src/chrono/physics/ChLinkBushing.h",
+    "src/chrono/physics/ChLinkLockBrake.h",
+    "src/chrono/physics/ChLinkMask.h",
+    "src/chrono/physics/ChLinkMotor.h",
+    "src/chrono/physics/ChLinkMotorAll.h",
+    "src/chrono/physics/ChLinkMotorLinear.h",
+    "src/chrono/physics/ChLinkMotorLinearSpeed.h",
+    "src/chrono/physics/ChLinkMotorRotation.h",
+    "src/chrono/physics/ChLinkMotorRotationAngle.h",
+    "src/chrono/physics/ChLinkRevoluteSpherical.h",
+    "src/chrono/physics/ChLinkUniversal.h",
+    "src/chrono/physics/ChLinksAll.h",
+    "src/chrono/physics/ChContact.h",
+    "src/chrono/physics/ChContactContainer.h",
+    "src/chrono/physics/ChContactContainerNSC.h",
+    "src/chrono/physics/ChContactContainerSMC.h",
+    "src/chrono/physics/ChContactMaterial.h",
+    "src/chrono/physics/ChContactMaterialNSC.h",
+    "src/chrono/physics/ChContactMaterialSMC.h",
+    "src/chrono/physics/ChContactNSC.h",
+    "src/chrono/physics/ChContactNSCrolling.h",
+    "src/chrono/physics/ChContactSMC.h",
+    "src/chrono/physics/ChContactable.h",
     "src/chrono/fea/ChElementTetraCorot_4.h",
+    "src/chrono/fea/multiphysics/ChMaterial.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DDensity.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DStress.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DHyperelastic.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DStressStVenant.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DStressNeoHookean.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DStressOgden.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DStressViscoLinear.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DStressViscoNewton.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DStressParallel.h",
+    "src/chrono/fea/multiphysics/ChMaterialPoisson.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DThermal.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DThermalLinear.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DThermalNonlinear.h",
+    "src/chrono/fea/multiphysics/ChMaterial3DThermalStress.h",
+    "src/chrono/fea/ChContinuumPoisson3D.h",
+    "src/chrono/fea/ChContinuumThermal.h",
+    "src/chrono/fea/ChContinuumElectrostatics.h",
+    "src/chrono/fea/multiphysics/ChLoaderHeatFlux.h",
+    "src/chrono/fea/multiphysics/ChLoaderHeatConvection.h",
+    "src/chrono/fea/multiphysics/ChLoaderHeatRadiation.h",
+    "src/chrono/fea/multiphysics/ChLoaderHeatVolumetricSource.h",
+    "src/chrono/fea/multiphysics/ChFieldElementTetrahedron4Face.h",
+    "src/chrono/fea/multiphysics/ChFieldElementTetrahedron4.h",
+    "src/chrono/fea/multiphysics/ChFieldElementHexahedron8.h",
+    "src/chrono/fea/multiphysics/ChFEModelDeformation.h",
+    "src/chrono/fea/multiphysics/ChBuilderVolume.h",
+    "src/chrono/fea/ChContinuumMaterial.h",
+    "src/chrono/fea/multiphysics/ChDrawer.h",
+    "src/chrono/fea/multiphysics/ChFEModel.h",
+    "src/chrono/fea/multiphysics/ChFEModelThermal.h",
+    "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
+    "src/chrono/fea/multiphysics/ChField.h",
+    "src/chrono/fea/multiphysics/ChFieldData.h",
+    "src/chrono/fea/multiphysics/ChFieldElement.h",
+    "src/chrono/fea/multiphysics/ChFieldElementHexahedron8Face.h",
+    "src/chrono/fea/multiphysics/ChFieldElementLoadableSurface.h",
+    "src/chrono/fea/multiphysics/ChFieldElementLoadableVolume.h",
+    "src/chrono/fea/multiphysics/ChLinkFieldNode.h",
+    "src/chrono/fea/multiphysics/ChNodeFEAfieldXYZ.h",
+    "src/chrono/fea/multiphysics/ChSurfaceOfModel.h",
+    "src/chrono/fea/multiphysics/ChVisualDataExtractor.h",
     "src/chrono/core/ChCoordsys.h",
     "src/chrono/physics/ChShaftsGearbox.h",
     "src/chrono/physics/ChShaftsGearboxAngled.h",
@@ -462,6 +641,17 @@ for (const path of [
     "src/chrono/solver/ChModeSearch.h",
     "src/chrono_vehicle/wheeled_vehicle/ChSpindle.h",
     "src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle/FMU_WheeledVehicle.h",
+    "src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle_ptrain/FMU_WheeledVehiclePtrain.h",
+    "src/chrono_vehicle/fmi/cosim/fmu2_path_follower_driver/FMU_PathFollowerDriver.h",
+    "src/chrono_vehicle/fmi/cosim/fmu2_powertrain/FMU_Powertrain.h",
+    "src/chrono_vehicle/fmi/cosim/fmu2_force_element_tire/FMU_ForceElementTire.h",
+    "src/chrono_fmi/fmi3/ChFmuForgeExport.h",
+    "src/chrono_fmi/fmi3/ChFmuForgeImport.h",
+    "src/chrono_fmi/fmi2/ChFmuForgeExport.h",
+    "src/chrono_fmi/fmi2/ChFmuForgeImport.h",
+    "src/chrono_vehicle/fmi/modex/fmu2_path_follower_driver/FMU_PathFollowerDriver.h",
+    "src/chrono_fmi/ChApiFMI.h",
+    "src/chrono_fmi/ChExternalFmu.h",
     "src/chrono/utils/ChOpenMP.h",
     "src/chrono/timestepper/ChTimestepperExplicit.h",
     "src/chrono/fea/ChElementBeamEuler.h",
@@ -839,6 +1029,9 @@ for (const path of [
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeRigid.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimRigNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimViperNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimCuriosityNode.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeChrono.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeSCM.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
@@ -1034,7 +1227,7 @@ for (const path of [
     "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCF4LumpedTire.h",
     "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ReissnerTire.h",
 ]) {
-    const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
+    const audit = auditFile(path);
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
     assert.ok(!audits.has(path), `Repeated audit for ${path}`);
     audits.set(path, { file: audit, count: rows.length, rows });

@@ -673,11 +673,13 @@ impl Grid {
         dt: f64,
         law: &mut SoilLaw<'_>,
     ) -> Option<Stats> {
-        let mut next = bodies.to_vec();
+        let mut next: Vec<Body> = bodies.iter().map(Body::snapshot).collect();
         let trial = self.trial_with(&mut next, dt, law)?;
         let stats = trial.stats;
         self.commit(trial);
-        bodies.clone_from_slice(&next);
+        for (body, moved) in bodies.iter_mut().zip(next) {
+            *body = moved;
+        }
         Some(stats)
     }
 
