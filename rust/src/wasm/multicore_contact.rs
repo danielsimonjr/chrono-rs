@@ -71,6 +71,99 @@ pub extern "C" fn multicore_project(stage: u32) -> bool {
     })
 }
 
+/// One `ChSolverMulticore*` solve of a rigid contact Schur problem. DATA
+/// holds the contacts (sliding, rolling, spinning friction, cohesion), the
+/// `nd` entries of D^T and the `nm` entries of M^-1 D as (row, column,
+/// value) in storage order, then E, the stage right-hand side and the
+/// initial impulses, one value per row each. On success DATA receives the
+/// returned and performed iteration counts, residual, objective, the
+/// impulses and both histories, and the function returns the history
+/// length; it returns -1 and leaves DATA as it was on any error.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn multicore_solve(
+    layout: u32,
+    contacts: u32,
+    dof: u32,
+    nd: u32,
+    nm: u32,
+    kind: u32,
+    stage: u32,
+    iterations: u32,
+    tol_speed: f64,
+) -> i32 {
+    use crate::multicore_contact::settings::{SolverSettings, SolverType};
+    use crate::multicore_contact::solver::{SchurProblem, MAX_CONTACTS, MAX_ENTRIES};
+    let kinds = [
+        SolverType::Apgd,
+        SolverType::ApgdRef,
+        SolverType::Bb,
+        SolverType::Spgqp,
+        SolverType::Jacobi,
+        SolverType::GaussSeidel,
+        SolverType::ConjugateGradient,
+        SolverType::MinRes,
+    ];
+    let (Some(layout), Some(stage), Some(&kind)) =
+        (mode(layout), mode(stage), kinds.get(kind as usize))
+    else {
+        return -1;
+    };
+    let (nc, nd, nm) = (contacts as usize, nd as usize, nm as usize);
+    if nc > MAX_CONTACTS || nd > MAX_ENTRIES || nm > MAX_ENTRIES || !tol_speed.is_finite() {
+        return -1;
+    }
+    let rows = layout.width() * nc;
+    DATA.with_borrow_mut(|data| {
+        if data.len() != 4 * nc + 3 * (nd + nm) + 3 * rows {
+            return -1;
+        }
+        let (list, rest) = data.split_at(4 * nc);
+        let (d_t, rest) = rest.split_at(3 * nd);
+        let (m_inv_d, rest) = rest.split_at(3 * nm);
+        let (e, rest) = rest.split_at(rows);
+        let (r, start) = rest.split_at(rows);
+        let index =
+            |v: f64| ((0. ..2_147_483_648.).contains(&v) && v.fract() == 0.).then_some(v as usize);
+        let entries = |flat: &[f64]| -> Option<Vec<(usize, usize, f64)>> {
+            flat.as_chunks::<3>()
+                .0
+                .iter()
+                .map(|&[i, j, v]| Some((index(i)?, index(j)?, v)))
+                .collect()
+        };
+        let contacts: Vec<[f64; 4]> = list.as_chunks::<4>().0.to_vec();
+        let (Some(d_t), Some(m_inv_d)) = (entries(d_t), entries(m_inv_d)) else {
+            return -1;
+        };
+        let Some(problem) = SchurProblem::new(layout, &contacts, dof as usize, &d_t, &m_inv_d, e)
+        else {
+            return -1;
+        };
+        let settings = SolverSettings {
+            tol_speed,
+            ..SolverSettings::default()
+        };
+        let mut gamma = start.to_vec();
+        let Some(out) = problem.solve(kind, stage, iterations as usize, r, &mut gamma, &settings)
+        else {
+            return -1;
+        };
+        let length = out.maxd_hist.len();
+        data.clear();
+        data.extend_from_slice(&[
+            out.iterations as f64,
+            out.performed as f64,
+            out.residual,
+            out.objective,
+        ]);
+        data.extend_from_slice(&gamma);
+        data.extend_from_slice(&out.maxd_hist);
+        data.extend_from_slice(&out.maxdeltalambda_hist);
+        length as i32
+    })
+}
+
 /// Contact history of `multicore_smc_forces`, one set of slots per body.
 fn smc_history() -> &'static std::thread::LocalKey<RefCell<Vec<smc::Slot>>> {
     thread_local! {

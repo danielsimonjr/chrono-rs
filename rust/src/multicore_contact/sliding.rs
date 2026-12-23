@@ -6,6 +6,8 @@
 //! needed to evolve angular momentum. No adhesion, compliance,
 //! restitution or continuous collision detection.
 
+use super::settings::{SolverSettings, SolverType};
+use super::solver::{self, Operator};
 use super::spheres::{FixedBox, Hit, Partner, Settings, Sphere};
 use super::{project_one, Contact, ContactBatch, Mode};
 use crate::math::{Quat, Vec3};
@@ -263,16 +265,9 @@ impl System {
         }
     }
 
-    fn objective(&self, x: &[f64], product: &[f64]) -> f64 {
-        0.5 * dot(x, product)
-            - self
-                .rows
-                .iter()
-                .zip(x)
-                .map(|(r, &v)| r.rhs * v)
-                .sum::<f64>()
-    }
-
+    // One APGD stage on the full packed vector through the shared
+    // ChSolverMulticoreAPGD of [`super::solver`]. Rows above the stage keep
+    // a zero product and right-hand side, as in ChSchurProduct.
     fn solve(
         &mut self,
         gamma: &mut [f64],
@@ -281,97 +276,58 @@ impl System {
         max: usize,
         tolerance: f64,
     ) -> Option<(usize, f64)> {
-        // Normal pass uses only the first n rows, but the upstream projected
-        // residual uses the full constraint count for every stage.
-        let count = self.count;
-        let d = 1. / (self.rows.len() as f64).powi(2);
-        let gamma = &mut gamma[..stage.width() * count];
-        let mut y = gamma.to_vec();
-        let mut best = gamma.to_vec();
-        let mut next = gamma.to_vec();
-        let mut gradient = gamma.to_vec();
-        let mut product = gamma.to_vec();
-        let mut delta = gamma.to_vec();
-        let mut residual = f64::INFINITY;
-        // The default C++ initial estimate calls SchurProduct(temp,temp).
-        // ChSchurProduct clears output (aliasing input), giving L=0 and
-        // triggering APGD's unit fallback. No cached or power estimate.
-        let mut l = 1.;
-        let mut theta = 1_f64;
-        let mut steps = 0;
-        for _ in 0..max {
-            self.schur(&y, &mut product);
-            let objective = self.objective(&y, &product);
-            for ((g, &v), r) in gradient.iter_mut().zip(&product).zip(&self.rows) {
-                *g = v - r.rhs;
-            }
-            // Strict comparison as in APGD (the demo's APGDREF differs).
-            // Reject non-finite trials and bound backtracking on hostile input.
-            let mut retries = 0;
-            loop {
-                let step = 1. / l;
-                for ((x, &p), &g) in next.iter_mut().zip(&y).zip(&gradient) {
-                    *x = p - step * g;
-                }
-                project(&mut next, stage, count, mu)?;
-                self.schur(&next, &mut product);
-                for ((a, &x), &p) in delta.iter_mut().zip(&next).zip(&y) {
-                    *a = x - p;
-                }
-                let actual = self.objective(&next, &product);
-                let bound = objective + dot(&delta, &gradient) + 0.5 * l * dot(&delta, &delta);
-                if !actual.is_finite() || !bound.is_finite() {
-                    return None;
-                }
-                if actual <= bound {
-                    break;
-                }
-                l *= 2.;
-                retries += 1;
-                if retries > 128 {
-                    return None;
-                }
-            }
-            let sq = theta * theta;
-            let theta_new = (-sq + theta * (sq + 4_f64).sqrt()) / 2.;
-            let beta = theta * (1. - theta) / (sq + theta_new);
-            for ((a, &x), &p) in delta.iter_mut().zip(&next).zip(gamma.iter()) {
-                *a = x - p;
-            }
-            let restart = dot(&gradient, &delta) > 0.;
-            for ((p, &x), &change) in y.iter_mut().zip(&next).zip(&delta) {
-                *p = if restart { x } else { x + beta * change };
-            }
-            for (((a, &x), &v), r) in delta.iter_mut().zip(&next).zip(&product).zip(&self.rows) {
-                *a = x - d * (v - r.rhs);
-            }
-            project(&mut delta, stage, count, mu)?;
-            for (a, &x) in delta.iter_mut().zip(&next) {
-                *a = (x - *a) * (1. / d);
-            }
-            let res = dot(&delta, &delta).sqrt();
-            if !res.is_finite() {
-                return None;
-            }
-            if res < residual {
-                best.copy_from_slice(&next);
-                residual = res;
-            }
-            steps += 1;
-            if residual < tolerance {
-                break;
-            }
-            l *= 0.9;
-            theta = if restart { 1. } else { theta_new };
-            gamma.copy_from_slice(&next);
+        let active = stage.width() * self.count;
+        let r: Vec<f64> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| if i < active { row.rhs } else { 0. })
+            .collect();
+        let mut op = Stage {
+            system: self,
+            stage,
+            mu,
+            active,
+            failed: false,
+        };
+        let settings = SolverSettings {
+            tol_speed: tolerance,
+            ..SolverSettings::default()
+        };
+        let mut x = gamma.to_vec();
+        let out = solver::run(SolverType::Apgd, &mut op, max, &r, &mut x, &settings)?;
+        if op.failed || !out.residual.is_finite() || !x.iter().all(|v| v.is_finite()) {
+            return None;
         }
-        gamma.copy_from_slice(&best);
-        Some((steps, residual))
+        gamma.copy_from_slice(&x);
+        Some((out.performed, out.residual))
     }
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+// The sliding system at one stage, as the operator of the shared solvers.
+struct Stage<'a> {
+    system: &'a mut System,
+    stage: Mode,
+    mu: [f64; 3],
+    active: usize,
+    failed: bool,
+}
+
+impl Operator for Stage<'_> {
+    fn size(&self) -> usize {
+        self.system.rows.len()
+    }
+    fn product(&mut self, x: &[f64], out: &mut [f64]) {
+        let (head, tail) = out.split_at_mut(self.active);
+        self.system.schur(&x[..self.active], head);
+        tail.fill(0.);
+    }
+    fn project(&mut self, x: &mut [f64]) {
+        let count = self.system.count;
+        if project(&mut x[..self.active], self.stage, count, self.mu).is_none() {
+            self.failed = true;
+        }
+    }
 }
 
 fn project(x: &mut [f64], mode: Mode, count: usize, mu: [f64; 3]) -> Option<()> {

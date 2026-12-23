@@ -2502,6 +2502,31 @@ friction at zero slip speed with a zero slip threshold gives the limit, no
 tangential force, where Chrono divides 0 by 0. The full SMC
 time step and its stack remain.
 
+### Multicore iterative solvers
+
+`multicore_contact::solver` ports the iterations of Chrono::Multicore on one
+rigid contact Schur problem N = D^T M^-1 D + E: ChSolverMulticoreAPGD,
+APGDREF, BB, SPGQP, Jacobi, GS (Gauss-Seidel), CG and MinRes, with the
+product of ChSchurProduct (including the sub-block products of a stage below
+the layout) and the projection of ChConstraintRigidRigid. `SchurProblem`
+takes D^T and M^-1 D as entries in Eigen storage order; `solveMulticoreContacts`
+is the Wasm entry point. The dense sums follow Eigen's two-lane packet order
+and the sparse sums the storage order, so every branch on a scalar goes the
+compiled way: the [C++ comparison](tests/multicore_solvers.rs) runs each
+solver for 1, 10 and 100 iterations on the problem of one compiled
+ChSystemMulticoreNSC step in the NORMAL, SLIDING and SPINNING layouts (72
+solves, with the residual histories and the early exits at step × tolerance),
+and native and Wasm results match bit for bit under a declared bound of 1e-12.
+The sliding APGD scenes call the same APGD. The compiled quirks are kept and
+documented: the APGD and APGDREF step estimates read a product that cleared
+its own input (L = 1), the Armijo test of BB never backtracks below 10e29,
+and CG returns its unset iteration member (0); its convergence norm reads a
+partial last triple, which the port pads with zeros. A problem takes at most
+2048 contacts, 24576 velocities, 2^18 entries per matrix, 2^21 entries of N
+and 10000 iterations; invalid input leaves the impulses unchanged.
+`multicore_contact::settings` holds the defaults of `solver_settings` and
+`solver_measures`, one test each.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

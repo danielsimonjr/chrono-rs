@@ -1,0 +1,1188 @@
+// Copyright (c) 2016 projectchrono.org. BSD license, see LICENSE.
+//! The iterations of Chrono::Multicore (ChSolverMulticore.cpp and the
+//! ChSolverMulticoreAPGD, APGDREF, BB, SPGQP, Jacobi, GS, CG and MINRES
+//! sources) on one rigid-contact Schur problem N = D^T M^-1 D + E, with the
+//! product of `ChSchurProduct` and the projection of
+//! `ChConstraintRigidRigid::Project`. Impulses use the packed multicore
+//! layout of [`super`]: N normals, then N (u, v) pairs, then N torque triples.
+//!
+//! Dense sums follow the order of Eigen 3.4 with two-lane SSE2 packets
+//! (`redux_impl` with linear vectorized traversal), and sparse sums follow
+//! the storage order, so that every branch on a scalar takes the compiled
+//! side. Bilateral rows, 3-DOF nodes, `compute_N`, `cache_step_length`,
+//! `use_power_iteration` and `update_rhs` are not ported.
+
+use super::settings::{SolverMeasures, SolverSettings, SolverType};
+use super::{project_one, Contact, Mode};
+
+/// Largest number of contacts that [`SchurProblem::new`] accepts.
+pub const MAX_CONTACTS: usize = 2048;
+/// Largest number of velocity unknowns.
+pub const MAX_DOF: usize = 6 * 4096;
+/// Largest number of stored entries of each input matrix.
+pub const MAX_ENTRIES: usize = 1 << 18;
+/// Largest number of entries of N that Jacobi and Gauss-Seidel build.
+pub const MAX_SCHUR_ENTRIES: usize = 1 << 21;
+/// Largest iteration count of one solve.
+pub const MAX_ITERATIONS: usize = 10_000;
+
+// Row-major sparse matrix in Eigen storage order.
+#[derive(Clone, Debug)]
+struct Csr {
+    start: Vec<usize>,
+    col: Vec<usize>,
+    val: Vec<f64>,
+}
+
+impl Csr {
+    // Entries sorted by row, then strictly by column, as Eigen stores them.
+    fn new(rows: usize, cols: usize, entries: &[(usize, usize, f64)]) -> Option<Self> {
+        if entries.len() > MAX_ENTRIES {
+            return None;
+        }
+        let mut start = vec![0; rows + 1];
+        let mut last = None;
+        for &(r, c, v) in entries {
+            if r >= rows || c >= cols || !v.is_finite() || last.is_some_and(|p| p >= (r, c)) {
+                return None;
+            }
+            last = Some((r, c));
+            start[r + 1] += 1;
+        }
+        for r in 0..rows {
+            start[r + 1] += start[r];
+        }
+        Some(Self {
+            start,
+            col: entries.iter().map(|e| e.1).collect(),
+            val: entries.iter().map(|e| e.2).collect(),
+        })
+    }
+
+    fn row(&self, r: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let span = self.start[r]..self.start[r + 1];
+        self.col[span.clone()]
+            .iter()
+            .copied()
+            .zip(self.val[span].iter().copied())
+    }
+
+    // Sequential sparse row times dense vector, starting from zero.
+    fn dot_row(&self, r: usize, x: &[f64]) -> f64 {
+        let mut sum = 0.;
+        for (c, v) in self.row(r) {
+            sum += v * x[c];
+        }
+        sum
+    }
+}
+
+/// Sum of `f(0..n)` in the order of Eigen's vectorized reduction.
+fn redux(n: usize, f: impl Fn(usize) -> f64) -> f64 {
+    if n < 2 {
+        return if n == 1 { f(0) } else { 0. };
+    }
+    let aligned = n / 2 * 2;
+    let aligned2 = n / 4 * 4;
+    let mut p0 = [f(0), f(1)];
+    if aligned > 2 {
+        let mut p1 = [f(2), f(3)];
+        let mut i = 4;
+        while i < aligned2 {
+            p0 = [p0[0] + f(i), p0[1] + f(i + 1)];
+            p1 = [p1[0] + f(i + 2), p1[1] + f(i + 3)];
+            i += 4;
+        }
+        p0 = [p0[0] + p1[0], p0[1] + p1[1]];
+        if aligned > aligned2 {
+            p0 = [p0[0] + f(aligned2), p0[1] + f(aligned2 + 1)];
+        }
+    }
+    let mut res = p0[0] + p0[1];
+    for i in aligned..n {
+        res += f(i);
+    }
+    res
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    redux(a.len(), |i| a[i] * b[i])
+}
+
+fn norm(a: &[f64]) -> f64 {
+    dot(a, a).sqrt()
+}
+
+// std::min and std::max of C++, which return the first argument unless
+// the second compares strictly smaller (larger).
+fn cmin(a: f64, b: f64) -> f64 {
+    if b < a {
+        b
+    } else {
+        a
+    }
+}
+fn cmax(a: f64, b: f64) -> f64 {
+    if a < b {
+        b
+    } else {
+        a
+    }
+}
+
+/// The operator of one solve: the Schur product and the projection at a
+/// fixed stage (`local_solver_mode`). APGD and its relatives use only this.
+pub trait Operator {
+    /// Number of unknowns.
+    fn size(&self) -> usize;
+    /// `out = N x` with the stage restriction of `ChSchurProduct`.
+    fn product(&mut self, x: &[f64], out: &mut [f64]);
+    /// Project onto the admissible set in place.
+    fn project(&mut self, x: &mut [f64]);
+}
+
+/// The rigid contact problem that `ChIterativeSolverMulticoreNSC` builds:
+/// `D^T` and `M^-1 D` (Eigen row-major storage), the compliance diagonal
+/// `E` and the friction and cohesion of each contact. Impulses in N·s,
+/// velocities in m/s and rad/s.
+#[derive(Clone, Debug)]
+pub struct SchurProblem {
+    mode: Mode,
+    contacts: Vec<Contact>,
+    d_t: Csr,
+    m_inv_d: Csr,
+    e: Vec<f64>,
+}
+
+impl SchurProblem {
+    /// `mode` is `solver_mode`, the layout. Each contact gives sliding,
+    /// rolling and spinning friction and the cohesion impulse. Entries are
+    /// `(row, column, value)` in storage order: `D^T` has one row per
+    /// constraint and one column per unknown velocity, `M^-1 D` the
+    /// transpose shape. Returns `None` on any size, order or sign error.
+    pub fn new(
+        mode: Mode,
+        contacts: &[[f64; 4]],
+        dof: usize,
+        d_t: &[(usize, usize, f64)],
+        m_inv_d: &[(usize, usize, f64)],
+        e: &[f64],
+    ) -> Option<Self> {
+        if contacts.len() > MAX_CONTACTS || dof > MAX_DOF {
+            return None;
+        }
+        let rows = mode.width() * contacts.len();
+        if e.len() != rows || !e.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let mut list = Vec::with_capacity(contacts.len());
+        for &[slide, roll, spin, cohesion] in contacts {
+            let friction = [slide, roll, spin];
+            if !(cohesion.is_finite() && cohesion >= 0.)
+                || friction
+                    .iter()
+                    .any(|&mu| !(mu.is_finite() && mu >= 0. && (mu * mu).is_finite()))
+            {
+                return None;
+            }
+            list.push(Contact {
+                cohesion,
+                friction,
+                ..Contact::default()
+            });
+        }
+        Some(Self {
+            mode,
+            contacts: list,
+            d_t: Csr::new(rows, dof, d_t)?,
+            m_inv_d: Csr::new(dof, rows, m_inv_d)?,
+            e: e.to_vec(),
+        })
+    }
+
+    /// Number of constraint rows.
+    pub fn size(&self) -> usize {
+        self.e.len()
+    }
+
+    /// `ChIterativeSolverMulticoreNSC::SetR`: rows of the stage keep the full
+    /// right-hand side, the others are zero.
+    pub fn stage_rhs(&self, stage: Mode, r_full: &[f64]) -> Option<Vec<f64>> {
+        if r_full.len() != self.size() || stage.width() > self.mode.width() {
+            return None;
+        }
+        let keep = stage.width() * self.contacts.len();
+        Some(
+            r_full
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| if i < keep { v } else { 0. })
+                .collect(),
+        )
+    }
+
+    /// `R_full = -b - D^T M_invk` of `ChIterativeSolverMulticoreNSC::RunTimeStep`.
+    pub fn rhs(&self, b: &[f64], m_invk: &[f64]) -> Option<Vec<f64>> {
+        let dof = self.m_inv_d.start.len() - 1;
+        if b.len() != self.size() || m_invk.len() != dof {
+            return None;
+        }
+        let out: Vec<f64> = (0..self.size())
+            .map(|i| -b[i] - self.d_t.dot_row(i, m_invk))
+            .collect();
+        out.iter().all(|v| v.is_finite()).then_some(out)
+    }
+
+    /// `v = M_invk + M^-1 D γ` of `ChIterativeSolverMulticoreNSC::ComputeImpulses`.
+    pub fn velocity(&self, m_invk: &[f64], gamma: &[f64]) -> Option<Vec<f64>> {
+        let dof = self.m_inv_d.start.len() - 1;
+        if gamma.len() != self.size() || m_invk.len() != dof {
+            return None;
+        }
+        let out: Vec<f64> = (0..dof)
+            .map(|j| m_invk[j] + self.m_inv_d.dot_row(j, gamma))
+            .collect();
+        out.iter().all(|v| v.is_finite()).then_some(out)
+    }
+
+    /// `ChSchurProduct::operator()` at the given stage.
+    pub fn product(&self, stage: Mode, x: &[f64], tmp: &mut [f64], out: &mut [f64]) {
+        let nc = self.contacts.len();
+        out.fill(0.);
+        if stage == self.mode {
+            for (j, t) in tmp.iter_mut().enumerate() {
+                *t = self.m_inv_d.dot_row(j, x);
+            }
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = self.d_t.dot_row(i, tmp) + self.e[i] * x[i];
+            }
+            return;
+        }
+        // Sub-block products: one partial sum per block, added in turn.
+        let blocks = [0, nc, 3 * nc, 6 * nc];
+        let used = match stage {
+            Mode::Normal => 1,
+            Mode::Sliding => 2,
+            Mode::Spinning => 3,
+        };
+        for (j, t) in tmp.iter_mut().enumerate() {
+            *t = 0.;
+            for b in 0..used {
+                let mut sum = 0.;
+                for (c, v) in self.m_inv_d.row(j) {
+                    if (blocks[b]..blocks[b + 1]).contains(&c) {
+                        sum += v * x[c];
+                    }
+                }
+                *t += sum;
+            }
+        }
+        for i in 0..blocks[used] {
+            out[i] = self.d_t.dot_row(i, tmp) + self.e[i] * x[i];
+        }
+    }
+
+    // ChConstraintRigidRigid::Project_Single for contact i.
+    fn project_single(&self, stage: Mode, i: usize, x: &mut [f64]) {
+        let nc = self.contacts.len();
+        let mut row = [x[i], 0., 0., 0., 0., 0.];
+        if stage != Mode::Normal {
+            row[1..3].copy_from_slice(&x[nc + 2 * i..][..2]);
+        }
+        if stage == Mode::Spinning {
+            row[3..].copy_from_slice(&x[3 * nc + 3 * i..][..3]);
+        }
+        project_one(self.contacts[i], stage, &mut row);
+        x[i] = row[0];
+        // func_Project_normal clears the friction rows of the layout.
+        if self.mode != Mode::Normal {
+            x[nc + 2 * i..][..2].copy_from_slice(&row[1..3]);
+        }
+        if self.mode == Mode::Spinning && stage != Mode::Sliding {
+            x[3 * nc + 3 * i..][..3].copy_from_slice(&row[3..]);
+        }
+    }
+
+    /// `ChConstraintRigidRigid::Project` at the given stage.
+    pub fn project(&self, stage: Mode, x: &mut [f64]) {
+        for i in 0..self.contacts.len() {
+            self.project_single(stage, i, x);
+        }
+    }
+
+    // D^T M^-1 D as Eigen's conservative sparse product forms it, with the
+    // entry count checked before the allocation.
+    fn schur_matrix(&self) -> Option<Csr> {
+        let n = self.size();
+        let mut mark = vec![usize::MAX; n];
+        let mut count = 0usize;
+        for i in 0..n {
+            for (k, _) in self.d_t.row(i) {
+                for (j, _) in self.m_inv_d.row(k) {
+                    if mark[j] != i {
+                        mark[j] = i;
+                        count += 1;
+                    }
+                }
+            }
+            if count > MAX_SCHUR_ENTRIES {
+                return None;
+            }
+        }
+        let mut start = Vec::with_capacity(n + 1);
+        let mut col = Vec::with_capacity(count);
+        let mut val = Vec::with_capacity(count);
+        let mut values = vec![0.; n];
+        mark.fill(usize::MAX);
+        start.push(0);
+        for i in 0..n {
+            let first = col.len();
+            for (k, y) in self.d_t.row(i) {
+                for (j, x) in self.m_inv_d.row(k) {
+                    if mark[j] != i {
+                        mark[j] = i;
+                        values[j] = x * y;
+                        col.push(j);
+                    } else {
+                        values[j] += x * y;
+                    }
+                }
+            }
+            col[first..].sort_unstable();
+            val.extend(col[first..].iter().map(|&j| values[j]));
+            start.push(col.len());
+        }
+        Some(Csr { start, col, val })
+    }
+
+    // ChSolverMulticore::ComputeInverseDiagonal for the rigid rows.
+    fn inverse_diagonal(&self, stage: Mode, n: &Csr) -> Vec<f64> {
+        let nc = self.contacts.len();
+        let diag = |i: usize| n.row(i).find(|&(c, _)| c == i).map_or(0., |(_, v)| v) + self.e[i];
+        let mut d = vec![0.; self.size()];
+        for i in 0..nc {
+            if stage == Mode::Normal {
+                d[i] = 1. / diag(i);
+                continue;
+            }
+            let t = nc + 2 * i;
+            d[i] = 3. / (diag(i) + diag(t) + diag(t + 1));
+            d[t] = d[i];
+            d[t + 1] = d[i];
+            if stage == Mode::Spinning {
+                let s = 3 * nc + 3 * i;
+                d[s] = 3. / (diag(s) + diag(s + 1) + diag(s + 2));
+                d[s + 1] = d[s];
+                d[s + 2] = d[s];
+            }
+        }
+        d
+    }
+
+    /// Run one `ChSolverMulticore*::Solve` at `stage` from `gamma` with the
+    /// right-hand side `r` (already restricted by [`Self::stage_rhs`]).
+    /// On success `gamma` holds the result. On invalid input or a
+    /// non-finite result `gamma` keeps its value and `None` is returned.
+    pub fn solve(
+        &self,
+        kind: SolverType,
+        stage: Mode,
+        max_iter: usize,
+        r: &[f64],
+        gamma: &mut [f64],
+        settings: &SolverSettings,
+    ) -> Option<Outcome> {
+        let n = self.size();
+        if stage.width() > self.mode.width()
+            || max_iter > MAX_ITERATIONS
+            || r.len() != n
+            || gamma.len() != n
+            || !r.iter().chain(gamma.iter()).all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let mut x = gamma.to_vec();
+        let outcome = match kind {
+            SolverType::Jacobi => self.jacobi(stage, max_iter, r, &mut x, settings)?,
+            SolverType::GaussSeidel => self.gauss_seidel(stage, max_iter, r, &mut x, settings)?,
+            _ => {
+                let mut op = Staged {
+                    problem: self,
+                    stage,
+                    tmp: vec![0.; self.m_inv_d.start.len() - 1],
+                };
+                run(kind, &mut op, max_iter, r, &mut x, settings)?
+            }
+        };
+        if !x.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        gamma.copy_from_slice(&x);
+        Some(outcome)
+    }
+
+    fn jacobi(
+        &self,
+        stage: Mode,
+        max_iter: usize,
+        r: &[f64],
+        gamma: &mut [f64],
+        s: &SolverSettings,
+    ) -> Option<Outcome> {
+        let size = self.size();
+        let mut out = Outcome::default();
+        if size == 0 {
+            return Some(out);
+        }
+        let n = self.schur_matrix()?;
+        let d = self.inverse_diagonal(stage, &n);
+        let mut op = Staged {
+            problem: self,
+            stage,
+            tmp: vec![0.; self.m_inv_d.start.len() - 1],
+        };
+        let mut ml_old = gamma.to_vec();
+        let mut ml = vec![0.; size];
+        let mut temp = vec![0.; size];
+        let gdiff = 1. / (size as f64).powi(2);
+        let mut current = 0;
+        while current < max_iter {
+            let omega = 0.2;
+            for i in 0..size {
+                let step = n.dot_row(i, &ml_old) + self.e[i] * ml_old[i] - r[i];
+                ml[i] = ml_old[i] - omega * (d[i] * step);
+            }
+            self.project(stage, &mut ml);
+            gamma.copy_from_slice(&ml);
+            ml_old.copy_from_slice(&ml);
+            op.product(gamma, &mut temp);
+            out.objective = redux(size, |i| gamma[i] * (0.5 * temp[i] - r[i]));
+            out.residual = projected_residual(&mut op, gamma, &mut temp, r, gdiff);
+            if out.end_iteration(out.residual, out.objective, s) {
+                break;
+            }
+            current += 1;
+        }
+        out.iterations = current;
+        Some(out)
+    }
+
+    fn gauss_seidel(
+        &self,
+        stage: Mode,
+        max_iter: usize,
+        r: &[f64],
+        gamma: &mut [f64],
+        s: &SolverSettings,
+    ) -> Option<Outcome> {
+        let size = self.size();
+        let nc = self.contacts.len();
+        let mut out = Outcome::default();
+        if size == 0 {
+            return Some(out);
+        }
+        let mut ml = gamma.to_vec();
+        self.project(stage, &mut ml);
+        let n = self.schur_matrix()?;
+        let d = self.inverse_diagonal(stage, &n);
+        let mut op = Staged {
+            problem: self,
+            stage,
+            tmp: vec![0.; self.m_inv_d.start.len() - 1],
+        };
+        let mut ml_old = vec![0.; size];
+        let omega = 0.2;
+        let update = |ml: &mut [f64], i: usize| {
+            let step = n.dot_row(i, ml) + self.e[i] * ml[i] - r[i];
+            ml[i] -= omega * d[i] * step;
+        };
+        let mut current = 0;
+        while current < max_iter {
+            for i in 0..nc {
+                update(&mut ml, i);
+                if stage != Mode::Normal {
+                    update(&mut ml, nc + 2 * i);
+                    update(&mut ml, nc + 2 * i + 1);
+                }
+                if stage == Mode::Spinning {
+                    for k in 0..3 {
+                        update(&mut ml, 3 * nc + 3 * i + k);
+                    }
+                }
+                self.project_single(stage, i, &mut ml);
+            }
+            gamma.copy_from_slice(&ml);
+            let gdiff = 1. / (size as f64).powi(2);
+            op.product(gamma, &mut ml_old);
+            out.objective = redux(size, |i| ml[i] * (0.5 * ml_old[i] - r[i]));
+            out.residual = projected_residual(&mut op, gamma, &mut ml_old, r, gdiff);
+            if out.end_iteration(out.residual, out.objective, s) {
+                break;
+            }
+            current += 1;
+        }
+        out.iterations = current;
+        Some(out)
+    }
+}
+
+// The operator of a SchurProblem at one stage.
+struct Staged<'a> {
+    problem: &'a SchurProblem,
+    stage: Mode,
+    tmp: Vec<f64>,
+}
+
+impl Operator for Staged<'_> {
+    fn size(&self) -> usize {
+        self.problem.size()
+    }
+    fn product(&mut self, x: &[f64], out: &mut [f64]) {
+        self.problem.product(self.stage, x, &mut self.tmp, out);
+    }
+    fn project(&mut self, x: &mut [f64]) {
+        self.problem.project(self.stage, x);
+    }
+}
+
+/// What a solve reports, with the `solver_measures` it writes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outcome {
+    /// The value `Solve` returns: the index of the iteration that met the
+    /// tolerance, or the limit. ChSolverMulticoreCG returns its member
+    /// `current_iteration`, which it never sets (0 for a fresh solver).
+    pub iterations: usize,
+    /// Iterations actually run (the length of the histories, or the count
+    /// of CG updates).
+    pub performed: usize,
+    /// `measures.solver.residual` (left at zero by CG).
+    pub residual: f64,
+    /// `measures.solver.objective_value` (left at zero by CG and MINRES).
+    pub objective: f64,
+    /// `maxd_hist`: the residual after each iteration.
+    pub maxd_hist: Vec<f64>,
+    /// `maxdeltalambda_hist`: the objective (zero for MINRES).
+    pub maxdeltalambda_hist: Vec<f64>,
+}
+
+impl Outcome {
+    // AtIterationEnd and the common exit test. True to stop.
+    fn end_iteration(&mut self, maxd: f64, value: f64, s: &SolverSettings) -> bool {
+        self.maxd_hist.push(maxd);
+        self.maxdeltalambda_hist.push(value);
+        self.performed += 1;
+        if s.test_objective {
+            self.objective <= s.tolerance_objective
+        } else {
+            self.residual < s.tol_speed
+        }
+    }
+
+    /// Copy the result into the measures, as the C++ solvers leave them.
+    pub fn store(&self, measures: &mut SolverMeasures) {
+        measures.residual = self.residual;
+        measures.objective_value = self.objective;
+        measures.maxd_hist.clone_from(&self.maxd_hist);
+        measures
+            .maxdeltalambda_hist
+            .clone_from(&self.maxdeltalambda_hist);
+    }
+}
+
+// (1/g) (γ - Π(γ - g (Nγ - r))) with Nγ in `n_gamma`, which it overwrites.
+fn projected_residual(
+    op: &mut impl Operator,
+    gamma: &[f64],
+    n_gamma: &mut [f64],
+    r: &[f64],
+    gdiff: f64,
+) -> f64 {
+    for ((t, &g), &b) in n_gamma.iter_mut().zip(gamma).zip(r) {
+        *t = g - gdiff * (*t - b);
+    }
+    op.project(n_gamma);
+    for (t, &g) in n_gamma.iter_mut().zip(gamma) {
+        *t = (1. / gdiff) * (g - *t);
+    }
+    norm(n_gamma)
+}
+
+/// Run one of the operator-only iterations (all but Jacobi and Gauss-Seidel,
+/// which need the entries of N) on `gamma` in place.
+pub fn run(
+    kind: SolverType,
+    op: &mut impl Operator,
+    max_iter: usize,
+    r: &[f64],
+    gamma: &mut [f64],
+    s: &SolverSettings,
+) -> Option<Outcome> {
+    if r.len() != op.size() || gamma.len() != op.size() || max_iter > MAX_ITERATIONS {
+        return None;
+    }
+    match kind {
+        SolverType::Apgd => Some(apgd(op, max_iter, r, gamma, s)),
+        SolverType::ApgdRef => Some(apgd_ref(op, max_iter, r, gamma, s)),
+        SolverType::Bb => Some(bb(op, max_iter, r, gamma, s)),
+        SolverType::Spgqp => Some(spgqp(op, max_iter, r, gamma, s)),
+        SolverType::ConjugateGradient => Some(cg(op, max_iter, r, gamma)),
+        SolverType::MinRes => Some(minres(op, max_iter, r, gamma, s)),
+        SolverType::Jacobi | SolverType::GaussSeidel => None,
+    }
+}
+
+// Bound on the doubling of the step estimate in one line search. The C++
+// loops leave on a NaN comparison; this bound ends them on an infinite one.
+const MAX_BACKTRACKS: usize = 1100;
+
+/// ChSolverMulticoreAPGD::Solve without the cached and power-iteration
+/// step estimates. Its initial estimate calls `SchurProduct(temp, temp)`,
+/// which clears its own input, so L starts at 1 whenever γ ≠ 1.
+fn apgd(
+    op: &mut impl Operator,
+    max_iter: usize,
+    r: &[f64],
+    gamma: &mut [f64],
+    s: &SolverSettings,
+) -> Outcome {
+    let size = op.size();
+    let mut out = Outcome::default();
+    if size == 0 {
+        return out;
+    }
+    out.residual = 10e30;
+    let g_diff = 1. / (size as f64).powi(2);
+    let mut l = 1.;
+    let mut theta = 1_f64;
+    let mut temp = vec![0.; size];
+    let mut g = vec![0.; size];
+    let mut gamma_new = vec![0.; size];
+    let mut n_gamma_new = vec![0.; size];
+    let mut y = gamma.to_vec();
+    let mut gamma_hat = gamma.to_vec();
+    let mut t = 1. / l;
+    let mut current = 0;
+    while current < max_iter {
+        op.product(&y, &mut temp);
+        for i in 0..size {
+            g[i] = temp[i] - r[i];
+            gamma_new[i] = y[i] - t * g[i];
+        }
+        op.project(&mut gamma_new);
+        op.product(&gamma_new, &mut n_gamma_new);
+        let obj2 = 0.5 * dot(&y, &temp) - dot(&y, r);
+        for i in 0..size {
+            temp[i] = gamma_new[i] - y[i];
+        }
+        let mut backtracks = 0;
+        while 0.5 * dot(&gamma_new, &n_gamma_new) - dot(&gamma_new, r)
+            > obj2 + dot(&temp, &g) + 0.5 * l * dot(&temp, &temp)
+            && backtracks < MAX_BACKTRACKS
+        {
+            l *= 2.;
+            t = 1. / l;
+            for i in 0..size {
+                gamma_new[i] = y[i] - t * g[i];
+            }
+            op.project(&mut gamma_new);
+            op.product(&gamma_new, &mut n_gamma_new);
+            for i in 0..size {
+                temp[i] = gamma_new[i] - y[i];
+            }
+            backtracks += 1;
+        }
+        let theta_new = (-theta.powi(2) + theta * (theta.powi(2) + 4.).sqrt()) / 2.;
+        let beta_new = theta * (1. - theta) / (theta.powi(2) + theta_new);
+        for i in 0..size {
+            temp[i] = gamma_new[i] - gamma[i];
+            y[i] = beta_new * temp[i] + gamma_new[i];
+        }
+        let dot_g_temp = dot(&g, &temp);
+        for i in 0..size {
+            temp[i] = gamma_new[i] - g_diff * (n_gamma_new[i] - r[i]);
+        }
+        op.project(&mut temp);
+        for i in 0..size {
+            temp[i] = (1. / g_diff) * (gamma_new[i] - temp[i]);
+        }
+        let res = norm(&temp);
+        if res < out.residual {
+            out.residual = res;
+            gamma_hat.copy_from_slice(&gamma_new);
+            out.objective = 0.5 * dot(&gamma_new, &n_gamma_new) - dot(&gamma_new, r);
+        }
+        if out.end_iteration(out.residual, out.objective, s) {
+            break;
+        }
+        let mut theta_next = theta_new;
+        if dot_g_temp > 0. {
+            y.copy_from_slice(&gamma_new);
+            theta_next = 1.;
+        }
+        l *= 0.9;
+        t = 1. / l;
+        theta = theta_next;
+        gamma.copy_from_slice(&gamma_new);
+        current += 1;
+    }
+    out.iterations = current;
+    gamma.copy_from_slice(&gamma_hat);
+    out
+}
+
+/// ChSolverMulticoreAPGDREF::Solve. Warm started; the step estimate is the
+/// Rayleigh quotient of γ − 1, with the non-strict backtracking test.
+fn apgd_ref(
+    op: &mut impl Operator,
+    max_iter: usize,
+    r: &[f64],
+    gamma: &mut [f64],
+    s: &SolverSettings,
+) -> Outcome {
+    let size = op.size();
+    let mut out = Outcome::default();
+    if size == 0 {
+        return out;
+    }
+    let gdiff = 1. / (size as f64).powi(2);
+    out.residual = 10e30;
+    let mut gamma_hat = vec![1.; size];
+    let mut y = gamma.to_vec();
+    let mut theta = 1_f64;
+    let mut tmp: Vec<f64> = (0..size).map(|i| gamma[i] - gamma_hat[i]).collect();
+    let mut prod = vec![0.; size];
+    // `SchurProduct(tmp, tmp)` clears its own input before it reads it, so
+    // the Rayleigh quotient is zero and the estimate falls back to 1.
+    let mut l = if norm(&tmp) > 0. { 0. } else { 1. };
+    let mut t;
+    if l > 0. {
+        t = 1. / l;
+    } else {
+        l = 1.;
+        t = 1.;
+    }
+    let mut g = vec![0.; size];
+    let mut gamma_new = vec![0.; size];
+    let mut y_new = vec![0.; size];
+    let mut current = 0;
+    while current < max_iter {
+        op.product(&y, &mut g);
+        for i in 0..size {
+            g[i] -= r[i];
+            gamma_new[i] = y[i] - t * g[i];
+        }
+        op.project(&mut gamma_new);
+        let (mut obj1, mut obj2) = ref_objectives(op, &gamma_new, &y, &g, r, &mut tmp, l);
+        let mut backtracks = 0;
+        while obj1 >= obj2 && backtracks < MAX_BACKTRACKS {
+            l *= 2.;
+            t = 1. / l;
+            for i in 0..size {
+                gamma_new[i] = y[i] - t * g[i];
+            }
+            op.project(&mut gamma_new);
+            (obj1, obj2) = ref_objectives(op, &gamma_new, &y, &g, r, &mut tmp, l);
+            backtracks += 1;
+        }
+        let mut theta_new = (-theta.powi(2) + theta * (theta.powi(2) + 4.).sqrt()) / 2.;
+        let beta = theta * (1. - theta) / (theta.powi(2) + theta_new);
+        for i in 0..size {
+            y_new[i] = gamma_new[i] + beta * (gamma_new[i] - gamma[i]);
+        }
+        // Res4.
+        op.product(&gamma_new, &mut tmp);
+        let res = projected_residual(op, &gamma_new, &mut tmp, r, gdiff);
+        if res < out.residual {
+            out.residual = res;
+            gamma_hat.copy_from_slice(&gamma_new);
+        }
+        op.product(&gamma_new, &mut prod);
+        for i in 0..size {
+            prod[i] = 0.5 * prod[i] - r[i];
+        }
+        out.objective = dot(&gamma_new, &prod);
+        out.maxd_hist.push(out.residual);
+        out.maxdeltalambda_hist.push(out.objective);
+        out.performed += 1;
+        if out.residual < s.tol_speed {
+            break;
+        }
+        let diff = redux(size, |i| g[i] * (gamma_new[i] - gamma[i]));
+        if diff > 0. {
+            y_new.copy_from_slice(&gamma_new);
+            theta_new = 1.;
+        }
+        l *= 0.9;
+        t = 1. / l;
+        theta = theta_new;
+        gamma.copy_from_slice(&gamma_new);
+        y.copy_from_slice(&y_new);
+        current += 1;
+    }
+    out.iterations = current;
+    gamma.copy_from_slice(&gamma_hat);
+    out
+}
+
+// obj1 and obj2 of the APGDREF line search; `tmp` ends as γ_new − y.
+fn ref_objectives(
+    op: &mut impl Operator,
+    gamma_new: &[f64],
+    y: &[f64],
+    g: &[f64],
+    r: &[f64],
+    tmp: &mut [f64],
+    l: f64,
+) -> (f64, f64) {
+    op.product(gamma_new, tmp);
+    let obj1 = 0.5 * dot(tmp, gamma_new) - dot(r, gamma_new);
+    op.product(y, tmp);
+    let mut obj2 = 0.5 * dot(y, tmp) - dot(y, r);
+    for i in 0..tmp.len() {
+        tmp[i] = gamma_new[i] - y[i];
+    }
+    obj2 = obj2 + dot(g, tmp) + 0.5 * l * dot(tmp, tmp);
+    (obj1, obj2)
+}
+
+/// ChSolverMulticoreBB::Solve: Barzilai-Borwein steps with alternating
+/// formulas and a nonmonotone Armijo test. The test starts its maximum at
+/// 10e29, so it only backtracks above that value, and its history grows on
+/// every trial while it is read by iteration index.
+fn bb(
+    op: &mut impl Operator,
+    max_iter: usize,
+    r: &[f64],
+    gamma: &mut [f64],
+    s: &SolverSettings,
+) -> Outcome {
+    let size = op.size();
+    let mut out = Outcome::default();
+    if size == 0 {
+        return out;
+    }
+    let (a_min, a_max, sigma_min, sigma_max) = (1e-13, 1e13, 0.1, 0.9);
+    let mut alpha = 0.0001;
+    let gmma = 1e-4;
+    let gdiff = 1. / (size as f64).powi(2);
+    let (neg_bb1_fallback, neg_bb2_fallback) = (0.11, 0.12);
+    let mut ml = gamma.to_vec();
+    out.residual = 10e30;
+    let mut ml_candidate = ml.clone();
+    let mut temp = vec![0.; size];
+    op.product(&ml, &mut temp);
+    let mut mg: Vec<f64> = (0..size).map(|i| temp[i] - r[i]).collect();
+    let mut mg_p = mg.clone();
+    let mut ml_p = vec![0.; size];
+    let mut mdir = vec![0.; size];
+    let mut ms = vec![0.; size];
+    let mut my = vec![0.; size];
+    let mut mf_p;
+    let mut mf = 1e29;
+    let n_armijo = 10;
+    let max_armijo_backtrace = 3;
+    let mut f_hist: Vec<f64> = Vec::new();
+    let mut current = 0;
+    while current < max_iter {
+        for i in 0..size {
+            temp[i] = ml[i] - alpha * mg[i];
+        }
+        op.project(&mut temp);
+        for i in 0..size {
+            mdir[i] = temp[i] - ml[i];
+        }
+        let d_t_g = dot(&mdir, &mg);
+        let mut lambda = 1_f64;
+        let mut n_backtracks = 0;
+        loop {
+            for i in 0..size {
+                ml_p[i] = ml[i] + lambda * mdir[i];
+            }
+            op.product(&ml_p, &mut temp);
+            for i in 0..size {
+                mg_p[i] = temp[i] - r[i];
+            }
+            mf_p = 0.5 * dot(&ml_p, &temp) - dot(&ml_p, r);
+            f_hist.push(mf_p);
+            let mut max_compare = 10e29;
+            for h in 1..=current.min(n_armijo) {
+                let compare = f_hist[current - h] + gmma * lambda * d_t_g;
+                if compare > max_compare {
+                    max_compare = compare;
+                }
+            }
+            let mut repeat = false;
+            if mf_p > max_compare {
+                repeat = true;
+                if current > 0 {
+                    mf = f_hist[current - 1];
+                }
+                let lambdanew = -lambda * lambda * d_t_g / (2. * (mf_p - mf - lambda * d_t_g));
+                lambda = cmax(sigma_min * lambda, cmin(sigma_max * lambda, lambdanew));
+            }
+            n_backtracks += 1;
+            if !repeat || n_backtracks > max_armijo_backtrace {
+                break;
+            }
+        }
+        for i in 0..size {
+            ms[i] = ml_p[i] - ml[i];
+            my[i] = mg_p[i] - mg[i];
+        }
+        ml.copy_from_slice(&ml_p);
+        mg.copy_from_slice(&mg_p);
+        let sy = dot(&ms, &my);
+        alpha = if current % 2 == 0 {
+            let s_d_s = dot(&ms, &ms);
+            if sy <= 0. {
+                neg_bb1_fallback
+            } else {
+                cmin(a_max, cmax(a_min, s_d_s / sy))
+            }
+        } else {
+            let y_d_y = dot(&my, &my);
+            if sy <= 0. {
+                neg_bb2_fallback
+            } else {
+                cmin(a_max, cmax(a_min, sy / y_d_y))
+            }
+        };
+        for i in 0..size {
+            temp[i] = ml[i] - gdiff * mg[i];
+        }
+        op.project(&mut temp);
+        for i in 0..size {
+            temp[i] = (ml[i] - temp[i]) / -gdiff;
+        }
+        let g_proj_norm = norm(&temp);
+        if g_proj_norm < out.residual {
+            out.residual = g_proj_norm;
+            out.objective = mf_p;
+            ml_candidate.copy_from_slice(&ml);
+        }
+        if out.end_iteration(out.residual, out.objective, s) {
+            break;
+        }
+        current += 1;
+    }
+    out.iterations = current;
+    gamma.copy_from_slice(&ml_candidate);
+    out
+}
+
+/// ChSolverMulticoreSPGQP::Solve: spectral projected gradient with the
+/// nonmonotone step of Birgin, Martínez and Raydan.
+fn spgqp(
+    op: &mut impl Operator,
+    max_iter: usize,
+    r: &[f64],
+    gamma: &mut [f64],
+    s: &SolverSettings,
+) -> Outcome {
+    let size = op.size();
+    let mut out = Outcome::default();
+    if size == 0 {
+        return out;
+    }
+    let (sigma_max, gam, m) = (0.9999, 0.1, 10);
+    let gdiff = 1. / (size as f64).powi(2);
+    out.residual = 10e30;
+    let mut f_hist = vec![0.; max_iter + 1];
+    let mut temp = vec![0.; size];
+    let mut ad_k = vec![0.; size];
+    let mut d_k = vec![0.; size];
+    let mut alpha = 0.0001;
+    let mut x = gamma.to_vec();
+    let mut x_candidate = gamma.to_vec();
+    op.product(&x, &mut temp);
+    let mut g: Vec<f64> = (0..size).map(|i| temp[i] - r[i]).collect();
+    f_hist[0] = 0.5 * redux(size, |i| (g[i] - r[i]) * x[i]);
+    let mut current = 0;
+    while current < max_iter {
+        for i in 0..size {
+            temp[i] = x[i] - alpha * g[i];
+        }
+        op.project(&mut temp);
+        for i in 0..size {
+            d_k[i] = temp[i] - x[i];
+        }
+        let mut f_max = -10e29;
+        for h in 1..=current.min(m) {
+            f_max = cmax(f_max, f_hist[current - h]);
+        }
+        op.product(&d_k, &mut ad_k);
+        let ad_dot_d = dot(&ad_k, &d_k);
+        let xi = (f_max - f_hist[current]) / ad_dot_d;
+        let beta_bar = -dot(&g, &d_k) / ad_dot_d;
+        let beta_tilde = gam * beta_bar + (gam * gam * beta_bar * beta_bar + 2. * xi).sqrt();
+        let beta_k = cmin(sigma_max, beta_tilde);
+        for i in 0..size {
+            x[i] += beta_k * d_k[i];
+            g[i] += beta_k * ad_k[i];
+        }
+        f_hist[current + 1] = 0.5 * redux(size, |i| (g[i] - r[i]) * x[i]);
+        alpha = dot(&d_k, &d_k) / ad_dot_d;
+        for i in 0..size {
+            temp[i] = x[i] - gdiff * g[i];
+        }
+        op.project(&mut temp);
+        for i in 0..size {
+            temp[i] = (x[i] - temp[i]) / -gdiff;
+        }
+        let g_proj_norm = norm(&temp);
+        if g_proj_norm < out.residual {
+            out.residual = g_proj_norm;
+            out.objective = f_hist[current + 1];
+            x_candidate.copy_from_slice(&x);
+        }
+        out.maxd_hist.push(out.residual);
+        out.maxdeltalambda_hist.push(out.objective);
+        out.performed += 1;
+        if out.residual < s.tol_speed {
+            break;
+        }
+        current += 1;
+    }
+    out.iterations = current;
+    gamma.copy_from_slice(&x_candidate);
+    out
+}
+
+/// ChSolverMulticoreCG::Solve: unprojected conjugate gradients with a
+/// restart every 100 iterations and the fixed tolerance 1e-4 on the
+/// largest norm of three consecutive residual entries. A partial last
+/// triple counts its missing entries as zero; the compiled code reads past
+/// the end of the vector there.
+fn cg(op: &mut impl Operator, max_iter: usize, b: &[f64], x: &mut [f64]) -> Outcome {
+    let size = op.size();
+    let mut out = Outcome::default();
+    let mut r = vec![0.; size];
+    let mut q = vec![0.; size];
+    let mut s = vec![0.; size];
+    let mut rho_old = f64::MAX;
+    let tolerance = 1e-4;
+    let convergence_norm = |r: &[f64]| {
+        let mut result = 0_f64;
+        for c in r.chunks(3) {
+            let v = [c[0], *c.get(1).unwrap_or(&0.), *c.get(2).unwrap_or(&0.)];
+            result = cmax(result, (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt());
+        }
+        result
+    };
+    let mut iterations = 0;
+    loop {
+        let restart = iterations == 0 || iterations % 100 == 0;
+        if restart {
+            op.product(x, &mut q);
+            for i in 0..size {
+                r[i] = b[i] - q[i];
+            }
+        }
+        let norm_r = convergence_norm(&r);
+        if norm_r <= tolerance || iterations == max_iter {
+            break;
+        }
+        let rho = dot(&r, &r);
+        for i in 0..size {
+            s[i] = if restart {
+                r[i]
+            } else {
+                rho / rho_old * s[i] + r[i]
+            };
+        }
+        op.product(&s, &mut q);
+        let s_dot_q = dot(&s, &q);
+        let alpha = if s_dot_q != 0. {
+            rho / s_dot_q
+        } else {
+            f64::MAX
+        };
+        for i in 0..size {
+            x[i] += alpha * s[i];
+            r[i] += -alpha * q[i];
+        }
+        rho_old = rho;
+        iterations += 1;
+        out.performed = iterations;
+    }
+    out
+}
+
+/// ChSolverMulticoreMinRes::Solve: unprojected MINRES with the relative
+/// residual as the exit test.
+fn minres(
+    op: &mut impl Operator,
+    max_iter: usize,
+    mb: &[f64],
+    x: &mut [f64],
+    s_: &SolverSettings,
+) -> Outcome {
+    let size = op.size();
+    let mut out = Outcome::default();
+    if size == 0 {
+        return out;
+    }
+    let mut v_hat = vec![0.; size];
+    op.product(x, &mut v_hat);
+    for i in 0..size {
+        v_hat[i] = mb[i] - v_hat[i];
+    }
+    let mut beta = norm(&v_hat);
+    let mut w = vec![0.; size];
+    let mut w_old = w.clone();
+    let mut w_oold;
+    let mut v = vec![0.; size];
+    let mut v_old;
+    let mut av = vec![0.; size];
+    let mut eta = beta;
+    let mut norm_rmr = beta;
+    let norm_r0 = beta;
+    let (mut c, mut c_old, mut s_old, mut s) = (1_f64, 1_f64, 0_f64, 0_f64);
+    if beta == 0. || norm_rmr / norm_r0 < s_.tol_speed {
+        return out;
+    }
+    let mut current = 0;
+    while current < max_iter {
+        v_old = v.clone();
+        for i in 0..size {
+            v[i] = 1. / beta * v_hat[i];
+        }
+        op.product(&v, &mut av);
+        let alpha = dot(&v, &av);
+        for i in 0..size {
+            v_hat[i] = av[i] - alpha * v[i];
+            v_hat[i] -= beta * v_old[i];
+        }
+        let beta_old = beta;
+        beta = norm(&v_hat);
+        let c_oold = c_old;
+        c_old = c;
+        let s_oold = s_old;
+        s_old = s;
+        let r1_hat = c_old * alpha - c_oold * s_old * beta_old;
+        let r1 = 1. / (r1_hat * r1_hat + beta * beta).sqrt();
+        let r2 = s_old * alpha + c_oold * c_old * beta_old;
+        let r3 = s_oold * beta_old;
+        c = r1_hat * r1;
+        s = beta * r1;
+        w_oold = std::mem::replace(&mut w_old, w.clone());
+        for i in 0..size {
+            w[i] = v[i] - r3 * w_oold[i];
+            w[i] -= r2 * w_old[i];
+            w[i] *= r1;
+            x[i] += c * eta * w[i];
+        }
+        norm_rmr *= s.abs();
+        eta *= -s;
+        out.residual = norm_rmr / norm_r0;
+        out.maxd_hist.push(out.residual);
+        out.maxdeltalambda_hist.push(0.);
+        out.performed += 1;
+        if out.residual < s_.tol_speed {
+            break;
+        }
+        current += 1;
+    }
+    out.iterations = current;
+    out
+}

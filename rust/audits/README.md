@@ -603,8 +603,10 @@ test evidence can still have an implementation.
 | [Sedan_TMeasyTire.h](Sedan_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [Sedan_TMsimpleTire.h](Sedan_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [Sedan_Wheel.h](Sedan_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
+| [ChMeasures.h](ChMeasures.h.tsv) | 4 | 2 | 3 | 2 |
+| [ChSettings.h](ChSettings.h.tsv) | 7 | 0 | 3 | 0 |
 | [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 14 | 10 | 10 | 10 |
-| [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 13 | 10 | 10 | 10 |
+| [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 13 | 2 | 2 | 2 |
 | [ChApiMumps.h](ChApiMumps.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
@@ -902,7 +904,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 20532 | 7753 | 9061 | 8274 |
+| **All reviewed declarations** | 20543 | 7747 | 9059 | 8268 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

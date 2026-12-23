@@ -1,0 +1,90 @@
+// Replays src/tests/rust/multicore-solvers.sh (every ChSolverMulticore* on
+// the Schur problem of one compiled multicore NSC step) against the packaged
+// Wasm API, with the limits of the export.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { solveMulticoreContacts } from "../web/chrono.mjs";
+const wasm = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("multicore-solvers.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(rows.length, 3621);
+// Error relative to the largest impulse of a run, declared before any
+// comparison; the native replay is bit for bit.
+const TOL = 1e-12;
+const modes = ["normal", "sliding", "spinning"];
+const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
+let worst = 0, runs = 0;
+const problems = [0, 1, 2].map(p => {
+    const mine = tag => rows.filter(r => r[0] === tag && r[1] === p);
+    const [head] = mine(0);
+    return {
+        mode: modes[head[2]], dof: head[4], tolSpeed: head[6],
+        contacts: mine(1).map(r => r.slice(3, 7)),
+        dt: mine(2).map(r => r.slice(2, 5)), mInvD: mine(3).map(r => r.slice(2, 5)),
+        e: mine(4).map(r => r[3]), r: mine(4).map(r => r[4]),
+        runs: mine(5), history: mine(6),
+    };
+});
+for (const p of problems) {
+    for (const row of p.runs) {
+        const solver = solvers[row[2]];
+        const out = await solveMulticoreContacts(wasm, { ...p, solver, iterations: row[3] });
+        const expect = row.slice(7);
+        const scale = Math.max(1e-30, ...expect.map(Math.abs));
+        const error = Math.max(...expect.map((v, i) => Math.abs(out.gamma[i] - v))) / scale;
+        assert.ok(error <= TOL, `${p.mode} ${solver} ${row[3]}: ${error}`);
+        assert.equal(out.iterations, row[4]);
+        const close = (a, b) => a === b || Math.abs(a - b) <= TOL * Math.abs(b);
+        assert.ok(close(out.residual, row[5]) && close(out.objective, row[6]), `${p.mode} ${solver} ${row[3]}`);
+        if (row[3] === 100) {
+            const hist = p.history.filter(h => h[2] === row[2]);
+            assert.equal(out.maxdHist.length, hist.length);
+            hist.forEach((h, k) => assert.ok(close(out.maxdHist[k], h[4]) && close(out.maxDeltaLambdaHist[k], h[5])));
+        }
+        worst = Math.max(worst, error);
+        runs++;
+    }
+}
+assert.equal(runs, 72);
+
+// Rejections: stage above the layout, bad sizes, unsorted entries, limits.
+const base = problems[0];
+await assert.rejects(solveMulticoreContacts(wasm, { ...base, stage: "spinning" }));
+await assert.rejects(solveMulticoreContacts(wasm, { ...base, e: base.e.slice(1) }));
+await assert.rejects(solveMulticoreContacts(wasm, { ...base, dt: [...base.dt].reverse() }));
+await assert.rejects(solveMulticoreContacts(wasm, { ...base, iterations: 10001 }));
+await assert.rejects(solveMulticoreContacts(wasm, { ...base, solver: "pdip" }));
+
+// Largest accepted problem: 2048 sliding contacts, 2^18 entries per matrix,
+// with Jacobi building N, then one entry above the limit.
+{
+    const nc = 2048, rowsN = 3 * nc, dof = 6 * 4096;
+    // 42 or 43 distinct sorted columns per row, 2^18 entries in all.
+    const dt = [];
+    for (let i = 0; i < rowsN; i++) {
+        const width = i < (1 << 18) - 42 * rowsN ? 43 : 42;
+        const cols = Array.from({ length: width }, (_, c) => (7 * i + c) % dof).sort((a, b) => a - b);
+        for (const c of cols) dt.push([i, c, 1e-3]);
+    }
+    assert.equal(dt.length, 1 << 18);
+    const mInvD = dt.map(([i, j, v]) => [j, i, v]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const problem = {
+        mode: "sliding", dof, contacts: Array.from({ length: nc }, () => [0.5, 0, 0, 0]),
+        dt, mInvD, e: new Float64Array(rowsN).fill(1e-3), r: new Float64Array(rowsN).fill(-1e-3),
+    };
+    let memory;
+    const instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = async (...args) => {
+        const result = await instantiate(...args);
+        memory = (result.exports ?? result.instance.exports).memory;
+        return result;
+    };
+    const out = await solveMulticoreContacts(wasm, { ...problem, solver: "jacobi", iterations: 2 });
+    WebAssembly.instantiate = instantiate;
+    assert.equal(out.gamma.length, rowsN);
+    assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
+    assert.ok(!dt.some(([i, j]) => i === rowsN - 1 && j === dof - 1));
+    await assert.rejects(solveMulticoreContacts(wasm, { ...problem, dt: [...dt, [rowsN - 1, dof - 1, 0]] }));
+}
+console.log(`multicore solvers: ${runs} solves, largest relative error ${worst}`);

@@ -472,6 +472,7 @@ multicore-balls.csv	multicore-balls	?	-
 multicore-bin.csv	multicore-bin	?	-
 multicore-smc.csv	multicore-smc		multicore-smc.csv
 multicore-smc-history.csv	multicore-smc-history		multicore-smc-history.csv
+multicore-solvers.csv	multicore-solvers		multicore-solvers.csv
 multicore-contact.csv	multicore-contact	?	-
 multicore-inertia.csv	multicore-inertia	?	-
 multicore-matrix.csv	multicore-matrix	?	-

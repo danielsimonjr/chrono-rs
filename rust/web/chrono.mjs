@@ -19517,6 +19517,45 @@ export async function createContactProjector(source, {
     };
 }
 
+// One ChSolverMulticore* solve of a rigid contact Schur problem in the same
+// packed layout. `dt` and `mInvD` are [row, column, value] entries of D^T
+// and M^-1 D in row-major storage order; `r` is the right-hand side of the
+// stage (ChIterativeSolverMulticoreNSC::SetR) and `gamma` the start.
+export async function solveMulticoreContacts(source, {
+    mode = "sliding", stage = mode, solver = "apgd", contacts, dof, dt, mInvD, e, r, gamma,
+    iterations = 100, tolSpeed = 1e-4,
+} = {}) {
+    const modes = ["normal", "sliding", "spinning"];
+    const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
+    const layout = modes.indexOf(mode), pass = modes.indexOf(stage), kind = solvers.indexOf(solver);
+    check(layout >= 0 && pass >= 0 && pass <= layout && kind >= 0);
+    check(Array.isArray(contacts) && contacts.length <= 2048 && Number.isInteger(dof) && dof >= 0 && dof <= 24576);
+    check(Array.isArray(dt) && dt.length <= 1 << 18 && Array.isArray(mInvD) && mInvD.length <= 1 << 18);
+    check(Number.isInteger(iterations) && iterations >= 0 && iterations <= 10000 && Number.isFinite(tolSpeed));
+    const size = contacts.length * [1, 3, 6][layout];
+    const start = gamma ?? new Float64Array(size);
+    check(e?.length === size && r?.length === size && start.length === size);
+    const flat = (list, width) => {
+        const out = new Float64Array(width * list.length);
+        list.forEach((item, i) => {
+            check(item?.length === width);
+            out.set(item, width * i);
+        });
+        return out;
+    };
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, flat(contacts, 4), flat(dt, 3), flat(mInvD, 3), e, r, start);
+    const length = wasm.multicore_solve(layout, contacts.length, dof, dt.length, mInvD.length, kind, pass, iterations, tolSpeed);
+    check(length >= 0);
+    const out = geometryResult(wasm, 4 + size + 2 * length);
+    return {
+        iterations: out[0], performed: out[1], residual: out[2], objective: out[3],
+        gamma: out.slice(4, 4 + size),
+        maxdHist: out.slice(4 + size, 4 + size + length),
+        maxDeltaLambdaHist: out.slice(4 + size + length),
+    };
+}
+
 // Both importers stage a complete standalone world before replacing WORLD.
 // The side buffer retains original names, including numeric IDs with leading zeros.
 async function importWorld(source, text, parse, limit, bodySize, jointSize) {
