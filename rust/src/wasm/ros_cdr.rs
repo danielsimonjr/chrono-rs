@@ -6,11 +6,11 @@ use super::geometry::INPUT;
 use crate::json::Value as Json;
 use crate::ros::{CdrError, CdrReader, CdrWriter};
 
-/// Largest input, bytes: a stream of at most 2 MiB in hexadecimal, and its result,
-/// stay well below 96 MiB of Wasm memory.
-const MAX_INPUT: usize = 4 << 20;
+/// Largest input, bytes: the JSON tree of 2 MiB of the smallest objects takes 51 MiB of
+/// Wasm memory, that of 4 MiB more than 96 MiB.
+const MAX_INPUT: usize = 2 << 20;
 
-/// Most fields of one call: 4 MiB of fields that read or write no byte would grow the
+/// Most fields of one call: 2 MiB of fields that read or write no byte would grow the
 /// JSON trees of the input and of the result above 96 MiB of Wasm memory.
 const MAX_FIELDS: usize = 1 << 16;
 
@@ -26,17 +26,21 @@ fn fields(input: &Json) -> Result<&[Json], String> {
     Ok(fields)
 }
 
-fn put_text(text: String) -> usize {
+pub(super) fn put_text(text: String) -> usize {
     let n = text.len();
     INPUT.with(|b| b.replace(text.into_bytes()));
     n
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+pub(super) fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(2 * bytes.len());
+    for b in bytes {
+        out.extend([b >> 4, b & 15].map(|d| char::from(b"0123456789abcdef"[usize::from(d)])));
+    }
+    out
 }
 
-fn unhex(text: &str) -> Result<Vec<u8>, String> {
+pub(super) fn unhex(text: &str) -> Result<Vec<u8>, String> {
     let digits = text.as_bytes();
     if !digits.len().is_multiple_of(2) {
         return Err("hexadecimal bytes have an odd length".into());
@@ -63,7 +67,7 @@ fn error(e: CdrError) -> String {
 }
 
 /// An integer field value: a JSON integer or a decimal string (64-bit values).
-fn integer(v: &Json) -> Result<i128, String> {
+pub(super) fn integer(v: &Json) -> Result<i128, String> {
     match v {
         Json::Int(i) => Ok(i128::from(*i)),
         Json::UInt(u) => Ok(i128::from(*u)),
@@ -215,7 +219,7 @@ fn read(input: &Json) -> Result<String, String> {
 /// that is not UTF-8).
 /// The INPUT buffer then holds the JSON result; returns its byte count, or minus the length
 /// of the error text: "short", "encapsulation", "string" or "length" for a CDR error. The
-/// input is at most 4 MiB with at most 65536 fields.
+/// input is at most 2 MiB with at most 65536 fields.
 #[no_mangle]
 pub extern "C" fn ros_cdr_run(op: u32) -> isize {
     let input = INPUT.with_borrow(|b| {
@@ -224,7 +228,7 @@ pub extern "C" fn ros_cdr_run(op: u32) -> isize {
             .flatten()
     });
     let result = match (input, op) {
-        (None, _) => Err("input is not JSON of at most 4 MiB".to_owned()),
+        (None, _) => Err("input is not JSON of at most 2 MiB".to_owned()),
         (Some(j), 0) => write(&j),
         (Some(j), 1) => read(&j),
         _ => Err("unknown op".to_owned()),

@@ -151,6 +151,34 @@ impl Body {
         Ok(())
     }
 
+    /// ChBody::GetInertia: the tensor about the center of mass in the axes of the reference frame, in kg m². These are
+    /// the axes that [Self::from_local_inertia] takes, while [Self::inertia] holds the principal moments.
+    pub fn inertia_tensor(&self) -> [[f64; 3]; 3] {
+        self.reference_tensor(self.inertia)
+    }
+
+    /// ChBody::GetInvInertia: the inverse of [Self::inertia_tensor], in 1/(kg m²).
+    pub fn inverse_inertia_tensor(&self) -> [[f64; 3]; 3] {
+        let i = self.inertia;
+        self.reference_tensor(Vec3::new(1. / i.x, 1. / i.y, 1. / i.z))
+    }
+
+    /// ChBody::ComputeQInertia: `Glᵀ J Gl`, the inertia for the derivative of the quaternion (w, x, y, z).
+    pub fn quaternion_inertia(&self) -> [[f64; 4]; 4] {
+        let gl = crate::mbd_matrix::gl(self.orientation * self.reference_to_com.rotation);
+        (gl.transpose() * crate::mbd_matrix::Matrix(self.inertia_tensor()) * gl).0
+    }
+
+    // `Rᵀ diag(d) R` for the rotation R from the reference axes to the principal axes. The upper triangle is mirrored.
+    fn reference_tensor(&self, d: Vec3) -> [[f64; 3]; 3] {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| self.reference_to_com.rotation.rotate(v));
+        let entry = |i: usize, j: usize| {
+            let (a, b) = (axes[i.min(j)], axes[i.max(j)]);
+            a.x * d.x * b.x + a.y * d.y * b.y + a.z * d.z * b.z
+        };
+        [0, 1, 2].map(|i| [0, 1, 2].map(|j| entry(i, j)))
+    }
+
     /// Relocate COM while preserving the current world motion of REF.
     /// Configure before attaching COM-local joints, loads or sensor mounts.
     /// Inertia and existing COM-local coordinates are not recomputed.
