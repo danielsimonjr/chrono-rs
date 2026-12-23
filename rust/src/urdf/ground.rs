@@ -7,7 +7,7 @@ use super::collision::MAX_MESH_SAMPLES;
 impl Ground {
     fn force(self, depth: f64, velocity: Vec3) -> Result<Vec3> {
         let normal = self.stiffness * depth - self.damping * velocity.z;
-        let speed = velocity.x.hypot(velocity.y);
+        let speed = crate::math::hypot(velocity.x, velocity.y);
         if !velocity.is_finite() || !normal.is_finite() || !speed.is_finite() {
             return Err("ground contact velocity or force overflow".into());
         }

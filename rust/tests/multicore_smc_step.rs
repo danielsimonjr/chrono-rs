@@ -427,6 +427,121 @@ fn rejected_steps_and_settings_leave_the_system_unchanged() {
 }
 
 #[test]
+fn free_bodies_follow_semi_implicit_euler_and_the_gyroscopic_torque() {
+    let unit = Quat::new(1., 0., 0., 0.);
+    let mut sys = SystemSmc::new();
+    // Free fall: v1 = -0.0981, z1 = 1 - 0.000981, v2 = -0.1962, z2 = z1 - 0.001962.
+    let mut b = RigidBody::new(
+        2.,
+        Vec3::new(1., 1., 1.),
+        Vec3::ZERO,
+        Vec3::new(0., 0., 1.),
+        unit,
+    )
+    .unwrap();
+    sys.add_body(b.clone(), &[]).unwrap();
+    // A spin of 2 rad/s about the parent Z axis turns 0.5 rad per 0.25 s step.
+    b = RigidBody::new(
+        1.,
+        Vec3::new(1., 1., 1.),
+        Vec3::ZERO,
+        Vec3::new(5., 0., 0.),
+        unit,
+    )
+    .unwrap();
+    assert!(b.set_angular_velocity_parent(Vec3::new(0., 0., 2.)));
+    sys.add_body(b, &[]).unwrap();
+    // Anisotropic inertia: w x Jw = (1, 1, 1) x (1, 2, 3) = (1, -2, 1).
+    b = RigidBody::new(
+        1.,
+        Vec3::new(1., 2., 3.),
+        Vec3::ZERO,
+        Vec3::new(-5., 0., 0.),
+        unit,
+    )
+    .unwrap();
+    assert!(b.set_angular_velocity_local(Vec3::new(1., 1., 1.)));
+    sys.add_body(b, &[]).unwrap();
+    sys.step(0.01).unwrap();
+    let w = sys.bodies()[2].angular_velocity_local();
+    let want = Vec3::new(1. - 0.01, 1. + 0.01, 1. - 0.01 / 3.);
+    assert!((w - want).norm() < 1e-13, "{w:?}");
+    sys.step(0.01).unwrap();
+    let f = &sys.bodies()[0];
+    assert!((f.velocity().z + 0.1962).abs() < 1e-15);
+    assert!((f.position().z - (1. - 0.000981 - 0.001962)).abs() < 1e-15);
+    assert!((sys.time() - 0.02).abs() < 1e-17);
+    let mut sys = SystemSmc::new();
+    assert!(sys.set_gravity(Vec3::ZERO));
+    let mut b = RigidBody::new(1., Vec3::new(1., 1., 1.), Vec3::ZERO, Vec3::ZERO, unit).unwrap();
+    assert!(b.set_angular_velocity_parent(Vec3::new(0., 0., 2.)));
+    sys.add_body(b, &[]).unwrap();
+    sys.step(0.25).unwrap();
+    let q = sys.bodies()[0].rotation();
+    assert!((q.w - 0.25f64.cos()).abs() < 1e-15 && (q.z - 0.25f64.sin()).abs() < 1e-15);
+    let w = sys.bodies()[0].angular_velocity_parent();
+    assert!((w.z - 2.).abs() < 1e-14 && w.x.abs() < 1e-15 && w.y.abs() < 1e-15);
+}
+
+#[test]
+fn poses_time_families_and_one_body_load() {
+    let unit = Quat::new(1., 0., 0., 0.);
+    let mut b = RigidBody::new(1., Vec3::new(1., 1., 1.), Vec3::ZERO, Vec3::ZERO, unit).unwrap();
+    // SetPos and SetRot refuse non-finite values and norms outside 0.5 to 1.5.
+    assert!(!b.set_position(Vec3::new(f64::NAN, 0., 0.)));
+    assert!(!b.set_rotation(Quat::new(1.6, 0., 0., 0.)));
+    assert!(!b.set_rotation(Quat::new(0.4, 0., 0., 0.)));
+    assert!(!b.set_rotation(Quat::new(f64::INFINITY, 0., 0., 0.)));
+    assert_eq!((b.position(), b.rotation()), (Vec3::ZERO, unit));
+    assert!(b.set_position(Vec3::new(0., 0., 0.18)));
+    let near = Quat::new(0.999999, 0., 0., 0.001);
+    assert!(b.set_rotation(near));
+    assert_eq!(
+        (b.position(), b.rotation()),
+        (Vec3::new(0., 0., 0.18), near)
+    );
+    let mut sys = SystemSmc::new();
+    assert!(!sys.set_time(f64::NAN));
+    assert!(sys.set_time(3.));
+    assert_eq!(sys.time(), 3.);
+    // Two spheres overlapping by 2 cm: family 2 that does not collide with
+    // family 2 gives no contact; the default family does.
+    let m = ContactMaterialSmc::default();
+    let ball = |x: f64| {
+        RigidBody::new(
+            1.,
+            Vec3::new(1., 1., 1.),
+            Vec3::ZERO,
+            Vec3::new(x, 0., 0.),
+            unit,
+        )
+        .unwrap()
+    };
+    for (family, mask, contacts) in [(2i16, 0x7fff & !2i16, 0usize), (1, 0x7fff, 1)] {
+        let mut sys = SystemSmc::new();
+        assert!(sys.set_gravity(Vec3::ZERO));
+        for x in [0., 0.18] {
+            sys.add_body_in_family(ball(x), family, mask, &[(sphere(0.1), m)])
+                .unwrap();
+        }
+        assert_eq!(sys.step(1e-4).unwrap().contacts, contacts);
+        let all = sys.contact_forces();
+        for i in 0..2 {
+            let (f, t) = sys.contact_load(i);
+            assert_eq!(
+                [f.x, f.y, f.z, t.x, t.y, t.z].as_slice(),
+                &all[6 * i..6 * i + 6]
+            );
+        }
+        assert_eq!(sys.contact_load(2), (Vec3::ZERO, Vec3::ZERO));
+        assert_eq!(sys.contact_load(usize::MAX), (Vec3::ZERO, Vec3::ZERO));
+        if contacts == 1 {
+            assert!(sys.contact_load(1).0.x > 0.);
+        }
+    }
+}
+
+#[test]
 fn history_follows_the_displacement_model_and_new_bodies() {
     // OneStep discards the history; MultiStep then starts from free slots:
     // every contact opens a slot with zero duration.

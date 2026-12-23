@@ -4,7 +4,7 @@ mod studio;
 #[path = "common/rays.rs"]
 mod table;
 use chrono_rs::rays::ColorPixel;
-use studio::{camera, studios, Studio};
+use studio::{camera, studios, studios_of, Studio};
 use table::turned;
 
 // The shaders use f32. An error of 2e-7 in the cosine N·H changes the highlight of
@@ -20,8 +20,39 @@ fn values(q: &ColorPixel) -> [f64; 10] {
 
 #[test]
 fn images_match_the_shaders() {
+    assert_eq!(replay(&studios()), 0);
+}
+
+// VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT reach no shader of a
+// surface in C++: surfaces are black, the background and Hapke surfaces stay.
+#[test]
+fn undispatched_integrators_match_the_shaders() {
+    let worlds = studios_of(include_str!("optix-integrators.csv"));
+    assert_eq!(worlds.iter().map(|s| s.world.runs.len()).sum::<usize>(), 6);
+    assert_eq!(replay(&worlds), 0);
+    // Without compiled_quirks the same runs see the surfaces.
+    let Studio { world, lighting } = &worlds[0];
+    let run = &world.runs[0];
+    let mut camera = camera(run, 1);
+    let compiled = camera.render(&world.scene, &run.shot, lighting, 1).unwrap();
+    camera.compiled_quirks = false;
+    let lit = camera.render(&world.scene, &run.shot, lighting, 1).unwrap();
+    let dark = compiled
+        .iter()
+        .filter(|p| p.distance > 0. && p.color.norm() == 0.)
+        .count();
+    let shown = lit
+        .iter()
+        .zip(&compiled)
+        .filter(|(a, b)| b.distance > 0. && a.color.norm() > 0.)
+        .count();
+    assert!(dark > 100 && shown == dark, "{dark} {shown}");
+}
+
+// The largest error of each run, in units of the limit, and the rays that miss it.
+fn replay(worlds: &[Studio]) -> usize {
     let mut failed = 0;
-    for (i, Studio { world, lighting }) in studios().iter().enumerate() {
+    for (i, Studio { world, lighting }) in worlds.iter().enumerate() {
         for (j, run) in world.runs.iter().enumerate() {
             let camera = camera(run, 1);
             let seed = run.parameters[10] as u32;
@@ -65,7 +96,7 @@ fn images_match_the_shaders() {
             failed += bad.len();
         }
     }
-    assert_eq!(failed, 0);
+    failed
 }
 
 #[test]

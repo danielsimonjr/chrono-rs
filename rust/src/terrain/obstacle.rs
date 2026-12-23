@@ -73,7 +73,9 @@ impl Terrain {
             }
         };
         let end_x = origin.x + xs[3];
-        let effective_length = xs[1].hypot(peak) + (xs[2] - xs[1]) + (xs[3] - xs[2]).hypot(peak);
+        let effective_length = crate::math::hypot(xs[1], peak)
+            + (xs[2] - xs[1])
+            + crate::math::hypot(xs[3] - xs[2], peak);
         if !end_x.is_finite() || !effective_length.is_finite() || !(origin.z + peak).is_finite() {
             return None;
         }

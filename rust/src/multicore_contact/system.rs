@@ -160,6 +160,29 @@ impl RigidBody {
         ok
     }
 
+    /// `SetPos`: the center of mass, m. False, with the position
+    /// unchanged, for a non-finite value.
+    pub fn set_position(&mut self, p: Vec3) -> bool {
+        let ok = p.is_finite();
+        if ok {
+            self.position = p;
+        }
+        ok
+    }
+
+    /// `SetRot`: the orientation as given, not normalized. False, with the
+    /// rotation unchanged, for a non-finite value or a norm outside 0.5 to
+    /// 1.5. A step refuses a body whose squared norm is more than 1e-9 from
+    /// 1, so a caller normalizes a rotation read with few digits.
+    pub fn set_rotation(&mut self, q: Quat) -> bool {
+        let n = (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt();
+        let ok = q.is_finite() && n > 0.5 && n < 1.5;
+        if ok {
+            self.rotation = q;
+        }
+        ok
+    }
+
     /// `SetFixed`: a fixed body is inactive, with zero inverse mass.
     pub fn set_fixed(&mut self, fixed: bool) {
         self.fixed = fixed;
@@ -191,6 +214,16 @@ impl RigidBody {
     /// `GetAngVelLocal`: Gl(q) applied to the quaternion derivative, rad/s.
     pub fn angular_velocity_local(&self) -> Vec3 {
         crate::mbd_matrix::gl_times_q(self.rotation, self.rotation_dt)
+    }
+    /// `GetAngVelParent`: Gw(q) applied to the quaternion derivative, rad/s.
+    pub fn angular_velocity_parent(&self) -> Vec3 {
+        let (q, d) = (self.rotation, self.rotation_dt);
+        let (e0, e1, e2, e3) = (2. * q.w, 2. * q.x, 2. * q.y, 2. * q.z);
+        Vec3::new(
+            -e1 * d.w + e0 * d.x + -e3 * d.y + e2 * d.z,
+            -e2 * d.w + e3 * d.x + e0 * d.y + -e1 * d.z,
+            -e3 * d.w + -e2 * d.x + e1 * d.y + e0 * d.z,
+        )
     }
     /// `GetRotDt`, 1/s.
     pub fn rotation_dt(&self) -> Quat {
@@ -315,7 +348,13 @@ impl SystemNsc {
         if index >= MAX_BODIES || shapes.iter().any(|(_, m)| !m.valid()) {
             return None;
         }
-        let (collision, materials) = add_shapes(&self.collision, &self.materials, index, shapes)?;
+        let (collision, materials) = add_shapes(
+            &self.collision,
+            &self.materials,
+            index,
+            (FAMILY, MASK),
+            shapes,
+        )?;
         self.collision = collision;
         self.materials = materials;
         self.bodies.push(body);
@@ -778,11 +817,29 @@ impl SystemSmc {
         body: RigidBody,
         shapes: &[(ShapeInstance, ContactMaterialSmc)],
     ) -> Option<usize> {
+        self.add_body_in_family(body, FAMILY, MASK, shapes)
+    }
+
+    /// [`Self::add_body`] with the family group bits and the collision mask
+    /// of the model (`SetFamily`, `DisallowCollisionsWith`).
+    pub fn add_body_in_family(
+        &mut self,
+        body: RigidBody,
+        family: i16,
+        mask: i16,
+        shapes: &[(ShapeInstance, ContactMaterialSmc)],
+    ) -> Option<usize> {
         let index = self.bodies.len();
         if index >= MAX_BODIES || shapes.iter().any(|(_, m)| !m.valid()) {
             return None;
         }
-        let (collision, materials) = add_shapes(&self.collision, &self.materials, index, shapes)?;
+        let (collision, materials) = add_shapes(
+            &self.collision,
+            &self.materials,
+            index,
+            (family, mask),
+            shapes,
+        )?;
         self.collision = collision;
         self.materials = materials;
         self.bodies.push(body);
@@ -875,6 +932,30 @@ impl SystemSmc {
     /// Simulation time, s.
     pub fn time(&self) -> f64 {
         self.time
+    }
+
+    /// `SetChTime`, s. False, with the time unchanged, for a non-finite
+    /// value.
+    pub fn set_time(&mut self, time: f64) -> bool {
+        let ok = time.is_finite();
+        if ok {
+            self.time = time;
+        }
+        ok
+    }
+
+    /// `GetBodyContactForce` (world frame, N) and `GetBodyContactTorque`
+    /// (body frame, N·m) of body `index` from the last step: one entry of
+    /// [`Self::contact_forces`] without the copy of all bodies. Zero for a
+    /// body without contacts or out of range.
+    pub fn contact_load(&self, index: usize) -> (Vec3, Vec3) {
+        let range = index
+            .checked_mul(6)
+            .and_then(|k| Some(k..k.checked_add(6)?));
+        match range.and_then(|r| self.forces.get(r)) {
+            Some(f) => (Vec3::new(f[0], f[1], f[2]), Vec3::new(f[3], f[4], f[5])),
+            None => (Vec3::ZERO, Vec3::ZERO),
+        }
     }
 
     /// The rigid contacts of the last step, in the order of the collision
@@ -1133,6 +1214,7 @@ fn add_shapes<M: Copy>(
     collision: &CollisionSystem,
     materials: &[M],
     index: usize,
+    group: (i16, i16),
     shapes: &[(ShapeInstance, M)],
 ) -> Option<(CollisionSystem, Vec<M>)> {
     let mut collision = collision.clone();
@@ -1140,7 +1222,7 @@ fn add_shapes<M: Copy>(
     let first = if instances.is_empty() {
         collision.shapes().len()
     } else {
-        collision.add(index, FAMILY, MASK, &instances)?
+        collision.add(index, group.0, group.1, &instances)?
     };
     let stored = collision.shapes().len() - first;
     let mut out = materials.to_vec();

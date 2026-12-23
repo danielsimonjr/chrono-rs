@@ -73,4 +73,30 @@ const largest = world.suspensionRigData(wide, 64, 0, times);
 assert.equal(largest.length, 16131);
 assert.ok(largest.at(-1).ended && largest.at(-1).left[63] === 0.25);
 assert.ok(memoryBytes() < 96 * 2 ** 20, `${memoryBytes()} bytes`);
+// A rejected call leaves the shared value buffer as it was, so the next call with a valid table reads the same values.
+{
+    const ex = instances[0];
+    const text = s => {
+        const bytes = new TextEncoder().encode(s);
+        new Uint8Array(ex.memory.buffer, ex.input_buffer(bytes.length) >>> 0, bytes.length).set(bytes);
+    };
+    const values = v => new Float64Array(ex.memory.buffer, ex.mesh_values(v.length) >>> 0, v.length).set(v);
+    const kept = n => Array.from(new Float64Array(ex.memory.buffer, ex.output_buffer() >>> 0, n));
+    const rig = "0 0 0 0\n1 0.1 0.2 0.3\n2 0 0 0\n";
+    const numbers = [1, 0, 0.5, 1.5];
+    text(rig);
+    values(numbers);
+    assert.equal(ex.suspension_rig_data(), 16);
+    values(numbers);
+    text("\xff");
+    assert.equal(ex.suspension_rig_data(), 0);
+    assert.deepEqual(kept(4), numbers);
+    text(rig);
+    assert.equal(ex.suspension_rig_data(), 16);
+    const script = [2, 1, 0, 0, 1, 0, 14, 1, 0];
+    values(script);
+    assert.equal(ex.suspension_rig_interactive(), 0);
+    assert.deepEqual(kept(script.length), script);
+    assert.equal(ex.suspension_rig_interactive(), 0);
+}
 console.log(`suspension rig drivers through Wasm: ${counts} rows, largest relative error ${worst.toExponential(3)}`);

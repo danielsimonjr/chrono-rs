@@ -450,6 +450,8 @@ fn drag_and_png() {
     let text: String = file.iter().map(|b| format!("{b:02x}")).collect();
     assert!(text.contains("49484452000000010000000108060000001f15c489"));
     assert!(text.contains("78010105 00faff00ff0000ff".replace(' ', "").as_str()));
+    // The zlib stream ends with the Adler-32 of the filtered row 00 ff 00 00 ff.
+    assert!(text.contains("00ff0000ff050001ff"));
     assert!(text.ends_with("0000000049454e44ae426082"));
     assert!(symbols::png(2, 1, &[0; 4]).is_none() && symbols::png(0, 1, &[]).is_none());
     // Large images use more than one block.

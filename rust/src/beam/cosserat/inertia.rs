@@ -79,7 +79,7 @@ impl Inertia {
         let [yy, zz, yz] = reference;
         let (a, b, t) = (yy - mu * z * z, zz - mu * y * y, -yz + mu * z * y);
         let delta = (b - a) * 0.5;
-        let radius = delta.hypot(t);
+        let radius = crate::math::hypot(delta, t);
         // Rationalize radius - |delta| to keep the smaller principal
         // moment when one transverse dimension is very small.
         let shift = if t == 0. {

@@ -15,7 +15,6 @@ use chrono_rs::{
         },
     },
 };
-use std::f64::consts::TAU;
 
 const WINDOWED: &str = r#"{"Type": "Sensor", "Template": "GPS",
  "Properties": {"Update Rate": 33.3, "Lag": -0.5, "Collection Window": 0.01,
@@ -213,13 +212,6 @@ fn optical_readers_and_filter_lists_match_cpp() {
         .collect();
     let headers: Vec<_> = rows.iter().filter(|r| r[0] == 2.).collect();
     assert_eq!(headers.len(), 11);
-    let one_turn = |fov: f64| {
-        if fov > TAU && fov as f32 <= TAU as f32 {
-            TAU
-        } else {
-            fov
-        }
-    };
     let mut differing = 0;
     for (k, (text, differs)) in optical_files().iter().enumerate() {
         let r = headers[k];
@@ -240,26 +232,26 @@ fn optical_readers_and_filter_lists_match_cpp() {
                 let grid = Lidar::new(
                     r[6] as usize,
                     r[7] as usize,
-                    one_turn(r[8]),
+                    r[8],
                     r[10],
                     r[9],
                     r[17],
                     r[11],
                 );
                 assert_eq!(Some(lidar), grid, "file {k}");
+                // The one turn of the files is stored as the f32 of the C++, not as TAU.
+                if k == 3 {
+                    assert_eq!(r[8], 6.2831854820251465);
+                    let h_fov = 2. * lidar.angles(r[6] as usize - 1, 0).0;
+                    assert_eq!(h_fov, 6.2831854820251465);
+                    assert!(h_fov - std::f64::consts::TAU > 1.7e-7);
+                }
                 assert_eq!(row[..3], r[3..6], "file {k}");
                 assert_eq!(row[3..], r[12..17], "file {k}");
             }
             OpticalKind::Radar(radar) => {
                 assert_eq!(r[2], 2.);
-                let grid = Radar::new(
-                    r[6] as usize,
-                    r[7] as usize,
-                    one_turn(r[8]),
-                    r[9],
-                    r[11],
-                    r[10],
-                );
+                let grid = Radar::new(r[6] as usize, r[7] as usize, r[8], r[9], r[11], r[10]);
                 assert_eq!(Some(radar), grid);
                 assert_eq!(row[..], r[3..6]);
             }

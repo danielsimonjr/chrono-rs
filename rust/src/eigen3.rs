@@ -59,7 +59,7 @@ pub fn symmetric_eigen(matrix: [[f64; 3]; 3]) -> Option<([f64; 3], [[f64; 3]; 3]
                 let norm = half.abs().max(off.abs());
                 (half / norm, off / norm)
             };
-            let t = b / (d + d.hypot(b).copysign(d));
+            let t = b / (d + crate::math::hypot(d, b).copysign(d));
             let c = 1. / (1. + t * t).sqrt();
             let s = t * c;
             a[p][p] -= t * off;

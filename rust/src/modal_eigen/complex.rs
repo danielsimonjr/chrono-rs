@@ -25,7 +25,7 @@ impl C64 {
     }
 
     pub fn abs(self) -> f64 {
-        self.re.hypot(self.im)
+        crate::math::hypot(self.re, self.im)
     }
 
     pub fn norm_sqr(self) -> f64 {

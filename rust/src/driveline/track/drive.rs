@@ -377,7 +377,7 @@ fn project(shoes: &mut [ShoeState], dt: f64) -> Option<()> {
             shoe.velocity += axis * (impulses[j] / SHOE_MASS);
             shoe.speed += spin * impulses[j] / INERTIA;
         }
-        shoe.tension = impulses[2 * i].hypot(impulses[2 * i + 1]) / dt;
+        shoe.tension = crate::math::hypot(impulses[2 * i], impulses[2 * i + 1]) / dt;
         let position = shoe.frame.position + shoe.velocity * dt;
         let angle = shoe.speed * dt;
         if !position.is_finite() || !angle.is_finite() || !shoe.tension.is_finite() {

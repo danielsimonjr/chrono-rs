@@ -17,7 +17,7 @@ fn check(hit: Contact) {
 }
 
 fn on_cylinder(p: Vec3, c: Cylinder) {
-    let radial = p.x.hypot(p.y) - c.radius();
+    let radial = crate::math::hypot(p.x, p.y) - c.radius();
     let axial = p.z.abs() - c.height() * 0.5;
     assert!(radial.max(axial).abs() < 1e-9, "{p:?} off {c:?}");
 }
@@ -312,10 +312,10 @@ fn the_depth_is_the_least_support_distance_of_random_pairs() {
         };
         let extent = |n: Vec3| {
             let m = q.conjugate().rotate(n);
-            c.radius() * n.x.hypot(n.y)
+            c.radius() * crate::math::hypot(n.x, n.y)
                 + 0.5 * c.height() * n.z.abs()
                 + match i % 3 {
-                    0 => r * m.x.hypot(m.y) + 0.5 * l * m.z.abs(),
+                    0 => r * crate::math::hypot(m.x, m.y) + 0.5 * l * m.z.abs(),
                     1 => r + 0.5 * l * m.z.abs(),
                     _ => 0.5 * (size.x * m.x.abs() + size.y * m.y.abs() + size.z * m.z.abs()),
                 }
