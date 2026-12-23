@@ -3324,6 +3324,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(rate));
             return rate;
         },
+        // GetMotorTorque in N·m on the rotor about Z of frame 2, and GetReaction2 (force in N, torque in N·m, in the
+        // axes of frame 2), after the last step.
+        rotationSpeedTorque(handle) {
+            const count = wasm.rotation_speed_reaction(index(handle, wasm.joint_count()));
+            check(count === 7);
+            const r = Array.from(geometryResult(wasm, count));
+            return { torque: r[0], force: r.slice(1, 4), reactionTorque: r.slice(4, 7) };
+        },
         // ChLinkLockGear. Each shaft is a world pose {position, rotation: [w, x, y, z]} with Z along the shaft. ratio is
         // |w2 / w1|; angles in radians.
         addLockGear(a, b, { shaftA, shaftB, ratio, pressureAngle = 0, helixAngle = 0, epicyclic = false,
@@ -8524,11 +8532,12 @@ function shaftApi(wasm, coupled) {
             return counts.links++;
         },
         // Zero pitch jams immediately on reversal. A toothed ratchet allows
-        // backlash up to the last tooth, with pitch and phase in radians.
+        // backlash up to the last tooth, with pitch and phase in radians. As in
+        // the ChShaftsFreewheel constructor, the default is 24 teeth (pitch 2π/24).
         addFreewheel(a, b, options = {}) {
             endpoints(a, b);
             check(options && typeof options === "object" && !Array.isArray(options));
-            const { forward = true, pitch = 0, teeth, phase = 0 } = options;
+            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0 } = options;
             check(typeof forward === "boolean" && Number.isFinite(phase));
             check(Number.isFinite(pitch) && pitch >= 0);
             if (teeth !== undefined) {

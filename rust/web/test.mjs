@@ -1963,7 +1963,7 @@ for (const speed of [10, -10]) {
         assert.throws(() => wheel.addFreewheel(a, b, bad), RangeError);
     }
     assert.throws(() => wheel.addFreewheel(a, a), RangeError);
-    const jam = wheel.addFreewheel(a, b);
+    const jam = wheel.addFreewheel(a, b, { pitch: 0 });
     wheel.step(0.1);
     near(wheel.state(a).speed, 0);
     near(wheel.reaction(jam), 4);
@@ -1972,6 +1972,23 @@ for (const speed of [10, -10]) {
     near(wheel.state(a).speed, 0.4);
     near(wheel.reaction(jam), 0);
     near(wheel.freewheelState(jam).gap, 0);
+}
+
+{
+    // Without options ChShaftsFreewheel is a ratchet of 24 teeth (ChShaftsFreewheel.cpp:46-47, jamming_mode false).
+    const states = [];
+    for (const options of [undefined, { teeth: 24 }, { pitch: 0 }]) {
+        const wheel = await createShaftSystem(module);
+        const a = wheel.addShaft({ inertia: 1, speed: 6 });
+        const b = wheel.addShaft({ inertia: 1, fixed: true });
+        const link = options === undefined ? wheel.addFreewheel(a, b) : wheel.addFreewheel(a, b, options);
+        wheel.step(0.1);
+        wheel.setTorque(a, -70);
+        wheel.step(0.1);
+        states.push([wheel.state(a).speed, wheel.freewheelState(link).gap]);
+    }
+    assert.deepEqual(states[0], states[1]);
+    assert.notDeepEqual(states[1], states[2]);
 }
 
 for (const sign of [1, -1]) {

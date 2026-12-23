@@ -9054,7 +9054,7 @@ Changing modes clears this history.
 
 ### One-way clutches and ratchets
 
-On a shaft system, `addFreewheel(a, b)` allows positive rotation of A relative to B and locks immediately against reverse motion. Use `{ forward: false }` as the third argument to reverse the allowed direction. A fixed B turns the coupling into a backstop.
+On a shaft system, `addFreewheel(a, b)` allows positive rotation of A relative to B. As in the ChShaftsFreewheel constructor, it is a ratchet of 24 teeth by default: reverse motion is free back to the last tooth passed. Pass `{ pitch: 0 }` to lock immediately against reverse motion, or `{ teeth }` or `{ pitch }` for another ratchet. Use `{ forward: false }` as the third argument to reverse the allowed direction. A fixed B turns the coupling into a backstop.
 
 For a toothed ratchet, pass `{ teeth: 24 }` or supply an angular `pitch` in radians. Zero pitch selects immediate locking. An optional `phase` in radians places a tooth at that relative angle. The ratchet permits reverse travel up to the last tooth passed. The solver applies an ideal one-sided torque with no compliance, friction or bounce.
 
@@ -9849,6 +9849,12 @@ so the rotor is held at the angle that the speed integrates and a drift is remov
 default). `setRotationSpeed(motor, speed)` changes the speed from the next step and `rotationSpeedRate(motor)` is
 `GetMotorAngleDt`. The [replay](tests/motor_rotation_speed.rs) covers a fixed and a free stator, an offset at the clamp
 and a speed reversal; the Little_Hexy copter uses the same joint. Drift avoidance off is not ported.
+
+`rotationSpeedTorque(motor)` (`Joint::rotation_speed_torque` and `Joint::rotation_speed_reaction` in Rust) is
+`GetMotorTorque`, the torque in N·m on the rotor about the Z axis of frame 2, with `GetReaction2` (force in N and torque
+in N·m, in the axes of frame 2). As in the compiled C++, whose timestepper updates the link at the new state before it
+stores the reactions, the matrix P of the rotation rows and the lever between the frames are those of the state after
+the step. The [replay](tests/motor_rotation_torque.rs) agrees with the C++ table to 7.7e-11 relative.
 
 ### Gear link
 

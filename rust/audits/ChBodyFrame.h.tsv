@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 class ChApi ChBodyFrame	27	rust/src/physics.rs Body	world.addBody	rust/tests/body_accumulator.rs + rust/tests/body_accumulator.mjs — Body is the moving frame with its accumulators; no separate base type.
 ChBodyFrame()	29	rust/src/physics.rs Body::new	world.addBody	rust/tests/body_accumulator.rs — A new body has no accumulators.
-ChBodyFrame(const ChBodyFrame& other)	33	rust/src/physics.rs Body (derive Clone)	missing	missing — Body::clone copies the accumulators, whereas the C++ copy drops them; no test covers either.
+ChBodyFrame(const ChBodyFrame& other)	33	missing	missing	missing — Body::clone copies the accumulators, whereas the C++ copy drops them; no test covers either.
 ~ChBodyFrame()	35	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-operator=(const ChBodyFrame& other)	39	rust/src/physics.rs Body (derive Clone)	missing	missing — Assignment by clone keeps accumulators; the C++ operator drops them. No test.
+operator=(const ChBodyFrame& other)	39	missing	missing	missing — Assignment by clone keeps accumulators; the C++ operator drops them. No test.
 using ChFrameMoving<double>::operator=	44	missing — No frame-to-body assignment; set Body::position, orientation and velocities directly.	missing	missing — No assignment operator.
 Variables()	47	missing — No per-body variables object.	missing	missing — Solvers use dense state vectors.
 AddAccumulator()	60	rust/src/physics/accumulator.rs Body::add_accumulator	world.addAccumulator	rust/tests/body_accumulator.rs + rust/tests/body_accumulator.mjs — Zeroed slots with stable indices; Rust caps a body at 65536 slots and returns None beyond.
@@ -12,7 +12,7 @@ AccumulateForce(unsigned int idx, const ChVector3d& force, const ChVector3d& app
 AccumulateTorque(unsigned int idx, const ChVector3d& torque, bool local)	82	rust/src/physics/accumulator.rs Body::accumulate_torque	world.accumulateTorque	rust/tests/body_accumulator.rs + rust/tests/body_accumulator.mjs — Stored in body axes; a world torque is rotated back at the current pose.
 GetAccumulatedForce(unsigned int idx) const	89	rust/src/physics/accumulator.rs Body::accumulator	world.accumulator	rust/tests/body_accumulator.rs + rust/tests/body_accumulator.mjs — BodyAccumulator::force in world axes.
 GetAccumulatedTorque(unsigned int idx) const	93	rust/src/physics/accumulator.rs Body::accumulator	world.accumulator	rust/tests/body_accumulator.rs + rust/tests/body_accumulator.mjs — BodyAccumulator::torque in body axes.
-AppliedForceLocalToWrenchParent(const ChVector3d& force, const ChVector3d& appl_point)	98	rust/src/physics/accumulator.rs Body::accumulate_frame_force	world.accumulateFrameForce	rust/tests/hydraulic_crane.rs + rust/tests/hydraulic_crane.mjs — Body-local force at a body-local point added to a slot with the stored ChFrame matrix; no wrench is returned.
-AppliedForceParentToWrenchParent(const ChVector3d& force, const ChVector3d& appl_point)	105	rust/src/physics.rs Body::apply_force_at	missing	rust/tests/core_inertia.rs — World force at a world point added as force plus (p - COM) x F to the one-step load; no wrench is returned.
+AppliedForceLocalToWrenchParent(const ChVector3d& force, const ChVector3d& appl_point)	98	missing	missing	missing — No function that returns the wrench without a change (ChBodyFrame.cpp:19-22). Body::accumulate_frame_force adds the load to an accumulator, with the torque in body axes.
+AppliedForceParentToWrenchParent(const ChVector3d& force, const ChVector3d& appl_point)	105	missing	missing	missing — No function that returns the wrench without a change (ChBodyFrame.cpp:24-26). Body::apply_force_at adds the load for one step, with the torque in world axes.
 ArchiveOut(ChArchiveOut& archive_out)	110	rust/src/chrono_archive/body.rs save_motion	checkpointJson	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Frame and its derivatives are written; accumulators are not archived, as in C++.
 ArchiveIn(ChArchiveIn& archive_in)	113	rust/src/chrono_archive/body.rs body and restore_motion	loadSystemArchive	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Moving frame read back from C++ JSON.

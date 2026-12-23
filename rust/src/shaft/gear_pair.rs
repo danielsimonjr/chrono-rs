@@ -28,8 +28,10 @@ impl GearState {
 }
 
 /// The parameters of ChShaftsElasticGear (`src/chrono/physics/ChShaftsLoads.h`): tooth stiffness and damping along
-/// the tangent of the primitive circles, the primitive radius of gear A, the signed ratio (negative for an outer
-/// mesh, positive for an inner one) and the rest phase of shaft A.
+/// the tangent of the primitive circles, the primitive radius of gear A, the signed ratio `w2 / w1` and the rest phase
+/// of shaft A. The C++ constructor comment calls a negative ratio an outer gear (`ChShaftsLoads.h:112`), but
+/// `SetTransmissionRatioFromRadii` gives a positive ratio for an outer pair and a negative one for an inner pair
+/// (`ChShaftsLoads.cpp:112-117`); [ElasticGear::ratio_from_radii] follows that code.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ElasticGear {
     /// `SetTeethStiffness`, in N/m.
