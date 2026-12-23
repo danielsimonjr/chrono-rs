@@ -5,8 +5,11 @@
 use crate::{math::Vec3, tetra::Rayleigh};
 
 mod edge;
+pub mod lu;
+pub mod node_load;
 pub mod polar;
 mod projection;
+pub mod rotutils;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use projection::sum_triangle_reactions;
 pub use projection::{

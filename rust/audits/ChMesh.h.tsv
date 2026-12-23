@@ -1,0 +1,80 @@
+name	line	rust	js	evidence
+ChMesh	42	rust/src/fea.rs Mesh: nodes, bars and tetrahedra with automatic gravity; the other element families have their own meshes (rust/src/hexa/mesh.rs, rust/src/shell.rs, rust/src/beam/euler.rs)	createMesh	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+ChMesh()	44	rust/src/fea.rs Mesh::new(gravity)	createMesh(source, gravity)	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+n_dofs()	45	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+n_dofs_w()	46	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+automatic_gravity_load()	47	rust/src/fea.rs Mesh::set_automatic_gravity, use_lumped_gravity and automatic_gravity. The default differs: a new Mesh applies lumped nodal gravity (automatic_gravity() is None), while ChMesh defaults to automatic element gravity with one point; set_automatic_gravity(true) gives the C++ default	createMesh().setAutomaticGravity	rust/tests/fea_gravity.rs and rust/tests/fea_gravity.mjs
+num_points_gravity()	48	rust/src/fea.rs Mesh::set_automatic_gravity, use_lumped_gravity and automatic_gravity. The default differs: a new Mesh applies lumped nodal gravity (automatic_gravity() is None), while ChMesh defaults to automatic element gravity with one point; set_automatic_gravity(true) gives the C++ default	createMesh().useLumpedGravity	rust/tests/fea_gravity.rs and rust/tests/fea_gravity.mjs
+ncalls_internal_forces()	49	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+ncalls_KRMload()	50	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+ChMesh()	51	rust/src/fea.rs Mesh::new(gravity)	createMesh(source, gravity)	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+~ChMesh()	52	missing — a destructor	missing — a destructor	missing — a destructor
+Clone()	55	rust/src/fea.rs Mesh derives Clone	missing — one mesh per instance	missing — no test clones a mesh
+AddNode()	58	rust/src/fea.rs Mesh::add_node	createMesh().addNode	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+AddElement()	61	rust/src/fea.rs Mesh::add_bar and add_tetra	createMesh().addBar and addTetra	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+ClearNodes()	63	missing — build a new mesh	missing — build a new mesh	missing — not ported
+ClearElements()	64	missing — build a new mesh	missing — build a new mesh	missing — not ported
+GetNodes()	67	rust/src/fea.rs Mesh::node	createMesh node accessors	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+GetElements()	70	rust/src/fea.rs Mesh bar and tetra accessors	createMesh element accessors	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+GetNode()	73	rust/src/fea.rs Mesh::node	createMesh node accessors	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+GetElement()	76	rust/src/fea.rs Mesh bar and tetra accessors	createMesh element accessors	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+GetNumNodes()	79	rust/src/fea.rs Mesh node count	createMesh().nodes	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+GetNumElements()	82	rust/src/fea.rs Mesh element counts	createMesh element counts	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+AddAccumulators()	93	missing — persistent loads only; no accumulator	missing — no accumulator	missing — no accumulator
+EmptyAccumulators()	97	missing — persistent loads only; no accumulator	missing — no accumulator	missing — no accumulator
+GetNumCoordsPosLevel()	99	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetNumCoordsVelLevel()	100	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IsCollisionEnabled()	103	rust/src/fea/projection.rs: the contact surfaces of rust/src/fea.rs take part in contact when they are added	missing — through the contact API	rust/tests/fea_bullet.rs
+ResetCounters()	106	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+GetNumCallsInternalForces()	111	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+GetNumCallsJacobianLoad()	113	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+ResetTimers()	116	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+GetTimeInternalForces()	121	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+GetTimeJacobianLoad()	123	missing — a counter or timer of the C++ solver; no number of the model	missing — diagnostics	missing — diagnostics
+AddContactSurface()	126	rust/src/fea/projection.rs contact surfaces (node clouds and triangle faces) of the mesh	missing — through the contact API	rust/tests/fea_bullet.rs and rust/tests/fea_node_face.rs replay FEA contact
+GetContactSurfaces()	129	rust/src/fea/projection.rs	missing — through the contact API	rust/tests/fea_bullet.rs
+GetContactSurface()	132	rust/src/fea/projection.rs	missing — through the contact API	rust/tests/fea_bullet.rs
+GetNumContactSurfaces()	135	rust/src/fea/projection.rs	missing — through the contact API	rust/tests/fea_bullet.rs
+ClearContactSurfaces()	138	missing — build a new mesh	missing — build a new mesh	missing — not ported
+AddMeshSurface()	141	rust/src/mesh_io/boundary.rs MeshData::boundary gives the face list that a ChMeshSurface holds	parseMesh().boundary	rust/tests/mesh_io.rs
+GetMeshSurfaces()	144	rust/src/mesh_io/boundary.rs	parseMesh().boundary	rust/tests/mesh_io.rs
+GetMeshSurface()	147	rust/src/mesh_io/boundary.rs	parseMesh().boundary	rust/tests/mesh_io.rs
+GetNumMeshSurfaces()	150	rust/src/mesh_io/boundary.rs	parseMesh().boundary	rust/tests/mesh_io.rs
+ClearMeshSurfaces()	153	missing — plain face arrays	missing — plain arrays	missing — not ported
+Relax()	156	rust/src/fea.rs Mesh::relax	createMesh().relax	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+ForceToRest()	159	rust/src/fea.rs Mesh::force_to_rest	createMesh().forceToRest	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
+Setup()	163	missing — the Rust meshes count their coordinates when they assemble	missing — no separate setup	missing — no separate setup
+Update()	167	missing — the Rust steps update the elements themselves	missing — no separate update	missing — no separate update
+AddCollisionModelsToSystem()	170	missing — the Rust contact surfaces are checked inside the mesh steps	missing — no collision system	missing — no collision system
+RemoveCollisionModelsFromSystem()	173	missing — no collision system	missing — no collision system	missing — no collision system
+SyncCollisionModels()	176	missing — no collision system	missing — no collision system	missing — no collision system
+SetAutomaticGravity()	181	rust/src/fea.rs Mesh::set_automatic_gravity, use_lumped_gravity and automatic_gravity. The default differs: a new Mesh applies lumped nodal gravity (automatic_gravity() is None), while ChMesh defaults to automatic element gravity with one point; set_automatic_gravity(true) gives the C++ default	createMesh().setAutomaticGravity	rust/tests/fea_gravity.rs and rust/tests/fea_gravity.mjs
+GetAutomaticGravity()	186	rust/src/fea.rs Mesh::set_automatic_gravity, use_lumped_gravity and automatic_gravity. The default differs: a new Mesh applies lumped nodal gravity (automatic_gravity() is None), while ChMesh defaults to automatic element gravity with one point; set_automatic_gravity(true) gives the C++ default	createMesh().automaticGravity	rust/tests/fea_gravity.rs and rust/tests/fea_gravity.mjs
+ComputeMassProperties()	190	missing — no mass, center and inertia of a whole mesh	missing — not ported	missing — not ported
+ComputeMassProperties()	197	missing — no mass, center and inertia of a whole mesh	missing — not ported	missing — not ported
+IntStateGather()	202	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntStateScatter()	207	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntStateGatherAcceleration()	213	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntStateScatterAcceleration()	214	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntStateIncrement()	215	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntStateGetIncrement()	220	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntStateOnEndStep()	225	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntLoadResidual_F()	226	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntLoadResidual_F_applied()	227	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntLoadResidual_Mv()	228	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntLoadLumpedMass_Md()	232	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntToDescriptor()	236	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+IntFromDescriptor()	242	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+InjectKRMMatrices()	250	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+LoadKRMMatrices()	255	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbReset()	258	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbLoadForces()	262	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbLoadSpeed()	267	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbIncrementMq()	272	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbSetSpeed()	279	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbIncrementPosition()	288	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+InjectVariables()	291	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+ResetInitialization()	295	missing — no deferred setup	missing — no deferred setup	missing — no deferred setup
+SupportsCheckpoint()	298	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
+SaveInternalState()	302	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
+LoadInternalState()	305	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint

@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+ffrf_tolerances	27	rust/src/ffrf.rs measured_limit and the Model::validate tolerances	missing — text of diagnostics only	rust/tests/fea_ffrf_rotation.rs compares eight compiled texts of fea-ffrf-rotation.txt exactly
+MeasuredLimit()	29	rust/src/ffrf.rs measured_limit: both values in std::scientific with six digits, because the manipulator stays set on the stream	missing — text of diagnostics only	rust/tests/fea_ffrf_rotation.rs compares eight compiled texts of fea-ffrf-rotation.txt exactly
+ScaleOperator()	36	missing — only ChFfrfReduction calls it, and the offline reduction is not ported; the online evaluation in rust/src/ffrf.rs takes reduced matrices	missing — not ported	missing — not ported
