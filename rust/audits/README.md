@@ -198,10 +198,10 @@ test evidence can still have an implementation.
 | [ChField.h](ChField.h.tsv) | 59 | 54 | 54 | 54 |
 | [ChFieldData.h](ChFieldData.h.tsv) | 100 | 83 | 83 | 83 |
 | [ChFieldElement.h](ChFieldElement.h.tsv) | 40 | 18 | 19 | 18 |
-| [ChFieldElementHexahedron8.h](ChFieldElementHexahedron8.h.tsv) | 22 | 7 | 9 | 7 |
-| [ChFieldElementHexahedron8Face.h](ChFieldElementHexahedron8Face.h.tsv) | 16 | 16 | 16 | 16 |
-| [ChFieldElementLoadableSurface.h](ChFieldElementLoadableSurface.h.tsv) | 19 | 14 | 14 | 14 |
-| [ChFieldElementLoadableVolume.h](ChFieldElementLoadableVolume.h.tsv) | 19 | 15 | 15 | 15 |
+| [ChFieldElementHexahedron8.h](ChFieldElementHexahedron8.h.tsv) | 22 | 5 | 7 | 5 |
+| [ChFieldElementHexahedron8Face.h](ChFieldElementHexahedron8Face.h.tsv) | 16 | 6 | 6 | 6 |
+| [ChFieldElementLoadableSurface.h](ChFieldElementLoadableSurface.h.tsv) | 19 | 10 | 10 | 10 |
+| [ChFieldElementLoadableVolume.h](ChFieldElementLoadableVolume.h.tsv) | 19 | 11 | 11 | 11 |
 | [ChFieldElementTetrahedron4.h](ChFieldElementTetrahedron4.h.tsv) | 22 | 4 | 5 | 4 |
 | [ChFieldElementTetrahedron4Face.h](ChFieldElementTetrahedron4Face.h.tsv) | 16 | 5 | 5 | 5 |
 | [ChLinkFieldNode.h](ChLinkFieldNode.h.tsv) | 109 | 109 | 109 | 109 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8780 | 10449 | 9653 |
+| **All reviewed declarations** | 23742 | 8760 | 10429 | 9633 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -7134,6 +7134,19 @@ compiled steps exactly, the states within 1e-11 and the compiled element
 matrices, whose cross blocks are exactly zero. `model` and `thermoModel`
 of `createFieldHeat` run them in chrono.mjs.
 
+`ElementLoad` puts ChLoaderHeatFlux, ChLoaderHeatConvection and
+ChLoaderHeatRadiation on a face, and ChLoaderHeatVolumetricSource in the
+volume, of any element of a model, as a ChLoad in a ChLoadContainer: the
+loaders are not stiff, so they enter the residual at each Newton iterate
+and leave the tangent alone. `heat::hexa_face_load` and its companions are
+ChFieldHexahedron8Face (node mapping, shape functions, area scale and
+outward normal) with the Gauss rule of ChLoaderUVdistributed. The compiled
+ChLoad scatter shifts the heat of a face past a fixed node onto the wrong
+nodes; the default gives each node its own heat and `compiled_quirks`
+repeats the compiled rows. The [field-faces](PARITY.md) replay compares the
+six faces with three loaders and three orders within 1e-13 and a loaded
+15-step model within 1e-11.
+
 ### Thermal materials and heat loads
 
 `field::heat` holds the conduction laws of the multiphysics framework:

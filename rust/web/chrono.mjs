@@ -13664,6 +13664,25 @@ export async function createFieldStressMaterial(source) {
     };
 }
 
+// [kind, a, b] of a heat load {flux} | {convection, fluid} | {emissivity,
+// environment} for the field heat exports.
+function heatLoad(load) {
+    check(load && typeof load === "object");
+    return load.flux !== undefined ? [1, load.flux, 0]
+        : load.convection !== undefined ? [2, load.convection, load.fluid]
+        : [3, load.emissivity, load.environment];
+}
+
+// The element loads of field_thermal_model and field_thermo_model.
+function encodeElementLoads(loads, elements) {
+    check(Array.isArray(loads) && loads.length <= 6 * elements);
+    return [loads.length, ...loads.flatMap(({ element, face = 0, load, source, order = 1, compiledQuirks = false }) => {
+        check(Number.isInteger(element) && element >= 0 && element < elements && typeof compiledQuirks === "boolean");
+        const [kind, a, b] = source !== undefined ? [4, source, 0] : heatLoad(load);
+        return [kind, element, face, a, b, order, compiledQuirks ? 1 : 0];
+    })];
+}
+
 // The mesh values of field_thermal_model (6 per node) and field_thermo_model
 // (10 per node), and the node count.
 function thermalMesh(nodes, elements, temperatures, fixed, heat, orders, width, fixedPositions = [], loads = []) {
@@ -13691,15 +13710,16 @@ function thermalMesh(nodes, elements, temperatures, fixed, heat, orders, width, 
 // "electrostatics", ...) gives the matrix, Z and density of the older
 // ChContinuum classes. faceLoad(nodes, temperatures, face, load, order)
 // integrates {flux} | {convection, fluid} | {emissivity, environment} on a
-// tetrahedron face and returns {heat: [3 W], normal}; volumeSource(nodes, q,
-// order) returns the heat of the four nodes. compiledQuirks reproduces the
-// compiled face-3 Jacobian and the compiled radiation law.
+// face of a tetrahedron (4 nodes) or a hexahedron (8 nodes) and returns
+// {heat: [3 or 4 W], normal}; volumeSource(nodes, q, order) returns the heat
+// of the nodes. compiledQuirks reproduces the compiled face-3 Jacobian and
+// the compiled radiation law.
 export async function createFieldHeat(source) {
     const wasm = await instantiate(source);
     const property = p => typeof p === "number" ? [0, p]
         : (check(Array.isArray(p) && p.length >= 1 && p.length <= 1024 && p.every(q => q?.length === 2)), [p.length, ...p.flat()]);
     const tet = (nodes, extra = []) => {
-        check(Array.isArray(nodes) && nodes.length === 4 && nodes.every(n => n?.length === 3));
+        check(Array.isArray(nodes) && (nodes.length === 4 || nodes.length === 8) && nodes.every(n => n?.length === 3));
         writeBytes(wasm, new Uint8Array(Float64Array.from([...nodes.flat(), ...extra]).buffer));
     };
     const rows = d => [0, 1, 2].map(i => Array.from(d.slice(3 * i, 3 * i + 3)));
@@ -13720,13 +13740,15 @@ export async function createFieldHeat(source) {
         // ChFEModelThermal over nodes [[x, y, z], ...] and elements of 4 or 8
         // node indices: `steps` ChTimestepperEulerImplicit steps of dt.
         // temperatures: one per node (K); fixed: node indices; heat: [[node, W]];
-        // orders: [[element, quadrature order]]. Returns every state with time,
-        // iterations, converged, temperatures and heat residual per node.
-        model(material, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], steps = 0, dt = 0,
-            maxIterations = 6, tolerance = 1e-10, acceptTerminated = true } = {}) {
+        // orders: [[element, quadrature order]]; elementLoads: [{element, face, load,
+        // order, compiledQuirks}] with load as for faceLoad, or [{element, source,
+        // order, compiledQuirks}] for a volumetric source in W/m^3. Returns every
+        // state with time, iterations, converged, temperatures and heat residual.
+        model(material, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [], steps = 0,
+            dt = 0, maxIterations = 6, tolerance = 1e-10, acceptTerminated = true } = {}) {
             const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 6);
             const { density = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
-            const values = [...mesh, density, ...property(conductivity), ...property(specificHeat)];
+            const values = [...mesh, ...encodeElementLoads(elementLoads, elements.length), density, ...property(conductivity), ...property(specificHeat)];
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
             check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 2 * n) <= 1 << 20, "too many states");
             check(typeof acceptTerminated === "boolean");
@@ -13742,14 +13764,14 @@ export async function createFieldHeat(source) {
         // keeps those of the parts), expansion (1/K), rest (K) and the stress
         // material of createFieldStressMaterial. Each state adds positions,
         // velocities and residual per node.
-        thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [],
+        thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
             fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
             maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {
             const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 10, fixedPositions, loads);
             const { density: rho = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
             const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
             check(g.length === 4);
-            const values = [...mesh, ...g, density, expansion, rest, rho, ...property(conductivity), ...property(specificHeat),
+            const values = [...mesh, ...encodeElementLoads(elementLoads, elements.length), ...g, density, expansion, rest, rho, ...property(conductivity), ...property(specificHeat),
                 ...encodeStressMaterial(stress)];
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
             check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 11 * n) <= 1 << 20, "too many states");
@@ -13773,13 +13795,12 @@ export async function createFieldHeat(source) {
             return { matrix: rows(d), dtMultiplier: d[9], density: d[10] };
         },
         faceLoad(nodes, temperatures, face, load, order = 1, { compiledQuirks = false } = {}) {
-            check(temperatures?.length === 4 && typeof compiledQuirks === "boolean");
-            const [kind, a, b] = load.flux !== undefined ? [1, load.flux, 0]
-                : load.convection !== undefined ? [2, load.convection, load.fluid]
-                : [3, load.emissivity, load.environment];
+            check(temperatures?.length === nodes?.length && typeof compiledQuirks === "boolean");
+            const [kind, a, b] = heatLoad(load);
             tet(nodes, Array.from(temperatures));
             const d = geometryResult(wasm, wasm.field_heat_face_load(kind, face, order, a, b, compiledQuirks));
-            return { heat: Array.from(d.slice(0, 3)), normal: Array.from(d.slice(3, 6)) };
+            const k = nodes.length === 4 ? 3 : 4;
+            return { heat: Array.from(d.slice(0, k)), normal: Array.from(d.slice(k, k + 3)) };
         },
         volumeSource(nodes, source, order = 1) {
             tet(nodes);

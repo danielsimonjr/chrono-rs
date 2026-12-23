@@ -14,7 +14,7 @@
 
 use super::conduction::{heat_krm, heat_loads};
 use super::deformation::{internal_loads, FieldElement};
-use super::heat::{ThermalMaterial, ThermoelasticMaterial};
+use super::heat::{face_load, volume_source, HeatLoad, ThermalMaterial, ThermoelasticMaterial};
 use super::model::{
     euler_implicit, DeformationModel, Element, Error, Implicit, NewtonReport, Stretch,
     MAX_ELEMENTS, MAX_FACTOR_ENTRIES, MAX_NODES,
@@ -22,6 +22,55 @@ use super::model::{
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
 use crate::math::Vec3;
+
+/// Most face loads and volume sources of one model.
+pub const MAX_ELEMENT_LOADS: usize = 6 * MAX_ELEMENTS;
+
+/// A heat loader on a face or on the volume of an element of the model
+/// (a ChLoad in a ChLoadContainer). The loaders are not stiff: they enter
+/// the residual at the current temperatures and add nothing to the tangent.
+///
+/// `compiled_quirks` reproduces the compiled results: the face-3 Jacobian
+/// of a tetrahedron and the radiation law of [HeatLoad::flux], and the
+/// scatter of ChLoad::LoadIntLoadResidual_F (ChLoad.cpp:143-150), which
+/// advances its row in Q only over nodes that are not fixed, so a fixed
+/// node shifts the heat of the following nodes onto the nodes before them.
+/// By default each node takes its own heat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ElementLoad {
+    /// ChLoaderHeatFlux, ChLoaderHeatConvection or ChLoaderHeatRadiation on
+    /// a ChFieldElementLoadableSurface of a face (0–3 of a tetrahedron,
+    /// 0–5 of a hexahedron), with the rule `order` (SetIntegrationPoints)
+    /// and the compiled results when `compiled_quirks` is set.
+    Face {
+        element: usize,
+        face: usize,
+        load: HeatLoad,
+        order: usize,
+        compiled_quirks: bool,
+    },
+    /// ChLoaderHeatVolumetricSource on a ChFieldElementLoadableVolume, in
+    /// W/m³.
+    Volume {
+        element: usize,
+        source: f64,
+        order: usize,
+        compiled_quirks: bool,
+    },
+}
+
+impl ElementLoad {
+    fn compiled_quirks(&self) -> bool {
+        match *self {
+            Self::Face {
+                compiled_quirks, ..
+            }
+            | Self::Volume {
+                compiled_quirks, ..
+            } => compiled_quirks,
+        }
+    }
+}
 
 /// ChFEModelThermal with its ChFieldTemperature.
 #[derive(Clone, Debug)]
@@ -34,6 +83,7 @@ pub struct ThermalModel {
     fixed: Vec<bool>,
     loads: Vec<f64>,
     elements: Vec<Element>,
+    element_loads: Vec<ElementLoad>,
     time: f64,
 }
 
@@ -48,6 +98,7 @@ impl ThermalModel {
             fixed: Vec::new(),
             loads: Vec::new(),
             elements: Vec::new(),
+            element_loads: Vec::new(),
             time: 0.,
         }
     }
@@ -160,8 +211,50 @@ impl ThermalModel {
         e.nodes.iter().map(|&n| self.temperatures[n]).collect()
     }
 
-    /// IntLoadResidual_F: per node the internal heat and the nodal load, in
-    /// W; zero at fixed nodes.
+    /// Adds a face load or a volume source, checked at the current
+    /// temperatures; returns its index.
+    pub fn add_element_load(&mut self, load: ElementLoad) -> Result<usize, Error> {
+        if self.element_loads.len() >= MAX_ELEMENT_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        self.load_heat(&load)?;
+        self.element_loads.push(load);
+        Ok(self.element_loads.len() - 1)
+    }
+
+    pub fn element_loads(&self) -> &[ElementLoad] {
+        &self.element_loads
+    }
+
+    // The heat of one loader per model node, as (node, W) pairs.
+    fn load_heat(&self, load: &ElementLoad) -> Result<Vec<(usize, f64)>, Error> {
+        match *load {
+            ElementLoad::Face {
+                element,
+                face,
+                load,
+                order,
+                compiled_quirks,
+            } => {
+                let e = self.elements.get(element).ok_or(Error::InvalidInput)?;
+                let q = face_load(&e.shape, &self.local(e), face, load, order, compiled_quirks)?;
+                Ok(q.into_iter().map(|(i, w)| (e.nodes[i], w)).collect())
+            }
+            ElementLoad::Volume {
+                element,
+                source,
+                order,
+                ..
+            } => {
+                let e = self.elements.get(element).ok_or(Error::InvalidInput)?;
+                let q = volume_source(&e.shape, source, order)?;
+                Ok(e.nodes.iter().copied().zip(q).collect())
+            }
+        }
+    }
+
+    /// IntLoadResidual_F: per node the internal heat, the nodal load and the
+    /// element loads, in W; zero at fixed nodes.
     pub fn residual(&self) -> Result<Vec<f64>, Error> {
         let mut r: Vec<f64> = self
             .loads
@@ -175,6 +268,23 @@ impl ThermalModel {
                 if !self.fixed[n] {
                     r[n] += qi;
                 }
+            }
+        }
+        for load in &self.element_loads {
+            let heat = self.load_heat(load)?;
+            let mut row = heat.iter().map(|&(_, q)| q);
+            for &(n, q) in &heat {
+                if self.fixed[n] {
+                    continue;
+                }
+                // The compiled scatter takes the next row of Q for each free
+                // node, whatever node the row belongs to.
+                let qi = if load.compiled_quirks() {
+                    row.next().unwrap_or(0.)
+                } else {
+                    q
+                };
+                r[n] += qi;
             }
         }
         Ok(r)
@@ -378,6 +488,11 @@ impl ThermoDeformationModel {
     /// A constant nodal heat in W.
     pub fn set_heat_load(&mut self, node: usize, heat: f64) -> Result<(), Error> {
         self.heat.set_load(node, heat)
+    }
+    /// A heat loader on a face or the volume of an element, as
+    /// [ThermalModel::add_element_load].
+    pub fn add_element_load(&mut self, load: ElementLoad) -> Result<usize, Error> {
+        self.heat.add_element_load(load)
     }
     /// SetAutomaticGravity, as [DeformationModel::set_automatic_gravity].
     pub fn set_automatic_gravity(&mut self, gravity: Option<(Vec3, usize)>) -> Result<(), Error> {

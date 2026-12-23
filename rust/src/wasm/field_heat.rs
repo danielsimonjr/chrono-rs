@@ -5,13 +5,14 @@ use super::field_stress::{
 };
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
+use crate::field::deformation::FieldElement;
 use crate::field::heat::ThermoelasticMaterial;
 use crate::field::heat::{
-    tetra_face_load, tetra_face_normal, tetra_volume_source, Continuum, HeatLoad, ThermalMaterial,
-    MAX_CURVE_POINTS,
+    face_load, hexa_face_normal, tetra_face_normal, volume_source, Continuum, HeatLoad,
+    ThermalMaterial, MAX_CURVE_POINTS,
 };
 use crate::field::model::MAX_NEWTON_ITERATIONS;
-use crate::field::thermal_model::{ThermalModel, ThermoDeformationModel};
+use crate::field::thermal_model::{ElementLoad, ThermalModel, ThermoDeformationModel};
 use crate::math::Vec3;
 
 fn publish(values: impl IntoIterator<Item = f64>) -> usize {
@@ -129,11 +130,38 @@ pub extern "C" fn field_continuum(kind: u32, a: f64, b: f64, c: f64) -> usize {
     )
 }
 
+fn heat_load(kind: f64, a: f64, b: f64) -> Option<HeatLoad> {
+    Some(match kind {
+        1. => HeatLoad::Flux(a),
+        2. => HeatLoad::Convection {
+            coefficient: a,
+            fluid: b,
+        },
+        3. => HeatLoad::Radiation {
+            emissivity: a,
+            environment: b,
+        },
+        _ => return None,
+    })
+}
+
+// A tetrahedron (12 values) or a hexahedron (24 values).
+fn element(nodes: &[f64]) -> Option<FieldElement> {
+    let p = |i: usize| Vec3::new(nodes[3 * i], nodes[3 * i + 1], nodes[3 * i + 2]);
+    match nodes.len() {
+        12 => Some(FieldElement::Tetrahedron4(std::array::from_fn(p))),
+        24 => Some(FieldElement::Hexahedron8(std::array::from_fn(p))),
+        _ => None,
+    }
+}
+
 /// Input: the four tetrahedron nodes (12 values) and their temperatures
-/// (4). Load kind 1 flux `a`; 2 convection with h = `a` and fluid
-/// temperature `b`; 3 radiation with emissivity `a` and environment
-/// temperature `b`. Output (6): heat into the three face nodes, then the
-/// face normal. Zero means rejected.
+/// (4), or the eight hexahedron nodes (24) and theirs (8). Load kind 1 flux
+/// `a`; 2 convection with h = `a` and fluid temperature `b`; 3 radiation
+/// with emissivity `a` and environment temperature `b`. Output: heat into
+/// the three or four face nodes, in the order of the face, then the face
+/// normal (at (1/4, 1/4) of a triangle, at the centre of a quadrilateral).
+/// Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_heat_face_load(
     kind: u32,
@@ -143,44 +171,80 @@ pub extern "C" fn field_heat_face_load(
     b: f64,
     compiled_quirks: bool,
 ) -> usize {
-    let Some(v) = values(16).filter(|v| v.len() == 16) else {
+    let Some(v) = values(32).filter(|v| v.len() == 16 || v.len() == 32) else {
         return 0;
     };
-    let load = match kind {
-        1 => HeatLoad::Flux(a),
-        2 => HeatLoad::Convection {
-            coefficient: a,
-            fluid: b,
-        },
-        3 => HeatLoad::Radiation {
-            emissivity: a,
-            environment: b,
-        },
-        _ => return 0,
+    let Some(load) = heat_load(f64::from(kind), a, b) else {
+        return 0;
     };
-    let nodes = std::array::from_fn(|i| Vec3::new(v[3 * i], v[3 * i + 1], v[3 * i + 2]));
-    let temperatures = [v[12], v[13], v[14], v[15]];
+    let (nodes, temperatures) = v.split_at(v.len() / 4 * 3);
+    let Some(e) = element(nodes) else {
+        return 0;
+    };
+    let normal = match &e {
+        FieldElement::Tetrahedron4(x) => tetra_face_normal(x, face),
+        FieldElement::Hexahedron8(x) => hexa_face_normal(x, face, 0., 0.),
+    };
     let (Ok(q), Ok(n)) = (
-        tetra_face_load(&nodes, &temperatures, face, load, order, compiled_quirks),
-        tetra_face_normal(&nodes, face),
+        face_load(&e, temperatures, face, load, order, compiled_quirks),
+        normal,
     ) else {
         return 0;
     };
-    publish(q.into_iter().chain([n.x, n.y, n.z]))
+    publish(q.into_iter().map(|(_, w)| w).chain([n.x, n.y, n.z]))
 }
 
-/// Input: the four tetrahedron nodes (12 values). Output: heat into the
-/// four nodes (4). Zero means rejected.
+/// Input: the four tetrahedron nodes (12 values) or the eight hexahedron
+/// nodes (24). Output: heat into the nodes. Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_heat_volume_source(source: f64, order: usize) -> usize {
-    let Some(v) = values(12).filter(|v| v.len() == 12) else {
+    let Some(e) = values(24).as_deref().and_then(element) else {
         return 0;
     };
-    let nodes = std::array::from_fn(|i| Vec3::new(v[3 * i], v[3 * i + 1], v[3 * i + 2]));
-    match tetra_volume_source(&nodes, source, order) {
+    match volume_source(&e, source, order) {
         Ok(q) => publish(q),
         Err(_) => 0,
     }
+}
+
+// The load count and per load [kind (1 flux, 2 convection, 3 radiation,
+// 4 volume source), element, face, a, b, order, compiled quirks (0 or 1)].
+fn element_loads(cursor: &mut &[f64]) -> Option<Vec<ElementLoad>> {
+    use crate::field::thermal_model::MAX_ELEMENT_LOADS;
+    let (&count_value, rest) = cursor.split_first()?;
+    let n = count(count_value, MAX_ELEMENT_LOADS)?;
+    let (records, rest) = rest.split_at_checked(7 * n)?;
+    *cursor = rest;
+    records
+        .as_chunks::<7>()
+        .0
+        .iter()
+        .map(|r| {
+            let element = count(r[1], usize::MAX)?;
+            let order = count(r[5], usize::MAX)?;
+            let compiled_quirks = match r[6] {
+                0. => false,
+                1. => true,
+                _ => return None,
+            };
+            Some(if r[0] == 4. {
+                ElementLoad::Volume {
+                    element,
+                    source: r[3],
+                    order,
+                    compiled_quirks,
+                }
+            } else {
+                ElementLoad::Face {
+                    element,
+                    face: count(r[2], usize::MAX)?,
+                    load: heat_load(r[0], r[3], r[4])?,
+                    order,
+                    compiled_quirks,
+                }
+            })
+        })
+        .collect()
 }
 
 fn count(v: f64, limit: usize) -> Option<usize> {
@@ -241,7 +305,10 @@ fn budget(steps: usize, max_iterations: usize) -> bool {
 /// Input: the node count n, per node the reference position, the
 /// temperature, a fixed flag and a nodal heat in W (6 values); the element
 /// count, per element 4 or 8, the node indices and the quadrature order (0
-/// keeps the default); the thermal material as for
+/// keeps the default); the element load count and per load 7 values: kind
+/// (1 flux, 2 convection, 3 radiation, 4 volume source), element, face, a,
+/// b (as for [field_heat_face_load]; a is the source in W/m³ for kind 4),
+/// order and compiled quirks (0 or 1); the thermal material as for
 /// [field_thermal_evaluate]. Output per state (the initial one, then after
 /// each step): time, iterations, converged (1 or 0), temperatures and heat
 /// residual (n values each). Zero means rejected or failed.
@@ -259,6 +326,7 @@ pub extern "C" fn field_thermal_model(
         }
         let v = values(MAX_MODEL_VALUES)?;
         let (n, (nodes, elements, mut rest)) = mesh(&v, 6)?;
+        let loads = element_loads(&mut rest)?;
         let material = thermal_material(&mut rest)?;
         if !rest.is_empty() || (steps + 1).checked_mul(3 + 2 * n)? > MAX_MODEL_OUTPUT {
             return None;
@@ -278,6 +346,9 @@ pub extern "C" fn field_thermal_model(
             if order != 0 {
                 m.set_quadrature_order(e, Some(order)).ok()?;
             }
+        }
+        for load in loads {
+            m.add_element_load(load).ok()?;
         }
         let mut out = Vec::with_capacity((steps + 1) * (3 + 2 * n));
         let mut record = |m: &ThermalModel, iterations: usize, converged: bool| -> Option<()> {
@@ -310,7 +381,7 @@ pub extern "C" fn field_thermal_model(
 /// Input: the node count n, per node the reference position, the
 /// temperature, a temperature-fixed flag, a nodal heat in W, a
 /// displacement-fixed flag and a nodal force in N (10 values); the elements
-/// as for [field_thermal_model]; the gravity points (0 off) and vector; the
+/// and the element loads as for [field_thermal_model]; the gravity points (0 off) and vector; the
 /// density of the ChMaterial3DThermalStress (0 keeps the densities of the
 /// parts), the expansion coefficient in 1/K and the rest temperature in K;
 /// the thermal material as for [field_thermal_evaluate]; the stress
@@ -332,7 +403,8 @@ pub extern "C" fn field_thermo_model(
             return None;
         }
         let v = values(MAX_MODEL_VALUES)?;
-        let (n, (nodes, elements, rest)) = mesh(&v, 10)?;
+        let (n, (nodes, elements, mut rest)) = mesh(&v, 10)?;
+        let loads = element_loads(&mut rest)?;
         let (head, mut rest) = rest.split_at_checked(7)?;
         let thermal = thermal_material(&mut rest)?;
         let stress = parse(&mut rest, 0, compiled_quirks)?;
@@ -363,6 +435,9 @@ pub extern "C" fn field_thermo_model(
             if order != 0 {
                 m.set_quadrature_order(e, Some(order)).ok()?;
             }
+        }
+        for load in loads {
+            m.add_element_load(load).ok()?;
         }
         let points = count(head[0], usize::MAX)?;
         if points != 0 {
