@@ -40,6 +40,10 @@ for (let scene = 0; scene < 3; scene++) {
             command(v[3]);
         }
         world.step(DT);
+        // A checkpoint keeps the history of the function and the residual of the last Update (drive tags 15 and 16).
+        const kept = world.setpointState(motor);
+        world.restore(world.checkpoint());
+        assert.deepEqual(world.setpointState(motor), kept);
         const before = world.setpointState(motor);
         assert.throws(() => command(NaN), RangeError);
         assert.deepEqual(world.setpointState(motor), before);
@@ -92,7 +96,7 @@ for (const angle of [true, false]) {
     t.setMotorFunction(id, law);
     assert.deepEqual(t.drivenMotorState(id).law, law);
     t.setMotorFunction(id, { ...law, updated: null });
-    assert.equal(t.drivenMotorState(id).law.updated, null);
+    assert.deepEqual(t.drivenMotorState(id).law, { ...law, updated: null });
     for (const bad of [{ rate: NaN }, { since: -1 }, { updated: Infinity }, { value: Infinity }]) {
         assert.throws(() => t.setMotorFunction(id, { ...law, ...bad }), RangeError);
     }
