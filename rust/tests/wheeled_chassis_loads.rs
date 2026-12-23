@@ -276,3 +276,55 @@ fn a_drag_coefficient_that_overflows_is_refused() {
     assert!((world.checkpoint().unwrap(), format!("{car:?}")) == before);
     assert_eq!(car.set_aerodynamic_drag(&mut world, -0.5, 5., 1.2), Some(0));
 }
+
+/// The external load is given in the chassis COM frame, so it turns with
+/// the vehicle: the same run with the vehicle turned by 2 rad about the
+/// vertical (Relocate at rest, flat terrain) gives nearly the same motion in
+/// the reference frame. The iterative solver is not exactly invariant under
+/// the turn: without a load the two runs already differ (measured 3.0e-5 m
+/// in position, 2.9e-4 m/s in velocity, 1.6e-4 rad/s in angular velocity after 0.3
+/// s). The bound is twice the spread without a load in each quantity; a
+/// load point taken in world axes instead of COM axes departs by 2.2e-3 m,
+/// 8.1e-3 m/s and 0.086 rad/s.
+#[test]
+fn external_loads_turn_with_the_chassis() {
+    let motion = |yaw: f64, loaded: bool| {
+        let (mut world, mut train, mut links, mut car) = scene();
+        car.relocate(&mut world, [0., 0.], yaw).unwrap();
+        let load = ChassisLoad {
+            force: Vec3::new(0., 4000., 0.),
+            point: Vec3::new(1.5, 0., 0.3),
+            torque: Vec3::new(0., 0., 300.),
+        };
+        if loaded {
+            car.add_external_load(&mut world, load).unwrap();
+        }
+        let mut d = DriverCommands::default();
+        assert!(d.set_throttle(0.4));
+        for _ in 0..300 {
+            car.synchronize(&mut world, &mut train, &d).unwrap();
+            car.advance(&mut world, &mut train, &mut links, 1e-3)
+                .unwrap();
+        }
+        let m = car.ref_frame(&world).unwrap();
+        let back = m.frame.rotation.conjugate();
+        let start = Quat::from_axis_angle(Vec3::Z, yaw).conjugate();
+        [
+            start.rotate(m.frame.position),
+            back.rotate(m.velocity),
+            back.rotate(m.angular_velocity),
+        ]
+    };
+    let spread = |loaded| {
+        let (a, b) = (motion(0., loaded), motion(2., loaded));
+        [0, 1, 2].map(|k| (a[k] - b[k]).norm())
+    };
+    let (free, loaded) = (spread(false), spread(true));
+    eprintln!("spread without a load {free:?}, with the load {loaded:?}");
+    for k in 0..3 {
+        assert!(
+            loaded[k] <= 2. * free[k].max(1e-9),
+            "{loaded:?} vs {free:?}"
+        );
+    }
+}
