@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-enum class CameraVerticalDir	42	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — A Y or Z character.
-Y	43	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Character Y.
-Z	44	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Character Z, the default.
+enum class CameraVerticalDir	42	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — A Y or Z character.
+Y	43	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Character Y.
+Z	44	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Character Z, the default.
 enum SkyMode	48	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — The caller passes the sky geometry. No test adds a sky.
 DOME	49	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — A sphere passed as sky geometry. No test.
 BOX	50	rust/src/render/scene.rs Scene::add_sky	createRenderScene.mesh sky	missing — A box passed as sky geometry. No test.
@@ -12,22 +12,22 @@ IRRLICHT	59	missing	missing	missing — One browser renderer.
 VSG	60	missing	missing	missing — One browser renderer.
 OptiX	61	missing	missing	missing — One browser renderer.
 NONE	62	missing	missing	missing — One browser renderer.
-struct ChApi Settings	66	rust/src/mbs_yaml/utils.rs VisualSettings	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Values read from the visual section of the YAML files.
-Settings()	67	rust/src/mbs_yaml/utils.rs VisualSettings::default	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — C++ defaults except image_dir.
+struct ChApi Settings	66	rust/src/mbs_yaml/utils.rs VisualSettings	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Values read from the visual section of the YAML files.
+Settings()	67	rust/src/mbs_yaml/utils.rs VisualSettings::default	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — C++ defaults except image_dir.
 Settings(const Settings& other)	68	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.
 Settings(const YAML::Node& a)	70	rust/src/mbs_yaml/utils.rs VisualSettings::read	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — render is true once the section exists.
 Read	71	rust/src/mbs_yaml/utils.rs VisualSettings::read	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Same function as the YAML constructor.
 operator=	73	rust/src/mbs_yaml/utils.rs VisualSettings Clone	missing	missing — Derived Clone.
 PrintInfo	74	rust/src/mbs_yaml/utils.rs VisualSettings::rows	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Named rows in place of console text.
-render	76	rust/src/mbs_yaml/utils.rs VisualSettings.render	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Public field.
-render_fps	77	rust/src/mbs_yaml/utils.rs VisualSettings.render_fps	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Public field.
-camera_vertical	78	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Character.
-camera_location	79	rust/src/mbs_yaml/utils.rs VisualSettings.camera_location	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Public field.
-camera_target	80	rust/src/mbs_yaml/utils.rs VisualSettings.camera_target	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Public field.
-enable_shadows	81	rust/src/mbs_yaml/utils.rs VisualSettings.enable_shadows	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Public field.
-write_images	82	rust/src/mbs_yaml/utils.rs VisualSettings.write_images	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Public field.
+render	76	rust/src/mbs_yaml/utils.rs VisualSettings.render	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+render_fps	77	rust/src/mbs_yaml/utils.rs VisualSettings.render_fps	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+camera_vertical	78	rust/src/mbs_yaml/utils.rs VisualSettings.camera_vertical	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Character.
+camera_location	79	rust/src/mbs_yaml/utils.rs VisualSettings.camera_location	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+camera_target	80	rust/src/mbs_yaml/utils.rs VisualSettings.camera_target	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+enable_shadows	81	rust/src/mbs_yaml/utils.rs VisualSettings.enable_shadows	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
+write_images	82	rust/src/mbs_yaml/utils.rs VisualSettings.write_images	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
 image_dir	83	missing	missing	missing — Not read or stored.
-image_type	84	rust/src/mbs_yaml/utils.rs VisualSettings.image_type	describeMbsYaml	rust/tests/parser_mbs_yaml.rs (not named) + rust/tests/parser_mbs_yaml.mjs — Public field.
+image_type	84	rust/src/mbs_yaml/utils.rs VisualSettings.image_type	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
 virtual ~ChVisualSystem()	87	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetVerbose	90	missing	missing	missing — No console output.
 IsInitialized	93	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
@@ -55,7 +55,7 @@ Quit	174	missing	missing	missing — Window loop of the C++ backends. The caller
 BeginScene	177	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
 Render	189	rust/src/render/scene.rs Scene::pack	createRenderScene.pack	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Buffers and draws for a GPU back end.
 RenderFrame	192	rust/src/render/shapes.rs unit_axes	createRenderScene.lines	missing — Three axes. No test draws a single frame.
-RenderCOGFrames	195	rust/src/render/symbols.rs FrameKind::Com	createRenderScene.symbols	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Center of mass frames of the bodies.
+RenderCOGFrames	195	rust/src/render/symbols.rs FrameKind::Com	createRenderScene.symbols	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Center of mass frames of the bodies.
 EndScene	198	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
 GetSystems	201	missing	missing	missing — No system link.
 GetSystem	204	missing	missing	missing — No system link.

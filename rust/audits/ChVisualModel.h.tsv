@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-struct ChApi ChVisualShapeInstance	36	rust/src/assets.rs Placement	createVisualModel.snapshot	rust/tests/asset_instances.rs (not named) + rust/tests/asset_instances.mjs — Mesh ID, material, frame and wireframe flag of an instance.
+struct ChApi ChVisualShapeInstance	36	rust/src/assets.rs Placement	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh ID, material, frame and wireframe flag of an instance.
 shape	37	rust/src/assets.rs Placement.mesh	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Mesh ID in place of a shared pointer.
 frame	38	rust/src/assets.rs Placement.frame	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Composed with the parent frame passed to snapshot.
 wireframe	39	rust/src/assets.rs Placement.wireframe	createVisualModel.snapshot	rust/tests/asset_instances.rs + rust/tests/asset_instances.mjs — Flag per instance.

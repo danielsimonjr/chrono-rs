@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-class ChApi ChVisualShapeRoundedBox	27	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Equal buffers. A buffer for each size, as in the C++.
+class ChApi ChVisualShapeRoundedBox	27	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers. A buffer for each size, as in the C++.
 ChVisualShapeRoundedBox()	29	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name ROUNDEDBOX.
-ChVisualShapeRoundedBox(double length_x, double length_y, double length_z, double radius)	30	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Side lengths and sphere radius.
-ChVisualShapeRoundedBox(const ChVector3d& lengths, double radius)	31	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Side lengths and sphere radius.
+ChVisualShapeRoundedBox(double length_x, double length_y, double length_z, double radius)	30	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Side lengths and sphere radius.
+ChVisualShapeRoundedBox(const ChVector3d& lengths, double radius)	31	rust/src/render/model.rs Shape::RoundedBox	createRenderScene.shape roundedBox	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Side lengths and sphere radius.
 ChVisualShapeRoundedBox(const ChRoundedBox& box)	32	missing	missing	missing — No geometry object argument.
 ~ChVisualShapeRoundedBox()	34	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetGeometry	37	missing	missing	missing — No geometry object.

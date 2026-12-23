@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapeFEA	47	rust/src/render/fea.rs surface	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Equal vertices, colors and indices in 23 cases.
 enum class DataType	50	rust/src/render/fea.rs DataType	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — All 29 types. Beam values come from the caller.
-enum class GlyphType	83	rust/src/glyphs.rs Glyphs	missing	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Glyph geometry exists. The caller selects the values.
+enum class GlyphType	83	rust/src/glyphs.rs Glyphs	missing	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Glyph geometry exists. The caller selects the values.
 void SetFEMdataType(	99	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option data.
 void SetFEMglyphType(	102	missing	missing	missing — The caller builds the glyphs.
 void SetDefaultMeshColor(	105	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option color.

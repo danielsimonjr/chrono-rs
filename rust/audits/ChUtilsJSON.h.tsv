@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
-ReadFileJSON(const std::string& filename, rapidjson::Document& d)	52	rust/src/vehicle_json.rs Object::parse	missing	rust/tests/chassis.rs (not named) — Text in; comments accepted as with kParseCommentsFlag. Indirect: no test names it; the class runs only through the chassis JSON files that rust/tests/chassis.rs parses.
-ReadVectorJSON(const rapidjson::Value& a)	57	rust/src/vehicle_json.rs Object::vector	missing	rust/tests/chassis.rs (not named) — Three-component arrays of vehicle files. Indirect: no test names it; the class runs only through the chassis JSON files that rust/tests/chassis.rs parses.
+ReadFileJSON(const std::string& filename, rapidjson::Document& d)	52	rust/src/vehicle_json.rs Object::parse	missing	rust/tests/chassis.rs — Text in; comments accepted as with kParseCommentsFlag. Indirect: no test names it; the class runs only through the chassis JSON files that rust/tests/chassis.rs parses.
+ReadVectorJSON(const rapidjson::Value& a)	57	rust/src/vehicle_json.rs Object::vector	missing	rust/tests/chassis.rs — Three-component arrays of vehicle files. Indirect: no test names it; the class runs only through the chassis JSON files that rust/tests/chassis.rs parses.
 ReadVector2JSON(const rapidjson::Value& a)	60	missing — no shared two-component reader	missing	missing — no shared two-component reader
 ReadQuaternionJSON(const rapidjson::Value& a)	63	rust/src/driveline/track/shoe.rs	missing	missing — Read inline where needed; no test names it.
 ReadCoordinateSystemJSON(const rapidjson::Value& a)	66	missing — no shared coordinate system reader	missing	missing — no shared coordinate system reader
 ReadFrameJSON(const rapidjson::Value& a)	69	missing — no shared frame reader	missing	missing — no shared frame reader
 ReadColorJSON(const rapidjson::Value& a)	72	missing — no shared color reader	missing	missing — no shared color reader
 ReadMaterialInfoJSON(const rapidjson::Value& mat)	76	rust/src/chassis/json.rs material	missing	missing — Reader exists; no test names the contact material.
-ReadBushingDataJSON(const rapidjson::Value& bd)	78	rust/src/driveline/track/description.rs BushingData	missing	rust/tests/axle_replay.rs (not named) — HMMWV suspension with bushings. Indirect: no test names it; the class runs only through the HMMWV bushing JSON that rust/tests/axle_replay.rs loads.
+ReadBushingDataJSON(const rapidjson::Value& bd)	78	rust/src/driveline/track/description.rs BushingData	missing	rust/tests/axle_replay.rs — HMMWV suspension with bushings. Indirect: no test names it; the class runs only through the HMMWV bushing JSON that rust/tests/axle_replay.rs loads.
 ReadJointTypeJSON(const rapidjson::Value& a)	81	missing — no shared joint type reader	missing	missing — no shared joint type reader
 ReadBodyGeometryJSON(const rapidjson::Value& d)	89	missing — no shared body geometry reader; each vehicle part reads its own shapes	missing	missing — no shared body geometry reader; each vehicle part reads its own shapes
 ReadTSDAGeometryJSON(const rapidjson::Value& d)	92	missing — no TSDA visualization geometry	missing	missing — no TSDA visualization geometry

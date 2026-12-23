@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChVisualShapeSphere	27	rust/src/render/model.rs Shape::Sphere	createRenderScene.shape sphere	rust/tests/vsg_shapes.rs (not named) + rust/tests/render_scene.mjs — Unit buffer scaled by the radius. Also rust/src/exchange_povray.rs Geometry::Sphere.
+class ChApi ChVisualShapeSphere	27	rust/src/render/model.rs Shape::Sphere	createRenderScene.shape sphere	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Unit buffer scaled by the radius. Also rust/src/exchange_povray.rs Geometry::Sphere.
 ChVisualShapeSphere()	29	rust/src/render/model.rs Shape::zero	createVisualShape	rust/tests/assets_shapes.rs — Zero sizes, as the C++ default; type name SPHERE.
 ChVisualShapeSphere(double radius)	30	rust/src/render/model.rs Shape::Sphere	createRenderScene.shape sphere	rust/tests/render_scene.rs + rust/tests/render_scene.mjs — Negative radius rejected.
 ChVisualShapeSphere(const ChSphere& sphere)	31	missing	missing	missing — No geometry object argument.
