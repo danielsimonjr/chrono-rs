@@ -26,9 +26,8 @@ measure inventory status and cannot be converted to a completion percentage.
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
 
-Use the [source and test index](PARITY_SOURCES.md) to find a C++ starting
-point, available Rust implementations, native and Wasm tests, and a proposed
-comparison for each area. Export the index from the repository root with
+The inventory below names the Rust evidence and the next gap of each area.
+Export it from the repository root with
 `node rust/check-parity.mjs --csv > parity.csv`. For a file-by-file list,
 run `node rust/check-parity.mjs --files > files.csv` in a full Git checkout.
 The [declaration audits](audits/README.md) identify
@@ -865,12 +864,23 @@ When changing a row, record the supported subset, a runnable regression and the 
 Run `node rust/check-parity.mjs` to check the summary, reference CSV
 dimensions, finite samples and replay links. In a full checkout it also
 checks generator paths and coverage of top-level C++ source directories.
-When adding or moving an area, edit the corresponding row under its track
-in [the source index](PARITY_SOURCES.md). Keep its files and proposed
-comparison current. Run `node rust/check-parity.mjs --write` to refresh
-the counts and copy priorities and statuses from this inventory into the
-index. These checks validate the inventory structure and file paths.
-The numerical comparisons run separately in Cargo and Node.js.
+When adding or moving an area, edit its row in the inventory and keep its
+evidence and next gap current. Run `node rust/check-parity.mjs --write` to
+refresh the counts. These checks validate the inventory structure and file
+paths. The numerical comparisons run separately in Cargo and Node.js.
+
+`node rust/check-parity.mjs --files > files.csv` groups the versioned C,
+C++, CUDA and interface files under `src/chrono*` of a full Git checkout by
+their work queue. It omits demos, tests and build products. The area status
+in a row applies to the queue as a whole. The module and replay columns list
+explicit links in the core and industrial robot tables.
+
+`node rust/check-parity.mjs --declarations > declarations.csv` combines the
+header audits of [rust/audits](audits/README.md). Each row gives a name, a
+one-based header line, the Rust and JavaScript equivalents and the evidence
+or limitation. A missing binding, storage interface or overload still counts
+as reviewed. The checker verifies declaration locations in a full checkout
+and the referenced Rust and test paths in both full and portable builds.
 
 ## Transfer, moving assemblies and hard stops
 

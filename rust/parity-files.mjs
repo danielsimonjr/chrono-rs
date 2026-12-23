@@ -1,7 +1,14 @@
-// Route a versioned library path to a work queue. A queue assignment makes
-// no claim about the completeness of an implementation or a regression.
+// Inventory rows, file rows and declaration audits of rust/PARITY.md.
 import assert from "node:assert/strict";
 
+// Quote every field of a table for spreadsheets.
+export function csv(rows, header) {
+    return [header, ...rows].map(row => row.map(value =>
+        '"' + value.replaceAll('"', '""') + '"').join(",")).join("\r\n") + "\r\n";
+}
+
+// Route a versioned library path to a work queue. A queue assignment makes
+// no claim about the completeness of an implementation or a regression.
 export function sourceArea(path) {
     const [src, root, folder, child] = path.split("/");
     assert.ok(src === "src" && folder, `Invalid library path ${path}`);
@@ -120,7 +127,7 @@ export function reviewSummary(audits) {
     lines.push(`| **All reviewed declarations** | ${total.join(" | ")} |`, "",
         "Run `node rust/check-parity.mjs --declarations > declarations.csv` to",
         "export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`",
-        "to regenerate this report. See the [source inventory](../PARITY_SOURCES.md#files-and-declarations)",
+        "to regenerate this report. See [maintaining the inventory](../PARITY.md#maintaining-the-inventory)",
         "for the file and area tracking rules.", "");
     return lines.join("\n");
 }

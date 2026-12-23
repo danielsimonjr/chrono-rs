@@ -1170,5 +1170,5 @@ test evidence can still have an implementation.
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
-to regenerate this report. See the [source inventory](../PARITY_SOURCES.md#files-and-declarations)
+to regenerate this report. See [maintaining the inventory](../PARITY.md#maintaining-the-inventory)
 for the file and area tracking rules.
