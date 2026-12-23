@@ -23,9 +23,10 @@
 //! keeps one implementation. Units are those named by the keys; map engine
 //! speeds and shift speeds are in RPM, as the templates read them, and the
 //! `EngineSimple` speed in rad/s. A one-gear box (ARTcar, Gator) has no shift
-//! points; its description holds the pair (0, top engine speed), which no
-//! template reads, because [crate::powertrain::ConfiguredPowertrain] asks
-//! for one pair per forward gear. A quadratic tire spring fitted from a curve
+//! points; its description holds the band (0, top engine speed), because the
+//! C++ template `AutomaticTransmissionSimpleMap` (which asserts it) and
+//! [crate::powertrain::ConfiguredPowertrain] take one band per forward gear.
+//! The band of a single gear never applies. A quadratic tire spring fitted from a curve
 //! (FEDA) is written as ten points of the fitted parabola.
 //!
 //! The descriptions differ from the hand-written files of `data/vehicle`, which
