@@ -12,6 +12,7 @@ use super::{Vehicle, VehicleSpec};
 use crate::{
     brake::set_braking,
     coupled::Couplings,
+    joints::{Joint, Rotation},
     kinematics::MovingFrame,
     math::Frame,
     mbd_matrix::Matrix33,
@@ -42,6 +43,11 @@ pub struct WheeledVehicle {
     steering_angle: Option<f64>,
     /// `m_drive_mode` of the automatic transmission, forward at installation.
     drive_mode: DriveMode,
+    /// Hub joints of the axles whose suspension is not steerable, with the
+    /// free rotation each takes when the parking brake is released.
+    parking: Vec<(usize, Rotation)>,
+    /// `m_parking_on`.
+    parked: bool,
 }
 
 impl WheeledVehicle {
@@ -75,6 +81,17 @@ impl WheeledVehicle {
                         spec.turning_radius,
                     )?,
                 };
+                let mut parking = Vec::new();
+                for (axle, part) in [&car.front, &car.rear].into_iter().zip(&spec.axles) {
+                    if !part.suspension.steerable() {
+                        for id in axle.hubs() {
+                            let Joint::Anchored { rotation, .. } = world.joints.get(id)? else {
+                                return None;
+                            };
+                            parking.push((id, *rotation));
+                        }
+                    }
+                }
                 let power = match power {
                     Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
                     None => None,
@@ -87,6 +104,8 @@ impl WheeledVehicle {
                     turning_radius: spec.turning_radius,
                     steering_angle,
                     drive_mode: DriveMode::Forward,
+                    parking,
+                    parked: false,
                 })
             },
         )
@@ -266,6 +285,75 @@ impl WheeledVehicle {
     /// `ChAutomaticTransmission::GetDriveMode`.
     pub fn drive_mode(&self) -> DriveMode {
         self.drive_mode
+    }
+
+    /// `ChWheeledVehicle::ApplyParkingBrake(lock)`: lock or free the spindle
+    /// revolutes of the axles whose suspension is not steerable
+    /// ([SuspensionSpec::steerable](super::SuspensionSpec::steerable)), as
+    /// `ChLinkLockRevolute::Lock` does. A locked spindle keeps its present
+    /// orientation relative to its carrier, which is what the compiled lock
+    /// holds; the release restores the hinge. The present state changes
+    /// nothing. A vehicle whose suspensions are all steerable locks no joint
+    /// but still reports the brake, as `ParkingBrake` does. None, with the
+    /// world and the vehicle unchanged, when a hub joint no longer matches
+    /// the world.
+    pub fn apply_parking_brake(&mut self, world: &mut System, lock: bool) -> Option<()> {
+        if self.parked == lock {
+            return Some(());
+        }
+        let mut joints = Vec::with_capacity(self.parking.len());
+        for &(id, free) in &self.parking {
+            let Some(&Joint::Anchored {
+                a,
+                b,
+                local_a,
+                local_b,
+                rotation,
+            }) = world.joints.get(id)
+            else {
+                return None;
+            };
+            let expected = if lock {
+                matches!(
+                    rotation,
+                    Rotation::Hinge { .. } | Rotation::LockRevolute { .. }
+                ) && rotation == free
+            } else {
+                matches!(rotation, Rotation::LockFixed { .. })
+            };
+            if !expected {
+                return None;
+            }
+            let rotation = if lock {
+                let (first, second) = (world.bodies().get(a)?, world.bodies().get(b)?);
+                Rotation::LockFixed {
+                    marker_a: first.frame().rotation.normalized().conjugate(),
+                    marker_b: second.frame().rotation.normalized().conjugate(),
+                }
+            } else {
+                free
+            };
+            joints.push((
+                id,
+                Joint::Anchored {
+                    a,
+                    b,
+                    local_a,
+                    local_b,
+                    rotation,
+                },
+            ));
+        }
+        for (id, joint) in joints {
+            world.joints[id] = joint;
+        }
+        self.parked = lock;
+        Some(())
+    }
+
+    /// `ChWheeledVehicle::ParkingBrake`.
+    pub fn parking_brake(&self) -> bool {
+        self.parked
     }
 
     /// Current gear of the powertrain: −1, 0 or a forward gear.

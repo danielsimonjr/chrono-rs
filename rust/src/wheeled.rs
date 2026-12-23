@@ -698,6 +698,31 @@ struct MountedWheels {
 }
 
 impl SuspensionSpec {
+    /// `ChSuspension::IsSteerable` of the template: true for the families
+    /// that can take tie rods (double and single wishbone, MacPherson strut,
+    /// multi-link, solid axle and the toe-bar variants), the
+    /// `Steerable` key of a generic suspension, false for the rigid,
+    /// three-link IRS, semi-trailing arm and plain leaf, push-pipe, Panhard,
+    /// De Dion and solid three-link axles. `ChWheeledVehicle::ApplyParkingBrake`
+    /// locks the spindles of the axles whose suspension is not steerable,
+    /// whether or not a steering mechanism drives them.
+    pub fn steerable(&self) -> bool {
+        match self {
+            Self::Rigid(_) | Self::Three(_) | Self::Semi(_) => false,
+            Self::Leaf(s) => s.steering.is_some(),
+            Self::Sae(s) => s.base.steering.is_some(),
+            Self::Guided(s) => s.base.steering.is_some(),
+            Self::Truck(s) => s.steering.is_some(),
+            Self::Generic(s) => s.steerable,
+            Self::Reduced(_)
+            | Self::Double(_)
+            | Self::Solid(_)
+            | Self::Strut(_)
+            | Self::Single(_)
+            | Self::Multi(_) => true,
+        }
+    }
+
     /// Install the suspension on the chassis body `body` at `origin`, an
     /// offset in the body frame in metres. `rates` are the initial left and
     /// right wheel spins in rad/s. A steering link body takes the tie rods of

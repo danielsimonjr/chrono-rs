@@ -9641,6 +9641,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     const code = ["forward", "neutral", "reverse"].indexOf(mode);
                     check(code >= 0 && wasm.wheeled_sync_drive_mode(code));
                 },
+                // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
+                // suspension is not steerable; returns ParkingBrake.
+                applyParkingBrake(lock) {
+                    check(typeof lock === "boolean");
+                    const state = wasm.wheeled_sync_parking_brake(lock ? 1 : 0);
+                    check(state >= 0);
+                    return state === 1;
+                },
                 // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad); the angle is null when the
                 // default estimate has no arcsine (NaN in the compiled class).
                 limits() {

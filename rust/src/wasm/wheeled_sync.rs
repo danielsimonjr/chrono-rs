@@ -178,6 +178,25 @@ pub extern "C" fn wheeled_sync_disconnect() -> bool {
         .unwrap_or(false)
 }
 
+/// `ApplyParkingBrake(lock != 0)`: locks or frees the spindles of the axles
+/// whose suspension is not steerable. Returns 1 for a brake that is now on,
+/// 0 for one that is now off, -1 without a vehicle or when a hub joint no
+/// longer matches the world, which then stays unchanged.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_parking_brake(lock: u32) -> i32 {
+    if lock > 1 {
+        return -1;
+    }
+    with_vehicle(|car| {
+        WORLD.with_borrow_mut(|world| {
+            car.apply_parking_brake(world, lock == 1)
+                .map(|()| i32::from(car.parking_brake()))
+        })
+    })
+    .flatten()
+    .unwrap_or(-1)
+}
+
 /// `GetMinTurningRadius` and `GetMaxSteeringAngle`: DATA receives the
 /// radius (m), then the angle (rad) when it has a value. Returns the count
 /// (1 when the default angle has no arcsine), or 0 without a vehicle.
