@@ -170,10 +170,10 @@ impl RigidBody {
         ok
     }
 
-    /// `SetRot`: the orientation as given, not normalized (a checkpoint
-    /// with six significant digits gives a nearly unit quaternion). False,
-    /// with the rotation unchanged, for a non-finite value or a norm outside
-    /// 0.5 to 1.5.
+    /// `SetRot`: the orientation as given, not normalized. False, with the
+    /// rotation unchanged, for a non-finite value or a norm outside 0.5 to
+    /// 1.5. A step refuses a body whose squared norm is more than 1e-9 from
+    /// 1, so a caller normalizes a rotation read with few digits.
     pub fn set_rotation(&mut self, q: Quat) -> bool {
         let n = (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt();
         let ok = q.is_finite() && n > 0.5 && n < 1.5;

@@ -923,6 +923,27 @@ mod tests {
         }
         t.advance(t.step_size).unwrap();
         assert!(t.system().unwrap().contacts().is_empty());
+        // A non-finite state leaves the proxy where it was, and the bed steps.
+        let id = t.proxy(0).unwrap();
+        let before = t.system().unwrap().bodies()[id].clone();
+        for bad in [
+            BodyState {
+                pos: Vec3::new(f64::NAN, 0., 0.),
+                ..high
+            },
+            BodyState {
+                rot: Quat::new(f64::INFINITY, 0., 0., 0.),
+                ..high
+            },
+            BodyState {
+                ang_vel: Vec3::new(0., f64::NAN, 0.),
+                ..high
+            },
+        ] {
+            t.update_rigid_proxy(0, &bad);
+            assert_eq!(t.system().unwrap().bodies()[id], before);
+        }
+        t.advance(t.step_size).unwrap();
         // Convex hulls are refused.
         let hulls = TerrainSetup {
             geometry: vec![CosimGeometry {
