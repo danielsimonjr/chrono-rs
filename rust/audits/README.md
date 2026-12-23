@@ -137,7 +137,7 @@ item or a test that never names the item.
 | src/chrono_sensor/optix/shaders | 22 | 111 | 9 | 101 | 1 | 10.0% |
 | src/chrono_sensor/sensors | 18 | 425 | 271 | 0 | 154 | 36.2% |
 | src/chrono_sensor/utils | 7 | 83 | 46 | 0 | 37 | 44.6% |
-| src/chrono_sensor/vulkan | 7 | 75 | 75 | 0 | 0 | 0.0% |
+| src/chrono_sensor/vulkan | 7 | 75 | 1 | 53 | 21 | 95.5% |
 | src/chrono_swig/interface/core | 1 | 22 | 17 | 0 | 5 | 22.7% |
 | src/chrono_synchrono | 1 | 3 | 2 | 0 | 1 | 33.3% |
 | src/chrono_synchrono/agent | 6 | 83 | 46 | 0 | 37 | 44.6% |
@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 1 | 24 | 11 | 0 | 13 | 54.2% |
-| **All folders** | 1426 | 27699 | 13560 | 249 | 13890 | 50.6% |
+| **All folders** | 1426 | 27699 | 13486 | 302 | 13911 | 50.8% |
 
 ## Entries by header
 
@@ -1316,13 +1316,13 @@ item or a test that never names the item.
 | [CudaMallocHelper.h](CudaMallocHelper.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [Dbscan.h](Dbscan.h.tsv) | 17 | 11 | 0 | 6 | 3 / 0 / 14 | 11 / 0 / 6 | 3 / 0 / 14 | 82.4% | 35.3% | 82.4% |
 | [Kdtree.h](Kdtree.h.tsv) | 19 | 18 | 0 | 1 | 10 / 0 / 9 | 18 / 0 / 1 | 14 / 0 / 5 | 47.4% | 5.3% | 26.3% |
-| [ChFilterVulkanRTRender.h](ChFilterVulkanRTRender.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVulkanRTBuffer.h](ChVulkanRTBuffer.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVulkanRTDefinitions.h](ChVulkanRTDefinitions.h.tsv) | 3 | 3 | 0 | 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVulkanRTDevice.h](ChVulkanRTDevice.h.tsv) | 15 | 15 | 0 | 0 | 15 / 0 / 0 | 15 / 0 / 0 | 15 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVulkanRTEngine.h](ChVulkanRTEngine.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVulkanRTScene.h](ChVulkanRTScene.h.tsv) | 33 | 33 | 0 | 0 | 33 / 0 / 0 | 33 / 0 / 0 | 33 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVulkanRTUtils.h](ChVulkanRTUtils.h.tsv) | 3 | 3 | 0 | 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChFilterVulkanRTRender.h](ChFilterVulkanRTRender.h.tsv) | 5 | 0 | 4 | 1 | 0 / 4 / 1 | 0 / 4 / 1 | 0 / 4 / 1 | 100.0% | 100.0% | 100.0% |
+| [ChVulkanRTBuffer.h](ChVulkanRTBuffer.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
+| [ChVulkanRTDefinitions.h](ChVulkanRTDefinitions.h.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
+| [ChVulkanRTDevice.h](ChVulkanRTDevice.h.tsv) | 15 | 0 | 15 | 0 | 0 / 15 / 0 | 0 / 15 / 0 | 0 / 15 / 0 | — | — | — |
+| [ChVulkanRTEngine.h](ChVulkanRTEngine.h.tsv) | 8 | 1 | 6 | 1 | 1 / 6 / 1 | 1 / 6 / 1 | 1 / 6 / 1 | 50.0% | 50.0% | 50.0% |
+| [ChVulkanRTScene.h](ChVulkanRTScene.h.tsv) | 33 | 0 | 14 | 19 | 0 / 14 / 19 | 0 / 14 / 19 | 0 / 14 / 19 | 100.0% | 100.0% | 100.0% |
+| [ChVulkanRTUtils.h](ChVulkanRTUtils.h.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 17 | 0 | 5 | 16 / 0 / 6 | 16 / 0 / 6 | 17 / 0 / 5 | 27.3% | 27.3% | 22.7% |
 | [SynApi.h](SynApi.h.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
 | [SynAgent.h](SynAgent.h.tsv) | 16 | 14 | 0 | 2 | 3 / 0 / 13 | 14 / 0 / 2 | 5 / 0 / 11 | 81.3% | 12.5% | 68.8% |
@@ -1618,7 +1618,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 11 | 0 | 13 | 1 / 0 / 23 | 2 / 0 / 22 | 11 / 0 / 13 | 95.8% | 91.7% | 54.2% |
-| **All reviewed declarations** | 27699 | 13560 | 249 | 13890 | 10484 / 250 / 16965 | 12225 / 254 / 15220 | 12468 / 267 / 14964 | 61.8% | 55.5% | 54.5% |
+| **All reviewed declarations** | 27699 | 13486 | 302 | 13911 | 10410 / 303 / 16986 | 12151 / 307 / 15241 | 12394 / 320 / 14985 | 62.0% | 55.6% | 54.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
