@@ -8,7 +8,7 @@ use chrono_rs::{
 
 /// Absolute tolerance of positions (m), velocities (m/s), gaps (m),
 /// normals and impulses (N s).
-const TOL: f64 = 1e-10;
+const TOL: f64 = 1e-12;
 const DT: f64 = 1. / 128.;
 const ENVELOPES: [f64; 3] = [1. / 32., DT, DT / 2.];
 const CONTACT: Contact = Contact {

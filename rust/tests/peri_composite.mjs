@@ -7,7 +7,7 @@ const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(process.argv[3] ?? new URL("peri-composite.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = 1e-10;  // absolute, in m, m/s and N s, as in peri_composite.rs
+const TOLERANCE = 1e-12;  // absolute, in m, m/s and N s, as in peri_composite.rs
 const dt = 1 / 128;
 assert.equal(rows.length, 153);
 
