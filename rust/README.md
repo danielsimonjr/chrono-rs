@@ -4993,6 +4993,11 @@ slower than the minimum bounce speed over the restitution, so that speed decides
 (`set_min_bounce_speed` changes it); the compiled `ChContactContainerNSC` leaves the member
 uninitialized and reads 0 in the reference build, so the generator sets 0.15 m/s. With 0 in
 the rig step 3 differs by 0.12 m/s.
+The other rig tables keep the displacement delay of 0.02 s, so their throttle and axle load stay
+zero. `src/tests/rust/track-rig-throttle.sh` sets no delay and drives the rig with
+`rust/tests/track-rig-throttle.dat`: with axle loads of -3000 and -3500 N·m and moving posts the
+rig matches three steps in a row (2.2e-12 m/s after step 0, 1.3e-8 m/s after step 1, 3.2e-6 m/s
+after step 2, the axle speed included).
 Rollers turn on revolutes to the chassis, after the idler wheel in the body order, and stay
 out of the chain layout as in `ChTrackAssemblySinglePin::Assemble`.
 `src/tests/rust/track-rig-rollers.sh` puts two Marder rollers under the upper run of the M113
