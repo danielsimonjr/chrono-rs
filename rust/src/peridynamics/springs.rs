@@ -5,7 +5,42 @@ pub(super) fn evaluate(model: &System, law: &Springs) -> Result<Response, Error>
     let mut forces = vec![Vec3::ZERO; model.nodes.len()];
     let mut breaks = Vec::new();
     let mut elastic_energy = 0.;
-    for (index, bond) in model.bonds.iter().enumerate() {
+    group(
+        model,
+        law,
+        &model.bonds,
+        0,
+        &mut forces,
+        &mut breaks,
+        &mut elastic_energy,
+    )?;
+    if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
+        return Err(Error::NumericalFailure);
+    }
+    Ok(Response {
+        liquid: Vec::new(),
+        forces,
+        fields: Vec::new(),
+        fractures: breaks.clone(),
+        breaks,
+        elastic_energy,
+    })
+}
+
+/// The springs of one matter on its bonds, whose global indices start at
+/// `start`: forces add to `forces`, and a spring beyond its stretch limit
+/// is listed in `breaks`.
+pub(super) fn group(
+    model: &System,
+    law: &Springs,
+    bonds: &[Bond],
+    start: usize,
+    forces: &mut [Vec3],
+    breaks: &mut Vec<usize>,
+    elastic_energy: &mut f64,
+) -> Result<(), Error> {
+    for (offset, bond) in bonds.iter().enumerate() {
+        let index = start + offset;
         if bond.broken {
             continue;
         }
@@ -17,7 +52,7 @@ pub(super) fn evaluate(model: &System, law: &Springs) -> Result<Response, Error>
             return Err(Error::NumericalFailure);
         }
         let extension = length - bond.rest;
-        if model.springs_quirks {
+        if model.springs_quirks && law.max_stretch.is_some() {
             // ChMatterPeriSpringsBreakable::ComputeForces as compiled.
             let direction = delta / length;
             let speed = direction.dot(b.velocity - a.velocity);
@@ -33,7 +68,7 @@ pub(super) fn evaluate(model: &System, law: &Springs) -> Result<Response, Error>
                 forces[bond.b] = Vec3::ZERO;
                 breaks.push(index);
             } else {
-                elastic_energy += 0.5 * law.stiffness * extension * extension;
+                *elastic_energy += 0.5 * law.stiffness * extension * extension;
             }
             continue;
         }
@@ -55,19 +90,9 @@ pub(super) fn evaluate(model: &System, law: &Springs) -> Result<Response, Error>
         let force = direction * tension;
         forces[bond.a] += force;
         forces[bond.b] -= force;
-        elastic_energy += 0.5 * law.stiffness * extension * extension;
+        *elastic_energy += 0.5 * law.stiffness * extension * extension;
     }
-    if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
-        return Err(Error::NumericalFailure);
-    }
-    Ok(Response {
-        liquid: Vec::new(),
-        forces,
-        fields: Vec::new(),
-        fractures: breaks.clone(),
-        breaks,
-        elastic_energy,
-    })
+    Ok(())
 }
 
 #[cfg(test)]

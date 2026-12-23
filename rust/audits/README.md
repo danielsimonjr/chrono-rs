@@ -976,7 +976,7 @@ item or a test that never names the item.
 | [ChMatterPeriLinearElastic.h](ChMatterPeriLinearElastic.h.tsv) | 24 | 12 | 17 | 13 | 5 |
 | [ChMatterPeriLiquid.h](ChMatterPeriLiquid.h.tsv) | 16 | 4 | 5 | 5 | 0 |
 | [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 19 | 6 | 8 | 8 | 0 |
-| [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 20 | 23 | 23 | 0 |
+| [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 20 | 24 | 23 | 0 |
 | [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 19 | 20 | 20 | 3 |
 | [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 33 | 35 | 36 | 1 |
 | [ChApiPostProcess.h](ChApiPostProcess.h.tsv) | 1 | 1 | 1 | 1 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10645 | 12411 | 11920 | 2381 |
+| **All reviewed declarations** | 27699 | 10645 | 12412 | 11920 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

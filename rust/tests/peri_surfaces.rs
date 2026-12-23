@@ -3,7 +3,7 @@
 //! ChPeridynamics, with Bullet contact and PSOR.
 use chrono_rs::{
     math::Vec3,
-    peridynamics::{Contact, Error, Material, Node, Part, System},
+    peridynamics::{Contact, Error, Material, Matter, Node, Part, System},
     physics::{contact_material::ContactMaterialNsc, Nsc},
 };
 
@@ -128,12 +128,12 @@ fn system(scene: usize, surfaces: Vec<ContactMaterialNsc>) -> System {
     let mut parts: Vec<Part> = (0..surfaces.len())
         .map(|k| Part {
             // ChMatterPeriBB defaults; no bond forms.
-            material: Material {
+            matter: Matter::Brittle(Material {
                 young: 150.,
                 density: 1.,
                 damping: 0.001,
                 max_stretch: 1e30,
-            },
+            }),
             nodes: Vec::new(),
             horizon: Some(FACTORS[k][0] * SPACING),
         })
@@ -230,12 +230,12 @@ fn fragments() -> System {
         }
     }
     let part = |young: f64, damping: f64, max_stretch: f64, nodes: Vec<usize>| Part {
-        material: Material {
+        matter: Matter::Brittle(Material {
             young,
             density: 1.,
             damping,
             max_stretch,
-        },
+        }),
         nodes,
         horizon: None,
     };

@@ -204,18 +204,56 @@ const PAIR_LIMIT: usize = if cfg!(target_arch = "wasm32") {
     usize::MAX
 };
 
-/// One ChMatterPeriBB of a composite cloud ([System::new_composite]): its
-/// micro-brittle material, the indices of its nodes and the horizon of its
-/// nodes. The density of the material is not used: a composite system takes
-/// one mass per node.
+/// The law of one matter of a composite system ([Part::matter]). The
+/// densities inside the laws are not used: a composite system takes one
+/// mass per node.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Matter {
+    /// ChMatterPeriBB.
+    Brittle(Material),
+    /// ChMatterPeriLinearElastic, with the influence horizon/rest of the
+    /// horizon of the part.
+    Linear(LinearElastic),
+    /// ChMatterPeriSprings, or ChMatterPeriSpringsBreakable with a stretch
+    /// limit.
+    Springs(Springs),
+    /// ChMatterPeriLiquid: its nodes interact with the nodes of the same
+    /// part within the horizon of the part, found anew at every evaluation.
+    Liquid(Liquid),
+}
+
+impl Matter {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Brittle(m) => valid_brittle(m),
+            Self::Linear(m) => LinearElastic { density: 1., ..*m }.moduli().is_ok(),
+            Self::Springs(m) => valid_springs(m),
+            Self::Liquid(m) => valid_liquid(m),
+        }
+    }
+}
+
+/// One matter of a composite cloud ([System::new_composite]): its law, the
+/// indices of its nodes and the horizon of its nodes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
-    pub material: Material,
+    pub matter: Matter,
     pub nodes: Vec<usize>,
     /// Horizon of the nodes of this part in m (`ChNodePeri::SetHorizonRadius`,
     /// as `ChPeridynamics::Fill` sets it from its spacing); `None` takes the
     /// horizon of the system.
     pub horizon: Option<f64>,
+}
+
+impl Part {
+    /// A ChMatterPeriBB part.
+    pub fn brittle(material: Material, nodes: Vec<usize>, horizon: Option<f64>) -> Self {
+        Self {
+            matter: Matter::Brittle(material),
+            nodes,
+            horizon,
+        }
+    }
 }
 
 /// Most parts of [System::new_composite].
@@ -242,6 +280,22 @@ impl Law {
             Self::Composite(..) => None,
         }
     }
+}
+
+fn valid_springs(springs: &Springs) -> bool {
+    springs.stiffness.is_finite()
+        && springs.stiffness > 0.
+        && springs.damping.is_finite()
+        && springs.damping >= 0.
+        && springs.max_stretch.is_none_or(|v| v.is_finite() && v >= 0.)
+}
+
+fn valid_liquid(liquid: &Liquid) -> bool {
+    [liquid.viscosity, liquid.pressure_stiffness]
+        .iter()
+        .all(|x| x.is_finite() && *x >= 0.)
+        && liquid.density.is_finite()
+        && liquid.density > 0.
 }
 
 fn valid_brittle(material: &Material) -> bool {
@@ -411,20 +465,26 @@ impl System {
         )
     }
 
-    /// Several ChMatterPeriBB matters in one ChPeridynamics: each [Part]
-    /// bonds the pairs of its own nodes within or exactly at its horizon (m),
-    /// [Part::horizon] or else `horizon`, as ChMatterPeriBB::AddProximity
-    /// compares the distance with the horizon of one node of the pair,
-    /// so a node shared by two parts, as at the interface of the layered
-    /// FillBox ([Fill::layered_box]), carries the bonds of both, a pair of
-    /// shared nodes is bonded once per part, and nodes of different parts
-    /// meet only through contact. Each part normalizes its bond stiffness
-    /// with the volumes of its own intact family, as each matter of the C++
-    /// accumulates its own. `masses` holds the mass of each node in kg (the
-    /// layered FillBox keeps the full mass on a half-volume shared node). A
-    /// node in no part has no bonds. At most [MAX_PARTS] parts; Wasm also
-    /// limits the bonds of all parts together to 1,000,000. Explicit
-    /// integration only: [System::set_normalization] is rejected.
+    /// Several matters in one ChPeridynamics: each [Part] bonds the pairs of
+    /// its own nodes within or exactly at its horizon (m), [Part::horizon] or
+    /// else `horizon`, as ChMatterPeri::AddProximity compares the distance
+    /// with the horizon of one node of the pair, so a node shared by two
+    /// parts, as at the interface of the layered FillBox
+    /// ([Fill::layered_box]), carries the bonds of both, a pair of shared
+    /// nodes is bonded once per part, and nodes of different parts meet only
+    /// through contact. A liquid part has no bonds: its nodes interact with
+    /// the nodes of the same part found within its horizon at every
+    /// evaluation, and it may not share nodes (the compiled
+    /// ChMatterPeriLiquid overwrites the node volume that the other matters
+    /// read). The parts add their forces in part order, as
+    /// ChPeridynamics::IntLoadResidual_F calls the ComputeForces of each
+    /// matter in AddMatter order; each part computes its own family
+    /// volumes, weighted volumes and densities. `masses` holds the mass of
+    /// each node in kg (the layered FillBox keeps the full mass on a
+    /// half-volume shared node). A node in no part has no bonds. At most
+    /// [MAX_PARTS] parts; Wasm also limits the bonds of all parts together
+    /// to 1,000,000. Explicit integration only: [System::set_normalization]
+    /// is rejected.
     pub fn new_composite(
         nodes: Vec<Node>,
         masses: Vec<f64>,
@@ -441,7 +501,7 @@ impl System {
             return Err(Error::InvalidInput);
         }
         for (k, part) in parts.iter().enumerate() {
-            if !valid_brittle(&part.material)
+            if !part.matter.valid()
                 || part.nodes.len() > nodes.len()
                 || part.horizon.is_some_and(|h| !(h.is_finite() && h > 0.))
             {
@@ -452,6 +512,15 @@ impl System {
                     Some(bits) if *bits & (1 << k) == 0 => *bits |= 1 << k,
                     _ => return Err(Error::InvalidInput),
                 }
+            }
+        }
+        // The compiled liquid overwrites ChNodePeri::volume, which a shared
+        // node would carry into the stiffness of the other matters.
+        for (k, part) in parts.iter().enumerate() {
+            if matches!(part.matter, Matter::Liquid(_))
+                && part.nodes.iter().any(|&i| seen[i] != 1 << k)
+            {
+                return Err(Error::InvalidInput);
             }
         }
         Self::build(nodes, Law::Composite(parts, masses), horizon, gravity, None)
@@ -485,10 +554,7 @@ impl System {
         horizon: f64,
         gravity: Vec3,
     ) -> Result<Self, Error> {
-        if ![liquid.viscosity, liquid.pressure_stiffness]
-            .iter()
-            .all(|x| x.is_finite() && *x >= 0.)
-        {
+        if !valid_liquid(&liquid) {
             return Err(Error::InvalidInput);
         }
         Self::build(nodes, Law::Liquid(liquid, horizon), horizon, gravity, None)
@@ -503,14 +569,7 @@ impl System {
         horizon: f64,
         gravity: Vec3,
     ) -> Result<Self, Error> {
-        if !springs.stiffness.is_finite()
-            || springs.stiffness <= 0.
-            || !springs.damping.is_finite()
-            || springs.damping < 0.
-            || springs
-                .max_stretch
-                .is_some_and(|v| !v.is_finite() || v < 0.)
-        {
+        if !valid_springs(&springs) {
             return Err(Error::InvalidInput);
         }
         Self::build(nodes, Law::Springs(springs), horizon, gravity, None)
@@ -522,7 +581,8 @@ impl System {
     /// F_peridyn as a force and ChPeridynamics applies it as one; and a
     /// spring that exceeds the limit adds its force, then sets the whole
     /// force of both endpoints to zero, which also drops the forces that
-    /// springs earlier in bond order put there. The C++ visits springs in
+    /// springs earlier in bond order put there, and in a composite system
+    /// the forces of the matters before it in part order. The C++ visits springs in
     /// the order of its hash map, so with several springs per node its
     /// results depend on node addresses. The C++ then erases the broken
     /// spring inside its range loop (ChMatterPeriSprings.cpp:71), which is
@@ -530,16 +590,19 @@ impl System {
     ///
     /// By default (off) forces are in newtons and a broken spring drops only
     /// its own force. Rejected, with the system unchanged, for any other law,
-    /// for springs without a limit (the plain ChMatterPeriSprings), or when
-    /// the forces of the current state are not finite.
+    /// for springs without a limit (the plain ChMatterPeriSprings) and for a
+    /// composite system without such a part, or when the forces of the
+    /// current state are not finite.
     pub fn set_compiled_quirks(&mut self, on: bool) -> Result<(), Error> {
-        if !matches!(
-            self.law,
-            Law::Springs(Springs {
-                max_stretch: Some(_),
-                ..
-            })
-        ) {
+        let breakable = |law: &Springs| law.max_stretch.is_some();
+        let accepted = match &self.law {
+            Law::Springs(law) => breakable(law),
+            Law::Composite(parts, _) => parts
+                .iter()
+                .any(|p| matches!(&p.matter, Matter::Springs(law) if breakable(law))),
+            _ => false,
+        };
+        if !accepted {
             return Err(Error::InvalidInput);
         }
         let previous = std::mem::replace(&mut self.springs_quirks, on);
@@ -696,7 +759,7 @@ impl System {
                 // The influence horizon/rest cancels one factor of rest.
                 // Reference weights stay constant for this undamaged law.
                 for (i, j) in [(a, b), (b, a)] {
-                    let weight = horizon * rest * nodes[j].volume;
+                    let weight = linear::weight(horizon, rest, nodes[j].volume);
                     law.weighted_volume[i] += weight;
                     if weight <= 0. || !law.weighted_volume[i].is_finite() {
                         return Err(Error::NumericalFailure);
@@ -728,6 +791,10 @@ impl System {
         let mut member = vec![0u64; positions.len()];
         let mut reach = Vec::with_capacity(parts.len());
         for (k, part) in parts.iter().enumerate() {
+            if matches!(part.matter, Matter::Liquid(_)) {
+                reach.push(f64::NAN);
+                continue;
+            }
             for &i in &part.nodes {
                 member[i] |= 1 << k;
             }
@@ -1066,12 +1133,12 @@ mod tests {
         };
         let parts = vec![
             Part {
-                material: m,
+                matter: Matter::Brittle(m),
                 nodes: vec![0, 1, 2],
                 horizon: None,
             },
             Part {
-                material: m,
+                matter: Matter::Brittle(m),
                 nodes: vec![1, 2],
                 horizon: None,
             },

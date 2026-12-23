@@ -5,8 +5,8 @@ use super::geometry::DATA;
 use crate::{
     math::{Quat, Vec3},
     peridynamics::{
-        Contact, Error, Implicit, LinearElastic, Liquid, Material, Node, Normalization, Obstacle,
-        Part, Springs, System, MAX_PARTS,
+        Contact, Error, Implicit, LinearElastic, Liquid, Material, Matter, Node, Normalization,
+        Obstacle, Part, Springs, System, MAX_PARTS,
     },
     physics::{contact_material::ContactMaterialNsc, Nsc},
 };
@@ -190,10 +190,15 @@ pub extern "C" fn peri_fill_layers(
 /// Most node indices of all parts of [peri_new_composite] together.
 const MAX_MEMBERS: usize = 1_000_000;
 
-/// Several ChMatterPeriBB matters in one network ([System::new_composite]).
-/// The buffer holds `nodes` rows of peri_new, one mass (kg) per node, then
-/// per part its Young's modulus (Pa), damping (s), stretch limit, horizon
-/// (m; 0 takes `horizon`), node count and node indices. At most 100,000 nodes, [MAX_PARTS] parts and
+/// Several matters in one network ([System::new_composite]). The buffer
+/// holds `nodes` rows of peri_new, one mass (kg) per node, then per part a
+/// kind and four parameters, its horizon (m; 0 takes `horizon`), its node
+/// count and node indices. Kinds: 0 ChMatterPeriBB (Young's modulus in Pa,
+/// damping in s, stretch limit, unused), 1 ChMatterPeriLinearElastic
+/// (Young's modulus, Poisson's ratio, unused, unused), 2 springs (stiffness
+/// in N/m, damping in N s/m, stretch limit or -1 for none, unused), 3 liquid
+/// (density in kg/m³, viscosity in Pa s, pressure stiffness in m²/s²,
+/// compiled quirks 0 or 1). At most 100,000 nodes, [MAX_PARTS] parts and
 /// [MAX_MEMBERS] indices in all parts together, checked before any
 /// allocation; Wasm limits the bonds to 1,000,000. Returns the bond count,
 /// or -1 for invalid input with the previous network kept.
@@ -209,48 +214,68 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
         // The part headers first: counts, then the total, before allocating.
         let (mut scan, mut members) = (rest, 0usize);
         for _ in 0..=MAX_PARTS {
-            let Some(&count) = scan.get(4) else { break };
+            let Some(&count) = scan.get(6) else { break };
             if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
-                || scan.len() < 5 + count as usize
+                || scan.len() < 7 + count as usize
             {
                 return None;
             }
             members += count as usize;
-            scan = &scan[5 + count as usize..];
+            scan = &scan[7 + count as usize..];
         }
         if !scan.is_empty() || members > MAX_MEMBERS {
             return None;
         }
         let mut parts = Vec::new();
         while !rest.is_empty() {
-            if parts.len() == MAX_PARTS || rest.len() < 5 {
+            if parts.len() == MAX_PARTS || rest.len() < 7 {
                 return None;
             }
-            let count = rest[4];
+            let count = rest[6];
             if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
-                || rest.len() < 5 + count as usize
+                || rest.len() < 7 + count as usize
             {
                 return None;
             }
-            let (head, tail) = rest.split_at(5 + count as usize);
+            let (head, tail) = rest.split_at(7 + count as usize);
             let mut indices = Vec::new();
             indices.try_reserve_exact(count as usize).ok()?;
-            for &i in &head[5..] {
+            for &i in &head[7..] {
                 if !(i >= 0. && i < n as f64 && i.fract() == 0.) {
                     return None;
                 }
                 indices.push(i as usize);
             }
-            let material = Material {
-                young: head[0],
-                density: 1.,
-                damping: head[1],
-                max_stretch: head[2],
+            let matter = match head[0] {
+                0. => Matter::Brittle(Material {
+                    young: head[1],
+                    density: 1.,
+                    damping: head[2],
+                    max_stretch: head[3],
+                }),
+                1. => Matter::Linear(LinearElastic {
+                    young: head[1],
+                    density: 1.,
+                    poisson: head[2],
+                }),
+                2. => Matter::Springs(Springs {
+                    density: 1.,
+                    stiffness: head[1],
+                    damping: head[2],
+                    max_stretch: (head[3] >= 0.).then_some(head[3]),
+                }),
+                3. => Matter::Liquid(Liquid {
+                    density: head[1],
+                    viscosity: head[2],
+                    pressure_stiffness: head[3],
+                    compiled_quirks: flag(head[4])?,
+                }),
+                _ => return None,
             };
             parts.push(Part {
-                material,
+                matter,
                 nodes: indices,
-                horizon: (head[3] != 0.).then_some(head[3]),
+                horizon: (head[5] != 0.).then_some(head[5]),
             });
             rest = tail;
         }
@@ -273,6 +298,17 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
     let count = model.bonds().len() as i32;
     MODEL.with(|slot| slot.replace(Some(model)));
     count
+}
+
+/// [System::set_compiled_quirks]: 1 gives the compiled
+/// ChMatterPeriSpringsBreakable, 0 the default. Returns 0, or -1 without a
+/// system with breakable springs or for another value.
+#[no_mangle]
+pub extern "C" fn peri_compiled_quirks(on: i32) -> i32 {
+    MODEL.with_borrow_mut(|slot| match (slot, on) {
+        (Some(model), 0 | 1) => model.set_compiled_quirks(on == 1).map_or(-1, |()| 0),
+        _ => -1,
+    })
 }
 
 /// Write the part index of each bond in bond order (0 for one law).

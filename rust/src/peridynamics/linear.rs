@@ -2,68 +2,16 @@
 use super::*;
 
 pub(super) fn evaluate(model: &System, law: &LinearLaw) -> Result<Response, Error> {
-    let nodes = &model.nodes;
-    let mut fields: Vec<_> = law
-        .weighted_volume
-        .iter()
-        .map(|&weighted_volume| LinearState {
-            weighted_volume,
-            dilatation: 0.,
-            elastic_energy: 0.,
-        })
-        .collect();
-
-    // The influence function is horizon/rest inside the reference family.
-    // Consequently omega * rest is constant across all bonds.
-    for bond in &model.bonds {
-        let a = &nodes[bond.a];
-        let b = &nodes[bond.b];
-        let length = (b.position - a.position).norm();
-        if length == 0. || !length.is_finite() {
-            return Err(Error::NumericalFailure);
-        }
-        let weighted_extension = law.horizon * (length - bond.rest);
-        fields[bond.a].dilatation += weighted_extension * b.volume;
-        fields[bond.b].dilatation += weighted_extension * a.volume;
-    }
-    for field in &mut fields {
-        if field.weighted_volume > 0. {
-            field.dilatation = 3. * field.dilatation / field.weighted_volume;
-        }
-        field.elastic_energy = 0.25 * law.bulk * field.dilatation * field.dilatation;
-    }
-
-    let mut forces = vec![Vec3::ZERO; nodes.len()];
-    for bond in &model.bonds {
-        let a = &nodes[bond.a];
-        let b = &nodes[bond.b];
-        let delta = b.position - a.position;
-        let length = delta.norm();
-        let extension = length - bond.rest;
-        let omega = law.horizon / bond.rest;
-        // Accumulate shear energy density at each endpoint. Both terms in
-        // the energy have the same half-weight as Chrono's averaged traction.
-        let traction = |field: &mut LinearState, neighbor_volume: f64| {
-            let theta = field.dilatation;
-            let dev = extension - theta * bond.rest / 3.;
-            let shear = 15. * law.shear * dev * omega / field.weighted_volume;
-            field.elastic_energy += 0.25 * shear * dev * neighbor_volume;
-            3. * law.bulk * theta * law.horizon / field.weighted_volume + shear
-        };
-        let ta = traction(&mut fields[bond.a], b.volume);
-        let tb = traction(&mut fields[bond.b], a.volume);
-        let force = (delta / length) * ((0.5 * ta + 0.5 * tb) * a.volume * b.volume);
-        forces[bond.a] += force;
-        forces[bond.b] -= force;
-    }
-    let mut elastic_energy = 0.;
-    for (field, node) in fields.iter_mut().zip(nodes) {
-        field.elastic_energy *= node.volume;
-        elastic_energy += field.elastic_energy;
-    }
-    if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
-        return Err(Error::NumericalFailure);
-    }
+    let mut forces = vec![Vec3::ZERO; model.nodes.len()];
+    let mut fields = vec![LinearState::default(); model.nodes.len()];
+    let elastic_energy = group(
+        model,
+        [law.bulk, law.shear],
+        law.horizon,
+        &model.bonds,
+        &mut forces,
+        &mut fields,
+    )?;
     Ok(Response {
         liquid: Vec::new(),
         forces,
@@ -72,6 +20,90 @@ pub(super) fn evaluate(model: &System, law: &LinearLaw) -> Result<Response, Erro
         elastic_energy,
         fields,
     })
+}
+
+/// Weight of a neighbor of volume `volume` at rest length `rest` (m) in the
+/// weighted volume m: the influence horizon/rest times rest² times the
+/// volume, as ChMatterPeriLinearElastic::ComputeForces accumulates it.
+pub(super) fn weight(horizon: f64, rest: f64, volume: f64) -> f64 {
+    horizon * rest * volume
+}
+
+/// ChMatterPeriLinearElastic::ComputeForces of one matter with bulk and
+/// shear moduli (Pa) and horizon (m) on its bonds: the weighted volume and
+/// dilatation of each node of `fields` (zero on entry) come from these bonds
+/// alone, forces add to `forces`, and the elastic energy (J) is returned.
+pub(super) fn group(
+    model: &System,
+    [bulk, shear]: [f64; 2],
+    horizon: f64,
+    bonds: &[Bond],
+    forces: &mut [Vec3],
+    fields: &mut [LinearState],
+) -> Result<f64, Error> {
+    let nodes = &model.nodes;
+    let mut members = vec![false; nodes.len()];
+    for bond in bonds {
+        for (i, j) in [(bond.a, bond.b), (bond.b, bond.a)] {
+            fields[i].weighted_volume += weight(horizon, bond.rest, nodes[j].volume);
+            members[i] = true;
+        }
+    }
+    // The influence function is horizon/rest inside the reference family.
+    // Consequently omega * rest is constant across all bonds.
+    for bond in bonds {
+        let a = &nodes[bond.a];
+        let b = &nodes[bond.b];
+        let length = (b.position - a.position).norm();
+        if length == 0. || !length.is_finite() {
+            return Err(Error::NumericalFailure);
+        }
+        let weighted_extension = horizon * (length - bond.rest);
+        fields[bond.a].dilatation += weighted_extension * b.volume;
+        fields[bond.b].dilatation += weighted_extension * a.volume;
+    }
+    for (field, _) in fields.iter_mut().zip(&members).filter(|(_, m)| **m) {
+        if field.weighted_volume > 0. {
+            field.dilatation = 3. * field.dilatation / field.weighted_volume;
+        }
+        field.elastic_energy = 0.25 * bulk * field.dilatation * field.dilatation;
+    }
+    for bond in bonds {
+        let a = &nodes[bond.a];
+        let b = &nodes[bond.b];
+        let delta = b.position - a.position;
+        let length = delta.norm();
+        let extension = length - bond.rest;
+        let omega = horizon / bond.rest;
+        // Accumulate shear energy density at each endpoint. Both terms in
+        // the energy have the same half-weight as Chrono's averaged traction.
+        let traction = |field: &mut LinearState, neighbor_volume: f64| {
+            let theta = field.dilatation;
+            let dev = extension - theta * bond.rest / 3.;
+            let shear = 15. * shear * dev * omega / field.weighted_volume;
+            field.elastic_energy += 0.25 * shear * dev * neighbor_volume;
+            3. * bulk * theta * horizon / field.weighted_volume + shear
+        };
+        let ta = traction(&mut fields[bond.a], b.volume);
+        let tb = traction(&mut fields[bond.b], a.volume);
+        let force = (delta / length) * ((0.5 * ta + 0.5 * tb) * a.volume * b.volume);
+        forces[bond.a] += force;
+        forces[bond.b] -= force;
+    }
+    let mut elastic_energy = 0.;
+    for ((field, node), _) in fields
+        .iter_mut()
+        .zip(nodes)
+        .zip(&members)
+        .filter(|(_, m)| **m)
+    {
+        field.elastic_energy *= node.volume;
+        elastic_energy += field.elastic_energy;
+    }
+    if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
+        return Err(Error::NumericalFailure);
+    }
+    Ok(elastic_energy)
 }
 
 #[cfg(test)]
