@@ -23,7 +23,7 @@ item or a test that never names the item.
 | [ChVisualBSDFType.h](ChVisualBSDFType.h.tsv) | 12 | 7 | 7 | 7 | 0 |
 | [ChVisualMaterial.h](ChVisualMaterial.h.tsv) | 72 | 2 | 11 | 2 | 0 |
 | [ChVisualModel.h](ChVisualModel.h.tsv) | 30 | 14 | 14 | 14 | 0 |
-| [ChVisualShape.h](ChVisualShape.h.tsv) | 26 | 8 | 9 | 10 | 0 |
+| [ChVisualShape.h](ChVisualShape.h.tsv) | 26 | 3 | 3 | 3 | 0 |
 | [ChVisualShapeBarrel.h](ChVisualShapeBarrel.h.tsv) | 17 | 3 | 3 | 3 | 0 |
 | [ChVisualShapeBox.h](ChVisualShapeBox.h.tsv) | 12 | 5 | 5 | 5 | 0 |
 | [ChVisualShapeCapsule.h](ChVisualShapeCapsule.h.tsv) | 12 | 5 | 5 | 5 | 0 |
@@ -31,15 +31,15 @@ item or a test that never names the item.
 | [ChVisualShapeCylinder.h](ChVisualShapeCylinder.h.tsv) | 11 | 5 | 5 | 5 | 0 |
 | [ChVisualShapeEllipsoid.h](ChVisualShapeEllipsoid.h.tsv) | 12 | 5 | 5 | 5 | 0 |
 | [ChVisualShapeFEA.h](ChVisualShapeFEA.h.tsv) | 25 | 6 | 7 | 6 | 0 |
-| [ChVisualShapeLine.h](ChVisualShapeLine.h.tsv) | 15 | 11 | 11 | 11 | 0 |
-| [ChVisualShapeModelFile.h](ChVisualShapeModelFile.h.tsv) | 12 | 12 | 12 | 12 | 0 |
-| [ChVisualShapePath.h](ChVisualShapePath.h.tsv) | 13 | 9 | 9 | 9 | 0 |
+| [ChVisualShapeLine.h](ChVisualShapeLine.h.tsv) | 15 | 3 | 3 | 3 | 0 |
+| [ChVisualShapeModelFile.h](ChVisualShapeModelFile.h.tsv) | 12 | 3 | 3 | 3 | 0 |
+| [ChVisualShapePath.h](ChVisualShapePath.h.tsv) | 13 | 3 | 5 | 3 | 0 |
 | [ChVisualShapePointPoint.h](ChVisualShapePointPoint.h.tsv) | 15 | 7 | 11 | 7 | 0 |
 | [ChVisualShapeRoundedBox.h](ChVisualShapeRoundedBox.h.tsv) | 13 | 5 | 5 | 5 | 0 |
 | [ChVisualShapeRoundedCylinder.h](ChVisualShapeRoundedCylinder.h.tsv) | 12 | 5 | 5 | 5 | 0 |
 | [ChVisualShapeSphere.h](ChVisualShapeSphere.h.tsv) | 10 | 5 | 5 | 5 | 0 |
 | [ChVisualShapeSurface.h](ChVisualShapeSurface.h.tsv) | 16 | 7 | 7 | 7 | 0 |
-| [ChVisualShapeTriangleMesh.h](ChVisualShapeTriangleMesh.h.tsv) | 21 | 11 | 11 | 11 | 0 |
+| [ChVisualShapeTriangleMesh.h](ChVisualShapeTriangleMesh.h.tsv) | 21 | 3 | 3 | 3 | 0 |
 | [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 1 | 1 | 1 | 0 |
 | [ChVisualSystem.h](ChVisualSystem.h.tsv) | 74 | 36 | 40 | 42 | 0 |
 | [ChCollisionInfo.h](ChCollisionInfo.h.tsv) | 16 | 6 | 15 | 6 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10544 | 12222 | 11774 | 2381 |
+| **All reviewed declarations** | 27699 | 10508 | 12187 | 11736 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

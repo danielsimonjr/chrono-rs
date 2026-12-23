@@ -1,16 +1,16 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapeLine	28	rust/src/line_spline.rs DisplayLine	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — CPU snapshot of the Irrlicht line geometry.
-ChVisualShapeLine()	30	missing	missing	missing — Requires initialized geometry.
+ChVisualShapeLine()	30	rust/src/assets/shape.rs LineShape::default	createAssetShapes line.getThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — 200 points, thickness 10, empty box. C++ holds a zero-length ChLineSegment; the port holds no curve.
 ChVisualShapeLine(line)	31	rust/src/line_spline.rs Line::irrlicht_line	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Sampling takes place on the existing curve.
 ~ChVisualShapeLine()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-SetLineGeometry	35	missing	missing	missing — Sample another curve directly.
-GetLineGeometry	38	missing	missing	missing — Caller retains curve.
-SetName	41	missing	missing	missing — No asset name metadata.
-GetName	44	missing	missing	missing — No asset name metadata.
+SetLineGeometry	35	rust/src/assets/shape.rs LineShape::set_line_geometry	createAssetShapes line.setLineGeometryBezier	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — A ChLineBezier from the 9-column control format, or a ChLineSegment.
+GetLineGeometry	38	rust/src/assets/shape.rs LineShape::line_geometry	createAssetShapes line.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — The curve evaluates; its box is read back.
+SetName	41	rust/src/assets/shape.rs LineShape::set_name	createAssetShapes line.setName	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Names above 4096 bytes or with a NUL are refused.
+GetName	44	rust/src/assets/shape.rs LineShape::name	createAssetShapes line.getName	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Bytes compared with the compiled string.
 SetNumRenderPoints	47	rust/src/line_spline.rs Line::irrlicht_line	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Count argument per snapshot.
 GetNumRenderPoints	50	rust/src/line_spline.rs DisplayLine.positions	createLinePoly.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Read back the vertex count.
-GetThickness	53	missing	missing	missing — Thickness ignored in UpdateLine.
-SetThickness	56	missing	missing	missing — Thickness ignored in UpdateLine.
-GetBoundingBox	59	missing	missing	missing — Buffer bounds differ from geometry bounds.
+GetThickness	53	rust/src/assets/shape.rs LineShape::thickness	createAssetShapes line.getThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default 10.
+SetThickness	56	rust/src/assets/shape.rs LineShape::set_thickness	createAssetShapes line.setThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetBoundingBox	59	rust/src/assets/shape.rs LineShape::bounding_box	createAssetShapes line.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — The knots of a ChLineBezier; the empty box of ChGeometry for a segment and the default line.
 ArchiveOut	62	missing	missing	missing — Visual shape serialization.
 ArchiveIn	65	missing	missing	missing — Visual shape deserialization.

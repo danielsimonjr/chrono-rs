@@ -19142,6 +19142,108 @@ export async function createVisualMaterial(source) {
     };
 }
 
+// The data shapes of chrono/assets: the ChVisualShape properties and one
+// model file, line, path and triangle mesh shape, with the C++ setters and
+// getters. Boxes are { min, max }; the empty box has min at the largest double.
+export async function createAssetShapes(source) {
+    const wasm = await instantiate(source);
+    const state = target => Array.from(geometryResult(wasm, wasm.asset_shape_get(target)));
+    const box = v => ({ min: v.slice(0, 3), max: v.slice(3, 6) });
+    const ok = r => check(r === 1);
+    const number = v => { check(typeof v === "number"); return v; };
+    const setText = (target, text) => {
+        check(typeof text === "string" && text.length <= 4096);
+        if (text.length === 0) {
+            writeBytes(wasm, new Uint8Array(0));
+        } else {
+            writeText(wasm, text);
+        }
+        ok(wasm.asset_shape_set_text(target));
+    };
+    const getText = target => {
+        const n = wasm.asset_shape_text(target) >>> 0;
+        return n === 0 ? "" : pathString(wasm, n);
+    };
+    const flags = (target, names) => Object.fromEntries(names.map((name, i) => [name, on => ok(wasm.asset_shape_set_flag(target, i, Boolean(on)))]));
+    const properties = {
+        ...flags(0, ["setVisible", "setMutable", "setDoubleFaced"]),
+        isVisible: () => state(0)[0] === 1,
+        isMutable: () => state(0)[1] === 1,
+        isDoubleFaced: () => state(0)[2] === 1,
+        getNumMaterials: () => state(0)[3],
+        getBoundingBox: () => box(state(0).slice(4)),
+        addMaterial(diffuse) {
+            const [r, g, b] = diffuse.map(number);
+            const n = wasm.asset_shape_material(0, 0, r, g, b);
+            check(n > 0);
+            return n;
+        },
+        setMaterial(index, diffuse) {
+            check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff);
+            const [r, g, b] = diffuse.map(number);
+            ok(wasm.asset_shape_material(1, index, r, g, b));
+        },
+        getMaterialDiffuse(index) {
+            check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff);
+            return Array.from(geometryResult(wasm, wasm.asset_shape_material_diffuse(index)));
+        },
+    };
+    const modelFile = {
+        setFilename: name => setText(1, name),
+        getFilename: () => getText(1),
+        setScale(s) {
+            if (typeof s === "number") ok(wasm.asset_shape_set_number(1, 1, s, 0, 0));
+            else ok(wasm.asset_shape_set_number(1, 0, ...s.map(number)));
+        },
+        getScale: () => state(1).slice(1, 4),
+        getBoundingBox(contents) {
+            const bytes = typeof contents === "string" ? new TextEncoder().encode(contents) : contents;
+            check(bytes instanceof Uint8Array && bytes.length <= 8 * 1024 * 1024);
+            writeBytes(wasm, bytes);
+            return box(Array.from(geometryResult(wasm, wasm.asset_shape_file_box())));
+        },
+    };
+    const curve = (target, extra) => ({
+        setNumRenderPoints: n => ok(wasm.asset_shape_set_number(target, 0, number(n), 0, 0)),
+        getNumRenderPoints: () => state(target)[0],
+        setThickness: t => ok(wasm.asset_shape_set_number(target, 1, number(t), 0, 0)),
+        getThickness: () => state(target)[1],
+        getBoundingBox: () => box(state(target).slice(2)),
+        ...extra,
+    });
+    const line = curve(2, {
+        setName: name => setText(2, name),
+        getName: () => getText(2),
+        setLineGeometryBezier(text) { writeText(wasm, text); ok(wasm.asset_shape_line_bezier()); },
+        setLineGeometrySegment(a, b) { ok(wasm.asset_shape_line_segment(...a.map(number), ...b.map(number))); },
+    });
+    const path = curve(3, {});
+    const mesh = {
+        ...flags(4, ["setWireframe", "setBackfaceCull"]),
+        setFixedConnectivity: () => ok(wasm.asset_shape_set_flag(4, 2, true)),
+        isWireframe: () => state(4)[0] === 1,
+        isBackfaceCull: () => state(4)[1] === 1,
+        isFixedConnectivity: () => state(4)[2] === 1,
+        setMesh(objText) { writeText(wasm, objText); ok(wasm.asset_shape_mesh_obj()); },
+        setName: name => setText(4, name),
+        getName: () => getText(4),
+        setScale: s => ok(wasm.asset_shape_set_number(4, 0, ...s.map(number))),
+        getScale: () => state(4).slice(4, 7),
+        setModifiedVertices(indices) {
+            check(Array.isArray(indices) && indices.length <= 1 << 20 && indices.every(Number.isInteger));
+            if (indices.length > 0) writeVectors(wasm, wasm.mesh_values, indices);
+            ok(wasm.asset_shape_mesh_modified(indices.length));
+        },
+        getModifiedVertices() { const v = state(4); return v.slice(13, 13 + v[3]); },
+        getBoundingBox: () => box(state(4).slice(7, 13)),
+    };
+    return {
+        properties, modelFile, line, path, mesh,
+        reset: () => wasm.asset_shape_reset(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // Shared visual shapes are independent of the rigid system and its colliders.
 // Mesh buffers use local coordinates. A snapshot supplies each world pose.
 export async function createVisualModel(source) {

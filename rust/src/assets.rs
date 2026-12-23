@@ -219,6 +219,7 @@ pub use blender::{
 };
 
 mod mutable;
+pub mod shape;
 pub use mutable::MeshBuffers;
 
 pub mod vsg;

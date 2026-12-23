@@ -1,14 +1,14 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapePath	29	rust/src/line_spline.rs DisplayLine	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — CPU snapshot of the Irrlicht line geometry.
-ChVisualShapePath()	31	missing	missing	missing — Requires initialized geometry.
+ChVisualShapePath()	31	rust/src/assets/shape.rs PathShape::default	createAssetShapes path.getNumRenderPoints	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — 200 points, thickness 10, empty path.
 ChVisualShapePath(path)	32	rust/src/line_spline.rs Line::irrlicht_line	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Sampling takes place on the existing curve.
 ~ChVisualShapePath()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-SetPathGeometry	36	missing	missing	missing — Sample another curve directly.
-GetPathGeometry	39	missing	missing	missing — Caller retains curve.
+SetPathGeometry	36	rust/src/assets/shape.rs PathShape::set_path_geometry	missing — the path is set natively; JavaScript builds paths with createLinePath	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Native only.
+GetPathGeometry	39	rust/src/assets/shape.rs PathShape::path_geometry	missing — the path is set natively; JavaScript builds paths with createLinePath	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — None for the empty path of the default shape.
 GetNumRenderPoints	41	rust/src/line_spline.rs DisplayLine.positions	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Read back the vertex count.
 SetNumRenderPoints	42	rust/src/line_spline.rs Line::irrlicht_line	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Count argument per snapshot.
-GetThickness	44	missing	missing	missing — Thickness ignored in UpdateLine.
-SetThickness	45	missing	missing	missing — Thickness ignored in UpdateLine.
-GetBoundingBox	48	missing	missing	missing — Buffer bounds differ from geometry bounds.
+GetThickness	44	rust/src/assets/shape.rs PathShape::thickness	createAssetShapes path.getThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default 10.
+SetThickness	45	rust/src/assets/shape.rs PathShape::set_thickness	createAssetShapes path.setThickness	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetBoundingBox	48	rust/src/assets/shape.rs PathShape::bounding_box	createAssetShapes path.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — ChLinePath keeps the empty box of ChGeometry.
 ArchiveOut	51	missing	missing	missing — Visual shape serialization.
 ArchiveIn	54	missing	missing	missing — Visual shape deserialization.

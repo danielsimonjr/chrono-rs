@@ -172,6 +172,7 @@ core-scalar.csv	core-scalar		cpp.csv
 core-function-law.csv	core-function-law		cpp.csv
 core-utils.csv	core-utils		cpp.csv
 assets-color.csv	assets-color		cpp.csv
+assets-data-shapes.csv	assets-data-shapes		cpp.csv
 assets-material.csv	assets-material		cpp.csv
 assets-shapes.csv	assets-shapes		cpp.csv
 core-sequence-live.csv	core-sequence-live		cpp.csv

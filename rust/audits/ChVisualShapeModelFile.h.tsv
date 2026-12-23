@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
-class ChApi ChVisualShapeModelFile	25	missing	missing	missing — Model files are parsed by the caller and passed as triangle meshes.
-ChVisualShapeModelFile()	27	missing	missing	missing — No model file shape.
-ChVisualShapeModelFile(const std::string& fname)	28	missing	missing	missing — No model file shape.
+class ChApi ChVisualShapeModelFile	25	rust/src/assets/shape.rs ModelFileShape	createAssetShapes modelFile.getFilename	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — File name and scale; the caller supplies the file contents.
+ChVisualShapeModelFile()	27	rust/src/assets/shape.rs ModelFileShape::default	createAssetShapes modelFile.getScale	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Empty name, unit scale, empty box.
+ChVisualShapeModelFile(const std::string& fname)	28	rust/src/assets/shape.rs ModelFileShape::new	createAssetShapes modelFile.setFilename	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Name kept as given.
 ~ChVisualShapeModelFile()	30	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-GetFilename	32	missing	missing	missing — No model file shape.
-SetFilename	33	missing	missing	missing — No model file shape.
-GetScale	35	missing	missing	missing — No model file shape.
-SetScale(const ChVector3d& s)	36	missing	missing	missing — No model file shape.
-SetScale(double s)	37	missing	missing	missing — No model file shape.
-GetBoundingBox	41	missing	missing	missing — No model file shape.
+GetFilename	32	rust/src/assets/shape.rs ModelFileShape::filename	createAssetShapes modelFile.getFilename	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Bytes compared with the compiled string.
+SetFilename	33	rust/src/assets/shape.rs ModelFileShape::set_filename	createAssetShapes modelFile.setFilename	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Names above 4096 bytes are refused with the name unchanged.
+GetScale	35	rust/src/assets/shape.rs ModelFileShape::scale	createAssetShapes modelFile.getScale	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Read after both setters.
+SetScale(const ChVector3d& s)	36	rust/src/assets/shape.rs ModelFileShape::set_scale	createAssetShapes modelFile.setScale	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite factors only.
+SetScale(double s)	37	rust/src/assets/shape.rs ModelFileShape::set_scale_uniform	createAssetShapes modelFile.setScale	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — A number sets the three factors.
+GetBoundingBox	41	rust/src/assets/shape.rs ModelFileShape::bounding_box	createAssetShapes modelFile.getBoundingBox	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — OBJ and binary STL boxes, the empty box for another extension or a missing file; the scale is not applied, as in C++. C++ reads an ASCII STL as binary and returns the empty box; the port reads it.
 ArchiveOut	44	missing	missing	missing — Visual asset serialization.
 ArchiveIn	47	missing	missing	missing — Visual asset deserialization.
