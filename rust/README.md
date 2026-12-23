@@ -1154,6 +1154,23 @@ by-value flag for pointers. A walk visits at most `MAX_STEPS` values. In
 JavaScript `archiveAscii`, `exploreArchive`, `archivePointerMap` and
 `archiveUniqueTags` take the JSON form of `model_json` (`rust/tests/archive_model.rs`, `.mjs`).
 
+`chrono_serialization::archive_in::ArchiveIn` is `ChArchiveIn` with the reader of
+`ChArchiveInJSON`: `read_json` reads a ChArchiveOutJSON document into the values
+of a model as the `ArchiveIn` functions of its classes do, with the exception
+texts of the compiled reader. A pointer written in full creates a copy of a
+template of `templates` (the class factory for a registered `_type`, else `new T`
+of the static type), `_reference_ID` and `_external_ID` bind objects read before
+or rebound with `rebind_external_pointer`, and an object whose ID is external is
+read and dropped when `on_external_conflict_rebind` is set
+(`counter_external_conflict_rebind`). After `try_tolerate_missing_tokens(true)` a
+missing member keeps its value, except standard containers, which are cleared;
+`ArchiveIn::binary()` has the tolerance of ChArchiveInBinary, which cannot
+tolerate. A refused read leaves the model and the reader unchanged. Items keep
+the order of the document: the sorting of `std::map` and the hashing of unordered
+containers are not modelled. Documents are at most 1 MiB and repeat no key in one
+object (RapidJSON takes the first). In JavaScript use `readArchiveJson`
+(`rust/tests/archive_in.rs`, `.mjs`).
+
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
 The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
 `char`, four bytes for `int`, `unsigned int`, `float` and enums, eight bytes for

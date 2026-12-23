@@ -225,6 +225,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid OpenSim stand-in row");
             continue;
         }
+        if (name === "archive-in") {
+            // A row kind and a case, then a document, settings, dump text, an exception or the reader state.
+            assert.ok(/^(doc|set|result|state|reject)$/.test(fields[0]) && fields.length >= 3 ||
+                fields[0] === "binary" && /^[01]$/.test(fields[1]), "Invalid archive reader row");
+            continue;
+        }
         if (name === "archive-model") {
             // A row kind and a case, a search path or a label, then dump text, names, typeid names or numbers.
             assert.ok(/^(ascii|ascii-reject|ascii-crash|fetch|isobject|reuse|subfetch|pointermap|tags)$/.test(fields[0]) &&

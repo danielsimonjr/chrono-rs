@@ -9,7 +9,9 @@
 //! types. The shapes that exist are listed in [binary].
 //!
 //! [model] is the name-value model of `ChArchive.h` with the traversal of
-//! `ChArchiveOut`; [ascii], [explorer] and [utils] are archive heads over it.
+//! `ChArchiveOut`; [ascii], [explorer] and [utils] are archive heads over it, and
+//! [archive_in] reads a `ChArchiveOutJSON` document into it as `ChArchiveIn` does.
+pub mod archive_in;
 pub mod ascii;
 pub mod binary;
 pub mod explorer;

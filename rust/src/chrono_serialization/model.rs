@@ -164,6 +164,10 @@ pub struct Container {
     pub fixed: bool,
     /// The items, named `0`, `1`, ... when written.
     pub items: Vec<Value>,
+    /// The item that `ChArchiveIn` reads each item of the document into: `T element;`
+    /// of the container's value type. Without one, the first item before the read
+    /// stands for it.
+    pub item: Option<Box<Value>>,
 }
 
 /// A shared or raw pointer: the object of [Archive::objects] that it points to, or null,
@@ -308,6 +312,7 @@ impl Value {
             type_name: type_name.to_owned(),
             fixed: false,
             items,
+            item: None,
         })
     }
 
@@ -317,6 +322,7 @@ impl Value {
             type_name: type_name.to_owned(),
             fixed: true,
             items,
+            item: None,
         })
     }
 }
@@ -478,7 +484,10 @@ impl Archive {
     pub fn size(&self) -> usize {
         fn count(v: &Value) -> usize {
             match v {
-                Value::Container(c) => 1 + c.items.iter().map(count).sum::<usize>(),
+                Value::Container(c) => {
+                    1 + c.items.iter().map(count).sum::<usize>()
+                        + c.item.as_deref().map_or(0, count)
+                }
                 _ => 1,
             }
         }
@@ -493,7 +502,10 @@ impl Archive {
         match v {
             Value::Object(i) => *i < n,
             Value::Shared(p) | Value::Raw(p) => p.target.is_none_or(|i| i < n),
-            Value::Container(c) => c.items.iter().all(|x| self.refers_within(x, n)),
+            Value::Container(c) => {
+                c.items.iter().all(|x| self.refers_within(x, n))
+                    && c.item.as_deref().is_none_or(|x| self.refers_within(x, n))
+            }
             _ => true,
         }
     }

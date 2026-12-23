@@ -1,0 +1,601 @@
+{
+ "objects": [
+  {
+   "type": "4Leaf",
+   "registered": "Leaf",
+   "version": 2,
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "Leaf",
+     "version": 2
+    },
+    {
+     "name": "x",
+     "kind": "double",
+     "value": 1.5
+    },
+    {
+     "name": "n",
+     "kind": "int",
+     "value": -3
+    },
+    {
+     "name": "s",
+     "kind": "string",
+     "value": "leaf"
+    }
+   ]
+  },
+  {
+   "type": "5LeafB",
+   "registered": "LeafB",
+   "version": 3,
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "LeafB",
+     "version": 3
+    },
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "Leaf",
+     "version": 2
+    },
+    {
+     "name": "x",
+     "kind": "double",
+     "value": 1.5
+    },
+    {
+     "name": "n",
+     "kind": "int",
+     "value": -3
+    },
+    {
+     "name": "s",
+     "kind": "string",
+     "value": "leaf"
+    },
+    {
+     "name": "k",
+     "kind": "int",
+     "value": 77
+    }
+   ]
+  },
+  {
+   "type": "5Plain",
+   "version": 0,
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "5Plain",
+     "version": 0
+    },
+    {
+     "name": "f",
+     "kind": "float",
+     "value": 0.25
+    }
+   ]
+  },
+  {
+   "type": "4Leaf",
+   "registered": "Leaf",
+   "version": 2,
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "Leaf",
+     "version": 2
+    },
+    {
+     "name": "x",
+     "kind": "double",
+     "value": 8.5
+    },
+    {
+     "name": "n",
+     "kind": "int",
+     "value": 8
+    },
+    {
+     "name": "s",
+     "kind": "string",
+     "value": "extR"
+    }
+   ]
+  },
+  {
+   "type": "4Leaf",
+   "registered": "Leaf",
+   "version": 2,
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "Leaf",
+     "version": 2
+    },
+    {
+     "name": "x",
+     "kind": "double",
+     "value": -1.25
+    },
+    {
+     "name": "n",
+     "kind": "int",
+     "value": 10
+    },
+    {
+     "name": "s",
+     "kind": "string",
+     "value": "conf"
+    }
+   ]
+  },
+  {
+   "type": "4Leaf",
+   "registered": "Leaf",
+   "version": 2,
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "Leaf",
+     "version": 2
+    },
+    {
+     "name": "x",
+     "kind": "double",
+     "value": 9
+    },
+    {
+     "name": "n",
+     "kind": "int",
+     "value": 9
+    },
+    {
+     "name": "s",
+     "kind": "string",
+     "value": "spdefault"
+    }
+   ]
+  },
+  {
+   "type": "4Leaf",
+   "registered": "Leaf",
+   "version": 2,
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "Leaf",
+     "version": 2
+    },
+    {
+     "name": "x",
+     "kind": "double",
+     "value": 1.5
+    },
+    {
+     "name": "n",
+     "kind": "int",
+     "value": -3
+    },
+    {
+     "name": "s",
+     "kind": "string",
+     "value": "leaf"
+    }
+   ]
+  },
+  {
+   "type": "5Plain",
+   "version": 0,
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "5Plain",
+     "version": 0
+    },
+    {
+     "name": "f",
+     "kind": "float",
+     "value": 0.25
+    }
+   ]
+  },
+  {
+   "type": "N6chrono10_wrap_pairIidEE",
+   "members": [
+    {
+     "name": "first",
+     "kind": "int",
+     "value": 0
+    },
+    {
+     "name": "second",
+     "kind": "double",
+     "value": 0
+    }
+   ]
+  },
+  {
+   "type": "N6chrono13_wrap_complexIdEE",
+   "members": [
+    {
+     "name": "real",
+     "kind": "double",
+     "value": 0
+    },
+    {
+     "name": "imag",
+     "kind": "double",
+     "value": 0
+    }
+   ]
+  },
+  {
+   "type": "N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE",
+   "members": [
+    {
+     "name": "first",
+     "kind": "int",
+     "value": 9
+    },
+    {
+     "name": "second",
+     "kind": "string",
+     "value": "z"
+    }
+   ]
+  },
+  {
+   "type": "N6chrono10_wrap_pairIKidEE",
+   "members": [
+    {
+     "name": "first",
+     "kind": "int",
+     "value": 9
+    },
+    {
+     "name": "second",
+     "kind": "double",
+     "value": 9
+    }
+   ]
+  },
+  {
+   "type": "N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE",
+   "members": [
+    {
+     "name": "first",
+     "kind": "int",
+     "value": 0
+    },
+    {
+     "name": "second",
+     "kind": "string",
+     "value": ""
+    }
+   ]
+  },
+  {
+   "type": "N6chrono10_wrap_pairIKidEE",
+   "members": [
+    {
+     "name": "first",
+     "kind": "int",
+     "value": 0
+    },
+    {
+     "name": "second",
+     "kind": "double",
+     "value": 0
+    }
+   ]
+  },
+  {
+   "type": "4Root",
+   "members": [
+    {
+     "name": "_",
+     "kind": "version",
+     "class": "4Root",
+     "version": 0
+    },
+    {
+     "name": "b",
+     "kind": "bool",
+     "value": false
+    },
+    {
+     "name": "i",
+     "kind": "int",
+     "value": 0
+    },
+    {
+     "name": "d",
+     "kind": "double",
+     "value": 0
+    },
+    {
+     "name": "f",
+     "kind": "float",
+     "value": 0
+    },
+    {
+     "name": "c",
+     "kind": "char",
+     "value": 122
+    },
+    {
+     "name": "u",
+     "kind": "unsigned",
+     "value": 1
+    },
+    {
+     "name": "s",
+     "kind": "string",
+     "value": "default"
+    },
+    {
+     "name": "ul",
+     "kind": "unsigned_long",
+     "value": 2
+    },
+    {
+     "name": "ull",
+     "kind": "unsigned_long_long",
+     "value": 3
+    },
+    {
+     "name": "mode",
+     "kind": "enum",
+     "value": 0,
+     "names": [
+      [
+       "SLOW",
+       0
+      ],
+      [
+       "fast!",
+       1
+      ],
+      [
+       "OFF",
+       5
+      ]
+     ]
+    },
+    {
+     "name": "vec",
+     "kind": "list",
+     "type": "St6vectorIdSaIdEE",
+     "items": [
+      {
+       "kind": "double",
+       "value": 42
+      }
+     ],
+     "item": {
+      "kind": "double",
+      "value": 0
+     }
+    },
+    {
+     "name": "arr",
+     "kind": "fixed",
+     "type": "A3_d",
+     "items": [
+      {
+       "kind": "double",
+       "value": -1
+      },
+      {
+       "kind": "double",
+       "value": -1
+      },
+      {
+       "kind": "double",
+       "value": -1
+      }
+     ],
+     "item": {
+      "kind": "double",
+      "value": 0
+     }
+    },
+    {
+     "name": "lst",
+     "kind": "list",
+     "type": "NSt7__cxx114listIiSaIiEEE",
+     "items": [
+      {
+       "kind": "int",
+       "value": 9
+      }
+     ],
+     "item": {
+      "kind": "int",
+      "value": 0
+     }
+    },
+    {
+     "name": "pr",
+     "kind": "object",
+     "value": 8
+    },
+    {
+     "name": "cx",
+     "kind": "object",
+     "value": 9
+    },
+    {
+     "name": "mp",
+     "kind": "list",
+     "type": "St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE",
+     "items": [
+      {
+       "kind": "object",
+       "value": 10
+      }
+     ],
+     "item": {
+      "kind": "object",
+      "value": 12
+     }
+    },
+    {
+     "name": "um",
+     "kind": "list",
+     "type": "St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE",
+     "items": [
+      {
+       "kind": "object",
+       "value": 11
+      }
+     ],
+     "item": {
+      "kind": "object",
+      "value": 13
+     }
+    },
+    {
+     "name": "us",
+     "kind": "list",
+     "type": "St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE",
+     "items": [
+      {
+       "kind": "int",
+       "value": 9
+      }
+     ],
+     "item": {
+      "kind": "int",
+      "value": 0
+     }
+    },
+    {
+     "name": "grid",
+     "kind": "list",
+     "type": "St6vectorIS_IdSaIdEESaIS1_EE",
+     "items": [
+      {
+       "kind": "list",
+       "type": "St6vectorIdSaIdEE",
+       "items": [
+        {
+         "kind": "double",
+         "value": 9
+        }
+       ],
+       "item": {
+        "kind": "double",
+        "value": 0
+       }
+      }
+     ],
+     "item": {
+      "kind": "list",
+      "type": "St6vectorIdSaIdEE",
+      "items": [],
+      "item": {
+       "kind": "double",
+       "value": 0
+      }
+     }
+    },
+    {
+     "name": "leafs",
+     "kind": "list",
+     "type": "St6vectorISt10shared_ptrI4LeafESaIS2_EE",
+     "items": [],
+     "item": {
+      "kind": "shared",
+      "target": null,
+      "type": "4Leaf",
+      "version": 2
+     }
+    },
+    {
+     "name": "sp",
+     "kind": "shared",
+     "target": 5,
+     "type": "4Leaf",
+     "version": 2
+    },
+    {
+     "name": "raw",
+     "kind": "raw",
+     "target": null,
+     "type": "4Leaf",
+     "version": 2
+    },
+    {
+     "name": "nul",
+     "kind": "shared",
+     "target": null,
+     "type": "4Leaf",
+     "version": 2
+    },
+    {
+     "name": "plainp",
+     "kind": "shared",
+     "target": null,
+     "type": "5Plain"
+    },
+    {
+     "name": "tracked",
+     "kind": "object",
+     "value": 6,
+     "flags": 1
+    },
+    {
+     "name": "trackref",
+     "kind": "raw",
+     "target": null,
+     "type": "4Leaf",
+     "version": 2
+    },
+    {
+     "name": "poly",
+     "kind": "shared",
+     "target": null,
+     "type": "4Leaf",
+     "version": 2
+    },
+    {
+     "name": "ext",
+     "kind": "shared",
+     "target": null,
+     "type": "4Leaf",
+     "version": 2
+    },
+    {
+     "name": "nested",
+     "kind": "object",
+     "value": 7
+    }
+   ]
+  }
+ ],
+ "root": 14,
+ "templates": [
+  0,
+  1,
+  2
+ ],
+ "externals": {
+  "extR": 3,
+  "conf": 4
+ }
+}

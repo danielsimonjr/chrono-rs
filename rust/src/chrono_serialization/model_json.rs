@@ -13,7 +13,8 @@
 //! `unsigned_long` and `unsigned_long_long` (`value` a number, or a decimal string for
 //! 64-bit values above 2^53), `enum` (`value` and `names`, a list of `[name, id]`),
 //! `getset` (`type` one of the scalar kinds), `list` and `fixed` (`type` and `items`, a
-//! list of values without names), `object` (`value` an object index), `shared` and
+//! list of values without names, and optionally `item`, the value that ChArchiveIn reads
+//! each item into), `object` (`value` an object index), `shared` and
 //! `raw` (`target` an object index or null, `type` the static type, `version` its class
 //! version) and `version`
 //! (`class` and `version`).
@@ -131,11 +132,15 @@ pub fn value_from_json(j: &Json, budget: &mut usize) -> Result<Value, String> {
                 .iter()
                 .map(|x| value_from_json(x, budget))
                 .collect::<Result<Vec<_>, _>>()?;
-            if kind == "list" {
+            let mut container = if kind == "list" {
                 Value::list(text(j, "type")?, items)
             } else {
                 Value::fixed_array(text(j, "type")?, items)
+            };
+            if let (Some(item), Value::Container(c)) = (j.get("item"), &mut container) {
+                c.item = Some(Box::new(value_from_json(item, budget)?));
             }
+            container
         }
         "object" => Value::Object(int(v, "an object index")?),
         "shared" => Value::Shared(pointer()?),

@@ -1,8 +1,9 @@
 //! The generic archive of chrono/serialization (crate::chrono_serialization::model) for
-//! JavaScript: ChArchiveOutASCII, ChObjectExplorer, ChArchivePointerMap and
-//! ChArchiveSetUniqueTags over the JSON form of a model.
+//! JavaScript: ChArchiveOutASCII, ChObjectExplorer, ChArchivePointerMap,
+//! ChArchiveSetUniqueTags and ChArchiveInJSON over the JSON form of a model.
 
 use super::geometry::INPUT;
+use crate::chrono_serialization::archive_in::ArchiveIn;
 use crate::chrono_serialization::ascii::ArchiveOutAscii;
 use crate::chrono_serialization::explorer::{Found, ObjectExplorer};
 use crate::chrono_serialization::model::{ArchiveOut, NameValue, Value};
@@ -222,12 +223,87 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
             ])
             .to_text())
         }
+        4 => {
+            let mut reader = if flag(&options, "binary", false)? {
+                ArchiveIn::binary()
+            } else {
+                ArchiveIn::json()
+            };
+            reader.templates = indices(&options, "templates", n)?;
+            let tolerate = reader.try_tolerate_missing_tokens(flag(&options, "tolerate", false)?);
+            reader.use_versions = flag(&options, "useVersions", true)?;
+            reader.cluster_class_versions = flag(&options, "clusterClassVersions", true)?;
+            reader.set_on_external_conflict_rebind(flag(&options, "rebindOnConflict", true)?);
+            if let Some(list) = options.get("externals") {
+                for pair in list.as_array().ok_or("externals is not a list")? {
+                    let p = pair
+                        .as_array()
+                        .filter(|p| p.len() == 2)
+                        .ok_or("an external is not [id, object]")?;
+                    let id = match &p[0] {
+                        Json::Int(i) => u64::try_from(*i).ok(),
+                        Json::UInt(u) => Some(*u),
+                        _ => None,
+                    };
+                    let object = p[1]
+                        .as_i64()
+                        .and_then(|i| usize::try_from(i).ok())
+                        .filter(|i| *i < n);
+                    match (id, object) {
+                        (Some(id), Some(o)) => reader.rebind_external_shared(o, id, ""),
+                        _ => {
+                            return Err("an external names a negative ID or a missing object".into())
+                        }
+                    }
+                }
+            }
+            let document = options
+                .get("document")
+                .and_then(Json::as_str)
+                .ok_or("document is not a string")?;
+            let mut value = root_value;
+            let read = reader.read_json(&mut archive, &mut value, document)?;
+            let mut out = ArchiveOutAscii::new();
+            out.write(&archive, &value)?;
+            let mut versions: Vec<(&String, &Option<i32>)> =
+                reader.class_versions().iter().collect();
+            versions.sort_unstable();
+            Ok(Json::object(vec![
+                ("read", Json::Bool(read)),
+                ("ascii", Json::Str(out.text().to_owned())),
+                (
+                    "canTolerate",
+                    Json::Bool(reader.can_tolerate_missing_tokens()),
+                ),
+                ("tolerate", Json::Bool(tolerate)),
+                (
+                    "counter",
+                    Json::Int(reader.counter_external_conflict_rebind().into()),
+                ),
+                (
+                    "versions",
+                    Json::Array(
+                        versions
+                            .into_iter()
+                            .map(|(c, v)| {
+                                Json::Array(vec![
+                                    Json::Str(c.clone()),
+                                    v.map_or(Json::Null, |v| Json::Int(v.into())),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ])
+            .to_text())
+        }
         _ => Err("unknown kind".into()),
     }
 }
 
 /// `kind` 0: ChArchiveOutASCII text; 1: ChObjectExplorer results; 2: ChArchivePointerMap;
-/// 3: ChArchiveSetUniqueTags. The input buffer holds `{ model, options }` as JSON (at most
+/// 3: ChArchiveSetUniqueTags; 4: ChArchiveInJSON reads `options.document` into the model
+/// and returns the ChArchiveOutASCII text of the root with the reader state. The input buffer holds `{ model, options }` as JSON (at most
 /// 4 MiB, see model_json for the model). The buffer then holds the text or JSON result;
 /// returns its byte count, or minus the length of the error text. The archive model
 /// holds at most MAX_VALUES values and an ASCII text at most 8 MiB, which keep one call

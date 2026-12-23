@@ -17903,6 +17903,19 @@ export async function archiveUniqueTags(source, model, options = {}) {
     return JSON.parse(await archiveModel(source, 3, model, options));
 }
 
+// ChArchiveInJSON: read the ChArchiveOutJSON text `document` into the root object of the
+// model. Returns { read, ascii, canTolerate, tolerate, counter, versions [[class, version or
+// null]] }: read is false when the root is missing and tolerated, ascii the
+// ChArchiveOutASCII text of the root after the read. Options: templates [object] (the
+// default-constructed classes that pointers create), tolerate (TryTolerateMissingTokens),
+// useVersions, clusterClassVersions, rebindOnConflict (SetOnExternalConflictRebind),
+// externals [[id, object]] (RebindExternalPointer) and binary (the tolerance of
+// ChArchiveInBinary). A refused document throws a RangeError with the compiled message.
+export async function readArchiveJson(source, model, document, options = {}) {
+    check(typeof document === "string");
+    return JSON.parse(await archiveModel(source, 4, model, { ...options, document }));
+}
+
 const MATH_BINARY_KINDS = ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"];
 
 // Write a JSON math archive as a ChArchiveOutBinary stream (little endian, 64-bit size_t).

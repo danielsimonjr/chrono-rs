@@ -1,0 +1,622 @@
+//! `ChArchiveIn` (chrono/serialization/ChArchive.h) and the reader of `ChArchiveInJSON`
+//! (ChArchiveJSON.h) over the archive [model](super::model): a document written by
+//! `ChArchiveOutJSON` is read into the values of a model, as the `ArchiveIn` functions of
+//! the classes read it. The members of an object are read in the order of its
+//! [ClassObject::members]; a [Value::Version] member is `VersionRead<T>()`.
+//!
+//! A pointer whose object is written in full creates an object: a copy of a template of
+//! the class factory. A template stands for a default-constructed class:
+//! [ArchiveIn::templates] holds the objects of the model that are templates. The class
+//! named by `_type` is created when a template has that registered name
+//! (`ChClassFactory::create`), else the static type of the pointer (`new T`), found by
+//! the template's `typeid` name. The static type of a pointer is polymorphic, so that its
+//! `_type` is read, when its template has a registered name.
+//!
+//! A read changes nothing when it fails: the model and the pointer maps of the reader are
+//! those from before the call. The compiled reader leaves what it read before the error.
+//!
+//! A missing token is an error, or, after `TryTolerateMissingTokens(true)`, leaves the
+//! value as it was, except that a `std::vector`, `std::list`, map or set is cleared
+//! before it is looked up, as the C++ templates do. A tolerated missing version token
+//! records no version: the compiled reader records the indeterminate value of an
+//! uninitialized `int` (ChArchive.cpp:68).
+//!
+//! The items of a container are kept in the order of the document: the order in which a
+//! `std::map` sorts and a `std::unordered_map` or `std::unordered_set` hashes its items,
+//! and the merging of repeated keys, are not part of the model.
+//!
+//! The JSON reader is the one of [crate::json]: unlike RapidJSON it refuses a document
+//! that repeats a key in one object, and its syntax errors do not quote the text.
+
+use super::model::{Archive, ClassObject, NameValue, Value, MAX_DEPTH, MAX_STEPS, MAX_VALUES};
+use crate::json::Value as Json;
+use std::collections::HashMap;
+
+/// Largest document text that [ArchiveIn::read_json] parses, bytes: its JSON tree, the
+/// values read and their ChArchiveOutASCII text stay below 96 MiB of Wasm memory.
+pub const MAX_DOCUMENT: usize = 1 << 20;
+
+/// The reader state of `ChArchive` and `ChArchiveIn` that a read changes.
+#[derive(Clone, Debug, Default)]
+struct Maps {
+    internal_id_ptr: HashMap<u64, Option<usize>>,
+    external_id_ptr: HashMap<u64, usize>,
+    shared_ptr_map: HashMap<usize, String>,
+    class_versions: HashMap<String, Option<i32>>,
+    counter_external_conflict_rebind: i32,
+}
+
+/// `ChArchiveIn` with the token lookup of `ChArchiveInJSON` (or the tolerance flags of
+/// `ChArchiveInBinary`).
+#[derive(Clone, Debug)]
+pub struct ArchiveIn {
+    /// `SetUseVersions` (default true).
+    pub use_versions: bool,
+    /// `SetClusterClassVersions` (default true): only the first `VersionRead` of a class
+    /// reads its version, and the version is recorded.
+    pub cluster_class_versions: bool,
+    /// `SetOnExternalConflictRebind` (default true): an object written in full whose ID
+    /// is an external ID is read and dropped, and the pointer binds the external object.
+    pub on_external_conflict_rebind: bool,
+    /// The objects of the model that stand for default-constructed classes (the class
+    /// factory and `new T`).
+    pub templates: Vec<usize>,
+    can_tolerate_missing_tokens: bool,
+    try_tolerate_missing_tokens: bool,
+    maps: Maps,
+    steps: usize,
+    budget: usize,
+}
+
+impl ArchiveIn {
+    fn with_tolerance(can: bool) -> Self {
+        let mut maps = Maps::default();
+        // ChArchiveIn(): ID 0 is the null pointer.
+        maps.internal_id_ptr.insert(0, None);
+        Self {
+            use_versions: true,
+            cluster_class_versions: true,
+            on_external_conflict_rebind: true,
+            templates: Vec::new(),
+            can_tolerate_missing_tokens: can,
+            try_tolerate_missing_tokens: false,
+            maps,
+            steps: 0,
+            budget: 0,
+        }
+    }
+
+    /// `ChArchiveInJSON`: it can tolerate missing tokens.
+    pub fn json() -> Self {
+        Self::with_tolerance(true)
+    }
+
+    /// The tolerance of `ChArchiveInBinary`, which cannot tolerate missing tokens. Its
+    /// compiled `TryTolerateMissingTokens` and `GetTolerateMissingTokens` return a flag
+    /// that no constructor sets (ChArchive.cpp:54, ChArchiveBinary.cpp:127); here false.
+    pub fn binary() -> Self {
+        Self::with_tolerance(false)
+    }
+
+    /// `CanTolerateMissingTokens()`.
+    pub fn can_tolerate_missing_tokens(&self) -> bool {
+        self.can_tolerate_missing_tokens
+    }
+
+    /// `TryTolerateMissingTokens(try_tolerate)`: the new setting, always false for a
+    /// reader that cannot tolerate missing tokens.
+    pub fn try_tolerate_missing_tokens(&mut self, try_tolerate: bool) -> bool {
+        if self.can_tolerate_missing_tokens {
+            self.try_tolerate_missing_tokens = try_tolerate;
+        }
+        self.try_tolerate_missing_tokens
+    }
+
+    /// `GetTolerateMissingTokens()`.
+    pub fn tolerate_missing_tokens(&self) -> bool {
+        self.try_tolerate_missing_tokens
+    }
+
+    /// `SetOnExternalConflictRebind(set)`.
+    pub fn set_on_external_conflict_rebind(&mut self, set: bool) {
+        self.on_external_conflict_rebind = set;
+    }
+
+    /// `GetCounterExternalConflictRebind()`: how many objects were dropped for an
+    /// external object.
+    pub fn counter_external_conflict_rebind(&self) -> i32 {
+        self.maps.counter_external_conflict_rebind
+    }
+
+    /// `RebindExternalPointer(ptr, ID)`: a pointer written with the external ID `id`
+    /// binds `object`.
+    pub fn rebind_external_pointer(&mut self, object: usize, id: u64) {
+        self.maps.external_id_ptr.insert(id, object);
+    }
+
+    /// `RebindExternalPointer(shared_ptr, ID, true_classname)`: also records the shared
+    /// object with its class name.
+    pub fn rebind_external_shared(&mut self, object: usize, id: u64, true_classname: &str) {
+        self.rebind_external_pointer(object, id);
+        self.maps
+            .shared_ptr_map
+            .entry(object)
+            .or_insert_with(|| true_classname.to_owned());
+    }
+
+    /// `ExternalPointersMap()`: external ID to object.
+    pub fn external_pointers(&self) -> &HashMap<u64, usize> {
+        &self.maps.external_id_ptr
+    }
+
+    /// `SharedPointersMap()`: the objects held by shared pointers, with the class name
+    /// they were created or rebound with.
+    pub fn shared_pointers(&self) -> &HashMap<usize, String> {
+        &self.maps.shared_ptr_map
+    }
+
+    /// The class versions recorded by clustered `VersionRead<T>()`, by the class name of
+    /// the version token; None for a tolerated missing token.
+    pub fn class_versions(&self) -> &HashMap<String, Option<i32>> {
+        &self.maps.class_versions
+    }
+
+    /// `archive_in >> CHNVP(value, name)` on a `ChArchiveInJSON` of `text`, at most
+    /// [MAX_DOCUMENT] bytes: the document must be a JSON object. Ok(false) when the name
+    /// is missing and missing tokens are tolerated.
+    pub fn read_json(
+        &mut self,
+        archive: &mut Archive,
+        value: &mut NameValue,
+        text: &str,
+    ) -> Result<bool, String> {
+        if text.len() > MAX_DOCUMENT {
+            return Err("the document is over 1 MiB".into());
+        }
+        let document = Json::parse(text).ok_or("ERROR: the file has bad JSON syntax")?;
+        if !matches!(document, Json::Object(_)) {
+            return Err("ERROR: the file is not a valid JSON document".into());
+        }
+        self.read(archive, value, &document)
+    }
+
+    /// `archive_in >> CHNVP(value, name)` with the document level `level`. The model must
+    /// hold the objects that the values name ([Archive::validate]) and at most
+    /// [MAX_VALUES] values when the read ends, and the read visits at most [MAX_STEPS]
+    /// values.
+    pub fn read(
+        &mut self,
+        archive: &mut Archive,
+        value: &mut NameValue,
+        level: &Json,
+    ) -> Result<bool, String> {
+        archive.validate()?;
+        let n = archive.objects.len();
+        if self.templates.iter().any(|t| *t >= n)
+            || self.maps.external_id_ptr.values().any(|o| *o >= n)
+        {
+            return Err("a template or an external pointer names a missing object".into());
+        }
+        let before = archive.clone();
+        let maps = self.maps.clone();
+        self.steps = 0;
+        self.budget = MAX_VALUES - archive.size();
+        let mut v = value.value.clone();
+        let result = match self.find(level, &value.name) {
+            Ok(Some(node)) => self
+                .read_value(archive, &before, &mut v, &value.name, value.flags, node, 0)
+                .map(|()| true),
+            Ok(None) => {
+                missing(&mut v);
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(found) => {
+                value.value = v;
+                Ok(found)
+            }
+            Err(e) => {
+                *archive = before;
+                self.maps = maps;
+                Err(e)
+            }
+        }
+    }
+
+    /// `GetValueFromNameOrArray` in an object level, with `token_notfound`.
+    fn find<'d>(&self, level: &'d Json, name: &str) -> Result<Option<&'d Json>, String> {
+        match level.get(name) {
+            Some(v) => Ok(Some(v)),
+            None if self.try_tolerate_missing_tokens => Ok(None),
+            None => Err(format!("Cannot find '{name}'")),
+        }
+    }
+
+    fn spend(&mut self, values: usize) -> Result<(), String> {
+        self.budget = self
+            .budget
+            .checked_sub(values)
+            .ok_or("the archive model holds too many values")?;
+        Ok(())
+    }
+
+    /// A copy of `value` with every object written by value copied too: the objects
+    /// before the read come from `before`, those created by it from `archive`.
+    fn instantiate(
+        &mut self,
+        archive: &mut Archive,
+        before: &Archive,
+        value: &Value,
+        depth: usize,
+    ) -> Result<Value, String> {
+        if depth > MAX_DEPTH {
+            return Err("the archive nests too deep".into());
+        }
+        self.spend(1)?;
+        Ok(match value {
+            Value::Object(i) => Value::Object(self.instantiate_object(archive, before, *i, depth)?),
+            Value::Container(c) => {
+                let mut copy = c.clone();
+                copy.items = Vec::with_capacity(c.items.len());
+                for item in &c.items {
+                    copy.items
+                        .push(self.instantiate(archive, before, item, depth + 1)?);
+                }
+                Value::Container(copy)
+            }
+            v => v.clone(),
+        })
+    }
+
+    fn instantiate_object(
+        &mut self,
+        archive: &mut Archive,
+        before: &Archive,
+        object: usize,
+        depth: usize,
+    ) -> Result<usize, String> {
+        let source = before
+            .objects
+            .get(object)
+            .or_else(|| archive.objects.get(object))
+            .ok_or("a value refers to a missing object")?;
+        let mut copy = ClassObject {
+            members: Vec::new(),
+            ..source.clone()
+        };
+        let members = source.members.clone();
+        for m in members {
+            let value = self.instantiate(archive, before, &m.value, depth + 1)?;
+            copy.members.push(NameValue { value, ..m });
+        }
+        Ok(archive.add(copy))
+    }
+
+    /// The template that `CallConstructor(classname)` copies.
+    fn template(&self, archive: &Archive, classname: &str, static_type: &str) -> Option<usize> {
+        let registered = self.templates.iter().copied().find(|t| {
+            !classname.is_empty() && archive.objects[*t].registered.as_deref() == Some(classname)
+        });
+        registered.or_else(|| {
+            self.templates
+                .iter()
+                .copied()
+                .find(|t| archive.objects[*t].type_name == static_type)
+        })
+    }
+
+    /// `PutNewPointer`.
+    fn put_new_pointer(&mut self, object: usize, id: u64) -> Result<(), String> {
+        if self.maps.internal_id_ptr.contains_key(&id) {
+            return Err(
+                "Expected to create a new object from pointer, but was already created.".into(),
+            );
+        }
+        self.maps.internal_id_ptr.insert(id, Some(object));
+        Ok(())
+    }
+
+    /// The `ArchiveIn` of an object: its members from the object level `level`.
+    fn read_members(
+        &mut self,
+        archive: &mut Archive,
+        before: &Archive,
+        object: usize,
+        level: &Json,
+        depth: usize,
+    ) -> Result<(), String> {
+        let mut members = std::mem::take(&mut archive.objects[object].members);
+        let mut result = Ok(());
+        for m in &mut members {
+            result = self.read_member(archive, before, m, level, depth + 1);
+            if result.is_err() {
+                break;
+            }
+        }
+        archive.objects[object].members = members;
+        result
+    }
+
+    fn read_member(
+        &mut self,
+        archive: &mut Archive,
+        before: &Archive,
+        member: &mut NameValue,
+        level: &Json,
+        depth: usize,
+    ) -> Result<(), String> {
+        if let Value::Version(class, _) = &member.value {
+            if !self.use_versions
+                || (self.cluster_class_versions && self.maps.class_versions.contains_key(class))
+            {
+                return Ok(());
+            }
+            // in_version: characters that XML and FMU names refuse become '_'.
+            let token: String = class
+                .chars()
+                .map(|c| if "<> :".contains(c) { '_' } else { c })
+                .collect();
+            let name = format!("_version_{token}");
+            let version = match self.find(level, &name)? {
+                None => None,
+                Some(node) => Some(
+                    int(node).ok_or_else(|| format!("Invalid integer number after '{name}'"))?,
+                ),
+            };
+            if self.cluster_class_versions {
+                self.maps.class_versions.insert(class.clone(), version);
+            }
+            return Ok(());
+        }
+        match self.find(level, &member.name)? {
+            Some(node) => self.read_value(
+                archive,
+                before,
+                &mut member.value,
+                &member.name,
+                member.flags,
+                node,
+                depth,
+            ),
+            None => {
+                missing(&mut member.value);
+                Ok(())
+            }
+        }
+    }
+
+    /// `in(ChNameValue<T>)` of a value whose token `node` was found.
+    #[allow(clippy::too_many_arguments)]
+    fn read_value(
+        &mut self,
+        archive: &mut Archive,
+        before: &Archive,
+        value: &mut Value,
+        name: &str,
+        flags: u8,
+        node: &Json,
+        depth: usize,
+    ) -> Result<(), String> {
+        if depth > MAX_DEPTH {
+            return Err("the archive nests too deep".into());
+        }
+        self.steps += 1;
+        if self.steps > MAX_STEPS {
+            return Err("the archive read visits too many values".into());
+        }
+        let bad = |what: &str| Err(format!("{what} after '{name}'"));
+        let shared = matches!(value, Value::Shared(_));
+        match value {
+            Value::Bool(b) => match node {
+                Json::Bool(x) => *b = *x,
+                _ => return bad("Invalid true/false flag"),
+            },
+            Value::Int(i) => match int(node) {
+                Some(x) => *i = x,
+                None => return bad("Invalid integer number"),
+            },
+            Value::Double(d) => match node.as_f64() {
+                Some(x) => *d = x,
+                None => return bad("Invalid number"),
+            },
+            Value::Float(f) => match node.as_f64() {
+                Some(x) => *f = x as f32,
+                None => return bad("Invalid number"),
+            },
+            // static_cast<char> of an int keeps the low byte.
+            Value::Char(c) => match int(node) {
+                Some(x) => *c = x as i8,
+                None => return bad("Invalid char code"),
+            },
+            Value::Unsigned(u) => match node {
+                Json::Int(x) if u32::try_from(*x).is_ok() => *u = *x as u32,
+                _ => return bad("Invalid unsigned integer number"),
+            },
+            Value::Text(s) => match node {
+                Json::Str(x) => s.clone_from(x),
+                _ => return bad("Invalid string"),
+            },
+            Value::UnsignedLong(u) => match uint64(node) {
+                Some(x) => *u = x,
+                None => return bad("Invalid unsigned long number"),
+            },
+            Value::UnsignedLongLong(u) => match uint64(node) {
+                Some(x) => *u = x,
+                None => return bad("Invalid unsigned long long number"),
+            },
+            Value::Enum(m) => match node {
+                Json::Str(x) => {
+                    if !m.set_value_as_string(x) {
+                        return Err(format!("Not recognized enum type '{x}'"));
+                    }
+                }
+                _ => return bad("Invalid string"),
+            },
+            // ChArchiveIn has no `in` for getter and setter pairs; VersionRead is read by
+            // the members of a class.
+            Value::GetSet(_) | Value::Version(..) => {}
+            Value::Container(c) => {
+                let Json::Array(items) = node else {
+                    return bad("Invalid array [...]");
+                };
+                if c.fixed && items.len() != c.items.len() {
+                    return Err(format!(
+                        "Size of [] saved array does not match size of receiver array {name}."
+                    ));
+                }
+                let element = match (&c.item, c.items.first()) {
+                    (Some(item), _) => item.as_ref().clone(),
+                    (None, Some(first)) => first.clone(),
+                    (None, None) if items.is_empty() => Value::Bool(false),
+                    (None, None) => {
+                        return Err(format!("the container '{name}' has no item to read into"))
+                    }
+                };
+                if items.len() > self.budget {
+                    return Err("the archive model holds too many values".into());
+                }
+                let mut read = Vec::with_capacity(items.len());
+                for (k, node) in items.iter().enumerate() {
+                    let mut item = self.instantiate(archive, before, &element, depth + 1)?;
+                    self.read_value(
+                        archive,
+                        before,
+                        &mut item,
+                        &k.to_string(),
+                        0,
+                        node,
+                        depth + 1,
+                    )?;
+                    read.push(item);
+                }
+                c.items = read;
+            }
+            Value::Object(i) => {
+                if !matches!(node, Json::Object(_)) {
+                    return bad("Invalid object {...}");
+                }
+                if flags & super::model::NVP_TRACK_OBJECT != 0 {
+                    let id = match node.get("_object_ID") {
+                        Some(v) => uint64(v)
+                            .ok_or_else(|| format!("Wrong _object_ID for entry: '{name}'"))?,
+                        None => return Err(format!("Missing _object_ID for entry: '{name}'")),
+                    };
+                    self.put_new_pointer(*i, id)?;
+                }
+                self.read_members(archive, before, *i, node, depth)?;
+            }
+            Value::Shared(p) | Value::Raw(p) => {
+                if !matches!(node, Json::Object(_)) {
+                    return bad("Invalid object {...}");
+                }
+                let polymorphic = self
+                    .template(archive, "", &p.static_type)
+                    .is_some_and(|t| archive.objects[t].registered.is_some());
+                let mut classname = String::new();
+                if polymorphic {
+                    if let Some(t) = node.get("_type") {
+                        classname = t
+                            .as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| format!("Invalid string after '{name}'"))?;
+                    }
+                }
+                let id = |key: &str| -> Result<Option<u64>, String> {
+                    node.get(key)
+                        .map(|v| {
+                            uint64(v).ok_or_else(|| format!("Wrong {key} for entry: '{name}'"))
+                        })
+                        .transpose()
+                };
+                let ref_id = id("_reference_ID")?;
+                let ext_id = id("_external_ID")?;
+                if ref_id.is_none() && ext_id.is_none() {
+                    let obj_id = id("_object_ID")?
+                        .ok_or_else(|| format!("Missing _object_ID for entry: '{name}'"))?;
+                    let template = self.template(archive, &classname, &p.static_type).ok_or_else(|| {
+                        format!("Cannot call CallConstructorDefault(). Class {classname} not registered, and is without default constructor.")
+                    })?;
+                    let created = self.instantiate_object(archive, before, template, depth)?;
+                    let external = self.maps.external_id_ptr.get(&obj_id).copied();
+                    match external {
+                        Some(e) if self.on_external_conflict_rebind => {
+                            // The data is read anyway to keep the document in step; the new
+                            // object is dropped.
+                            self.read_members(archive, before, created, node, depth)?;
+                            p.target = Some(e);
+                            self.maps.counter_external_conflict_rebind += 1;
+                            if shared {
+                                self.maps.shared_ptr_map.entry(e).or_insert(classname);
+                            }
+                        }
+                        _ => {
+                            self.put_new_pointer(created, obj_id)?;
+                            self.read_members(archive, before, created, node, depth)?;
+                            p.target = Some(created);
+                            if shared {
+                                self.maps.shared_ptr_map.insert(created, classname);
+                            }
+                        }
+                    }
+                } else {
+                    // `(int)` of the ID, as the compiled messages print it.
+                    match (ref_id.unwrap_or(0), ext_id.unwrap_or(0)) {
+                        (0, 0) => p.target = None,
+                        (0, e) => {
+                            p.target =
+                                Some(*self.maps.external_id_ptr.get(&e).ok_or_else(|| {
+                                    format!(
+                                        "In object '{name}' the _external_ID {} is not valid.",
+                                        e as i32
+                                    )
+                                })?);
+                        }
+                        (r, _) => {
+                            p.target = match self.maps.internal_id_ptr.get(&r) {
+                                Some(t) => *t,
+                                None => Some(*self.maps.external_id_ptr.get(&r).ok_or_else(|| {
+                                    format!("In object '{name}' the _reference_ID {} is not a valid number.", r as i32)
+                                })?),
+                            };
+                        }
+                    }
+                    if shared {
+                        if let Some(t) = p.target {
+                            self.maps.shared_ptr_map.entry(t).or_insert(classname);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A tolerated missing token: standard containers are cleared before the lookup, the
+/// rest keeps its value.
+fn missing(value: &mut Value) {
+    if let Value::Container(c) = value {
+        if !c.fixed {
+            c.items.clear();
+        }
+    }
+}
+
+/// RapidJSON `IsInt()`.
+fn int(node: &Json) -> Option<i32> {
+    match node {
+        Json::Int(x) => i32::try_from(*x).ok(),
+        _ => None,
+    }
+}
+
+/// RapidJSON `IsUint64()`.
+fn uint64(node: &Json) -> Option<u64> {
+    match node {
+        Json::Int(x) => u64::try_from(*x).ok(),
+        Json::UInt(x) => Some(*x),
+        _ => None,
+    }
+}
