@@ -85,6 +85,8 @@ jobs:
         run: node rust/tests/parser_mbs_yaml.mjs dist-runtime/chrono_rs.wasm
       - name: Replay the SPH and TDPF fluid YAML descriptions through WebAssembly
         run: node rust/tests/parser_fluid_yaml.mjs dist-runtime/chrono_rs.wasm
+      - name: Build the SPH step and its FSI coupling from YAML through WebAssembly
+        run: node rust/tests/sph_yaml.mjs dist-runtime/chrono_rs.wasm
       - name: Prepare standalone package
         run: |
           sh rust/package.sh

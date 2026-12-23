@@ -135,6 +135,15 @@ fn capture(
     mount: i32,
     image: Image,
 ) -> usize {
+    // The rows of normals and surfaces take 24 and 48 bytes a pixel in the
+    // output: 2^20 pixels keep a call below 96 MiB.
+    let limit = match image {
+        Image::Normal | Image::Surface => 1 << 20,
+        _ => 1 << 21,
+    };
+    if width.checked_mul(height).is_none_or(|n| n > limit) {
+        return 0;
+    }
     let camera = decode_lens(lens, coefficients)
         .and_then(|lens| DepthCamera::new(width, height, fov, near, max_depth, lens));
     let Some(camera) = camera else {

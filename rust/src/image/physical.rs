@@ -21,7 +21,13 @@ pub struct Defocus {
     /// When the correction shrinks a blurred pixel to the size 1, a blur of
     /// size 1 leaves the pixel as it is. `phys_cam_ops.cu:71-99` instead applies
     /// its one unnormalized Gaussian tap, which multiplies the color by
-    /// `(6 / sqrt(2 pi))^2`, about 5.73. `true` gives that compiled result.
+    /// `(6 / sqrt(2 pi))^2`, about 5.73. And the kernel uses
+    /// `min(img_w, …)` and `min(img_h, …)` as inclusive bounds
+    /// (phys_cam_ops.cu:82-87): a window at the right border also reads the
+    /// column `img_w`, which is the first pixel of the next row in the buffer,
+    /// and a window at the top border reads the row `img_h`, past the buffer.
+    /// `true` gives both compiled results; a read past the buffer, whose value
+    /// the GPU leaves undefined, counts as zero.
     pub compiled_quirks: bool,
 }
 
@@ -48,9 +54,9 @@ impl Defocus {
         circle.ceil() as i32
     }
 
-    /// The source also reads one column and one row after the image, which
-    /// holds the start of the next row. Here the image ends the sums. The
-    /// weights keep the sum of the source, which is less than one at a border.
+    /// The image ends the sums, see [Self::compiled_quirks] for the source.
+    /// The weights keep the sum of the source, which is less than one at a
+    /// border. The arithmetic is the one of the kernel in f32, in its order.
     pub fn apply(&self, rgbd: &[f32], width: usize, height: usize) -> Option<Vec<f32>> {
         let limit = width.max(height).min(1 << 12);
         let valid = self.focal_length > 0.
@@ -72,20 +78,29 @@ impl Defocus {
                 out.extend([r, g, b, 1.]);
                 continue;
             }
+            // Gaussian1D of phys_cam_ops.cu:42-46.
             let sigma = size as f32 / 6.;
+            let coefficient = 1. / ((std::f64::consts::TAU as f32).sqrt() * sigma);
             let weight = |k: usize| {
                 let k = k as f32;
-                (-k * k / (2. * sigma * sigma)).exp() / ((std::f32::consts::TAU).sqrt() * sigma)
+                coefficient * once(f64::exp, -(k * k) / (2. * sigma * sigma))
             };
             let half = (size / 2).min(limit);
             let (x, y) = (i % width, i / width);
+            // The last row and column of the window, inclusive.
+            let (last_row, last_column) = if self.compiled_quirks {
+                ((y + half).min(height), (x + half).min(width))
+            } else {
+                ((y + half).min(height - 1), (x + half).min(width - 1))
+            };
             let mut sum = [0_f32; 3];
-            for row in y.saturating_sub(half)..=(y + half).min(height - 1) {
-                for column in x.saturating_sub(half)..=(x + half).min(width - 1) {
-                    let w = weight(row.abs_diff(y)) * weight(column.abs_diff(x));
-                    let pixel = source[row * width + column];
-                    for (total, value) in sum.iter_mut().zip(pixel) {
-                        *total += value * w;
+            for row in y.saturating_sub(half)..=last_row {
+                let wy = weight(row.abs_diff(y));
+                for column in x.saturating_sub(half)..=last_column {
+                    let wx = weight(column.abs_diff(x));
+                    let pixel = source.get(row * width + column).copied();
+                    for (total, value) in sum.iter_mut().zip(pixel.unwrap_or_default()) {
+                        *total += value * wy * wx;
                     }
                 }
             }
@@ -96,7 +111,9 @@ impl Defocus {
 }
 
 /// Natural vignetting: the light falls with the fourth power of the cosine of
-/// the field angle. `gain` is the share of this effect, from 0 to 1.
+/// the field angle. `gain` is the share of this effect, from 0 to 1. The
+/// arithmetic is the one of `cuda_phys_cam_vignetting_kernel` in its order,
+/// with `pow(cosf(atanf(r / f)), 4)` in f64 as the host evaluates `pow`.
 pub fn vignette(
     rgbd: &mut [f32],
     width: usize,
@@ -109,15 +126,23 @@ pub fn vignette(
     if !valid || pixels(rgbd.len(), 4)? != width.checked_mul(height)? {
         return None;
     }
-    let pitch = sensor_width / width as f32;
+    let (w, h) = (width as f32, height as f32);
     for (i, pixel) in rgbd.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let x = ((i % width) as f32 - (width - 1) as f32 / 2.) * pitch;
-        let y = ((i / width) as f32 - (height - 1) as f32 / 2.) * pitch;
-        // cos(atan(r / f))² = 1 / (1 + (r / f)²)
-        let square = 1. / (1. + (x * x + y * y) / (focal_length * focal_length));
-        scale(pixel, [1. - gain + gain * square * square; 3]);
+        let x = ((i % width) as f32 - (w - 1.) / 2.) / w * sensor_width;
+        let y = ((i / width) as f32 - (h - 1.) / 2.) / w * sensor_width;
+        let angle = once(f64::atan, (x * x + y * y).sqrt() / focal_length);
+        let cosine = once(f64::cos, angle);
+        let factor = f64::from(1. - gain) + f64::from(gain) * f64::from(cosine).powf(4.);
+        scale(pixel, [factor as f32; 3]);
     }
     Some(())
+}
+
+/// A single-precision function as its f64 form rounded once. The last place of
+/// `atanf`, `cosf`, `expf` and `log2f` depends on the math library and its
+/// version, and the fourth power of a small cosine makes that place visible.
+fn once(function: fn(f64) -> f64, x: f32) -> f32 {
+    function(f64::from(x)) as f32
 }
 
 fn scale(pixel: &mut [f32; 4], factors: [f32; 3]) {
@@ -143,9 +168,10 @@ pub struct Exposure {
 impl Exposure {
     pub fn apply(&self, rgbd: &mut [f32]) -> Option<()> {
         pixels(rgbd.len(), 4)?;
-        let area = self.pixel_size * self.pixel_size;
-        let common = self.gain * self.light / (self.f_number * self.f_number) * area * self.time;
-        let factors = self.efficiencies.map(|e| common * e);
+        // G P / N / N C C t QE in the order of phys_cam_ops.cu:180.
+        let (n, c) = (self.f_number, self.pixel_size);
+        let factors =
+            (self.efficiencies).map(|e| self.gain * self.light / n / n * c * c * self.time * e);
         if self.f_number <= 0. || !factors.iter().all(|v| v.is_finite()) {
             return None;
         }
@@ -157,13 +183,20 @@ impl Exposure {
 }
 
 /// Dark current, shot noise and read noise of the three channels, in electrons.
-/// A normal distribution takes the place of the Poisson distribution.
+/// A normal distribution takes the place of the Poisson distribution. Each
+/// normal draw is rounded to f32 and multiplied by its gain in f32, as
+/// `curand_normal` and the kernel do; the count of electrons is f64.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Electrons {
     pub time: f32,
     pub dark_currents: [f32; 3],
     pub gains: [f32; 3],
     pub read_noise: [f32; 3],
+    /// The shot noise has the standard deviation `gain * sqrt(count)`. A
+    /// negative count (a negative input) has no shot noise here.
+    /// `cuda_phys_cam_noise_kernel` takes `sqrt` of the negative count
+    /// (phys_cam_ops.cu:228) and gives NaN; `true` gives that result.
+    pub compiled_quirks: bool,
 }
 
 impl Electrons {
@@ -178,8 +211,13 @@ impl Electrons {
         for pixel in rgbd.as_chunks_mut::<4>().0 {
             for (c, value) in pixel[..3].iter_mut().enumerate() {
                 let mean = f64::from(*value) + f64::from(self.dark_currents[c] * self.time);
-                let shot = random.gaussian() * f64::from(self.gains[c]) * mean.max(0.).sqrt();
-                let read = random.gaussian() * f64::from(self.read_noise[c]);
+                let count = if self.compiled_quirks {
+                    mean
+                } else {
+                    mean.max(0.)
+                };
+                let shot = f64::from(random.gaussian() as f32 * self.gains[c]) * count.sqrt();
+                let read = f64::from(random.gaussian() as f32 * self.read_noise[c]);
                 *value = (mean + shot + read) as f32;
             }
         }
@@ -224,8 +262,13 @@ impl Response {
             for (c, value) in pixel[..3].iter_mut().enumerate() {
                 let (gain, bias) = (self.gains[c], self.biases[c]);
                 *value = match self.curve {
-                    Curve::Gamma(gamma) => gain * (self.iso * *value).log2().powf(gamma) + bias,
-                    Curve::Sigmoid => 1. / (1. + (-(gain * self.iso * *value + bias)).exp()),
+                    Curve::Gamma(gamma) => {
+                        let level = f64::from(once(f64::log2, self.iso * *value));
+                        gain * level.powf(f64::from(gamma)) as f32 + bias
+                    }
+                    Curve::Sigmoid => {
+                        1. / (1. + once(f64::exp, -(gain * self.iso * *value + bias)))
+                    }
                     Curve::Linear => gain * self.iso * *value + bias,
                 };
             }

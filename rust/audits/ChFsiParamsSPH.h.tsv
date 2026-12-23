@@ -57,5 +57,5 @@ bc_type	194	rust/src/sph/problem.rs Markers::bc	buildSphProblem().bc	rust/tests/
 cMin	202	rust/src/sph/problem.rs Markers::domain (min)	buildSphProblem().domain	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 cMax	203	rust/src/sph/problem.rs Markers::domain (max)	buildSphProblem().domain	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 free_flow_duration	208	rust/src/sph/dynamics.rs Domain::free_flow_duration	missing	rust/tests/sph_dynamics.rs + rust/tests/sph_dynamics.mjs
-num_proximity_search_steps	210	rust/src/mbs_yaml/sph.rs SphParameters::num_proximity_search_steps	missing	rust/tests/parser_fluid_yaml.rs + rust/tests/parser_fluid_yaml.mjs
+num_proximity_search_steps	210	rust/src/mbs_yaml/sph.rs SphParameters::num_proximity_search_steps; rust/src/sph/run.rs Config::proximity_search_steps	createSphRun({ proximitySearchSteps })	rust/tests/parser_fluid_yaml.rs + rust/tests/parser_fluid_yaml.mjs; rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run case 12 (a search at every fifth step under the rolling wheel)
 use_variable_time_step	211	rust/src/mbs_yaml/sph.rs SphParameters::use_variable_time_step	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs

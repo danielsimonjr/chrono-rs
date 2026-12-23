@@ -12,6 +12,14 @@ use crate::{
 
 /// Target residual for the joint-only velocity solve.
 pub(crate) const VELOCITY_TOLERANCE: f64 = 1e-10;
+/// Iterations of the projected solve that continues after the active-set
+/// correction fails on a set of joint rows without contacts.
+const REDUNDANT_BB_ITERATIONS: usize = 4096;
+/// Largest violation in m/s or rad/s that the continued solve accepts. On
+/// the redundant loops of the Curiosity rover it stalls at 1.004e-10, just
+/// above [VELOCITY_TOLERANCE]; contradictory rows stay at their
+/// contradiction, 5e-7 and more in the tests of `step_failure.rs`.
+const REDUNDANT_TOLERANCE: f64 = 1e-9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -1224,9 +1232,29 @@ pub(crate) fn project_stiff(
         {
             solution.velocity
         } else if contacts.is_none() {
-            // Refine near-redundant linkage and shaft rows only.
-            crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE)
-                .ok_or(StepFailure::NoSolution)?
+            // Refine near-redundant linkage and shaft rows only. The
+            // correction can fail on a singular set of consistent rows
+            // (closed loops of revolute joints); continue the projected solve
+            // from its impulses then, as ChSolverBB iterates on, and accept
+            // it once it meets the tolerance. Contradictory rows stall above
+            // it and have no solution.
+            match crate::solver::refine(&inv, &free, rows, VELOCITY_TOLERANCE) {
+                Some(velocity) => velocity,
+                None => {
+                    let long = Bb {
+                        tolerance: VELOCITY_TOLERANCE,
+                        max_iterations: REDUNDANT_BB_ITERATIONS,
+                        warm_start: true,
+                        ..Bb::default()
+                    }
+                    .solve(&inv, &free, rows)
+                    .map_err(StepFailure::Solver)?;
+                    if !(long.converged || long.max_violation <= REDUNDANT_TOLERANCE) {
+                        return Err(StepFailure::NoSolution);
+                    }
+                    long.velocity
+                }
+            }
         } else {
             return Err(StepFailure::ContactNotConverged);
         };
