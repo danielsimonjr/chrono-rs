@@ -470,7 +470,7 @@ fn reject_inconsistent_torque_motor_records() {
     let raw = TORQUE[0].split_whitespace().collect::<String>();
     for (old, new) in [
         (r#""c_rz":false"#, r#""c_rz":true"#),
-        (r#""c_z":true"#, r#""c_z":false"#),
+        (r#""c_y":true"#, r#""c_y":false"#),
         (r#""mrot":0"#, r#""rot_offset":0,"mrot":0"#),
         (r#""mrot":0"#, r#""avoid_angle_drift":false,"mrot":0"#),
         (r#""_version_ChLinkMotorRotationTorque":0,"#, ""),

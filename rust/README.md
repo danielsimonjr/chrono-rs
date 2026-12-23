@@ -1323,7 +1323,12 @@ cargo run --locked --offline --example system_archive < rust/tests/core-archive-
   Local markers may be displaced. Their world
   positions, orientations and quaternion signs must agree at setup, and
   marker Z may be inclined to the body inertia axes. Incident axes on
-  each moving body must be parallel. Live checkpoints retain orbital
+  each moving body must be parallel. A motor may have any spindle of
+  `SetSpindleConstraint`. A `FREE` spindle lets its bodies tumble, so
+  they can carry only spherical locks and `ChLinkTSDA` springs besides.
+  Its archived angle is the Z component of the relative rotation vector.
+  The motor row holds the twist instead, so a restart of such a speed
+  motor recovers the twist as the offset. Live checkpoints retain orbital
   velocity and the actual separation of the markers. The reader checks
   the previous step’s constraints, including clamped drift recovery.
   Attached `ChForce` records may apply forces and moments with world or

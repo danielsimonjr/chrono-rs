@@ -40,6 +40,7 @@ archive-revolute.csv	archive-hinge	--revolute	cpp.csv
 archive-slider.csv	archive-hinge	--slider	cpp.csv
 archive-smc.csv	archive-hinge	--smc	cpp.csv
 archive-spherical.csv	archive-hinge	--spherical	cpp.csv
+archive-spindle.csv	archive-spindle		cpp.csv
 archive-spring.csv	archive-hinge	--spring	cpp.csv
 archive-tilted.csv	archive-hinge	--tilted	cpp.csv
 archive-torque.csv	archive-hinge	--torque	cpp.csv
