@@ -3533,6 +3533,24 @@ Native Rust provides `wheel::HandlingModel::from_json`, `System::add_handling_wh
 
 `addRigidWheel(spindle, wheelJSON, tireJSON, { offset, mesh, compiledQuirks })` mounts a `RigidTire`. The tire has no force law: it adds its mass and inertia to the spindle and gives the spindle a cylinder, or the triangle mesh in `mesh` (Wavefront text) when the description has a `Contact Mesh` section. The solver of the world then makes the wheel load, and `wheelState` reports zero force. The spindle takes collision family 1 and the contact material of the tire. A spindle that already has a collision shape is rejected. In Rust use `RigidTire::from_json(text, mesh_loader)` and `System::add_rigid_wheel(spindle, spec, offset, tire, mesh)`. The cylinder centre is `offset` along the spindle Y axis. `compiledQuirks: true` places it along the spindle Z axis, as `ChRigidTire` does in the library as built. A mesh moves by `offset` along Y only when the offset exceeds 1 mm.
 
+### Deformable FEA tires
+
+`tire_fea` builds the meshes of the deformable tires of Chrono::Vehicle: `ANCFTire` (4-node `ChElementShellANCF_3423` or 8-node `ChElementShellANCF_3833` shells), `ReissnerTire` (`ChElementShellReissner4`, with the lugs of `ChElementHexaCorot_8` and their `ChLinkNodeFace` stitches), `ANCFToroidalTire`, `ReissnerToroidalTire`, and the HMMWV classes `HMMWV_ANCFTire`, `HMMWV_ANCF4LumpedTire` and `HMMWV_ReissnerTire`. `TireSpec::from_json` reads the JSON files; `TireSpec::build(frame, compiled_quirks)` creates the nodes (positions, slopes or frames, velocities of the moving wheel), the elements with their bead, sidewall and tread layers, and the rim nodes of `GetConnectedNodes`. `analysis::mass_properties` is `ChMesh::ComputeMassProperties`, `analysis::pressure_forces` the generalised loads of `CreatePressureLoad`, `analysis::internal_forces` the internal forces of the shells.
+
+```js
+const tire = await createFeaTire(wasm, "hmmwv-ancf4");   // or the text of an ANCFTire / ReissnerTire file
+tire.setDivisions(30, 2, 4, 6);                            // fewer elements around the tire
+tire.build({ position: [0, 0, 0.5], angularVelocity: [0, 10, 0] });
+const { mass, inertia } = tire.mass();
+const load = tire.pressure(200e3);                        // N and N m per node coordinate
+```
+
+- `tests/tire_fea.{rs,mjs}` replay `tests/tire-fea.csv` from `src/tests/rust/tire-fea.sh` (5315 rows, ten tires in a rotated, moving wheel frame): node states, element layers and lengths, rim nodes, lug links, mass and inertia, node and element masses, the pressure load at 150 kPa and the internal forces at a perturbed state (for the full-size HMMWV tires a band of 100 perturbed nodes). The largest difference is 3e-13 relative to the largest value of a tire.
+- Each lug node is stitched to the triangle of smallest fit, with the arithmetic of `utils::PointTrianglePlaneDistance` (the normal is scaled by the reciprocal of its length, as `ChVector3::operator/` does). Lug points in the mirror plane of two triangles fit both equally to 1e-14, so a plain division picks the other triangle; all 40 lug links of the small tire and all 400 of the full-size `HMMWV_ReissnerTire.json` match the compiled triangles natively. The Wasm sine and cosine differ by an ulp and flip five of the 400 full-size ties; the Wasm replay accepts the mirror triangle only when it shares an edge with the compiled one and fits equally within 1e-12.
+- Defaults that differ from the compiled library (`compiled_quirks: true` restores it): the node frames of `ReissnerTire` and `HMMWV_ReissnerTire` turn with the wheel; Reissner tires have the mass of their lumped shell mass matrix and of their lug hexahedra (`V rho / 8` per node) where `ChMesh::ComputeMassProperties` gives zero; every Reissner layer is damped with its own stiffness where the shared `ChDampingReissnerRayleigh` keeps the matrix of its first layer.
+- Limits: 512 circumferential and 256 transversal divisions, 20000 nodes, 16 layers per section, 64 materials, 4096 profile points, 4096 lug points and 4096 lug ribbons (copies included), 1 MiB of JSON. The largest mesh stays below 96 MiB of Wasm memory.
+- Not ported: `SolidFEATire` and `ChSolidFEATire` (Abaqus mesh, `ChMeshSurface` pressure), the contact surfaces and rim links in a running system, `ChVehicleCosimTireNodeFlexible`, and a tire pressed on a plane.
+
 ### Vehicle model classes
 
 The tire classes of `chrono_models/vehicle` set their numbers in code, and the files of `data/vehicle` do not always hold the same numbers (`HMMWV_FialaTire` has a vertical damping of 75 N·s/m, `hmmwv/tire/HMMWV_FialaTire.json` 7500). `src/tests/rust/models-tires.sh` reads the parameters of each compiled class after `Initialize` and writes them in the JSON schema of its template. The table is `src/vehicle_models/tires.tsv`: HMMWV Fiala, TMeasy, TMsimple, Pac89, Pac02 and rigid, Sedan TMeasy, TMsimple, Pac02 and rigid, CityBus TMeasy, Pac02 and rigid.
@@ -4724,17 +4742,20 @@ nonzero velocity therefore changes momentum. Setting the point mass
 to zero leaves all element contributions intact. Nonlinear networks
 already created from the mesh retain their own snapshots.
 
-By default gravity acts on the entire lumped mass. To match Chrono's
-`ChMesh`, call `mesh.setAutomaticGravity(true)` or
-`mesh.set_automatic_gravity(true)` in Rust. Only point masses and
-tetrahedra then contribute weight. Bars still contribute inertia.
-Pass `false` to disable mesh gravity. Both settings preserve applied
-loads and gravity on coupled rigid bodies. Nonlinear networks capture
-the setting at creation.
+Gravity follows Chrono's `ChMesh`, whose automatic gravity is on by
+default (`setAutomaticGravity(true)`): only point masses and tetrahedra
+contribute weight. Bars contribute inertia but no weight, because
+`ChElementBar` is not a `ChLoadableUVW` and its gravity force is zero.
+Pass `false` to `mesh.setAutomaticGravity` or
+`mesh.set_automatic_gravity` to disable mesh gravity. Both settings
+preserve applied loads and gravity on coupled rigid bodies. Nonlinear
+networks capture the setting at creation.
 
-Read the setting with `automaticGravity()` or `automatic_gravity()`.
-The default returns `null` in JavaScript and `None` in Rust. Restore
-that default with `useLumpedGravity()` or `use_lumped_gravity()`.
+Read the setting with `automaticGravity()` or `automatic_gravity()`:
+`true` (`Some(true)`) by default, `null` (`None`) after
+`useLumpedGravity()` or `use_lumped_gravity()`. That lumped mode, which
+ChMesh does not have, applies gravity to the entire lumped mass, bars
+included.
 
 Move a free or fixed node to a world position in metres with
 `mesh.setPosition(id, [x, y, z])` or Rust `Mesh::set_position(id, position)`.
@@ -6362,9 +6383,32 @@ const { q, force, plastic } = mount.evaluate({ ...a, position: [0.7, 0, 0] }, b)
 - A plastic law needs positive stiffness and yield force on each axis. The
   C++ class divides by a zero stiffness when the damping force alone
   reaches the yield limit; Rust rejects such a law and keeps the bushing.
-- The loads act on states that the caller passes: no Rust mesh step applies
-  them yet, and the finite-difference Jacobian of these stiff loads
-  (`ChLoadCustomMultiple::ComputeJacobian`) is not ported.
+- `beam::euler::Motion::add_node_bushing` puts a spherical, plastic, mate or
+  generic bushing between two beam nodes (`addNodeBushing` and `nodeBushing`
+  on `createEulerBeam` and `createEulerFrame` take the spherical and mate
+  laws), as a
+  stiff load in a `ChLoadContainer`: each step of the linearized implicit
+  Euler method adds `Q` and `dt R + dt² K` of the forward differences of
+  1e-8 of `ChLoadCustomMultiple::ComputeJacobian`. A plastic history moves
+  once per step; the compiled class also moves it in the 24 perturbed
+  `ComputeQ` calls of its Jacobian. The compiled load applies the `Q` of the
+  last of those calls (angular velocity of B larger by 1e-8 rad/s), because
+  `ChLoadBase::Update` does not evaluate `Q` again; the port applies `Q` at
+  the state. The bushings between a node and a body still act only on
+  states that the caller passes.
+- [fea_node_bushing_step.rs](tests/fea_node_bushing_step.rs) and
+  [fea_node_bushing_step.mjs](tests/fea_node_bushing_step.mjs) replay 50
+  steps of a cantilever of three Euler beams with a spherical and a mate
+  bushing between nodes 1 and 3, with and without damping. The forward
+  differences make each run sensitive to the last bit of its input: one ulp
+  of the tip force moves the angular velocity by 4e-8 rad/s without damping
+  and by 2e-6 rad/s with it. The largest errors against the compiled table
+  are 3.4e-11 m and 1.4e-7 rad/s without damping, 8.5e-10 m and 4.7e-6 rad/s
+  with it.
+- `Clone()` of a stiff load copies the raw pointer `m_jacobians`
+  (ChLoad.h:145) and the destructor of each copy deletes it (ChLoad.cpp:32):
+  a clone of an updated bushing frees the Jacobian of the original, and the
+  next step crashes in `ChLoadBase::LoadKRMMatrices`.
 - `ComputeQ(nullptr, nullptr)` of `ChLoadNodeXYZRotNodeXYZRot` casts the
   nodes to `ChBody` (ChLoadsNodeXYZRot.cpp:106) and dereferences the null
   result: the generator records the crash. Rust always takes the states.
@@ -6423,12 +6467,16 @@ const { solution, pivots } = await luSolve(source, [[0, 2, 1], [1, 1, 0], [3, 0,
   header documents (ChUtilsFEA.h:33); the compiled function replaces it by
   1e-20 and returns true, which `lu_factor_with(a, true)` and
   `compiledQuirks: true` reproduce. The matrix with a zero column of the
-  table is the failing input.
+  table is a failing input, and so is `[[1, 1], [1, 1 + 1e-16]]`, whose
+  second pivot cancels to exactly zero: the compiled solution of `[1, 0]` is
+  `[-1e20, 1e20]`. A pivot that is small but not zero (`[[1, 1], [1, 1 +
+  1e-12]]`) is kept, and rows scaled by 1e10 and 1e-10 are solved as
+  compiled: the header gives no threshold for "close to singular".
 - The header does not compile as written: it includes the missing
   `chrono/core/ChMatrixNM.h` (ChUtilsFEA.h:24), and its `ChMatrixNM<T, N, 1>`
   arguments are row-major column vectors that Eigen rejects. The generator
   supplies a shim header and column-major vectors and keeps the algorithms.
-- [fea_lu.rs](tests/fea_lu.rs) and [fea_lu.mjs](tests/fea_lu.mjs) replay 18
+- [fea_lu.rs](tests/fea_lu.rs) and [fea_lu.mjs](tests/fea_lu.mjs) replay 26
   compiled factorizations and solutions bitwise with the compiled quirks,
   check the default on each, and test the order limit of the export.
 
@@ -8323,6 +8371,7 @@ const drumCount = drums.step(dt, [options], [false]);
 - `multicore_contact::ContactBatch` and `createContactProjector` evaluate supplied rigid contact bias, diagonal compliance and impulse projections. Native batches accept one to eight workers. Wasm uses one.
 - `Terrain::disc_contact` and `world.discTerrainContact(center, axle, radius, width, method)` query a wheel disc without changing the system. JS methods are `"single"`, `"four-points"` and `"envelope"`. Mounted Fiala and TMeasy tires default to `"single"`. Use `world.setWheelDiscMethod(id, "four-points")` or `"envelope"` to change a sampler. Both methods persist across checkpoints.
 - `wheel::TMeasyModel::from_json` and JS `world.addWheel(spindle, wheelJSON, tireJSON, offset)` support load-estimated and full-parameter tires. `TMeasyTire::from_json` retains the load-estimated interface. On a bare rim use `world.fitTMeasy(id, tireJSON)`. Read tread deflection in metres with `world.tmeasyBristles(id)`. Only an accepted step advances history. Geometric separation clears it. `world.tmeasyVertical(id)` returns the fitted vertical spring coefficients and load limits. WH01 flag `0x20` stores full tire parameters. This extension requires an updated reader. Alternate bristle integrators remain open.
+- `wheel::WheelTestRig` is the logic of `ChWheelTestRig` for a wheel without a suspension: settings, the constant-slip ramps (`test_rig_ramp`, `test_rig_rot_speed`), the masses of `CreateMechanism`, terrain placement, the drop and measurement phases of `Advance` with the delayed motor functions, and the measured quantities with the 21 output channels. The carrier, slip body, motors, tire and terrain are the caller's multibody model. The C++ documents a default gravity of 9.81 m/s^2 and constructs 9.8; `WheelTestRig::new(true)` gives the compiled value. `createWheelTestRig(source, options)` gives it in JavaScript. `rust/tests/wheel_test_rig.rs` and `.mjs` feed the hub states of the compiled rig (HMMWV Fiala tire, rigid patch, five scenarios, 580 steps) to it: phases, delays and motor functions agree exactly, channel values exactly and angles within 4e-16 rad.
 - `wheel::SlipRig` and `createSlipRig(source, tireJSON, { center, actuation: "linear", baseSpeed: 2.5, slip: 0.25, delay: 0.2, ramp: 0.5 })` support imposed motion at fixed height. Use m/s for linear actuation or rad/s for `"angular"`. Call `synchronize()` and `advance(dt)` on the JS rig to exchange contact loads and integrate work.
 - `synchrono::WheeledChannel` and `createWheeledChannel(source, { key: [0, 1], wheelCount: 4, heartbeat: 0.01 })` track one owner. Pass timestamped chassis and wheel frames to `synchronize` in order. This is an in-process vehicle replica.
 - `synchrono::messages` holds every SynMessage class: wheeled, tracked and copter states and descriptions, SCM terrain, SPAT, MAP with its approaches, the environment message and the simulation message. `encode_buffer` and `decode_buffer` write and read the size-prefixed buffer of SynFlatBuffersManager. The bytes equal the output of the C++ FlatBufferBuilder. In JS, `await createSynMessages(source)` gives `encode(messages)` and `decode(packet)` with plain objects as in `synchrono/messages_json.rs`. Decoding a top-level approach message fails, as the C++ factory does. A decoded tracked state carries `time`, which the C++ class drops.
@@ -8359,6 +8408,8 @@ The port replaces MPI, DDS and a ROS 2 installation with open web standards. The
 - `RigidMeshTire::from_json(json, obj)` is the tire of `ChVehicleCosimTireNodeRigid`: its contact mesh, normals and material go to the terrain as Chrono sends them. `TireType::from_spec` reads the type of a tire file.
 - `replay::rig_replay` builds the three nodes of a recorded single-wheel run from the trace of `src/tests/rust/vehicle-cosim.sh`. That script runs the real rig, rigid tire and rigid or SCM terrain nodes as three MPI ranks, and the rig with the bypass tire node on rigid terrain, and records every MPI call. `replay::ReplayTire` selects the rigid or bypass tire, and an extra rank of the trace replays as `OtherNode` (`RigReplayNode::other`). The replay takes the rig motion and the terrain forces from the trace; the messages, the tire node and the rig filters are computed.
 - `TestRig` is the physics of `ChVehicleCosimRigNode` on `physics::System`: chassis and spindle on a speed motor, the carrier of the attached drawbar-pull rig on a vertical slide, and either a carrier speed motor (imposed slip) or a resistive force ramp (imposed angular speed), solved with the Barzilai-Borwein solver in Euler implicit linearized steps. A terrain force acts from the update that ends the step after the exchange, as `ChLoadBodyForce` does. `RigidTerrain` is `ChVehicleCosimTerrainNodeRigid` with SMC contact: the container box, and one proxy per tire with the received mesh, cylinder or sphere (the cylinder of the bypass tire node does not reproduce the C++ run: over `vehicle-cosim-bypass.csv` the normal force differs by up to 4307 N, 5641 N against 1334 N at exchange 299, and the ratio drifts from 1.7 to 3.1; the cause is not established); `RigidTerrain::from_json` reads a RIGID specification file (at most 64 KiB, no MultiStep tangential model). Fixed proxies keep the received velocity in the contact damping, as Chrono's fixed bodies do. With the rigid tire node they run the single-wheel rig without a recording: `rust/tests/vehicle_cosim_rig.rs` (one loop and threads) and `rust/tests/vehicle_cosim_rig.mjs` (one Web Worker per rank, `createCosimReplay` options `rig` and `rigidTerrain`) stay within 2e-12 m and 2e-9 m/s of the recorded spindle states and 1e-5 N of the recorded terrain forces over 300 steps.
+- `RoverNode` is the physics of `ChVehicleCosimViperNode` and `ChVehicleCosimCuriosityNode` behind `WheeledMbsNode`: the rover of `robot::viper` or `robot::curiosity` at the initial location raised by the terrain height and turned by the initial yaw, its wheels as spindles in the C++ order, and the load (rover mass less the wheels) / wheel count on each tire node. The rover models do not step, so `advance` is an error and the node covers the initialization and the step-0 synchronization. `vehicle_cosim::Serial` runs the phases of `serial` one at a time. `rust/tests/vehicle_cosim_rover.rs` and `.mjs` (`cosimRoverExchange`) compute every rank (rover, rigid terrain, bypass tires) and reproduce all 108 and 154 recorded messages of the compiled runs within 8e-16. The C++ nodes pass a null driver to the rover without `SetDriver` and leave the initial yaw unset; here the drive mode defaults to direct and the yaw to zero.
+- `ChronoTerrainType` and `spec_type` / `spec_size` are the type names and specification readers of `ChVehicleCosimTerrainNodeChrono`, the base of the Chrono terrain nodes: an unreadable text or one without "Type" or "Patch dimensions" gives UNKNOWN and a zero size, as in the C++; a "Type" or size entry of another JSON kind, on which rapidjson has no defined result, and a text above 64 KiB are errors. `RigidTerrain::from_json` and `ScmTerrain::from_json` read their type and patch size through the same functions. `createCosimTerrainTypes(source)` gives `typeName`, `typeFromString`, `typeFromSpec` and `sizeFromSpec` in JavaScript; `rust/tests/vehicle_cosim_terrain_types.rs` and `.mjs` compare them with the compiled class over the seven specification files and ten edge texts.
 - `ScmTerrain` is `ChVehicleCosimTerrainNodeSCM`: the SCM grid of `SCMTerrain::Initialize(length, width, spacing)` centred at (length / 2, 0, 0) and a free proxy per tire; `ScmTerrain::from_json` reads an SCM specification file. The C++ soil rays meet a proxy mesh through `cbtChTriangleShape::rayTest`: the face moved by the proxy contact radius toward the ray, a cylinder around each edge and a sphere at each vertex (ChSystemSMC has no collision envelope). Here each face and two copies moved by the radius along both normals are ray-cast, which gives the C++ depth on faces; the edge cylinders and vertex spheres are not modelled. Over the recorded SCM run 97 of 5512 ray hits are on an edge cylinder, where the ray here meets the face itself 2.1 to 2.5 mm higher; three of them touch soil that is not already pressed deeper, and those exchanges differ by up to 21 %. The other 297 terrain forces agree within 1e-4 of the recorded force before the first of them and 3e-4 after it. Closed loop (`rust/tests/vehicle_cosim_scm.rs`, and `scmTerrain` in `rust/tests/vehicle_cosim_rig.mjs`) the spindle stays within 6e-5 m and 5e-3 m/s of the C++ run. Active domains are not used: the whole grid is tested.
 - `DbpRig::output_line(time)` is one line of `DBP.dat` as `ChVehicleCosimWheeledMBSNode::OutputData` writes it (seven values in `std::scientific` with precision 7, each followed by two spaces), `None` before the time delay; `dbpOutputLine(time)` of `createCosimReplay` returns it in JavaScript. `results.dat` and the frame files of the nodes are not written.
 - The C++ rigid terrain reader tests "Hertz" twice, so "PlainCoulomb" in a specification file keeps the Hertz model; `RigidTerrain::from_json(text, true)` reproduces that, `false` selects plain Coulomb.

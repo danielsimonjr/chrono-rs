@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+ChFEATire()	44	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Base data of every tire.
+~ChFEATire()	46	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+EnableRimConnection()	49	missing — rim links are listed, not built	missing	missing
+IsRimConnectionEnabled()	50	missing — rim links are listed, not built	missing	missing
+AddVisualShapeFEA()	53	missing — visualisation	missing	missing
+GetMesh()	56	rust/src/tire_fea/mesh.rs TireMesh	createFeaTire nodes	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes and elements.
+GetContactSurface()	60	missing — the contact surfaces are not built	missing	missing
+GetSurfaceMesh()	66	missing — the contact surfaces are not built	missing	missing
+GetLoadContainer()	69	rust/src/tire_fea/analysis.rs pressure_forces	createFeaTire pressure	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The loads as generalised forces.
+ReportTireForce()	76	missing — rim links are not built in a system	missing	missing
+AddVisualizationAssets()	79	missing — visualisation	missing	missing
+RemoveVisualizationAssets()	82	missing — visualisation	missing	missing
+GetConnectedNodes()	93	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
+CreateMesh()	97	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
+CreatePressureLoad()	103	rust/src/tire_fea/analysis.rs pressure_forces	createFeaTire pressure	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — 150 kPa, two Gauss points.
+CreateContactSurface()	107	missing — contact surfaces of the fea lane are not used	missing	missing
+CreateRimConnections()	112	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	missing — the links are not built in a system
+InitializeInertiaProperties()	128	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — ComputeMassProperties.
+UpdateInertiaProperties()	131	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Same computation in the current node state.
+Initialize()	134	rust/src/tire_fea.rs TireSpec::build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — CreateMesh in a moving wheel frame; pressure fallback in effective_pressure.

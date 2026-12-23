@@ -27,18 +27,19 @@ fn patch(bar_density: f64) -> Mesh {
 fn cases() -> [(Mesh, f64); 4] {
     // The tip has 5 kg of point mass, 2 kg of bar and 1 kg of tetrahedron.
     // With a persistent 4 N pull, the entries give the net axial force in N.
+    // The default is ChMesh automatic gravity: the bar mass gets no weight.
     let initial = patch(4.);
-    let mut automatic = initial.clone();
-    automatic.set_automatic_gravity(true);
-    let mut disabled = automatic.clone();
+    let mut lumped = initial.clone();
+    lumped.use_lumped_gravity();
+    let mut disabled = lumped.clone();
     disabled.set_automatic_gravity(false);
     let mut restored = disabled.clone();
-    restored.use_lumped_gravity();
+    restored.set_automatic_gravity(true);
     [
-        (initial, -4.),
-        (automatic, -2.),
+        (initial, -2.),
+        (lumped, -4.),
         (disabled, 4.),
-        (restored, -4.),
+        (restored, -2.),
     ]
 }
 

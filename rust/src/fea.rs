@@ -241,7 +241,10 @@ impl MassParts {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+/// A structural mesh, `ChMesh`. Gravity follows `ChMesh::SetAutomaticGravity(true)`, the C++ default: point masses and
+/// tetrahedra get weight, bars get none (`ChElementBar` is no `ChLoadableUVW`, so its gravity force is zero).
+/// [`Mesh::use_lumped_gravity`] selects a lumped model in which every lumped mass, bars included, gets weight.
+#[derive(Clone, Debug)]
 pub struct Mesh {
     pub gravity: Vec3,
     pub(crate) nodes: Vec<Node>,
@@ -256,7 +259,26 @@ pub struct Mesh {
     weighted: Vec<(Vec3, Vec3)>,
 }
 
+impl Default for Mesh {
+    fn default() -> Self {
+        Self {
+            gravity: Vec3::ZERO,
+            nodes: Vec::new(),
+            masses: Vec::new(),
+            solids: Vec::new(),
+            bars: Vec::new(),
+            time: 0.,
+            corotated: false,
+            automatic_gravity: Some(true),
+            forces: Vec::new(),
+            next: Vec::new(),
+            weighted: Vec::new(),
+        }
+    }
+}
+
 impl Mesh {
+    /// An empty mesh with the gravitational acceleration `gravity` in m/s² and ChMesh automatic gravity.
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
@@ -271,12 +293,13 @@ impl Mesh {
         self.automatic_gravity = Some(enabled);
     }
 
-    /// Restore the default of applying gravity to all lumped mass.
+    /// Apply gravity to all lumped mass, bars included. ChMesh has no such mode; the default is
+    /// `set_automatic_gravity(true)`.
     pub fn use_lumped_gravity(&mut self) {
         self.automatic_gravity = None;
     }
 
-    /// The ChMesh setting, or None for the default lumped gravity model.
+    /// The ChMesh setting (`Some(true)` by default), or None for the lumped gravity model.
     pub fn automatic_gravity(&self) -> Option<bool> {
         self.automatic_gravity
     }
@@ -796,6 +819,22 @@ mod tests {
     }
 
     #[test]
+    fn default_gravity_is_the_automatic_gravity_of_ch_mesh() {
+        // ChMesh starts with automatic_gravity_load true (ChMesh.h:47): point masses and elements that implement
+        // gravity get weight, a ChElementBar (no ChLoadableUVW) gets none.
+        for mut mesh in [Mesh::default(), Mesh::new(Vec3::new(0., -9.81, 0.))] {
+            mesh.gravity = Vec3::new(0., -9.81, 0.);
+            let base = mesh.add_node(Vec3::ZERO, true).unwrap();
+            let tip = mesh.add_node_with_mass(Vec3::Y * 2.0, false, 3.).unwrap();
+            mesh.add_bar(base, tip, 0.5, 2.0, 400.0, 0.1).unwrap();
+            assert_eq!(mesh.automatic_gravity(), Some(true));
+            assert_eq!(mesh.gravity_force(tip), Vec3::new(0., -9.81, 0.) * 3.);
+            mesh.use_lumped_gravity();
+            assert_eq!(mesh.gravity_force(tip), Vec3::new(0., -9.81, 0.) * 4.);
+        }
+    }
+
+    #[test]
     fn axial_load_stress_and_tangent_matrix() {
         let mut mesh = cantilever();
         mesh.set_load(1, Vec3::Y * 10.0).unwrap();
@@ -829,6 +868,8 @@ mod tests {
     #[test]
     fn uniform_acceleration_does_not_stretch_free_bar() {
         let mut mesh = Mesh::new(-Vec3::Z * 10.0);
+        // Uniform acceleration needs weight on the bar mass; ChMesh gives it none.
+        mesh.use_lumped_gravity();
         mesh.add_node(Vec3::ZERO, false).unwrap();
         mesh.add_node(Vec3::X, false).unwrap();
         mesh.add_bar(0, 1, 1.0, 1.0, 1.0, 0.0).unwrap();
