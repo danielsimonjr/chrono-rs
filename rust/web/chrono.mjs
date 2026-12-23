@@ -17862,6 +17862,47 @@ export async function jsonArchiveToXml(source, json) {
     return exchangeText(wasm, wasm.exchange_json_to_xml());
 }
 
+// The generic archive of chrono/serialization over a model { objects, root } (the JSON form
+// of crate::chrono_serialization::model_json: objects { type, registered, version, tag,
+// settableTag, containerName, members } and members { name, kind, value, flags }).
+async function archiveModel(source, kind, model, options) {
+    check(model && typeof model === "object" && options && typeof options === "object");
+    const wasm = await geometryInput(source, JSON.stringify({ model, options }));
+    const size = wasm.archive_model_run(kind);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return fmiText(wasm, size);
+}
+
+// ChArchiveOutASCII text of the root object. Options: useVersions (false),
+// clusterClassVersions, suppressNames, cutAllPointers, cutShallowPointers,
+// emptyShallowContainers, useGetTagAsId, cutPointers [object], externalPointers
+// [[object, id]], externalTags [tag], rootName ("root") and compiledQuirks.
+export async function archiveAscii(source, model, options = {}) {
+    return archiveModel(source, 0, model, options);
+}
+
+// ChObjectExplorer: FetchValues results [{ name, type, isArray, isClass, isPointer, value }]
+// for a path such as "leafs/'leafB'/x" (mode "values"), the double of FetchValue or null
+// (mode "value"), or IsObject of the root or of options.value (mode "isObject").
+// useWildcards and useUserNames default to true; compiledQuirks gives the compiled search.
+export async function exploreArchive(source, model, path, options = {}) {
+    check(typeof path === "string" && path.length <= 4096);
+    return JSON.parse(await archiveModel(source, 1, model, { mode: "values", ...options, path }));
+}
+
+// ChArchivePointerMap: { idToObject [[tag, object]], objectToId [[object, tag]], shared
+// [[object, registered name]] } of the objects with a tag other than -1.
+export async function archivePointerMap(source, model, options = {}) {
+    return JSON.parse(await archiveModel(source, 2, model, options));
+}
+
+// ChArchiveSetUniqueTags: { tags, next }, the tag of each object (null without GetTag)
+// after the walk from startingId (1). skipAlreadyTagged, processObjectsByValue and
+// processObjectsByReference default to true.
+export async function archiveUniqueTags(source, model, options = {}) {
+    return JSON.parse(await archiveModel(source, 3, model, options));
+}
+
 const MATH_BINARY_KINDS = ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"];
 
 // Write a JSON math archive as a ChArchiveOutBinary stream (little endian, 64-bit size_t).

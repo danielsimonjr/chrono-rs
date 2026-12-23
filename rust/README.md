@@ -1133,6 +1133,27 @@ object when its member is in `XmlOptions::empty_object_keys`. The writer escapes
 such as one with a space, is rejected. In JavaScript use `xmlArchiveToJson` and
 `jsonArchiveToXml`.
 
+`chrono_serialization::model` is the name-value model of `ChArchive.h`: a
+`NameValue` (`ChNameValue`) holds a `Value` (`ChValue`: the ten scalar types, an
+`EnumMapper`, a `GetSet` pair, a container, an object by value, a shared or raw
+`Pointer`, or a `VersionWrite` call), and the `ClassObject`s of an `Archive`
+carry the typeid name, the registered name and version, `GetTag`, `SetTag` and
+`ArchiveContainerName`. `ArchiveOut` walks a value as `ChArchiveOut` does: object
+IDs from 1,000,000,001, `cut_all_pointers`, `cut_shallow_pointers`,
+`cut_pointers`, `empty_shallow_containers`, `unbind_external_pointer`,
+`external_tags`, `use_gettag_as_id` and clustered class versions. The heads are
+`ascii::ArchiveOutAscii` (the exact text of ChArchiveOutASCII),
+`explorer::ObjectExplorer` (ChObjectExplorer: `fetch_value`, `fetch_values` with
+`*`, `?` and quoted user names, `is_object`) and `utils::PointerMap` and
+`utils::SetUniqueTags` (ChArchiveUtils). `compiled_quirks` reproduces the
+compiled classes where they contradict their documentation or crash: the tag ID
+without its documented negative sign, the tag read through a null pointer, the
+explorer that never finds a `bool`, stops at the first string, returns spurious
+inner containers and follows null pointers, and the unique tags that test the
+by-value flag for pointers. A walk visits at most `MAX_STEPS` values. In
+JavaScript `archiveAscii`, `exploreArchive`, `archivePointerMap` and
+`archiveUniqueTags` take the JSON form of `model_json` (`rust/tests/archive_model.rs`, `.mjs`).
+
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
 The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
 `char`, four bytes for `int`, `unsigned int`, `float` and enums, eight bytes for

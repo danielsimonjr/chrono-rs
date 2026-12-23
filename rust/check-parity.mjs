@@ -225,6 +225,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid OpenSim stand-in row");
             continue;
         }
+        if (name === "archive-model") {
+            // A row kind and a case, a search path or a label, then dump text, names, typeid names or numbers.
+            assert.ok(/^(ascii|ascii-reject|ascii-crash|fetch|isobject|reuse|subfetch|pointermap|tags)$/.test(fields[0]) &&
+                fields.length >= 3, "Invalid archive model row");
+            continue;
+        }
         if (name === "fmi2-visual-shapes") {
             // A case and a row kind, then description fields, names, shape classes or numbers.
             assert.ok(/^(archive|archive-integer|visual|visual-real|visual-unversioned|members)$/.test(fields[0]) &&

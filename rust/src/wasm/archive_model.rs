@@ -1,0 +1,250 @@
+//! The generic archive of chrono/serialization (crate::chrono_serialization::model) for
+//! JavaScript: ChArchiveOutASCII, ChObjectExplorer, ChArchivePointerMap and
+//! ChArchiveSetUniqueTags over the JSON form of a model.
+
+use super::geometry::INPUT;
+use crate::chrono_serialization::ascii::ArchiveOutAscii;
+use crate::chrono_serialization::explorer::{Found, ObjectExplorer};
+use crate::chrono_serialization::model::{ArchiveOut, NameValue, Value};
+use crate::chrono_serialization::model_json::{archive_from_value, value_from_json, MAX_JSON};
+use crate::chrono_serialization::utils::{PointerMap, SetUniqueTags};
+use crate::json::Value as Json;
+
+fn put_text(text: String) -> usize {
+    let n = text.len();
+    INPUT.with(|b| b.replace(text.into_bytes()));
+    n
+}
+
+fn flag(options: &Json, key: &str, default: bool) -> Result<bool, String> {
+    match options.get(key) {
+        None => Ok(default),
+        Some(v) => v.as_bool().ok_or_else(|| format!("{key} is not a boolean")),
+    }
+}
+
+fn indices(options: &Json, key: &str, objects: usize) -> Result<Vec<usize>, String> {
+    let Some(list) = options.get(key) else {
+        return Ok(Vec::new());
+    };
+    list.as_array()
+        .ok_or_else(|| format!("{key} is not a list"))?
+        .iter()
+        .map(|v| {
+            v.as_i64()
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|i| *i < objects)
+                .ok_or_else(|| format!("{key} names a missing object"))
+        })
+        .collect()
+}
+
+/// The settings of ChArchive and ChArchiveOut from the options.
+fn settings(archive: &mut ArchiveOut, options: &Json, objects: usize) -> Result<(), String> {
+    archive.use_versions = flag(options, "useVersions", archive.use_versions)?;
+    archive.cluster_class_versions = flag(options, "clusterClassVersions", true)?;
+    archive.cut_all_pointers = flag(options, "cutAllPointers", false)?;
+    archive.cut_shallow_pointers = flag(options, "cutShallowPointers", false)?;
+    archive.empty_shallow_containers = flag(options, "emptyShallowContainers", false)?;
+    archive.use_gettag_as_id = flag(options, "useGetTagAsId", false)?;
+    archive.compiled_quirks = flag(options, "compiledQuirks", false)?;
+    archive.cut_pointers = indices(options, "cutPointers", objects)?
+        .into_iter()
+        .collect();
+    if let Some(list) = options.get("externalPointers") {
+        for pair in list.as_array().ok_or("externalPointers is not a list")? {
+            let p = pair
+                .as_array()
+                .filter(|p| p.len() == 2)
+                .ok_or("an external pointer is not [object, id]")?;
+            let object = p[0]
+                .as_i64()
+                .and_then(|i| usize::try_from(i).ok())
+                .filter(|i| *i < objects);
+            let id = p[1].as_i64().and_then(|i| usize::try_from(i).ok());
+            match (object, id) {
+                (Some(o), Some(id)) => archive.unbind_external_pointer(o, id),
+                _ => {
+                    return Err(
+                        "an external pointer names a missing object or a negative ID".into(),
+                    )
+                }
+            }
+        }
+    }
+    archive.external_tags = indices(options, "externalTags", usize::MAX)?
+        .into_iter()
+        .collect();
+    Ok(())
+}
+
+fn found_json(found: &[Found]) -> String {
+    let items: Vec<Json> = found
+        .iter()
+        .map(|f| {
+            let value = match &f.value {
+                Value::Bool(b) => Json::Bool(*b),
+                Value::Int(i) => Json::Int((*i).into()),
+                Value::Double(x) => Json::Float(*x),
+                Value::Float(x) => Json::Float(f64::from(*x)),
+                Value::Char(c) => Json::Int((*c).into()),
+                Value::Unsigned(u) => Json::Int((*u).into()),
+                Value::UnsignedLong(u) | Value::UnsignedLongLong(u) => Json::Str(u.to_string()),
+                Value::Text(s) => Json::Str(s.clone()),
+                Value::Object(i) => Json::object(vec![("object", Json::Int(*i as i64))]),
+                _ => Json::Null,
+            };
+            Json::object(vec![
+                ("name", Json::Str(f.name.clone())),
+                ("type", Json::Str(f.type_name.clone())),
+                ("isArray", Json::Bool(f.is_array())),
+                ("isClass", Json::Bool(f.is_class())),
+                ("isPointer", Json::Bool(f.is_pointer())),
+                ("value", value),
+            ])
+        })
+        .collect();
+    Json::Array(items).to_text()
+}
+
+fn run(kind: u32, input: &Json) -> Result<String, String> {
+    let model = input.get("model").ok_or("no model")?;
+    let (mut archive, root) = archive_from_value(model)?;
+    let options = input
+        .get("options")
+        .cloned()
+        .unwrap_or(Json::Object(Vec::new()));
+    let n = archive.objects.len();
+    let root_value = NameValue::new(
+        options
+            .get("rootName")
+            .and_then(Json::as_str)
+            .unwrap_or("root"),
+        Value::Object(root),
+    );
+    match kind {
+        0 => {
+            let mut out = ArchiveOutAscii::new();
+            settings(&mut out.archive, &options, n)?;
+            out.set_suppress_names(flag(&options, "suppressNames", false)?);
+            out.write(&archive, &root_value)?;
+            Ok(out.text().to_owned())
+        }
+        1 => {
+            let mut ex = ObjectExplorer::new();
+            ex.set_use_wildcards(flag(&options, "useWildcards", true)?);
+            ex.set_use_user_names(flag(&options, "useUserNames", true)?);
+            ex.compiled_quirks = flag(&options, "compiledQuirks", false)?;
+            let path = options
+                .get("path")
+                .and_then(Json::as_str)
+                .ok_or("path is not a string")?;
+            match options
+                .get("mode")
+                .and_then(Json::as_str)
+                .unwrap_or("values")
+            {
+                "value" => Ok(ex
+                    .fetch_double(&archive, root, path)?
+                    .map_or(Json::Null, Json::Float)
+                    .to_text()),
+                "values" => Ok(found_json(ex.fetch_values(&archive, root, path)?)),
+                "isObject" => {
+                    let mut budget = 1 << 16;
+                    let value = match options.get("value") {
+                        None => Value::Object(root),
+                        Some(v) => value_from_json(v, &mut budget)?,
+                    };
+                    Ok(Json::Bool(ex.is_object(&archive, &value)?).to_text())
+                }
+                _ => Err("mode is value, values or isObject".into()),
+            }
+        }
+        2 => {
+            let mut map = PointerMap::new();
+            map.process_objects_byval = flag(&options, "processObjectsByValue", false)?;
+            map.process_objects_byref = flag(&options, "processObjectsByReference", true)?;
+            map.build_map_id_ptr = flag(&options, "buildMapIdPtr", true)?;
+            map.build_map_ptr_id = flag(&options, "buildMapPtrId", true)?;
+            map.write(&archive, &root_value)?;
+            let mut ids: Vec<(usize, usize)> = map.id_to_object.into_iter().collect();
+            ids.sort_unstable();
+            let mut shared: Vec<(usize, String)> = map.shared.into_iter().collect();
+            shared.sort_unstable();
+            let pairs = |v: Vec<(usize, usize)>| {
+                Json::Array(
+                    v.into_iter()
+                        .map(|(a, b)| Json::Array(vec![Json::Int(a as i64), Json::Int(b as i64)]))
+                        .collect(),
+                )
+            };
+            let mut objects: Vec<(usize, usize)> = map.object_to_id.into_iter().collect();
+            objects.sort_unstable();
+            Ok(Json::object(vec![
+                ("idToObject", pairs(ids)),
+                ("objectToId", pairs(objects)),
+                (
+                    "shared",
+                    Json::Array(
+                        shared
+                            .into_iter()
+                            .map(|(i, name)| {
+                                Json::Array(vec![Json::Int(i as i64), Json::Str(name)])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ])
+            .to_text())
+        }
+        3 => {
+            let start = match options.get("startingId") {
+                None => 1,
+                Some(v) => v
+                    .as_i64()
+                    .and_then(|v| i32::try_from(v).ok())
+                    .ok_or("startingId is not an int")?,
+            };
+            let mut tags = SetUniqueTags::new(start);
+            tags.skip_already_tagged = flag(&options, "skipAlreadyTagged", true)?;
+            tags.process_objects_byval = flag(&options, "processObjectsByValue", true)?;
+            tags.process_objects_byref = flag(&options, "processObjectsByReference", true)?;
+            tags.compiled_quirks = flag(&options, "compiledQuirks", false)?;
+            tags.write(&mut archive, &root_value)?;
+            let list = archive
+                .objects
+                .iter()
+                .map(|o| o.tag.map_or(Json::Null, |t| Json::Int(t.into())))
+                .collect();
+            Ok(Json::object(vec![
+                ("tags", Json::Array(list)),
+                ("next", Json::Int(tags.current_id.into())),
+            ])
+            .to_text())
+        }
+        _ => Err("unknown kind".into()),
+    }
+}
+
+/// `kind` 0: ChArchiveOutASCII text; 1: ChObjectExplorer results; 2: ChArchivePointerMap;
+/// 3: ChArchiveSetUniqueTags. The input buffer holds `{ model, options }` as JSON (at most
+/// 4 MiB, see model_json for the model). The buffer then holds the text or JSON result;
+/// returns its byte count, or minus the length of the error text. The archive model
+/// holds at most MAX_VALUES values and an ASCII text at most 8 MiB, which keep one call
+/// below 96 MiB of Wasm memory.
+#[no_mangle]
+pub extern "C" fn archive_model_run(kind: u32) -> isize {
+    let input = INPUT.with_borrow(|b| {
+        (b.len() <= MAX_JSON)
+            .then(|| std::str::from_utf8(b).ok().and_then(Json::parse))
+            .flatten()
+    });
+    let result = match input {
+        None => Err("input is not JSON of at most 4 MiB".to_owned()),
+        Some(j) => run(kind, &j),
+    };
+    match result {
+        Ok(text) => put_text(text) as isize,
+        Err(e) => -(put_text(e) as isize),
+    }
+}

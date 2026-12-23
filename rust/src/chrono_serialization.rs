@@ -7,5 +7,13 @@
 //! writes JSON archives also reads and writes XML. Binary streams carry no names or
 //! types, so each class needs a [binary::Shape] that gives its member order and C++
 //! types. The shapes that exist are listed in [binary].
+//!
+//! [model] is the name-value model of `ChArchive.h` with the traversal of
+//! `ChArchiveOut`; [ascii], [explorer] and [utils] are archive heads over it.
+pub mod ascii;
 pub mod binary;
+pub mod explorer;
+pub mod model;
+pub mod model_json;
+pub mod utils;
 pub mod xml;
