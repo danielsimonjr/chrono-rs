@@ -520,8 +520,9 @@ fn kinetic_energy(sys: &SystemSmc, tags: &[i32], j: f64) -> f64 {
     0.5 * ke
 }
 
-/// The particle states of a checkpoint text; rejects a count other than
-/// `particles`, a missing or non-finite value and a tag that differs.
+/// The particle states of a checkpoint text, each rotation scaled to unit
+/// length; rejects a count other than `particles`, a missing or non-finite
+/// value, a rotation norm outside 0.5 to 1.5 and a tag that differs.
 fn read_checkpoint(
     text: &str,
     sys: &mut SystemSmc,
@@ -563,8 +564,13 @@ fn read_checkpoint(
     }
     for (k, v) in states.into_iter().enumerate() {
         let b = sys.body_mut(start + k).ok_or_else(bad)?;
+        // Six digits leave the norm up to about 1e-6 from 1, which the step
+        // refuses; the C++ keeps the quaternion as read (SetRot).
+        let q = Quat::new(v[3], v[4], v[5], v[6]);
+        let inv = 1. / (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt();
+        let q = Quat::new(q.w * inv, q.x * inv, q.y * inv, q.z * inv);
         let ok = b.set_position(Vec3::new(v[0], v[1], v[2]))
-            && b.set_rotation(Quat::new(v[3], v[4], v[5], v[6]))
+            && b.set_rotation(q)
             && b.set_velocity(Vec3::new(v[7], v[8], v[9]))
             && b.set_rotation_dt(Quat::new(v[10], v[11], v[12], v[13]));
         if !ok {
@@ -943,6 +949,32 @@ mod tests {
         let mut u = small();
         assert!(u.set_checkpoint(&text));
         assert!(u.construct().is_err());
+    }
+
+    #[test]
+    fn a_bed_read_from_a_checkpoint_steps() {
+        // The checkpoint keeps six digits, so a turned grain comes back with
+        // a quaternion whose norm differs from 1 by up to about 1e-6.
+        let mut t = small();
+        t.settle().unwrap();
+        // The first particle turned by 90 degrees about X, in six digits.
+        let mut lines: Vec<String> = t
+            .write_checkpoint()
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let mut tokens: Vec<&str> = lines[2].split(' ').collect();
+        tokens[4..8].copy_from_slice(&["0.707107", "0.707107", "0", "0"]);
+        lines[2] = tokens.join(" ");
+        let mut u = small();
+        assert!(u.set_checkpoint(&lines.join("\n")));
+        u.construct().unwrap();
+        let q = u.system().unwrap().bodies()[1].rotation();
+        let n = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
+        assert!((n - 1.).abs() <= 1e-15, "norm squared {n}");
+        assert!((q.w - 0.5f64.sqrt()).abs() < 1e-6 && (q.x - q.w).abs() < 1e-15);
+        u.settle().unwrap();
     }
 
     #[test]
