@@ -5,6 +5,10 @@ use crate::math::{Quat, Vec3};
 use crate::multicore_contact::{smc, Contact, ContactBatch, Mode};
 use std::cell::RefCell;
 
+/// Contacts of one Wasm solve or build, and entries of each input matrix.
+const WASM_CONTACTS: usize = 2048;
+const WASM_ENTRIES: usize = 1 << 18;
+
 thread_local! {
     static CONTACTS: RefCell<Option<ContactBatch>>=const{RefCell::new(None)};
 }
@@ -94,12 +98,11 @@ pub extern "C" fn multicore_rigid_rigid(
 ) -> i32 {
     use crate::collision::system::RigidContact;
     use crate::multicore_contact::constraints::{Body, RigidRigid, MAX_BODIES};
-    use crate::multicore_contact::solver::MAX_CONTACTS;
     let Some(layout) = mode(layout) else {
         return -1;
     };
     let (nc, nb) = (contacts as usize, bodies as usize);
-    if nc > MAX_CONTACTS || nb > MAX_BODIES {
+    if nc > WASM_CONTACTS || nb > MAX_BODIES {
         return -1;
     }
     DATA.with_borrow_mut(|data| {
@@ -210,7 +213,7 @@ pub extern "C" fn multicore_solve(
     tol_speed: f64,
 ) -> i32 {
     use crate::multicore_contact::settings::{SolverSettings, SolverType};
-    use crate::multicore_contact::solver::{SchurProblem, MAX_CONTACTS, MAX_ENTRIES};
+    use crate::multicore_contact::solver::SchurProblem;
     let kinds = [
         SolverType::Apgd,
         SolverType::ApgdRef,
@@ -227,7 +230,7 @@ pub extern "C" fn multicore_solve(
         return -1;
     };
     let (nc, nd, nm) = (contacts as usize, nd as usize, nm as usize);
-    if nc > MAX_CONTACTS || nd > MAX_ENTRIES || nm > MAX_ENTRIES || !tol_speed.is_finite() {
+    if nc > WASM_CONTACTS || nd > WASM_ENTRIES || nm > WASM_ENTRIES || !tol_speed.is_finite() {
         return -1;
     }
     let rows = layout.width() * nc;

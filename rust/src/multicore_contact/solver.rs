@@ -15,12 +15,13 @@
 use super::settings::{SolverMeasures, SolverSettings, SolverType};
 use super::{project_one, Contact, Mode};
 
-/// Largest number of contacts that [`SchurProblem::new`] accepts.
-pub const MAX_CONTACTS: usize = 2048;
+/// Largest number of contacts that [`SchurProblem::new`] accepts (the
+/// contact limit of the sphere step).
+pub const MAX_CONTACTS: usize = 65_536;
 /// Largest number of velocity unknowns.
 pub const MAX_DOF: usize = 6 * 4096;
 /// Largest number of stored entries of each input matrix.
-pub const MAX_ENTRIES: usize = 1 << 18;
+pub const MAX_ENTRIES: usize = 1 << 20;
 /// Largest number of entries of N that Jacobi and Gauss-Seidel build.
 pub const MAX_SCHUR_ENTRIES: usize = 1 << 21;
 /// Largest iteration count of one solve.

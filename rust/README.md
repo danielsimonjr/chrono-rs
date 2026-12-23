@@ -2517,13 +2517,14 @@ solver for 1, 10 and 100 iterations on the problem of one compiled
 ChSystemMulticoreNSC step in the NORMAL, SLIDING and SPINNING layouts (72
 solves, with the residual histories and the early exits at step × tolerance),
 and native and Wasm results match bit for bit under a declared bound of 1e-12.
-The sliding APGD scenes call the same APGD. The compiled quirks are kept and
+The sliding APGD scenes call the same APGD, and the sphere step the same Jacobi. The compiled quirks are kept and
 documented: the APGD and APGDREF step estimates read a product that cleared
 its own input (L = 1), the Armijo test of BB never backtracks below 10e29,
 and CG returns its unset iteration member (0); its convergence norm reads a
 partial last triple, which the port pads with zeros. A problem takes at most
-2048 contacts, 24576 velocities, 2^18 entries per matrix, 2^21 entries of N
-and 10000 iterations; invalid input leaves the impulses unchanged.
+65536 contacts (2048 through Wasm), 24576 velocities, 2^20 entries per matrix
+(2^18 through Wasm), 2^21 entries of N and 10000 iterations; invalid input
+leaves the impulses unchanged.
 `multicore_contact::settings` holds the defaults of `solver_settings` and
 `solver_measures`, one test each.
 
