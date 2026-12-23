@@ -586,7 +586,18 @@ mod tests {
         assert_eq!(float("4.9e-324"), Some(f64::from_bits(1)));
         assert_eq!(float("1e-999"), Some(0.));
         assert_eq!(float("+.5"), Some(0.5));
-        for bad in ["3.40282357e38", "1e39", "inf", "nan", "'.inf '", "0x1F", "1,5", "1.5e+", ".", "+"] {
+        for bad in [
+            "3.40282357e38",
+            "1e39",
+            "inf",
+            "nan",
+            "'.inf '",
+            "0x1F",
+            "1,5",
+            "1.5e+",
+            ".",
+            "+",
+        ] {
             assert_eq!(single(bad), None, "{bad}");
         }
         for bad in ["'.inf '", "1,5", "1.5e+", ".", "+", "0x", "1e5x"] {
