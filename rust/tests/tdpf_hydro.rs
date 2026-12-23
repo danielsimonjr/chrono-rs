@@ -369,6 +369,7 @@ fn invalid_models_are_refused() {
 /// regular wave (1 m, 1.3 rad/s, depth 2000 m): sphere_5.0/sphere.h5 (g = 9.81) and a copy
 /// whose /simulation_parameters/g is 9.80665, for each sea state gravity. Rows: file
 /// gravity, sea state gravity, elevation, velocity x, velocity z.
+#[allow(clippy::excessive_precision)]
 const COMPILED_GRAVITY: [[f64; 5]; 8] = [
     [
         9.81,
