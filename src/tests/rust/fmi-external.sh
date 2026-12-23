@@ -14,6 +14,8 @@
 #   step,V,scene,k,t,y0,y1,x,v,der(x),der(v),u
 #                                      GetStates and the variables after step k (k = 0: the
 #                                      initial states and the variables after Initialize)
+#                                      (der(v) at k = 0 is printed as 0: the C++ unit leaves it
+#                                      uninitialized)
 #   reject,V,code,thrown               setters called after Initialize
 # Scenes: 0 FMI 2, the demo (x = 2.5, mu = 1.5, u = sin t as a std::function), 1000 steps of
 # 0.01 s; 1 FMI 3, x = -1, v = 0.5, mu = 0.3 and u a ChFunctionSine (0.8, 0.25 Hz, phase 0.4)
@@ -107,7 +109,10 @@ static void lists(ChExternalFmu& fmu, int version) {
 
 static void row(ChExternalFmu& fmu, int version, int scene, int k, double t, const ChVectorDynamic<>& y) {
     csv << "step," << version << "," << scene << "," << k << "," << t << "," << y(0) << "," << y(1);
-    for (const char* n : {"x", "v", "der(x)", "der(v)", "u"}) csv << "," << fmu.GetRealVariable(n);
+    // der(v) before the first step is the uninitialized member `a` of vdpFMU.h: printed as 0 so
+    // that the table regenerates identically; the replays do not compare it.
+    for (const char* n : {"x", "v", "der(x)", "der(v)", "u"})
+        csv << "," << ((k == 0 && std::string(n) == "der(v)") ? 0.0 : fmu.GetRealVariable(n));
     csv << "\n";
 }
 
