@@ -9905,6 +9905,24 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 disconnectDriveline() {
                     check(wasm.wheeled_sync_disconnect());
                 },
+                // ChAutomaticTransmission::GetDriveMode: "forward", "neutral" or "reverse".
+                driveMode() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return ["forward", "neutral", "reverse"][flags & 3];
+                },
+                // ChWheeledVehicle::ParkingBrake: true after applyParkingBrake(true), also when no axle locks.
+                parkingBrake() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return (flags & 4) !== 0;
+                },
+                // True after disconnectDriveline.
+                isDrivelineDisconnected() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return (flags & 8) !== 0;
+                },
                 // ChAutomaticTransmission::SetDriveMode: "forward" (first gear), "neutral" or "reverse", kept by
                 // the following synchronize calls.
                 setDriveMode(mode) {

@@ -60,11 +60,13 @@ assert.equal(car.applyParkingBrake(false), false);
 car.setDriveMode("forward");
 car.addExternalLoad({ force: [1000, 0, 0] });
 car.disconnectDriveline();
+assert.deepEqual([car.driveMode(), car.parkingBrake(), car.isDrivelineDisconnected()], ["forward", false, true]);
 run(car, 40, 0.8);
 system.restore(saved);
 run(car, 150, 0.3);
 assert.ok(same(system.checkpoint(), reference), "the restored vehicle departs from the saved run");
 assert.deepEqual(car.state(), state);
+assert.deepEqual([car.driveMode(), car.parkingBrake(), car.isDrivelineDisconnected()], ["reverse", true, false]);
 // The restored flags act as before the detour: the brake is on, reverse is kept, a second load index follows.
 assert.equal(car.applyParkingBrake(true), true);
 assert.equal(car.applyParkingBrake(false), false);
@@ -90,5 +92,9 @@ assert.equal(car.addExternalLoad({ force: [1, 0, 0] }), 2);
     const g = await scene();
     g.system.restore(empty);
     assert.throws(() => g.car.synchronize(), RangeError);
+    assert.throws(() => g.car.driveMode(), RangeError);
+    assert.throws(() => g.car.parkingBrake(), RangeError);
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    assert.equal(raw.wheeled_sync_flags(), -1);
 }
 console.log("wheeled checkpoint: restored run identical");

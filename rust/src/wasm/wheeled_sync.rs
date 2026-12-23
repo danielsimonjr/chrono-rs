@@ -265,6 +265,23 @@ pub extern "C" fn wheeled_sync_drive_mode(mode: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// `GetDriveMode`, `ParkingBrake` and the disconnect flag of the vehicle:
+/// the drive mode (0 forward, 1 neutral, 2 reverse) plus 4 when the parking
+/// brake is on and 8 after `DisconnectDriveline`; -1 without a vehicle in
+/// the world.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_flags() -> i32 {
+    with_vehicle(|car| {
+        let mode = match car.drive_mode() {
+            DriveMode::Forward => 0,
+            DriveMode::Neutral => 1,
+            DriveMode::Reverse => 2,
+        };
+        mode + 4 * i32::from(car.parking_brake()) + 8 * i32::from(car.is_driveline_disconnected())
+    })
+    .unwrap_or(-1)
+}
+
 /// `DisconnectDriveline`. False without a vehicle or when the driveline IDs
 /// no longer match the shaft train.
 #[no_mangle]
