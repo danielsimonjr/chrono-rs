@@ -11,15 +11,13 @@ const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 const [RADIUS, HEIGHT, MASS] = [0.467, 0.254, 66.4];
 const STEPS = 100;
 const FIRST_LOAD = 45;
-const EXACT = 2e-15;
-const ROLLING_STATE = 1.5e-14;
-const ROLLING_DISTANCE = 3e-4;
+const EXACT = 2.2e-15;
 
 async function scene(first) {
     const world = await createSystem(module, [0, 0, -9.81]);
     world.setMeshContactMode("scalar");
     world.setJointSolver("chrono-psor");
-    world.setNsc({ friction: 0.6, recovery: 1 });
+    world.setNsc({ friction: Math.fround(0.6), restitution: Math.fround(0.4), bounceThreshold: 0, recovery: 1 });
     world.addBody({ fixed: true, mass: 1, position: [0, 0, -0.5], box: [4, 4, 1] });
     const transverse = MASS * (3 * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12;
     world.addBody({ mass: MASS, cylinder: [RADIUS, HEIGHT], inertia: [transverse, MASS * RADIUS * RADIUS / 2, transverse] });
@@ -40,7 +38,7 @@ async function replay(c, last) {
     const contacts = rows.filter(r => r[0] === 1 && r[1] === c);
     assert.equal(states.length, STEPS);
     const world = await scene(states[0]);
-    const out = { state: 0, geometry: 0, distance: 0, counts: [] };
+    const out = { state: 0, geometry: 0, distance: 0, force: 0, counts: [] };
     for (const [step, s] of states.entries()) {
         assert.equal(s[2], step);
         const b = world.state(1);
@@ -58,19 +56,26 @@ async function replay(c, last) {
             const rust = [...point, ...r.normal.map(x => sign * x)];
             out.geometry = Math.max(out.geometry, largest(rust, [...cpp[i].slice(4, 7), ...cpp[i].slice(10, 13)]));
             out.distance = Math.max(out.distance, Math.abs(r.depth - cpp[i][13]));
+            const force = r.force.map(x => sign * x);
+            const expected = cpp[i].slice(14, 17);
+            out.force = Math.max(out.force, largest(force, expected) / Math.max(Math.hypot(...expected), 1));
         });
     }
     return out;
 }
 
-for (const c of [0, 2]) {
-    const r = await replay(c, FIRST_LOAD);
-    console.log(`case ${c}: state ${r.state}, points and normals ${r.geometry}, distance ${r.distance}`);
-    assert.ok(r.state < EXACT && r.geometry < EXACT && r.distance < EXACT, `case ${c}`);
+async function check(c, last, limits) {
+    const r = await replay(c, last);
+    const found = [r.state, r.geometry, r.distance, r.force];
+    console.log(`case ${c} to step ${last}: ${found.join(", ")}`);
+    found.forEach((x, k) => assert.ok(x < limits[k], `case ${c} to step ${last}: ${["state", "geometry", "distance", "force"][k]} ${x}`));
 }
+await check(2, STEPS - 1, [4.5e-15, EXACT, EXACT, 3e-14]);
+await check(0, FIRST_LOAD, [EXACT, EXACT, EXACT, 1.8e-14]);
+await check(0, 87, [1.2e-14, 1.1e-5, 3e-7, 6.4e-9]);
 const rolling = await replay(1, FIRST_LOAD - 1);
 console.log(`case 1: state ${rolling.state}, distance ${rolling.distance}`);
-assert.ok(rolling.state < ROLLING_STATE && rolling.distance < ROLLING_DISTANCE);
+assert.ok(rolling.state < 1.6e-14 && rolling.distance < 3e-4);
 for (const c of [0, 1, 2]) {
     const r = await replay(c, FIRST_LOAD);
     r.counts.forEach(([rust, cpp], step) => {

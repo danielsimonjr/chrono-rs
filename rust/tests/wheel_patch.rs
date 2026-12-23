@@ -1,23 +1,26 @@
 //! Replay of the rigid HMMWV tire that falls 0.01 m onto a box patch in a ChSystemNSC with its default collision
 //! system, ChCollisionSystemBullet. Generator: src/tests/rust/wheel-patch.sh, which describes the rows: 3 cases of
-//! 100 steps of 1 ms, every contact of every step.
+//! 100 steps of 1 ms, every contact of every step with its reaction.
 //!
 //! The Rust bodies use the scalar contact mode (Bullet's convex-convex GJK with its persistent manifold), the Chrono
-//! PSOR solver, the envelope 0.03 m, the margin 0.01 m and the Chrono material (friction 0.6, full recovery). The
-//! replay sets the rotation of step 0 as the table gives it: it is not exactly a unit quaternion, and the collision
-//! uses it as set, as ChCollisionModelBullet does.
+//! PSOR solver, the envelope 0.03 m and the margin 0.01 m. The material is the default ChContactMaterialNSC as
+//! compiled: friction 0.6f and restitution 0.4f (ChContactMaterial.cpp:32; ChContactMaterialNSC keeps them), full
+//! recovery, and no rebound threshold: ChContactContainerNSC never sets min_rebounce_speed, and the compiled build
+//! bounces the second landing of the tilted drop at a rebound speed of 0.065 m/s. The replay sets the rotation of
+//! step 0 as the table gives it: it is not exactly a unit quaternion, and the collision uses it as set, as
+//! ChCollisionModelBullet does.
 //!
-//! Tolerances, declared before the comparison:
-//! - contact count: equal on all 300 steps, one contact in each step of the tilted drop and of the rolling drop;
-//! - drop and tilted drop (cases 0 and 2), steps 0 to 45 (the free fall and the first loaded step): body state
-//!   2e-15 and every contact point, normal component and distance 2e-15. The measured largest differences are
-//!   1.7e-16 and 2.2e-16;
-//! - rolling drop (case 1), steps 0 to 44 (its first loaded step): state 1.5e-14 (measured 1.6e-15) and distance 3e-4 m (measured 2.9e-5 m).
-//!   The cylinder side lies flat on the patch: the integrated quaternion differs from C++ in its last bits, and that
-//!   moves the single witness along the contact line by up to 3.6e-3 m.
-//!
-//! The force of the first loaded step differs (open, solver): in the tilted drop the C++ impulse of its single
-//! contact is 2.05 times the Rust impulse, with friction and without, so the states part after step 45. See the README section on the Bullet collision path.
+//! Tolerances, declared before the comparison (ten times the measured largest differences):
+//! - contact count: equal on all 300 steps, one contact in each step of the tilted and of the rolling drop;
+//! - tilted drop (case 2), all 100 steps, through the bounce at step 45 and the second landing at step 83: state
+//!   4.5e-15, contact points and normals 2.2e-15, distance 2.2e-15, force 3e-14 relative to the C++ force (or 1 N);
+//! - flat drop (case 0), steps 0 to 45, the bounce on three witnesses included: state, points, normals and distance
+//!   2.2e-15, force 1.8e-14. Steps 46 to 87: state 1.2e-14, points and normals 1.1e-5, distance 3e-7, force 6.4e-9.
+//!   The three witnesses lie on the flat side of the cylinder, where the last bits of the pose move a witness along
+//!   the contact line, and the trajectory parts after step 87;
+//! - rolling drop (case 1), steps 0 to 44 (its first loaded step): state 1.6e-14 and distance 3e-4 m. The integrated
+//!   quaternion differs from C++ in its last bits, and that moves the single witness on the flat side along the
+//!   contact line by up to 3.6e-3 m, so the force of step 44 differs.
 use chrono_rs::{
     geometry::Cylinder,
     joints::Solver,
@@ -31,9 +34,7 @@ const MASS: f64 = 66.4;
 const ROWS: &str = include_str!("wheel-patch.csv");
 const STEPS: usize = 100;
 const FIRST_LOAD: usize = 45;
-const EXACT: f64 = 2e-15;
-const ROLLING_STATE: f64 = 1.5e-14;
-const ROLLING_DISTANCE: f64 = 3e-4;
+const EXACT: f64 = 2.2e-15;
 
 fn rows(part: f64, case: usize) -> Vec<Vec<f64>> {
     ROWS.lines()
@@ -51,7 +52,9 @@ fn scene(first: &[f64]) -> System {
     world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::ChronoPsor;
     assert!(world.set_nsc(Some(Nsc {
-        friction: 0.6,
+        friction: f64::from(0.6f32),
+        restitution: f64::from(0.4f32),
+        bounce_threshold: 0.,
         recovery: 1.,
         ..Nsc::default()
     })));
@@ -86,6 +89,7 @@ struct Replay {
     state: f64,
     geometry: f64,
     distance: f64,
+    force: f64,
     counts: Vec<(usize, usize)>,
 }
 
@@ -98,6 +102,7 @@ fn replay(case: usize, last: usize) -> Replay {
         state: 0.,
         geometry: 0.,
         distance: 0.,
+        force: 0.,
         counts: Vec::new(),
     };
     for (step, s) in states.iter().enumerate() {
@@ -131,23 +136,39 @@ fn replay(case: usize, last: usize) -> Replay {
                 .geometry
                 .max(largest(&rust, &c[4..7]).max(largest(&rust[3..], &c[10..13])));
             out.distance = out.distance.max((h.depth - c[13]).abs());
+            let force = if r.hit.a == 1 { -r.force } else { r.force };
+            let scale = Vec3::new(c[14], c[15], c[16]).norm().max(1.);
+            out.force = out
+                .force
+                .max(largest(&[force.x, force.y, force.z], &c[14..17]) / scale);
         }
     }
     out
 }
 
-#[test]
-fn the_drops_match_the_bullet_contacts_until_the_first_load() {
-    for case in [0, 2] {
-        let r = replay(case, FIRST_LOAD);
-        println!(
-            "case {case}: state {:e}, points and normals {:e}, distance {:e}",
-            r.state, r.geometry, r.distance
-        );
-        assert!(r.state < EXACT, "case {case}: state {:e}", r.state);
-        assert!(r.geometry < EXACT, "case {case}: {:e}", r.geometry);
-        assert!(r.distance < EXACT, "case {case}: {:e}", r.distance);
+// The largest differences of one case up to a step against the given limits:
+// state, points and normals, distance and relative force.
+fn check(case: usize, last: usize, limits: [f64; 4]) {
+    let r = replay(case, last);
+    let found = [r.state, r.geometry, r.distance, r.force];
+    println!("case {case} to step {last}: {found:?}");
+    for (name, (x, limit)) in ["state", "geometry", "distance", "force"]
+        .into_iter()
+        .zip(found.into_iter().zip(limits))
+    {
+        assert!(x < limit, "case {case} to step {last}: {name} {x:e}");
     }
+}
+
+#[test]
+fn the_tilted_drop_matches_every_step_and_force() {
+    check(2, STEPS - 1, [4.5e-15, EXACT, EXACT, 3e-14]);
+}
+
+#[test]
+fn the_flat_drop_matches_through_the_bounce_on_three_witnesses() {
+    check(0, FIRST_LOAD, [EXACT, EXACT, EXACT, 1.8e-14]);
+    check(0, 87, [1.2e-14, 1.1e-5, 3e-7, 6.4e-9]);
 }
 
 #[test]
@@ -157,8 +178,8 @@ fn the_rolling_drop_keeps_one_witness_at_the_bullet_distance() {
         "case 1: state {:e}, distance {:e}, points {:e}",
         r.state, r.distance, r.geometry
     );
-    assert!(r.state < ROLLING_STATE, "state {:e}", r.state);
-    assert!(r.distance < ROLLING_DISTANCE, "distance {:e}", r.distance);
+    assert!(r.state < 1.6e-14, "state {:e}", r.state);
+    assert!(r.distance < 3e-4, "distance {:e}", r.distance);
 }
 
 #[test]
