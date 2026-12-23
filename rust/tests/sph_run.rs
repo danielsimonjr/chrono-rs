@@ -270,7 +270,7 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     // radius of the case row, 0.04 m long.
     if let Some(s) = shape {
         let wheel = s[2] == 1.;
-        assert_eq!(wheel, motion.len() > 0, "case {case} shape kind");
+        assert_eq!(wheel, !motion.is_empty(), "case {case} shape kind");
         close(s[6], head[25], "shape radius");
         close(s[7], if wheel { 0.04 } else { 0. }, "shape length");
         let center = if wheel {
