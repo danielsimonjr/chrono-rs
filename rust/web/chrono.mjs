@@ -8511,11 +8511,12 @@ function shaftApi(wasm, coupled) {
             return counts.links++;
         },
         // Zero pitch jams immediately on reversal. A toothed ratchet allows
-        // backlash up to the last tooth, with pitch and phase in radians.
+        // backlash up to the last tooth, with pitch and phase in radians. As in
+        // the ChShaftsFreewheel constructor, the default is 24 teeth (pitch 2π/24).
         addFreewheel(a, b, options = {}) {
             endpoints(a, b);
             check(options && typeof options === "object" && !Array.isArray(options));
-            const { forward = true, pitch = 0, teeth, phase = 0 } = options;
+            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0 } = options;
             check(typeof forward === "boolean" && Number.isFinite(phase));
             check(Number.isFinite(pitch) && pitch >= 0);
             if (teeth !== undefined) {

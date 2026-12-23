@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChApi ChShaftsFreewheel : public ChShaftsCouple	37	rust/src/shaft.rs Link::Freewheel	train.addFreewheel(a,b,options)	rust/tests/freewheel.rs + rust/web/test.mjs — Jamming and phased ratchets, both directions. Always solved as a one-sided row, no linear-solver engage/release model.
-ChShaftsFreewheel()	42	rust/src/shaft.rs Link::freewheel	train.addFreewheel(a,b)	rust/tests/freewheel.rs + rust/web/test.mjs — Explicit pitch in Rust. JS default pitch 0 is jamming; C++ default is a 24-tooth ratchet.
+ChShaftsFreewheel()	42	rust/src/shaft.rs Link::freewheel	train.addFreewheel(a,b)	rust/tests/freewheel.rs + rust/web/test.mjs — Explicit pitch in Rust. The JS default is the 24-tooth ratchet of C++ (pitch 2π/24); pitch 0 is jamming.
 ChShaftsFreewheel(const ChShaftsFreewheel& other)	43	rust/src/shaft/checkpoint.rs Train::clone	copy.restore(train.checkpoint())	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Whole train copy with the tooth record.
 ~ChShaftsFreewheel() {}	44	missing	missing	missing — Lifetime follows the owning train.
 Clone() const override	47	rust/src/shaft/checkpoint.rs Train::clone	copy.restore(train.checkpoint())	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Whole train snapshot, no per-link clone.
