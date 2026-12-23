@@ -57,6 +57,11 @@ for (const [c, name, contents] of [[2, "box.obj", OBJ], [3, "wedge.stl", stl], [
     f.setFilename(`/tmp/${name}`);
     assert.deepEqual(flat(f.getBoundingBox(contents)), find(2, c), name);
 }
+const ASCII_STL = "solid wedge\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 3 0.5\nendloop\nendfacet\nfacet normal 0 1 0\nouter loop\nvertex 0 0 0\nvertex 0 3 0.5\nvertex -1 0 4\nendloop\nendfacet\nendsolid wedge\n";
+f.setFilename("/tmp/ascii.stl");
+assert.deepEqual(flat(f.getBoundingBox(ASCII_STL, { compiled: true })), find(2, 6));
+assert.deepEqual(flat(f.getBoundingBox(ASCII_STL)), [-1, 0, 0, 2, 3, 4]);
+assert.deepEqual(flat(f.getBoundingBox(stl, { compiled: true })), find(2, 3));
 f.setFilename("meshes/wheel.obj");
 assert.equal(f.getFilename(), text(0));
 assert.throws(() => f.setFilename("x".repeat(4097)), RangeError);

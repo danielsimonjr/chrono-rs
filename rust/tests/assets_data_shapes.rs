@@ -9,7 +9,7 @@ use chrono_rs::{
     curve::BezierCurve,
     geometry::Aabb,
     line_bezier::LineBezier,
-    line_path::Piece,
+    line_path::{LinePath, Piece},
     math::Vec3,
     rays::Material,
     surface::ConnectedAsset,
@@ -198,6 +198,14 @@ fn shapes_match_chrono() {
     );
     assert_eq!(aabb(path.bounding_box()), r[2..]);
     assert!(path.path_geometry().is_none());
+    let segment = Piece::Segment {
+        start: Vec3::new(0., 0., 0.),
+        end: Vec3::new(1., 2., 2.),
+    };
+    let geometry = Arc::new(LinePath::new(vec![(segment, 1.)], false).unwrap());
+    path.set_path_geometry(geometry.clone());
+    assert!(Arc::ptr_eq(path.path_geometry().unwrap(), &geometry));
+    assert_eq!(aabb(path.bounding_box()), r[2..]);
     path.set_num_render_points(17).unwrap();
     path.set_thickness(0.25).unwrap();
     assert_eq!(
@@ -299,4 +307,13 @@ fn rejected_input_keeps_state() {
     let ascii = ModelFileShape::new("w.stl").unwrap();
     let b = ascii.bounding_box(ASCII_STL.as_bytes());
     assert_eq!(aabb(b), [-1., 0., 0., 2., 3., 4.]);
+    // The compiled C++ reads it as binary and returns the empty box.
+    assert_eq!(
+        bits(&aabb(ascii.bounding_box_compiled(ASCII_STL.as_bytes()))),
+        bits(find(&rows(), 2., 6.))
+    );
+    assert_eq!(
+        aabb(ascii.bounding_box_compiled(&binary_stl())),
+        aabb(ascii.bounding_box(&binary_stl()))
+    );
 }

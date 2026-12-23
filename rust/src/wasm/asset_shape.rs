@@ -202,10 +202,19 @@ pub extern "C" fn asset_shape_text(target: u32) -> u32 {
     n
 }
 
-/// GetBoundingBox of the model file whose contents are the input bytes.
+/// GetBoundingBox of the model file whose contents are the input bytes;
+/// `compiled` reads STL as binary only, as the compiled C++ does.
 #[no_mangle]
-pub extern "C" fn asset_shape_file_box() -> usize {
-    let b = INPUT.with_borrow(|bytes| SHAPES.with_borrow(|s| s.file.bounding_box(bytes)));
+pub extern "C" fn asset_shape_file_box(compiled: bool) -> usize {
+    let b = INPUT.with_borrow(|bytes| {
+        SHAPES.with_borrow(|s| {
+            if compiled {
+                s.file.bounding_box_compiled(bytes)
+            } else {
+                s.file.bounding_box(bytes)
+            }
+        })
+    });
     output(aabb(b).to_vec())
 }
 

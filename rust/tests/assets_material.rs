@@ -137,3 +137,27 @@ fn texture_files() {
         .unwrap();
     assert!(m.set_emissive_power(-1.).is_none() && m.set_fresnel_max(f64::NAN).is_none());
 }
+
+#[test]
+fn bsdf_types_keep_the_cpp_order() {
+    // ChVisualBSDFType values 0 to 10.
+    let order = [
+        BsdfType::Diffuse,
+        BsdfType::Specular,
+        BsdfType::Dielectric,
+        BsdfType::Glossy,
+        BsdfType::SimplePrincipled,
+        BsdfType::Principled,
+        BsdfType::Hapke,
+        BsdfType::Retroreflective,
+        BsdfType::Vdb,
+        BsdfType::VdbHapke,
+        BsdfType::VdbVol,
+    ];
+    assert_eq!(BsdfType::ALL, order);
+    let mut m = Material::default();
+    for t in order {
+        m.set_bsdf(t);
+        assert_eq!(m.bsdf, t);
+    }
+}

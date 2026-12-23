@@ -9499,7 +9499,9 @@ before the end of the window. A reset or restore invalidates open scans.
   `ShapeProperties` (the mutable, double-faced and visible flags and the
   material list of ChVisualShape), `ModelFileShape` (file name, scale,
   and `bounding_box(contents)` from OBJ or STL bytes, since there is no
-  file system), `LineShape` and `PathShape` (curve, name, render points,
+  file system; `bounding_box_compiled` reads STL as binary only, as the
+  compiled ChTriangleMeshConnected::LoadSTLMesh does, so an ASCII STL
+  gives the empty box), `LineShape` and `PathShape` (curve, name, render points,
   thickness) and `TriangleMeshShape` (mesh, flags, scale, modified
   vertices), and `Camera` for ChCamera. Boxes follow C++: a Bézier line bounds its knots, other
   curves keep the empty box. `await createAssetShapes(source)` exposes one

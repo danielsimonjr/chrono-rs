@@ -67,7 +67,13 @@ assert.throws(() => m.setHapkeParameters(NaN, 0, 0, 0, 0, 0, 0), RangeError);
 assert.throws(() => m.set("bsdf", "PHONG"), RangeError);
 row(6);
 assert.equal(m.values().bsdf, "VDBVOL");
-assert.equal(bsdfTypes.length, 11);
+assert.deepEqual(bsdfTypes, ["DIFFUSE", "SPECULAR", "DIELECTRIC", "GLOSSY", "SIMPLEPRINCIPLED", "PRINCIPLED", "HAPKE",
+    "RETROREFLECTIVE", "VDB", "VDBHAPKE", "VDBVOL"]);
+for (const [i, name] of bsdfTypes.entries()) {
+    m.set("bsdf", name);
+    assert.equal(m.values().row[27], i);
+}
+m.set("bsdf", "VDBVOL");
 assert.equal(m.values().hapke.roughness, Math.fround(0.35));
 assert.equal(rows.length, expected.length);
 // Single precision values agree to the bit.

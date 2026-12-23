@@ -156,6 +156,20 @@ impl ModelFileShape {
     /// Wavefront, .stl or .STL as STL; any other name or a file that does
     /// not parse gives the empty box. As in C++ the scale is not applied.
     pub fn bounding_box(&self, contents: &[u8]) -> Aabb {
+        self.box_of(contents, false)
+    }
+
+    /// GetBoundingBox as compiled: ChTriangleMeshConnected::LoadSTLMesh
+    /// reads every STL file as binary, so an ASCII STL gives the empty box.
+    pub fn bounding_box_compiled(&self, contents: &[u8]) -> Aabb {
+        self.box_of(contents, true)
+    }
+
+    fn box_of(&self, contents: &[u8], binary_only: bool) -> Aabb {
+        let binary = contents.len() >= 84
+            && contents[80..84].try_into().is_ok_and(|n: [u8; 4]| {
+                (contents.len() - 84) as u64 == 50 * u64::from(u32::from_le_bytes(n))
+            });
         let ext = self.filename.rsplit_once('.');
         let mesh = match ext {
             Some((stem, "obj" | "OBJ")) if !stem.is_empty() && !stem.ends_with('/') => {
@@ -163,7 +177,9 @@ impl ModelFileShape {
                     .ok()
                     .and_then(|text| ConnectedAsset::from_obj(text, false, false).ok())
             }
-            Some((stem, "stl" | "STL")) if !stem.is_empty() && !stem.ends_with('/') => {
+            Some((stem, "stl" | "STL"))
+                if !stem.is_empty() && !stem.ends_with('/') && (binary || !binary_only) =>
+            {
                 ConnectedAsset::from_stl(contents, true).ok()
             }
             _ => None,

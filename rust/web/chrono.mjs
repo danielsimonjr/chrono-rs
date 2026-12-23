@@ -19243,11 +19243,11 @@ export async function createAssetShapes(source) {
             else ok(wasm.asset_shape_set_number(1, 0, ...s.map(number)));
         },
         getScale: () => state(1).slice(1, 4),
-        getBoundingBox(contents) {
+        getBoundingBox(contents, { compiled = false } = {}) {
             const bytes = typeof contents === "string" ? new TextEncoder().encode(contents) : contents;
             check(bytes instanceof Uint8Array && bytes.length <= 8 * 1024 * 1024);
             writeBytes(wasm, bytes);
-            return box(Array.from(geometryResult(wasm, wasm.asset_shape_file_box())));
+            return box(Array.from(geometryResult(wasm, wasm.asset_shape_file_box(Boolean(compiled)))));
         },
     };
     const curve = (target, extra) => ({
