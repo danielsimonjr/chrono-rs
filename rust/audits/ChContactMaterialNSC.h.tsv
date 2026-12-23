@@ -37,7 +37,7 @@ compliance	101	rust/src/physics/contact_material.rs CompositeNsc fields, Composi
 complianceT	102	rust/src/physics/contact_material.rs CompositeNsc fields, CompositeNsc::values	combineContactMaterials result	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Declaration order kept by values().
 complianceRoll	103	rust/src/physics/contact_material.rs CompositeNsc fields, CompositeNsc::values	combineContactMaterials result	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Declaration order kept by values().
 complianceSpin	104	rust/src/physics/contact_material.rs CompositeNsc fields, CompositeNsc::values	combineContactMaterials result	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Declaration order kept by values().
-ChContactMaterialCompositeNSC()	106	rust/src/physics/contact_material.rs CompositeNsc::default	missing	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — All eleven members zero against the C++.
+ChContactMaterialCompositeNSC()	106	rust/src/physics/contact_material.rs CompositeNsc::default	missing	rust/tests/core_contact_material.rs — All eleven members zero against the C++.
 ChContactMaterialCompositeNSC(strategy, mat1, mat2)	108	rust/src/physics/contact_material.rs CompositeNsc::new	combineContactMaterials	rust/tests/core_contact_material.rs + rust/tests/core_contact_material.mjs — Friction law for static, sliding, rolling and spinning; compliance law for all four compliances; invalid surfaces and non-finite results rejected.
 ArchiveOut(ChArchiveOut& archive_out)	113	missing	missing	missing — No archive of a transient composite.
 ArchiveIn(ChArchiveIn& archive_in)	116	missing	missing	missing — No archive of a transient composite.

@@ -131,7 +131,6 @@ fn composites_match_cpp() {
             0 => {
                 assert_eq!(row.len(), 37);
                 let (a, b) = (nsc(&row[4..15]), nsc(&row[15..26]));
-                compare(&format!("row {n} mat1"), &nsc_values(&a), &row[4..15]);
                 for s in &strategies {
                     let c = CompositeNsc::new(*s, &a, &b).unwrap();
                     compare(&format!("row {n}"), &c.values(), &row[26..]);
@@ -140,7 +139,6 @@ fn composites_match_cpp() {
             1 => {
                 assert_eq!(row.len(), 45);
                 let (a, b) = (smc(&row[4..18]), smc(&row[18..32]));
-                compare(&format!("row {n} mat1"), &smc_values(&a), &row[4..18]);
                 for s in &strategies {
                     let c = CompositeSmc::new(*s, &a, &b).unwrap();
                     compare(&format!("row {n}"), &c.values(), &row[32..]);

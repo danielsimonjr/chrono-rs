@@ -111,6 +111,8 @@ core-gauss.csv	core-gauss		cpp.csv
 core-contact-material.csv	core-contact-material		cpp.csv
 core-inertia.csv	core-inertia		cpp.csv
 core-mass-properties.csv	core-mass-properties		cpp.csv
+core-update-flags.csv	core-update-flags		cpp.csv
+core-object.csv	core-object		cpp.csv
 core-integral.csv	core-integral		cpp.csv
 core-jerk.csv	core-jerk		cpp.csv
 core-lambda.csv	core-lambda		cpp.csv

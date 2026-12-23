@@ -13492,6 +13492,70 @@ export async function combineContactMaterials(source, method, a = {}, b = {}, la
     return contactMaterialObject(out, geometryResult(wasm, count));
 }
 
+// UpdateFlags bit sets as numbers 0 to 255: NONE 0, DYNAMICS 1, JACOBIANS 2,
+// VISUAL_ASSETS 4, UPDATE_ALL 7, UPDATE_ALL_NO_VISUAL 3. `op` is "or", "and",
+// "xor", "not" or "has"; "has" is has_flag, true when any bit is shared.
+export const UPDATE_FLAGS = Object.freeze({ NONE: 0, DYNAMICS: 1, JACOBIANS: 2, VISUAL_ASSETS: 4,
+    UPDATE_ALL: 7, UPDATE_ALL_NO_VISUAL: 3 });
+export async function updateFlags(source, op, a, b = 0) {
+    const code = ["or", "and", "xor", "not", "has"].indexOf(op);
+    check(code >= 0 && [a, b].every(v => Number.isInteger(v) && v >= 0 && v <= 255));
+    const wasm = await instantiate(source);
+    check(typeof wasm.update_flags === "function");
+    const result = wasm.update_flags(code, a, b);
+    check(result >= 0);
+    return op === "has" ? result === 1 : result;
+}
+
+// ChObj identity records: create() and duplicate(i) return record indices.
+// Identifiers come from one counter per Wasm instance, starting at 1; a new
+// record is named `_obj_<identifier>` with tag -1, and a duplicate takes a new
+// identifier, keeps the name and time and resets the tag. At most 4096 records.
+export async function createObjectRegistry(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.object_create === "function");
+    const index = i => {
+        check(Number.isInteger(i) && i >= 0 && Number.isFinite(wasm.object_identifier(i)));
+        return i;
+    };
+    return {
+        create() {
+            const i = wasm.object_create();
+            check(i >= 0);
+            return i;
+        },
+        duplicate(i) {
+            const j = wasm.object_duplicate(index(i));
+            check(j >= 0);
+            return j;
+        },
+        identifier: i => wasm.object_identifier(index(i)),
+        tag: i => wasm.object_tag(index(i)),
+        setTag(i, tag) {
+            check(Number.isInteger(tag) && tag >= -(2 ** 31) && tag < 2 ** 31);
+            check(wasm.object_set_tag(index(i), tag));
+        },
+        name(i) {
+            const size = wasm.object_name(index(i));
+            check(size >= 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+        },
+        setName(i, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.object_set_name(index(i)));
+        },
+        time: i => wasm.object_time(index(i)),
+        // ChObj::Update: true when the C++ would refresh visual models and cameras.
+        update(i, time, flags) {
+            check(Number.isFinite(time) && Number.isInteger(flags) && flags >= 0 && flags <= 255);
+            const result = wasm.object_update(index(i), time, flags);
+            check(result >= 0);
+            return result === 1;
+        },
+    };
+}
+
 // Rational surface with normalized U,V and a control net indexed points[u][v].
 export async function createNurbsSurface(source, { degreeU, degreeV, points, knotsU, knotsV, weights, wireframe = false } = {
     degreeU: 1, degreeV: 1, points: [[[-1,-1,0],[-1,1,0]],[[1,-1,0],[1,1,0]]],

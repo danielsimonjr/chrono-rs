@@ -33,6 +33,8 @@ pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 pub mod contact_material;
 mod material;
+pub mod object;
+pub mod update_flags;
 pub use material::{ContactCompliance, ContactResistance, Material};
 
 use crate::broadphase::Sweep;

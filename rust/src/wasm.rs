@@ -303,6 +303,7 @@ mod nurbs_surface;
 mod opensim;
 mod output;
 mod path_view;
+mod physics_core;
 mod plugins;
 mod pose_trajectory;
 mod position_law;

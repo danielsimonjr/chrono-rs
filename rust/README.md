@@ -767,7 +767,15 @@ const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 }
 - The SMC friction `mu` combines the static coefficients only.
 - The `laws` argument replaces the law of a group by `min`, `max`, `sum` or `mean`, as a derived ChContactMaterialCompositionStrategy would. In Rust, implement `CompositionStrategy` for any other law.
 - A negative or non-finite coefficient, a restitution above one, a Poisson ratio outside (-1, 0.5), a zero modulus and a composite that overflows single precision are rejected. ChContactMaterialData::CreateMaterial rejects data that makes such a material. The C++ stores these values.
-- The rigid solver's per-body `physics::Material` and `SmcMaterial` combine through the same strategy functions. [core_contact_material.rs](tests/core_contact_material.rs) and [its Wasm replay](tests/core_contact_material.mjs) compare 102 rows with the compiled classes with zero tolerance.
+- The rigid solver's NSC compliance and damping laws, its SMC effective moduli and its user SMC coefficient means call the same functions; its per-body `physics::Material` friction, restitution and penalty means remain f64 laws of their own. [core_contact_material.rs](tests/core_contact_material.rs) and [its Wasm replay](tests/core_contact_material.mjs) compare 102 rows with the compiled classes with zero tolerance.
+
+### Update flags
+
+`physics::update_flags::UpdateFlags` and `updateFlags(source, op, a, b)` reproduce the ChUpdateFlags bit set and its operators, with `UPDATE_FLAGS` naming NONE 0, DYNAMICS 1, JACOBIANS 2, VISUAL_ASSETS 4, UPDATE_ALL 7 and UPDATE_ALL_NO_VISUAL 3. `has` is `has_flag`: true when any bit is shared, so it is false for NONE and true for DYNAMICS against UPDATE_ALL. Only VISUAL_ASSETS changes behaviour in Chrono; DYNAMICS and JACOBIANS are carried without effect. [core_update_flags.rs](tests/core_update_flags.rs) compares 64 operand pairs with the C++.
+
+### Object identity
+
+`physics::object::ObjectInfo` and `createObjectRegistry(source)` carry the ChObj identity: identifiers from one counter starting at 1 (one per process natively, one per Wasm instance), the default name `_obj_<identifier>`, the default tag -1 and the time stamp that `update(i, time, flags)` sets whatever the flags. `duplicate(i)` follows the C++ copy constructor: a new identifier, tag -1, and the name and time of the source. Names are limited to 4096 bytes and a registry to 4096 records. [core_object.rs](tests/core_object.rs) replays the C++ sequence.
 
 ### Measuring contact forces and torques
 

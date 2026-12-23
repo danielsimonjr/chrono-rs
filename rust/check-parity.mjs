@@ -557,6 +557,8 @@ for (const path of [
     "src/chrono/physics/ChContactMaterialNSC.h",
     "src/chrono/physics/ChContactMaterialSMC.h",
     "src/chrono/physics/ChMassProperties.h",
+    "src/chrono/physics/ChUpdateFlags.h",
+    "src/chrono/physics/ChObject.h",
     "src/chrono/fea/ChElementBeamIGA.h",
     "src/chrono/geometry/ChTriangleMeshSoup.h",
     "src/chrono/geometry/ChRoundedBox.h",

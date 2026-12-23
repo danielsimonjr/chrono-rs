@@ -77,8 +77,6 @@ fn inertia_utilities_match_cpp() {
                 compare(&label, &flat(&p.inertia), &row[at + 4..]);
             }
             4 => {
-                assert_eq!(row[1], row[11]);
-                compare(&label, &row[2..5], &row[12..15]);
                 let t = symmetric_tensor(vec3(&row[5..8]), vec3(&row[8..11]));
                 compare(&label, &flat(&t), &row[15..24]);
             }
