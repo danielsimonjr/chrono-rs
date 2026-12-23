@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChVisualShapePath	29	rust/src/line_spline.rs DisplayLine	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — CPU snapshot of the Irrlicht line geometry.
+class ChApi ChVisualShapePath	29	rust/src/line_spline.rs DisplayLine	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs (not named) + rust/tests/irrlicht_line.mjs — CPU snapshot of the Irrlicht line geometry.
 ChVisualShapePath()	31	rust/src/assets/shape.rs PathShape::default	createAssetShapes path.getNumRenderPoints	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — 200 points, thickness 10, empty path.
 ChVisualShapePath(path)	32	rust/src/line_spline.rs Line::irrlicht_line	createLinePath.irrlichtLine	rust/tests/irrlicht_line.rs + rust/tests/irrlicht_line.mjs — Sampling takes place on the existing curve.
 ~ChVisualShapePath()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.

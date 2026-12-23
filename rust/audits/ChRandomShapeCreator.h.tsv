@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 class ChRandomShapeCreator	39	rust/src/particle/shape.rs Family	createEmitter.families	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Closed set of shapes; no user subclass.
-ChRandomShapeCreator()	41	rust/src/particle/shape.rs sample	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Particles always get a collision shape; Rust has no visual asset flag.
+ChRandomShapeCreator()	41	rust/src/particle/shape.rs sample	createEmitter	rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — Particles always get a collision shape; Rust has no visual asset flag.
 virtual ~ChRandomShapeCreator()	47	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-RandomGenerate(ChCoordsysd mcoords)	52	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Body built at the origin, then placed by the emitter.
-RandomGenerateAndCallbacks(ChCoordsysd mcoords)	56	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — No callback step.
+RandomGenerate(ChCoordsysd mcoords)	52	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — Body built at the origin, then placed by the emitter.
+RandomGenerateAndCallbacks(ChCoordsysd mcoords)	56	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — No callback step.
 class AddBodyCallback	66	missing — no user callback	missing	missing — The emitter applies the configured material itself.
 OnAddBody(std::shared_ptr<ChBody> mbody, ChCoordsysd mcoords, ChRandomShapeCreator& mcreator)	73	missing — no user callback	missing	missing — No reference.
 RegisterAddBodyCallback(std::shared_ptr<AddBodyCallback> callback)	78	missing — no user callback	missing	missing — No reference.
@@ -11,12 +11,12 @@ SetAddCollisionShape(bool addcoll)	83	missing — collision shape always added	m
 SetAddVisualizationAsset(bool addvisual)	88	missing — no visual asset in particle bodies	missing	missing — No option.
 class ChRandomShapeCreatorSpheres	99	rust/src/particle/shape.rs Shape::Sphere	createEmitter.families shape sphere	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs + rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Radius instead of diameter.
 ChRandomShapeCreatorSpheres()	101	rust/src/particle/shape.rs Family	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Explicit radius and density; Rust has no default size; JS density defaults to 1000 kg/m³ as in C++.
-RandomGenerate(ChCoordsysd mcoords) override {	111	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs + rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Mass and inertia from the scaled sphere.
+RandomGenerate(ChCoordsysd mcoords) override {	111	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs + rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — Mass and inertia from the scaled sphere.
 SetDiameterDistribution(std::shared_ptr<ChDistribution> mdistr)	120	missing — sizes use one uniform scale between bounds, no general ChDistribution	missing	rust/src/particle/shape.rs unit tests — Uniform scale between min_scale and max_scale.
 SetDensityDistribution(std::shared_ptr<ChDistribution> mdistr)	123	rust/src/particle/shape.rs Family::density	createEmitter.families density	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Constant density per family.
 class ChRandomShapeCreatorBoxes	135	rust/src/particle/shape.rs Shape::Box	createEmitter.families shape box	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Full side lengths.
 ChRandomShapeCreatorBoxes()	137	rust/src/particle/shape.rs Family	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Explicit sizes; C++ defaults are not applied.
-RandomGenerate(ChCoordsysd mcoords) override {	149	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Mass and inertia from the scaled box.
+RandomGenerate(ChCoordsysd mcoords) override {	149	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — Mass and inertia from the scaled box.
 SetXsizeDistribution(std::shared_ptr<ChDistribution> mdistr)	160	missing — sizes use one uniform scale between bounds, no general ChDistribution	missing	missing — No reference for random size ratios.
 SetSizeRatioYZDistribution(std::shared_ptr<ChDistribution> mdistr)	162	missing — sizes use one uniform scale between bounds, no general ChDistribution	missing	missing — No reference for random size ratios.
 SetSizeRatioZDistribution(std::shared_ptr<ChDistribution> mdistr)	164	missing — sizes use one uniform scale between bounds, no general ChDistribution	missing	missing — No reference for random size ratios.
@@ -49,10 +49,10 @@ ChRandomShapeCreatorFromFamilies()	399	rust/src/particle.rs Emitter::from_famili
 enum eChFamilyProbabilityMode	406	rust/src/particle/shape.rs FamilyMode	createEmitter.familyMode	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Count and Mass.
 PARTICLE_PROBABILITY	407	rust/src/particle/shape.rs FamilyMode::Count	createEmitter.familyMode count	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs + rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Replayed.
 MASS_PROBABILITY	408	rust/src/particle/shape.rs FamilyMode::Mass	createEmitter.familyMode mass	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Replayed.
-RandomGenerate(ChCoordsysd mcoords) override {	413	rust/src/particle/shape.rs Balance::sample	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs + rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Random start family, then the first family below its target share, as compiled.
+RandomGenerate(ChCoordsysd mcoords) override {	413	rust/src/particle/shape.rs Balance::sample	createEmitter.step	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs + rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — Random start family, then the first family below its target share, as compiled.
 Reset()	463	missing — families fixed at construction	missing	missing — Build a new emitter instead.
 AddFamily(std::shared_ptr<ChRandomShapeCreator> family_generator, double mprobability)	475	rust/src/particle/shape.rs Family::weight	createEmitter.families weight	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Weights normalized at construction.
-Setup()	484	rust/src/particle/shape.rs Balance::new	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Normalization done once; non-positive weights rejected.
+Setup()	484	rust/src/particle/shape.rs Balance::new	createEmitter	rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — Normalization done once; non-positive weights rejected.
 SetProbabilityMode(eChFamilyProbabilityMode mymode)	499	rust/src/particle.rs Emitter::from_families	createEmitter.familyMode	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Mode fixed at construction.
 GetProbabilityMode()	507	missing — mode is a construction argument	missing	missing — Not stored for reading.
 GetObtainedPercentuals()	512	rust/src/particle.rs Emitter::family_stats	missing	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Counts and masses per family instead of fractions.

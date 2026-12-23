@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 class ChApi SpringForce	44	rust/src/tsda.rs ForceLaw	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Spring part of the combined law; preload and stops in ForceLaw. No C++ replay table.
 SpringForce(double preload)	46	rust/src/tsda.rs ForceLaw::preload	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Preload added to the force.
 enable_stops(double min_length, double max_length)	47	rust/src/tsda.rs ForceLaw::stops	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Absolute bump and rebound lengths with the default 11-point stop curve.
-set_stops(const std::vector<std::pair<double, double>>& data_bump	48	rust/src/tsda.rs ForceLaw::stop_curves	addTsda	rust/src/tsda.rs unit tests + rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Port keys Bump Stop Curve Data and Rebound Stop Curve Data; the C++ JSON reader has no key for them.
-set_stops(double bump_coefficient, double rebound_coefficient)	50	rust/src/tsda.rs ForceLaw::stop_curves	addTsda	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — As the scaled table of the enable_stops points, which holds its last force past 0.06 m as the C++ does; the descriptions write the table.
+set_stops(const std::vector<std::pair<double, double>>& data_bump	48	rust/src/tsda.rs ForceLaw::stop_curves	addTsda	rust/src/tsda.rs unit tests + rust/tests/models_leafsprings.rs (not named) + rust/tests/models_leafsprings.mjs — Port keys Bump Stop Curve Data and Rebound Stop Curve Data; the C++ JSON reader has no key for them.
+set_stops(double bump_coefficient, double rebound_coefficient)	50	rust/src/tsda.rs ForceLaw::stop_curves	addTsda	rust/tests/models_wishbones.rs (not named) + rust/tests/models_wishbones.mjs — As the scaled table of the enable_stops points, which holds its last force past 0.06 m as the C++ does; the descriptions write the table.
 evaluate_stops(double length)	51	rust/src/tsda.rs ForceLaw::force	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Both thresholds tested independently, as in C++.
 exportJSON(rapidjson::Document::AllocatorType& allocator)	53	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout	missing	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout
 SetPreload(double P)	56	rust/src/tsda.rs ForceLaw::preload	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Public field.
@@ -29,10 +29,10 @@ NonlinearDamperForce(const std::vector<std::pair<double, double>>& dataC)	133	ru
 add_pointC(double x, double y)	134	rust/src/tsda.rs Response::Curve	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Rows sorted on read.
 evaluate(double time,	135	rust/src/tsda.rs ForceLaw::force	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — -f(v).
 exportJSON(rapidjson::Document::AllocatorType& allocator)	141	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout	missing	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout
-class ChApi DegressiveDamperForce	149	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Degressivity Compression and Expansion.
-DegressiveDamperForce(double c_compression)	152	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — One coefficient for both strokes.
+class ChApi DegressiveDamperForce	149	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs (not named) + rust/src/tsda.rs unit tests — Degressivity Compression and Expansion.
+DegressiveDamperForce(double c_compression)	152	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs (not named) + rust/src/tsda.rs unit tests — One coefficient for both strokes.
 DegressiveDamperForce(double c_compression, double c_expansion)	155	missing — one damping coefficient for both strokes	missing	missing — separate expansion coefficient not ported
-DegressiveDamperForce(double c_compression, double degr_compression, double degr_expansion)	158	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Coefficient with two degressivities.
+DegressiveDamperForce(double c_compression, double degr_compression, double degr_expansion)	158	rust/src/tsda.rs Response::Degressive	addTsda	rust/tests/tsda.rs (not named) + rust/src/tsda.rs unit tests — Coefficient with two degressivities.
 DegressiveDamperForce(double c_compression, double degr_compression, double c_expansion, double degr_expansion)	161	missing — separate expansion coefficient not ported	missing	missing — separate expansion coefficient not ported
 evaluate(double time,	163	rust/src/tsda.rs ForceLaw::force	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — c v / (1 + d |v|), rewritten for |v| > 1 to avoid overflow.
 exportJSON(rapidjson::Document::AllocatorType& allocator)	169	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout	missing	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout
@@ -49,11 +49,11 @@ add_pointK(double x, double y)	209	rust/src/tsda.rs Response::Curve	addTsda	rust
 add_pointC(double x, double y)	210	rust/src/tsda.rs Response::Curve	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Rows sorted on read.
 evaluate(double time,	211	rust/src/tsda.rs ForceLaw::force	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — P - fk(l - l0) - fc(v).
 exportJSON(rapidjson::Document::AllocatorType& allocator)	217	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout	missing	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout
-class ChApi MapSpringDamperForce	227	rust/src/tsda.rs Response::Map	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Map Data and Deformation; bilinear with edge extrapolation.
+class ChApi MapSpringDamperForce	227	rust/src/tsda.rs Response::Map	addTsda	rust/tests/tsda.rs (not named) + rust/src/tsda.rs unit tests — Map Data and Deformation; bilinear with edge extrapolation.
 MapSpringDamperForce(double preload = 0)	229	missing — empty maps are rejected	missing	missing — no empty map
-MapSpringDamperForce(const std::vector<double>& defs,	230	rust/src/tsda.rs Response::Map	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Velocity rows and deformation columns.
-set_deformations(const std::vector<double> defs)	234	rust/src/tsda.rs Response::Map	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Deformation vector of the map.
-add_pointC(double x, const std::vector<double>& y)	235	rust/src/tsda.rs Response::Map	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — One row per velocity.
+MapSpringDamperForce(const std::vector<double>& defs,	230	rust/src/tsda.rs Response::Map	addTsda	rust/tests/tsda.rs (not named) + rust/src/tsda.rs unit tests — Velocity rows and deformation columns.
+set_deformations(const std::vector<double> defs)	234	rust/src/tsda.rs Response::Map	addTsda	rust/tests/tsda.rs (not named) + rust/src/tsda.rs unit tests — Deformation vector of the map.
+add_pointC(double x, const std::vector<double>& y)	235	rust/src/tsda.rs Response::Map	addTsda	rust/tests/tsda.rs (not named) + rust/src/tsda.rs unit tests — One row per velocity.
 evaluate(double time,	236	rust/src/tsda.rs ForceLaw::force	addTsda	rust/tests/tsda.rs + rust/src/tsda.rs unit tests — Map force without stops or free length, as ReadTSDAFunctorJSON.
 exportJSON(rapidjson::Document::AllocatorType& allocator)	242	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout	missing	missing — no JSON export; ForceLaw::from_json reads the Chrono JSON layout
 print_data()	245	missing — not needed: console dump	missing	missing — not needed: console dump

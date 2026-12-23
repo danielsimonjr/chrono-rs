@@ -30,6 +30,17 @@ fn functors() -> Vec<TorqueFunctor> {
     ]
 }
 
+#[test]
+fn constructors_give_the_six_classes() {
+    let f = functors();
+    assert!(matches!(f[0], TorqueFunctor::LinearSpring { .. }));
+    assert!(matches!(f[1], TorqueFunctor::NonlinearSpring { .. }));
+    assert!(matches!(f[2], TorqueFunctor::LinearDamper { .. }));
+    assert!(matches!(f[3], TorqueFunctor::NonlinearDamper { .. }));
+    assert!(matches!(f[4], TorqueFunctor::LinearSpringDamper { .. }));
+    assert!(matches!(f[5], TorqueFunctor::NonlinearSpringDamper { .. }));
+}
+
 fn modify(f: &mut [TorqueFunctor]) {
     f[0].set_spring_coefficient(75.).unwrap();
     f[0].set_preload(-3.).unwrap();

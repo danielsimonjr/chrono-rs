@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChRandomParticleVelocity	30	rust/src/particle/random.rs Velocity	createEmitter.velocity	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Closed enum; no user subclass.
 ChRandomParticleVelocity()	32	rust/src/particle/random.rs Velocity::Constant	createEmitter	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Constant vectors replayed.
 virtual ~ChRandomParticleVelocity()	33	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-RandomVelocity() { return VNULL; }	39	rust/src/particle/random.rs Velocity::sample	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Constant(Vec3::ZERO) gives the base class result.
+RandomVelocity() { return VNULL; }	39	rust/src/particle/random.rs Velocity::sample	createEmitter.step	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs — Constant(Vec3::ZERO) gives the base class result.
 class ChRandomParticleVelocityConstantDirection	45	rust/src/particle/random.rs Velocity::Direction	missing	rust/src/particle/random.rs unit tests — Uniform speed between bounds only; no C++ table.
 ChRandomParticleVelocityConstantDirection()	47	rust/src/particle/random.rs Velocity::Direction	missing	rust/src/particle/random.rs unit tests — Explicit direction; C++ defaults to X at speed 0.1.
 RandomVelocity() override { return direction * modulus->GetRandom(); }	54	rust/src/particle/random.rs Velocity::sample	missing	rust/src/particle/random.rs unit tests — Zero or nonfinite direction returns None.
@@ -11,6 +11,6 @@ SetModulusDistribution(std::shared_ptr<ChDistribution> mdistr)	60	missing — on
 SetModulusDistribution(double mval)	62	rust/src/particle/random.rs Velocity::Direction min max	missing	rust/src/particle/random.rs unit tests — Equal bounds fix the speed.
 class ChRandomParticleVelocityAnyDirection	72	rust/src/particle/random.rs Velocity::Isotropic	createEmitter.velocity.speed	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Chrono cube draw with the family generator.
 ChRandomParticleVelocityAnyDirection()	74	rust/src/particle/random.rs Velocity::Isotropic	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Explicit speed bounds; C++ default speed 0.1 is not applied.
-RandomVelocity() override {	78	rust/src/particle/random.rs Velocity::sample	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Normalized cube draw, z drawn first as compiled.
+RandomVelocity() override {	78	rust/src/particle/random.rs Velocity::sample	createEmitter.step	rust/tests/mixed_emitter.rs (not named) + rust/tests/mixed_emitter.mjs — Normalized cube draw, z drawn first as compiled.
 SetModulusDistribution(std::shared_ptr<ChDistribution> mdistr)	86	missing — only uniform or constant speed, no general ChDistribution	missing	missing — No reference.
 SetModulusDistribution(double mval)	88	rust/src/particle/random.rs Velocity::Isotropic min max	createEmitter.velocity.speed	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Equal bounds [2, 2] replayed.

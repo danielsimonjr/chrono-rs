@@ -20,7 +20,7 @@ SetSeparation(T separation)	156	missing — spacing is an argument	missing	missi
 enum VolumeType	159	rust/src/sampling.rs Volume	missing	rust/src/sampling.rs unit tests — Box, sphere and cylinder on three axes.
 ChSampler(T separation)	161	missing — no sampler object	missing	missing — Free functions.
 Sample(VolumeType t)	165	rust/src/sampling.rs grid	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — One function per method.
-accept(VolumeType t, const ChVector3<T>& p)	168	rust/src/sampling.rs Volume::contains	samplePoints	rust/tests/utils_samplers.rs + rust/tests/utils_samplers.mjs — C++ fuzz, length and squared radial test.
+accept(VolumeType t, const ChVector3<T>& p)	168	rust/src/sampling.rs Volume::contains	samplePoints	rust/tests/utils_samplers.rs (not named) + rust/tests/utils_samplers.mjs — C++ fuzz, length and squared radial test.
 SetFuzz()	197	rust/src/sampling.rs Volume::contains	missing	rust/src/sampling.rs unit tests — Same rule, 1e-6 times min(half x, 1), by inspection; no C++ table.
 class ChPDGrid	202	rust/src/sampling.rs poisson	missing	rust/src/sampling.rs unit tests — Internal background grid uses a hash map.
 ChPDGrid()	206	missing — not needed: internal grid	missing	missing — not needed: internal storage.

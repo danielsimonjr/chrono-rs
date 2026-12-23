@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChVisualShapePointPoint	30	rust/src/render/symbols.rs between	createRenderScene.segments	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Frame and length that take a unit shape to both points.
 ChVisualShapePointPoint()	32	missing	missing	missing — No shape object.
-Update	35	rust/src/render/symbols.rs stretched	createRenderScene.segments	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — End points passed by the caller each frame.
+Update	35	rust/src/render/symbols.rs stretched	createRenderScene.segments	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — End points passed by the caller each frame.
 GetPoint1Abs	37	missing	missing	missing — Caller retains the points.
 GetPoint2Abs	38	missing	missing	missing — Caller retains the points.
 class ChApi ChVisualShapeSegment	52	rust/src/render/symbols.rs stretched	createRenderScene.segments	rust/tests/vsg_display.mjs — A unit segment along Y stretched between two points. rust/src/render/shapes.rs unit_segment builds the same line.

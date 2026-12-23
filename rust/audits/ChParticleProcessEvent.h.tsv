@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-class ChParticleProcessEvent	28	rust/src/particle/event.rs Stats	createEmitter.events	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Closed set of processors; no user subclass.
+class ChParticleProcessEvent	28	rust/src/particle/event.rs Stats	createEmitter.events	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs (not named) — Closed set of processors; no user subclass.
 virtual ~ChParticleProcessEvent()	30	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
-ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	35	rust/src/particle/event.rs Stats::record	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Records count and mass of each triggered particle.
+ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	35	rust/src/particle/event.rs Stats::record	createEmitter.step	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs — Records count and mass of each triggered particle.
 SetupPreProcess(ChSystem& msystem)	41	missing — not needed: no per-step processor setup	missing	missing — not needed: stateless between steps.
 SetupPostProcess(ChSystem& msystem)	45	rust/src/particle.rs Emitter::step	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Removal is applied after all particles are tested.
 class ChParticleProcessEventDoNothing	50	rust/src/particle.rs Config.trigger	createEmitter.trigger	rust/tests/moving_emitter.rs + rust/tests/moving_emitter.mjs — No trigger means no processing.
@@ -10,14 +10,14 @@ class ChParticleProcessEventRemove	62	rust/src/particle.rs Emitter::set_box_remo
 ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	68	rust/src/particle.rs Emitter::set_box_remover	createEmitter.remover	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Particle staged for removal.
 SetupPreProcess(ChSystem& msystem) override	75	rust/src/particle.rs Emitter::step	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Removal list is local to each step.
 SetupPostProcess(ChSystem& msystem) override	77	rust/src/particle.rs Emitter::step	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Removed count compared with C++.
-class ChParticleProcessEventCount	91	rust/src/particle/event.rs Stats::count	createEmitter.events().count	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs + rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Count compared after each step.
-ChParticleProcessEventCount()	93	rust/src/particle/event.rs Stats default	createEmitter	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Starts at zero.
-ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	96	rust/src/particle/event.rs Stats::record	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Increments the count.
-counter	102	rust/src/particle/event.rs Stats::count	createEmitter.events().count	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Saturating counter rejected as None on overflow.
-class ChParticleProcessEventMassCount	110	rust/src/particle/event.rs Stats::mass	createEmitter.events().mass	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Mass compared after each step.
-ChParticleProcessEventMassCount()	112	rust/src/particle/event.rs Stats default	createEmitter	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Starts at zero.
-ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	115	rust/src/particle/event.rs Stats::record	createEmitter.step	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Adds the body mass.
-counted_mass	121	rust/src/particle/event.rs Stats::mass	createEmitter.events().mass	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs — Sum in event order.
+class ChParticleProcessEventCount	91	rust/src/particle/event.rs Stats::count	createEmitter.events().count	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs (not named) + rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs (not named) — Count compared after each step.
+ChParticleProcessEventCount()	93	rust/src/particle/event.rs Stats default	createEmitter	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs — Starts at zero.
+ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	96	rust/src/particle/event.rs Stats::record	createEmitter.step	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs — Increments the count.
+counter	102	rust/src/particle/event.rs Stats::count	createEmitter.events().count	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs (not named) — Saturating counter rejected as None on overflow.
+class ChParticleProcessEventMassCount	110	rust/src/particle/event.rs Stats::mass	createEmitter.events().mass	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs (not named) — Mass compared after each step.
+ChParticleProcessEventMassCount()	112	rust/src/particle/event.rs Stats default	createEmitter	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs — Starts at zero.
+ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	115	rust/src/particle/event.rs Stats::record	createEmitter.step	rust/tests/emitter_collector.rs (not named) + rust/tests/emitter_collector.mjs — Adds the body mass.
+counted_mass	121	rust/src/particle/event.rs Stats::mass	createEmitter.events().mass	rust/tests/emitter_collector.rs + rust/tests/emitter_collector.mjs (not named) — Sum in event order.
 class ChParticleProcessEventMassDistribution	130	rust/src/particle/event.rs MassDistribution	missing	rust/src/particle/event.rs unit tests — Rotated rectangle histogram; no C++ table.
 ChParticleProcessEventMassDistribution(int u_sects = 10, int v_sects = 10)	132	rust/src/particle/event.rs MassDistribution::new	missing	rust/src/particle/event.rs unit tests — Explicit sizes; zero rows or columns return None. No 10 x 10 default.
 ParticleProcessEvent(std::shared_ptr<ChBody> mbody,	135	rust/src/particle/event.rs MassDistribution::record	missing	rust/src/particle/event.rs unit tests — Floor of fraction times size, clamped to the last bin, as in C++.

@@ -3,7 +3,8 @@
 use chrono_rs::math::{
     utils::{
         clamp, clamp_value, point_line_distance, signum, to_lower, to_upper, wrap_angle, CONSTANTS,
-        RPM_TO_RAD_S, TWO_PI,
+        DEG_TO_RAD, FOUR_THIRDS, ONE_SIXTH, ONE_THIRD, PI, PI_2, PI_3, PI_4, RAD_S_TO_RPM,
+        RAD_TO_DEG, RPM_TO_RAD_S, SQRT_2, TWO_PI, TWO_THIRDS,
     },
     Vec3,
 };
@@ -24,6 +25,24 @@ fn utils_match_chrono() {
         match step {
             0 => {
                 assert_eq!(v.len(), 15);
+                // CONSTANTS holds the constants in the order of ChConstants.h.
+                let named = [
+                    PI,
+                    PI_2,
+                    PI_3,
+                    PI_4,
+                    TWO_PI,
+                    RAD_TO_DEG,
+                    DEG_TO_RAD,
+                    RPM_TO_RAD_S,
+                    RAD_S_TO_RPM,
+                    SQRT_2,
+                    ONE_THIRD,
+                    ONE_SIXTH,
+                    TWO_THIRDS,
+                    FOUR_THIRDS,
+                ];
+                assert_eq!(CONSTANTS.map(f64::to_bits), named.map(f64::to_bits));
                 for (a, e) in CONSTANTS.iter().zip(&v[1..]) {
                     assert!(same(*a, *e), "{a} vs {e}");
                 }
