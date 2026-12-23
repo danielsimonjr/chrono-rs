@@ -3778,7 +3778,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return handle;
         },
         // ChLinkMotorLinearPosition with the FREE guide driven by a ChFunctionSetpoint, which starts at zero; command it
-        // with setPositionSetpoint before each step.
+        // with setPositionSetpoint before each step. The function counts its time from zero, so a motor added at time T
+        // takes its first rate over T, as compiled.
         addLinearSetpointMotor(a, b, point, axis, recoverySpeed = .6) {
             check(Number.isFinite(recoverySpeed));
             const handle = wasm.motor_position_add(id(a), id(b), ...vector(point), ...vector(axis), 3, 0, 0, 0, 0,
@@ -3790,7 +3791,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(value) && wasm.motor_position_setpoint(index(handle, wasm.joint_count()), value));
         },
         // ChLinkMotorRotationAngle driven by a ChFunctionSetpoint: a lock revolute at the frame and an angle drive about
-        // its Z axis. Returns the drive; command it with setSteering (input in [-1, 1] times travel radians).
+        // its Z axis. Returns the drive; command it with setSteering (input in [-1, 1] times travel radians, travel
+        // below 2 pi in size). As for addLinearSetpointMotor, a motor added at time T takes its first rate over T.
         addAngleSetpointMotor(a, b, point, rotation, travel) {
             check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite) && Number.isFinite(travel));
             const handle = wasm.motor_angle_setpoint_add(id(a), id(b), ...vector(point), ...rotation, travel);

@@ -59,6 +59,21 @@ for (let scene = 0; scene < 3; scene++) {
         });
     }
 }
+// ChFunctionSetpoint starts with last_x = 0 and last_Y = 0, so a motor added at system time T and commanded with Y at
+// once takes the rate Y / T; the clock of a motor added at time zero starts at zero.
+for (const angle of [true, false]) {
+    const world = await createSystem(module, [0, 0, 0]);
+    const body = world.addBody({ mass: 2 });
+    const truss = world.addBody({ mass: 1, fixed: true });
+    for (let k = 0; k < 4; k++) world.step(DT);
+    const T = world.time;
+    const motor = angle ? world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], 1) :
+        world.addLinearSetpointMotor(truss, body, [0, 0, 0], [0, 0, 1]);
+    assert.deepEqual(world.setpointState(motor), { value: 0, rate: 0, since: T, updated: null });
+    if (angle) world.setSteering(motor, 0.4);
+    else world.setPositionSetpoint(motor, 0.4);
+    assert.deepEqual(world.setpointState(motor), { value: 0.4, rate: 0.4 / T, since: 0, updated: null });
+}
 // A train position motor with the law { kind: "setpoint" } holds value and rate through steps without a command; its
 // state round-trips through setMotorFunction, and records that are not a valid state are refused.
 {

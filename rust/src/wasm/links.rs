@@ -375,7 +375,7 @@ pub extern "C" fn motor_position_add(
         return -1;
     };
     WORLD.with_borrow_mut(|w| {
-        let Some(drive) = Drive::linear_position(
+        let Some(mut drive) = Drive::linear_position(
             a,
             b,
             Vec3::new(px, py, pz),
@@ -386,6 +386,8 @@ pub extern "C" fn motor_position_add(
         ) else {
             return -1;
         };
+        // A ChFunctionSetpoint counts its time from zero: a motor added later takes its first rate over that time.
+        drive.set_setpoint_time(w.time());
         w.joints.push(Joint::Drive(drive));
         handle(Some(w.joints.len() - 1))
     })
@@ -393,7 +395,7 @@ pub extern "C" fn motor_position_add(
 
 /// ChLinkMotorRotationAngle driven by a ChFunctionSetpoint: a ChLinkLockRevolute
 /// at the frame (rotation w, x, y, z) and an angle drive about its Z axis whose
-/// command in [-1, 1] times `travel` (radians, below pi) is the angle of B
+/// command in [-1, 1] times `travel` (radians, below 2 pi) is the angle of B
 /// relative to A. Returns the joint index of the drive, the hinge is the one
 /// before it, or -1 with the world unchanged.
 #[no_mangle]
@@ -419,12 +421,14 @@ pub extern "C" fn motor_angle_setpoint_add(
     WORLD.with_borrow_mut(|w| {
         let frame = crate::math::Frame::new(Vec3::new(px, py, pz), rotation);
         let axis = frame.rotation.normalized().rotate(Vec3::Z);
-        let (Some(hinge), Some(drive)) = (
+        let (Some(hinge), Some(mut drive)) = (
             Joint::lock_revolute(a, b, frame, w.bodies()),
             Drive::angular_steering(a, b, axis, travel, w.bodies()),
         ) else {
             return -1;
         };
+        // A ChFunctionSetpoint counts its time from zero: a motor added later takes its first rate over that time.
+        drive.set_setpoint_time(w.time());
         w.joints.extend([hinge, Joint::Drive(drive)]);
         handle(Some(w.joints.len() - 1))
     })

@@ -297,6 +297,29 @@ impl Drive {
         }
     }
 
+    /// Start the clock of the ChFunctionSetpoint of a motor added at system time `time` (seconds, finite, not
+    /// negative). ChFunctionSetpoint starts with `last_x` = 0 and `last_Y` = 0, so its first SetSetpoint at time T takes
+    /// the rate Y / T, as compiled. Only for a function that was neither commanded nor stepped; returns false, with the
+    /// drive unchanged, for any other drive or time.
+    pub fn set_setpoint_time(&mut self, time: f64) -> bool {
+        let state = match &mut self.kind {
+            Kind::AngularSteering {
+                setpoint: Some(state),
+                ..
+            }
+            | Kind::PositionLinear {
+                law: MotorFunction::Setpoint(state),
+                ..
+            } => state,
+            _ => return false,
+        };
+        if !(time.is_finite() && time >= 0.) || *state != SetpointState::default() {
+            return false;
+        }
+        state.since = time;
+        true
+    }
+
     /// Whether the drive loads the residual of the last Update.
     pub fn stale_residual(&self) -> bool {
         self.stale
@@ -1072,6 +1095,37 @@ mod tests {
         world.body_mut(1).unwrap().orientation =
             chassis * Quat::from_axis_angle(Vec3::X, std::f64::consts::PI);
         assert!(arm.steering_state(world.bodies()).is_none());
+    }
+
+    /// ChFunctionSetpoint starts with `last_x` = 0 and `last_Y` = 0 (ChFunctionSetpoint.cpp:21-28), so a motor added
+    /// at system time T and commanded with Y at once takes the rate Y / T (SetSetpoint, ChFunctionSetpoint.cpp:40-50).
+    #[test]
+    fn a_setpoint_motor_added_at_a_later_time_takes_the_rate_since_time_zero() {
+        let system = setup();
+        let bodies = system.bodies();
+        let law = MotorFunction::Setpoint(SetpointState::default());
+        let linear = Drive::linear_position(0, 1, Vec3::ZERO, Vec3::Z, law, 0.6, bodies).unwrap();
+        let angular = Drive::angular_steering(0, 1, Vec3::Z, 1., bodies).unwrap();
+        for mut drive in [linear, angular] {
+            for bad in [-1e-3, f64::NAN, f64::INFINITY] {
+                assert!(!drive.set_setpoint_time(bad));
+            }
+            assert!(drive.set_setpoint_time(0.5));
+            assert_eq!(drive.setpoint().unwrap().since, 0.5);
+            let commanded = if drive.set_position_setpoint(0.4) {
+                true
+            } else {
+                drive.set_steering(0.4)
+            };
+            assert!(commanded);
+            assert_eq!(drive.setpoint().unwrap().rate, 0.4 / 0.5);
+            // Only a function that was neither commanded nor stepped starts its clock.
+            let before = drive;
+            assert!(!drive.set_setpoint_time(1.));
+            assert_eq!(drive, before);
+        }
+        let mut rack = Drive::steering(0, 1, Vec3::Y, 0.1, bodies).unwrap();
+        assert!(!rack.set_setpoint_time(0.5));
     }
 
     #[test]
