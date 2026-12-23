@@ -19611,19 +19611,22 @@ export async function createSynMessages(source) {
  * `advance({ time, dt, ... }, payload)` returns { publications: [{ topic, type, reliable, latched, depth, bytes }], ... }.
  * Publish each one with node.publish(topic, type, { reliable, latched, depth }, bytes).
  */
+// `[json length u32][json][payload]` in INPUT, then run().
+function rosCall(wasm, json, payload = new Uint8Array(0), run) {
+    const text = new TextEncoder().encode(JSON.stringify(json));
+    check(payload instanceof Uint8Array && text.length + payload.length <= 16 * 1024 * 1024);
+    const bytes = new Uint8Array(4 + text.length + payload.length);
+    new DataView(bytes.buffer).setUint32(0, text.length, true);
+    bytes.set(text, 4);
+    bytes.set(payload, 4 + text.length);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    return run();
+}
 export async function createRosHandler(source, description) {
     const wasm = await instantiate(source);
-    function call(json, payload = new Uint8Array(0), run) {
-        const text = new TextEncoder().encode(JSON.stringify(json));
-        const bytes = new Uint8Array(4 + text.length + payload.length);
-        new DataView(bytes.buffer).setUint32(0, text.length, true);
-        bytes.set(text, 4);
-        bytes.set(payload, 4 + text.length);
-        const at = wasm.input_buffer(bytes.length) >>> 0;
-        check(at !== 0);
-        new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
-        return run();
-    }
+    const call = (json, payload, run) => rosCall(wasm, json, payload, run);
     const id = call(description, undefined, () => wasm.ros_handler_open());
     check(id !== 0);
     return {
@@ -19651,7 +19654,69 @@ export async function createRosHandler(source, description) {
     };
 }
 export async function createNetNode(source, config) {
+    return netNode(await instantiate(source), config);
+}
+/**
+ * ChROSManager on a group node: `node` is the createNetNode interface of its
+ * transport. `register(description)` opens a handler of createRosHandler and
+ * moves it into the manager (returns its index); `initialize()` subscribes
+ * the subscribing handlers and joins the group; `update(time, dt, inputs,
+ * payloads)` delivers the received samples, then advances every handler in
+ * registration order with its createRosHandler input and publishes. It
+ * returns { alive, ticks, rates, outputs }: the tick counts, update rates and
+ * the driver inputs or Viper actions of each handler.
+ */
+export async function createRosManager(source, { nodeName = "", ...config } = {}) {
     const wasm = await instantiate(source);
+    check(typeof nodeName === "string" && nodeName.length <= 255);
+    const node = netNode(wasm, config);
+    const name = new TextEncoder().encode(nodeName);
+    const at = wasm.input_buffer(name.length) >>> 0;
+    check(at !== 0 || name.length === 0);
+    new Uint8Array(wasm.memory.buffer, at, name.length).set(name);
+    const id = wasm.ros_manager_open(node.id);
+    check(id !== 0);
+    return {
+        node,
+        register(description) {
+            const handler = rosCall(wasm, description, undefined, () => wasm.ros_handler_open());
+            check(handler !== 0);
+            const index = wasm.ros_manager_register(id, handler);
+            if (index < 0) wasm.ros_handler_close(handler);
+            check(index >= 0);
+            return index;
+        },
+        initialize: () => check(wasm.ros_manager_initialize(id) === 1),
+        get initialized() {
+            return wasm.ros_manager_initialized(id) === 1;
+        },
+        update(time, dt, inputs = [], payloads = []) {
+            check(Array.isArray(inputs) && Array.isArray(payloads) && payloads.length <= inputs.length);
+            check(payloads.every(p => p instanceof Uint8Array));
+            const total = payloads.reduce((n, p) => n + p.length, 0);
+            check(total <= 16 * 1024 * 1024);
+            const joined = new Uint8Array(total);
+            let offset = 0;
+            const json = inputs.map((input, i) => {
+                check(input && typeof input === "object" && !Array.isArray(input));
+                const payload = payloads[i] ?? new Uint8Array(0);
+                joined.set(payload, offset);
+                offset += payload.length;
+                return { ...input, payload: payload.length };
+            });
+            const length = rosCall(wasm, { time, dt, inputs: json }, joined, () => wasm.ros_manager_update(id));
+            check(length > 0);
+            const bytes = new Uint8Array(wasm.memory.buffer, wasm.syn_bytes() >>> 0, length).slice();
+            const jsonLength = new DataView(bytes.buffer).getUint32(0, true);
+            return JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + jsonLength)));
+        },
+        close() {
+            wasm.ros_manager_close(id);
+            node.close();
+        },
+    };
+}
+function netNode(wasm, config) {
     const { rank, founders = [], keepaliveMs = 0, timeoutMs = 0, maxFrame = 0 } = config;
     check(Number.isInteger(rank) && rank >= 0 && rank < 2 ** 32 - 1 && Array.isArray(founders));
     function put(bytes) {
@@ -19692,6 +19757,7 @@ export async function createNetNode(source, config) {
     }
     const status = code => (code < 0 ? fail(code) : code);
     return {
+        id,
         rank,
         peerUp: (peer, now) => wasm.net_peer_up(id, peer, now),
         peerDown: (peer, now) => wasm.net_peer_down(id, peer, now),

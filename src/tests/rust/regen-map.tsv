@@ -79,7 +79,6 @@ collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
-gnuplot-script.csv	gnuplot-script		gnuplot-script.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
@@ -219,6 +218,7 @@ euler-winding.csv	euler-frame		euler-winding.csv
 exchange-path-samples.csv	exchange-text		path-samples.csv
 exchange-povray-program.csv	exchange-povray		povray-program.csv
 exchange-output-program.csv	exchange-output		output-program.csv
+gnuplot-script.csv	gnuplot-script		gnuplot-script.csv
 explicit-archive.csv	explicit-archive		explicit-archive.csv
 explicit-slider-bias.csv	slider-assembly	--explicit	explicit-slider-bias.csv
 explicit-slider.csv	slider-assembly	--explicit	explicit-slider.csv
@@ -577,6 +577,7 @@ robot-torque.csv	robot-torque	?	-
 robot-viper.csv	robot-viper		cpp.csv
 ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv and ros-handlers.hex
 ros-imu.csv	ros-imu	?	-
+ros-manager.csv	ros-manager		ros-manager.csv
 ros-vehicle.csv	ros-vehicle	?	-
 rotating-mesh-sweep.csv	rotating-mesh-sweep		rotating-mesh-sweep.csv
 rotating-sweep.csv	rotating-sweep		rotating-sweep.csv

@@ -13,6 +13,7 @@ use crate::math::Vec3;
 mod cdr;
 mod handlers;
 mod interfaces;
+mod manager;
 mod message;
 mod vehicle;
 pub use cdr::{CdrError, CdrReader, CdrWriter};
@@ -22,6 +23,7 @@ pub use handlers::{
     LidarMessage, Publication, RobotModelHandler, SensorHandler, TfHandler, Transform,
     ViperActions, ViperHandler, DRIVER_INPUTS, VIPER_DC_MOTOR_CONTROL, VIPER_WHEEL_UNDEFINED,
 };
+pub use manager::{ManagerError, RosHandler, RosManager};
 pub use message::{Decoded, Field, FieldError, Kind, MessageBuilder, Schema, Shape, TypeDef, Val};
 pub use vehicle::{BridgeError, BridgeUpdate, ScanConfig, VehicleBridge};
 
@@ -40,6 +42,7 @@ fn stamp(time: f64) -> Option<[u32; 2]> {
 
 #[derive(Debug, Clone, Copy)]
 struct Clock {
+    rate: f64,
     period: f64,
     elapsed: f64,
     ticks: u64,
@@ -49,6 +52,7 @@ impl Clock {
     fn new(rate: f64) -> Option<Self> {
         let period = if rate == 0. { 0. } else { 1. / rate };
         (rate >= 0. && rate.is_finite() && period.is_finite()).then_some(Self {
+            rate,
             period,
             elapsed: 0.,
             ticks: 0,
@@ -133,6 +137,11 @@ impl ImuHandler {
 
     pub fn tick_count(&self) -> u64 {
         self.clock.ticks
+    }
+
+    /// ChROSHandler::GetUpdateRate: the rate in Hz, zero for every step.
+    pub fn update_rate(&self) -> f64 {
+        self.clock.rate
     }
 
     /// Supply simulation time and elapsed seconds, then sensor-frame

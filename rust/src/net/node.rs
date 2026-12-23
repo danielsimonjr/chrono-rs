@@ -802,6 +802,21 @@ impl Node {
         Ok(targets.len())
     }
 
+    /// Remove the received topic samples whose topic `wanted` accepts, in
+    /// arrival order. Every other event stays queued in its order.
+    pub fn take_samples(&mut self, wanted: impl Fn(&str) -> bool) -> Vec<TopicSample> {
+        let mut taken = Vec::new();
+        let mut kept = VecDeque::with_capacity(self.events.len());
+        for event in self.events.drain(..) {
+            match event {
+                Event::Topic(sample) if wanted(&sample.topic) => taken.push(sample),
+                other => kept.push_back(other),
+            }
+        }
+        self.events = kept;
+        taken
+    }
+
     /// ChROSPublisher::GetSubscriptionCount.
     pub fn subscriber_count(&self, topic: &str) -> usize {
         self.peers

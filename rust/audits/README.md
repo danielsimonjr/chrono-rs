@@ -807,11 +807,11 @@ test evidence can still have an implementation.
 | [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 32 | 32 | 32 |
 | [ChApiROS.h](ChApiROS.h.tsv) | 3 | 2 | 2 | 2 |
 | [ChROSBridge.h](ChROSBridge.h.tsv) | 21 | 4 | 16 | 5 |
-| [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
-| [ChROSManager.h](ChROSManager.h.tsv) | 11 | 7 | 9 | 7 |
+| [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 1 | 1 | 1 |
+| [ChROSManager.h](ChROSManager.h.tsv) | 11 | 4 | 4 | 4 |
 | [ChROSMessage.h](ChROSMessage.h.tsv) | 33 | 4 | 32 | 7 |
 | [ChROSNodeProcess.h](ChROSNodeProcess.h.tsv) | 1 | 1 | 1 | 1 |
-| [ChROSPublisher.h](ChROSPublisher.h.tsv) | 11 | 4 | 7 | 4 |
+| [ChROSPublisher.h](ChROSPublisher.h.tsv) | 11 | 4 | 6 | 4 |
 | [ChROSQoS.h](ChROSQoS.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChROSSubscription.h](ChROSSubscription.h.tsv) | 10 | 4 | 7 | 4 |
 | [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 7 | 29 | 17 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9665 | 11402 | 10941 |
+| **All reviewed declarations** | 25052 | 9660 | 11394 | 10936 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
