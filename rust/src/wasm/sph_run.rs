@@ -5,6 +5,10 @@ use super::{
     sph::publish,
     sph_problem::shape,
 };
+use crate::geometry::Aabb;
+use crate::mbs_yaml::fsi::{FsiDescription, SphFsi};
+use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
+use crate::physics;
 use crate::sph::relocator::DefaultProperties;
 use crate::terrain::crm::CrmTerrain;
 use crate::{
@@ -12,8 +16,11 @@ use crate::{
     sph::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
-        problem::{Grid, ParticleProperties, Problem},
-        run::{Arrays, BodyState, Config, Granular, Integrator, ProblemBody, StepRecord, System},
+        problem::{BcType, Grid, ParticleProperties, Problem},
+        run::{
+            Arrays, BodyState, Config, Granular, Implicit, Integrator, ProblemBody, StepRecord,
+            System,
+        },
         shifting::Method,
         Eos, Kernel,
     },
@@ -21,7 +28,7 @@ use crate::{
 use std::cell::RefCell;
 
 /// Values of the configuration block of [sph_run_create].
-pub const CONFIG_VALUES: usize = 41;
+pub const CONFIG_VALUES: usize = 47;
 /// Values per body row and per shape row.
 const BODY_WIDTH: usize = 21;
 const SHAPE_WIDTH: usize = 11;
@@ -32,8 +39,14 @@ pub const MAX_SHAPES: usize = 1024;
 /// The system, the record of its last recorded step and, for a moving patch, the terrain.
 type Run = (System, Option<StepRecord>, Option<CrmTerrain>);
 
+/// Largest input of [sph_run_create_yaml] in bytes, and most files that it names.
+pub const MAX_YAML_INPUT: usize = 4 << 20;
+const MAX_YAML_FILES: usize = 256;
+
 thread_local! {
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+    static FSI: RefCell<Option<SphFsi>> = const { RefCell::new(None) };
+    static REASON: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn v3(a: &[f64]) -> Vec3 {
@@ -45,7 +58,10 @@ fn v3(a: &[f64]) -> Vec3 {
 /// (0..2), artificial viscosity, delta-SPH flag, delta, eps, gravity (3), body force (3),
 /// free-surface threshold, shifting method (0 none, 1 PPST, 2 XSPH, 3 PPST_XSPH, 4 DIFFUSION,
 /// 5 DIFFUSION_XSPH) with its six coefficients, rheology (0 mu(I), 1 MCC), E, nu, mu_s, mu_2,
-/// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2).
+/// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2, 2 SYMPLECTIC,
+/// 3 IMPLICIT_SPH), and for the implicit step the absolute tolerance, the iteration limit,
+/// shifting_beta_implicit and the density-projection flag, then num_proximity_search_steps and
+/// density_reinit_steps.
 fn config(v: &[f64]) -> Option<Config> {
     let v: &[f64; CONFIG_VALUES] = v.try_into().ok()?;
     if !v.iter().all(|x| x.is_finite()) {
@@ -107,17 +123,32 @@ fn config(v: &[f64]) -> Option<Config> {
             mcc_lambda: v[38],
             mcc_v_lambda: v[39],
         },
-        integrator: [Integrator::Euler, Integrator::Rk2][pick(v[40], 2)?],
+        integrator: match pick(v[40], 4)? {
+            3 => Integrator::Implicit(Implicit {
+                abs_tol: v[41],
+                max_iter: u32::try_from(index(v[42])?).ok()?,
+                shifting_beta: v[43],
+                xsph_eps: v[22],
+                density_projection: v[44] != 0.,
+            }),
+            k => [Integrator::Euler, Integrator::Rk2, Integrator::Symplectic][k],
+        },
         domain_min: Vec3::ZERO,
         domain_max: Vec3::ZERO,
+        periodic: [false; 3],
+        density_reinit_steps: u32::try_from(index(v[46])?)
+            .ok()
+            .filter(|&n| n <= i32::MAX as u32)?,
+        proximity_search_steps: u32::try_from(index(v[45])?).ok().filter(|&n| n >= 1)?,
     })
 }
 
 fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
     // Configuration, layers, depth-pressure flag and zero height, initial velocity (3), box
     // size (3), box position (3), wall flags, body and shape counts, moving-patch flag, buffer
-    // and shift distances, compiled-quirks flag.
-    let head_len = CONFIG_VALUES + 19;
+    // and shift distances, compiled-quirks flag, computational-domain flag, its minimum (3) and
+    // maximum (3) and the mask of its periodic axes (1 x, 2 y, 4 z).
+    let head_len = CONFIG_VALUES + 27;
     let head = input.get(..head_len)?;
     let c = config(&head[..CONFIG_VALUES])?;
     let h = &head[CONFIG_VALUES..];
@@ -131,6 +162,34 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
         return None;
     }
     let mut p = Problem::new(Grid::Cartesian, c.d0, index(h[0])?)?;
+    match index(h[19])? {
+        0 => {}
+        1 => {
+            let mask = index(h[26])?;
+            if mask > 7 {
+                return None;
+            }
+            let bc = [1, 2, 4].map(|bit| {
+                if mask & bit != 0 {
+                    BcType::Periodic
+                } else {
+                    BcType::None
+                }
+            });
+            let domain = Aabb {
+                min: v3(&h[20..23]),
+                max: v3(&h[23..26]),
+            };
+            if !(domain.min.x < domain.max.x
+                && domain.min.y < domain.max.y
+                && domain.min.z < domain.max.z
+                && p.set_computational_domain(domain, bc))
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
     let terrain = match index(h[15])? {
         0 => {
             p.construct_box(
@@ -212,7 +271,10 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
 /// flag with the buffer and shift distances (m), the compiled-quirks flag of the step
 /// (`System::set_compiled_quirks`) and of `CRMTerrain` (with the moving-patch flag the box is
 /// the patch of `ConstructMovingPatch`, its position and wall flags
-/// unused, see [sph_run_synchronize]), one row per body
+/// unused, see [sph_run_synchronize]), the computational-domain flag with the minimum and
+/// maximum corners (m) and the mask of the periodic axes (1 x, 2 y, 4 z) of
+/// `SetComputationalDomain` (flag 0: the box of all markers grown by the boundary layers), one
+/// row per body
 /// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
 /// embedded check, shape count) and one row per shape (kind 0 sphere,
 /// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the system of the instance and
@@ -226,6 +288,293 @@ pub extern "C" fn sph_run_create() -> i32 {
             RUN.with_borrow_mut(|slot| *slot = Some((s, None, terrain)));
             n
         }
+        None => -1,
+    }
+}
+
+enum Built {
+    Fluid(Box<System>),
+    Coupled(Box<SphFsi>),
+}
+
+// The fluid file of ChParserSphYAML (kind 0) or the FSI wrapper of ChParserFsiYAML (kind 1).
+fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
+    let input = super::geometry::INPUT.with_borrow(Clone::clone);
+    if input.len() > MAX_YAML_INPUT {
+        return Err("the input is larger than 4 MiB".into());
+    }
+    let text = std::str::from_utf8(&input).map_err(|_| "invalid UTF-8".to_owned())?;
+    let mut fields = text.split('\0');
+    let mut next = || fields.next().ok_or_else(|| "missing field".to_owned());
+    let (reference, label, text) = (next()?, next()?, next()?);
+    let parts = super::chassis::read_parts(fields).ok_or_else(|| "invalid file list".to_owned())?;
+    if parts.len() > MAX_YAML_FILES {
+        return Err("more than 256 files".into());
+    }
+    let read = |name: &str| parts.get(name).map(|text| (*text).to_owned());
+    let exists = |name: &str| parts.contains_key(name);
+    let options = ReadOptions {
+        compiled_quirks: quirks,
+    };
+    match kind {
+        0 => {
+            let d = SphDescription::load(label, text, &read, options).map_err(|e| e.to_string())?;
+            let (mut p, props) = Problem::from_description(&d).map_err(|e| format!("{e:?}"))?;
+            let c = Config::from_description(&d, &props).map_err(|e| format!("{e:?}"))?;
+            let (s, _) =
+                System::from_problem(&mut p, c, &props, &[]).map_err(|e| format!("{e:?}"))?;
+            Ok(Built::Fluid(Box::new(s)))
+        }
+        1 => {
+            let d = FsiDescription::load_with(text, &read, reference, &exists, options)
+                .map_err(|e| e.to_string())?;
+            Ok(Built::Coupled(Box::new(
+                d.sph_system().map_err(|e| e.to_string())?,
+            )))
+        }
+        _ => Err("unknown kind".into()),
+    }
+}
+
+/// Build from YAML files: INPUT holds `reference NUL label NUL text`, then `NUL name NUL text`
+/// for every file that the document names (at most 256, 4 MiB in all). Kind 0 reads a fluid
+/// file of `ChParserSphYAML` (`SphDescription`, `Problem::from_description`,
+/// `Config::from_description`) into the system of [sph_run_create], without bodies; kind 1 reads
+/// an FSI wrapper of `ChParserFsiYAML` into the coupled system of `FsiDescription::sph_system`
+/// ([sph_fsi_step], [sph_fsi_state]). `quirks` reads the fluid files with `compiled_quirks`.
+/// Returns the marker count, or -1 (the previous system kept) with the reason for
+/// [sph_run_reason].
+#[no_mangle]
+pub extern "C" fn sph_run_create_yaml(kind: u32, quirks: bool) -> i32 {
+    match create_yaml(kind, quirks) {
+        Ok(Built::Fluid(s)) => {
+            let n = s.state().position.len() as i32;
+            RUN.with_borrow_mut(|slot| *slot = Some((*s, None, None)));
+            n
+        }
+        Ok(Built::Coupled(f)) => {
+            let n = f.fsi.fluid().state().position.len() as i32;
+            FSI.with_borrow_mut(|slot| *slot = Some(*f));
+            n
+        }
+        Err(reason) => {
+            REASON.with_borrow_mut(|r| *r = reason);
+            -1
+        }
+    }
+}
+
+/// Copy the reason of the last refused [sph_run_create_yaml] into INPUT (`diagnostic_buffer`)
+/// and return its length in bytes, 0 when no call was refused.
+#[no_mangle]
+pub extern "C" fn sph_run_reason() -> i32 {
+    super::mesh_io::text(REASON.with_borrow(Clone::clone))
+}
+
+/// Advance the coupled system by `dt` (s), or by the step of its wrapper for `dt` = 0
+/// (`ChFsiSystem::DoStepDynamics`). Returns 1, or -1 without a system, for a step of more than
+/// `fsi::MAX_SUBSTEPS` steps of either phase or for a failed step
+/// (both phases unchanged).
+#[no_mangle]
+pub extern "C" fn sph_fsi_step(dt: f64) -> i32 {
+    FSI.with_borrow_mut(|slot| {
+        let Some(f) = slot.as_mut() else {
+            return -1;
+        };
+        let h = if dt == 0. { f.step } else { dt };
+        match f.fsi.step(&mut f.system, h) {
+            Ok(()) => 1,
+            Err(_) => -1,
+        }
+    })
+}
+
+/// `SetCouplingScheme` of the coupled system: 0 CONCURRENT, 1 SEQUENTIAL. Returns 1, or -1
+/// without a system or for another value.
+#[no_mangle]
+pub extern "C" fn sph_fsi_scheme(scheme: u32) -> i32 {
+    use crate::fsi::CouplingScheme;
+    let s = match scheme {
+        0 => CouplingScheme::Concurrent,
+        1 => CouplingScheme::Sequential,
+        _ => return -1,
+    };
+    FSI.with_borrow_mut(|slot| match slot.as_mut() {
+        Some(f) => {
+            f.fsi.set_coupling_scheme(s);
+            1
+        }
+        None => -1,
+    })
+}
+
+/// Publish the coupled system: time, co-simulation step, fluid and multibody steps, the number
+/// of FSI bodies, fluid particles and wall markers, then per FSI body its multibody index,
+/// position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute axes), and the
+/// fluid force (N) and torque (N m, about the center of mass) of the last exchange (20 values),
+/// then 19 values per marker as [sph_run_state]. Returns the number of values, or -1 without a
+/// system.
+#[no_mangle]
+pub extern "C" fn sph_fsi_state() -> i32 {
+    let out = FSI.with_borrow(|slot| {
+        let f = slot.as_ref()?;
+        let fluid = f.fsi.fluid();
+        let a = fluid.state();
+        let n = a.position.len();
+        let mut out = Vec::new();
+        out.try_reserve_exact(7 + 20 * f.bodies.len() + 19 * n)
+            .ok()?;
+        let (cfd, mbd) = f.fsi.step_sizes();
+        out.extend([
+            f.fsi.time(),
+            f.step,
+            cfd,
+            mbd,
+            f.bodies.len() as f64,
+            fluid.num_fluid() as f64,
+            fluid.num_wall() as f64,
+        ]);
+        for (i, &(_, id)) in f.bodies.iter().enumerate() {
+            let b = f.system.body(id)?;
+            let (force, torque) = f.fsi.body_load(i)?;
+            let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+            out.extend([id as f64, p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z]);
+            out.extend([
+                w.x, w.y, w.z, force.x, force.y, force.z, torque.x, torque.y, torque.z,
+            ]);
+        }
+        for i in 0..n {
+            state_values(&mut out, a, i);
+        }
+        Some(out)
+    });
+    match out {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
+/// Values before the body rows of [fsi_spring_create], values per body row, most bodies.
+const SPRING_HEAD: usize = 15;
+const SPRING_BODY: usize = 20;
+const SPRING_BODIES: usize = 64;
+
+thread_local! {
+    static SPRING: RefCell<Option<(crate::fsi::FsiSystem<crate::fsi::SpringFluid>, physics::System)>> =
+        const { RefCell::new(None) };
+}
+
+fn spring_create(
+    v: &[f64],
+) -> Option<(
+    crate::fsi::FsiSystem<crate::fsi::SpringFluid>,
+    physics::System,
+)> {
+    use crate::fsi::{CouplingScheme, FsiSystem, SpringFluid};
+    let head = v.get(..SPRING_HEAD)?;
+    let n = index(head[14])?;
+    if n > SPRING_BODIES
+        || v.len() != SPRING_HEAD + SPRING_BODY * n
+        || !v.iter().all(|x| x.is_finite())
+    {
+        return None;
+    }
+    let scheme = match index(head[0])? {
+        0 => CouplingScheme::Concurrent,
+        1 => CouplingScheme::Sequential,
+        _ => return None,
+    };
+    let mut system = physics::System::new(v3(&head[3..6]));
+    let mut anchors = Vec::with_capacity(n);
+    for r in v[SPRING_HEAD..].as_chunks::<SPRING_BODY>().0 {
+        // Mass, inertia (3), position (3), quaternion (4), velocity (3), angular velocity (3,
+        // absolute axes), anchor (3).
+        let mut b = physics::Body::new(r[0], v3(&r[4..7])).ok()?;
+        b.inertia = v3(&r[1..4]);
+        b.orientation = Quat::new(r[7], r[8], r[9], r[10]);
+        b.velocity = v3(&r[11..14]);
+        b.angular_velocity = v3(&r[14..17]);
+        system.add_body(b);
+        anchors.push(v3(&r[17..20]));
+    }
+    let fluid = SpringFluid::new(
+        anchors,
+        [head[6], head[7], head[8], head[9], head[10]],
+        v3(&head[11..14]),
+    )?;
+    let ids: Vec<usize> = (0..n).collect();
+    let mut fsi = FsiSystem::new(fluid, &mut system, &ids, head[1]).ok()?;
+    fsi.set_coupling_scheme(scheme);
+    if !fsi.set_step_size_mbd(head[2]) {
+        return None;
+    }
+    Some((fsi, system))
+}
+
+/// The coupling of `ChFsiSystem` with the stub fluid of src/tests/rust/fsi-coupling.sh
+/// ([crate::fsi::SpringFluid]) and free bodies of a [physics::System]. `mesh_values` holds the
+/// scheme (0 CONCURRENT, 1 SEQUENTIAL), the fluid and multibody steps (s), the gravity (3), the
+/// gains k, c, m_a, k_r, m_r, the torque axis (3) and the body count (at most 64), then per body
+/// the mass (kg), inertia (3, kg m^2), position (3), quaternion (4), velocity (3), angular
+/// velocity (3, absolute axes) and anchor (3). Returns the body count, or -1 (previous system
+/// kept) for rejected input.
+#[no_mangle]
+pub extern "C" fn fsi_spring_create() -> i32 {
+    let input = DATA.with_borrow_mut(std::mem::take);
+    match spring_create(&input) {
+        Some(s) => {
+            let n = s.0.bodies().count() as i32;
+            SPRING.with_borrow_mut(|slot| *slot = Some(s));
+            n
+        }
+        None => -1,
+    }
+}
+
+/// `ChFsiSystem::DoStepDynamics` of [fsi_spring_create] by `dt` (s). Returns 1, or -1 without a
+/// system or for a refused or failed step (both phases unchanged).
+#[no_mangle]
+pub extern "C" fn fsi_spring_step(dt: f64) -> i32 {
+    SPRING.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((fsi, system)) => match fsi.step(system, dt) {
+            Ok(()) => 1,
+            Err(_) => -1,
+        },
+        None => -1,
+    })
+}
+
+/// Publish the system of [fsi_spring_create]: the coupling time, the fluid clock and step count,
+/// then per body its position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute
+/// axes), acceleration, angular acceleration (absolute axes) and the force (N, absolute axes)
+/// and torque (N m, body axes) of its FSI force accumulator (25 values). Returns the number of
+/// values, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn fsi_spring_state() -> i32 {
+    let out = SPRING.with_borrow(|slot| {
+        let (fsi, system) = slot.as_ref()?;
+        let (clock, frames) = fsi.fluid().clock();
+        let mut out = vec![fsi.time(), clock, frames as f64];
+        for id in fsi.bodies() {
+            let b = system.body(id)?;
+            let acc = b.accumulator(0)?;
+            let q = b.orientation;
+            out.extend([b.position.x, b.position.y, b.position.z, q.w, q.x, q.y, q.z]);
+            for v in [
+                b.velocity,
+                b.angular_velocity,
+                b.acceleration,
+                b.angular_acceleration,
+                acc.force,
+                acc.torque,
+            ] {
+                out.extend([v.x, v.y, v.z]);
+            }
+        }
+        Some(out)
+    });
+    match out {
+        Some(v) => publish(v) as i32,
         None => -1,
     }
 }
@@ -356,7 +705,8 @@ pub extern "C" fn sph_run_state() -> i32 {
 /// `stage` (0 or 1), in original marker order: part 0 the state after the boundary kernel (19
 /// values per marker as [sph_run_state]), 1 the rates (acceleration and density rate, shifting
 /// velocity, stress rates: 13 values per marker), 2 the state after the RK2 half step (19 per
-/// marker, stage ignored), 3 the body loads (6 per body). Returns the number of values, or -1
+/// marker, stage ignored), 3 the body loads (6 per body), 4 the Jacobi solves of an implicit step
+/// (iterations and last change of the velocity, then of the pressure; stage ignored). Returns the number of values, or -1
 /// without a record or for a part or stage that the record lacks.
 #[no_mangle]
 pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
@@ -388,6 +738,15 @@ pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
                 for &(f, t) in r.loads.get(stage)? {
                     out.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
                 }
+            }
+            4 => {
+                let (v, p) = r.solves?;
+                out.extend([
+                    f64::from(v.iterations),
+                    v.residual,
+                    f64::from(p.iterations),
+                    p.residual,
+                ]);
             }
             _ => return None,
         }

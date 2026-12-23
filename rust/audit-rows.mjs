@@ -31,7 +31,7 @@ const generic = new Set("new default clone from into eq fmt len get set update r
 const builtins = new Set(("structuredClone Math Array Object Number JSON Float64Array Uint32Array Int32Array BigInt " +
     "String slice array literal").split(" "));
 
-export const notNamed = /(rust\/tests\/[\w/-]+\.(?:rs|mjs)) \(not named\)/g;
+export const notNamed = /(rust\/(?:gpu\/)?tests\/[\w/-]+\.(?:rs|mjs)) \(not named\)/g;
 
 const word = (text, name) => new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(text);
 
@@ -196,10 +196,10 @@ export function auditFindings(rows, rust, web, read) {
         }
         if (evidence.startsWith("missing")) continue;
         const unnamed = new Set([...evidence.matchAll(notNamed)].map(m => m[1]));
-        for (const t of new Set(evidence.match(/rust\/(?:tests|src)\/[\w/-]+\.(?:rs|mjs)/g) ?? [])) {
+        for (const t of new Set(evidence.match(/rust\/(?:gpu\/)?(?:tests|src)\/[\w/-]+\.(?:rs|mjs)/g) ?? [])) {
             const text = testText(t);
             if (text === undefined) { flag("test-file", t); continue; }
-            if (!t.startsWith("rust/tests/") || unnamed.has(t)) continue;
+            if (!/^rust\/(?:gpu\/)?tests\//.test(t) || unnamed.has(t)) continue;
             if (t.endsWith(".rs") && items.length && !items.some(parts => {
                 const head = parts[0], member = parts.at(-1);
                 // A trait alone, such as Display, is used through syntax.
