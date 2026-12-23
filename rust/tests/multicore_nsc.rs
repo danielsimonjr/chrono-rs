@@ -647,3 +647,53 @@ fn a_step_with_contacts_and_no_stage_keeps_the_residual() {
     assert!(idle.contacts > 0);
     assert_eq!((idle.iterations, idle.residual), (0, last.residual));
 }
+
+#[test]
+fn a_mesh_takes_its_material_for_each_face_and_the_contact_limit_is_inclusive() {
+    // A mesh stores one collision shape per face, each with the material of
+    // the mesh: a floor of two triangles under a sphere of another material.
+    let mut sys = SystemNsc::new();
+    let mut floor = RigidBody::new(
+        1.,
+        Vec3::new(1., 1., 1.),
+        Vec3::ZERO,
+        Vec3::ZERO,
+        Quat::IDENTITY,
+    )
+    .unwrap();
+    floor.set_fixed(true);
+    let (a, b, c, d) = (
+        Vec3::new(-1., -1., 0.),
+        Vec3::new(1., -1., 0.),
+        Vec3::new(1., 1., 0.),
+        Vec3::new(-1., 1., 0.),
+    );
+    let mesh = ModelShape::TriangleMesh(vec![[a, b, c], [a, c, d]]);
+    let grip = material(0.8, 0., 0., 0.);
+    let slick = material(0.2, 0., 0., 0.);
+    let s = |shape| shape_at(shape, Vec3::ZERO);
+    sys.add_body(floor, &[(s(mesh), grip)]).unwrap();
+    let ball = RigidBody::new(
+        1.,
+        Vec3::new(0.004, 0.004, 0.004),
+        Vec3::ZERO,
+        Vec3::new(0.3, 0.2, 0.099),
+        Quat::IDENTITY,
+    )
+    .unwrap();
+    let sphere = ModelShape::Sphere { radius: 0.1 };
+    sys.add_body(ball, &[(s(sphere), slick)]).unwrap();
+    sys.step(STEP).unwrap();
+    assert!(!sys.contacts().is_empty());
+    let mu = f64::from(0.2_f32).min(f64::from(0.8_f32));
+    for m in sys.contact_materials() {
+        assert_eq!(m.friction[0], mu);
+    }
+    let limit = chrono_rs::multicore_contact::solver::MAX_CONTACTS;
+    assert!(sys.set_contact_limit(limit));
+    assert!(!sys.set_contact_limit(limit + 1));
+}
+
+fn shape_at(model: ModelShape, position: Vec3) -> ShapeInstance {
+    shape(model, position, Quat::IDENTITY)
+}
