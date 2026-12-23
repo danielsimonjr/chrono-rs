@@ -2729,8 +2729,15 @@ scales one unit capsule, so its ends are ellipsoids unless the length is two tim
   Use a prismatic guide separately. `linearMotorTarget` reports the integrated
   command, including after restart. The motor’s own recovery limit
   bounds its correction. Use `world.setMaxPenetrationRecoverySpeed(speed)`
-  to opt into the global Euler recovery clamp. Pass `null` to restore
-  the previous per-joint behavior.
+  to set the global Euler recovery clamp. Pass `null` to restore
+  the previous per-joint behavior of the motors and NSC contacts.
+- The rows of every joint clamp each position correction C/dt at the
+  recovery speed of the system, 0.6 m/s by default, as
+  `ChLink::IntLoadConstraint_C` does with the linearized implicit Euler
+  of `ChSystem` (`Qc_do_clamp`). A body 0.01 m off a universal joint
+  moves back at 0.6 m/s in a step of 1 ms, not at 10 m/s
+  ([joints-recovery-clamp](tests/joints_recovery_clamp.rs)). A unilateral
+  distance row keeps all of its positive slack.
 - `convergence()` reports the final accepted Newton trial. Inspect residual
   and weighted update checks independently. An undefined rate is `null`.
 - `world.m113Components({chassis, left, right})` gives world hardpoints,

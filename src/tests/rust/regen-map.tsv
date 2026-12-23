@@ -493,6 +493,7 @@ motor-linear.csv	motor-linear		cpp.csv
 motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
 motor-rotation-spindle.csv	motor-rotation-spindle		cpp.csv
+joints-recovery-clamp.csv	joints-recovery-clamp		cpp.csv
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv
 multicore-assembly.csv	multicore-assembly	?	-

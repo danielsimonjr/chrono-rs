@@ -1017,23 +1017,21 @@ pub(crate) fn project_stiff(
                 }
             }
         }
-        if let Some(limit) = settings.recovery_speed {
-            // ChLink::IntLoadConstraint_C limits each C/dt independently.
-            // A unilateral row must retain positive slack even at limit 0.
-            let upper = match joint {
-                Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. }
-                    if mode != Mode::Rod =>
-                {
-                    f64::INFINITY
-                }
-                _ => limit,
-            };
-            for row in &mut constraints[start..] {
-                if !row.bias.is_finite() {
-                    return Err(fail);
-                }
-                row.bias = row.bias.clamp(-limit, upper);
+        // ChLink::IntLoadConstraint_C limits each C/dt independently at the recovery speed of the system, 0.6 m/s by
+        // default: ChSystem sets Qc_do_clamp for the linearized implicit Euler (ChSystem.cpp:1685-1687,
+        // ChLinkUniversal.cpp:284-289, ChLinkLock.cpp:1033). A unilateral row must retain positive slack even at limit 0.
+        let limit = link_speed;
+        let upper = match joint {
+            Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. } if mode != Mode::Rod => {
+                f64::INFINITY
             }
+            _ => limit,
+        };
+        for row in &mut constraints[start..] {
+            if !row.bias.is_finite() {
+                return Err(fail);
+            }
+            row.bias = row.bias.clamp(-limit, upper);
         }
     }
     let start = constraints.len();
