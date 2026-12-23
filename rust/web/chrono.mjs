@@ -19809,6 +19809,31 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
     };
 }
 
+// ChVehicleCosimTrackedVehicleNode over the port's tracked vehicle at its initialized
+// configuration beside a replay of the terrain rank of `trace` (a two-rank PMPI trace), both
+// in this instance: `vehicleJSON` is a TrackedVehicle file and `files` maps the names it
+// refers to (relative to the vehicle data directory) to their texts. The port has no stepped
+// tracked vehicle, so the run stops after the exchange of step 0 (`stopped`). Returns the
+// calls of each rank, the largest differences with the trace ({ pose, velocity, force, other },
+// negative when a call differs otherwise), the shoes of each side, the shoe mass and the
+// sprocket addendum radius.
+export async function replayTrackedVehicle(source, trace, vehicleJSON, files, { location = [0, 0, 0], yaw = 0, stepSize = 1e-3, steps = 3 } = {}) {
+    const text = t => typeof t === "string" && t.length > 0 && !t.includes("\0");
+    check(text(trace) && text(vehicleJSON) && files && typeof files === "object" && Array.isArray(location) && location.length === 3);
+    const fields = [trace, vehicleJSON];
+    for (const [name, t] of Object.entries(files)) {
+        check(text(name) && text(t));
+        fields.push(name, t);
+    }
+    const wasm = await instantiate(source);
+    writeText(wasm, fields.join("\0"));
+    const v = geometryResult(wasm, wasm.cosim_tracked_replay(...location, yaw, stepSize, steps));
+    return {
+        calls: [v[0], v[1]], stopped: v[2] === 1, error: { pose: v[3], velocity: v[4], force: v[5], other: v[6] },
+        shoes: [v[7], v[8]], shoeMass: v[9], addendumRadius: v[10], memoryBytes: wasm.memory.buffer.byteLength,
+    };
+}
+
 // ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM: a granular bed from the text of a
 // GRANULAR_DEM specification, constructed at once (at most 16,000 particles), with the DEM
 // step `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;

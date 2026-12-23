@@ -238,6 +238,18 @@ pub struct TraceTerrain {
     pub chassis: Vec<Vec3>,
 }
 
+impl TraceTerrain {
+    /// A terrain of initial height `height` (m) that returns `forces` at
+    /// the successive steps, then zero.
+    pub fn new(height: f64, forces: Vec<TerrainForce>) -> Self {
+        Self {
+            height,
+            forces,
+            ..Self::default()
+        }
+    }
+}
+
 impl Terrain for TraceTerrain {
     fn init_height(&self) -> f64 {
         self.height

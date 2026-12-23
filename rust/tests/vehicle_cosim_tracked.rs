@@ -1,0 +1,88 @@
+//! ChVehicleCosimTrackedVehicleNode against the compiled run of
+//! src/tests/rust/vehicle-cosim-tracked.sh (vehicle-cosim-tracked.csv): the
+//! M113 single-pin vehicle of data/vehicle/M113 at (-5, 0, 0.5) beside the
+//! rigid terrain node. The port has no stepped tracked vehicle, so the run
+//! covers the node's initialization (census, 127 shoe locations, interface,
+//! the ground contact geometry and mass of a shoe) and the exchange of step 0
+//! (the states of all shoes, the forces received for them and the chassis
+//! position); the step after it is refused. The terrain rank
+//! replays the recorded rigid node.
+use chrono_rs::math::Vec3;
+use chrono_rs::vehicle_cosim::replay::{Trace, Traffic};
+use chrono_rs::vehicle_cosim::tracked_vehicle::{
+    InitialTrackedVehicle, TrackedReplay, TrackedVehicleModel,
+};
+
+const TABLE: &str = include_str!("vehicle-cosim-tracked.csv");
+
+/// Tolerance, declared before the comparison: the shoes are placed by
+/// composing the chassis frame with the frame of each shoe, in another order
+/// of operations than the C++ (models_tracked.rs bounds that layout by
+/// 1e-12); integers, characters and the single-precision materials are equal.
+const POSE: f64 = 1e-12; // m and quaternion units
+
+fn data(path: &str) -> Option<String> {
+    std::fs::read_to_string(format!(
+        "{}/../data/vehicle/{path}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .ok()
+}
+
+fn vehicle() -> InitialTrackedVehicle {
+    let json = data("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
+    InitialTrackedVehicle::from_files(&json, data).unwrap()
+}
+
+#[test]
+fn initialization_and_step_zero_match_the_compiled_node() {
+    let trace = Trace::parse(TABLE).unwrap();
+    let loc = Vec3::new(-5., 0., 0.5);
+    // Three steps asked; step 0 exchanges, then the vehicle refuses to step.
+    let run = TrackedReplay::run(&trace, vehicle(), loc, 0., 1e-3, 3).unwrap();
+    assert!(run.stopped.is_some());
+    // Everything of step 0 on the vehicle rank, up to the chassis position
+    // sent for the moving patch: 18 calls on each rank.
+    assert_eq!(run.traffic[0].len(), 18);
+    assert_eq!(run.traffic[1].len(), 18);
+    let e = run.error(&trace).unwrap();
+    println!("measured: {e:?}");
+    assert!(e.iter().all(|&x| x <= POSE), "{e:?}");
+    let shoes = |t: &[Traffic]| match &t[4] {
+        Traffic::Sent(m) => m.as_ints().map(|v| v[0]),
+        _ => None,
+    };
+    assert_eq!(shoes(&run.traffic[0]), Some(127));
+    let v = &run.vehicle;
+    assert_eq!((v.num_shoes(0), v.num_shoes(1)), (63, 64));
+    // No driver: throttle 0.5 reaches the vehicle before the refused step.
+    assert_eq!(v.inputs().throttle, 0.5);
+}
+
+#[test]
+fn a_moved_vehicle_or_a_bad_trace_fails() {
+    let trace = Trace::parse(TABLE).unwrap();
+    // The replay can fail: a vehicle 1 mm off sends other shoe locations.
+    let loc = Vec3::new(-5.001, 0., 0.5);
+    let run = TrackedReplay::run(&trace, vehicle(), loc, 0., 1e-3, 3).unwrap();
+    let e = run.error(&trace).unwrap();
+    assert!(e[3] > 9e-4, "{e:?}");
+    // A yaw changes the shoe states.
+    let run =
+        TrackedReplay::run(&trace, vehicle(), Vec3::new(-5., 0., 0.5), 1e-3, 1e-3, 3).unwrap();
+    assert!(run.error(&trace).unwrap()[3] > 1e-6);
+    // Rejected: a trace of one rank, a nonfinite location, a bad step.
+    let one = Trace {
+        ranks: vec![trace.ranks[0].clone()],
+        ..trace.clone()
+    };
+    assert!(TrackedReplay::run(&one, vehicle(), Vec3::ZERO, 0., 1e-3, 3).is_err());
+    let nan = Vec3::new(f64::NAN, 0., 0.);
+    assert!(TrackedReplay::run(&trace, vehicle(), nan, 0., 1e-3, 3).is_err());
+    assert!(TrackedReplay::run(&trace, vehicle(), Vec3::ZERO, 0., 0., 3).is_err());
+    // A band-bushing vehicle and a missing part are refused.
+    let band = data("M113/vehicle/M113_Vehicle_BandBushing.json").unwrap();
+    assert!(InitialTrackedVehicle::from_files(&band, data).is_err());
+    let json = data("M113/vehicle/M113_Vehicle_SinglePin.json").unwrap();
+    assert!(InitialTrackedVehicle::from_files(&json, |_| None).is_err());
+}

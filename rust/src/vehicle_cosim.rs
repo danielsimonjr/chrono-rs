@@ -34,6 +34,7 @@ pub mod rover;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 pub mod scm_terrain;
+pub mod tracked_vehicle;
 
 pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
 pub use dbp::{
@@ -962,7 +963,9 @@ mod tests {
         fn chassis_position(&self) -> Vec3 {
             Vec3::ZERO
         }
-        fn advance(&mut self, _: f64) {}
+        fn advance(&mut self, _: f64) -> Result<(), CosimError> {
+            Ok(())
+        }
     }
 
     #[test]

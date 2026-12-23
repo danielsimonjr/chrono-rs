@@ -384,6 +384,7 @@ mod turtlebot;
 mod vehicle_core;
 mod vehicle_cosim;
 mod vehicle_cosim_granular;
+mod vehicle_cosim_tracked;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
 mod mesh_io;
