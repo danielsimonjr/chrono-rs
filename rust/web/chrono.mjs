@@ -20528,7 +20528,8 @@ export async function rosCdrWrite(source, fields, { encapsulation = true } = {})
 
 // core::CdrReader: read fields [[type]] ([type, size] for bytes and skip, [align, n]) from
 // the hexadecimal stream. Returns [{ value, position, remaining }]; 64-bit integers are
-// decimal strings. A CDR error throws a RangeError "short", "encapsulation" or "string".
+// decimal strings. "stringBytes" reads a string as the hexadecimal bytes before its NUL
+// (a NUL inside and text that is not UTF-8 included), as ReadString keeps them. A CDR error throws a RangeError "short", "encapsulation" or "string".
 // At most 65536 fields.
 export async function rosCdrRead(source, bytes, fields, { encapsulation = true } = {}) {
     check(typeof bytes === "string" && Array.isArray(fields));

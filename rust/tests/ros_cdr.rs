@@ -173,3 +173,31 @@ fn skips_and_errors_match_the_compiled_reader() {
     assert_eq!(r.string(), Ok(String::new()));
     assert_eq!(r.remaining(), 0);
 }
+
+/// ReadString keeps every byte before the last NUL (ChROSCdr.cpp:226): a NUL inside and
+/// bytes that are not UTF-8. A string without its NUL throws before the read position
+/// passes the text, so the position stays after the length.
+#[test]
+fn strings_keep_the_bytes_that_the_compiled_reader_keeps() {
+    let inner = [0, 1, 0, 0, 4, 0, 0, 0, b'a', 0, b'b', 0];
+    let mut r = CdrReader::new(&inner).unwrap();
+    assert_eq!(r.string().as_deref(), Ok("a\0b"));
+    assert_eq!(r.remaining(), 0);
+    let mut r = CdrReader::new(&inner).unwrap();
+    assert_eq!(r.string_bytes(), Ok(&b"a\0b"[..]));
+    let latin = [0, 1, 0, 0, 2, 0, 0, 0, 0xff, 0];
+    let mut r = CdrReader::new(&latin).unwrap();
+    assert_eq!(r.string_bytes(), Ok(&[0xff][..]));
+    assert_eq!(r.position(), 10);
+    // Text that is not UTF-8 has no Rust String: refused with the position unchanged.
+    let mut r = CdrReader::new(&latin).unwrap();
+    assert_eq!(r.string(), Err(CdrError::String));
+    assert_eq!(r.position(), 4);
+    let nonul = [0, 1, 0, 0, 2, 0, 0, 0, b'a', b'b'];
+    let mut r = CdrReader::new(&nonul).unwrap();
+    assert_eq!(r.string_bytes(), Err(CdrError::String));
+    assert_eq!(r.position(), 8);
+    let mut r = CdrReader::new(&nonul).unwrap();
+    assert_eq!(r.string(), Err(CdrError::String));
+    assert_eq!(r.position(), 8);
+}

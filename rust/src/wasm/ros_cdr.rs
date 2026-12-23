@@ -182,6 +182,7 @@ fn read(input: &Json) -> Result<String, String> {
             "f32" => Json::Float(r.f32().map_err(error)?.into()),
             "f64" => Json::Float(r.f64().map_err(error)?),
             "string" => Json::Str(r.string().map_err(error)?),
+            "stringBytes" => Json::Str(hex(r.string_bytes().map_err(error)?)),
             "bytes" => Json::Str(hex(r.take(n()?).map_err(error)?)),
             "blob" => Json::Str(hex(r.blob().map_err(error)?)),
             "skip" => {
@@ -209,7 +210,9 @@ fn read(input: &Json) -> Result<String, String> {
 
 /// `op` 0 writes `{ encapsulation, fields: [[type, value]] }` and returns `{ bytesWritten,
 /// bytes }` (hexadecimal); 1 reads `{ encapsulation, bytes, fields: [[type, size?]] }` and
-/// returns `[{ value, position, remaining }]`. Integers of 64 bits are decimal strings.
+/// returns `[{ value, position, remaining }]`. Integers of 64 bits are decimal strings;
+/// `stringBytes` reads a string as the hexadecimal bytes that C++ keeps (a NUL inside, text
+/// that is not UTF-8).
 /// The INPUT buffer then holds the JSON result; returns its byte count, or minus the length
 /// of the error text: "short", "encapsulation", "string" or "length" for a CDR error. The
 /// input is at most 4 MiB with at most 65536 fields.

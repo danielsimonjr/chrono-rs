@@ -7,7 +7,8 @@ pub enum CdrError {
     Short,
     /// The encapsulation header is not CDR little endian.
     Encapsulation,
-    /// A string with a NUL inside, without its NUL, or that is not UTF-8.
+    /// A string to write with a NUL inside, a string read without its NUL, or one read
+    /// as a Rust string that is not UTF-8.
     String,
     /// A length that cannot fit the data or the length field.
     Length,
@@ -232,19 +233,37 @@ impl<'a> CdrReader<'a> {
         Ok(f64::from_le_bytes(self.scalar()?))
     }
 
-    /// `ReadString`: a length of 0 reads as the empty string, as in C++. A string whose
-    /// last byte is not NUL is refused; so are a NUL inside and text that is not UTF-8,
-    /// which C++ keeps as bytes and its writer would refuse.
-    pub fn string(&mut self) -> Result<String, CdrError> {
+    /// `ReadString` as bytes: the text before the last NUL, a NUL inside included. A length
+    /// of 0 reads as the empty string, as in C++. A string whose last byte is not NUL is
+    /// refused with the position after the length, as the C++ reader throws.
+    pub fn string_bytes(&mut self) -> Result<&'a [u8], CdrError> {
         let length = self.u32()? as usize;
         if length == 0 {
-            return Ok(String::new());
+            return Ok(&[]);
         }
+        let start = self.pos;
         let bytes = self.take(length)?;
-        let (nul, text) = bytes.split_last().ok_or(CdrError::String)?;
-        if *nul != 0 || text.contains(&0) {
-            return Err(CdrError::String);
+        match bytes.split_last() {
+            Some((0, text)) => Ok(text),
+            _ => {
+                self.pos = start;
+                Err(CdrError::String)
+            }
         }
-        String::from_utf8(text.to_vec()).map_err(|_| CdrError::String)
+    }
+
+    /// `ReadString` as a Rust string: [CdrReader::string_bytes], a NUL inside included.
+    /// Text that is not UTF-8, which C++ keeps as bytes, has no `String`: it is refused
+    /// with the position unchanged.
+    pub fn string(&mut self) -> Result<String, CdrError> {
+        let start = self.pos;
+        let bytes = self.string_bytes()?;
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Ok(text.to_owned()),
+            Err(_) => {
+                self.pos = start;
+                Err(CdrError::String)
+            }
+        }
     }
 }

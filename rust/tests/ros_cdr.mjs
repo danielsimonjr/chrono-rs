@@ -40,6 +40,10 @@ for (const r of csv.filter(r => r[0] === "error" && r[1] === "truncated")) {
 await assert.rejects(rosCdrRead(wasm, "0000" + all.slice(4), types), /encapsulation/);
 await assert.rejects(rosCdrRead(wasm, "00010000020000006162", [["string"]]), /string/);
 assert.equal((await rosCdrRead(wasm, "0001000000000000", [["string"]]))[0].value, "");
+// ReadString keeps a NUL inside and bytes that are not UTF-8 (ChROSCdr.cpp:226).
+assert.equal((await rosCdrRead(wasm, "0001000004000000610062" + "00", [["string"]]))[0].value, "a\u0000b");
+assert.deepEqual(await rosCdrRead(wasm, "0001000002000000ff00", [["stringBytes"]]), [{ value: "ff", position: 10, remaining: 0 }]);
+await assert.rejects(rosCdrRead(wasm, "0001000002000000ff00", [["string"]]), /string/);
 await assert.rejects(rosCdrWrite(wasm, [["string", "a\u0000"]]), /string/);
 await assert.rejects(rosCdrWrite(wasm, [["u8", 256]]), /out of range/);
 // The largest input: a 2 MiB blob in hexadecimal; one byte more is refused.
