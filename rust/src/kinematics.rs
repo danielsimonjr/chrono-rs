@@ -338,6 +338,37 @@ mod tests {
         assert!((a - b).norm() < 1e-12, "{a:?} vs {b:?}");
     }
 
+    // ChBody::SetRot stores the quaternion as given and SyncPosition builds the
+    // Bullet basis from it: keep one that is a unit one to roundoff bit for bit.
+    #[test]
+    fn reference_pose_keeps_a_unit_quaternion_as_set() {
+        let set = Quat::new(0.6, 0.8000000000000005, 0., 0.);
+        assert!(set.norm() != 1. && (set.norm() - 1.).abs() < 1e-12);
+        let mut body = rotating_body();
+        body.set_reference_to_world(Frame::new(Vec3::Z, Quat::IDENTITY))
+            .unwrap();
+        let pose = Frame {
+            position: Vec3::Z,
+            rotation: set,
+        };
+        body.set_reference_to_world(pose).unwrap();
+        assert_eq!(body.orientation, set);
+        assert_eq!(body.collision_frame(), pose);
+        // Farther from a unit quaternion than roundoff: normalized.
+        let scaled = Quat::new(set.w * 2., set.x * 2., 0., 0.);
+        body.set_reference_to_world(Frame {
+            position: Vec3::Z,
+            rotation: scaled,
+        })
+        .unwrap();
+        assert_eq!(body.orientation, scaled.normalized());
+        // A reference offset composes the frames, which normalizes.
+        body.set_reference_to_com(Frame::new(Vec3::X, Quat::IDENTITY))
+            .unwrap();
+        body.set_reference_to_world(pose).unwrap();
+        assert_eq!(body.orientation, set.normalized());
+    }
+
     #[test]
     fn moving_point_round_trip() {
         let body = rotating_body();
