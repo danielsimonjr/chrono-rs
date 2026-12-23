@@ -1,21 +1,21 @@
 name	line	rust	js	evidence
 class ChApi ChFunctionSetpoint	30	rust/src/setpoint.rs Setpoint	createSetpoint("scalar")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Held value with backward first and second differences.
 ChFunctionSetpoint()	32	rust/src/setpoint.rs Setpoint::default	createSetpoint("scalar")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Zero value, derivatives and history, as in C++.
-ChFunctionSetpoint(const ChFunctionSetpoint& other)	33	rust/src/setpoint.rs Setpoint	missing	rust/tests/core_setpoint.rs — Copy keeps the held sample and the difference history.
-~ChFunctionSetpoint()	35	missing	missing	missing — not needed: owned values use normal lifetime management.
-Clone()	38	rust/src/setpoint.rs Setpoint	missing	rust/tests/core_setpoint.rs — Copy keeps the held sample and the difference history.
+ChFunctionSetpoint(const ChFunctionSetpoint& other)	33	rust/src/setpoint.rs Setpoint	missing — n/a: copy of a value type	rust/tests/core_setpoint.rs — Copy keeps the held sample and the difference history.
+~ChFunctionSetpoint()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone()	38	rust/src/setpoint.rs Setpoint	missing — n/a: copy of a value type	rust/tests/core_setpoint.rs — Copy keeps the held sample and the difference history.
 GetVal(double x)	40	rust/src/setpoint.rs Setpoint::sample	createSetpoint.sample(x).value	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Independent of x. A nonfinite x is rejected.
 GetDer(double x)	41	rust/src/setpoint.rs Setpoint::sample	createSetpoint.sample(x).velocity	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Backward difference held until the next increasing x.
 GetDer2(double x)	42	rust/src/setpoint.rs Setpoint::sample	createSetpoint.sample(x).acceleration	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Backward difference of the held velocity.
 SetSetpoint(double setpoint, double x)	47	rust/src/setpoint.rs Setpoint::set, rust/src/shaft/drive.rs SetpointState::command	createSetpoint.set	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Repeated and decreasing x keep the derivatives. Overflow is rejected with the state unchanged. The motors keep their function as SetpointState, with the time since the last call for x - last_x: rust/tests/motor_setpoint_substeps.rs and its Wasm replay through setpointState.
 SetSetpointAndDerivatives(double setpoint, double setpoint_dx, double setpoint_dxdx)	51	rust/src/setpoint.rs Setpoint::set_with_derivatives	createSetpoint.setWithDerivatives	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — The difference history is unchanged.
 GetSetpoint()	58	rust/src/setpoint.rs Setpoint::sample	createSetpoint.sample(x).value	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Same value as GetVal.
-Update(double x)	61	missing	missing	missing — not needed: the C++ base update does nothing.
-ArchiveOut(ChArchiveOut& archive_out)	64	missing	missing	missing — No archive of the scalar setpoint.
-ArchiveIn(ChArchiveIn& archive_in)	67	missing	missing	missing — No archive of the scalar setpoint.
+Update(double x)	61	missing — n/a: solver hook whose work rust/src/shaft/drive.rs SetpointState::advance does (ChFunction::Update does nothing for this class)	missing — n/a: solver hook whose work rust/src/shaft/drive.rs SetpointState::advance does (ChFunction::Update does nothing for this class)	missing — n/a: solver hook whose work rust/src/shaft/drive.rs SetpointState::advance does (ChFunction::Update does nothing for this class)
+ArchiveOut(ChArchiveOut& archive_out)	64	rust/src/shaft/drive.rs MotorFunction::packed, rust/src/drive/checkpoint.rs Drive::write	checkpoint()	rust/src/shaft/drive.rs + rust/tests/motor_setpoint_substeps.mjs — The setpoint of a motor is saved with its value, rate, time since the last call and value of the last Update; Y_dxdx is not stored, as no motor reads GetDer2.
+ArchiveIn(ChArchiveIn& archive_in)	67	rust/src/shaft/drive.rs MotorFunction::unpack, rust/src/drive/checkpoint.rs Drive::read	restore(bytes)	rust/src/shaft/drive.rs + rust/tests/motor_setpoint_substeps.mjs — Restores the saved setpoint; records that are not a valid state are refused.
 class ChApi ChFunctionSetpointCallback	84	rust/src/setpoint.rs Setpoint::update	createSetpoint.update	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — The callback is passed with each update.
 ChFunctionSetpointCallback()	86	rust/src/setpoint.rs Setpoint::default	createSetpoint("scalar")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Same initial state as ChFunctionSetpoint.
-ChFunctionSetpointCallback(const ChFunctionSetpointCallback& other)	87	rust/src/setpoint.rs Setpoint	missing	rust/tests/core_setpoint.rs — Copy keeps the held sample and the difference history.
-~ChFunctionSetpointCallback()	89	missing	missing	missing — not needed: owned values use normal lifetime management.
+ChFunctionSetpointCallback(const ChFunctionSetpointCallback& other)	87	rust/src/setpoint.rs Setpoint	missing — n/a: copy of a value type	rust/tests/core_setpoint.rs — Copy keeps the held sample and the difference history.
+~ChFunctionSetpointCallback()	89	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetpointCallback(double x)	92	rust/src/setpoint.rs Setpoint::update	createSetpoint.update(x, callback)	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Callback argument of update.
 Update(double x)	95	rust/src/setpoint.rs Setpoint::update	createSetpoint.update	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Calls the callback at x and sets the result at x.
