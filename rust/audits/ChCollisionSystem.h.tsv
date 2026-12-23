@@ -14,7 +14,7 @@ Clear()	75	missing	missing	missing — No standalone collision engine interface.
 Add(model)	78	rust/src/physics.rs System::add_body	addBody	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Single rigid shape supplied during body construction.
 Remove(model)	81	missing	missing	missing — No standalone collision engine interface.
 PreProcess()	84	missing	missing	missing — No standalone collision engine interface.
-Run()	88	rust/src/physics.rs System::step	step	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Refresh contacts as part of stepping. No standalone detection pass here.
+Run()	88	rust/src/physics.rs System::step	step	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs (not named) — Refresh contacts as part of stepping. No standalone detection pass here.
 PostProcess()	91	missing	missing	missing — No standalone collision engine interface.
 GetBoundingBox()	94	rust/src/physics/collision_bounds.rs System::collision_bounds	collisionBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Fresh bounds only. Retained proxy expansion is excluded.
 GetTimerCollisionBroad()	97	missing	missing	missing — No equivalent collision engine query or hook.
@@ -23,34 +23,34 @@ ResetTimers()	103	missing	missing	missing — No equivalent collision engine que
 SetNumThreads(nthreads)	107	missing	missing	missing — No equivalent collision engine query or hook.
 ReportContacts(container)	114	rust/src/physics.rs System::contact_reports	contactReports	rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Last completed step, read-only.
 ReportProximities(container)	121	rust/src/physics/proximity.rs System::update_proximities	updateProximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Explicit reporting tree sampled at current poses.
-class ChApi BroadphaseCallback	125	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Scalar coupled dispatcher including empty and compound slots.
-~BroadphaseCallback()	127	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Release when replaced or unregistered. Native clones share callbacks.
-OnBroadphase(modelA, modelB)	132	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Scalar coupled dispatcher including empty and compound slots.
+class ChApi BroadphaseCallback	125	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — Scalar coupled dispatcher including empty and compound slots.
+~BroadphaseCallback()	127	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_filter.rs (not named) + rust/tests/mesh_filter.mjs — Release when replaced or unregistered. Native clones share callbacks.
+OnBroadphase(modelA, modelB)	132	rust/src/physics/callbacks.rs BroadphaseCallback	registerBroadphaseCallback	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — Scalar coupled dispatcher including empty and compound slots.
 RegisterBroadphaseCallback(callback)	138	rust/src/physics/callbacks.rs System::register_broadphase_callback	registerBroadphaseCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Scalar coupled dispatcher including empty and compound slots.
-GetBroadphaseCallback()	141	rust/src/physics/callbacks.rs System::broadphase_callback	getBroadphaseCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Scalar coupled dispatcher including empty and compound slots.
-class ChApi NarrowphaseCallback	145	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
-~NarrowphaseCallback()	147	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Release when replaced or unregistered. Native clones share callbacks.
-OnNarrowphase(cinfo)	151	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
+GetBroadphaseCallback()	141	rust/src/physics/callbacks.rs System::broadphase_callback	getBroadphaseCallback	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs (not named) — Scalar coupled dispatcher including empty and compound slots.
+class ChApi NarrowphaseCallback	145	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs (not named) + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
+~NarrowphaseCallback()	147	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs (not named) + rust/tests/mesh_filter.mjs — Release when replaced or unregistered. Native clones share callbacks.
+OnNarrowphase(cinfo)	151	rust/src/physics/callbacks.rs NarrowphaseCallback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs (not named) + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
 RegisterNarrowphaseCallback(callback)	155	rust/src/physics/callbacks.rs System::register_narrowphase_callback	registerNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
 GetNarrowphaseCallback()	158	rust/src/physics/callbacks.rs System::narrowphase_callback	getNarrowphaseCallback	rust/tests/mesh_filter.rs + rust/tests/mesh_filter.mjs — Checked point edits and vetoes on accepted pairs, no shape or body ID substitution.
-struct ChRayhitResult	161	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — Rigid shapes only. Equal distances retain the first body in insertion order.
-hit	162	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — None or null on a miss.
-abs_hitPoint	163	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — World witness after subtracting the envelope.
-abs_hitNormal	164	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — Normalized in world coordinates.
-dist_factor	165	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — Fraction to the outer envelope in [0, 1).
-hitModel	166	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — Index into the owning system.
+struct ChRayhitResult	161	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs (not named) + rust/tests/mesh_ray.mjs — Rigid shapes only. Equal distances retain the first body in insertion order.
+hit	162	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs (not named) + rust/tests/mesh_ray.mjs — None or null on a miss.
+abs_hitPoint	163	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs (not named) + rust/tests/mesh_ray.mjs — World witness after subtracting the envelope.
+abs_hitNormal	164	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs (not named) + rust/tests/mesh_ray.mjs — Normalized in world coordinates.
+dist_factor	165	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs (not named) + rust/tests/mesh_ray.mjs — Fraction to the outer envelope in [0, 1).
+hitModel	166	rust/src/physics/ray.rs RayHit	rayHit	rust/tests/mesh_ray.rs (not named) + rust/tests/mesh_ray.mjs — Index into the owning system.
 RayHit(from, to, result)	170	rust/src/physics/ray.rs System::ray_hit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs + rust/tests/primitive_ray.mjs — Mesh and primitive queries use current poses and family masks.
 RayHit(from, to, model, result)	173	rust/src/physics/ray.rs System::ray_hit	rayHit	rust/tests/mesh_ray.rs + rust/tests/mesh_ray.mjs — Optional body index still respects both masks.
 class ChApi VisualizationCallback	179	rust/src/physics/collision_draw.rs VisualizationCallback	registerVisualizationCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Owns a callback and retains enabled flags.
 ~VisualizationCallback()	181	rust/src/physics/collision_draw.rs VisualizationCallback	registerVisualizationCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Unregister with None or null.
-DrawLine(from, to, color)	184	rust/src/physics/collision_draw.rs CollisionLine	registerVisualizationCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — World endpoints and RGB, dispatched in line order.
+DrawLine(from, to, color)	184	rust/src/physics/collision_draw.rs CollisionLine	registerVisualizationCallback	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — World endpoints and RGB, dispatched in line order.
 GetNormalScale()	187	rust/src/physics/collision_draw.rs VisualizationCallback::normal_scale	registerVisualizationCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Supplied during registration.
 RegisterVisualizationCallback(callback)	191	rust/src/physics/collision_draw.rs System::register_visualization_callback	registerVisualizationCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — One line callback, display flags clear on replacement.
-enum VisualizationModes	196	rust/src/physics/collision_draw.rs VIS_SHAPES, VIS_AABB, VIS_CONTACTS	visualize	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Bit flags 1, 2, 4.
+enum VisualizationModes	196	rust/src/physics/collision_draw.rs VIS_SHAPES, VIS_AABB, VIS_CONTACTS	visualize	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — Bit flags 1, 2, 4.
 VIS_None	197	rust/src/physics/collision_draw.rs System::visualize	visualize	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Zero skips a frame without resetting registered flags.
 VIS_Shapes	198	rust/src/physics/collision_draw.rs VIS_SHAPES	collisionLines	rust/tests/primitive_debug.rs + rust/tests/primitive_debug.mjs — Sphere, box, capsule and cylinder outlines. Triangle meshes use the paired mesh_manifolds tests.
-VIS_Aabb	199	rust/src/physics/collision_draw.rs VIS_AABB	collisionLines	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — 12 edges per scalar AABB with contact breaking threshold.
-VIS_Contacts	200	rust/src/physics/collision_draw.rs VIS_CONTACTS	collisionLines	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Reported witnesses. No separated internal Bullet points.
+VIS_Aabb	199	rust/src/physics/collision_draw.rs VIS_AABB	collisionLines	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — 12 edges per scalar AABB with contact breaking threshold.
+VIS_Contacts	200	rust/src/physics/collision_draw.rs VIS_CONTACTS	collisionLines	rust/tests/mesh_manifolds.rs (not named) + rust/tests/mesh_manifolds.mjs — Reported witnesses. No separated internal Bullet points.
 VIS_MAX_MODES	201	missing	missing	missing — Visual models and contact exports are separate from the debug drawing callback.
 Visualize(flags)	208	rust/src/physics/collision_draw.rs System::visualize	visualize	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Registered modes accumulate as in ChCollisionSystemBullet.
 ArchiveOut(archive_out)	211	missing	missing	missing — Native checkpoints omit C++ collision system records.

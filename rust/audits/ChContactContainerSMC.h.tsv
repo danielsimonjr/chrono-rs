@@ -12,13 +12,13 @@ AddContact(const ChCollisionInfo& cinfo) override	59	rust/src/physics/contact.rs
 EndAddContact() override	63	rust/src/physics/contact.rs detect	missing	missing — Internal.
 ReportAllContacts(std::shared_ptr<ReportContactCallback> callback) override	67	rust/src/physics.rs System::contact_reports	contactReports	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — SMC forces on B in world axes.
 Update(double time, UpdateFlags update_flags) override	71	missing	missing	missing — Forwards to ChPhysicsItem::Update.
-ComputeContactForces() override	75	rust/src/physics/contact.rs System::store_contact_moments	contactWrench	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Per-body sums after an SMC step compared with C++.
-GetContactableForce(ChContactable* contactable) override	78	rust/src/physics/contact.rs System::contact_wrench	contactWrench, contactLoad	rust/tests/smc.rs + rust/tests/smc.mjs — contact_load of both bodies equals the closed-form law.
+ComputeContactForces() override	75	rust/src/physics/contact.rs System::store_contact_moments	contactWrench	rust/tests/body_applied.rs (not named) + rust/tests/body_applied.mjs — Per-body sums after an SMC step compared with C++.
+GetContactableForce(ChContactable* contactable) override	78	rust/src/physics/contact.rs System::contact_wrench	contactWrench, contactLoad	rust/tests/smc.rs (not named) + rust/tests/smc.mjs (not named) — contact_load of both bodies equals the closed-form law.
 GetContactableTorque(ChContactable* contactable) override	81	rust/src/physics/contact.rs System::contact_wrench	contactWrench	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Force moment about the updated center.
 IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c) override	85	rust/src/physics.rs System::apply_contacts + rust/src/physics/residuals.rs System::load_residual_f	world.loadResidualF	missing — rust/tests/system_residuals.rs has no contacts; residual contribution of penalty contacts not tested.
 LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor) override	86	missing	missing	missing — No stiff-contact Jacobians; SMC forces are explicit.
 InjectKRMMatrices(ChSystemDescriptor& descriptor) override	87	missing	missing	missing — No stiff-contact Jacobians.
-ConstraintsFbLoadForces(double factor) override	91	rust/src/physics.rs System::apply_contacts	missing	rust/tests/smc.rs + rust/tests/smc.mjs — Forces applied at both witnesses.
+ConstraintsFbLoadForces(double factor) override	91	rust/src/physics.rs System::apply_contacts	missing	rust/tests/smc.rs (not named) + rust/tests/smc.mjs — Forces applied at both witnesses.
 SupportsCheckpoint() const override	94	missing	missing	missing — SMC contacts are recomputed from state.
 ArchiveOut(ChArchiveOut& archive_out) override	99	missing	missing	missing — Container not archived.
 ArchiveIn(ChArchiveIn& archive_in) override	102	missing	missing	missing — Container not archived.

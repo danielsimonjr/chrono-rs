@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-class ChApi ChCollisionShapeTriangle	27	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives type triangle	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Narrowphase input only. Vertices are global and the pose is ignored.
+class ChApi ChCollisionShapeTriangle	27	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives type triangle	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Narrowphase input only. Vertices are global and the pose is ignored.
 ChCollisionShapeTriangle()	29	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
-ChCollisionShapeTriangle(material, p1, p2, p3)	30	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives vertices	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Three global vertices. No material.
+ChCollisionShapeTriangle(material, p1, p2, p3)	30	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives vertices	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Three global vertices. No material.
 ChCollisionShapeTriangle(material, triangle)	34	missing	missing	missing — No conversion from rust/src/surface/triangle.rs Triangle.
 ~ChCollisionShapeTriangle()	36	missing	missing	missing — Managed by Rust and JS lifetimes.
 GetGeometry	39	missing	missing	missing — The variant holds a vertex array, not a triangle object.
