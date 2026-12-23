@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+SphLinearSolverGMRES	41	rust/src/linear/krylov.rs KrylovMethod::Gmres (the upstream class is excluded from the build: src/chrono_fsi/sph/CMakeLists.txt:154-161)	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs — The upstream body compiles only for CUDA 11.0 (CUDART_VERSION == 11000) with an ILU(0) preconditioner from cuSPARSE.
+SphLinearSolverGMRES(Real mrel_res, Real mabs_res, int mmax_iter, bool mverbose)	44	rust/src/linear/krylov.rs KrylovOptions	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs
+Solve(int SIZE, int NNZ, Real* A, unsigned int* ArowIdx, unsigned int* AcolIdx, Real* x, Real* b)	51	rust/src/linear/krylov.rs KrylovMethod::Gmres	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs — Hides the base Solve(int, size_t, ...); with a non-JACOBI choice SphForceISPH.cu:1121 calls a solver that was never created.

@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+ReadChassisJSON(	51	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadChassisRearJSON(	54	rust/src/chassis/json.rs ChassisSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadChassisConnectorJSON(	57	rust/src/chassis/connector.rs ConnectorSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadEngineJSON(	60	rust/src/powertrain/engine.rs EngineModel::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadTransmissionJSON(	63	rust/src/powertrain/configured.rs TransmissionModel::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadSuspensionJSON(	68	rust/src/wheeled.rs SuspensionSpec::from_json	addDoubleWishbone and the other suspension adders	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The suspension files that axle-assembly.sh reads with ReadSuspensionJSON, dispatched on the template name.
+ReadSteeringJSON(	71	rust/src/steering/json.rs from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadDrivelineWVJSON(	74	rust/src/driveline/json.rs ShaftSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadAntirollbarJSON(	77	rust/src/antiroll.rs AntirollBarSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadWheelJSON(	80	rust/src/wheel/json.rs WheelSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadSubchassisJSON(	83	rust/src/wheeled/balancer.rs BalancerSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadBrakeJSON(	86	rust/src/brake/json.rs BrakeSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadTireJSON(	89	rust/src/wheel/json.rs FialaTire::from_json (one reader per tire family, see rust/src/wheel/tmeasy.rs and rust/src/wheel/pac02.rs)	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadTrackAssemblyJSON(	94	rust/src/driveline/track/json.rs TrackSpec::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadDrivelineTVJSON(	97	rust/src/driveline/track/description.rs TrackDriveline::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadTrackBrakeJSON(	100	rust/src/driveline/track/description.rs TrackBrake::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadIdlerJSON(	103	rust/src/driveline/track/idler.rs Idler::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadTrackSuspensionJSON(	106	rust/src/driveline/track/damper.rs DamperSuspension::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.
+ReadTrackWheelJSON(	109	rust/src/driveline/track/wheel.rs TrackWheel::from_json	missing	missing — not compared with the compiled class; one reader per template family; the file is read from text, not from a path.

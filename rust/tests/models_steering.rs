@@ -1,4 +1,5 @@
-//! The steering classes of the HMMWV, Sedan and CityBus models against their
+//! The steering classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500,
+//! Generic, HMMWV, Jeep Cherokee and Sedan models against their
 //! descriptions in [chrono_rs::vehicle_models], read by the existing
 //! PitmanSpec, RackSpec and RotarySpec readers. Generator:
 //! src/tests/rust/models-steering.sh. Columns: variant, kind (0 PitmanArm,
@@ -13,7 +14,7 @@
 //! Tolerance, declared before the comparison: exact, except for the maximum
 //! angles. The descriptions hold them in degrees, as the templates read them,
 //! and a round trip through degrees can change the last digit: 1e-15 relative
-//! for those columns (the six classes round trip exactly).
+//! for those columns (the classes round trip exactly).
 use chrono_rs::{
     hmmwv,
     math::Vec3,
@@ -21,15 +22,23 @@ use chrono_rs::{
     vehicle_models,
 };
 
-const CLASSES: [&str; 6] = [
+const CLASSES: [&str; 14] = [
+    "ARTcar_PitmanArm",
+    "FEDA_PitmanArm",
+    "Generic_PitmanArm",
     "HMMWV_PitmanArm",
+    "BMW_E90_Steering",
+    "CityBus_RackPinion",
+    "Gator_RackPinion",
+    "Generic_RackPinion",
     "HMMWV_RackPinion",
     "Sedan_RackPinion",
-    "CityBus_RackPinion",
     "CityBus_RotaryArm",
+    "G500_RotaryArm",
+    "Cherokee_Steering",
     "HMMWV_PitmanArmShafts",
 ];
-const KINDS: [usize; 6] = [0, 1, 1, 1, 2, 3];
+const KINDS: [usize; 14] = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3];
 const ANGLE_TOLERANCE: f64 = 1e-15;
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {
@@ -43,8 +52,7 @@ fn pitman_values(s: &PitmanSpec) -> (Vec<f64>, usize) {
         v.push(part.mass);
         xyz(&mut v, part.com);
         xyz(&mut v, part.inertia);
-        // The reader rejects nonzero products of inertia.
-        xyz(&mut v, Vec3::ZERO);
+        xyz(&mut v, part.products);
         v.push(part.radius);
     }
     v.push(s.max_angle);

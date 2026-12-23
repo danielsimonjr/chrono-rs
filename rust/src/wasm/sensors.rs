@@ -691,9 +691,19 @@ pub extern "C" fn lidar_clip(
         .unwrap_or(0)
 }
 
-/// Process a snapshot from radar(), independent of the current scene.
+/// Process a snapshot from radar() like ChFilterRadarProcess, independent of
+/// the current scene. Write the clustered, invalid and cluster counts, then
+/// one source index, XYZ position, XYZ velocity, amplitude and cluster number
+/// per clustered return, then one count, centroid, mean velocity and
+/// amplitude per cluster.
+///
+/// At most [RADAR_INPUT] returns, as for radar_dbscan: one call stays below
+/// 96 MiB of Wasm memory.
 #[no_mangle]
 pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
+    if DATA.with_borrow(|data| data.len() > 9 * RADAR_INPUT) {
+        return 0;
+    }
     let Some(result) = read_snapshot(9, 7, |row, body| Return {
         range: row[0],
         azimuth: row[1],
@@ -708,11 +718,21 @@ pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
     };
     let points = result.points.len();
     let clusters = result.clusters.len();
-    write_image(3 + 5 * points + 8 * clusters, |data| {
-        data.extend([points as f64, clusters as f64, result.noise as f64]);
+    write_image(3 + 9 * points + 8 * clusters, |data| {
+        data.extend([points as f64, result.invalid as f64, clusters as f64]);
         for point in result.points {
-            let p = point.position;
-            data.extend([point.ray as f64, p.x, p.y, p.z, point.cluster as f64]);
+            let (p, v) = (point.position, point.velocity);
+            data.extend([
+                point.ray as f64,
+                p.x,
+                p.y,
+                p.z,
+                v.x,
+                v.y,
+                v.z,
+                point.amplitude,
+                point.cluster as f64,
+            ]);
         }
         for cluster in result.clusters {
             let p = cluster.centroid;
@@ -727,6 +747,37 @@ pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
                 v.z,
                 cluster.amplitude,
             ]);
+        }
+        Some(())
+    })
+    .unwrap_or(0)
+}
+
+/// Returns or points that one call of radar_process or radar_dbscan takes.
+const RADAR_INPUT: usize = 1 << 18;
+
+/// DBSCAN of Dbscan.cpp on the f32 points in the data buffer, three values
+/// each. Write the cluster count, then the size and the point indices of
+/// each cluster in member order. At most [RADAR_INPUT] points.
+#[no_mangle]
+pub extern "C" fn radar_dbscan(epsilon: f64, minimum: u32) -> usize {
+    let Some(clusters) = DATA.with_borrow(|data| {
+        if data.len() > 3 * RADAR_INPUT || !data.len().is_multiple_of(3) {
+            return None;
+        }
+        let mut points = Vec::new();
+        points.try_reserve_exact(data.len() / 3).ok()?;
+        points.extend(data.as_chunks::<3>().0.iter().map(|p| p.map(|c| c as f32)));
+        crate::radar::dbscan(&points, epsilon as f32, minimum)
+    }) else {
+        return 0;
+    };
+    let size = 1 + clusters.iter().map(|c| 1 + c.len()).sum::<usize>();
+    write_image(size, |data| {
+        data.push(clusters.len() as f64);
+        for members in &clusters {
+            data.push(members.len() as f64);
+            data.extend(members.iter().map(|&m| f64::from(m)));
         }
         Some(())
     })

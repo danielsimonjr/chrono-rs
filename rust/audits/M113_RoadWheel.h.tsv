@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+~M113_RoadWheel()	40	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+GetMass()	43	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackWheel::from_json (force laws sampled at sign changes and zero rate).
+GetInertia()	45	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackWheel::from_json (force laws sampled at sign changes and zero rate).
+GetRadius()	47	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackWheel::from_json (force laws sampled at sign changes and zero rate).
+GetWidth()	49	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackWheel::from_json (force laws sampled at sign changes and zero rate).
+GetGap()	51	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackWheel::from_json (force laws sampled at sign changes and zero rate).
+M113_RoadWheel(const std::string& name)	54	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions M113_RoadWheelLeft and M113_RoadWheelRight hold the parameters of the constructed class; read by TrackWheel::from_json.
+GetVehicleSide()	56	missing	missing	missing — Not read by the generators: the descriptions do not hold it.
+GetMeshFile()	58	missing	missing	missing — Visualization and output are not described.
+CreateContactMaterial(ChContactMethod contact_method)	61	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — Exported by models-tracked.sh from the compiled class and compared through TrackWheel::from_json (force laws sampled at sign changes and zero rate).
+AddVisualizationAssets(VisualizationType vis)	64	missing	missing	missing — Visualization and output are not described.
+M113_RoadWheelLeft(int index)	76	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions M113_RoadWheelLeft and M113_RoadWheelRight hold the parameters of the constructed class; read by TrackWheel::from_json.
+~M113_RoadWheelLeft()	77	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+GetVehicleSide()	79	missing	missing	missing — Not read by the generators: the descriptions do not hold it.
+GetMeshFile()	81	missing	missing	missing — Visualization and output are not described.
+M113_RoadWheelRight(int index)	90	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The descriptions M113_RoadWheelLeft and M113_RoadWheelRight hold the parameters of the constructed class; read by TrackWheel::from_json.
+~M113_RoadWheelRight()	91	missing	missing	missing — No separate destruction of a C++ owned part; a description is plain text.
+GetVehicleSide()	93	missing	missing	missing — Not read by the generators: the descriptions do not hold it.
+GetMeshFile()	95	missing	missing	missing — Visualization and output are not described.

@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+core::Schema BuildSchema	46	rust/src/ros/message.rs Schema::standard, Schema::parse	missing: internal to the handlers	missing — no cited test names it. The schemas come from the interface text of rust/src/ros/interfaces.rs, parsed once, instead of the rosidl type support of an installed ROS workspace: types outside that text are unknown. Root first, nested types after, as AddTypeRecursive builds them, only in Schema::describe.

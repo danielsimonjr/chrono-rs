@@ -1,0 +1,49 @@
+name	line	rust	js	evidence
+SetVerbose(bool verbose)	47	missing — no console output	missing	missing
+AttachMultibodySystem(ChSystem* sys)	50	rust/src/sph/problem.rs Problem::build_fsi (the system that receives the ground and couples the bodies)	missing	rust/tests/sph_problem.rs — sphere_drop_runs_twenty_steps_with_the_sphere_in_the_fluid; native only.
+GetFsiSystemSPH()	53	missing	missing	missing
+GetFluidSystemSPH()	56	missing	missing	missing
+SetCfdSPH(const ChFsiFluidSystemSPH::FluidProperties& fluid_props)	62	rust/src/sph/problem.rs Problem::from_description (ParticleProperties)	missing	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Density and viscosity of the CFD fluid files of data/yaml/fsi.
+SetCrmSPH(const ChFsiFluidSystemSPH::SoilProperties& mat_props)	66	rust/src/sph/problem.rs Problem::from_description (ParticleProperties)	missing	rust/src/sph/problem.rs unit test depth_based_pressure — Sound speed sqrt(K/rho) and the MCC pressure floor.
+SetSPHParameters(const ChFsiFluidSystemSPH::SPHParameters& sph_params)	69	rust/src/sph/problem.rs Problem::from_description (spacing and BCE layers)	missing	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Spacing and layers of the YAML files.
+SetSplashsurfParameters(const ChFsiFluidSystemSPH::SplashsurfParameters& params)	72	missing	missing	missing
+AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<utils::ChBodyGeometry> geometry, bool check_embedded, ...)	81	rust/src/sph/problem.rs Problem::build_fsi with RigidBody (pruning, CreateRigidBodyBce markers relative to the center of mass) and Problem::remove_inside	buildSphProblem op body	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Body loads and torques against sph::boundary and sph::cfd (sphere_drop_first_load_matches_the_compared_kernels, sphere_drop_torque_is_about_the_center_of_mass); Wasm prunes only.
+AddRigidBodySphere(std::shared_ptr<ChBody> body, const ChVector3d& pos, double radius, bool use_grid_bce)	83	rust/src/sph/problem.rs Shape::Sphere	buildSphProblem shape sphere	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+AddRigidBodyBox(std::shared_ptr<ChBody> body, const ChFramed& pos, const ChVector3d& size)	84	rust/src/sph/problem.rs Shape::Box	buildSphProblem shape box	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+AddRigidBodyCylinderX(std::shared_ptr<ChBody> body, const ChFramed& pos, double radius, double length, ...)	85	rust/src/sph/problem.rs Shape::Cylinder	buildSphProblem shape cylinder	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Cylinder along local Z, rotated by its frame.
+AddRigidBodyMesh(std::shared_ptr<ChBody> body, const ChFramed& pos, const std::string& obj_file, ...)	86	missing — ProcessBodyMesh (mesh voxelization) is not ported	missing	missing
+IsFsiSolid(std::shared_ptr<ChBody> body)	95	missing	missing	missing
+SetActiveDomainBody(std::shared_ptr<ChBody> body, const ChAABB& aabb)	100	missing	missing	missing
+GetNumBCE(std::shared_ptr<ChBody> body) const	103	missing	missing	missing
+AddFeaMesh(std::shared_ptr<fea::ChMesh> mesh, bool check_embedded)	129	missing — ProcessFeaMesh1D/2D are not ported; rust/src/bce.rs builds the markers	missing	missing
+SetActiveDomain(const ChVector3d& box_dim)	166	missing	missing	missing
+RegisterParticlePropertiesCallback(std::shared_ptr<ChFsiFluidSystemSPH::ParticlePropertiesCallback> callback)	170	rust/src/sph/problem.rs ParticleProperties::state (default and depth-based callbacks)	missing	rust/src/sph/problem.rs unit test depth_based_pressure — Hydrostatic pressure, density and stress.
+SetComputationalDomain(const ChAABB& aabb, BoundaryConditions bc_type)	188	rust/src/sph/problem.rs Problem::set_computational_domain	buildSphProblem op domain	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Given domains with periodic and inlet-outlet axes.
+Initialize()	195	rust/src/sph/problem.rs Problem::initialize, Problem::build_fsi and marker_mass	buildSphProblem	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Positions, offsets, both boxes and the default domain grown by the BCE layers; build_fsi adds the lattice mass and the initial state.
+DoStepDynamics(double step)	202	rust/src/fsi.rs Coupling::step on the FsiSetup of Problem::build_fsi	missing	rust/tests/sph_problem.rs — 20 steps of sphere_drop; the CPU fluid of rust/src/fluid.rs, not the CUDA system.
+GetNumSPHParticles() const	208	rust/src/sph/problem.rs Problem::num_sph	buildSphProblem().sph.length	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+GetNumBoundaryBCEMarkers() const	211	rust/src/sph/problem.rs Problem::num_bce	buildSphProblem().bce.length	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+GetComputationalDomain() const	214	rust/src/sph/problem.rs Markers::domain	buildSphProblem().domain	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+GetBoundaryConditionTypes() const	217	rust/src/sph/problem.rs Markers::bc	buildSphProblem().bc	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+GetSPHBoundingBox() const	220	rust/src/sph/problem.rs Markers::sph_aabb	buildSphProblem().sphAabb	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+GetFsiBodyForce(std::shared_ptr<ChBody> body) const	225	rust/src/fsi.rs Coupling::load (force)	missing	rust/tests/sph_problem.rs — sphere_drop_first_load_matches_the_compared_kernels.
+GetFsiBodyTorque(std::shared_ptr<ChBody> body) const	230	rust/src/fsi.rs Coupling::load (torque about the center of mass)	missing	rust/tests/sph_problem.rs — sphere_drop_torque_is_about_the_center_of_mass with a rotated body whose reference frame is off its center of mass.
+SaveInitialMarkers(const std::string& out_dir) const	253	missing	missing	missing
+WriteReconstructedSurface(const std::string& dir, const std::string& name, bool quiet)	262	missing	missing	missing
+mix64(std::uint64_t x)	274	rust/src/sph/problem.rs Problem (sorted sets replace the hash sets)	buildSphProblem	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — The sets agree; the order is sorted by grid coordinate.
+Snap2Grid(const ChVector3d& point)	296	rust/src/sph/problem.rs Problem::snap_to_grid	missing	rust/tests/sph_problem.rs — Both grids, 40 points each.
+Grid2Point(const ChVector3i& p)	297	rust/src/sph/problem.rs Problem::grid_to_point	buildSphProblem (grid and position per point)	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Both grids, 40 points each and every marker.
+ProcessBody(ChFsiFluidSystemSPH::FsiSphBody& b)	301	rust/src/sph/problem.rs Problem::remove_inside	buildSphProblem op body	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Sphere, box and cylinder on a rotated body (138 removed) and a sphere on the cylindrical grid (33).
+ProcessBodyMesh(ChFsiFluidSystemSPH::FsiSphBody& b, ChTriangleMeshConnected trimesh, const ChVector3d& interior_point)	306	missing	missing	missing
+BCEShift(const ChVector3d& shift_dist)	319	missing	missing	missing
+SPHMoveAABB2AABB(const ChAABB& aabb_src, const ChIntAABB& aabb_dest)	321	missing	missing	missing
+ChFsiProblemCartesian(double spacing, ChSystem* sys)	363	rust/src/sph/problem.rs Problem::new(Grid::Cartesian, ...)	buildSphProblem grid cartesian	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+Construct(const std::string& sph_file, const std::string& bce_file, ...)	369	missing — grid points from files	missing	missing
+Construct(const ChVector3d& box_size, const ChVector3d& pos, int side_flags)	381	rust/src/sph/problem.rs Problem::construct_box	buildSphProblem op box	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — With and without walls.
+Construct(const std::string& heightmap_file, double length, double width, ...)	396	rust/src/sph/problem.rs Problem::construct_height_map	buildSphProblem op heightMap	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Uniform and variable depth, a reversed range; the last column is clamped (the C++ can read past the image).
+AddBoxContainer(const ChVector3d& box_size, const ChVector3d& pos, int side_flags)	412	rust/src/sph/problem.rs Problem::add_box_container	buildSphProblem op boxContainer	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Each side alone and all together.
+ChFsiProblemWavetank(double spacing, ChSystem* sys)	431	missing — rust/src/fluid/piston.rs runs a CPU wave tank	missing	missing
+ConstructWaveTank(WavemakerType type, ...)	452	missing — Problem::from_description returns Unsupported	missing	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — The wave tank file is rejected.
+ChFsiProblemCylindrical(double spacing, ChSystem* sys)	480	rust/src/sph/problem.rs Problem::new(Grid::Cylindrical, ...)	buildSphProblem grid cylindrical	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+Construct(double radius_inner, double radius_outer, double height, const ChVector3d& pos, int side_flags)	488	rust/src/sph/problem.rs Problem::construct_cylinder	buildSphProblem op cylinder	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Filled and annular.
+AddCylindricalContainer(double radius_inner, double radius_outer, double height, const ChVector3d& pos, int side_flags)	500	rust/src/sph/problem.rs Problem::add_cylindrical_container	buildSphProblem op cylindricalContainer	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Every wall; compiled_quirks keeps the coincident side-wall markers.

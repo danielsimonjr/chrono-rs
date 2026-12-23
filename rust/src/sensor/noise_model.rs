@@ -35,13 +35,64 @@ impl Minstd {
 
     /// One value of `std::uniform_int_distribution<int>(-1, 1)`.
     pub fn sign(&mut self) -> i32 {
-        const SCALING: u32 = (MODULUS - 2) / 3;
+        self.uniform(2) as i32 - 1
+    }
+}
+
+/// The parts of libstdc++ that draw integers from a Lehmer engine.
+impl<const A: u32> crate::noise::Lehmer<A> {
+    /// One value of `std::uniform_int_distribution` over `[0, range]` with
+    /// the two-division downscaling of libstdc++, which applies because the
+    /// engine range `2³¹ − 3` is not a full word. A larger `range` gives a
+    /// raw value of that engine range, as for an equal one.
+    pub fn uniform(&mut self, range: u64) -> u64 {
+        const ENGINE: u64 = (MODULUS - 2) as u64;
+        if range >= ENGINE {
+            return u64::from(self.next_u32() - 1);
+        }
+        let scaling = ENGINE / (range + 1);
+        let past = (range + 1) * scaling;
         loop {
-            let value = self.next_u32() - 1;
-            if value < 3 * SCALING {
-                return (value / SCALING) as i32 - 1;
+            let value = u64::from(self.next_u32() - 1);
+            if value < past {
+                return value / scaling;
             }
         }
+    }
+
+    /// `std::shuffle` of libstdc++. While the square of the length fits
+    /// the engine range (up to 46,340 items), one draw places two items and
+    /// an even length first swaps the second item alone. Returns `None`
+    /// for a slice longer than the engine range, which needs upscaling.
+    pub fn shuffle<T>(&mut self, items: &mut [T]) -> Option<()> {
+        const ENGINE: u64 = (MODULUS - 2) as u64;
+        let n = items.len() as u64;
+        if n == 0 {
+            return Some(());
+        }
+        if n > ENGINE {
+            return None;
+        }
+        if ENGINE / n >= n {
+            let mut i = 1;
+            if n.is_multiple_of(2) {
+                items.swap(1, self.uniform(1) as usize);
+                i = 2;
+            }
+            while i < items.len() {
+                let bound = i as u64 + 1;
+                // __gen_two_uniform_ints(bound, bound + 1).
+                let x = self.uniform(bound * (bound + 1) - 1);
+                items.swap(i, (x / (bound + 1)) as usize);
+                items.swap(i + 1, (x % (bound + 1)) as usize);
+                i += 2;
+            }
+        } else {
+            for i in 1..items.len() {
+                items.swap(i, self.uniform(i as u64) as usize);
+            }
+        }
+        Some(())
     }
 }
 
@@ -365,6 +416,34 @@ impl NoiseModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uniform_rejects_the_draw_at_the_bound() {
+        // For [0, 1] libstdc++ rejects the raw draws 2^31 - 3 and 2^31 - 2.
+        // Seed the engine so that its first draw is 2^31 - 3: the value is the
+        // second draw, scaled.
+        let m = u64::from(MODULUS);
+        let pow = |mut b: u64, mut e: u64| {
+            let mut r = 1;
+            while e > 0 {
+                if e & 1 == 1 {
+                    r = r * b % m;
+                }
+                b = b * b % m;
+                e >>= 1;
+            }
+            r
+        };
+        let inverse = pow(16_807, m - 2);
+        let seed = ((m - 2) * inverse % m) as u32;
+        let mut engine = crate::noise::Minstd0::new(seed);
+        let first = engine.next_u32();
+        assert_eq!(first, MODULUS - 2);
+        let second = u64::from(engine.next_u32() - 1);
+        let value = crate::noise::Minstd0::new(seed).uniform(1);
+        assert_eq!(value, second / ((u64::from(MODULUS) - 3) / 2));
+        assert!(value <= 1);
+    }
 
     #[test]
     fn engine_matches_the_standard_sequence() {

@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+ChSimpleDriveline(	38	rust/src/driveline/simple.rs SimpleDriveline::from_json	missing	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV SimpleDriveline parameters compared exactly; the torque split is checked in the Wasm test without a C++ step.
+~ChSimpleDriveline(	40	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetTemplateName(	43	missing (a name)	missing	missing — Changes no number.
+GetNumDrivenAxles(	46	rust/src/driveline/simple.rs SimpleDriveline	missing	missing — not compared with the compiled class.
+Initialize(	50	rust/src/driveline/simple.rs SimpleDriveline	missing	missing — not compared with the compiled class.
+Synchronize(	57	rust/src/driveline/simple.rs SimpleDriveline::evaluate	missing	missing — not compared with the compiled class.
+GetSpindleTorque(	63	rust/src/driveline/simple.rs SimpleDriveline::evaluate	missing	missing — not compared with the compiled class.
+Disconnect(	66	missing	missing	missing — Not ported.
+GetOutputDriveshaftSpeed(	70	rust/src/driveline/simple.rs SimpleDriveline::evaluate	missing	missing — not compared with the compiled class.
+SetZeroTorqueBand(	72	missing	missing	missing — Not ported.

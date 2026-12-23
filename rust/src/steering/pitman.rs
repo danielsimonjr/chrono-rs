@@ -1,22 +1,31 @@
 //! ChPitmanArm linkage with a massless idler arm.
 use super::{motor_hinge, mounting_frame, moving_part, Drive, Frame, Joint, System, Vec3};
+use crate::composite::MassProperties;
 
 mod json;
 #[cfg(test)]
 mod tests;
 
-/// Link or arm with diagonal centroidal inertia in its local frame.
+/// Link or arm of ChPitmanArm: mass in kg, center of mass in m, and the moments
+/// and products (Ixy, Ixz, Iyz) of its centroidal inertia in kg.m2 in the
+/// steering frame, as ChPitmanArm passes them to SetInertiaXX and SetInertiaXY.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PitmanPart {
     pub mass: f64,
     pub com: Vec3,
     pub inertia: Vec3,
+    /// Products of inertia; the tensor must be positive definite. Only the
+    /// link may have nonzero products (see [PitmanSpec]).
+    pub products: Vec3,
     /// Radius of the visualization cylinder.
     pub radius: f64,
 }
 
 /// Chrono PitmanArm geometry. All points and directions are expressed
-/// in the common steering frame at zero steering input.
+/// in the common steering frame at zero steering input. A link with products
+/// of inertia takes the principal frame of its tensor. The arm keeps the
+/// steering frame, because the hinge rows are written in its axes, so the
+/// arm must have zero products of inertia.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PitmanSpec {
     pub link: PitmanPart,
@@ -61,8 +70,15 @@ pub(super) struct Linkage {
 }
 
 impl PitmanPart {
+    fn tensor(&self) -> [[f64; 3]; 3] {
+        let (d, p) = (self.inertia, self.products);
+        [[d.x, p.x, p.y], [p.x, d.y, p.z], [p.y, p.z, d.z]]
+    }
+
     fn valid(&self) -> bool {
         self.com.is_finite()
+            && self.products.is_finite()
+            && crate::dense::Cholesky::new(self.tensor().as_flattened()).is_ok()
             && [
                 self.mass,
                 self.inertia.x,
@@ -81,6 +97,7 @@ impl PitmanSpec {
         let crank = self.universal - self.pivot;
         self.link.valid()
             && self.arm.valid()
+            && self.arm.products == Vec3::ZERO
             && self.max_angle > 0.
             && self.max_angle < std::f64::consts::PI
             && self.tierods.iter().all(|p| p.is_finite())
@@ -116,7 +133,21 @@ impl PitmanSpec {
         }
         let base = trial.body(chassis)?;
         let mount = mounting_frame(base, frame)?;
-        let body = |part: PitmanPart| moving_part(base, mount, part.com, part.mass, part.inertia);
+        let body = |part: PitmanPart| {
+            let mut body = moving_part(base, mount, part.com, part.mass, part.inertia)?;
+            if part.products != Vec3::ZERO {
+                let principal = MassProperties {
+                    mass: part.mass,
+                    com: Vec3::ZERO,
+                    inertia: part.tensor(),
+                }
+                .principal_body()?;
+                body.orientation = mount.rotation * principal.orientation;
+                body.inertia = principal.inertia;
+                body.validate().ok()?;
+            }
+            Some(body)
+        };
         let (link, arm) = (body(self.link)?, body(self.arm)?);
         let (link, arm) = (trial.add_body(link), trial.add_body(arm));
         let bodies = trial.bodies();

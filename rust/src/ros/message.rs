@@ -26,6 +26,25 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// `FieldKindName` of core/ChROSSchema.cpp.
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Bool => "bool",
+            Kind::U8 => "uint8",
+            Kind::I8 => "int8",
+            Kind::U16 => "uint16",
+            Kind::I16 => "int16",
+            Kind::U32 => "uint32",
+            Kind::I32 => "int32",
+            Kind::U64 => "uint64",
+            Kind::I64 => "int64",
+            Kind::F32 => "float32",
+            Kind::F64 => "float64",
+            Kind::Str => "string",
+            Kind::Msg(_) => "message",
+        }
+    }
+
     fn size(self) -> usize {
         match self {
             Kind::Bool | Kind::U8 | Kind::I8 => 1,
@@ -191,6 +210,57 @@ impl Schema {
 
     pub fn type_count(&self) -> usize {
         self.types.len()
+    }
+
+    /// The field layout of `type_name` and of every type nested in it, as
+    /// `core::Schema::ToString` prints the schema of one message for
+    /// `ChROSMessage::DescribeType` and `ChROSMessageView::DescribeType`:
+    /// the root type first, then the nested types in the order a depth-first
+    /// walk of the fields meets them (`AddTypeRecursive` of
+    /// ChROSNodeTypeSupport.cpp). `byte` and `char` fields print as `uint8`,
+    /// the kind they have here. Returns `None` for an unknown type.
+    pub fn describe(&self, type_name: &str) -> Option<String> {
+        let root = self.find(type_name)?;
+        let mut order = vec![root];
+        let mut next = 0;
+        // Pre-order: a type is listed before the types its fields nest.
+        let mut stack = vec![(root, 0)];
+        while let Some((ty, field)) = stack.pop() {
+            let Some(f) = self.types[ty].fields.get(field) else {
+                continue;
+            };
+            stack.push((ty, field + 1));
+            if let Kind::Msg(inner) = f.kind {
+                if !order.contains(&inner) {
+                    order.push(inner);
+                    stack.push((inner, 0));
+                }
+            }
+        }
+        let mut out = String::new();
+        for &ty in &order {
+            if next > 0 {
+                out.push_str("\n  # nested type\n");
+            }
+            next += 1;
+            let t = &self.types[ty];
+            out.push_str(&t.name);
+            out.push('\n');
+            for f in &t.fields {
+                let mut name = match f.kind {
+                    Kind::Msg(inner) => self.types[inner].name.clone(),
+                    k => k.name().to_owned(),
+                };
+                match f.shape {
+                    Shape::Single => {}
+                    Shape::Array(n) => name += &format!("[{n}]"),
+                    Shape::Sequence(Some(n)) => name += &format!("[<={n}]"),
+                    Shape::Sequence(None) => name += "[]",
+                }
+                out.push_str(&format!("  {name} {}\n", f.name));
+            }
+        }
+        Some(out)
     }
 
     fn field_index(&self, ty: usize, name: &str) -> Result<usize, FieldError> {
@@ -376,6 +446,18 @@ impl MessageBuilder {
 
     pub fn type_name(&self) -> &str {
         &self.schema.types[self.ty].name
+    }
+
+    /// `ChROSMessage::Clear`: remove every value set so far, so that each
+    /// field encodes as its default again.
+    pub fn clear(&mut self) {
+        self.values.clear();
+    }
+
+    /// `ChROSMessage::DescribeType`: the field layout of this message type
+    /// and its nested types, as [Schema::describe] prints it.
+    pub fn describe_type(&self) -> String {
+        self.schema.describe(self.type_name()).unwrap_or_default()
     }
 
     fn child(&self, ty: usize) -> MessageBuilder {
@@ -784,5 +866,83 @@ impl Decoded {
             Val::Blob { bytes, .. } => Some(bytes),
             _ => None,
         }
+    }
+
+    /// `ChROSMessageView::GetStringArray`: the items of a string array or
+    /// sequence. `None` for a field of another kind.
+    pub fn strings(&self, path: &str) -> Option<&[String]> {
+        match self.get(path)? {
+            Val::Strs(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// `ChROSMessageView::GetTimeSec`: a `builtin_interfaces/msg/Time`-shaped
+    /// field in seconds, `sec + nanosec * 1e-9` in f64 as the C++ computes it.
+    /// `None` when the field has no integer `sec` and `nanosec`.
+    pub fn time_sec(&self, path: &str) -> Option<f64> {
+        let Val::Msg(stamp) = self.get(path)? else {
+            return None;
+        };
+        Some(stamp.i64("sec")? as f64 + stamp.u64("nanosec")? as f64 * 1e-9)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn describe_type_lists_the_root_then_the_nested_types() {
+        let header = MessageBuilder::standard("std_msgs/msg/Header").unwrap();
+        assert_eq!(
+            header.describe_type(),
+            "std_msgs/msg/Header\n  builtin_interfaces/msg/Time stamp\n  string frame_id\n\n  \
+             # nested type\nbuiltin_interfaces/msg/Time\n  int32 sec\n  uint32 nanosec\n"
+        );
+        let schema = Schema::parse(
+            "type a/msg/Leaf\n  uint8 v\ntype a/msg/Mid\n  a/msg/Leaf[2] l\n\
+             type a/msg/Root\n  a/msg/Mid[] m\n  a/msg/Leaf[<=3] l\n  float64 x",
+        )
+        .unwrap();
+        assert_eq!(
+            schema.describe("a/msg/Root").unwrap(),
+            "a/msg/Root\n  a/msg/Mid[] m\n  a/msg/Leaf[<=3] l\n  float64 x\n\n  # nested type\n\
+             a/msg/Mid\n  a/msg/Leaf[2] l\n  uint8 v\n"
+                .replace("  uint8 v\n", "\n  # nested type\na/msg/Leaf\n  uint8 v\n")
+        );
+        assert_eq!(schema.describe("a/msg/None"), None);
+    }
+
+    #[test]
+    fn clear_restores_the_defaults() {
+        let mut m = MessageBuilder::standard("std_msgs/msg/Header").unwrap();
+        let empty = m.encode().unwrap();
+        m.set_string("frame_id", "base").unwrap();
+        m.set_time("stamp", 2.5).unwrap();
+        assert_ne!(m.encode().unwrap(), empty);
+        m.clear();
+        assert_eq!(m.encode().unwrap(), empty);
+    }
+
+    #[test]
+    fn strings_and_time_sec_read_back() {
+        let schema = Arc::new(
+            Schema::parse(
+                "type builtin_interfaces/msg/Time\n  int32 sec\n  uint32 nanosec\n\
+                 type a/msg/M\n  builtin_interfaces/msg/Time t\n  string[] names\n  int32 n",
+            )
+            .unwrap(),
+        );
+        let mut m = MessageBuilder::new(&schema, "a/msg/M").unwrap();
+        m.set_strings("names", &["left", "", "right"]).unwrap();
+        m.set_i64("t.sec", -3).unwrap();
+        m.set_u64("t.nanosec", 250_000_000).unwrap();
+        let d = schema.decode("a/msg/M", &m.encode().unwrap()).unwrap();
+        assert_eq!(d.strings("names").unwrap(), ["left", "", "right"]);
+        assert_eq!(d.time_sec("t"), Some(-3. + 250_000_000. * 1e-9));
+        assert_eq!(d.strings("n"), None);
+        assert_eq!(d.time_sec("n"), None);
+        assert_eq!(d.time_sec("names"), None);
     }
 }
