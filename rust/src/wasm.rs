@@ -255,6 +255,7 @@ mod brake;
 mod bspline;
 mod bullet_queries;
 mod cam;
+mod camera;
 mod chassis;
 mod checkpoint;
 mod chrono_archive;

@@ -1,5 +1,5 @@
 import { loadApi } from "./loads.mjs";
-export { createImageFilters } from "./image.mjs";
+export { createImageFilters, createPhysCamera } from "./image.mjs";
 
 const stateVectors = new WeakMap();
 const stateLayouts = new WeakSet();
@@ -3971,11 +3971,32 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const tracer = backend === "webgpu"
                 ? await (await import("./ray-tracer.mjs")).rayTracer(host, device) : null;
             let queue = Promise.resolve();
-            // The Wasm module holds one job at a time.
-            function image(entry, call) {
+            // The arguments of rays_color without gamma, seed and gpu; sets the time axis.
+            function colorArgs(options) {
+                const { factor = 1, integrator = "legacy", indirect = false, fog = false, seed = 0,
+                    compiledQuirks = false, physical = false, bins = {}, denoise = false } = options;
+                const { start = 0, width: binWidth = 1e-9, count = 100 } = bins;
+                // The defaults of camera::Denoiser.
+                check(typeof denoise === "boolean" || (denoise && typeof denoise === "object" && !Array.isArray(denoise)));
+                const { passes = 5, sigmaColor = Infinity, sigmaAlbedo = 0.1, sigmaNormal = 0.3 } = denoise === true ? {} : denoise || {};
+                check(Number.isInteger(passes) && passes > 0 && [sigmaColor, sigmaAlbedo, sigmaNormal].every(s => s > 0));
+                check(typeof compiledQuirks === "boolean" && typeof physical === "boolean");
+                // The last four run on the CPU only; compiledQuirks makes their surfaces black as in C++.
+                const code = ["legacy", "path", "volumetric", "transient", "timegated", "mitransient"].indexOf(integrator);
+                check(code >= 0 && Number.isInteger(factor) && factor > 0);
+                check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+                check(Number.isFinite(start) && Number.isFinite(binWidth) && Number.isInteger(count));
+                const flags = Number(code === 1) + 2 * Number(indirect) + 4 * Number(fog) + 8 * Number(compiledQuirks) +
+                    16 * Number(physical) + 32 * Math.max(code - 1, 0);
+                const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
+                return { args: [width, height, fov, ...lens, factor, flags], seed, lighting: rayLighting(options), count,
+                    cpu: code >= 2, axis: [start, binWidth, count], denoiser: denoise ? [passes, sigmaColor, sigmaAlbedo, sigmaNormal] : [0, 1, 1, 1] };
+            }
+            // The Wasm module holds one job at a time. `cpu` keeps a job off the GPU.
+            function image(entry, call, cpu = false) {
                 const work = queue.then(async () => {
                     check(generation === counts.rayGeneration);
-                    if (!tracer) return geometryResult(wasm, call(false));
+                    if (!tracer || cpu) return geometryResult(wasm, call(false));
                     return host.finish(await tracer.run(entry, host.job(call(true))));
                 });
                 queue = work.catch(() => {});
@@ -3991,6 +4012,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             }
             return {
                 backend,
+                // The size of the Wasm memory, which a large image grows.
+                memoryBytes: () => wasm.memory.buffer.byteLength,
                 // Call this after the world has moved. With `exposure`, the last poses
                 // are the start of the next images and the present ones their end.
                 advance({ exposure = false } = {}) {
@@ -4034,22 +4057,42 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     }).then(data => cameraFrame(data, args[0], args[1], { stride: 6, depth: 0, normal: 1, label: 4 }));
                 },
                 // The color camera of OptiX. `factor` squared samples make a pixel, and `gamma`
-                // encodes the color: 2.2 as in ChCameraSensor; use 1 for ChPhysCameraSensor. A light has one of the types point, spot, directional,
-                // rectangle, disk and environment.
+                // encodes the color: 2.2 as in ChCameraSensor; use 1 and `physical: true` for ChPhysCameraSensor. A light has one of the types point, spot, directional,
+                // rectangle, disk and environment. `bins` is the time axis of the timed integrators. `denoise: true`
+                // or `{ passes, sigmaColor, sigmaAlbedo, sigmaNormal }` filters the linear colors with the albedo
+                // and normal (camera::Denoiser, not the OptiX AI denoiser). At most 2^19 pixels.
                 colorCamera(options = {}) {
-                    const { factor = 1, gamma = 2.2, integrator = "legacy", indirect = false, fog = false, seed = 0,
-                        compiledQuirks = false } = options;
-                    check(typeof compiledQuirks === "boolean");
-                    check(["legacy", "path"].includes(integrator) && Number.isInteger(factor) && factor > 0 && Number.isFinite(gamma));
-                    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
-                    const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog) + 8 * Number(compiledQuirks);
-                    const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
-                    const lighting = rayLighting(options);
-                    return image(integrator, gpu => {
+                    const { gamma = 2.2 } = options;
+                    check(Number.isFinite(gamma));
+                    const { args, seed, lighting, axis, denoiser, cpu } = colorArgs(options);
+                    return image(options.integrator ?? "legacy", gpu => {
                         place(options);
+                        check(wasm.rays_time_bins(...axis) && wasm.rays_denoiser(...denoiser));
                         writeVectors(wasm, wasm.mesh_values, ...lighting);
-                        return wasm.rays_color(width, height, fov, ...lens, factor, gamma, flags, seed, gpu);
-                    }).then(data => colorFrame(data, width, height));
+                        return wasm.rays_color(...args.slice(0, 8), gamma, args[8], seed, gpu);
+                    }, cpu).then(data => colorFrame(data, args[0], args[1]));
+                },
+                // The light of each pixel of `colorCamera` in each bin of `bins`, on the CPU: `light(column, row)`
+                // gives `count + 1` colors, the one outside the axis (and of the background, the
+                // ambient light, the fog and directional lights) last. Seconds for the integrators
+                // transient and timegated, metres for mitransient. At most 2^20 colors.
+                transientCamera(options = {}) {
+                    const { args, seed, lighting, count, axis } = colorArgs({ integrator: "transient", ...options });
+                    const [width, height] = args;
+                    return image("transient", () => {
+                        place(options);
+                        check(wasm.rays_time_bins(...axis));
+                        writeVectors(wasm, wasm.mesh_values, ...lighting);
+                        return wasm.rays_transient(...args, seed);
+                    }, true).then(data => {
+                        const n = count + 1;
+                        check(data.length === 3 * n * width * height);
+                        const light = (column, row = 0) => {
+                            const k = 3 * n * (index(row, height) * width + index(column, width));
+                            return Array.from({ length: n }, (_, j) => [data[k + 3 * j], data[k + 3 * j + 1], data[k + 3 * j + 2]]);
+                        };
+                        return { width, height, count, data, light };
+                    });
                 },
                 dispose() {
                     tracer?.dispose();
@@ -10566,6 +10609,50 @@ const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePi
     "ChFilterMagnetAccess", "ChFilterGPSAccess", "ChFilterPCfromDepth", "ChFilterLidarIntensityClip",
     "ChFilterLidarReduce", "ChFilterRadarXYZReturn", "ChFilterRadarProcess", "ChFilterRadarSavePC",
     "ChFilterRadarAccess", "ChFilterRadarXYZAccess", "ChFilterVisualizePointCloud", "ChFilterImageResize"];
+
+// GetCameraIntrinsicMatrix of ChCameraSensor, or of ChPhysCameraSensor when
+// `sensorWidth` and `focalLength` (metres) replace `fov`: { matrix (3 rows of
+// K, x right and y down from the top left corner), fov (radians) }. The focal
+// length in pixels is the slope of the lens at the centre; compiledQuirks gives
+// the compiled (width / 2) * tan(fov / 2) for every lens.
+export async function cameraIntrinsicMatrix(source, options) {
+    check(options && typeof options === "object" && Object.keys(options).every(k =>
+        ["width", "height", "fov", "lens", "radial", "sensorWidth", "focalLength", "compiledQuirks"].includes(k)));
+    const { width, height, lens = "pinhole", radial = [0, 0, 0], sensorWidth, focalLength,
+        compiledQuirks = false } = options;
+    const physical = sensorWidth !== undefined || focalLength !== undefined;
+    check(typeof compiledQuirks === "boolean" && (physical ? options.fov === undefined : true));
+    check([width, height].every(v => Number.isInteger(v) && v >= 1 && v <= 2 ** 24));
+    const code = ["pinhole", "fov", "radial"].indexOf(lens);
+    check(code >= 0);
+    const wasm = await instantiate(source);
+    const fov = physical ? wasm.camera_sensor_fov(sensorWidth, focalLength) : options.fov ?? Math.PI / 2;
+    check(Number.isFinite(fov));
+    const k = geometryResult(wasm, wasm.camera_intrinsics(code, ...vector(radial), width, height, fov, compiledQuirks));
+    check(k.length === 9);
+    return { matrix: [0, 1, 2].map(i => Array.from(k.subarray(3 * i, 3 * i + 3))), fov: Math.fround(fov) };
+}
+
+// denoiseMain, the despeckle pass of the Metal back-end of Chrono::Sensor, on
+// `rgba` (width * height pixels of four numbers, rows in either order): each
+// color moves toward the mean of its 3 x 3 neighbourhood by a factor that
+// grows with the range of the neighbourhood; the fourth value passes. The
+// documented default first clamps a color to the range of its neighbours;
+// compiledQuirks leaves it, as the compiled kernel does. Returns a
+// Float32Array.
+export async function despeckleImage(source, { width, height, rgba, compiledQuirks = false, ...unknown }) {
+    check(Object.keys(unknown).length === 0 && typeof compiledQuirks === "boolean");
+    check([width, height].every(v => Number.isInteger(v) && v >= 1) && width * height <= 2 ** 21);
+    check((rgba instanceof Float32Array || rgba instanceof Float64Array || Array.isArray(rgba))
+        && rgba.length === 4 * width * height);
+    const wasm = await instantiate(source);
+    const at = wasm.image_input(true, rgba.length) >>> 0;
+    check(at !== 0);
+    new Float32Array(wasm.memory.buffer, at, rgba.length).set(rgba);
+    const size = wasm.camera_despeckle(width, height, compiledQuirks);
+    check(size === rgba.length);
+    return new Float32Array(wasm.memory.buffer, wasm.image_output(true) >>> 0, size).slice();
+}
 
 // Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
 // most 256 filters): { template, updateRate, lag, collectionWindow (null when

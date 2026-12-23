@@ -6,10 +6,14 @@ use crate::{
     math::{Frame, Vec3},
     physics::System,
 };
+mod denoise;
 mod lens;
+mod physical;
 mod rgb;
-pub use lens::Lens;
+pub use denoise::{despeckle, Denoiser, Pass, MAX_PASSES, TAPS};
 pub(crate) use lens::Projection;
+pub use lens::{sensor_fov, Lens};
+pub use physical::{PhysCamera, PhysControl, PhysFilters, PhysGains, PhysModel, PhysNoise};
 pub use rgb::Lighting;
 
 /// Semantic class and instance IDs for one body's collision geometry.

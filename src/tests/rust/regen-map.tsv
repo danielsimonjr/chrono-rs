@@ -65,6 +65,8 @@ body-mesh-load.csv	body-mesh-load		cpp.csv
 bullet-compound.csv	bullet-compound		bullet-compound.csv
 bullet-pairs.csv	bullet-pairs		bullet-pairs.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
+camera-intrinsics.csv	camera-intrinsics		camera-intrinsics.csv
+metal-despeckle.csv	metal-despeckle		metal-despeckle.csv
 cascade-inertia.csv	cascade-step	?	-
 cascade-lookup.csv	cascade-lookup	?	-
 cascade-mass.csv	cascade-mass	?	-
@@ -81,6 +83,8 @@ collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
+optix-integrators.csv	optix-camera		optix-integrators.csv (LD_LIBRARY_PATH=BUILD/lib)
+phys-camera.csv	phys-camera		phys-camera.csv
 driveline-initial.csv	driveline-initial		initial.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 vehicle-path.csv	vehicle-path		cpp.csv

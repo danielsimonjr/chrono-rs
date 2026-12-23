@@ -1,5 +1,5 @@
 //! Camera-space optics following Chrono's depth_cam_raygen.cu.
-use crate::math::Vec3;
+use crate::math::{hypot, Vec3};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +16,8 @@ pub enum Lens {
 pub(crate) struct Projection {
     tangent: f64,
     mapping: Mapping,
+    fov: f64,
+    lens: Lens,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +25,58 @@ enum Mapping {
     Pinhole,
     Fov(f64),
     Radial([f64; 9]),
+}
+
+impl Lens {
+    /// `GetCameraIntrinsicMatrix` of `ChCameraSensor` and `ChPhysCameraSensor`:
+    /// the 3×3 matrix K, by rows, that maps a point (x right, y down, z along
+    /// the view) to pixels from the corner of the image, in f32 as the C++.
+    /// The focal length in pixels is the slope of the lens at the image centre:
+    /// `(width / 2) / tan(fov / 2)` for the pinhole and the radial lens, whose
+    /// distortion has the slope 1 there, and `width / fov` for the FOV lens.
+    /// `fov` is the horizontal field of view in radians.
+    ///
+    /// The compiled function (ChCameraSensor.cpp:80, ChPhysCameraSensor.cpp:191)
+    /// multiplies by the tangent, `(width / 2) * tan(fov / 2)`, for every lens,
+    /// which equals the pinhole value only at 90 degrees; `compiled_quirks`
+    /// gives that result. `None` for a field of view outside (0, π), a radial
+    /// lens without an inverse, or a side outside 1..=2^24 pixels.
+    pub fn intrinsic_matrix(
+        self,
+        width: u32,
+        height: u32,
+        fov: f32,
+        compiled_quirks: bool,
+    ) -> Option<[[f32; 3]; 3]> {
+        let sides = 1..=1 << 24;
+        if !sides.contains(&width) || !sides.contains(&height) {
+            return None;
+        }
+        Projection::new(f64::from(fov), self)?;
+        let (w, h) = (width as f32, height as f32);
+        // tanf of the C++: the f64 tangent rounded once to f32.
+        let tangent = f64::from(fov / 2.).tan() as f32;
+        let focal = match self {
+            _ if compiled_quirks => (w / 2.) * tangent,
+            Lens::Fov => w / fov,
+            Lens::Pinhole | Lens::Radial(_) => (w / 2.) / tangent,
+        };
+        Some([[focal, 0., w / 2.], [0., focal, h / 2.], [0., 0., 1.]])
+    }
+}
+
+/// The horizontal field of view in radians that `ChPhysCameraSensor` derives
+/// from the width of its image sensor and its focal length, both in metres:
+/// `2 atan(sensor_width / (2 focal_length))` in f32 (ChPhysCameraSensor.cpp:118, 262 and 304).
+/// `None` unless both are positive and finite.
+pub fn sensor_fov(sensor_width: f32, focal_length: f32) -> Option<f32> {
+    let valid = |v: f32| v > 0. && v.is_finite();
+    if !valid(sensor_width) || !valid(focal_length) {
+        return None;
+    }
+    // atanf of the C++: the f64 arc tangent rounded once to f32.
+    let fov = 2. * f64::from(0.5 * sensor_width / focal_length).atan() as f32;
+    (fov > 0.).then_some(fov)
 }
 
 impl Projection {
@@ -42,7 +96,17 @@ impl Projection {
                 Mapping::Radial(inverse)
             }
         };
-        Some(Self { tangent, mapping })
+        Some(Self {
+            tangent,
+            mapping,
+            fov,
+            lens,
+        })
+    }
+
+    /// The horizontal field of view in radians and the lens of the constructor.
+    pub(crate) fn optics(&self) -> (f64, Lens) {
+        (self.fov, self.lens)
     }
 
     /// Aspect-corrected screen coordinates, positive right and up. The
@@ -63,7 +127,7 @@ impl Projection {
         let ratio = match &self.mapping {
             Mapping::Pinhole => 1.,
             Mapping::Fov(fov) => {
-                let angle = crate::math::hypot(u, v) * fov;
+                let angle = hypot(u, v) * fov;
                 if angle >= FRAC_PI_2 {
                     return None;
                 }
