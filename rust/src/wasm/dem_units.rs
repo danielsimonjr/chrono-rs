@@ -39,7 +39,8 @@ pub extern "C" fn dem_parse_json() -> usize {
 /// INPUT (at most `dem::json::MAX_TEXT` bytes), scaled by `s` and moved by
 /// `o`, with spheres of radius `radius`. Writes three values per centre and
 /// returns the count of values, or 0 for a rejected mesh, more than
-/// `dem::decomp::MAX_SPHERES` centres or a last row that would not end.
+/// `dem::decomp::MAX_SPHERES` centres (rows that would not end in the C++)
+/// or a last row that would not end.
 #[no_mangle]
 pub extern "C" fn dem_sphere_decomposition(
     radius: f32,

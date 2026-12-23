@@ -15,7 +15,8 @@ const mesh = "v 0 0 0\nv 4 0 0\nv 0 4 0\nv 10 0 0\nv 13 0 0\nv 11.5 2.5980762113
 const sliver = "v 30 0 0\nv 38 0 0\nv 34 0.6 0\nf 1 2 3\n";
 const f = Math.fround;
 const cases = [[[1, 1, 1], [0, 0, 0], 0.5], [[1, 1, 1], [0, 0, 0], 0.21], [[2, 0.5, 1.5], [0.3, -1.25, 2], 0.35],
-    [[0.1, 0.1, 0.1], [5, 5, 5], 0.02], [[1, 1, 1], [0, 0, 0], 0.5]].map(([s, o, r]) => [s.map(f), o.map(f), f(r)]);
+    [[0.1, 0.1, 0.1], [5, 5, 5], 0.02], [[1, 1, 1], [0, 0, 0], 0.5], [[1, 1, 1], [0, 0, 0], 0.2358],
+    [[1, 1, 1], [0, 0, 0], 0.2853]].map(([s, o, r]) => [s.map(f), o.map(f), f(r)]);
 const bits = new DataView(new ArrayBuffer(4));
 const key = x => { bits.setFloat32(0, x); const u = bits.getInt32(0); return u < 0 ? -(u & 0x7fffffff) : u; };
 let largest = 0, checked = 0;
@@ -31,9 +32,9 @@ for (const [c, [scaling, offset, radius]] of cases.entries()) {
         checked++;
     }
 }
-assert.equal(checked, 427);
-// The sliver that the C++ never finishes at a small radius is refused, as bad input.
-for (const radius of [0.21, 0.35, 0.02])
+assert.equal(checked, 457);
+// The sliver whose rows the C++ never finishes is refused, as bad input.
+for (const radius of [0.21, 0.35, 0.02, 0.2357, 0.2854])
     await assert.rejects(demSphereDecomposition(source, sliver, { radius }), RangeError);
 await assert.rejects(demSphereDecomposition(source, mesh, { radius: 0 }), RangeError);
 await assert.rejects(demSphereDecomposition(source, "v 0 0 0\nf 1 2 3\n", { radius: 1 }), RangeError);

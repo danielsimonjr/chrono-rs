@@ -15,12 +15,14 @@ v 26 0 0\nv 21 1 0\nv 30 0 0\nv 38 0 0\nv 34 0.6 0\nv 0 10 1\nv 3 10 4\nv 0 13 2
 v 1.3 2.9 0.4\nf 1 2 3\nf 4 5 6\nf 7 8 9\nf 13 14 15\nf 16 17 18\n";
 pub const SLIVER: &str = "v 30 0 0\nv 38 0 0\nv 34 0.6 0\nf 1 2 3\n";
 /// Scaling, offset and radius of the cases of the generator.
-pub const CASES: [([f32; 3], [f32; 3], f32); 5] = [
+pub const CASES: [([f32; 3], [f32; 3], f32); 7] = [
     ([1., 1., 1.], [0., 0., 0.], 0.5),
     ([1., 1., 1.], [0., 0., 0.], 0.21),
     ([2., 0.5, 1.5], [0.3, -1.25, 2.], 0.35),
     ([0.1, 0.1, 0.1], [5., 5., 5.], 0.02),
     ([1., 1., 1.], [0., 0., 0.], 0.5),
+    ([1., 1., 1.], [0., 0., 0.], 0.2358),
+    ([1., 1., 1.], [0., 0., 0.], 0.2853),
 ];
 
 fn mesh(text: &str) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
@@ -62,16 +64,20 @@ fn decomposition_matches_cpp() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 427);
+    assert_eq!(checked, 457);
     eprintln!("{checked} centres, {differing} coordinates differ, largest {largest} f32 steps");
 }
 
 #[test]
 fn the_sliver_that_never_ends_in_cpp_is_refused() {
-    // At these radii the last row of the C++ steps away from its end plane
-    // and allocates until std::bad_alloc; the port refuses the mesh.
+    // The row loop of the C++ ends only when a row is at most 1.5 radii
+    // wide. On the sliver the width falls by about 26 radii per row and
+    // grows again past the apex, so at these radii no row lands in that
+    // window and the C++ allocates until std::bad_alloc (checked on the
+    // C++ build with a memory limit); the port refuses the mesh at the
+    // sphere limit. 0.2357 and 0.2854 are next to the ends of cases 5 and 6.
     let (v, f) = mesh(SLIVER);
-    for radius in [0.21, 0.35, 0.02] {
+    for radius in [0.21, 0.35, 0.02, 0.2357, 0.2854] {
         assert_eq!(
             sphere_decomposition(&v, &f, [1.; 3], [0.; 3], radius, MAX_SPHERES),
             None,

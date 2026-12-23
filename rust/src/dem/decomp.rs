@@ -9,12 +9,17 @@
 //! single precision, as tinyobjloader reads them, then scaled and moved in
 //! double precision, as `ChTriangleMeshConnected::Transform` does.
 //!
-//! The C++ has no bound on its loops: a degenerate triangle or a radius far
-//! below the size of the mesh can run it out of memory, and the last row
-//! toward the vertex of the smallest angle steps away from its end plane
-//! when that row direction points along the plane normal, so it never ends.
-//! Here the count of centres is bounded by `limit` and a row that cannot
-//! end rejects the mesh.
+//! The C++ has no bound on its loops. A radius far below the size of the
+//! mesh can run it out of memory. The row loop ends only when a row is at
+//! most 1.5 radii wide: rows move 2 radii toward the vertex A of the
+//! smallest angle, the width falls by about 2 r (cot B + cot C) per row and
+//! grows again once the rows pass A. When that fall is above 3 r, as on a
+//! sliver, the loop ends only if some row width |w0 - k (fall)| lands in
+//! [0, 1.5 r]; otherwise it never ends. The sliver (30, 0, 0), (38, 0, 0),
+//! (34, 0.6, 0) ends at r = 0.2358 and 0.2853 but not at 0.2357 or 0.2854.
+//! Here the count of centres is bounded by `limit`, which refuses such a
+//! mesh after at most `limit` centres, and a last row whose step does not
+//! move toward A (the x axis of a degenerate `Normalize`) rejects the mesh.
 
 /// Largest count of centres that [sphere_decomposition] accepts by default:
 /// 2^21 centres of 12 bytes stay far below the 96 MiB of one Wasm call.

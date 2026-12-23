@@ -10866,8 +10866,8 @@ export async function parseDemJson(source, text) {
 // MeshSphericalDecomposition of ChDemSphereDecomp.h: sphere centres [x, y, z]
 // that cover the triangles of an OBJ text (at most 1 MiB) after each vertex
 // becomes scaling * v + offset, in single precision. At most 2^21 centres; a
-// mesh whose last row would never end, as a flat obtuse sliver at a small
-// radius in the C++, is rejected. See rust/src/dem/decomp.rs.
+// mesh whose rows would never end in the C++, as a flat obtuse sliver at
+// most radii, is rejected. See rust/src/dem/decomp.rs.
 export async function demSphereDecomposition(source, obj, { scaling = [1, 1, 1], offset = [0, 0, 0], radius } = {}) {
     const wasm = await instantiate(source);
     check(typeof obj === "string" && Number.isFinite(radius) && radius > 0);

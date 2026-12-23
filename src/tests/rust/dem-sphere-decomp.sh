@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # MeshSphericalDecomposition<float> of chrono_dem/utils/ChDemSphereDecomp.h on a mesh of five triangles: right,
 # equilateral, obtuse and tilted ones, with four scalings, offsets and radii (cases 0 to 3), and on a flat obtuse
-# sliver at radius 0.5 (case 4). At radius 0.21, 0.35 or 0.02 the sliver never leaves the last row of the C++, which
-# allocates until std::bad_alloc.
+# sliver at radius 0.5 (case 4), 0.2358 (case 5) and 0.2853 (case 6). The row loop of the C++ ends only when a row is
+# at most 1.5 radii wide; on the sliver the width falls by about 26 radii per row and grows again past the apex, so at
+# radius 0.2357, 0.2854, 0.21, 0.35 or 0.02 no row lands in that window and the C++ allocates until std::bad_alloc.
 # Run: dem-sphere-decomp.sh BUILD OUT   (BUILD is the Chrono_core shared build; the template uses ChTriangleMeshConnected)
 # Rows: 0, case, sphere count; then 1, case, index, x, y, z for each centre.
 set -euo pipefail
@@ -51,8 +52,10 @@ int main(int argc, char** argv) {
                           {{1, 1, 1}, {0, 0, 0}, 0.21f},
                           {{2, 0.5f, 1.5f}, {0.3f, -1.25f, 2}, 0.35f},
                           {{0.1f, 0.1f, 0.1f}, {5, 5, 5}, 0.02f},
-                          {{1, 1, 1}, {0, 0, 0}, 0.5f}};
-    for (int c = 0; c < 5; c++) {
+                          {{1, 1, 1}, {0, 0, 0}, 0.5f},
+                          {{1, 1, 1}, {0, 0, 0}, 0.2358f},
+                          {{1, 1, 1}, {0, 0, 0}, 0.2853f}};
+    for (int c = 0; c < 7; c++) {
         auto p = dem::MeshSphericalDecomposition<float>(argv[c < 4 ? 1 : 2], cases[c].scaling, cases[c].offset,
                                                         cases[c].radius);
         std::printf("0,%d,%zu\n", c, p.size());
