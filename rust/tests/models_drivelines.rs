@@ -61,7 +61,9 @@ const CLASSES: [&str; 29] = [
     "MAN_5t_SimpleDrivelineXWD",
     "mrole_SimpleDrivelineXWD",
 ];
-const KINDS: [usize; 29] = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 1, 2, 0, 0, 1, 1, 1, 2, 2, 3, 3];
+const KINDS: [usize; 29] = [
+    0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 1, 2, 0, 0, 1, 1, 1, 2, 2, 3, 3,
+];
 
 fn capacity(train: &Train, id: usize) -> f64 {
     let Link::Clutch { capacity, .. } = train.links[id] else {

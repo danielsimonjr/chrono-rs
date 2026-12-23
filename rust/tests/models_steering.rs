@@ -56,7 +56,9 @@ const CLASSES: [&str; 25] = [
     "UAZBUS_RotaryArm",
     "mrole_PitmanArmShafts",
 ];
-const KINDS: [usize; 25] = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 2, 2, 2, 2, 0, 1, 1, 2, 2, 2, 3];
+const KINDS: [usize; 25] = [
+    0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 2, 2, 2, 2, 0, 1, 1, 2, 2, 2, 3,
+];
 const ANGLE_TOLERANCE: f64 = 1e-15;
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {

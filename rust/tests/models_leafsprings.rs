@@ -37,9 +37,9 @@ use chrono_rs::{
         ToeBarSpec, TruckSpec, Upright,
     },
     coupled::Couplings,
+    math::{Quat, Vec3},
     physics::{Body, System},
     shaft::checkpoint::Train,
-    math::{Quat, Vec3},
     vehicle_models,
 };
 
