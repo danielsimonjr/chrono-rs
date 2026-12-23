@@ -131,7 +131,7 @@ fn replay_table(text: &str, quirks: bool, scenes: &[f64]) -> (f64, f64, usize) {
 
 #[test]
 fn compiled_unit_matches_every_scene() {
-    let (load, point, n) = replay(true, &[0., 1., 2., 3., 4.]);
+    let (load, point, n) = replay(true, &[0., 1., 2., 3., 4., 5.]);
     assert_eq!(n, rows().len());
     println!("fmu-tire quirks: {n} steps, load {load:.1e} N, point {point:.1e} m");
 }
@@ -146,7 +146,7 @@ fn documented_unit_matches_where_both_agree() {
 fn documented_unit_matches_the_corrected_class() {
     // Every scene of the default against the real ChTMeasyTire with the contact plane at
     // terrain_height and the bristles integrated over each step, with the tolerances above.
-    let (load, point, n) = replay_table(PLANE, false, &[0., 1., 2., 3., 4.]);
+    let (load, point, n) = replay_table(PLANE, false, &[0., 1., 2., 3., 4., 5.]);
     assert_eq!(n, table(PLANE).len());
     println!("fmu-tire-plane default: {n} steps, load {load:.1e} N, point {point:.1e} m");
 }
