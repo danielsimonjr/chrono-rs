@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+BMW_E90_TMsimpleTireFront(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
+~BMW_E90_TMsimpleTireFront()	38	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+GetVisualizationWidth()	40	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+SetTMsimpleParams()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
+GetTireMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
+GetTireInertia()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
+AddVisualizationAssets(VisualizationType vis)	46	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+RemoveVisualizationAssets()	47	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
+GenerateCharacteristicPlots(const std::string& dirname)	49	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.

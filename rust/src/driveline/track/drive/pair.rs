@@ -103,7 +103,7 @@ impl M113TrackPair {
         mounts: [M113WheelMounts; 2],
     ) -> Option<Self> {
         let mut pair = Self::new(angles, speeds)?;
-        pair.wheels = Some(Box::new(wheels::assemble(&wheels::parts(mounts)?)));
+        pair.wheels = Some(Box::new(wheels::assemble(&wheels::parts(mounts)?)?));
         Some(pair)
     }
 
@@ -113,7 +113,7 @@ impl M113TrackPair {
     pub fn suspended(angles: [f64; 2], speeds: [f64; 2]) -> Option<Self> {
         let mut pair = Self::new(angles, speeds)?;
         let parts = wheels::parts([M113WheelMounts::default(); 2])?;
-        pair.wheels = Some(Box::new(wheels::assemble(&parts)));
+        pair.wheels = Some(Box::new(wheels::assemble(&parts)?));
         pair.suspension = Some(Box::new(Suspension::new(&parts)));
         Some(pair)
     }

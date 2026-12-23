@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+RigidChassis(	36	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The text of every RigidChassis and RigidChassisRear file of data/vehicle: mass, COM, inertia, driver frame and connectors compared with the values of the real class.
+RigidChassis(	37	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — A parsed document is the same JSON text; one reader serves both constructors.
+~RigidChassis(	38	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetLocalPosRearConnector(	41	rust/src/chassis/json.rs ChassisSpec::rear	chassisSpec(json).rearConnector	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — Every chassis file, the origin when the key is absent.
+GetLocalDriverCoordsys(	45	rust/src/chassis/json.rs ChassisSpec::driver	chassisSpec(json).driver	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — Position and rotation of every front chassis file.
+RigidChassisRear(	64	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The text of every RigidChassis and RigidChassisRear file of data/vehicle: mass, COM, inertia, driver frame and connectors compared with the values of the real class.
+RigidChassisRear(	65	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — A parsed document is the same JSON text; one reader serves both constructors.
+~RigidChassisRear(	66	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetLocalPosFrontConnector(	69	rust/src/chassis/json.rs ChassisSpec::front	chassisSpec(json).frontConnector	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — Every rear chassis file.
+GetLocalPosRearConnector(	72	rust/src/chassis/json.rs ChassisSpec::rear	chassisSpec(json).rearConnector	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — Every chassis file, the origin when the key is absent.

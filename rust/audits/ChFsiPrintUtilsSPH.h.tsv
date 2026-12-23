@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+printStruct(struct Real2& s)	34	missing — device-array printing to CSV; rust/src/sph state is read through the Wasm exports instead	missing	missing
+printStruct(struct Real3& s)	40	missing — device-array printing to CSV; rust/src/sph state is read through the Wasm exports instead	missing	missing
+printStruct(struct Real4& s)	47	missing — device-array printing to CSV; rust/src/sph state is read through the Wasm exports instead	missing	missing
+printStruct(struct int2& s)	55	missing — device-array printing to CSV; rust/src/sph state is read through the Wasm exports instead	missing	missing
+printStruct(struct int3& s)	61	missing — device-array printing to CSV; rust/src/sph state is read through the Wasm exports instead	missing	missing
+printStruct(struct int4& s)	68	missing — device-array printing to CSV; rust/src/sph state is read through the Wasm exports instead	missing	missing

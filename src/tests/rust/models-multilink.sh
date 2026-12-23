@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Usage: bash models-multilink.sh BUILD OUT
-# Reads Sedan_MultiLink (chrono_models/vehicle) and writes into OUT:
-#  - models.tsv: its parameters, as the JSON keys of the MultiLink template
+# Reads Generic_MultiLink and Sedan_MultiLink (chrono_models/vehicle) and
+# writes into OUT:
+#  - models.tsv: their parameters, as the JSON keys of the MultiLink template
 #    (see models-doc.h for the columns), with the spring and shock functors of
 #    models-tsda.h. This is rust/src/vehicle_models/multilink.tsv.
-#  - multilink.csv: the values of the class, from its getters, on one row:
+#  - multilink.csv: the values of each class, from its getters, one row each
+#    (variant 0 Generic_MultiLink, 1 Sedan_MultiLink):
 #    variant, then 96 values: spindle mass [kg], COM xyz [m], inertia xyz
 #    [kg.m2], radius and width [m]; upright mass, COM, inertia, radius; upper
 #    arm mass, COM, inertia, radius, chassis front, chassis back and upright
@@ -42,6 +44,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "models-tsda.h"
 
 #include "chrono_vehicle/wheeled_vehicle/suspension/MultiLink.h"
+#include "chrono_models/vehicle/generic/suspension/Generic_MultiLink.h"
 #include "chrono_models/vehicle/sedan/Sedan_MultiLink.h"
 
 using namespace chrono;
@@ -152,23 +155,24 @@ int main(int, char** argv) {
         *o << std::setprecision(17);
     const std::string file = dir + "/part.json";
     ChLinkTSDA link;
-    sedan::Sedan_MultiLink x("rear");
-    Doc d = multilink_doc("sedan", "Sedan_MultiLink", x);
+    int variant = 0;
+    auto record = [&](const std::string& vehicle, const std::string& name, ChMultiLink& x) {
+    Doc d = multilink_doc(vehicle, name, x);
     d.tsv(table);
     std::ofstream(file) << d.json();
     MultiLink j(file);
     const auto v = values(x);
     if (v.size() != 96)
         throw std::runtime_error("unexpected column count");
-    csv << 0;
+    csv << variant;
     for (double y : v)
         csv << ',' << y;
     csv << '\n';
-    trip << "0,sedan,Sedan_MultiLink," << difference(v, values(j)) << '\n';
+    trip << variant << ',' << vehicle << ',' << name << ',' << difference(v, values(j)) << '\n';
     auto sample = [&](int element, double rest, double length, double vel) {
         auto a = element ? x.getShockForceFunctor() : x.getSpringForceFunctor();
         auto b = element ? j.getShockForceFunctor() : j.getSpringForceFunctor();
-        forces << 0 << ',' << element << ',' << length << ',' << vel << ','
+        forces << variant << ',' << element << ',' << length << ',' << vel << ','
                << a->evaluate(0, rest, length, vel, link) << ',' << b->evaluate(0, rest, length, vel, link) << '\n';
     };
     const double rest = x.getSpringRestLength();
@@ -176,6 +180,12 @@ int main(int, char** argv) {
         sample(0, rest, rest + 0.025 * i, 0);
     for (int i = -4; i <= 4; i++)
         sample(1, x.getShockRestLength(), 0.37, 0.25 * i);
+    variant++;
+    };
+    generic::Generic_MultiLink g("rear");
+    sedan::Sedan_MultiLink s("rear");
+    record("generic", "Generic_MultiLink", g);
+    record("sedan", "Sedan_MultiLink", s);
     std::remove(file.c_str());
     if (!table || !csv || !forces || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -185,5 +195,6 @@ models="$root/src/chrono_models/vehicle"
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$models/sedan/Sedan_MultiLink.cpp" \
+    "$models/generic/suspension/Generic_MultiLink.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"
