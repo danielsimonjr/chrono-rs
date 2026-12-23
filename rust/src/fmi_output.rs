@@ -255,12 +255,141 @@ impl ShapeKind {
     }
 }
 
+/// The geometry members that the `ArchiveOut` of a primitive shape class
+/// writes, as stored in the C++ members (m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShapeGeometry {
+    /// ChVisualShapeBox: `gbox.lengths`, the full edge lengths.
+    Box { lengths: Vec3 },
+    /// ChVisualShapeSphere: `gsphere.rad`.
+    Sphere { radius: f64 },
+    /// ChVisualShapeEllipsoid: `gellipsoid.rad`, the semi-axes (half of the
+    /// axes that the constructor takes).
+    Ellipsoid { semiaxes: Vec3 },
+    /// ChVisualShapeCylinder: `gcylinder.r` and `gcylinder.h`.
+    Cylinder { radius: f64, height: f64 },
+    /// ChVisualShapeCapsule: `gcapsule.r` and `gcapsule.h` (length of the
+    /// cylindrical part).
+    Capsule { radius: f64, height: f64 },
+    /// ChVisualShapeBarrel: `Hlow`, `Hsup`, `Rvert`, `Rhor` and `Roffset`;
+    /// `Rvert` and `Rhor` are half of the axes that the constructor takes.
+    Barrel {
+        h_low: f64,
+        h_sup: f64,
+        r_vert: f64,
+        r_hor: f64,
+        r_offset: f64,
+    },
+}
+
+/// The archived state of a primitive Chrono shape (`ChVisualShape::ArchiveOut`
+/// and the geometry of the shape class): the flags of ChVisualShape and the
+/// geometry. The material list is empty, as for a shape without materials.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShapeArchive {
+    /// `is_visible` (ChVisualShape default: true).
+    pub visible: bool,
+    /// `is_mutable` (default: false).
+    pub mutable: bool,
+    /// `is_double_faced` (default: false).
+    pub double_faced: bool,
+    pub geometry: ShapeGeometry,
+}
+
+impl ShapeArchive {
+    /// A shape with the defaults of the ChVisualShape constructor.
+    pub fn new(geometry: ShapeGeometry) -> Self {
+        Self {
+            visible: true,
+            mutable: false,
+            double_faced: false,
+            geometry,
+        }
+    }
+
+    /// The shape class whose `ArchiveOut` these members come from.
+    pub fn kind(&self) -> ShapeKind {
+        match self.geometry {
+            ShapeGeometry::Box { .. } => ShapeKind::Box,
+            ShapeGeometry::Sphere { .. } => ShapeKind::Sphere,
+            ShapeGeometry::Ellipsoid { .. } => ShapeKind::Ellipsoid,
+            ShapeGeometry::Cylinder { .. } => ShapeKind::Cylinder,
+            ShapeGeometry::Capsule { .. } => ShapeKind::Capsule,
+            ShapeGeometry::Barrel { .. } => ShapeKind::Barrel,
+        }
+    }
+
+    /// The name-value pairs of `ArchiveOut` without class versions, in the
+    /// order written. The geometry type is an enum (no variable). The flags are
+    /// local discrete Booleans: FMI 2 allows only a Real to be continuous, the
+    /// variability that the C++ pairs carry.
+    pub fn members(&self) -> Vec<Entry> {
+        let flag = |name: &str, b: bool| {
+            Entry::new(name, Member::Bool(b)).with(Causality::Local, Variability::Discrete)
+        };
+        let real = |name: &str, x: f64| Entry::new(name, Member::Real(x));
+        let vector = |name: &str, v: Vec3| {
+            Entry::new(
+                name,
+                Member::Object(vec![real("x", v.x), real("y", v.y), real("z", v.z)]),
+            )
+        };
+        let geometry = |name: &str, members: Vec<Entry>| {
+            let mut all = vec![Entry::new("ChGeometry__Type", Member::Enum)];
+            all.extend(members);
+            Entry::new(name, Member::Object(all))
+        };
+        let mut out = vec![
+            flag("is_visible", self.visible),
+            flag("is_mutable", self.mutable),
+            flag("is_double_faced", self.double_faced),
+            Entry::new("material_list", Member::Array(Vec::new())),
+        ];
+        match self.geometry {
+            ShapeGeometry::Box { lengths } => {
+                out.push(geometry("gbox", vec![vector("lengths", lengths)]))
+            }
+            ShapeGeometry::Sphere { radius } => {
+                out.push(geometry("gsphere", vec![real("rad", radius)]))
+            }
+            ShapeGeometry::Ellipsoid { semiaxes } => {
+                out.push(geometry("gellipsoid", vec![vector("rad", semiaxes)]))
+            }
+            ShapeGeometry::Cylinder { radius, height } => out.push(geometry(
+                "gcylinder",
+                vec![real("r", radius), real("h", height)],
+            )),
+            ShapeGeometry::Capsule { radius, height } => out.push(geometry(
+                "gcapsule",
+                vec![real("r", radius), real("h", height)],
+            )),
+            ShapeGeometry::Barrel {
+                h_low,
+                h_sup,
+                r_vert,
+                r_hor,
+                r_offset,
+            } => out.extend([
+                real("Hlow", h_low),
+                real("Hsup", h_sup),
+                real("Rvert", r_vert),
+                real("Rhor", r_hor),
+                real("Roffset", r_offset),
+            ]),
+        }
+        out
+    }
+}
+
 /// A `ChVisualShapeInstance`: the shape class and the frame of the shape in
 /// the visual model (m, unit quaternion).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShapeInstance {
     pub kind: ShapeKind,
     pub frame: Frame,
+    /// The archived members of the shape; `None` for a shape whose
+    /// `ArchiveOut` writes nothing (a stand-in class).
+    pub archive: Option<ShapeArchive>,
 }
 
 /// A physics item as `AddFmuVisualShapes` reads it.
@@ -322,9 +451,11 @@ fn frame_values(f: Frame) -> [f64; 7] {
 pub struct VisualShapes {
     /// Owner identifier and shape frame of each visualizer, by its index.
     visualizers: Vec<(i32, Frame)>,
-    /// Reproduce the compiled function, which throws for every Chrono shape:
-    /// `ChOutputFMU` writes the class version of the shape as a continuous
-    /// Integer (ChArchive.cpp:50), which fmu-forge refuses.
+    /// Reproduce the compiled function, which throws for every Chrono shape
+    /// with archived members: `ChOutputFMU` writes the class version of the
+    /// shape as a continuous Integer (ChArchive.cpp:50) and, without class
+    /// versions (ChArchive.h:902), `is_visible` as a continuous Boolean; fmu-forge
+    /// refuses both (FmuForgeVariable.h:186).
     pub compiled_quirks: bool,
 }
 
@@ -349,8 +480,12 @@ impl VisualShapes {
     /// `frame.rot.e0..e3`, local continuous Real variables with the global
     /// frame of the shape; `shape.type` and `shape.owner_id`, output constants;
     /// and `shape.owner` (the custom name, else the item name) when one of the
-    /// names is not empty. Returns the number of visualizers added. The shape
-    /// members that the C++ also archives are not written.
+    /// names is not empty. Before these, the members of the shape archive
+    /// ([ShapeArchive::members]) are written under `VISUALIZER[i].shape`, as
+    /// the first `variables_serializer <<` of the C++ does; the second write of
+    /// the same shape under the same name (ChFmuForgeExport.h:804) would repeat
+    /// every name and is left out. Returns the number of visualizers added. An
+    /// archive of another shape class than `kind` is refused.
     pub fn add(
         &mut self,
         exporter: &mut Exporter,
@@ -363,12 +498,25 @@ impl VisualShapes {
         let mut added = Vec::new();
         for (item, custom) in items {
             for shape in item.shapes.iter().flatten() {
-                if self.compiled_quirks {
+                if shape.archive.is_some_and(|a| a.kind() != shape.kind) {
+                    return Err("the shape archive is of another shape class".into());
+                }
+                if self.compiled_quirks && shape.archive.is_some() {
                     return Err("Only a variable of type = 'Real' can be 'continuous'.".into());
                 }
                 let index = self.visualizers.len() + added.len();
                 let frame = compose(item.model_frame, shape.frame);
                 let base = format!("VISUALIZER[{index}]");
+                if let Some(archive) = &shape.archive {
+                    let mut levels = Levels {
+                        parents: vec![format!("{base}.shape")],
+                        is_array: vec![false, false],
+                    };
+                    let mut names = Vec::new();
+                    for member in archive.members() {
+                        levels.write(&mut work, &member, &mut names)?;
+                    }
+                }
                 for ((part, unit, description), value) in
                     FRAME_PARTS.iter().zip(frame_values(frame))
                 {

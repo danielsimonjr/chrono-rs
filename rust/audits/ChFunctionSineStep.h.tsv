@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 class ChApi ChFunctionSineStep	27	rust/src/functions.rs sine_step	createScalarFunctions.sineStep	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Stateless law between two points.
 ChFunctionSineStep(const ChVector2d& p1, const ChVector2d& p2)	29	rust/src/functions.rs sine_step	createScalarFunctions.sineStep	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Fixture id 8. Equal abscissas give NaN, where C++ asserts.
-ChFunctionSineStep(const ChFunctionSineStep& other)	30	missing	missing	missing — not needed: plain values are Copy.
-~ChFunctionSineStep()	31	missing	missing	missing — not needed: automatic cleanup.
-Clone()	34	missing	missing	missing — not needed: plain values are Copy.
-GetType()	36	missing	missing	missing — No runtime ChFunction type discriminator.
+ChFunctionSineStep(const ChFunctionSineStep& other)	30	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+~ChFunctionSineStep()	31	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	34	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.	missing — n/a: copy of a value type; the Rust type implements Clone.
+GetType()	36	rust/src/function_law.rs SineStepFunction::function_type	createFunctionLaw law.getType	rust/tests/core_function_law.rs + rust/tests/core_function_law.mjs — GetType checked against the C++ value.
 GetVal(double x)	38	rust/src/functions.rs sine_step	createScalarFunctions.sineStep	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 0, before, inside and after the step.
 GetDer(double x)	39	rust/src/functions.rs sine_step	createScalarFunctions.sineStep	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 1.
 GetDer2(double x)	40	rust/src/functions.rs sine_step	createScalarFunctions.sineStep	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 2.

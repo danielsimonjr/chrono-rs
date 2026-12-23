@@ -16,7 +16,7 @@ WebAssembly.instantiate = async (...args) => {
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const lines = (await readFile(new URL("modal-cms.csv", import.meta.url), "utf8")).trim().split("\n");
-assert.equal(lines.length, 28);
+assert.equal(lines.length, 40);
 
 function reader(line) {
     const v = line.split(",").map(Number);
@@ -47,6 +47,7 @@ const compareMatrix = (what, a, b, tol) => {
 };
 
 const tol = 1e-8;
+let rayleigh = false;
 for (let first = 0; first < lines.length; first += 4) {
     const r = reader(lines[first]);
     const id = r.next(), kind = r.next(), herting = r.next() === 1, numModes = r.next();
@@ -100,7 +101,14 @@ for (let first = 0; first < lines.length; first += 4) {
             forces(result));
     }
     const tag = s => `model ${id} ${s}`;
-    compare(tag("frequencies"), result.frequencies, r.vec(), 1e-14);
+    const frequencies = r.vec();
+    compare(tag("frequencies"), result.frequencies, frequencies, 1e-14);
+    // DoModalReduction with the Krylov-Schur solver, as reduction_with_the_rust_eigenvalue_solver: the same
+    // frequencies, to the solver tolerance.
+    const krylov = await reduceCms(module, fullModel, { ...settings, modes: undefined, numModes, states: [] });
+    compare(tag("Krylov-Schur frequencies"), krylov.frequencies, frequencies, 1e-8);
+    for (const tolerance of [0, 1, NaN])
+        await assert.rejects(reduceCms(module, fullModel, { ...settings, modes: undefined, numModes, tolerance, states: [] }), RangeError);
     assert.equal(result.constraintScale, r.next());
     for (const [name, value] of [["Psi", result.psi], ["M_red", result.mass], ["K_red", result.stiffness],
         ["R_red", result.damping], ["Q_0", result.q0], ["P_perp", result.pPerp],
@@ -109,6 +117,30 @@ for (let first = 0; first < lines.length; first += 4) {
         compareMatrix(tag(name), value, r.mat(), tol);
     }
     r.done();
+    // GetEigenValues and GetEigenVectors: the modal analysis printed before Chrono clears it; the
+    // damping ratios that Chrono never computes (empty with compiledQuirks).
+    assert.deepEqual(Array.from(result.eigenvalues), eigenvalues);
+    result.eigenvectors.forEach((v, j) => assert.deepEqual(Array.from(v), columns[j]));
+    assert.equal(result.usingStaticCorrection, correction);
+    assert.equal(result.automaticGravity, kind === 1);
+    assert.deepEqual(Array.from(result.initialState), positions);
+    assert.deepEqual(result.dampingRatios, []);
+    if (dampingKind === 1 && !herting) {
+        // Rayleigh damping of Craig-Bampton modes: alpha / (2 w) + beta w / 2; SetFullStateReset after the states.
+        const own = await reduceCms(module, fullModel, { ...settings, compiledQuirks: false, reset: true });
+        assert.equal(own.dampingRatios.length, numModes);
+        own.dampingRatios.forEach((z, j) => {
+            const w = 2 * Math.PI * own.frequencies[j];
+            const expected = alpha / (2 * w) + beta * w / 2;
+            assert.ok(Math.abs(z - expected) <= 1e-10 * expected, `${z} ${expected}`);
+        });
+        assert.deepEqual(Array.from(own.reset.x), [...positions.slice(0, 7 * nb), ...Array(numModes + (correction ? 1 : 0)).fill(0)]);
+        assert.ok(own.reset.v.every(v => v === 0));
+        assert.deepEqual(Array.from(own.reset.fullPositions), positions);
+        const kept = await reduceCms(module, fullModel, { ...settings, reset: true });
+        assert.deepEqual(Array.from(kept.reset.x), states.at(-1).x);
+        rayleigh = true;
+    }
     states.forEach(({ state, expected: x }, i) => {
         const s = result.states[i];
         const t = what => `model ${id} state ${state} ${what}`;
@@ -155,9 +187,10 @@ for (let first = 0; first < lines.length; first += 4) {
     await assert.rejects(run({ eigenvalues, vectors: columns.map((c, j) => j ? c : c.slice(1)) }));
     await assert.rejects(run({ eigenvalues, vectors: columns }, [{ x: [1], v: [0] }]));
 }
+assert.ok(rayleigh);
 // Bounded work: at most 120 items, 720 constraints, 100 modes and an output of 2^20 values. The
 // largest accepted models, 120 items with 720 constraints and either 100 modes with 3 states or
-// 4 modes with 59 states (the most of 2^20 values), stay below 96 MiB of Wasm memory in each call.
+// 4 modes with 58 states (the most of 2^20 values), stay below 96 MiB of Wasm memory in each call.
 {
     const model = (nb, ni, ncb, nci) => {
         const n = 6 * (nb + ni);
@@ -185,14 +218,22 @@ for (let first = 0; first < lines.length; first += 4) {
     await assert.rejects(reduceCms(module, model(1, 120, 0, 0), options(120, 4, 1)), RangeError);
     await assert.rejects(reduceCms(module, model(1, 119, 121, 600), options(119, 4, 1)), RangeError);
     await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 101, 1)), RangeError);
-    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 4, 60)), RangeError);
+    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 4, 59)), RangeError);
     await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 100, 4)), RangeError);
-    for (const [count, states] of [[100, 3], [4, 59], [100, 3]]) {
+    for (const [count, states] of [[100, 3], [4, 58], [100, 3]]) {
         const result = await reduceCms(module, model(1, 119, 120, 600), options(119, count, states));
         assert.equal(result.states.length, states);
         const bytes = instances.at(-1).memory.buffer.byteLength;
         assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
         console.log(`largest model, ${count} modes, ${states} states: ${(bytes / 2 ** 20).toFixed(1)} MiB`);
     }
+    // The largest model with 100 modes of the Krylov-Schur solver, and 101 modes rejected.
+    const { states: _, modes: __, ...rest } = options(119, 100, 0);
+    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), { ...rest, numModes: 101 }), RangeError);
+    const krylov = await reduceCms(module, model(1, 119, 120, 600), { ...rest, numModes: 100, states: [] });
+    assert.equal(krylov.eigenvalues.length, 100);
+    const bytes = instances.at(-1).memory.buffer.byteLength;
+    assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
+    console.log(`largest model, 100 Krylov-Schur modes: ${(bytes / 2 ** 20).toFixed(1)} MiB`);
 }
-console.log(`modal-cms: 7 reductions, 21 states; worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);
+console.log(`modal-cms: 10 reductions, 30 states; worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);

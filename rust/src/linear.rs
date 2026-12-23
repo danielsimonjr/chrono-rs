@@ -5,6 +5,7 @@
 //! [CsrMatrix::solve] for positive definite matrices and
 //! [CsrMatrix::solve_minres] for symmetric indefinite systems such as constrained dynamics.
 //! [CsrMatrix::solve_krylov] also accepts nonsymmetric matrices.
+use crate::dense::dot;
 
 mod complex;
 mod iterative_ls;
@@ -48,10 +49,6 @@ pub struct CsrMatrix {
     offsets: Vec<usize>,
     columns: Vec<usize>,
     values: Vec<f64>,
-}
-
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 impl CsrMatrix {

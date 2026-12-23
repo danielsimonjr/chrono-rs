@@ -9,9 +9,10 @@ use chrono_rs::{
     sensor::{
         dynamic::Kind,
         json::{
-            check_filter_list_json, read_filter_list_json, read_optical_sensor_json,
-            read_sensor_json, return_mode_code, FilterJson, JsonError, LensModel, OpticalKind,
-            OpticalSensor, MAX_FILTERS, MAX_FILTER_SIZE, MAX_TEXT,
+            check_filter_list_json, noise_from_json, read_filter_list_json,
+            read_optical_sensor_json, read_sensor_json, return_mode_code, FilterJson, FilterSpec,
+            JsonError, LensModel, OpticalKind, OpticalSensor, MAX_FILTERS, MAX_FILTER_SIZE,
+            MAX_TEXT,
         },
     },
 };
@@ -450,4 +451,36 @@ fn the_radar_reader_ignores_a_lag_of_any_type() {
             "{lag}"
         );
     }
+}
+
+/// CreateFilterJSON gives the constructor arguments as a FilterSpec, and
+/// CreateNoiseJSON is noise_from_json: a missing or unknown type is refused.
+#[test]
+fn filter_spec_and_noise_from_json() {
+    let filters = read_filter_list_json(FILTERS).unwrap();
+    assert_eq!(
+        filters[0].kind,
+        FilterSpec::CameraNoiseConstNormal {
+            mean: 0.1,
+            stdev: 0.2
+        }
+    );
+    assert_eq!(filters[0].name, "n");
+    let parse = |t: &str| chrono_rs::json::Value::parse(t).unwrap();
+    assert!(noise_from_json(&parse(r#"{"Noise Type": "ChNoiseNone"}"#), 1).is_ok());
+    assert!(noise_from_json(
+        &parse(
+            r#"{"Noise Type": "ChNoiseNormal", "Mean": [0, 0, 0], "Standard Deviation": [1, 1, 1]}"#
+        ),
+        1
+    )
+    .is_ok());
+    assert_eq!(
+        noise_from_json(&parse(r#"{"Noise Type": "ChNoiseRandomWalks"}"#), 1).err(),
+        Some(JsonError::Unsupported("ChNoiseRandomWalks".into()))
+    );
+    assert_eq!(
+        noise_from_json(&parse("{}"), 1).err(),
+        Some(JsonError::Invalid("Noise Type"))
+    );
 }

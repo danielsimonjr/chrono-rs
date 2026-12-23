@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChCheckpointASCII : public ChCheckpoint	35	rust/src/chrono_checkpoint.rs ComponentCheckpoint	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — ASCII COMPONENT text.
 ChCheckpointASCII(Type type)	37	rust/src/chrono_checkpoint.rs ComponentCheckpoint::default	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — COMPONENT type only.
-~ChCheckpointASCII()	38	missing	missing	missing — not needed: owned value
+~ChCheckpointASCII()	38	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 Initialize()	40	missing	missing	missing — not needed: the text is built in one call
 ReadFile(const std::string& filename)	42	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Text in, the C++ file compared.
 WriteFile(const std::string& filename)	43	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Text out, byte for byte with the C++ file.

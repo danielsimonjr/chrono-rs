@@ -2,9 +2,9 @@ name	line	rust	js	evidence
 class ChApi ChFunctionPositionLine	30	rust/src/position_law.rs PositionLine	createPositionLine	rust/tests/core_position.rs + rust/tests/core_position.mjs — Line paths, B-splines and NURBS with a space law.
 ChFunctionPositionLine()	32	rust/src/position_law.rs PositionLine::unit_ramp	createPositionLine	rust/tests/core_position.rs + rust/tests/core_position.mjs — Default space law is the ramp u = t, as in C++. A line is required; C++ starts with a ChLineSegment.
 ChFunctionPositionLine(std::shared_ptr<ChLine> line)	34	rust/src/position_law.rs PositionLine::unit_ramp	createPositionLine({line})	rust/tests/core_position.rs + rust/tests/core_position.mjs — Line with the unit ramp.
-ChFunctionPositionLine(const ChFunctionPositionLine& other)	36	rust/src/position_law.rs PositionLine	missing	missing — Borrows the line. No copy is compared.
-~ChFunctionPositionLine()	38	missing	missing	missing — not needed: owned values use normal lifetime management.
-Clone()	41	rust/src/position_law.rs PositionLine	missing	missing — Borrows the line. No clone is compared.
+ChFunctionPositionLine(const ChFunctionPositionLine& other)	36	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).
+~ChFunctionPositionLine()	38	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	41	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).	missing — n/a: copy of a value type; Clone of PositionLine (rust/src/position_law.rs).
 GetLine()	44	missing	missing	missing — not needed: the caller keeps the borrowed line.
 SetLine(std::shared_ptr<ChLine> line)	47	rust/src/position_law.rs PositionLine::new	createPositionLine options.line	rust/tests/core_position.rs + rust/tests/core_position.mjs — Any TangentLine: LinePath, LineBSpline or Nurbs.
 GetSpaceFunction()	51	missing	missing	missing — not needed: the caller keeps the space closure.

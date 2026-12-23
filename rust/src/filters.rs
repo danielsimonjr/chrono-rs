@@ -42,6 +42,29 @@ struct Memory {
     output: f64,
 }
 
+/// ChAnalogueFilter: the interface of the single-input filters ChFilterI,
+/// ChFilterD, ChFilterPT1, ChFilterPD1 and ChFilterPDT1. Each type is built
+/// configured, so there is no unconfigured state.
+pub trait AnalogueFilter {
+    /// Reset: clears the history; the coefficients stay.
+    fn reset(&mut self);
+    /// Filter: one sample in, one sample out.
+    fn filter(&mut self, u: f64) -> f64;
+}
+
+macro_rules! analogue {
+    ($($t:ty),+) => {$(
+        impl AnalogueFilter for $t {
+            fn reset(&mut self) {
+                <$t>::reset(self)
+            }
+            fn filter(&mut self, u: f64) -> f64 {
+                <$t>::filter(self, u)
+            }
+        }
+    )+};
+}
+
 /// `ChFilterI`: trapezoidal integral, H(s) = 1 / (Ti s).
 #[derive(Clone, Copy, Debug)]
 pub struct IntegralFilter {
@@ -248,6 +271,14 @@ pub enum Response {
     Lowpass,
     Highpass,
 }
+
+analogue!(
+    IntegralFilter,
+    DerivativeFilter,
+    Pt1Filter,
+    Pd1Filter,
+    Pdt1Filter
+);
 
 /// `ChButterworthLowpass` and `ChButterworthHighpass` from bilinear-transform
 /// biquads with an optional leading single pole.
@@ -512,6 +543,40 @@ pub fn moving_average(data: &[f64], half_span: usize) -> Option<Vec<f64>> {
             .collect(),
     )
 }
+
+/// ChMotionFilter: the interface of ChMotionFilterSecondOrder and
+/// ChMotionFilterThirdOrder.
+pub trait MotionFilter {
+    /// Reset: clears the filtered state and its history.
+    fn reset(&mut self);
+    /// GetFilteredPos of the last step.
+    fn filtered_pos(&self) -> f64;
+    /// GetFilteredVel of the last step.
+    fn filtered_vel(&self) -> f64;
+    /// GetFilteredAcc of the last step.
+    fn filtered_acc(&self) -> f64;
+}
+
+macro_rules! motion {
+    ($($t:ty),+) => {$(
+        impl MotionFilter for $t {
+            fn reset(&mut self) {
+                <$t>::reset(self)
+            }
+            fn filtered_pos(&self) -> f64 {
+                self.state.position
+            }
+            fn filtered_vel(&self) -> f64 {
+                self.state.velocity
+            }
+            fn filtered_acc(&self) -> f64 {
+                self.state.acceleration
+            }
+        }
+    )+};
+}
+
+motion!(MotionFilterSecondOrder, MotionFilterThirdOrder);
 
 /// Filtered position, velocity and acceleration of a motion filter.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

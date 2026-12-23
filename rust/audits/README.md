@@ -23,23 +23,23 @@ item or a test that never names the item.
 | C++ folder | Headers | Entries | Open | N/A | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | src/chrono | 1 | 1 | 0 | 1 | 0 | — |
-| src/chrono/assets | 27 | 538 | 370 | 0 | 168 | 31.2% |
+| src/chrono/assets | 27 | 538 | 183 | 24 | 331 | 64.4% |
 | src/chrono/collision | 25 | 425 | 288 | 0 | 137 | 32.2% |
 | src/chrono/collision/bullet | 3 | 109 | 31 | 38 | 40 | 56.3% |
 | src/chrono/collision/multicore | 8 | 274 | 64 | 0 | 210 | 76.6% |
-| src/chrono/core | 28 | 1011 | 133 | 0 | 878 | 86.8% |
+| src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
 | src/chrono/fea | 88 | 3229 | 1723 | 0 | 1506 | 46.6% |
 | src/chrono/fea/multiphysics | 38 | 937 | 553 | 0 | 384 | 41.0% |
-| src/chrono/functions | 33 | 625 | 247 | 0 | 378 | 60.5% |
+| src/chrono/functions | 33 | 625 | 65 | 93 | 467 | 87.8% |
 | src/chrono/geometry | 30 | 698 | 159 | 0 | 539 | 77.2% |
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
-| src/chrono/input_output | 11 | 214 | 134 | 0 | 80 | 37.4% |
-| src/chrono/particlefactory | 9 | 170 | 96 | 0 | 74 | 43.5% |
-| src/chrono/physics | 110 | 3593 | 2153 | 0 | 1440 | 40.1% |
-| src/chrono/serialization | 7 | 417 | 360 | 0 | 57 | 13.7% |
+| src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
+| src/chrono/particlefactory | 9 | 170 | 73 | 7 | 90 | 55.2% |
+| src/chrono/physics | 110 | 3593 | 2148 | 0 | 1445 | 40.2% |
+| src/chrono/serialization | 7 | 417 | 45 | 0 | 372 | 89.2% |
 | src/chrono/solver | 48 | 816 | 429 | 0 | 387 | 47.4% |
 | src/chrono/timestepper | 8 | 316 | 43 | 0 | 273 | 86.4% |
-| src/chrono/utils | 18 | 658 | 381 | 0 | 277 | 42.1% |
+| src/chrono/utils | 18 | 658 | 211 | 93 | 354 | 62.7% |
 | src/chrono_cascade | 7 | 35 | 10 | 11 | 14 | 58.3% |
 | src/chrono_dem | 2 | 44 | 27 | 0 | 17 | 38.6% |
 | src/chrono_dem/gpu | 8 | 73 | 41 | 0 | 32 | 43.8% |
@@ -56,7 +56,7 @@ item or a test that never names the item.
 | src/chrono_fsi/tdpf | 4 | 52 | 3 | 2 | 47 | 94.0% |
 | src/chrono_fsi/tdpf/impl | 1 | 6 | 0 | 1 | 5 | 100.0% |
 | src/chrono_irrlicht | 12 | 347 | 19 | 323 | 5 | 20.8% |
-| src/chrono_modal | 3 | 152 | 107 | 0 | 45 | 29.6% |
+| src/chrono_modal | 3 | 152 | 16 | 17 | 119 | 88.1% |
 | src/chrono_models | 1 | 4 | 4 | 0 | 0 | 0.0% |
 | src/chrono_models/robot | 1 | 21 | 4 | 0 | 17 | 81.0% |
 | src/chrono_models/robot/copters | 2 | 46 | 16 | 0 | 30 | 65.2% |
@@ -118,11 +118,11 @@ item or a test that never names the item.
 | src/chrono_parsers | 5 | 508 | 26 | 464 | 18 | 40.9% |
 | src/chrono_parsers/urdf | 2 | 45 | 33 | 10 | 2 | 5.7% |
 | src/chrono_parsers/yaml | 8 | 207 | 86 | 1 | 120 | 58.3% |
-| src/chrono_peridynamics | 9 | 248 | 139 | 0 | 109 | 44.0% |
+| src/chrono_peridynamics | 9 | 248 | 146 | 0 | 102 | 41.1% |
 | src/chrono_postprocess | 5 | 148 | 32 | 0 | 116 | 78.4% |
 | src/chrono_precice | 5 | 288 | 74 | 10 | 204 | 73.4% |
 | src/chrono_ros | 9 | 101 | 69 | 0 | 32 | 31.7% |
-| src/chrono_ros/core | 6 | 162 | 103 | 0 | 59 | 36.4% |
+| src/chrono_ros/core | 6 | 162 | 74 | 0 | 88 | 54.3% |
 | src/chrono_ros/core/transport | 3 | 3 | 3 | 0 | 0 | 0.0% |
 | src/chrono_ros/handlers | 3 | 22 | 9 | 0 | 13 | 59.1% |
 | src/chrono_ros/handlers/robot | 1 | 5 | 2 | 0 | 3 | 60.0% |
@@ -130,15 +130,15 @@ item or a test that never names the item.
 | src/chrono_ros/handlers/sensor | 8 | 49 | 12 | 0 | 37 | 75.5% |
 | src/chrono_ros/handlers/vehicle | 1 | 5 | 1 | 0 | 4 | 80.0% |
 | src/chrono_ros/node | 1 | 1 | 1 | 0 | 0 | 0.0% |
-| src/chrono_sensor | 5 | 88 | 59 | 0 | 29 | 33.0% |
+| src/chrono_sensor | 5 | 136 | 26 | 4 | 106 | 80.3% |
 | src/chrono_sensor/cuda | 13 | 42 | 37 | 0 | 5 | 11.9% |
-| src/chrono_sensor/filters | 28 | 406 | 275 | 0 | 131 | 32.3% |
+| src/chrono_sensor/filters | 28 | 406 | 167 | 73 | 166 | 49.8% |
 | src/chrono_sensor/metal | 13 | 115 | 5 | 86 | 24 | 82.8% |
 | src/chrono_sensor/metal/shaders | 2 | 23 | 17 | 5 | 1 | 5.6% |
 | src/chrono_sensor/optix | 9 | 196 | 42 | 123 | 31 | 42.5% |
 | src/chrono_sensor/optix/shaders | 22 | 111 | 8 | 101 | 2 | 20.0% |
-| src/chrono_sensor/sensors | 18 | 425 | 254 | 0 | 171 | 40.2% |
-| src/chrono_sensor/utils | 7 | 83 | 42 | 0 | 41 | 49.4% |
+| src/chrono_sensor/sensors | 18 | 425 | 215 | 2 | 208 | 49.2% |
+| src/chrono_sensor/utils | 7 | 83 | 5 | 6 | 72 | 93.5% |
 | src/chrono_sensor/vulkan | 7 | 75 | 1 | 53 | 21 | 95.5% |
 | src/chrono_swig/chrono_csharp | 1 | 1 | 0 | 1 | 0 | — |
 | src/chrono_swig/interface/core | 1 | 22 | 15 | 2 | 5 | 25.0% |
@@ -194,40 +194,40 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13795 | 1979 | 14362 | 51.0% |
+| **All folders** | 1523 | 30184 | 12481 | 2398 | 15305 | 55.1% |
 
 ## Entries by header
 
 | Header | Entries | Open | N/A | Closed | Rust open / n/a / closed | JavaScript open / n/a / closed | Tests open / n/a / closed | Rust closed | JavaScript closed | Tests closed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [ChCorePCH.h](ChCorePCH.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
-| [ChCamera.h](ChCamera.h.tsv) | 20 | 18 | 0 | 2 | 9 / 0 / 11 | 14 / 0 / 6 | 16 / 0 / 4 | 55.0% | 30.0% | 20.0% |
-| [ChColor.h](ChColor.h.tsv) | 14 | 12 | 0 | 2 | 0 / 0 / 14 | 12 / 0 / 2 | 3 / 0 / 11 | 100.0% | 14.3% | 78.6% |
-| [ChColormap.h](ChColormap.h.tsv) | 13 | 9 | 0 | 4 | 6 / 0 / 7 | 8 / 0 / 5 | 8 / 0 / 5 | 53.8% | 38.5% | 38.5% |
-| [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 7 | 0 | 13 | 7 / 0 / 13 | 7 / 0 / 13 | 7 / 0 / 13 | 65.0% | 65.0% | 65.0% |
-| [ChTexture.h](ChTexture.h.tsv) | 14 | 4 | 0 | 10 | 4 / 0 / 10 | 4 / 0 / 10 | 4 / 0 / 10 | 71.4% | 71.4% | 71.4% |
-| [ChVisualBSDFType.h](ChVisualBSDFType.h.tsv) | 12 | 7 | 0 | 5 | 7 / 0 / 5 | 7 / 0 / 5 | 7 / 0 / 5 | 41.7% | 41.7% | 41.7% |
-| [ChVisualMaterial.h](ChVisualMaterial.h.tsv) | 72 | 48 | 0 | 24 | 22 / 0 / 50 | 44 / 0 / 28 | 28 / 0 / 44 | 69.4% | 38.9% | 61.1% |
-| [ChVisualModel.h](ChVisualModel.h.tsv) | 30 | 15 | 0 | 15 | 14 / 0 / 16 | 14 / 0 / 16 | 15 / 0 / 15 | 53.3% | 53.3% | 50.0% |
-| [ChVisualShape.h](ChVisualShape.h.tsv) | 26 | 13 | 0 | 13 | 10 / 0 / 16 | 11 / 0 / 15 | 13 / 0 / 13 | 61.5% | 57.7% | 50.0% |
-| [ChVisualShapeBarrel.h](ChVisualShapeBarrel.h.tsv) | 17 | 10 | 0 | 7 | 5 / 0 / 12 | 10 / 0 / 7 | 5 / 0 / 12 | 70.6% | 41.2% | 70.6% |
-| [ChVisualShapeBox.h](ChVisualShapeBox.h.tsv) | 12 | 10 | 0 | 2 | 7 / 0 / 5 | 8 / 0 / 4 | 9 / 0 / 3 | 41.7% | 33.3% | 25.0% |
-| [ChVisualShapeCapsule.h](ChVisualShapeCapsule.h.tsv) | 12 | 12 | 0 | 0 | 8 / 0 / 4 | 10 / 0 / 2 | 12 / 0 / 0 | 33.3% | 16.7% | 0.0% |
-| [ChVisualShapeCone.h](ChVisualShapeCone.h.tsv) | 11 | 11 | 0 | 0 | 7 / 0 / 4 | 9 / 0 / 2 | 11 / 0 / 0 | 36.4% | 18.2% | 0.0% |
-| [ChVisualShapeCylinder.h](ChVisualShapeCylinder.h.tsv) | 11 | 11 | 0 | 0 | 7 / 0 / 4 | 9 / 0 / 2 | 11 / 0 / 0 | 36.4% | 18.2% | 0.0% |
-| [ChVisualShapeEllipsoid.h](ChVisualShapeEllipsoid.h.tsv) | 12 | 9 | 0 | 3 | 8 / 0 / 4 | 9 / 0 / 3 | 8 / 0 / 4 | 33.3% | 25.0% | 33.3% |
+| [ChCamera.h](ChCamera.h.tsv) | 20 | 2 | 1 | 17 | 2 / 1 / 17 | 2 / 1 / 17 | 2 / 1 / 17 | 89.5% | 89.5% | 89.5% |
+| [ChColor.h](ChColor.h.tsv) | 14 | 0 | 2 | 12 | 0 / 2 / 12 | 0 / 2 / 12 | 0 / 2 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChColormap.h](ChColormap.h.tsv) | 13 | 3 | 0 | 10 | 2 / 0 / 11 | 2 / 0 / 11 | 3 / 0 / 10 | 84.6% | 84.6% | 76.9% |
+| [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 6 | 1 | 13 | 6 / 1 / 13 | 6 / 1 / 13 | 6 / 1 / 13 | 68.4% | 68.4% | 68.4% |
+| [ChTexture.h](ChTexture.h.tsv) | 14 | 3 | 1 | 10 | 3 / 1 / 10 | 3 / 1 / 10 | 3 / 1 / 10 | 76.9% | 76.9% | 76.9% |
+| [ChVisualBSDFType.h](ChVisualBSDFType.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChVisualMaterial.h](ChVisualMaterial.h.tsv) | 72 | 2 | 0 | 70 | 2 / 0 / 70 | 2 / 0 / 70 | 2 / 0 / 70 | 97.2% | 97.2% | 97.2% |
+| [ChVisualModel.h](ChVisualModel.h.tsv) | 30 | 13 | 2 | 15 | 12 / 2 / 16 | 12 / 2 / 16 | 13 / 2 / 15 | 57.1% | 57.1% | 53.6% |
+| [ChVisualShape.h](ChVisualShape.h.tsv) | 26 | 3 | 1 | 22 | 2 / 1 / 23 | 2 / 1 / 23 | 3 / 1 / 22 | 92.0% | 92.0% | 88.0% |
+| [ChVisualShapeBarrel.h](ChVisualShapeBarrel.h.tsv) | 17 | 2 | 1 | 14 | 2 / 1 / 14 | 2 / 1 / 14 | 2 / 1 / 14 | 87.5% | 87.5% | 87.5% |
+| [ChVisualShapeBox.h](ChVisualShapeBox.h.tsv) | 12 | 6 | 1 | 5 | 4 / 1 / 7 | 4 / 1 / 7 | 6 / 1 / 5 | 63.6% | 63.6% | 45.5% |
+| [ChVisualShapeCapsule.h](ChVisualShapeCapsule.h.tsv) | 12 | 6 | 1 | 5 | 4 / 1 / 7 | 4 / 1 / 7 | 6 / 1 / 5 | 63.6% | 63.6% | 45.5% |
+| [ChVisualShapeCone.h](ChVisualShapeCone.h.tsv) | 11 | 6 | 1 | 4 | 4 / 1 / 6 | 4 / 1 / 6 | 6 / 1 / 4 | 60.0% | 60.0% | 40.0% |
+| [ChVisualShapeCylinder.h](ChVisualShapeCylinder.h.tsv) | 11 | 6 | 1 | 4 | 4 / 1 / 6 | 4 / 1 / 6 | 6 / 1 / 4 | 60.0% | 60.0% | 40.0% |
+| [ChVisualShapeEllipsoid.h](ChVisualShapeEllipsoid.h.tsv) | 12 | 4 | 1 | 7 | 4 / 1 / 7 | 4 / 1 / 7 | 4 / 1 / 7 | 63.6% | 63.6% | 63.6% |
 | [ChVisualShapeFEA.h](ChVisualShapeFEA.h.tsv) | 25 | 8 | 0 | 17 | 6 / 0 / 19 | 7 / 0 / 18 | 8 / 0 / 17 | 76.0% | 72.0% | 68.0% |
-| [ChVisualShapeLine.h](ChVisualShapeLine.h.tsv) | 15 | 12 | 0 | 3 | 11 / 0 / 4 | 11 / 0 / 4 | 12 / 0 / 3 | 26.7% | 26.7% | 20.0% |
-| [ChVisualShapeModelFile.h](ChVisualShapeModelFile.h.tsv) | 12 | 12 | 0 | 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVisualShapePath.h](ChVisualShapePath.h.tsv) | 13 | 10 | 0 | 3 | 9 / 0 / 4 | 9 / 0 / 4 | 10 / 0 / 3 | 30.8% | 30.8% | 23.1% |
+| [ChVisualShapeLine.h](ChVisualShapeLine.h.tsv) | 15 | 3 | 1 | 11 | 2 / 1 / 12 | 2 / 1 / 12 | 3 / 1 / 11 | 85.7% | 85.7% | 78.6% |
+| [ChVisualShapeModelFile.h](ChVisualShapeModelFile.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChVisualShapePath.h](ChVisualShapePath.h.tsv) | 13 | 5 | 1 | 7 | 2 / 1 / 10 | 4 / 1 / 8 | 3 / 1 / 9 | 83.3% | 66.7% | 75.0% |
 | [ChVisualShapePointPoint.h](ChVisualShapePointPoint.h.tsv) | 15 | 12 | 0 | 3 | 7 / 0 / 8 | 11 / 0 / 4 | 8 / 0 / 7 | 53.3% | 26.7% | 46.7% |
-| [ChVisualShapeRoundedBox.h](ChVisualShapeRoundedBox.h.tsv) | 13 | 13 | 0 | 0 | 8 / 0 / 5 | 10 / 0 / 3 | 13 / 0 / 0 | 38.5% | 23.1% | 0.0% |
-| [ChVisualShapeRoundedCylinder.h](ChVisualShapeRoundedCylinder.h.tsv) | 12 | 12 | 0 | 0 | 7 / 0 / 5 | 10 / 0 / 2 | 12 / 0 / 0 | 41.7% | 16.7% | 0.0% |
-| [ChVisualShapeSphere.h](ChVisualShapeSphere.h.tsv) | 10 | 9 | 0 | 1 | 7 / 0 / 3 | 8 / 0 / 2 | 8 / 0 / 2 | 30.0% | 20.0% | 20.0% |
-| [ChVisualShapeSurface.h](ChVisualShapeSurface.h.tsv) | 16 | 7 | 0 | 9 | 7 / 0 / 9 | 7 / 0 / 9 | 7 / 0 / 9 | 56.3% | 56.3% | 56.3% |
-| [ChVisualShapeTriangleMesh.h](ChVisualShapeTriangleMesh.h.tsv) | 21 | 11 | 0 | 10 | 11 / 0 / 10 | 11 / 0 / 10 | 11 / 0 / 10 | 47.6% | 47.6% | 47.6% |
-| [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 10 | 0 | 6 | 1 / 0 / 15 | 1 / 0 / 15 | 10 / 0 / 6 | 93.8% | 93.8% | 37.5% |
-| [ChVisualSystem.h](ChVisualSystem.h.tsv) | 74 | 58 | 0 | 16 | 35 / 0 / 39 | 40 / 0 / 34 | 56 / 0 / 18 | 52.7% | 45.9% | 24.3% |
+| [ChVisualShapeRoundedBox.h](ChVisualShapeRoundedBox.h.tsv) | 13 | 7 | 1 | 5 | 4 / 1 / 8 | 4 / 1 / 8 | 7 / 1 / 5 | 66.7% | 66.7% | 41.7% |
+| [ChVisualShapeRoundedCylinder.h](ChVisualShapeRoundedCylinder.h.tsv) | 12 | 6 | 1 | 5 | 4 / 1 / 7 | 4 / 1 / 7 | 6 / 1 / 5 | 63.6% | 63.6% | 45.5% |
+| [ChVisualShapeSphere.h](ChVisualShapeSphere.h.tsv) | 10 | 5 | 1 | 4 | 4 / 1 / 5 | 4 / 1 / 5 | 5 / 1 / 4 | 55.6% | 55.6% | 44.4% |
+| [ChVisualShapeSurface.h](ChVisualShapeSurface.h.tsv) | 16 | 6 | 1 | 9 | 6 / 1 / 9 | 6 / 1 / 9 | 6 / 1 / 9 | 60.0% | 60.0% | 60.0% |
+| [ChVisualShapeTriangleMesh.h](ChVisualShapeTriangleMesh.h.tsv) | 21 | 2 | 1 | 18 | 2 / 1 / 18 | 2 / 1 / 18 | 2 / 1 / 18 | 90.0% | 90.0% | 90.0% |
+| [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 9 | 0 | 7 | 0 / 0 / 16 | 0 / 0 / 16 | 9 / 0 / 7 | 100.0% | 100.0% | 43.8% |
+| [ChVisualSystem.h](ChVisualSystem.h.tsv) | 74 | 56 | 2 | 16 | 34 / 2 / 38 | 38 / 2 / 34 | 54 / 2 / 18 | 52.8% | 47.2% | 25.0% |
 | [ChCollisionInfo.h](ChCollisionInfo.h.tsv) | 16 | 15 | 0 | 1 | 6 / 0 / 10 | 15 / 0 / 1 | 6 / 0 / 10 | 62.5% | 6.3% | 62.5% |
 | [ChCollisionModel.h](ChCollisionModel.h.tsv) | 45 | 28 | 0 | 17 | 17 / 0 / 28 | 27 / 0 / 18 | 22 / 0 / 23 | 62.2% | 40.0% | 51.1% |
 | [ChCollisionPair.h](ChCollisionPair.h.tsv) | 18 | 18 | 0 | 0 | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 | 0.0% | 0.0% | 0.0% |
@@ -264,32 +264,32 @@ item or a test that never names the item.
 | [ChConvexShape.h](ChConvexShape.h.tsv) | 71 | 28 | 0 | 43 | 26 / 0 / 45 | 28 / 0 / 43 | 26 / 0 / 45 | 63.4% | 60.6% | 63.4% |
 | [ChNarrowphase.h](ChNarrowphase.h.tsv) | 26 | 0 | 0 | 26 | 0 / 0 / 26 | 0 / 0 / 26 | 0 / 0 / 26 | 100.0% | 100.0% | 100.0% |
 | [ChRayTest.h](ChRayTest.h.tsv) | 14 | 4 | 0 | 10 | 4 / 0 / 10 | 4 / 0 / 10 | 4 / 0 / 10 | 71.4% | 71.4% | 71.4% |
-| [ChAlignedAllocator.h](ChAlignedAllocator.h.tsv) | 39 | 39 | 0 | 0 | 39 / 0 / 0 | 39 / 0 / 0 | 39 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChApiCE.h](ChApiCE.h.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChAlignedAllocator.h](ChAlignedAllocator.h.tsv) | 39 | 0 | 39 | 0 | 0 / 39 / 0 | 0 / 39 / 0 | 0 / 39 / 0 | — | — | — |
+| [ChApiCE.h](ChApiCE.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [ChBezierCurve.h](ChBezierCurve.h.tsv) | 25 | 0 | 0 | 25 | 0 / 0 / 25 | 0 / 0 / 25 | 0 / 0 / 25 | 100.0% | 100.0% | 100.0% |
-| [ChChrono.h](ChChrono.h.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 2 / 0 / 0 | 2 / 0 / 0 | 100.0% | 0.0% | 0.0% |
-| [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 35 | 0 | 81 | 35 / 0 / 81 | 35 / 0 / 81 | 35 / 0 / 81 | 69.8% | 69.8% | 69.8% |
+| [ChChrono.h](ChChrono.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 33 | 2 | 81 | 33 / 2 / 81 | 33 / 2 / 81 | 33 / 2 / 81 | 71.1% | 71.1% | 71.1% |
 | [ChCoordsys.h](ChCoordsys.h.tsv) | 49 | 0 | 0 | 49 | 0 / 0 / 49 | 0 / 0 / 49 | 0 / 0 / 49 | 100.0% | 100.0% | 100.0% |
 | [ChCubicSpline.h](ChCubicSpline.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [ChDataPath.h](ChDataPath.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
-| [ChFrame.h](ChFrame.h.tsv) | 65 | 1 | 0 | 64 | 0 / 0 / 65 | 0 / 0 / 65 | 1 / 0 / 64 | 100.0% | 100.0% | 98.5% |
-| [ChFrameMoving.h](ChFrameMoving.h.tsv) | 72 | 1 | 0 | 71 | 0 / 0 / 72 | 0 / 0 / 72 | 1 / 0 / 71 | 100.0% | 100.0% | 98.6% |
-| [ChMatrix.h](ChMatrix.h.tsv) | 37 | 8 | 0 | 29 | 8 / 0 / 29 | 8 / 0 / 29 | 8 / 0 / 29 | 78.4% | 78.4% | 78.4% |
+| [ChFrame.h](ChFrame.h.tsv) | 65 | 0 | 1 | 64 | 0 / 1 / 64 | 0 / 1 / 64 | 0 / 1 / 64 | 100.0% | 100.0% | 100.0% |
+| [ChFrameMoving.h](ChFrameMoving.h.tsv) | 72 | 0 | 1 | 71 | 0 / 1 / 71 | 0 / 1 / 71 | 0 / 1 / 71 | 100.0% | 100.0% | 100.0% |
+| [ChMatrix.h](ChMatrix.h.tsv) | 37 | 0 | 8 | 29 | 0 / 8 / 29 | 0 / 8 / 29 | 0 / 8 / 29 | 100.0% | 100.0% | 100.0% |
 | [ChMatrix33.h](ChMatrix33.h.tsv) | 36 | 1 | 0 | 35 | 1 / 0 / 35 | 1 / 0 / 35 | 1 / 0 / 35 | 97.2% | 97.2% | 97.2% |
 | [ChMatrixEigenExtensions.h](ChMatrixEigenExtensions.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChMatrixMBD.h](ChMatrixMBD.h.tsv) | 31 | 0 | 0 | 31 | 0 / 0 / 31 | 0 / 0 / 31 | 0 / 0 / 31 | 100.0% | 100.0% | 100.0% |
-| [ChPlatform.h](ChPlatform.h.tsv) | 9 | 9 | 0 | 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChQuadrature.h](ChQuadrature.h.tsv) | 27 | 3 | 0 | 24 | 3 / 0 / 24 | 3 / 0 / 24 | 3 / 0 / 24 | 88.9% | 88.9% | 88.9% |
+| [ChPlatform.h](ChPlatform.h.tsv) | 9 | 0 | 9 | 0 | 0 / 9 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | — | — | — |
+| [ChQuadrature.h](ChQuadrature.h.tsv) | 27 | 0 | 3 | 24 | 0 / 3 / 24 | 0 / 3 / 24 | 0 / 3 / 24 | 100.0% | 100.0% | 100.0% |
 | [ChQuaternion.h](ChQuaternion.h.tsv) | 130 | 0 | 0 | 130 | 0 / 0 / 130 | 0 / 0 / 130 | 0 / 0 / 130 | 100.0% | 100.0% | 100.0% |
-| [ChRandom.h](ChRandom.h.tsv) | 36 | 6 | 0 | 30 | 6 / 0 / 30 | 6 / 0 / 30 | 6 / 0 / 30 | 83.3% | 83.3% | 83.3% |
+| [ChRandom.h](ChRandom.h.tsv) | 36 | 0 | 5 | 31 | 0 / 5 / 31 | 0 / 5 / 31 | 0 / 5 / 31 | 100.0% | 100.0% | 100.0% |
 | [ChRealtimeStep.h](ChRealtimeStep.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChRotation.h](ChRotation.h.tsv) | 25 | 0 | 0 | 25 | 0 / 0 / 25 | 0 / 0 / 25 | 0 / 0 / 25 | 100.0% | 100.0% | 100.0% |
 | [ChSparseMatrixEigenExtensions.h](ChSparseMatrixEigenExtensions.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
-| [ChSparsityPatternLearner.h](ChSparsityPatternLearner.h.tsv) | 4 | 1 | 0 | 3 | 1 / 0 / 3 | 1 / 0 / 3 | 1 / 0 / 3 | 75.0% | 75.0% | 75.0% |
-| [ChTemplateExpressions.h](ChTemplateExpressions.h.tsv) | 19 | 16 | 0 | 3 | 16 / 0 / 3 | 16 / 0 / 3 | 16 / 0 / 3 | 15.8% | 15.8% | 15.8% |
-| [ChTensors.h](ChTensors.h.tsv) | 67 | 1 | 0 | 66 | 1 / 0 / 66 | 1 / 0 / 66 | 1 / 0 / 66 | 98.5% | 98.5% | 98.5% |
+| [ChSparsityPatternLearner.h](ChSparsityPatternLearner.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
+| [ChTemplateExpressions.h](ChTemplateExpressions.h.tsv) | 19 | 0 | 16 | 3 | 0 / 16 / 3 | 0 / 16 / 3 | 0 / 16 / 3 | 100.0% | 100.0% | 100.0% |
+| [ChTensors.h](ChTensors.h.tsv) | 67 | 0 | 1 | 66 | 0 / 1 / 66 | 0 / 1 / 66 | 0 / 1 / 66 | 100.0% | 100.0% | 100.0% |
 | [ChTimer.h](ChTimer.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
-| [ChTypes.h](ChTypes.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChTypes.h](ChTypes.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
 | [ChVector2.h](ChVector2.h.tsv) | 75 | 0 | 0 | 75 | 0 / 0 / 75 | 0 / 0 / 75 | 0 / 0 / 75 | 100.0% | 100.0% | 100.0% |
 | [ChVector3.h](ChVector3.h.tsv) | 99 | 0 | 0 | 99 | 0 / 0 / 99 | 0 / 0 / 99 | 0 / 0 / 99 | 100.0% | 100.0% | 100.0% |
 | [ChBeamSection.h](ChBeamSection.h.tsv) | 15 | 15 | 0 | 0 | 14 / 0 / 1 | 15 / 0 / 0 | 15 / 0 / 0 | 6.7% | 0.0% | 0.0% |
@@ -418,39 +418,39 @@ item or a test that never names the item.
 | [ChNodeFEAfieldXYZ.h](ChNodeFEAfieldXYZ.h.tsv) | 12 | 12 | 0 | 0 | 10 / 0 / 2 | 12 / 0 / 0 | 10 / 0 / 2 | 16.7% | 0.0% | 16.7% |
 | [ChSurfaceOfModel.h](ChSurfaceOfModel.h.tsv) | 10 | 6 | 0 | 4 | 6 / 0 / 4 | 6 / 0 / 4 | 6 / 0 / 4 | 40.0% | 40.0% | 40.0% |
 | [ChVisualDataExtractor.h](ChVisualDataExtractor.h.tsv) | 85 | 85 | 0 | 0 | 85 / 0 / 0 | 85 / 0 / 0 | 85 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFunction.h](ChFunction.h.tsv) | 22 | 1 | 0 | 21 | 1 / 0 / 21 | 1 / 0 / 21 | 1 / 0 / 21 | 95.5% | 95.5% | 95.5% |
-| [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 7 | 0 | 13 | 5 / 0 / 15 | 7 / 0 / 13 | 7 / 0 / 13 | 75.0% | 65.0% | 65.0% |
-| [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 0 | 21 | 5 / 0 / 21 | 5 / 0 / 21 | 5 / 0 / 21 | 80.8% | 80.8% | 80.8% |
-| [ChFunctionConst.h](ChFunctionConst.h.tsv) | 15 | 7 | 0 | 8 | 5 / 0 / 10 | 7 / 0 / 8 | 5 / 0 / 10 | 66.7% | 53.3% | 66.7% |
-| [ChFunctionConstAcc.h](ChFunctionConstAcc.h.tsv) | 25 | 10 | 0 | 15 | 8 / 0 / 17 | 10 / 0 / 15 | 8 / 0 / 17 | 68.0% | 60.0% | 68.0% |
-| [ChFunctionConstJerk.h](ChFunctionConstJerk.h.tsv) | 24 | 9 | 0 | 15 | 7 / 0 / 17 | 9 / 0 / 15 | 9 / 0 / 15 | 70.8% | 62.5% | 62.5% |
-| [ChFunctionCycloidal.h](ChFunctionCycloidal.h.tsv) | 17 | 8 | 0 | 9 | 6 / 0 / 11 | 8 / 0 / 9 | 6 / 0 / 11 | 64.7% | 52.9% | 64.7% |
-| [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 6 | 0 | 6 | 4 / 0 / 8 | 6 / 0 / 6 | 4 / 0 / 8 | 66.7% | 50.0% | 66.7% |
-| [ChFunctionFillet3.h](ChFunctionFillet3.h.tsv) | 23 | 12 | 0 | 11 | 10 / 0 / 13 | 12 / 0 / 11 | 10 / 0 / 13 | 56.5% | 47.8% | 56.5% |
-| [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 6 | 0 | 16 | 4 / 0 / 18 | 6 / 0 / 16 | 4 / 0 / 18 | 81.8% | 72.7% | 81.8% |
-| [ChFunctionInterp.h](ChFunctionInterp.h.tsv) | 20 | 13 | 0 | 7 | 10 / 0 / 10 | 13 / 0 / 7 | 13 / 0 / 7 | 50.0% | 35.0% | 35.0% |
-| [ChFunctionLambda.h](ChFunctionLambda.h.tsv) | 9 | 6 | 0 | 3 | 6 / 0 / 3 | 6 / 0 / 3 | 6 / 0 / 3 | 33.3% | 33.3% | 33.3% |
-| [ChFunctionMirror.h](ChFunctionMirror.h.tsv) | 13 | 8 | 0 | 5 | 5 / 0 / 8 | 8 / 0 / 5 | 8 / 0 / 5 | 61.5% | 38.5% | 38.5% |
-| [ChFunctionOperator.h](ChFunctionOperator.h.tsv) | 26 | 3 | 0 | 23 | 3 / 0 / 23 | 3 / 0 / 23 | 3 / 0 / 23 | 88.5% | 88.5% | 88.5% |
-| [ChFunctionPoly.h](ChFunctionPoly.h.tsv) | 15 | 9 | 0 | 6 | 7 / 0 / 8 | 9 / 0 / 6 | 7 / 0 / 8 | 53.3% | 40.0% | 53.3% |
-| [ChFunctionPoly23.h](ChFunctionPoly23.h.tsv) | 22 | 9 | 0 | 13 | 7 / 0 / 15 | 9 / 0 / 13 | 7 / 0 / 15 | 68.2% | 59.1% | 68.2% |
-| [ChFunctionPoly345.h](ChFunctionPoly345.h.tsv) | 20 | 8 | 0 | 12 | 6 / 0 / 14 | 8 / 0 / 12 | 6 / 0 / 14 | 70.0% | 60.0% | 70.0% |
-| [ChFunctionPosition.h](ChFunctionPosition.h.tsv) | 11 | 4 | 0 | 7 | 2 / 0 / 9 | 4 / 0 / 7 | 4 / 0 / 7 | 81.8% | 63.6% | 63.6% |
-| [ChFunctionPositionLine.h](ChFunctionPositionLine.h.tsv) | 15 | 7 | 0 | 8 | 5 / 0 / 10 | 7 / 0 / 8 | 6 / 0 / 9 | 66.7% | 53.3% | 60.0% |
-| [ChFunctionPositionSetpoint.h](ChFunctionPositionSetpoint.h.tsv) | 20 | 5 | 0 | 15 | 3 / 0 / 17 | 5 / 0 / 15 | 3 / 0 / 17 | 85.0% | 75.0% | 85.0% |
-| [ChFunctionPositionXYZFunctions.h](ChFunctionPositionXYZFunctions.h.tsv) | 16 | 3 | 0 | 13 | 1 / 0 / 15 | 3 / 0 / 13 | 3 / 0 / 13 | 93.8% | 81.3% | 81.3% |
-| [ChFunctionRamp.h](ChFunctionRamp.h.tsv) | 17 | 8 | 0 | 9 | 6 / 0 / 11 | 8 / 0 / 9 | 6 / 0 / 11 | 64.7% | 52.9% | 64.7% |
-| [ChFunctionRepeat.h](ChFunctionRepeat.h.tsv) | 18 | 10 | 0 | 8 | 5 / 0 / 13 | 10 / 0 / 8 | 10 / 0 / 8 | 72.2% | 44.4% | 44.4% |
-| [ChFunctionRotation.h](ChFunctionRotation.h.tsv) | 11 | 6 | 0 | 5 | 5 / 0 / 6 | 6 / 0 / 5 | 5 / 0 / 6 | 54.5% | 45.5% | 54.5% |
-| [ChFunctionRotationABCFunctions.h](ChFunctionRotationABCFunctions.h.tsv) | 16 | 9 | 0 | 7 | 7 / 0 / 9 | 9 / 0 / 7 | 9 / 0 / 7 | 56.3% | 43.8% | 43.8% |
-| [ChFunctionRotationAxis.h](ChFunctionRotationAxis.h.tsv) | 14 | 4 | 0 | 10 | 2 / 0 / 12 | 4 / 0 / 10 | 4 / 0 / 10 | 85.7% | 71.4% | 71.4% |
-| [ChFunctionRotationBSpline.h](ChFunctionRotationBSpline.h.tsv) | 19 | 13 | 0 | 6 | 10 / 0 / 9 | 12 / 0 / 7 | 13 / 0 / 6 | 47.4% | 36.8% | 31.6% |
-| [ChFunctionRotationSQUAD.h](ChFunctionRotationSQUAD.h.tsv) | 19 | 13 | 0 | 6 | 10 / 0 / 9 | 12 / 0 / 7 | 13 / 0 / 6 | 47.4% | 36.8% | 31.6% |
-| [ChFunctionRotationSetpoint.h](ChFunctionRotationSetpoint.h.tsv) | 19 | 5 | 0 | 14 | 3 / 0 / 16 | 5 / 0 / 14 | 3 / 0 / 16 | 84.2% | 73.7% | 84.2% |
-| [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 7 | 0 | 34 | 3 / 0 / 38 | 7 / 0 / 34 | 4 / 0 / 37 | 92.7% | 82.9% | 90.2% |
-| [ChFunctionSetpoint.h](ChFunctionSetpoint.h.tsv) | 20 | 8 | 0 | 12 | 5 / 0 / 15 | 8 / 0 / 12 | 5 / 0 / 15 | 75.0% | 60.0% | 75.0% |
-| [ChFunctionSine.h](ChFunctionSine.h.tsv) | 23 | 12 | 0 | 11 | 9 / 0 / 14 | 12 / 0 / 11 | 9 / 0 / 14 | 60.9% | 47.8% | 60.9% |
-| [ChFunctionSineStep.h](ChFunctionSineStep.h.tsv) | 15 | 6 | 0 | 9 | 6 / 0 / 9 | 6 / 0 / 9 | 6 / 0 / 9 | 60.0% | 60.0% | 60.0% |
+| [ChFunction.h](ChFunction.h.tsv) | 22 | 0 | 1 | 21 | 0 / 1 / 21 | 0 / 1 / 21 | 0 / 1 / 21 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 3 | 3 | 14 | 2 / 3 / 15 | 3 / 3 / 14 | 2 / 3 / 15 | 88.2% | 82.4% | 88.2% |
+| [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 0 | 3 | 23 | 0 / 3 / 23 | 0 / 3 / 23 | 0 / 3 / 23 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionConst.h](ChFunctionConst.h.tsv) | 15 | 2 | 3 | 10 | 0 / 3 / 12 | 2 / 3 / 10 | 0 / 3 / 12 | 100.0% | 83.3% | 100.0% |
+| [ChFunctionConstAcc.h](ChFunctionConstAcc.h.tsv) | 25 | 2 | 3 | 20 | 0 / 3 / 22 | 2 / 3 / 20 | 0 / 3 / 22 | 100.0% | 90.9% | 100.0% |
+| [ChFunctionConstJerk.h](ChFunctionConstJerk.h.tsv) | 24 | 2 | 3 | 19 | 2 / 3 / 19 | 2 / 3 / 19 | 2 / 3 / 19 | 90.5% | 90.5% | 90.5% |
+| [ChFunctionCycloidal.h](ChFunctionCycloidal.h.tsv) | 17 | 2 | 3 | 12 | 0 / 3 / 14 | 2 / 3 / 12 | 0 / 3 / 14 | 100.0% | 85.7% | 100.0% |
+| [ChFunctionDerivative.h](ChFunctionDerivative.h.tsv) | 12 | 2 | 3 | 7 | 2 / 3 / 7 | 2 / 3 / 7 | 2 / 3 / 7 | 77.8% | 77.8% | 77.8% |
+| [ChFunctionFillet3.h](ChFunctionFillet3.h.tsv) | 23 | 2 | 3 | 18 | 0 / 3 / 20 | 2 / 3 / 18 | 0 / 3 / 20 | 100.0% | 90.0% | 100.0% |
+| [ChFunctionIntegral.h](ChFunctionIntegral.h.tsv) | 22 | 2 | 3 | 17 | 2 / 3 / 17 | 2 / 3 / 17 | 2 / 3 / 17 | 89.5% | 89.5% | 89.5% |
+| [ChFunctionInterp.h](ChFunctionInterp.h.tsv) | 20 | 2 | 1 | 17 | 2 / 1 / 17 | 2 / 1 / 17 | 2 / 1 / 17 | 89.5% | 89.5% | 89.5% |
+| [ChFunctionLambda.h](ChFunctionLambda.h.tsv) | 9 | 3 | 2 | 4 | 0 / 2 / 7 | 3 / 2 / 4 | 0 / 2 / 7 | 100.0% | 57.1% | 100.0% |
+| [ChFunctionMirror.h](ChFunctionMirror.h.tsv) | 13 | 2 | 3 | 8 | 2 / 3 / 8 | 2 / 3 / 8 | 2 / 3 / 8 | 80.0% | 80.0% | 80.0% |
+| [ChFunctionOperator.h](ChFunctionOperator.h.tsv) | 26 | 0 | 1 | 25 | 0 / 1 / 25 | 0 / 1 / 25 | 0 / 1 / 25 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionPoly.h](ChFunctionPoly.h.tsv) | 15 | 2 | 3 | 10 | 0 / 3 / 12 | 2 / 3 / 10 | 0 / 3 / 12 | 100.0% | 83.3% | 100.0% |
+| [ChFunctionPoly23.h](ChFunctionPoly23.h.tsv) | 22 | 2 | 3 | 17 | 0 / 3 / 19 | 2 / 3 / 17 | 0 / 3 / 19 | 100.0% | 89.5% | 100.0% |
+| [ChFunctionPoly345.h](ChFunctionPoly345.h.tsv) | 20 | 2 | 3 | 15 | 0 / 3 / 17 | 2 / 3 / 15 | 0 / 3 / 17 | 100.0% | 88.2% | 100.0% |
+| [ChFunctionPosition.h](ChFunctionPosition.h.tsv) | 11 | 1 | 3 | 7 | 1 / 3 / 7 | 1 / 3 / 7 | 1 / 3 / 7 | 87.5% | 87.5% | 87.5% |
+| [ChFunctionPositionLine.h](ChFunctionPositionLine.h.tsv) | 15 | 4 | 3 | 8 | 4 / 3 / 8 | 4 / 3 / 8 | 3 / 3 / 9 | 66.7% | 66.7% | 75.0% |
+| [ChFunctionPositionSetpoint.h](ChFunctionPositionSetpoint.h.tsv) | 20 | 2 | 3 | 15 | 2 / 3 / 15 | 2 / 3 / 15 | 2 / 3 / 15 | 88.2% | 88.2% | 88.2% |
+| [ChFunctionPositionXYZFunctions.h](ChFunctionPositionXYZFunctions.h.tsv) | 16 | 0 | 3 | 13 | 0 / 3 / 13 | 0 / 3 / 13 | 0 / 3 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChFunctionRamp.h](ChFunctionRamp.h.tsv) | 17 | 2 | 3 | 12 | 0 / 3 / 14 | 2 / 3 / 12 | 0 / 3 / 14 | 100.0% | 85.7% | 100.0% |
+| [ChFunctionRepeat.h](ChFunctionRepeat.h.tsv) | 18 | 2 | 3 | 13 | 2 / 3 / 13 | 2 / 3 / 13 | 2 / 3 / 13 | 86.7% | 86.7% | 86.7% |
+| [ChFunctionRotation.h](ChFunctionRotation.h.tsv) | 11 | 3 | 3 | 5 | 2 / 3 / 6 | 3 / 3 / 5 | 2 / 3 / 6 | 75.0% | 62.5% | 75.0% |
+| [ChFunctionRotationABCFunctions.h](ChFunctionRotationABCFunctions.h.tsv) | 16 | 6 | 3 | 7 | 6 / 3 / 7 | 6 / 3 / 7 | 6 / 3 / 7 | 53.8% | 53.8% | 53.8% |
+| [ChFunctionRotationAxis.h](ChFunctionRotationAxis.h.tsv) | 14 | 1 | 3 | 10 | 1 / 3 / 10 | 1 / 3 / 10 | 1 / 3 / 10 | 90.9% | 90.9% | 90.9% |
+| [ChFunctionRotationBSpline.h](ChFunctionRotationBSpline.h.tsv) | 19 | 3 | 3 | 13 | 3 / 3 / 13 | 3 / 3 / 13 | 3 / 3 / 13 | 81.3% | 81.3% | 81.3% |
+| [ChFunctionRotationSQUAD.h](ChFunctionRotationSQUAD.h.tsv) | 19 | 3 | 3 | 13 | 3 / 3 / 13 | 3 / 3 / 13 | 3 / 3 / 13 | 81.3% | 81.3% | 81.3% |
+| [ChFunctionRotationSetpoint.h](ChFunctionRotationSetpoint.h.tsv) | 19 | 2 | 3 | 14 | 2 / 3 / 14 | 2 / 3 / 14 | 2 / 3 / 14 | 87.5% | 87.5% | 87.5% |
+| [ChFunctionSequence.h](ChFunctionSequence.h.tsv) | 41 | 1 | 5 | 35 | 0 / 5 / 36 | 1 / 5 / 35 | 0 / 5 / 36 | 100.0% | 97.2% | 100.0% |
+| [ChFunctionSetpoint.h](ChFunctionSetpoint.h.tsv) | 20 | 1 | 2 | 17 | 1 / 2 / 17 | 1 / 5 / 14 | 1 / 2 / 17 | 94.4% | 93.3% | 94.4% |
+| [ChFunctionSine.h](ChFunctionSine.h.tsv) | 23 | 2 | 3 | 18 | 0 / 3 / 20 | 2 / 3 / 18 | 0 / 3 / 20 | 100.0% | 90.0% | 100.0% |
+| [ChFunctionSineStep.h](ChFunctionSineStep.h.tsv) | 15 | 2 | 3 | 10 | 2 / 3 / 10 | 2 / 3 / 10 | 2 / 3 / 10 | 83.3% | 83.3% | 83.3% |
 | [ChAABB.h](ChAABB.h.tsv) | 37 | 6 | 0 | 31 | 5 / 0 / 32 | 6 / 0 / 31 | 5 / 0 / 32 | 86.5% | 83.8% | 86.5% |
 | [ChBasisToolsBSpline.h](ChBasisToolsBSpline.h.tsv) | 10 | 3 | 0 | 7 | 3 / 0 / 7 | 3 / 0 / 7 | 3 / 0 / 7 | 70.0% | 70.0% | 70.0% |
 | [ChBasisToolsNurbs.h](ChBasisToolsNurbs.h.tsv) | 8 | 3 | 0 | 5 | 3 / 0 / 5 | 3 / 0 / 5 | 3 / 0 / 5 | 62.5% | 62.5% | 62.5% |
@@ -483,28 +483,28 @@ item or a test that never names the item.
 | [ChVolume.h](ChVolume.h.tsv) | 13 | 10 | 0 | 3 | 10 / 0 / 3 | 10 / 0 / 3 | 10 / 0 / 3 | 23.1% | 23.1% | 23.1% |
 | [ChGpuPrimitives.h](ChGpuPrimitives.h.tsv) | 35 | 0 | 35 | 0 | 0 / 35 / 0 | 0 / 35 / 0 | 0 / 35 / 0 | — | — | — |
 | [ChGpuRuntime.h](ChGpuRuntime.h.tsv) | 119 | 0 | 119 | 0 | 0 / 119 / 0 | 0 / 119 / 0 | 0 / 119 / 0 | — | — | — |
-| [ChCheckpoint.h](ChCheckpoint.h.tsv) | 52 | 24 | 0 | 28 | 24 / 0 / 28 | 24 / 0 / 28 | 24 / 0 / 28 | 53.8% | 53.8% | 53.8% |
-| [ChCheckpointASCII.h](ChCheckpointASCII.h.tsv) | 41 | 22 | 0 | 19 | 22 / 0 / 19 | 22 / 0 / 19 | 22 / 0 / 19 | 46.3% | 46.3% | 46.3% |
+| [ChCheckpoint.h](ChCheckpoint.h.tsv) | 52 | 23 | 1 | 28 | 23 / 1 / 28 | 23 / 1 / 28 | 23 / 1 / 28 | 54.9% | 54.9% | 54.9% |
+| [ChCheckpointASCII.h](ChCheckpointASCII.h.tsv) | 41 | 21 | 1 | 19 | 21 / 1 / 19 | 21 / 1 / 19 | 21 / 1 / 19 | 47.5% | 47.5% | 47.5% |
 | [ChCheckpointBlock.h](ChCheckpointBlock.h.tsv) | 29 | 27 | 0 | 2 | 27 / 0 / 2 | 27 / 0 / 2 | 27 / 0 / 2 | 6.9% | 6.9% | 6.9% |
-| [ChOutput.h](ChOutput.h.tsv) | 11 | 5 | 0 | 6 | 2 / 0 / 9 | 5 / 0 / 6 | 5 / 0 / 6 | 81.8% | 54.5% | 54.5% |
+| [ChOutput.h](ChOutput.h.tsv) | 11 | 5 | 0 | 6 | 2 / 0 / 9 | 5 / 0 / 6 | 3 / 0 / 8 | 81.8% | 54.5% | 72.7% |
 | [ChOutputASCII.h](ChOutputASCII.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChOutputHDF5.h](ChOutputHDF5.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChUtilsHDF5.h](ChUtilsHDF5.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChUtilsInputOutput.h](ChUtilsInputOutput.h.tsv) | 7 | 4 | 0 | 3 | 2 / 0 / 5 | 4 / 0 / 3 | 0 / 0 / 7 | 71.4% | 42.9% | 100.0% |
 | [ChUtilsJSON.h](ChUtilsJSON.h.tsv) | 20 | 20 | 0 | 0 | 12 / 0 / 8 | 20 / 0 / 0 | 19 / 0 / 1 | 40.0% | 0.0% | 5.0% |
 | [ChUtilsYAML.h](ChUtilsYAML.h.tsv) | 30 | 30 | 0 | 0 | 5 / 0 / 25 | 30 / 0 / 0 | 24 / 0 / 6 | 83.3% | 0.0% | 20.0% |
-| [ChWriterCSV.h](ChWriterCSV.h.tsv) | 16 | 2 | 0 | 14 | 1 / 0 / 15 | 1 / 0 / 15 | 1 / 0 / 15 | 93.8% | 93.8% | 93.8% |
-| [ChParticleEmitter.h](ChParticleEmitter.h.tsv) | 22 | 3 | 0 | 19 | 2 / 0 / 20 | 2 / 0 / 20 | 3 / 0 / 19 | 90.9% | 90.9% | 86.4% |
-| [ChParticleEventTrigger.h](ChParticleEventTrigger.h.tsv) | 21 | 10 | 0 | 11 | 5 / 0 / 16 | 6 / 0 / 15 | 8 / 0 / 13 | 76.2% | 71.4% | 61.9% |
-| [ChParticleProcessEvent.h](ChParticleProcessEvent.h.tsv) | 23 | 16 | 0 | 7 | 2 / 0 / 21 | 6 / 0 / 17 | 12 / 0 / 11 | 91.3% | 73.9% | 47.8% |
-| [ChParticleProcessor.h](ChParticleProcessor.h.tsv) | 6 | 3 | 0 | 3 | 1 / 0 / 5 | 1 / 0 / 5 | 3 / 0 / 3 | 83.3% | 83.3% | 50.0% |
+| [ChWriterCSV.h](ChWriterCSV.h.tsv) | 16 | 1 | 0 | 15 | 1 / 0 / 15 | 1 / 0 / 15 | 0 / 0 / 16 | 93.8% | 93.8% | 100.0% |
+| [ChParticleEmitter.h](ChParticleEmitter.h.tsv) | 22 | 2 | 0 | 20 | 2 / 0 / 20 | 2 / 0 / 20 | 2 / 0 / 20 | 90.9% | 90.9% | 90.9% |
+| [ChParticleEventTrigger.h](ChParticleEventTrigger.h.tsv) | 21 | 6 | 1 | 14 | 4 / 1 / 16 | 5 / 1 / 15 | 3 / 1 / 17 | 80.0% | 75.0% | 85.0% |
+| [ChParticleProcessEvent.h](ChParticleProcessEvent.h.tsv) | 23 | 11 | 1 | 11 | 1 / 1 / 21 | 5 / 1 / 17 | 7 / 1 / 15 | 95.5% | 77.3% | 68.2% |
+| [ChParticleProcessor.h](ChParticleProcessor.h.tsv) | 6 | 2 | 1 | 3 | 0 / 1 / 5 | 0 / 1 / 5 | 2 / 1 / 3 | 100.0% | 100.0% | 60.0% |
 | [ChParticleRemover.h](ChParticleRemover.h.tsv) | 5 | 1 | 0 | 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 80.0% | 80.0% | 80.0% |
-| [ChRandomParticleAlignment.h](ChRandomParticleAlignment.h.tsv) | 7 | 4 | 0 | 3 | 1 / 0 / 6 | 1 / 0 / 6 | 4 / 0 / 3 | 85.7% | 85.7% | 42.9% |
-| [ChRandomParticlePosition.h](ChRandomParticlePosition.h.tsv) | 14 | 8 | 0 | 6 | 5 / 0 / 9 | 5 / 0 / 9 | 8 / 0 / 6 | 64.3% | 64.3% | 42.9% |
-| [ChRandomParticleVelocity.h](ChRandomParticleVelocity.h.tsv) | 15 | 10 | 0 | 5 | 3 / 0 / 12 | 8 / 0 / 7 | 5 / 0 / 10 | 80.0% | 46.7% | 66.7% |
-| [ChRandomShapeCreator.h](ChRandomShapeCreator.h.tsv) | 57 | 41 | 0 | 16 | 31 / 0 / 26 | 34 / 0 / 23 | 37 / 0 / 20 | 45.6% | 40.4% | 35.1% |
+| [ChRandomParticleAlignment.h](ChRandomParticleAlignment.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChRandomParticlePosition.h](ChRandomParticlePosition.h.tsv) | 14 | 4 | 1 | 9 | 4 / 1 / 9 | 4 / 1 / 9 | 4 / 1 / 9 | 69.2% | 69.2% | 69.2% |
+| [ChRandomParticleVelocity.h](ChRandomParticleVelocity.h.tsv) | 15 | 7 | 1 | 7 | 2 / 1 / 12 | 7 / 1 / 7 | 2 / 1 / 12 | 85.7% | 50.0% | 85.7% |
+| [ChRandomShapeCreator.h](ChRandomShapeCreator.h.tsv) | 57 | 40 | 1 | 16 | 30 / 1 / 26 | 33 / 1 / 23 | 36 / 1 / 20 | 46.4% | 41.1% | 35.7% |
 | [ChAssembly.h](ChAssembly.h.tsv) | 110 | 103 | 0 | 7 | 97 / 0 / 13 | 97 / 0 / 13 | 103 / 0 / 7 | 11.8% | 11.8% | 6.4% |
-| [ChBody.h](ChBody.h.tsv) | 92 | 50 | 0 | 42 | 38 / 0 / 54 | 42 / 0 / 50 | 50 / 0 / 42 | 58.7% | 54.3% | 45.7% |
+| [ChBody.h](ChBody.h.tsv) | 92 | 49 | 0 | 43 | 38 / 0 / 54 | 42 / 0 / 50 | 49 / 0 / 43 | 58.7% | 54.3% | 46.7% |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 12 | 0 | 13 | 7 / 0 / 18 | 12 / 0 / 13 | 11 / 0 / 14 | 72.0% | 52.0% | 56.0% |
 | [ChBodyEasy.h](ChBodyEasy.h.tsv) | 44 | 24 | 0 | 20 | 19 / 0 / 25 | 24 / 0 / 20 | 24 / 0 / 20 | 56.8% | 45.5% | 45.5% |
 | [ChBodyFrame.h](ChBodyFrame.h.tsv) | 17 | 5 | 0 | 12 | 5 / 0 / 12 | 5 / 0 / 12 | 5 / 0 / 12 | 70.6% | 70.6% | 70.6% |
@@ -531,7 +531,7 @@ item or a test that never names the item.
 | [ChIndexedParticles.h](ChIndexedParticles.h.tsv) | 21 | 19 | 0 | 2 | 19 / 0 / 2 | 19 / 0 / 2 | 19 / 0 / 2 | 9.5% | 9.5% | 9.5% |
 | [ChJoint.h](ChJoint.h.tsv) | 25 | 13 | 0 | 12 | 5 / 0 / 20 | 11 / 0 / 14 | 13 / 0 / 12 | 80.0% | 56.0% | 48.0% |
 | [ChLink.h](ChLink.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
-| [ChLinkBase.h](ChLinkBase.h.tsv) | 22 | 9 | 0 | 13 | 5 / 0 / 17 | 9 / 0 / 13 | 7 / 0 / 15 | 77.3% | 59.1% | 68.2% |
+| [ChLinkBase.h](ChLinkBase.h.tsv) | 22 | 9 | 0 | 13 | 4 / 0 / 18 | 8 / 0 / 14 | 7 / 0 / 15 | 81.8% | 63.6% | 68.2% |
 | [ChLinkBushing.h](ChLinkBushing.h.tsv) | 12 | 12 | 0 | 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChLinkDistance.h](ChLinkDistance.h.tsv) | 37 | 2 | 0 | 35 | 2 / 0 / 35 | 2 / 0 / 35 | 2 / 0 / 35 | 94.6% | 94.6% | 94.6% |
 | [ChLinkForce.h](ChLinkForce.h.tsv) | 24 | 12 | 0 | 12 | 1 / 0 / 23 | 10 / 0 / 14 | 11 / 0 / 13 | 95.8% | 58.3% | 54.2% |
@@ -599,7 +599,7 @@ item or a test that never names the item.
 | [ChShaftsGear.h](ChShaftsGear.h.tsv) | 37 | 16 | 0 | 21 | 8 / 0 / 29 | 8 / 0 / 29 | 16 / 0 / 21 | 78.4% | 78.4% | 56.8% |
 | [ChShaftsGearbox.h](ChShaftsGearbox.h.tsv) | 32 | 8 | 0 | 24 | 8 / 0 / 24 | 8 / 0 / 24 | 8 / 0 / 24 | 75.0% | 75.0% | 75.0% |
 | [ChShaftsGearboxAngled.h](ChShaftsGearboxAngled.h.tsv) | 35 | 9 | 0 | 26 | 9 / 0 / 26 | 9 / 0 / 26 | 9 / 0 / 26 | 74.3% | 74.3% | 74.3% |
-| [ChShaftsLoads.h](ChShaftsLoads.h.tsv) | 38 | 20 | 0 | 18 | 2 / 0 / 36 | 16 / 0 / 22 | 16 / 0 / 22 | 94.7% | 57.9% | 57.9% |
+| [ChShaftsLoads.h](ChShaftsLoads.h.tsv) | 38 | 19 | 0 | 19 | 2 / 0 / 36 | 16 / 0 / 22 | 15 / 0 / 23 | 94.7% | 57.9% | 60.5% |
 | [ChShaftsMotor.h](ChShaftsMotor.h.tsv) | 13 | 4 | 0 | 9 | 4 / 0 / 9 | 4 / 0 / 9 | 4 / 0 / 9 | 69.2% | 69.2% | 69.2% |
 | [ChShaftsMotorLoad.h](ChShaftsMotorLoad.h.tsv) | 12 | 6 | 0 | 6 | 3 / 0 / 9 | 3 / 0 / 9 | 6 / 0 / 6 | 75.0% | 75.0% | 50.0% |
 | [ChShaftsMotorPosition.h](ChShaftsMotorPosition.h.tsv) | 28 | 18 | 0 | 10 | 8 / 0 / 20 | 8 / 0 / 20 | 18 / 0 / 10 | 71.4% | 71.4% | 35.7% |
@@ -609,17 +609,17 @@ item or a test that never names the item.
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 6 | 0 | 6 | 5 / 0 / 7 | 5 / 0 / 7 | 6 / 0 / 6 | 58.3% | 58.3% | 50.0% |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 6 | 0 | 20 | 3 / 0 / 23 | 3 / 0 / 23 | 6 / 0 / 20 | 88.5% | 88.5% | 76.9% |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 0 | 8 | 3 / 0 / 8 | 3 / 0 / 8 | 3 / 0 / 8 | 72.7% | 72.7% | 72.7% |
-| [ChSystem.h](ChSystem.h.tsv) | 194 | 130 | 0 | 64 | 111 / 0 / 83 | 125 / 0 / 69 | 121 / 0 / 73 | 42.8% | 35.6% | 37.6% |
+| [ChSystem.h](ChSystem.h.tsv) | 194 | 127 | 0 | 67 | 108 / 0 / 86 | 122 / 0 / 72 | 118 / 0 / 76 | 44.3% | 37.1% | 39.2% |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 8 | 0 | 2 | 2 / 0 / 8 | 8 / 0 / 2 | 7 / 0 / 3 | 80.0% | 20.0% | 30.0% |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 8 | 0 | 18 | 7 / 0 / 19 | 7 / 0 / 19 | 8 / 0 / 18 | 73.1% | 73.1% | 69.2% |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 15 | 0 | 0 | 15 / 0 / 0 | 15 / 0 / 0 | 15 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChArchive.h](ChArchive.h.tsv) | 189 | 175 | 0 | 14 | 115 / 0 / 74 | 120 / 0 / 69 | 172 / 0 / 17 | 39.2% | 36.5% | 9.0% |
-| [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 22 | 0 | 0 | 22 / 0 / 0 | 22 / 0 / 0 | 22 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 40 | 0 | 0 | 5 / 0 / 35 | 7 / 0 / 33 | 35 / 0 / 5 | 87.5% | 82.5% | 12.5% |
-| [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 43 | 0 | 0 | 6 / 0 / 37 | 6 / 0 / 37 | 43 / 0 / 0 | 86.0% | 86.0% | 0.0% |
-| [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 45 | 0 | 5 | 45 / 0 / 5 | 45 / 0 / 5 | 45 / 0 / 5 | 10.0% | 10.0% | 10.0% |
+| [ChArchive.h](ChArchive.h.tsv) | 189 | 9 | 0 | 180 | 9 / 0 / 180 | 9 / 0 / 180 | 0 / 9 / 180 | 95.2% | 95.2% | 100.0% |
+| [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 1 | 0 | 21 | 1 / 0 / 21 | 1 / 0 / 21 | 0 / 1 / 21 | 95.5% | 95.5% | 100.0% |
+| [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 6 | 0 | 34 | 4 / 0 / 36 | 6 / 0 / 34 | 0 / 0 / 40 | 90.0% | 85.0% | 100.0% |
+| [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 24 | 0 | 19 | 5 / 0 / 38 | 5 / 0 / 38 | 22 / 2 / 19 | 88.4% | 88.4% | 46.3% |
+| [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 2 | 0 | 48 | 2 / 0 / 48 | 2 / 0 / 48 | 0 / 2 / 48 | 96.0% | 96.0% | 100.0% |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 2 | 0 | 38 | 2 / 0 / 38 | 2 / 0 / 38 | 0 / 0 / 40 | 95.0% | 95.0% | 100.0% |
-| [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 33 | 0 | 0 | 31 / 0 / 2 | 33 / 0 / 0 | 31 / 0 / 2 | 6.1% | 0.0% | 6.1% |
+| [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 1 | 0 | 32 | 1 / 0 / 32 | 1 / 0 / 32 | 0 / 1 / 32 | 97.0% | 97.0% | 100.0% |
 | [ChConstraint.h](ChConstraint.h.tsv) | 45 | 14 | 0 | 31 | 4 / 0 / 41 | 5 / 0 / 40 | 13 / 0 / 32 | 91.1% | 88.9% | 71.1% |
 | [ChConstraintContactNormal.h](ChConstraintContactNormal.h.tsv) | 14 | 8 | 0 | 6 | 1 / 0 / 13 | 1 / 0 / 13 | 8 / 0 / 6 | 92.9% | 92.9% | 42.9% |
 | [ChConstraintContactTangential.h](ChConstraintContactTangential.h.tsv) | 7 | 5 | 0 | 2 | 2 / 0 / 5 | 2 / 0 / 5 | 5 / 0 / 2 | 71.4% | 71.4% | 28.6% |
@@ -676,24 +676,24 @@ item or a test that never names the item.
 | [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 7 | 0 | 45 | 7 / 0 / 45 | 7 / 0 / 45 | 7 / 0 / 45 | 86.5% | 86.5% | 86.5% |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 0 | 12 | 1 / 0 / 12 | 1 / 0 / 12 | 1 / 0 / 12 | 92.3% | 92.3% | 92.3% |
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 0 | 75 | 6 / 0 / 75 | 6 / 0 / 75 | 6 / 0 / 75 | 92.6% | 92.6% | 92.6% |
-| [ChBenchmark.h](ChBenchmark.h.tsv) | 25 | 25 | 0 | 0 | 25 / 0 / 0 | 25 / 0 / 0 | 25 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChBenchmark.h](ChBenchmark.h.tsv) | 25 | 23 | 2 | 0 | 23 / 2 / 0 | 23 / 2 / 0 | 23 / 2 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChBodyGeometry.h](ChBodyGeometry.h.tsv) | 69 | 69 | 0 | 0 | 34 / 0 / 35 | 69 / 0 / 0 | 69 / 0 / 0 | 50.7% | 0.0% | 0.0% |
-| [ChConstants.h](ChConstants.h.tsv) | 14 | 14 | 0 | 0 | 13 / 0 / 1 | 14 / 0 / 0 | 13 / 0 / 1 | 7.1% | 0.0% | 7.1% |
-| [ChControllers.h](ChControllers.h.tsv) | 10 | 4 | 0 | 6 | 1 / 0 / 9 | 3 / 0 / 7 | 2 / 0 / 8 | 90.0% | 70.0% | 80.0% |
-| [ChConvexHull.h](ChConvexHull.h.tsv) | 9 | 2 | 0 | 7 | 2 / 0 / 7 | 2 / 0 / 7 | 2 / 0 / 7 | 77.8% | 77.8% | 77.8% |
-| [ChFilters.h](ChFilters.h.tsv) | 136 | 8 | 0 | 128 | 8 / 0 / 128 | 1 / 0 / 135 | 8 / 0 / 128 | 94.1% | 99.3% | 94.1% |
-| [ChForceFunctors.h](ChForceFunctors.h.tsv) | 97 | 63 | 0 | 34 | 39 / 0 / 58 | 39 / 0 / 58 | 63 / 0 / 34 | 59.8% | 59.8% | 35.1% |
+| [ChConstants.h](ChConstants.h.tsv) | 14 | 0 | 0 | 14 | 0 / 0 / 14 | 0 / 0 / 14 | 0 / 0 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChControllers.h](ChControllers.h.tsv) | 10 | 2 | 2 | 6 | 0 / 2 / 8 | 1 / 2 / 7 | 1 / 2 / 7 | 100.0% | 87.5% | 87.5% |
+| [ChConvexHull.h](ChConvexHull.h.tsv) | 9 | 1 | 1 | 7 | 1 / 1 / 7 | 1 / 1 / 7 | 1 / 1 / 7 | 87.5% | 87.5% | 87.5% |
+| [ChFilters.h](ChFilters.h.tsv) | 136 | 1 | 2 | 133 | 1 / 2 / 133 | 1 / 2 / 133 | 1 / 2 / 133 | 99.3% | 99.3% | 99.3% |
+| [ChForceFunctors.h](ChForceFunctors.h.tsv) | 97 | 17 | 0 | 80 | 15 / 0 / 82 | 15 / 0 / 82 | 17 / 0 / 80 | 84.5% | 84.5% | 82.5% |
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
-| [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 0 | 36 | 4 / 0 / 36 | 4 / 0 / 36 | 4 / 0 / 36 | 90.0% | 90.0% | 90.0% |
-| [ChSocket.h](ChSocket.h.tsv) | 66 | 66 | 0 | 0 | 66 / 0 / 0 | 66 / 0 / 0 | 66 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChSocketCommunication.h](ChSocketCommunication.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChUtils.h](ChUtils.h.tsv) | 9 | 9 | 0 | 0 | 8 / 0 / 1 | 9 / 0 / 0 | 9 / 0 / 0 | 11.1% | 0.0% | 0.0% |
-| [ChUtilsChaseCamera.h](ChUtilsChaseCamera.h.tsv) | 23 | 5 | 0 | 18 | 0 / 0 / 23 | 1 / 0 / 22 | 5 / 0 / 18 | 100.0% | 95.7% | 78.3% |
+| [ChProfiler.h](ChProfiler.h.tsv) | 40 | 3 | 1 | 36 | 3 / 1 / 36 | 3 / 1 / 36 | 3 / 1 / 36 | 92.3% | 92.3% | 92.3% |
+| [ChSocket.h](ChSocket.h.tsv) | 66 | 0 | 66 | 0 | 0 / 66 / 0 | 0 / 66 / 0 | 0 / 66 / 0 | — | — | — |
+| [ChSocketCommunication.h](ChSocketCommunication.h.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
+| [ChUtils.h](ChUtils.h.tsv) | 9 | 0 | 3 | 6 | 0 / 3 / 6 | 0 / 3 / 6 | 0 / 3 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChUtilsChaseCamera.h](ChUtilsChaseCamera.h.tsv) | 23 | 1 | 0 | 22 | 0 / 0 / 23 | 1 / 0 / 22 | 0 / 0 / 23 | 100.0% | 95.7% | 100.0% |
 | [ChUtilsCreators.h](ChUtilsCreators.h.tsv) | 23 | 23 | 0 | 0 | 15 / 0 / 8 | 23 / 0 / 0 | 19 / 0 / 4 | 34.8% | 0.0% | 17.4% |
-| [ChUtilsGenerators.h](ChUtilsGenerators.h.tsv) | 38 | 38 | 0 | 0 | 38 / 0 / 0 | 38 / 0 / 0 | 38 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChUtilsGeometry.h](ChUtilsGeometry.h.tsv) | 10 | 6 | 0 | 4 | 5 / 0 / 5 | 6 / 0 / 4 | 6 / 0 / 4 | 50.0% | 40.0% | 40.0% |
-| [ChUtilsSamplers.h](ChUtilsSamplers.h.tsv) | 45 | 27 | 0 | 18 | 19 / 0 / 26 | 25 / 0 / 20 | 19 / 0 / 26 | 57.8% | 44.4% | 57.8% |
-| [ChValidation.h](ChValidation.h.tsv) | 33 | 12 | 0 | 21 | 2 / 0 / 31 | 12 / 0 / 21 | 2 / 0 / 31 | 93.9% | 63.6% | 93.9% |
+| [ChUtilsGenerators.h](ChUtilsGenerators.h.tsv) | 38 | 34 | 4 | 0 | 34 / 4 / 0 | 34 / 4 / 0 | 34 / 4 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChUtilsGeometry.h](ChUtilsGeometry.h.tsv) | 10 | 1 | 4 | 5 | 0 / 4 / 6 | 1 / 4 / 5 | 1 / 4 / 5 | 100.0% | 83.3% | 83.3% |
+| [ChUtilsSamplers.h](ChUtilsSamplers.h.tsv) | 45 | 25 | 1 | 19 | 18 / 1 / 26 | 24 / 1 / 20 | 17 / 1 / 27 | 59.1% | 45.5% | 61.4% |
+| [ChValidation.h](ChValidation.h.tsv) | 33 | 11 | 1 | 21 | 1 / 1 / 31 | 11 / 1 / 21 | 1 / 1 / 31 | 96.9% | 65.6% | 96.9% |
 | [ChApiCASCADE.h](ChApiCASCADE.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChBodyEasyCascade.h](ChBodyEasyCascade.h.tsv) | 8 | 7 | 0 | 1 | 5 / 0 / 3 | 5 / 0 / 3 | 7 / 0 / 1 | 37.5% | 37.5% | 12.5% |
 | [ChCascadeDoc.h](ChCascadeDoc.h.tsv) | 12 | 1 | 4 | 7 | 0 / 4 / 8 | 1 / 4 / 7 | 0 / 4 / 8 | 100.0% | 87.5% | 100.0% |
@@ -767,8 +767,8 @@ item or a test that never names the item.
 | [ChIrrTools.h](ChIrrTools.h.tsv) | 35 | 0 | 35 | 0 | 0 / 35 / 0 | 0 / 35 / 0 | 0 / 35 / 0 | — | — | — |
 | [ChModalVisualSystemIrrlicht.h](ChModalVisualSystemIrrlicht.h.tsv) | 30 | 19 | 11 | 0 | 19 / 11 / 0 | 19 / 11 / 0 | 19 / 11 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChVisualSystemIrrlicht.h](ChVisualSystemIrrlicht.h.tsv) | 77 | 0 | 77 | 0 | 0 / 77 / 0 | 0 / 77 / 0 | 0 / 77 / 0 | — | — | — |
-| [ChApiModal.h](ChApiModal.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 142 | 106 | 0 | 36 | 96 / 0 / 46 | 106 / 0 / 36 | 102 / 0 / 40 | 32.4% | 25.4% | 28.2% |
+| [ChApiModal.h](ChApiModal.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
+| [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 142 | 16 | 16 | 110 | 12 / 16 / 114 | 16 / 18 / 108 | 12 / 18 / 112 | 90.5% | 87.1% | 90.3% |
 | [ChCmsDamping.h](ChCmsDamping.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChApiModels.h](ChApiModels.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 4 | 0 | 17 | 4 / 0 / 17 | 4 / 0 / 17 | 4 / 0 / 17 | 81.0% | 81.0% | 81.0% |
@@ -1220,13 +1220,13 @@ item or a test that never names the item.
 | [ChParserYAML.h](ChParserYAML.h.tsv) | 23 | 16 | 0 | 7 | 7 / 0 / 16 | 7 / 0 / 16 | 16 / 0 / 7 | 69.6% | 69.6% | 30.4% |
 | [ChApiPeridynamics.h](ChApiPeridynamics.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChMatterPeriBB.h](ChMatterPeriBB.h.tsv) | 18 | 11 | 0 | 7 | 9 / 0 / 9 | 11 / 0 / 7 | 11 / 0 / 7 | 50.0% | 38.9% | 38.9% |
-| [ChMatterPeriBBimplicit.h](ChMatterPeriBBimplicit.h.tsv) | 32 | 17 | 0 | 15 | 13 / 0 / 19 | 17 / 0 / 15 | 15 / 0 / 17 | 59.4% | 46.9% | 53.1% |
-| [ChMatterPeriLinearElastic.h](ChMatterPeriLinearElastic.h.tsv) | 24 | 18 | 0 | 6 | 12 / 0 / 12 | 17 / 0 / 7 | 14 / 0 / 10 | 50.0% | 29.2% | 41.7% |
-| [ChMatterPeriLiquid.h](ChMatterPeriLiquid.h.tsv) | 16 | 5 | 0 | 11 | 4 / 0 / 12 | 5 / 0 / 11 | 5 / 0 / 11 | 75.0% | 68.8% | 68.8% |
-| [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 19 | 8 | 0 | 11 | 6 / 0 / 13 | 8 / 0 / 11 | 8 / 0 / 11 | 68.4% | 57.9% | 57.9% |
-| [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 23 | 0 | 21 | 20 / 0 / 24 | 23 / 0 / 21 | 23 / 0 / 21 | 54.5% | 47.7% | 47.7% |
-| [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 20 | 0 | 18 | 19 / 0 / 19 | 20 / 0 / 18 | 20 / 0 / 18 | 50.0% | 47.4% | 47.4% |
-| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 36 | 0 | 20 | 33 / 0 / 23 | 35 / 0 / 21 | 36 / 0 / 20 | 41.1% | 37.5% | 35.7% |
+| [ChMatterPeriBBimplicit.h](ChMatterPeriBBimplicit.h.tsv) | 32 | 18 | 0 | 14 | 13 / 0 / 19 | 16 / 0 / 16 | 16 / 0 / 16 | 59.4% | 50.0% | 50.0% |
+| [ChMatterPeriLinearElastic.h](ChMatterPeriLinearElastic.h.tsv) | 24 | 19 | 0 | 5 | 12 / 0 / 12 | 17 / 0 / 7 | 15 / 0 / 9 | 50.0% | 29.2% | 37.5% |
+| [ChMatterPeriLiquid.h](ChMatterPeriLiquid.h.tsv) | 16 | 6 | 0 | 10 | 4 / 0 / 12 | 5 / 0 / 11 | 6 / 0 / 10 | 75.0% | 68.8% | 62.5% |
+| [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 19 | 9 | 0 | 10 | 6 / 0 / 13 | 8 / 0 / 11 | 9 / 0 / 10 | 68.4% | 57.9% | 52.6% |
+| [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 25 | 0 | 19 | 20 / 0 / 24 | 24 / 0 / 20 | 24 / 0 / 20 | 54.5% | 45.5% | 45.5% |
+| [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 21 | 0 | 17 | 19 / 0 / 19 | 20 / 0 / 18 | 21 / 0 / 17 | 50.0% | 47.4% | 44.7% |
+| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 36 | 0 | 20 | 32 / 0 / 24 | 34 / 0 / 22 | 36 / 0 / 20 | 42.9% | 39.3% | 35.7% |
 | [ChApiPostProcess.h](ChApiPostProcess.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 5 | 0 | 45 | 5 / 0 / 45 | 5 / 0 / 45 | 5 / 0 / 45 | 90.0% | 90.0% | 90.0% |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 4 | 0 | 40 | 2 / 0 / 42 | 2 / 0 / 42 | 4 / 0 / 40 | 95.5% | 95.5% | 90.9% |
@@ -1242,19 +1242,19 @@ item or a test that never names the item.
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 1 | 0 | 7 | 1 / 0 / 7 | 1 / 0 / 7 | 1 / 0 / 7 | 87.5% | 87.5% | 87.5% |
 | [ChROSManager.h](ChROSManager.h.tsv) | 11 | 4 | 0 | 7 | 4 / 0 / 7 | 4 / 0 / 7 | 4 / 0 / 7 | 63.6% | 63.6% | 63.6% |
 | [ChROSMessage.h](ChROSMessage.h.tsv) | 33 | 32 | 0 | 1 | 4 / 0 / 29 | 32 / 0 / 1 | 8 / 0 / 25 | 87.9% | 3.0% | 75.8% |
-| [ChROSNodeProcess.h](ChROSNodeProcess.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChROSNodeProcess.h](ChROSNodeProcess.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0.0% | 0.0% | — |
 | [ChROSPublisher.h](ChROSPublisher.h.tsv) | 11 | 6 | 0 | 5 | 4 / 0 / 7 | 6 / 0 / 5 | 4 / 0 / 7 | 63.6% | 45.5% | 63.6% |
 | [ChROSQoS.h](ChROSQoS.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChROSSubscription.h](ChROSSubscription.h.tsv) | 10 | 7 | 0 | 3 | 4 / 0 / 6 | 7 / 0 / 3 | 4 / 0 / 6 | 60.0% | 30.0% | 60.0% |
-| [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 29 | 0 | 18 | 7 / 0 / 40 | 29 / 0 / 18 | 24 / 0 / 23 | 85.1% | 38.3% | 48.9% |
-| [ChROSControl.h](ChROSControl.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChROSFrame.h](ChROSFrame.h.tsv) | 12 | 12 | 0 | 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 0 | 0 | 47 | 0 / 0 / 47 | 0 / 0 / 47 | 0 / 0 / 47 | 100.0% | 100.0% | 100.0% |
+| [ChROSControl.h](ChROSControl.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0.0% | 0.0% | — |
+| [ChROSFrame.h](ChROSFrame.h.tsv) | 12 | 12 | 0 | 0 | 12 / 0 / 0 | 12 / 0 / 0 | 0 / 12 / 0 | 0.0% | 0.0% | — |
 | [ChROSMessageCodec.h](ChROSMessageCodec.h.tsv) | 60 | 30 | 0 | 30 | 11 / 0 / 49 | 30 / 0 / 30 | 20 / 0 / 40 | 81.7% | 50.0% | 66.7% |
 | [ChROSQoSSpec.h](ChROSQoSSpec.h.tsv) | 10 | 1 | 0 | 9 | 0 / 0 / 10 | 0 / 0 / 10 | 1 / 0 / 9 | 100.0% | 100.0% | 90.0% |
 | [ChROSSchema.h](ChROSSchema.h.tsv) | 32 | 30 | 0 | 2 | 9 / 0 / 23 | 30 / 0 / 2 | 19 / 0 / 13 | 71.9% | 6.3% | 40.6% |
-| [ChROSChannel.h](ChROSChannel.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChROSRingBuffer.h](ChROSRingBuffer.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChROSSharedMemory.h](ChROSSharedMemory.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChROSChannel.h](ChROSChannel.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0.0% | 0.0% | — |
+| [ChROSRingBuffer.h](ChROSRingBuffer.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0.0% | 0.0% | — |
+| [ChROSSharedMemory.h](ChROSSharedMemory.h.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0.0% | 0.0% | — |
 | [ChROSBodyHandler.h](ChROSBodyHandler.h.tsv) | 7 | 1 | 0 | 6 | 1 / 0 / 6 | 1 / 0 / 6 | 1 / 0 / 6 | 85.7% | 85.7% | 85.7% |
 | [ChROSClockHandler.h](ChROSClockHandler.h.tsv) | 4 | 1 | 0 | 3 | 1 / 0 / 3 | 1 / 0 / 3 | 1 / 0 / 3 | 75.0% | 75.0% | 75.0% |
 | [ChROSTFHandler.h](ChROSTFHandler.h.tsv) | 11 | 7 | 0 | 4 | 7 / 0 / 4 | 7 / 0 / 4 | 7 / 0 / 4 | 36.4% | 36.4% | 36.4% |
@@ -1271,9 +1271,9 @@ item or a test that never names the item.
 | [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 0 | 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 80.0% | 80.0% | 80.0% |
 | [ChROSNodeTypeSupport.h](ChROSNodeTypeSupport.h.tsv) | 1 | 1 | 0 | 0 | 0 / 0 / 1 | 1 / 0 / 0 | 1 / 0 / 0 | 100.0% | 0.0% | 0.0% |
 | [ChApiSensor.h](ChApiSensor.h.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
-| [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 1 | 0 | 4 | 0 / 0 / 5 | 0 / 0 / 5 | 1 / 0 / 4 | 100.0% | 100.0% | 80.0% |
-| [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChSensorManager.h](ChSensorManager.h.tsv) | 26 | 26 | 0 | 0 | 0 / 0 / 26 | 0 / 0 / 26 | 26 / 0 / 0 | 100.0% | 100.0% | 0.0% |
+| [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 0 | 1 | 4 | 0 / 1 / 4 | 0 / 1 / 4 | 0 / 1 / 4 | 100.0% | 100.0% | 100.0% |
+| [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChSensorManager.h](ChSensorManager.h.tsv) | 74 | 2 | 3 | 69 | 2 / 3 / 69 | 2 / 3 / 69 | 2 / 3 / 69 | 97.2% | 97.2% | 97.2% |
 | [ChSensorRenderTypes.h](ChSensorRenderTypes.h.tsv) | 46 | 22 | 0 | 24 | 7 / 0 / 39 | 22 / 0 / 24 | 12 / 0 / 34 | 84.8% | 52.2% | 73.9% |
 | [camera_noise.cuh](camera_noise.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
 | [cuda_utils.cuh](cuda_utils.cuh.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1288,34 +1288,34 @@ item or a test that never names the item.
 | [phys_cam_ops.cuh](phys_cam_ops.cuh.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [pointcloud.cuh](pointcloud.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
 | [radarprocess.cuh](radarprocess.cuh.tsv) | 3 | 3 | 0 | 0 | 0 / 0 / 3 | 0 / 0 / 3 | 3 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChFilter.h](ChFilter.h.tsv) | 12 | 9 | 0 | 3 | 9 / 0 / 3 | 9 / 0 / 3 | 9 / 0 / 3 | 25.0% | 25.0% | 25.0% |
+| [ChFilter.h](ChFilter.h.tsv) | 12 | 0 | 2 | 10 | 0 / 2 / 10 | 0 / 2 / 10 | 0 / 2 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChFilterAccess.h](ChFilterAccess.h.tsv) | 40 | 29 | 0 | 11 | 26 / 0 / 14 | 28 / 0 / 12 | 27 / 0 / 13 | 35.0% | 30.0% | 32.5% |
-| [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 5 | 0 | 12 | 3 / 0 / 14 | 5 / 0 / 12 | 3 / 0 / 14 | 82.4% | 70.6% | 82.4% |
-| [ChFilterCameraNoise.h](ChFilterCameraNoise.h.tsv) | 30 | 20 | 0 | 10 | 14 / 0 / 16 | 20 / 0 / 10 | 20 / 0 / 10 | 53.3% | 33.3% | 33.3% |
+| [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 3 | 2 | 12 | 1 / 2 / 14 | 3 / 2 / 12 | 1 / 2 / 14 | 93.3% | 80.0% | 93.3% |
+| [ChFilterCameraNoise.h](ChFilterCameraNoise.h.tsv) | 30 | 8 | 10 | 12 | 2 / 10 / 18 | 8 / 10 / 12 | 8 / 10 / 12 | 90.0% | 60.0% | 60.0% |
 | [ChFilterGPSUpdate.h](ChFilterGPSUpdate.h.tsv) | 7 | 3 | 0 | 4 | 3 / 0 / 4 | 3 / 0 / 4 | 3 / 0 / 4 | 57.1% | 57.1% | 57.1% |
-| [ChFilterGrayscale.h](ChFilterGrayscale.h.tsv) | 9 | 6 | 0 | 3 | 6 / 0 / 3 | 6 / 0 / 3 | 6 / 0 / 3 | 33.3% | 33.3% | 33.3% |
+| [ChFilterGrayscale.h](ChFilterGrayscale.h.tsv) | 9 | 1 | 4 | 4 | 1 / 4 / 4 | 1 / 4 / 4 | 1 / 4 / 4 | 80.0% | 80.0% | 80.0% |
 | [ChFilterIMUUpdate.h](ChFilterIMUUpdate.h.tsv) | 20 | 5 | 0 | 15 | 5 / 0 / 15 | 5 / 0 / 15 | 5 / 0 / 15 | 75.0% | 75.0% | 75.0% |
-| [ChFilterImageOps.h](ChFilterImageOps.h.tsv) | 70 | 58 | 0 | 12 | 57 / 0 / 13 | 58 / 0 / 12 | 58 / 0 / 12 | 18.6% | 17.1% | 17.1% |
-| [ChFilterLidarIntensityClip.h](ChFilterLidarIntensityClip.h.tsv) | 9 | 5 | 0 | 4 | 5 / 0 / 4 | 5 / 0 / 4 | 5 / 0 / 4 | 44.4% | 44.4% | 44.4% |
-| [ChFilterLidarNoise.h](ChFilterLidarNoise.h.tsv) | 15 | 5 | 0 | 10 | 5 / 0 / 10 | 5 / 0 / 10 | 5 / 0 / 10 | 66.7% | 66.7% | 66.7% |
-| [ChFilterLidarReduce.h](ChFilterLidarReduce.h.tsv) | 8 | 5 | 0 | 3 | 5 / 0 / 3 | 5 / 0 / 3 | 5 / 0 / 3 | 37.5% | 37.5% | 37.5% |
-| [ChFilterPCfromDepth.h](ChFilterPCfromDepth.h.tsv) | 11 | 8 | 0 | 3 | 8 / 0 / 3 | 8 / 0 / 3 | 8 / 0 / 3 | 27.3% | 27.3% | 27.3% |
-| [ChFilterPhysCameraAggregator.h](ChFilterPhysCameraAggregator.h.tsv) | 16 | 11 | 0 | 5 | 5 / 0 / 11 | 11 / 0 / 5 | 11 / 0 / 5 | 68.8% | 31.3% | 31.3% |
-| [ChFilterPhysCameraDefocusBlur.h](ChFilterPhysCameraDefocusBlur.h.tsv) | 17 | 12 | 0 | 5 | 6 / 0 / 11 | 12 / 0 / 5 | 12 / 0 / 5 | 64.7% | 29.4% | 29.4% |
-| [ChFilterPhysCameraExpsrToDV.h](ChFilterPhysCameraExpsrToDV.h.tsv) | 16 | 10 | 0 | 6 | 5 / 0 / 11 | 10 / 0 / 6 | 10 / 0 / 6 | 68.8% | 37.5% | 37.5% |
-| [ChFilterPhysCameraNoise.h](ChFilterPhysCameraNoise.h.tsv) | 17 | 12 | 0 | 5 | 6 / 0 / 11 | 12 / 0 / 5 | 12 / 0 / 5 | 64.7% | 29.4% | 29.4% |
-| [ChFilterPhysCameraVignetting.h](ChFilterPhysCameraVignetting.h.tsv) | 13 | 8 | 0 | 5 | 5 / 0 / 8 | 8 / 0 / 5 | 8 / 0 / 5 | 61.5% | 38.5% | 38.5% |
-| [ChFilterRadarProcess.h](ChFilterRadarProcess.h.tsv) | 12 | 8 | 0 | 4 | 8 / 0 / 4 | 8 / 0 / 4 | 8 / 0 / 4 | 33.3% | 33.3% | 33.3% |
-| [ChFilterRadarSavePC.h](ChFilterRadarSavePC.h.tsv) | 7 | 5 | 0 | 2 | 4 / 0 / 3 | 5 / 0 / 2 | 4 / 0 / 3 | 42.9% | 28.6% | 42.9% |
-| [ChFilterRadarVisualizeCluster.h](ChFilterRadarVisualizeCluster.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFilterRadarXYZReturn.h](ChFilterRadarXYZReturn.h.tsv) | 11 | 10 | 0 | 1 | 8 / 0 / 3 | 10 / 0 / 1 | 8 / 0 / 3 | 27.3% | 9.1% | 27.3% |
-| [ChFilterRadarXYZVisualize.h](ChFilterRadarXYZVisualize.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFilterSave.h](ChFilterSave.h.tsv) | 7 | 5 | 0 | 2 | 3 / 0 / 4 | 5 / 0 / 2 | 3 / 0 / 4 | 57.1% | 28.6% | 57.1% |
-| [ChFilterSavePtCloud.h](ChFilterSavePtCloud.h.tsv) | 7 | 5 | 0 | 2 | 4 / 0 / 3 | 5 / 0 / 2 | 4 / 0 / 3 | 42.9% | 28.6% | 42.9% |
+| [ChFilterImageOps.h](ChFilterImageOps.h.tsv) | 70 | 31 | 19 | 20 | 30 / 19 / 21 | 31 / 19 / 20 | 31 / 19 / 20 | 41.2% | 39.2% | 39.2% |
+| [ChFilterLidarIntensityClip.h](ChFilterLidarIntensityClip.h.tsv) | 9 | 2 | 2 | 5 | 2 / 2 / 5 | 2 / 2 / 5 | 2 / 2 / 5 | 71.4% | 71.4% | 71.4% |
+| [ChFilterLidarNoise.h](ChFilterLidarNoise.h.tsv) | 15 | 2 | 3 | 10 | 2 / 3 / 10 | 2 / 3 / 10 | 2 / 3 / 10 | 83.3% | 83.3% | 83.3% |
+| [ChFilterLidarReduce.h](ChFilterLidarReduce.h.tsv) | 8 | 1 | 3 | 4 | 1 / 3 / 4 | 1 / 3 / 4 | 1 / 3 / 4 | 80.0% | 80.0% | 80.0% |
+| [ChFilterPCfromDepth.h](ChFilterPCfromDepth.h.tsv) | 11 | 4 | 3 | 4 | 4 / 3 / 4 | 4 / 3 / 4 | 4 / 3 / 4 | 50.0% | 50.0% | 50.0% |
+| [ChFilterPhysCameraAggregator.h](ChFilterPhysCameraAggregator.h.tsv) | 16 | 7 | 3 | 6 | 1 / 3 / 12 | 7 / 3 / 6 | 7 / 3 / 6 | 92.3% | 46.2% | 46.2% |
+| [ChFilterPhysCameraDefocusBlur.h](ChFilterPhysCameraDefocusBlur.h.tsv) | 17 | 7 | 4 | 6 | 1 / 4 / 12 | 7 / 4 / 6 | 7 / 4 / 6 | 92.3% | 46.2% | 46.2% |
+| [ChFilterPhysCameraExpsrToDV.h](ChFilterPhysCameraExpsrToDV.h.tsv) | 16 | 5 | 4 | 7 | 0 / 4 / 12 | 5 / 4 / 7 | 5 / 4 / 7 | 100.0% | 58.3% | 58.3% |
+| [ChFilterPhysCameraNoise.h](ChFilterPhysCameraNoise.h.tsv) | 17 | 7 | 4 | 6 | 1 / 4 / 12 | 7 / 4 / 6 | 7 / 4 / 6 | 92.3% | 46.2% | 46.2% |
+| [ChFilterPhysCameraVignetting.h](ChFilterPhysCameraVignetting.h.tsv) | 13 | 4 | 3 | 6 | 1 / 3 / 9 | 4 / 3 / 6 | 4 / 3 / 6 | 90.0% | 60.0% | 60.0% |
+| [ChFilterRadarProcess.h](ChFilterRadarProcess.h.tsv) | 12 | 5 | 2 | 5 | 5 / 2 / 5 | 5 / 2 / 5 | 5 / 2 / 5 | 50.0% | 50.0% | 50.0% |
+| [ChFilterRadarSavePC.h](ChFilterRadarSavePC.h.tsv) | 7 | 3 | 1 | 3 | 2 / 1 / 4 | 3 / 1 / 3 | 2 / 1 / 4 | 66.7% | 50.0% | 66.7% |
+| [ChFilterRadarVisualizeCluster.h](ChFilterRadarVisualizeCluster.h.tsv) | 4 | 3 | 0 | 1 | 3 / 0 / 1 | 3 / 0 / 1 | 3 / 0 / 1 | 25.0% | 25.0% | 25.0% |
+| [ChFilterRadarXYZReturn.h](ChFilterRadarXYZReturn.h.tsv) | 11 | 6 | 3 | 2 | 4 / 3 / 4 | 6 / 3 / 2 | 4 / 3 / 4 | 50.0% | 25.0% | 50.0% |
+| [ChFilterRadarXYZVisualize.h](ChFilterRadarXYZVisualize.h.tsv) | 4 | 3 | 0 | 1 | 3 / 0 / 1 | 3 / 0 / 1 | 3 / 0 / 1 | 25.0% | 25.0% | 25.0% |
+| [ChFilterSave.h](ChFilterSave.h.tsv) | 7 | 4 | 0 | 3 | 2 / 0 / 5 | 4 / 0 / 3 | 2 / 0 / 5 | 71.4% | 42.9% | 71.4% |
+| [ChFilterSavePtCloud.h](ChFilterSavePtCloud.h.tsv) | 7 | 3 | 1 | 3 | 2 / 1 / 4 | 3 / 1 / 3 | 2 / 1 / 4 | 66.7% | 50.0% | 66.7% |
 | [ChFilterTachometerUpdate.h](ChFilterTachometerUpdate.h.tsv) | 5 | 1 | 0 | 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 80.0% | 80.0% | 80.0% |
-| [ChFilterVisualize.h](ChFilterVisualize.h.tsv) | 9 | 9 | 0 | 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChFilterVisualize.h](ChFilterVisualize.h.tsv) | 9 | 8 | 0 | 1 | 8 / 0 / 1 | 8 / 0 / 1 | 8 / 0 / 1 | 11.1% | 11.1% | 11.1% |
 | [ChFilterVisualizeGuards.h](ChFilterVisualizeGuards.h.tsv) | 9 | 9 | 0 | 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFilterVisualizePointCloud.h](ChFilterVisualizePointCloud.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChFilterVisualizePointCloud.h](ChFilterVisualizePointCloud.h.tsv) | 4 | 3 | 0 | 1 | 3 / 0 / 1 | 3 / 0 / 1 | 3 / 0 / 1 | 25.0% | 25.0% | 25.0% |
 | [ChFilterMetalRTRender.h](ChFilterMetalRTRender.h.tsv) | 5 | 0 | 4 | 1 | 0 / 4 / 1 | 0 / 4 / 1 | 0 / 4 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChFilterMetalVisualize.h](ChFilterMetalVisualize.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
 | [ChFilterMetalVisualizePointCloud.h](ChFilterMetalVisualizePointCloud.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
@@ -1374,7 +1374,7 @@ item or a test that never names the item.
 | [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 49 | 0 | 36 | 9 / 0 / 76 | 49 / 0 / 36 | 47 / 0 / 38 | 89.4% | 42.4% | 44.7% |
 | [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 12 | 0 | 9 | 12 / 0 / 9 | 11 / 0 / 10 | 11 / 0 / 10 | 42.9% | 47.6% | 47.6% |
 | [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 11 | 0 | 4 | 8 / 0 / 7 | 11 / 0 / 4 | 11 / 0 / 4 | 46.7% | 26.7% | 26.7% |
-| [ChSensor.h](ChSensor.h.tsv) | 56 | 40 | 0 | 16 | 31 / 0 / 25 | 37 / 0 / 19 | 35 / 0 / 21 | 44.6% | 33.9% | 37.5% |
+| [ChSensor.h](ChSensor.h.tsv) | 56 | 1 | 2 | 53 | 1 / 2 / 53 | 0 / 2 / 54 | 0 / 2 / 54 | 98.1% | 100.0% | 100.0% |
 | [ChSensorBuffer.h](ChSensorBuffer.h.tsv) | 32 | 15 | 0 | 17 | 7 / 0 / 25 | 7 / 0 / 25 | 15 / 0 / 17 | 78.1% | 78.1% | 53.1% |
 | [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 5 | 0 | 3 | 0 / 0 / 8 | 4 / 0 / 4 | 1 / 0 / 7 | 100.0% | 50.0% | 87.5% |
 | [ChVulkanCameraSensor.h](ChVulkanCameraSensor.h.tsv) | 7 | 7 | 0 | 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1382,11 +1382,11 @@ item or a test that never names the item.
 | [Sensor.h](Sensor.h.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChSensorImageCompare.h](ChSensorImageCompare.h.tsv) | 19 | 0 | 0 | 19 | 0 / 0 / 19 | 0 / 0 / 19 | 0 / 0 / 19 | 100.0% | 100.0% | 100.0% |
-| [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 3 | 0 | 9 | 0 / 0 / 12 | 1 / 0 / 11 | 3 / 0 / 9 | 100.0% | 91.7% | 75.0% |
+| [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
+| [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 1 | 0 | 11 | 0 / 0 / 12 | 1 / 0 / 11 | 0 / 0 / 12 | 100.0% | 91.7% | 100.0% |
 | [CudaMallocHelper.h](CudaMallocHelper.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [Dbscan.h](Dbscan.h.tsv) | 17 | 11 | 0 | 6 | 3 / 0 / 14 | 11 / 0 / 6 | 3 / 0 / 14 | 82.4% | 35.3% | 82.4% |
-| [Kdtree.h](Kdtree.h.tsv) | 19 | 18 | 0 | 1 | 10 / 0 / 9 | 18 / 0 / 1 | 14 / 0 / 5 | 47.4% | 5.3% | 26.3% |
+| [Dbscan.h](Dbscan.h.tsv) | 17 | 0 | 2 | 15 | 0 / 2 / 15 | 0 / 2 / 15 | 0 / 2 / 15 | 100.0% | 100.0% | 100.0% |
+| [Kdtree.h](Kdtree.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChFilterVulkanRTRender.h](ChFilterVulkanRTRender.h.tsv) | 5 | 0 | 4 | 1 | 0 / 4 / 1 | 0 / 4 / 1 | 0 / 4 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChVulkanRTBuffer.h](ChVulkanRTBuffer.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
 | [ChVulkanRTDefinitions.h](ChVulkanRTDefinitions.h.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13795 | 1979 | 14362 | 10695 / 1983 / 17458 | 12482 / 1985 / 15669 | 12729 / 1997 / 15410 | 62.0% | 55.7% | 54.8% |
+| **All reviewed declarations** | 30184 | 12481 | 2398 | 15305 | 9731 / 2402 / 18051 | 11362 / 2409 / 16413 | 11452 / 2450 / 16282 | 65.0% | 59.1% | 58.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -39,7 +39,7 @@ SearchMarker(int id) const	184	missing	missing	missing — No public marker API.
 SearchForce(const std::string& name) const	187	missing	missing	missing — No public ChForce API.
 GetMarkers() const	192	missing	missing	missing — No public marker API.
 GetForces() const	197	missing	missing	missing — No public ChForce API.
-SetMass(double newmass)	201	rust/src/physics.rs Body::new	createSystem world.addBody	missing — The mass is fixed when the body is created (kg); no setter.
+SetMass(double newmass)	201	rust/src/physics.rs Body::set_mass	world.setMass	rust/tests/core_gravity_update.rs + rust/tests/core_gravity_update.mjs — kg; a mass that is not positive and finite is refused. The inertia is unchanged. With CompiledQuirks::cached_weight the weight of the last update is divided by the new mass, as compiled.
 GetMass() const	204	rust/src/physics.rs Body::mass	createSystem world.massProperties	rust/tests/archive_free.rs — kg.
 SetInertia(const ChMatrix33<>& newXInertia)	214	rust/src/physics.rs Body::from_local_inertia	createSystem world.addBody inertiaXY	rust/tests/mesh_torque.rs — Full tensor in the given axes (kg m²). Rust diagonalizes it: the principal axes become the COM axes and the given axes become the reference frame. JS takes products only with a mesh body.
 GetInertia() const	223	missing	missing	missing — Rust keeps the principal moments (Body::inertia) in principal axes; no getter returns the tensor in the axes that SetInertia used.

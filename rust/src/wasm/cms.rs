@@ -6,19 +6,26 @@
 //! positions and rotations of the items (7 each), the position and rotation of the frame F0
 //! (3 + 4), the damping model (kind, alpha, beta, factor count, factors, then the full damping
 //! matrix for kind 4 or the reduced one for kind 5), the eigenvalues and the mode shapes (one
-//! after the other), the gravity (3), then for each state the loads on the internal items (6 per
+//! after the other) or, with flag 64, the tolerance of the Krylov-Schur solver, the gravity (3),
+//! then for each state the loads on the internal items (6 per
 //! item: force, torque) and the positions and velocities of the reduced state.
 //!
 //! Output, each vector preceded by its length and each matrix by its rows and columns (row-major):
 //! the frequencies, the constraint scale, Psi, M_red, K_red, R_red, Q_0, P_perp, the
-//! inertia invariants N_0, N_1, N_2 and C_red, the modal M, K, R of the initial state, then for
+//! inertia invariants N_0, N_1, N_2 and C_red, the modal M, K, R of the initial state, the
+//! eigenvalues and the eigenvectors (one per row) of the modal analysis, the damping ratios (NaN
+//! where there is none), whether the static correction is used and the automatic gravity, the
+//! initial full positions, then for
 //! each state the frame F (position, rotation, velocity, angular velocity), its residual, the
 //! local deformations u, e and edt, the quadratic velocity terms, the reduced forces, the internal
-//! forces, Psi, M_red, K_red, the modal M, K, R, and the full positions and velocities.
+//! forces, Psi, M_red, K_red, the modal M, K, R, and the full positions and velocities. With the
+//! reset flag, the reduced positions and velocities and the full ones after the reset follow.
+mod items;
 use super::geometry::DATA;
 use crate::{
     cms::{CmsAssembly, CmsDamping, CmsQuirks, CmsSettings, FullModel, Mat, Modes, ReductionType},
     math::{Quat, Vec3},
+    modal_eigen::KrylovSchurSolver,
 };
 
 // Bounds of one call, below 96 MiB of Wasm memory: the dense matrices of the full model grow with
@@ -38,9 +45,13 @@ fn output_length(nb: usize, ni: usize, nci: usize, nm: usize, states: usize) -> 
     let square = 2 + n_red * n_red;
     let psi = 2 + (6 * items + nci) * n_red;
     let reduction = (1 + nm) + 1 + psi + 10 * square + (2 + 6 * n_red) + (2 + 9 * n_red);
+    // The modal analysis (at most nm modes of at most 6 items rows), the damping ratios, two flags
+    // and the initial state.
+    let analysis = (1 + nm) + (2 + nm * 6 * items) + (1 + nm) + 2 + (1 + 7 * items);
     let state =
         19 + 5 * (1 + n_red) + (1 + 6 * ni) + psi + 5 * square + (1 + 7 * items) + (1 + 6 * items);
-    reduction + states * state
+    let reset = (1 + 7 * nb + nm) + (1 + n_red) + (1 + 7 * items) + (1 + 6 * items);
+    reduction + analysis + states * state + reset
 }
 
 fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec<f64>> {
@@ -87,6 +98,7 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         static_correction: flags & 2 != 0,
         internal_nodes_update: flags & 4 != 0,
         automatic_gravity: flags & 8 != 0,
+        modal_solver: Default::default(),
         quirks: CmsQuirks {
             compiled_quirks: flags & 16 != 0,
         },
@@ -118,23 +130,43 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         _ => return None,
     };
     let rows = if herting { n } else { 6 * ni };
-    let eigenvalues = take(num_modes)?.to_vec();
-    let vectors = (0..num_modes)
-        .map(|_| take(rows).map(<[f64]>::to_vec))
-        .collect::<Option<_>>()?;
+    // With flag 64 the modes come from the Krylov-Schur solver, of the given tolerance.
+    let solver = if flags & 64 != 0 {
+        let &[tolerance] = take(1)? else {
+            return None;
+        };
+        if !(tolerance > 0. && tolerance < 1.) {
+            return None;
+        }
+        Some(KrylovSchurSolver {
+            tolerance,
+            max_iterations: 500,
+        })
+    } else {
+        None
+    };
+    let modes = match solver {
+        Some(_) => None,
+        None => {
+            let eigenvalues = take(num_modes)?.to_vec();
+            let vectors = (0..num_modes)
+                .map(|_| take(rows).map(<[f64]>::to_vec))
+                .collect::<Option<_>>()?;
+            Some(Modes {
+                eigenvalues,
+                vectors,
+            })
+        }
+    };
     let &[gx, gy, gz] = take(3)? else {
         return None;
     };
     let gravity = Vec3::new(gx, gy, gz);
-    let mut a = CmsAssembly::reduce_with_modes(
-        &model,
-        settings,
-        &damping,
-        Modes {
-            eigenvalues,
-            vectors,
-        },
-    )
+    let mut a = match (modes, solver) {
+        (Some(modes), _) => CmsAssembly::reduce_with_modes(&model, settings, &damping, modes),
+        (None, Some(solver)) => CmsAssembly::reduce(&model, settings, &damping, num_modes, &solver),
+        (None, None) => return None,
+    }
     .ok()?;
     let push = |out: &mut Vec<f64>, m: &Mat| {
         out.extend([m.rows() as f64, m.cols() as f64]);
@@ -163,6 +195,20 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
     for m in [&t.mass, &t.stiffness, &t.damping] {
         push(&mut out, m);
     }
+    list(&mut out, a.eigenvalues());
+    out.extend([a.eigenvectors().len() as f64, rows as f64]);
+    out.extend(a.eigenvectors().iter().flatten());
+    let ratios: Vec<f64> = a
+        .damping_ratios()
+        .iter()
+        .map(|z| z.unwrap_or(f64::NAN))
+        .collect();
+    list(&mut out, &ratios);
+    out.extend([
+        f64::from(u8::from(a.uses_static_correction())),
+        f64::from(u8::from(a.settings().automatic_gravity)),
+    ]);
+    list(&mut out, a.initial_state());
     let (x0, v0) = a.state();
     for _ in 0..states {
         let applied = take(6 * ni)?;
@@ -203,12 +249,24 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         list(&mut out, full_x);
         list(&mut out, full_v);
     }
+    if flags & 32 != 0 {
+        a.reset(settings.quirks.compiled_quirks);
+        let (x, v) = a.state();
+        list(&mut out, &x);
+        list(&mut out, &v);
+        let (full_x, full_v) = a.full_state();
+        list(&mut out, full_x);
+        list(&mut out, full_v);
+    }
     input.is_empty().then_some(out)
 }
 
 /// Reduce the model on DATA and replay its reduced states; replace DATA by the results. `flags`:
 /// 1 Herting, 2 static correction, 4 update of the internal nodes, 8 automatic gravity,
-/// 16 compiled quirks (damping inputs and the floating frame iteration of Chrono). Returns the number of results, or zero for invalid input or a failed
+/// 16 compiled quirks (damping inputs and the floating frame iteration of Chrono), 32 reset to the
+/// initial state after the states (`SetFullStateReset`), 64 modes from the Krylov-Schur solver
+/// (`DoModalReduction` with `ChModalAnalysisUndamped<ChGeneralizedEigenSolverKrylovSchur>`): the
+/// input then holds the solver tolerance in place of the eigenvalues and shapes. Returns the number of results, or zero for invalid input or a failed
 /// reduction.
 #[no_mangle]
 pub extern "C" fn cms_reduce(

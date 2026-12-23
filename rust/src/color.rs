@@ -44,24 +44,41 @@ impl Color {
     }
 
     pub fn from_hsv([hue, saturation, value]: [f32; 3]) -> Self {
-        let c = saturation * value;
-        let h = hue.rem_euclid(360.) / 60.;
-        let x = c * (1. - (h % 2. - 1.).abs());
+        // ChColor::HSV2RGB: a hue below zero or not finite gives black plus
+        // the offset, as the C++ remainder keeps the sign.
+        let c = value * saturation;
+        let h = (hue / 60.) % 6.;
+        let x = c * (1. - ((h % 2.) - 1.).abs());
         let m = value - c;
-        let (r, g, b) = match h as u8 {
-            0 => (c, x, 0.),
-            1 => (x, c, 0.),
-            2 => (0., c, x),
-            3 => (0., x, c),
-            4 => (x, 0., c),
-            _ => (c, 0., x),
+        let (r, g, b) = if (0. ..1.).contains(&h) {
+            (c, x, 0.)
+        } else if (1. ..2.).contains(&h) {
+            (x, c, 0.)
+        } else if (2. ..3.).contains(&h) {
+            (0., c, x)
+        } else if (3. ..4.).contains(&h) {
+            (0., x, c)
+        } else if (4. ..5.).contains(&h) {
+            (x, 0., c)
+        } else if (5. ..6.).contains(&h) {
+            (c, 0., x)
+        } else {
+            (0., 0., 0.)
         };
         Self::new(r + m, g + m, b + m)
     }
 
-    pub fn interp(self, other: Self, fraction: f32) -> Self {
-        let f = fraction.clamp(0., 1.);
-        let blend = |a, b| (1. - f) * a + f * b;
+    /// ChColor::Interp: `(1 - f) a + f b` in double precision, with the
+    /// fraction clamped to [0, 1] as documented. The compiled C++ discards
+    /// its clamp and extrapolates: see [Color::interp_compiled].
+    pub fn interp(self, other: Self, fraction: impl Into<f64>) -> Self {
+        self.interp_compiled(other, fraction.into().clamp(0., 1.))
+    }
+
+    /// ChColor::Interp as compiled: the fraction is not clamped, so a
+    /// fraction outside [0, 1] extrapolates.
+    pub fn interp_compiled(self, other: Self, f: f64) -> Self {
+        let blend = |a: f32, b: f32| ((1. - f) * f64::from(a) + f * f64::from(b)) as f32;
         Self::new(
             blend(self.r, other.r),
             blend(self.g, other.g),
@@ -69,7 +86,6 @@ impl Color {
         )
     }
 
-    /// Root-mean-square mix of two colors.
     pub fn mix(self, other: Self) -> Self {
         let rms = |a: f32, b: f32| ((a * a + b * b) * 0.5).sqrt();
         Self::new(
@@ -110,6 +126,20 @@ macro_rules! palettes {
             /// Same order as ChColormap::Type.
             pub const ALL: [Self; 12] = [$(Self::$variant),+];
 
+            /// ChColormap::GetDataFilename, relative to the data directory.
+            pub fn data_filename(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!("colormaps/", $name, "-table-float-0512.csv")),+
+                }
+            }
+
+            /// ChColormap::GetImageFilename, relative to the data directory.
+            pub fn image_filename(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!("colormaps/", $name, ".png")),+
+                }
+            }
+
             fn table(self) -> &'static Table {
                 match self {
                     $(Self::$variant => &include!(concat!(env!("OUT_DIR"), "/", $name, ".rs"))),+
@@ -135,29 +165,69 @@ palettes! {
 }
 
 impl Colormap {
+    /// ChColormap::GetTypeAsString.
+    pub fn type_name(self) -> &'static str {
+        const NAMES: [&str; 12] = [
+            "BLACK_BODY",
+            "BLUE",
+            "BROWN",
+            "COPPER",
+            "FAST",
+            "INFERNO",
+            "JET",
+            "KINDLMANN",
+            "PLASMA",
+            "RED_BLUE",
+            "REGOLITH",
+            "VIRIDIS",
+        ];
+        NAMES[self as usize]
+    }
+
     /// Sample in [0, 1]. Out-of-range values saturate and NaN returns black.
     pub fn sample(self, value: f64) -> Color {
-        if value.is_nan() {
-            return Color::BLACK;
-        }
+        sample_table(self.table(), value)
+    }
+
+    /// ChColormap::Get as compiled. ChColormap::Load skips the first line
+    /// of each table as a header, but the blue, brown and red-blue tables
+    /// have none, so their entry at 0 is lost and values below the second
+    /// abscissa take its colour.
+    pub fn sample_compiled(self, value: f64) -> Color {
         let table = self.table();
-        let color = |[_, r, g, b]: [f32; 4]| Color::new(r, g, b);
-        let hi = table.partition_point(|row| f64::from(row[0]) < value);
-        if hi == 0 {
-            return color(table[0]);
-        }
-        if hi == table.len() {
-            return color(table[hi - 1]);
-        }
-        let (a, b) = (table[hi - 1], table[hi]);
-        let (lo, hi) = (f64::from(a[0]), f64::from(b[0]));
-        color(a).interp(color(b), ((value - lo) / (hi - lo)) as f32)
+        let headerless = matches!(self, Self::Blue | Self::Brown | Self::RedBlue);
+        sample_table(if headerless { &table[1..] } else { table }, value)
+    }
+
+    /// ChColormap::Get(value, vmin, vmax) as compiled.
+    pub fn sample_range_compiled(self, value: f64, min: f64, max: f64) -> Color {
+        self.sample_compiled((value - min) / (max - min))
     }
 
     /// Map the interval endpoints to 0 and 1. Reversed intervals reverse the palette.
     pub fn sample_range(self, value: f64, min: f64, max: f64) -> Color {
         self.sample((value - min) / (max - min))
     }
+}
+
+fn sample_table(table: &[[f32; 4]], value: f64) -> Color {
+    if value.is_nan() {
+        return Color::BLACK;
+    }
+    let color = |[_, r, g, b]: [f32; 4]| Color::new(r, g, b);
+    let hi = table.partition_point(|row| f64::from(row[0]) < value);
+    if hi == 0 {
+        return color(table[0]);
+    }
+    if hi == table.len() {
+        return color(table[hi - 1]);
+    }
+    let (a, b) = (table[hi - 1], table[hi]);
+    let (lo, hi) = (f64::from(a[0]), f64::from(b[0]));
+    // ChColormap::Get blends in single precision.
+    let v = ((value - lo) / (hi - lo)) as f32;
+    let blend = |x: f32, y: f32| x * (1. - v) + y * v;
+    Color::new(blend(a[1], b[1]), blend(a[2], b[2]), blend(a[3], b[3]))
 }
 
 #[cfg(test)]

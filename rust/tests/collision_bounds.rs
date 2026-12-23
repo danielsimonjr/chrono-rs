@@ -62,6 +62,7 @@ fn fresh_model_and_system_bounds() {
     assert_eq!(rows.len(), 24);
     for scene in rows.chunks(6) {
         let mut world = System::default();
+        world.set_spring_damper();
         assert!(world.set_nsc(Some(Nsc::default())));
         for row in scene {
             assert_eq!(row.len(), 30);
@@ -87,6 +88,7 @@ fn fresh_model_and_system_bounds() {
 #[test]
 fn unbound_shapes_and_live_reference_frames() {
     let mut world = System::default();
+    world.set_spring_damper();
     let empty = Aabb {
         min: Vec3::ZERO,
         max: Vec3::ZERO,
