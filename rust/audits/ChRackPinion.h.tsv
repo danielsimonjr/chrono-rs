@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class CH_VEHICLE_API ChRackPinion : public ChSteering {	45	rust/src/steering.rs RackSpec::install	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Steering link, prismatic guide and the linear actuator of the rack.
 ChRackPinion(const std::string& name	48	rust/src/steering.rs RackSpec	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Parameters of the rack from the data file.
-virtual ~ChRackPinion();	51	missing	missing	missing — Empty destructor of an owned system part. Rust bodies and joints follow System ownership.
+virtual ~ChRackPinion();	51	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 virtual std::string GetTemplateName() const override { return "RackPinion"; }	54	rust/src/steering/json.rs RackSpec::from_json	addSteering	rust/src/steering/json.rs — Only the RackPinion template is accepted.
 virtual void Construct(std::shared_ptr<ChChassis> chassis,	60	rust/src/steering.rs RackSpec::install	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Link frame, prismatic frame and actuator offset.
 virtual void AddVisualizationAssets(VisualizationType vis) override;	67	missing	missing	missing — Visualization shapes are not modeled.

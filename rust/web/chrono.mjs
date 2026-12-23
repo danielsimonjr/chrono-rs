@@ -9987,7 +9987,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return installAxle(chassis, json, location, spin, "double", steering);
         },
         // Any ChSuspension template read from JSON. Returns the handle of suspensionQuery and suspensionInertia
-        // with GetTemplateName, IsSteerable, IsIndependent and the spindle and axle shaft IDs. At most 64 per world.
+        // with GetTemplateName, IsSteerable, IsIndependent, GetTrack (m) and the spindle and axle shaft IDs. At most 64
+        // per world.
         addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             index(chassis, counts.bodies);
             const point = vector(location);
@@ -10001,7 +10002,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const d = geometryResult(wasm, wasm.suspension_info(handle));
             return {
                 handle, template: SUSPENSION_TEMPLATES[d[0]], steerable: d[1] === 1, independent: d[2] === 1,
-                spindles: [d[3], d[4]], shafts: [d[5], d[6]],
+                spindles: [d[3], d[4]], shafts: [d[5], d[6]], track: d[9],
             };
         },
         // ReportSuspensionForce of one side (0 left, 1 right) in N, m and m/s, with the IDs and deformations of the

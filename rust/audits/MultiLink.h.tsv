@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 MultiLink(	36	rust/src/wheeled.rs SuspensionSpec::from_json, rust/src/axle/multi.rs MultiLinkSpec	addMultiLink(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The text of the file instead of its name. MultiLink.json and audi_MultiLink.json agree with the compiled class at assembly only: Chrono skews the universal joint frame of their non-unit axis. The four load phases replay an edited copy of MultiLink.json with a unit axis.
 MultiLink(	37	rust/src/wheeled.rs SuspensionSpec::from_json, rust/src/axle/multi.rs MultiLinkSpec	addMultiLink(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — A parsed document is the same JSON text; one reader serves both constructors.
-~MultiLink(	38	missing	missing	missing — C++ object lifetime; the Rust spec is a value.
+~MultiLink(	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 UseTierodBodies(	40	missing: the reader accepts a massless tie rod only; Mass, Inertia, Radius and Bushing Data of a tie rod are rejected	missing	missing — rejected by the reader; nothing is built or compared.
 getCamberAngle(	42	rust/src/axle/multi.rs MultiLinkSpec field read by from_json	addMultiLink json	missing — read and converted from degrees, but every replayed file sets 0, so a nonzero angle and its sign are not compared with the compiled class.
 getToeAngle(	43	rust/src/axle/multi.rs MultiLinkSpec field read by from_json	addMultiLink json	missing — read and converted from degrees, but every replayed file sets 0, so a nonzero angle and its sign are not compared with the compiled class.

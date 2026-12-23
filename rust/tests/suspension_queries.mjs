@@ -57,6 +57,15 @@ function check(name, error, tolerance) {
     if (!(worst[name] >= error)) worst[name] = error;
 }
 
+// Bodies are listed until the handle is out of range.
+function count(read) {
+    let n = 0;
+    for (;;) {
+        try { read(n); } catch (error) { assert.ok(error instanceof RangeError); return n; }
+        n++;
+    }
+}
+
 const table = (await readFile(new URL("suspension-queries.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(line => line.split(","));
 
@@ -112,6 +121,7 @@ for (const [i, file] of FILES.entries()) {
     assert.equal(s.suspension.template, head[2], `${file}: GetTemplateName`);
     assert.equal(s.suspension.steerable, head[3] === "1");
     assert.equal(s.suspension.independent, head[4] === "1");
+    check("GetTrack", Math.abs(s.suspension.track - Number(head[6])), tol.assembly);
     const compiled = s.system.suspensionInertia(s.suspension.handle, chassisFrame, LOCATION, { compiledQuirks: true });
     check("GetMass", Math.abs(compiled.mass - Number(head[5])), tol.assembly);
     compareStep(rows, s, 0);
@@ -130,21 +140,38 @@ for (const [i, file] of FILES.entries()) {
 // Rejections leave the world as it was: a bad file, a bad side, an unknown handle and the 65th suspension.
 {
     const s = await stand(FILES[18]);
-    const bodies = s.world.bodyCount ? s.world.bodyCount() : undefined;
+    const bodies = count(i => s.world.state(i));
     assert.throws(() => s.system.addSuspension(0, "{}", LOCATION, [0, 0]));
+    const first = await read(FILES[0]);
+    assert.throws(() => s.system.addSuspension(0, first, [NaN, 0, 0], [0, 0]));
     assert.throws(() => s.system.suspensionQuery(s.suspension.handle, 2));
     assert.throws(() => s.system.suspensionQuery(7, 0));
     assert.throws(() => s.system.suspensionInertia(s.suspension.handle, { position, rotation: [0, 0, 0, 0] }, LOCATION));
-    if (bodies !== undefined) assert.equal(s.world.bodyCount(), bodies);
+    assert.equal(count(i => s.world.state(i)), bodies);
     const plain = s.system.suspensionInertia(s.suspension.handle, chassisFrame, LOCATION);
     const quirks = s.system.suspensionInertia(s.suspension.handle, chassisFrame, LOCATION, { compiledQuirks: true });
     assert.deepEqual(plain, quirks);
-    const text = await read(FILES[0]);
+    const text = first;
     for (let n = 1; n < 64; n++) s.system.addSuspension(0, text, [n, 0, 0], [0, 0]);
     const before = s.world.state(0);
     assert.throws(() => s.system.addSuspension(0, text, [99, 0, 0], [0, 0]));
     assert.deepEqual(s.world.state(0), before);
     assert.ok(s.system.suspensionQuery(63, 0));
     assert.throws(() => s.system.suspensionQuery(64, 0));
+}
+// The raw exports: unknown handles report nothing, a bad file installs nothing, and repeated calls keep the memory of
+// one instance bounded.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    const max = 4294967295;
+    assert.equal(raw.suspension_info(max), 0);
+    assert.equal(raw.suspension_tsdas(0, 0), 0);
+    assert.equal(raw.suspension_tsda_names(0, 5), -1);
+    assert.equal(raw.suspension_inertia(0, true, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0), 0);
+    assert.equal(raw.suspension_add(0, 0, 0, 0, 0, 0, -1), -1);
+    const start = raw.memory.buffer.byteLength;
+    for (let i = 0; i < 1000; ++i) assert.equal(raw.suspension_add(max, 0, 0, 0, 0, 0, -2), -1);
+    assert.equal(raw.memory.buffer.byteLength, start);
+    assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
 }
 console.log("suspension queries", Object.entries(worst).map(([k, v]) => `${k} ${v.toExponential(2)}`).join(", "));

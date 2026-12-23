@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class CH_VEHICLE_API ChRotaryArm : public ChSteering {	46	rust/src/steering/rotary.rs RotarySpec::install	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — One arm body with a hinge motor on a fixed tilted chassis.
-virtual ~ChRotaryArm();	48	missing	missing	missing — Empty destructor of an owned system part. Rust bodies and joints follow System ownership.
+virtual ~ChRotaryArm();	48	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 virtual std::string GetTemplateName() const override { return "RotaryArm"; }	51	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/src/steering/rotary.rs tests::inherits_chassis_motion_and_rejects_degenerate_arms_atomically — analytic: a file with the PitmanArm template is rejected.
 virtual void Construct(std::shared_ptr<ChChassis> chassis,	57	rust/src/steering/rotary.rs RotarySpec::install	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Arm frame at the middle of the arm and hinge frame at the pivot.
 virtual void AddVisualizationAssets(VisualizationType vis) override;	64	missing	missing	missing — Visualization shapes are not modeled.

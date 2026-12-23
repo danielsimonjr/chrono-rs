@@ -311,6 +311,16 @@ fn replay_case(table: &str, case: usize, worst: &mut Worst) {
         head[4] == "1",
         "{file}: IsIndependent"
     );
+    // SuspensionSpec::steerable states the same rule before installation.
+    assert_eq!(
+        SuspensionSpec::from_json(&data(file)).unwrap().steerable(),
+        stand.axle.is_steerable()
+    );
+    worst.check(
+        "GetTrack",
+        (stand.axle.track() - num(&head[6])).abs(),
+        ASSEMBLY,
+    );
     let mass = stand.axle.compiled_mass(&stand.world).unwrap();
     worst.check("GetMass", (mass - num(&head[5])).abs(), ASSEMBLY);
     check_default(&stand);

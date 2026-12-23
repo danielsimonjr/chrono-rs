@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ThreeLinkIRS(	36	rust/src/wheeled.rs SuspensionSpec::from_json, rust/src/axle/three/json.rs ThreeLinkSpec	addThreeLinkIRS(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The text of the file instead of its name; every ThreeLinkIRS file of data/vehicle that axle-assembly.sh loads, assembled on a tilted chassis and loaded in four phases against the real class.
 ThreeLinkIRS(	37	rust/src/wheeled.rs SuspensionSpec::from_json, rust/src/axle/three/json.rs ThreeLinkSpec	addThreeLinkIRS(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — A parsed document is the same JSON text; one reader serves both constructors.
-~ThreeLinkIRS(	38	missing	missing	missing — C++ object lifetime; the Rust spec is a value.
+~ThreeLinkIRS(	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getCamberAngle(	40	rust/src/axle/three/json.rs ThreeLinkSpec field read by from_json	addThreeLinkIRS json	missing — read and converted from degrees, but every replayed file sets 0, so a nonzero angle and its sign are not compared with the compiled class.
 getToeAngle(	41	rust/src/axle/three/json.rs ThreeLinkSpec field read by from_json	addThreeLinkIRS json	missing — read and converted from degrees, but every replayed file sets 0, so a nonzero angle and its sign are not compared with the compiled class.
 getSpindleMass(	43	rust/src/axle/three/json.rs ThreeLinkSpec field read by from_json	addThreeLinkIRS json	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — Compared through the bodies, joints and spring-dampers that the value builds, and the load phases; not read back on its own. Reached through SuspensionSpec::from_json.

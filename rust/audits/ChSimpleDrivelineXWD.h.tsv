@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChSimpleDrivelineXWD(	40	rust/src/wheeled/xwd.rs XwdDrive::new	missing	missing — not compared with the compiled class.
-~ChSimpleDrivelineXWD(	42	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChSimpleDrivelineXWD(	42	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	45	missing (a name)	missing	missing — Changes no number.
 GetNumDrivenAxles(	48	rust/src/wheeled/xwd.rs XwdDrive	missing	missing — not compared with the compiled class.
 Initialize(	52	rust/src/wheeled/xwd.rs XwdDrive::new	missing	missing — not compared with the compiled class.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChBrakeSimple(const std::string& name)	42	rust/src/brake/simple.rs SimpleBrakeSpec	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — The name is not stored.
-virtual ~ChBrakeSimple()	44	missing — no Drop impl; the brake joint belongs to the System	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
+virtual ~ChBrakeSimple()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	47	rust/src/brake/simple.rs SimpleBrakeSpec::from_json Template BrakeSimple	addSimpleBrake	rust/tests/brake_files.rs — Another template is rejected.
 Construct(std::shared_ptr<ChChassis> chassis, ...)	50	rust/src/brake/simple.rs SimpleBrakeSpec::install	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — A ChLinkLockBrake on the bodies and markers of the hub revolute; the brake axis is the hub axis.
 Synchronize(double time, double braking)	61	rust/src/brake/simple.rs set_braking	setBraking	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Torque = braking times the maximum; with locking the hub locks above 0.99 and unlocks at or below it (Drive::brake_state), rebinding the marker to the current pose. partial: a command outside [0, 1] or not finite is rejected (set_braking returns false), where C++ accepts any value.

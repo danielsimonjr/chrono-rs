@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChShaftsDriveline6WD(	42	rust/src/driveline.rs ShaftDriveline::mrole	missing	missing — not compared with the compiled class; rust/tests/mrole.rs builds the mrole topology without a C++ reference. The Rust initial speeds include the chassis rotation, which the C++ Initialize of this class ignores.
-~ChShaftsDriveline6WD(	44	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChShaftsDriveline6WD(	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	47	missing (a name)	missing	missing — Changes no number.
 SetMotorBlockDirection(	53	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor axis X and axle axis Y)	missing	missing — not compared with the compiled class.
 SetAxleDirection(	59	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor axis X and axle axis Y)	missing	missing — not compared with the compiled class.

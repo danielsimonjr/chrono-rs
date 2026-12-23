@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChAntirollBarRSD(const std::string& name)	48	rust/src/antiroll.rs AntirollBarSpec	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The name is not stored.
-virtual ~ChAntirollBarRSD()	50	missing — no Drop impl; the bar bodies and joints belong to the System	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
+virtual ~ChAntirollBarRSD()	50	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	53	rust/src/antiroll.rs AntirollBarSpec::from_json Template AntirollBarRSD	addAntirollBar	rust/src/antiroll/tests.rs — Another template is rejected.
 Construct(std::shared_ptr<ChChassis> chassis, ...)	60	rust/src/antiroll.rs AntirollBarSpec::install	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs + rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Two arms at plus and minus half the length, a revolute to the chassis and one between the arms about chassis -Y, two droplink distance rods and a rotational spring-damper; arm positions to 6.7e-15 on three poses. The arms start with the chassis velocity at their place (C++ at rest).
 LogConstraintViolations()	66	missing: no console output	missing	missing: Diagnostic printing only.

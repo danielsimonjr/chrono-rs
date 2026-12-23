@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 GenericWheeledSuspension(	35	rust/src/wheeled.rs SuspensionSpec::from_json, rust/src/axle/generic.rs GenericSpec	addGenericAxle(chassis, json, location)	missing — not compared with the compiled class; rust/src/axle/generic.rs reads the template and its unit tests in rust/src/axle/generic/tests.rs build it, but no GenericWheeledSuspension file is replayed (HendricksonPRIMAXX files are).
 GenericWheeledSuspension(	36	rust/src/wheeled.rs SuspensionSpec::from_json, rust/src/axle/generic.rs GenericSpec	addGenericAxle(chassis, json, location)	missing — not compared with the compiled class.
-~GenericWheeledSuspension(	37	missing	missing	missing — C++ object lifetime; the Rust spec is a value.
+~GenericWheeledSuspension(	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getCamberAngle(	39	rust/src/axle/generic.rs GenericSpec field read by from_json	addGenericAxle json	missing — read and converted from degrees, but every replayed file sets 0, so a nonzero angle and its sign are not compared with the compiled class.
 getToeAngle(	40	rust/src/axle/generic.rs GenericSpec field read by from_json	addGenericAxle json	missing — read and converted from degrees, but every replayed file sets 0, so a nonzero angle and its sign are not compared with the compiled class.
 getSpindleMass(	42	rust/src/axle/generic.rs GenericSpec field read by from_json	addGenericAxle json	missing — not compared with the compiled class.

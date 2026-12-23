@@ -4,7 +4,7 @@ BodyIdentifier(	68	rust/src/axle/generic.rs GenericSpec	missing	missing — not 
 ChassisIdentifier(	78	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
 SubchassisIdentifier(	83	missing: the reader rejects a body named Subchassis	missing	missing — rejected by the reader; nothing is built or compared.
 SteeringIdentifier(	88	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-~ChGenericWheeledSuspension(	91	missing	missing	missing — C++ object lifetime.
+~ChGenericWheeledSuspension(	91	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	94	missing (a name)	missing	missing — Changes no number.
 DefineBody(	97	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
 DefineJoint(	110	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.

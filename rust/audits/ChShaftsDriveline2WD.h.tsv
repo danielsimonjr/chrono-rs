@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChShaftsDriveline2WD(	41	rust/src/driveline/json.rs ShaftSpec::install	addDrivelineJSON(chassis, axles, json)	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV, Sedan and CityBus classes installed on a fixed chassis and read back from the shaft train exactly.
-~ChShaftsDriveline2WD(	43	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChShaftsDriveline2WD(	43	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	46	missing (a name)	missing	missing — Changes no number.
 SetMotorBlockDirection(	52	rust/src/driveline/json.rs ShaftSpec "Shaft Direction"	json	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV, Sedan and CityBus classes installed on a fixed chassis and read back from the shaft train exactly.
 SetAxleDirection(	58	rust/src/driveline/json.rs ShaftSpec "Shaft Direction"	json	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV, Sedan and CityBus classes installed on a fixed chassis and read back from the shaft train exactly.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChBrakeShafts(const std::string& name)	35	rust/src/brake.rs BrakeSpec	addBrake	rust/tests/brake.rs — The name is not stored.
-virtual ~ChBrakeShafts()	37	missing — no Drop impl; the brake shaft and clutch belong to the driveline	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
+virtual ~ChBrakeShafts()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	40	rust/src/brake/json.rs BrakeSpec::from_json Template BrakeShafts	addBrake	rust/tests/brake_files.rs — Another template is rejected.
 Construct(std::shared_ptr<ChChassis> chassis, ...)	43	rust/src/brake.rs BrakeSpec::install	addBrake	rust/tests/brake.rs — Brake shaft coupled to the brake body (or the chassis) along -Y and a clutch to the axle shaft, released. The port starts the brake shaft at the mount spin; ChShaft starts at rest. No C++ table: the analytic tests cover slip, hold and release in both directions.
 Synchronize(double time, double braking)	54	rust/src/brake.rs ShaftBrake::set	addBrake	rust/tests/brake.rs — Clutch modulation equals the braking input.

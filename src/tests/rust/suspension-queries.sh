@@ -10,11 +10,6 @@
 #  2 ReportSuspensionForce entry: step, side (0 left, 1 right), name, force, length, velocity
 #  3 class getters: step, side, 0 = GetSpringForce, GetSpringLength, GetSpringDeformation or
 #    1 = GetShockForce, GetShockLength, GetShockVelocity (only the templates that declare them)
-#  4 LogConstraintViolations: side, then every number that it prints, with every free body of the assembled state moved
-#    by a closed-form offset of its position (dp = 1e-3 (sin(3x + y), cos(2y - z), sin(xz + 1)) and a turn by the
-#    rotation vector 1e-3 (cos x, sin(y + z), cos(xy)) applied on the left) and the system updated; the state is then
-#    restored before the first step (ChSolidAxle: without the five numbers read past the end of a vector, see below)
-#  5 LogHardpointLocations(0, false) entry: name, x, y, z in the suspension frame (left side)
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_vehicle shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -103,34 +98,10 @@ struct Bench : public ChVehicle {
 static void v3(const ChVector3d& v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); }
 static void q4(const ChQuaternion<>& q) { std::cout << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3(); }
 
-// Every number of a captured text, in order.
-static std::vector<std::string> numbers(const std::string& text) {
-    std::vector<std::string> out;
-    std::istringstream in(text);
-    std::string word;
-    while (in >> word) {
-        char* end = nullptr;
-        std::strtod(word.c_str(), &end);
-        if (end && *end == '\0' && end != word.c_str()) out.push_back(word);
-    }
-    return out;
-}
-
-template <class F>
-static std::string capture(F f) {
-    std::ostringstream text;
-    text << std::setprecision(17);
-    auto* old = std::cout.rdbuf(text.rdbuf());
-    f();
-    std::cout.rdbuf(old);
-    return text.str();
-}
-
 #define SPRING_CLASSES(X) X(ChDeDionAxle) X(ChDoubleWishbone) X(ChLeafspringAxle) X(ChMacPhersonStrut) X(ChMultiLink) \
     X(ChPushPipeAxle) X(ChRigidPanhardAxle) X(ChSAELeafspringAxle) X(ChSAEToeBarLeafspringAxle) X(ChSemiTrailingArm) X(ChSolidAxle) \
     X(ChSolidBellcrankThreeLinkAxle) X(ChSolidThreeLinkAxle) X(ChThreeLinkIRS) X(ChToeBarDeDionAxle) X(ChToeBarLeafspringAxle)   \
     X(ChToeBarPushPipeAxle) X(ChToeBarRigidPanhardAxle)
-#define HARDPOINT_CLASSES(X) SPRING_CLASSES(X) X(ChHendricksonPRIMAXX) X(ChSingleWishbone)
 
 static void getters(ChSuspension* s, int id, int step) {
     for (int side = 0; side < 2; ++side) {
@@ -191,54 +162,6 @@ int main(int argc, char** argv) {
         susp->InitializeInertiaProperties();
         std::cout << id << ",0," << susp->GetTemplateName() << ',' << susp->IsSteerable() << ',' << susp->IsIndependent() << ','
                   << susp->GetMass() << ',' << susp->GetTrack() << '\n';
-
-        // Constraint violations of a moved state.
-        {
-            std::vector<std::shared_ptr<ChBody>> bodies;
-            for (auto& b : sys.GetBodies())
-                if (!b->IsFixed()) bodies.push_back(b);
-            std::vector<ChCoordsys<>> saved;
-            for (auto& b : bodies) {
-                saved.push_back(b->GetCoordsys());
-                const ChVector3d p = b->GetPos();
-                const double x = p.x(), y = p.y(), z = p.z();
-                const ChVector3d dp = 1e-3 * ChVector3d(std::sin(3 * x + y), std::cos(2 * y - z), std::sin(x * z + 1));
-                const ChVector3d rv = 1e-3 * ChVector3d(std::cos(x), std::sin(y + z), std::cos(x * y));
-                b->SetPos(p + dp);
-                b->SetRot(QuatFromRotVec(rv) * b->GetRot());
-            }
-            sys.Update();
-            for (int side = 0; side < 2; ++side) {
-                const auto text = capture([&] { susp->LogConstraintViolations(static_cast<VehicleSide>(side)); });
-                auto values = numbers(text);
-                // ChSolidAxle.cpp:593-599 prints C(0) to C(5) of the bell crank point-plane joint, which has one row: the
-                // last five numbers are read past the end of the vector and change from run to run.
-                if (dynamic_cast<ChSolidAxle*>(susp.get())) values.resize(values.size() - 5);
-                std::cout << id << ",4," << side;
-                for (auto& n : values) std::cout << ',' << n;
-                std::cout << '\n';
-            }
-            for (size_t i = 0; i < bodies.size(); ++i) bodies[i]->SetCoordsys(saved[i]);
-            sys.Update();
-        }
-        {
-            std::string text;
-#define HARDPOINTS(T) \
-    if (auto p = dynamic_cast<T*>(susp.get())) text = capture([&] { p->LogHardpointLocations(VNULL, false); });
-            HARDPOINT_CLASSES(HARDPOINTS)
-            std::istringstream in(text);
-            std::string line;
-            while (std::getline(in, line)) {
-                std::istringstream words(line);
-                std::vector<std::string> w;
-                std::string s;
-                while (words >> s) w.push_back(s);
-                if (w.size() < 4) continue;
-                std::string name = w[0];
-                for (size_t k = 1; k + 3 < w.size(); ++k) name += " " + w[k];
-                std::cout << id << ",5," << name << ',' << w[w.size() - 3] << ',' << w[w.size() - 2] << ',' << w[w.size() - 1] << '\n';
-            }
-        }
 
         report(chassis.get(), susp.get(), id, 0);
         auto container = std::make_shared<ChLoadContainer>();

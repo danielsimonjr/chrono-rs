@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class CH_VEHICLE_API ChPitmanArmShafts : public ChSteering {	50	rust/src/steering/column.rs ColumnSpec::install	addPitmanColumn	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Steering link, arm, hinge, universal joint, idler joint and four shafts on a fixed tilted chassis, with a rigid and with a compliant column.
 ChPitmanArmShafts(	52	rust/src/steering/column.rs ColumnSpec	addPitmanColumn	rust/tests/steering_column.rs — A column without a stiffness is rigid. Inertia in the vehicle frame is rejected.
-virtual ~ChPitmanArmShafts();	58	missing	missing	missing — Empty destructor of an owned system part. Rust bodies, joints and shafts follow the ownership of their systems.
+virtual ~ChPitmanArmShafts();	58	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 virtual std::string GetTemplateName() const override { return "PitmanArmShafts"; }	61	rust/src/steering/column.rs ColumnSpec	addPitmanColumn	rust/src/steering/column.rs — The class has no data file. The arm comes from a PitmanArm file and the column from three numbers.
 virtual void Construct(std::shared_ptr<ChChassis> chassis,	67	rust/src/steering/column.rs ColumnSpec::install	addPitmanColumn	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Joint and shaft layout. The axis of the arm coupling is in the axes of the arm; Chrono gives the axis in world coordinates, so the replay sets the axis of Chrono.
 virtual void AddVisualizationAssets(VisualizationType vis) override;	74	missing	missing	missing — Visualization shapes are not modeled.

@@ -1,9 +1,10 @@
 //! Any ChSuspension template read from JSON, and the queries that every
 //! template answers (crate::axle::Template and the query methods of
 //! crate::wheeled::Axle). Installed suspensions are kept in a table of at
-//! most [MAX_SUSPENSIONS] entries; an entry belongs to the world that was
-//! current when it was installed and is refused once `reset` or a restore
-//! replaced that world.
+//! most [MAX_SUSPENSIONS] entries for each world. An entry belongs to the
+//! world that `reset` or an importer installed last and is refused once
+//! another one replaces it. A checkpoint restore keeps the entries: their IDs
+//! then name the bodies and spring-dampers of the restored world.
 use super::{
     coupled::COUPLINGS,
     geometry::{DATA, INPUT},
@@ -88,8 +89,8 @@ pub extern "C" fn suspension_add(
 }
 
 /// Template code (crate::axle::Template::ALL), IsSteerable, IsIndependent,
-/// the left and right spindle body IDs and axle shaft IDs, and the number of
-/// named spring-dampers on the left and on the right. Returns the number of
+/// the left and right spindle body IDs and axle shaft IDs, the number of
+/// named spring-dampers on the left and on the right, and GetTrack (m). Returns the number of
 /// doubles, or zero for an unknown index.
 #[no_mangle]
 pub extern "C" fn suspension_info(index: usize) -> usize {
@@ -106,6 +107,7 @@ pub extern "C" fn suspension_info(index: usize) -> usize {
             h[1] as f64,
             axle.named_tsdas(0)?.len() as f64,
             axle.named_tsdas(1)?.len() as f64,
+            axle.track(),
         ])
     });
     write(row.as_ref().map(|r| &r[..]))

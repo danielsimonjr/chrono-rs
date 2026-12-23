@@ -7,7 +7,7 @@
 //! Lengths in metres, speeds in m/s, forces in newtons, masses in kg and
 //! inertia in kg·m².
 use crate::{
-    composite::{from_components, Component, Tensor},
+    composite::{from_components, rotate_inertia, Component, Tensor},
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
     wheeled::Axle,
@@ -257,6 +257,27 @@ impl Axle {
             Self::Three(_) => Template::ThreeLinkIrs,
             Self::Semi(_) => Template::SemiTrailingArm,
             Self::Single(_) => Template::SingleWishbone,
+        }
+    }
+
+    /// `ChSuspension::GetTrack`: the distance of the spindle centers in the
+    /// data file, in metres.
+    pub fn track(&self) -> f64 {
+        match self {
+            Self::Rigid(a) => a.track,
+            Self::Leaf(a) => a.track,
+            Self::Generic(a) => a.track,
+            Self::Guided(a) => a.base.track,
+            Self::Sae(a) => a.base.track,
+            Self::Reduced(a) => a.track,
+            Self::Double(a) => a.track,
+            Self::Strut(a) => a.track,
+            Self::Solid(a) => a.track,
+            Self::Truck(a) => a.track,
+            Self::Single(a) => a.track,
+            Self::Multi(a) => a.track,
+            Self::Three(a) => a.track,
+            Self::Semi(a) => a.track,
         }
     }
 
@@ -615,19 +636,9 @@ fn composite(parts: &[Part], chassis: Frame, location: Vec3) -> Option<PartInert
         .collect();
     let total = from_components(&components)?;
     let transform = chassis * Frame::new(location, Quat::IDENTITY);
-    let rotation = transform.rotation.normalized();
-    // Columns of R are the subsystem axes in the world: I_local = Rᵀ I R.
-    let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| rotation.rotate(v));
-    let column = |i: usize| [axes[i].x, axes[i].y, axes[i].z];
-    let mut inertia = [[0.; 3]; 3];
-    for (i, row) in inertia.iter_mut().enumerate() {
-        for (j, value) in row.iter_mut().enumerate() {
-            let (a, b) = (column(i), column(j));
-            *value = (0..3)
-                .map(|k| a[k] * (0..3).map(|l| total.inertia[k][l] * b[l]).sum::<f64>())
-                .sum();
-        }
-    }
+    // The subsystem axes in the world are the rows of Rᵀ: I_local = Rᵀ I R.
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| transform.rotation.rotate(v));
+    let inertia = rotate_inertia(&total.inertia, &axes.map(|a| [a.x, a.y, a.z]))?;
     Some(PartInertia {
         mass: total.mass,
         com: transform.inverse_transform_point(total.com),

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class CH_VEHICLE_API ChPitmanArm : public ChSteering {	47	rust/src/steering/pitman.rs PitmanSpec::install	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Steering link, arm, hinge motor, universal joint and idler joint on a fixed tilted chassis.
-virtual ~ChPitmanArm();	49	missing	missing	missing — Empty destructor of an owned system part. Rust bodies and joints follow System ownership.
+virtual ~ChPitmanArm();	49	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 virtual std::string GetTemplateName() const override { return "PitmanArm"; }	52	rust/src/steering/pitman/json.rs PitmanSpec::from_json	addPitmanArm	rust/src/steering/pitman/json.rs — Only the PitmanArm template is accepted, and a wrong template is rejected.
 virtual void Construct(std::shared_ptr<ChChassis> chassis,	58	rust/src/steering/pitman.rs PitmanSpec::install	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Mount frame, body frames, hinge, universal and revolute-spherical joint frames.
 virtual void AddVisualizationAssets(VisualizationType vis) override;	65	missing	missing	missing — Visualization shapes are not modeled.
