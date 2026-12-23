@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 const dir = process.argv[2];
 assert.deepEqual((await readdir(dir)).sort(), [
     "LICENSE", "chrono-net.mjs", "chrono.mjs", "chrono_rs.wasm", "controls.mjs", "dem-gpu.mjs", "dem-shader.mjs",
-    "denoise-shader.mjs", "emitter.mjs", "image.mjs", "loads.mjs", "matrix-gpu.mjs", "matrix-shader.mjs", "ray-tracer.mjs",
+    "emitter.mjs", "image.mjs", "loads.mjs", "matrix-gpu.mjs", "matrix-shader.mjs", "ray-tracer.mjs",
     "rays-shader.mjs", "render-glsl.mjs", "render-gpu.mjs", "render-shader.mjs", "render.mjs",
     "scm-gpu.mjs", "scm-shader.mjs", "sph-gpu.mjs", "sph-shader.mjs",
 ]);
