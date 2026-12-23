@@ -228,9 +228,25 @@ test evidence can still have an implementation.
 | [ChAssembly.h](ChAssembly.h.tsv) | 110 | 97 | 97 | 97 |
 | [ChBody.h](ChBody.h.tsv) | 19 | 0 | 0 | 0 |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 7 | 12 | 11 |
+| [ChBodyEasy.h](ChBodyEasy.h.tsv) | 44 | 19 | 24 | 24 |
+| [ChBodyFrame.h](ChBodyFrame.h.tsv) | 17 | 3 | 6 | 5 |
+| [ChContact.h](ChContact.h.tsv) | 28 | 16 | 17 | 16 |
+| [ChContactContainer.h](ChContactContainer.h.tsv) | 23 | 11 | 14 | 13 |
+| [ChContactContainerNSC.h](ChContactContainerNSC.h.tsv) | 32 | 17 | 24 | 19 |
+| [ChContactContainerSMC.h](ChContactContainerSMC.h.tsv) | 23 | 12 | 16 | 15 |
+| [ChContactForcePhysicalSMC.h](ChContactForcePhysicalSMC.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChContactMaterial.h](ChContactMaterial.h.tsv) | 55 | 10 | 13 | 12 |
 | [ChContactMaterialNSC.h](ChContactMaterialNSC.h.tsv) | 42 | 5 | 9 | 7 |
 | [ChContactMaterialSMC.h](ChContactMaterialSMC.h.tsv) | 51 | 3 | 7 | 5 |
+| [ChContactNSC.h](ChContactNSC.h.tsv) | 31 | 13 | 22 | 13 |
+| [ChContactNSCrolling.h](ChContactNSCrolling.h.tsv) | 29 | 13 | 21 | 13 |
+| [ChContactSMC.h](ChContactSMC.h.tsv) | 22 | 10 | 13 | 11 |
+| [ChContactable.h](ChContactable.h.tsv) | 29 | 20 | 25 | 21 |
+| [ChConveyor.h](ChConveyor.h.tsv) | 61 | 61 | 61 | 61 |
+| [ChExternalDynamicsDAE.h](ChExternalDynamicsDAE.h.tsv) | 56 | 56 | 56 | 56 |
+| [ChExternalDynamicsODE.h](ChExternalDynamicsODE.h.tsv) | 37 | 27 | 27 | 28 |
+| [ChFeeder.h](ChFeeder.h.tsv) | 24 | 24 | 24 | 24 |
+| [ChForce.h](ChForce.h.tsv) | 48 | 24 | 28 | 28 |
 | [ChHydraulicActuator.h](ChHydraulicActuator.h.tsv) | 12 | 0 | 0 | 0 |
 | [ChHydraulicCircuit.h](ChHydraulicCircuit.h.tsv) | 23 | 1 | 5 | 1 |
 | [ChIndexedNodes.h](ChIndexedNodes.h.tsv) | 8 | 5 | 5 | 5 |
@@ -287,7 +303,14 @@ test evidence can still have an implementation.
 | [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 50 | 52 | 52 |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 12 | 16 | 11 |
 | [ChMassProperties.h](ChMassProperties.h.tsv) | 25 | 1 | 1 | 1 |
+| [ChModalAnalysis.h](ChModalAnalysis.h.tsv) | 19 | 11 | 11 | 11 |
+| [ChModalAnalysisDamped.h](ChModalAnalysisDamped.h.tsv) | 8 | 2 | 3 | 2 |
+| [ChModalAnalysisUndamped.h](ChModalAnalysisUndamped.h.tsv) | 10 | 2 | 4 | 2 |
+| [ChNodeBase.h](ChNodeBase.h.tsv) | 35 | 29 | 31 | 31 |
+| [ChNodeXYZ.h](ChNodeXYZ.h.tsv) | 34 | 20 | 22 | 22 |
 | [ChObject.h](ChObject.h.tsv) | 34 | 12 | 12 | 18 |
+| [ChParticleCloud.h](ChParticleCloud.h.tsv) | 109 | 108 | 108 | 108 |
+| [ChPhysicsItem.h](ChPhysicsItem.h.tsv) | 75 | 32 | 37 | 33 |
 | [ChProximityContainer.h](ChProximityContainer.h.tsv) | 19 | 4 | 4 | 4 |
 | [ChShaft.h](ChShaft.h.tsv) | 62 | 10 | 10 | 10 |
 | [ChShaftBodyConstraint.h](ChShaftBodyConstraint.h.tsv) | 62 | 8 | 8 | 8 |
@@ -742,7 +765,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15297 | 4664 | 5519 | 4969 |
+| **All reviewed declarations** | 17103 | 5712 | 6686 | 6131 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
