@@ -43,26 +43,14 @@ pub struct RigidRigid {
     m_inv_d: Vec<(usize, usize, f64)>,
 }
 
-// The cross product of multicore_math (simd_non.h).
+// Cross and Rotate of multicore_math (real3.h, real4.cpp) round as
+// Vec3::cross and Quat::rotate do.
 fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    Vec3::new(
-        a.y * b.z - a.z * b.y,
-        a.z * b.x - a.x * b.z,
-        a.x * b.y - a.y * b.x,
-    )
+    a.cross(b)
 }
 
-// Rotate(v, q) of multicore_math real4.cpp.
 fn rotate(v: Vec3, q: Quat) -> Vec3 {
-    let u = Vec3::new(q.x, q.y, q.z);
-    let c = cross(u, v);
-    let t = Vec3::new(2. * c.x, 2. * c.y, 2. * c.z);
-    let d = cross(u, t);
-    Vec3::new(
-        v.x + q.w * t.x + d.x,
-        v.y + q.w * t.y + d.y,
-        v.z + q.w * t.z + d.z,
-    )
+    q.rotate(v)
 }
 
 /// `Orthogonalize` of ChConstraintUtils: the two tangents (V, W) of the

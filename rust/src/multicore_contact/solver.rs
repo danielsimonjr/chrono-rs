@@ -15,6 +15,7 @@
 
 use super::settings::{SolverMeasures, SolverSettings, SolverType};
 use super::{project_one, Contact, Mode};
+use crate::utils_validation::{eigen_dot as dot, eigen_sum};
 
 /// Largest number of contacts that [`SchurProblem::new`] accepts (the
 /// contact limit of the sphere step).
@@ -79,36 +80,10 @@ impl Csr {
     }
 }
 
-/// Sum of `f(0..n)` in the order of Eigen's vectorized reduction.
+/// Sum of `f(0..n)` in the order of Eigen's vectorized reduction
+/// ([`eigen_sum`]).
 fn redux(n: usize, f: impl Fn(usize) -> f64) -> f64 {
-    if n < 2 {
-        return if n == 1 { f(0) } else { 0. };
-    }
-    let aligned = n / 2 * 2;
-    let aligned2 = n / 4 * 4;
-    let mut p0 = [f(0), f(1)];
-    if aligned > 2 {
-        let mut p1 = [f(2), f(3)];
-        let mut i = 4;
-        while i < aligned2 {
-            p0 = [p0[0] + f(i), p0[1] + f(i + 1)];
-            p1 = [p1[0] + f(i + 2), p1[1] + f(i + 3)];
-            i += 4;
-        }
-        p0 = [p0[0] + p1[0], p0[1] + p1[1]];
-        if aligned > aligned2 {
-            p0 = [p0[0] + f(aligned2), p0[1] + f(aligned2 + 1)];
-        }
-    }
-    let mut res = p0[0] + p0[1];
-    for i in aligned..n {
-        res += f(i);
-    }
-    res
-}
-
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    redux(a.len(), |i| a[i] * b[i])
+    eigen_sum(&(0..n).map(f).collect::<Vec<_>>())
 }
 
 fn norm(a: &[f64]) -> f64 {
