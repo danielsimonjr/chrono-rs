@@ -1,11 +1,9 @@
 name	line	rust	js	evidence
-~HMMWV_Vehicle()	41	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-GetNumberAxles()	43	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-GetWheelbase()	45	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-GetMinTurningRadius()	46	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-GetMaxSteeringAngle()	47	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-SetInitWheelAngVel(const std::vector<double>& omega)	49	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-HMMWV_Vehicle(const std::string& name, ChContactMethod contactMethod, DrivelineTypeWV driveType)	55	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-ChWheeledVehicle(name, contactMethod)	56	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-HMMWV_Vehicle(const std::string& name, ChSystem* system, DrivelineTypeWV driveType)	58	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
-ChWheeledVehicle(name, system)	59	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+~HMMWV_Vehicle()	41	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Automatic cleanup.
+GetNumberAxles()	43	rust/src/vehicle_models.rs json	addWheeledVehicle	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the installed vehicle.
+GetWheelbase()	45	rust/src/vehicle_models.rs json	addWheeledVehicle	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the installed vehicle.
+GetMinTurningRadius()	46	rust/src/vehicle_models.rs json	createVehicleModels	missing — Copied into the description; the port readers do not use the key.
+GetMaxSteeringAngle()	47	rust/src/vehicle_models.rs json	createVehicleModels	missing — Copied into the description; the port readers do not use the key.
+SetInitWheelAngVel(const std::vector<double>& omega)	49	rust/src/wheeled.rs install spin	addWheeledVehicle	missing — The spin argument of the install; not replayed against the class.
+HMMWV_Vehicle(const std::string& name, ChContactMethod contactMethod, DrivelineTypeWV driveType)	55	rust/src/vehicle_models.rs json + input_files	addWheeledVehicle	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — The description names the part classes; installed at the origin, its spindles, wheels and mass equal the C++ vehicle after Initialize.
+HMMWV_Vehicle(const std::string& name, ChSystem* system, DrivelineTypeWV driveType)	58	rust/src/vehicle_models.rs json + input_files	addWheeledVehicle	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — The description names the part classes; installed at the origin, its spindles, wheels and mass equal the C++ vehicle after Initialize.

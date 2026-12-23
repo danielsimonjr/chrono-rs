@@ -473,6 +473,8 @@ models-tracked-shoes.csv	models-tracked		shoes.csv
 models-tracked-bodies.csv	models-tracked		bodies.csv
 models-tracked-powertrain.csv	models-tracked-powertrain		sweep.csv
 models-tracked-shafts.csv	models-tracked-powertrain		shafts.csv
+models-vehicles.csv	models-vehicles		vehicles.csv
+models-vehicles-wheels.csv	models-vehicles		vehicles-wheels.csv
 models-powertrain-shift.csv	models-powertrain		shift.csv
 models-powertrain.csv	models-powertrain		powertrain.csv
 models-reduced.csv	models-reduced		reduced.csv

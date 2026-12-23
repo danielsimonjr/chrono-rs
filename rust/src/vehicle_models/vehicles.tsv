@@ -1,0 +1,178 @@
+citybus	CityBus_Vehicle	Name	s	CityBus_Vehicle
+citybus	CityBus_Vehicle	Type	s	Vehicle
+citybus	CityBus_Vehicle	Template	s	WheeledVehicle
+citybus	CityBus_Vehicle	Chassis|Input File	s	CityBus_Chassis
+citybus	CityBus_Vehicle	Axles[0]|Suspension Input File	s	CityBus_ToeBarLeafspringAxle
+citybus	CityBus_Vehicle	Axles[0]|Suspension Location	v	0,0,0.54500000000000004
+citybus	CityBus_Vehicle	Axles[0]|Steering Index	n	0
+citybus	CityBus_Vehicle	Axles[0]|Left Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle	Axles[0]|Right Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle	Axles[0]|Left Brake Input File	s	CityBus_BrakeSimple
+citybus	CityBus_Vehicle	Axles[0]|Right Brake Input File	s	CityBus_BrakeSimple
+citybus	CityBus_Vehicle	Axles[1]|Suspension Input File	s	CityBus_LeafspringAxle
+citybus	CityBus_Vehicle	Axles[1]|Suspension Location	v	-7.1840000000000002,0,0.54500000000000004
+citybus	CityBus_Vehicle	Axles[1]|Wheel Separation	n	0.33528000000000002
+citybus	CityBus_Vehicle	Axles[1]|Left Inside Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle	Axles[1]|Right Inside Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle	Axles[1]|Left Outside Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle	Axles[1]|Right Outside Wheel Input File	s	CityBus_Wheel
+citybus	CityBus_Vehicle	Axles[1]|Left Brake Input File	s	CityBus_BrakeSimple
+citybus	CityBus_Vehicle	Axles[1]|Right Brake Input File	s	CityBus_BrakeSimple
+citybus	CityBus_Vehicle	Steering Subsystems[0]|Input File	s	CityBus_RotaryArm
+citybus	CityBus_Vehicle	Steering Subsystems[0]|Location	v	0,0,0.54500000000000004
+citybus	CityBus_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+citybus	CityBus_Vehicle	Wheelbase	n	7.1840000000000002
+citybus	CityBus_Vehicle	Minimum Turning Radius	n	13.1
+citybus	CityBus_Vehicle	Maximum Steering Angle (deg)	n	27
+citybus	CityBus_Vehicle	Driveline|Input File	s	CityBus_Driveline2WD
+citybus	CityBus_Vehicle	Driveline|Suspension Indexes	v	1
+hmmwv	HMMWV_VehicleFull	Name	s	HMMWV_VehicleFull
+hmmwv	HMMWV_VehicleFull	Type	s	Vehicle
+hmmwv	HMMWV_VehicleFull	Template	s	WheeledVehicle
+hmmwv	HMMWV_VehicleFull	Chassis|Input File	s	HMMWV_Chassis
+hmmwv	HMMWV_VehicleFull	Axles[0]|Suspension Input File	s	HMMWV_DoubleWishboneFront
+hmmwv	HMMWV_VehicleFull	Axles[0]|Suspension Location	v	1.688965,0,0
+hmmwv	HMMWV_VehicleFull	Axles[0]|Steering Index	n	0
+hmmwv	HMMWV_VehicleFull	Axles[0]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull	Axles[0]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull	Axles[0]|Left Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleFull	Axles[0]|Right Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleFull	Axles[1]|Suspension Input File	s	HMMWV_DoubleWishboneRear
+hmmwv	HMMWV_VehicleFull	Axles[1]|Suspension Location	v	-1.688965,0,0
+hmmwv	HMMWV_VehicleFull	Axles[1]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull	Axles[1]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull	Axles[1]|Left Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleFull	Axles[1]|Right Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleFull	Steering Subsystems[0]|Input File	s	HMMWV_PitmanArm
+hmmwv	HMMWV_VehicleFull	Steering Subsystems[0]|Location	v	1.24498,0,0.101322
+hmmwv	HMMWV_VehicleFull	Steering Subsystems[0]|Orientation	v	0.98699636656023193,0,0.1607425656038261,0
+hmmwv	HMMWV_VehicleFull	Wheelbase	n	3.3780000000000001
+hmmwv	HMMWV_VehicleFull	Minimum Turning Radius	n	7.6200000000000001
+hmmwv	HMMWV_VehicleFull	Maximum Steering Angle (deg)	n	30.230000000000004
+hmmwv	HMMWV_VehicleFull	Driveline|Input File	s	HMMWV_Driveline4WD
+hmmwv	HMMWV_VehicleFull	Driveline|Suspension Indexes	v	0,1
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Name	s	HMMWV_VehicleFull_RWD_Shafts_RackPinion
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Type	s	Vehicle
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Template	s	WheeledVehicle
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Chassis|Input File	s	HMMWV_Chassis
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[0]|Suspension Input File	s	HMMWV_DoubleWishboneFront
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[0]|Suspension Location	v	1.688965,0,0
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[0]|Steering Index	n	0
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[0]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[0]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[0]|Left Brake Input File	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[0]|Right Brake Input File	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[1]|Suspension Input File	s	HMMWV_DoubleWishboneRear
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[1]|Suspension Location	v	-1.688965,0,0
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[1]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[1]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[1]|Left Brake Input File	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Axles[1]|Right Brake Input File	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Steering Subsystems[0]|Input File	s	HMMWV_RackPinion
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Steering Subsystems[0]|Location	v	1.24498,0,0.101322
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Steering Subsystems[0]|Orientation	v	0.98699636656023193,0,0.1607425656038261,0
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Wheelbase	n	3.3780000000000001
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Minimum Turning Radius	n	7.6200000000000001
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Maximum Steering Angle (deg)	n	30.230000000000004
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Driveline|Input File	s	HMMWV_Driveline2WD
+hmmwv	HMMWV_VehicleFull_RWD_Shafts_RackPinion	Driveline|Suspension Indexes	v	1
+hmmwv	HMMWV_VehicleReduced	Name	s	HMMWV_VehicleReduced
+hmmwv	HMMWV_VehicleReduced	Type	s	Vehicle
+hmmwv	HMMWV_VehicleReduced	Template	s	WheeledVehicle
+hmmwv	HMMWV_VehicleReduced	Chassis|Input File	s	HMMWV_Chassis
+hmmwv	HMMWV_VehicleReduced	Axles[0]|Suspension Input File	s	HMMWV_DoubleWishboneReducedFront
+hmmwv	HMMWV_VehicleReduced	Axles[0]|Suspension Location	v	1.6913860000000001,0,0.026390599999999997
+hmmwv	HMMWV_VehicleReduced	Axles[0]|Steering Index	n	0
+hmmwv	HMMWV_VehicleReduced	Axles[0]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleReduced	Axles[0]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleReduced	Axles[0]|Left Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleReduced	Axles[0]|Right Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleReduced	Axles[1]|Suspension Input File	s	HMMWV_DoubleWishboneReducedRear
+hmmwv	HMMWV_VehicleReduced	Axles[1]|Suspension Location	v	-1.6865600000000001,0,0.026390599999999997
+hmmwv	HMMWV_VehicleReduced	Axles[1]|Left Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleReduced	Axles[1]|Right Wheel Input File	s	HMMWV_Wheel
+hmmwv	HMMWV_VehicleReduced	Axles[1]|Left Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleReduced	Axles[1]|Right Brake Input File	s	HMMWV_BrakeSimple
+hmmwv	HMMWV_VehicleReduced	Steering Subsystems[0]|Input File	s	HMMWV_RackPinion
+hmmwv	HMMWV_VehicleReduced	Steering Subsystems[0]|Location	v	1.4410689999999999,0,0.0806196
+hmmwv	HMMWV_VehicleReduced	Steering Subsystems[0]|Orientation	v	1,0,0,0
+hmmwv	HMMWV_VehicleReduced	Wheelbase	n	3.3780000000000001
+hmmwv	HMMWV_VehicleReduced	Minimum Turning Radius	n	7.6200000000000001
+hmmwv	HMMWV_VehicleReduced	Maximum Steering Angle (deg)	n	30.230000000000004
+hmmwv	HMMWV_VehicleReduced	Driveline|Input File	s	HMMWV_Driveline4WD
+hmmwv	HMMWV_VehicleReduced	Driveline|Suspension Indexes	v	0,1
+mrole	mrole_VehicleReduced	Name	s	mrole_VehicleReduced
+mrole	mrole_VehicleReduced	Type	s	Vehicle
+mrole	mrole_VehicleReduced	Template	s	WheeledVehicle
+mrole	mrole_VehicleReduced	Chassis|Input File	s	mrole_Chassis
+mrole	mrole_VehicleReduced	Axles[0]|Suspension Input File	s	mrole_DoubleWishboneReducedFront
+mrole	mrole_VehicleReduced	Axles[0]|Suspension Location	v	1.6913860000000001,0,0.026390599999999997
+mrole	mrole_VehicleReduced	Axles[0]|Steering Index	n	0
+mrole	mrole_VehicleReduced	Axles[0]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleReduced	Axles[0]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleReduced	Axles[0]|Left Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleReduced	Axles[0]|Right Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleReduced	Axles[1]|Suspension Input File	s	mrole_DoubleWishboneReducedRear
+mrole	mrole_VehicleReduced	Axles[1]|Suspension Location	v	-1.6865600000000001,0,0.026390599999999997
+mrole	mrole_VehicleReduced	Axles[1]|Left Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleReduced	Axles[1]|Right Wheel Input File	s	mrole_Wheel
+mrole	mrole_VehicleReduced	Axles[1]|Left Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleReduced	Axles[1]|Right Brake Input File	s	mrole_BrakeSimple
+mrole	mrole_VehicleReduced	Steering Subsystems[0]|Input File	s	mrole_RackPinion1
+mrole	mrole_VehicleReduced	Steering Subsystems[0]|Location	v	1.4410689999999999,0,0.0806196
+mrole	mrole_VehicleReduced	Steering Subsystems[0]|Orientation	v	1,0,0,0
+mrole	mrole_VehicleReduced	Wheelbase	n	4.2249999999999996
+mrole	mrole_VehicleReduced	Minimum Turning Radius	n	9.0999999999999996
+mrole	mrole_VehicleReduced	Maximum Steering Angle (deg)	n	24.66
+mrole	mrole_VehicleReduced	Driveline|Input File	s	mrole_Driveline4WD
+mrole	mrole_VehicleReduced	Driveline|Suspension Indexes	v	0,1
+uaz	UAZBUS_Vehicle	Name	s	UAZBUS_Vehicle
+uaz	UAZBUS_Vehicle	Type	s	Vehicle
+uaz	UAZBUS_Vehicle	Template	s	WheeledVehicle
+uaz	UAZBUS_Vehicle	Chassis|Input File	s	UAZBUS_Chassis
+uaz	UAZBUS_Vehicle	Axles[0]|Suspension Input File	s	UAZBUS_ToeBarLeafspringAxle
+uaz	UAZBUS_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+uaz	UAZBUS_Vehicle	Axles[0]|Steering Index	n	0
+uaz	UAZBUS_Vehicle	Axles[0]|Left Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_Vehicle	Axles[0]|Right Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_Vehicle	Axles[0]|Left Brake Input File	s	UAZBUS_BrakeSimpleFront
+uaz	UAZBUS_Vehicle	Axles[0]|Right Brake Input File	s	UAZBUS_BrakeSimpleFront
+uaz	UAZBUS_Vehicle	Axles[1]|Suspension Input File	s	UAZBUS_LeafspringAxle
+uaz	UAZBUS_Vehicle	Axles[1]|Suspension Location	v	-2.2999999999999998,0,0
+uaz	UAZBUS_Vehicle	Axles[1]|Left Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_Vehicle	Axles[1]|Right Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_Vehicle	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeSimpleFront
+uaz	UAZBUS_Vehicle	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeSimpleFront
+uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Input File	s	UAZBUS_RotaryArm
+uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+uaz	UAZBUS_Vehicle	Wheelbase	n	2.2999999999999998
+uaz	UAZBUS_Vehicle	Minimum Turning Radius	n	5.7999999999999998
+uaz	UAZBUS_Vehicle	Maximum Steering Angle (deg)	n	27
+uaz	UAZBUS_Vehicle	Driveline|Input File	s	UAZBUS_Driveline4WD
+uaz	UAZBUS_Vehicle	Driveline|Suspension Indexes	v	0,1
+uaz	UAZBUS_Vehicle_Shafts	Name	s	UAZBUS_Vehicle_Shafts
+uaz	UAZBUS_Vehicle_Shafts	Type	s	Vehicle
+uaz	UAZBUS_Vehicle_Shafts	Template	s	WheeledVehicle
+uaz	UAZBUS_Vehicle_Shafts	Chassis|Input File	s	UAZBUS_Chassis
+uaz	UAZBUS_Vehicle_Shafts	Axles[0]|Suspension Input File	s	UAZBUS_ToeBarLeafspringAxle
+uaz	UAZBUS_Vehicle_Shafts	Axles[0]|Suspension Location	v	0,0,0
+uaz	UAZBUS_Vehicle_Shafts	Axles[0]|Steering Index	n	0
+uaz	UAZBUS_Vehicle_Shafts	Axles[0]|Left Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_Vehicle_Shafts	Axles[0]|Right Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_Vehicle_Shafts	Axles[0]|Left Brake Input File	s	UAZBUS_BrakeShaftsFront
+uaz	UAZBUS_Vehicle_Shafts	Axles[0]|Right Brake Input File	s	UAZBUS_BrakeShaftsFront
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Suspension Input File	s	UAZBUS_LeafspringAxle
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Suspension Location	v	-2.2999999999999998,0,0
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	UAZBUS_Wheel
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeShaftsFront
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeShaftsFront
+uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	UAZBUS_RotaryArm
+uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
+uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
+uaz	UAZBUS_Vehicle_Shafts	Wheelbase	n	2.2999999999999998
+uaz	UAZBUS_Vehicle_Shafts	Minimum Turning Radius	n	5.7999999999999998
+uaz	UAZBUS_Vehicle_Shafts	Maximum Steering Angle (deg)	n	27
+uaz	UAZBUS_Vehicle_Shafts	Driveline|Input File	s	UAZBUS_Driveline4WD
+uaz	UAZBUS_Vehicle_Shafts	Driveline|Suspension Indexes	v	0,1

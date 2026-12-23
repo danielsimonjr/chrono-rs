@@ -24,7 +24,9 @@
 //! (`models-tracked.sh`), whose `Input File` keys name other descriptions of
 //! the table, and their engines and transmissions, with the `EngineShafts` and
 //! `AutomaticTransmissionShafts` of the HMMWV and mrole
-//! (`models-tracked-powertrain.sh`). The descriptions
+//! (`models-tracked-powertrain.sh`), and the wheeled vehicles of the CityBus,
+//! HMMWV, mrole and UAZBUS (`models-vehicles.sh`), whose `Input File` keys
+//! name the part classes; [input_files] gives their part catalog. The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; map engine
@@ -66,7 +68,7 @@
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object; keys `name[0]`, `name[1]`, ...
 /// in order hold the objects of one array.
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 12] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -78,6 +80,7 @@ const TABLES: [&str; 11] = [
     include_str!("vehicle_models/tracked.tsv"),
     include_str!("vehicle_models/tracked-powertrain.tsv"),
     include_str!("vehicle_models/reduced.tsv"),
+    include_str!("vehicle_models/vehicles.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -288,6 +291,24 @@ fn render(class: &str, edit: impl Fn(&Row) -> Option<String>) -> Option<String> 
     object(&rows, 0)
 }
 
+/// The part catalog of a description: the description of each class that
+/// its `Input File` keys name, by class name, as the readers of
+/// [crate::wheeled] take it (for example
+/// [crate::wheeled::ShaftVehicleSpec::from_json] with the description of
+/// `UAZBUS_Vehicle`). `None` for an unknown class or a named class without a
+/// description.
+pub fn input_files(class: &str) -> Option<std::collections::BTreeMap<&'static str, String>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut found = false;
+    for r in rows().filter(|r| r.class == class) {
+        found = true;
+        if r.kind == b's' && r.path.ends_with("Input File") && !files.contains_key(r.value) {
+            files.insert(r.value, json(r.value)?);
+        }
+    }
+    found.then_some(files)
+}
+
 /// The steering column of a Pitman arm with shafts (`hmmwv::HMMWV_PitmanArmShafts`,
 /// `mrole::mrole_PitmanArmShafts`, from ChPitmanArmShafts), from the port keys
 /// "Steering Column|Gear Ratio", "Inertia" [kg.m2] and "Compliance" of its
@@ -355,7 +376,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 277);
+        assert_eq!(names.len(), 284);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

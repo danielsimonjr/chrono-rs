@@ -1,0 +1,157 @@
+//! The wheeled vehicle classes CityBus_Vehicle, HMMWV_VehicleFull,
+//! HMMWV_VehicleReduced, mrole_VehicleReduced and UAZBUS_Vehicle, read from
+//! their descriptions in [chrono_rs::vehicle_models], whose `Input File` keys
+//! name the descriptions of their parts in the other tables, by the existing
+//! ShaftVehicleSpec reader, and installed at the origin. Generator:
+//! src/tests/rust/models-vehicles.sh, which initializes each C++ vehicle at the
+//! origin. models-vehicles.csv: variant, total mass of the bodies [kg],
+//! wheelbase [m], minimum turning radius [m], maximum steering angle [rad],
+//! number of axles. models-vehicles-wheels.csv: variant, axle, wheel (0 left,
+//! 1 right, 2 outer left, 3 outer right), spindle position xyz and wheel
+//! position xyz [m].
+//!
+//! UAZBUS_Vehicle connects both differentials of its 4WD driveline to the rear
+//! axle (UAZBUS_Vehicle.cpp:127); its description drives axles 0 and 1, the
+//! documented default, because the readers require one index per axle in
+//! order. The positions and masses do not depend on it.
+//!
+//! Tolerance, declared before the comparison: 1e-12 relative to
+//! max(1, |value|), for positions that the port computes from the same
+//! hardpoints and for the mass sum.
+use chrono_rs::{
+    coupled::Couplings,
+    math::{Frame, Vec3},
+    physics::System,
+    shaft::checkpoint::Train,
+    vehicle_models,
+    wheeled::{ShaftVehicle, ShaftVehicleSpec},
+};
+use std::collections::BTreeMap;
+
+const TOLERANCE: f64 = 1e-12;
+/// Descriptions of the variants, in the order of the generator.
+const VARIANTS: [&str; 7] = [
+    "CityBus_Vehicle",
+    "HMMWV_VehicleFull",
+    "HMMWV_VehicleFull_RWD_Shafts_RackPinion",
+    "HMMWV_VehicleReduced",
+    "mrole_VehicleReduced",
+    "UAZBUS_Vehicle",
+    "UAZBUS_Vehicle_Shafts",
+];
+
+fn rows(text: &str) -> Vec<Vec<f64>> {
+    text.lines()
+        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect()
+}
+
+fn spec(name: &str) -> ShaftVehicleSpec {
+    let files = vehicle_models::input_files(name).unwrap();
+    let parts: BTreeMap<&str, &str> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    ShaftVehicleSpec::from_json(&vehicle_models::json(name).unwrap(), &parts).unwrap()
+}
+
+fn install(spec: &ShaftVehicleSpec) -> (System, ShaftVehicle) {
+    let mut world = System::new(Vec3::ZERO);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let car = spec
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            Frame::IDENTITY,
+            0.,
+            [0.; 4],
+        )
+        .unwrap();
+    (world, car)
+}
+
+#[test]
+fn model_vehicles_match_cpp() {
+    let vehicles = rows(include_str!("models-vehicles.csv"));
+    let wheels = rows(include_str!("models-vehicles-wheels.csv"));
+    assert_eq!(vehicles.len(), VARIANTS.len());
+    let mut worst = 0_f64;
+    let mut close = |actual: f64, expected: f64, label: &str| {
+        let err = (actual - expected).abs() / expected.abs().max(1.);
+        worst = worst.max(err);
+        assert!(err < TOLERANCE, "{label}: {actual} against {expected}");
+    };
+    let mut count = 0;
+    for (n, row) in vehicles.iter().enumerate() {
+        let name = VARIANTS[n];
+        assert_eq!((row.len(), row[0], row[5]), (6, n as f64, 2.), "{name}");
+        let spec = spec(name);
+        let (world, car) = install(&spec);
+        close(car.wheelbase, row[2], &format!("{name} wheelbase"));
+        let mass: f64 = world.bodies().iter().map(|b| b.mass()).sum();
+        close(mass, row[1], &format!("{name} mass"));
+        let axles = [car.front.spindles(), car.rear.spindles()];
+        for w in wheels.iter().filter(|w| w[0] == n as f64) {
+            let (axle, wheel) = (w[1] as usize, w[2] as usize);
+            let side = wheel % 2;
+            let spindle = world.body(axles[axle][side]).unwrap().position;
+            let spindle = [spindle.x, spindle.y, spindle.z];
+            let id = if wheel < 2 {
+                car.wheels[2 * axle + side]
+            } else {
+                car.outer_wheels[axle].unwrap()[side]
+            };
+            let position = world.wheel_state(id).unwrap().position;
+            let position = [position.x, position.y, position.z];
+            for k in 0..3 {
+                close(
+                    spindle[k],
+                    w[3 + k],
+                    &format!("{name} spindle {axle} {wheel} {k}"),
+                );
+                close(
+                    position[k],
+                    w[6 + k],
+                    &format!("{name} wheel {axle} {wheel} {k}"),
+                );
+            }
+            count += 1;
+        }
+    }
+    assert_eq!(count, wheels.len());
+    assert_eq!(count, 30);
+    eprintln!(
+        "{} vehicles, {count} wheels, largest relative error {worst:e}",
+        vehicles.len()
+    );
+}
+
+#[test]
+fn vehicle_descriptions_name_table_parts() {
+    // The catalog holds exactly the classes that the description names.
+    let files = vehicle_models::input_files("UAZBUS_Vehicle").unwrap();
+    assert_eq!(
+        files.keys().copied().collect::<Vec<_>>(),
+        [
+            "UAZBUS_BrakeSimpleFront",
+            "UAZBUS_Chassis",
+            "UAZBUS_Driveline4WD",
+            "UAZBUS_LeafspringAxle",
+            "UAZBUS_RotaryArm",
+            "UAZBUS_ToeBarLeafspringAxle",
+            "UAZBUS_Wheel"
+        ]
+    );
+    assert!(vehicle_models::input_files("UAZBUS_Unknown").is_none());
+    // A part missing from the catalog, or a repeated driven axle as compiled
+    // in UAZBUS_Vehicle.cpp, is rejected.
+    let text = vehicle_models::json("UAZBUS_Vehicle").unwrap();
+    let mut parts: BTreeMap<&str, &str> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    assert!(ShaftVehicleSpec::from_json(&text, &parts).is_some());
+    let twice = text.replace(
+        "\"Suspension Indexes\":[0.0,1.0]",
+        "\"Suspension Indexes\":[1.0,1.0]",
+    );
+    assert_ne!(twice, text);
+    assert!(ShaftVehicleSpec::from_json(&twice, &parts).is_none());
+    parts.remove("UAZBUS_RotaryArm");
+    assert!(ShaftVehicleSpec::from_json(&text, &parts).is_none());
+}
