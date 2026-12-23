@@ -558,3 +558,46 @@ fn bodies_outside_the_active_box_stay_asleep() {
     assert_eq!(boxed[2], free[2]);
     assert_eq!(boxed[3], free[3]);
 }
+
+#[test]
+fn reported_forces_follow_the_last_stage_that_ran() {
+    // ReportAllContacts reads the layout of local_solver_mode, the last
+    // stage that ran: a NORMAL step reports normal forces only, and a
+    // SPINNING step whose spinning stage has no iterations reports no
+    // torque.
+    let mut normal = scene(0);
+    let mut s = *normal.solver_settings();
+    s.solver_mode = Mode::Normal;
+    (s.max_iteration_normal, s.max_iteration_sliding) = (30, 0);
+    normal.set_solver_settings(s);
+    for _ in 0..10 {
+        normal.step(STEP).unwrap();
+    }
+    let report = normal.report_contacts().unwrap();
+    assert!(!report.is_empty());
+    assert!(report
+        .iter()
+        .all(|c| c.force.y == 0. && c.force.z == 0. && c.torque == Vec3::ZERO));
+    assert!(report.iter().any(|c| c.force.x > 0.));
+
+    // Over 50 steps of the slope: tangential forces without the spinning
+    // stage, torques with it.
+    let run = |spinning: bool| {
+        let mut sys = scene(1);
+        let mut s = *sys.solver_settings();
+        if !spinning {
+            s.max_iteration_spinning = 0;
+        }
+        sys.set_solver_settings(s);
+        let mut reports = Vec::new();
+        for _ in 0..50 {
+            sys.step(STEP).unwrap();
+            reports.extend(sys.report_contacts().unwrap());
+        }
+        reports
+    };
+    let sliding = run(false);
+    assert!(sliding.iter().all(|c| c.torque == Vec3::ZERO));
+    assert!(sliding.iter().any(|c| c.force.y != 0. || c.force.z != 0.));
+    assert!(run(true).iter().any(|c| c.torque != Vec3::ZERO));
+}

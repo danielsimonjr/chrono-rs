@@ -1009,3 +1009,30 @@ fn a_separating_contact_needs_no_impulse() {
         .unwrap();
     assert_eq!((out.performed, gamma), (0, [0.]));
 }
+
+#[test]
+fn a_stored_n_solve_has_the_row_work_bound() {
+    // compute_N forms each row of N when it is applied, so a solve at the
+    // stage of solver_mode takes the bound of Jacobi and Gauss-Seidel.
+    let rows: Vec<Vec<f64>> = include_str!("multicore-cg-restart.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let case = &cases_in(&rows, 1)[0];
+    let work = case.problem.row_work().unwrap();
+    let most = (MAX_ROW_WORK / work) as usize;
+    assert!(most < 10_000, "{most}");
+    let stored = SolverSettings {
+        compute_n: true,
+        ..settings(case.tol_speed)
+    };
+    let mut gamma = vec![0.; case.problem.size()];
+    let solve = |limit: usize, gamma: &mut Vec<f64>| {
+        case.problem
+            .solve(SolverType::Apgd, case.mode, limit, &case.r, gamma, &stored)
+    };
+    assert!(solve(most + 1, &mut gamma).is_none());
+    assert!(gamma.iter().all(|&g| g == 0.));
+    let out = solve(1, &mut gamma).unwrap();
+    assert_eq!(out.performed, 1);
+}

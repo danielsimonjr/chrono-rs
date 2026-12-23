@@ -411,3 +411,45 @@ fn invalid_rows_are_refused_and_leave_the_system_unchanged() {
         "after rejections",
     );
 }
+
+#[test]
+fn settings_that_gauss_seidel_never_reads_leave_the_chain_unchanged() {
+    // The Gauss-Seidel scene with cache_step_length, use_power_iteration and
+    // update_rhs set: Gauss-Seidel and the MINRES stabilization read none of
+    // them, so every step still follows the compiled table.
+    let rows = rows();
+    let chunk = &rows[2 * (STEPS + 1)..3 * (STEPS + 1)];
+    let mut worst: f64 = 0.;
+    for k in 1..=STEPS {
+        let (before, row) = (&chunk[k - 1], &chunk[k]);
+        let mut sys = nsc(2, before);
+        let mut s = *sys.solver_settings();
+        (s.cache_step_length, s.use_power_iteration, s.update_rhs) = (true, true, true);
+        sys.set_solver_settings(s);
+        assert!(sys.set_bilaterals(&bilaterals(row)));
+        let r = sys.step(0.005).unwrap();
+        assert_eq!(r.iterations as f64, row[3]);
+        worst = worst.max(close(
+            &state(sys.bodies()),
+            &row[6..6 + 14 * BODIES],
+            "state",
+        ));
+        worst = worst.max(close(
+            sys.bilateral_impulses(),
+            &multipliers(row),
+            "multipliers",
+        ));
+    }
+    assert_eq!(worst, 0.);
+    // The stored N of compute_N holds the link rows as well: the chain
+    // steps with APGD and with Gauss-Seidel.
+    for scene in [0, 2] {
+        let mut sys = nsc(scene, &rows[scene * (STEPS + 1)]);
+        let mut s = *sys.solver_settings();
+        s.compute_n = true;
+        sys.set_solver_settings(s);
+        assert!(sys.set_bilaterals(&bilaterals(&rows[scene * (STEPS + 1) + 1])));
+        sys.step(0.005).unwrap();
+        assert!(state(sys.bodies()).iter().all(|v| v.is_finite()));
+    }
+}
