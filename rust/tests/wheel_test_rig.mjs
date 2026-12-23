@@ -92,4 +92,14 @@ assert.ok(rig.state(0).dropActive);
 await assert.rejects(createWheelTestRig(module, { terrain: "MUD" }));
 await assert.rejects(createWheelTestRig(module, { stepSize: 0 }));
 assert.ok(rig.memoryBytes() < 96 * 2 ** 20);
+// The raw channel export refuses an INPUT of the largest accepted size
+// without copying it.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    assert.ok(w.wheel_test_rig_new(false, NaN, 1000, 0, 1e-3, 0, -1, 1, 1.6, 1, 0));
+    const at = w.input_buffer(64 * 2 ** 20) >>> 0;
+    assert.ok(at !== 0);
+    assert.equal(w.wheel_test_rig_channels(), 0);
+    assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20, `memory ${w.memory.buffer.byteLength}`);
+}
 console.log(`wheel_test_rig.mjs: ${steps} steps, largest channel error ${worst}`);
