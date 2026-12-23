@@ -22,7 +22,7 @@ SetSolverType(ChSolver::Type type)	145	rust/src/physics.rs System::joint_solver	
 GetSolverType() const	148	rust/src/physics.rs System::joint_solver	missing	rust/tests/apgd_rigid.rs — Public field.
 SetSystemDescriptor(std::shared_ptr<ChSystemDescriptor> newdescriptor)	152	missing	missing	missing — No replaceable descriptor.
 GetSystemDescriptor() const	155	rust/src/physics/distance/descriptor.rs System::int_to_descriptor	createSystem world.descriptor	rust/tests/distance_descriptor.rs (not named) + rust/tests/distance_descriptor.mjs (not named) — A descriptor is assembled on request; no persistent object.
-SetGravitationalAcceleration(const ChVector3d& gacc)	158	rust/src/physics.rs System::gravity	createSystem	rust/tests/apgd_rigid.rs — Public field in m/s²; JS sets it once at creation.
+SetGravitationalAcceleration(const ChVector3d& gacc)	158	rust/src/physics.rs System::gravity	createSystem world.setGravity	rust/tests/core_gravity_update.rs + rust/tests/core_gravity_update.mjs — Public field in m/s²; a change acts in the next step, as documented. CompiledQuirks::cached_weight reproduces the compiled weight cache, by which a change acts one step late (ChBody.cpp:550).
 SetGravityX()	161	missing	missing	missing — Set System::gravity to (-9.8, 0, 0).
 SetGravityY()	164	missing	missing	missing — Set System::gravity to (0, -9.8, 0).
 SetGravityZ()	167	missing	missing	missing — Set System::gravity to (0, 0, -9.8).
@@ -143,7 +143,7 @@ ArchiveIn(ChArchiveIn& archive_in)	692	missing	missing	missing — See ArchiveOu
 Setup()	698	missing	missing	missing — No separate setup: System::step sizes its state.
 Update(double time, UpdateFlags update_flags = UpdateFlags::UPDATE_ALL)	701	missing	missing	missing — Updates happen inside System::step.
 Update(UpdateFlags update_flags = UpdateFlags::UPDATE_ALL)	704	missing	missing	missing — Updates happen inside System::step.
-ForceUpdate()	712	missing	missing	missing — No deferred update flag.
+ForceUpdate()	712	rust/src/physics.rs System::force_update	world.forceUpdate	rust/tests/core_gravity_update.rs + rust/tests/core_gravity_update.mjs — Marks the system out of date; only CompiledQuirks::cached_weight reads it.
 IsInitialized() const	715	missing	missing	missing — No initialization flag.
 IsUpdated() const	718	missing	missing	missing — No update flag.
 IntToDescriptor(...)	720	rust/src/physics/distance/descriptor.rs System::int_to_descriptor	world.descriptor().intToDescriptor	rust/tests/distance_descriptor.rs + rust/tests/distance_descriptor.mjs — Active velocity and force rows plus multipliers and RHS in padded vectors. Snapshot of current 3D bodies and distance constraints.

@@ -524,6 +524,16 @@ impl Body {
         self.mass
     }
 
+    /// ChBody::SetMass, in kg. The inertia is unchanged. A mass that is not positive and finite is refused with the
+    /// body unchanged.
+    pub fn set_mass(&mut self, mass: f64) -> bool {
+        if !mass.is_finite() || mass <= 0. {
+            return false;
+        }
+        self.mass = mass;
+        true
+    }
+
     /// Add inertia in this body's principal axes, leaving its frame unchanged.
     pub(crate) fn add_mass_properties(&mut self, mass: f64, inertia: Vec3) -> Option<()> {
         self.validate().ok()?;
@@ -1018,6 +1028,28 @@ pub(crate) enum SolveStats {
     Apgd(ApgdSolveStats),
 }
 
+/// Behaviour of the compiled ChSystem that the documentation does not describe. Every switch is off by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompiledQuirks {
+    /// Take the weight of each body from the last ChSystem::Update, as ChBody::UpdateForces caches it (ChBody.cpp:550)
+    /// and ChBody::IntLoadResidual_F reads it (ChBody.cpp:188). The update runs at the end of each step, and at its
+    /// start only when the system is out of date (ChSystem.cpp:1662, :1670): before the first step, after a body,
+    /// link, load or other item was added, after [System::force_update], and in a step of an NSC system with contacts
+    /// in this step or the last. Otherwise a change of gravity or of a mass acts one step late; the weight of the
+    /// last update is divided by the new mass. SetGravitationalAcceleration (ChSystem.h:157) documents no delay, so
+    /// the default applies the current gravity and mass in each step. Only the EULER_IMPLICIT_LINEARIZED step reads
+    /// this switch.
+    pub cached_weight: bool,
+}
+
+/// Weights of the last update of a system with [CompiledQuirks::cached_weight].
+#[derive(Clone, Debug, Default)]
+struct WeightCache {
+    weights: Vec<Vec3>,
+    /// Item counts at the last update; None while the system is out of date.
+    items: Option<[usize; 9]>,
+}
+
 #[derive(Clone, Debug)]
 pub struct System {
     // Only accepted steps advance Bullet's compound child allocation order.
@@ -1029,6 +1061,8 @@ pub struct System {
     pub mesh_contact_mode: MeshContactMode,
     pub joint_solver: crate::joints::Solver,
     timestepper: crate::timestepper::Type,
+    compiled_quirks: CompiledQuirks,
+    weight_cache: WeightCache,
     solver_settings: crate::joints::SolverSettings,
     pub joints: Vec<crate::joints::Joint>,
     reactions: Vec<f64>,
@@ -1105,6 +1139,8 @@ impl System {
             mesh_contact_mode: MeshContactMode::Scalar,
             joint_solver: Default::default(),
             timestepper: Default::default(),
+            compiled_quirks: Default::default(),
+            weight_cache: Default::default(),
             solver_settings: Default::default(),
             joints: Vec::new(),
             reactions: Vec::new(),
@@ -2227,6 +2263,58 @@ impl System {
         Ok(())
     }
 
+    /// Select behaviour of the compiled ChSystem (see [CompiledQuirks]). A change marks the system out of date.
+    pub fn set_compiled_quirks(&mut self, quirks: CompiledQuirks) {
+        self.compiled_quirks = quirks;
+        self.weight_cache = WeightCache::default();
+    }
+
+    pub fn compiled_quirks(&self) -> CompiledQuirks {
+        self.compiled_quirks
+    }
+
+    /// `ChSystem::ForceUpdate`: the next step updates the system at its start. Only
+    /// [CompiledQuirks::cached_weight] reads it.
+    pub fn force_update(&mut self) {
+        self.weight_cache.items = None;
+    }
+
+    // The item counts that mark a system out of date when an item is added or removed (ChAssembly.cpp:138-230).
+    fn item_counts(&self) -> [usize; 9] {
+        [
+            self.bodies.len(),
+            self.joints.len(),
+            self.springs.len(),
+            self.torsion.len(),
+            self.loads.len(),
+            self.link_loads.len(),
+            self.bushings.len(),
+            self.hydraulics.len(),
+            self.wheels.len(),
+        ]
+    }
+
+    // Gravity of each body for the step: the current one, or with cached weights the weight of the last update over
+    // the current mass.
+    fn step_gravity(&self, contacts: bool) -> Option<Vec<Vec3>> {
+        if !self.compiled_quirks.cached_weight {
+            return None;
+        }
+        let cache = &self.weight_cache;
+        let stale = cache.items != Some(self.item_counts())
+            || (self.nsc.is_some() && (contacts || !self.contact_reports.is_empty()));
+        Some(
+            self.next
+                .iter()
+                .enumerate()
+                .map(|(id, body)| match cache.weights.get(id) {
+                    Some(&weight) if !stale => weight / body.mass,
+                    _ => self.gravity,
+                })
+                .collect(),
+        )
+    }
+
     /// `ChSystem::GetTimestepperType`. A new system uses EULER_IMPLICIT_LINEARIZED, as a ChSystem does.
     pub fn timestepper_type(&self) -> crate::timestepper::Type {
         self.timestepper
@@ -2528,9 +2616,11 @@ impl System {
             local_spins.resize(self.bodies.len(), Vec3::ZERO);
         }
         let stiffness = self.implicit_stiffness(&self.next, dt)?;
+        let step_gravity = self.step_gravity(!self.hits.is_empty());
         for (id, body) in self.next.iter_mut().enumerate() {
             let spin = local_spins.get_mut(id).map(|out| (&self.bodies[id], out));
-            body.advance(self.gravity, dt, spin)?;
+            let gravity = step_gravity.as_ref().map_or(self.gravity, |g| g[id]);
+            body.advance(gravity, dt, spin)?;
         }
         let contacts = material.map(|material| crate::joints::ContactStep {
             material,
@@ -2749,6 +2839,12 @@ impl System {
         }
         self.time = time;
         self.custom_hits.clear();
+        if self.compiled_quirks.cached_weight {
+            // ChSystem::Update at the end of the step caches each weight with the gravity and mass of that time.
+            let gravity = self.gravity;
+            self.weight_cache.weights = self.bodies.iter().map(|b| gravity * b.mass).collect();
+            self.weight_cache.items = Some(self.item_counts());
+        }
         Ok(())
     }
 }

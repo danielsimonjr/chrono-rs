@@ -2055,8 +2055,10 @@ impl System {
     /// Returns None for an invalid state, with sleeping allowed, or with a body
     /// whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
-        // As ChBody::SupportsCheckpoint, the format holds no sleep state.
-        if self.sleeping
+        // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
+        // with compiled quirks.
+        if self.compiled_quirks != super::CompiledQuirks::default()
+            || self.sleeping
             || self
                 .bodies
                 .iter()

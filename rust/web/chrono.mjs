@@ -2758,6 +2758,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setFixed(body, fixed) {
             check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
         },
+        // ChBody::SetMass in kg; the inertia is unchanged.
+        setMass(body, mass) {
+            check(Number.isFinite(mass) && wasm.body_set_mass(id(body), mass));
+        },
+        // ChSystem::SetGravitationalAcceleration in m/s².
+        setGravity(g) {
+            check(wasm.system_set_gravity(...vector(g)));
+        },
+        // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update.
+        setCompiledQuirks(options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { cachedWeight = false, ...unknown } = options;
+            check(!Object.keys(unknown).length && typeof cachedWeight === "boolean");
+            check(wasm.system_set_compiled_quirks(cachedWeight ? 1 : 0));
+        },
+        forceUpdate() { wasm.system_force_update(); },
         // ChSystem::SetSleepingAllowed: slow bodies fall asleep; springs and contacts wake them.
         setSleepingAllowed(allowed) {
             check(typeof allowed === "boolean" && wasm.set_sleeping_allowed(allowed));
