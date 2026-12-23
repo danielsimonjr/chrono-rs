@@ -5984,13 +5984,16 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 // at bodyX, returning whether the patch moved; a moved particle loses its Cam-Clay state (pcEvSv). compiledQuirks (or
 // patch.compiledQuirks) gives the compiled results: the rear and front indices of CRMTerrain.cpp:159-160, the kept pcEvSv
 // of a moved particle, and the RK2 stages that read the Cam-Clay strain rate of the previous evaluation
-// (System::set_compiled_quirks). state() carries the computational domain { min, max } (m).
+// (System::set_compiled_quirks). state() carries the computational domain { min, max } (m). domain: { min, max,
+// periodic: [x, y, z] } is SetComputationalDomain with BCType::PERIODIC on the flagged axes (default: the box of all
+// markers grown by the boundary layers); densityReinitSteps is density_reinit_steps (the density re-initialization of
+// SphForceWCSPH after that many force evaluations; the compiled quirks keep its no-op at a non-zero counter).
 export async function createSphRun(source, {
     problem = "cfd", kernel = "cubic", spacing, h = spacing, density = 1000, viscosity = 0.001, soundSpeed = 10, eos = "tait",
     basePressure = 0, viscosityMethod = "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
     gravity = [0, 0, -9.81], bodyForce = [0, 0, 0], freeSurfaceThreshold = 0.8, shifting = null, granular = {},
-    integrator = "rk2", implicit = {}, proximitySearchSteps = 1, layers = 3, zeroHeight = null, velocity = [0, 0, 0], box,
-    bodies = [], patch = null, compiledQuirks = false,
+    integrator = "rk2", implicit = {}, proximitySearchSteps = 1, densityReinitSteps = 2147483647, layers = 3, zeroHeight = null,
+    velocity = [0, 0, 0], box, domain = null, bodies = [], patch = null, compiledQuirks = false,
 }) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_run_create === "function");
@@ -6006,6 +6009,9 @@ export async function createSphRun(source, {
     check(Array.isArray(bodies) && bodies.length <= 64);
     check(patch === null || (typeof patch === "object" && typeof (patch.compiledQuirks ?? false) === "boolean"));
     check(typeof compiledQuirks === "boolean");
+    check(domain === null || (typeof domain === "object" && Array.isArray(domain.periodic ?? [false, false, false])));
+    const periodic = domain?.periodic ?? [false, false, false];
+    check(periodic.length === 3 && periodic.every(x => typeof x === "boolean"));
     const config = [pick(["cfd", "crm"], problem), pick(["quadratic", "cubic", "quintic", "wendland"], kernel), spacing, h,
         density, viscosity, soundSpeed, pick(["tait", "isothermal"], eos), basePressure,
         pick(["laminar", "artificialUnilateral", "artificialBilateral"], viscosityMethod), artificialViscosity,
@@ -6013,7 +6019,7 @@ export async function createSphRun(source, {
         freeSurfaceThreshold, pick(shifts, shifting === null ? null : shifting.method), s.xsph, s.push, s.pull, s.a, s.afsm, s.afst,
         pick(["muOfI", "mcc"], g.rheology), g.youngModulus, g.poissonRatio, g.muS, g.mu2, g.i0, g.diameter, g.cohesion,
         g.mccM, g.mccKappa, g.mccLambda, g.mccVLambda, pick(["euler", "rk2", "symplectic", "implicit"], integrator), im.absTol, im.maxIter,
-        im.beta, Number(im.densityProjection), proximitySearchSteps];
+        im.beta, Number(im.densityProjection), proximitySearchSteps, densityReinitSteps];
     const kinds = ["sphere", "box", "cylinder"];
     const bodyRows = [], shapeRows = [];
     for (const b of bodies) {
@@ -6030,7 +6036,9 @@ export async function createSphRun(source, {
     }
     writeVectors(wasm, wasm.mesh_values, config, [layers, Number(zeroHeight !== null), zeroHeight ?? 0, ...vector(velocity),
         ...vector(box.size), ...vector(box.pos ?? [0, 0, 0]), box.sides ?? 0, bodyRows.length, shapeRows.length,
-        Number(patch !== null), patch?.buffer ?? 0, patch?.shift ?? 0, Number(compiledQuirks || (patch?.compiledQuirks ?? false))],
+        Number(patch !== null), patch?.buffer ?? 0, patch?.shift ?? 0, Number(compiledQuirks || (patch?.compiledQuirks ?? false)),
+        Number(domain !== null), ...(domain === null ? [0, 0, 0, 0, 0, 0] : [...vector(domain.min), ...vector(domain.max)]),
+        periodic.reduce((m, on, k) => m | (on ? 1 << k : 0), 0)],
         bodyRows.flat(), shapeRows.flat());
     const markers = wasm.sph_run_create();
     check(markers > 0);
@@ -6070,8 +6078,7 @@ function sphYamlInput(wasm, kind, label, text, catalog, reference, compiledQuirk
 // `Config::from_description` in Rust): `catalog` maps the names of its model and solver files to their texts,
 // `reference` is its folder. Returns the object of createSphRun for the fluid and walls of the file, without bodies.
 // Throws with the reason for a file that the reader rejects or a setting that the step does not have (the Holmes
-// boundary, the Verlet, symplectic and implicit schemes, the variable time step, skipped proximity searches, the
-// consistent discretizations). At most 2^15 markers.
+// boundary, the Verlet scheme, the variable time step, the consistent discretizations). At most 2^15 markers.
 export async function createSphRunFromYaml(source, label, text, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     return sphRunHandle(wasm, sphYamlInput(wasm, 0, label, text, catalog, reference, compiledQuirks));

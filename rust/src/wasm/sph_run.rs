@@ -5,6 +5,7 @@ use super::{
     sph::publish,
     sph_problem::shape,
 };
+use crate::geometry::Aabb;
 use crate::mbs_yaml::fsi::{FsiDescription, SphFsi};
 use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
 use crate::sph::relocator::DefaultProperties;
@@ -14,7 +15,7 @@ use crate::{
     sph::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
-        problem::{Grid, ParticleProperties, Problem},
+        problem::{BcType, Grid, ParticleProperties, Problem},
         run::{
             Arrays, BodyState, Config, Granular, Implicit, Integrator, ProblemBody, StepRecord,
             System,
@@ -26,7 +27,7 @@ use crate::{
 use std::cell::RefCell;
 
 /// Values of the configuration block of [sph_run_create].
-pub const CONFIG_VALUES: usize = 46;
+pub const CONFIG_VALUES: usize = 47;
 /// Values per body row and per shape row.
 const BODY_WIDTH: usize = 21;
 const SHAPE_WIDTH: usize = 11;
@@ -58,7 +59,8 @@ fn v3(a: &[f64]) -> Vec3 {
 /// 5 DIFFUSION_XSPH) with its six coefficients, rheology (0 mu(I), 1 MCC), E, nu, mu_s, mu_2,
 /// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2, 2 SYMPLECTIC,
 /// 3 IMPLICIT_SPH), and for the implicit step the absolute tolerance, the iteration limit,
-/// shifting_beta_implicit and the density-projection flag, then num_proximity_search_steps.
+/// shifting_beta_implicit and the density-projection flag, then num_proximity_search_steps and
+/// density_reinit_steps.
 fn config(v: &[f64]) -> Option<Config> {
     let v: &[f64; CONFIG_VALUES] = v.try_into().ok()?;
     if !v.iter().all(|x| x.is_finite()) {
@@ -133,7 +135,9 @@ fn config(v: &[f64]) -> Option<Config> {
         domain_min: Vec3::ZERO,
         domain_max: Vec3::ZERO,
         periodic: [false; 3],
-        density_reinit_steps: i32::MAX as u32,
+        density_reinit_steps: u32::try_from(index(v[46])?)
+            .ok()
+            .filter(|&n| n <= i32::MAX as u32)?,
         proximity_search_steps: u32::try_from(index(v[45])?).ok().filter(|&n| n >= 1)?,
     })
 }
@@ -141,8 +145,9 @@ fn config(v: &[f64]) -> Option<Config> {
 fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
     // Configuration, layers, depth-pressure flag and zero height, initial velocity (3), box
     // size (3), box position (3), wall flags, body and shape counts, moving-patch flag, buffer
-    // and shift distances, compiled-quirks flag.
-    let head_len = CONFIG_VALUES + 19;
+    // and shift distances, compiled-quirks flag, computational-domain flag, its minimum (3) and
+    // maximum (3) and the mask of its periodic axes (1 x, 2 y, 4 z).
+    let head_len = CONFIG_VALUES + 27;
     let head = input.get(..head_len)?;
     let c = config(&head[..CONFIG_VALUES])?;
     let h = &head[CONFIG_VALUES..];
@@ -156,6 +161,34 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
         return None;
     }
     let mut p = Problem::new(Grid::Cartesian, c.d0, index(h[0])?)?;
+    match index(h[19])? {
+        0 => {}
+        1 => {
+            let mask = index(h[26])?;
+            if mask > 7 {
+                return None;
+            }
+            let bc = [1, 2, 4].map(|bit| {
+                if mask & bit != 0 {
+                    BcType::Periodic
+                } else {
+                    BcType::None
+                }
+            });
+            let domain = Aabb {
+                min: v3(&h[20..23]),
+                max: v3(&h[23..26]),
+            };
+            if !(domain.min.x < domain.max.x
+                && domain.min.y < domain.max.y
+                && domain.min.z < domain.max.z
+                && p.set_computational_domain(domain, bc))
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
     let terrain = match index(h[15])? {
         0 => {
             p.construct_box(
@@ -237,7 +270,10 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
 /// flag with the buffer and shift distances (m), the compiled-quirks flag of the step
 /// (`System::set_compiled_quirks`) and of `CRMTerrain` (with the moving-patch flag the box is
 /// the patch of `ConstructMovingPatch`, its position and wall flags
-/// unused, see [sph_run_synchronize]), one row per body
+/// unused, see [sph_run_synchronize]), the computational-domain flag with the minimum and
+/// maximum corners (m) and the mask of the periodic axes (1 x, 2 y, 4 z) of
+/// `SetComputationalDomain` (flag 0: the box of all markers grown by the boundary layers), one
+/// row per body
 /// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
 /// embedded check, shape count) and one row per shape (kind 0 sphere,
 /// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the system of the instance and

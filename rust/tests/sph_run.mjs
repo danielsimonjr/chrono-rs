@@ -23,6 +23,8 @@ const close3 = (a, e, what) => a.forEach((x, k) => close(x, e[k], what));
 const all = parse(await readFile(new URL("sph-run.csv", import.meta.url), "utf8"));
 // Cartesian walls on every side but Z_POS (bit 4).
 const SIDES = 0xFFFF & ~(1 << 4);
+// ChFsiProblemCartesian::Construct side flag Z_NEG (BoxSide.Z_NEG).
+const Z_NEG = 1 << 5;
 
 // The body state of row 15 (after the leading fields).
 // The prescribed motion of the wheel of sph-run.sh (rows 15): constant linear and angular accelerations, the orientation
@@ -51,7 +53,11 @@ function options(r, shape, first, patch = false) {
         shifting: crm ? null : { method: "xsph", xsph: 0.5 },
         granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7 },
         integrator: ["euler", "rk2", "symplectic", "implicit"][r[4]], layers: r[7], zeroHeight: r[18],
-        box: { size: r.slice(19, 22), sides: SIDES },
+        // Case 14 is a block without walls periodic along x, y and z, case 15 a tank with a floor only periodic along x
+        // and y, both in the domain of the case row; they re-initialize the density after 5 evaluations and at once.
+        box: { size: r.slice(19, 22), sides: r[1] === 14 ? 0 : r[1] === 15 ? Z_NEG : SIDES },
+        domain: r[1] === 14 || r[1] === 15 ? { min: r.slice(26, 29), max: r.slice(29, 32), periodic: [true, true, r[1] === 14] } : null,
+        densityReinitSteps: r[1] === 14 ? 5 : r[1] === 15 ? 0 : 2147483647,
         // The implicit cases (row 18): case 10 stops the pressure iteration at 1e-5 Pa s, case 11 after 2 iterations with
         // the compiled self term of the shifting; 9 and 10 take the default without it.
         implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000 },
@@ -214,7 +220,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 await assert.rejects(createSphRun(module, caseOptions(2)));
@@ -259,7 +265,13 @@ assert.throws(() => sphere.setBody(1, { pos: [0, 0, 0] }));
 assert.equal(JSON.stringify(sphere.state()), held);
 assert.throws(() => sphere.record("half"));
 for (const bad of [{ problem: "gas" }, { integrator: "rk4" }, { spacing: -1 }, { box: { size: [-1, 1, 1], sides: SIDES } },
-    { bodies: Array(65).fill({ pos: [0, 0, 0], shapes: [] }) }, { shifting: { method: "none" } }]) {
+    { bodies: Array(65).fill({ pos: [0, 0, 0], shapes: [] }) }, { shifting: { method: "none" } },
+    // An inverted or empty domain, a periodic axis of fewer than 3 cells, a negative or too large re-initialization
+    // count.
+    { domain: { min: [1, 0, 0], max: [0, 1, 1] } }, { domain: { min: [0, 0, 0], max: [1, 1, 0] } },
+    { domain: { min: [-1, -1, -1], max: [1, 1, -0.9], periodic: [false, false, true] } },
+    { domain: { min: [0, 0, 0], max: [1, 1, 1], periodic: [1, 0, 0] } }, { densityReinitSteps: -1 },
+    { densityReinitSteps: 2 ** 31 }]) {
     await assert.rejects(createSphRun(module, { ...base, ...bad }));
 }
 
