@@ -161,4 +161,46 @@ await createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], pad(room));
 await assert.rejects(createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], pad(room + 1)));
 assert.equal(JSON.stringify(yaml.state()), before);
 assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
+
+// RUN and FSI in one instance: the system of sph_run_create (the widest Cam-Clay block of sph_run.mjs, 2^15 markers at
+// h = 1.55 spacings, after a recorded step) and then the largest coupled sphere_drop (0.04 m, 31164 markers, after a
+// coupling step). The instance holds one SPH system: a successful create of either kind replaces the other, so the
+// two never hold their neighbor lists at once and the memory stays below 96 MiB (102 MiB with both held). A refused
+// create keeps the system of either kind.
+{
+    let shared;
+    const realInstantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = async (...args) => {
+        shared ??= await realInstantiate(...args);
+        exports = shared.exports ?? shared.instance.exports;
+        memory = exports.memory;
+        return shared;
+    };
+    const module = await WebAssembly.compile(source);
+    const big = { problem: "cfd", spacing: 1, soundSpeed: 10, layers: 1, box: { size: [31, 31, 31], sides: 0 } };
+    const run = await createSphRun(module, { ...big, problem: "crm", granular: { rheology: "mcc" }, h: 1.55, zeroHeight: 40 });
+    run.step(1e-4, { record: true });
+    const largest = { ...files, "sph_solver.yaml": files["sph_solver.yaml"].replace("initial_spacing: 0.025", "initial_spacing: 0.04"),
+        "mbs_model.yaml": coarse["mbs_model.yaml"] };
+    // A refused wrapper keeps the RUN system.
+    const held = JSON.stringify(run.state());
+    await assert.rejects(createSphFsiFromYaml(module, wrapper, { ...largest, "sph.yaml": "type: SPH" }));
+    assert.equal(JSON.stringify(run.state()), held);
+    const coupled = await createSphFsiFromYaml(module, wrapper, largest);
+    assert.equal(coupled.markers, 31164);
+    coupled.step();
+    assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `memory ${memory.buffer.byteLength}`);
+    // The coupled system replaced the RUN system.
+    assert.throws(() => run.state());
+    assert.equal(exports.sph_run_step(1e-4, false), -1);
+    // A refused RUN create keeps the coupled system; a new RUN system replaces it.
+    const fsiHeld = JSON.stringify(coupled.state());
+    await assert.rejects(createSphRun(module, { ...big, spacing: -1 }));
+    assert.equal(JSON.stringify(coupled.state()), fsiHeld);
+    const again = await createSphRun(module, big);
+    again.step(1e-3, { record: true });
+    assert.throws(() => coupled.state());
+    assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `memory ${memory.buffer.byteLength}`);
+    WebAssembly.instantiate = realInstantiate;
+}
 console.log(`sph_yaml: ok, memory ${memory.buffer.byteLength} bytes`);

@@ -43,6 +43,10 @@ type Run = (System, Option<StepRecord>, Option<CrmTerrain>);
 pub const MAX_YAML_INPUT: usize = 4 << 20;
 const MAX_YAML_FILES: usize = 256;
 
+// The instance holds one SPH system: the system of [sph_run_create] and [sph_run_create_yaml]
+// kind 0 (RUN) or the coupled system of kind 1 (FSI). A successful create of either kind drops
+// the other, so that two systems never hold their marker arrays and neighbor lists at once (the
+// largest of each, stepped, need 102 MiB together); a refused create keeps both slots.
 thread_local! {
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
     static FSI: RefCell<Option<SphFsi>> = const { RefCell::new(None) };
@@ -277,14 +281,16 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
 /// row per body
 /// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
 /// embedded check, shape count) and one row per shape (kind 0 sphere,
-/// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the system of the instance and
-/// returns its marker count, or -1 (previous system kept) for rejected input.
+/// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the SPH system of the instance
+/// (a coupled system of [sph_run_create_yaml] too) and returns its marker count, or -1 (previous
+/// system kept) for rejected input.
 #[no_mangle]
 pub extern "C" fn sph_run_create() -> i32 {
     let input = DATA.with_borrow_mut(std::mem::take);
     match create(&input) {
         Some((s, terrain)) => {
             let n = s.state().position.len() as i32;
+            FSI.with_borrow_mut(|slot| *slot = None);
             RUN.with_borrow_mut(|slot| *slot = Some((s, None, terrain)));
             n
         }
@@ -341,7 +347,8 @@ fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
 /// file of `ChParserSphYAML` (`SphDescription`, `Problem::from_description`,
 /// `Config::from_description`) into the system of [sph_run_create], without bodies; kind 1 reads
 /// an FSI wrapper of `ChParserFsiYAML` into the coupled system of `FsiDescription::sph_system`
-/// ([sph_fsi_step], [sph_fsi_state]). `quirks` reads the fluid files with `compiled_quirks`.
+/// ([sph_fsi_step], [sph_fsi_state]). Either kind replaces the SPH system of the instance, the
+/// other kind included. `quirks` reads the fluid files with `compiled_quirks`.
 /// Returns the marker count, or -1 (the previous system kept) with the reason for
 /// [sph_run_reason].
 #[no_mangle]
@@ -349,11 +356,13 @@ pub extern "C" fn sph_run_create_yaml(kind: u32, quirks: bool) -> i32 {
     match create_yaml(kind, quirks) {
         Ok(Built::Fluid(s)) => {
             let n = s.state().position.len() as i32;
+            FSI.with_borrow_mut(|slot| *slot = None);
             RUN.with_borrow_mut(|slot| *slot = Some((*s, None, None)));
             n
         }
         Ok(Built::Coupled(f)) => {
             let n = f.fsi.fluid().state().position.len() as i32;
+            RUN.with_borrow_mut(|slot| *slot = None);
             FSI.with_borrow_mut(|slot| *slot = Some(*f));
             n
         }
