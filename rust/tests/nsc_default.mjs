@@ -92,6 +92,9 @@ assert.ok(disk < 3 * 1.28e-4 + 1e-8, `default solver, stack: ${disk}`);
     const before = world.checkpoint();
     for (const bad of [{ recovery: 1.5 }, { restitution: -0.1 }, { friction: NaN }, { maxRecoverySpeed: -1 }])
         assert.throws(() => world.setNsc(bad), RangeError);
+    for (const key of ["friction", "restitution", "bounceThreshold", "recovery", "maxRecoverySpeed"])
+        for (const value of [NaN, Infinity, -Infinity, -1e-300])
+            assert.throws(() => world.setNsc({ [key]: value }), RangeError, `${key} ${value}`);
     assert.deepEqual(world.checkpoint(), before);
 }
 console.log("nsc default replay passed");

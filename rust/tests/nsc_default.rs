@@ -223,3 +223,56 @@ fn tilt_impact_rebounds_with_the_default_restitution() {
     assert!((b.velocity.z + f64::from(0.4f32) * approach).abs() < 1e-12);
     assert!((b.velocity.x - 0.5 * b.angular_velocity.y).abs() < 1e-9);
 }
+
+/// Each field rejects NaN, infinite and negative values, and recovery and restitution reject
+/// values above one, with the previous setting unchanged.
+#[test]
+fn invalid_defaults_are_rejected_without_changing_the_setting() {
+    let mut world = System::new(Vec3::new(0., 0., -9.81));
+    let kept = Nsc {
+        friction: 0.25,
+        ..Nsc::default()
+    };
+    assert!(world.set_nsc(Some(kept)));
+    let base = Nsc::default();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1e-300] {
+        for nsc in [
+            Nsc {
+                friction: bad,
+                ..base
+            },
+            Nsc {
+                restitution: bad,
+                ..base
+            },
+            Nsc {
+                bounce_threshold: bad,
+                ..base
+            },
+            Nsc {
+                recovery: bad,
+                ..base
+            },
+            Nsc {
+                max_recovery_speed: bad,
+                ..base
+            },
+        ] {
+            assert!(!world.set_nsc(Some(nsc)), "{nsc:?}");
+            assert_eq!(world.nsc(), Some(kept));
+        }
+    }
+    for nsc in [
+        Nsc {
+            recovery: 1. + f64::EPSILON,
+            ..base
+        },
+        Nsc {
+            restitution: 1. + f64::EPSILON,
+            ..base
+        },
+    ] {
+        assert!(!world.set_nsc(Some(nsc)), "{nsc:?}");
+        assert_eq!(world.nsc(), Some(kept));
+    }
+}
