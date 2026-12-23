@@ -2601,7 +2601,7 @@ off a floor (Flores, Perko adhesion, the history freed in the first step
 without contacts). Contacts, history overflows, every position, quaternion
 and velocity and `GetBodyContactForce` and `GetBodyContactTorque` of every
 body agree bit for bit natively; through `createMulticoreSmcSystem` in Wasm,
-whose `powf` comes from another math library, the largest
+whose math functions come from another library, the largest
 difference is 4.4e-16. In the compiled kernel all contact points of one
 shape pair share one history slot, so a box on a floor counts its contact
 duration and tangential displacement once per point; the port keeps that

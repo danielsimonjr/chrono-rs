@@ -470,3 +470,64 @@ fn history_follows_the_displacement_model_and_new_bodies() {
         .iter()
         .any(|h| h.neighbor[0] == 0));
 }
+
+#[test]
+fn contact_points_of_one_shape_pair_share_a_history_slot() {
+    // ChIterativeSolverMulticoreSMC.cpp:206 keys the history on the body
+    // and shape pair: the four corners of the lowest box on the floor share
+    // one slot, which the first corner opens and the other three extend by
+    // a step each, all in the first step of the contact.
+    let mut sys = scene(0);
+    sys.step(STEP).unwrap();
+    let corners = sys.contacts().iter().filter(|c| c.bodies == (0, 1)).count();
+    assert_eq!(corners, 4);
+    let slots: Vec<_> = sys.history()[MAX_SHEAR..2 * MAX_SHEAR]
+        .iter()
+        .filter(|h| h.neighbor[0] != -1)
+        .collect();
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].neighbor, [0, 1, 0]);
+    assert_eq!(slots[0].duration, 3. * STEP);
+}
+
+#[test]
+fn a_twenty_first_shape_pair_overflows_the_history() {
+    // 21 small spheres of one body rest on the floor: each pair takes one of
+    // the MAX_SHEAR = 20 slots of the body, the last one finds none.
+    let mut sys = SystemSmc::new();
+    let mut s = *sys.solver_settings();
+    s.smc.displacement = Displacement::MultiStep;
+    assert!(sys.set_solver_settings(s));
+    let m = material([0.5, 0.4, 1e7, 0.3, 0., 0., 0., 0., 0., 2e5, 2e5, 40., 20.]);
+    ground(&mut sys, m, Vec3::new(4., 4., 0.2), Quat::IDENTITY);
+    let shapes: Vec<_> = (0..21)
+        .map(|k| {
+            let p = Vec3::new(0.05 * k as f64 - 0.5, 0., 0.);
+            (
+                shape(ModelShape::Sphere { radius: 0.02 }, p, Quat::IDENTITY),
+                m,
+            )
+        })
+        .collect();
+    let i = Vec3::new(0.01, 0.01, 0.01);
+    let p = Vec3::new(0., 0., 0.0199);
+    body(
+        &mut sys,
+        1.,
+        i,
+        Vec3::ZERO,
+        p,
+        Quat::IDENTITY,
+        Vec3::ZERO,
+        Vec3::ZERO,
+        &shapes,
+    );
+    let report = sys.step(STEP).unwrap();
+    assert_eq!((report.contacts, report.overflows), (21, 1));
+    assert_eq!(sys.total_overflows(), 1);
+    assert!(sys.history()[MAX_SHEAR..]
+        .iter()
+        .all(|h| h.neighbor[0] == 0));
+    sys.step(STEP).unwrap();
+    assert_eq!(sys.total_overflows(), 2);
+}
