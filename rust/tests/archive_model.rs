@@ -365,6 +365,19 @@ fn pointer_maps_and_unique_tags_match_the_compiled_classes() {
             .collect();
         assert_eq!(got, want, "{case}");
         assert_eq!(map.object_to_id.len(), map.id_to_object.len());
+        // Each map is built only when asked for.
+        let mut only = PointerMap::new();
+        only.process_objects_byval = byval;
+        only.build_map_id_ptr = false;
+        only.write(&archive, &NameValue::new("root", Value::Object(root)))
+            .unwrap();
+        assert!(only.id_to_object.is_empty() && only.object_to_id.len() == got.len());
+        let mut other = PointerMap::new();
+        other.build_map_ptr_id = false;
+        other
+            .write(&archive, &NameValue::new("root", Value::Object(root)))
+            .unwrap();
+        assert!(other.object_to_id.is_empty() && !other.id_to_object.is_empty());
         if !byval {
             assert_eq!(
                 rows("pointermap", "byref", 4).last().unwrap()[1],
@@ -554,4 +567,126 @@ fn a_walk_over_repeated_objects_is_bounded() {
         .write(&mut archive, &NameValue::new("r", Value::Object(next)))
         .is_err());
     assert_eq!(archive, before);
+}
+
+/// A head that records the calls of the traversal of ArchiveOut, as a ChArchiveOut subclass sees them.
+#[derive(Default)]
+struct Recorder(Vec<String>);
+
+impl Sink for Recorder {
+    fn scalar(&mut self, value: &NameValue) -> Result<(), String> {
+        self.0.push(format!("scalar {}", value.name));
+        Ok(())
+    }
+    fn begin_object(
+        &mut self,
+        value: &NameValue,
+        index: usize,
+        _o: &ClassObject,
+        tracked: bool,
+        id: i64,
+    ) -> Result<bool, String> {
+        self.0.push(format!(
+            "begin_object {} {index} {tracked} {id}",
+            value.name
+        ));
+        Ok(true)
+    }
+    fn end_object(&mut self) {
+        self.0.push("end_object".into());
+    }
+    fn begin_ref(
+        &mut self,
+        value: &NameValue,
+        index: Option<usize>,
+        _o: Option<&ClassObject>,
+        already: bool,
+        id: i64,
+        external: usize,
+    ) -> Result<bool, String> {
+        self.0.push(format!(
+            "begin_ref {} {index:?} {already} {id} {external}",
+            value.name
+        ));
+        Ok(!already && index.is_some())
+    }
+    fn end_ref(&mut self) {
+        self.0.push("end_ref".into());
+    }
+    fn array_pre(&mut self, value: &NameValue, size: usize) {
+        self.0.push(format!("array_pre {} {size}", value.name));
+    }
+    fn array_between(&mut self, value: &NameValue, size: usize) {
+        self.0.push(format!("array_between {} {size}", value.name));
+    }
+    fn array_end(&mut self, value: &NameValue, size: usize) {
+        self.0.push(format!("array_end {} {size}", value.name));
+    }
+}
+
+#[test]
+fn a_recording_sink_sees_the_traversal_of_archive_out() {
+    let mut archive = Archive::default();
+    let leaf = archive.add(ClassObject::new(
+        "4Leaf",
+        vec![NameValue::new("x", Value::Double(1.))],
+    ));
+    let root = archive.add(ClassObject::new(
+        "4Root",
+        vec![
+            NameValue::new("_", Value::Version("4Root".into(), 3)),
+            NameValue::new("v", Value::list("v", vec![Value::Int(1), Value::Int(2)])),
+            NameValue::new("p", Value::Shared(Pointer::to(leaf, "4Leaf"))),
+            NameValue::new("q", Value::Raw(Pointer::to(leaf, "4Leaf"))),
+            NameValue::new("n", Value::Raw(Pointer::null("4Leaf"))),
+            NameValue::new("_", Value::Version("4Root".into(), 3)),
+            NameValue::new("g", Value::GetSet(GetSet::Int)),
+        ],
+    ));
+    let mut out = ArchiveOut::new();
+    let mut rec = Recorder::default();
+    out.write(
+        &archive,
+        &mut rec,
+        &NameValue::new("r", Value::Object(root)),
+    )
+    .unwrap();
+    assert_eq!(
+        rec.0,
+        [
+            "begin_object r 1 false 0",
+            "scalar _version_4Root",
+            "array_pre v 2",
+            "scalar 0",
+            "array_between v 2",
+            "scalar 1",
+            "array_between v 2",
+            "array_end v 2",
+            "begin_ref p Some(0) false 1000000001 0",
+            "scalar x",
+            "end_ref",
+            "begin_ref q Some(0) true 1000000001 0",
+            "begin_ref n None true 0 0",
+            "scalar g",
+            "end_object",
+        ]
+    );
+    assert_eq!(out.object_id(leaf), Some(FIRST_ID + 1));
+    // FetchValue returns the first match with its type.
+    let mut ex = ObjectExplorer::new();
+    let found = ex.fetch_value(&archive, root, "p/x").unwrap().unwrap();
+    assert_eq!(
+        (
+            found.name.as_str(),
+            found.value.clone(),
+            found.type_name.as_str()
+        ),
+        ("x", Value::Double(1.), "d")
+    );
+    assert_eq!(
+        ex.fetch_value(&archive, root, "v")
+            .unwrap()
+            .map(|f| f.is_class()),
+        Some(true)
+    );
 }
