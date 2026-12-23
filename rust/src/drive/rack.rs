@@ -32,6 +32,7 @@ impl Drive {
             speed: 0.,
             limit: None,
             work: None,
+            stale: false,
             kind: Kind::RackPinion {
                 axis_b,
                 radius,

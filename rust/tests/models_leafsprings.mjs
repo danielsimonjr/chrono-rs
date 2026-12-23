@@ -1,9 +1,12 @@
-// CityBus_LeafspringAxle against the description that createVehicleModels
-// returns through Wasm: the same CSVs as models_leafsprings.rs. Generator:
+// The tube axle classes (CityBus_LeafspringAxle, then the leaf spring, toe-bar leaf spring, De Dion, push
+// pipe and solid three-link axles of the Duro, Kraz, MTV and Unimog U401) against the descriptions that
+// createVehicleModels returns through Wasm: the same CSVs as models_leafsprings.rs. Generator:
 // src/tests/rust/models-leafsprings.sh.
-// Geometry: addLeafspringAxle on a fixed chassis puts the spindles at their
-// COM point, mirrored in Y on the right side, and the axle tube at its COM,
-// and adds the masses of the two spindles and the tube to the world. The
+// Geometry: addLeafspringAxle, addGuidedAxle or addTruckAxle on a fixed chassis puts the spindles at their
+// COM point, mirrored in Y on the right side, and the axle tube at its COM, and adds the masses of the two
+// spindles, the tube, the knuckles, tie rod and drag link of a toe-bar axle and the Panhard rod, Watt links
+// or triangle and longitudinal links to the world (a toe-bar axle steers from a body of 1 kg at the chassis
+// point of its drag link). The
 // spring and shock lengths at installation are the distances between their
 // hardpoints.
 // Forces: the Spring and Shock objects of the description are installed by
@@ -21,9 +24,15 @@ const module = await WebAssembly.compile(await readFile(
 const models = await createVehicleModels(module);
 const read = name => readFile(new URL(name, import.meta.url), "utf8")
     .then(text => text.trim().split("\n").map(line => line.split(",").map(Number)));
-const [row] = await read("models-leafsprings.csv"), forces = await read("models-leafsprings-forces.csv");
-assert.equal(row.length, 34);
-const tolerance = 1e-12, json = models.json("CityBus_LeafspringAxle");
+const rows = await read("models-leafsprings.csv"), forces = await read("models-leafsprings-forces.csv");
+const steering = await read("models-leafsprings-steering.csv"), guides = await read("models-leafsprings-guides.csv");
+// Classes in the order of the generator.
+const classes = ["CityBus_LeafspringAxle", "Kraz_tractor_FrontSuspension", "Kraz_tractor_RearSuspension",
+    "Kraz_trailer_Suspension", "FMTV_ToebarLeafspringAxle", "LMTV_LeafspringAxle", "MTV_LeafspringAxle1",
+    "MTV_LeafspringAxle2", "Duro_DeDionAxle", "Duro_ToeBarDeDionAxle", "U401_PushPipeAxle", "U401_ToeBarPushPipeAxle",
+    "MTV_Solid3LinkAxle1", "MTV_Solid3LinkAxle2"];
+assert.equal(rows.length, classes.length);
+const tolerance = 1e-12;
 let worst = 0, count = 0;
 const close = (actual, expected, label) => {
     const error = Math.abs(actual - expected) / Math.max(1, Math.abs(expected));
@@ -33,34 +42,50 @@ const close = (actual, expected, label) => {
 };
 const distance = (a, b) => Math.hypot(...a.map((x, k) => x - b[k]));
 
-const v = row.slice(1);
-const system = await createShaftCoupledSystem(module, [0, 0, 0]);
-const { world } = system;
-const chassis = world.addBody({ fixed: true });
-const bare = world.massProperties().mass;
-const axle = system.addLeafspringAxle(chassis, json);
-const [left, right] = axle.spindles, spindle = v.slice(1, 4);
-world.state(left).position.forEach((x, k) => close(x, spindle[k], `left spindle ${k}`));
-world.state(right).position.forEach((x, k) => close(x, k === 1 ? -spindle[k] : spindle[k], `right spindle ${k}`));
-world.state(axle.tube).position.forEach((x, k) => close(x, v[10 + k], `tube ${k}`));
-close(world.massProperties().mass - bare, 2 * v[0] + v[9], "mass");
-// Spring chassis and axle points at 17 and 20, shock at 23 and 26.
-for (const [ids, at] of [[axle.springs, 17], [axle.shocks, 23]]) {
-    const length = distance(v.slice(at, at + 3), v.slice(at + 3, at + 6));
-    for (const id of ids) close(world.springState(id).length, length, `element ${at}`);
+for (const [n, row] of rows.entries()) {
+    const name = classes[n], json = models.json(name), d = JSON.parse(json);
+    assert.deepEqual([row.length, row[0]], [34, n]);
+    const v = row.slice(1);
+    const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+    const { world } = system;
+    const chassis = world.addBody({ fixed: true });
+    const bare = world.massProperties().mass;
+    const template = d.Template.replace(/^ToeBar/, "");
+    const add = { LeafspringAxle: "addLeafspringAxle", PushPipeAxle: "addGuidedAxle", DeDionAxle: "addGuidedAxle",
+        SolidThreeLinkAxle: "addTruckAxle" }[template];
+    // A toe-bar axle needs the steering link of a rotary arm on the chassis side.
+    const link = d.Draglink ? world.addBody({ mass: 1, position: d.Draglink["Location Chassis"] }) : undefined;
+    const linkMass = link === undefined ? 0 : 1;
+    const axle = system[add](chassis, json, [0, 0, 0], [0, 0], link);
+    const [left, right] = axle.spindles, spindle = v.slice(1, 4);
+    world.state(left).position.forEach((x, k) => close(x, spindle[k], `${name} left spindle ${k}`));
+    world.state(right).position.forEach((x, k) => close(x, k === 1 ? -spindle[k] : spindle[k], `${name} right spindle ${k}`));
+    world.state(axle.tube).position.forEach((x, k) => close(x, v[10 + k], `${name} tube ${k}`));
+    // Masses of the installed bodies: two spindles and the tube, then the steering and guide bodies.
+    let mass = 2 * v[0] + v[9];
+    const s = steering.find(r => r[0] === n), g = guides.find(r => r[0] === n);
+    assert.equal(s !== undefined, d.Knuckle !== undefined, name);
+    if (s) mass += 2 * s[1] + s[21] + s[29];
+    if (g) mass += [g[6], g[5] + 2 * g[6], g[2] + 2 * g[12]][g[1]];
+    close(world.massProperties().mass - bare - linkMass, mass, `${name} mass`);
+    // Spring chassis and axle points at 17 and 20, shock at 23 and 26.
+    for (const [ids, at] of [[axle.springs, 17], [axle.shocks, 23]]) {
+        const length = distance(v.slice(at, at + 3), v.slice(at + 3, at + 6));
+        for (const id of ids) close(world.springState(id).length, length, `${name} element ${at}`);
+    }
 }
 
-const d = JSON.parse(json), laws = [JSON.stringify(d.Spring), JSON.stringify(d.Shock)];
 let gaps = 0;
-for (const [, element, length, velocity, cls, template] of forces) {
+for (const [variant, element, length, velocity, cls, template] of forces) {
+    const d = JSON.parse(models.json(classes[variant])), laws = [JSON.stringify(d.Spring), JSON.stringify(d.Shock)];
     const w = await createSystem(module, [0, 0, 0]);
     const a = w.addBody({ fixed: true });
     const b = w.addBody({ mass: 1, position: [0, 0, length] });
     w.setVelocity(b, [0, 0, velocity]);
     const state = w.springState(w.addTsda(a, b, [0, 0, 0], [0, 0, 0], laws[element]));
     close(state.velocity, velocity, "sample velocity");
-    close(state.force, cls, `element ${element} at ${length} m, ${velocity} m/s`);
+    close(state.force, cls, `${classes[variant]} element ${element} at ${length} m, ${velocity} m/s`);
     if (Math.abs(cls - template) > tolerance * Math.max(1, Math.abs(cls))) gaps++;
 }
-assert.equal(forces.length, 65);
+assert.equal(forces.length, 65 * classes.length);
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}; ${gaps} samples where the C++ template differs`);

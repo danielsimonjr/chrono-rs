@@ -26,11 +26,33 @@ const HEADING: u8 = 0x40;
 // and bits 2..3 the geometry sampler. Records of the other tires never set it.
 const HANDLING: u8 = 0x80;
 
+// The one-step force lag (System::set_tire_force_lag) appends the six lagged
+// load components after the record: kind 3 instead of 2 for a TMeasy tire,
+// bit 4 for a handling tire. Records without the lag are unchanged.
+const LAGGED_TMEASY: u8 = 3;
+const LAGGED_HANDLING: u8 = 0x10;
+
+fn write_lagged(w: &mut Writer, lagged: Option<[Vec3; 2]>) -> Option<()> {
+    if let Some([force, moment]) = lagged {
+        w.vec3(force)?;
+        w.vec3(moment)?;
+    }
+    Some(())
+}
+
+fn read_lagged(r: &mut Reader<'_>, lagged: bool) -> Option<Option<[Vec3; 2]>> {
+    if !lagged {
+        return Some(None);
+    }
+    let loads = [r.vec3()?, r.vec3()?];
+    loads.iter().all(|v| v.is_finite()).then_some(Some(loads))
+}
+
 impl Wheel {
     pub(crate) const MIN_BYTES: usize = 4 + 8 + 1;
 
     fn read_handling(r: &mut Reader<'_>, spindle: usize, offset: f64, tag: u8) -> Option<Self> {
-        if tag & 0x70 != 0 {
+        if tag & 0x60 != 0 || (tag & LAGGED_HANDLING != 0 && tag & 3 == 3) {
             return None;
         }
         let method = match (tag & 0x0c) >> 2 {
@@ -55,7 +77,8 @@ impl Wheel {
             });
         }
         let model = HandlingModel::read(tag & 3, r)?;
-        let state = read_state(r, model.radius())?;
+        let mut state = read_state(r, model.radius())?;
+        state.lagged = read_lagged(r, tag & LAGGED_HANDLING != 0)?;
         Some(Self {
             method,
             spindle,
@@ -73,7 +96,14 @@ impl Wheel {
         let kind = match &self.tire {
             None => 0,
             Some(Tire::Fiala(_)) => 1,
-            Some(Tire::Handling(model, _)) => HANDLING | model.kind(),
+            Some(Tire::Handling(model, old)) => {
+                let lagged = if old.lagged.is_some() {
+                    LAGGED_HANDLING
+                } else {
+                    0
+                };
+                HANDLING | lagged | model.kind()
+            }
             Some(Tire::Rigid(_)) => HANDLING | 3,
             Some(Tire::TMeasy(t, old)) => {
                 let radius = if old.radius == t.design.radius {
@@ -83,7 +113,12 @@ impl Wheel {
                 };
                 let full = if t.is_full() { FULL } else { 0 };
                 let heading = if old.forward == Vec3::X { 0 } else { HEADING };
-                2 | radius | full | heading
+                let kind = if old.lagged.is_some() {
+                    LAGGED_TMEASY
+                } else {
+                    2
+                };
+                kind | radius | full | heading
             }
         };
         let method = match self.method {
@@ -101,7 +136,8 @@ impl Wheel {
                 Tire::Rigid(t) => return t.write(w),
                 Tire::Handling(model, old) => {
                     model.write(w)?;
-                    return write_state(w, old);
+                    write_state(w, old)?;
+                    return write_lagged(w, old.lagged);
                 }
                 Tire::Fiala(t) => t,
                 Tire::TMeasy(model, old) => {
@@ -128,7 +164,8 @@ impl Wheel {
                     if kind & HEADING != 0 {
                         w.vec3(old.forward)?;
                     }
-                    return model.write_parameters(w);
+                    model.write_parameters(w)?;
+                    return write_lagged(w, old.lagged);
                 }
             };
             w.f64(t.mass)?;
@@ -165,7 +202,8 @@ impl Wheel {
             return Self::read_handling(r, spindle, offset, tag);
         }
         let saved_radius = tag & RADIUS != 0;
-        if tag & (FULL | RADIUS | HEADING) != 0 && (tag & 3) != 2 {
+        let tmeasy = matches!(tag & 3, 2 | LAGGED_TMEASY);
+        if tag & (FULL | RADIUS | HEADING) != 0 && !tmeasy {
             return None;
         }
         let full = tag & FULL != 0;
@@ -184,7 +222,8 @@ impl Wheel {
             tire: None,
         };
         if tag != 0 {
-            let tag = tag & 3;
+            let lagged = tag & 3 == LAGGED_TMEASY;
+            let tag = if lagged { 2 } else { tag & 3 };
             if tag != 1 && tag != 2 {
                 return None;
             }
@@ -222,6 +261,7 @@ impl Wheel {
                 } else {
                     t.into()
                 };
+                let lagged = read_lagged(r, lagged)?;
                 wheel.tire = Some(Tire::TMeasy(
                     model,
                     TMeasyState {
@@ -229,6 +269,7 @@ impl Wheel {
                         radius,
                         forward,
                         dpi: 0.,
+                        lagged,
                     },
                 ));
                 return Some(wheel);
@@ -295,5 +336,38 @@ mod tests {
         };
         tire.curve[1][0] = 0.;
         assert!(copy.checkpoint().is_none());
+    }
+
+    #[test]
+    fn the_tire_force_lag_survives_a_checkpoint() {
+        let mut world = System::new(-9.81 * Vec3::Z);
+        let id = world.add_body(Body::new(80., 0.45 * Vec3::Z).unwrap());
+        let spec = WheelSpec::from_json(include_str!(
+            "../../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json"
+        ))
+        .unwrap();
+        let tire = TMeasyModel::from_json(include_str!(
+            "../../../data/vehicle/hmmwv/tire/HMMWV_TMeasyTire.json"
+        ))
+        .unwrap();
+        let wheel = world.add_tmeasy_wheel(id, spec, 0., tire).unwrap();
+        assert!(world.set_tire_force_lag(wheel, true));
+        for _ in 0..3 {
+            world.step(1e-3).unwrap();
+        }
+        let saved = world.checkpoint().unwrap();
+        let mut plain = world.clone();
+        assert!(plain.set_tire_force_lag(wheel, false));
+        assert_eq!(plain.checkpoint().unwrap().len() + 48, saved.len());
+        let mut copy = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(copy.tire_force_lag(wheel), Some(true));
+        assert_eq!(copy.checkpoint().unwrap(), saved);
+        // The restored wheel applies the same lagged load in the next step.
+        world.step(1e-3).unwrap();
+        copy.step(1e-3).unwrap();
+        assert_eq!(
+            world.body(id).unwrap().velocity,
+            copy.body(id).unwrap().velocity
+        );
     }
 }

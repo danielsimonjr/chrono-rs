@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 hash_combine(std::size_t& seed, T const& key)	33	missing — Rust bonds are a vector in pair order; no hash map	missing — no JavaScript counterpart	missing — the hash fixes only the summation order, which peri_materials.rs absorbs within 1e-11
 struct std::hash<std::pair<T1, T2>>	39	missing — see hash_combine	missing — no JavaScript counterpart	missing — summation order only
 class ChMatterDataPerNode	60	rust/src/peridynamics.rs Node	missing — no JavaScript counterpart	missing — holds only the node pointer
-class ChMatterDataPerBond	66	rust/src/peridynamics.rs Bond	state().bonds	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs — bond endpoints
-Initialize(ChNodePeri* mA, ChNodePeri* mB)	71	rust/src/peridynamics.rs Bond (a < b)	state().bonds	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs
+class ChMatterDataPerBond	66	rust/src/peridynamics.rs Bond; rust/src/peridynamics.rs System::bonds	createPeridynamics().state bonds	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs — bond endpoints a and b of the surviving bonds against the C++ fixture.
+Initialize(ChNodePeri* mA, ChNodePeri* mB)	71	rust/src/peridynamics.rs Bond::a; rust/src/peridynamics.rs Bond::b (a < b)	createPeridynamics().state bonds a and b	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs — bond ids 75 a + b against the C++ fixture.
 class ChMatterPeriBase	80	missing — abstract interface; Rust selects the law with a private enum	missing — no JavaScript counterpart	missing — abstract class
 ComputeCollisionStateChanges()	94	missing — Bullet registration	missing — no JavaScript counterpart	missing — bookkeeping
 ComputeForcesReset()	98	rust/src/peridynamics.rs Response::forces (rebuilt at every evaluation)	state().nodes[].force	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs

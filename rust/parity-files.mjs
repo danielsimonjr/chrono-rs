@@ -1,7 +1,14 @@
-// Route a versioned library path to a work queue. A queue assignment makes
-// no claim about the completeness of an implementation or a regression.
+// Inventory rows, file rows and declaration audits of rust/PARITY.md.
 import assert from "node:assert/strict";
 
+// Quote every field of a table for spreadsheets.
+export function csv(rows, header) {
+    return [header, ...rows].map(row => row.map(value =>
+        '"' + value.replaceAll('"', '""') + '"').join(",")).join("\r\n") + "\r\n";
+}
+
+// Route a versioned library path to a work queue. A queue assignment makes
+// no claim about the completeness of an implementation or a regression.
 export function sourceArea(path) {
     const [src, root, folder, child] = path.split("/");
     assert.ok(src === "src" && folder, `Invalid library path ${path}`);
@@ -106,21 +113,26 @@ export function reviewSummary(audits) {
         "",
         "Each gap column counts entries marked `missing` in that field. They overlap.",
         "A gap can describe a C++ storage or lifetime interface. An entry without",
-        "test evidence can still have an implementation.",
+        "test evidence can still have an implementation. The last column counts",
+        "entries whose test is marked `(not named)`: the test does not name the",
+        "item, so it proves the item at most through other calls.",
+        "`node rust/check-parity.mjs --rows` lists the entries that name an absent",
+        "item or a test that never names the item.",
         "",
-        "| Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence |",
-        "| --- | ---: | ---: | ---: | ---: |",
+        "| Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence | Test does not name it |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
     ];
-    const total = [0, 0, 0, 0];
+    const total = [0, 0, 0, 0, 0];
     for (const [path, { file, rows }] of [...audits].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-        const counts = [rows.length, ...[2, 3, 4].map(i => rows.filter(r => r[i].startsWith("missing")).length)];
+        const counts = [rows.length, ...[2, 3, 4].map(i => rows.filter(r => r[i].startsWith("missing")).length),
+            rows.filter(r => !r[4].startsWith("missing") && r[4].includes(" (not named)")).length];
         counts.forEach((n, i) => total[i] += n);
         lines.push(`| [${path.split("/").at(-1)}](${file.split("/").at(-1)}) | ${counts.join(" | ")} |`);
     }
     lines.push(`| **All reviewed declarations** | ${total.join(" | ")} |`, "",
         "Run `node rust/check-parity.mjs --declarations > declarations.csv` to",
         "export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`",
-        "to regenerate this report. See the [source inventory](../PARITY_SOURCES.md#files-and-declarations)",
+        "to regenerate this report. See [maintaining the inventory](../PARITY.md#maintaining-the-inventory)",
         "for the file and area tracking rules.", "");
     return lines.join("\n");
 }

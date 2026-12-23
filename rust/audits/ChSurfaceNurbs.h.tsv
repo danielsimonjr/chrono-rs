@@ -10,8 +10,8 @@ ComputeUfromKnotU	62	rust/src/nurbs_surface.rs NurbsSurface::from_knot	createNur
 ComputeKnotUfromU	66	rust/src/nurbs_surface.rs NurbsSurface::to_knot	createNurbsSurface.toKnot	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — U axis.
 ComputeVfromKnotV	70	rust/src/nurbs_surface.rs NurbsSurface::from_knot	createNurbsSurface.fromKnot	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — V axis.
 ComputeKnotVfromV	74	rust/src/nurbs_surface.rs NurbsSurface::to_knot	createNurbsSurface.toKnot	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — V axis.
-Points	77	rust/src/nurbs_surface.rs NurbsSurface::points	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Read or update through set_control / setControl.
-Weights	80	rust/src/nurbs_surface.rs NurbsSurface::weights	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Read or update through set_control / setControl.
+Points	77	rust/src/nurbs_surface.rs NurbsSurface::points	createNurbsSurface.definition	rust/tests/nurbs_archive.rs (not named) + rust/tests/nurbs_archive.mjs — Read or update through set_control / setControl.
+Weights	80	rust/src/nurbs_surface.rs NurbsSurface::weights	createNurbsSurface.definition	rust/tests/nurbs_archive.rs (not named) + rust/tests/nurbs_archive.mjs — Read or update through set_control / setControl.
 Knots_u	83	rust/src/nurbs_surface.rs NurbsSurface::basis	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Read U knots, rebuild for arbitrary replacements.
 Knots_v	86	rust/src/nurbs_surface.rs NurbsSurface::basis	createNurbsSurface.definition	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Read V knots, rebuild for arbitrary replacements.
 GetOrder_u	89	rust/src/nurbs_surface.rs NurbsSurface::basis	createNurbsSurface.degreeU	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — U degree.

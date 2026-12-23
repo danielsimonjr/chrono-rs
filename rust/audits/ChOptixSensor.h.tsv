@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-class CH_SENSOR_API ChOptixSensor : public ChSensor	34	rust/src/rays/device.rs and rust/src/rays/sensors.rs	scene lidar, radar and cameras	rust/tests/optix_sensors.rs — The base of the ray traced sensors. The OptiX back-end is replaced by the CPU tracer of rays and the WGSL tracer of rust/gpu, which both take the sensor and its pose per call.
+class CH_SENSOR_API ChOptixSensor : public ChSensor	34	rust/src/rays/sensors.rs Lidar (with Radar and DepthCamera in the same file; the device buffers live in the rays device module)	scene lidar, radar and cameras	rust/tests/optix_sensors.rs — The base of the ray traced sensors. The OptiX back-end is replaced by the CPU tracer of rays and the WGSL tracer of rust/gpu, which both take the sensor and its pose per call.
 ChOptixSensor(std::shared_ptr<ChBody> parent	44	rust/src/lidar.rs Lidar::new; rust/src/radar.rs Radar::new; rust/src/camera.rs DepthCamera	scene lidar, radar and camera options	rust/tests/optix_sensors.rs — Width and height are arguments of each sensor; the update rate and the mount pose are options of the frame call.
 virtual ~ChOptixSensor()	50	missing: not needed	missing: not needed	missing — Rust drops values.
-GetPipelineType	52	rust/src/rays/device.rs the shader entry of each sensor kind	scene sensor functions	rust/tests/optix_sensors.rs — The pipeline is the function called: lidar, radar, depth, normal, segmentation or colour camera.
+GetPipelineType	52	missing — no pipeline type; the sensor kind selects the function of rust/src/rays/sensors.rs that runs	scene sensor functions	rust/tests/optix_sensors.rs — The pipeline is the function called: lidar, radar, depth, normal, segmentation or colour camera.
 unsigned int GetWidth()	54	rust/src/lidar.rs Lidar width	width option	rust/tests/optix_sensors.rs — Each sensor stores its width.
 unsigned int GetHeight()	55	rust/src/lidar.rs Lidar height	height option	rust/tests/optix_sensors.rs — Each sensor stores its height.
 CUstream GetCudaStream()	56	missing: not needed	missing: not needed	missing — CUDA stream; WebGPU queues work per device.

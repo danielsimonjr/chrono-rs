@@ -15,7 +15,7 @@ Initialize(std::shared_ptr<ChBodyFrame> mbody1, std::shared_ptr<ChBodyFrame> mbo
 Setup()	104	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
 ArchiveOut(ChArchiveOut& archive_out)	107	rust/src/coupled/checkpoint.rs Couplings::checkpoint	system.checkpoint	rust/tests/motor_driveline.rs — Restart at step 300 of each scene, bit for bit.
 ArchiveIn(ChArchiveIn& archive_in)	110	rust/src/coupled/checkpoint.rs Couplings::restore	system.restore	rust/tests/motor_driveline.rs — Restart at step 300 of each scene, bit for bit.
-Update(double time, UpdateFlags update_flags)	119	rust/src/coupled/driveline.rs DrivelineShaft::resolve	system.step	rust/tests/motor_driveline.rs — The shaft axes follow frame 2 at every step.
+Update(double time, UpdateFlags update_flags)	119	rust/src/coupled/driveline.rs DrivelineShaft::resolve	system.step	rust/tests/motor_driveline.rs (not named) — The shaft axes follow frame 2 at every step.
 GetNumCoordsPosLevel()	121	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
 GetNumConstraints()	122	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
 GetNumConstraintsBilateral()	123	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
@@ -31,7 +31,7 @@ IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	
 IntLoadResidual_Mv(const unsigned int off, ChVectorDynamic<>& R, const ChVectorDynamic<>& w, const double c)	134	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
 IntLoadLumpedMass_Md(const unsigned int off, ChVectorDynamic<>& Md, double& err, const double c)	135	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
 IntLoadResidual_CqL(const unsigned int off_L, ChVectorDynamic<>& R, const ChVectorDynamic<>& L, const double c)	136	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
-IntLoadConstraint_C(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel, bool do_clamp, double recovery_clamp)	137	rust/src/coupled/driveline.rs DrivelineShaft::bias	system.step	rust/tests/motor_driveline.rs — Start errors of the motor position exceed the recovery speed in scene 1.
+IntLoadConstraint_C(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel, bool do_clamp, double recovery_clamp)	137	rust/src/coupled/driveline.rs DrivelineShaft::bias	system.step	rust/tests/motor_driveline.rs (not named) — Start errors of the motor position exceed the recovery speed in scene 1.
 IntLoadConstraint_Ct(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel)	138	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
 IntToDescriptor(const unsigned int off_v, const ChStateDelta& v, const ChVectorDynamic<>& R, const unsigned int off_L, const ChVectorDynamic<>& L, const ChVectorDynamic<>& Qc)	139	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.
 IntFromDescriptor(const unsigned int off_v, ChStateDelta& v, const unsigned int off_L, ChVectorDynamic<>& L)	145	missing	missing	missing — Solver bookkeeping. The rows and shaft variables join the solve of Couplings::step.

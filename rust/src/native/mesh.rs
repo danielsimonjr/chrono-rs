@@ -113,7 +113,8 @@ pub extern "C" fn chrono_rs_mesh_attach(handle: u32, id: u32, draft: u32, sweep:
 
 /// Select scalar mesh narrowphase with either Hertz (1) or hard contact
 /// with a Barzilai–Borwein solver (0). Configure before the first step.
-/// Friction and recovery speed configure NSC only. Hertz uses its default material.
+/// Friction and recovery speed configure NSC only, whose contacts have no restitution.
+/// Hertz uses its default material.
 #[no_mangle]
 pub extern "C" fn chrono_rs_mesh_contact(
     handle: u32,
@@ -139,6 +140,7 @@ pub extern "C" fn chrono_rs_mesh_contact(
         } else {
             let settings = Nsc {
                 friction,
+                restitution: 0.,
                 recovery: 1.,
                 max_recovery_speed: recovery_speed,
                 ..Nsc::default()

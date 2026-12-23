@@ -5,7 +5,7 @@ SetName(const std::string& name)	60	missing	missing	missing — Name only.
 GetVehicleTag()	65	rust/src/vehicle_core/tag.rs generate_tag	createVehicleCore.generateTag	rust/tests/vehicle_part.rs — The tag the vehicle gives its parts; C++ counts vehicles in a static counter (SetVehicleTag), the Rust caller chooses the tag.
 GetTemplateName()	68	missing	missing	missing — Pure virtual; the JSON loaders dispatch on Template strings.
 GetSystem()	71	missing	missing	missing — The Rust caller holds the system.
-GetChTime()	74	missing	missing	missing — System::time of the Rust system.
+GetChTime()	74	rust/src/physics.rs System::time	missing	missing — The caller asks its own system; no vehicle forwarding.
 GetChassis()	77	rust/src/chassis.rs Chassis	missing	missing — The caller keeps the Chassis handle.
 GetChassisRear(int id)	80	rust/src/chassis/connector.rs ConnectedChassis	missing	missing — The caller keeps the rear chassis handles.
 GetChassisConnector(int id)	83	rust/src/chassis/connector.rs ConnectedChassis	missing	missing — The caller keeps the connector handles.
@@ -57,8 +57,8 @@ LogConstraintViolations()	300	missing	missing	missing — Debug log.
 GetBodyList()	303	missing	missing	missing — Body IDs kept by the caller.
 ExportComponentList() const	307	missing	missing	missing — JSON component export.
 ExportComponentList(const std::string& filename)	311	missing	missing	missing — JSON component export.
-WriteCheckpoint(ChCheckpoint::Format format, const std::string& filename)	315	rust/src/chrono_checkpoint.rs	missing	missing — Rust checkpoints cover the whole system.
-ReadCheckpoint(ChCheckpoint::Format format, const std::string& filename)	319	rust/src/chrono_checkpoint.rs	missing	missing — See WriteCheckpoint.
+WriteCheckpoint(ChCheckpoint::Format format, const std::string& filename)	315	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	missing	rust/tests/core_checkpoint.rs — partial: the COMPONENT body records of ChCheckpointASCII only; the SaveCheckpoint walk over the vehicle subsystems (ChVehicle.cpp:143) is not ported.
+ReadCheckpoint(ChCheckpoint::Format format, const std::string& filename)	319	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse	missing	rust/tests/core_checkpoint.rs — partial: body records only, applied with ComponentCheckpoint::apply_bodies; no LoadCheckpoint walk over the subsystems (ChVehicle.cpp:152).
 ChVehicle(const std::string& name	323	missing	missing	missing — Creates an NSC or SMC system with gravity -9.81 along the world vertical, the Barzilai-Borwein solver and 150 iterations; Rust callers create the system.
 SetSystem(ChSystem* sys)	334	missing	missing	missing — The caller holds the system.
 UpdateInertiaProperties()	338	rust/src/vehicle_core/part.rs InertiaSum::add	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — Pure virtual; the derived vehicles add their parts' inertia.

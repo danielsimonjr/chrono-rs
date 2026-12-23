@@ -3,24 +3,24 @@ ChElementShellBST	56	rust/src/shell.rs Mesh of rotation-free BST triangles	missi
 ShapeVector	58	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 ChElementShellBST()	60	rust/src/shell.rs Mesh::add_triangle	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
 ~ChElementShellBST()	61	missing — a destructor	missing — a destructor	missing — a destructor
-Layer	64	rust/src/shell.rs Ply and rust/src/shell_material.rs Layer	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
-GetThickness()	67	rust/src/shell.rs Ply thickness	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
-GetFiberAngle()	70	rust/src/shell.rs Ply angle	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
-GetMaterial()	73	rust/src/shell.rs Ply material	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
+Layer	64	rust/src/shell.rs Ply and rust/src/shell_material.rs Layer	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
+GetThickness()	67	rust/src/shell.rs Ply thickness	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
+GetFiberAngle()	70	rust/src/shell.rs Ply angle	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
+GetMaterial()	73	rust/src/shell.rs Ply material	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
 SetNodes()	110	rust/src/shell.rs Mesh::add_triangle: three vertices; the neighbours across the edges come from the shared edges	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
 GetNumNodes()	118	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 GetNumCoordsPosLevel()	121	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 GetNodeNumCoordsPosLevel()	124	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-GetNode()	127	rust/src/shell.rs Mesh::triangle_nodes	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
-GetNodeMainTriangle()	130	rust/src/shell.rs Mesh::triangle_nodes	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
+GetNode()	127	rust/src/shell.rs Mesh::triangle_nodes	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
+GetNodeMainTriangle()	130	rust/src/shell.rs Mesh::triangle_nodes	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
 GetNodeNeighbour()	133	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 SetAsNeutral()	137	missing — not ported	missing — not ported	missing — not ported
-AddLayer()	142	rust/src/shell.rs Mesh::add_laminate	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
-SetLayerZreferenceCentered()	150	rust/src/shell.rs Mesh::add_laminate centres the plies	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
+AddLayer()	142	rust/src/shell.rs Mesh::add_laminate	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
+SetLayerZreferenceCentered()	150	rust/src/shell.rs Mesh::add_laminate centres the plies	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
 SetLayerZreference()	154	missing — not ported	missing — not ported	missing — not ported
-GetNumLayers()	157	rust/src/shell.rs Mesh::add_laminate plies	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
+GetNumLayers()	157	rust/src/shell.rs Mesh::add_laminate plies	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
 GetLayer()	160	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
-GetThickness()	163	rust/src/shell.rs Ply thickness	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
+GetThickness()	163	rust/src/shell.rs Ply thickness	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
 ShapeFunctions()	169	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 ShapeFunctionsDerivativeU()	172	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 ShapeFunctionsDerivativeV()	175	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
@@ -36,10 +36,10 @@ phi0	221	missing — no public item of rust/src/shell.rs; internal to its triang
 phi	222	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 k0	224	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 e0	225	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
-k	227	rust/src/shell.rs Mesh::triangle_state curvature	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
-e	228	rust/src/shell.rs Mesh::triangle_state strain	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
-n	230	rust/src/shell.rs Mesh::triangle_state membrane forces	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
-m	231	rust/src/shell.rs Mesh::triangle_state bending moments	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
+k	227	rust/src/shell.rs Mesh::triangle_state curvature	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
+e	228	rust/src/shell.rs Mesh::triangle_state strain	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
+n	230	rust/src/shell.rs Mesh::triangle_state membrane forces	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
+m	231	rust/src/shell.rs Mesh::triangle_state bending moments	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
 GetStateBlock()	243	missing — not ported	missing — not ported	missing — not ported
 ComputeKRMmatricesGlobal()	248	missing — the explicit BST step of rust/src/shell.rs uses internal forces and lumped mass; no stiffness matrix	missing — through the shell contact API	missing — not ported
 Mfactor	251	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
@@ -66,7 +66,7 @@ IsSubBlockActive()	336	missing — an interface of the C++ state and solver; the
 LoadableGetVariables()	341	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 ComputeNF()	347	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 ComputeNF()	360	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-GetDensity()	372	rust/src/shell.rs Ply density	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs, rust/tests/shell_box.rs and rust/tests/shell_capsule.rs replay compiled BST shells in contact
+GetDensity()	372	rust/src/shell.rs Ply density	missing — through the shell contact API	rust/tests/shell_rigid_mesh.rs (not named), rust/tests/shell_box.rs (not named) and rust/tests/shell_capsule.rs (not named) replay compiled BST shells in contact
 ComputeNormal()	376	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 IsTriangleIntegrationNeeded()	378	missing — no public item of rust/src/shell.rs; internal to its triangles	missing — through the shell contact API	missing — no test reads it
 IsTrianglePrismIntegrationNeeded()	380	missing — not ported	missing — not ported	missing — not ported

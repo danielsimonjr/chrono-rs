@@ -32,7 +32,7 @@ FILES[guided]="generic/suspension/DeDionAxle.json generic/suspension/ToeBarDeDio
 FILES[truck]="MAN/suspension/MAN_5t_RearSolidThreeLinkAxle.json MAN/suspension/MAN_7t_RearSolidThreeLinkAxle.json truck/json/truck_RearSolidThreeLinkAxle.json MAN/suspension/MAN_10t_Front1SolidThreeLinkAxle.json MAN/suspension/MAN_10t_Front2SolidThreeLinkAxle.json MAN/suspension/MAN_5t_FrontSolidThreeLinkAxle.json truck/json/truck_FrontSolidThreeLinkAxle.json"
 FILES[solid]="generic/suspension/SolidAxle.json"
 FILES[generic]="generic/suspension/HendricksonPRIMAXX.json"
-FILES[double]="generic/suspension/DoubleWishbone.json generic/suspension/DoubleWishboneCurve.json hmmwv/suspension/HMMWV_DoubleWishboneFront.json hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json hmmwv/suspension/HMMWV_DoubleWishboneRear.json hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json"
+FILES[double]="generic/suspension/DoubleWishbone.json generic/suspension/DoubleWishboneCurve.json hmmwv/suspension/HMMWV_DoubleWishboneFront.json hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json hmmwv/suspension/HMMWV_DoubleWishboneRear.json hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json variant:wishbone-products variant:vehicle-frame"
 FILES[strut]="generic/suspension/MacPhersonStrut.json"
 FILES[multilink]="generic/suspension/MultiLink.json audi/json/audi_MultiLink.json variant:univ-unit"
 FILES[three]="generic/suspension/ThreeLinkIRS.json hmmwv/suspension/HMMWV_ThreeLinkIRS.json Polaris/Polaris_Rear_TrailingArm.json"
@@ -46,9 +46,15 @@ FILES[unsolved]="hmmwv/suspension/HMMWV_DoubleWishboneFront_bushings.json VW_mic
 #   gives unit axes.
 # univ-unit: ChMultiLink builds the frame of a universal joint from u, v and w = u x v; the chassis axis (-0.272, 0.962, 0) is
 #   not a unit vector, which has the same effect. (-0.28, 0.96, 0) is one.
+# wishbone-products: the same products of inertia on the upright and both arms of the HMMWV front double wishbone, in each
+#   body frame (SetInertiaXY).
+# vehicle-frame: the HMMWV front double wishbone with its moments in the chassis frame (ChPart::TransformInertiaMatrix gives
+#   the arms a full tensor in their own frames).
 declare -A VARIANT
 VARIANT[arm-level]='gator/json/Gator_SingleWishboneFront.json|"Location Upright": [ 0, 0.48, -0.02 ]|"Location Upright": [ 0, 0.48, 0 ]'
 VARIANT[univ-unit]='generic/suspension/MultiLink.json|"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]|"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]'
+VARIANT[wishbone-products]='hmmwv/suspension/HMMWV_DoubleWishboneFront.json|"Products of Inertia": [ 0, 0, 0 ]|"Products of Inertia": [ 0.005, -0.004, 0.003 ]'
+VARIANT[vehicle-frame]='hmmwv/suspension/HMMWV_DoubleWishboneFront.json|"Vehicle-Frame Inertia": false|"Vehicle-Frame Inertia": true'
 [[ $families == all ]] && families="${!FILES[*]}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/axle-assembly.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
@@ -241,7 +247,7 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" -I"$root/src/chrono/collision/bullet" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$root/src/chrono_vehicle/ChVehicle.cpp" \
-    -Wl,-rpath,"$build/lib" -o "$tmp/reference"
+    -L"$build/lib" -lChrono_vehicle -lChrono_core -Wl,-rpath,"$build/lib" -o "$tmp/reference"
 [[ ${4:-} == all-steps ]] && export AXLE_ALL_STEPS=1
 for family in $families; do
     [[ -n ${FILES[$family]:-} ]] || { echo "unknown family: $family" >&2; exit 2; }

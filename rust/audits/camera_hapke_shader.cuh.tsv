@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+CameraHapkeShader()	39	rust/src/rays/camera.rs and rust/src/rays/material.rs	scene cameras	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
