@@ -9,7 +9,7 @@ use chrono_rs::{
     geometry::{Aabb, AnyGeometry, GeometryKind, IntAabb, Sphere, GEOMETRY_CLASSES},
     line_path::Piece,
     math::Vec3,
-    surface::{MeshProperty, PropertyKind},
+    surface::{MeshProperty, PropertyKind, Triangle},
 };
 
 // Compiled values up to the rounding of the shared evaluations; the archives
@@ -110,11 +110,14 @@ fn geometry_calls_match_cpp() {
         compare(&got, &r[4..17], class, &mut worst);
         let uvw = Vec3::new(0.2, 0.4, 0.9);
         if r[17] == 1. {
-            // ChBox::Evaluate scales by half of each length (Cuboid::evaluate).
+            // ChBox::Evaluate scales by half of each length (ChBox.cpp:33):
+            // the compiled quirk gives that, the default the whole length.
             let scale = if class == "ChBox" { 2. } else { 1. };
             let p = g.evaluate(uvw).expect(class);
             let want = [r[18] * scale, r[19] * scale, r[20] * scale];
             compare(&[p.x, p.y, p.z], &want, class, &mut worst);
+            let p = g.evaluate_quirks(uvw, true).expect(class);
+            compare(&[p.x, p.y, p.z], &r[18..21], class, &mut worst);
         }
     }
     assert_eq!(full, 14);
@@ -381,4 +384,29 @@ fn invalid_archives_and_calls_are_rejected() {
     assert!(cam.to_archive(&law).is_some());
     assert!(Cam::from_archive(&text.replace("TRANSLATING_INLINE", "TRANSLATING_FLAT")).is_none());
     assert!(Cam::from_archive(&archive("cam3").replace("1.90981", "1.90982")).is_none());
+}
+
+/// ChGeometry::InflateBoundingBox (ChGeometry.cpp:56) takes the smaller of
+/// the maxima, so compiled C++ gives a non-empty triangle soup a maximum of
+/// -DBL_MAX on each axis and an infinite radius. The default gives the box of
+/// the corners.
+#[test]
+fn soup_bounding_box_with_compiled_quirks() {
+    let mut g = AnyGeometry::empty("ChTriangleMeshSoup").unwrap();
+    assert!(g.bounding_box_quirks(true).is_inverted());
+    if let AnyGeometry::Soup(soup) = &mut g {
+        assert!(soup.add_triangle(Triangle([Vec3::ZERO, Vec3::X, Vec3::Y])));
+    }
+    let b = g.bounding_box();
+    assert_eq!((b.min, b.max), (Vec3::ZERO, Vec3::new(1., 1., 0.)));
+    assert_eq!(g.bounding_radius(), Some(0.5_f64.sqrt()));
+    let c = g.bounding_box_quirks(true);
+    assert_eq!(
+        (c.min, c.max),
+        (Vec3::ZERO, Vec3::new(-f64::MAX, -f64::MAX, -f64::MAX))
+    );
+    assert_eq!(g.bounding_radius_quirks(true), None);
+    // Other classes do not change.
+    let sphere = AnyGeometry::empty("ChSphere").unwrap();
+    assert_eq!(sphere.bounding_box_quirks(true), sphere.bounding_box());
 }

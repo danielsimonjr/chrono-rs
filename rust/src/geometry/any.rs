@@ -320,8 +320,22 @@ impl AnyGeometry {
 
     /// `GetBoundingBox`. A line class other than the Bezier line has no
     /// override, so the inverted default box is returned as in C++. An empty
-    /// mesh gives that box too.
+    /// mesh gives that box too. A triangle soup gives the box of its
+    /// corners; see [AnyGeometry::bounding_box_quirks] for the compiled box.
     pub fn bounding_box(&self) -> Aabb {
+        self.bounding_box_quirks(false)
+    }
+
+    /// [AnyGeometry::bounding_box], and with `compiled_quirks` the box that
+    /// compiled C++ gives a triangle soup: `ChGeometry::InflateBoundingBox`
+    /// (ChGeometry.cpp:56) takes the smaller of the maxima, so the maximum
+    /// stays at -DBL_MAX on each axis.
+    pub fn bounding_box_quirks(&self, compiled_quirks: bool) -> Aabb {
+        if let (true, Self::Soup(soup)) = (compiled_quirks, self) {
+            let mut bounds = soup.bounds().unwrap_or_default();
+            bounds.max = Vec3::new(-f64::MAX, -f64::MAX, -f64::MAX);
+            return bounds;
+        }
         let zero = Aabb {
             min: Vec3::ZERO,
             max: Vec3::ZERO,
@@ -352,6 +366,13 @@ impl AnyGeometry {
     /// `GetBoundingSphereRadius`. None for the inverted default box, where
     /// C++ returns infinity.
     pub fn bounding_radius(&self) -> Option<f64> {
+        self.bounding_radius_quirks(false)
+    }
+
+    /// [AnyGeometry::bounding_radius] from
+    /// [AnyGeometry::bounding_box_quirks]: None for a soup with
+    /// `compiled_quirks`, where C++ overflows to infinity.
+    pub fn bounding_radius_quirks(&self, compiled_quirks: bool) -> Option<f64> {
         Some(match self {
             Self::Sphere(g) => g.map_or(0., Sphere::bounding_radius),
             Self::Ellipsoid(g) => g.map_or(0., |g| g.properties().bounding_radius),
@@ -362,7 +383,7 @@ impl AnyGeometry {
             Self::RoundedBox(g) => g.map_or(0., |g| g.properties().bounding_radius),
             Self::RoundedCylinder(g) => g.map_or(0., |g| g.properties().bounding_radius),
             _ => {
-                let bounds = self.bounding_box();
+                let bounds = self.bounding_box_quirks(compiled_quirks);
                 (!bounds.is_inverted()).then(|| bounds.size().norm() / 2.)?
             }
         })
@@ -376,11 +397,18 @@ impl AnyGeometry {
     /// triangle or mesh, which C++ does not parametrize, and for a line or
     /// surface that cannot be evaluated.
     pub fn evaluate(&self, uvw: Vec3) -> Option<Vec3> {
+        self.evaluate_quirks(uvw, false)
+    }
+
+    /// [AnyGeometry::evaluate], and with `compiled_quirks` the box of
+    /// ChBox.cpp:33, which scales by the half lengths and so reaches only
+    /// half of the box that "position in box volume" documents.
+    pub fn evaluate_quirks(&self, uvw: Vec3, compiled_quirks: bool) -> Option<Vec3> {
         if !uvw.is_finite() {
             return None;
         }
         match self {
-            Self::Box(Some(g)) => g.evaluate(uvw, false),
+            Self::Box(Some(g)) => g.evaluate(uvw, compiled_quirks),
             Self::RoundedBox(Some(g)) => g.evaluate(uvw),
             Self::Surface(g) => g.evaluate(uvw.x, uvw.y),
             _ if self.manifold_dimension() == 3 => Some(Vec3::ZERO),

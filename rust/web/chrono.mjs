@@ -19706,10 +19706,14 @@ const GEOMETRY_TYPES = ["NONE", "SPHERE", "ELLIPSOID", "BOX", "CYLINDER", "TRIAN
 // {type, ...} as createCollisionShape for a sphere, ellipsoid, box, roundedBox, cylinder, roundedCylinder, capsule, cone,
 // triangle, triangleMesh, segment2D, arc2D or path2D (sweepRadius is not kept), or {archive} for ChArchiveJSON text.
 // Calls that a class does not have give null, and so does the radius of a class whose C++ bounding box is inverted.
+// {compiledQuirks: true} gives the compiled C++ results where C++ contradicts its documentation: the maximum of a
+// triangle soup's bounding box stays at -Number.MAX_VALUE and a box evaluates over half its lengths.
 export async function createGeometry(source, options) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const {className, archive, type, ...p} = options;
+    const {className, archive, type, compiledQuirks = false, ...p} = options;
+    check(typeof compiledQuirks === "boolean");
     const wasm = await instantiate(source);
+    wasm.any_geometry_set_compiled_quirks(compiledQuirks);
     if (type !== undefined) {
         check(className === undefined && archive === undefined);
         const kind = COLLISION_SHAPE_TYPES.indexOf(type);
@@ -19746,8 +19750,8 @@ export async function createGeometry(source, options) {
         },
         archive: () => readText(wasm, wasm.any_geometry_archive()),
         // Clone: an independent copy, for classes with an archive here or their default constructor.
-        clone: () => createGeometry(source, className !== undefined ? {className}
-            : {archive: readText(wasm, wasm.any_geometry_archive())}),
+        clone: () => createGeometry(source, className !== undefined ? {className, compiledQuirks}
+            : {archive: readText(wasm, wasm.any_geometry_archive()), compiledQuirks}),
     };
 }
 

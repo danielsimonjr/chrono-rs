@@ -42,8 +42,14 @@ for (const r of rows.filter(r => r[0] === 0)) {
     const complexity = s.type === "LINE_CAM" ? 45 : s.complexity ?? -1;
     near([s.manifoldDimension, flag(s.isClosed), flag(s.isClosedU), flag(s.isClosedV), flag(s.isClosedW), complexity,
         ...s.boundingBox.min, ...s.boundingBox.max, s.boundingRadius ?? -1], r.slice(4, 17), className);
-    // ChBox::Evaluate scales by half of each length.
+    // ChBox::Evaluate scales by half of each length; the default evaluates over the whole length.
     if (r[17] === 1) near(g.evaluate(0.2, 0.4, 0.9), r.slice(18).map(x => className === "ChBox" ? 2 * x : x), className);
+    if (r[17] === 1 && className === "ChBox") {
+        // ChBox.cpp:33 scales by the half lengths: the compiled quirk replays it as compiled.
+        const q = await createGeometry(module, r[2] === 0 ? {className, compiledQuirks: true}
+            : {archive: archives[full - 1][1], compiledQuirks: true});
+        near(q.evaluate(0.2, 0.4, 0.9), r.slice(18, 21), className);
+    }
     if (r[2] === 1) assert.deepEqual((await g.clone()).state(), s);
     count++;
 }

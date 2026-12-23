@@ -6,10 +6,19 @@ use crate::{
     geometry::{AnyGeometry, GEOMETRY_CLASSES},
     math::Vec3,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
     static VALUE: RefCell<Option<AnyGeometry>> = const { RefCell::new(None) };
+    static QUIRKS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Off by default. On, the state and `any_geometry_evaluate` give the
+/// compiled results where C++ contradicts its documentation: the bounding box
+/// of a triangle soup and the point of a box.
+#[no_mangle]
+pub extern "C" fn any_geometry_set_compiled_quirks(on: bool) {
+    QUIRKS.set(on);
 }
 
 fn set(value: Option<AnyGeometry>) -> bool {
@@ -56,7 +65,8 @@ pub extern "C" fn any_geometry_state() -> usize {
         };
         let class = GEOMETRY_CLASSES.iter().position(|&c| c == g.class_name());
         let flag = |b: Option<bool>| b.map_or(-1., |b| f64::from(u8::from(b)));
-        let b = g.bounding_box();
+        let quirks = QUIRKS.get();
+        let b = g.bounding_box_quirks(quirks);
         DATA.with_borrow_mut(|out| {
             out.clear();
             out.extend([
@@ -68,7 +78,7 @@ pub extern "C" fn any_geometry_state() -> usize {
             out.extend(g.is_periodic().map(flag));
             out.push(g.complexity().map_or(-1., |n| n as f64));
             out.extend([b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]);
-            out.push(g.bounding_radius().unwrap_or(f64::NAN));
+            out.push(g.bounding_radius_quirks(quirks).unwrap_or(f64::NAN));
             out.len()
         })
     })
@@ -78,7 +88,10 @@ pub extern "C" fn any_geometry_state() -> usize {
 #[no_mangle]
 pub extern "C" fn any_geometry_evaluate(u: f64, v: f64, w: f64) -> usize {
     VALUE.with_borrow(|value| {
-        let point = value.as_ref().and_then(|g| g.evaluate(Vec3::new(u, v, w)));
+        let uvw = Vec3::new(u, v, w);
+        let point = value
+            .as_ref()
+            .and_then(|g| g.evaluate_quirks(uvw, QUIRKS.get()));
         point.map_or(0, |p| {
             DATA.with_borrow_mut(|out| {
                 out.clear();
