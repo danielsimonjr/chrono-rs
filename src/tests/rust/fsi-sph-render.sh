@@ -93,7 +93,9 @@ int main() {
     const Estimate estimates[] = {{0, 0.01, 0.01f},   {10, 0.01, 0.f},     {10, 0.01, -1.f},  {10, 0.01, 0.02f},
                                   {10, 0.02, 0.01f},  {1000, 0.01, 0.015f}, {7, 0.01, 0.01f},  {3, 0.0, 0.01f},
                                   {5, 1e300, 1e-30f}, {1, 0.01, 0.0099f},  {12, 0.02, 0.01f}, {12, 0.02, 0.04f},
-                                  {123456, 0.013, 0.007f}, {2, 0.5, 0.39685f}};
+                                  {123456, 0.013, 0.007f}, {2, 0.5, 0.39685f},
+                                  // above 2^32 and above 2^64, then a NaN source and a NaN drawn spacing
+                                  {5, 1.0, 1e-5f}, {5, 1.0, 1e-7f}, {3, std::nan(""), 1e-30f}, {3, 0.01, std::nanf("")}};
     for (auto& e : estimates)
         std::printf("2,%zu,%.17g,%.9g,%zu\n", e.markers, e.source, e.render, host::EstimateFsiSphRenderCount(e.markers, e.source, e.render));
     return 0;

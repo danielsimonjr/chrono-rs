@@ -28,11 +28,16 @@ for (const c of rows.filter(r => r[0] === 0)) {
 }
 assert.equal(compared, 169);
 let estimates = 0;
+// The compiled C++ for every row; the documented default saturates where the estimate overflows to infinity.
 for (const r of rows.filter(r => r[0] === 2)) {
-    assert.equal(sm.fsiRenderCount(r[1], r[2], r[3]), r[4]);
+    assert.equal(sm.fsiRenderCount(r[1], r[2], r[3], { compiledQuirks: true }), r[4]);
+    const infinite = r[1] * (r[2] / Math.max(Math.fround(r[3]), 1e-12)) ** 3 === Infinity;
+    assert.equal(sm.fsiRenderCount(r[1], r[2], r[3]), infinite ? 2 ** 64 : r[4]);
     estimates++;
 }
-assert.equal(estimates, 14);
+assert.equal(estimates, 18);
+assert.equal(sm.fsiRenderCount(5, 1e300, 1e-30), 2 ** 64);
+assert.equal(sm.fsiRenderCount(5, 1e300, 1e-30, { compiledQuirks: true }), 1);
 // The largest sprite count and one above.
 assert.equal(sm.fsiSprites([[0, 0, 0]], { count: 1 << 16, templates: 1 }).length, 1 << 16);
 assert.throws(() => sm.fsiSprites([[0, 0, 0]], { count: (1 << 16) + 1, templates: 1 }));
@@ -83,3 +88,4 @@ const memory = sm.memoryBytes();
 assert.ok(memory < 96 * 2 ** 20, `${memory} bytes`);
 big.dispose();
 console.log(`fsi_sph_render.mjs: ${compared} sprites, ${estimates} counts`);
+

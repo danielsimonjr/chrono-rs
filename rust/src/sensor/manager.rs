@@ -638,7 +638,7 @@ impl SensorManager {
     /// system has an invalid pose or the sprites exceed their limit.
     pub fn reconstruct_scenes(&mut self, system: &System, materials: Vec<Material>) -> Option<()> {
         let scene = Scene::from_system(system, materials.clone())?;
-        let scene = super::fsi_render::with_sprites(scene, &self.fsi)?;
+        let scene = super::fsi_render::with_sprites_with(scene, &self.fsi, self.compiled_quirks)?;
         self.scene = Some(scene);
         self.materials = materials;
         self.reconstructions += 1;

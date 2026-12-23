@@ -108,16 +108,24 @@ impl FsiSphRenderSource {
         valid_markers(&positions).then(|| self.positions = positions)
     }
 
-    /// The number of sprites that the source draws.
+    /// The number of sprites that the source draws, by
+    /// [estimate_render_count], saturated at `usize::MAX`.
     pub fn render_count(&self) -> usize {
+        self.render_count_with(false)
+    }
+
+    /// [Self::render_count] by [estimate_render_count_with].
+    pub fn render_count_with(&self, compiled_quirks: bool) -> usize {
         if self.options.sprite_shapes.is_empty() {
             return 0;
         }
-        estimate_render_count(
-            self.positions.len(),
+        let count = estimate_render_count_with(
+            self.positions.len() as u64,
             self.initial_spacing,
             self.options.render_particle_spacing,
-        )
+            compiled_quirks,
+        );
+        usize::try_from(count).unwrap_or(usize::MAX)
     }
 }
 
@@ -127,22 +135,45 @@ fn valid_markers(positions: &[Vec3]) -> bool {
 
 /// EstimateFsiSphRenderCount: as many sprites as markers times the cube of
 /// the ratio of the SPH spacing to the drawn spacing, rounded, at least one.
-/// Zero without markers or with a drawn spacing that is not positive.
-pub fn estimate_render_count(markers: usize, source_spacing: f64, render_spacing: f32) -> usize {
+/// Zero without markers or with a drawn spacing that is not positive. A
+/// count at or above 2^64 saturates at `u64::MAX` (the `size_t` of the C++,
+/// independent of the width of `usize`), also when the product overflows
+/// to infinity. The compiled C++ returns 1 for that infinite product (see
+/// [estimate_render_count_with]). A NaN spacing gives 1, as in the C++,
+/// whose `std::max` keeps a NaN first argument.
+pub fn estimate_render_count(markers: u64, source_spacing: f64, render_spacing: f32) -> u64 {
+    estimate_render_count_with(markers, source_spacing, render_spacing, false)
+}
+
+/// [estimate_render_count], or with `compiled_quirks` the compiled C++ of
+/// ChOptixEngine.cpp:82, which returns one sprite when the estimate
+/// overflows to infinity although a finite estimate at or above 2^64 gives
+/// `size_t` max (for example 5 markers, spacing 1e300 m drawn at 1e-30 m).
+pub fn estimate_render_count_with(
+    markers: u64,
+    source_spacing: f64,
+    render_spacing: f32,
+    compiled_quirks: bool,
+) -> u64 {
+    // std::max(a, b) of the C++: b only when a < b, so a NaN `a` stays.
+    let cpp_max = |a: f64, b: f64| if a < b { b } else { a };
     if markers == 0 || render_spacing <= 0. {
         return 0;
     }
-    let source = source_spacing.max(1e-12);
-    let target = f64::from(render_spacing).max(1e-12);
+    let source = cpp_max(source_spacing, 1e-12);
+    let target = cpp_max(f64::from(render_spacing), 1e-12);
     let ratio = source / target;
     let estimate = markers as f64 * ratio * ratio * ratio;
+    if estimate == f64::INFINITY && !compiled_quirks {
+        return u64::MAX;
+    }
     if !estimate.is_finite() || estimate <= 1. {
         return 1;
     }
-    if estimate >= usize::MAX as f64 {
-        return usize::MAX;
+    if estimate >= u64::MAX as f64 {
+        return u64::MAX;
     }
-    ((estimate + 0.5) as usize).max(1)
+    ((estimate + 0.5) as u64).max(1)
 }
 
 /// `hash_u32` of fsi_sph_render.cu.
@@ -233,9 +264,18 @@ pub fn sprite_instances(
 /// the markers move. None when the sprites exceed [MAX_SPRITES] or a
 /// template names a material that the scene lacks.
 pub fn with_sprites(scene: Scene, sources: &[FsiSphRenderSource]) -> Option<Scene> {
+    with_sprites_with(scene, sources, false)
+}
+
+/// [with_sprites] with the counts of [FsiSphRenderSource::render_count_with].
+pub fn with_sprites_with(
+    scene: Scene,
+    sources: &[FsiSphRenderSource],
+    compiled_quirks: bool,
+) -> Option<Scene> {
     let total = sources
         .iter()
-        .try_fold(0usize, |n, s| n.checked_add(s.render_count()))?;
+        .try_fold(0usize, |n, s| n.checked_add(s.render_count_with(compiled_quirks)))?;
     if total == 0 {
         return Some(scene);
     }
@@ -248,7 +288,7 @@ pub fn with_sprites(scene: Scene, sources: &[FsiSphRenderSource]) -> Option<Scen
         let shapes = &source.options.sprite_shapes;
         let sprites = sprite_instances(
             &source.positions,
-            source.render_count(),
+            source.render_count_with(compiled_quirks),
             shapes.len() as u32,
             source.options.render_particle_spacing,
             source.options.sprite_position_jitter,

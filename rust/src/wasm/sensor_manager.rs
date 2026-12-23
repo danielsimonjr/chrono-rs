@@ -14,7 +14,7 @@ use crate::{
     rays::{Mesh, Ray},
     sensor::{
         base::{BufferKind, Filter, FilterKind, Sensor},
-        fsi_render::{estimate_render_count, sprite_instances, MAX_SPRITES, MAX_SPRITE_SHAPES},
+        fsi_render::{estimate_render_count_with, sprite_instances, MAX_SPRITES, MAX_SPRITE_SHAPES},
         graph::{initialize_filter, GraphError, SensorClass},
         manager::{make_rng_stream_id, AddError, RngError},
         DynamicSensor, FsiSphRenderOptions, ManagedSensor, RenderedSensor, RngUsage, SensorManager,
@@ -833,13 +833,14 @@ pub extern "C" fn fsi_sprites(
     sprites.len() as i32
 }
 
-/// EstimateFsiSphRenderCount, as a number.
+/// EstimateFsiSphRenderCount, as a number; with `compiled_quirks` the
+/// compiled C++ result for an estimate that overflows to infinity.
 #[no_mangle]
-pub extern "C" fn fsi_render_count(markers: f64, source: f64, render: f32) -> f64 {
+pub extern "C" fn fsi_render_count(markers: f64, source: f64, render: f32, compiled_quirks: bool) -> f64 {
     if !(markers >= 0. && markers.fract() == 0. && markers < 2f64.powi(53)) {
         return -1.;
     }
-    estimate_render_count(markers as usize, source, render) as f64
+    estimate_render_count_with(markers as u64, source, render, compiled_quirks) as f64
 }
 
 /// The length in bytes of the text that [sensor_describe] or [manager_add]

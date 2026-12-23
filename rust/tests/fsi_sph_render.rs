@@ -8,7 +8,9 @@ use chrono_rs::assets::VisualChannels;
 use chrono_rs::math::Vec3;
 use chrono_rs::physics::{Body, System};
 use chrono_rs::rays::{Mesh, Ray};
-use chrono_rs::sensor::fsi_render::{estimate_render_count, sprite_instances, MAX_SPRITES};
+use chrono_rs::sensor::fsi_render::{
+    estimate_render_count, estimate_render_count_with, sprite_instances, MAX_SPRITES,
+};
 use chrono_rs::sensor::{FsiSphRenderOptions, FsiSphRenderSource, SensorManager, SpriteShape};
 use chrono_rs::surface::TriangleMesh;
 use std::sync::Arc;
@@ -51,16 +53,27 @@ fn sprites_match_the_kernel() {
         }
     }
     assert_eq!(compared, 12 + 12 + 96 + 5 + 37 + 7);
+    // The compiled C++ for every row; the documented default differs only
+    // where the estimate overflows to infinity (5 markers at a ratio of
+    // 1e330), where it saturates as a finite estimate above 2^64 does.
     let mut estimates = 0;
     for r in rows.iter().filter(|r| r[0] == 2.) {
-        assert_eq!(
-            estimate_render_count(r[1] as usize, r[2], r[3] as f32) as f64,
-            r[4],
-            "{r:?}"
-        );
+        let (markers, source, render) = (r[1] as u64, r[2], r[3] as f32);
+        let quirk = estimate_render_count_with(markers, source, render, true);
+        assert_eq!(quirk as f64, r[4], "{r:?}");
+        let default = estimate_render_count(markers, source, render);
+        let infinite = markers as f64 * (source / f64::from(render).max(1e-12)).powi(3);
+        if infinite == f64::INFINITY {
+            assert_eq!((quirk, default), (1, u64::MAX), "{r:?}");
+        } else {
+            assert_eq!(default, quirk, "{r:?}");
+        }
         estimates += 1;
     }
-    assert_eq!(estimates, 14);
+    assert_eq!(estimates, 18);
+    assert_eq!(estimate_render_count(5, 1e300, 1e-30), u64::MAX);
+    assert_eq!(estimate_render_count_with(5, 1e300, 1e-30, true), 1);
+    assert_eq!(estimate_render_count(5, 1., 1e-5), 5_000_000_378_931_890);
     // The largest count and one above.
     assert!(sprite_instances(&[Vec3::ZERO], MAX_SPRITES + 1, 1, 0., [0.; 3], [0.; 3]).is_none());
     assert_eq!(
@@ -115,7 +128,7 @@ fn a_source_keeps_its_markers_and_options() {
     );
     assert_eq!(source.options.render_particle_spacing, 0.05);
     // Spacing ratio 2 in 3 dimensions: eight sprites per marker.
-    assert_eq!(source.render_count(), estimate_render_count(2, 0.1, 0.05));
+    assert_eq!(source.render_count() as u64, estimate_render_count(2, 0.1, 0.05));
     assert_eq!(source.render_count(), 16);
     // A marker that is not finite is refused and the old markers stay.
     assert!(source

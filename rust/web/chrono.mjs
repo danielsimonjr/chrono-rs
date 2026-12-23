@@ -11170,7 +11170,8 @@ export async function createSensorManager(source) {
             const d = n ? geometryResult(wasm, 4 * n) : [];
             return Array.from({ length: n }, (_, i) => ({ template: d[4 * i], position: [d[4 * i + 1], d[4 * i + 2], d[4 * i + 3]] }));
         },
-        fsiRenderCount: (markers, sourceSpacing, renderSpacing) => wasm.fsi_render_count(markers, sourceSpacing, renderSpacing),
+        fsiRenderCount: (markers, sourceSpacing, renderSpacing, { compiledQuirks = false } = {}) =>
+            wasm.fsi_render_count(markers, sourceSpacing, renderSpacing, compiledQuirks),
         // The ChFilter...AccessName constant of ChSensor.h of a buffer kind; Half4 has none.
         accessName(buffer) {
             check(buffers.includes(buffer) && buffer !== "Half4");
