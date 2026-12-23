@@ -1,0 +1,8 @@
+name	line	rust	js	evidence
+class ChFmuWrapper {	39	missing	missing	missing — ChExternalFmu (an imported FMU as ChExternalDynamicsODE in a Chrono system) is not ported: the port reads model descriptions but loads no binary unit.
+class ChApiFMI ChExternalFmu : public ChExternalDynamicsODE {	84	missing	missing	missing — ChExternalFmu (an imported FMU as ChExternalDynamicsODE in a Chrono system) is not ported: the port reads model descriptions but loads no binary unit.
+void Load(const std::string& instance_name,	96	missing	missing	missing — ChExternalFmu (an imported FMU as ChExternalDynamicsODE in a Chrono system) is not ported: the port reads model descriptions but loads no binary unit.
+virtual unsigned int GetNumStates() const override { return m_num_states; }	107	missing	missing	missing — ChExternalFmu (an imported FMU as ChExternalDynamicsODE in a Chrono system) is not ported: the port reads model descriptions but loads no binary unit.
+void SetInitialCondition(const std::string& name, double value);	132	missing	missing	missing — ChExternalFmu (an imported FMU as ChExternalDynamicsODE in a Chrono system) is not ported: the port reads model descriptions but loads no binary unit.
+void SetRealInputFunction(const std::string& name, std::function<double(double)> function);	153	missing	missing	missing — ChExternalFmu (an imported FMU as ChExternalDynamicsODE in a Chrono system) is not ported: the port reads model descriptions but loads no binary unit.
+virtual void CalculateRHS(double time,	216	missing	missing	missing — ChExternalFmu (an imported FMU as ChExternalDynamicsODE in a Chrono system) is not ported: the port reads model descriptions but loads no binary unit.

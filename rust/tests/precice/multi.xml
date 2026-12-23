@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <data:vector name="Force" />
+  <data:vector name="Displacement" />
+  <data:scalar name="Pressure" />
+  <mesh name="SolidMesh" dimensions="3">
+    <use-data name="Force" />
+    <use-data name="Displacement" />
+  </mesh>
+  <mesh name="SolidPlane" dimensions="2">
+    <use-data name="Pressure" />
+  </mesh>
+  <mesh name="FluidMesh" dimensions="3">
+    <use-data name="Force" />
+    <use-data name="Displacement" />
+  </mesh>
+  <participant name="Fluid">
+    <provide-mesh name="FluidMesh" />
+    <write-data name="Force" mesh="FluidMesh" />
+    <read-data name="Displacement" mesh="FluidMesh" />
+  </participant>
+  <participant name="Solid">
+    <provide-mesh name="SolidMesh" />
+    <provide-mesh name="SolidPlane" />
+    <write-data name="Displacement" mesh="SolidMesh" />
+    <read-data name="Force" mesh="SolidMesh" />
+    <read-data name="Pressure" mesh="SolidPlane" />
+  </participant>
+  <coupling-scheme:multi>
+    <participant name="Fluid" control="yes" />
+    <participant name="Solid" />
+    <time-window-size value="0.1" />
+  </coupling-scheme:multi>
+</precice-configuration>

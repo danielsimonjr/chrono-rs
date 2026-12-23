@@ -2421,6 +2421,88 @@ its pairs, as in Chrono; the default bins it where it lies (unit test in
 `collision::broadphase`). Requests are limited to 65536 shapes, 2^24 bins,
 2^20 shape–bin intersections and 2^20 shape pairs sharing a bin.
 
+### Multicore collision system and ray test
+
+`collisionSystem(module, {algorithm, envelope, grid, activeBox, bodies,
+models, rays}, {compiledQuirks})` runs the whole multicore collision system
+(`ChCollisionSystemMulticore`), natively `collision::system::CollisionSystem`
+with `collision::ray::ray_hit`. A model is the shape list of one body, with
+its family bits and mask; shapes are spheres, ellipsoids, boxes, rounded
+boxes, cylinders, rounded cylinders, capsules, cones, convex hulls,
+triangles and triangle meshes in the body frame, as `Populate` stores
+them. A run computes the AABBs with the envelope, puts bodies outside the
+active box to sleep, runs the grid broadphase and the MPR, PRIMS or hybrid
+narrowphase (PRIMS with fallback on MPR) and returns the contacts in
+Chrono's order: bodies, shapes, normal, points, signed distance and
+effective radius. Rays walk the grid from bin to bin and test spheres,
+boxes, cylinders, capsules and one-sided triangles; other shapes are never
+hit, as in Chrono.
+
+The [C++ comparison](tests/collision_system.rs) runs a `ChSystemNSC` with
+this collision system on seven scenes: a cluster of 30 shapes of every type
+on 12 bodies with each algorithm, with fixed bodies, family masks, an
+active box and a density grid, a box turned on a box on a mesh floor and
+offset hulls and capsules. It compares 311 contacts, every AABB, pair and
+active flag, and 54 rays; with `compiledQuirks` every value matches
+exactly, natively and in Wasm. The default differs from Chrono where
+Chrono contradicts itself: a capsule keeps half its height as half-length
+(Chrono stores the radius) and its AABB lies along Z; a hull AABB uses the
+pose of the narrowphase; `SetBroadphaseGridSize` selects the bin size; a
+ray reports the closest shape, keeps walking while a closer hit may lie in
+a later bin, puts cylinders and capsules on Z with their half-height, hits
+capsule caps and gives unit normals. A segment of zero length misses
+(Chrono never ends). Unit tests cover each case. Requests take at most
+65536 shapes and bodies, 2^18 hull points, 2^17 contacts, 65536 rays,
+2^26 ray bin steps, 2^28 ray shape tests (rays times shape–bin entries)
+and, in Wasm, 2^20 input values.
+
+### Multicore smooth contact forces
+
+`createMulticoreSmc(module, {bodies})` returns `forces(settings, states,
+contacts)`, `step(settings, states, contacts)` and `reset()`: the contact
+force kernel of
+`ChIterativeSolverMulticoreSMC` (`function_CalcContactForces`); natively
+`multicore_contact::smc::contact_forces` and the per-body totals of
+`ProcessContacts` in `body_forces`. Settings name the force model (`hooke`,
+`hertz`, `plainCoulomb`, `flores`), the adhesion model (`constant`, `dmt`,
+`perko`), the tangential displacement (`none`, `oneStep`, `multiStep`),
+whether coefficients come from material properties, the characteristic,
+slip, rolling and spinning thresholds and the step. A state is the mass
+(kg), position, rotation, velocity and local angular velocity of a body; a
+contact gives the bodies, shapes, composite friction, moduli (Pa),
+adhesion, restitution, user coefficients, both points, the unit normal, the
+signed depth and the effective radius in SI units. Each result is the force
+on body A in the absolute frame and both torques in body frames. The
+multistep model keeps 20 history slots per body between calls and counts
+contacts that find none, as the kernel does. `forces()` keeps every slot.
+`step()`, natively `body_forces`, is one `ProcessContacts` step: it clears
+the touch flags, sums the forces and torques of each body in contact, and
+frees each slot that no contact of the step touched, so a contact that ends
+or separates starts again with a fresh history.
+
+The [C++ comparison](tests/multicore_smc.rs) calls the exported kernel 508
+times: every force model with each adhesion model, user and material
+coefficients and no or one-step displacement, four multistep histories over
+40 steps with Coulomb clipping of the stored displacement and a separation,
+and a body whose 20 slots overflow; at least 40 calls (181 at present) need
+rolling or spinning resistance. Both replays use a relative tolerance of
+1e-11; native results currently match exactly and Wasm within 1e-14.
+Analytic tests check the Hertz and Hooke closed forms, the Coulomb bound and
+the per-body sums. The [step comparison](tests/multicore_smc_history.rs)
+runs the compiled `ProcessContacts` for 12 steps of Hertz, Hooke and Flores
+multistep histories on 24 bodies, where contacts end, start again, separate
+and overflow the 20 slots of one body; it compares the per-body totals, the
+overflow counts and every slot in use at 1e-11 (native results match
+exactly). A request takes at most 16384 bodies and 65536 contacts;
+invalid input is rejected with the history unchanged. So are the inputs
+for which Chrono computes a NaN or infinite result: Flores with a
+characteristic velocity of 0 (it divides by it), Hooke from material properties with
+E = 0, and user coefficients with kt = 0 and gt > 0 under the multistep
+model (the Coulomb clipping of the history divides by kt). Plain Coulomb
+friction at zero slip speed with a zero slip threshold gives the limit, no
+tangential force, where Chrono divides 0 by 0. The full SMC
+time step and its stack remain.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.
@@ -3454,6 +3536,19 @@ const hitch = world.pointToWorld(rear.body, rear.front);
 Rust callers use `chassis::ChassisSpec::from_json_with_parts(text, &parts)` with a `BTreeMap<&str, &str>` to resolve collision geometry. The original `from_json` reads the inertial description only. Existing literals need `contact: None` and callers that copied specs by value must now clone them. Use `spec.install(&mut world, frame, speed, fixed)`. Use `install_without_contact` to explicitly omit shapes. Query the vehicle pose with `chassis.reference_frame(&world)`. Pass a parsed `chassis::ConnectorSpec` to `rear_spec.attach(&mut world, &front, connector)` for a rear section.
 
 Run `node articulated.mjs chrono_rs.wasm articulated.bin > articulated.csv` with a new checkpoint filename. The sweep checks hitch alignment and conservation of the overall center of mass. From the repository root run `cargo run --locked --example articulated -- path/to/articulated.bin path/to/articulated.csv` to replay the last 61 samples.
+
+### Vehicle base classes
+
+`vehicle_core` holds the numbers of the base classes in `src/chrono_vehicle`. JavaScript reaches them through `await createVehicleCore(source)`.
+
+- Object tags: `generate_tag(vehicle, part)` puts the vehicle tag in the upper 16 bits and the part tag (`vehicle_core::part_tag`) in the lower 16 bits, as `VehicleObjTag::Generate` does. A vehicle tag of 0x8000 or more gives a negative tag. `extract_vehicle_tag` and `extract_part_tag` decode it. In JS use `generateTag(vehicle, part)` and `extractTag(tag)`.
+- Inertia: `transform_inertia_matrix(moments, products, vehicle_rot, body_rot)` is `ChPart::TransformInertiaMatrix`. `InertiaSum::add(&PartInertia { mass, com, inertia, transform })` adds a part's mass, its mass-weighted COM and its tensor about the global origin, as `AddMass` and `AddInertiaProperties` do. JS `composeInertia(parts)` returns the totals after each part. It takes at most 1024 parts.
+- World frame: `WorldFrame::iso()`, `WorldFrame::y_up()` and `WorldFrame::from_rotation(matrix)` replace the global `ChWorldFrame`. Each simulation holds one value. `from_rotation` is never ISO, even for the identity. It rejects a matrix that is not a proper rotation. JS `worldFrame(location, { yUp, rotation })` returns the frame data and the base terrain queries at `location`.
+- Base terrain: `BaseTerrain { world, compiled_quirks }` has height 0, the world vertical as normal and friction `DEFAULT_FRICTION` (the float 0.8). By default the point is the projection onto the horizontal plane of the world. With `compiled_quirks` it is the compiled `(x, y, 0)`. The two differ only outside an ISO world.
+- Gears: `GearBox::new(TransmissionKind::Automatic, &forward, reverse)` is the gear state machine of `ChTransmission`. Gear -1 is reverse, 0 neutral and 1 to `max_gear()` forward. The neutral ratio is `NEUTRAL_GEAR_RATIO` (1e20) and a positive reverse ratio is negated. `set_gear`, `shift_up`, `shift_down` and `set_drive_mode` return the `ShiftEvent` of the C++ callback: `Unchanged`, `Gear` or `Neutral`. An automatic box shifts by hand only with `ShiftMode::Manual` in forward drive. A manual box shifts through neutral to reverse. A gear outside `-1..=max_gear` is rejected; the compiled class stores it. `powertrain::ConfiguredPowertrain` keeps its map transmission gear in a `GearBox`. In JS use `await createGearBox(source, { manual, forward, reverse })`.
+- Chassis queries: `ChassisKinematics` holds the motion of the chassis COM frame and the REF frame relative to it, as a `ChBodyAuxRef` does. `ChassisKinematics::initialize(&world, position, rotation, speed, com_in_reference)` and `initialize_rear(&front, front_connector, rear_connector, com)` place the chassis as `ChChassis` and `ChChassisRear` do. The queries follow `ChChassis` and `ChVehicle`. `speed`, `com_speed`, `drag_force` and `slip_angle` use the COM axes. `point_acceleration` is in the REF axes, not the world axes. `roll_pitch_yaw(&world, compiled_quirks)` gives the Cardan angles of the REF rotation seen from the ISO frame, so a Y-up world gives the same angles as an ISO world. With `compiled_quirks` it gives the C++ angles of the raw REF rotation, which in a Y-up world include the world rotation. `roll_pitch_on(normal)` gives them relative to a terrain normal. For an installed `chassis::Chassis` use `chassis.kinematics(&system)`. In JS use `initializeChassis`, `initializeRearChassis` and `chassisQueries` of `createVehicleCore`.
+- Driver inputs: `DriverCommands` holds the steering, throttle, braking and clutch of `ChDriver`. The setters clamp as `ChDriver` does (steering to [-1, 1], the others to [0, 1]) and reject NaN with the state unchanged. `log_line(time)` gives the line of `ChDriver::Log` after `LOG_HEADER`. `checkpoint_text()` and `read_checkpoint(text)` follow the ASCII checkpoint; the reader reads each number as `std::istream >> double` does (the reader of `driver::DataDriver`) and takes four finite numbers or changes nothing. In JS use `createDriverCommands`.
+- Data files: `data_path::DataPaths` holds the vehicle prefix of `ChVehicleDataPath` (`set_vehicle_data_path`, `vehicle_data_path`, `vehicle_data_file`, default `../data/vehicle/`). In JS use `setVehicleDataPath`, `getVehicleDataPath` and `getVehicleDataFile` of `createDataPaths`.
 
 ### Wheels, Fiala tires and rigid terrain
 
@@ -6802,6 +6897,90 @@ const vtk = grid.fieldVtk(values, "temperature_K", "heat_flux_W_m2", -2);
 - `grid.gradients(values, bary)` samples each cell at the specified four barycentric coordinates, defaulting to its centroid. `fieldVtk` writes point values and scaled centroid gradients. Its default scale of −1 gives the electric field. Use negative conductivity for heat flux.
 - Native Rust exposes `field::Field::new`, `Field::solve`, `diffusion::gradient` and the `MeshData` methods `surface_flux`, `quadratic_surface_flux` and `field_vtk`.
 
+### Continuum stress materials
+
+`field::stress::StressMaterial` holds the stress laws of the multiphysics
+framework (ChMaterial3DStress): St Venant–Kirchhoff, Neo-Hookean, Ogden,
+the linear and Newtonian viscous laws and parallel sums of two laws. Each
+maps a deformation gradient F, and for viscous laws the spatial velocity
+gradient l, to the second Piola–Kirchhoff stress in Pa, Voigt order
+xx, yy, zz, yz, xz, xy. `tangent` returns C (dS = C dE) and the damping
+tangent D (dS = D dĖ) on engineering strain. `energy` returns the strain
+energy density of the hyperelastic laws, which the C++ classes lack; a unit
+test differentiates it against the stress. det F ≤ 0, ν outside (−1, 0.5),
+an Ogden term with μα ≤ 0, more than 64 Ogden terms and a missing l for a
+viscous law are rejected. `thermoelastic` evaluates its stress through the
+St Venant law.
+
+```js
+const { evaluate } = await createFieldStressMaterial(wasmBytes);
+const r = evaluate({ kind: "neohookean", young: 1e6, poisson: 0.45 },
+    [[1.1, 0.2, 0], [0, 0.95, 0], [0, 0, 1.05]]);
+// r.stress, r.C, r.D, r.differenceTangent, r.energy
+```
+
+`compiledQuirks` reproduces two compiled defects: the P-wave modulus of
+ChMaterial3DStressStVenant and ChMaterial3DStressNeoHookean multiplies by
+(1 − 2ν) instead of dividing, and their constructors ignore the density
+argument. The [field-materials](PARITY.md) replay compares 19,152 values
+natively and through WebAssembly.
+
+### Deformation on field elements
+
+`field::deformation::internal_loads` and `krm` evaluate one element of
+ChFEModelDeformation: the internal loads −Σ Bᵀ S w |J| and the Jacobian
+k K + r R + m M of a four-node tetrahedron or an eight-node hexahedron with
+any `StressMaterial`, at given positions and velocities. As in the class,
+K holds only the material tangent Bᵀ C B (no geometric stiffness), so it is
+exact at the reference state and approximate under stress. Elements with a
+nonpositive reference Jacobian are rejected. In JavaScript call
+`element(material, reference, positions, velocities, {k, r, m})` on
+`createFieldStressMaterial`.
+
+### Deformation models on meshes
+
+`field::model::DeformationModel` assembles ChFEModelDeformation over
+tetrahedra and hexahedra of field nodes with one material, fixed nodes,
+nodal loads and the automatic gravity of the class (ChLoaderGravity with 1
+to 5 points). `residual` gives the system residual per node.
+`solve_static_linear` is DoStaticLinear: one solve K dx = F with the sparse
+LU, so repeated calls converge as a modified Newton method.
+`step_euler_implicit_linearized` is one step of
+ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
+solve leaves the state unchanged. At most 4,000 nodes, 2,000 elements and
+1.5 million stored factor entries bound one solve; the estimate is 28 MB of
+triplets, 18 MB of matrix and 24 MB of factors (not measured). The
+[field-model](PARITY.md) replay compares a static and two 50-step
+transient runs of a compiled ChSystemNSC within 1e-11.
+
+```js
+const { model } = await createFieldStressMaterial(wasmBytes);
+const states = model(material, nodes, elements, { fixed: [0, 1, 2, 3],
+    loads: [[12, [0, -20, 5]]], gravity: { acceleration: [0, -9.81, 0], points: 1 },
+    steps: 50, dt: 5e-3 });
+// states[k].time, .positions, .velocities, .residual
+```
+
+### Thermal materials and heat loads
+
+`field::heat` holds the conduction laws of the multiphysics framework:
+`ThermalMaterial::linear` (ChMaterial3DThermalLinear, also the older
+ChContinuumThermal) and `ThermalMaterial::nonlinear`, whose conductivity
+and specific heat follow interpolated temperature curves. `Continuum` covers
+ChContinuumPoisson3D and ChContinuumElectrostatics. `tetra_face_load`
+integrates an imposed flux, convection or radiation over a tetrahedron face
+with the triangle rules of ChLoaderUVdistributed and returns the heat of the
+three face nodes; `tetra_volume_source` does the same for a volumetric
+source. In JavaScript use `createFieldHeat`.
+
+`compiledQuirks` reproduces two compiled defects: the Jacobian of
+tetrahedron face 3 uses the edges of face 2, so a uniform flux on face 3 of
+the unit tetrahedron integrates over an area of 0.5 instead of √3/2, and
+radiation uses −εσ(T − T_env)⁴, which removes heat even when the
+environment is hotter. The default follows the Boltzmann law that the class
+documents, −εσ(T⁴ − T_env⁴). The volumetric source keeps the signed Jacobian
+of the class, so a negatively oriented tetrahedron receives the opposite heat.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.
@@ -7068,6 +7247,8 @@ const chain = await createPeridynamics(bytes, {
 
 Rust exposes `System::new_springs(nodes, springs, horizon, gravity)` with a `peridynamics::Springs` material. Each initial neighbor pair follows `ChMatterPeriSprings`. Tension equals stiffness (default 100 N/m in JS) times extension plus damping (default 10 N·s/m) times axial relative speed. This explicit model uses constant bond coefficients. Omit `maxStretch` (Rust `max_stretch: None`) for unbreakable springs.
 
+With a limit the springs follow ChMatterPeriSpringsBreakable. By default forces are in newtons and a broken spring drops only its own force. `System::set_compiled_quirks(true)` (JS `springs: { maxStretch, compiledQuirks: true }`) gives the compiled class: each spring force is divided by the volume of its node, although ChNodePeri documents F_peridyn as a force and ChPeridynamics applies it as one, and a spring that breaks sets the whole force of both endpoints to zero, including the forces that springs earlier in bond order put there. The C++ visits springs in its hash-map order, so with several springs per node its results depend on node addresses. One step after a break the C++ erases the bond inside its range loop (ChMatterPeriSprings.cpp:71); the compiled two-node run of [peri-springs-breakable](tests/peri-springs-breakable.csv) crashes there, so the table stops at the break. Native and Wasm replays agree with it to 6e-17 m, 2e-16 m/s and 6e-14 relative force.
+
 When extension divided by rest length exceeds the limit, the spring immediately contributes zero force and energy. The next successful step commits the break and marks both endpoints as boundary nodes. Two details differ from C++ `ChMatterPeriSpringsBreakable`. Rust accumulates equal and opposite forces in newtons without dividing by particle volume, and breaking a spring preserves the forces from all other springs at both endpoints.
 
 #### Experimental compressible liquid
@@ -7085,7 +7266,11 @@ const fields = fluid.liquidState();
 
 Rust exposes `System::new_liquid(nodes, Liquid { density, viscosity, pressure_stiffness }, horizon, gravity)` and `response().liquid`. Each particle reports current density (kg/m³), gauge pressure (Pa) and volume (m³). Mass stays fixed at reference density times initial volume. The values above show the JS defaults for dynamic viscosity (Pa·s) and pressure stiffness (m²/s²). Both must be nonnegative. Each explicit step rebuilds the neighbor list within the horizon. There are no permanent bonds. Choose a time step small enough to resolve pressure waves and viscous relaxation. The energy report excludes fluid compression energy.
 
-The C++ `demo_PERI_fluid` disables its untested `ChMatterPeriLiquid` simulation. This adaptation makes several changes. The poly6 sum includes the particle itself and weights each neighbor by its own mass, keeping isolated densities positive. Pressure equals stiffness times the difference between local and reference densities, including negative pressures below the reference density. The pressure gradient uses a unit direction. Both pressure and viscosity multiply the two current particle volumes and apply equal and opposite forces in newtons. Viscosity opposes relative motion. These changes affect numerical results.
+The C++ `demo_PERI_fluid` disables its untested `ChMatterPeriLiquid` simulation, and its header marks the class as not ready. By default this adaptation makes several changes. The poly6 sum includes the particle itself and weights each neighbor by its own mass, keeping isolated densities positive. Pressure equals stiffness times the difference between local and reference densities, including negative pressures below the reference density. The pressure gradient uses a unit direction. Both pressure and viscosity multiply the two current particle volumes and apply equal and opposite forces in newtons. Viscosity opposes relative motion. These changes affect numerical results.
+
+Set `compiled_quirks: true` (JS `liquid: { compiledQuirks: true }`) to reproduce the compiled class term by term: no self term in the density, each node's own mass in the sum, the spiky gradient times the unnormalized separation, endpoint forces that differ when volumes differ, and a viscous force along `v_a − v_b` on the lower-index node, which pushes velocities apart. A node with no neighbor has zero volume and no force; the C++ divides zero by zero when such a node keeps a stale bond. The C++ orders each pair by node address. [peri-materials](tests/peri-materials.csv) records that order and the replay sorts nodes by it.
+
+[peri-materials](tests/peri-materials.csv) runs twelve semi-implicit Euler steps of the compiled ChMatterPeriSprings, ChMatterPeriLinearElastic (from Poisson's ratio and from the shear modulus), ChMatterPeriBB and ChMatterPeriLiquid on one twelve-node cloud with a fixed node and gravity. Native and Wasm replays agree with it to 2e-16 m in position, 6e-15 m/s in velocity and 4e-13 relative in force, with the liquid in `compiled_quirks` mode.
 
 #### State-based linear elasticity
 
@@ -7134,7 +7319,9 @@ The returned `nodes`, `horizon` and `contact` can be edited before creating a sy
 | `cylinder` | `radius` and full `height` along local Z | The general grid sampler fits the bounding dimensions and clips to the cylinder. Set boundary flags manually. |
 | `points` | Array of local XYZ `points` and total `volume` in m³ | Keep input order. Set boundary flags manually. |
 
-Box `randomness` from 0 to 1 adds a positive random offset along each local axis, scaled by spacing. A 32-bit `seed` makes this repeatable with the Rust generator. The sequence can differ from C++. Clouds are limited to 100,000 distinct nodes. Sphere and cylinder grids allow up to 800,000 candidates before clipping.
+Box `randomness` from 0 to 1 adds a positive random offset along each local axis, scaled by spacing. The 32-bit `seed` restarts the ported ChRandom stream as `ChRandom::SetSeed(seed)` does, and each node draws z, y, then x, the order in which GCC evaluates the C++ vector arguments. [peri-fill](tests/peri-fill.csv) replays FillBox (plain and jittered), FillSphere and Fill from the compiled class. Fill leaves the volume size at its 0.01 default and marks no boundary. Clouds are limited to 100,000 distinct nodes. Sphere and cylinder grids allow up to 800,000 candidates before clipping.
+
+`Fill::layered_box(lengths, randomness, seed, thicknesses, compiled_quirks)` (JS `fillPeridynamicsLayers`) is the layered FillBox: the box nodes split along local x into layers of the given thicknesses, each node with its layer and, when its cell overlaps the end of its layer, the next layer, with half the node volume. The C++ keeps the full mass on such a node, while `System` derives mass from volume. By default the layer ends are the summed thicknesses and a cell must cross an end to be shared. `compiled_quirks` gives the compiled C++: the end of layer i is thickness i - 1 plus thickness i (ChPeridynamics.cpp:294), a cell that only touches an end is shared (ChPeridynamics.cpp:308), and nodes past every end keep the layer of the previous cell. A last-layer cell that reaches its end makes the C++ read past its layer list (ChPeridynamics.cpp:311), so that input is rejected. [peri-fill-layers](tests/peri-fill-layers.csv) replays three layers. The system still holds one material, so layered clouds need one system per material for now.
 
 Rust provides `peridynamics::Fill::new(spacing).generate(shape)` with `Shape::Box`, `Sphere`, `Cylinder` and `Points`. Pass the returned nodes and horizon to the system constructor. Use `cloud.collision_radius` when enabling contact.
 
@@ -7152,7 +7339,7 @@ const damage = {
 ```
 
 - Rust uses `System::new_implicit(nodes, material, horizon, gravity, options)` with `peridynamics::Implicit { break_stretch, tolerance, max_iterations }`. In JavaScript, `implicit: {}` defaults to complete breakage at `maxStretch` and the solver settings shown above.
-- This mode follows the compliant constraints in `ChMatterPeriBBimplicit`. It fixes the bond direction for one step of length h. A bond of stiffness K and damping coefficient d uses compliance `1 / (K h (h + d))` and velocity bias `extension / (h + d)`. Projected successive over-relaxation solves for impulses. The tolerance is an absolute velocity residual in m/s. Failure to converge leaves motion, damage and time unchanged.
+- This mode follows the compliant constraints in `ChMatterPeriBBimplicit`. It fixes the bond direction for one step of length h. A bond of stiffness K and damping coefficient d uses compliance `1 / (K h (h + d))` and velocity bias `extension / (h + d)`. Projected successive over-relaxation solves for impulses. The tolerance is an absolute velocity residual in m/s. Failure to converge leaves motion, damage and time unchanged. [peri-bb-implicit](tests/peri-bb-implicit.csv) replays the compiled class (Euler implicit linearized, PSOR to 1e-15) on twelve nodes without fracture and through fracture and breaks; native and Wasm agree to 6e-17 m and 8e-16 m/s. The compiled run with breaks crashes one step later, where Setup erases broken bonds inside its range loop (ChMatterPeriBBimplicit.cpp:131); here broken bonds stay in the list.
 - At the start of a step, stretching beyond `maxStretch` permanently removes tensile strength. The bond can still resist compression. Stretching beyond `breakStretch` removes its constraint altogether. Both transitions can happen together. With the default normalization, fractured neighbors drop out of the next neighborhood volume calculation. Only complete breaks mark boundary nodes and count toward the return value of `step`.
 - `state()` adds `pendingBreaks` and a `fractured` flag per bond. A fully broken bond has both flags set. Forces are instantaneous estimates from current extension and axial velocity. They can differ from the average force exerted by the implicit impulse over a step.
 
@@ -8515,8 +8702,11 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 ### Co-simulation and waves
 
 - `fmi2::VehicleDrive::instantiate()` and `await createFmiDrive(source)` provide a fixed-housing driveline. Call `setupExperiment(0, stop)`, `enterInitializationMode()`, `setReal("step_size", 0.001)` and `exitInitializationMode()`. At each communication point set `driveshaft_torque`, call `doStep(t, 0.001)` and read `getReal("driveshaft_speed")`. The [optional Linux FMU](fmi2/README.md) documents all axial wheel signals and lifecycle calls.
+- `fmi3::Exporter` builds FMI 2.0 and FMI 3.0 model descriptions with fmu-forge's attribute rules, value references and vector, quaternion, coordinate-system and moving-frame families; `Description::parse` and `await readModelDescription(source, xml)` read a `modelDescription.xml` back into rows. `fmi2::driver::PathFollowerCosim` and `PathFollowerModex` run the two path-follower units through `fmi2::units::Component`; in JavaScript `await createFmiPathFollower(source, pathText, { modelExchange })` returns the same lifecycle with `setReal`, `getReal`, `doStep` and `derivatives`. Set `compiledQuirks` to reproduce the compiled model-exchange unit, whose derivatives equal its states.
 - `tdpf::Heave::new(HeaveModel::sphere_5m(), HeaveConfig::default())` and `await createHeave(source)` simulate a guided sphere in regular waves. `step(dt)` uses incoming hydrostatic, excitation, radiation and damper forces. JS defaults to 0.015 s. Use zero amplitude and damping for free decay. `regularResponse(dt)` estimates the periodic mean, amplitude and phase lag after transients decay. It assumes more than two samples per cycle and supports up to 100,000 retained velocity samples including the current one. It does not guarantee stability.
 - `tdpf::bemio::BemioData::read(bytes, bodies)` reads a BEMIO hydrodynamic file as SEA-Stack's `H5FileInfo::ReadH5Data` does for `ChFsiFluidSystemTDPF`, with the same `rho` and `rho g` scaling, through the library-free HDF5 reader. `HeaveModel::from_bemio(&data, body)` builds the heave model of one body; for the 5 m sphere it equals `HeaveModel::sphere_5m()` exactly. A scalar stored as a string is parsed with the rules of `std::stod`, as the C++ parses it: `0x10` is 16, a number followed by other text leaves 0. The compiled C++ reads a variable-length string as the bytes of a `char` pointer and leaves 0; Rust parses the text, and `BemioData::read_with(bytes, bodies, true)` keeps the compiled 0. In JavaScript use `readBemio(source, bytes, { bodies, compiledQuirks })` and pass `readBemioHeaveModel(source, bytes)` as the `model` option of `createHeave`.
+- `tdpf::hydro::HydroModel::new(&bemio, bodies, &HydroOptions)` and `await createTdpfHydro(source, bytes, bodies, options)` are the six-axis hydrodynamic loads of `ChFsiFluidSystemTDPF` on several bodies (SEA-Stack's `HydroModel` as `HydroModelBuilder::Build` assembles it): linear hydrostatics about the centers of gravity of the file with the gravity of the fluid system, radiation by convolution of the impulse response functions with truncation, Savitzky-Golay or moving-average smoothing and a half-cosine taper, and wave excitation in the frequency domain (Cartesian or polar interpolation over frequencies and headings, wrapping past the last heading) or by convolution of the excitation impulse response, which `AUTO` selects for irregular seas of one heading. The sea state is a `ChTdpfSeaState` (`mbs_yaml::tdpf::SeaState`, so `HydroOptions::from_description` takes a parsed `ChParserTdpfYAML` file): regular waves, JONSWAP and Pierson-Moskowitz partitions with cos-2s spreading and MT19937 phases drawn as libstdc++ draws them, or the DFT of an elevation record (`tdpf::waves::parse_eta`). Wave numbers solve the finite-depth dispersion relation with a nonzero `SeaState::g`, as `ChTdpfSeaState` documents, or else with the gravity of the file; `HydroOptions::compiled_quirks` (JS `compiledQuirks`) gives the compiled C++, which replaces a gravity of 9.81 m/s² too and recomputes the wave numbers with the gravity of the file whenever that differs from 9.81 m/s² (`LinearDirectionalWaveField::ApplySimulationEnvironment`). `evaluate(states, time)` refuses a repeated time with the model unchanged (the C++ throws). The [replay](tests/tdpf_hydro.rs) compares 535 load samples and 445 wave samples of seven scenes on the 5 m sphere and the two-body OSWEC with the real `Chrono_fsitdpf` (largest relative load error 5.5e-16, largest wave error 1.0e-15 m). State-space radiation and nonlinear hydrostatics are not ported and are refused.
+- `tdpf::floating::FloatingSystem::new(model, bodies, gravity, reference_points)` and `createTdpfHydro(...).float(bodies, gravity, referencePoints)` step free bodies as `ChFsiSystemTDPF` does: the fluid loads at the start of the step, then one Euler implicit linearized step of a `ChSystemNSC` whose mass matrix carries the coupled 6N × 6N infinite-frequency added mass of `ChLoadHydrodynamics` in the inertial frame (`diag(m I, J) + T^T A T` with `T = diag(I, R)`, shifted to the hydrodynamic reference points at initialization) and which the Barzilai-Borwein solver inverts. The [replay](tests/tdpf_floating.rs) compares a tilted spinning sphere in free decay (1200 steps), the sphere in regular waves at 25° with an offset reference point (800 steps) and the free OSWEC flap and base (300 steps) with the real `ChFsiSystemTDPF` (180 samples, largest state error 1.6e-12, largest relative load error 2.3e-12).
 - The built-in coefficients cover one heading. For a custom JS `model` pass `referenceZ`, `buoyancy`, `stiffness`, `addedMass`, `excitation` rows of angular frequency, magnitude and phase, and `radiation` rows of lag and kernel value. Use SI units and uniformly spaced frequencies. No HDF5 reader is required at runtime.
 
 For time-resolved LiDAR, call `const scan = world.beginScan(options)`,
@@ -8537,6 +8727,7 @@ before the end of the window. A reset or restore invalidates open scans.
 - `shaft::GearPair` and `createShaftGear` integrate an isolated compliant gear pair with HHT. Supply both torques on each step. Use `Link::compliant_gear_state` or `train.compliantGearState(id)` for slip, rate, tooth torque, stored energy and power loss in an existing train. The physical tooth torque can differ from the HHT correction multiplier.
 - `assets::VisualModel` and `await createVisualModel(source)` share mesh and material IDs across local instances. Add a material, assign it with `addMesh({ positions, indices }, material)`, then call `addInstance(mesh, { position, rotation })` for each pose. `snapshot(parent)` supplies world transforms and conservative bounds. `bounds` includes hidden shapes and `visibleBounds` excludes them.
 - `coupling::SphereDrop` and `await createSphereDrop(source)` run the sphere and buoyancy participants in one process. `step()` advances one window. Use `trial()`, then `accept()` or `reject()` to control whether the state advances. The fluid supplies a constant force over the solid substeps. Network transport and implicit iteration remain open.
+- `precice::Adapter` is ChPreciceAdapter over a `precice::Participant` the caller supplies (the trait mirrors the calls the adapter makes on `precice::Participant`) and a `precice::Solver` that holds the virtual functions. Pass the preCICE XML text to `Adapter::new`, declare interfaces with `add_interface` or `read_configuration_yaml`, then `initialize`, `run` and `finalize`. `precice::partner::ScriptedPartner` is the in-memory participant of the C++ generator. A rejected call leaves the adapter unchanged. After a rollback with several solver steps per window, the C++ hands OnReadCheckpoint the start of the last step and keeps the loop time there; the default returns to the checkpoint time, `set_compiled_quirks(true)` keeps the C++ times. `await tracePreciceAdapter(source, { xml, yaml, participant, window, end, iterations, step, bodies, readTime, frame })` replays the generator runs in the browser and returns the event rows and the error code of a rejected run. The [test](tests/precice_adapter.rs) replays 236 rows of the compiled adapter.
 
 ### Batched 3×3 matrices
 
@@ -9417,19 +9608,19 @@ Run `node radar-clusters.mjs > radar-clusters.csv` to track two groups of moving
 
 ```js
 const scan = scene.radar({ width: 181, height: 9, fov: Math.PI / 2, verticalFov: 0.1 });
-const { points, clusters, noise } = scan.process({ epsilon: 1, minNeighbors: 1 });
+const { points, clusters, invalid } = scan.process({ epsilon: 1, minNeighbors: 1 });
 for (const point of points) {
     const echo = scan.hit(point.ray % scan.width, Math.floor(point.ray / scan.width));
-    const group = point.cluster ? clusters[point.cluster - 1] : null;
-    console.log(echo.body, point.position, group?.velocity);
+    console.log(echo.body, point.position, clusters[point.cluster - 1].velocity);
 }
 ```
 
-- Processing reads the saved scan, so the scene may advance between capture and analysis. Each positive-amplitude hit contributes a Cartesian point in sensor coordinates. The original ray index identifies its source. Zero backscatter and misses are omitted.
-- The defaults follow `ChFilterRadarProcess`. A point needs at least `minNeighbors` **other** returns within `epsilon` metres, including the exact boundary. Only qualifying points join clusters and connect neighboring groups. This follows Chrono's core-point rule in `Dbscan.cpp`. Unassigned points stay in the output with cluster ID zero and contribute to the `noise` count.
-- The Rust implementation keeps every positive return, including when a body contributes more than 10,000 hits. Chrono randomly subsamples these large groups. Rust numbers clusters from one in scan order. These numbers can change between scans and do not encode body identity. Multiple bodies may form a single cluster.
-- Each cluster contains `count`, `centroid` (mean hit position in metres), `velocity` (mean relative surface velocity in m/s) and `amplitude` (sum of member RCS values). Neither mean is amplitude weighted.
-- Native callers can convert a single hit with `radar::Return::position()` or call `radar::process(&returns, epsilon, min_neighbors)`. A balanced spatial tree counts neighbors and connects qualifying points without storing the full pair list.
+- Processing reads the saved scan, so the scene may advance between capture and analysis. Each positive-amplitude hit becomes a Cartesian point in sensor coordinates before clustering. The original ray index identifies its source, which C++ does not keep. Zero backscatter and misses are omitted.
+- Processing follows `ChFilterRadarProcess::Apply` in single precision. The positive-amplitude returns are binned by body in increasing order. A bin of more than 10,000 returns is shuffled by libstdc++'s `std::shuffle` with a fresh `std::default_random_engine` and cut to a tenth, as in C++. The DBSCAN of `Dbscan.cpp` then groups the binned points: a point needs at least `minNeighbors` **other** returns within `epsilon` metres, including the exact boundary, except where the C++ tree skips a return at exactly `epsilon` behind one of its splitting planes (`Kdtree.cpp:156`), which the port repeats. The defaults are the 1 m and one neighbor that C++ fixes.
+- Only these core points are kept, cluster by cluster, in the member order of the C++ kd-tree (`Kdtree.cpp`): the seed, then a breadth-first search over neighbors listed in reverse visit order. `invalid` counts the other sampled returns. Cluster numbers start at one with the cluster whose seed comes first among the binned points; they do not encode body identity, and several bodies may form one cluster.
+- Each cluster contains `count`, `centroid` (mean position in metres), `velocity` (mean Doppler velocity in m/s) and `amplitude` (sum of member amplitudes), summed in f32 in member order. Neither mean is amplitude weighted.
+- `processRadarReturns(source, returns, options)` processes saved returns, at most 2^18, and `radarDbscan(source, points, { epsilon, minimum })` runs the DBSCAN alone. `rust/tests/radar_process.rs` and `radar_process.mjs` replay 18,851 rows of the compiled filter with exact orders, velocities and amplitudes; positions differ by at most 2 f32 steps and centroids by 2 f32 steps of the mean absolute member coordinate, because glibc's `cosf` and `sinf` are not always correctly rounded. The `process()` of a radar frame also takes at most 2^18 rays.
+- Native callers can convert a single hit with `radar::Return::position()` or call `radar::process(&returns, epsilon, min_neighbors)` and `radar::dbscan(&points, epsilon, minimum)`. The C++ tree is unbalanced and its search follows that tree, so an input in scan order can cost a quadratic time: a sorted chain of 16,400 points or a wall of 2^17 returns over 16 bodies passes 2^28 node visits. After `radar::VISIT_LIMIT` visits a grid of cubes with half the epsilon gives the same core points, clusters and cluster numbers, with the members of a cluster in input order, so the f32 sums can differ in the last bits; `None` comes only past `radar::CHECK_LIMIT` distance tests of that grid.
 
 #### Color cameras and portable image filters
 
@@ -9475,7 +9666,8 @@ These methods of `createImageFilters` follow the filters of `ChPhysCameraSensor`
 | `expose(rgbd, w, h, { fNumber, time, pixelSize, light, efficiencies, gain })` | Electrons of each pixel after the exposure. |
 | `electronNoise(rgbd, w, h, { time, darkCurrents, gains, readNoise, seed })` | Dark current, shot noise and read noise from normal distributions. |
 | `response(rgbd, w, h, { curve, iso, gains, biases, gamma })` | Digital values from the curve `"gamma"`, `"sigmoid"` or `"linear"`. |
-| `exposureCorrect(rgba, { a0, a1, a2, b0, b1, b2, time })` | ChFilterCameraExposureCorrect on RGBA8 bytes: the exposure `ln(p / (1 - p))` of a channel becomes `(a + a1 m) e + (b + b1 m)` with the mean `m` of the channel, `a = a0 log2(1000 time) + a2` and `b = b0 log2(1000 time) + b2`. A channel without values between 0.001 and 0.999 stays, and a gain `a + a1 m` of zero gives each byte the sigmoid of the offset; `compiledQuirks: true` makes such a channel 255 and, with the gain zero, the bytes 0 and 255 also 255, as the CUDA kernel does. In Rust, `image::ExposureCorrect`. |
+| `exposureCorrect(rgba, { a0, a1, a2, b0, b1, b2, time })` | ChFilterCameraExposureCorrect on RGBA8 bytes: the exposure `ln(p / (1 - p))` of a channel becomes `(a + a1 m) e + (b + b1 m)` with the mean `m` of the channel, `a = a0 log2(1000 time) + a2` and `b = b0 log2(1000 time) + b2`. A channel without values between 0.001 and 0.999 stays, and a gain `a + a1 m` of zero gives each byte the sigmoid of the offset; `compiledQuirks: true` makes such a channel 255 and, with the gain zero, the bytes 0 and 255 also 255, as the CUDA kernel does. `gray: true` corrects an R8 image, one byte per pixel, with the rule of one channel; C++ hands the R8 buffer to the RGBA kernels, which index past its end. `rust/tests/sensor_formulas.rs` checks the R8 path against the red channel of the kernel output. In Rust, `image::ExposureCorrect::apply` and `apply_gray`. |
+| `compare(candidate, reference, width, height, { threshold = 2, label })` and `absDiff(candidate, reference, width, height, { gain = 1 })` | ChSensorImageCompare.h: per-channel and pooled RGB RMSE, mean absolute error, largest error, bias (candidate minus reference), PSNR in dB (infinite for equal images), the fraction of pixels whose largest RGB difference passes the threshold, and the text of PrintImageCompareResult as `report`; `absDiff` gives `gain` times the RGB differences, clamped and rounded half up, with alpha 255. Both images hold at most 2^20 pixels together. `rust/tests/sensor_image_compare.rs` and `.mjs` match the header to the last bit and the report text exactly. In Rust, `image::compare_rgba8` and `image::abs_diff_rgba8`. |
 
 The C++ blur reads one column and one row after the image. The Rust blur ends at the border. When `gain` and `bias` shrink a blurred pixel to a size of one, the pixel stays as it is; `compiledQuirks: true` applies the one unnormalized tap of the CUDA kernel, which multiplies the color by about 5.73. The sigmoid response sets the fourth channel to 1, as its kernel does. Omitted parameters take the values of the ChPhysCameraSensor constructor: focal length 0.012 m, focus distance 3 m, f-number 1.6, pixel size 5.86 µm, sensor width 0.013 m, exposure time 0.512 s, light 250 W, ISO 100, defocus gain 4, vignetting gain 2, aggregator gain 10⁷, dark current 1 e/s, noise gains 0.1, read noise 0, linear response with gain 1, and the seed 1234.
 

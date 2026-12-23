@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+CH_ROS_API ChApiEXPORT	32	missing: not needed	missing: not needed	missing — DLL export or import macro of the ROS module.
+CH_ROS_API ChApiIMPORT	34	missing: not needed	missing: not needed	missing — DLL export or import macro.
+namespace ros	65	rust/src/ros.rs module ros	ROS functions of chrono.mjs	rust/tests/ros_handlers.rs — chrono::ros maps to the module ros, with the CDR codec in place of rclcpp.

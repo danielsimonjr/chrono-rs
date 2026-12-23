@@ -1,5 +1,5 @@
 use super::*;
-use crate::particle::random::Rng;
+use crate::distribution::Random;
 
 type Lattice = (Vec<(Vec3, bool)>, f64);
 
@@ -40,7 +40,8 @@ pub(super) fn generate(shape: Shape<'_>, spacing: f64) -> Result<Lattice, Error>
         return Err(Error::InvalidInput);
     }
     let mut sites = Vec::with_capacity(count.min(MAX_NODES));
-    let mut rng = Rng::new(seed);
+    // The seed restarts ChRandom as ChRandom::SetSeed does.
+    let mut rng = Random::new(seed);
     let center = |i: usize, d: f64| i as f64 * spacing + 0.5 * spacing - 0.5 * d;
     for i in 0..nx {
         for j in 0..ny {
@@ -59,8 +60,12 @@ pub(super) fn generate(shape: Shape<'_>, spacing: f64) -> Result<Lattice, Error>
                 } else {
                     if randomness > 0.0 {
                         // Chrono adds one-sided jitter without clipping to the box.
-                        let mut jitter = || randomness * rng.uniform() * spacing;
-                        p += Vec3::new(jitter(), jitter(), jitter());
+                        // GCC evaluates the ChVector3d arguments right to left,
+                        // so the z offset takes the first draw.
+                        let mut jitter = || randomness * rng.get() * spacing;
+                        let z = jitter();
+                        let y = jitter();
+                        p += Vec3::new(jitter(), y, z);
                     }
                     i == 0 || i + 1 == nx || j == 0 || j + 1 == ny || k == 0 || k + 1 == nz
                 };

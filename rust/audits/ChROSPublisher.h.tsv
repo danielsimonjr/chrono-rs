@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+class CH_ROS_API ChROSPublisher	40	rust/src/ros/handlers.rs Publication	createRosHandler	rust/tests/ros_handlers.rs — A value per message instead of a long-lived publisher.
+ChROSMessage NewMessage	43	rust/src/ros/message.rs MessageBuilder::new	missing: internal	rust/tests/ros_handlers.rs — A builder of the type of the topic.
+bool Publish	49	rust/src/ros/handlers.rs publish(node, publication)	createRosHandler	rust/tests/ros_handlers.rs — Returns the peer count or a NetError.
+size_t GetSubscriptionCount	54	rust/src/ros/handlers.rs publish return value	missing: internal	rust/tests/ros_handlers.rs — Peers reached by the last publication.
+const std::string& GetTopic	57	rust/src/ros/handlers.rs Publication::topic	createRosHandler	rust/tests/ros_handlers.rs — Field.
+const std::string& GetTypeName	59	rust/src/ros/handlers.rs Publication::type_name	createRosHandler	rust/tests/ros_handlers.rs — Field.
+std::string DescribeType	62	missing: no schema text writer	missing: no schema text writer	missing — no schema text writer
+ChROSPublisher(std::shared_ptr<ChROSBridge> bridge	71	missing: private constructor of the bridge	missing: private constructor of the bridge	missing — private constructor of the bridge

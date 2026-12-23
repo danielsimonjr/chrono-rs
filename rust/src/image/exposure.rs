@@ -1,6 +1,7 @@
-//! ChFilterCameraExposureCorrect: the exposure of an RGBA8 image moves toward a
-//! target from the mean of each channel, after `exposure_correct_kernel_1` and
-//! `exposure_correct_kernel_2` of `image_ops.cu`, in f32 as the kernels.
+//! ChFilterCameraExposureCorrect: the exposure of an RGBA8 or R8 image moves
+//! toward a target from the mean of each channel, after
+//! `exposure_correct_kernel_1` and `exposure_correct_kernel_2` of
+//! `image_ops.cu`, in f32 as the kernels.
 use super::pixels;
 
 /// The coefficients of ChFilterCameraExposureCorrect. A channel value `p` in
@@ -39,7 +40,24 @@ impl ExposureCorrect {
     /// Returns `None` for an empty or partial image, or a coefficient or time
     /// that is not finite, with the image unchanged.
     pub fn apply(&self, rgba: &mut [u8]) -> Option<()> {
-        let count = pixels(rgba.len(), 4)?;
+        self.correct::<4, 3>(rgba)
+    }
+
+    /// Correct an R8 (grayscale) image in place with the rule of one RGBA
+    /// channel. ChFilterCameraExposureCorrect accepts an R8 buffer but passes
+    /// it to the RGBA kernels, which index four bytes per pixel and so read
+    /// and write past the end of the buffer (`ChFilterCameraExposure.cpp:63`,
+    /// `image_ops.cu:385-409`); that result has no defined value. Here the
+    /// gray value of each pixel is the one channel, so an R8 image equals the
+    /// red channel of an RGBA image with three equal channels.
+    /// [Self::compiled_quirks] keeps its meaning for that channel.
+    pub fn apply_gray(&self, gray: &mut [u8]) -> Option<()> {
+        self.correct::<1, 1>(gray)
+    }
+
+    /// The kernels on `C` channels of pixels of `N` bytes.
+    fn correct<const N: usize, const C: usize>(&self, data: &mut [u8]) -> Option<()> {
+        let count = pixels(data.len(), N)?;
         let values = [
             self.a0, self.a1, self.a2, self.b0, self.b1, self.b2, self.time,
         ];
@@ -53,10 +71,10 @@ impl ExposureCorrect {
         };
         // Kernel 1: the sum of exposure / pixel count of the values inside the
         // open interval, in f32 and in pixel order.
-        let mut sums = [0_f32; 3];
-        let mut counts = [0_i32; 3];
-        for pixel in rgba.as_chunks::<4>().0 {
-            for c in 0..3 {
+        let mut sums = [0_f32; C];
+        let mut counts = [0_i32; C];
+        for pixel in data.as_chunks::<N>().0 {
+            for c in 0..C {
                 let p = f64::from(f32::from(pixel[c]) / 255.);
                 if 0.001 < p && p < 0.999 {
                     sums[c] += exposure(pixel[c]) / count as f32;
@@ -64,8 +82,8 @@ impl ExposureCorrect {
                 }
             }
         }
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            for c in 0..3 {
+        for pixel in data.as_chunks_mut::<N>().0 {
+            for c in 0..C {
                 if counts[c] == 0 {
                     if self.compiled_quirks {
                         pixel[c] = 255;
@@ -107,6 +125,33 @@ mod tests {
             time: 0.032,
             compiled_quirks: false,
         }
+    }
+
+    #[test]
+    fn a_gray_image_follows_the_red_channel() {
+        let gray: Vec<u8> = (0..=255).chain([128, 128, 3]).collect();
+        let mut rgba: Vec<u8> = gray.iter().flat_map(|&v| [v, v, v, 255]).collect();
+        for quirks in [false, true] {
+            let f = ExposureCorrect {
+                compiled_quirks: quirks,
+                ..filter()
+            };
+            let mut out = gray.clone();
+            f.apply_gray(&mut out).unwrap();
+            f.apply(&mut rgba).unwrap();
+            assert_eq!(out, rgba.iter().step_by(4).copied().collect::<Vec<_>>());
+            assert_ne!(out, gray);
+            rgba = gray.iter().flat_map(|&v| [v, v, v, 255]).collect();
+        }
+        let mut empty: [u8; 0] = [];
+        assert!(filter().apply_gray(&mut empty).is_none());
+        let mut one = [200];
+        let bad = ExposureCorrect {
+            time: f32::NAN,
+            ..filter()
+        };
+        assert!(bad.apply_gray(&mut one).is_none());
+        assert_eq!(one, [200]);
     }
 
     #[test]
