@@ -121,6 +121,23 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid description row");
             continue;
         }
+        if (name === "vehicle-cosim-terrain-types") {
+            // N code,name / S name,code / F source,code,length,width; the source is a data path or hex text.
+            const [kind, a, b, ...rest] = fields;
+            const name = /^[A-Za-z_ ]*$/, number = x => x.trim() && Number.isFinite(Number(x));
+            assert.ok((kind === "N" && number(a) && name.test(b) && !rest.length) ||
+                (kind === "S" && name.test(a) && number(b) && !rest.length) ||
+                (kind === "F" && /^(data\/[A-Za-z0-9_\/.-]+\.json|hex:[0-9a-f]*)$/.test(a) && [b, ...rest].length === 3 &&
+                    [b, ...rest].every(number)), "Invalid terrain type row");
+            continue;
+        }
+        if (name === "wheel-test-rig") {
+            // I (setup), S (step) and F (function) rows of numbers; -1e300 marks a missing motor.
+            const [kind, ...numbers] = fields;
+            assert.ok(/^[ISF]$/.test(kind) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid wheel test rig row");
+            continue;
+        }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
             // and the A rows hold actuation names, the empty name included.
@@ -839,6 +856,9 @@ for (const path of [
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeRigid.h",
     "src/chrono_vehicle/cosim/mbs/ChVehicleCosimRigNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimViperNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimCuriosityNode.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeChrono.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeSCM.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
