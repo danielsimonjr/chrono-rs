@@ -89,3 +89,26 @@ assert.ok(memory < 96 * 2 ** 20, `${memory} bytes`);
 big.dispose();
 console.log(`fsi_sph_render.mjs: ${compared} sprites, ${estimates} counts`);
 
+// Repeated attachments stay bounded: the SPH budget of all managers (2^20 units, one for each marker) refuses
+// the source that would exceed it, the memory stays below 96 MiB, and a clear frees the budget again.
+{
+    const big = Array.from({ length: 1 << 16 }, (_, i) => [i, 0, 0]);
+    const tri = { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces: [[0, 1, 2]] };
+    const managers = [sm.manager(), sm.manager()];
+    let attached = 0;
+    let refused = false;
+    for (let k = 0; k < 64 && !refused; k++) {
+        try {
+            managers[k % 2].attachFsiSphSystem({ markers: big, initialSpacing: 0.01, spriteShapes: [tri] });
+            attached++;
+        } catch {
+            refused = true;
+        }
+    }
+    assert.ok(refused && attached >= 14 && attached <= 15, `${attached} sources`);
+    assert.equal(managers[0].updateFsiSphMarkers(0, [...big, ...big]), false);
+    assert.ok(sm.memoryBytes() < 96 * 2 ** 20, `${sm.memoryBytes()} bytes`);
+    managers.forEach(m => m.clearFsiSphSystems());
+    assert.ok(managers[0].attachFsiSphSystem({ markers: big, initialSpacing: 0.01, spriteShapes: [tri] }) >= 0);
+    managers.forEach(m => m.dispose());
+}

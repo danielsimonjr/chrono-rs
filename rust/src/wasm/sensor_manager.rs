@@ -31,6 +31,33 @@ pub const MAX_WASM_SENSORS: usize = 4096;
 /// The bytes that the filters of all sensors may take: 64 bytes for each
 /// filter plus its name. Keeps the filter lists below 32 MiB.
 pub const FILTER_BUDGET: usize = 32 << 20;
+/// The SPH sources that all managers may hold, in units: one for each
+/// marker and four for each vertex or face of a sprite template (a mesh
+/// keeps normals and a bounding volume tree beside them). Keeps the sources
+/// below about 32 MiB, so that repeated attachments stay bounded.
+pub const FSI_BUDGET: usize = 1 << 20;
+
+fn fsi_units(markers: usize, shapes: &[SpriteShape]) -> usize {
+    shapes.iter().fold(markers, |n, s| {
+        n.saturating_add(4usize.saturating_mul(s.mesh.vertices().len() + s.mesh.faces().len()))
+    })
+}
+
+// The units that the SPH sources of all managers hold, without those of
+// the source `skip` of the manager `h`.
+fn fsi_held(skip: Option<(i32, i32)>) -> usize {
+    MANAGERS.with_borrow(|list| {
+        let mut n = 0usize;
+        for (h, m) in list.iter().enumerate() {
+            for s in m.iter().flat_map(|m| m.fsi_sph_sources()) {
+                if skip != Some((h as i32, s.id)) {
+                    n = n.saturating_add(fsi_units(s.positions().len(), &s.options.sprite_shapes));
+                }
+            }
+        }
+        n
+    })
+}
 
 enum Pending {
     Dynamic(Box<DynamicSensor>),
@@ -658,7 +685,7 @@ pub extern "C" fn manager_buffer(h: i32, index: usize, time: f64) -> i32 {
 }
 
 // Sprite templates and markers from DATA, as documented at [manager_attach_fsi].
-fn fsi_data(d: &[f64]) -> Option<(f64, FsiSphRenderOptions, Vec<Vec3>)> {
+fn fsi_data(d: &[f64], budget: usize) -> Option<(f64, FsiSphRenderOptions, Vec<Vec3>)> {
     let mut rest = d;
     let mut take = |n: usize| -> Option<&[f64]> {
         let (head, tail) = rest.split_at_checked(n)?;
@@ -677,6 +704,7 @@ fn fsi_data(d: &[f64]) -> Option<(f64, FsiSphRenderOptions, Vec<Vec3>)> {
     }
     let count = |v: f64| (v >= 0. && v.fract() == 0. && v <= 1e7).then_some(v as usize);
     let mut shapes = Vec::new();
+    let mut units = 0usize;
     for _ in 0..templates as usize {
         let h = take(6)?;
         let (scale, material, nv, nf) = (
@@ -685,6 +713,11 @@ fn fsi_data(d: &[f64]) -> Option<(f64, FsiSphRenderOptions, Vec<Vec3>)> {
             count(h[4])?,
             count(h[5])?,
         );
+        // Refuse a template above the budget before its mesh exists.
+        units = units.checked_add(4 * (nv + nf))?;
+        if units > budget {
+            return None;
+        }
         let vertices: Vec<Vec3> = take(nv.checked_mul(3)?)?
             .chunks(3)
             .map(|p| Vec3::new(p[0], p[1], p[2]))
@@ -706,7 +739,7 @@ fn fsi_data(d: &[f64]) -> Option<(f64, FsiSphRenderOptions, Vec<Vec3>)> {
         });
     }
     drop(take);
-    if !rest.len().is_multiple_of(3) {
+    if !rest.len().is_multiple_of(3) || rest.len() / 3 > MAX_SPRITES || units + rest.len() / 3 > budget {
         return None;
     }
     let markers = rest
@@ -725,10 +758,12 @@ fn fsi_data(d: &[f64]) -> Option<(f64, FsiSphRenderOptions, Vec<Vec3>)> {
 /// `render_particle_spacing`, `sprite_position_jitter` (3), the number of
 /// templates and for each: scale (3), first material, vertex count, face
 /// count, vertices and faces; then the marker positions. Returns the handle
-/// or -1 with nothing attached.
+/// or -1 with nothing attached, also when the sources of all managers would
+/// exceed [FSI_BUDGET].
 #[no_mangle]
 pub extern "C" fn manager_attach_fsi(h: i32) -> i32 {
-    let Some((spacing, options, markers)) = DATA.with_borrow(|d| fsi_data(d)) else {
+    let budget = FSI_BUDGET.saturating_sub(fsi_held(None));
+    let Some((spacing, options, markers)) = DATA.with_borrow(|d| fsi_data(d, budget)) else {
         return -1;
     };
     with_manager(h, |m| m.attach_fsi_sph_system(markers, spacing, options))
@@ -738,18 +773,29 @@ pub extern "C" fn manager_attach_fsi(h: i32) -> i32 {
 
 /// `DetachFsiSphSystem` (handle ≥ 0) or `ClearFsiSphSystems` (-1); with
 /// `move_markers`, replace the markers of the handle by the positions in
-/// DATA instead. Returns whether anything changed.
+/// DATA instead, within [MAX_SPRITES] markers and [FSI_BUDGET]. Returns
+/// whether anything changed.
 #[no_mangle]
 pub extern "C" fn manager_fsi(h: i32, handle: i32, move_markers: bool) -> bool {
-    let markers: Option<Vec<Vec3>> = DATA.with_borrow(|d| {
-        (d.len() % 3 == 0).then(|| d.chunks(3).map(|p| Vec3::new(p[0], p[1], p[2])).collect())
-    });
+    if move_markers {
+        // The new markers must fit the budget with the templates of the source.
+        let budget = FSI_BUDGET.saturating_sub(fsi_held(Some((h, handle))));
+        let shapes = with_manager(h, |m| {
+            let s = m.fsi_sph_sources().iter().find(|s| s.id == handle)?;
+            Some(fsi_units(0, &s.options.sprite_shapes))
+        })
+        .flatten();
+        let markers: Option<Vec<Vec3>> = DATA.with_borrow(|d| {
+            let n = d.len() / 3;
+            let fits = shapes.is_some_and(|u| u + n <= budget);
+            (d.len() % 3 == 0 && n <= MAX_SPRITES && fits)
+                .then(|| d.chunks(3).map(|p| Vec3::new(p[0], p[1], p[2])).collect())
+        });
+        return markers
+            .and_then(|p| with_manager(h, |m| m.update_fsi_sph_markers(handle, p)).flatten())
+            .is_some();
+    }
     with_manager(h, |m| {
-        if move_markers {
-            return markers
-                .and_then(|p| m.update_fsi_sph_markers(handle, p))
-                .is_some();
-        }
         if handle == -1 {
             m.clear_fsi_sph_systems();
             return true;
