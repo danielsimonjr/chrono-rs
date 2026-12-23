@@ -80,7 +80,7 @@ item or a test that never names the item.
 | [ChAlignedAllocator.h](ChAlignedAllocator.h.tsv) | 39 | 39 | 39 | 39 | 0 |
 | [ChApiCE.h](ChApiCE.h.tsv) | 2 | 2 | 2 | 2 | 0 |
 | [ChBezierCurve.h](ChBezierCurve.h.tsv) | 25 | 0 | 0 | 0 | 1 |
-| [ChChrono.h](ChChrono.h.tsv) | 2 | 0 | 2 | 2 | 0 |
+| [ChChrono.h](ChChrono.h.tsv) | 2 | 2 | 2 | 2 | 0 |
 | [ChClassFactory.h](ChClassFactory.h.tsv) | 116 | 35 | 35 | 35 | 6 |
 | [ChCoordsys.h](ChCoordsys.h.tsv) | 49 | 0 | 0 | 0 | 9 |
 | [ChCubicSpline.h](ChCubicSpline.h.tsv) | 7 | 0 | 0 | 0 | 0 |
@@ -94,7 +94,7 @@ item or a test that never names the item.
 | [ChPlatform.h](ChPlatform.h.tsv) | 9 | 9 | 9 | 9 | 0 |
 | [ChQuadrature.h](ChQuadrature.h.tsv) | 27 | 3 | 3 | 3 | 0 |
 | [ChQuaternion.h](ChQuaternion.h.tsv) | 130 | 0 | 0 | 0 | 13 |
-| [ChRandom.h](ChRandom.h.tsv) | 36 | 6 | 6 | 6 | 0 |
+| [ChRandom.h](ChRandom.h.tsv) | 36 | 5 | 5 | 5 | 0 |
 | [ChRealtimeStep.h](ChRealtimeStep.h.tsv) | 2 | 0 | 0 | 0 | 0 |
 | [ChRotation.h](ChRotation.h.tsv) | 25 | 0 | 0 | 0 | 1 |
 | [ChSparseMatrixEigenExtensions.h](ChSparseMatrixEigenExtensions.h.tsv) | 4 | 0 | 0 | 0 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10478 | 12162 | 11691 | 2381 |
+| **All reviewed declarations** | 27699 | 10479 | 12161 | 11690 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

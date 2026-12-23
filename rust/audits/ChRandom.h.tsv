@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 Get()	28	rust/src/distribution.rs Random::get	rng.get()	rust/tests/core_random.rs + rust/tests/core_random.mjs — Per-stream MT19937. Same Linux libstdc++ uniform combination, no singleton.
 SetSeed(double seed)	31	rust/src/distribution.rs Random::set_seed	rng.setSeed(seed)	rust/tests/core_random_parameters.rs + rust/tests/core_random_parameters.mjs — Truncate finite nonnegative doubles below 2^32. Constructors and reseed remain integer-only.
-ChRandom(const ChRandom&) = delete	33	missing	missing	missing — Explicitly deleted in C++. Rust Random is cloneable.
-operator=(const ChRandom&) = delete	34	missing	missing	missing — Explicitly deleted in C++. Rust Random is cloneable.
-ChDistribution()	53	missing	missing	missing — No separately constructed abstract base object.
+ChRandom(const ChRandom&) = delete	33	missing — n/a: copy and assignment of a value type, deleted in C++: Random is an owned value and nothing is shared.	missing — n/a: copy and assignment of a value type, deleted in C++: Random is an owned value and nothing is shared.	missing — n/a: copy and assignment of a value type, deleted in C++: Random is an owned value and nothing is shared.
+operator=(const ChRandom&) = delete	34	missing — n/a: copy and assignment of a value type, deleted in C++: Random is an owned value and nothing is shared.	missing — n/a: copy and assignment of a value type, deleted in C++: Random is an owned value and nothing is shared.	missing — n/a: copy and assignment of a value type, deleted in C++: Random is an owned value and nothing is shared.
+ChDistribution()	53	rust/src/distribution.rs Distribution	createRandom	rust/tests/core_random.rs — The abstract base is the Distribution type; each law is built by its own constructor (constant, uniform and the others) and replayed against the compiled classes.
 ~ChDistribution()	55	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetRandom() = 0	58	rust/src/distribution.rs Distribution::sample	rng.normal() and other draws	rust/tests/core_random.rs + rust/tests/core_random.mjs — Validated scalar laws with explicit streams. No user-defined virtual subclasses.
 ChConstantDistribution(double value) : m_value(value)	65	rust/src/distribution.rs Distribution::constant	rng.constant(value)	rust/tests/core_random.rs + rust/tests/core_random.mjs — Fixed output, no stream consumed.
