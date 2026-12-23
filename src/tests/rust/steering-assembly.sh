@@ -17,9 +17,10 @@
 # axes); the loads are 0, 400, -250 and 600 N. The step input is applied at the start of each step: the force and the
 # setpoint are both those of the step. ChSystem::Update runs between Synchronize and DoStepDynamics, so the actuators
 # load the residual of the new command; the families rack-stale and shafts-stale (output steering-rack-stale.csv and
-# steering-shafts-stale.csv) skip that Update, as a vehicle stepped by DoStepDynamics alone does, and their actuators
-# load the residual of the last Update (ChLinkLockLinActuator with the ChFunctionConst of ChRackPinion, and the
-# ChShaftsMotorPosition of ChPitmanArmShafts).
+# steering-shafts-stale.csv) skip that Update, as a vehicle stepped by DoStepDynamics alone does: the rack actuator
+# (ChLinkLockLinActuator with the ChFunctionConst of ChRackPinion) loads the residual of the last Update, and the
+# ChLoadBodyForce applies the load of the last Update, the one of the previous step. ChShaftsMotorPosition evaluates its
+# residual afresh (IntLoadConstraint_C), so the motor of ChPitmanArmShafts behaves as with the Update.
 set -euo pipefail
 families=${3:-all}
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")

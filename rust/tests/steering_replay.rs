@@ -104,10 +104,11 @@ fn stand(family: &str, text: &str) -> Option<Stand> {
     let frame = mount_frame();
     let mut line = None;
     let (bodies, actuator) = match family {
-        "shafts" => {
+        "shafts" | "shafts-stale" => {
             let (arm, column) = pitman_arm_shafts(text == "rigid")?;
             let (mut train, mut couplings) = (Train::default(), Couplings::default());
             let systems = (&mut world, &mut train, &mut couplings);
+            // ChShaftsMotorPosition::IntLoadConstraint_C evaluates its residual afresh, with or without ChSystem::Update.
             let column = column.install(&arm, systems, chassis, frame)?;
             line = Some(Line {
                 train,
@@ -343,22 +344,38 @@ fn compare_sample(row: &[f64], stand: &Stand, worst: &mut Worst, loaded: bool) {
     }
 }
 
-fn compare_samples(rows: &[Vec<f64>], stand: &mut Stand, worst: &mut Worst, file: &str) {
+fn compare_samples(
+    rows: &[Vec<f64>],
+    stand: &mut Stand,
+    worst: &mut Worst,
+    family: &str,
+    file: &str,
+) {
     let mut samples = rows.iter().filter(|r| r[1] == 5.);
     let first = samples.next().unwrap();
     worst.context = format!("{file} step 0");
     compare_sample(first, stand, worst, false);
     let (position, orientation) = pose();
     let _ = position;
+    // The load of steering-assembly.sh is a ChLoadBodyForce, whose ChLoad::Update computes the generalized load: without
+    // ChSystem::Update before the step (the families *-stale) the step applies the load of the last Update, the one of
+    // the previous step, at the current pose.
+    let mut previous = 0.;
     for (phase, load) in LOADS.into_iter().enumerate() {
         for k in 1..=40 {
+            let applied = if family.ends_with("-stale") {
+                previous
+            } else {
+                load
+            };
+            previous = load;
             let input = input_at(phase, k);
             assert!(stand.steer(input));
             let link = stand.bodies[0];
             let local = Vec3::new(0.05, 0.1, 0.02);
             let point =
                 stand.world.bodies()[link].position + stand.chrono_orientation(0).rotate(local);
-            let force = orientation.rotate(Vec3::new(0.2 * load, load, 0.4 * load));
+            let force = orientation.rotate(Vec3::new(0.2 * applied, applied, 0.4 * applied));
             stand
                 .world
                 .body_mut(link)
@@ -389,7 +406,7 @@ fn replay(family: &str, csv: &str, files: &[&str]) {
             .filter(|r| r[0] as usize == index)
             .cloned()
             .collect();
-        let text = if family == "shafts" {
+        let text = if family.starts_with("shafts") {
             (*file).to_string()
         } else {
             data(file)
@@ -397,7 +414,7 @@ fn replay(family: &str, csv: &str, files: &[&str]) {
         let mut stand = stand(family, &text).unwrap_or_else(|| panic!("{file}: not read"));
         worst.context = (*file).to_string();
         compare_assembly(&rows, &stand, &mut worst, family, file);
-        compare_samples(&rows, &mut stand, &mut worst, file);
+        compare_samples(&rows, &mut stand, &mut worst, family, file);
         // The steering state reads the motion of the actuator that the table implies.
         if stand.line.is_none() {
             let state = steering_state(&stand.world, stand.actuator).unwrap();
@@ -435,6 +452,16 @@ fn rotary_arm_matches_chrono_vehicle() {
 fn steering_column_matches_chrono_vehicle() {
     let table = include_str!("steering-shafts.csv");
     replay("shafts", table, &["rigid", "compliant"]);
+}
+
+/// steering-assembly.sh without ChSystem::Update between Synchronize and DoStepDynamics (family shafts-stale), as a
+/// ChWheeledVehicle steps. ChShaftsMotorPosition evaluates its residual afresh (ChShaftsMotorPosition.cpp:79), so the
+/// motor of ChPitmanArmShafts needs no residual of the last Update; the ChLoadBodyForce on the link applies the load of
+/// the previous step, which the compliant column feels (1.7e-4 m against the family shafts) and the rigid one does not.
+#[test]
+fn steering_column_without_update_matches_chrono_vehicle() {
+    let table = include_str!("steering-shafts-stale.csv");
+    replay("shafts-stale", table, &["rigid", "compliant"]);
 }
 
 #[test]

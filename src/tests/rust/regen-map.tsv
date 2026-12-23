@@ -526,6 +526,7 @@ models-powertrain.csv	models-powertrain		powertrain.csv
 models-reduced.csv	models-reduced		reduced.csv
 models-steering.csv	models-steering		steering.csv
 steering-rack-stale.csv	steering-assembly	rack-stale	steering-rack-stale.csv
+steering-shafts-stale.csv	steering-assembly	shafts-stale	steering-shafts-stale.csv
 models-steering-turn.csv	models-steering-turn		turn.csv
 models-tires-deep.csv	models-tires		deep.csv
 models-tires-mount.csv	models-tires		mount.csv

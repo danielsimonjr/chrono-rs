@@ -4344,7 +4344,19 @@ ChFunctionConst has no rate: `world.setStaleResidual(actuator, true)`
 (`Drive::set_stale_residual`) selects that, until a step with NSC contacts
 updates afresh ([steering-rack-stale](tests/steering-rack-stale.csv), the seven
 racks of `steering_replay.rs` without the Update, where the residual of the new
-input is 5.5e-4 m off at step 10 of the generic rack).
+input is 5.5e-4 m off at step 10 of the generic rack). A compiled
+ChWheeledVehicle steps without that Update (ChVehicle::Advance calls
+DoStepDynamics after Synchronize, and ChSystem.cpp:1659 updates afresh only with
+NSC contacts), so the stale residual is the compiled behaviour of the vehicles;
+the default is the documented order, in which a command acts in its own step.
+
+The ChShaftsMotorPosition of ChPitmanArmShafts has no such residual:
+IntLoadConstraint_C evaluates `GetMotorPos() - f(t)` afresh
+(ChShaftsMotorPosition.cpp:79). Without the Update the column differs only
+through loads that ChLoad::Update computes, such as a ChLoadBodyForce, which
+then acts with the load of the previous step
+([steering-shafts-stale](tests/steering-shafts-stale.csv): 1.7e-4 m against the
+table with the Update for the compliant column, none for the rigid one).
 
 ### Pitman arm steering
 

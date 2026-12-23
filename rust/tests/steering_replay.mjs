@@ -27,8 +27,11 @@ const families = {
 };
 // The same racks without ChSystem::Update before each step: the actuator loads the residual of the last Update.
 families["rack-stale"] = families.rack;
+// The columns without that Update. ChShaftsMotorPosition evaluates its residual afresh; the ChLoadBodyForce on the link
+// applies the load of the previous step, which only the compliant column feels.
+families["shafts-stale"] = families.shafts;
 const tables = { rack: "steering-rack.csv", pitman: "steering-pitman.csv", rotary: "steering-rotary.csv",
-    shafts: "steering-shafts.csv", "rack-stale": "steering-rack-stale.csv" };
+    shafts: "steering-shafts.csv", "rack-stale": "steering-rack-stale.csv", "shafts-stale": "steering-shafts-stale.csv" };
 const adders = { rack: "addSteering", pitman: "addPitmanArm", rotary: "addRotaryArm", "rack-stale": "addSteering" };
 
 const qmul = (a, b) => [
@@ -61,7 +64,7 @@ function inputAt(phase, k) {
 }
 
 async function stand(family, file) {
-    const column = family === "shafts";
+    const column = family.startsWith("shafts");
     const path = column ? "hmmwv/steering/HMMWV_PitmanArm.json" : file;
     let json = await readFile(new URL("../../data/vehicle/" + path, import.meta.url), "utf8");
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
@@ -129,16 +132,24 @@ async function replay(family, files) {
         const samples = rows.filter(r => r[1] === 5)[Symbol.iterator]();
         context = `${file} step 0`;
         compareSample(samples.next().value, s, ASSEMBLY);
+        let previous = 0;
         for (const [phase, load] of LOADS.entries()) {
             for (let k = 1; k <= 40; k++) {
                 const input = inputAt(phase, k);
                 if (s.column) s.system.setColumnSteering(s.steering, input);
                 else s.world.setSteering(s.steering.actuator, input);
-                const force = qrot(orientation, [0.2 * load, load, 0.4 * load]);
+                // ChLoad::Update computes the load of the ChLoadBodyForce: without ChSystem::Update before the step the
+                // families *-stale apply the load of the previous step.
+                const applied = family.endsWith("-stale") ? previous : load;
+                previous = load;
+                const force = qrot(orientation, [0.2 * applied, applied, 0.4 * applied]);
                 const link = s.world.state(s.ids[0]);
                 const local = qrot(qmul(link.orientation, s.offsets[0]), [0.05, 0.1, 0.02]);
                 s.world.applyForceAt(s.ids[0], force, link.position.map((v, j) => v + local[j]));
                 s.system.step(DT);
+                // A checkpoint keeps the input of the last Update of a stale rack (drive tag 17): the replay goes on
+                // from the restored state.
+                if (family.endsWith("-stale")) s.system.restore(s.system.checkpoint());
                 if (![1, 10, 40].includes(k)) continue;
                 const row = samples.next().value;
                 assert.equal(row[4], input);
