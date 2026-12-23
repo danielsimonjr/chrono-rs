@@ -81,10 +81,10 @@ impl Volume {
 // Reject impossible output sizes before entering any nested loops.
 fn capacity([nx, ny, nz]: [usize; 3]) -> Option<usize> {
     let n = nx.checked_mul(ny)?.checked_mul(nz)?;
-    // Leave space for the particle states, neighbor list and stage buffers
-    // in a 32-bit WebAssembly instance.
+    // Keep one cloud at 24 MiB in a 32-bit WebAssembly instance, the bound
+    // of the sampler exports (2^20 lattice sites).
     #[cfg(target_arch = "wasm32")]
-    if n > crate::bce::MAX_MARKERS {
+    if n > 1 << 20 {
         return None;
     }
     (n <= isize::MAX as usize / size_of::<Vec3>()).then_some(n)

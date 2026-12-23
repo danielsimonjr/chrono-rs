@@ -71,6 +71,8 @@ pub struct TriangleMesh {
 fn vertex_index(token: &str, count: usize) -> Option<usize> {
     let mut fields = token.split('/');
     let index = fields.next()?.parse::<isize>().ok()?;
+    // tinyobj (parseTriple, fixIndex) rejects an empty or zero index in every field it reads. The port keeps one
+    // documented exception, `i//`, which Chrono's own terrain asset uses and C++ fails to load.
     let valid = |s: &str| s.parse::<isize>().is_ok_and(|v| v != 0);
     match (fields.next(), fields.next(), fields.next()) {
         (None, None, None) | (Some(""), Some(""), None) => (),
@@ -330,6 +332,25 @@ mod tests {
             "f 1//2/3 2 3",
         ] {
             assert!(TriangleMesh::from_obj(&format!("{vertices}{face}")).is_err());
+        }
+        // tinyobj rejects an empty or zero index in every field it reads; the importers share the check.
+        for face in ["f 1/1/ 2 3", "f 1/ 2 3", "f 1/0 2 3"] {
+            let text = format!("{vertices}vt 0 0\nvn 0 0 1\n{face}");
+            assert!(TriangleMesh::from_obj(&text).is_err(), "{face}");
+            assert!(
+                ConnectedAsset::from_obj(&text, true, true).is_err(),
+                "{face}"
+            );
+            assert!(ObjReport::from_obj(&text, true, true).is_err(), "{face}");
+        }
+        // The texture field of i//k may be empty, as in tinyobj; `i//` is the port's documented exception.
+        for face in ["f 1//1 2/1/1 3/1", "f 1// 2 3", "f 1 2 3//"] {
+            let text = format!("{vertices}vt 0 0\nvn 0 0 1\n{face}");
+            assert!(TriangleMesh::from_obj(&text).is_ok(), "{face}");
+            assert!(
+                ConnectedAsset::from_obj(&text, true, true).is_ok(),
+                "{face}"
+            );
         }
         assert_eq!(
             TriangleMesh::from_obj("v NaN 1 2").unwrap_err(),
