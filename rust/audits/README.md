@@ -160,7 +160,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/fmi/cosim/fmu2_wheeled_vehicle_ptrain | 1 | 8 | 6 | 0 | 2 | 25.0% |
 | src/chrono_vehicle/fmi/modex/fmu2_path_follower_driver | 1 | 12 | 1 | 0 | 11 | 91.7% |
 | src/chrono_vehicle/powertrain | 14 | 139 | 96 | 0 | 43 | 30.9% |
-| src/chrono_vehicle/terrain | 13 | 240 | 164 | 0 | 76 | 31.7% |
+| src/chrono_vehicle/terrain | 13 | 240 | 137 | 27 | 76 | 35.7% |
 | src/chrono_vehicle/tracked_vehicle | 12 | 273 | 126 | 0 | 147 | 53.8% |
 | src/chrono_vehicle/tracked_vehicle/brake | 4 | 27 | 8 | 0 | 19 | 70.4% |
 | src/chrono_vehicle/tracked_vehicle/driveline | 4 | 41 | 9 | 0 | 32 | 78.0% |
@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 1 | 24 | 10 | 1 | 13 | 56.5% |
-| **All folders** | 1426 | 27699 | 13136 | 623 | 13940 | 51.5% |
+| **All folders** | 1426 | 27699 | 13109 | 650 | 13940 | 51.5% |
 
 ## Entries by header
 
@@ -1424,10 +1424,10 @@ item or a test that never names the item.
 | [ObsModTerrain.h](ObsModTerrain.h.tsv) | 11 | 3 | 0 | 8 | 3 / 0 / 8 | 2 / 1 / 8 | 3 / 1 / 7 | 72.7% | 80.0% | 70.0% |
 | [RandomSurfaceTerrain.h](RandomSurfaceTerrain.h.tsv) | 14 | 2 | 0 | 12 | 2 / 0 / 12 | 1 / 1 / 12 | 1 / 1 / 12 | 85.7% | 92.3% | 92.3% |
 | [RigidTerrain.h](RigidTerrain.h.tsv) | 27 | 15 | 0 | 12 | 14 / 0 / 13 | 15 / 1 / 11 | 14 / 1 / 12 | 48.1% | 42.3% | 46.2% |
-| [SCMGpu.h](SCMGpu.h.tsv) | 11 | 11 | 0 | 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [SCMGpuTypes.h](SCMGpuTypes.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [SCMRaycastGpu.h](SCMRaycastGpu.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [SCMRaycastGpuTypes.h](SCMRaycastGpuTypes.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [SCMGpu.h](SCMGpu.h.tsv) | 11 | 0 | 11 | 0 | 0 / 11 / 0 | 0 / 11 / 0 | 0 / 11 / 0 | — | — | — |
+| [SCMGpuTypes.h](SCMGpuTypes.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
+| [SCMRaycastGpu.h](SCMRaycastGpu.h.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
+| [SCMRaycastGpuTypes.h](SCMRaycastGpuTypes.h.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
 | [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 43 | 0 | 25 | 38 / 0 / 30 | 42 / 1 / 25 | 39 / 1 / 28 | 44.1% | 37.3% | 41.8% |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 2 | 0 | 6 | 2 / 0 / 6 | 2 / 0 / 6 | 2 / 0 / 6 | 75.0% | 75.0% | 75.0% |
 | [ChIdler.h](ChIdler.h.tsv) | 16 | 10 | 0 | 6 | 10 / 0 / 6 | 10 / 0 / 6 | 10 / 0 / 6 | 37.5% | 37.5% | 37.5% |
@@ -1618,7 +1618,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 27699 | 13136 | 623 | 13940 | 10065 / 624 / 17010 | 11847 / 628 / 15224 | 12044 / 641 / 15014 | 62.8% | 56.2% | 55.5% |
+| **All reviewed declarations** | 27699 | 13109 | 650 | 13940 | 10038 / 651 / 17010 | 11820 / 655 / 15224 | 12017 / 668 / 15014 | 62.9% | 56.3% | 55.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
