@@ -230,3 +230,34 @@ fn material_pair_rolling_records_the_relative_spin() {
         r.rolling_velocity,
     );
 }
+
+#[test]
+fn without_rolling_resistance_the_collision_time_reads_zero() {
+    // getRollingCharContactTime returns 0 in NO_RESISTANCE
+    // (ChSystemDem_impl.cpp:512), the mode of zero rolling coefficients.
+    let mut d = Dem::from_materials(
+        1.,
+        2.,
+        GLASS,
+        GLASS,
+        0.5,
+        Vec3::ZERO,
+        Vec3::new(-10., -10., -10.),
+        Vec3::new(10., 10., 10.),
+    )
+    .unwrap();
+    d.set_recording_contact_info(true);
+    d.add_particle(Vec3::ZERO, Vec3::ZERO).unwrap();
+    d.add_particle(Vec3::new(1.98, 0., 0.), Vec3::ZERO).unwrap();
+    d.step(1e-3).unwrap();
+    let p = ContactPartner::Particle;
+    assert_eq!(d.rolling_collision_time(0, p(1)), Some(0.));
+    assert_eq!(d.rolling_collision_time(1, p(0)), Some(0.));
+    // With a rolling coefficient the time is the one of the material law.
+    assert!(d.set_rolling_resistance(0.3, 0.));
+    let e = 1. / (2. * (1. - 0.25 * 0.25) / 5e4);
+    let t = collision_time(e, 0.5, restitution_beta(0.5, false), 1., PAIR_PI).unwrap();
+    d.step(1e-3).unwrap();
+    let got = d.rolling_collision_time(0, p(1)).unwrap();
+    assert!((got - t).abs() < 1e-15 * t, "{got} {t}");
+}
