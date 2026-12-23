@@ -1111,8 +1111,10 @@ function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
 
 // Process the captured rays like ChFilterRadarProcess, even if the scene has
 // since advanced: bin by body, sample a tenth of a bin above 10000 returns,
-// cluster, and keep only the core points, cluster by cluster.
+// cluster, and keep only the core points, cluster by cluster. At most 2^18
+// rays, the cap of processRadarReturns.
 function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
+    check(rays.length <= 9 * 2 ** 18);
     check(Number.isFinite(epsilon) && epsilon > 0);
     check(Number.isInteger(minNeighbors) && minNeighbors > 0 && minNeighbors <= 2 ** 21);
     writeVectors(wasm, wasm.mesh_values, rays);

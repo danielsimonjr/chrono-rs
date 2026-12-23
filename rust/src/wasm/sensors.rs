@@ -696,8 +696,14 @@ pub extern "C" fn lidar_clip(
 /// one source index, XYZ position, XYZ velocity, amplitude and cluster number
 /// per clustered return, then one count, centroid, mean velocity and
 /// amplitude per cluster.
+///
+/// At most [RADAR_INPUT] returns, as for radar_dbscan: one call stays below
+/// 96 MiB of Wasm memory.
 #[no_mangle]
 pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
+    if DATA.with_borrow(|data| data.len() > 9 * RADAR_INPUT) {
+        return 0;
+    }
     let Some(result) = read_snapshot(9, 7, |row, body| Return {
         range: row[0],
         azimuth: row[1],
@@ -747,13 +753,16 @@ pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
     .unwrap_or(0)
 }
 
+/// Returns or points that one call of radar_process or radar_dbscan takes.
+const RADAR_INPUT: usize = 1 << 18;
+
 /// DBSCAN of Dbscan.cpp on the f32 points in the data buffer, three values
 /// each. Write the cluster count, then the size and the point indices of
-/// each cluster in member order. At most 2^18 points.
+/// each cluster in member order. At most [RADAR_INPUT] points.
 #[no_mangle]
 pub extern "C" fn radar_dbscan(epsilon: f64, minimum: u32) -> usize {
     let Some(clusters) = DATA.with_borrow(|data| {
-        if data.len() > 3 << 18 || !data.len().is_multiple_of(3) {
+        if data.len() > 3 * RADAR_INPUT || !data.len().is_multiple_of(3) {
             return None;
         }
         let mut points = Vec::new();

@@ -75,6 +75,7 @@ for (const [, s, count, invalid, clusterCount] of rows.filter(r => r[0] === 0)) 
         p.position.forEach((v, k) => { largest = Math.max(largest, steps(v, r[4 + k], POINT_STEPS, what)); });
         steps(p.velocity[0], r[7], 0, what);
         steps(p.velocity[1], r[8], 0, what);
+        steps(p.amplitude, r[10], 0, what);
         assert.equal(p.cluster, r[9]);
         checked++;
     }
@@ -106,6 +107,21 @@ const largestCall = await processRadarReturns(source, many.slice(1));
 assert.deepEqual([largestCall.points.length, largestCall.invalid], [0, Math.floor(2 ** 18 * 0.1)]);
 assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 assert.deepEqual(await processRadarReturns(source, []), { invalid: 0, points: [], clusters: [] });
+// The export behind a radar frame's process() has the same cap of 2^18
+// returns: rows of misses (9 values, body -1) straight into the export.
+{
+    const { exports: raw } = await instantiate(source);
+    const rowsOfMisses = count => {
+        const offset = raw.mesh_values(9 * count) >>> 0;
+        assert.notEqual(offset, 0);
+        const view = new Float64Array(raw.memory.buffer, offset, 9 * count);
+        for (let i = 0; i < count; i++) view[9 * i + 7] = -1;
+    };
+    rowsOfMisses(2 ** 18 + 1);
+    assert.equal(raw.radar_process(1, 1), 0);
+    rowsOfMisses(2 ** 18);
+    assert.equal(raw.radar_process(1, 1), 3);
+}
 console.log(`${checked} rows, largest error ${largest} f32 steps, ${largestMean} steps of the mean`);
 
 // DBSCAN::Run on the ten points of the generator, including an empty input
