@@ -34,6 +34,9 @@ SetWheelVisualizationType(VisualizationType vis)	91	missing — a vehicle or top
 SetTireVisualizationType(VisualizationType vis)	92	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 Synchronize(double time, const DriverInputs& driver_inputs, const ChTerrain& terrain)	94	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 Advance(double step)	95	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+HMMWV()	99	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+HMMWV(ChSystem* system)	100	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+CreateVehicle()	102	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 HMMWV_Full()	144	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 HMMWV_Full(ChSystem* system)	145	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 SetRigidSteeringColumn(bool val)	149	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet

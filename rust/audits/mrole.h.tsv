@@ -34,6 +34,9 @@ SelectRoadOperation()	97	missing — a vehicle or top-level class: the list of i
 SelectOffroadSoilOperation()	98	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 SelectOffroadSandOperation()	99	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 GetMaxTireSpeed()	100	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+mrole()	104	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+mrole(ChSystem* system)	105	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+CreateVehicle()	107	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 mrole_Full()	146	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 mrole_Full(ChSystem* system)	147	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
 SetSteeringType(SteeringTypeWV val)	151	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet

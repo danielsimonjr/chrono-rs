@@ -1,3 +1,39 @@
 name	line	rust	js	evidence
 UAZBUS_SAEToeBarLeafspringAxle(const std::string& name)	37	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
 ~UAZBUS_SAEToeBarLeafspringAxle()	38	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getLocation(PointId which)	41	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getCamberAngle()	43	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getToeAngle()	44	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getAxleTubeMass()	46	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getSpindleMass()	47	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getKnuckleMass()	48	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getTierodMass()	49	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getDraglinkMass()	50	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getFrontLeafMass()	52	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getRearLeafMass()	53	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getClampMass()	54	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getShackleMass()	55	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getAxleTubeRadius()	57	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getSpindleRadius()	58	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getSpindleWidth()	59	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getKnuckleRadius()	60	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getTierodRadius()	61	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getDraglinkRadius()	62	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getAxleTubeCOM()	64	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getAxleTubeInertia()	66	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getSpindleInertia()	67	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getKnuckleInertia()	68	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getTierodInertia()	69	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getDraglinkInertia()	70	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getFrontLeafInertia()	72	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getRearLeafInertia()	73	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getClampInertia()	74	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getShackleInertia()	75	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getAxleInertia()	77	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getSpringRestLength()	79	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getSpringForceFunctor()	81	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getShockForceFunctor()	85	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getLatTorqueFunctorA()	87	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getLatTorqueFunctorB()	90	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getVertTorqueFunctorA()	94	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
+getVertTorqueFunctorB()	97	missing — SAE leaf spring classes are not in a table yet	missing	missing — SAE leaf spring classes are not in a table yet
