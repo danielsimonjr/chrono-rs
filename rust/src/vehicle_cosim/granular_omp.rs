@@ -19,54 +19,25 @@
 //! not ported. Units are SI.
 
 use super::chrono_terrain::{typed_spec, ChronoTerrainType};
+use super::granular::{
+    common_spec, mesh_triangles, object_material, positive, sample_bed, settle_loop, spec_error,
+    Layout,
+};
+pub use super::granular::{
+    Sampling, SettleStats, MAX_CHECKPOINT_BYTES, MAX_PARTICLES, MAX_SETTLING_STEPS,
+};
 use super::multicore_smc::{McBody, MulticoreSmc, MAX_BODIES};
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
 use crate::collision::system::{CollisionSystem, ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::smc::{Displacement, ForceModel, Settings as SmcSettings};
-use crate::physics::contact_material::{ContactMaterial, ContactMaterialSmc, ContactMethod};
-use crate::sampling::{self, Volume};
+use crate::physics::contact_material::ContactMaterialSmc;
 
 /// Tag of every rigid obstacle body (`tag_obstacles`).
 pub const TAG_OBSTACLES: i32 = 100;
 /// Tag of the first particle; the others follow (`tag_particles`).
 pub const TAG_PARTICLES: i32 = 200;
-/// Most particles of one bed, checked on an upper estimate before sampling.
-pub const MAX_PARTICLES: usize = 16_000;
-/// Most settling steps of one [GranularOmpTerrain::settle].
-pub const MAX_SETTLING_STEPS: usize = 1 << 20;
-/// Largest checkpoint text accepted, in bytes.
-pub const MAX_CHECKPOINT_BYTES: usize = 1 << 24;
-
-/// `utils::SamplingType`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sampling {
-    /// `POISSON_DISK`. The C++ sampler draws from an unseeded engine; this one
-    /// draws from [GranularOmpTerrain::seed].
-    PoissonDisk,
-    /// `HCP_PACK`.
-    HcpPack,
-    /// `REGULAR_GRID`.
-    RegularGrid,
-}
-
-/// Settling statistics (`settling_stats.info`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SettleStats {
-    /// Steps taken and the settling duration (the sum of the steps), s.
-    pub steps: usize,
-    pub duration: f64,
-    /// Kinetic energy at the end (a `float` in C++, rounded likewise), J.
-    pub kinetic_energy: f64,
-    /// Material depth (m) and packing density before and after settling.
-    pub depth: [f64; 2],
-    pub packing_density: [f64; 2],
-    /// Largest and average number of contacts of a step.
-    pub max_contacts: usize,
-    pub average_contacts: f64,
-}
-
 /// `ChVehicleCosimTerrainNodeGranularOMP` (SMC).
 #[derive(Clone, Debug)]
 pub struct GranularOmpTerrain {
@@ -113,14 +84,6 @@ pub struct GranularOmpTerrain {
     num_particles: usize,
     init_height: f64,
     proxies: Vec<usize>,
-}
-
-fn spec_error() -> CosimError {
-    CosimError::Invalid("granular OMP terrain specification")
-}
-
-fn positive(x: f64) -> bool {
-    x.is_finite() && x > 0.
 }
 
 impl GranularOmpTerrain {
@@ -171,42 +134,17 @@ impl GranularOmpTerrain {
         let (d, [length, width]) = typed_spec(text, ChronoTerrainType::GranularOmp)?;
         let mut t = Self::new(length, width).ok_or_else(spec_error)?;
         t.compiled_quirks = compiled_quirks;
-        let g = d.object("Granular material").ok_or_else(spec_error)?;
-        let radius = g.number("Radius").ok_or_else(spec_error)?;
-        let density = g.number("Density").ok_or_else(spec_error)?;
-        if !t.set_granular_material(radius, density) {
+        let c = common_spec(&d)?;
+        if !t.set_granular_material(c.radius, c.density) {
             return Err(spec_error());
         }
-        let m = d.object("Material properties").ok_or_else(spec_error)?;
-        let n = |k: &str| m.number(k).ok_or_else(spec_error);
-        let cohesion = n("Cohesion pressure")?;
-        let coh_force = std::f64::consts::PI * t.radius * t.radius * cohesion;
-        let mut mat = ContactMaterialSmc::default();
-        if !mat
-            .friction
-            .set_friction(n("Coefficient of friction")? as f32)
-        {
-            return Err(spec_error());
+        t.material = c.material;
+        if let Some(sampling) = c.sampling {
+            t.sampling = sampling;
         }
-        mat.friction.restitution = n("Coefficient of restitution")? as f32;
-        mat.young_modulus = n("Young modulus")? as f32;
-        mat.poisson_ratio = n("Poisson ratio")? as f32;
-        mat.constant_adhesion = coh_force as f32;
-        mat.kn = n("Kn")? as f32;
-        mat.gn = n("Gn")? as f32;
-        mat.kt = n("Kt")? as f32;
-        mat.gt = n("Gt")? as f32;
-        t.material = mat;
-        let p = d.object("Particle generation").ok_or_else(spec_error)?;
-        match p.string("Sampling method").ok_or_else(spec_error)? {
-            "POISSON_DISK" => t.sampling = Sampling::PoissonDisk,
-            "HCP_PACK" => t.sampling = Sampling::HcpPack,
-            "REGULAR_GRID" => t.sampling = Sampling::RegularGrid,
-            _ => {}
-        }
-        t.init_depth = p.number("Initial height").ok_or_else(spec_error)?;
-        t.separation_factor = p.number("Separation factor").ok_or_else(spec_error)?;
-        t.in_layers = p.boolean("Initialize in layers").ok_or_else(spec_error)?;
+        t.init_depth = c.init_depth;
+        t.separation_factor = c.separation_factor;
+        t.in_layers = c.in_layers;
         let s = d.object("Simulation settings").ok_or_else(spec_error)?;
         match s.string("Normal contact model").ok_or_else(spec_error)? {
             "Hertz" => t.model = ForceModel::Hertz,
@@ -311,59 +249,28 @@ impl GranularOmpTerrain {
     /// number against [MAX_PARTICLES].
     fn sample(&self) -> Result<Vec<Vec3>, CosimError> {
         self.validate()?;
-        let too_many = CosimError::Invalid("more granular particles than MAX_PARTICLES");
         let r = self.separation_factor * self.radius;
-        let delta = self.delta();
         let (hx, hy) = (self.length / 2., self.width / 2.);
-        // Upper bounds of the points per axis: a grid sampler places at most
-        // extent / delta + 2 along each axis; a close packing (and a Poisson
-        // disk, which is sparser) rows at delta, delta sqrt(3)/2 and
-        // delta sqrt(2/3) along X, Y and Z.
-        let (fy, fz) = match self.sampling {
-            Sampling::RegularGrid => (1., 1.),
-            _ => (3f64.sqrt() / 2., (2. / 3f64).sqrt()),
-        };
-        let per = |extent: f64, f: f64| (extent.max(0.) / (f * delta) + 2.).floor();
-        let columns = per(2. * (hx - r), 1.) * per(2. * (hy - r), fy);
-        let layers = if self.in_layers {
-            ((self.init_depth - r) / delta).max(0.).floor() + 1.
-        } else {
-            per(self.init_depth - 2. * r, fz)
-        };
-        let estimate = columns * layers;
-        if estimate.is_nan() || estimate > MAX_PARTICLES as f64 {
-            return Err(too_many);
-        }
-        let box_sample = |center: Vec3, half: Vec3| -> Result<Vec<Vec3>, CosimError> {
-            let volume = Volume::Box(half);
-            match self.sampling {
-                Sampling::PoissonDisk => sampling::poisson(center, volume, delta, self.seed),
-                Sampling::HcpPack => sampling::hcp(center, volume, delta),
-                Sampling::RegularGrid => {
-                    sampling::grid(center, volume, Vec3::new(delta, delta, delta))
-                }
-            }
-            .ok_or_else(spec_error)
-        };
-        let mut points = Vec::new();
-        if self.in_layers {
-            let half = Vec3::new(hx - r, hy - r, 0.);
-            let mut z = r;
-            while z < self.init_depth {
-                points.extend(box_sample(Vec3::new(hx, 0., z), half)?);
-                if points.len() > MAX_PARTICLES {
-                    return Err(too_many);
-                }
-                z += delta;
+        let layout = if self.in_layers {
+            Layout::Layers {
+                first: r,
+                depth: self.init_depth,
+                offset: 0.,
             }
         } else {
-            let half = Vec3::new(hx - r, hy - r, self.init_depth / 2. - r);
-            points = box_sample(Vec3::new(hx, 0., self.init_depth / 2.), half)?;
-        }
-        if points.len() > MAX_PARTICLES {
-            return Err(too_many);
-        }
-        Ok(points)
+            Layout::Block {
+                center: self.init_depth / 2.,
+                half: self.init_depth / 2. - r,
+            }
+        };
+        sample_bed(
+            self.sampling,
+            self.seed,
+            self.delta(),
+            [hx, 0.],
+            [hx - r, hy - r],
+            layout,
+        )
     }
 
     /// `Construct`: the system, the container and the particles, with the
@@ -493,53 +400,23 @@ impl GranularOmpTerrain {
     /// Rejects more than [MAX_SETTLING_STEPS] steps, the system unchanged.
     pub fn settle(&mut self) -> Result<SettleStats, CosimError> {
         self.construct()?;
-        let h = self.step_size;
-        let limit = CosimError::Invalid("more than MAX_SETTLING_STEPS settling steps");
-        if self.settling_energy.is_none() && self.settling_time / h > MAX_SETTLING_STEPS as f64 {
-            return Err(limit);
-        }
-        let Some(before) = self.system.clone() else {
+        let Some(mut sys) = self.system.clone() else {
             return Err(CosimError::Phase("granular terrain not constructed"));
         };
         let (eta0, depth0) = self.packing_density().ok_or_else(spec_error)?;
-        let mut steps = 0usize;
-        let mut time = 0.;
-        let mut ke = 0.;
-        let (mut max_contacts, mut cum_contacts) = (0usize, 0usize);
-        let result = loop {
-            let Some(sys) = self.system.as_mut() else {
-                break Err(CosimError::Phase("granular terrain not constructed"));
-            };
-            if sys.step(h).is_none() {
-                break Err(CosimError::Invalid("granular terrain step failed"));
-            }
-            let n = sys.num_contacts();
-            cum_contacts += n;
-            max_contacts = max_contacts.max(n);
-            steps += 1;
-            time += h;
-            let energy = f64::from(kinetic_energy(sys) as f32);
-            match self.settling_energy {
-                None if time >= self.settling_time => {
-                    ke = energy;
-                    break Ok(());
-                }
-                Some(e) if time > 0.1 => {
-                    ke = energy;
-                    if ke <= e {
-                        break Ok(());
-                    }
-                }
-                _ => {}
-            }
-            if steps >= MAX_SETTLING_STEPS {
-                break Err(limit.clone());
-            }
-        };
-        if let Err(e) = result {
-            self.system = Some(before);
-            return Err(e);
-        }
+        let (steps, time, ke, max_contacts, cum_contacts) = settle_loop(
+            &mut sys,
+            self.step_size,
+            self.settling_time,
+            self.settling_energy,
+            |sys, h| {
+                sys.step(h)
+                    .ok_or(CosimError::Invalid("granular terrain step failed"))?;
+                Ok(sys.num_contacts())
+            },
+            kinetic_energy,
+        )?;
+        self.system = Some(sys);
         self.init_height = self.current_height().ok_or_else(spec_error)? + self.radius;
         let (eta1, depth1) = self.packing_density().ok_or_else(spec_error)?;
         Ok(SettleStats {
@@ -657,16 +534,7 @@ fn proxy_shapes(
     if g.hulls != 0 {
         return Err(bad());
     }
-    let material = |k: i32| -> Result<ContactMaterialSmc, CosimError> {
-        let m = usize::try_from(k)
-            .ok()
-            .and_then(|k| g.materials.get(k))
-            .ok_or_else(bad)?;
-        match m.create_material(ContactMethod::Smc) {
-            Some(ContactMaterial::Smc(m)) => Ok(m),
-            _ => Err(bad()),
-        }
-    };
+    let material = |k: i32| object_material(setup, i, k);
     let unit = Quat::new(1., 0., 0., 0.);
     let mut out = Vec::new();
     for b in &g.boxes {
@@ -706,18 +574,7 @@ fn proxy_shapes(
         ));
     }
     for m in &g.meshes {
-        let vertex = |k: i32| {
-            usize::try_from(k)
-                .ok()
-                .and_then(|k| m.vertices.get(k))
-                .copied()
-        };
-        let faces = m
-            .face_vertices
-            .iter()
-            .map(|f| Some([vertex(f[0])?, vertex(f[1])?, vertex(f[2])?]))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(bad)?;
+        let faces = mesh_triangles(m)?;
         let shape = ModelShape::TriangleMesh(faces);
         out.push((
             ShapeInstance {

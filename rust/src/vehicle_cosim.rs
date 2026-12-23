@@ -20,6 +20,8 @@
 pub mod chrono_terrain;
 pub mod dbp;
 pub mod geometry;
+pub mod granular;
+pub mod granular_dem;
 pub mod granular_omp;
 pub mod message;
 pub mod multicore_smc;
@@ -39,6 +41,7 @@ pub use dbp::{
     RampToConstant,
 };
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};
+pub use granular_dem::{DemFriction, GranularDemTerrain};
 pub use granular_omp::{GranularOmpTerrain, Sampling, SettleStats};
 pub use message::{Count, Datatype, Mailbox, Message, Want};
 pub use nodes::{

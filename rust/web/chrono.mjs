@@ -19809,6 +19809,53 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
     };
 }
 
+// ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM: a granular bed from the text of a
+// GRANULAR_DEM specification, constructed at once (at most 16,000 particles), with the DEM
+// step `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
+// particle(i) gives { position, velocity, angularVelocity }; meshCoefficients(material) the
+// [Kn, Gn, Kt, Gt, friction] of the contacts with an object of that SMC material.
+export async function createGranularDemTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false } = {}) {
+    check(typeof spec === "string" && Number.isFinite(stepSize) && Number.isFinite(settlingTime) && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, spec);
+    check(wasm.granular_dem_open(stepSize, settlingTime, compiledQuirks));
+    const read = count => geometryResult(wasm, count);
+    return {
+        /** Replace the bed in this instance; false, with the bed kept, for invalid input. */
+        reopen(text, options = {}) {
+            const o = { stepSize, settlingTime, compiledQuirks, ...options };
+            if (typeof text !== "string" || text.length === 0) return false;
+            writeText(wasm, text);
+            return wasm.granular_dem_open(o.stepSize, o.settlingTime, o.compiledQuirks === true) !== 0;
+        },
+        settle() {
+            const steps = wasm.granular_dem_settle();
+            check(steps >= 0);
+            return steps;
+        },
+        advance(dt) {
+            check(Number.isFinite(dt) && wasm.granular_dem_advance(dt));
+        },
+        summary() {
+            const v = read(wasm.granular_dem_summary());
+            return {
+                time: v[0], particles: v[1], contacts: v[2], kineticEnergy: v[3], height: v[4], initHeight: v[5],
+                packingDensity: v[6], depth: v[7], frictionMode: v[8], lengths: [v[9], v[10], v[11]], coefficients: [...v.slice(12, 17)],
+            };
+        },
+        particle(i) {
+            check(Number.isInteger(i) && i >= 0);
+            const v = read(wasm.granular_dem_particle(i));
+            return { position: [v[0], v[1], v[2]], velocity: [v[3], v[4], v[5]], angularVelocity: [v[6], v[7], v[8]] };
+        },
+        meshCoefficients({ friction, restitution, youngModulus, poissonRatio, kn, gn, kt, gt }) {
+            const m = [friction, restitution, youngModulus, poissonRatio, kn, gn, kt, gt];
+            check(m.every(Number.isFinite));
+            return read(wasm.granular_dem_mesh_coefficients(...m));
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // ChVehicleCosimDBPRig logic: { type: "slip", actuation: "SET_ANG_VEL", baseVel, slip }
 // or { type: "angVel", angVel, forceRate }, with dbpWindow, slipWindow (s), delay,
 // ramp (s) and compiledQuirks. The MBS model supplies carrier speed and drawbar pull.
