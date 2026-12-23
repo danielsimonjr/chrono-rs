@@ -1660,13 +1660,19 @@ pub fn vertices_to_data(vertices: &[Vec3]) -> Vec<f64> {
 /// number is ignored. A line
 /// with fewer than three numbers is rejected (the C++ then reads an
 /// uninitialized value). With `compiled_quirks` a last line without a line
-/// end is rejected as in C++, whose stream throws at end of file.
+/// end, the count line of zero points included, is rejected as in C++, whose
+/// stream throws at end of file.
 pub fn read_points(text: &str, compiled_quirks: bool) -> Result<Vec<Vec3>, Error> {
     if text.len() > 64 << 20 {
         return Err(Error::InvalidInput);
     }
     let mut lines = text.split_inclusive('\n');
     let first = lines.next().ok_or(Error::InvalidInput)?;
+    // With compiled quirks every getline, the count line included, throws at the end of
+    // the file (ChPreciceAdapter.cpp:1112 and :1120).
+    if compiled_quirks && !first.ends_with('\n') {
+        return Err(Error::InvalidInput);
+    }
     let count: usize = first
         .split_whitespace()
         .next()
