@@ -2608,6 +2608,32 @@ duration and tangential displacement once per point; the port keeps that
 behavior. A step that fails leaves the system unchanged. A Wasm step takes
 at most 8192 contacts: 2048 boxes on a floor use 14.6 MiB.
 
+### Multicore link constraints
+
+`SystemNsc::set_bilaterals` and `SystemSmc::set_bilaterals` take the link
+constraints of the system descriptor as `ChConstraintBilateral` reads them:
+two body indices, `Cq_a` and `Cq_b` (world linear and body-frame angular
+columns) and the right-hand side that `ConstraintsBiLoad_C` and
+`ConstraintsBiLoad_Ct` left. The rows follow the contact rows, with the
+columns of the lower body index first and zero compliance; every stage
+keeps their right-hand side, no projection acts on them, the sub-block
+products add their block last, Jacobi and Gauss-Seidel update them after the
+contacts, and `PerformStabilization` runs MINRES on the stored product
+D_b^T M^-1 D_b of `ChSchurProductBilateral` before the contact stages (the
+NSC step) or alone (the SMC step). `CalculateContactForces` leaves the joint
+impulses out. The [C++ comparison](tests/multicore_bilateral.rs) replays 200
+compiled steps of a chain of two boxes and a sphere on spherical and
+revolute joints that swings onto a floor, each from the state before it with
+the rows the links injected: APGD after a NORMAL stage with 100
+stabilization iterations, BB in SPINNING without stabilization or clamp,
+Gauss-Seidel with diagonal inertia, and the SMC step with 50 stabilization
+iterations. Contacts, iterations, residual, every state and the Lagrange
+multipliers agree bit for bit natively and through `setBilaterals` of
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm. Link
+kinematics stay with the caller: the rows of ChLinkLock, ChLinkMate or
+ChLinkDistance are computed outside the step. Rows of shafts and motors are
+not part of the port. A step takes at most 16384 rows.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

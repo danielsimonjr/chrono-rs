@@ -4,6 +4,7 @@
 use super::geometry::DATA;
 use crate::collision::system::{ModelShape, ShapeInstance};
 use crate::math::{Quat, Vec3};
+use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
 use crate::multicore_contact::settings::SolverType;
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
 use crate::multicore_contact::system::{RigidBody, SystemNsc, SystemSmc};
@@ -21,6 +22,8 @@ const SHAPE: usize = 20;
 /// of the geometry and 13 of the material.
 const SMC_SHAPE: usize = 25;
 const GEOMETRY: usize = 12;
+/// Values of one row of [`multicore_nsc_bilaterals`].
+const BILATERAL: usize = 15;
 const MAX_SHAPES: usize = 64;
 const WASM_CONTACTS: usize = 8192;
 
@@ -56,14 +59,15 @@ pub extern "C" fn multicore_nsc_create(compiled_quirks: bool) {
 /// DATA: gravity (3), collision envelope, grid bins per axis (3, of the
 /// FIXED_RESOLUTION grid), layout (0 NORMAL, 1 SLIDING,
 /// 2 SPINNING), iterations of the normal, sliding and spinning stages,
-/// alpha, contact recovery speed, tolerance, full inertia flag (0 or 1) and
+/// alpha, contact recovery speed, tolerance, full inertia flag (0 or 1),
 /// the `solver_type` of the settings (0 APGD, 1 APGDREF, 2 BB, 3 SPGQP,
-/// 4 Jacobi, 5 Gauss-Seidel, 6 CG, 7 MINRES). False, with nothing changed,
-/// without a system or for an invalid value.
+/// 4 Jacobi, 5 Gauss-Seidel, 6 CG, 7 MINRES) and the iterations of the
+/// bilateral stabilization. False, with nothing changed, without a system
+/// or for an invalid value.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_configure() -> bool {
     let Some(()) = DATA.with_borrow(|data| {
-        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind] = &data[..]
+        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral] = &data[..]
         else {
             return None;
         };
@@ -77,6 +81,7 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
             return None;
         }
         let (normal, sliding, spinning) = (count(normal)?, count(sliding)?, count(spinning)?);
+        let bilateral = count(bilateral)?;
         SYSTEM.with_borrow_mut(|slot| {
             let sys = slot.as_mut()?;
             let mut collision = sys.collision_mut().clone();
@@ -91,6 +96,7 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
             s.max_iteration_normal = normal;
             s.max_iteration_sliding = sliding;
             s.max_iteration_spinning = spinning;
+            s.max_iteration_bilateral = bilateral;
             s.alpha = alpha;
             s.contact_recovery_speed = recovery;
             s.tolerance = tolerance;
@@ -225,6 +231,61 @@ fn shape(r: &[f64]) -> Option<ShapeInstance> {
     })
 }
 
+// The rows of DATA for the bilateral exports.
+fn bilateral_rows(count: usize) -> Option<Vec<BilateralRow>> {
+    if count > MAX_BILATERALS {
+        return None;
+    }
+    DATA.with_borrow(|data| {
+        if data.len() != BILATERAL * count {
+            return None;
+        }
+        let index = |v: f64| code(v, crate::multicore_contact::constraints::MAX_BODIES);
+        data.as_chunks::<BILATERAL>()
+            .0
+            .iter()
+            .map(|r| {
+                let mut jacobian = [[0.; 6]; 2];
+                jacobian[0].copy_from_slice(&r[2..8]);
+                jacobian[1].copy_from_slice(&r[8..14]);
+                Some(BilateralRow {
+                    bodies: [index(r[0])?, index(r[1])?],
+                    jacobian,
+                    rhs: r[14],
+                })
+            })
+            .collect()
+    })
+}
+
+/// The link constraints of the next steps ([`SystemNsc::set_bilaterals`]):
+/// DATA holds `count` rows of 15 values, the indices of the bodies of
+/// `Cq_a` and `Cq_b`, `Cq_a` (6), `Cq_b` (6) and the right-hand side.
+/// False, with the rows unchanged, without a system, for more than 16384
+/// rows or an invalid row.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_bilaterals(count: usize) -> bool {
+    let Some(rows) = bilateral_rows(count) else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sys| sys.set_bilaterals(&rows)))
+}
+
+/// The Lagrange multipliers of the bilateral rows of the last step: DATA
+/// receives one value per row; returns the DATA length, or -1 without a
+/// system.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_bilateral_impulses() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let out = slot.as_ref()?.bilateral_impulses().to_vec();
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
 /// `DoStepDynamics(dt)`. On success DATA receives the contact count, the
 /// iterations, the residual and the time, then 13 values per body: position,
 /// rotation wxyz, velocity and angular velocity in the body frame; the
@@ -298,12 +359,13 @@ pub extern "C" fn multicore_smc_system_create() {
 /// force model (0 Hooke, 1 Hertz, 2 plain Coulomb, 3 Flores), adhesion model
 /// (0 constant, 1 DMT, 2 Perko), tangential displacement (0 none,
 /// 1 OneStep, 2 MultiStep), material properties flag (0 or 1),
-/// characteristic speed, minimum slip, roll and spin speeds. False, with
-/// nothing changed, without a system or for an invalid value.
+/// characteristic speed, minimum slip, roll and spin speeds, the iterations
+/// of the bilateral stabilization and the tolerance. False, with nothing
+/// changed, without a system or for an invalid value.
 #[no_mangle]
 pub extern "C" fn multicore_smc_system_configure() -> bool {
     DATA.with_borrow(|data| {
-        let &[gx, gy, gz, bx, by, bz, full, model, adhesion, displacement, properties, characteristic, slip, roll, spin] = &data[..]
+        let &[gx, gy, gz, bx, by, bz, full, model, adhesion, displacement, properties, characteristic, slip, roll, spin, bilateral, tolerance] = &data[..]
         else {
             return None;
         };
@@ -314,8 +376,9 @@ pub extern "C" fn multicore_smc_system_configure() -> bool {
         let adhesion = [AdhesionModel::Constant, AdhesionModel::Dmt, AdhesionModel::Perko][code(adhesion, 3)?];
         let displacement = [Displacement::None, Displacement::OneStep, Displacement::MultiStep][code(displacement, 3)?];
         let properties = [false, true][code(properties, 2)?];
+        let bilateral = code(bilateral, crate::multicore_contact::solver::MAX_ITERATIONS + 1)? as u32;
         let g = Vec3::new(gx, gy, gz);
-        if !g.is_finite() {
+        if !g.is_finite() || !(tolerance.is_finite() && tolerance >= 0.) {
             return None;
         }
         SMC.with_borrow_mut(|slot| {
@@ -332,6 +395,8 @@ pub extern "C" fn multicore_smc_system_configure() -> bool {
             s.smc.min_slip_velocity = slip;
             s.smc.min_roll_velocity = roll;
             s.smc.min_spin_velocity = spin;
+            s.max_iteration_bilateral = bilateral;
+            s.tolerance = tolerance;
             if !sys.set_solver_settings(s) {
                 return None;
             }
@@ -387,19 +452,25 @@ pub extern "C" fn multicore_smc_system_add_body(shapes: usize) -> i32 {
 }
 
 /// `DoStepDynamics(dt)` of the smooth-contact system. On success DATA
-/// receives the contact count, the history overflows and the time, then 13
-/// values per body as [`multicore_nsc_step`]; the function returns the DATA
-/// length. It returns -1 and leaves the system and DATA as they were on any
-/// error.
+/// receives the contact count, the history overflows, the iterations and
+/// residual of the stabilization and the time, then 13 values per body as
+/// [`multicore_nsc_step`]; the function returns the DATA length. It returns
+/// -1 and leaves the system and DATA as they were on any error.
 #[no_mangle]
 pub extern "C" fn multicore_smc_system_step(dt: f64) -> i32 {
     SMC.with_borrow_mut(|slot| {
         let sys = slot.as_mut()?;
-        let size = 3 + 13 * sys.bodies().len();
+        let size = 5 + 13 * sys.bodies().len();
         let mut out = Vec::new();
         out.try_reserve_exact(size).ok()?;
         let report = sys.step(dt)?;
-        out.extend([report.contacts as f64, report.overflows as f64, sys.time()]);
+        out.extend([
+            report.contacts as f64,
+            report.overflows as f64,
+            report.iterations as f64,
+            report.residual,
+            sys.time(),
+        ]);
         states(sys.bodies(), &mut out);
         DATA.set(out);
         Some(size as i32)
@@ -422,4 +493,62 @@ pub extern "C" fn multicore_smc_system_forces() -> i32 {
         Some(n)
     })
     .unwrap_or(-1)
+}
+
+/// The link constraints of the smooth-contact system, as
+/// [`multicore_nsc_bilaterals`].
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_bilaterals(count: usize) -> bool {
+    let Some(rows) = bilateral_rows(count) else {
+        return false;
+    };
+    SMC.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sys| sys.set_bilaterals(&rows)))
+}
+
+/// The Lagrange multipliers of the bilateral rows of the last smooth
+/// contact step, as [`multicore_nsc_bilateral_impulses`].
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_bilateral_impulses() -> i32 {
+    SMC.with_borrow(|slot| {
+        let out = slot.as_ref()?.bilateral_impulses().to_vec();
+        let n = out.len() as i32;
+        DATA.set(out);
+        Some(n)
+    })
+    .unwrap_or(-1)
+}
+
+/// `SetRotDt` of body `index` of the NSC system: the quaternion derivative
+/// (w, x, y, z), 1/s. False, with nothing changed, without the body or for
+/// a non-finite value.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_rotation_dt(
+    index: usize,
+    w: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|sys| sys.body_mut(index))
+            .is_some_and(|b| b.set_rotation_dt(Quat::new(w, x, y, z)))
+    })
+}
+
+/// `SetRotDt` of body `index` of the smooth-contact system, as
+/// [`multicore_nsc_set_rotation_dt`].
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_rotation_dt(
+    index: usize,
+    w: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> bool {
+    SMC.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|sys| sys.body_mut(index))
+            .is_some_and(|b| b.set_rotation_dt(Quat::new(w, x, y, z)))
+    })
 }

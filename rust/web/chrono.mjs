@@ -23047,13 +23047,23 @@ export async function createM113TrackPair(source, options = {}) {
     };
 }
 
+// Rows of ChConstraintBilateral for the multicore systems, 15 values each.
+function bilateralRecords(rows) {
+    check(Array.isArray(rows) && rows.length <= 16384);
+    return rows.flatMap(({ bodies, jacobian, rhs = 0 }) => {
+        check(Array.isArray(bodies) && bodies.length === 2 && Array.isArray(jacobian) && jacobian.length === 2
+            && jacobian.every(j => Array.isArray(j) && j.length === 6));
+        return [...bodies, ...jacobian[0], ...jacobian[1], rhs];
+    });
+}
+
 // ChSystemMulticoreNSC: rigid bodies with primitive collision shapes, the
 // multicore collision system and the staged NSC solve. Settings follow
 // ChSettings.h; `solver` is ChangeSolverType, `settingsSolver` the field
 // of the settings (used by the step unless compiledQuirks is set).
 export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
-    tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bodies = [],
+    tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100, bodies = [],
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
     const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
@@ -23065,7 +23075,7 @@ export async function createMulticoreSystem(source, {
     const wasm = await instantiate(source);
     wasm.multicore_nsc_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), envelope, ...vector(bins), modes.indexOf(mode), normal, sliding, spinning,
-        alpha, recoverySpeed, tolerance, fullInertia ? 1 : 0, kind]);
+        alpha, recoverySpeed, tolerance, fullInertia ? 1 : 0, kind, bilateralIterations]);
     check(wasm.multicore_nsc_configure());
     if (solver !== undefined) check(wasm.multicore_nsc_change_solver(solvers.indexOf(solver)));
     for (const b of bodies) {
@@ -23085,7 +23095,13 @@ export async function createMulticoreSystem(source, {
         });
         writeVectors(wasm, wasm.mesh_values, [mass, ...vector(inertia), ...vector(products), ...vector(position),
             ...rotation, ...vector(velocity), ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0], records);
-        check(wasm.multicore_nsc_add_body(list.length) >= 0);
+        const index = wasm.multicore_nsc_add_body(list.length);
+        check(index >= 0);
+        // SetRotDt, in place of the derivative of angularVelocity.
+        if (b.rotationDt !== undefined) {
+            check(Array.isArray(b.rotationDt) && b.rotationDt.length === 4);
+            check(wasm.multicore_nsc_set_rotation_dt(index, ...b.rotationDt));
+        }
     }
     const count = bodies.length;
     return {
@@ -23101,6 +23117,17 @@ export async function createMulticoreSystem(source, {
                 };
             });
             return { contacts: out[0], iterations: out[1], residual: out[2], time: out[3], bodies: state };
+        },
+        // The link constraints of the next steps: {bodies: [a, b], jacobian:
+        // [Cq_a, Cq_b], rhs} with six Jacobian values per body.
+        setBilaterals(rows) {
+            writeVectors(wasm, wasm.mesh_values, bilateralRecords(rows));
+            check(wasm.multicore_nsc_bilaterals(rows.length));
+        },
+        bilateralImpulses() {
+            const n = wasm.multicore_nsc_bilateral_impulses();
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
         },
         contactForces() {
             const out = geometryResult(wasm, wasm.multicore_nsc_forces());
@@ -23119,7 +23146,7 @@ export async function createMulticoreSystem(source, {
 export async function createMulticoreSmcSystem(source, {
     gravity = [0, 0, -9.81], bins = [10, 10, 10], fullInertia = true, model = "hertz", adhesion = "constant",
     displacement = "onestep", materialProperties = true, characteristicSpeed = 1, minSlipSpeed = 1e-4, minRollSpeed = 1e-4,
-    minSpinSpeed = 1e-4, bodies = [],
+    minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, bodies = [],
 } = {}) {
     const models = ["hooke", "hertz", "coulomb", "flores"];
     const adhesions = ["constant", "dmt", "perko"];
@@ -23131,7 +23158,7 @@ export async function createMulticoreSmcSystem(source, {
     wasm.multicore_smc_system_create();
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), ...vector(bins), fullInertia ? 1 : 0, models.indexOf(model),
         adhesions.indexOf(adhesion), displacements.indexOf(displacement), materialProperties ? 1 : 0, characteristicSpeed,
-        minSlipSpeed, minRollSpeed, minSpinSpeed]);
+        minSlipSpeed, minRollSpeed, minSpinSpeed, bilateralIterations, tolerance]);
     check(wasm.multicore_smc_system_configure());
     for (const b of bodies) {
         const {
@@ -23150,22 +23177,37 @@ export async function createMulticoreSmcSystem(source, {
         });
         writeVectors(wasm, wasm.mesh_values, [mass, ...vector(inertia), ...vector(products), ...vector(position),
             ...rotation, ...vector(velocity), ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0], records);
-        check(wasm.multicore_smc_system_add_body(list.length) >= 0);
+        const index = wasm.multicore_smc_system_add_body(list.length);
+        check(index >= 0);
+        // SetRotDt, in place of the derivative of angularVelocity.
+        if (b.rotationDt !== undefined) {
+            check(Array.isArray(b.rotationDt) && b.rotationDt.length === 4);
+            check(wasm.multicore_smc_system_set_rotation_dt(index, ...b.rotationDt));
+        }
     }
     const count = bodies.length;
     return {
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             const out = geometryResult(wasm, wasm.multicore_smc_system_step(dt));
-            check(out.length === 3 + 13 * count);
+            check(out.length === 5 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {
-                const k = 3 + 13 * i;
+                const k = 5 + 13 * i;
                 return {
                     position: Array.from(out.subarray(k, k + 3)), rotation: Array.from(out.subarray(k + 3, k + 7)),
                     velocity: Array.from(out.subarray(k + 7, k + 10)), angularVelocity: Array.from(out.subarray(k + 10, k + 13)),
                 };
             });
-            return { contacts: out[0], overflows: out[1], time: out[2], bodies: state };
+            return { contacts: out[0], overflows: out[1], iterations: out[2], residual: out[3], time: out[4], bodies: state };
+        },
+        setBilaterals(rows) {
+            writeVectors(wasm, wasm.mesh_values, bilateralRecords(rows));
+            check(wasm.multicore_smc_system_bilaterals(rows.length));
+        },
+        bilateralImpulses() {
+            const n = wasm.multicore_smc_system_bilateral_impulses();
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
         },
         contactForces() {
             const out = geometryResult(wasm, wasm.multicore_smc_system_forces());

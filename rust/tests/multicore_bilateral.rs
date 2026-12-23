@@ -1,0 +1,413 @@
+//! 200 compiled steps of a chain of link constraints with contacts
+//! (src/tests/rust/multicore-bilateral.sh), each replayed from the state
+//! before it with the rows that the links injected into the descriptor:
+//! ChConstraintBilateral, the bilateral block of ChSchurProduct and the
+//! MINRES stabilization on ChSchurProductBilateral, in ChSystemMulticoreNSC
+//! (three solvers) and ChSystemMulticoreSMC.
+use chrono_rs::collision::system::{ModelShape, ShapeInstance};
+use chrono_rs::math::{Quat, Vec3};
+use chrono_rs::multicore_contact::constraints::BilateralRow;
+use chrono_rs::multicore_contact::settings::{SolverSettings, SolverType};
+use chrono_rs::multicore_contact::system::{RigidBody, SystemNsc, SystemSmc};
+use chrono_rs::multicore_contact::Mode;
+use chrono_rs::physics::contact_material::{ContactMaterialNsc, ContactMaterialSmc};
+
+/// Largest absolute difference of a state value (m, m/s, quaternion
+/// components and their derivatives) and of a Lagrange multiplier (N·s),
+/// and relative difference of the residual, declared before any
+/// comparison. The replay follows the compiled operation order, so it is
+/// expected to agree to the last bits.
+const TOL: f64 = 1e-12;
+const BODIES: usize = 4;
+const STEPS: usize = 50;
+const ROW: usize = 16;
+
+fn rows() -> Vec<Vec<f64>> {
+    include_str!("multicore-bilateral.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect()
+}
+
+fn v3(s: &[f64]) -> Vec3 {
+    Vec3::new(s[0], s[1], s[2])
+}
+
+fn q4(s: &[f64]) -> Quat {
+    Quat::new(s[0], s[1], s[2], s[3])
+}
+
+/// The bodies of the chain at the state of `row`: the fixed body with the
+/// floor, two boxes and a sphere.
+fn bodies(row: &[f64]) -> Vec<(RigidBody, ModelShape)> {
+    let props = [
+        (1., Vec3::new(1., 1., 1.), Vec3::ZERO),
+        (1., Vec3::new(0.001, 0.008, 0.008), Vec3::ZERO),
+        (
+            0.8,
+            Vec3::new(0.0008, 0.0064, 0.0062),
+            Vec3::new(0.0001, 0., -0.0002),
+        ),
+        (0.5, Vec3::new(0.0013, 0.0013, 0.0013), Vec3::ZERO),
+    ];
+    let cube = ModelShape::Box {
+        half: Vec3::new(0.15, 0.04, 0.04),
+    };
+    let shapes = [
+        ModelShape::Box {
+            half: Vec3::new(2., 2., 0.1),
+        },
+        cube.clone(),
+        cube,
+        ModelShape::Sphere { radius: 0.08 },
+    ];
+    (0..BODIES)
+        .map(|i| {
+            let s = &row[6 + 14 * i..6 + 14 * (i + 1)];
+            let (mass, moments, products) = props[i];
+            let mut b = RigidBody::new(mass, moments, products, v3(s), q4(&s[3..])).unwrap();
+            assert!(b.set_rotation_dt(q4(&s[7..])));
+            assert!(b.set_velocity(v3(&s[11..])));
+            b.set_fixed(i == 0);
+            (b, shapes[i].clone())
+        })
+        .collect()
+}
+
+fn offset(i: usize) -> Vec3 {
+    if i == 0 {
+        Vec3::new(0., 0., -0.1)
+    } else {
+        Vec3::ZERO
+    }
+}
+
+fn instance(shape: ModelShape, i: usize) -> ShapeInstance {
+    ShapeInstance {
+        shape,
+        position: offset(i),
+        rotation: Quat::IDENTITY,
+    }
+}
+
+fn bilaterals(row: &[f64]) -> Vec<BilateralRow> {
+    let n = row[5] as usize;
+    let first = 6 + 14 * BODIES;
+    (0..n)
+        .map(|k| {
+            let r = &row[first + ROW * k..first + ROW * (k + 1)];
+            let mut j = [[0.; 6]; 2];
+            j[0].copy_from_slice(&r[2..8]);
+            j[1].copy_from_slice(&r[8..14]);
+            BilateralRow {
+                bodies: [r[0] as usize, r[1] as usize],
+                jacobian: j,
+                rhs: r[14],
+            }
+        })
+        .collect()
+}
+
+fn multipliers(row: &[f64]) -> Vec<f64> {
+    let first = 6 + 14 * BODIES;
+    (0..row[5] as usize)
+        .map(|k| row[first + ROW * k + 15])
+        .collect()
+}
+
+/// The NSC system of `scene` (0 to 2) at the state of `row`.
+fn nsc(scene: usize, row: &[f64]) -> SystemNsc {
+    let mut sys = SystemNsc::new();
+    sys.collision_mut().set_envelope(0.005).unwrap();
+    let mut s = SolverSettings::default();
+    let mut floor = ContactMaterialNsc::default();
+    let mut mat = ContactMaterialNsc::default();
+    floor.friction.set_friction(0.5);
+    mat.friction.set_friction(0.4);
+    match scene {
+        0 => {
+            s.solver_mode = Mode::Sliding;
+            (s.max_iteration_normal, s.max_iteration_sliding) = (10, 30);
+            (s.max_iteration_spinning, s.max_iteration_bilateral) = (0, 100);
+        }
+        1 => {
+            s.solver_mode = Mode::Spinning;
+            sys.change_solver_type(SolverType::Bb);
+            (s.max_iteration_normal, s.max_iteration_sliding) = (5, 10);
+            (s.max_iteration_spinning, s.max_iteration_bilateral) = (10, 0);
+            s.clamp_bilaterals = false;
+            s.solver_type = SolverType::Bb;
+            mat.friction.rolling_friction = 0.01;
+            mat.friction.spinning_friction = 0.005;
+        }
+        _ => {
+            s.solver_mode = Mode::Sliding;
+            sys.change_solver_type(SolverType::GaussSeidel);
+            (s.max_iteration_normal, s.max_iteration_sliding) = (0, 20);
+            (s.max_iteration_spinning, s.max_iteration_bilateral) = (0, 20);
+            s.use_full_inertia_tensor = false;
+            s.solver_type = SolverType::GaussSeidel;
+        }
+    }
+    sys.set_solver_settings(s);
+    for (i, (b, shape)) in bodies(row).into_iter().enumerate() {
+        let m = if i == 0 { floor } else { mat };
+        sys.add_body(b, &[(instance(shape, i), m)]).unwrap();
+    }
+    sys
+}
+
+/// The SMC system of scene 3 at the state of `row`.
+fn smc(row: &[f64]) -> SystemSmc {
+    let mut sys = SystemSmc::new();
+    let mut s = *sys.solver_settings();
+    s.max_iteration_bilateral = 50;
+    assert!(sys.set_solver_settings(s));
+    let floor = ContactMaterialSmc {
+        young_modulus: 1e7,
+        ..Default::default()
+    };
+    let mut mat = floor;
+    mat.friction.set_friction(0.4);
+    for (i, (b, shape)) in bodies(row).into_iter().enumerate() {
+        let m = if i == 0 { floor } else { mat };
+        sys.add_body(b, &[(instance(shape, i), m)]).unwrap();
+    }
+    sys
+}
+
+fn state(bodies: &[RigidBody]) -> Vec<f64> {
+    bodies
+        .iter()
+        .flat_map(|b| {
+            let (p, q, d, v) = (b.position(), b.rotation(), b.rotation_dt(), b.velocity());
+            [
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, d.w, d.x, d.y, d.z, v.x, v.y, v.z,
+            ]
+        })
+        .collect()
+}
+
+fn close(a: &[f64], b: &[f64], what: &str) -> f64 {
+    assert_eq!(a.len(), b.len(), "{what}");
+    let mut worst: f64 = 0.;
+    for (j, (x, y)) in a.iter().zip(b).enumerate() {
+        let e = (x - y).abs();
+        worst = worst.max(e);
+        assert!(e < TOL, "{what} value {j}: {x} vs {y}");
+    }
+    worst
+}
+
+#[test]
+fn a_chain_with_contacts_follows_the_compiled_steps() {
+    let rows = rows();
+    assert_eq!(rows.len(), 4 * (STEPS + 1));
+    let mut worst: f64 = 0.;
+    for (scene, chunk) in rows.chunks(STEPS + 1).enumerate() {
+        for k in 1..=STEPS {
+            let (before, row) = (&chunk[k - 1], &chunk[k]);
+            assert_eq!(row[..2], [scene as f64, k as f64]);
+            let what = format!("scene {scene} step {k}");
+            let rows = bilaterals(row);
+            assert_eq!(rows.len(), 11);
+            let (contacts, iterations, residual, s, lambda) = if scene < 3 {
+                let mut sys = nsc(scene, before);
+                assert!(sys.set_bilaterals(&rows));
+                let r = sys.step(0.005).unwrap();
+                let lambda = sys.bilateral_impulses().to_vec();
+                (
+                    r.contacts,
+                    r.iterations,
+                    r.residual,
+                    state(sys.bodies()),
+                    lambda,
+                )
+            } else {
+                let mut sys = smc(before);
+                assert!(sys.set_bilaterals(&rows));
+                let r = sys.step(5e-4).unwrap();
+                let lambda = sys.bilateral_impulses().to_vec();
+                (
+                    r.contacts,
+                    r.iterations,
+                    r.residual,
+                    state(sys.bodies()),
+                    lambda,
+                )
+            };
+            assert_eq!(contacts as f64, row[2], "{what}");
+            assert_eq!(iterations as f64, row[3], "{what}");
+            assert!(
+                (residual - row[4]).abs() <= TOL * row[4].abs(),
+                "{what}: residual {residual} vs {}",
+                row[4]
+            );
+            worst = worst.max(close(&s, &row[6..6 + 14 * BODIES], &what));
+            worst = worst.max(close(&lambda, &multipliers(row), &what));
+        }
+    }
+    eprintln!("multicore bilateral: 200 steps, largest error {worst:e}");
+}
+
+#[test]
+fn the_bilateral_block_is_added_last_in_a_sub_block_product() {
+    // One contact of a SPINNING layout and one bilateral row on one
+    // unknown, at the SLIDING stage: m_tmp = (1e16 - 1e16) + 1 as
+    // ChSchurProduct adds the normal, tangent and bilateral blocks in turn;
+    // the bilateral block first would give (1 + 1e16) - 1e16 = 0.
+    use chrono_rs::multicore_contact::solver::SchurProblem;
+    let m_inv_d = [(0, 0, 1e16), (0, 1, -1e16), (0, 6, 1.)];
+    let d_t = [(6, 0, 1.)];
+    let p = SchurProblem::with_bilaterals(
+        Mode::Spinning,
+        &[[0.5, 0., 0., 0.]],
+        1,
+        1,
+        &d_t,
+        &m_inv_d,
+        &[0.; 7],
+    )
+    .unwrap();
+    assert_eq!((p.size(), p.unilaterals(), p.bilaterals()), (7, 6, 1));
+    let (mut tmp, mut out) = ([0.], [0.; 7]);
+    p.product(Mode::Sliding, &[1.; 7], &mut tmp, &mut out);
+    assert_eq!(out[6], 1.);
+    // The full product of the layout sums the row in storage order.
+    p.product(Mode::Spinning, &[1.; 7], &mut tmp, &mut out);
+    assert_eq!(out[6], 1.);
+    // SetR keeps the bilateral row at every stage.
+    let r = p.stage_rhs(Mode::Normal, &[1.; 7]).unwrap();
+    assert_eq!(r, [1., 0., 0., 0., 0., 0., 1.]);
+}
+
+#[test]
+fn stabilization_alone_sets_the_iterations_and_the_residual() {
+    // The chain of scene 0 without contact stages: the step reports the
+    // MINRES iterations and residual of PerformStabilization.
+    let rows = rows();
+    let mut sys = nsc(0, &rows[0]);
+    let mut s = *sys.solver_settings();
+    (s.max_iteration_normal, s.max_iteration_sliding) = (0, 0);
+    sys.set_solver_settings(s);
+    assert!(sys.set_bilaterals(&bilaterals(&rows[1])));
+    let r = sys.step(0.005).unwrap();
+    assert!(r.iterations > 0 && r.iterations < 100, "{r:?}");
+    assert!(r.residual > 0. && r.residual < 1e-4 * 0.005, "{r:?}");
+    // Without stabilization nothing is solved before the stages either.
+    let mut sys = nsc(0, &rows[0]);
+    let mut s = *sys.solver_settings();
+    (
+        s.max_iteration_normal,
+        s.max_iteration_sliding,
+        s.max_iteration_bilateral,
+    ) = (0, 0, 0);
+    sys.set_solver_settings(s);
+    assert!(sys.set_bilaterals(&bilaterals(&rows[1])));
+    let r = sys.step(0.005).unwrap();
+    assert_eq!((r.iterations, r.residual), (0, 0.));
+    assert!(sys.bilateral_impulses().iter().all(|&g| g == 0.));
+}
+
+#[test]
+fn contact_forces_leave_out_the_bilateral_impulses() {
+    // CalculateContactForces uses D_u γ_u only: a large impulse on a joint
+    // row does not change the forces of the contact rows.
+    use chrono_rs::collision::system::RigidContact;
+    use chrono_rs::multicore_contact::constraints::{Body, RigidRigid};
+    use chrono_rs::multicore_contact::Contact;
+    let body = |z: f64, active: bool| Body {
+        position: Vec3::new(0., 0., z),
+        rotation: Quat::IDENTITY,
+        active,
+        inverse_mass: 1.,
+        inverse_inertia: [[10., 0., 0.], [0., 10., 0.], [0., 0., 10.]],
+    };
+    let bodies = [body(0., false), body(0.1, true), body(0.3, true)];
+    let contact = RigidContact {
+        bodies: (0, 1),
+        shapes: (0, 1),
+        normal: Vec3::new(0., 0., 1.),
+        point_a: Vec3::new(0., 0., 0.),
+        point_b: Vec3::new(0., 0., 0.),
+        depth: -0.001,
+        effective_radius: 0.1,
+    };
+    let material = Contact {
+        friction: [0.5, 0., 0.],
+        ..Default::default()
+    };
+    let joint = BilateralRow {
+        bodies: [2, 1],
+        jacobian: [[0., 0., 1., 0., 0., 0.], [0., 0., -1., 0.1, 0., 0.]],
+        rhs: 0.,
+    };
+    let build = |rows: &[BilateralRow]| {
+        RigidRigid::with_bilaterals(
+            Mode::Sliding,
+            &[contact],
+            &[material],
+            rows,
+            &bodies,
+            0.01,
+            0.2,
+            0.6,
+            true,
+        )
+        .unwrap()
+    };
+    let (alone, both) = (build(&[]), build(&[joint]));
+    assert_eq!(both.problem().size(), 4);
+    let forces = alone.contact_forces(&[2., 0.1, 0.2], 0.01).unwrap();
+    assert_eq!(
+        both.contact_forces(&[2., 0.1, 0.2, 50.], 0.01).unwrap(),
+        forces
+    );
+    assert_eq!(forces[8], 200.);
+    // The joint row: the lower body index first, E zero, b the rhs.
+    assert_eq!(
+        &both.d_t()[both.d_t().len() - 12..][..6]
+            .iter()
+            .map(|e| e.2)
+            .collect::<Vec<_>>(),
+        &[0., 0., -1., 0.1, 0., 0.]
+    );
+    assert_eq!(both.problem().compliance()[3], 0.);
+    assert_eq!(both.bias()[3], 0.);
+}
+
+#[test]
+fn invalid_rows_are_refused_and_leave_the_system_unchanged() {
+    let rows = rows();
+    let good = bilaterals(&rows[1]);
+    let mut sys = nsc(0, &rows[0]);
+    assert!(sys.set_bilaterals(&good));
+    let mut bad = good.clone();
+    bad[0].bodies = [1, 1];
+    assert!(!sys.set_bilaterals(&bad));
+    bad[0].bodies = [1, 4];
+    assert!(!sys.set_bilaterals(&bad));
+    bad = good.clone();
+    bad[3].jacobian[1][4] = f64::NAN;
+    assert!(!sys.set_bilaterals(&bad));
+    bad = good.clone();
+    bad[2].rhs = f64::INFINITY;
+    assert!(!sys.set_bilaterals(&bad));
+    let many = vec![good[0]; chrono_rs::multicore_contact::constraints::MAX_BILATERALS + 1];
+    assert!(!sys.set_bilaterals(&many));
+    assert_eq!(sys.bilaterals(), good);
+    let mut smc = smc(&rows[0]);
+    assert!(!smc.set_bilaterals(&bad));
+    assert!(smc.bilaterals().is_empty());
+    // A rejected step keeps the bodies; the replay goes on as compiled.
+    let before = state(sys.bodies());
+    assert!(sys.step(f64::NAN).is_none());
+    assert_eq!(state(sys.bodies()), before);
+    let r = sys.step(0.005).unwrap();
+    assert_eq!(r.iterations as f64, rows[1][3]);
+    close(
+        &state(sys.bodies()),
+        &rows[1][6..6 + 14 * BODIES],
+        "after rejections",
+    );
+}

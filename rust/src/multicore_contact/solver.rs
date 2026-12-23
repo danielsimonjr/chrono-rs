@@ -9,9 +9,12 @@
 //! Dense sums follow the order of Eigen 3.4 with two-lane SSE2 packets
 //! (`redux_impl` with linear vectorized traversal), and sparse sums follow
 //! the storage order, so that every branch on a scalar takes the compiled
-//! side. Bilateral rows, 3-DOF nodes, `compute_N`, `cache_step_length`,
-//! `use_power_iteration` and `update_rhs` are not ported: a solve with any
-//! of them set returns `None`.
+//! side. Bilateral rows follow the contact rows (`num_unilaterals` onward):
+//! no projection acts on them, the sub-block products add their block last,
+//! and [`SchurProblem::stabilize`] runs the MINRES stabilization of
+//! `PerformStabilization` on `ChSchurProductBilateral`. 3-DOF nodes,
+//! `compute_N`, `cache_step_length`, `use_power_iteration` and `update_rhs`
+//! are not ported: a solve with any of them set returns `None`.
 
 use super::settings::{SolverMeasures, SolverSettings, SolverType};
 use super::{project_one, Contact, Mode};
@@ -128,6 +131,8 @@ pub trait Operator {
 pub struct SchurProblem {
     mode: Mode,
     contacts: Vec<Contact>,
+    // Bilateral rows after the contact rows.
+    bilaterals: usize,
     d_t: Csr,
     m_inv_d: Csr,
     e: Vec<f64>,
@@ -147,10 +152,27 @@ impl SchurProblem {
         m_inv_d: &[(usize, usize, f64)],
         e: &[f64],
     ) -> Option<Self> {
-        if contacts.len() > MAX_CONTACTS || dof > MAX_DOF {
+        Self::with_bilaterals(mode, contacts, 0, dof, d_t, m_inv_d, e)
+    }
+
+    /// [`Self::new`] with `bilaterals` rows after the rows of the contacts,
+    /// in `D^T`, `M^-1 D` and `E`.
+    pub fn with_bilaterals(
+        mode: Mode,
+        contacts: &[[f64; 4]],
+        bilaterals: usize,
+        dof: usize,
+        d_t: &[(usize, usize, f64)],
+        m_inv_d: &[(usize, usize, f64)],
+        e: &[f64],
+    ) -> Option<Self> {
+        if contacts.len() > MAX_CONTACTS
+            || dof > MAX_DOF
+            || bilaterals > super::constraints::MAX_BILATERALS
+        {
             return None;
         }
-        let rows = mode.width() * contacts.len();
+        let rows = mode.width() * contacts.len() + bilaterals;
         if e.len() != rows || !e.iter().all(|v| v.is_finite()) {
             return None;
         }
@@ -173,6 +195,7 @@ impl SchurProblem {
         Some(Self {
             mode,
             contacts: list,
+            bilaterals,
             d_t: Csr::new(rows, dof, d_t)?,
             m_inv_d: Csr::new(dof, rows, m_inv_d)?,
             e: e.to_vec(),
@@ -189,18 +212,30 @@ impl SchurProblem {
         &self.e
     }
 
-    /// `ChIterativeSolverMulticoreNSC::SetR`: rows of the stage keep the full
-    /// right-hand side, the others are zero.
+    /// Number of bilateral rows.
+    pub fn bilaterals(&self) -> usize {
+        self.bilaterals
+    }
+
+    /// Number of contact rows (`num_unilaterals`), where the bilateral rows
+    /// start.
+    pub fn unilaterals(&self) -> usize {
+        self.size() - self.bilaterals
+    }
+
+    /// `ChIterativeSolverMulticoreNSC::SetR`: rows of the stage and the
+    /// bilateral rows keep the full right-hand side, the others are zero.
     pub fn stage_rhs(&self, stage: Mode, r_full: &[f64]) -> Option<Vec<f64>> {
         if r_full.len() != self.size() || stage.width() > self.mode.width() {
             return None;
         }
         let keep = stage.width() * self.contacts.len();
+        let bilateral = self.unilaterals();
         Some(
             r_full
                 .iter()
                 .enumerate()
-                .map(|(i, &v)| if i < keep { v } else { 0. })
+                .map(|(i, &v)| if i < keep || i >= bilateral { v } else { 0. })
                 .collect(),
         )
     }
@@ -242,26 +277,32 @@ impl SchurProblem {
             }
             return;
         }
-        // Sub-block products: one partial sum per block, added in turn.
-        let blocks = [0, nc, 3 * nc, 6 * nc];
+        // Sub-block products: one partial sum per block of the stage, added
+        // in turn, then the bilateral block.
+        let edges = [0, nc, 3 * nc, 6 * nc];
         let used = match stage {
             Mode::Normal => 1,
             Mode::Sliding => 2,
             Mode::Spinning => 3,
         };
+        let bilateral = self.unilaterals()..self.size();
+        let mut blocks: Vec<_> = (0..used).map(|b| edges[b]..edges[b + 1]).collect();
+        if !bilateral.is_empty() {
+            blocks.push(bilateral.clone());
+        }
         for (j, t) in tmp.iter_mut().enumerate() {
             *t = 0.;
-            for b in 0..used {
+            for block in &blocks {
                 let mut sum = 0.;
                 for (c, v) in self.m_inv_d.row(j) {
-                    if (blocks[b]..blocks[b + 1]).contains(&c) {
+                    if block.contains(&c) {
                         sum += v * x[c];
                     }
                 }
                 *t += sum;
             }
         }
-        for i in 0..blocks[used] {
+        for i in (0..edges[used]).chain(bilateral) {
             out[i] = self.d_t.dot_row(i, tmp) + self.e[i] * x[i];
         }
     }
@@ -310,7 +351,8 @@ impl SchurProblem {
         Some(work)
     }
 
-    // ChSolverMulticore::ComputeInverseDiagonal for the rigid rows.
+    // ChSolverMulticore::ComputeInverseDiagonal for the rigid and bilateral
+    // rows.
     fn inverse_diagonal(&self, stage: Mode) -> Vec<f64> {
         let nc = self.contacts.len();
         let diag = |i: usize| self.schur_diagonal(i) + self.e[i];
@@ -330,6 +372,10 @@ impl SchurProblem {
                 d[s + 1] = d[s];
                 d[s + 2] = d[s];
             }
+        }
+        let first = self.unilaterals();
+        for (i, v) in d.iter_mut().enumerate().skip(first) {
+            *v = 1. / diag(i);
         }
         d
     }
@@ -394,6 +440,50 @@ impl SchurProblem {
         }
         gamma.copy_from_slice(&x);
         Some(outcome)
+    }
+
+    /// `ChIterativeSolverMulticore::PerformStabilization`: `max_iter`
+    /// MINRES iterations (the `bilateral_solver` of
+    /// ChIterativeSolverMulticore.cpp:50) on the bilateral rows alone, with
+    /// the stored product NschurB = D_b^T M^-1 D_b of
+    /// `ChSchurProductBilateral` (no E, no projection), from the bilateral
+    /// part of `gamma` and `R_full`. Nothing runs (an empty outcome) without
+    /// bilateral rows or iterations. On success the bilateral part of
+    /// `gamma` holds the result; on invalid input or a non-finite result
+    /// `gamma` keeps its value and `None` is returned. The row work bound
+    /// of Jacobi and Gauss-Seidel applies.
+    pub fn stabilize(
+        &self,
+        max_iter: usize,
+        r_full: &[f64],
+        gamma: &mut [f64],
+        settings: &SolverSettings,
+    ) -> Option<Outcome> {
+        let (first, nb) = (self.unilaterals(), self.bilaterals);
+        if r_full.len() != self.size()
+            || gamma.len() != self.size()
+            || max_iter > MAX_ITERATIONS
+            || unported(settings)
+            || !r_full.iter().chain(gamma.iter()).all(|v| v.is_finite())
+        {
+            return None;
+        }
+        if max_iter == 0 || nb == 0 {
+            return Some(Outcome::default());
+        }
+        if self.row_work()?.checked_mul(max_iter as u64)? > MAX_ROW_WORK {
+            return None;
+        }
+        let mut op = BilateralBlock {
+            rows: SchurRows::block(self, first, nb),
+        };
+        let mut x = gamma[first..].to_vec();
+        let out = minres(&mut op, max_iter, &r_full[first..], &mut x, settings);
+        if !x.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        gamma[first..].copy_from_slice(&x);
+        Some(out)
     }
 
     fn jacobi(
@@ -486,6 +576,9 @@ impl SchurProblem {
                 }
                 self.project_single(stage, i, &mut ml);
             }
+            for i in self.unilaterals()..size {
+                update(&mut ml, i);
+            }
             gamma.copy_from_slice(&ml);
             let gdiff = 1. / (size as f64).powi(2);
             op.product(gamma, &mut ml_old);
@@ -510,6 +603,9 @@ impl SchurProblem {
 /// stored N with a dense vector does. O(n) workspace.
 struct SchurRows<'a> {
     problem: &'a SchurProblem,
+    // First column of the block of N and its width: all of N, or the
+    // bilateral block of `ChSchurProductBilateral` (NschurB = D_b^T M^-1 D_b).
+    first: usize,
     stamp: Vec<usize>,
     values: Vec<f64>,
     columns: Vec<usize>,
@@ -518,17 +614,23 @@ struct SchurRows<'a> {
 
 impl<'a> SchurRows<'a> {
     fn new(problem: &'a SchurProblem) -> Self {
-        let n = problem.size();
+        Self::block(problem, 0, problem.size())
+    }
+
+    // The columns first..first + width of N; x of `dot` is indexed from
+    // `first`.
+    fn block(problem: &'a SchurProblem, first: usize, width: usize) -> Self {
         Self {
             problem,
-            stamp: vec![usize::MAX; n],
-            values: vec![0.; n],
+            first,
+            stamp: vec![usize::MAX; width],
+            values: vec![0.; width],
             columns: Vec::new(),
             current: 0,
         }
     }
 
-    // Row i of N times x.
+    // Row i of the block of N times x.
     fn dot(&mut self, i: usize, x: &[f64]) -> f64 {
         let p = self.problem;
         // A fresh stamp for each call marks the columns of this row only.
@@ -539,8 +641,12 @@ impl<'a> SchurRows<'a> {
         }
         let now = self.current;
         self.columns.clear();
+        let (first, width) = (self.first, self.values.len());
         for (k, y) in p.d_t.row(i) {
             for (j, v) in p.m_inv_d.row(k) {
+                let Some(j) = j.checked_sub(first).filter(|&j| j < width) else {
+                    continue;
+                };
                 if self.stamp[j] != now {
                     self.stamp[j] = now;
                     self.values[j] = v * y;
@@ -568,6 +674,24 @@ impl<'a> SchurRows<'a> {
         }
         sum
     }
+}
+
+// ChSchurProductBilateral with ChProjectNone: the stored NschurB times x.
+struct BilateralBlock<'a> {
+    rows: SchurRows<'a>,
+}
+
+impl Operator for BilateralBlock<'_> {
+    fn size(&self) -> usize {
+        self.rows.problem.bilaterals
+    }
+    fn product(&mut self, x: &[f64], out: &mut [f64]) {
+        let first = self.rows.first;
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = self.rows.dot(first + i, x);
+        }
+    }
+    fn project(&mut self, _: &mut [f64]) {}
 }
 
 struct Staged<'a> {

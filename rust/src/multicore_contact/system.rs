@@ -18,7 +18,7 @@
 //! name says otherwise. Bilateral constraints, shafts, motors and 3-DOF
 //! containers are not part of this step.
 
-use super::constraints::{Body as RowBody, RigidRigid, MAX_BODIES};
+use super::constraints::{BilateralRow, Body as RowBody, RigidRigid, MAX_BODIES};
 use super::settings::{SolverSettings, SolverType};
 use super::smc;
 use super::solver::Outcome;
@@ -148,6 +148,16 @@ impl RigidBody {
         ok
     }
 
+    /// `SetRotDt`: the quaternion derivative itself, 1/s. False for a
+    /// non-finite value.
+    pub fn set_rotation_dt(&mut self, q: Quat) -> bool {
+        let ok = q.is_finite();
+        if ok {
+            self.rotation_dt = q;
+        }
+        ok
+    }
+
     /// `SetFixed`: a fixed body is inactive, with zero inverse mass.
     pub fn set_fixed(&mut self, fixed: bool) {
         self.fixed = fixed;
@@ -179,6 +189,10 @@ impl RigidBody {
     /// `GetAngVelLocal`: Gl(q) applied to the quaternion derivative, rad/s.
     pub fn angular_velocity_local(&self) -> Vec3 {
         crate::mbd_matrix::gl_times_q(self.rotation, self.rotation_dt)
+    }
+    /// `GetRotDt`, 1/s.
+    pub fn rotation_dt(&self) -> Quat {
+        self.rotation_dt
     }
     /// `GetInvInertia`, 1/(kg m²).
     pub fn inverse_inertia(&self) -> Matrix3 {
@@ -233,6 +247,8 @@ pub struct SystemNsc {
     time: f64,
     residual: f64,
     contact_limit: usize,
+    // The link constraints of the system descriptor for the next steps.
+    bilaterals: Vec<BilateralRow>,
     last: Option<StepData>,
 }
 
@@ -268,6 +284,7 @@ impl SystemNsc {
             time: 0.,
             residual: 0.,
             contact_limit: super::solver::MAX_CONTACTS,
+            bilaterals: Vec::new(),
             last: None,
         }
     }
@@ -340,6 +357,28 @@ impl SystemNsc {
         ok
     }
 
+    /// The active link constraints of the system descriptor, as
+    /// `UpdateLinks` injects them (`Update`, `ConstraintsBiLoad_C` with
+    /// 1/step, `bilateral_clamp_speed` and `clamp_bilaterals`,
+    /// `ConstraintsBiLoad_Ct`, `LoadConstraintJacobians`), in descriptor
+    /// order: every step solves them with the contacts, so a caller with
+    /// joints sets the rows of the current state before each step. False,
+    /// with the rows unchanged, for more than
+    /// [`super::constraints::MAX_BILATERALS`] rows, a body index out of
+    /// range, a row on one body or a non-finite value.
+    pub fn set_bilaterals(&mut self, rows: &[BilateralRow]) -> bool {
+        let ok = bilaterals_valid(rows, self.bodies.len());
+        if ok {
+            self.bilaterals = rows.to_vec();
+        }
+        ok
+    }
+
+    /// The bilateral rows of the next step.
+    pub fn bilaterals(&self) -> &[BilateralRow] {
+        &self.bilaterals
+    }
+
     /// `SetGravitationalAcceleration`, m/s². False for a non-finite value.
     pub fn set_gravity(&mut self, g: Vec3) -> bool {
         let ok = g.is_finite();
@@ -370,6 +409,14 @@ impl SystemNsc {
     /// layout of [`super`], N·s.
     pub fn impulses(&self) -> &[f64] {
         self.last.as_ref().map_or(&[], |d| &d.gamma)
+    }
+
+    /// The Lagrange multipliers of the bilateral rows of the last step, as
+    /// `SetLagrangeMultiplier` stores them in the constraints, N·s.
+    pub fn bilateral_impulses(&self) -> &[f64] {
+        self.last
+            .as_ref()
+            .map_or(&[], |d| &d.gamma[d.rows.problem().unilaterals()..])
     }
 
     /// `CalculateContactForces`: six values per body, the contact force in
@@ -427,10 +474,11 @@ impl SystemNsc {
         // RunTimeStep.
         let row_bodies = row_bodies(&self.bodies, &outcome.active);
         let mode = solver.solver_mode;
-        let rows = RigidRigid::new(
+        let rows = RigidRigid::with_bilaterals(
             mode,
             &outcome.contacts,
             &materials,
+            &self.bilaterals,
             &row_bodies,
             dt,
             solver.alpha,
@@ -448,6 +496,13 @@ impl SystemNsc {
         };
         let velocity = if n > 0 {
             let r_full = rows.rhs(&m_invk)?;
+            // PerformStabilization: MINRES on the bilateral rows alone.
+            let limit = solver.max_iteration_bilateral as usize;
+            let out = problem.stabilize(limit, &r_full, &mut gamma, &solver)?;
+            report.iterations += out.performed;
+            if out.performed > 0 {
+                report.residual = out.residual;
+            }
             let stages = [
                 (Mode::Normal, solver.max_iteration_normal),
                 (Mode::Sliding, solver.max_iteration_sliding),
@@ -494,10 +549,15 @@ impl SystemNsc {
 /// collision system reported (`cd_data->num_rigid_contacts`) and the
 /// contacts that found no free history slot
 /// (`GetNumContactHistoryOverflows`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SmcReport {
     pub contacts: usize,
     pub overflows: usize,
+    /// Iterations of the stabilization of the bilateral rows (`maxd_hist`).
+    pub iterations: usize,
+    /// `measures.solver.residual`: of the last stabilization, kept from an
+    /// earlier step when none ran.
+    pub residual: f64,
 }
 
 /// `ChSystemMulticoreSMC` with its `ChCollisionSystemChronoMulticore` and
@@ -531,6 +591,9 @@ pub struct SystemSmc {
     // Six values per body of the last step: force (world) and torque (body).
     forces: Vec<f64>,
     total_overflows: u64,
+    bilaterals: Vec<BilateralRow>,
+    bilateral_impulses: Vec<f64>,
+    residual: f64,
 }
 
 impl Default for SystemSmc {
@@ -560,6 +623,9 @@ impl SystemSmc {
             contact_materials: Vec::new(),
             forces: Vec::new(),
             total_overflows: 0,
+            bilaterals: Vec::new(),
+            bilateral_impulses: Vec::new(),
+            residual: 0.,
         }
     }
 
@@ -628,6 +694,33 @@ impl SystemSmc {
             self.contact_limit = limit;
         }
         ok
+    }
+
+    /// The active link constraints of the system descriptor, as
+    /// `UpdateLinks` injects them (`Update`, `ConstraintsBiLoad_C` with
+    /// 1/step, `bilateral_clamp_speed` and `clamp_bilaterals`,
+    /// `ConstraintsBiLoad_Ct`, `LoadConstraintJacobians`), in descriptor
+    /// order: every step solves them after the contact forces, so a caller with
+    /// joints sets the rows of the current state before each step. False,
+    /// with the rows unchanged, for more than
+    /// [`super::constraints::MAX_BILATERALS`] rows, a body index out of
+    /// range, a row on one body or a non-finite value.
+    pub fn set_bilaterals(&mut self, rows: &[BilateralRow]) -> bool {
+        let ok = bilaterals_valid(rows, self.bodies.len());
+        if ok {
+            self.bilaterals = rows.to_vec();
+        }
+        ok
+    }
+
+    /// The bilateral rows of the next step.
+    pub fn bilaterals(&self) -> &[BilateralRow] {
+        &self.bilaterals
+    }
+
+    /// The Lagrange multipliers of the bilateral rows of the last step, N·s.
+    pub fn bilateral_impulses(&self) -> &[f64] {
+        &self.bilateral_impulses
     }
 
     /// `SetGravitationalAcceleration`, m/s². False for a non-finite value.
@@ -778,18 +871,39 @@ impl SystemSmc {
             history.iter_mut().for_each(|h| h.neighbor = [-1, -1, -1]);
         }
 
-        // ComputeInvMassMatrix: M_invk = v + M^-1 hf, the new velocity.
-        let rows = RigidRigid::new(
+        // ComputeInvMassMatrix: M_invk = v + M^-1 hf; with bilateral rows
+        // PerformStabilization from R_full = -b - D^T M_invk and
+        // ComputeImpulses v = M_invk + M^-1 D γ.
+        let rows = RigidRigid::with_bilaterals(
             self.solver.solver_mode,
             &[],
             &[],
+            &self.bilaterals,
             &row_bodies(&self.bodies, &outcome.active),
             dt,
             self.solver.alpha,
             self.solver.contact_recovery_speed,
             self.solver.use_full_inertia_tensor,
         )?;
-        let velocity = rows.free_velocity(&v, &hf)?;
+        let m_invk = rows.free_velocity(&v, &hf)?;
+        let mut gamma = vec![0.; self.bilaterals.len()];
+        let (mut iterations, mut residual) = (0, self.residual);
+        let velocity = if gamma.is_empty() {
+            m_invk
+        } else {
+            let mut solver = self.solver;
+            solver.tol_speed = dt * solver.tolerance;
+            let r_full = rows.rhs(&m_invk)?;
+            let limit = solver.max_iteration_bilateral as usize;
+            let out = rows
+                .problem()
+                .stabilize(limit, &r_full, &mut gamma, &solver)?;
+            iterations = out.performed;
+            if out.performed > 0 {
+                residual = out.residual;
+            }
+            rows.velocity(&m_invk, &gamma)?
+        };
         if !forces.iter().all(|x| x.is_finite()) {
             return None;
         }
@@ -804,11 +918,27 @@ impl SystemSmc {
         self.contact_materials = materials;
         self.forces = forces;
         self.total_overflows += overflows as u64;
+        self.bilateral_impulses = gamma;
+        self.residual = residual;
         Some(SmcReport {
             contacts: self.contacts.len(),
             overflows,
+            iterations,
+            residual,
         })
     }
+}
+
+fn bilaterals_valid(rows: &[BilateralRow], bodies: usize) -> bool {
+    rows.len() <= super::constraints::MAX_BILATERALS
+        && rows.iter().all(|r| {
+            let [a, b] = r.bodies;
+            a < bodies
+                && b < bodies
+                && a != b
+                && r.rhs.is_finite()
+                && r.jacobian.iter().flatten().all(|v| v.is_finite())
+        })
 }
 
 // The collision shapes of body `index` with one material per stored shape:
