@@ -4285,7 +4285,8 @@ for (const helix of [-0.3, 0, 0.3]) {
 }
 {
     const world = await createSystem(module, [0, 0, -9.81]);
-    world.setNsc({ friction: 0.5, restitution: 0 });
+    // The disk solver stalls above its 1e-7 acceptance on this face stack with recovery 1.
+    world.setNsc({ friction: 0.5, restitution: 0, recovery: 0.2 });
     world.addBody({ fixed: true, box: [12, 12, 1], position: [0, 0, -0.5] });
     for (let i = 0; i < 5; ++i) world.addBody({ box: [1, 1, 1], position: [0, 0, i + 0.5] });
     for (let i = 0; i < 100; ++i) world.step(0.002);

@@ -896,7 +896,7 @@ function nscParameters(material) {
     check(material && typeof material === "object" && !Array.isArray(material));
     // The defaults of Nsc::default: the single precision 0.6f and 0.4f of two default ChContactMaterialNSC.
     const { friction = Math.fround(0.6), restitution = Math.fround(0.4), bounceThreshold = 0.15,
-        recovery = 0.2, maxRecoverySpeed = 0.6 } = material;
+        recovery = 1, maxRecoverySpeed = 0.6 } = material;
     const args = [friction, restitution, bounceThreshold, recovery, maxRecoverySpeed];
     check(args.every(x => Number.isFinite(x) && x >= 0) && restitution <= 1 && recovery <= 1);
     return args;

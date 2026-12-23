@@ -1,0 +1,93 @@
+// Replays rust/tests/nsc-default.csv (src/tests/rust/nsc-default.sh) through Wasm with the same
+// windows and tolerances as nsc_default.rs: ChSystemNSC with default materials and recovery.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("nsc-default.csv", import.meta.url), "utf8");
+const table = csv.trim().split("\n").map(line => line.split(",").map(Number));
+assert.equal(table.length, 480);
+const dt = 1 / 128;
+const [s, c] = [Math.sin(0.3), Math.cos(0.3)];
+const converged = { maxIterations: 20000, tolerance: 1e-14 };
+
+async function scene(id, solver, psor) {
+    const world = await createSystem(module, id === 2 ? [9.81 * s, 0, -9.81 * c] : [0, 0, -9.81]);
+    world.setJointSolver(solver);
+    world.setChronoPsorSettings(psor);
+    world.setNsc();
+    world.addBody({ fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
+    const sphere = (mass, inertia, position, velocity) => {
+        const b = world.addBody({ mass, radius: 0.5, inertia: [inertia, inertia, inertia], position });
+        world.setVelocity(b, velocity);
+    };
+    if (id === 0) {
+        for (const z of [0.5 - 1 / 64, 1.5 - 1 / 64 - 1 / 512, 2.5 - 1 / 64 - 1 / 512 - 1 / 2048])
+            sphere(1, 0.1, [0, 0, z], [0, 0, 0]);
+    } else if (id === 1) {
+        sphere(2, 0.2, [0, 0, 0.5 - 1 / 1024], [2, 0, 0]);
+    } else {
+        sphere(1, 0.1, [0, 0, 0.5 + 1 / 256], [2 * s, 0, -2 * c]);
+    }
+    return world;
+}
+
+// Largest deviation over the first `steps` steps; q and -q are one rotation.
+async function replay(mode, id, solver, psor, steps) {
+    const world = await scene(id, solver, psor);
+    const rows = table.filter(r => r[0] === mode && r[1] === id);
+    const bodies = id === 0 ? 3 : 1;
+    let worst = 0;
+    for (let step = 0; step < steps; ++step) {
+        world.step(dt);
+        for (let i = 0; i < bodies; ++i) {
+            const row = rows[step * bodies + i];
+            assert.deepEqual(row.slice(2, 4), [step, i]);
+            const { position, orientation, velocity, angularVelocity } = world.state(i + 1);
+            const dot = orientation.reduce((sum, q, k) => sum + q * row[8 + k], 0);
+            const q = dot < 0 ? orientation.map(x => -x) : orientation;
+            [...position, ...q, ...velocity, ...angularVelocity].forEach((value, k) => {
+                worst = Math.max(worst, Math.abs(value - row[5 + k]));
+            });
+        }
+    }
+    return worst;
+}
+
+// Windows end before a body lands again (see nsc_default.rs).
+const [stack, slide, tilt] = [19, [15, 13], 1];
+const closed = 1e-11;
+for (const [id, steps] of [[0, stack], [1, slide[0]], [2, tilt]]) {
+    const error = await replay(0, id, "chrono-psor", {}, steps);
+    assert.ok(error < closed, `compiled defaults, scene ${id}: ${error}`);
+}
+for (const [id, steps] of [[0, stack], [1, slide[1]], [2, tilt]]) {
+    const error = await replay(1, id, "chrono-psor", converged, steps);
+    assert.ok(error < closed, `converged, scene ${id}: ${error}`);
+}
+// The disk solver leaves 1e-6 m of each overlap: up to 1.28e-4 m/s per contact, three in series.
+const disk = await replay(1, 0, "psor", {}, stack);
+assert.ok(disk < 3 * 1.28e-4 + 1e-8, `default solver, stack: ${disk}`);
+
+// The bounce of the tilt scene: 0.4f times the approach speed at the start of the step.
+{
+    const world = await scene(2, "chrono-psor", converged);
+    world.step(dt);
+    const approach = world.state(1).velocity[2];
+    world.step(dt);
+    const { velocity, angularVelocity } = world.state(1);
+    assert.ok(Math.abs(velocity[2] + Math.fround(0.4) * approach) < 1e-12);
+    assert.ok(Math.abs(velocity[0] - 0.5 * angularVelocity[1]) < 1e-9);
+}
+
+// Defaults of setNsc are those of Nsc::default; invalid material leaves the world unchanged.
+{
+    const world = await scene(0, "psor", {});
+    const before = world.checkpoint();
+    for (const bad of [{ recovery: 1.5 }, { restitution: -0.1 }, { friction: NaN }, { maxRecoverySpeed: -1 }])
+        assert.throws(() => world.setNsc(bad), RangeError);
+    assert.deepEqual(world.checkpoint(), before);
+}
+console.log("nsc default replay passed");

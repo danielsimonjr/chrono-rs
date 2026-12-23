@@ -415,6 +415,7 @@ mesh-ray.csv	mesh-ray		mesh-ray.csv
 mesh-refine.csv	mesh-refine		mesh-refine.csv
 mesh-repair.csv	mesh-repair		mesh-repair.csv
 mesh-response.csv	mesh-response		mesh-response.csv
+nsc-default.csv	nsc-default		nsc-default.csv
 mesh-rounded-drop-cohesive.csv	mesh-rounded-drop	--cohesive	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
 mesh-rounded-drop-compliant.csv	mesh-rounded-drop	--compliant	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
 mesh-rounded-drop-filtered.csv	mesh-rounded-drop	--filtered	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)

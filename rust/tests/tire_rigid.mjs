@@ -22,7 +22,8 @@ const rows = (await read("tire-rigid.csv")).trim().split("\n").map(line => {
 // carries the HMMWV wheel and the tire. The contact method is NSC.
 async function scene(variant, z, gravity) {
     const world = await createSystem(module, [0, 0, -gravity]);
-    world.setNsc({ friction: 0.75, restitution: 0.05, bounceThreshold: 0.15 });
+    // Recovery 0.2 as in tire_rigid.rs: with the whole gap the cylinder rests 3.6e-4 m above the C++ mean.
+    world.setNsc({ friction: 0.75, restitution: 0.05, bounceThreshold: 0.15, recovery: 0.2 });
     world.addBody({ mass: 1, position: [0, 0, -0.5], box: [20, 20, 1], fixed: true });
     const spindle = world.addBody({ mass: 10, position: [0, 0, z] });
     const offset = [0, 0.1][variant % 2];

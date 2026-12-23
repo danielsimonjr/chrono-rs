@@ -39,6 +39,7 @@ fn eight_falling_spheres_load_the_fixed_floor() {
         assert!(world.set_nsc(nsc.then_some(Nsc {
             friction: 0.4,
             restitution: 0.,
+            recovery: 0.2,
             ..Nsc::default()
         })));
         for i in 0..8 {
