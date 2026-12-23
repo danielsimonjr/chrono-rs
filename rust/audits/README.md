@@ -465,6 +465,7 @@ test evidence can still have an implementation.
 | [Generic_PitmanArm.h](Generic_PitmanArm.h.tsv) | 13 | 0 | 0 | 0 |
 | [Generic_RackPinion.h](Generic_RackPinion.h.tsv) | 9 | 0 | 0 | 0 |
 | [Generic_DoubleWishbone.h](Generic_DoubleWishbone.h.tsv) | 81 | 0 | 0 | 0 |
+| [Generic_MultiLink.h](Generic_MultiLink.h.tsv) | 24 | 0 | 0 | 0 |
 | [Generic_FialaTire.h](Generic_FialaTire.h.tsv) | 10 | 3 | 3 | 3 |
 | [Generic_Pac02Tire.h](Generic_Pac02Tire.h.tsv) | 8 | 3 | 3 | 3 |
 | [Generic_Pac89Tire.h](Generic_Pac89Tire.h.tsv) | 10 | 3 | 3 | 3 |
@@ -782,7 +783,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15598 | 4675 | 5504 | 4968 |
+| **All reviewed declarations** | 15622 | 4675 | 5504 | 4968 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -960,6 +960,7 @@ for (const path of [
     "src/chrono_models/vehicle/jeep/Cherokee_Steering.h",
     "src/chrono_models/vehicle/bmw/BMW_E90_DoubleWishbone.h",
     "src/chrono_models/vehicle/generic/suspension/Generic_DoubleWishbone.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_MultiLink.h",
     "src/chrono_models/vehicle/artcar/ARTcar_TMeasyTire.h",
     "src/chrono_models/vehicle/artcar/ARTcar_RigidTire.h",
     "src/chrono_models/vehicle/bmw/BMW_E90_TMeasyTireFront.h",
