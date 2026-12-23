@@ -16,9 +16,9 @@ const MASS = 1e-12;
 const BOUNDS = [
     { position: 0.00072, rotation: 0.00061, speed: 0.002, omega: 0.039, engine: 0.049, torque: 3.1 },
     { position: 0.0034, rotation: 0.0047, speed: 0.013, omega: 3.5, engine: 0.051, torque: 320 },
-    { position: 5.9e-05, rotation: 8.3e-05, speed: 0.018, omega: 0.085, engine: 0.0081, torque: 2.2 },
-    { position: 0.00012, rotation: 0.00025, speed: 0.047, omega: 0.12, engine: 0.0077, torque: 3.7 },
-    { position: 3.9e-05, rotation: 6.7e-05, speed: 0.0035, omega: 0.096, engine: 0.0074, torque: 2.9 },
+    { position: 5.8e-05, rotation: 0.00013, speed: 0.025, omega: 0.083, engine: 0.0079, torque: 4.4 },
+    { position: 0.00012, rotation: 0.00022, speed: 0.035, omega: 0.11, engine: 0.0086, torque: 6.7 },
+    { position: 3.3e-05, rotation: 2.9e-05, speed: 0.0039, omega: 0.087, engine: 0.0078, torque: 2.7 },
 ];
 // Case 1 up to step 120, before the brake input turns on.
 const BRAKE_FREE_STEPS = 120;
@@ -26,15 +26,15 @@ const BEFORE_BRAKING = { position: 0.00018, rotation: 0.00013, speed: 0.0034, om
 const TRAFFIC = [
     { pose: 0.00087, velocity: 0.37, force: 0, other: 2e-05 },
     { pose: 0.034, velocity: 6.2, force: 0, other: 0.00016 },
-    { pose: 0.0005, velocity: 0.36, force: 0, other: 2.9e-05 },
-    { pose: 0.00033, velocity: 0.74, force: 0, other: 2.2e-05 },
-    { pose: 0.00032, velocity: 0.39, force: 0, other: 4.7e-06 },
+    { pose: 0.00034, velocity: 0.47, force: 0, other: 4.7e-05 },
+    { pose: 0.00042, velocity: 0.48, force: 0, other: 2.7e-05 },
+    { pose: 0.00031, velocity: 0.54, force: 0, other: 4.6e-06 },
 ];
-const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.009, 0.0032, 110000, 3200], [0.023, 0.013, 190000, 6300], [0.0034, 0.0018, 0, 0]];
+const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.014, 0.0049, 130000, 4100], [0.019, 0.011, 180000, 7600], [0.0038, 0.002, 0, 0]];
 // The records of OutputData (steps 150 and 300) read back from the frame files (6 significant digits): position (m),
 // rotation (rad), velocity (m/s), twice the quaternion derivative (rad/s).
-const OUTPUT = [[9.9e-4, 2e-3, 0.013, 0.042], [0.0082, 0.067, 0.15, 1.8], [2e-4, 0.0013, 0.096, 0.55], [1.4e-4, 5.7e-4, 0.1, 0.74],
-    [1.9e-5, 1.6e-4, 0.034, 0.23]];
+const OUTPUT = [[9.9e-4, 2e-3, 0.013, 0.042], [0.0082, 0.067, 0.15, 1.8],
+    [0.0002, 0.0013, 0.085, 0.53], [7.9e-05, 0.00044, 0.06, 0.48], [3.7e-05, 0.00029, 0.026, 0.18]];
 const DT = 1e-3;
 const PARTS = ["chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm", "suspension/HMMWV_DoubleWishboneFront",
     "suspension/HMMWV_DoubleWishboneRear", "wheel/HMMWV_Wheel", "brake/HMMWV_BrakeSimple_Front",

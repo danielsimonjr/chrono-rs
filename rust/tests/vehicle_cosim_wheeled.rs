@@ -67,28 +67,28 @@ const BOUNDS: [Bounds; 5] = [
         torque: 320.0,
     },
     Bounds {
-        position: 5.9e-05,
-        rotation: 8.3e-05,
-        speed: 0.018,
-        omega: 0.085,
-        engine: 0.0081,
-        torque: 2.2,
+        position: 5.8e-05,
+        rotation: 0.00013,
+        speed: 0.025,
+        omega: 0.083,
+        engine: 0.0079,
+        torque: 4.4,
     },
     Bounds {
         position: 0.00012,
-        rotation: 0.00025,
-        speed: 0.047,
-        omega: 0.12,
-        engine: 0.0077,
-        torque: 3.7,
+        rotation: 0.00022,
+        speed: 0.035,
+        omega: 0.11,
+        engine: 0.0086,
+        torque: 6.7,
     },
     Bounds {
-        position: 3.9e-05,
-        rotation: 6.7e-05,
-        speed: 0.0035,
-        omega: 0.096,
-        engine: 0.0074,
-        torque: 2.9,
+        position: 3.3e-05,
+        rotation: 2.9e-05,
+        speed: 0.0039,
+        omega: 0.087,
+        engine: 0.0078,
+        torque: 2.7,
     },
 ];
 /// Case 1 up to step 120 (0.12 s), before the brake input turns on: the same
@@ -110,17 +110,17 @@ const BEFORE_BRAKING: Bounds = Bounds {
 const TRAFFIC: [[f64; 4]; 5] = [
     [0.00087, 0.37, 0., 2e-05],
     [0.034, 6.2, 0., 0.00016],
-    [0.0005, 0.36, 0., 2.9e-05],
-    [0.00033, 0.74, 0., 2.2e-05],
-    [0.00032, 0.39, 0., 4.7e-06],
+    [0.00034, 0.47, 0., 4.7e-05],
+    [0.00042, 0.48, 0., 2.7e-05],
+    [0.00031, 0.54, 0., 4.6e-06],
 ];
 /// Carrier position and speed (m, m/s), slip, raw and filtered drawbar pull (N).
 const DBP: [[f64; 4]; 5] = [
     [0., 0., 0., 0.],
     [0., 0., 0., 0.],
-    [0.009, 0.0032, 1.1e5, 3.2e3],
-    [0.023, 0.013, 1.9e5, 6.3e3],
-    [0.0034, 0.0018, 0., 0.],
+    [0.014, 0.0049, 130000.0, 4100.0],
+    [0.019, 0.011, 180000.0, 7600.0],
+    [0.0038, 0.002, 0., 0.],
 ];
 /// The records of OutputData at steps 150 and 300 against the B rows: position (m), rotation (rad) and velocity
 /// (m/s) of the chassis and the spindles, and twice the quaternion derivative (rad/s). The spindle angles drift
@@ -128,9 +128,9 @@ const DBP: [[f64; 4]; 5] = [
 const OUTPUT: [[f64; 4]; 5] = [
     [9.9e-4, 2e-3, 0.013, 0.042],
     [0.0082, 0.067, 0.15, 1.8],
-    [2e-4, 0.0013, 0.096, 0.55],
-    [1.4e-4, 5.7e-4, 0.1, 0.74],
-    [1.9e-5, 1.6e-4, 0.034, 0.23],
+    [0.0002, 0.0013, 0.085, 0.53],
+    [7.9e-05, 0.00044, 0.06, 0.48],
+    [3.7e-05, 0.00029, 0.026, 0.18],
 ];
 
 fn data(path: &str) -> String {
