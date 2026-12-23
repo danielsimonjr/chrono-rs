@@ -9691,6 +9691,179 @@ function sampleTerrain(wasm, query, x, y) {
     return { height, friction, normal };
 }
 
+// Base classes of Chrono::Vehicle: VehicleObjTag, ChPart inertia composition,
+// ChWorldFrame and the default ChTerrain queries. Lengths in m, masses in kg,
+// inertias in kg m², rotations as WXYZ quaternions or row-major matrices.
+const VEHICLE_CORE_MAX_PARTS = 1024;
+export async function createVehicleCore(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.vehicle_core === "function");
+    const run = (op, values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        return Array.from(geometryResult(wasm, wasm.vehicle_core(op)));
+    };
+    const tag16 = t => { check(Number.isInteger(t) && t >= 0 && t <= 0xffff); return t; };
+    const frame = f => {
+        check(f && typeof f === "object");
+        return [...quaternionTuple(f.position, 3), ...quaternionTuple(f.rotation, 4)];
+    };
+    const world = (options = {}) => {
+        check(options && typeof options === "object" && !Array.isArray(options) &&
+            Object.keys(options).every(k => ["yUp", "rotation", "compiledQuirks"].includes(k)));
+        const { yUp = false, rotation, compiledQuirks = false } = options;
+        check(typeof yUp === "boolean" && typeof compiledQuirks === "boolean" && !(yUp && rotation));
+        if (rotation !== undefined) return [2, Number(compiledQuirks), ...quaternionTuple(rotation, 9)];
+        return [Number(yUp), Number(compiledQuirks)];
+    };
+    return {
+        // VehicleObjTag::Generate, with the tags it decodes to.
+        generateTag(vehicleTag, partTag) {
+            const [tag, vehicle, part] = run(0, [tag16(vehicleTag), tag16(partTag)]);
+            return { tag, vehicle, part };
+        },
+        extractTag(tag) {
+            check(Number.isInteger(tag) && tag >= -0x80000000 && tag <= 0x7fffffff);
+            const [vehicle, part] = run(1, [tag]);
+            return { vehicle, part };
+        },
+        // ChPart::TransformInertiaMatrix, row-major result.
+        transformInertia(moments, products, vehicleRotation, bodyRotation) {
+            return run(2, [...quaternionTuple(moments, 3), ...quaternionTuple(products, 3),
+                ...quaternionTuple(vehicleRotation, 4), ...quaternionTuple(bodyRotation, 4)]);
+        },
+        // ChPart::AddMass and AddInertiaProperties over parts {mass, com, inertia, transform}:
+        // the totals after each part.
+        composeInertia(parts) {
+            check(Array.isArray(parts) && parts.length > 0 && parts.length <= VEHICLE_CORE_MAX_PARTS);
+            const values = parts.flatMap(p => [p.mass, ...frame(p.com), ...quaternionTuple(p.inertia, 9),
+                ...frame(p.transform)]);
+            const out = run(3, values);
+            return parts.map((_, i) => {
+                const r = out.slice(13 * i, 13 * i + 13);
+                return { mass: r[0], weightedCom: r.slice(1, 4), inertia: r.slice(4, 13) };
+            });
+        },
+        // ChWorldFrame (ISO by default, `yUp`, or `rotation` for Set) and the base
+        // ChTerrain at one location. `compiledQuirks` gives the C++ point (x, y, 0).
+        worldFrame(location, options) {
+            const r = run(4, [...world(options), ...quaternionTuple(location, 3)]);
+            return {
+                iso: r[0] === 1, quaternion: r.slice(1, 5), rotation: r.slice(5, 14),
+                vertical: r.slice(14, 17), forward: r.slice(17, 20), toISO: r.slice(20, 23),
+                fromISO: r.slice(23, 26), height: r[26], project: r.slice(27, 30),
+                terrain: { point: r.slice(30, 33), height: r[33], normal: r.slice(34, 37), friction: r[37] },
+            };
+        },
+        // ChChassis::Initialize in the ISO (default) or `yUp` world: the chassis body
+        // state {com: {position, rotation, velocity}, referenceInCom: {position, rotation}}.
+        initializeChassis({ yUp = false, com, position, rotation, speed = 0 }) {
+            check(typeof yUp === "boolean");
+            return chassisState(run(5, [Number(yUp), ...frame(com), ...quaternionTuple(position, 3),
+                ...quaternionTuple(rotation, 4), speed]));
+        },
+        // ChChassisRear::Initialize behind `front` (a chassis state); connectors in REF frames.
+        initializeRearChassis(front, frontConnector, rearConnector, com) {
+            return chassisState(run(7, [...frame(front.com), ...frame(front.referenceInCom),
+                ...quaternionTuple(frontConnector, 3), ...quaternionTuple(rearConnector, 3), ...frame(com)]));
+        },
+        // ChChassis and ChVehicle queries for a chassis state with COM motion in world axes
+        // {velocity, angularVelocity, acceleration, angularAcceleration}, a REF point,
+        // a terrain normal and the drag [Cd, area m², air density kg/m³]. Roll, pitch and
+        // yaw are the ISO attitude angles in every world frame; `compiledQuirks` gives the
+        // C++ GetRoll and GetPitch, the angles of the raw REF rotation.
+        chassisQueries(state, motion, { yUp = false, point = [0, 0, 0], normal = [0, 0, 1], drag = [0, 0, 0], compiledQuirks = false } = {}) {
+            check(typeof yUp === "boolean" && typeof compiledQuirks === "boolean" && motion && typeof motion === "object");
+            const m = k => quaternionTuple(motion[k] ?? [0, 0, 0], 3);
+            const r = run(6, [Number(yUp), ...frame(state.com), ...frame(state.referenceInCom), ...m("velocity"),
+                ...m("angularVelocity"), ...m("acceleration"), ...m("angularAcceleration"),
+                ...quaternionTuple(normal, 3), ...quaternionTuple(point, 3), ...quaternionTuple(drag, 3),
+                Number(compiledQuirks)]);
+            return {
+                position: r.slice(0, 3), linearVelocity: r.slice(3, 6), rates: r.slice(6, 9),
+                rotation: r.slice(9, 13), speed: r[13], comSpeed: r[14], turnRate: r[15],
+                pointLocation: r.slice(16, 19), pointVelocity: r.slice(19, 22), pointAcceleration: r.slice(22, 25),
+                dragForce: r.slice(25, 28), roll: r[28], pitch: r[29], slipAngle: r[30],
+                terrainRoll: r[31], terrainPitch: r[32], yaw: r[33],
+            };
+        },
+    };
+}
+
+function chassisState(r) {
+    return {
+        com: { position: r.slice(0, 3), rotation: r.slice(3, 7), velocity: r.slice(7, 10) },
+        referenceInCom: { position: r.slice(10, 13), rotation: r.slice(13, 17) },
+    };
+}
+
+// Gear state machine of ChTransmission: gear -1 reverse, 0 neutral, 1.. forward.
+// `forward` holds 1 to 255 ratios; a positive `reverse` is negated as in C++.
+// Each change returns "unchanged", "gear" (OnGearShift) or "neutral" (OnNeutralShift).
+export async function createGearBox(source, { manual = false, forward, reverse } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.transmission_gears_init === "function" && typeof manual === "boolean" && Number.isFinite(reverse));
+    check(Array.isArray(forward) && forward.length > 0 && forward.length <= 255);
+    writeVectors(wasm, wasm.mesh_values, forward);
+    check(wasm.transmission_gears_init(manual, reverse));
+    const EVENTS = ["unchanged", "gear", "neutral"];
+    const changed = code => { check(code >= 0); return EVENTS[code]; };
+    const DRIVE = ["forward", "neutral", "reverse"];
+    const SHIFT = ["automatic", "manual"];
+    return {
+        state() {
+            const [gear, ratio, maxGear, drive, shift] = geometryResult(wasm, wasm.transmission_gear_state());
+            return { gear, ratio, maxGear, driveMode: DRIVE[drive] ?? null, shiftMode: SHIFT[shift] ?? null };
+        },
+        setGear(gear) {
+            check(Number.isInteger(gear) && gear >= -0x80000000 && gear <= 0x7fffffff);
+            return changed(wasm.transmission_set_gear(gear));
+        },
+        shiftUp: () => changed(wasm.transmission_shift(true)),
+        shiftDown: () => changed(wasm.transmission_shift(false)),
+        setDriveMode(mode) {
+            check(DRIVE.includes(mode));
+            return changed(wasm.transmission_set_drive_mode(DRIVE.indexOf(mode)));
+        },
+        setShiftMode(mode) {
+            check(SHIFT.includes(mode));
+            check(wasm.transmission_set_shift_mode(SHIFT.indexOf(mode)));
+        },
+    };
+}
+
+// Input state of ChDriver: steering clamped to [-1, 1], throttle, braking and clutch to
+// [0, 1]; the log file lines and the ASCII checkpoint (six significant digits).
+export async function createDriverCommands(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.driver_commands_set === "function");
+    const text = (kind, time = 0) => {
+        const size = wasm.driver_commands_text(kind, time);
+        check(size > 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    };
+    const inputs = () => {
+        const [steering, throttle, braking, clutch] = geometryResult(wasm, wasm.driver_commands_inputs());
+        return { steering, throttle, braking, clutch };
+    };
+    return {
+        inputs,
+        set(values) {
+            check(values && typeof values === "object");
+            const { steering, throttle, braking, clutch } = { ...inputs(), ...values };
+            check([steering, throttle, braking, clutch].every(x => typeof x === "number"));
+            check(wasm.driver_commands_set(steering, throttle, braking, clutch));
+        },
+        logHeader: () => text(0),
+        logLine(time) { check(Number.isFinite(time)); return text(1, time); },
+        checkpoint: () => text(2),
+        readCheckpoint(checkpoint) {
+            check(typeof checkpoint === "string" && checkpoint.length > 0 && checkpoint.length <= 1 << 20);
+            writeText(wasm, checkpoint);
+            check(wasm.driver_commands_read());
+        },
+    };
+}
+
 export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, speed = 0, friction = 0.8 } = {}) {
     const wasm = await instantiate(source);
     const scene = rigidApi(wasm, [0, 0, 0], { vehicleMounted: true });
@@ -21644,7 +21817,7 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         check(wasm.data_path_set(kind));
     }
     function get(kind, name) {
-        if (kind >= 3) writeBytes(wasm, encode(name, 4096));
+        if (kind === 3 || kind === 4 || kind === 6) writeBytes(wasm, encode(name, 4096));
         const n = wasm.data_path_get(kind);
         return n === 0 ? "" : pathString(wasm, n);
     }
@@ -21676,6 +21849,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         getOutputPath() { return output(1); },
         getTestOutputPath() { return output(2); },
         getDataFile(name) { return get(3, name); },
+        // ChVehicleDataPath: the Chrono::Vehicle prefix, default "../data/vehicle/".
+        setVehicleDataPath(path) { set(3, path); },
+        getVehicleDataPath() { return get(5); },
+        getVehicleDataFile(name) { return get(6, name); },
         resource(name) { return get(4, name); },
         createOutputDirectory,
         readText: read,

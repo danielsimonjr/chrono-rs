@@ -79,7 +79,9 @@ fn valid_inertia(a: &Tensor) -> bool {
 }
 
 // Parallel-axis shift m (|d|² I - d dᵀ).
-fn shift(mass: f64, d: Vec3) -> Tensor {
+/// `CompositeInertia::InertiaShiftMatrix` scaled by the mass: the parallel axis
+/// term of a point mass at offset `d`.
+pub(crate) fn shift(mass: f64, d: Vec3) -> Tensor {
     let Vec3 { x, y, z } = d;
     [
         [y * y + z * z, -x * y, -x * z],
