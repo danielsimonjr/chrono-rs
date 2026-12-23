@@ -556,6 +556,11 @@ impl Scene {
         &self.objects
     }
 
+    /// The times of the two motion keys, in seconds.
+    pub fn keys(&self) -> [f64; 2] {
+        self.keys
+    }
+
     pub fn materials(&self) -> &[Material] {
         &self.materials
     }

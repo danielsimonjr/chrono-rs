@@ -128,13 +128,20 @@ fn sliding_contact_resolves_the_velocity_after_axial_damping() {
     near(model.response().forces[1], 8. * Vec3::Z);
     model.step(DT, &[]).unwrap();
     // Free normal speed is -2 + 8*dt/2 = -1.5. The 2 kg node requires
-    // 3 N s of normal impulse and slides at the Coulomb limit.
+    // n = 3 N s of normal impulse and t = 2 N s to stop sliding. The cone
+    // projection of ChConstraintContactNormal::Project (one mass, so equal
+    // diagonals) gives the normal impulse (mu t + n) / (1 + mu^2) and a
+    // friction impulse of mu times that, which leaves the node separating.
     let [impact] = model.impacts() else {
         panic!("expected one contact")
     };
     assert_eq!((impact.a, impact.b), (0, 1));
-    near(impact.impulse, 3. * Vec3::Z - 0.75 * Vec3::X);
-    near(model.nodes()[1].velocity, 0.625 * Vec3::X);
+    let normal = (0.25 * 2. + 3.) / (1. + 0.25 * 0.25);
+    near(impact.impulse, normal * Vec3::Z - 0.25 * normal * Vec3::X);
+    near(
+        model.nodes()[1].velocity,
+        (1. - 0.125 * normal) * Vec3::X + (-1.5 + normal / 2.) * Vec3::Z,
+    );
 }
 
 #[test]

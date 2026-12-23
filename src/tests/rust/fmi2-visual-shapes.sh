@@ -10,7 +10,7 @@
 # fmu-forge refuses. The "visual" cases therefore use stand-in shapes, each a
 # subclass of a Chrono shape class with an empty ArchiveOut, so the real
 # function runs to its end (the "visual-real" case keeps a real box and
-# records the throw). The stand-in of ChVisualShapeCone is a shape type the
+# records the throw, also with SetUseVersions(false) in "visual-unversioned"). The stand-in of ChVisualShapeCone is a shape type the
 # function does not know.
 #
 # Headerless fmi2-visual-shapes.csv, first column the case:
@@ -26,6 +26,10 @@
 #   get: name and value of each variable of the archive case through the getter
 #        of its type (a String may hold commas: the value is the rest of the row)
 #   reject: the message of the exception
+#   member: shape class, variable name, archive type, causality and variability
+#           (the ChCausalityType and ChVariabilityType values) and the value of
+#           each scalar member that ChOutputFMU without class versions receives
+#           from the ArchiveOut of a real shape ("members" case)
 set -euo pipefail
 build=$(realpath "${1:?Provide the shared Chrono_core build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -258,6 +262,54 @@ int main(int argc, char** argv) {
     real->SetName("real");
     real->AddVisualShape(chrono_types::make_shared<ChVisualShapeBox>(1, 2, 3));
     run("visual-real", [&](Probe& p) { p.AddFmuVisualShapes(*real); });
+    // Without class versions (ChArchive.h:902) the call still throws: the first shape member, is_visible, is a
+    // continuous Boolean.
+    run("visual-unversioned", [&](Probe& p) {
+        p.serializer().SetUseVersions(false);
+        p.AddFmuVisualShapes(*real);
+    });
+    // The members that ChOutputFMU would write for each real shape, through a recording ChOutputFMU without class
+    // versions: name, type, causality, variability and value of each scalar.
+    struct Recorder : public ChOutputFMU {
+        using ChOutputFMU::ChOutputFMU;
+        std::string cls;
+        void row(const char* type, const std::string& name, ChCausalityType c, ChVariabilityType v, const std::string& value) {
+            std::printf("members,member,%s,%s,%s,%d,%d,%s\n", cls.c_str(), getCurrentVarName(name).c_str(), type, (int)c,
+                        (int)v, value.c_str());
+            ++nitems.top();
+        }
+        static std::string real(double x) { char t[40]; std::snprintf(t, sizeof t, "%.17g", x); return t; }
+        void out(ChNameValue<bool> b) override { row("Boolean", b.name(), b.GetCausality(), b.GetVariability(), b.value() ? "1" : "0"); }
+        void out(ChNameValue<int> b) override { row("Integer", b.name(), b.GetCausality(), b.GetVariability(), std::to_string(b.value())); }
+        void out(ChNameValue<double> b) override { row("Real", b.name(), b.GetCausality(), b.GetVariability(), real(b.value())); }
+        void out(ChNameValue<float> b) override { row("Float", b.name(), b.GetCausality(), b.GetVariability(), real(b.value())); }
+        void out(ChNameValue<char> b) override { row("Char", b.name(), b.GetCausality(), b.GetVariability(), std::to_string((int)b.value())); }
+        void out(ChNameValue<unsigned int> b) override { row("Unsigned", b.name(), b.GetCausality(), b.GetVariability(), std::to_string(b.value())); }
+        void out(ChNameValue<std::string> b) override { row("String", b.name(), b.GetCausality(), b.GetVariability(), b.value()); }
+        void out(ChNameValue<unsigned long> b) override { row("UnsignedLong", b.name(), b.GetCausality(), b.GetVariability(), std::to_string(b.value())); }
+        void out(ChNameValue<unsigned long long> b) override { row("UnsignedLong", b.name(), b.GetCausality(), b.GetVariability(), std::to_string(b.value())); }
+        void out(ChNameValue<ChEnumMapperBase> b) override { row("Enum", b.name(), b.GetCausality(), b.GetVariability(), b.value().GetValueAsString()); }
+    };
+    auto hidden = chrono_types::make_shared<ChVisualShapeBox>(0.5, 1.25, 4);
+    hidden->SetVisible(false);
+    hidden->SetMutable(true);
+    hidden->SetDoubleFaced(true);
+    std::vector<std::pair<std::string, std::shared_ptr<ChVisualShape>>> shapes{
+        {"ChVisualShapeBox", chrono_types::make_shared<ChVisualShapeBox>(1, 2, 3)},
+        {"ChVisualShapeBox", hidden},
+        {"ChVisualShapeSphere", chrono_types::make_shared<ChVisualShapeSphere>(0.7)},
+        {"ChVisualShapeEllipsoid", chrono_types::make_shared<ChVisualShapeEllipsoid>(1, 2.5, -3)},
+        {"ChVisualShapeCylinder", chrono_types::make_shared<ChVisualShapeCylinder>(0.4, 1.5)},
+        {"ChVisualShapeCapsule", chrono_types::make_shared<ChVisualShapeCapsule>(0.3, 0.8)},
+        {"ChVisualShapeBarrel", chrono_types::make_shared<ChVisualShapeBarrel>(-0.5, 0.75, 1.5, 0.25, -0.125)}};
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        Probe holder;
+        Recorder rec(holder);
+        rec.SetUseVersions(false);
+        rec.cls = shapes[i].first;
+        std::string name = "VISUALIZER[" + std::to_string(i) + "].shape";
+        rec << CHNVP(shapes[i].second, name.c_str());
+    }
     return argc == 2 ? 0 : 1;
 }
 CPP
@@ -286,7 +338,7 @@ def rows(path):
 probe = [line.rstrip("\n").split(",", 2) for line in open(sys.argv[2])]
 with open(sys.argv[3], "w", newline="") as f:
     w = csv.writer(f, lineterminator="\n")
-    for case in ["archive", "archive-integer", "visual", "visual-real"]:
+    for case in ["archive", "archive-integer", "visual", "visual-real", "visual-unversioned", "members"]:
         for line in open(sys.argv[2]):
             fields = line.rstrip("\n").split(",")
             if fields[0] == case and fields[1] in ("item", "shape"):
@@ -297,7 +349,7 @@ with open(sys.argv[3], "w", newline="") as f:
                 w.writerow([case] + row)
         for line in open(sys.argv[2]):
             fields = line.rstrip("\n").split(",")
-            if fields[0] == case and fields[1] in ("move", "value", "get"):
+            if fields[0] == case and fields[1] in ("move", "value", "get", "member"):
                 w.writerow(fields)
             if fields[0] == case and fields[1] == "reject":
                 w.writerow(line.rstrip("\n").split(",", 2))

@@ -13,7 +13,7 @@ pub struct Material {
 }
 
 impl Material {
-    fn valid(self) -> bool {
+    pub(super) fn valid(self) -> bool {
         self.young.is_finite()
             && self.young > 0.
             && self.poisson > -1.
@@ -22,22 +22,54 @@ impl Material {
     }
 
     // ChDemUtilities.h::materialPropertyCombine and ChSystemDem_impl.cpp.
-    fn combine(self, other: Self) -> Option<Effective> {
-        let compliance = |m: Self| (1. - m.poisson * m.poisson) / m.young;
-        let shear = |m: Self| 2. * (2. - m.poisson) * (1. + m.poisson) / m.young;
-        let e = (compliance(self) + compliance(other)).recip();
-        let g = (shear(self) + shear(other)).recip();
-        let log = self.restitution.min(other.restitution).max(1e-7).ln();
-        let beta = log / crate::math::hypot(log, std::f64::consts::PI);
+    pub(super) fn combine(self, other: Self, boundary: bool) -> Option<Effective> {
+        let (e, g) = super::utilities::material_property_combine(
+            self.young,
+            other.young,
+            self.poisson,
+            other.poisson,
+        )?;
+        let beta = restitution_beta(self.restitution.min(other.restitution), boundary);
         (e.is_finite() && g.is_finite() && e > 0. && g > 0.).then_some(Effective { e, g, beta })
+    }
+}
+
+/// The damping factor beta = ln e / sqrt(ln² e + pi²) of the material-based
+/// law for restitution `e`, as the compiled C++ computes it: `e` is stored
+/// as `float` and clamped below at `EPSILON` = 1e-7, the logarithm is a
+/// `float`. For sphere pairs (`calcSphereNormalForces_matBased` of
+/// `ChDemSMC.cuh`) the sum under the root is double with `PI_F` =
+/// 3.1415926 and beta is rounded to `float`; for boundaries
+/// (`addBCForces_Sphere_matBased` and the plane and cylinder kernels of
+/// `ChDemBoundaryConditions.cuh`) every operation is `float`, with
+/// `GPU_PI_F`. `rust/tests/dem_restitution.rs` replays the host build of
+/// both lines to one float ulp; the double formula differs from them by up
+/// to 8.5e-8 relative. Returns NaN for a NaN restitution.
+pub fn restitution_beta(restitution: f64, boundary: bool) -> f64 {
+    let e = restitution as f32;
+    // A double logarithm rounded to float is the correctly rounded float
+    // logarithm on every target. The logf of the host build and of CUDA is
+    // not correctly rounded: at 0.915, 0.975 and 0.985 the host value is one
+    // ulp away.
+    let log = if f64::from(e) < 1e-7 {
+        1e-7_f64.ln() as f32
+    } else {
+        f64::from(e).ln() as f32
+    };
+    if boundary {
+        let pi = super::record::BOUNDARY_PI as f32;
+        f64::from(log / (log * log + pi * pi).sqrt())
+    } else {
+        let pi = super::record::PAIR_PI;
+        f64::from((f64::from(log) / (f64::from(log * log) + pi * pi).sqrt()) as f32)
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Effective {
-    e: f64,
+    pub(super) e: f64,
     g: f64,
-    beta: f64,
+    pub(super) beta: f64,
 }
 
 impl Effective {
@@ -101,12 +133,18 @@ impl Dem {
         if !sphere.valid() || !wall.valid() || !coefficient.is_finite() || coefficient < 0. {
             return false;
         }
-        let (Some(pair), Some(boundary)) = (sphere.combine(sphere), sphere.combine(wall)) else {
+        let (Some(pair), Some(boundary)) =
+            (sphere.combine(sphere, false), sphere.combine(wall, true))
+        else {
             return false;
         };
         self.materials = Some(([sphere, wall], coefficient));
         self.effective = Some([pair, boundary]);
         self.friction = None;
+        // Coefficients set apart belong to the coefficient-based law, and a
+        // mesh material to the previous sphere material.
+        self.surfaces = None;
+        self.mesh_material = None;
         self.multi_step = coefficient > 0.;
         self.history.clear();
         true

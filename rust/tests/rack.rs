@@ -16,6 +16,7 @@ fn close(a: f64, b: f64) {
 
 fn supported(side: f64) -> System {
     let mut s = System::new(Vec3::ZERO);
+    s.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut ground = Body::new(1., Vec3::ZERO).unwrap();
     ground.fixed = true;
     s.add_body(ground);
@@ -82,6 +83,7 @@ fn speed_motor_reaction_includes_rack_inertia_and_steady_external_load() {
 #[test]
 fn unconstrained_bodies_exchange_linear_and_angular_impulse_at_a_common_point() {
     let mut s = System::new(Vec3::ZERO);
+    s.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut gear = Body::new(2., Vec3::ZERO).unwrap();
     gear.inertia = Vec3::new(1., 1., 2.);
     gear.velocity = 2. * Vec3::X;

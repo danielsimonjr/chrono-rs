@@ -1,9 +1,11 @@
 //! Restart the DEM solver from the last published state. The spatial grid,
 //! force accumulators and trial particles are rebuilt on the next step.
 
+use super::boundary::{BoundaryEntry, BoundaryKind, PositionFunction, MAX_POSITION_SAMPLES};
+use super::record::ContactRecord;
 use super::{
     Acceleration, Cone, Contact, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane,
-    Sphere, MAX_BOUNDARIES, MAX_MESH_FACES, MAX_MESH_VERTICES,
+    Sphere, Surface, SurfaceCoefficients, MAX_BOUNDARIES, MAX_MESH_FACES, MAX_MESH_VERTICES,
 };
 use crate::archive::{Reader, Writer};
 use crate::math::{Frame, Vec3};
@@ -30,6 +32,17 @@ const MIN_MESH_BYTES: usize =
     20 * size_of::<f64>() + 3 * size_of::<u32>() + 3 * VERTEX_BYTES + FACE_BYTES;
 const MESH_ROLLING_TAG: [u8; 4] = *b"DR01";
 const FRICTION_TAG: [u8; 4] = *b"DF01";
+// Boundary IDs, switches, position functions and the motion of the box.
+const BOUNDARY_TAG: [u8; 4] = *b"DB01";
+// Kind, index, three flags and the origin, heights and rotation.
+const ENTRY_BYTES: usize = 1 + 4 + 3 + 11 * size_of::<f64>() + 4;
+const SAMPLE_BYTES: usize = 4 * size_of::<f64>();
+// Recording flag, durations, accelerations, partner keys and records.
+const CONTACT_STATE_TAG: [u8; 4] = *b"DK01";
+// Coefficients set apart per surface, the mesh material and mesh adhesion.
+const SURFACE_TAG: [u8; 4] = *b"DQ01";
+const KEY_BYTES: usize = 1 + 2 * 4;
+const RECORD_BYTES: usize = 2 * 4 + 1 + 15 * size_of::<f64>() + size_of::<f64>();
 const FRICTION: u8 = 1;
 const SPINS: u8 = 2;
 const HISTORY: u8 = 4;
@@ -167,17 +180,8 @@ impl Dem {
             }
             if self.multi_step {
                 w.usize(self.history.len())?;
-                for (contact, &displacement) in &self.history {
-                    let (kind, a, b) = match contact {
-                        Contact::Pair(i, j) => (0, *i, *j),
-                        Contact::Wall(i, wall) => (1, *i, *wall),
-                        Contact::Cylinder(i, id) => (2, *i, *id),
-                        Contact::Sphere(i, id) => (3, *i, *id),
-                        Contact::Mesh(i, id) => (4, *i, *id),
-                    };
-                    w.u8(kind)?;
-                    w.usize(a)?;
-                    w.usize(b)?;
+                for (&contact, &displacement) in &self.history {
+                    write_key(&mut w, contact)?;
                     w.vec3(displacement)?;
                 }
             }
@@ -205,6 +209,9 @@ impl Dem {
                 }
             }
         }
+        self.write_surfaces(&mut w)?;
+        self.write_boundary_state(&mut w)?;
+        self.write_contact_state(&mut w)?;
         Some(w.finish())
     }
 
@@ -265,10 +272,7 @@ impl Dem {
             }
             tag = next_tag(&mut r)?;
         }
-        if let Some(tag) = tag {
-            if tag != FRICTION_TAG {
-                return None;
-            }
+        if tag == Some(FRICTION_TAG) {
             let flags = r.u8()?;
             let multi_step = flags & HISTORY != 0;
             if flags == 0
@@ -340,6 +344,30 @@ impl Dem {
                 }
             }
             dem.read_motion(&mut r, flags)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(SURFACE_TAG) {
+            dem.read_surfaces(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(BOUNDARY_TAG) {
+            dem.read_boundary_state(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag == Some(CONTACT_STATE_TAG) {
+            dem.read_contact_state(&mut r)?;
+            tag = next_tag(&mut r)?;
+        }
+        if tag.is_some() {
+            return None;
+        }
+        // Before the first step only a contact history file gives shear
+        // springs (Dem::read_contact_history), and it lists their contacts.
+        if dem.time == 0. && !dem.history.is_empty() {
+            let known: std::collections::BTreeSet<_> = dem.contact_keys.iter().collect();
+            if dem.history.keys().any(|k| !known.contains(k)) {
+                return None;
+            }
         }
         // Reactions are accumulated across contacts with signed normal
         // damping. Opposing normal terms can cancel while shear remains.
@@ -516,6 +544,7 @@ impl Dem {
             // Re-normalizing would perturb an exact restart.
             self.planes.push(plane);
             self.plane_forces.push(force);
+            self.register_boundary(BoundaryKind::Plane(self.planes.len() - 1));
         }
         Some(())
     }
@@ -712,6 +741,393 @@ impl Dem {
         self.valid_motion_history().then_some(())
     }
 
+    // The state of [super::boundary], written only when it differs from that
+    // of a system rebuilt from the boundary sections.
+    fn write_boundary_state(&self, w: &mut Writer) -> Option<()> {
+        let kinds = (0..self.planes.len())
+            .map(BoundaryKind::Plane)
+            .chain((0..self.cylinders.len()).map(BoundaryKind::Cylinder))
+            .chain((0..self.cones.len()).map(BoundaryKind::Cone))
+            .chain((0..self.spheres.len()).map(BoundaryKind::Sphere));
+        let canonical: Vec<_> = kinds.filter_map(|k| self.new_entry(k)).collect();
+        let same = |a: &BoundaryEntry, b: &BoundaryEntry| {
+            a.kind == b.kind
+                && a.active == b.active
+                && a.tracked == b.tracked
+                && a.offset.is_zero()
+                && a.rotation.is_none()
+        };
+        let plain = self.boundaries.len() == canonical.len()
+            && self
+                .boundaries
+                .iter()
+                .zip(&canonical)
+                .all(|(a, b)| same(a, b))
+            && self.box_fixed
+            && self.box_motion.is_zero()
+            && self.box_velocity == Vec3::ZERO
+            && self.box_rest == [self.min, self.max]
+            && !self.compiled_quirks;
+        if plain {
+            return Some(());
+        }
+        for byte in BOUNDARY_TAG {
+            w.u8(byte)?;
+        }
+        let samples = |w: &mut Writer, f: &PositionFunction| -> Option<()> {
+            let list = f.samples()?;
+            w.usize(list.len())?;
+            for (t, p) in list {
+                w.f64(t)?;
+                w.vec3(p)?;
+            }
+            Some(())
+        };
+        w.usize(self.boundaries.len())?;
+        for e in &self.boundaries {
+            let (kind, index) = match e.kind {
+                BoundaryKind::Plane(k) => (0, k),
+                BoundaryKind::Cylinder(k) => (1, k),
+                BoundaryKind::Cone(k) => (2, k),
+                BoundaryKind::Sphere(k) => (3, k),
+                BoundaryKind::Wall(_) => return None,
+            };
+            w.u8(kind)?;
+            w.usize(index)?;
+            w.bool(e.active)?;
+            w.bool(e.tracked)?;
+            w.bool(e.rotation.is_some())?;
+            w.vec3(e.origin)?;
+            w.f64(e.heights[0])?;
+            w.f64(e.heights[1])?;
+            let (center, omega) = e.rotation.unwrap_or((Vec3::ZERO, Vec3::ZERO));
+            w.vec3(center)?;
+            w.vec3(omega)?;
+            samples(w, &e.offset)?;
+        }
+        w.bool(self.box_fixed)?;
+        w.bool(self.compiled_quirks)?;
+        w.vec3(self.box_rest[0])?;
+        w.vec3(self.box_rest[1])?;
+        w.vec3(self.box_velocity)?;
+        samples(w, &self.box_motion)
+    }
+
+    fn read_boundary_state(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let samples = |r: &mut Reader<'_>| -> Option<PositionFunction> {
+            let count = r.count(SAMPLE_BYTES)?;
+            if count == 0 {
+                return Some(PositionFunction::Zero);
+            }
+            if count > MAX_POSITION_SAMPLES {
+                return None;
+            }
+            let mut list = Vec::new();
+            list.try_reserve_exact(count).ok()?;
+            for _ in 0..count {
+                list.push((r.f64()?, r.vec3()?));
+            }
+            PositionFunction::table(&list)
+        };
+        let count = r.count(ENTRY_BYTES)?;
+        if count != self.boundaries.len() {
+            return None;
+        }
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            let kind = r.u8()?;
+            let index = r.usize()?;
+            let kind = match kind {
+                0 if index < self.planes.len() => BoundaryKind::Plane(index),
+                1 if index < self.cylinders.len() => BoundaryKind::Cylinder(index),
+                2 if index < self.cones.len() => BoundaryKind::Cone(index),
+                3 if index < self.spheres.len() => BoundaryKind::Sphere(index),
+                _ => return None,
+            };
+            let mut e = BoundaryEntry::new(kind, Vec3::ZERO, [0.; 2]);
+            e.active = r.bool()?;
+            e.tracked = r.bool()?;
+            let rotation = r.bool()?;
+            e.origin = r.vec3()?;
+            e.heights = [r.f64()?, r.f64()?];
+            let (center, omega) = (r.vec3()?, r.vec3()?);
+            if !e.origin.is_finite()
+                || !e.heights.iter().all(|h| h.is_finite())
+                || !center.is_finite()
+                || !omega.is_finite()
+                || (!rotation && (center != Vec3::ZERO || omega != Vec3::ZERO))
+                || (rotation && !matches!(kind, BoundaryKind::Plane(_)))
+                || entries.iter().any(|x: &BoundaryEntry| x.kind == kind)
+            {
+                return None;
+            }
+            e.rotation = rotation.then_some((center, omega));
+            e.offset = samples(r)?;
+            entries.push(e);
+        }
+        let fixed = r.bool()?;
+        let quirks = r.bool()?;
+        let rest = [r.vec3()?, r.vec3()?];
+        let velocity = r.vec3()?;
+        let motion = samples(r)?;
+        if !rest.iter().all(|v| v.is_finite()) || !velocity.is_finite() {
+            return None;
+        }
+        self.boundaries = entries;
+        self.box_fixed = fixed;
+        self.compiled_quirks = quirks;
+        self.box_rest = rest;
+        self.box_velocity = velocity;
+        self.box_motion = motion;
+        Some(())
+    }
+
+    // A contact key of this system: kind, two indices.
+    fn read_key(&self, r: &mut Reader<'_>) -> Option<Contact> {
+        let n = self.particles.len();
+        let walls = self.wall_forces.len() + self.planes.len();
+        let kind = r.u8()?;
+        let a = r.usize()?;
+        let b = r.usize()?;
+        Some(match kind {
+            0 if a < b && b < n => Contact::Pair(a, b),
+            1 if a < n && b < walls => Contact::Wall(a, b),
+            2 if a < n && b < self.cylinders.len() => Contact::Cylinder(a, b),
+            3 if a < n && b < self.spheres.len() => Contact::Sphere(a, b),
+            4 if a < n && b < self.meshes.len() => Contact::Mesh(a, b),
+            _ => return None,
+        })
+    }
+
+    // Flags 1: three surfaces of six coefficients; 2: the mesh material;
+    // 4: the mesh adhesion ratio; 8: mesh collision off; 16: verbosity,
+    // mesh verbosity, output mode and output flags; 32: the fixed step size;
+    // 64: the largest safe velocity.
+    // Written only when one differs from the default.
+    fn write_surfaces(&self, w: &mut Writer) -> Option<()> {
+        let flags = u8::from(self.surfaces.is_some())
+            | u8::from(self.mesh_material.is_some()) << 1
+            | u8::from(self.mesh_adhesion.is_some()) << 2
+            | u8::from(!self.mesh_collision) << 3
+            | u8::from(self.output != super::output::OutputSettings::default()) << 4
+            | u8::from(self.fixed_step != 1e-4) << 5
+            | u8::from(self.max_safe_velocity != f64::INFINITY) << 6;
+        if flags == 0 {
+            return Some(());
+        }
+        for byte in SURFACE_TAG {
+            w.u8(byte)?;
+        }
+        w.u8(flags)?;
+        for c in self.surfaces.iter().flatten() {
+            for v in [
+                c.normal_stiffness,
+                c.normal_damping,
+                c.friction,
+                c.tangential_stiffness,
+                c.tangential_damping,
+                c.spinning,
+            ] {
+                w.f64(v)?;
+            }
+        }
+        if let Some(m) = self.mesh_material {
+            for v in [m.young, m.poisson, m.restitution] {
+                w.f64(v)?;
+            }
+        }
+        if let Some(ratio) = self.mesh_adhesion {
+            w.f64(ratio)?;
+        }
+        if flags & 16 != 0 {
+            let o = &self.output;
+            for v in [o.verbosity as u8, o.mesh_verbosity as u8, o.mode as u8] {
+                w.u8(v)?;
+            }
+            w.usize(o.flags as usize)?;
+        }
+        if flags & 32 != 0 {
+            w.f64(self.fixed_step_size())?;
+        }
+        if flags & 64 != 0 {
+            w.f64(self.max_safe_velocity)?;
+        }
+        Some(())
+    }
+
+    fn read_surfaces(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let flags = r.u8()?;
+        if flags == 0 || flags > 127 {
+            return None;
+        }
+        self.mesh_collision = flags & 8 == 0;
+        if flags & 1 != 0 {
+            for surface in [Surface::Pair, Surface::Wall, Surface::Mesh] {
+                let c = SurfaceCoefficients {
+                    normal_stiffness: r.f64()?,
+                    normal_damping: r.f64()?,
+                    friction: r.f64()?,
+                    tangential_stiffness: r.f64()?,
+                    tangential_damping: r.f64()?,
+                    spinning: r.f64()?,
+                };
+                if !self.set_surface_coefficients(surface, c) {
+                    return None;
+                }
+            }
+        }
+        if flags & 2 != 0 {
+            let material = Material {
+                young: r.f64()?,
+                poisson: r.f64()?,
+                restitution: r.f64()?,
+            };
+            if !self.set_mesh_material(Some(material)) {
+                return None;
+            }
+        }
+        if flags & 4 != 0 && !self.set_mesh_adhesion(Some(r.f64()?)) {
+            return None;
+        }
+        if flags & 16 != 0 {
+            use super::output::{MeshVerbosity, OutputMode, Verbosity};
+            let verbosity = [Verbosity::Quiet, Verbosity::Info, Verbosity::Metrics];
+            let mesh = [MeshVerbosity::Quiet, MeshVerbosity::Info];
+            let modes = [
+                OutputMode::Csv,
+                OutputMode::Binary,
+                OutputMode::Hdf5,
+                OutputMode::None,
+            ];
+            self.set_verbosity(*verbosity.get(usize::from(r.u8()?))?);
+            self.set_mesh_verbosity(*mesh.get(usize::from(r.u8()?))?);
+            self.set_output_mode(*modes.get(usize::from(r.u8()?))?);
+            if !self.set_output_flags(u32::try_from(r.usize()?).ok()?) {
+                return None;
+            }
+        }
+        if flags & 32 != 0 && !self.set_fixed_step_size(r.f64()?) {
+            return None;
+        }
+        if flags & 64 != 0 && !self.set_max_safe_velocity(r.f64()?) {
+            return None;
+        }
+        Some(())
+    }
+
+    // The contact state of the last step: recording flag, durations of the
+    // material-based law, accelerations, partner keys and records.
+    fn write_contact_state(&self, w: &mut Writer) -> Option<()> {
+        if !self.recording
+            && self.durations.is_empty()
+            && self.accelerations.is_empty()
+            && self.contact_keys.is_empty()
+            && self.records.is_empty()
+        {
+            return Some(());
+        }
+        for byte in CONTACT_STATE_TAG {
+            w.u8(byte)?;
+        }
+        w.bool(self.recording)?;
+        w.usize(self.durations.len())?;
+        for (&key, &duration) in &self.durations {
+            write_key(w, key)?;
+            w.f64(duration)?;
+        }
+        w.usize(self.accelerations.len())?;
+        for &a in &self.accelerations {
+            w.vec3(a)?;
+        }
+        w.usize(self.contact_keys.len())?;
+        for &key in &self.contact_keys {
+            write_key(w, key)?;
+        }
+        w.usize(self.records.len())?;
+        for r in &self.records {
+            w.usize(r.particle)?;
+            w.usize(r.partner)?;
+            w.bool(r.boundary)?;
+            for v in [
+                r.normal_force,
+                r.tangential_force,
+                r.tangential_displacement,
+                r.rolling_torque,
+                r.rolling_velocity,
+            ] {
+                w.vec3(v)?;
+            }
+            w.f64(r.collision_time)?;
+        }
+        Some(())
+    }
+
+    fn read_contact_state(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let n = self.particles.len();
+        self.recording = r.bool()?;
+        let count = r.count(KEY_BYTES + 8)?;
+        for _ in 0..count {
+            let key = self.read_key(r)?;
+            let duration = r.f64()?;
+            if !duration.is_finite()
+                || duration <= 0.
+                || self.durations.insert(key, duration).is_some()
+            {
+                return None;
+            }
+        }
+        let count = r.count(24)?;
+        if count != 0 && count != n {
+            return None;
+        }
+        self.accelerations.try_reserve_exact(count).ok()?;
+        for _ in 0..count {
+            let a = r.vec3()?;
+            if !a.is_finite() {
+                return None;
+            }
+            self.accelerations.push(a);
+        }
+        let count = r.count(KEY_BYTES)?;
+        self.contact_keys.try_reserve_exact(count).ok()?;
+        for _ in 0..count {
+            let key = self.read_key(r)?;
+            self.contact_keys.push(key);
+        }
+        let count = r.count(RECORD_BYTES)?;
+        self.records.try_reserve_exact(count).ok()?;
+        for _ in 0..count {
+            let particle = r.usize()?;
+            let partner = r.usize()?;
+            let boundary = r.bool()?;
+            let mut v = [Vec3::ZERO; 5];
+            for x in &mut v {
+                *x = r.vec3()?;
+            }
+            let collision_time = r.f64()?;
+            if particle >= n
+                || (!boundary && partner >= n)
+                || (boundary && partner >= self.boundary_id_count())
+                || !v.iter().all(|x| x.is_finite())
+                || !collision_time.is_finite()
+            {
+                return None;
+            }
+            self.records.push(ContactRecord {
+                particle,
+                partner,
+                boundary,
+                normal_force: v[0],
+                tangential_force: v[1],
+                tangential_displacement: v[2],
+                rolling_torque: v[3],
+                rolling_velocity: v[4],
+                collision_time,
+            });
+        }
+        Some(())
+    }
+
     fn read_history(&mut self, r: &mut Reader<'_>) -> Option<()> {
         let count = r.count(CONTACT_BYTES)?;
         let n = self.particles.len();
@@ -722,21 +1138,11 @@ impl Dem {
         let limit = particles * particles.saturating_sub(1) / 2
             + (walls + self.cylinders.len() + self.spheres.len() + self.meshes.len()) as u64
                 * particles;
-        if count as u64 > limit || (self.time == 0. && count != 0) {
+        if count as u64 > limit {
             return None;
         }
         for _ in 0..count {
-            let kind = r.u8()?;
-            let a = r.usize()?;
-            let b = r.usize()?;
-            let contact = match kind {
-                0 if a < b && b < n => Contact::Pair(a, b),
-                1 if a < n && b < walls => Contact::Wall(a, b),
-                2 if a < n && b < self.cylinders.len() => Contact::Cylinder(a, b),
-                3 if a < n && b < self.spheres.len() => Contact::Sphere(a, b),
-                4 if a < n && b < self.meshes.len() => Contact::Mesh(a, b),
-                _ => return None,
-            };
+            let contact = self.read_key(r)?;
             // Require the writer's strict BTreeMap order, including across
             // contact kinds. Geometry may already have separated this step.
             if self
@@ -750,6 +1156,19 @@ impl Dem {
         }
         Some(())
     }
+}
+
+fn write_key(w: &mut Writer, contact: Contact) -> Option<()> {
+    let (kind, a, b) = match contact {
+        Contact::Pair(i, j) => (0, i, j),
+        Contact::Wall(i, wall) => (1, i, wall),
+        Contact::Cylinder(i, id) => (2, i, id),
+        Contact::Sphere(i, id) => (3, i, id),
+        Contact::Mesh(i, id) => (4, i, id),
+    };
+    w.u8(kind)?;
+    w.usize(a)?;
+    w.usize(b)
 }
 
 #[cfg(test)]
@@ -1174,6 +1593,7 @@ mod tests {
             spin: 0.1,
         });
         dem.plane_forces.push(Vec3::ZERO);
+        dem.register_boundary(BoundaryKind::Plane(0));
         dem.step(0.001).unwrap();
         assert!(dem.history.contains_key(&Contact::Wall(0, 6)));
         assert_ne!(dem.plane_forces[0], Vec3::ZERO);

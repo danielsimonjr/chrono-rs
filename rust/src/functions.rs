@@ -145,7 +145,18 @@ pub fn sine(x: f64, amplitude: f64, frequency_hz: f64, phase_rad: f64, shift: f6
     {
         return INVALID;
     }
-    let w = TAU * frequency_hz;
+    sine_rate(x, amplitude, TAU * frequency_hz, phase_rad, shift)
+}
+
+/// Sinusoid with angular rate in rad per unit of x, as ChFunctionSine stores it.
+pub fn sine_rate(x: f64, amplitude: f64, rate: f64, phase_rad: f64, shift: f64) -> Sample {
+    if ![x, amplitude, rate, phase_rad, shift]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return INVALID;
+    }
+    let w = rate;
     let (s, c) = (w * x + phase_rad).sin_cos();
     let y = amplitude * s;
     let dy = amplitude * w * c;
@@ -268,52 +279,228 @@ pub fn sine_step(x: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> Sample {
     ]
 }
 
-/// Piecewise linear table with clamped ends or linear extrapolation.
-#[derive(Clone, Debug)]
+/// Largest point count of an [Interpolator].
+pub const MAX_TABLE_POINTS: usize = 1_000_000;
+
+/// ChFunctionInterp: piecewise linear table with clamped ends or linear
+/// extrapolation. Like the C++ class it keeps a cursor at the point after
+/// the last interior lookup, which decides the segment at an interior knot
+/// (the left one for a value when the cursor is valid). A copy and
+/// [Self::reset] clear the cursor, as C++ sets it to `end()`.
+#[derive(Debug)]
 pub struct Interpolator {
     points: Vec<(f64, f64)>,
     extrapolate: bool,
+    // Index of the C++ m_last_greater; points.len() stands for end().
+    // An atomic, so that a table behind an Arc can move to another thread. One thread reads a
+    // table at a time: the cursor decides the side of a derivative at a point of the table.
+    cursor: std::sync::atomic::AtomicUsize,
+}
+
+impl Clone for Interpolator {
+    fn clone(&self) -> Self {
+        Self {
+            points: self.points.clone(),
+            extrapolate: self.extrapolate,
+            cursor: std::sync::atomic::AtomicUsize::new(self.points.len()),
+        }
+    }
+}
+
+impl Default for Interpolator {
+    /// An empty table without extrapolation, as ChFunctionInterp().
+    fn default() -> Self {
+        Self {
+            points: Vec::new(),
+            extrapolate: false,
+            cursor: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
 }
 
 impl Interpolator {
-    /// Accept unordered input. Reject duplicate abscissas and non-finite data.
+    /// Accept unordered input. Reject duplicate abscissas, non-finite data
+    /// and more than [MAX_TABLE_POINTS] points.
     pub fn new(mut points: Vec<(f64, f64)>, extrapolate: bool) -> Option<Self> {
-        if points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+        if points.len() > MAX_TABLE_POINTS
+            || points.iter().any(|(x, y)| !x.is_finite() || !y.is_finite())
+        {
             return None;
         }
         points.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         if points.windows(2).any(|p| p[0].0 == p[1].0) {
             return None;
         }
+        let end = points.len();
         Some(Self {
             points,
             extrapolate,
+            cursor: std::sync::atomic::AtomicUsize::new(end),
         })
     }
 
-    pub(crate) fn value_slope(&self, x: f64) -> (f64, f64) {
+    pub fn function_type(&self) -> crate::function_law::FunctionType {
+        crate::function_law::FunctionType::Interp
+    }
+
+    /// AddPoint. A repeated abscissa replaces its value only with
+    /// `overwrite`; otherwise, and for non-finite input or a full table, the
+    /// call returns None and the table is unchanged. The cursor keeps its
+    /// point, as a C++ map iterator does.
+    pub fn add_point(&mut self, x: f64, y: f64, overwrite: bool) -> Option<()> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let i = self.points.partition_point(|&(u, _)| u < x);
+        if self.points.get(i).is_some_and(|&(u, _)| u == x) {
+            if !overwrite {
+                return None;
+            }
+            self.points[i].1 = y;
+            return Some(());
+        }
+        if self.points.len() >= MAX_TABLE_POINTS {
+            return None;
+        }
+        self.points.insert(i, (x, y));
+        if i <= self.cursor.load(std::sync::atomic::Ordering::Relaxed) {
+            self.cursor.store(
+                self.cursor.load(std::sync::atomic::Ordering::Relaxed) + 1,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+        Some(())
+    }
+
+    /// Reset: remove every point and clear the cursor.
+    pub fn reset(&mut self) {
+        self.points.clear();
+        self.cursor.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// GetTable: the points in increasing abscissa.
+    pub fn table(&self) -> &[(f64, f64)] {
+        &self.points
+    }
+
+    /// The cursor: the index of the point after the last interior lookup,
+    /// or the point count when it is cleared.
+    pub fn cursor(&self) -> usize {
+        self.cursor.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// GetStart; None for an empty table, where C++ reads past the end.
+    pub fn start(&self) -> Option<f64> {
+        self.points.first().map(|p| p.0)
+    }
+
+    /// GetEnd; None for an empty table.
+    pub fn end(&self) -> Option<f64> {
+        self.points.last().map(|p| p.0)
+    }
+
+    /// GetMax: the first largest value; None for an empty table.
+    pub fn max(&self) -> Option<f64> {
+        self.points
+            .iter()
+            .map(|p| p.1)
+            .reduce(|a, b| if a < b { b } else { a })
+    }
+
+    /// GetMin: the first smallest value; None for an empty table.
+    pub fn min(&self) -> Option<f64> {
+        self.points
+            .iter()
+            .map(|p| p.1)
+            .reduce(|a, b| if b < a { b } else { a })
+    }
+
+    pub fn set_extrapolate(&mut self, extrapolate: bool) {
+        self.extrapolate = extrapolate;
+    }
+
+    pub fn extrapolate(&self) -> bool {
+        self.extrapolate
+    }
+
+    // Move the cursor as C++ does before an interior lookup. `left` selects
+    // the GetVal test, which keeps a cursor whose segment ends at x.
+    fn segment(&self, x: f64, left: bool) -> usize {
         let p = &self.points;
-        if p.is_empty() {
-            return (0.0, 0.0);
+        let mut c = self.cursor.load(std::sync::atomic::Ordering::Relaxed);
+        if c >= p.len() {
+            c = 1;
         }
-        let last = p.len() - 1;
-        if last == 0 || (!self.extrapolate && x <= p[0].0) {
-            return (p[0].1, 0.0);
-        }
-        if !self.extrapolate && x >= p[last].0 {
-            return (p[last].1, 0.0);
-        }
-        // At an interior knot use the segment to the right.
-        let i = p.partition_point(|&(u, _)| u <= x).clamp(1, last);
-        let (a, ya) = p[i - 1];
-        let (b, yb) = p[i];
-        let slope = (yb - ya) / (b - a);
-        let value = if x >= b {
-            yb + slope * (x - b)
+        let valid = if left {
+            x > p[c - 1].0 && x <= p[c].0
         } else {
-            ya + slope * (x - a)
+            x >= p[c - 1].0 && x < p[c].0
         };
-        (value, slope)
+        if !valid {
+            c = p.partition_point(|&(u, _)| u <= x);
+        }
+        self.cursor.store(c, std::sync::atomic::Ordering::Relaxed);
+        c
+    }
+
+    fn slope(&self, x: f64) -> f64 {
+        let p = &self.points;
+        let n = p.len();
+        if n == 0 {
+            return 0.;
+        }
+        let edge = |i: usize| (p[i + 1].1 - p[i].1) / (p[i + 1].0 - p[i].0);
+        if x <= p[0].0 {
+            return if self.extrapolate && n > 1 {
+                edge(0)
+            } else {
+                0.
+            };
+        }
+        if x >= p[n - 1].0 {
+            return if self.extrapolate && n > 1 {
+                edge(n - 2)
+            } else {
+                0.
+            };
+        }
+        if x.is_nan() {
+            return f64::NAN;
+        }
+        let c = self.segment(x, false);
+        edge(c - 1)
+    }
+
+    fn value(&self, x: f64) -> f64 {
+        let p = &self.points;
+        let n = p.len();
+        if n == 0 {
+            return 0.;
+        }
+        if x <= p[0].0 {
+            return p[0].1 - self.slope(x) * (p[0].0 - x);
+        }
+        if x >= p[n - 1].0 {
+            return p[n - 1].1 + self.slope(x) * (x - p[n - 1].0);
+        }
+        if x.is_nan() {
+            return f64::NAN;
+        }
+        let c = self.segment(x, true);
+        let (x0, y0) = p[c - 1];
+        y0 + (p[c].1 - y0) * (x - x0) / (p[c].0 - x0)
+    }
+
+    /// ChFunctionInterp::GetVal alone, moving the lookup cursor as C++
+    /// does: 0 for an empty table.
+    pub fn get_val(&self, x: f64) -> f64 {
+        self.value(x)
+    }
+
+    /// GetVal and GetDer, in this order.
+    pub(crate) fn value_slope(&self, x: f64) -> (f64, f64) {
+        let y = self.value(x);
+        (y, self.slope(x))
     }
 
     /// Higher derivatives follow ChFunctionInterp's forward differences of
@@ -323,7 +510,7 @@ impl Interpolator {
             return INVALID;
         }
         let (y, dy) = self.value_slope(x);
-        let d2 = |t| forward_derivative(|s| self.value_slope(s).1, t);
+        let d2 = |t| forward_derivative(|s| self.slope(s), t);
         [y, dy, d2(x), forward_derivative(d2, x)]
     }
 }

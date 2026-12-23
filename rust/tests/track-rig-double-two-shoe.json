@@ -1,0 +1,156 @@
+{
+  "Name": "Two-connector DoublePin TrackShoe",
+  "Type": "TrackShoe",
+  "Template": "TrackShoeDoublePin",
+  "Topology": "Two Connectors",
+  "Shoe": {
+    "Length": 0.0984,
+    "Width": 0.2781,
+    "Height": 0.06,
+    "Mass": 18.02,
+    "Inertia": [
+      0.22,
+      0.04,
+      0.25
+    ]
+  },
+  "Connector": {
+    "Radius": 0.02,
+    "Length": 0.054,
+    "Width": 0.02,
+    "Mass": 2.0,
+    "Inertia": [
+      0.1,
+      0.1,
+      0.1
+    ]
+  },
+  "Guide Pin Center": [
+    0.045,
+    0,
+    0.0375
+  ],
+  "Contact": {
+    "Connector Material": {
+      "Coefficient of Friction": 0.8,
+      "Coefficient of Restitution": 0.75,
+      "Properties": {
+        "Young Modulus": 1000000000.0,
+        "Poisson Ratio": 0.3
+      },
+      "Coefficients": {
+        "Normal Stiffness": 200000.0,
+        "Normal Damping": 40.0,
+        "Tangential Stiffness": 200000.0,
+        "Tangential Damping": 20.0
+      }
+    },
+    "Shoe Materials": [
+      {
+        "Coefficient of Friction": 0.8,
+        "Coefficient of Restitution": 0.75,
+        "Properties": {
+          "Young Modulus": 10000000.0,
+          "Poisson Ratio": 0.3
+        },
+        "Coefficients": {
+          "Normal Stiffness": 200000.0,
+          "Normal Damping": 40.0,
+          "Tangential Stiffness": 200000.0,
+          "Tangential Damping": 20.0
+        }
+      },
+      {
+        "Coefficient of Friction": 0.8,
+        "Coefficient of Restitution": 0.75,
+        "Properties": {
+          "Young Modulus": 10000000.0,
+          "Poisson Ratio": 0.3
+        },
+        "Coefficients": {
+          "Normal Stiffness": 200000.0,
+          "Normal Damping": 40.0,
+          "Tangential Stiffness": 200000.0,
+          "Tangential Damping": 20.0
+        }
+      },
+      {
+        "Coefficient of Friction": 0.8,
+        "Coefficient of Restitution": 0.75,
+        "Properties": {
+          "Young Modulus": 10000000.0,
+          "Poisson Ratio": 0.3
+        },
+        "Coefficients": {
+          "Normal Stiffness": 200000.0,
+          "Normal Damping": 40.0,
+          "Tangential Stiffness": 200000.0,
+          "Tangential Damping": 20.0
+        }
+      }
+    ],
+    "Shoe Shapes": [
+      {
+        "Type": "BOX",
+        "Ground Contact": true,
+        "Location": [
+          0,
+          0,
+          -0.015
+        ],
+        "Orientation": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "Dimensions": [
+          0.11,
+          0.19,
+          0.03
+        ],
+        "Material Index": 0
+      },
+      {
+        "Type": "BOX",
+        "Location": [
+          0,
+          0,
+          0.015
+        ],
+        "Orientation": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "Dimensions": [
+          0.1,
+          0.18,
+          0.03
+        ],
+        "Material Index": 1
+      },
+      {
+        "Type": "BOX",
+        "Location": [
+          0.045,
+          0,
+          0.0375
+        ],
+        "Orientation": [
+          1,
+          0,
+          0,
+          0
+        ],
+        "Dimensions": [
+          0.0284,
+          0.0114,
+          0.075
+        ],
+        "Material Index": 2
+      }
+    ]
+  }
+}

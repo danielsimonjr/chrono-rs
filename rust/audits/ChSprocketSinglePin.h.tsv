@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChSprocketSinglePin()	37	rust/src/driveline/track/components.rs M113Side::sprocket	m113Components().left.sprocket	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — M113-specific mass, inertia and pose embedded in each track assembly.
-~ChSprocketSinglePin()	40	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
-GetTemplateName()	43	missing	missing	missing — No runtime template-name query.
+~ChSprocketSinglePin()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName()	43	rust/src/driveline/track/sprocket.rs TrackSprocket::template_name	trackSprocket().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — SprocketSinglePin of the M113 single-pin sprocket.
 GetProfile()	50	rust/src/driveline/track/single_pin.rs m113_sprocket_profile	m113SprocketProfile()	rust/tests/track_single_pin.rs + rust/tests/track_single_pin.mjs — Returns the ten sectors as line endpoints, arc centers, radii and angles.
 GetCollisionCallback()	53	rust/src/driveline/track/single_pin.rs m113_sprocket_contacts	m113SprocketContacts()	rust/tests/track_sprocket.rs + rust/tests/track_sprocket.mjs — Geometric contacts from both tooth planes and the lateral guide. The rig integrates the planar subset.
 GetOuterRadius()	59	rust/src/driveline/track/single_pin.rs OUTER	createSystem().m113SprocketProfile	rust/tests/track_single_pin.rs (not named) + rust/tests/track_single_pin.mjs — Fixed M113 outer radius 0.2605 m used at the outer profile endpoints; the ten tooth sectors are compared with the C++ profile. Reached through m113_sprocket_profile.

@@ -113,6 +113,7 @@ impl From<DeviceError> for Error {
             DeviceError::NonFinite => Self::NonFinite,
             DeviceError::Crowded => Self::TooLarge("more than 12 DEM grains touching one grain"),
             DeviceError::FixedCrowd => Self::TooLarge("more than 256 fixed DEM grains in one cell"),
+            DeviceError::Unsupported(what) => Self::InvalidInput(what),
         }
     }
 }

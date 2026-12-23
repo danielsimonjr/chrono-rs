@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 class ChApi ChFunctionPositionSetpoint	38	rust/src/setpoint.rs PositionSetpoint	createSetpoint("position")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Three-dimensional setpoint with hold modes.
 ChFunctionPositionSetpoint()	40	rust/src/setpoint.rs MotionSetpoint::default	createSetpoint("position")	rust/tests/core_setpoint.rs (not named) + rust/tests/core_setpoint.mjs — First-order hold, zero state at s = 0, as in C++.
-ChFunctionPositionSetpoint(const ChFunctionPositionSetpoint& other)	41	rust/src/setpoint.rs PositionSetpoint	missing	rust/tests/core_setpoint.rs — Copy keeps the state and the history.
-~ChFunctionPositionSetpoint()	42	missing	missing	missing — not needed: owned values use normal lifetime management.
-Clone()	45	rust/src/setpoint.rs PositionSetpoint	missing	rust/tests/core_setpoint.rs — Copy keeps the state and the history.
+ChFunctionPositionSetpoint(const ChFunctionPositionSetpoint& other)	41	missing — n/a: copy of a value type; Clone of PositionSetpoint (rust/src/setpoint.rs).	missing — n/a: copy of a value type; Clone of PositionSetpoint (rust/src/setpoint.rs).	missing — n/a: copy of a value type; Clone of PositionSetpoint (rust/src/setpoint.rs).
+~ChFunctionPositionSetpoint()	42	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+Clone()	45	missing — n/a: copy of a value type; Clone of PositionSetpoint (rust/src/setpoint.rs).	missing — n/a: copy of a value type; Clone of PositionSetpoint (rust/src/setpoint.rs).	missing — n/a: copy of a value type; Clone of PositionSetpoint (rust/src/setpoint.rs).
 enum eChSetpointMode	48	rust/src/setpoint.rs SetpointMode	createSetpoint.mode	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — zero, first, second and override.
 ZERO_ORDER_HOLD	49	rust/src/setpoint.rs SetpointMode::ZeroOrderHold	createSetpoint.setMode("zero")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Constant value, zero rates.
 FIRST_ORDER_HOLD	51	rust/src/setpoint.rs SetpointMode::FirstOrderHold	createSetpoint.setMode("first")	rust/tests/core_setpoint.rs + rust/tests/core_setpoint.mjs — Backward difference velocity.

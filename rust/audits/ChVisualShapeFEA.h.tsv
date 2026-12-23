@@ -19,7 +19,7 @@ void SetBackfaceCull(	143	rust/src/render/scene.rs Object	createRenderScene.obje
 void SetZbufferHide(	147	rust/src/render/scene.rs Object	createRenderScene.object	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option overlay of the object.
 void SetSmoothFaces(	151	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Solids keep their normals next to beams.
 void SetDrawInUndeformedReference(	154	rust/src/render/fea.rs Settings	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Option undeformed.
-void SetWireframe(	157	rust/src/render/model.rs Scene::add_wireframe	createRenderScene.wireframe	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — A line mesh of the edges.
+void SetWireframe(	157	rust/src/render/model.rs Scene::add_wireframe	createRenderScene.wireframe	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs (not named) — A line mesh of the edges.
 void Update(ChObj* updater	187	rust/src/render/fea.rs surface	createRenderScene.elements	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Pass the mesh ID to update a mesh.
 virtual void ArchiveOut(	190	missing	missing	missing — Settings are plain values.
 virtual void ArchiveIn(	191	missing	missing	missing — Settings are plain values.

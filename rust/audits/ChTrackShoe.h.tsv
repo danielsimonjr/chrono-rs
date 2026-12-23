@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChTrackShoe()	39	missing	missing	missing — not needed: C++ subsystem destruction and system removal; Rust drops the value.
+~ChTrackShoe()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetType()	44	missing	missing	missing — No guide-pin type on the shoe. The reader reports the template name only.
 GetIndex()	47	rust/src/driveline/track/drive.rs TrackState::shoes	state().shoes	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — The index is the position in the ordered shoe list, compared shoe by shoe with Chrono.
 GetShoeBody()	50	rust/src/driveline/track/drive.rs ShoeState::frame	state().shoes[i]	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Shoe pose and velocity against ChSystemSMC. No body object.

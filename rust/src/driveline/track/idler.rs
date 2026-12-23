@@ -75,6 +75,14 @@ impl CarrierPose {
 }
 
 impl Idler {
+    /// `GetTemplateName` of ChTranslationalIdler and ChDistanceIdler.
+    pub fn template_name(&self) -> &'static str {
+        match self.tensioner {
+            Tensioner::Spring { .. } => "TranslationalIdler",
+            Tensioner::Distance { .. } => "DistanceIdler",
+        }
+    }
+
     pub fn valid(&self) -> bool {
         let tensioner = match &self.tensioner {
             Tensioner::Distance {

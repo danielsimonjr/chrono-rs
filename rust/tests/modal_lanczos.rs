@@ -20,7 +20,7 @@ fn chrono_modes_converged_quantities() {
         },
     );
     eprintln!(
-        "worst eigenvalue difference {value:.3e} tol, worst subspace difference {vector:.3e} tol"
+        "worst eigenvalue difference {value:.3e} of its bound, worst subspace difference {vector:.3e} of its bound"
     );
 }
 
