@@ -600,7 +600,8 @@ pub fn modes(fit: &Fit) -> Option<Vec<Mode>> {
     // Eigen's real EigenSolver returns exactly real eigenvalues and exact conjugate pairs; the
     // complex Schur form of a real matrix leaves both off by rounding relative to |λ|, which
     // the absolute tolerances of 1e-10 below reject for fast poles. Restore both first.
-    let close = |l: C64| 1e-9 * l.abs().max(1.);
+    // The compiled 1e-10 for ordinary poles, relative to |λ| above 100 rad/s.
+    let close = |l: C64| (1e-12 * l.abs()).max(1e-10);
     let mut lambda = raw.clone();
     for l in &mut lambda {
         if l.im.abs() <= close(*l) {
