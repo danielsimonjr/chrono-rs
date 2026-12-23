@@ -1,52 +1,52 @@
 name	line	rust	js	evidence
 ~ChWheeledVehicle(	53	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetTemplateName(	56	missing (a name)	missing	missing — Changes no number.
-GetAxles(	59	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetAxle(	62	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSuspension(	65	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSteerings(	68	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSteering(	71	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetWheel(	77	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetTire(	83	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetBrake(	87	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetDriveline(	90	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSubchassisList(	93	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSubchassis(	96	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetNumberAxles(	99	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSpindlePos(	102	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSpindleRot(	106	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSpindleLinVel(	110	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSpindleAngVel(	114	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSpindleOmega(	118	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetSteeringAngle(	122	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetWheelbase(	125	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetWheeltrack(	128	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetMinTurningRadius(	132	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetMaxSteeringAngle(	137	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
+GetAxles(	59	rust/src/wheeled.rs VehicleAssembly fields front and rear	missing	missing — not compared with the compiled class.
+GetAxle(	62	rust/src/wheeled.rs VehicleAssembly fields front and rear	missing	missing — not compared with the compiled class.
+GetSuspension(	65	rust/src/wheeled.rs VehicleAssembly fields front and rear (Axle)	missing	missing — not compared with the compiled class.
+GetSteerings(	68	rust/src/wheeled.rs VehicleAssembly field steering	missing	missing — not compared with the compiled class.
+GetSteering(	71	rust/src/wheeled.rs VehicleAssembly field steering	missing	missing — not compared with the compiled class.
+GetWheel(	77	rust/src/wheeled.rs VehicleAssembly fields wheels and outer_wheels	missing	missing — not compared with the compiled class.
+GetTire(	83	missing: the assembly stores no tire; VehicleDefinition tire is an input that is copied to every wheel	missing	missing — no Rust counterpart.
+GetBrake(	87	rust/src/wheeled.rs VehicleAssembly field brakes	missing	missing — not compared with the compiled class.
+GetDriveline(	90	rust/src/wheeled.rs VehicleAssembly field line	missing	missing — not compared with the compiled class.
+GetSubchassisList(	93	missing: VehicleAssembly holds no subchassis; a balancer is placed apart (rust/src/wheeled/balancer.rs)	missing	missing — no Rust counterpart.
+GetSubchassis(	96	missing: VehicleAssembly holds no subchassis; a balancer is placed apart (rust/src/wheeled/balancer.rs)	missing	missing — no Rust counterpart.
+GetNumberAxles(	99	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles)	missing	missing — not compared with the compiled class.
+GetSpindlePos(	102	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
+GetSpindleRot(	106	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
+GetSpindleLinVel(	110	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
+GetSpindleAngVel(	114	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
+GetSpindleOmega(	118	rust/src/wheeled.rs Axle::spindles (the body ID; the System holds the state)	missing	missing — not compared with the compiled class.
+GetSteeringAngle(	122	missing: no steering angle query on the assembly	missing	missing — no Rust counterpart.
+GetWheelbase(	125	rust/src/wheeled.rs VehicleAssembly field wheelbase	missing	missing — not compared with the compiled class.
+GetWheeltrack(	128	rust/src/wheeled.rs Axle::spindles (the track is the spindle separation)	missing	missing — not compared with the compiled class.
+GetMinTurningRadius(	132	missing: no query; the manifest value is not stored	missing	missing — no Rust counterpart.
+GetMaxSteeringAngle(	137	missing: no query; the manifest value is not stored	missing	missing — no Rust counterpart.
 SetSubchassisVisualizationType(	140	missing (visualization is out of scope)	missing	missing — Changes no number.
 SetSuspensionVisualizationType(	144	missing (visualization is out of scope)	missing	missing — Changes no number.
 SetSteeringVisualizationType(	148	missing (visualization is out of scope)	missing	missing — Changes no number.
 SetWheelVisualizationType(	152	missing (visualization is out of scope)	missing	missing — Changes no number.
 SetTireVisualizationType(	156	missing (visualization is out of scope)	missing	missing — Changes no number.
-SetWheelCollide(	160	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-SetChassisVehicleCollide(	164	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
+SetWheelCollide(	160	missing: no collision switch on the assembly	missing	missing — no Rust counterpart.
+SetChassisVehicleCollide(	164	missing: no collision switch on the assembly	missing	missing — no Rust counterpart.
 SetAxleOutput(	168	missing (output database)	missing	missing — Changes no number.
 SetSteeringOutput(	172	missing (output database)	missing	missing — Changes no number.
 SetSubchassisOutput(	176	missing (output database)	missing	missing — Changes no number.
 SetDrivelineOutput(	180	missing (output database)	missing	missing — Changes no number.
-InitializeTire(	185	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-InitializeInertiaProperties(	192	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-Synchronize(	197	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-Synchronize(	205	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-Advance(	213	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-LockAxleDifferential(	217	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-LockCentralDifferential(	222	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-EnableBrakeLocking(	227	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-ApplyParkingBrake(	231	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-ParkingBrake(	234	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-DisconnectDriveline(	238	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-LogConstraintViolations(	241	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-LogSubsystemTypes(	244	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-GetBodyList(	247	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-ExportComponentList(	251	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
-ExportComponentList(	255	rust/src/wheeled.rs VehicleAssembly	missing	missing — not compared with the compiled class.
+InitializeTire(	185	rust/src/wheeled.rs VehicleDefinition field tire (copied to every wheel)	missing	missing — not compared with the compiled class.
+InitializeInertiaProperties(	192	missing: no total mass or inertia of the assembly	missing	missing — no Rust counterpart.
+Synchronize(	197	missing: no single call; the caller sets Steering::actuator, the brakes and the driveline	missing	missing — no Rust counterpart.
+Synchronize(	205	missing: no single call; the caller sets Steering::actuator, the brakes and the driveline	missing	missing — no Rust counterpart.
+Advance(	213	rust/src/coupled.rs Couplings::step	missing	missing — not compared with the compiled class.
+LockAxleDifferential(	217	missing: the locking limit is a parameter; there is no run-time switch	missing	missing — no Rust counterpart.
+LockCentralDifferential(	222	missing: the locking limit is a parameter; there is no run-time switch	missing	missing — no Rust counterpart.
+EnableBrakeLocking(	227	missing: no brake locking switch	missing	missing — no Rust counterpart.
+ApplyParkingBrake(	231	missing: no parking brake	missing	missing — no Rust counterpart.
+ParkingBrake(	234	missing: no parking brake	missing	missing — no Rust counterpart.
+DisconnectDriveline(	238	missing: no disconnect call	missing	missing — no Rust counterpart.
+LogConstraintViolations(	241	missing: no constraint log (diagnostic output)	missing	missing — no Rust counterpart.
+LogSubsystemTypes(	244	missing: no subsystem log (diagnostic output)	missing	missing — no Rust counterpart.
+GetBodyList(	247	missing: no body list; the IDs are fields of VehicleAssembly	missing	missing — no Rust counterpart.
+ExportComponentList(	251	missing: no component export	missing	missing — no Rust counterpart.
+ExportComponentList(	255	missing: no component export	missing	missing — no Rust counterpart.
