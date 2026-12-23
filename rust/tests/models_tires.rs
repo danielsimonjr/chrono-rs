@@ -15,7 +15,7 @@
 //! the vertical curves and onto the bottoming springs. models-tires-right.csv
 //! holds the sweep of the Pac02 classes on the right side, where the coefficients
 //! of the left side are mirrored. models-tires-mount.csv holds the mass, inertia,
-//! size and contact material of the 13 mounted tires.
+//! size and contact material of the 38 mounted tires.
 use chrono_rs::{
     math::{Quat, Vec3},
     physics::{Body, System},
@@ -32,24 +32,57 @@ const WRENCH: std::ops::Range<usize> = 12..18;
 const LOAD: usize = 14;
 
 /// Variant numbers of models-tires.sh.
-const VARIANTS: [&str; 13] = [
+const VARIANTS: [&str; 38] = [
+    "ARTcar_TMeasyTire",
+    "BMW_E90_TMeasyTireFront",
+    "BMW_E90_TMeasyTireRear",
+    "BMW_E90_TMsimpleTireFront",
+    "BMW_E90_TMsimpleTireRear",
+    "CityBus_TMeasyTire",
+    "CityBus_Pac02Tire",
+    "FEDA_TMeasyTire",
+    "FEDA_TMsimpleTire",
+    "Gator_TMeasyTire_Front",
+    "Gator_TMeasyTire_Rear",
+    "G500_TMeasyTireFront",
+    "G500_TMeasyTireRear",
+    "Generic_FialaTire",
+    "Generic_TMeasyTire",
+    "Generic_TMsimpleTire",
+    "Generic_Pac89Tire",
+    "Generic_Pac02Tire",
     "HMMWV_FialaTire",
     "HMMWV_TMeasyTire",
     "HMMWV_TMsimpleTire",
     "HMMWV_Pac89Tire",
     "HMMWV_Pac02Tire",
+    "Cherokee_TMeasyTire",
     "Sedan_TMeasyTire",
     "Sedan_TMsimpleTire",
     "Sedan_Pac02Tire",
-    "CityBus_TMeasyTire",
-    "CityBus_Pac02Tire",
-    "HMMWV_RigidTire",
-    "Sedan_RigidTire",
+    "ARTcar_RigidTire",
     "CityBus_RigidTire",
+    "FEDA_RigidTire",
+    "Gator_RigidTire_Front",
+    "Gator_RigidTire_Rear",
+    "G500_RigidTire",
+    "Generic_RigidTire",
+    "Generic_RigidMeshTire",
+    "HMMWV_RigidTire",
+    "Cherokee_RigidTire",
+    "Sedan_RigidTire",
 ];
-/// The variants with a force law to sweep, and the Pac02 variants.
-const SWEPT: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-const PAC02: [usize; 3] = [4, 7, 9];
+/// Variant numbers of models-tires.sh: the handling tires come first.
+const SWEPT: [usize; 27] = {
+    let mut v = [0; 27];
+    let mut i = 0;
+    while i < v.len() {
+        v[i] = i;
+        i += 1;
+    }
+    v
+};
+const PAC02: [usize; 4] = [6, 17, 22, 26];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -170,8 +203,10 @@ fn replay(text: &str, variants: &[usize], side: Side) {
             Kind::TMeasy => world.tmeasy_bristles(0).unwrap(),
             Kind::Handling => world.handling_bristles(0).unwrap(),
         };
+        // The C++ rig writes the deflection of a loaded tire only: a fast
+        // separation can leave a tire in contact without load.
         let actual = [
-            state.depth,
+            if state.force.z > 0. { state.depth } else { 0. },
             state.force.x,
             state.force.y,
             state.force.z,
@@ -236,7 +271,7 @@ fn mounted_tires_match_cpp() {
     let tires = vehicle_models::classes()
         .into_iter()
         .map(|(_, class)| class)
-        .filter(|class| class.ends_with("Tire"));
+        .filter(|class| class.contains("Tire"));
     assert_eq!(tires.collect::<Vec<_>>(), VARIANTS);
     let text = include_str!("models-tires-mount.csv");
     assert_eq!(text.lines().count(), VARIANTS.len());

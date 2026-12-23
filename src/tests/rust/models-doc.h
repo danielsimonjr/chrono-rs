@@ -1,7 +1,8 @@
 // Description builder shared by the models-*.sh generators. A Doc holds the
 // rows of one class: key path ('|' between object levels), kind (s string,
 // n number, v numeric array, t two-column table flattened row by row, b boolean)
-// and value. A key that ends in [] holds an array with one object.
+// and value. A key that ends in [] holds an array with one object; keys
+// name[0], name[1], ... in order hold the objects of one array.
 // tsv() writes the rows of rust/src/vehicle_models/*.tsv; json() writes the same
 // description as nested JSON for the C++ template readers.
 #pragma once
@@ -92,6 +93,29 @@ struct Doc {
             }
         }
     }
+    // Element index of a key name[i] (i digits without a leading zero), or -1.
+    static long element(const std::string& key, std::string& name) {
+        const size_t open = key.rfind('[');
+        if (key.empty() || key.back() != ']' || open == std::string::npos || open == 0 || open + 2 >= key.size())
+            return -1;
+        const std::string index = key.substr(open + 1, key.size() - open - 2);
+        if (index.find_first_not_of("0123456789") != std::string::npos || (index.size() > 1 && index[0] == '0'))
+            return -1;
+        name = key.substr(0, open);
+        return std::stol(index);
+    }
+    // The text of the value or object of rows[i..j) whose key at this depth starts at row i.
+    std::string member(size_t depth, size_t i, size_t last, size_t& j) const {
+        const auto& key = rows[i].path[depth];
+        j = i + 1;
+        if (rows[i].path.size() == depth + 1)
+            return value(rows[i]);
+        // Rows of one object are contiguous by construction.
+        j = i;
+        while (j < last && rows[j].path.size() > depth + 1 && rows[j].path[depth] == key)
+            j++;
+        return object(depth + 1, i, j);
+    }
     std::string object(size_t depth, size_t first, size_t last) const {
         std::string s = "{";
         std::vector<std::string> done;
@@ -100,17 +124,28 @@ struct Doc {
             if (std::find(done.begin(), done.end(), key) != done.end())
                 continue;
             done.push_back(key);
-            const bool array = key.size() > 2 && key.compare(key.size() - 2, 2, "[]") == 0;
-            s += (done.size() > 1 ? "," : "") + ('"' + (array ? key.substr(0, key.size() - 2) : key) + "\":");
-            if (rows[i].path.size() == depth + 1) {
-                s += value(rows[i]);
+            std::string name;
+            const long index = element(key, name);
+            const bool array = index < 0 && key.size() > 2 && key.compare(key.size() - 2, 2, "[]") == 0;
+            if (index < 0)
+                name = array ? key.substr(0, key.size() - 2) : key;
+            s += (done.size() > 1 ? "," : "") + ('"' + name + "\":");
+            size_t j;
+            if (index < 0) {
+                const std::string text = member(depth, i, last, j);
+                s += array ? "[" + text + "]" : text;
                 continue;
             }
-            // Rows of one object are contiguous by construction.
-            size_t j = i;
-            while (j < last && rows[j].path.size() > depth + 1 && rows[j].path[depth] == key)
-                j++;
-            s += array ? "[" + object(depth + 1, i, j) + "]" : object(depth + 1, i, j);
+            // An array of objects: the groups name[0], name[1], ... in order.
+            s += "[" + member(depth, i, last, j);
+            for (long k = 1;; k++) {
+                const std::string next = name + "[" + std::to_string(k) + "]";
+                if (j >= last || rows[j].path[depth] != next)
+                    break;
+                done.push_back(next);
+                s += "," + member(depth, j, last, j);
+            }
+            s += "]";
         }
         return s + "}";
     }

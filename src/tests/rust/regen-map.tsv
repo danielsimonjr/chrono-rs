@@ -82,6 +82,11 @@ pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
+vehicle-part.csv	vehicle-part		cpp.csv
+vehicle-world-frame.csv	vehicle-world-frame		cpp.csv
+vehicle-transmission.csv	vehicle-transmission		cpp.csv
+vehicle-chassis.csv	vehicle-chassis		cpp.csv
+vehicle-driver-inputs.csv	vehicle-driver-inputs		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv
 vehicle-balancer-stop.csv	vehicle-balancer-stop		cpp.csv
 vehicle-balancer-inertia.csv	vehicle-balancer-inertia		cpp.csv
@@ -455,6 +460,11 @@ models-leafsprings.csv	models-leafsprings		leafsprings.csv
 models-multilink-forces.csv	models-multilink		multilink-forces.csv
 models-multilink.csv	models-multilink		multilink.csv
 models-parts.csv	models-parts		parts.csv
+models-tracked.csv	models-tracked		tracked.csv
+models-tracked-shoes.csv	models-tracked		shoes.csv
+models-tracked-bodies.csv	models-tracked		bodies.csv
+models-tracked-powertrain.csv	models-tracked-powertrain		sweep.csv
+models-tracked-shafts.csv	models-tracked-powertrain		shafts.csv
 models-powertrain-shift.csv	models-powertrain		shift.csv
 models-powertrain.csv	models-powertrain		powertrain.csv
 models-steering.csv	models-steering		steering.csv
@@ -656,6 +666,9 @@ solver-sweep-archive.csv	solver-sweep-archive		cpp.csv
 solver-sweep.csv	solver-sweep		cpp.csv
 solver-variables.csv	solver-variables		cpp.csv
 sph-bce.csv	sph-bce		sph-bce.csv
+sph-problem.csv	sph-problem		sph-problem.csv
+crm-terrain.csv	sph-problem		crm-terrain.csv
+sph-splashsurf.csv	sph-splashsurf		sph-splashsurf.csv
 sph-boundary.csv	sph-boundary		sph-boundary.csv
 sph-cfd.csv	sph-cfd		sph-cfd.csv
 sph-crm.csv	sph-crm		sph-crm.csv

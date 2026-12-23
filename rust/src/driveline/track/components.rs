@@ -193,7 +193,7 @@ fn side(
     travel: M113Travel,
     parts: &mut Vec<Component>,
 ) -> Option<M113Side> {
-    let spec = SinglePinSpec::m113(left);
+    let spec = SinglePinSpec::m113(left)?;
     let sign = if left { 1. } else { -1. };
     let base = |position| Frame::new(reference.transform_point(position), reference.rotation);
     let sprocket = solid(base(spec.sprocket), GEAR_MASS, GEAR_MOMENTS);

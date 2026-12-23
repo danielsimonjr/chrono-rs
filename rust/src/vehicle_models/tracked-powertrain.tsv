@@ -1,0 +1,90 @@
+m113	M113_EngineSimple	Name	s	M113_EngineSimple
+m113	M113_EngineSimple	Type	s	Engine
+m113	M113_EngineSimple	Template	s	EngineSimple
+m113	M113_EngineSimple	Maximum Engine Torque	n	445
+m113	M113_EngineSimple	Maximum Engine Power	n	156000
+m113	M113_EngineSimple	Maximum Engine Speed	n	10000
+m113	M113_AutomaticTransmissionSimple	Name	s	M113_AutomaticTransmissionSimple
+m113	M113_AutomaticTransmissionSimple	Type	s	Transmission
+m113	M113_AutomaticTransmissionSimple	Template	s	AutomaticTransmissionSimpleMap
+m113	M113_AutomaticTransmissionSimple	Gear Box|Reverse Gear Ratio	n	-0.151
+m113	M113_AutomaticTransmissionSimple	Gear Box|Forward Gear Ratios	v	0.23999999999999999
+m113	M113_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	
+m113	M113_EngineSimpleMap	Name	s	M113_EngineSimpleMap
+m113	M113_EngineSimpleMap	Type	s	Engine
+m113	M113_EngineSimpleMap	Template	s	EngineSimpleMap
+m113	M113_EngineSimpleMap	Maximal Engine Speed RPM	n	3000.0000000000005
+m113	M113_EngineSimpleMap	Map Full Throttle	t	-100,0,500,610.11985465589237,1000,610.11985465589237,1500.0000000000002,603.34074515971577,2000,589.78252616736268,2500,555.88697868647967,2800,535.54965019794997,3000.0000000000005,515.21232170942017,3200,-135.58218992353164
+m113	M113_EngineSimpleMap	Map Zero Throttle	t	-100,0,500,610.11985465589237,1000,610.11985465589237,1500.0000000000002,603.34074515971577,2000,589.78252616736268,2500,555.88697868647967,2800,535.54965019794997,3000.0000000000005,515.21232170942017,3200,-135.58218992353164
+m113	M113_AutomaticTransmissionSimpleMap	Name	s	M113_AutomaticTransmissionSimpleMap
+m113	M113_AutomaticTransmissionSimpleMap	Type	s	Transmission
+m113	M113_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+m113	M113_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.151
+m113	M113_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.23999999999999999,0.42699999999999999,0.68500000000000005,0.96199999999999997
+m113	M113_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	750.00000000000011,1500.0000000000002,750.00000000000011,1500.0000000000002,750.00000000000011,1500.0000000000002,750.00000000000011,1500.0000000000002
+marder	Marder_EngineSimple	Name	s	Marder_EngineSimple
+marder	Marder_EngineSimple	Type	s	Engine
+marder	Marder_EngineSimple	Template	s	EngineSimple
+marder	Marder_EngineSimple	Maximum Engine Torque	n	4000
+marder	Marder_EngineSimple	Maximum Engine Power	n	800000
+marder	Marder_EngineSimple	Maximum Engine Speed	n	10000
+marder	Marder_AutomaticTransmissionSimple	Name	s	Marder_AutomaticTransmissionSimple
+marder	Marder_AutomaticTransmissionSimple	Type	s	Transmission
+marder	Marder_AutomaticTransmissionSimple	Template	s	AutomaticTransmissionSimpleMap
+marder	Marder_AutomaticTransmissionSimple	Gear Box|Reverse Gear Ratio	n	-0.20000000000000001
+marder	Marder_AutomaticTransmissionSimple	Gear Box|Forward Gear Ratios	v	0.17080000000000001
+marder	Marder_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	
+marder	Marder_EngineSimpleMap	Name	s	Marder_EngineSimpleMap
+marder	Marder_EngineSimpleMap	Type	s	Engine
+marder	Marder_EngineSimpleMap	Template	s	EngineSimpleMap
+marder	Marder_EngineSimpleMap	Maximal Engine Speed RPM	n	2400
+marder	Marder_EngineSimpleMap	Map Full Throttle	t	-100,600,702.00000000000011,700,1099,2044,1158,2149,1207,2250,1233,2350,1263,2450,1300,2545,1352,2628,1403,2683,1499,2702,1628,2683,1757,2650,1901,2569,2004,2472,2099,2386,2195,2298,2323,2154,2450,-1000
+marder	Marder_EngineSimpleMap	Map Zero Throttle	t	-100.00023384349969,0,800.00187074799749,-20,1000.0023384349969,-20,1200.0028061219962,-30,1400.0032738089956,-30,1600.003741495995,-30,1800.0042091829944,-40,2000.0046768699938,-50,2199.9955952604078,-70,2399.9960629474067,-100,2699.9967644779058,-800
+marder	Marder_AutomaticTransmissionSimpleMap	Name	s	Marder_AutomaticTransmissionSimpleMap
+marder	Marder_AutomaticTransmissionSimpleMap	Type	s	Transmission
+marder	Marder_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+marder	Marder_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.20000000000000001
+marder	Marder_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.17080000000000001,0.27910000000000001,0.42180000000000001,0.62229999999999996,1.0173000000000001,1.5361
+marder	Marder_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,2226,1000,2225,1000,2210,1000,2226,1000,2225,1000,2400
+m113	M113_EngineShafts	Name	s	M113_EngineShafts
+m113	M113_EngineShafts	Type	s	Engine
+m113	M113_EngineShafts	Template	s	EngineShafts
+m113	M113_EngineShafts	Motor Block Inertia	n	10.5
+m113	M113_EngineShafts	Motorshaft Inertia	n	1.1000000000000001
+m113	M113_EngineShafts	Torque Map	t	-100,406.74656977059493,500,610.11985465589237,1000,610.11985465589237,1500.0000000000002,603.34074515971577,2000,589.78252616736268,2500,555.88697868647967,2800,535.54965019794997,3000.0000000000005,515.21232170942017,3200,-135.58218992353164
+m113	M113_EngineShafts	Losses Map	t	-50,30,0,0,50,-30,1000,-50,2000,-70,3000.0000000000005,-90
+m113	M113_AutomaticTransmissionShafts	Name	s	M113_AutomaticTransmissionShafts
+m113	M113_AutomaticTransmissionShafts	Type	s	Transmission
+m113	M113_AutomaticTransmissionShafts	Template	s	AutomaticTransmissionShafts
+m113	M113_AutomaticTransmissionShafts	Transmission Block Inertia	n	10.5
+m113	M113_AutomaticTransmissionShafts	Input Shaft Inertia	n	0.29999999999999999
+m113	M113_AutomaticTransmissionShafts	Motorshaft Inertia	n	0.5
+m113	M113_AutomaticTransmissionShafts	Driveshaft Inertia	n	0.5
+m113	M113_AutomaticTransmissionShafts	Torque Converter|Capacity Factor Map	t	0,7,0.25,7,0.5,7,0.75,8,0.90000000000000002,9,1,18
+m113	M113_AutomaticTransmissionShafts	Torque Converter|Torque Ratio Map	t	0,2,0.25,1.8,0.5,1.5,0.75,1.1499999999999999,0.90000000000000002,1,1,1
+m113	M113_AutomaticTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.151
+m113	M113_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.23999999999999999,0.42699999999999999,0.68500000000000005,0.96199999999999997
+m113	M113_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	1500
+m113	M113_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1000
+m113	M113_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1
+marder	Marder_EngineShafts	Name	s	Marder_EngineShafts
+marder	Marder_EngineShafts	Type	s	Engine
+marder	Marder_EngineShafts	Template	s	EngineShafts
+marder	Marder_EngineShafts	Motor Block Inertia	n	10.5
+marder	Marder_EngineShafts	Motorshaft Inertia	n	2.1000000000000001
+marder	Marder_EngineShafts	Torque Map	t	-100,600,702.25999999999999,700,1099,2044,1158,2149,1207,2250,1233,2350,1263,2450,1300,2545,1352,2628,1403,2683,1499,2702,1628,2683,1757,2650,1901,2569,2004,2472,2099,2386,2195,2298,2323,2154,2450,-1000
+marder	Marder_EngineShafts	Losses Map	t	-50,30,0,0,50,-300,1000,-500,2000,-700,3000.0000000000005,-900
+marder	Marder_AutomaticTransmissionShafts	Name	s	Marder_AutomaticTransmissionShafts
+marder	Marder_AutomaticTransmissionShafts	Type	s	Transmission
+marder	Marder_AutomaticTransmissionShafts	Template	s	AutomaticTransmissionShafts
+marder	Marder_AutomaticTransmissionShafts	Transmission Block Inertia	n	10.5
+marder	Marder_AutomaticTransmissionShafts	Input Shaft Inertia	n	0.59999999999999998
+marder	Marder_AutomaticTransmissionShafts	Motorshaft Inertia	n	0.5
+marder	Marder_AutomaticTransmissionShafts	Driveshaft Inertia	n	0.5
+marder	Marder_AutomaticTransmissionShafts	Torque Converter|Capacity Factor Map	t	0,3.0230000000000001,0.10530100000000001,3.01349,0.20916000000000001,3.0230000000000001,0.320936,3.0610200000000001,0.43568099999999998,3.1085600000000002,0.55636399999999997,3.1751,0.64736899999999997,3.21312,0.72452899999999998,3.2701600000000002,0.78684900000000002,3.3081900000000002,0.84323599999999999,3.3557199999999998,0.89171400000000001,3.4317700000000002,0.91255200000000003,3.8690600000000002,0.92844400000000005,4.3063500000000001,0.93937999999999999,4.6770899999999997,1,5.61822
+marder	Marder_AutomaticTransmissionShafts	Torque Converter|Torque Ratio Map	t	0,2.5,0.84999999999999998,1,1,1
+marder	Marder_AutomaticTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.25
+marder	Marder_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.27000000000000002,0.45000000000000001,0.63,1
+marder	Marder_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	2000
+marder	Marder_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1200
+marder	Marder_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1

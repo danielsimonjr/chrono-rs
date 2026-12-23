@@ -1,3 +1,51 @@
+generic	Generic_MultiLink	Name	s	Generic_MultiLink
+generic	Generic_MultiLink	Type	s	Suspension
+generic	Generic_MultiLink	Template	s	MultiLink
+generic	Generic_MultiLink	Camber Angle (deg)	n	0
+generic	Generic_MultiLink	Toe Angle (deg)	n	0
+generic	Generic_MultiLink	Spindle|Mass	n	1.103
+generic	Generic_MultiLink	Spindle|COM	v	0,0.94999999999999996,0
+generic	Generic_MultiLink	Spindle|Inertia	v	0.00047800000000000002,0.00047800000000000002,0.00049600000000000002
+generic	Generic_MultiLink	Spindle|Radius	n	0.14999999999999999
+generic	Generic_MultiLink	Spindle|Width	n	0.029999999999999999
+generic	Generic_MultiLink	Upright|Mass	n	3.2010000000000001
+generic	Generic_MultiLink	Upright|COM	v	0,0.91000000000000003,0
+generic	Generic_MultiLink	Upright|Inertia	v	0.025000000000000001,0.0065300000000000002,0.028400000000000002
+generic	Generic_MultiLink	Upright|Radius	n	0.02
+generic	Generic_MultiLink	Upper Arm|Mass	n	4.7439999999999998
+generic	Generic_MultiLink	Upper Arm|COM	v	-0.014,0.64000000000000001,0.098000000000000004
+generic	Generic_MultiLink	Upper Arm|Inertia	v	0.023699999999999999,0.029399999999999999,0.0061199999999999996
+generic	Generic_MultiLink	Upper Arm|Radius	n	0.02
+generic	Generic_MultiLink	Upper Arm|Location Chassis Front	v	0.059999999999999998,0.54700000000000004,0.082000000000000003
+generic	Generic_MultiLink	Upper Arm|Location Chassis Back	v	-0.157,0.50800000000000001,0.062
+generic	Generic_MultiLink	Upper Arm|Location Upright	v	0.056000000000000001,0.86399999999999999,0.151
+generic	Generic_MultiLink	Lateral|Mass	n	1.9099999999999999
+generic	Generic_MultiLink	Lateral|COM	v	0.033000000000000002,0.58999999999999997,-0.113
+generic	Generic_MultiLink	Lateral|Inertia	v	0.054300000000000001,0.054100000000000002,0.00027900000000000001
+generic	Generic_MultiLink	Lateral|Radius	n	0.02
+generic	Generic_MultiLink	Lateral|Location Chassis	v	0.035999999999999997,0.33800000000000002,-0.13300000000000001
+generic	Generic_MultiLink	Lateral|Location Upright	v	0.029000000000000001,0.84199999999999997,-0.092999999999999999
+generic	Generic_MultiLink	Lateral|Universal Joint Axis Chassis	v	-0.021989999999999999,-0.105472,0.99417900000000003
+generic	Generic_MultiLink	Lateral|Universal Joint Axis Link	v	-0.97894999999999999,0.204099,0
+generic	Generic_MultiLink	Trailing Link|Mass	n	15.204000000000001
+generic	Generic_MultiLink	Trailing Link|COM	v	0.27900000000000003,0.69299999999999995,-0.13200000000000001
+generic	Generic_MultiLink	Trailing Link|Inertia	v	0.076200000000000004,0.52700000000000002,0.56699999999999995
+generic	Generic_MultiLink	Trailing Link|Radius	n	0.029999999999999999
+generic	Generic_MultiLink	Trailing Link|Location Chassis	v	0.72299999999999998,0.59899999999999998,-0.071999999999999995
+generic	Generic_MultiLink	Trailing Link|Location Upright	v	-0,0.86399999999999999,-0.156
+generic	Generic_MultiLink	Trailing Link|Universal Joint Axis Chassis	v	0.27200000000000002,0.96199999999999997,0
+generic	Generic_MultiLink	Trailing Link|Universal Joint Axis Link	v	0,0,1
+generic	Generic_MultiLink	Tierod|Location Chassis	v	-0.25700000000000001,0.32000000000000001,-0.11600000000000001
+generic	Generic_MultiLink	Tierod|Location Upright	v	-0.14399999999999999,0.86199999999999999,-0.056000000000000001
+generic	Generic_MultiLink	Spring|Location Chassis	v	0.18099999999999999,0.64100000000000001,0.11
+generic	Generic_MultiLink	Spring|Location Link	v	0.18099999999999999,0.66900000000000004,-0.16400000000000001
+generic	Generic_MultiLink	Spring|Free Length	n	0.33900000000000002
+generic	Generic_MultiLink	Spring|Spring Coefficient	n	120000
+generic	Generic_MultiLink	Spring|Preload	n	0
+generic	Generic_MultiLink	Shock|Location Chassis	v	0.17100000000000001,0.628,0.315
+generic	Generic_MultiLink	Shock|Location Link	v	0.18099999999999999,0.66900000000000004,-0.16200000000000001
+generic	Generic_MultiLink	Shock|Damping Coefficient	n	12000
+generic	Generic_MultiLink	Axle|Inertia	n	0.16600000000000001
 sedan	Sedan_MultiLink	Name	s	Sedan_MultiLink
 sedan	Sedan_MultiLink	Type	s	Suspension
 sedan	Sedan_MultiLink	Template	s	MultiLink

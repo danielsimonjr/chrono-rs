@@ -84,3 +84,11 @@ assert.equal(isolated.getDataPath(), "../data/");
 assert.equal(isolated.getOutputPath(), "DEMO_OUTPUT/");
 assert.equal(isolated.createOutputDirectory("test"), false);
 await assert.rejects(isolated.readText(curveName), RangeError);
+// ChVehicleDataPath: a prefix of its own, joined by plain concatenation.
+assert.equal(isolated.getVehicleDataPath(), "../data/vehicle/");
+assert.equal(isolated.getVehicleDataFile("hmmwv/a.json"), "../data/vehicle/hmmwv/a.json");
+isolated.setVehicleDataPath("veh");
+assert.equal(isolated.getVehicleDataFile("a.json"), "veha.json");
+assert.equal(isolated.getDataPath(), "../data/");
+assert.throws(() => isolated.setVehicleDataPath("a\0b"), RangeError);
+assert.equal(isolated.getVehicleDataPath(), "veh");

@@ -2297,6 +2297,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const side = j => ({ shoes: d[j], sprocket: d.slice(j + 1, j + 4), idlerWheel: d.slice(j + 4, j + 7) });
             return { offsets: d.slice(0, 2), chassisMass: d[2], driveline, left: side(k), right: side(k + 7), numbers: d };
         },
+        // Every body of the tracked vehicle of trackedVehicle after Initialize at the chassis reference frame, read
+        // from the files by the port: { side (-1 chassis, 0 left, 1 right), kind, index, mass [kg], com [m],
+        // position [m], rotation [e0, e1, e2, e3] }. The shoes of a band-bushing track are left out.
+        trackedVehicleBodies(json, parts, chassis = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }) {
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, chassis.position, chassis.rotation);
+            const d = Array.from(geometryResult(wasm, wasm.track_vehicle_bodies()));
+            check(d.length > 0 && d.length % 14 === 0);
+            const kinds = ["chassis", "gear", "idlerCarrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
+                "connectorLeft", "connectorRight"];
+            return Array.from({ length: d.length / 14 }, (_, i) => {
+                const b = d.slice(14 * i, 14 * i + 14);
+                return { side: b[0], kind: kinds[b[1]], index: b[2], mass: b[3], com: b.slice(4, 7),
+                    position: b.slice(7, 10), rotation: b.slice(10, 14) };
+            });
+        },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.
         doublePinSprocketProfile(sprocket = "m113") {
@@ -5660,6 +5676,145 @@ export async function createSph(source) {
         },
         herschelBulkleyViscosity(rate, k, n, yieldStress, maxViscosity) {
             return finite(wasm.sph_crm_hb_mu_eff(...scalars(rate, k, n, yieldStress, maxViscosity)));
+        },
+    };
+}
+
+// The particle and boundary-marker grids of ChFsiProblemCartesian ("cartesian") and ChFsiProblemCylindrical
+// ("cylindrical"), built by a list of operations in the order of the C++ calls:
+//   { op: "box", size, pos, sides }, { op: "boxContainer", size, pos, sides },
+//   { op: "heightMap", columns, levels, length, width, heightRange, depth, uniformDepth, pos, sides },
+//   { op: "cylinder", innerRadius, outerRadius, height, pos, sides }, { op: "cylindricalContainer", ... },
+//   { op: "domain", min, max, bc: ["none" | "periodic" | "inletOutlet" per axis] },
+//   { op: "body", pos, rot, shapes: [{ kind: "sphere" | "box" | "cylinder", center, rot, radius, dims, length }], bce }.
+// sides are the BoxSide or CylSide bits; levels are 16-bit gray levels in reading order. Returns { sph, bce, removed,
+// offsets, sphAabb, aabb, domain, bc } with { grid, position } per particle and marker, at most 2^16 in all.
+// compiledQuirks keeps the coincident side-wall markers of AddCylindricalContainer.
+export async function buildSphProblem(source, { grid = "cartesian", spacing, layers = 3, compiledQuirks = false, ops = [] }) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_problem_build === "function");
+    const g = ["cartesian", "cylindrical"].indexOf(grid);
+    check(g >= 0 && Number.isFinite(spacing) && Number.isInteger(layers) && typeof compiledQuirks === "boolean");
+    check(Array.isArray(ops) && ops.length <= 64);
+    const codes = ["box", "boxContainer", "heightMap", "cylinder", "cylindricalContainer", "domain", "body"];
+    const bcs = ["none", "periodic", "inletOutlet"];
+    const kinds = ["sphere", "box", "cylinder"];
+    let levels = [];
+    const shapes = [], bce = [], rows = [];
+    for (const o of ops) {
+        const code = codes.indexOf(o?.op);
+        check(code >= 0);
+        let a;
+        if (code === 0 || code === 1) a = [...vector(o.size), ...vector(o.pos), o.sides ?? 0];
+        else if (code === 2) {
+            check(Array.isArray(o.levels) && o.levels.length <= 2 ** 20 && levels.length === 0);
+            check(Number.isInteger(o.columns) && o.columns > 0 && o.levels.length % o.columns === 0);
+            levels = o.levels;
+            a = [o.columns, o.levels.length / o.columns, o.length, o.width, ...o.heightRange, o.depth, Number(Boolean(o.uniformDepth)),
+                ...vector(o.pos), o.sides ?? 0];
+        } else if (code === 3 || code === 4) a = [o.innerRadius, o.outerRadius, o.height, ...vector(o.pos), o.sides ?? 0];
+        else if (code === 5) {
+            const b = (o.bc ?? ["none", "none", "none"]).map(x => bcs.indexOf(x));
+            check(b.length === 3 && b.every(x => x >= 0));
+            a = [...vector(o.min), ...vector(o.max), ...b];
+        } else {
+            check(Array.isArray(o.shapes) && Array.isArray(o.bce) && shapes.length + o.shapes.length <= 1024);
+            check(o.bce.length <= 2 ** 16 && bce.length + o.bce.length <= 2 ** 16);
+            a = [...vector(o.pos), ...(o.rot ?? [1, 0, 0, 0]), shapes.length, o.shapes.length, bce.length, o.bce.length];
+            for (const s of o.shapes) {
+                const k = kinds.indexOf(s?.kind);
+                check(k >= 0);
+                const dims = k === 1 ? vector(s.dims) : [s.radius, k === 2 ? s.length : 0, 0];
+                shapes.push([k, ...vector(s.center ?? [0, 0, 0]), ...(s.rot ?? [1, 0, 0, 0]), ...dims]);
+            }
+            bce.push(...o.bce.map(vector));
+        }
+        check(a.length <= 12);
+        rows.push([code, ...a, ...Array(12 - a.length).fill(0)]);
+    }
+    writeVectors(wasm, wasm.mesh_values, [g, spacing, layers, Number(compiledQuirks), rows.length, levels.length, shapes.length, bce.length],
+        rows.flat(), levels, shapes.flat(), bce.flat());
+    const n = wasm.sph_problem_build();
+    check(n > 0);
+    const out = geometryResult(wasm, n);
+    const [ns, nb, nr] = out;
+    const removed = Array.from(out.subarray(3, 3 + nr));
+    let at = 3 + nr;
+    const take = k => Array.from(out.subarray(at, (at += k)));
+    const offsets = { sph: take(3), bce: take(3) };
+    const box = () => ({ min: take(3), max: take(3) });
+    const sphAabb = box(), aabb = box(), domain = box();
+    const bc = take(3).map(i => bcs[i]);
+    const point = () => { const r = take(6); return { grid: r.slice(0, 3), position: r.slice(3) }; };
+    const sph = Array.from({ length: ns }, point);
+    const bceOut = Array.from({ length: nb }, point);
+    return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc };
+}
+
+// ChFsiSplashsurfSPH: particleFile(positions) is the JSON particle file of writeParticleFileJSON ([x, y, z] per
+// particle as std::ostream writes the numbers) and command(...) the splashsurf command line of
+// WriteReconstructedSurface on a Unix-like system, returned instead of run. At most 2^16 particles.
+export async function createSplashsurf(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_splashsurf_file === "function");
+    const text = n => { check(n > 0); return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n)); };
+    return {
+        particleFile(positions) {
+            check(Array.isArray(positions) && positions.length > 0 && positions.length <= 2 ** 16);
+            // Infinite and NaN coordinates are written as the C++ stream writes them.
+            const flat = positions.flatMap(p => { check(p?.length === 3 && p.every(x => typeof x === "number")); return [...p]; });
+            const offset = wasm.mesh_values(flat.length) >>> 0;
+            check(offset !== 0);
+            new Float64Array(wasm.memory.buffer, offset, flat.length).set(flat);
+            return text(wasm.sph_splashsurf_file(positions.length));
+        },
+        command({ radius, smoothingLength = 1.5, cubeSize = 0.5, surfaceThreshold = 0.6, arguments: extra = "" }, inFile, outFile,
+                { executable = "splashsurf", quiet = false } = {}) {
+            const fields = [executable, inFile, outFile, extra];
+            check(fields.every(f => typeof f === "string" && !f.includes("\0") && f.length <= 4096) && typeof quiet === "boolean");
+            writeText(wasm, fields.join("\0"));
+            return text(wasm.sph_splashsurf_command(radius, smoothingLength, cubeSize, surfaceThreshold, quiet));
+        },
+    };
+}
+
+// CRMTerrain with a moving patch: ConstructMovingPatch(size, body, buffer, shift) and Initialize on a grid of the given
+// spacing, with the reference density rho0 (kg/m^3) and viscosity mu0 (Pa s) of relocated particles. synchronize(bodyX)
+// moves the walls, the domain and the rear particles ahead of the front when the body comes within the buffer distance
+// and returns whether it moved. setParticle(i, state) writes the state that a step leaves; state() returns the patch
+// indices and boxes, the domain and every particle and marker. At most 2^16 grid points. compiledQuirks keeps the
+// index update of the C++, which lags the particles by one column per move.
+export async function createCrmTerrain(source, { spacing, layers = 3, rho0 = 1700, mu0 = 0.001, size, buffer, shift, compiledQuirks = false }) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.crm_patch_create === "function" && Number.isInteger(layers) && layers > 0 && layers <= 64);
+    check(typeof compiledQuirks === "boolean" && [spacing, rho0, mu0, buffer, shift].every(Number.isFinite));
+    check(wasm.crm_patch_create(spacing, layers, rho0, mu0, ...vector(size), buffer, shift, compiledQuirks) >= 0);
+    return {
+        synchronize(bodyX) {
+            check(Number.isFinite(bodyX));
+            return wasm.crm_patch_synchronize(bodyX) === 1;
+        },
+        setParticle(i, { position, velocity = [0, 0, 0], density, pressure = 0, viscosity, tauDiag = [0, 0, 0], tauOffDiag = [0, 0, 0] }) {
+            check(Number.isInteger(i) && i >= 0);
+            check(wasm.crm_patch_set_particle(i, ...vector(position), ...vector(velocity), density, pressure, viscosity,
+                ...vector(tauDiag), ...vector(tauOffDiag)) === 1);
+        },
+        state() {
+            const n = wasm.crm_patch_state();
+            check(n > 0);
+            const out = geometryResult(wasm, n);
+            let at = 0;
+            const take = k => Array.from(out.subarray(at, (at += k)));
+            const [moved, rear, front, shiftCells] = take(4);
+            const box = () => { const b = take(6); return { min: b.slice(0, 3), max: b.slice(3) }; };
+            const rearBox = box(), frontBox = box(), frontGrid = box(), domain = box();
+            const [ns, nb] = take(2);
+            const particles = Array.from({ length: ns }, () => {
+                const r = take(16);
+                return { position: r.slice(0, 3), velocity: r.slice(3, 6), rhoPresMu: r.slice(6, 10), tauDiag: r.slice(10, 13), tauOffDiag: r.slice(13) };
+            });
+            const markers = Array.from({ length: nb }, () => { const r = take(7); return { position: r.slice(0, 3), rhoPresMu: r.slice(3) }; });
+            return { moved: moved === 1, rear, front, shift: shiftCells, rearBox, frontBox, frontGrid, domain, particles, markers };
         },
     };
 }
@@ -9695,6 +9850,179 @@ function sampleTerrain(wasm, query, x, y) {
     check(Number.isFinite(x) && Number.isFinite(y));
     const [height, friction, ...normal] = geometryResult(wasm, query(x, y));
     return { height, friction, normal };
+}
+
+// Base classes of Chrono::Vehicle: VehicleObjTag, ChPart inertia composition,
+// ChWorldFrame and the default ChTerrain queries. Lengths in m, masses in kg,
+// inertias in kg m², rotations as WXYZ quaternions or row-major matrices.
+const VEHICLE_CORE_MAX_PARTS = 1024;
+export async function createVehicleCore(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.vehicle_core === "function");
+    const run = (op, values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        return Array.from(geometryResult(wasm, wasm.vehicle_core(op)));
+    };
+    const tag16 = t => { check(Number.isInteger(t) && t >= 0 && t <= 0xffff); return t; };
+    const frame = f => {
+        check(f && typeof f === "object");
+        return [...quaternionTuple(f.position, 3), ...quaternionTuple(f.rotation, 4)];
+    };
+    const world = (options = {}) => {
+        check(options && typeof options === "object" && !Array.isArray(options) &&
+            Object.keys(options).every(k => ["yUp", "rotation", "compiledQuirks"].includes(k)));
+        const { yUp = false, rotation, compiledQuirks = false } = options;
+        check(typeof yUp === "boolean" && typeof compiledQuirks === "boolean" && !(yUp && rotation));
+        if (rotation !== undefined) return [2, Number(compiledQuirks), ...quaternionTuple(rotation, 9)];
+        return [Number(yUp), Number(compiledQuirks)];
+    };
+    return {
+        // VehicleObjTag::Generate, with the tags it decodes to.
+        generateTag(vehicleTag, partTag) {
+            const [tag, vehicle, part] = run(0, [tag16(vehicleTag), tag16(partTag)]);
+            return { tag, vehicle, part };
+        },
+        extractTag(tag) {
+            check(Number.isInteger(tag) && tag >= -0x80000000 && tag <= 0x7fffffff);
+            const [vehicle, part] = run(1, [tag]);
+            return { vehicle, part };
+        },
+        // ChPart::TransformInertiaMatrix, row-major result.
+        transformInertia(moments, products, vehicleRotation, bodyRotation) {
+            return run(2, [...quaternionTuple(moments, 3), ...quaternionTuple(products, 3),
+                ...quaternionTuple(vehicleRotation, 4), ...quaternionTuple(bodyRotation, 4)]);
+        },
+        // ChPart::AddMass and AddInertiaProperties over parts {mass, com, inertia, transform}:
+        // the totals after each part.
+        composeInertia(parts) {
+            check(Array.isArray(parts) && parts.length > 0 && parts.length <= VEHICLE_CORE_MAX_PARTS);
+            const values = parts.flatMap(p => [p.mass, ...frame(p.com), ...quaternionTuple(p.inertia, 9),
+                ...frame(p.transform)]);
+            const out = run(3, values);
+            return parts.map((_, i) => {
+                const r = out.slice(13 * i, 13 * i + 13);
+                return { mass: r[0], weightedCom: r.slice(1, 4), inertia: r.slice(4, 13) };
+            });
+        },
+        // ChWorldFrame (ISO by default, `yUp`, or `rotation` for Set) and the base
+        // ChTerrain at one location. `compiledQuirks` gives the C++ point (x, y, 0).
+        worldFrame(location, options) {
+            const r = run(4, [...world(options), ...quaternionTuple(location, 3)]);
+            return {
+                iso: r[0] === 1, quaternion: r.slice(1, 5), rotation: r.slice(5, 14),
+                vertical: r.slice(14, 17), forward: r.slice(17, 20), toISO: r.slice(20, 23),
+                fromISO: r.slice(23, 26), height: r[26], project: r.slice(27, 30),
+                terrain: { point: r.slice(30, 33), height: r[33], normal: r.slice(34, 37), friction: r[37] },
+            };
+        },
+        // ChChassis::Initialize in the ISO (default) or `yUp` world: the chassis body
+        // state {com: {position, rotation, velocity}, referenceInCom: {position, rotation}}.
+        initializeChassis({ yUp = false, com, position, rotation, speed = 0 }) {
+            check(typeof yUp === "boolean");
+            return chassisState(run(5, [Number(yUp), ...frame(com), ...quaternionTuple(position, 3),
+                ...quaternionTuple(rotation, 4), speed]));
+        },
+        // ChChassisRear::Initialize behind `front` (a chassis state); connectors in REF frames.
+        initializeRearChassis(front, frontConnector, rearConnector, com) {
+            return chassisState(run(7, [...frame(front.com), ...frame(front.referenceInCom),
+                ...quaternionTuple(frontConnector, 3), ...quaternionTuple(rearConnector, 3), ...frame(com)]));
+        },
+        // ChChassis and ChVehicle queries for a chassis state with COM motion in world axes
+        // {velocity, angularVelocity, acceleration, angularAcceleration}, a REF point,
+        // a terrain normal and the drag [Cd, area m², air density kg/m³]. Roll, pitch and
+        // yaw are the ISO attitude angles in every world frame; `compiledQuirks` gives the
+        // C++ GetRoll and GetPitch, the angles of the raw REF rotation.
+        chassisQueries(state, motion, { yUp = false, point = [0, 0, 0], normal = [0, 0, 1], drag = [0, 0, 0], compiledQuirks = false } = {}) {
+            check(typeof yUp === "boolean" && typeof compiledQuirks === "boolean" && motion && typeof motion === "object");
+            const m = k => quaternionTuple(motion[k] ?? [0, 0, 0], 3);
+            const r = run(6, [Number(yUp), ...frame(state.com), ...frame(state.referenceInCom), ...m("velocity"),
+                ...m("angularVelocity"), ...m("acceleration"), ...m("angularAcceleration"),
+                ...quaternionTuple(normal, 3), ...quaternionTuple(point, 3), ...quaternionTuple(drag, 3),
+                Number(compiledQuirks)]);
+            return {
+                position: r.slice(0, 3), linearVelocity: r.slice(3, 6), rates: r.slice(6, 9),
+                rotation: r.slice(9, 13), speed: r[13], comSpeed: r[14], turnRate: r[15],
+                pointLocation: r.slice(16, 19), pointVelocity: r.slice(19, 22), pointAcceleration: r.slice(22, 25),
+                dragForce: r.slice(25, 28), roll: r[28], pitch: r[29], slipAngle: r[30],
+                terrainRoll: r[31], terrainPitch: r[32], yaw: r[33],
+            };
+        },
+    };
+}
+
+function chassisState(r) {
+    return {
+        com: { position: r.slice(0, 3), rotation: r.slice(3, 7), velocity: r.slice(7, 10) },
+        referenceInCom: { position: r.slice(10, 13), rotation: r.slice(13, 17) },
+    };
+}
+
+// Gear state machine of ChTransmission: gear -1 reverse, 0 neutral, 1.. forward.
+// `forward` holds 1 to 255 ratios; a positive `reverse` is negated as in C++.
+// Each change returns "unchanged", "gear" (OnGearShift) or "neutral" (OnNeutralShift).
+export async function createGearBox(source, { manual = false, forward, reverse } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.transmission_gears_init === "function" && typeof manual === "boolean" && Number.isFinite(reverse));
+    check(Array.isArray(forward) && forward.length > 0 && forward.length <= 255);
+    writeVectors(wasm, wasm.mesh_values, forward);
+    check(wasm.transmission_gears_init(manual, reverse));
+    const EVENTS = ["unchanged", "gear", "neutral"];
+    const changed = code => { check(code >= 0); return EVENTS[code]; };
+    const DRIVE = ["forward", "neutral", "reverse"];
+    const SHIFT = ["automatic", "manual"];
+    return {
+        state() {
+            const [gear, ratio, maxGear, drive, shift] = geometryResult(wasm, wasm.transmission_gear_state());
+            return { gear, ratio, maxGear, driveMode: DRIVE[drive] ?? null, shiftMode: SHIFT[shift] ?? null };
+        },
+        setGear(gear) {
+            check(Number.isInteger(gear) && gear >= -0x80000000 && gear <= 0x7fffffff);
+            return changed(wasm.transmission_set_gear(gear));
+        },
+        shiftUp: () => changed(wasm.transmission_shift(true)),
+        shiftDown: () => changed(wasm.transmission_shift(false)),
+        setDriveMode(mode) {
+            check(DRIVE.includes(mode));
+            return changed(wasm.transmission_set_drive_mode(DRIVE.indexOf(mode)));
+        },
+        setShiftMode(mode) {
+            check(SHIFT.includes(mode));
+            check(wasm.transmission_set_shift_mode(SHIFT.indexOf(mode)));
+        },
+    };
+}
+
+// Input state of ChDriver: steering clamped to [-1, 1], throttle, braking and clutch to
+// [0, 1]; the log file lines and the ASCII checkpoint (six significant digits).
+export async function createDriverCommands(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.driver_commands_set === "function");
+    const text = (kind, time = 0) => {
+        const size = wasm.driver_commands_text(kind, time);
+        check(size > 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    };
+    const inputs = () => {
+        const [steering, throttle, braking, clutch] = geometryResult(wasm, wasm.driver_commands_inputs());
+        return { steering, throttle, braking, clutch };
+    };
+    return {
+        inputs,
+        set(values) {
+            check(values && typeof values === "object");
+            const { steering, throttle, braking, clutch } = { ...inputs(), ...values };
+            check([steering, throttle, braking, clutch].every(x => typeof x === "number"));
+            check(wasm.driver_commands_set(steering, throttle, braking, clutch));
+        },
+        logHeader: () => text(0),
+        logLine(time) { check(Number.isFinite(time)); return text(1, time); },
+        checkpoint: () => text(2),
+        readCheckpoint(checkpoint) {
+            check(typeof checkpoint === "string" && checkpoint.length > 0 && checkpoint.length <= 1 << 20);
+            writeText(wasm, checkpoint);
+            check(wasm.driver_commands_read());
+        },
+    };
 }
 
 export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, speed = 0, friction = 0.8 } = {}) {
@@ -21736,7 +22064,7 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         check(wasm.data_path_set(kind));
     }
     function get(kind, name) {
-        if (kind >= 3) writeBytes(wasm, encode(name, 4096));
+        if (kind === 3 || kind === 4 || kind === 6) writeBytes(wasm, encode(name, 4096));
         const n = wasm.data_path_get(kind);
         return n === 0 ? "" : pathString(wasm, n);
     }
@@ -21768,6 +22096,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         getOutputPath() { return output(1); },
         getTestOutputPath() { return output(2); },
         getDataFile(name) { return get(3, name); },
+        // ChVehicleDataPath: the Chrono::Vehicle prefix, default "../data/vehicle/".
+        setVehicleDataPath(path) { set(3, path); },
+        getVehicleDataPath() { return get(5); },
+        getVehicleDataFile(name) { return get(6, name); },
         resource(name) { return get(4, name); },
         createOutputDirectory,
         readText: read,
@@ -21780,8 +22112,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
 }
 
 // Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
-// tires, engines, transmissions, chassis, wheels and simple brakes), read from
-// the compiled C++ classes, in the JSON schema of their template. classes()
+// tires, engines, transmissions, chassis, wheels and simple brakes; M113 and
+// Marder track parts, track assemblies and vehicles, whose "Input File" keys
+// name other descriptions for the parts of trackAssembly and trackedVehicle),
+// read from the compiled C++ classes, in the JSON schema of their template. classes()
 // lists { vehicle, name }; json(name) returns the text for addChassis, addWheel,
 // fitTMeasy, addHandlingWheel, addRigidWheel or createPowertrain; tir(file)
 // returns the TIR file that a Pac02 description names. Unknown names throw a
@@ -21808,6 +22142,13 @@ export async function createVehicleModels(source) {
             });
         },
         json(name) { return get(1, name); },
+        // The description with the track brake of brake ("shafts" or "simple"); the M113 and Marder
+        // assemblies build one brake whatever their brake type, which compiledQuirks gives.
+        trackedJson(name, brake, compiledQuirks = false) {
+            check(brake === "shafts" || brake === "simple");
+            check(typeof compiledQuirks === "boolean");
+            return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
+        },
         tir(file) { return get(2, file); },
     };
 }

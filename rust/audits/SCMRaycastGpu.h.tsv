@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+ScmRaycastGpuPrecision	37	missing — GPU ray-cast SCM, not ported	missing	missing
+scm_raycast_gpu_create(int device_id, ScmRaycastGpuPrecision precision)	46	missing — GPU ray-cast SCM, not ported	missing	missing
+scm_raycast_gpu_destroy(ScmRaycastGpuContext* ctx)	47	missing — GPU ray-cast SCM, not ported	missing	missing
+scm_raycast_gpu_upload_mesh(...)	51	missing — GPU ray-cast SCM, not ported	missing	missing
+scm_raycast_gpu_upload_transforms(...)	61	missing — GPU ray-cast SCM, not ported	missing	missing
+scm_raycast_gpu_run(...)	68	missing — GPU ray-cast SCM, not ported	missing	missing

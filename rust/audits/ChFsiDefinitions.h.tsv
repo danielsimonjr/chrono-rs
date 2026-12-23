@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+FsiBodyState	41	missing — rust/src/fsi.rs Coupling reads the body state from the rigid system directly	missing	missing
+FsiBodyForce	52	rust/src/fsi.rs Load (force and torque, absolute frame)	createCoupledSystem().load	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs — Wall loads of the serial SPH reference.
+FsiBody	58	rust/src/fsi.rs Coupling::attach (body index and markers)	createCoupledSystem().attachShape	rust/tests/fluid_tank.rs + rust/tests/fluid_tank.mjs
+NodeDirectionsMode	70	rust/src/mbs_yaml/fsi.rs NodeDirections; rust/src/bce.rs cable and shell take the averaged directions	bceCable averageDirections	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs
+FsiMeshState	78	missing — flexible meshes exchange states in rust/src/flex.rs	missing	missing
+FsiMeshForce	88	missing	missing	missing
+FsiMesh1D	93	rust/src/bce.rs CableSegment (contact segments and node ownership)	bceCable	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — The marker generation only.
+FsiMesh2D	105	rust/src/bce.rs ShellTriangle (contact triangles and ownership)	bceShell	rust/tests/sph_bce.rs + rust/tests/sph_bce.mjs — The marker generation only.
