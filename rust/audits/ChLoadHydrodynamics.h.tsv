@@ -15,7 +15,7 @@ Clone() const	92	missing — No polymorphic copy; Rust values are cloned with Cl
 SetVerbose(bool verbose)	95	missing — No logging. No numeric effect.	missing	missing — No numeric effect.
 SetAddedMassFrame(AddedMassFrame frame)	98	missing — Inertial frame only.	missing	missing — Not supported.
 GetAddedMassFrame() const	101	missing — Inertial frame only.	missing	missing — Not supported.
-SetBodyAddedMassBlocks(const std::vector<ChMatrixDynamic<>>& blocks)	106	missing — Added masses are fixed at construction.	missing	missing — Not supported.
+SetBodyAddedMassBlocks(const std::vector<ChMatrixDynamic<>>& blocks)	106	rust/src/tdpf/floating.rs FloatingSystem::set_added_mass_blocks	createTdpfHydro().float().setAddedMassBlocks	rust/tests/tdpf_added_mass.rs + rust/tests/tdpf_added_mass.mjs — Replaced after step 60 (sphere, Barzilai-Borwein) and 100 (hinged OSWEC, SparseLU), unshifted; another count or size (the C++ asserts) or a nonfinite value is refused with the added mass kept.
 UpdateBodyAddedMassBlocks(const std::vector<ChMatrix66d>& blocks)	112	missing — Added masses are fixed at construction.	missing	missing — Not supported.
 ComputeShiftTransformation(const ChBody& body, const ChVector3d& point, AddedMassFrame frame)	122	rust/src/tdpf/floating.rs FloatingSystem::new reference_points	createTdpfHydro().float(referencePoints)	rust/tests/tdpf_floating.rs + rust/tests/tdpf_floating.mjs — INERTIAL frame, reference point in body axes rotated at initialization (scene 1).
 ShiftBlocks(std::vector<ChMatrixDynamic<>>& blocks, const std::vector<ChMatrix66d>& shifts)	126	rust/src/tdpf/floating.rs FloatingSystem::new	createTdpfHydro().float(referencePoints)	rust/tests/tdpf_floating.rs + rust/tests/tdpf_floating.mjs — S_iᵀ A_ij S_j for every pair (scene 1).

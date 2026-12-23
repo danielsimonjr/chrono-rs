@@ -23,8 +23,11 @@
 //! `M u⁺ − Cqᵀ λ = M u + h f` and `Cq u⁺ = −clamp(C / h)`, solved through the Schur
 //! complement `Cq M⁻¹ Cqᵀ`; the springs add their forces to `f`.
 //!
-//! Not ported: `ChFsiSystemTDPF::SetBodyAddedMassBlocks` (a change of the added mass after
-//! initialization) and other integrators than Euler implicit linearized.
+//! [FloatingSystem::set_added_mass_blocks] replaces the added mass after initialization as
+//! `ChFsiSystemTDPF::SetBodyAddedMassBlocks` does: the new 6 × 6N rows enter as given, in the
+//! inertial frame about the body references, without the shift to the reference points.
+//!
+//! Not ported: other integrators than Euler implicit linearized.
 use super::constraints::{self, Compiled, FloatingLink};
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
@@ -259,6 +262,26 @@ impl FloatingSystem {
         }
         self.links = constraints::compile(links, &self.bodies)?;
         self.recovery = recovery;
+        Ok(())
+    }
+
+    /// `ChFsiSystemTDPF::SetBodyAddedMassBlocks` (`ChLoadHydrodynamics::SetBodyAddedMassBlocks`):
+    /// one 6 × 6N block per body (row-major, kg, kg·m and kg·m²) replaces the added mass from the
+    /// next step on, unshifted. `Err` (added mass kept) for a count or size that differs (the C++
+    /// asserts) or a nonfinite value. The blocks stay through [Self::reset].
+    pub fn set_added_mass_blocks(&mut self, blocks: &[Vec<f64>]) -> Result<(), String> {
+        let n = self.bodies.len();
+        let n6 = 6 * n;
+        if blocks.len() != n {
+            return Err(format!("{} blocks for {n} bodies", blocks.len()));
+        }
+        if let Some(i) = blocks.iter().position(|b| b.len() != 6 * n6) {
+            return Err(format!("block {i} is not 6 × {n6}"));
+        }
+        if !blocks.iter().flatten().all(|v| v.is_finite()) {
+            return Err("added mass blocks must be finite".into());
+        }
+        self.added = blocks.concat();
         Ok(())
     }
 

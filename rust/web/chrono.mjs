@@ -20498,6 +20498,15 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
                 // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
                 // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
                 // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
+                // ChFsiSystemTDPF::SetBodyAddedMassBlocks: per body 6 rows of 6N values (kg, kg·m,
+                // kg·m², inertial frame about the body reference), unshifted. Throws on another size.
+                setAddedMassBlocks(blocks) {
+                    check(Array.isArray(blocks) && blocks.length === bodies);
+                    const input = blocks.flat(2);
+                    check(input.length === 36 * bodies * bodies && input.every(v => typeof v === "number"));
+                    writeVectors(wasm, wasm.mesh_values, input);
+                    check(wasm.tdpf_floating_added_mass());
+                },
                 links(list, recovery = 0.6) {
                     check(Array.isArray(list) && list.length <= 64 && Number.isFinite(recovery));
                     const body = b => (b === null ? -1 : b);
