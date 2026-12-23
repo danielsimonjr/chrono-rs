@@ -8,7 +8,8 @@
 //! Gnuplot scripts can run shell commands, so text arguments (titles, labels, settings, file
 //! names) reject control characters, and a title, label or file name stays inside its
 //! quoted gnuplot string: a single quote is doubled in `'...'`, a double quote or a
-//! backslash is escaped with a backslash in `"..."`. The C++ class writes these texts
+//! backslash is escaped with a backslash in `"..."`, and a backquote, which runs a shell
+//! command inside double quotes, is refused there. The C++ class writes these texts
 //! raw, so a quote there ends the string and the rest of the line runs as commands.
 //! [GnuPlot::command], the plot settings and the legend settings are gnuplot syntax and
 //! are written raw: they are the caller's responsibility. Colors must lie in [0, 1].
@@ -77,7 +78,10 @@ fn single(text: &str) -> Option<String> {
 }
 
 /// TEXT for a double-quoted gnuplot string: a backslash or a quote is escaped.
+/// A backquote is refused: gnuplot substitutes a backquoted shell command
+/// inside double quotes, and no escape stops it.
 fn double(text: &str) -> Option<String> {
+    (!text.contains('`')).then_some(())?;
     Some(plain(text)?.replace('\\', "\\\\").replace('"', "\\\""))
 }
 

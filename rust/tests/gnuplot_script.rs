@@ -288,3 +288,18 @@ fn quotes_cannot_end_a_string() {
         assert_eq!(quote, None, "{line}");
     }
 }
+
+/// Gnuplot runs a backquoted shell command inside a double-quoted string
+/// (command-line substitution); only single quotes stop it. A file name or a
+/// title of `plot_file` with a backquote is refused with the state unchanged.
+#[test]
+fn backquotes_are_refused_in_double_quoted_strings() {
+    let mut g = GnuPlot::new(Terminal::Wxt);
+    let before = g.clone().finish().unwrap();
+    assert!(g.plot_file("`touch x`.dat", 1, 2, "t", "").is_none());
+    assert!(g.plot_file("d.dat", 1, 2, "`touch x`", "").is_none());
+    assert_eq!(g.clone().finish().unwrap(), before);
+    // A single-quoted string keeps a backquote as text.
+    g.set_title("`x`").unwrap();
+    assert!(g.finish().unwrap().contains("set title '`x`'\n"));
+}

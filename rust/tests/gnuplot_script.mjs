@@ -76,7 +76,7 @@ for (let i = start; i < seventh.length; i++) {
 assert.deepEqual(fixed, seventh);
 // Rejections: a control character, an unknown axis, a subplot behind the current one.
 for (const bad of [[["xlabel", "a\nb"]], [["range", "w", 0, 1, false, false]], [["png", "a\rb", 1, 1]],
-    [["subplot", 1, 2, 1], ["subplot", 1, 2, 0]], [["compiled_quirks", 2]]]) {
+    [["subplot", 1, 2, 1], ["subplot", 1, 2, 0]], [["compiled_quirks", 2]], [["plot_file", "`x`.dat", 1, 2, "t", ""]]]) {
     await assert.rejects(writeGnuPlot(module, bad), RangeError);
 }
 // A quote stays inside its gnuplot string: doubled in '...', escaped in "...".
