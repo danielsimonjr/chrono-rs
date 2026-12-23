@@ -55,7 +55,7 @@
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object; keys `name[0]`, `name[1]`, ...
 /// in order hold the objects of one array.
-const TABLES: [&str; 10] = [
+const TABLES: [&str; 11] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -66,6 +66,7 @@ const TABLES: [&str; 10] = [
     include_str!("vehicle_models/leafsprings.tsv"),
     include_str!("vehicle_models/tracked.tsv"),
     include_str!("vehicle_models/tracked-powertrain.tsv"),
+    include_str!("vehicle_models/reduced.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -340,7 +341,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 271);
+        assert_eq!(names.len(), 275);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);
