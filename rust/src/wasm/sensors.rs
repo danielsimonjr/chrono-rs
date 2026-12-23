@@ -698,10 +698,11 @@ pub extern "C" fn lidar_clip(
 /// amplitude per cluster.
 ///
 /// At most [RADAR_INPUT] returns, as for radar_dbscan: one call stays below
-/// 96 MiB of Wasm memory.
+/// 96 MiB of Wasm memory. `compiled` 1 selects the compiled range test of
+/// the kd-tree, 0 the inclusive one; another value returns 0.
 #[no_mangle]
-pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
-    if DATA.with_borrow(|data| data.len() > 9 * RADAR_INPUT) {
+pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize, compiled: u32) -> usize {
+    if compiled > 1 || DATA.with_borrow(|data| data.len() > 9 * RADAR_INPUT) {
         return 0;
     }
     let Some(result) = read_snapshot(9, 7, |row, body| Return {
@@ -713,7 +714,9 @@ pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
         body,
         radial_speed: row[8],
     })
-    .and_then(|returns| crate::radar::process(&returns, epsilon, min_neighbors)) else {
+    .and_then(|returns| {
+        crate::radar::process_with(&returns, epsilon, min_neighbors, compiled == 1)
+    }) else {
         return 0;
     };
     let points = result.points.len();
@@ -758,17 +761,19 @@ const RADAR_INPUT: usize = 1 << 18;
 
 /// DBSCAN of Dbscan.cpp on the f32 points in the data buffer, three values
 /// each. Write the cluster count, then the size and the point indices of
-/// each cluster in member order. At most [RADAR_INPUT] points.
+/// each cluster in member order. At most [RADAR_INPUT] points. `compiled` 1
+/// selects the compiled range test of the kd-tree, 0 the inclusive one;
+/// another value returns 0.
 #[no_mangle]
-pub extern "C" fn radar_dbscan(epsilon: f64, minimum: u32) -> usize {
+pub extern "C" fn radar_dbscan(epsilon: f64, minimum: u32, compiled: u32) -> usize {
     let Some(clusters) = DATA.with_borrow(|data| {
-        if data.len() > 3 * RADAR_INPUT || !data.len().is_multiple_of(3) {
+        if compiled > 1 || data.len() > 3 * RADAR_INPUT || !data.len().is_multiple_of(3) {
             return None;
         }
         let mut points = Vec::new();
         points.try_reserve_exact(data.len() / 3).ok()?;
         points.extend(data.as_chunks::<3>().0.iter().map(|p| p.map(|c| c as f32)));
-        crate::radar::dbscan(&points, epsilon as f32, minimum)
+        crate::radar::dbscan_with(&points, epsilon as f32, minimum, compiled == 1)
     }) else {
         return 0;
     };

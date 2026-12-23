@@ -1112,13 +1112,16 @@ function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
 // Process the captured rays like ChFilterRadarProcess, even if the scene has
 // since advanced: bin by body, sample a tenth of a bin above 10000 returns,
 // cluster, and keep only the core points, cluster by cluster. At most 2^18
-// rays, the cap of processRadarReturns.
-function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
+// rays, the cap of processRadarReturns. The range of the DBSCAN is inclusive
+// at a splitting plane of its kd-tree; compiledQuirks gives the C++ tree,
+// which drops a neighbour at exactly epsilon behind a plane.
+function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1, compiledQuirks = false } = {}) {
     check(rays.length <= 9 * 2 ** 18);
     check(Number.isFinite(epsilon) && epsilon > 0);
     check(Number.isInteger(minNeighbors) && minNeighbors > 0 && minNeighbors <= 2 ** 21);
+    check(typeof compiledQuirks === "boolean");
     writeVectors(wasm, wasm.mesh_values, rays);
-    const data = geometryResult(wasm, wasm.radar_process(epsilon, minNeighbors));
+    const data = geometryResult(wasm, wasm.radar_process(epsilon, minNeighbors, compiledQuirks ? 1 : 0));
     const [pointCount, invalid, clusterCount] = data;
     const start = 3 + 9 * pointCount;
     check(data.length === start + 8 * clusterCount);
@@ -1147,13 +1150,16 @@ export async function processRadarReturns(source, returns, options) {
 }
 
 // DBSCAN of Dbscan.cpp on at most 2^18 points [x, y, z], rounded to single
-// precision: the point indices of each cluster in member order.
-export async function radarDbscan(source, points, { epsilon = 1, minimum = 1 } = {}) {
+// precision: the point indices of each cluster in member order. The range is
+// inclusive at a splitting plane of the kd-tree; compiledQuirks gives the C++
+// tree, which drops a neighbour at exactly epsilon behind a plane.
+export async function radarDbscan(source, points, { epsilon = 1, minimum = 1, compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     check(Array.isArray(points) && points.length <= 2 ** 18 && points.every(p => p?.length === 3));
     check(Number.isFinite(epsilon) && Number.isInteger(minimum) && minimum >= 0 && minimum < 2 ** 32);
+    check(typeof compiledQuirks === "boolean");
     writeVectors(wasm, wasm.mesh_values, points.flat());
-    const size = wasm.radar_dbscan(epsilon, minimum);
+    const size = wasm.radar_dbscan(epsilon, minimum, compiledQuirks ? 1 : 0);
     check(size > 0);
     const data = geometryResult(wasm, size);
     const clusters = [];
