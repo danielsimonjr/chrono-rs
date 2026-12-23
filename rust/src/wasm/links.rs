@@ -458,7 +458,7 @@ pub extern "C" fn drive_setpoint_state(id: usize) -> usize {
     let stepped = f64::from(u8::from(s.updated.is_some()));
     DATA.with_borrow_mut(|out| {
         out.clear();
-        out.extend([s.value, s.rate, s.since, stepped, s.updated.unwrap_or(0.)]);
+        out.extend([s.value, s.rate, s.since(), stepped, s.updated.unwrap_or(0.)]);
     });
     5
 }
