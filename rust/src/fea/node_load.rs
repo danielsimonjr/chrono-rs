@@ -314,19 +314,9 @@ impl NodeBushing {
     }
 
     fn trial(&self, a: &State, b: Partner<'_>) -> Option<(NodeBushingEvaluation, Vec3)> {
-        let mut pair = [node_body(a)?, b.body()?];
+        let pair = [node_body(a)?, b.body()?];
         let response = self.bushing.response(&pair)?;
-        for body in &mut pair {
-            body.clear_loads();
-        }
-        let plastic = self.bushing.apply(&mut pair)?;
-        let mut q = [0.; 12];
-        for (k, body) in pair.iter().enumerate() {
-            let (force, torque) = body.accumulated_loads();
-            let torque = body.orientation.conjugate().rotate(torque);
-            q[6 * k..6 * k + 6]
-                .copy_from_slice(&[force.x, force.y, force.z, torque.x, torque.y, torque.z]);
-        }
+        let (q, plastic) = self.bushing.generalized(&pair)?;
         let w = response.wrench;
         let evaluation = NodeBushingEvaluation {
             q,
@@ -335,9 +325,7 @@ impl NodeBushing {
             frame_a: pair[0].frame() * self.bushing.local_a,
             frame_b: pair[1].frame() * self.bushing.local_b,
         };
-        q.iter()
-            .all(|v| v.is_finite())
-            .then_some((evaluation, plastic))
+        Some((evaluation, plastic))
     }
 }
 
