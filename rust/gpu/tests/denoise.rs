@@ -81,6 +81,13 @@ fn invalid_input_is_refused() {
             4,
         ),
         (base, 5),
+        (
+            Denoiser {
+                sigma_color: 1e-200,
+                ..base
+            },
+            4,
+        ),
     ] {
         assert!(matches!(
             denoise(&gpu, &denoiser, width, 3, &pixels),

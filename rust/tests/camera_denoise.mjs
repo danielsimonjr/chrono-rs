@@ -48,7 +48,7 @@ assert.ok(count > 500 && after <= SPREAD * before, `${before} ${after} ${count}`
 // Invalid denoisers are refused, at the call or by its promise, and the next call works.
 const refused = call => assert.rejects(async () => call(), RangeError);
 for (const denoise of [{ passes: 0 }, { passes: 9 }, { passes: 1.5 }, { sigmaColor: NaN }, { sigmaAlbedo: 0 },
-    { sigmaNormal: -1 }, "yes", [5]]) {
+    { sigmaNormal: -1 }, { sigmaColor: 1e-200 }, "yes", [5]]) {
     await refused(() => sensors.colorCamera({ ...view, denoise }));
 }
 assert.deepEqual((await sensors.colorCamera({ ...view, denoise: true })).data, smooth.data);

@@ -898,7 +898,7 @@ test evidence can still have an implementation.
 | [ChMetalSceneBuilder.h](ChMetalSceneBuilder.h.tsv) | 7 | 7 | 7 | 7 |
 | [ChOrbitCameraControl.h](ChOrbitCameraControl.h.tsv) | 4 | 0 | 0 | 4 |
 | [ChMetalPhysCamOpsMSL.h](ChMetalPhysCamOpsMSL.h.tsv) | 5 | 5 | 5 | 5 |
-| [ChMetalRTShaderMSL.h](ChMetalRTShaderMSL.h.tsv) | 17 | 17 | 17 | 17 |
+| [ChMetalRTShaderMSL.h](ChMetalRTShaderMSL.h.tsv) | 18 | 18 | 18 | 18 |
 | [ChFilterOptixRender.h](ChFilterOptixRender.h.tsv) | 7 | 7 | 7 | 7 |
 | [ChNVDBVolume.h](ChNVDBVolume.h.tsv) | 6 | 6 | 6 | 6 |
 | [ChOptixDefinitions.h](ChOptixDefinitions.h.tsv) | 32 | 32 | 32 | 32 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9639 | 11395 | 10940 |
+| **All reviewed declarations** | 25053 | 9640 | 11396 | 10941 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

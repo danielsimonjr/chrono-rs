@@ -14,6 +14,8 @@ use chrono_rs::{
 // this part of the error of the same filter without albedo and normal.
 const GAIN: f64 = 0.1;
 const GUIDES: f64 = 0.6;
+// With a finite color sigma the error stays above this part of the noisy one.
+const KEPT: f64 = 0.9;
 
 // The root mean square of the color differences over all channels.
 fn rmse(a: &[ColorPixel], b: &[ColorPixel]) -> f64 {
@@ -124,11 +126,16 @@ fn the_denoiser_moves_a_noisy_image_toward_the_converged_one() {
         sigma_normal: f64::INFINITY,
         ..Denoiser::default()
     });
+    // A finite color sigma keeps the outliers of one sample per pixel.
+    let colored = filtered(Denoiser {
+        sigma_color: 2.,
+        ..Denoiser::default()
+    });
     let average = reference
         .iter()
         .map(|p| p.color.x + p.color.y + p.color.z)
         .sum::<f64>()
         / (3 * reference.len()) as f64;
-    println!("mean {average:.4}, rmse of 1 sample {before:.4}, denoised {after:.4}, without the guides {blind:.4}, noise of the reference {left:.4}");
-    assert!(after <= GAIN * before && after <= GUIDES * blind);
+    println!("mean {average:.4}, rmse of 1 sample {before:.4}, denoised {after:.4}, without the guides {blind:.4}, with a color sigma of 2 {colored:.4}, noise of the reference {left:.4}");
+    assert!(after <= GAIN * before && after <= GUIDES * blind && colored >= KEPT * before);
 }

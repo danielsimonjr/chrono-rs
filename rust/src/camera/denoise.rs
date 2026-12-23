@@ -4,7 +4,7 @@
 //! OptiX AI denoiser, a trained network that ships with the OptiX driver and
 //! not with Chrono. This is not that network. It is the edge-avoiding à-trous
 //! wavelet filter of Dammertz, Sewtz, Hanika and Lensch (High Performance
-//! Graphics 2010), guided by the albedo and normal buffers that the OptiX
+//! Graphics), guided by the albedo and normal buffers that the OptiX
 //! denoiser also takes. `rust/gpu/shaders/denoise.wgsl` is its GPU form.
 
 use crate::{math::Vec3, rays::ColorPixel};
@@ -61,22 +61,38 @@ pub struct Pass {
 }
 
 impl Denoiser {
-    /// Passes in range and sigmas above 0, infinity included.
+    /// Passes in range and sigmas above 0, infinity included, whose inverse
+    /// squares in every pass are finite in f32, the precision of the GPU
+    /// form: a smaller sigma would weigh the centre with `0 × ∞`.
     pub fn valid(&self) -> bool {
         let sigmas = [self.sigma_color, self.sigma_albedo, self.sigma_normal];
-        (1..=MAX_PASSES).contains(&self.passes) && sigmas.iter().all(|&s| s > 0.)
+        (1..=MAX_PASSES).contains(&self.passes)
+            && sigmas.iter().all(|&s| s > 0.)
+            && (self.passes(self.passes - 1).into_iter()).all(|v| (v as f32).is_finite())
+    }
+
+    // The inverse squares of the color, albedo and normal sigmas in pass `i`.
+    fn passes(&self, i: u32) -> [f64; 3] {
+        let inverse = |s: f64| 1. / (s * s);
+        [
+            inverse(self.sigma_color) * 4f64.powi(i as i32),
+            inverse(self.sigma_albedo),
+            inverse(self.sigma_normal),
+        ]
     }
 
     /// The passes in order, or `None` for an invalid denoiser.
     pub fn schedule(&self) -> Option<Vec<Pass>> {
-        let inverse = |s: f64| 1. / (s * s);
         self.valid().then(|| {
             (0..self.passes)
-                .map(|i| Pass {
-                    step: 1 << i,
-                    color: inverse(self.sigma_color) * 4f64.powi(i as i32),
-                    albedo: inverse(self.sigma_albedo),
-                    normal: inverse(self.sigma_normal),
+                .map(|i| {
+                    let [color, albedo, normal] = self.passes(i);
+                    Pass {
+                        step: 1 << i,
+                        color,
+                        albedo,
+                        normal,
+                    }
                 })
                 .collect()
         })
@@ -190,6 +206,7 @@ mod tests {
             sigma_color: 1e-6,
             ..Denoiser::default()
         };
+        assert!(sharp.valid());
         sharp.apply(16, 9, &mut pixels).unwrap();
         assert!(pixels
             .iter()
@@ -218,6 +235,19 @@ mod tests {
             },
             Denoiser {
                 sigma_normal: -1.,
+                ..base
+            },
+            // An inverse square that overflows f32 in some pass.
+            Denoiser {
+                sigma_color: 1e-200,
+                ..base
+            },
+            Denoiser {
+                sigma_color: 1e-21,
+                ..base
+            },
+            Denoiser {
+                sigma_albedo: 1e-20,
                 ..base
             },
         ] {
