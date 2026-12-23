@@ -1,0 +1,295 @@
+//! Replays sph-run.csv: steps of the explicit SPH solver of Chrono::FSI composed of the REAL
+//! kernels on the host (src/tests/rust/sph-run.sh, 64-bit Real), against `sph::run::System`.
+//! Cases 0 to 2 are the sphere of data/yaml/fsi/sphere_drop (radius 0.12 m, the fluid and
+//! solver settings of its sph_model.yaml and sph_solver.yaml: Tait, cubic spline, h = d0, four
+//! layers, delta-SPH 0.1, artificial viscosity 0.03, XSPH 0.5, RK2, dt 1e-4 s), held at
+//! z = 0.25 m in a 0.4 x 0.4 x 0.5 m tank at d0 = 0.04, 0.02 and 0.01 m. Cases 3 and 4 are a
+//! granular block (mu(I) with RK2, Cam-Clay with Euler).
+//!
+//! Tolerance, declared before the comparison: |value - reference| at most 1e-9 max(1,
+//! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
+//! order over the same sorted neighbor lists, so a step agrees to rounding; the 20 steps of a case
+//! let rounding grow through the equation of state (dp/drho = c^2, 2000 m^2/s^2) and the stress
+//! rates (G, 3.8e5 Pa per unit strain). Counts are exact.
+use chrono_rs::{
+    math::Vec3,
+    sph::{
+        boundary::Problem as Physics,
+        crm::{Rheology, Viscosity},
+        problem::{box_side, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
+        run::{BodyState, Config, Granular, Integrator, ProblemBody, System},
+        shifting::Method,
+        Eos, Kernel,
+    },
+};
+
+#[path = "common/sph_replay.rs"]
+mod replay;
+use replay::{vec3, Replay};
+
+const TOLERANCE: f64 = 1e-9;
+static REPLAY: Replay = Replay::new(TOLERANCE);
+
+fn close(a: f64, e: f64, what: &str) {
+    REPLAY.close(a, e, what);
+}
+
+fn close3(a: Vec3, e: &[f64], what: &str) {
+    close(a.x, e[0], what);
+    close(a.y, e[1], what);
+    close(a.z, e[2], what);
+}
+
+fn rows() -> Vec<Vec<f64>> {
+    replay::rows(include_str!("sph-run.csv"))
+}
+
+/// The settings of sph-run.sh for case row `r` (tag 1).
+fn config(r: &[f64]) -> Config {
+    let crm = r[2] == 1.;
+    let granular = Granular {
+        rheology: if r[3] == 1. {
+            Rheology::Mcc
+        } else {
+            Rheology::MuOfI
+        },
+        young_modulus: 1e6,
+        poisson_ratio: 0.3,
+        mu_fric_s: 0.7,
+        mu_fric_2: 0.7,
+        mu_i0: 0.03,
+        average_diameter: 0.005,
+        cohesion: 0.,
+        mcc_m: 1.,
+        mcc_kappa: 0.01,
+        mcc_lambda: 0.05,
+        mcc_v_lambda: 1.8,
+    };
+    Config {
+        problem: if crm { Physics::Crm } else { Physics::Cfd },
+        kernel: Kernel::CubicSpline,
+        d0: r[5],
+        h: r[6],
+        rho0: r[16],
+        mu0: r[17],
+        sound_speed: r[15],
+        eos: Eos::Tait,
+        base_pressure: 0.,
+        viscosity: if crm {
+            Viscosity::ArtificialBilateral
+        } else {
+            Viscosity::ArtificialUnilateral
+        },
+        artificial_viscosity: if crm { 0.5 } else { 0.03 },
+        use_delta_sph: !crm,
+        density_delta: 0.1,
+        eps_min_dis: 0.01,
+        gravity: Vec3::new(0., 0., if crm { -9.81 } else { -9.8 }),
+        body_force: Vec3::ZERO,
+        free_surface_threshold: 2.4,
+        shifting: (!crm).then_some((Method::Xsph, [0.5, 3., 1., 1., 3., 2.])),
+        granular,
+        integrator: if r[4] == 1. {
+            Integrator::Rk2
+        } else {
+            Integrator::Euler
+        },
+        domain_min: Vec3::ZERO,
+        domain_max: Vec3::ZERO,
+    }
+}
+
+fn build(r: &[f64]) -> (System, usize) {
+    let c = config(r);
+    let (d0, layers) = (r[5], r[7] as usize);
+    let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
+    p.construct_box(vec3(&r[19..22]), Vec3::ZERO, ALL_SIDES & !box_side::Z_POS)
+        .unwrap();
+    let props = ParticleProperties {
+        density: c.rho0,
+        viscosity: c.mu0,
+        sound_speed: c.sound_speed,
+        gravity: c.gravity,
+        zero_height: Some(r[18]),
+        velocity: None,
+        mcc_spacing: (c.problem == Physics::Crm && c.granular.rheology == Rheology::Mcc)
+            .then_some(d0),
+    };
+    let radius = r[25];
+    let bodies: Vec<ProblemBody> = if radius > 0. {
+        vec![ProblemBody {
+            // The body position of the generator, off the sphere center at (0, 0, 0.25).
+            shapes: vec![Shape::Sphere {
+                center: Vec3::new(0., 0., 0.25) - vec3(&r[22..25]),
+                radius,
+            }],
+            state: BodyState {
+                position: vec3(&r[22..25]),
+                ..BodyState::default()
+            },
+            check_embedded: true,
+        }]
+    } else {
+        Vec::new()
+    };
+    let (s, _) = System::from_problem(&mut p, c, &props, &bodies).unwrap();
+    (s, r[10] as usize)
+}
+
+/// Fluid-state columns of rows 2, 12 and 13 (after the leading fields): pos, vel, rho, p and,
+/// for CRM, the stresses.
+fn state(sys: &System, a: &chrono_rs::sph::run::Arrays, i: usize, v: &[f64], what: &str) {
+    close3(a.position[i], &v[0..3], what);
+    close3(a.velocity[i], &v[3..6], what);
+    close(a.rho_pres_mu[i][0], v[6], what);
+    close(a.rho_pres_mu[i][1], v[7], what);
+    if sys.config().problem == Physics::Crm {
+        close3(a.tau_diag[i], &v[8..11], what);
+        close3(a.tau_off[i], &v[11..14], what);
+        close3(a.pc_ev_sv[i], &v[14..17], what);
+    }
+}
+
+fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
+    let mine: Vec<&Vec<f64>> = all.iter().filter(|r| r[1] == case).collect();
+    let head = mine.iter().find(|r| r[0] == 1.).unwrap();
+    let (mut sys, steps) = build(head);
+    let crm = sys.config().problem == Physics::Crm;
+    let (nf, nw) = (sys.num_fluid(), sys.num_wall());
+    assert_eq!(nf, head[11] as usize, "fluid count");
+    assert_eq!(nw, head[12] as usize, "wall count");
+    assert_eq!(sys.state().position.len() - nf - nw, head[13] as usize);
+    close(sys.marker_mass(), head[14], "marker mass");
+    let c = sys.config();
+    close3(c.domain_min, &head[26..29], "domain");
+    close3(c.domain_max, &head[29..32], "domain");
+    let mut checked = 0;
+    for r in mine.iter().filter(|r| r[0] == 2.) {
+        let i = r[2] as usize;
+        let what = format!("case {case} initial marker {i}");
+        assert_eq!(sys.state().rho_pres_mu[i][3], r[3], "{what}");
+        let s = sys.state();
+        close3(s.position[i], &r[4..7], &what);
+        close3(s.velocity[i], &r[7..10], &what);
+        close(s.rho_pres_mu[i][0], r[10], &what);
+        close(s.rho_pres_mu[i][1], r[11], &what);
+        close(s.rho_pres_mu[i][2], r[12], &what);
+        if crm {
+            close3(s.tau_diag[i], &r[13..16], &what);
+            close3(s.tau_off[i], &r[16..19], &what);
+            close3(s.pc_ev_sv[i], &r[19..22], &what);
+        }
+        checked += 1;
+    }
+    let dt = head[9];
+    for step in 0..steps.min(max_steps) {
+        let rec = sys.step_recorded(dt).unwrap();
+        let at = |tag: f64| {
+            mine.iter()
+                .filter(move |r| r[0] == tag && r[2] == step as f64)
+        };
+        for r in at(10.) {
+            let i = r[3] as usize;
+            let what = format!("case {case} step {step} boundary {i}");
+            let b = &rec.boundary[0];
+            close(b.rho_pres_mu[i][0], r[4], &what);
+            close(b.rho_pres_mu[i][1], r[5], &what);
+            close3(b.velocity[i], &r[6..9], &what);
+            if crm {
+                close3(b.tau_diag[i], &r[9..12], &what);
+                close3(b.tau_off[i], &r[12..15], &what);
+            }
+            checked += 1;
+        }
+        for r in at(11.) {
+            let i = r[3] as usize;
+            let what = format!("case {case} step {step} rates {i}");
+            let x = &rec.rates[0];
+            for k in 0..4 {
+                close(x.deriv_vel_rho[i][k], r[4 + k], &what);
+            }
+            close3(x.shift[i], &r[8..11], &what);
+            if crm {
+                close3(x.d_tau_diag[i], &r[11..14], &what);
+                close3(x.d_tau_off[i], &r[14..17], &what);
+            }
+            checked += 1;
+        }
+        for r in at(12.) {
+            let i = r[3] as usize;
+            let half = rec.half_step.as_ref().unwrap();
+            state(
+                &sys,
+                half,
+                i,
+                &r[4..],
+                &format!("case {case} step {step} half {i}"),
+            );
+            checked += 1;
+        }
+        for r in at(13.) {
+            let i = r[3] as usize;
+            state(
+                &sys,
+                sys.state(),
+                i,
+                &r[4..],
+                &format!("case {case} step {step} state {i}"),
+            );
+            checked += 1;
+        }
+        for r in mine.iter().filter(|r| r[0] == 14. && r[2] == step as f64) {
+            let (f, t) = rec.loads[r[3] as usize][0];
+            let what = format!("case {case} step {step} load stage {}", r[3]);
+            close3(f, &r[4..7], &what);
+            close3(t, &r[7..10], &what);
+            checked += 1;
+        }
+    }
+    checked
+}
+
+#[test]
+fn sphere_tank_coarse() {
+    let n = replay_case(&rows(), 0., usize::MAX);
+    println!(
+        "case 0: {n} rows, largest relative error {:e}",
+        REPLAY.largest()
+    );
+}
+
+#[test]
+fn sphere_tank_fine() {
+    let n = replay_case(&rows(), 1., usize::MAX);
+    println!(
+        "case 1: {n} rows, largest relative error {:e}",
+        REPLAY.largest()
+    );
+}
+
+#[test]
+fn sphere_tank_finest() {
+    let n = replay_case(&rows(), 2., usize::MAX);
+    println!(
+        "case 2: {n} rows, largest relative error {:e}",
+        REPLAY.largest()
+    );
+}
+
+#[test]
+fn granular_block_mu_of_i_rk2() {
+    let n = replay_case(&rows(), 3., usize::MAX);
+    println!(
+        "case 3: {n} rows, largest relative error {:e}",
+        REPLAY.largest()
+    );
+}
+
+#[test]
+fn granular_block_cam_clay_euler() {
+    let n = replay_case(&rows(), 4., usize::MAX);
+    println!(
+        "case 4: {n} rows, largest relative error {:e}",
+        REPLAY.largest()
+    );
+}

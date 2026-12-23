@@ -1,0 +1,166 @@
+// Run from the repository root after building the Wasm module. Replays sph-run.csv (steps of the explicit SPH solver
+// composed of the real Chrono::FSI kernels, src/tests/rust/sph-run.sh) through createSphRun with the tolerance of the
+// native replay sph_run.rs: counts exact, states, rates and loads within 1e-9 max(1, |reference|) (20 steps of
+// rounding grown through the equation of state and the stress rates; see sph_run.rs).
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSphRun } from "../web/chrono.mjs";
+import { replay, rows as parse } from "./common/sph_replay.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    memory = (result.exports ?? result.instance.exports).memory;
+    return result;
+};
+const { close, largest } = replay(1e-9);
+const close3 = (a, e, what) => a.forEach((x, k) => close(x, e[k], what));
+const all = parse(await readFile(new URL("sph-run.csv", import.meta.url), "utf8"));
+// Cartesian walls on every side but Z_POS (bit 4).
+const SIDES = 0xFFFF & ~(1 << 4);
+
+// The settings of sph-run.sh for case row `r` (tag 1).
+function options(r) {
+    const crm = r[2] === 1;
+    return {
+        problem: crm ? "crm" : "cfd", kernel: "cubic", spacing: r[5], h: r[6], density: r[16], viscosity: r[17], soundSpeed: r[15],
+        viscosityMethod: crm ? "artificialBilateral" : "artificialUnilateral", artificialViscosity: crm ? 0.5 : 0.03,
+        densityDelta: crm ? null : 0.1, epsMinDistance: 0.01, gravity: [0, 0, crm ? -9.81 : -9.8], freeSurfaceThreshold: 2.4,
+        shifting: crm ? null : { method: "xsph", xsph: 0.5 },
+        granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7 },
+        integrator: r[4] === 1 ? "rk2" : "euler", layers: r[7], zeroHeight: r[18], box: { size: r.slice(19, 22), sides: SIDES },
+        // The body position of the generator, off the sphere center at (0, 0, 0.25).
+        bodies: r[25] > 0 ? [{ pos: r.slice(22, 25), shapes: [{ kind: "sphere", radius: r[25],
+            center: [0 - r[22], 0 - r[23], 0.25 - r[24]] }] }] : [],
+    };
+}
+
+function state(crm, m, v, what) {
+    close3(m.position, v.slice(0, 3), what);
+    close3(m.velocity, v.slice(3, 6), what);
+    close(m.rho, v[6], what);
+    close(m.pressure, v[7], what);
+    if (crm) {
+        close3(m.tauDiag, v.slice(8, 11), what);
+        close3(m.tauOff, v.slice(11, 14), what);
+        close3(m.mcc, v.slice(14, 17), what);
+    }
+}
+
+async function replayCase(id) {
+    const mine = all.filter(r => r[1] === id);
+    const head = mine.find(r => r[0] === 1);
+    const crm = head[2] === 1;
+    const run = await createSphRun(module, options(head));
+    const s0 = run.state();
+    assert.deepEqual([s0.fluid, s0.wall, s0.markers.length - s0.fluid - s0.wall], head.slice(11, 14), `case ${id} counts`);
+    assert.equal(run.markers, s0.markers.length);
+    close(s0.markerMass, head[14], `case ${id} marker mass`);
+    let checked = 0;
+    for (const r of mine.filter(r => r[0] === 2)) {
+        const m = s0.markers[r[2]], what = `case ${id} initial marker ${r[2]}`;
+        assert.equal(m.code, r[3], what);
+        close3(m.position, r.slice(4, 7), what);
+        close3(m.velocity, r.slice(7, 10), what);
+        close(m.rho, r[10], what);
+        close(m.pressure, r[11], what);
+        close(m.viscosity, r[12], what);
+        if (crm) {
+            close3(m.tauDiag, r.slice(13, 16), what);
+            close3(m.tauOff, r.slice(16, 19), what);
+            close3(m.mcc, r.slice(19, 22), what);
+        }
+        checked++;
+    }
+    const [dt, steps] = [head[9], head[10]];
+    for (let step = 0; step < steps; step++) {
+        run.step(dt, { record: true });
+        const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
+        const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
+        if (rows10.length) {
+            const b = run.record("boundary");
+            for (const r of rows10) {
+                const m = b[r[3]], what = `case ${id} step ${step} boundary ${r[3]}`;
+                close(m.rho, r[4], what);
+                close(m.pressure, r[5], what);
+                close3(m.velocity, r.slice(6, 9), what);
+                if (crm) {
+                    close3(m.tauDiag, r.slice(9, 12), what);
+                    close3(m.tauOff, r.slice(12, 15), what);
+                }
+                checked++;
+            }
+        }
+        if (rows11.length) {
+            const x = run.record("rates");
+            for (const r of rows11) {
+                const m = x[r[3]], what = `case ${id} step ${step} rates ${r[3]}`;
+                close3(m.derivVelRho, r.slice(4, 8), what);
+                close3(m.shift, r.slice(8, 11), what);
+                if (crm) {
+                    close3(m.tauDiagRate, r.slice(11, 14), what);
+                    close3(m.tauOffRate, r.slice(14, 17), what);
+                }
+                checked++;
+            }
+        }
+        if (rows12.length) {
+            const half = run.record("half");
+            for (const r of rows12) { state(crm, half[r[3]], r.slice(4), `case ${id} step ${step} half ${r[3]}`); checked++; }
+        }
+        if (rows13.length) {
+            const now = run.state().markers;
+            for (const r of rows13) { state(crm, now[r[3]], r.slice(4), `case ${id} step ${step} state ${r[3]}`); checked++; }
+        }
+        for (const r of rows14) {
+            const [l] = run.record("loads", r[3]), what = `case ${id} step ${step} load stage ${r[3]}`;
+            close3(l.force, r.slice(4, 7), what);
+            close3(l.torque, r.slice(7, 10), what);
+            checked++;
+        }
+    }
+    return checked;
+}
+
+let checked = 0;
+// Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
+for (const id of [0, 1, 3, 4]) checked += await replayCase(id);
+await assert.rejects(createSphRun(module, options(all.find(r => r[0] === 1 && r[1] === 2))));
+
+// Rejections leave the system unchanged: a bad step, an unknown body, a non-finite body state, a missing record.
+const base = options(all.find(r => r[0] === 1 && r[1] === 3));
+const run = await createSphRun(module, base);
+const before = JSON.stringify(run.state());
+assert.throws(() => run.step(-1));
+assert.throws(() => run.setBody(0, { pos: [0, 0, 0] }));
+assert.throws(() => run.record("rates"));
+run.step(1e-4);
+assert.throws(() => run.record("boundary"));
+const after = run.state();
+assert.notEqual(JSON.stringify(after), before);
+const sphere = (await createSphRun(module, options(all.find(r => r[0] === 1 && r[1] === 0))));
+const held = JSON.stringify(sphere.state());
+assert.throws(() => sphere.setBody(0, { pos: [NaN, 0, 0] }));
+assert.throws(() => sphere.setBody(1, { pos: [0, 0, 0] }));
+assert.equal(JSON.stringify(sphere.state()), held);
+assert.throws(() => sphere.record("half"));
+for (const bad of [{ problem: "gas" }, { integrator: "rk4" }, { spacing: -1 }, { box: { size: [-1, 1, 1], sides: SIDES } },
+    { bodies: Array(65).fill({ pos: [0, 0, 0], shapes: [] }) }, { shifting: { method: "none" } }]) {
+    await assert.rejects(createSphRun(module, { ...base, ...bad }));
+}
+
+// The largest accepted system holds 2^15 markers (a 32^3 fluid box without walls) and takes a step below 96 MiB;
+// one more row of markers is rejected.
+const big = { problem: "cfd", spacing: 1, soundSpeed: 10, layers: 1, box: { size: [31, 31, 31], sides: 0 } };
+const largestRun = await createSphRun(module, big);
+assert.equal(largestRun.markers, 2 ** 15);
+largestRun.step(1e-3, { record: true });
+assert.equal(largestRun.record("rates").length, 2 ** 15);
+const peak = memory.buffer.byteLength;
+assert.ok(peak < 96 * 2 ** 20, `memory ${peak}`);
+await assert.rejects(createSphRun(module, { ...big, box: { size: [32, 31, 31], sides: 0 } }));
+assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
+console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes`);

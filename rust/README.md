@@ -7989,7 +7989,29 @@ a new fixed ground body and the body markers of CreateRigidBodyBce to their bodi
 an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
 compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
 `sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). At `d0_multiplier = 1` that load is 40 % of the
-buoyancy of the sphere: the coarse kernel, not the hand-off. Particle shifting is not handed on.
+buoyancy of the sphere. Particle shifting is not handed on.
+
+`createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
+`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
+CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
+of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
+the port follows them bit for bit over 20 steps (2.9e-13 relative in Wasm), for the sphere of sphere_drop held in a tank
+at three spacings and for a granular block. That sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and 0.01 m
+against its 70.9 N of buoyancy, in the C++ as in the port: ProcessBody removes the fluid within one spacing of the body
+(`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), and with h = d0 the kernel support of 2h barely bridges the gap
+of one to two spacings, so the load depends on how the lattice meets the sphere. A system holds at most 2^15 markers in
+Wasm.
+
+```js
+const run = await createSphRun(wasm, {
+    problem: "cfd", spacing: 0.04, soundSpeed: 45, viscosityMethod: "artificialUnilateral", artificialViscosity: 0.03,
+    densityDelta: 0.1, shifting: { method: "xsph", xsph: 0.5 }, layers: 4, zeroHeight: 0.5,
+    box: { size: [0.4, 0.4, 0.5], sides: 0xffff & ~16 },
+    bodies: [{ pos: [0, 0, 0.25], shapes: [{ kind: "sphere", radius: 0.12 }] }],
+});
+run.step(1e-4);
+const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
+```
 
 `createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
 (`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the

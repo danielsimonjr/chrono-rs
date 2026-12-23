@@ -17,6 +17,7 @@ pub mod dynamics;
 pub mod grid;
 pub mod problem;
 pub mod relocator;
+pub mod run;
 pub mod shifting;
 pub mod splashsurf;
 

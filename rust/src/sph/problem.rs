@@ -100,7 +100,7 @@ pub enum Shape {
 }
 
 impl Shape {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         match *self {
             Self::Sphere { center, radius } => center.is_finite() && radius.is_finite(),
             Self::Box { center, rot, dims } => {
@@ -1174,7 +1174,7 @@ pub struct FsiSetup {
 /// `CreateRigidBodyBce` for the primitives (`CreatePointsSphereInterior(r, true)`,
 /// `CreatePointsBoxInterior`, `CreatePointsCylinderInterior(r, l, true)`): markers in the body
 /// reference frame.
-fn body_markers(shapes: &[Shape], d0: f64, layers: usize) -> Result<Vec<Vec3>, Error> {
+pub(crate) fn body_markers(shapes: &[Shape], d0: f64, layers: usize) -> Result<Vec<Vec3>, Error> {
     let mut out = Vec::new();
     for s in shapes {
         let (center, rot, points) = match *s {

@@ -366,6 +366,7 @@ mod sph_crm;
 mod sph_dynamics;
 mod sph_gpu;
 mod sph_problem;
+mod sph_run;
 mod sph_shifting;
 mod spherical_arm;
 mod spline_function;
