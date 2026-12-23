@@ -42,7 +42,7 @@ await assert.rejects(rosCdrRead(wasm, "00010000020000006162", [["string"]]), /st
 assert.equal((await rosCdrRead(wasm, "0001000000000000", [["string"]]))[0].value, "");
 await assert.rejects(rosCdrWrite(wasm, [["string", "a\u0000"]]), /string/);
 await assert.rejects(rosCdrWrite(wasm, [["u8", 256]]), /out of range/);
-// The largest input: a 2 MiB blob in hexadecimal; one byte more is refused.
+// The largest input, 2 MiB: a blob in hexadecimal; one byte more is refused.
 const raw = (await WebAssembly.instantiate(wasm, {})).exports;
 const call = (input, op) => {
     const bytes = new TextEncoder().encode(JSON.stringify(input));
@@ -51,8 +51,13 @@ const call = (input, op) => {
     return raw.ros_cdr_run(op);
 };
 const pad = JSON.stringify({ fields: [["blob", ""]] }).length;
-const blob = "ab".repeat(((4 << 20) - pad) >> 1);
+const blob = "ab".repeat(((2 << 20) - pad) >> 1);
 assert.ok(call({ fields: [["blob", blob]] }, 0) > blob.length);
 assert.ok(call({ fields: [["blob", blob + "ab"]] }, 0) < 0);
+// The lists that take the most memory: the shortest fields, and the smallest JSON objects.
+const bytes = "00".repeat(400000), room = (2 << 20) - bytes.length - 60;
+const many = field => Array(Math.floor(room / (JSON.stringify(field).length + 1))).fill(field);
+assert.ok(call({ encapsulation: false, bytes, fields: many(["u8"]) }, 1) > 0);
+assert.ok(call({ fields: many({ "": 0 }) }, 0) < 0);
 assert.ok(raw.memory.buffer.byteLength < 96 << 20, `${raw.memory.buffer.byteLength} bytes`);
 console.log(`ros-cdr: ${checked} values`);

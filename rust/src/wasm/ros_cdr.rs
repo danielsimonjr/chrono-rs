@@ -6,21 +6,25 @@ use super::geometry::INPUT;
 use crate::json::Value as Json;
 use crate::ros::{CdrError, CdrReader, CdrWriter};
 
-/// Largest input, bytes: a stream of at most 2 MiB in hexadecimal, and its result,
-/// stay well below 96 MiB of Wasm memory.
-const MAX_INPUT: usize = 4 << 20;
+/// Largest input, bytes. The list of fields sets it: 2 MiB of the shortest fields and their
+/// results take about 62 MiB of Wasm memory.
+const MAX_INPUT: usize = 2 << 20;
 
-fn put_text(text: String) -> usize {
+pub(super) fn put_text(text: String) -> usize {
     let n = text.len();
     INPUT.with(|b| b.replace(text.into_bytes()));
     n
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+pub(super) fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(2 * bytes.len());
+    for b in bytes {
+        out.extend([b >> 4, b & 15].map(|d| char::from(b"0123456789abcdef"[usize::from(d)])));
+    }
+    out
 }
 
-fn unhex(text: &str) -> Result<Vec<u8>, String> {
+pub(super) fn unhex(text: &str) -> Result<Vec<u8>, String> {
     let digits = text.as_bytes();
     if !digits.len().is_multiple_of(2) {
         return Err("hexadecimal bytes have an odd length".into());
@@ -47,7 +51,7 @@ fn error(e: CdrError) -> String {
 }
 
 /// An integer field value: a JSON integer or a decimal string (64-bit values).
-fn integer(v: &Json) -> Result<i128, String> {
+pub(super) fn integer(v: &Json) -> Result<i128, String> {
     match v {
         Json::Int(i) => Ok(i128::from(*i)),
         Json::UInt(u) => Ok(i128::from(*u)),
@@ -143,7 +147,8 @@ fn read(input: &Json) -> Result<String, String> {
     } else {
         CdrReader::without_encapsulation(&bytes)
     };
-    let mut out = Vec::new();
+    // Written as text at once: a list of small JSON objects would take far more memory.
+    let mut out = String::from("[");
     for field in input
         .get("fields")
         .and_then(Json::as_array)
@@ -190,13 +195,18 @@ fn read(input: &Json) -> Result<String, String> {
             }
             _ => return Err(format!("unknown field type {kind}")),
         };
-        out.push(Json::object(vec![
+        if out.len() > 1 {
+            out.push(',');
+        }
+        let row = vec![
             ("value", value),
             ("position", Json::Int(r.position() as i64)),
             ("remaining", Json::Int(r.remaining() as i64)),
-        ]));
+        ];
+        Json::object(row).write(&mut out);
     }
-    Ok(Json::Array(out).to_text())
+    out.push(']');
+    Ok(out)
 }
 
 /// `op` 0 writes `{ encapsulation, fields: [[type, value]] }` and returns `{ bytesWritten,
@@ -204,7 +214,7 @@ fn read(input: &Json) -> Result<String, String> {
 /// returns `[{ value, position, remaining }]`. Integers of 64 bits are decimal strings.
 /// The INPUT buffer then holds the JSON result; returns its byte count, or minus the length
 /// of the error text: "short", "encapsulation", "string" or "length" for a CDR error. The
-/// input is at most 4 MiB.
+/// input is at most 2 MiB.
 #[no_mangle]
 pub extern "C" fn ros_cdr_run(op: u32) -> isize {
     let input = INPUT.with_borrow(|b| {
@@ -213,7 +223,7 @@ pub extern "C" fn ros_cdr_run(op: u32) -> isize {
             .flatten()
     });
     let result = match (input, op) {
-        (None, _) => Err("input is not JSON of at most 4 MiB".to_owned()),
+        (None, _) => Err("input is not JSON of at most 2 MiB".to_owned()),
         (Some(j), 0) => write(&j),
         (Some(j), 1) => read(&j),
         _ => Err("unknown op".to_owned()),
