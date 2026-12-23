@@ -17,15 +17,90 @@ pub enum MotorFunction {
         phase: f64,
         shift: f64,
     },
-    /// ChFunctionSetpoint for a motor of a [Train]: a held value whose rate is the backward difference over the last step.
-    /// Start with `last` equal to zero and `dt` zero, then command the motor with [Train::set_motor_setpoint].
-    Setpoint {
-        value: f64,
-        /// Value of the last step.
-        last: f64,
-        /// Length of the last step in seconds, or zero before the first step.
-        dt: f64,
-    },
+    /// ChFunctionSetpoint: start from [SetpointState::default] and command the motor with [Train::set_motor_setpoint]
+    /// or the setter of the drive.
+    Setpoint(SetpointState),
+}
+
+/// The state of a ChFunctionSetpoint that drives a motor, kept between the steps of a system. SetSetpoint takes the rate
+/// over the time since its previous call when that time grew and keeps the rate otherwise; the function holds its value
+/// and rate through the steps that follow without a call, as when a vehicle synchronizes once per several steps.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SetpointState {
+    /// Held value (`Y`).
+    pub value: f64,
+    /// Held rate (`Y_dx`), per second.
+    pub rate: f64,
+    /// Seconds stepped since the last call (`x - last_x`).
+    pub since: f64,
+    /// Value at the end of the last step, which the residual of the last Update holds; None before the first step.
+    pub updated: Option<f64>,
+}
+
+impl SetpointState {
+    pub fn valid(&self) -> bool {
+        self.value.is_finite()
+            && self.rate.is_finite()
+            && self.since.is_finite()
+            && self.since >= 0.
+            && self.updated.is_none_or(f64::is_finite)
+    }
+
+    /// ChFunctionSetpoint::SetSetpoint at the current time. Returns false, with the state unchanged, for a value that is
+    /// not finite or a rate that overflows.
+    pub fn command(&mut self, value: f64) -> bool {
+        let rate = if self.since > 0. {
+            (value - self.value) / self.since
+        } else {
+            self.rate
+        };
+        if !value.is_finite() || !rate.is_finite() {
+            return false;
+        }
+        *self = Self {
+            value,
+            rate,
+            since: 0.,
+            ..*self
+        };
+        true
+    }
+
+    /// The end of a step of `dt` seconds, whose Update evaluates the function. The drives and the train call it.
+    pub fn advance(&mut self, dt: f64) {
+        self.since += dt;
+        self.updated = Some(self.value);
+    }
+
+    /// The value in the residual C: the one of the last Update when `stale`, else the current one.
+    pub(crate) fn residual_value(&self, stale: bool) -> f64 {
+        match self.updated {
+            Some(updated) if stale => updated,
+            _ => self.value,
+        }
+    }
+
+    /// The record of one command per step: the value commanded for the next step, the value of the last step and the
+    /// length of that step, or zero before the first step.
+    pub(crate) fn from_last_step(value: f64, last: f64, dt: f64) -> Option<Self> {
+        if !(value.is_finite() && last.is_finite() && dt.is_finite() && dt >= 0.) {
+            return None;
+        }
+        let state = if dt > 0. {
+            Self {
+                value,
+                rate: (value - last) / dt,
+                since: if value == last { dt } else { 0. },
+                updated: Some(last),
+            }
+        } else {
+            Self {
+                value,
+                ..Self::default()
+            }
+        };
+        state.valid().then_some(state)
+    }
 }
 
 impl MotorFunction {
@@ -40,11 +115,8 @@ impl MotorFunction {
                 phase,
                 shift,
             } => functions::sine(time, amplitude, frequency_hz, phase, shift),
-            Self::Setpoint { value, last, dt } if dt > 0. => [value, (value - last) / dt, 0., 0.],
-            Self::Setpoint { value, last, dt } if dt == 0. && last.is_finite() => {
-                functions::constant(value)
-            }
-            Self::Setpoint { .. } => return None,
+            Self::Setpoint(s) if s.valid() => [s.value, s.rate, 0., 0.],
+            Self::Setpoint(_) => return None,
         };
         (time.is_finite() && y.is_finite() && dy.is_finite()).then_some([y, dy])
     }
@@ -59,7 +131,19 @@ impl MotorFunction {
                 phase,
                 shift,
             } => (2, [amplitude, frequency_hz, phase, shift]),
-            Self::Setpoint { value, last, dt } => (3, [value, last, dt, 0.]),
+            // Kind 3 is the record of one command per step ([SetpointState::from_last_step]).
+            Self::Setpoint(SetpointState {
+                value,
+                rate,
+                since,
+                updated: Some(updated),
+            }) => (4, [value, rate, since, updated]),
+            Self::Setpoint(SetpointState {
+                value,
+                rate,
+                since,
+                updated: None,
+            }) => (5, [value, rate, since, 0.]),
         }
     }
     pub(crate) fn unpack(kind: u8, [a, b, c, d]: [f64; 4]) -> Option<Self> {
@@ -75,11 +159,16 @@ impl MotorFunction {
                 phase: c,
                 shift: d,
             }),
-            3 if d == 0. => Some(Self::Setpoint {
-                value: a,
-                last: b,
-                dt: c,
-            }),
+            3 if d == 0. => SetpointState::from_last_step(a, b, c).map(Self::Setpoint),
+            4 | 5 if kind == 4 || d == 0. => {
+                let state = SetpointState {
+                    value: a,
+                    rate: b,
+                    since: c,
+                    updated: (kind == 4).then_some(d),
+                };
+                state.valid().then_some(Self::Setpoint(state))
+            }
             _ => None,
         }
     }
@@ -221,13 +310,8 @@ impl DrivenMotor {
             return None;
         }
         self.time = time;
-        if let MotorFunction::Setpoint {
-            value,
-            last,
-            dt: step,
-        } = &mut self.function
-        {
-            (*last, *step) = (*value, dt);
+        if let MotorFunction::Setpoint(state) = &mut self.function {
+            state.advance(dt);
         }
         (target.is_finite() && self.valid(shafts.len())).then_some(target)
     }
@@ -270,16 +354,13 @@ impl Train {
         true
     }
     /// Command a motor with a [MotorFunction::Setpoint] for the next step, as ChFunctionSetpoint::SetSetpoint does at the
-    /// start of a step. A motor that gets no new value holds the last one with a zero rate.
+    /// start of a step. A motor that gets no new value holds the last one and its rate.
     pub fn set_motor_setpoint(&mut self, id: usize, setpoint: f64) -> bool {
         match self.links.get_mut(id) {
             Some(Link::DrivenMotor(DrivenMotor {
-                function: MotorFunction::Setpoint { value, .. },
+                function: MotorFunction::Setpoint(state),
                 ..
-            })) if setpoint.is_finite() => {
-                *value = setpoint;
-                true
-            }
+            })) => state.command(setpoint),
             _ => false,
         }
     }
@@ -382,5 +463,91 @@ impl Train {
             reactions: [load, -load],
             violation,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The packed setpoint survives a round trip; the record of one command per step (kind 3) still reads, and every
+    /// record that is not a valid state is refused.
+    #[test]
+    fn packed_setpoints_round_trip_and_reject_bad_records() {
+        for updated in [None, Some(0.25)] {
+            let law = MotorFunction::Setpoint(SetpointState {
+                value: 0.5,
+                rate: -3.,
+                since: 2e-3,
+                updated,
+            });
+            let (kind, values) = law.packed();
+            assert_eq!(MotorFunction::unpack(kind, values), Some(law));
+        }
+        let legacy = MotorFunction::unpack(3, [0.5, 0.25, 1e-3, 0.]);
+        let state = SetpointState::from_last_step(0.5, 0.25, 1e-3).unwrap();
+        assert_eq!(legacy, Some(MotorFunction::Setpoint(state)));
+        assert_eq!(
+            (state.rate, state.since, state.updated),
+            (250., 0., Some(0.25))
+        );
+        for (kind, values) in [
+            (3, [0.5, 0.25, -1e-3, 0.]),
+            (3, [0.5, 0.25, 1e-3, 1.]),
+            (3, [0.5, f64::NAN, 1e-3, 0.]),
+            (4, [0.5, f64::INFINITY, 0., 0.]),
+            (4, [0.5, 0., -1e-3, 0.]),
+            (4, [0.5, 0., 0., f64::NAN]),
+            (5, [0.5, 0., 0., 0.25]),
+            (6, [0.; 4]),
+        ] {
+            assert_eq!(
+                MotorFunction::unpack(kind, values),
+                None,
+                "{kind} {values:?}"
+            );
+        }
+    }
+
+    /// A train position motor keeps value and rate through steps without a command, and a command after three steps
+    /// takes the rate over those three steps, as ChFunctionSetpoint::SetSetpoint at the system time does.
+    #[test]
+    fn a_train_motor_holds_its_rate_between_commands() {
+        let shaft = Shaft {
+            inertia: 1.,
+            angle: 0.,
+            speed: 0.,
+            torque: 0.,
+            fixed: false,
+        };
+        let mut train = Train::default();
+        train.shafts.extend([
+            shaft,
+            Shaft {
+                fixed: true,
+                ..shaft
+            },
+        ]);
+        let law = MotorFunction::Setpoint(SetpointState::default());
+        let motor = train
+            .add_driven_motor(0, 1, MotorMode::Position, law)
+            .unwrap();
+        let dt = 1e-3;
+        assert!(train.set_motor_setpoint(motor, 0.1));
+        train.step(dt).unwrap();
+        assert!(train.set_motor_setpoint(motor, 0.2));
+        let rate = (0.2 - 0.1) / dt;
+        for _ in 0..3 {
+            train.step(dt).unwrap();
+            assert_eq!(
+                train.driven_motor_state(motor).unwrap().command,
+                [0.2, rate]
+            );
+        }
+        assert!(train.set_motor_setpoint(motor, 0.5));
+        let state = train.driven_motor_state(motor).unwrap();
+        assert_eq!(state.command, [0.5, (0.5 - 0.2) / (dt + dt + dt)]);
+        assert!(!train.set_motor_setpoint(motor, f64::NAN));
+        assert_eq!(train.driven_motor_state(motor).unwrap(), state);
     }
 }

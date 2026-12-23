@@ -13,6 +13,14 @@ const passenger = truck.replace('"Vehicle Type": "Truck"', '"Vehicle Type": "Pas
     .replace("17167.5", "9000");
 const rows = (await read("tire-tmeasy.csv")).trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, 96);
+// A load index beyond the table takes its last load, as ChTMeasyTire::GetTireMaxLoad does; one that GetUint cannot
+// read is refused.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    const id = world.addBody({ mass: 10, position: [0, 0, 0.45] });
+    assert.throws(() => world.addWheel(id, rim, truck.replace("108,", "4294967296,")), RangeError);
+    world.addWheel(id, rim, truck.replace("108,", "300,"));
+}
 for (let pattern = 0; pattern < 2; pattern++) {
     const world = await createSystem(module, [0, 0, 0]);
     const id = world.addBody({ mass: 10, position: [0, 0, 0.45] });

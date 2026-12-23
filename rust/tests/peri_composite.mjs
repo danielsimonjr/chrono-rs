@@ -99,14 +99,15 @@ assert.ok(await createPeridynamicsComposite(wasm, { ...base, parts: Array(64).fi
 // spacing and a horizon of 1 m.
 const raw = (await WebAssembly.instantiate(wasm, {})).exports;
 function build(n, sizes, spacing) {
-    const data = new Float64Array(9 * n + sizes.reduce((s, m) => s + 5 + m, 0));
+    const data = new Float64Array(9 * n + sizes.reduce((s, m) => s + 7 + m, 0));
     for (let i = 0; i < n; i++) data.set([i * spacing, 0, 0, 0, 0, 0, 1, 0], 8 * i);
     data.fill(1, 8 * n, 9 * n);
     let at = 9 * n;
     for (const m of sizes) {
-        data.set([1, 0, 1, 0, m], at);
-        for (let i = 0; i < m; i++) data[at + 5 + i] = i;
-        at += 5 + m;
+        // A ChMatterPeriBB part: kind 0, Young's modulus 1 Pa, no damping, stretch limit 1, the cloud horizon.
+        data.set([0, 1, 0, 1, 0, 0, m], at);
+        for (let i = 0; i < m; i++) data[at + 7 + i] = i;
+        at += 7 + m;
     }
     const offset = raw.mesh_values(data.length) >>> 0;  // may grow the memory, so read the buffer after it
     new Float64Array(raw.memory.buffer, offset, data.length).set(data);

@@ -11,8 +11,12 @@
 #      position xyz and rotation wxyz at the start.
 #   1, case, step, time before the step, steering passed to the vehicle, then for left and right: GetActuatorDisp,
 #      GetActuatorForce, spindle position xyz, spindle rotation wxyz, spindle linear velocity xyz, GetWheelTravel, the
-#      Z component of the spindle Y axis (the sine of the camber of the left wheel; minus it on the right), and each
-#      force of ReportSuspensionForce (spring then shock).
+#      Z component of the spindle Y axis (the sine of the camber of the left wheel; minus it on the right), each
+#      force of ReportSuspensionForce (spring then shock), and the tire load of the step on the spindle: the force of
+#      the tire accumulator in world axes (at the spindle origin) and its torque in spindle axes.
+# The rig has no terrain under the tires as documented (CalcTerrainHeight is -1000), but TestRigTerrain does not
+# override ChTerrain::GetPoint, so the single-point disc collision (ChTire.cpp:216, :241) finds the plane z = 0
+# and the TMeasy tires push the spindles up with about 3.3e5 N from step 1 on; GetActuatorForce holds that load.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -86,6 +90,9 @@ int main(int argc, char** argv) {
             csv << ',' << rig->GetWheelTravel(0, vs) << ',' << b->GetRot().GetAxisY().z();
             for (const auto& item : susp->ReportSuspensionForce(vs))
                 csv << ',' << item.force;
+            const auto tire = susp->m_spindle[side]->GetTireAccumulatorIndex();
+            V(b->GetAccumulatedForce(tire));
+            V(b->GetAccumulatedTorque(tire));
         }
         csv << '\n';
     }

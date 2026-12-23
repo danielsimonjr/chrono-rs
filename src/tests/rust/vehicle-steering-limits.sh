@@ -4,7 +4,10 @@
 # the constructor, for five variants of the vehicle file:
 #   0 as shipped (7.62 m, 30.23 deg); 1 without "Minimum Turning Radius" (default 20 m);
 #   2 without "Maximum Steering Angle (deg)" (estimate asin(wheelbase / (radius - track / 2)));
-#   3 without either key; 4 without the angle and with a radius of 2 m, where the estimate has no arcsine.
+#   3 without either key; 4 without the angle and with a radius of 2 m, where the estimate has no arcsine;
+#   5 a radius of 0 and 6 a radius of -7.62 m, 7 an angle of 0 and 8 an angle of -30.23 deg, which Create keeps;
+#   9 the three-axle generic/vehicle/Vehicle_ThreeAxles.json as shipped (no radius, 25 deg) and 10 without its angle;
+#   11 the walking-beam mtv/vehicle/MTV_Vehicle_WalkingBeam.json as shipped (11 m, 0.43 deg) and 12 without its angle.
 # OUT/limits.csv, headerless, 17 significant digits: variant, GetMinTurningRadius (m), GetMaxSteeringAngle (rad),
 # GetWheelbase (m), GetWheeltrack(0) (m). A NaN angle is printed as nan.
 set -euo pipefail
@@ -31,6 +34,17 @@ grep -vF "$angle" "$source" > "$tmp/v2.json"
 grep -vF "$radius" "$source" | grep -vF "$angle" > "$tmp/v3.json"
 grep -vF "$angle" "$source" | sed 's/"Minimum Turning Radius": 7.62,/"Minimum Turning Radius": 2,/' > "$tmp/v4.json"
 grep -qF '"Minimum Turning Radius": 2,' "$tmp/v4.json"
+edit() { sed "s/$1/$2/" "$source" > "$tmp/v$3.json"; grep -qF "$2" "$tmp/v$3.json"; }
+edit '"Minimum Turning Radius": 7.62,' '"Minimum Turning Radius": 0,' 5
+edit '"Minimum Turning Radius": 7.62,' '"Minimum Turning Radius": -7.62,' 6
+edit '"Maximum Steering Angle (deg)": 30.23,' '"Maximum Steering Angle (deg)": 0,' 7
+edit '"Maximum Steering Angle (deg)": 30.23,' '"Maximum Steering Angle (deg)": -30.23,' 8
+three="$repo/data/vehicle/generic/vehicle/Vehicle_ThreeAxles.json"
+walking="$repo/data/vehicle/mtv/vehicle/MTV_Vehicle_WalkingBeam.json"
+cp "$three" "$tmp/v9.json"
+sed '/"Maximum Steering Angle (deg)"/d' "$three" > "$tmp/v10.json"
+cp "$walking" "$tmp/v11.json"
+sed '/"Maximum Steering Angle (deg)"/d' "$walking" > "$tmp/v12.json"
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cmath>
 #include <cstdio>
@@ -50,7 +64,7 @@ static void number(double x) {
 
 int main(int argc, char** argv) {
     SetVehicleDataPath(std::string(argv[1]) + "/data/vehicle/");
-    for (int variant = 0; variant < 5; variant++) {
+    for (int variant = 0; variant < 13; variant++) {
         WheeledVehicle vehicle(std::string(argv[2]) + "/v" + std::to_string(variant) + ".json", ChContactMethod::NSC);
         std::printf("%d", variant);
         number(vehicle.GetMinTurningRadius());

@@ -49,6 +49,7 @@ const kindOf = [...kinds.flatMap((names, k) => names.map(() => k)), ...late.map(
 // connector, a connector with MTV_ChassisRear.
 const hitch = async (rearJSON, connectorJSON) => {
     const world = await createSystem(module, [0, 0, -9.81]);
+    world.setJointSolver("psor");
     const front = world.addChassis(models.json("FMTV_ChassisFront"), { position: [0, 0, 1] });
     const bare = world.massProperties().mass;
     world.addRearChassis(front, rearJSON, connectorJSON);
@@ -73,12 +74,14 @@ for (const [n, row] of rows.entries()) {
         assert.equal(c.Void, false);
         assert.deepEqual(c["Centroidal Frame"].Orientation, [1, 0, 0, 0]);
         const world = await createSystem(module, [0, 0, -9.81]);
+        world.setJointSolver("psor");
         world.addChassis(json);
         const { mass, center, inertia } = world.massProperties();
         actual = [mass, ...center, ...inertia.flat(),
             ...d["Driver Position"].Location, ...d["Driver Position"].Orientation, ...d["Rear Connector Location"]];
     } else if (kind === 1) {
         const world = await createSystem(module, [0, 0, -9.81]);
+        world.setJointSolver("psor");
         const id = world.addBody({ mass: 10, position: [0, 0, 1] });
         const bare = world.massProperties();
         world.addWheel(id, json);
@@ -93,6 +96,7 @@ for (const [n, row] of rows.entries()) {
         actual = [d["Maximum Torque"], d["Shaft Inertia"]];
     } else if (kind === 4) {
         const world = await createSystem(module, [0, 0, -9.81]);
+        world.setJointSolver("psor");
         const c = world.chassisSpec(json);
         assert.ok(c.rear);
         // The installed rear chassis adds its mass to the world (the difference of two world totals).
@@ -138,6 +142,7 @@ for (const [file, prefix, wheelCount] of [["hmmwv/vehicle/HMMWV_Vehicle_4WD.json
     }
     assert.deepEqual([...replaced].sort(), classParts[prefix].map(p => `${prefix}_${p}`));
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    system.world.setJointSolver("psor");
     const { world } = system;
     const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 1] });
     for (const id of car.brakes) {
@@ -186,6 +191,7 @@ for (const [variant, file, prefix] of [[0, "sedan/vehicle/Sedan_Vehicle.json", "
     }
     for (const [, input, left, right] of turns.filter(row => row[0] === variant)) {
         const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+        system.world.setJointSolver("psor");
         const { world } = system;
         const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 1] });
         if (variant === 0) world.setRackSpeedLimit(car.steering.actuator, 0.6);

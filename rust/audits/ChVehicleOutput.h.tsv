@@ -1,3 +1,3 @@
 name	line	rust	js	evidence
-struct OutputData	36	missing	missing	missing — A holder of component lists and a ChOutput database; the ChOutput writers are audited in ChOutput.h, ChOutputASCII.h and ChOutputHDF5.h, and no vehicle assembly in this port collects its components into an output database.
-Write(int frame, double time) const	41	missing	missing	missing — Forwards to ChOutput::Write; follows once a vehicle assembly exposes its components to an output database.
+struct OutputData	36	missing — no output database of a vehicle (the ChOutput writers of the component lists)	missing — no output database of a vehicle (the ChOutput writers of the component lists)	missing — no output database of a vehicle (the ChOutput writers of the component lists)
+Write(int frame, double time) const	41	missing — no output database of a vehicle (the ChOutput writers of the component lists)	missing — no output database of a vehicle (the ChOutput writers of the component lists)	missing — no output database of a vehicle (the ChOutput writers of the component lists)

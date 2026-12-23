@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChWorldFrame	39	missing	missing	missing — C++ keeps one global instance; WorldFrame is a value each simulation holds and passes to the vehicle code. The deleted copy operations have no counterpart.
+ChWorldFrame	39	rust/src/vehicle_core/world_frame.rs WorldFrame	createVehicleCore.worldFrame	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — A value with the rotation of the world frame; ISO by default.
 Set(const ChMatrix33<>& rot)	45	rust/src/vehicle_core/world_frame.rs WorldFrame::from_rotation	createVehicleCore.worldFrame with rotation	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — Vertical R^T Z, forward R^T X, never ISO even for the identity; five rotations at five locations. Rust rejects a matrix that is not a proper rotation, which C++ accepts.
 SetYUP()	49	rust/src/vehicle_core/world_frame.rs WorldFrame::y_up	createVehicleCore.worldFrame with yUp	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — Exact vertical +Y and forward +X with the matrix and quaternion of a 90° turn about X, as compiled.
 IsISO()	52	rust/src/vehicle_core/world_frame.rs WorldFrame::is_iso	createVehicleCore.worldFrame	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — True only for the default frame.
@@ -12,4 +12,4 @@ FromISO(const ChVector3d& v)	70	rust/src/vehicle_core/world_frame.rs WorldFrame:
 Height(const ChVector3d& v)	74	rust/src/vehicle_core/world_frame.rs WorldFrame::height	createVehicleCore.worldFrame	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — Vertical component of a vector.
 Project(ChVector3d& v)	77	rust/src/vehicle_core/world_frame.rs WorldFrame::project	createVehicleCore.worldFrame	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — Returns the projected vector instead of changing the argument.
 ChWorldFrame()	81	rust/src/vehicle_core/world_frame.rs WorldFrame::iso	createVehicleCore.worldFrame	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — Identity, vertical Z, forward X, ISO.
-instance()	84	missing	missing	missing — Global singleton accessor; replaced by an explicit WorldFrame value.
+instance()	84	missing — n/a: accessor of a C++ global singleton; the functions of the vehicle module take the frame explicitly	missing — n/a: accessor of a C++ global singleton; the functions of the vehicle module take the frame explicitly	missing — n/a: accessor of a C++ global singleton; the functions of the vehicle module take the frame explicitly

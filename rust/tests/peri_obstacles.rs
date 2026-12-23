@@ -70,10 +70,20 @@ fn spinning_sphere_transfers_momentum_at_the_midpoint_of_overlapping_witnesses()
     assert_eq!((impact.a, impact.b), (0, 1));
     near(impact.normal, Vec3::X);
     assert_eq!(impact.penetration, 0.125);
-    // The left surface slides down due to spin. Friction on the sphere
-    // saturates at mu times the impulse that equalizes the normal speeds.
-    let j = Vec3::new(2., 0.4, 0.);
-    near(impact.impulse, j);
+    // The left surface slides down due to spin. As in ChSolverPSOR, the
+    // cone projection of ChConstraintContactNormal::Project saturates the
+    // friction impulse on the cone (|t| = mu n) and lets the normal impulse
+    // grow beyond the 2 N s that equalizes the normal speeds; the solve ends
+    // when the closing normal residual is gone.
+    let j = impact.impulse;
+    assert!((j.y - 0.2 * j.x).abs() < 1e-12 && j.z == 0.);
+    // The normal impulse lies between the frictionless 2 N s and the
+    // fixed point of the cone complementarity, where the normal speed is mu
+    // times the slip: (3 + mu 2.75) / (1.5 + mu^2 (1.5 + arm^2 / I)).
+    let ccp = (3. + 0.2 * 2.75) / (1.5 + 0.04 * (1.5 + 0.6875f64.powi(2) / 0.45));
+    assert!(j.x > 2. && j.x < ccp, "{j:?} {ccp}");
+    // The normal speeds separate afterwards.
+    assert!((-3. + j.x / 2.) - (-j.x) > 0.);
     near(model.nodes()[0].velocity, -j);
     let Obstacle::Sphere {
         position,
