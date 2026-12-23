@@ -530,7 +530,7 @@ test evidence can still have an implementation.
 | [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 42 | 42 | 42 |
 | [ChFsiDataTypesSPH.h](ChFsiDataTypesSPH.h.tsv) | 12 | 6 | 6 | 6 |
 | [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 6 | 9 | 5 |
-| [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 19 | 0 | 0 | 0 |
+| [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChFsiInterfaceSPH.h](ChFsiInterfaceSPH.h.tsv) | 4 | 2 | 2 | 2 |
 | [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 48 | 3 |
 | [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 6 | 6 | 6 |
@@ -543,7 +543,7 @@ test evidence can still have an implementation.
 | [SphLinearSolverGMRES.h](SphLinearSolverGMRES.h.tsv) | 3 | 0 | 3 | 0 |
 | [SphBceManager.cu](SphBceManager.cu.tsv) | 15 | 10 | 10 | 10 |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 1 | 1 | 1 |
-| [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 0 | 0 | 0 |
+| [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 17 | 1 | 1 | 1 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 48 | 15 | 15 | 15 |
 | [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 28 | 2 | 4 | 2 |
@@ -1105,7 +1105,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 22887 | 8610 | 10084 | 9186 |
+| **All reviewed declarations** | 22892 | 8611 | 10085 | 9187 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
