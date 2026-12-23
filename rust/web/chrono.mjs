@@ -8883,7 +8883,40 @@ export async function createPowertrain(source, engineJSON, transmissionJSON) {
             const [gear, ratio, motorSpeed, motorTorque, shaftTorque] = sample(wasm.power_read, 5);
             return { gear, ratio, motorSpeed, motorTorque, shaftTorque };
         },
+        // The ChEngine and ChTransmission queries after the last synchronize.
+        queries() {
+            return powertrainQueries(sample(wasm.power_query, 12));
+        },
+        // GetTemplateName of the engine and the transmission.
+        templates() {
+            return powertrainTemplates(wasm.power_templates());
+        },
+        // The class parameters in the order of ConfiguredPowertrain::parameters.
+        parameters() {
+            return Array.from(geometryResult(wasm, wasm.power_parameters()));
+        },
     };
+}
+
+const ENGINE_TEMPLATES = ["EngineShafts", "EngineSimple", "EngineSimpleMap"];
+const TRANSMISSION_TEMPLATES = ["AutomaticTransmissionShafts", "ManualTransmissionShafts",
+    "AutomaticTransmissionSimpleMap", "AutomaticTransmissionSimpleCVT"];
+
+// Template names, HasTorqueConverter (automatic) and HasClutch (manual), null where the class has no such query.
+function powertrainTemplates(code) {
+    check(code >= 0);
+    const transmission = TRANSMISSION_TEMPLATES[code % 16];
+    const manual = transmission === "ManualTransmissionShafts";
+    return { engine: ENGINE_TEMPLATES[code >> 4], transmission,
+        hasTorqueConverter: manual ? null : transmission === "AutomaticTransmissionShafts",
+        hasClutch: manual ? true : null };
+}
+
+function powertrainQueries(v) {
+    check(v.every(Number.isFinite));
+    return { gear: v[0], gearRatio: v[1], motorSpeed: v[2], motorshaftTorque: v[3], engineReactionTorque: v[4],
+        converterSlippage: v[5], converterInputTorque: v[6], converterOutputTorque: v[7], converterOutputSpeed: v[8],
+        driveshaftTorque: v[9], motorshaftSpeed: v[10], transmissionReactionTorque: v[11] };
 }
 
 export async function createShaftSystem(source) {
@@ -10190,6 +10223,45 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             check(wasm.shaft_power_install(chassis, drive));
             refreshTrain();
             return powerHandles(sample(wasm.shaft_power_id, 8));
+        },
+        // ChPowertrainAssembly of shaft classes with separate engine and transmission shafts on the chassis.
+        // linearClutch: the manual clutch decides stick and slip as with a linear solver (SPARSE_QR).
+        addShaftPowertrainAssembly(chassis, engineJSON, transmissionJSON, { linearClutch = false } = {}) {
+            index(chassis, counts.bodies);
+            check(typeof linearClutch === "boolean");
+            writeText(wasm, engineJSON);
+            check(wasm.shaft_power_engine());
+            writeText(wasm, transmissionJSON);
+            check(wasm.shaft_assembly_install(chassis, linearClutch));
+            refreshTrain();
+            const ids = sample(wasm.shaft_assembly_id, 12);
+            const modes = { reverse: -1, neutral: 0, forward: 1 };
+            return {
+                engineMotor: ids[0], engineBlock: ids[1], motor: ids[2], drive: ids[3], block: ids[4], input: ids[5],
+                engine: ids[6], transmission: ids[7], converter: ids[8] < 0 ? null : ids[8],
+                clutch: ids[9] < 0 ? null : ids[9], couplings: [ids[10], ids[11]],
+                // Drive mode (automatic) or gear (manual shifting), then ChPowertrainAssembly::Synchronize.
+                synchronize({ throttle = 0, clutch = 0, driveshaftSpeed = 0, gear = "keep", mode = "keep" } = {}) {
+                    check([throttle, clutch, driveshaftSpeed].every(Number.isFinite));
+                    check(gear === "keep" || (Number.isInteger(gear) && gear >= -1 && gear < 2 ** 31));
+                    check(mode === "keep" || mode in modes);
+                    check(wasm.shaft_assembly_sync(throttle, clutch, gear === "keep" ? -2 : gear, driveshaftSpeed,
+                        mode === "keep" ? 2 : modes[mode]));
+                },
+                // One step with the engine and converter torques of the last step, as a compiled ChSystem.
+                advance(dt) {
+                    check(Number.isFinite(dt) && dt > 0 && wasm.shaft_assembly_advance(dt));
+                },
+                queries() {
+                    return powertrainQueries(sample(wasm.shaft_assembly_query, 12));
+                },
+                templates() {
+                    return powertrainTemplates(wasm.shaft_assembly_templates());
+                },
+                parameters() {
+                    return Array.from(geometryResult(wasm, wasm.shaft_assembly_parameters()));
+                },
+            };
         },
         // A pressed clutch pedal disengages the manual clutch. Neutral always releases it.
         controlShaftPowertrain(power, throttle, gear, clutchPedal = 0) {

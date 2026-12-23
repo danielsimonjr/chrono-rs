@@ -5,12 +5,14 @@
 
 mod configured;
 mod engine;
+mod queries;
 mod shafts;
 pub use configured::{ConfiguredPowertrain, TransmissionModel};
-pub use engine::EngineModel;
+pub use engine::{EngineMap, EngineModel};
+pub use queries::{ConverterQueries, EngineTemplate, PowertrainQueries, TransmissionTemplate};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use shafts::shaft_controls;
-pub use shafts::{ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec};
+pub use shafts::{ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec, ShaftTorques};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SimpleEngine {
@@ -30,6 +32,21 @@ impl SimpleEngine {
                 max_power,
                 max_speed,
             })
+    }
+
+    /// `ChEngineSimple::GetMaxTorque` in N·m.
+    pub fn max_torque(&self) -> f64 {
+        self.max_torque
+    }
+
+    /// `ChEngineSimple::GetMaxPower` in W.
+    pub fn max_power(&self) -> f64 {
+        self.max_power
+    }
+
+    /// `ChEngineSimple::GetMaxSpeed` in rad/s.
+    pub fn max_speed(&self) -> f64 {
+        self.max_speed
     }
 
     /// Constant torque below the power limit, then constant power until cutoff.
@@ -104,6 +121,23 @@ impl Cvt {
         })
     }
 
+    /// `m_efficiency` of `ChAutomaticTransmissionSimpleCVT::SetOperationRange`.
+    pub fn efficiency(&self) -> f64 {
+        self.efficiency
+    }
+
+    /// `m_cvt_gear_ratios` of `SetOperationRange`: the ratio held 100 rad/s
+    /// before the start speed and after the end speed, linear between.
+    pub fn ratio_map(&self) -> [[f64; 2]; 4] {
+        [
+            [-100., self.ratio_start],
+            [self.speed_start, self.ratio_start],
+            [self.speed_end, self.ratio_end],
+            [self.speed_end + 100., self.ratio_end],
+        ]
+    }
+
+    /// The CVT ratio, shaft speed over motor speed, at a driveshaft speed in rad/s.
     pub fn ratio(&self, shaft_speed: f64) -> f64 {
         let speed = shaft_speed.abs();
         if speed <= self.speed_start {

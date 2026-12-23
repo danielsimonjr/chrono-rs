@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-ChManualTransmissionShafts(	45	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class; rust/tests/shaft_powertrain.rs builds it from the data files and checks the clutch, the shifts and the engine without a C++ reference. The Rust powertrain shares one housing shaft for the engine and transmission blocks, which Chrono keeps as two shafts each tied to the chassis.
+ChManualTransmissionShafts(	45	rust/src/powertrain/shafts.rs ShaftPowertrainSpec::from_json	createShaftCoupledSystem system.addShaftPowertrainAssembly	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — Sedan_ManualTransmissionShafts.json, stepped 260 times with four shifts and the clutch.
 ~ChManualTransmissionShafts(	47	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName(	50	missing (a name)	missing	missing — Changes no number.
-HasClutch(	54	rust/src/powertrain/shafts.rs ShaftPowertrain::clutch	missing	missing — not compared with the compiled class.
-GetOutputDriveshaftTorque(	59	rust/src/shaft/automatic.rs (output torque of the gearbox)	missing	missing — not compared with the compiled class.
-GetOutputMotorshaftSpeed(	63	rust/src/powertrain/shafts.rs ShaftPowertrain::motor speed	missing	missing — not compared with the compiled class.
-GetChassisReactionTorque(	66	rust/src/powertrain/shafts.rs ShaftPowertrain::coupling	missing	missing — not compared with the compiled class.
+GetTemplateName(	50	rust/src/powertrain/queries.rs TransmissionTemplate::template_name	createShaftCoupledSystem assembly.templates	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — "ManualTransmissionShafts" as compiled.
+HasClutch(	54	rust/src/powertrain/queries.rs TransmissionTemplate::has_clutch	createShaftCoupledSystem assembly.templates	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — true as compiled.
+GetOutputDriveshaftTorque(	59	rust/src/powertrain/queries.rs PowertrainQueries::driveshaft_torque	createShaftCoupledSystem assembly.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — 260 steps with shifts and clutch slips against the compiled class (3.4e-11).
+GetOutputMotorshaftSpeed(	63	rust/src/powertrain/queries.rs PowertrainQueries::motorshaft_speed	createShaftCoupledSystem assembly.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — 260 steps with shifts and clutch slips against the compiled class (3.4e-11).
+GetChassisReactionTorque(	66	rust/src/powertrain/queries.rs PowertrainQueries::transmission_reaction_torque	createShaftCoupledSystem assembly.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — 260 steps with shifts and clutch slips against the compiled class (3.4e-11).

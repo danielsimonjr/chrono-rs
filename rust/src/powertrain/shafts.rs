@@ -14,7 +14,11 @@ use crate::{
 
 mod assembly;
 mod json;
-pub use assembly::ShaftPowertrainAssembly;
+use super::{
+    engine::RPM_TO_RAD_S,
+    queries::{push_map, push_ratios, EngineTemplate, TransmissionTemplate},
+};
+pub use assembly::{ShaftPowertrainAssembly, ShaftTorques};
 
 /// Validated vehicle component files. [ShaftPowertrainSpec::install] puts
 /// the two motor inertias and the two housing inertias each on a common shaft
@@ -68,6 +72,121 @@ pub struct ShaftPowertrain {
 }
 
 impl ShaftPowertrainSpec {
+    /// The engine and transmission classes of the two files.
+    pub fn templates(&self) -> (EngineTemplate, TransmissionTemplate) {
+        let transmission = match self.connection {
+            Connection::Automatic { .. } => TransmissionTemplate::AutomaticShafts,
+            Connection::Manual { .. } => TransmissionTemplate::ManualShafts,
+        };
+        (EngineTemplate::Shafts, transmission)
+    }
+
+    /// `ChEngineShafts::GetMotorBlockInertia` and `GetMotorshaftInertia`, in kg·m².
+    pub fn engine_inertias(&self) -> [f64; 2] {
+        [self.block_inertias[0], self.motor_inertias[0]]
+    }
+
+    /// `ChEngineShafts::SetEngineTorqueMap` and `SetEngineLossesMap`: the
+    /// knots (speed in rad/s, torque in N·m) of the full-throttle torque
+    /// and of the losses.
+    pub fn engine_maps(&self) -> [&[[f64; 2]]; 2] {
+        [&self.torque, &self.losses]
+    }
+
+    /// `GetTransmissionBlockInertia`, `GetIngearShaftInertia`,
+    /// `GetMotorshaftInertia` and `GetDriveshaftInertia` of
+    /// ChAutomaticTransmissionShafts and ChManualTransmissionShafts, in kg·m².
+    pub fn transmission_inertias(&self) -> [f64; 4] {
+        [
+            self.block_inertias[1],
+            self.input_inertia,
+            self.motor_inertias[1],
+            self.drive_inertia,
+        ]
+    }
+
+    /// `ChTransmission::SetGearRatios`: the forward ratios and the reverse ratio.
+    pub fn gear_ratios(&self) -> (&[f64], f64) {
+        (&self.forward, self.reverse)
+    }
+
+    /// `GetUpshiftRPM` and `GetDownshiftRPM` of
+    /// ChAutomaticTransmissionShafts, in RPM; None for a manual transmission.
+    pub fn shift_rpm(&self) -> Option<[f64; 2]> {
+        match self.connection {
+            Connection::Automatic {
+                downshift, upshift, ..
+            } => Some([upshift / RPM_TO_RAD_S, downshift / RPM_TO_RAD_S]),
+            Connection::Manual { .. } => None,
+        }
+    }
+
+    /// `ChAutomaticTransmissionShafts::GetGearShiftLatency` in s; None for a
+    /// manual transmission.
+    pub fn gear_shift_latency(&self) -> Option<f64> {
+        match self.connection {
+            Connection::Automatic { latency, .. } => Some(latency),
+            Connection::Manual { .. } => None,
+        }
+    }
+
+    /// `SetTorqueConverterCapacityFactorMap` and `SetTorqeConverterTorqueRatioMap`
+    /// of ChAutomaticTransmissionShafts: knots over the speed ratio; None
+    /// for a manual transmission.
+    pub fn converter_maps(&self) -> Option<[&[[f64; 2]]; 2]> {
+        match &self.connection {
+            Connection::Automatic {
+                capacity,
+                torque_ratio,
+                ..
+            } => Some([capacity, torque_ratio]),
+            Connection::Manual { .. } => None,
+        }
+    }
+
+    /// The parameters of both classes in one list: the engine inertias
+    /// ([Self::engine_inertias]), the torque and losses maps (each as its
+    /// knot count and pairs), the transmission inertias, then for an
+    /// automatic transmission the upshift and downshift RPM, the shift
+    /// latency, the reverse ratio, the forward count and ratios and the two
+    /// converter maps; for a manual one the clutch torque limit, the reverse
+    /// ratio, the forward count and ratios.
+    pub fn parameters(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        out.extend(self.engine_inertias());
+        for map in self.engine_maps() {
+            push_map(&mut out, map);
+        }
+        out.extend(self.transmission_inertias());
+        match &self.connection {
+            Connection::Automatic {
+                capacity,
+                torque_ratio,
+                ..
+            } => {
+                out.extend(self.shift_rpm().unwrap_or_default());
+                out.extend(self.gear_shift_latency());
+                push_ratios(&mut out, &self.forward, self.reverse);
+                push_map(&mut out, capacity);
+                push_map(&mut out, torque_ratio);
+            }
+            Connection::Manual { limit } => {
+                out.push(*limit);
+                push_ratios(&mut out, &self.forward, self.reverse);
+            }
+        }
+        out
+    }
+
+    /// `ChManualTransmissionShafts::GetClutchTorqueLimit` in N·m; None for
+    /// an automatic transmission.
+    pub fn clutch_torque_limit(&self) -> Option<f64> {
+        match self.connection {
+            Connection::Manual { limit } => Some(limit),
+            Connection::Automatic { .. } => None,
+        }
+    }
+
     fn shifts(&self) -> (f64, f64, f64) {
         match self.connection {
             Connection::Automatic {

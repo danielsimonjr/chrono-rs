@@ -3837,6 +3837,19 @@ without installing it.
 - Driver inputs: `DriverCommands` holds the steering, throttle, braking and clutch of `ChDriver`. The setters clamp as `ChDriver` does (steering to [-1, 1], the others to [0, 1]) and reject NaN with the state unchanged. `log_line(time)` gives the line of `ChDriver::Log` after `LOG_HEADER`. `checkpoint_text()` and `read_checkpoint(text)` follow the ASCII checkpoint; the reader reads each number as `std::istream >> double` does (the reader of `driver::DataDriver`) and takes four finite numbers or changes nothing. In JS use `createDriverCommands`.
 - Data files: `data_path::DataPaths` holds the vehicle prefix of `ChVehicleDataPath` (`set_vehicle_data_path`, `vehicle_data_path`, `vehicle_data_file`, default `../data/vehicle/`). In JS use `setVehicleDataPath`, `getVehicleDataPath` and `getVehicleDataFile` of `createDataPaths`.
 
+### Engine and transmission queries
+
+`ConfiguredPowertrain::queries()` and `ShaftPowertrainAssembly::queries(&train, &couplings)` give the queries of `ChEngine` and `ChTransmission` in one `PowertrainQueries` record: motor speed and torque, both chassis reaction torques, the torque converter queries (`ConverterQueries`), the output torque and speed, the gear and its ratio. `EngineTemplate` and `TransmissionTemplate` give `GetTemplateName`, `HasTorqueConverter` and `HasClutch`; `parameters()` on `ConfiguredPowertrain` and `ShaftPowertrainSpec` lists the class parameters (maximum torque, power and speed, maps, inertias, shift speeds, latency, ratios, clutch limit). Step a shaft assembly with `element_torques` before `synchronize` and `advance` after it: the step then applies the engine and converter torques of the last step, as a compiled `ChSystem` step applies the torques of its last `Update`. When the stick/slip decision of a linear-solver clutch changes in a step, the torques of the present state act, as `ChShaftsClutch` forces an update. `powertrain_queries` compares four engine and transmission pairs with the compiled classes over 260 steps (shaft classes within 3.4e-9, simple classes within 2.3e-16).
+
+```js
+const system = await createShaftCoupledSystem(source);
+const chassis = system.world.addBody({ mass: 1, fixed: true });
+const p = system.addShaftPowertrainAssembly(chassis, engineJSON, transmissionJSON);
+p.synchronize({ throttle: 0.5, driveshaftSpeed: 10, mode: "forward" });
+p.advance(0.01);
+const { motorSpeed, converterSlippage, driveshaftTorque } = p.queries();
+```
+
 ### Wheels, Fiala tires and rigid terrain
 
 Use a rigid system or the `world` of a shaft-coupled system. The wheel and tire arguments are the text of Chrono `Wheel` and `FialaTire` files. The package includes both HMMWV definitions.

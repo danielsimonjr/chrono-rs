@@ -96,6 +96,7 @@ vehicle-chassis.csv	vehicle-chassis		cpp.csv
 vehicle-driver-inputs.csv	vehicle-driver-inputs		cpp.csv
 vehicle-part.csv	vehicle-part		cpp.csv
 vehicle-transmission.csv	vehicle-transmission		cpp.csv
+powertrain-queries.csv	powertrain-queries		queries.csv
 wheeled-sync.csv	wheeled-sync		sync.csv
 wheeled-reverse.csv	wheeled-reverse		reverse.csv
 wheeled-parking.csv	wheeled-parking		parking.csv

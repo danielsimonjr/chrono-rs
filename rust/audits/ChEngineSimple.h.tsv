@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ~ChEngineSimple()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName()	38	missing	missing	missing — No template string lookup.
+GetTemplateName()	38	rust/src/powertrain/queries.rs EngineTemplate::template_name	createPowertrain powertrain.templates	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — "EngineSimple" as compiled.
 GetMotorSpeed()	41	rust/src/driveline/track/drive/pair/powered.rs M113Powertrain::engine_speed	state().powertrain.engineSpeed	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Engine sees the preceding motor speed from the transmission.
 GetOutputMotorshaftTorque()	45	rust/src/driveline/track/drive/pair/powered.rs M113Powertrain::engine_torque	state().powertrain.engineTorque	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Simple engine torque sampled before the transmission update.
 ChEngineSimple()	48	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::with_powertrain	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach the 445 N·m M113 engine and four-speed map transmission to brake differential steering at assembly.
@@ -9,5 +9,5 @@ GetMaxPower()	54	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	cr
 GetMaxSpeed()	57	rust/src/powertrain/configured.rs ConfiguredPowertrain::m113	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Hardcoded M113 cutoff 10000 rad/s. Checked by native m113_engine_power_limit_and_transmission_end_gears.
 Initialize()	61	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::with_powertrain	createM113TrackPair with powertrain true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach the 445 N·m M113 engine and four-speed map transmission to brake differential steering at assembly.
 Synchronize()	65	rust/src/driveline/track/drive/pair/powered.rs M113TrackPair::step_powered	stepPowered	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Exchange previous speed and torque once per step. Checked through forward shifts, neutral and reversal.
-Advance()	72	missing	missing	missing — The C++ method is a no-op. No separate advance call.
+Advance()	72	rust/src/powertrain/configured.rs ConfiguredPowertrain::advance	createPowertrain powertrain.synchronize	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — the queries stay after each Advance, as the empty compiled body leaves them.
 PopulateComponentList()	74	missing	missing	missing — No component-list population or output interface.

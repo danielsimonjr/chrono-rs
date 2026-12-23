@@ -271,6 +271,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
             continue;
         }
+        if (name === "powertrain-queries") {
+            // Record 0 names the engine and transmission templates (GetTemplateName) in fields 2 and 3.
+            assert.ok(fields.every((x, i) => (fields[0] === "0" && (i === 2 || i === 3) ? /^[A-Za-z]+$/.test(x) :
+                x.trim() && Number.isFinite(Number(x)))), "Invalid powertrain query row");
+            continue;
+        }
         if (name.startsWith("optix-")) {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&
