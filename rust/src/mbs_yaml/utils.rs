@@ -345,32 +345,7 @@ impl FunctionSpec {
 }
 
 /// `ChContactMaterialData`, in single precision as Chrono stores it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ContactMaterial {
-    pub mu: f32,
-    pub cr: f32,
-    pub young: f32,
-    pub poisson: f32,
-    pub kn: f32,
-    pub gn: f32,
-    pub kt: f32,
-    pub gt: f32,
-}
-
-impl Default for ContactMaterial {
-    fn default() -> Self {
-        Self {
-            mu: 0.8,
-            cr: 0.01,
-            young: 2e7,
-            poisson: 0.3,
-            kn: 2e5,
-            gn: 40.,
-            kt: 2e5,
-            gt: 20.,
-        }
-    }
-}
+pub use crate::physics::contact_material::ContactMaterialData as ContactMaterial;
 
 pub fn read_contact_material(a: &At) -> Res<ContactMaterial> {
     let mut m = ContactMaterial::default();

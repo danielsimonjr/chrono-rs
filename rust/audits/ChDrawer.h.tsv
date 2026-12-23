@@ -1,0 +1,37 @@
+name	line	rust	js	evidence
+class ChDrawer	44	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+~ChDrawer()	46	missing: automatic cleanup	missing	missing: no state
+IncrementBufferSizes(ChFieldElement& melement	54	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+UpdateBuffers(ChFieldElement& melement	70	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+AutoComputeNormals(	87	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+class ChDrawerTetrahedron_4	117	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+IncrementBufferSizes(ChFieldElement& melement	119	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+UpdateBuffers(ChFieldElement& melement	128	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+class ChDrawerHexahedron_8	161	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+IncrementBufferSizes(ChFieldElement& melement	163	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+UpdateBuffers( ChFieldElement& melement	172	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+class ChElementDrawerDispatcher	235	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+RegisterDrawer(std::unique_ptr<ChDrawer> calc)	241	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+IncrementBufferSizes(ChFieldElement& melement	250	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+UpdateBuffers(ChFieldElement& melement	270	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+class ChVisualModelGlyphs	293	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+ChVisualModelGlyphs(std::shared_ptr<ChFEModel> amodel)	296	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+~ChVisualModelGlyphs()	311	missing: automatic cleanup	missing	missing: no state
+AddPropertyExtractor(const ChVisualDataExtractorScalarBase& mextractor, double min = 0, double max = 1, std::string mname = "Scalar")	317	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+AddPropertyExtractor(const ChVisualDataExtractorVectorBase& mextractor, double min = 0, double max = 1, std::string mname = "Vect")	338	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+AddPropertyExtractor(const ChVisualDataExtractorMatrix33Base& mextractor, double min = 0, double max = 1, std::string mname = "Matr")	360	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+AddPositionExtractor(const ChVisualDataExtractorVectorBase& mextractor)	387	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+SetColormap(const ChColormap& mcmap)	393	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+SetColormap(const ChColor& col)	400	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+Update(ChObj* updater, const ChFrame<>& frame)	413	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+class ChVisualModelMesh	627	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+ChVisualModelMesh(std::shared_ptr<ChFEModel> amodel)	629	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+~ChVisualModelMesh()	644	missing: automatic cleanup	missing	missing: no state
+AddPropertyExtractor(const ChVisualDataExtractorScalarBase& mextractor, double min = 0, double max = 1, std::string mname = "Scalar")	651	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+AddPropertyExtractor(const ChVisualDataExtractorVectorBase& mextractor, double min = 0, double max = 1, std::string mname = "Vect")	668	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+AddPositionExtractor(const ChVisualDataExtractorVectorBase& mextractor)	684	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+SetColormap(const ChColormap& mcmap)	690	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+SetColormap(const ChColor& col)	697	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+SetShrinkElements(bool shrink, double factor)	703	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+GetElementDispatcher()	708	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization
+Update(ChObj* updater, const ChFrame<>& frame)	717	missing: multiphysics drawers are not ported; rust/src/render/fea.rs follows ChVisualShapeFEA	missing	missing: visualization

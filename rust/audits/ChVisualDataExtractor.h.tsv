@@ -1,0 +1,86 @@
+name	line	rust	js	evidence
+class ChVisualDataExtractor	35	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtMaterialpoint()	37	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtNode()	38	missing: visual extractors are not ported	missing	missing: postprocessing
+clone()	40	missing: visual extractors are not ported	missing	missing: postprocessing
+~ChVisualDataExtractor()	41	missing: automatic cleanup	missing	missing: no state
+class ChVisualDataExtractorScalarBase	47	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	49	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorVectorBase	55	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	57	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorMatrix33Base	63	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	65	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorQuaternionBase	71	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	73	missing: visual extractors are not ported	missing	missing: postprocessing
+struct DataAtMaterialpoint	76	missing: visual extractors are not ported	missing	missing: postprocessing
+struct DataAtNode	81	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorScalar	87	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	89	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const T_field_data* fdata)	101	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtMaterialpoint()	103	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtNode()	104	missing: visual extractors are not ported	missing	missing: postprocessing
+clone()	106	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorVectorToScalar	112	missing: visual extractors are not ported	missing	missing: postprocessing
+enum eVectorConversion	114	missing: visual extractors are not ported	missing	missing: postprocessing
+X	115	missing: visual extractors are not ported	missing	missing: postprocessing
+Y	116	missing: visual extractors are not ported	missing	missing: postprocessing
+Z	117	missing: visual extractors are not ported	missing	missing: postprocessing
+LENGTH	118	missing: visual extractors are not ported	missing	missing: postprocessing
+ChVisualDataExtractorVectorToScalar(std::shared_ptr<ChVisualDataExtractorVectorBase> mvector_extractor, eVectorConversion n_component)	121	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	126	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtMaterialpoint()	148	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtNode()	149	missing: visual extractors are not ported	missing	missing: postprocessing
+clone()	151	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorVector	162	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	164	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const T_field_data* fdata)	176	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtMaterialpoint()	178	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtNode()	179	missing: visual extractors are not ported	missing	missing: postprocessing
+clone()	181	missing: visual extractors are not ported	missing	missing: postprocessing
+X()	189	missing: visual extractors are not ported	missing	missing: postprocessing
+Y()	192	missing: visual extractors are not ported	missing	missing: postprocessing
+Z()	195	missing: visual extractors are not ported	missing	missing: postprocessing
+Length()	198	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorTensorToScalar	205	missing: visual extractors are not ported	missing	missing: postprocessing
+enum eTensorConversion	207	missing: visual extractors are not ported	missing	missing: postprocessing
+VON_MISES	208	missing: visual extractors are not ported	missing	missing: postprocessing
+PRINCIPAL_1	209	missing: visual extractors are not ported	missing	missing: postprocessing
+PRINCIPAL_2	210	missing: visual extractors are not ported	missing	missing: postprocessing
+PRINCIPAL_3	211	missing: visual extractors are not ported	missing	missing: postprocessing
+INVARIANT_1	212	missing: visual extractors are not ported	missing	missing: postprocessing
+INVARIANT_2	213	missing: visual extractors are not ported	missing	missing: postprocessing
+INVARIANT_3	214	missing: visual extractors are not ported	missing	missing: postprocessing
+ChVisualDataExtractorTensorToScalar(std::shared_ptr<ChVisualDataExtractorMatrix33Base> mtensor_extractor, eTensorConversion which_conversion)	217	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	221	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtMaterialpoint()	268	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtNode()	269	missing: visual extractors are not ported	missing	missing: postprocessing
+clone()	271	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorMatrix33	282	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	284	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const T_field_data* fdata)	296	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtMaterialpoint()	298	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtNode()	299	missing: visual extractors are not ported	missing	missing: postprocessing
+clone()	301	missing: visual extractors are not ported	missing	missing: postprocessing
+VonMises()	309	missing: visual extractors are not ported	missing	missing: postprocessing
+I1()	312	missing: visual extractors are not ported	missing	missing: postprocessing
+I2()	315	missing: visual extractors are not ported	missing	missing: postprocessing
+I3()	318	missing: visual extractors are not ported	missing	missing: postprocessing
+Principal1()	321	missing: visual extractors are not ported	missing	missing: postprocessing
+Principal2()	324	missing: visual extractors are not ported	missing	missing: postprocessing
+Principal3()	327	missing: visual extractors are not ported	missing	missing: postprocessing
+class ChVisualDataExtractorQuaternion	334	missing: visual extractors are not ported	missing	missing: postprocessing
+Extract(ChFieldData* data)	336	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const T_field_data* fdata)	348	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtMaterialpoint()	350	missing: visual extractors are not ported	missing	missing: postprocessing
+IsDataAtNode()	351	missing: visual extractors are not ported	missing	missing: postprocessing
+clone()	353	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractPos	379	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataPos3D* fdata)	384	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractPosDt	389	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataPos3D* fdata)	390	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractPosDt2	395	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataPos3D* fdata)	396	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractTemperature	401	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataTemperature* fdata)	402	missing: visual extractors are not ported	missing	missing: postprocessing
+class ExtractElectricPotential	413	missing: visual extractors are not ported	missing	missing: postprocessing
+ExtractImpl(const ChFieldDataElectricPotential* fdata)	414	missing: visual extractors are not ported	missing	missing: postprocessing

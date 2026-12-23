@@ -1,0 +1,348 @@
+//! WebAssembly access to `crate::field::stress`, the stress materials of
+//! ChMaterial3DStress and its subclasses.
+//!
+//! A material is a list of numbers: `[1 or 2, E, ν, density]` for St Venant
+//! or Neo-Hookean, `[3, κ, n, μ₀, α₀, …]` for Ogden, `[4 or 5, ζ, μ]` for
+//! the linear or Newtonian viscous law and `[6, A…, B…]` for two materials
+//! in parallel.
+use super::geometry::{DATA, INPUT};
+use crate::field::deformation::{internal_loads, krm, FieldElement};
+use crate::field::model::DeformationModel;
+use crate::field::stress::{
+    Elastic, Ogden, StressMaterial, Viscous, MAX_OGDEN_TERMS, MAX_PARALLEL_DEPTH,
+};
+use crate::math::Vec3;
+
+/// Largest accepted input, in f64 values: the material list, F, a flag and l.
+pub const MAX_VALUES: usize = 4096;
+
+fn parse(values: &mut &[f64], depth: usize, compiled_quirks: bool) -> Option<StressMaterial> {
+    let (&code, rest) = values.split_first()?;
+    *values = rest;
+    let mut take = |n: usize| -> Option<&[f64]> {
+        let (head, tail) = values.split_at_checked(n)?;
+        *values = tail;
+        Some(head)
+    };
+    Some(match code {
+        1. | 2. => {
+            let p = take(3)?;
+            let e = Elastic::with_quirks(p[0], p[1], p[2], compiled_quirks).ok()?;
+            if code == 1. {
+                StressMaterial::StVenant(e)
+            } else {
+                StressMaterial::NeoHookean(e)
+            }
+        }
+        3. => {
+            let p = take(2)?;
+            let (kappa, n) = (p[0], p[1]);
+            if !(n >= 0. && n <= MAX_OGDEN_TERMS as f64 && n.fract() == 0.) {
+                return None;
+            }
+            let pairs: Vec<_> = take(2 * n as usize)?
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| (c[0], c[1]))
+                .collect();
+            StressMaterial::Ogden(Ogden::new(&pairs, kappa).ok()?)
+        }
+        4. | 5. => {
+            let p = take(2)?;
+            let v = Viscous::new(p[0], p[1]).ok()?;
+            if code == 4. {
+                StressMaterial::ViscoLinear(v)
+            } else {
+                StressMaterial::ViscoNewton(v)
+            }
+        }
+        6. if depth < MAX_PARALLEL_DEPTH => {
+            let a = parse(values, depth + 1, compiled_quirks)?;
+            let b = parse(values, depth + 1, compiled_quirks)?;
+            StressMaterial::parallel(a, b).ok()?
+        }
+        _ => return None,
+    })
+}
+
+fn matrix(v: &[f64]) -> [[f64; 3]; 3] {
+    std::array::from_fn(|i| std::array::from_fn(|j| v[3 * i + j]))
+}
+
+/// Input: material, F row-major (9), then 1 and l row-major (9) or 0.
+/// Output (117 values): S (6), C (36), D (36), the forward-difference
+/// tangent of ChMaterial3DHyperelastic (36, NaN when not hyperelastic), the
+/// energy density (NaN when not hyperelastic), the velocity-gradient flag and
+/// the density. Zero means the call was rejected.
+#[no_mangle]
+pub extern "C" fn field_stress_evaluate(compiled_quirks: bool) -> usize {
+    let Some(out) = INPUT.with_borrow(|bytes| {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        if !rest.is_empty() || chunks.len() > MAX_VALUES {
+            return None;
+        }
+        let values: Vec<f64> = chunks.iter().map(|c| f64::from_le_bytes(*c)).collect();
+        let mut cursor = values.as_slice();
+        let material = parse(&mut cursor, 0, compiled_quirks)?;
+        let (f, rest) = cursor.split_at_checked(9)?;
+        let (&flag, rest) = rest.split_first()?;
+        let l = match (flag, rest.len()) {
+            (0., 0) => None,
+            (1., 9) => Some(matrix(rest)),
+            _ => return None,
+        };
+        let f = matrix(f);
+        let s = material.stress(&f, l.as_ref()).ok()?;
+        let (c, d) = material.tangent(&f, l.as_ref()).ok()?;
+        let cg: [[f64; 3]; 3] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| f[0][i] * f[0][j] + f[1][i] * f[1][j] + f[2][i] * f[2][j])
+        });
+        let n = material
+            .difference_tangent(&cg)
+            .unwrap_or([[f64::NAN; 6]; 6]);
+        let energy = material.energy(&f).unwrap_or(f64::NAN);
+        let mut out = Vec::with_capacity(117);
+        out.extend(s);
+        out.extend(c.iter().chain(&d).chain(&n).flatten());
+        out.extend([
+            energy,
+            f64::from(u8::from(material.needs_velocity_gradient())),
+            material.density(),
+        ]);
+        Some(out)
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(out);
+        data.len()
+    })
+}
+
+/// G, λ, K, the P-wave modulus and the density of an isotropic elastic
+/// material (5 values), then ν and λ after setting the shear modulus
+/// `shear` when it is positive (2 more values). Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_elastic_moduli(
+    young: f64,
+    poisson: f64,
+    density: f64,
+    shear: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let Ok(mut e) = Elastic::with_quirks(young, poisson, density, compiled_quirks) else {
+        return 0;
+    };
+    let mut out = vec![
+        e.shear_modulus(),
+        e.lame_first(),
+        e.bulk_modulus(),
+        e.p_wave_modulus(compiled_quirks),
+        e.density(),
+    ];
+    if shear > 0. {
+        if e.set_shear_modulus(shear).is_err() {
+            return 0;
+        }
+        out.extend([e.poisson_ratio(), e.lame_first()]);
+    }
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(out);
+        data.len()
+    })
+}
+
+/// SetAsEquivalentNeoHookean: μ₀, μ₁, α₀, α₁ and κ. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_ogden_equivalent(young: f64, poisson: f64) -> usize {
+    let Ok(o) = Ogden::equivalent_neo_hookean(young, poisson) else {
+        return 0;
+    };
+    let c: Vec<_> = o.coefficients().collect();
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([c[0].0, c[1].0, c[0].1, c[1].1, o.kappa()]);
+        data.len()
+    })
+}
+
+/// ChFEModelDeformation on one element. Input: the node count (4 for
+/// Tetrahedron4, 8 for Hexahedron8), reference positions, positions and
+/// velocities (3n values each), then a material as above. `order` 0 uses
+/// the default quadrature. Output: the internal loads (3n) and
+/// k K + r R + m M row-major ((3n)²). Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_deformation_element(
+    k: f64,
+    r: f64,
+    m: f64,
+    order: usize,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(out) = INPUT.with_borrow(|bytes| {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        if !rest.is_empty() || chunks.len() > MAX_VALUES {
+            return None;
+        }
+        let values: Vec<f64> = chunks.iter().map(|c| f64::from_le_bytes(*c)).collect();
+        let (&count, rest) = values.split_first()?;
+        let n = match count {
+            4. => 4,
+            8. => 8,
+            _ => return None,
+        };
+        let (vectors, mut cursor) = rest.split_at_checked(9 * n)?;
+        let material = parse(&mut cursor, 0, compiled_quirks)?;
+        if !cursor.is_empty() {
+            return None;
+        }
+        let points: Vec<Vec3> = vectors
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| Vec3::new(c[0], c[1], c[2]))
+            .collect();
+        let (reference, state) = points.split_at(n);
+        let (x, v) = state.split_at(n);
+        let element = if n == 4 {
+            FieldElement::Tetrahedron4(std::array::from_fn(|i| reference[i]))
+        } else {
+            FieldElement::Hexahedron8(std::array::from_fn(|i| reference[i]))
+        };
+        let order = (order != 0).then_some(order);
+        let mut out = internal_loads(&element, &material, x, v, order).ok()?;
+        out.extend(krm(&element, &material, x, v, k, r, m, order).ok()?);
+        Some(out)
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(out);
+        data.len()
+    })
+}
+
+/// Largest model input, in f64 values (8 MiB).
+pub const MAX_MODEL_VALUES: usize = 1 << 20;
+/// Most nodes and elements of one model through WebAssembly; with the
+/// factor limit of `field::model` the estimate for one call is about 80 MB
+/// (not measured).
+pub const MAX_MODEL_NODES: usize = 2000;
+/// Largest model output, in f64 values (8 MiB).
+pub const MAX_MODEL_OUTPUT: usize = 1 << 20;
+
+fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
+    let count = |v: f64, limit: usize| {
+        (v >= 0. && v.fract() == 0. && v <= limit as f64).then_some(v as usize)
+    };
+    let (&n, rest) = values.split_first()?;
+    let n = count(n, MAX_MODEL_NODES)?;
+    let (nodes, rest) = rest.split_at_checked(7 * n)?;
+    let (&e, mut rest) = rest.split_first()?;
+    let e = count(e, MAX_MODEL_NODES)?;
+    let mut elements = Vec::with_capacity(e);
+    for _ in 0..e {
+        let (&kind, tail) = rest.split_first()?;
+        let size = match kind {
+            4. => 4,
+            8. => 8,
+            _ => return None,
+        };
+        let (ids, tail) = tail.split_at_checked(size)?;
+        elements.push(
+            ids.iter()
+                .map(|&v| count(v, n.checked_sub(1)?))
+                .collect::<Option<Vec<_>>>()?,
+        );
+        rest = tail;
+    }
+    let (head, mut cursor) = rest.split_at_checked(5)?;
+    let mut material = parse(&mut cursor, 0, compiled_quirks)?;
+    if !cursor.is_empty() {
+        return None;
+    }
+    if head[4] != 0. {
+        material.set_density(head[4]).ok()?;
+    }
+    let mut m = DeformationModel::new(material).ok()?;
+    for c in nodes.as_chunks::<7>().0 {
+        let id = m.add_node(Vec3::new(c[0], c[1], c[2])).ok()?;
+        m.set_fixed(id, c[3] != 0.).ok()?;
+        m.set_load(id, Vec3::new(c[4], c[5], c[6])).ok()?;
+    }
+    for ids in elements {
+        if ids.len() == 4 {
+            m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?;
+        } else {
+            m.add_hexahedron(std::array::from_fn(|i| ids[i])).ok()?;
+        }
+    }
+    let points = count(head[0], usize::MAX)?;
+    if points != 0 {
+        m.set_automatic_gravity(Some((Vec3::new(head[1], head[2], head[3]), points)))
+            .ok()?;
+    }
+    Some(m)
+}
+
+/// ChFEModelDeformation over a mesh, solved as a ChSystem with a sparse
+/// direct solver. Input: the node count n, per node the reference position,
+/// a fixed flag and a nodal load (7 values); the element count, per element
+/// 4 or 8 and its node indices; the gravity points (0 off), the gravity
+/// vector, a density (0 keeps the density of the material) and a material
+/// as above. Then `statics` DoStaticLinear solves and `steps` steps of
+/// `dt` of the linearized implicit Euler method. Output per state (the
+/// initial one, then after each solve): time, positions, velocities and
+/// residual (3n values each). Zero means rejected or failed.
+#[no_mangle]
+pub extern "C" fn field_deformation_model(
+    statics: usize,
+    steps: usize,
+    dt: f64,
+    compiled_quirks: bool,
+) -> usize {
+    let Some(out) = INPUT.with_borrow(|bytes| {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        if !rest.is_empty() || chunks.len() > MAX_MODEL_VALUES {
+            return None;
+        }
+        let values: Vec<f64> = chunks.iter().map(|c| f64::from_le_bytes(*c)).collect();
+        let mut m = model(&values, compiled_quirks)?;
+        let states = statics.checked_add(steps)?.checked_add(1)?;
+        let width = 1 + 9 * m.node_count();
+        if states.checked_mul(width)? > MAX_MODEL_OUTPUT
+            || (steps > 0 && !(dt.is_finite() && dt > 0.))
+        {
+            return None;
+        }
+        let mut out = Vec::with_capacity(states * width);
+        let mut record = |m: &DeformationModel| -> Option<()> {
+            out.push(m.time());
+            for list in [m.positions(), m.velocities(), &m.residual().ok()?] {
+                out.extend(list.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+            Some(())
+        };
+        record(&m)?;
+        for _ in 0..statics {
+            m.solve_static_linear().ok()?;
+            record(&m)?;
+        }
+        for _ in 0..steps {
+            m.step_euler_implicit_linearized(dt).ok()?;
+            record(&m)?;
+        }
+        Some(out)
+    }) else {
+        return 0;
+    };
+    // Move the states: a copy would hold the output twice.
+    DATA.with_borrow_mut(|data| {
+        *data = out;
+        data.len()
+    })
+}

@@ -31,7 +31,16 @@ pub use mesh_step::{
 };
 pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
+pub mod contact_material;
+pub mod link_mask;
+mod physical_smc;
+pub use physical_smc::{
+    physical_smc_force, PhysicalSmcComposite, PhysicalSmcError, PhysicalSmcLaw,
+    PhysicalSmcSettings, TangentialModel,
+};
 mod material;
+pub mod object;
+pub mod update_flags;
 pub use material::{ContactCompliance, ContactResistance, Material};
 
 use crate::broadphase::Sweep;
@@ -77,7 +86,10 @@ pub(crate) fn valid_nsc_coefficient(x: f64) -> bool {
     nonnegative(x) && (x as f32).is_finite() && (x == 0. || x as f32 > 0.)
 }
 
-#[derive(Clone, Debug)]
+/// A rigid body. `Clone` follows the copy constructor of ChBodyFrame: the
+/// copy starts with no force accumulators. A [System] clone keeps them, as
+/// a state snapshot must.
+#[derive(Debug)]
 pub struct Body {
     mass: f64,
     pub position: Vec3,
@@ -154,6 +166,146 @@ pub struct Body {
     accumulators: Vec<BodyAccumulator>,
     force: Vec3,
     torque: Vec3,
+}
+
+impl Body {
+    /// Every field, the accumulators included: the copy that a state
+    /// snapshot or a rollback needs.
+    pub(crate) fn snapshot(&self) -> Self {
+        let Self {
+            mass,
+            position,
+            velocity,
+            orientation,
+            reference_to_com,
+            angular_velocity,
+            rotation_state,
+            scatter_qddot,
+            acceleration,
+            angular_acceleration,
+            limit_speed,
+            max_linear_speed,
+            max_angular_speed,
+            use_gyro_torque,
+            inertia,
+            fixed,
+            radius,
+            cuboid,
+            capsule,
+            cylinder,
+            mesh,
+            mesh_sweep_radius,
+            collision_envelope,
+            mesh_box_margin,
+            mesh_cylinder_margin,
+            material,
+            resistance,
+            compliance,
+            cohesion_impulse,
+            hertz_material,
+            smc_material,
+            family,
+            mask,
+            accumulators,
+            force,
+            torque,
+        } = self;
+        Self {
+            mass: *mass,
+            position: *position,
+            velocity: *velocity,
+            orientation: *orientation,
+            reference_to_com: *reference_to_com,
+            angular_velocity: *angular_velocity,
+            rotation_state: *rotation_state,
+            scatter_qddot: *scatter_qddot,
+            acceleration: *acceleration,
+            angular_acceleration: *angular_acceleration,
+            limit_speed: *limit_speed,
+            max_linear_speed: *max_linear_speed,
+            max_angular_speed: *max_angular_speed,
+            use_gyro_torque: *use_gyro_torque,
+            inertia: *inertia,
+            fixed: *fixed,
+            radius: *radius,
+            cuboid: *cuboid,
+            capsule: *capsule,
+            cylinder: *cylinder,
+            mesh: mesh.clone(),
+            mesh_sweep_radius: *mesh_sweep_radius,
+            collision_envelope: *collision_envelope,
+            mesh_box_margin: *mesh_box_margin,
+            mesh_cylinder_margin: *mesh_cylinder_margin,
+            material: *material,
+            resistance: *resistance,
+            compliance: *compliance,
+            cohesion_impulse: *cohesion_impulse,
+            hertz_material: *hertz_material,
+            smc_material: *smc_material,
+            family: *family,
+            mask: *mask,
+            accumulators: accumulators.clone(),
+            force: *force,
+            torque: *torque,
+        }
+    }
+}
+
+impl Clone for Body {
+    /// `ChBodyFrame(const ChBodyFrame&)`: the accumulators are not copied.
+    /// The one-step loads of [Body::apply_force] are copied.
+    fn clone(&self) -> Self {
+        Self {
+            accumulators: Vec::new(),
+            ..self.snapshot()
+        }
+    }
+}
+
+/// The bodies of a [System]. Cloning it snapshots every body with its
+/// accumulators, unlike `Body::clone`.
+#[derive(Debug, Default)]
+pub(crate) struct Bodies(Vec<Body>);
+
+impl Clone for Bodies {
+    fn clone(&self) -> Self {
+        Self(self.0.iter().map(Body::snapshot).collect())
+    }
+}
+
+impl core::ops::Deref for Bodies {
+    type Target = Vec<Body>;
+    fn deref(&self) -> &Vec<Body> {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for Bodies {
+    fn deref_mut(&mut self) -> &mut Vec<Body> {
+        &mut self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a Bodies {
+    type Item = &'a Body;
+    type IntoIter = core::slice::Iter<'a, Body>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Bodies {
+    type Item = &'a mut Body;
+    type IntoIter = core::slice::IterMut<'a, Body>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter_mut()
+    }
+}
+
+impl From<Vec<Body>> for Bodies {
+    fn from(bodies: Vec<Body>) -> Self {
+        Self(bodies)
+    }
 }
 
 impl Body {
@@ -579,7 +731,8 @@ pub struct Nsc {
     pub friction: f64,
     /// Fraction of incident normal speed restored on impact.
     pub restitution: f64,
-    /// Minimum incident speed for restitution, in metres per second.
+    /// Minimum rebound speed (restitution times the incident speed) for a bounce, in metres per second
+    /// (`min_rebounce_speed` of ChContactNSC).
     pub bounce_threshold: f64,
     /// Fraction of penetration corrected per step.
     pub recovery: f64,
@@ -597,6 +750,27 @@ impl Default for Nsc {
         }
     }
 }
+#[cfg(test)]
+mod bounce_rule_tests {
+    use super::Nsc;
+
+    #[test]
+    fn bounce_threshold_applies_to_the_rebound_speed() {
+        // ChContactNSC.cpp:131-133: bounce when e·v < -min_rebounce_speed; a bounce replaces the settle term.
+        let nsc = Nsc {
+            restitution: 0.5,
+            bounce_threshold: 0.15,
+            recovery: 1.,
+            ..Nsc::default()
+        };
+        // Approach 0.2 m/s: rebound 0.1 m/s is below the threshold, so the contact settles at the recovery speed.
+        let settle = nsc.separation_speed(-0.2, 1e-4, 0.01).unwrap();
+        assert!((settle - (1e-4 - 1e-6) / 0.01).abs() < 1e-15);
+        // Approach 0.4 m/s: rebound 0.2 m/s bounces, even where the recovery speed would be larger.
+        assert_eq!(nsc.separation_speed(-0.4, 0.1, 0.01), Some(0.2));
+    }
+}
+
 impl Nsc {
     /// Target normal velocity for rigid and particle contacts. Allow a
     /// micrometer of overlap to avoid repeatedly losing resting contacts.
@@ -604,14 +778,16 @@ impl Nsc {
         if !speed.is_finite() || !penetration.is_finite() || !dt.is_finite() || dt <= 0. {
             return None;
         }
-        let bounce = if speed < -self.bounce_threshold {
-            -speed * self.restitution
-        } else {
-            0.
-        };
+        // ChContactNSC.cpp:131-137: a penetrating contact bounces when the rebound speed e·|v| exceeds the
+        // threshold, and the bounce replaces the settle term.
+        let rebound = -speed * self.restitution;
         let overlap = (penetration - 1e-6).max(0.);
         let recovery = (overlap * self.recovery / dt).min(self.max_recovery_speed);
-        let target = bounce.max(recovery);
+        let target = if rebound > self.bounce_threshold {
+            rebound
+        } else {
+            recovery
+        };
         target.is_finite().then_some(target)
     }
 
@@ -703,7 +879,7 @@ pub struct System {
     pub contact_damping: f64,
     friction: f64,
     slip_speed: f64,
-    bodies: Vec<Body>,
+    bodies: Bodies,
     springs: Vec<SpringLink>,
     torsion: Vec<crate::links::Link>,
     pub(crate) loads: Vec<BodyLoad>,
@@ -720,7 +896,7 @@ pub struct System {
     hydraulic_samples: Vec<[f64; 3]>,
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
-    next: Vec<Body>,
+    next: Bodies,
     sweep: Sweep,
     proximity: proximity::Proximities,
     callbacks: callbacks::Callbacks,
@@ -778,7 +954,7 @@ impl System {
             contact_damping: 10.0,
             friction: 0.0,
             slip_speed: 0.2,
-            bodies: Vec::new(),
+            bodies: Bodies::default(),
             springs: Vec::new(),
             torsion: Vec::new(),
             loads: Vec::new(),
@@ -792,7 +968,7 @@ impl System {
             trial_hydraulics: Vec::new(),
             hydraulic_samples: Vec::new(),
             time: 0.0,
-            next: Vec::new(),
+            next: Bodies::default(),
             sweep: Sweep::default(),
             proximity: proximity::Proximities::default(),
             callbacks: callbacks::Callbacks::default(),
@@ -1281,7 +1457,7 @@ impl System {
 
     /// Consume the system and release its bodies in insertion order.
     pub fn into_bodies(self) -> Vec<Body> {
-        self.bodies
+        self.bodies.0
     }
 
     /// Bodies in stable insertion order, indexed by body ID.
@@ -2244,7 +2420,7 @@ mod tests {
     const Z: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
     // ChSystemNSC::SetMinBounceSpeed documents 0.15 m/s. Restitution
-    // applies only above it.
+    // applies only when the rebound speed e·|v| is above it.
     #[test]
     fn nsc_default_bounce_speed_is_the_documented_value() {
         let nsc = Nsc {
@@ -2254,7 +2430,8 @@ mod tests {
         };
         assert_eq!(nsc.bounce_threshold, 0.15);
         assert_eq!(nsc.separation_speed(-0.15, 0., 0.01), Some(0.));
-        assert_eq!(nsc.separation_speed(-0.25, 0., 0.01), Some(0.125));
+        assert_eq!(nsc.separation_speed(-0.25, 0., 0.01), Some(0.));
+        assert_eq!(nsc.separation_speed(-0.4, 0., 0.01), Some(0.2));
     }
 
     fn close(actual: Vec3, expected: Vec3) {

@@ -1,0 +1,80 @@
+name	line	rust	js	evidence
+ChFfrfBody	61	rust/src/ffrf.rs Model: the online evaluation of a reduced floating-frame component	createFfrf	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+Evaluation	66	rust/src/ffrf.rs Evaluation	createFfrf().evaluate result	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+q	67	rust/src/ffrf.rs Model::evaluate elastic coordinates	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+qd	68	rust/src/ffrf.rs Model::evaluate speeds	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+z	69	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+conv	70	rust/src/ffrf.rs Evaluation::convective	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+force	71	rust/src/ffrf.rs Evaluation::force	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+constraint	72	rust/src/ffrf.rs Evaluation::constraint	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+constraint_rate	73	rust/src/ffrf.rs Evaluation::constraint_rate	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+R	74	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+B	75	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+Mz	76	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+mass	77	rust/src/ffrf.rs Evaluation::mass and local_mass	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+jac	78	rust/src/ffrf.rs Evaluation::jacobian	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+stiffness	79	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+EvaluationStatistics	82	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+requests	83	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+evaluations	84	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+tangents	85	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+lookup	86	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+mapping	87	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+invariants	88	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+projection	89	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+tangent	90	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+ResetEvaluationStatistics()	93	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+GetEvaluationStatistics()	95	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+ChFfrfBody()	101	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+ChFfrfBody()	102	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+operator=()	103	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+Clone()	105	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+SetState()	109	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+Initialize()	122	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+GetFrame()	128	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+GetReducedModel()	130	rust/src/ffrf.rs Model holds the reduced matrices	createFfrf model	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+GetBoundaryNodesXYZ()	132	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+GetBoundaryNodesXYZrot()	134	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+GetNumCoordinatesModal()	136	rust/src/ffrf.rs Model dimensions	createFfrf model	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+AddContactNodeCloud()	142	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+GetLocalSpeed()	147	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+Evaluate()	152	rust/src/ffrf.rs Model::evaluate	createFfrf().evaluate	rust/tests/modal_ffrf.rs and rust/tests/modal_ffrf.mjs evaluate a component reduced by the C++ reduction
+SetSystem()	155	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+ResetInitialization()	157	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+Setup()	159	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+Update()	161	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+SupportsCheckpoint()	165	missing — no checkpoint of this type	missing — no checkpoint	missing — no checkpoint
+SaveInternalState()	167	missing — no checkpoint of this type	missing — no checkpoint	missing — no checkpoint
+LoadInternalState()	169	missing — no checkpoint of this type	missing — no checkpoint	missing — no checkpoint
+ForceToRest()	171	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+GetTotalAABB()	173	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+AddCollisionModelsToSystem()	174	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+RemoveCollisionModelsFromSystem()	175	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+SyncCollisionModels()	176	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+ArchiveOut()	178	missing — no checkpoint of this type	missing — no checkpoint	missing — no checkpoint
+ArchiveIn()	180	missing — no checkpoint of this type	missing — no checkpoint	missing — no checkpoint
+GetNumCoordsPosLevel()	184	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetNumCoordsVelLevel()	185	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+GetNumConstraintsBilateral()	186	missing — part of the C++ body object (state, statistics, collision, setup); rust/src/ffrf.rs evaluates one state at a time	missing — not ported	missing — not ported
+IntStateGather()	187	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntStateScatter()	188	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntStateGatherAcceleration()	189	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntStateScatterAcceleration()	190	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntStateGatherReactions()	191	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntStateScatterReactions()	192	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntStateIncrement()	193	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntStateGetIncrement()	194	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadResidual_F()	195	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadResidual_F_applied()	196	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadResidual_Mv()	197	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadLumpedMass_Md()	199	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+InjectVariables()	200	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+InjectConstraints()	201	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+InjectKRMMatrices()	202	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadConstraintJacobians()	203	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+LoadKRMMatrices()	204	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadResidual_CqL()	205	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadConstraint_C()	206	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadConstraint_Ct()	207	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntToDescriptor()	208	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntFromDescriptor()	209	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface

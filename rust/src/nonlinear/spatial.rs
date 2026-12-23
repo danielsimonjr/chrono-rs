@@ -411,6 +411,7 @@ mod tests {
     #[test]
     fn persistent_and_transient_loads_include_gravity_only_for_free_nodes() {
         let mut mesh = Mesh::new(-10. * Vec3::Z);
+        mesh.use_lumped_gravity(); // The expected loads include the weight of the bar mass.
         mesh.add_node(Vec3::X, false).unwrap();
         mesh.add_node(Vec3::ZERO, true).unwrap();
         mesh.add_node(Vec3::Y, false).unwrap();

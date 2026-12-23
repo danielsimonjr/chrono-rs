@@ -171,6 +171,7 @@ pub mod thermoelastic;
 pub mod timer;
 pub mod timestepper;
 pub mod tire;
+pub mod tire_fea;
 pub mod truss;
 pub mod tsda;
 pub mod urdf;

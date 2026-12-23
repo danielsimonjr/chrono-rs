@@ -98,3 +98,23 @@ pub extern "C" fn ffrf_evaluate(n: usize, count: usize, width: usize) -> usize {
         data.len()
     })
 }
+
+/// `ffrf_rotation::LeftCoefficients`, `Skew` and `InverseLeft` (ChFfrfRotation.h) at `theta` (rad): a, b, then the two
+/// row-major matrices, 20 values. Zero for non-finite input or results.
+#[no_mangle]
+pub extern "C" fn ffrf_rotation_maps(x: f64, y: f64, z: f64) -> usize {
+    let t = Vec3::new(x, y, z);
+    let (Some((a, b)), Some(l)) = (
+        crate::ffrf::left_coefficients(t),
+        crate::ffrf::inverse_left(t),
+    ) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([a, b]);
+        data.extend(crate::ffrf::skew(t).iter().flatten());
+        data.extend(l.iter().flatten());
+        data.len()
+    })
+}
