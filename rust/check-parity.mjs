@@ -307,6 +307,7 @@ for (const path of [
     "src/chrono_fsi/sph/physics/SphFluidDynamics.cu",
     "src/chrono_fsi/sph/ChFsiFluidSystemSPH.h",
     "src/chrono_fsi/sph/ChFsiProblemSPH.h",
+    "src/chrono_vehicle/terrain/CRMTerrain.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/fea/ChElementTetraCorot_4.h",

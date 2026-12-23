@@ -7580,6 +7580,17 @@ const tank = await buildSphProblem(wasm, { spacing: 0.05, layers: 3, ops: [
 // tank.sph[i] = { grid: [i, j, k], position: [x, y, z] }
 ```
 
+`createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
+(`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the
+same grid code. `synchronize(bodyX)` moves the walls, the computational domain and the rear slab of particles ahead of
+the front once the monitored body comes within `buffer` of it, resetting the moved particles to `rho0`, `mu0`, zero
+velocity and zero stress (`sph::relocator`, the functors of SphParticleRelocator.cu); `setParticle` writes the state that
+a step leaves and `state()` reads the patch back. `crm-terrain` replays 13 synchronizations of the real class exactly.
+Upstream, Synchronize moves walls and particles by `shift + 1` cells but advances its rear and front indices by `shift`,
+so from the second move on the source slab starts one column behind the particles and the moved particles land on
+occupied grid points (a 1 m patch, spacing 0.1 m, shift 0.3 m: 9 coincident particles after the second move); the port
+advances the indices by `shift + 1`, and `{ compiledQuirks: true }` keeps the compiled update.
+
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
 sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use

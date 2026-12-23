@@ -622,6 +622,7 @@ solver-sweep.csv	solver-sweep		cpp.csv
 solver-variables.csv	solver-variables		cpp.csv
 sph-bce.csv	sph-bce		sph-bce.csv
 sph-problem.csv	sph-problem		sph-problem.csv
+crm-terrain.csv	sph-problem		crm-terrain.csv
 sph-boundary.csv	sph-boundary		sph-boundary.csv
 sph-cfd.csv	sph-cfd		sph-cfd.csv
 sph-crm.csv	sph-crm		sph-crm.csv

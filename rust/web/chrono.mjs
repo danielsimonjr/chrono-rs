@@ -5667,6 +5667,47 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
     return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc };
 }
 
+// CRMTerrain with a moving patch: ConstructMovingPatch(size, body, buffer, shift) and Initialize on a grid of the given
+// spacing, with the reference density rho0 (kg/m^3) and viscosity mu0 (Pa s) of relocated particles. synchronize(bodyX)
+// moves the walls, the domain and the rear particles ahead of the front when the body comes within the buffer distance
+// and returns whether it moved. setParticle(i, state) writes the state that a step leaves; state() returns the patch
+// indices and boxes, the domain and every particle and marker. At most 2^16 grid points. compiledQuirks keeps the
+// index update of the C++, which lags the particles by one column per move.
+export async function createCrmTerrain(source, { spacing, layers = 3, rho0 = 1700, mu0 = 0.001, size, buffer, shift, compiledQuirks = false }) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.crm_patch_create === "function" && Number.isInteger(layers) && layers > 0 && layers <= 64);
+    check(typeof compiledQuirks === "boolean" && [spacing, rho0, mu0, buffer, shift].every(Number.isFinite));
+    check(wasm.crm_patch_create(spacing, layers, rho0, mu0, ...vector(size), buffer, shift, compiledQuirks) >= 0);
+    return {
+        synchronize(bodyX) {
+            check(Number.isFinite(bodyX));
+            return wasm.crm_patch_synchronize(bodyX) === 1;
+        },
+        setParticle(i, { position, velocity = [0, 0, 0], density, pressure = 0, viscosity, tauDiag = [0, 0, 0], tauOffDiag = [0, 0, 0] }) {
+            check(Number.isInteger(i) && i >= 0);
+            check(wasm.crm_patch_set_particle(i, ...vector(position), ...vector(velocity), density, pressure, viscosity,
+                ...vector(tauDiag), ...vector(tauOffDiag)) === 1);
+        },
+        state() {
+            const n = wasm.crm_patch_state();
+            check(n > 0);
+            const out = geometryResult(wasm, n);
+            let at = 0;
+            const take = k => Array.from(out.subarray(at, (at += k)));
+            const [moved, rear, front, shiftCells] = take(4);
+            const box = () => { const b = take(6); return { min: b.slice(0, 3), max: b.slice(3) }; };
+            const rearBox = box(), frontBox = box(), frontGrid = box(), domain = box();
+            const [ns, nb] = take(2);
+            const particles = Array.from({ length: ns }, () => {
+                const r = take(16);
+                return { position: r.slice(0, 3), velocity: r.slice(3, 6), rhoPresMu: r.slice(6, 10), tauDiag: r.slice(10, 13), tauOffDiag: r.slice(13) };
+            });
+            const markers = Array.from({ length: nb }, () => { const r = take(7); return { position: r.slice(0, 3), rhoPresMu: r.slice(3) }; });
+            return { moved: moved === 1, rear, front, shift: shiftCells, rearBox, frontBox, frontGrid, domain, particles, markers };
+        },
+    };
+}
+
 function configureShifting(wasm, shifting) {
     check(shifting && typeof shifting === "object" && !Array.isArray(shifting));
     const { method, spacing, ...parameters } = shifting;

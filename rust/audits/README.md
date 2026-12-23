@@ -562,6 +562,7 @@ test evidence can still have an implementation.
 | [ChEngineSimpleMap.h](ChEngineSimpleMap.h.tsv) | 16 | 0 | 0 | 0 |
 | [EngineSimple.h](EngineSimple.h.tsv) | 10 | 0 | 0 | 0 |
 | [EngineSimpleMap.h](EngineSimpleMap.h.tsv) | 9 | 0 | 0 | 0 |
+| [CRMTerrain.h](CRMTerrain.h.tsv) | 19 | 8 | 8 | 8 |
 | [FlatTerrain.h](FlatTerrain.h.tsv) | 6 | 0 | 1 | 0 |
 | [ObsModTerrain.h](ObsModTerrain.h.tsv) | 11 | 2 | 3 | 2 |
 | [RandomSurfaceTerrain.h](RandomSurfaceTerrain.h.tsv) | 14 | 2 | 2 | 1 |
@@ -700,7 +701,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15086 | 4653 | 5497 | 4945 |
+| **All reviewed declarations** | 15105 | 4661 | 5505 | 4953 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
