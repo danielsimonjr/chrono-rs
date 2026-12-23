@@ -687,6 +687,13 @@ impl<D, B> VehicleDefinition<D, B> {
         };
         let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
         let driven = driven_axles(drive, Some(wheels), axles.len())?;
+        // WheeledVehicle::Create: CH_DEG_TO_RAD is CH_PI / 180.
+        let steering_angle = match root.contains("Maximum Steering Angle (deg)") {
+            true => {
+                Some(root.number("Maximum Steering Angle (deg)")? * (std::f64::consts::PI / 180.))
+            }
+            false => None,
+        };
         Some(Self {
             chassis,
             steering,
@@ -696,6 +703,8 @@ impl<D, B> VehicleDefinition<D, B> {
             driven,
             tire: None,
             wheelbase,
+            turning_radius: root.number_or("Minimum Turning Radius", 20.)?,
+            steering_angle,
         })
     }
 }

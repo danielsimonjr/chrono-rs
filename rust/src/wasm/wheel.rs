@@ -88,6 +88,14 @@ pub extern "C" fn wheel_fit_tmeasy(id: usize) -> bool {
     WORLD.with_borrow_mut(|world| world.fit_tmeasy(id, tire).is_some())
 }
 
+/// `System::set_tire_force_lag`: 1 applies the tire loads one step late, as
+/// ChWheel::Synchronize does, 0 in the step itself. False for a wheel without
+/// a TMeasy or handling tire, or another value, with the wheel unchanged.
+#[no_mangle]
+pub extern "C" fn wheel_set_tire_force_lag(id: usize, lag: u32) -> bool {
+    lag <= 1 && WORLD.with_borrow_mut(|world| world.set_tire_force_lag(id, lag == 1))
+}
+
 #[no_mangle]
 pub extern "C" fn wheel_tmeasy_vertical(id: usize) -> usize {
     WORLD.with_borrow(|world| {

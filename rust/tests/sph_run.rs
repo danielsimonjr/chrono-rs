@@ -1,0 +1,524 @@
+//! Replays sph-run.csv: steps of the explicit SPH solver of Chrono::FSI composed of the REAL
+//! kernels on the host (src/tests/rust/sph-run.sh, 64-bit Real), against `sph::run::System`.
+//! Cases 0 to 2 are the sphere of data/yaml/fsi/sphere_drop (radius 0.12 m, the fluid and
+//! solver settings of its sph_model.yaml and sph_solver.yaml: Tait, cubic spline, h = d0, four
+//! layers, delta-SPH 0.1, artificial viscosity 0.03, XSPH 0.5, RK2, dt 1e-4 s), held at
+//! z = 0.25 m in a 0.4 x 0.4 x 0.5 m tank at d0 = 0.04, 0.02 and 0.01 m. Cases 3 and 4 are a
+//! granular block (mu(I) with RK2, Cam-Clay with Euler); case 5 rolls and slides a wheel (a
+//! cylinder, its axis along Y) through the block with prescribed accelerations, so the body
+//! marker kinematics (UpdateBodyMarkerState_D, CalcRigidBceAcceleration_D) enter the comparison.
+//! Case 6 builds the block as the moving patch of CRMTerrain with Cam-Clay, the wheel as its
+//! sentinel: the real Synchronize moves the patch before the first two steps (as compiled, the
+//! rear index advances by the shift only, so the second slab overlaps the particles of the first
+//! move: `CrmTerrain::set_compiled_quirks`), through `CrmTerrain::synchronize_system`.
+//!
+//! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
+//! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
+//! order over the same sorted neighbor lists, so a step agrees to rounding: the still granular
+//! block agrees bit for bit natively and the held sphere to 8.7e-18, and the marker rotations of
+//! the wheel (the quaternion product of the port against the rotation matrix of
+//! RotationMatrixFromQuaternion) leave 5e-13 after 20 steps, as do the libm functions in Wasm.
+//! Counts are exact. Every row is checked: the case rows, the body shapes and the prescribed
+//! wheel motion (rows 1, 16, 15) against the settings and closed forms of sph-run.sh.
+use chrono_rs::{
+    math::{Quat, Vec3},
+    sph::{
+        boundary::Problem as Physics,
+        crm::{Rheology, Viscosity},
+        problem::{box_side, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
+        run::{BodyState, Config, Granular, Integrator, ProblemBody, System},
+        shifting::Method,
+        Eos, Kernel,
+    },
+    terrain::crm::CrmTerrain,
+};
+
+#[path = "common/sph_replay.rs"]
+mod replay;
+use replay::{vec3, Replay};
+
+const TOLERANCE: f64 = 1e-11;
+
+thread_local! {
+    // One comparison per test: the tests run on their own threads, so each test reports the
+    // largest error of its own case.
+    static REPLAY: Replay = const { Replay::new(TOLERANCE) };
+}
+
+fn close(a: f64, e: f64, what: &str) {
+    REPLAY.with(|r| r.close(a, e, what));
+}
+
+fn close3(a: Vec3, e: &[f64], what: &str) {
+    close(a.x, e[0], what);
+    close(a.y, e[1], what);
+    close(a.z, e[2], what);
+}
+
+fn largest() -> f64 {
+    REPLAY.with(Replay::largest)
+}
+
+/// The prescribed motion of the wheel of sph-run.sh at step `step` (rows 15): constant linear
+/// and angular accelerations from the initial position `p0` (m), the orientation
+/// `QuatFromAngleX(-pi/2) * QuatFromAngleZ(w0.z t + alpha.z t^2 / 2)`.
+fn wheel_motion(p0: Vec3, step: f64, dt: f64) -> [f64; 19] {
+    let t = step * dt;
+    let (v0, a) = (Vec3::new(0.3, 0., -0.05), Vec3::new(2., 0.5, -1.));
+    let (w0, alpha) = (Vec3::new(0.5, -0.2, 5.), Vec3::new(1., 2., 30.));
+    let p = p0 + v0 * t + a * (0.5 * t * t);
+    let v = v0 + a * t;
+    let w = w0 + alpha * t;
+    let q = Quat::from_axis_angle(Vec3::new(1., 0., 0.), -std::f64::consts::FRAC_PI_2)
+        * Quat::from_axis_angle(Vec3::new(0., 0., 1.), w0.z * t + 0.5 * alpha.z * t * t);
+    [
+        p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, a.x, a.y, a.z, w.x, w.y, w.z, alpha.x,
+        alpha.y, alpha.z,
+    ]
+}
+
+fn rows() -> Vec<Vec<f64>> {
+    replay::rows(include_str!("sph-run.csv"))
+}
+
+/// The settings of sph-run.sh for case row `r` (tag 1).
+fn config(r: &[f64]) -> Config {
+    let crm = r[2] == 1.;
+    let granular = Granular {
+        rheology: if r[3] == 1. {
+            Rheology::Mcc
+        } else {
+            Rheology::MuOfI
+        },
+        young_modulus: 1e6,
+        poisson_ratio: 0.3,
+        mu_fric_s: 0.7,
+        mu_fric_2: 0.7,
+        mu_i0: 0.03,
+        average_diameter: 0.005,
+        cohesion: 0.,
+        mcc_m: 1.,
+        mcc_kappa: 0.01,
+        mcc_lambda: 0.05,
+        mcc_v_lambda: 1.8,
+    };
+    Config {
+        problem: if crm { Physics::Crm } else { Physics::Cfd },
+        kernel: Kernel::CubicSpline,
+        d0: r[5],
+        h: r[6],
+        rho0: r[16],
+        mu0: r[17],
+        sound_speed: r[15],
+        eos: Eos::Tait,
+        base_pressure: 0.,
+        viscosity: if crm {
+            Viscosity::ArtificialBilateral
+        } else {
+            Viscosity::ArtificialUnilateral
+        },
+        artificial_viscosity: if crm { 0.5 } else { 0.03 },
+        use_delta_sph: !crm,
+        density_delta: 0.1,
+        eps_min_dis: 0.01,
+        gravity: Vec3::new(0., 0., if crm { -9.81 } else { -9.8 }),
+        body_force: Vec3::ZERO,
+        free_surface_threshold: 2.4,
+        shifting: (!crm).then_some((Method::Xsph, [0.5, 3., 1., 1., 3., 2.])),
+        granular,
+        integrator: if r[4] == 1. {
+            Integrator::Rk2
+        } else {
+            Integrator::Euler
+        },
+        domain_min: Vec3::ZERO,
+        domain_max: Vec3::ZERO,
+    }
+}
+
+/// The body state of row 15 (after the leading fields).
+fn body_state(b: &[f64]) -> BodyState {
+    BodyState {
+        position: vec3(&b[0..3]),
+        orientation: Quat::new(b[3], b[4], b[5], b[6]),
+        velocity: vec3(&b[7..10]),
+        acceleration: vec3(&b[10..13]),
+        angular_velocity: vec3(&b[13..16]),
+        angular_acceleration: vec3(&b[16..19]),
+    }
+}
+
+/// The system of case row `r` (tag 1) with the body shape of row 16 and the first body state of
+/// rows 15 (a held body at the position of row 1 without them).
+/// The moving patch of case 6: `ConstructMovingPatch` with a buffer of 0.07 m and a shift of
+/// 0.02 m, with the index update of the compiled class.
+fn patch(r: &[f64], c: &Config) -> CrmTerrain {
+    let props = chrono_rs::sph::relocator::DefaultProperties {
+        rho0: c.rho0,
+        mu0: c.mu0,
+    };
+    let mut t =
+        CrmTerrain::moving_patch(r[5], r[7] as usize, props, vec3(&r[19..22]), 0.07, 0.02).unwrap();
+    t.set_compiled_quirks(true);
+    t
+}
+
+fn build(
+    r: &[f64],
+    shape: Option<&Vec<f64>>,
+    first: Option<&Vec<f64>>,
+    terrain: Option<&CrmTerrain>,
+) -> (System, usize) {
+    let c = config(r);
+    let (d0, layers) = (r[5], r[7] as usize);
+    let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
+    p.construct_box(vec3(&r[19..22]), Vec3::ZERO, ALL_SIDES & !box_side::Z_POS)
+        .unwrap();
+    let props = ParticleProperties {
+        density: c.rho0,
+        viscosity: c.mu0,
+        sound_speed: c.sound_speed,
+        gravity: c.gravity,
+        zero_height: Some(r[18]),
+        velocity: None,
+        mcc_spacing: (c.problem == Physics::Crm && c.granular.rheology == Rheology::Mcc)
+            .then_some(d0),
+        base_pressure: c.base_pressure,
+    };
+    let bodies: Vec<ProblemBody> = match shape {
+        Some(s) => {
+            let center = vec3(&s[3..6]);
+            vec![ProblemBody {
+                shapes: vec![if s[2] == 1. {
+                    Shape::Cylinder {
+                        center,
+                        rot: Quat::IDENTITY,
+                        radius: s[6],
+                        length: s[7],
+                    }
+                } else {
+                    Shape::Sphere {
+                        center,
+                        radius: s[6],
+                    }
+                }],
+                state: first.map_or(
+                    BodyState {
+                        position: vec3(&r[22..25]),
+                        ..BodyState::default()
+                    },
+                    |b| body_state(&b[3..]),
+                ),
+                check_embedded: true,
+            }]
+        }
+        None => Vec::new(),
+    };
+    let (mut s, _) = match terrain {
+        Some(t) => t.system(c, &props, &bodies).unwrap(),
+        None => System::from_problem(&mut p, c, &props, &bodies).unwrap(),
+    };
+    // The table is the compiled step: the Cam-Clay RK2 stages read the strain rate as compiled.
+    s.set_compiled_quirks(true);
+    (s, r[10] as usize)
+}
+
+/// Fluid-state columns of rows 2, 12 and 13 (after the leading fields): pos, vel, rho, p and,
+/// for CRM, the stresses.
+fn state(sys: &System, a: &chrono_rs::sph::run::Arrays, i: usize, v: &[f64], what: &str) {
+    close3(a.position[i], &v[0..3], what);
+    close3(a.velocity[i], &v[3..6], what);
+    close(a.rho_pres_mu[i][0], v[6], what);
+    close(a.rho_pres_mu[i][1], v[7], what);
+    if sys.config().problem == Physics::Crm {
+        close3(a.tau_diag[i], &v[8..11], what);
+        close3(a.tau_off[i], &v[11..14], what);
+        close3(a.pc_ev_sv[i], &v[14..17], what);
+    }
+}
+
+fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
+    let mine: Vec<&Vec<f64>> = all.iter().filter(|r| r[1] == case).collect();
+    let head = mine.iter().find(|r| r[0] == 1.).unwrap();
+    let shape = mine.iter().find(|r| r[0] == 16.).copied();
+    let motion: Vec<&Vec<f64>> = mine.iter().filter(|r| r[0] == 15.).copied().collect();
+    // The case with patch moves (rows 17) runs on the moving patch.
+    let moves: Vec<&Vec<f64>> = mine.iter().filter(|r| r[0] == 17.).copied().collect();
+    let mut terrain = (!moves.is_empty()).then(|| patch(head, &config(head)));
+    let (mut sys, steps) = build(head, shape, motion.first().copied(), terrain.as_ref());
+    let crm = sys.config().problem == Physics::Crm;
+    let (nf, nw) = (sys.num_fluid(), sys.num_wall());
+    assert_eq!(nf, head[11] as usize, "fluid count");
+    assert_eq!(nw, head[12] as usize, "wall count");
+    assert_eq!(sys.state().position.len() - nf - nw, head[13] as usize);
+    close(sys.marker_mass(), head[14], "marker mass");
+    let c = sys.config();
+    close3(c.domain_min, &head[26..29], "domain");
+    close3(c.domain_max, &head[29..32], "domain");
+    // The settings of the case row: h = d0 for the fluid and 1.2 d0 for CRM, the cubic spline
+    // (KernelType 1), the sound speed and density of the fluid of sphere_drop or the granular
+    // material, a whole number of steps.
+    close(head[6], if crm { 1.2 } else { 1. } * head[5], "h");
+    assert_eq!(head[8], 1., "kernel");
+    let (cs, rho0) = if crm {
+        (22.140372138502382, 1700.)
+    } else {
+        (45.38, 1000.)
+    };
+    close(head[15], cs, "sound speed");
+    assert_eq!((head[16], head[17]), (rho0, if crm { 1e-3 } else { 1. }));
+    assert_eq!(head[10].fract(), 0.);
+    let mut checked = 1;
+    // The body shape: the sphere of sphere_drop off the body position, or the wheel of the
+    // radius of the case row, 0.04 m long.
+    if let Some(s) = shape {
+        let wheel = s[2] == 1.;
+        assert_eq!(wheel, !motion.is_empty(), "case {case} shape kind");
+        close(s[6], head[25], "shape radius");
+        close(s[7], if wheel { 0.04 } else { 0. }, "shape length");
+        let center = if wheel {
+            [0.004, -0.003, 0.002]
+        } else {
+            [-0.03, 0.02, -0.01]
+        };
+        close3(vec3(&s[3..6]), &center, "shape center");
+        checked += 1;
+    }
+    // The prescribed motion of the wheel against its closed form.
+    for b in &motion {
+        let what = format!("case {case} step {} motion", b[2]);
+        let m = wheel_motion(vec3(&head[22..25]), b[2], head[9]);
+        for (k, &x) in m.iter().enumerate() {
+            close(b[3 + k], x, &what);
+        }
+        checked += 1;
+    }
+    for r in mine.iter().filter(|r| r[0] == 2.) {
+        let i = r[2] as usize;
+        let what = format!("case {case} initial marker {i}");
+        assert_eq!(sys.state().rho_pres_mu[i][3], r[3], "{what}");
+        let s = sys.state();
+        close3(s.position[i], &r[4..7], &what);
+        close3(s.velocity[i], &r[7..10], &what);
+        close(s.rho_pres_mu[i][0], r[10], &what);
+        close(s.rho_pres_mu[i][1], r[11], &what);
+        close(s.rho_pres_mu[i][2], r[12], &what);
+        if crm {
+            close3(s.tau_diag[i], &r[13..16], &what);
+            close3(s.tau_off[i], &r[16..19], &what);
+            close3(s.pc_ev_sv[i], &r[19..22], &what);
+        }
+        checked += 1;
+    }
+    let dt = head[9];
+    for step in 0..steps.min(max_steps) {
+        let b = motion.iter().find(|b| b[2] == step as f64);
+        if step > 0 {
+            if let Some(b) = b {
+                assert!(sys.set_body_state(0, body_state(&b[3..])));
+            }
+        }
+        if let Some(t) = terrain.as_mut() {
+            let moved = t.synchronize_system(&mut sys, b.unwrap()[3]);
+            let expected = moves.iter().find(|m| m[2] == step as f64);
+            assert_eq!(
+                moved,
+                expected.is_some(),
+                "case {case} step {step} patch move"
+            );
+            if let Some(m) = expected {
+                let what = format!("case {case} step {step} patch domain");
+                close3(sys.config().domain_min, &m[18..21], &what);
+                close3(sys.config().domain_max, &m[21..24], &what);
+                checked += 1;
+            }
+        }
+        let rec = sys.step_recorded(dt).unwrap();
+        let at = |tag: f64| {
+            mine.iter()
+                .filter(move |r| r[0] == tag && r[2] == step as f64)
+        };
+        for r in at(10.) {
+            let i = r[3] as usize;
+            let what = format!("case {case} step {step} boundary {i}");
+            let b = &rec.boundary[0];
+            close(b.rho_pres_mu[i][0], r[4], &what);
+            close(b.rho_pres_mu[i][1], r[5], &what);
+            close3(b.velocity[i], &r[6..9], &what);
+            if crm {
+                close3(b.tau_diag[i], &r[9..12], &what);
+                close3(b.tau_off[i], &r[12..15], &what);
+            }
+            // CopySortedToOriginal publishes the boundary state of y after the step: a wall marker
+            // with its extrapolated velocity (NON_SOLID), a body marker with its density, pressure
+            // and stress (SOLID) at the velocity of the next body state.
+            let a = sys.state();
+            let what = format!("{what} published");
+            close(a.rho_pres_mu[i][0], r[4], &what);
+            close(a.rho_pres_mu[i][1], r[5], &what);
+            if i < nf + nw {
+                close3(a.velocity[i], &r[6..9], &what);
+            }
+            if crm {
+                close3(a.tau_diag[i], &r[9..12], &what);
+                close3(a.tau_off[i], &r[12..15], &what);
+            }
+            checked += 1;
+        }
+        for r in at(11.) {
+            let i = r[3] as usize;
+            let what = format!("case {case} step {step} rates {i}");
+            let x = &rec.rates[0];
+            for k in 0..4 {
+                close(x.deriv_vel_rho[i][k], r[4 + k], &what);
+            }
+            close3(x.shift[i], &r[8..11], &what);
+            if crm {
+                close3(x.d_tau_diag[i], &r[11..14], &what);
+                close3(x.d_tau_off[i], &r[14..17], &what);
+            }
+            checked += 1;
+        }
+        for r in at(12.) {
+            let i = r[3] as usize;
+            let half = rec.half_step.as_ref().unwrap();
+            state(
+                &sys,
+                half,
+                i,
+                &r[4..],
+                &format!("case {case} step {step} half {i}"),
+            );
+            checked += 1;
+        }
+        for r in at(13.) {
+            let i = r[3] as usize;
+            state(
+                &sys,
+                sys.state(),
+                i,
+                &r[4..],
+                &format!("case {case} step {step} state {i}"),
+            );
+            checked += 1;
+        }
+        for r in mine.iter().filter(|r| r[0] == 14. && r[2] == step as f64) {
+            let (f, t) = rec.loads[r[3] as usize][0];
+            let what = format!("case {case} step {step} load stage {}", r[3]);
+            close3(f, &r[4..7], &what);
+            close3(t, &r[7..10], &what);
+            checked += 1;
+        }
+    }
+    if steps <= max_steps {
+        assert_eq!(checked, mine.len(), "case {case}: rows left unchecked");
+    }
+    checked
+}
+
+#[test]
+fn sphere_tank_coarse() {
+    let n = replay_case(&rows(), 0., usize::MAX);
+    println!("case 0: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_fine() {
+    let n = replay_case(&rows(), 1., usize::MAX);
+    println!("case 1: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_finest() {
+    let n = replay_case(&rows(), 2., usize::MAX);
+    println!("case 2: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn granular_block_mu_of_i_rk2() {
+    let n = replay_case(&rows(), 3., usize::MAX);
+    println!("case 3: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn granular_block_rolling_wheel() {
+    let n = replay_case(&rows(), 5., usize::MAX);
+    println!("case 5: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn granular_moving_patch_under_a_wheel() {
+    let n = replay_case(&rows(), 6., usize::MAX);
+    println!("case 6: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn granular_block_cam_clay_euler() {
+    let n = replay_case(&rows(), 4., usize::MAX);
+    println!("case 4: {n} rows, largest relative error {:e}", largest());
+}
+
+/// Five moves of the Cam-Clay patch of case 6 under the defaults of `CrmTerrain` (indices advanced
+/// by `shift + 1`, relocated particles reset), one step after each. Closed forms: the particle
+/// count stays the number of grid points of the block and the mass `n m` stays constant; no two particles come closer than half
+/// a spacing (each move fills empty grid points ahead of the front); every particle that lands on
+/// the destination grid has the reset state of togrid_op, its MCC state (pcEvSv) included, as the
+/// comment "Reset all other marker properties" of SphParticleRelocator.cu:64 and :146 says of the
+/// six zipped marker arrays. With the compiled quirks the moved particles keep their pcEvSv.
+#[test]
+fn five_patch_moves_keep_the_mass_and_reset_the_moved_particles() {
+    let all = rows();
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 6.).unwrap();
+    for quirks in [false, true] {
+        let mut t = patch(head, &config(head));
+        t.set_compiled_quirks(quirks);
+        let (mut sys, _) = build(head, None, None, Some(&t));
+        let (nf, mass, s) = (sys.num_fluid(), sys.marker_mass(), head[5]);
+        // The grid points of the 0.2 x 0.1 x 0.08 m block at 0.01 m, without the wheel of the case.
+        let points = [19, 20, 21].map(|k| (head[k] / s).round() as usize + 1);
+        assert_eq!((nf, mass), (points.iter().product(), head[14]));
+        for mv in 0..5 {
+            let before = sys.state().pc_ev_sv.clone();
+            let dest = t.patch().front_grid;
+            let body_x = s * f64::from(t.patch().front) - 0.5 * t.patch().buffer;
+            assert!(t.synchronize_system(&mut sys, body_x), "move {mv}");
+            let a = sys.state();
+            let on_dest = |p: Vec3| {
+                [p.x, p.y, p.z].iter().enumerate().all(|(k, &x)| {
+                    let i = (x / s).round();
+                    (x - i * s).abs() < 1e-12
+                        && i >= f64::from(dest.min[k])
+                        && i <= f64::from(dest.max[k])
+                })
+            };
+            let moved: Vec<usize> = (0..nf).filter(|&i| on_dest(a.position[i])).collect();
+            assert!(!moved.is_empty(), "move {mv}");
+            for &i in &moved {
+                if quirks {
+                    // As compiled the destination overlaps the particles of the previous move
+                    // (CRMTerrain.cpp:159-160), which kept their grid points over one step.
+                    assert!(before.contains(&a.pc_ev_sv[i]));
+                    continue;
+                }
+                assert_eq!(a.velocity[i], Vec3::ZERO, "move {mv} particle {i}");
+                assert_eq!(a.rho_pres_mu[i][..3], [head[16], 0., head[17]]);
+                assert_eq!(a.pc_ev_sv[i], Vec3::ZERO, "move {mv} particle {i}");
+            }
+            if quirks && mv == 0 {
+                // The first move takes particles that never moved: their pcEvSv is the depth state.
+                assert!(moved.iter().all(|&i| a.pc_ev_sv[i].x > 0.));
+            }
+            if !quirks {
+                let mut closest = f64::INFINITY;
+                for i in 0..nf {
+                    for j in i + 1..nf {
+                        closest = closest.min((a.position[i] - a.position[j]).norm());
+                    }
+                }
+                assert!(closest > 0.5 * s, "move {mv}: particles {closest} m apart");
+            }
+            sys.step(head[9]).unwrap();
+            assert_eq!(sys.num_fluid() as f64 * sys.marker_mass(), nf as f64 * mass);
+        }
+    }
+}

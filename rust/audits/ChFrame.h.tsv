@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChFrame()	44	rust/src/math.rs Frame::IDENTITY	{position:[0,0,0],rotation:[1,0,0,0]}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Identity pose represented by value.
+ChFrame()	44	rust/src/math.rs Frame::IDENTITY	{position:[0,0,0],rotation:[1,0,0,0]}	rust/tests/core_frame.rs (not named) + rust/tests/core_frame.mjs — Identity pose represented by value.
 ChFrame(const ChVector3<Real>& v, const ChQuaternion<Real>& q = ChQuaternion<Real>(1, 0, 0, 0))	47	rust/src/math.rs Frame::new	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Constructor normalizes. Inputs to C++ must already be unit.
 ChFrame(const ChVector3<Real>& v, const ChMatrix33<Real>& R)	51	rust/src/math/frame.rs Frame::from_rotation_matrix	createFrameOps.fromRotationMatrix	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Returns a new frame. No persistent rotation matrix cache.
 ChFrame(const ChVector3<Real>& v, const Real angle, const ChVector3<Real>& u)	54	rust/src/math/frame.rs Frame::from_angle_axis	createFrameOps.fromAngleAxis	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Axis must be unit. Angle in radians.
@@ -16,14 +16,14 @@ operator/(const ChVector3<Real>& v) const	114	rust/src/math.rs Frame::inverse_tr
 operator>>=(const ChFrame<Real>& F)	118	rust/src/math/frame.rs Frame::then	createFrameOps.followedBy	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result for pre-multiplication.
 operator*=(const ChFrame<Real>& F)	125	rust/src/math.rs Frame * Frame	createFrameOps.compose	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result for post-multiplication.
 operator>>=(const ChVector3<Real>& v)	133	rust/src/math/frame.rs Frame::translated	createFrameOps.translated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result, offset in parent axes.
-operator>>=(const ChQuaternion<Real>& q)	139	rust/src/math/frame.rs Frame::rotated	createFrameOps.rotated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result, rotation about parent origin.
+operator>>=(const ChQuaternion<Real>& q)	139	rust/src/math/frame.rs Frame::rotated	createFrameOps.rotated	rust/tests/core_frame.rs (not named) + rust/tests/core_frame.mjs — Reassign result, rotation about parent origin.
 operator>>=(const ChCoordsys<Real>& C)	145	rust/src/math/frame.rs Frame::then	createFrameOps.followedBy	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result, use Frame for ChCoordsys.
 GetCoordsys() const	151	rust/src/math.rs Frame { position, rotation }	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same value layout as a pose. No distinct ChCoordsys wrapper.
 GetPos() const	154	rust/src/math.rs Frame.position	frame.position	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
 GetRot() const	157	rust/src/math.rs Frame.rotation	frame.rotation	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
 GetRotMat() const	160	rust/src/math/frame.rs Frame::rotation_matrix	createFrameOps.rotationMatrix	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Computed from unit quaternion on demand.
-GetRotAxis() const	163	rust/src/quaternion_rate/ops.rs Frame.rotation.angle_axis().1	createFrameOps.angleAxis(f).axis	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
-GetRotAngle() const	171	rust/src/quaternion_rate/ops.rs Frame.rotation.angle_axis().0	createFrameOps.angleAxis(f).angle	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
+GetRotAxis() const	163	rust/src/quaternion_rate/ops.rs Quat::angle_axis of Frame.rotation, second value	createFrameOps.angleAxis(f).axis	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
+GetRotAngle() const	171	rust/src/quaternion_rate/ops.rs Quat::angle_axis of Frame.rotation, first value	createFrameOps.angleAxis(f).angle	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
 SetCoordsys(const ChCoordsys<Real>& C)	180	rust/src/math.rs Frame { position, rotation }	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same value layout as a pose. No distinct ChCoordsys wrapper.
 SetCoordsys(const ChVector3<Real>& v, const ChQuaternion<Real>& q)	187	rust/src/math.rs Frame::new	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Constructor normalizes. Inputs to C++ must already be unit.
 SetRot(const ChQuaternion<Real>& q)	195	rust/src/math.rs Frame::new(frame.position,q)	{...frame,rotation:q}	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
@@ -33,7 +33,7 @@ ConcatenatePreTransformation(const ChFrame<Real>& F)	217	rust/src/math/frame.rs 
 ConcatenatePostTransformation(const ChFrame<Real>& F)	226	rust/src/math.rs Frame * Frame	createFrameOps.compose	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result for post-multiplication.
 Move(const ChVector3<Real>& v)	232	rust/src/math/frame.rs Frame::translated	createFrameOps.translated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result, offset in parent axes.
 Move(const ChCoordsys<Real>& C)	236	rust/src/math/frame.rs Frame::then	createFrameOps.followedBy	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result, use Frame for ChCoordsys.
-TransformPointLocalToParent(const ChVector3<Real>& v) const	243	rust/src/math.rs Frame::transform_point	createFrameOps.transformPoint	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
+TransformPointLocalToParent(const ChVector3<Real>& v) const	243	rust/src/math.rs Frame::transform_point	createFrameOps.transformPoint	rust/tests/core_frame.rs (not named) + rust/tests/core_frame.mjs
 TransformPointParentToLocal(const ChVector3<Real>& v) const	246	rust/src/math.rs Frame::inverse_transform_point	createFrameOps.inverseTransformPoint	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
 TransformDirectionLocalToParent(const ChVector3<Real>& d) const	251	rust/src/math/frame.rs Frame::transform_direction	createFrameOps.transformDirection	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
 TransformDirectionParentToLocal(const ChVector3<Real>& d) const	254	rust/src/math/frame.rs Frame::inverse_transform_direction	createFrameOps.inverseTransformDirection	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
@@ -44,7 +44,7 @@ TransformParentToLocal(const ChFrame<Real>& F) const	277	rust/src/math/frame.rs 
 Equals(const ChFrame<Real>& other) const	284	rust/src/math.rs Frame: PartialEq	createFrameOps.equals	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Literal components, use negation for !=.
 Equals(const ChFrame<Real>& other, Real tol) const	287	rust/src/math/frame.rs Frame::equals_within	createFrameOps.equalsWithin	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Strict tolerance for XYZ and signed WXYZ coefficients.
 Normalize()	290	rust/src/math.rs Frame::new(frame.position,frame.rotation)	createFrameOps.normalized	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Normalize by constructing a new value. Zero quaternion gives identity.
-SetIdentity()	296	rust/src/math.rs Frame::IDENTITY	{position:[0,0,0],rotation:[1,0,0,0]}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Identity pose represented by value.
+SetIdentity()	296	rust/src/math.rs Frame::IDENTITY	{position:[0,0,0],rotation:[1,0,0,0]}	rust/tests/core_frame.rs (not named) + rust/tests/core_frame.mjs — Identity pose represented by value.
 Invert()	303	rust/src/math.rs Frame::inverse	createFrameOps.inverse	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result for in-place form.
 GetInverse() const	310	rust/src/math.rs Frame::inverse	createFrameOps.inverse	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Reassign result for in-place form.
 ArchiveOut(ChArchiveOut& archive)	317	rust/src/chrono_archive/math_archive.rs MathArchive::to_json	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Single named frame JSON by value. System archives also cover fields.
@@ -57,10 +57,10 @@ operator>>(const ChCoordsys<Real>& Ca, const ChFrame<Real>& Fb)	404	rust/src/mat
 operator>>(const ChFrame<Real>& Fa, const ChCoordsys<Real>& Cb)	416	rust/src/math/frame.rs Frame::then	createFrameOps.followedBy	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same pose type for ChFrame and ChCoordsys.
 operator*(const ChFrame<Real>& Fa, const ChVector3<Real>& vb)	430	rust/src/math/frame.rs Frame * Vec3	createFrameOps.transformPoint	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Free and member overloads share one implementation.
 operator*(const ChVector3<Real>& va, const ChFrame<Real>& Fb)	441	rust/src/math/frame.rs Vec3 * Frame	createFrameOps.translated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Supply frame first in JS.
-operator>>(const ChVector3<Real>& va, const ChFrame<Real>& Fb)	458	rust/src/math.rs Frame::transform_point	createFrameOps.transformPoint	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Supply frame first.
+operator>>(const ChVector3<Real>& va, const ChFrame<Real>& Fb)	458	rust/src/math.rs Frame::transform_point	createFrameOps.transformPoint	rust/tests/core_frame.rs (not named) + rust/tests/core_frame.mjs — Supply frame first.
 operator>>(const ChFrame<Real>& Fa, const ChVector3<Real>& vb)	469	rust/src/math/frame.rs Frame::translated	createFrameOps.translated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
 operator*(const ChFrame<Real>& Fa, const ChQuaternion<Real>& qb)	482	rust/src/math/frame.rs Frame * Quat	createFrameOps.transformRotation	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Returns a quaternion.
 operator*(const ChQuaternion<Real>& qa, const ChFrame<Real>& Fb)	493	rust/src/math/frame.rs Quat * Frame	createFrameOps.rotated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Supply frame first in JS.
 operator>>(const ChQuaternion<Real>& qa, const ChFrame<Real>& Fb)	505	rust/src/math/frame.rs Frame * Quat	createFrameOps.transformRotation	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Supply frame first.
-operator>>(const ChFrame<Real>& Fa, const ChQuaternion<Real>& qb)	516	rust/src/math/frame.rs Frame::rotated	createFrameOps.rotated	rust/tests/core_frame.rs + rust/tests/core_frame.mjs
+operator>>(const ChFrame<Real>& Fa, const ChQuaternion<Real>& qb)	516	rust/src/math/frame.rs Frame::rotated	createFrameOps.rotated	rust/tests/core_frame.rs (not named) + rust/tests/core_frame.mjs
 operator<<(std::ostream& out, const ChFrame<Real>& F)	525	rust/src/math/stream.rs Display	formatMathValue	rust/tests/core_stream.rs + rust/tests/core_stream.mjs — Classic locale, defaultfloat, variable precision.

@@ -23,12 +23,21 @@ pub struct ConverterState {
     pub wrong_direction: bool,
 }
 
+/// A map of finite points with increasing speed ratios, as ChFunctionInterp
+/// takes them, whose values over the speed ratios that [Converter::evaluate]
+/// looks up (0 to 1) are positive (`positive`) or not negative. Points outside
+/// 0 to 1 are accepted: `FMTV_AutomaticTransmissionShafts` gives its capacity
+/// factor map in rad/s from -10.5 to 283, which reads 200 to 202 there.
 pub(crate) fn valid_map(map: &[[f64; 2]], positive: bool) -> bool {
+    let sign = |y: f64| y.is_finite() && if positive { y > 0. } else { y >= 0. };
     !map.is_empty()
-        && map.iter().all(|&[x, y]| {
-            (0.0..=1.0).contains(&x) && y.is_finite() && if positive { y > 0. } else { y >= 0. }
-        })
+        && map.iter().all(|&[x, y]| x.is_finite() && y.is_finite())
         && map.windows(2).all(|w| w[0][0] < w[1][0])
+        && sign(lookup(map, 0.))
+        && sign(lookup(map, 1.))
+        && map
+            .iter()
+            .all(|&[x, y]| !(0.0..=1.0).contains(&x) || sign(y))
 }
 
 impl ConverterState {
@@ -214,11 +223,18 @@ mod tests {
             vec![],
             vec![[0., 0.]],
             vec![[0., 1.], [0., 2.]],
-            vec![[1.1, 1.]],
+            // Negative at the speed ratio 1, between the points 0 and 1.5.
+            vec![[0., 1.], [1.5, -1.]],
             vec![[0., f64::INFINITY]],
+            vec![[f64::NEG_INFINITY, 1.], [0., 1.]],
         ] {
             c.capacity = map;
             assert!(!c.valid(3));
         }
+        // Points outside the speed ratios 0 to 1, positive between them.
+        c.capacity = vec![[-10., 200.], [0., 200.], [50., 300.], [300., -400.]];
+        assert!(c.valid(3));
+        let state = c.evaluate(&shafts([100., 50., 0.])).unwrap();
+        assert_eq!(state.torques[0], -(100_f64 / 201.).powi(2));
     }
 }

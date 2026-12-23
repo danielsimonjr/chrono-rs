@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 pointSDTriplet	41	rust/src/dem/units.rs SimulationUnits::local	createDemUnits().local	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Truncating division of the shifted SU position.
-SDIDTriplet	73	rust/src/dem/units.rs SimulationUnits::triplet	createDemUnits().local	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Row-major X, Y, Z decomposition.
+SDIDTriplet	73	rust/src/dem/units.rs SimulationUnits::triplet	createDemUnits().local	rust/tests/dem_units.rs (not named) + rust/tests/dem_units.mjs — Row-major X, Y, Z decomposition.
 SDTripletID	96	rust/src/dem/units.rs SimulationUnits::local	createDemUnits().local	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Outside indices are rejected instead of NULL_CHDEM_ID.
 findContactPairInfo	121	dem.wgsl main spring match; rust/src/dem/device.rs restore_history	gpuSolver	rust/src/dem/device.rs shear_history_survives_a_round_trip — Partner index plus one in the fourth component.
 checkSpheresContacting_int	169	dem.wgsl main; rust/src/dem.rs Dem::step	createDem	rust/tests/dem_history.rs — Distance below one diameter, f32 instead of integer SU.

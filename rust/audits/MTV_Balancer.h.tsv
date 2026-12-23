@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+MTV_Balancer(const std::string& name)	35	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — The description holds the values of the constructed class.
+GetLocation(PointId which)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Read by models-subsystems.sh and compared after the port reader.
+GetBalancerBeamMass()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Read by models-subsystems.sh and compared after the port reader.
+GetBalancerBeamInertia()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Read by models-subsystems.sh and compared after the port reader.
+GetBalancerMaxPitch()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Read by models-subsystems.sh and compared after the port reader.
+GetBalancerBeamDimensions()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_subsystems.rs + rust/tests/models_subsystems.mjs — Read by models-subsystems.sh and compared after the port reader.

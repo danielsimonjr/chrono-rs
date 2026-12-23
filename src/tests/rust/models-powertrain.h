@@ -1,5 +1,6 @@
-// Powertrain helpers shared by models-powertrain.sh and models-tracked-powertrain.sh: the EngineSimpleMap and
-// AutomaticTransmissionSimpleMap descriptions of a class after Initialize, and a ChPowertrainAssembly run on a
+// Powertrain helpers shared by models-powertrain.sh and models-tracked-powertrain.sh: the EngineSimple,
+// EngineSimpleMap, AutomaticTransmissionSimpleMap, EngineShafts and AutomaticTransmissionShafts descriptions of a
+// class (the simple-map classes after Initialize), the numbers of a shaft class, and a ChPowertrainAssembly run on a
 // sweep of drive mode, throttle and driveshaft speed. Built with -fno-access-control.
 #pragma once
 
@@ -12,7 +13,10 @@
 #include "models-doc.h"
 
 #include "chrono_vehicle/ChPowertrainAssembly.h"
+#include "chrono_vehicle/powertrain/ChAutomaticTransmissionShafts.h"
 #include "chrono_vehicle/powertrain/ChAutomaticTransmissionSimpleMap.h"
+#include "chrono_vehicle/powertrain/ChEngineShafts.h"
+#include "chrono_vehicle/powertrain/ChEngineSimple.h"
 #include "chrono_vehicle/powertrain/ChEngineSimpleMap.h"
 
 namespace modelpower {
@@ -49,6 +53,111 @@ inline Doc transmission(const std::string& vehicle, const std::string& name, ChA
         shifts.push_back({down / rpm, up / rpm});
     d.t("Gear Box|Shift Points Map RPM", shifts);
     return d;
+}
+
+inline Doc engine(const std::string& vehicle, const std::string& name, ChEngineSimple& e) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Engine", "EngineSimple");
+    d.n("Maximum Engine Torque", e.GetMaxTorque());
+    d.n("Maximum Engine Power", e.GetMaxPower());
+    d.n("Maximum Engine Speed", e.GetMaxSpeed());
+    return d;
+}
+
+using Values = std::vector<double>;
+
+// The points of a map that a class fills in a setter, speeds in rad/s.
+template <typename F>
+std::vector<std::pair<double, double>> table(F fill) {
+    auto map = chrono_types::make_shared<ChFunctionInterp>();
+    fill(map);
+    std::vector<std::pair<double, double>> p;
+    for (auto& [x, y] : map->GetTable())
+        p.push_back({x, y});
+    return p;
+}
+inline std::vector<std::pair<double, double>> scaled(std::vector<std::pair<double, double>> p, double s) {
+    for (auto& q : p)
+        q.first /= s;
+    return p;
+}
+inline void put_table(Values& v, const std::vector<std::pair<double, double>>& p) {
+    v.push_back(p.size());
+    for (auto& [x, y] : p)
+        v.insert(v.end(), {x, y});
+}
+
+// Motor block and motorshaft inertias [kg.m2], then the torque and losses maps as a point count and points (speed
+// [rad/s], torque [N.m]).
+inline Values engine_values(ChEngineShafts& e) {
+    Values v{e.GetMotorBlockInertia(), e.GetMotorshaftInertia()};
+    put_table(v, table([&](auto& m) { e.SetEngineTorqueMap(m); }));
+    put_table(v, table([&](auto& m) { e.SetEngineLossesMap(m); }));
+    return v;
+}
+
+inline Doc shafts_engine(const std::string& vehicle, const std::string& name, ChEngineShafts& e) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Engine", "EngineShafts");
+    d.n("Motor Block Inertia", e.GetMotorBlockInertia());
+    d.n("Motorshaft Inertia", e.GetMotorshaftInertia());
+    d.t("Torque Map", scaled(table([&](auto& m) { e.SetEngineTorqueMap(m); }), rpm));
+    d.t("Losses Map", scaled(table([&](auto& m) { e.SetEngineLossesMap(m); }), rpm));
+    return d;
+}
+
+// Block, input shaft, motorshaft and driveshaft inertias [kg.m2], the reverse ratio, the forward ratio count and
+// ratios, the upshift and downshift speeds [RPM], the shift latency [s], and the torque converter capacity factor
+// and torque ratio maps as counts and points.
+// `capacity`, when given, replaces the capacity factor map of the class.
+inline Values transmission_values(ChAutomaticTransmissionShafts& t,
+                                  const std::vector<std::pair<double, double>>* capacity = nullptr) {
+    std::vector<double> fwd;
+    double rev = 0;
+    t.SetGearRatios(fwd, rev);
+    Values v{t.GetTransmissionBlockInertia(), t.GetIngearShaftInertia(), t.GetMotorshaftInertia(), t.GetDriveshaftInertia(),
+             rev, double(fwd.size())};
+    v.insert(v.end(), fwd.begin(), fwd.end());
+    v.insert(v.end(), {t.GetUpshiftRPM(), t.GetDownshiftRPM(), t.m_gear_shift_latency});
+    put_table(v, capacity ? *capacity : table([&](auto& m) { t.SetTorqueConverterCapacityFactorMap(m); }));
+    put_table(v, table([&](auto& m) { t.SetTorqeConverterTorqueRatioMap(m); }));
+    return v;
+}
+
+// `capacity`, when given, replaces the capacity factor map of the class, whose map then goes into a compiled row.
+inline Doc shafts_transmission(const std::string& vehicle, const std::string& name, ChAutomaticTransmissionShafts& t,
+                               const std::vector<std::pair<double, double>>* capacity = nullptr) {
+    std::vector<double> fwd;
+    double rev = 0;
+    t.SetGearRatios(fwd, rev);
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Transmission", "AutomaticTransmissionShafts");
+    d.n("Transmission Block Inertia", t.GetTransmissionBlockInertia());
+    d.n("Input Shaft Inertia", t.GetIngearShaftInertia());
+    d.n("Motorshaft Inertia", t.GetMotorshaftInertia());
+    d.n("Driveshaft Inertia", t.GetDriveshaftInertia());
+    const auto own = table([&](auto& m) { t.SetTorqueConverterCapacityFactorMap(m); });
+    d.t("Torque Converter|Capacity Factor Map", capacity ? *capacity : own);
+    if (capacity) {
+        std::vector<double> flat;
+        for (auto& p : own)
+            flat.insert(flat.end(), {p.first, p.second});
+        d.compiled("Torque Converter|Capacity Factor Map", 't', flat);
+    }
+    d.t("Torque Converter|Torque Ratio Map", table([&](auto& m) { t.SetTorqeConverterTorqueRatioMap(m); }));
+    d.n("Gear Box|Reverse Gear Ratio", rev);
+    d.v("Gear Box|Forward Gear Ratios", fwd);
+    d.n("Gear Box|Upshift RPM", t.GetUpshiftRPM());
+    d.n("Gear Box|Downshift RPM", t.GetDownshiftRPM());
+    d.n("Gear Box|Shift Latency", t.m_gear_shift_latency);
+    return d;
+}
+
+inline double values_difference(const Values& a, const Values& b) {
+    double worst = a.size() == b.size() ? 0 : 1e300;
+    for (size_t i = 0; i < a.size() && i < b.size(); i++)
+        worst = std::max(worst, std::abs(a[i] - b[i]) / std::max(1.0, std::abs(b[i])));
+    return worst;
 }
 
 struct Row {

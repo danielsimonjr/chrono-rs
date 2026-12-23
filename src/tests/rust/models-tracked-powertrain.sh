@@ -62,94 +62,6 @@ cat > "$tmp/reference.cpp" <<'CPP'
 using namespace chrono;
 using namespace chrono::vehicle;
 using namespace modelpower;
-using Values = std::vector<double>;
-
-static Doc simple_engine(const std::string& vehicle, const std::string& name, ChEngineSimple& e) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Engine", "EngineSimple");
-    d.n("Maximum Engine Torque", e.GetMaxTorque());
-    d.n("Maximum Engine Power", e.GetMaxPower());
-    d.n("Maximum Engine Speed", e.GetMaxSpeed());
-    return d;
-}
-
-// The points of a map that a class fills in a setter, speeds in rad/s.
-template <typename F>
-static std::vector<std::pair<double, double>> table(F fill) {
-    auto map = chrono_types::make_shared<ChFunctionInterp>();
-    fill(map);
-    std::vector<std::pair<double, double>> p;
-    for (auto& [x, y] : map->GetTable())
-        p.push_back({x, y});
-    return p;
-}
-static std::vector<std::pair<double, double>> scaled(std::vector<std::pair<double, double>> p, double s) {
-    for (auto& q : p)
-        q.first /= s;
-    return p;
-}
-static void put_table(Values& v, const std::vector<std::pair<double, double>>& p) {
-    v.push_back(p.size());
-    for (auto& [x, y] : p)
-        v.insert(v.end(), {x, y});
-}
-
-static Values engine_values(ChEngineShafts& e) {
-    Values v{e.GetMotorBlockInertia(), e.GetMotorshaftInertia()};
-    put_table(v, table([&](auto& m) { e.SetEngineTorqueMap(m); }));
-    put_table(v, table([&](auto& m) { e.SetEngineLossesMap(m); }));
-    return v;
-}
-
-static Doc shafts_engine(const std::string& vehicle, const std::string& name, ChEngineShafts& e) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Engine", "EngineShafts");
-    d.n("Motor Block Inertia", e.GetMotorBlockInertia());
-    d.n("Motorshaft Inertia", e.GetMotorshaftInertia());
-    d.t("Torque Map", scaled(table([&](auto& m) { e.SetEngineTorqueMap(m); }), rpm));
-    d.t("Losses Map", scaled(table([&](auto& m) { e.SetEngineLossesMap(m); }), rpm));
-    return d;
-}
-
-static Values transmission_values(ChAutomaticTransmissionShafts& t) {
-    std::vector<double> fwd;
-    double rev = 0;
-    t.SetGearRatios(fwd, rev);
-    Values v{t.GetTransmissionBlockInertia(), t.GetIngearShaftInertia(), t.GetMotorshaftInertia(), t.GetDriveshaftInertia(),
-             rev, double(fwd.size())};
-    v.insert(v.end(), fwd.begin(), fwd.end());
-    v.insert(v.end(), {t.GetUpshiftRPM(), t.GetDownshiftRPM(), t.m_gear_shift_latency});
-    put_table(v, table([&](auto& m) { t.SetTorqueConverterCapacityFactorMap(m); }));
-    put_table(v, table([&](auto& m) { t.SetTorqeConverterTorqueRatioMap(m); }));
-    return v;
-}
-
-static Doc shafts_transmission(const std::string& vehicle, const std::string& name, ChAutomaticTransmissionShafts& t) {
-    std::vector<double> fwd;
-    double rev = 0;
-    t.SetGearRatios(fwd, rev);
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Transmission", "AutomaticTransmissionShafts");
-    d.n("Transmission Block Inertia", t.GetTransmissionBlockInertia());
-    d.n("Input Shaft Inertia", t.GetIngearShaftInertia());
-    d.n("Motorshaft Inertia", t.GetMotorshaftInertia());
-    d.n("Driveshaft Inertia", t.GetDriveshaftInertia());
-    d.t("Torque Converter|Capacity Factor Map", table([&](auto& m) { t.SetTorqueConverterCapacityFactorMap(m); }));
-    d.t("Torque Converter|Torque Ratio Map", table([&](auto& m) { t.SetTorqeConverterTorqueRatioMap(m); }));
-    d.n("Gear Box|Reverse Gear Ratio", rev);
-    d.v("Gear Box|Forward Gear Ratios", fwd);
-    d.n("Gear Box|Upshift RPM", t.GetUpshiftRPM());
-    d.n("Gear Box|Downshift RPM", t.GetDownshiftRPM());
-    d.n("Gear Box|Shift Latency", t.m_gear_shift_latency);
-    return d;
-}
-
-static double values_difference(const Values& a, const Values& b) {
-    double worst = a.size() == b.size() ? 0 : 1e300;
-    for (size_t i = 0; i < a.size() && i < b.size(); i++)
-        worst = std::max(worst, std::abs(a[i] - b[i]) / std::max(1.0, std::abs(b[i])));
-    return worst;
-}
 
 int main(int, char** argv) {
     const std::string dir = argv[1];
@@ -169,7 +81,7 @@ int main(int, char** argv) {
         double max_speed;
         Doc de;
         if (auto s = std::dynamic_pointer_cast<ChEngineSimple>(e)) {
-            de = simple_engine(vehicle, en, *s);
+            de = engine(vehicle, en, *s);
             max_speed = s->GetMaxSpeed();
         } else {
             auto m = std::dynamic_pointer_cast<ChEngineSimpleMap>(e);

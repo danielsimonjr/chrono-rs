@@ -124,7 +124,7 @@ impl StrutSpec {
             trial.joints.extend([guide, pivot]);
             let arm = self
                 .lower
-                .install(&mount, &mut trial, chassis, upright, side)?;
+                .install(&mount, &mut trial, chassis, upright, side, false)?;
             let tierod = mount.rod(&mut trial, support, upright, side, self.tierod)?;
             let mut element = |e: &StrutElement| {
                 let anchor = mirror(e.upright - self.upright.com, side);
