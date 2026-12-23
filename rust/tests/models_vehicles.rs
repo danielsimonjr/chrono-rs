@@ -13,7 +13,11 @@
 //! UAZBUS_Vehicle connects both differentials of its 4WD driveline to the rear
 //! axle (UAZBUS_Vehicle.cpp:127); its description drives axles 0 and 1, the
 //! documented default, because the readers require one index per axle in
-//! order. The positions and masses do not depend on it.
+//! order. The positions and masses do not depend on it. It also builds the
+//! front brake classes on its rear axle (UAZBUS_Vehicle.cpp:89-90, 95-96);
+//! the description has the rear classes, and
+//! [chrono_rs::vehicle_models::wheeled_json] gives the compiled brakes with
+//! `compiled_quirks`.
 //!
 //! Tolerance, declared before the comparison: 1e-12 relative to
 //! max(1, |value|), for positions that the port computes from the same
@@ -24,7 +28,7 @@ use chrono_rs::{
     physics::System,
     shaft::checkpoint::Train,
     vehicle_models,
-    wheeled::{ShaftVehicle, ShaftVehicleSpec},
+    wheeled::{BrakePart, ShaftVehicle, ShaftVehicleSpec},
 };
 use std::collections::BTreeMap;
 
@@ -132,6 +136,7 @@ fn vehicle_descriptions_name_table_parts() {
         files.keys().copied().collect::<Vec<_>>(),
         [
             "UAZBUS_BrakeSimpleFront",
+            "UAZBUS_BrakeSimpleRear",
             "UAZBUS_Chassis",
             "UAZBUS_Driveline4WD",
             "UAZBUS_LeafspringAxle",
@@ -152,6 +157,30 @@ fn vehicle_descriptions_name_table_parts() {
     );
     assert_ne!(twice, text);
     assert!(ShaftVehicleSpec::from_json(&twice, &parts).is_none());
+    // The rear brakes: the rear classes by default, the front classes of
+    // UAZBUS_Vehicle.cpp with compiled_quirks.
+    let torques = |text: &str| {
+        let spec = ShaftVehicleSpec::from_json(text, &parts).unwrap();
+        spec.axles.map(|a| match &a.brakes[0] {
+            BrakePart::Hub(b) => b.max_torque,
+            BrakePart::Shaft(_) => f64::NAN,
+        })
+    };
+    let quirk = vehicle_models::wheeled_json("UAZBUS_Vehicle", true).unwrap();
+    assert_eq!(
+        vehicle_models::wheeled_json("UAZBUS_Vehicle", false).unwrap(),
+        text
+    );
+    assert_eq!(text.matches("UAZBUS_BrakeSimpleRear").count(), 2);
+    assert_eq!(quirk.matches("UAZBUS_BrakeSimpleFront").count(), 4);
+    assert_eq!(torques(&text), [1600., 1500.]);
+    assert_eq!(torques(&quirk), [1600., 1600.]);
+    // Other classes have no quirk to give.
+    assert_eq!(
+        vehicle_models::wheeled_json("CityBus_Vehicle", true),
+        vehicle_models::json("CityBus_Vehicle")
+    );
+    assert!(vehicle_models::wheeled_json("UAZBUS_Unknown", true).is_none());
     parts.remove("UAZBUS_RotaryArm");
     assert!(ShaftVehicleSpec::from_json(&text, &parts).is_none());
 }

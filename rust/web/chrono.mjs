@@ -22266,6 +22266,12 @@ export async function createVehicleModels(source) {
             check(typeof compiledQuirks === "boolean");
             return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
         },
+        // The description of a wheeled vehicle class; compiledQuirks gives the parts that the C++
+        // class builds where the description holds a documented default (the UAZBUS rear brakes).
+        wheeledJson(name, compiledQuirks = false) {
+            check(typeof compiledQuirks === "boolean");
+            return get(compiledQuirks ? 7 : 1, name);
+        },
         tir(file) { return get(2, file); },
     };
 }

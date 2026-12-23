@@ -141,8 +141,8 @@ uaz	UAZBUS_Vehicle	Axles[1]|Suspension Input File	s	UAZBUS_LeafspringAxle
 uaz	UAZBUS_Vehicle	Axles[1]|Suspension Location	v	-2.2999999999999998,0,0
 uaz	UAZBUS_Vehicle	Axles[1]|Left Wheel Input File	s	UAZBUS_Wheel
 uaz	UAZBUS_Vehicle	Axles[1]|Right Wheel Input File	s	UAZBUS_Wheel
-uaz	UAZBUS_Vehicle	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeSimpleFront
-uaz	UAZBUS_Vehicle	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeSimpleFront
+uaz	UAZBUS_Vehicle	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeSimpleRear
+uaz	UAZBUS_Vehicle	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeSimpleRear
 uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Input File	s	UAZBUS_RotaryArm
 uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
 uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
@@ -166,8 +166,8 @@ uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Suspension Input File	s	UAZBUS_LeafspringAxle
 uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Suspension Location	v	-2.2999999999999998,0,0
 uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	UAZBUS_Wheel
 uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	UAZBUS_Wheel
-uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeShaftsFront
-uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeShaftsFront
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeShaftsRear
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeShaftsRear
 uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	UAZBUS_RotaryArm
 uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
 uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0

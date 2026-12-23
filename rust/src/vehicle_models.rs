@@ -369,6 +369,27 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
     })
 }
 
+/// The description of a wheeled vehicle class of the table, as [json] gives
+/// it or, with `compiled_quirks`, with the parts that the C++ class builds
+/// where the description holds a documented default instead:
+/// `UAZBUS_Vehicle` (and `UAZBUS_Vehicle_Shafts`) builds the front brake
+/// classes on its rear axle (UAZBUS_Vehicle.cpp:89-90 and 95-96), where the
+/// description has the rear classes, as `UAZBUS_SAEVehicle` does. Its
+/// repeated driven axle (UAZBUS_Vehicle.cpp:127, both differentials on the
+/// rear axle) is not given: the readers require one index per axle in order.
+/// `None` for an unknown class.
+pub fn wheeled_json(class: &str, compiled_quirks: bool) -> Option<String> {
+    render(class, |r| {
+        let rear = matches!(
+            r.path,
+            "Axles[1]|Left Brake Input File" | "Axles[1]|Right Brake Input File"
+        );
+        let quirk = compiled_quirks && r.class.starts_with("UAZBUS_Vehicle") && rear;
+        let class = r.value.strip_suffix("Rear").filter(|_| quirk)?;
+        Some(format!("\"{class}Front\""))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

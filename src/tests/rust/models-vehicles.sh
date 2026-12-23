@@ -13,7 +13,12 @@
 #    wheelbase, turning radius, steering angle and the driven axles come from
 #    the object. This is rust/src/vehicle_models/vehicles.tsv.
 #    UAZBUS_Vehicle drives the rear axle twice (UAZBUS_Vehicle.cpp:127); its
-#    description drives axles 0 and 1, the documented default.
+#    description drives axles 0 and 1, the documented default. It also puts
+#    the front brake classes on the rear axle (UAZBUS_Vehicle.cpp:89-90,
+#    95-96); the description has UAZBUS_BrakeSimpleRear or
+#    UAZBUS_BrakeShaftsRear there, as UAZBUS_SAEVehicle does, and
+#    vehicle_models::wheeled_json gives the compiled brakes with
+#    compiled_quirks.
 #  - vehicles.csv: per variant: variant, total mass of the bodies of the
 #    system [kg], wheelbase [m], minimum turning radius [m], maximum steering
 #    angle [rad], number of axles.
@@ -132,8 +137,19 @@ int main(int, char** argv) {
                 d.s(k + "Left Wheel Input File", cls(w[0]));
                 d.s(k + "Right Wheel Input File", cls(w[1]));
             }
-            d.s(k + "Left Brake Input File", cls(a->m_brake_left));
-            d.s(k + "Right Brake Input File", cls(a->m_brake_right));
+            std::string brakes[2] = {cls(a->m_brake_left), cls(a->m_brake_right)};
+            // UAZBUS_Vehicle.cpp:89-90 and 95-96 put the front brake classes
+            // (1600 N.m) on the rear axle, where UAZBUS_SAEVehicle has the rear
+            // classes (1500 N.m). The description holds the rear classes, the
+            // documented default; vehicle_models::wheeled_json gives the
+            // compiled brakes with compiled_quirks.
+            for (auto& b : brakes)
+                if (i == 1 && b.rfind("UAZBUS_Brake", 0) == 0 && b.size() > 5 && b.compare(b.size() - 5, 5, "Front") == 0) {
+                    b = b.substr(0, b.size() - 5) + "Rear";
+                    std::cerr << name << ": rear brakes " << b << "\n";
+                }
+            d.s(k + "Left Brake Input File", brakes[0]);
+            d.s(k + "Right Brake Input File", brakes[1]);
             for (size_t j = 0; j < w.size(); j++) {
                 wheels << variant << ',' << i << ',' << j;
                 push(wheels, v.GetSpindlePos((int)i, w[j]->GetSide()));

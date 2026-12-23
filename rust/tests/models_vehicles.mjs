@@ -50,6 +50,21 @@ for (const [variant, mass, wheelbase, , , axleCount] of vehicles) {
     }
     assert.equal(seen, name.startsWith("CityBus") ? 6 : 4);
 }
+// The rear brakes of UAZBUS_Vehicle: the rear classes (1500 N.m) by default, the front classes
+// (1600 N.m) that UAZBUS_Vehicle.cpp builds with compiledQuirks.
+for (const [quirks, rear] of [[false, 1500], [true, 1600]]) {
+    const manifest = models.wheeledJson("UAZBUS_Vehicle", quirks), parts = {};
+    for (const [, part] of manifest.matchAll(/Input File":"([^"]+)"/g)) parts[part] = models.json(part);
+    const system = await createShaftCoupledSystem(module, [0, 0, 0]);
+    const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 0] });
+    const capacity = car.brakes.map(id => {
+        system.world.setBraking(id, 1);
+        return system.world.brakeState(id).capacity;
+    });
+    assert.deepEqual(capacity, [1600, 1600, rear, rear]);
+}
+assert.equal(models.wheeledJson("CityBus_Vehicle", true), models.json("CityBus_Vehicle"));
+assert.throws(() => models.wheeledJson("UAZBUS_Vehicle", 1));
 // A catalog without one of the named parts is rejected.
 {
     const manifest = models.json("UAZBUS_Vehicle"), parts = {};
