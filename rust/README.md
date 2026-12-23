@@ -4901,10 +4901,15 @@ arm on a fixed chassis, a `Drive::linear_position` from the chassis to each spin
 the data driver and this input stage) and compares 200 steps with the compiled rig of
 `src/tests/rust/suspension-rig-dynamics.sh`. Chrono's linearized implicit Euler stepper
 corrects each motor toward the setpoint of the previous step (the residual of the last
-update), so the test gives the drive the last setpoint with the new rate. Without
-steering the spindle motion, camber and spring and shock forces match; the wheel spin,
-the reported actuator force and the Pitman motor with steering do not (numbers in
-`PARITY.md`). The platform rig with tire contact is not built.
+update), so the test gives the drive the last setpoint with the new rate. The compiled
+rig has a ground it does not document: `TestRigTerrain` overrides `GetHeight` (-1000 for the
+pushrod rig) but not `ChTerrain::GetPoint`, so the single-point disc collision finds the plane
+z = 0 and the TMeasy tires push each spindle up with about 3.3e5 N, which `GetActuatorForce`
+holds. The table carries that tire load and the replay applies it; then the actuator force
+(0.8 N of 3e5 N), the wheel spin (5e-9 rad), the spindle pose and velocity, the camber and
+the spring and shock forces match with and without steering. Without the load (the documented
+rig) the motion is the same and the actuator force agrees until the tires touch. The platform
+rig with tire contact is not built.
 
 ### Tracked vehicle files
 
