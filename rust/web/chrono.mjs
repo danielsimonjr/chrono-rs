@@ -7160,25 +7160,55 @@ function packObstacles(obstacles) {
     return data;
 }
 
+// Several ChMatterPeriBB matters in one ChPeridynamics (createPeridynamics with `parts`). Each part is
+// { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s, an optional horizon of its
+// nodes in m (the cloud horizon by default) and the indices of its nodes; each
+// node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
+// Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
+export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact } = {}) {
+    check(Array.isArray(parts));
+    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact });
+}
+
 // Solid or liquid peridynamics. Loads are packed XYZ forces in node
 // order. The reported forces are internal and exclude both loads and gravity.
 export async function createPeridynamics(source, { nodes, young, density, horizon,
     damping, maxStretch, gravity = [0, 0, 0], normalization = "intact",
-    implicit, contact, obstacles, linearElastic, springs, liquid } = {}) {
+    implicit, contact, obstacles, linearElastic, springs, liquid, parts } = {}) {
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
-    check([density, horizon].every(x => Number.isFinite(x) && x > 0));
+    const composite = parts !== undefined;
+    check((composite || (Number.isFinite(density) && density > 0)) && Number.isFinite(horizon) && horizon > 0);
     let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
-    if (springs !== undefined || fluid) {
+    const partData = [];
+    if (composite) {
+        check(Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && density === undefined);
+        // At most 1,000,000 node indices in all parts together.
+        check(parts.every(p => Array.isArray(p?.nodes)) && parts.reduce((s, p) => s + p.nodes.length, 0) <= 1000000);
+        check([young, damping, maxStretch, implicit, linearElastic, springs, liquid].every(v => v === undefined));
+        check(normalization === "intact");
+    } else if (springs !== undefined || fluid) {
         check(!linear && !useImplicit && normalization === "intact");
         check(young === undefined && damping === undefined && maxStretch === undefined);
     } else {
         check(Number.isFinite(young) && young > 0);
     }
-    if (fluid) {
+    if (composite) {
+        for (const part of parts) {
+            check(part && typeof part === "object" && Array.isArray(part.nodes) && part.nodes.length <= nodes.length);
+            // The horizon of the part's nodes in m; the cloud horizon by default.
+            const { young: e, damping: c = 0, maxStretch: limit = 1e30, horizon: reach } = part;
+            check([e, c, limit].every(Number.isFinite) && e > 0 && c >= 0 && limit >= 0);
+            check(reach === undefined || (Number.isFinite(reach) && reach > 0));
+            check(part.nodes.every(i => Number.isInteger(i) && i >= 0 && i < nodes.length));
+            partData.push(e, c, limit, reach ?? 0, part.nodes.length, ...part.nodes);
+        }
+        constructor = "peri_new_composite";
+        properties = [nodes.length, horizon];
+    } else if (fluid) {
         check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
         const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
         check([viscosity, pressureStiffness].every(x => Number.isFinite(x) && x >= 0));
@@ -7229,15 +7259,18 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(obstacles === undefined || material);
     const obstacleData = obstacles === undefined ? null : packObstacles(obstacles);
     const obstacleCount = obstacleData ? obstacleData.length / 12 : 0;
-    const input = new Float64Array(8 * n);
+    const input = new Float64Array((composite ? 9 : 8) * n + partData.length);
     for (const [i, node] of nodes.entries()) {
         check(node && typeof node === "object");
-        const { position, velocity = [0, 0, 0], volume, fixed = false, boundary = false } = node;
+        const { position, velocity = [0, 0, 0], volume, fixed = false, boundary = false, mass } = node;
         check(Number.isFinite(volume) && volume > 0 && typeof fixed === "boolean");
         check(typeof boundary === "boolean" && (!boundary || flags));
+        check(composite ? Number.isFinite(mass) && mass > 0 : mass === undefined);
         if (flags) flags[i] = Number(boundary);
         input.set([...vector(position), ...vector(velocity), volume, Number(fixed)], 8 * i);
+        if (composite) input[8 * n + i] = mass;
     }
+    if (composite) input.set(partData, 9 * n);
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
     const read = useImplicit ? wasm.peri_state_implicit : wasm.peri_state;
@@ -7247,6 +7280,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
         check(wasm.peri_contact(radius, ...material) === 0);
+        // Compiled contact across intact bonds (System::set_contact_quirks).
+        const { compiledQuirks = false } = contact;
+        check(typeof compiledQuirks === "boolean");
+        if (compiledQuirks) check(wasm.peri_contact_quirks(1) === 0);
         // Optional Bullet sphere queries use [node, projectile] envelopes in meters.
         const envelopes = contact.projectileEnvelopes;
         if (envelopes !== undefined) {
@@ -7340,6 +7377,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             });
         },
         state() {
+            const part = composite && (check(wasm.peri_bond_parts() === bonds), geometryResult(wasm, bonds).slice());
             const size = read();
             check(size === bondStart + stride * bonds);
             const data = geometryResult(wasm, size);
@@ -7354,7 +7392,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 bonds: Array.from({ length: bonds }, (_, i) => {
                     const k = bondStart + stride * i;
                     return { a: data[k], b: data[k + 1], rest: data[k + 2], broken: data[k + 3] !== 0,
-                        ...(useImplicit ? { fractured: data[k + 4] !== 0 } : {}) };
+                        ...(useImplicit ? { fractured: data[k + 4] !== 0 } : {}), ...(part ? { part: part[i] } : {}) };
                 }),
             };
         },
@@ -19042,6 +19080,86 @@ export async function tracePreciceAdapter(source, { xml, yaml = "", participant 
     return { rows, error };
 }
 
+// ChPreciceAdapterMbs: ChBodyAuxRef bodies of a rigid system coupled through rigid-body reference and point
+// meshes, with the scripted partner of precice-mbs.sh. Each body: mass (kg), principal inertia (kg m^2), COM frame
+// in the reference frame and reference frame in the world ({ position, axis, angle } in m and rad), COM velocity and
+// angular velocity in world axes, coupling points in the reference frame. Returns the event rows (2 before and 5 after
+// each step) and the error code of a rejected run. At most 16 bodies, 4096 points and 2000 coupling passes.
+export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05, end = 0.2, iterations = 1,
+    step = 0.05, gravity = [0, -9.81, 0], frame, compiledQuirks = false, initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && yaml.length > 0);
+    check([window, end, step].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Array.isArray(bodies) && bodies.length <= 16);
+    check([compiledQuirks, initialData].every(b => typeof b === "boolean"));
+    const g = vector(gravity);
+    const numbers = [bodies.length];
+    const pose = f => {
+        check(f && typeof f === "object" && Number.isFinite(f.angle));
+        numbers.push(...vector(f.position), ...vector(f.axis), f.angle);
+    };
+    let total = 0;
+    for (const b of bodies) {
+        check(b && typeof b === "object" && Number.isFinite(b.mass) && Array.isArray(b.points));
+        numbers.push(b.mass, ...vector(b.inertia));
+        pose(b.com);
+        pose(b.reference);
+        numbers.push(...vector(b.velocity), ...vector(b.angularVelocity), b.points.length);
+        total += b.points.length;
+        check(total <= 4096);
+        for (const p of b.points) numbers.push(...vector(p));
+    }
+    let dir = [0, 0, 0], y0 = 0, slope = 0;
+    if (frame !== undefined) {
+        check(frame && typeof frame === "object");
+        dir = vector(frame.direction);
+        ({ y0 = 0, slope = 0 } = frame);
+        check(Number.isFinite(y0) && Number.isFinite(slope));
+    }
+    const flags = (frame !== undefined ? 1 : 0) | (compiledQuirks ? 2 : 0) | (initialData ? 4 : 0);
+    const wasm = await instantiate(source);
+    writeText(wasm, [xml, yaml, numbers.join(" ")].join("\0"));
+    const size = wasm.precice_mbs_trace(window, end, iterations, step, ...g, flags, ...dir, y0, slope);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const rows = [];
+    for (let k = 0; k < data.length; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error };
+}
+
+// ChPreciceAdapterTdpf: the hydrodynamic model of createTdpfHydro (`bytes`, `options` as there) reads the body states
+// of the scripted partner of precice-tdpf.sh and writes the loads. `frames`: initial reference frame of each body,
+// { position, axis, angle } in m and rad. Returns the event rows and the error code of a rejected run. At most 2000
+// coupling passes. `memoryBytes` is the Wasm memory size after the run.
+export async function tracePreciceTdpf(source, bytes, options, { xml, yaml, frames, window = 0.1, end = 0.3,
+    iterations = 1, initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && yaml.length > 0);
+    check([window, end].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Array.isArray(frames) && frames.length >= 1 && frames.length <= 64);
+    check(typeof initialData === "boolean");
+    const numbers = [];
+    for (const f of frames) {
+        check(f && typeof f === "object" && Number.isFinite(f.angle));
+        numbers.push(...vector(f.position), ...vector(f.axis), f.angle);
+    }
+    const wasm = await instantiate(source);
+    tdpfHydroInit(wasm, bytes, frames.length, options);
+    writeText(wasm, [xml, yaml, numbers.join(" ")].join("\0"));
+    const size = wasm.precice_tdpf_trace(window, end, iterations, initialData ? 1 : 0);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const rows = [];
+    for (let k = 0; k < data.length; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error, memoryBytes: wasm.memory.buffer.byteLength };
+}
+
 // In-process Fluid_BUOY + Solid exchange. No socket or preCICE runtime.
 export async function createSphereDrop(source, options = {}) {
     const defaults = {
@@ -20837,17 +20955,8 @@ export async function createHeave(source, options = {}) {
     };
 }
 
-// The six-axis hydrodynamic model of ChFsiFluidSystemTDPF (SEA-Stack's HydroModel) for `bodies` bodies of
-// a BEMIO file. `options` mirrors ChTdpfSeaState and the solver settings, with the names of the TDPF
-// YAML files: seaState { type: "none" | "regular" | "irregular", depth, g, amplitude, omega, directionDeg,
-// phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
-// "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
-// [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
-// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
-// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
-// compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
-// Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
-export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
+// Builds the hydrodynamic model of createTdpfHydro in `wasm`; returns the wave component count.
+function tdpfHydroInit(wasm, bytes, bodies, options) {
     check(bytes instanceof Uint8Array && bytes.length > 0 && Number.isInteger(bodies) && bodies >= 1 && bodies <= 64);
     check(options && typeof options === "object" && !Array.isArray(options));
     const pick = (value, names, fallback) => {
@@ -20877,12 +20986,27 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
         pick(p.spectrum, ["jonswap", "pierson_moskowitz"], "jonswap"), p.hs ?? 0, p.tp ?? 0, p.gamma ?? 3.3,
         pick(p.spreading, ["none", "cos2s"], "none"), p.meanDirectionDeg ?? 0, p.s ?? 12,
     ]);
-    const wasm = await instantiate(source);
     check(typeof wasm.tdpf_hydro_init === "function");
     writeBytes(wasm, bytes);
     writeVectors(wasm, wasm.mesh_values, head, parts, record.flat());
     const components = wasm.tdpf_hydro_init(bodies);
     check(components >= 0);
+    return components;
+}
+
+// The six-axis hydrodynamic model of ChFsiFluidSystemTDPF (SEA-Stack's HydroModel) for `bodies` bodies of
+// a BEMIO file. `options` mirrors ChTdpfSeaState and the solver settings, with the names of the TDPF
+// YAML files: seaState { type: "none" | "regular" | "irregular", depth, g, amplitude, omega, directionDeg,
+// phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
+// "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
+// [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
+// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
+// interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
+// compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
+// Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
+export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
+    const wasm = await instantiate(source);
+    const components = tdpfHydroInit(wasm, bytes, bodies, options);
     function query(action, argument = 0, input = []) {
         check(Number.isFinite(argument));
         writeVectors(wasm, wasm.mesh_values, input);
