@@ -6,13 +6,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
-// The generator of this scene uses no envelope unless a case sets one.
-function addSharp(world, spec = {}) {
-    const id = world.addBody(spec);
-    world.setCollisionEnvelope(id, 0);
-    return id;
-}
-
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
@@ -31,11 +24,15 @@ async function scene(variant, z, gravity) {
     const world = await createSystem(module, [0, 0, -gravity]);
     // This test checks the analytic contact path, not the Bullet default.
     world.setMeshContactMode("auto");
-    // The values of the generator, as in tire_rigid.rs: default materials and recovery, and the
-    // minimum bounce speed 0 that the compiled ChContactContainerNSC reads uninitialized.
-    world.setNsc({ bounceThreshold: 0 });
-    addSharp(world, { mass: 1, position: [0, 0, -0.5], box: [20, 20, 1], fixed: true });
-    const spindle = addSharp(world, { mass: 10, position: [0, 0, z] });
+    // The documented defaults, and no envelope for variant 1 only: tire_rigid.rs gives the reasons.
+    world.setNsc();
+    const add = spec => {
+        const id = world.addBody(spec);
+        if (variant === 1) world.setCollisionEnvelope(id, 0);
+        return id;
+    };
+    add({ mass: 1, position: [0, 0, -0.5], box: [20, 20, 1], fixed: true });
+    const spindle = add({ mass: 10, position: [0, 0, z] });
     const offset = [0, 0.1][variant % 2];
     // The C++ places the cylinder with the offset along the spindle Z axis.
     if (variant < 2) world.addRigidWheel(spindle, rim, cylinder, { offset, compiledQuirks: true });
@@ -71,8 +68,9 @@ for (const { variant, lift, distance } of deepest) {
 assert.ok(cases >= 4, String(cases));
 console.log(`deepest penetration: cylinder ${worst[0].toExponential(2)}, mesh ${worst[1].toExponential(2)}`);
 
-// Dropped cylinder wheel: free fall 1e-12, then the rest height within 1e-4.
-for (const variant of [0, 1]) {
+// Dropped wheel: free fall 1e-12, then the rest height within 1e-4 (cylinder) and 1e-5 (mesh).
+for (const variant of [0, 1, 2, 3]) {
+    const [freeFall, tolerance] = variant < 2 ? [50, 1e-4] : [35, 1e-5];
     const { world, spindle } = await scene(variant, 0.487, 9.81);
     const rest = [];
     let step = 0, fall = 0;
@@ -80,7 +78,7 @@ for (const variant of [0, 1]) {
         if (row.part !== "4" || row.variant !== variant) continue;
         while (step < row.values[0]) { world.step(1e-3); step++; }
         const z = world.state(spindle).position[2];
-        if (step <= 50) {
+        if (step <= freeFall) {
             fall = Math.max(fall, Math.abs(z - row.values[3]));
             assert.ok(Math.abs(z - row.values[3]) < 1e-12, `variant ${variant} step ${step}`);
         }
@@ -90,7 +88,7 @@ for (const variant of [0, 1]) {
     let deviation = 0;
     for (const [z] of rest) {
         deviation = Math.max(deviation, Math.abs(z - expected));
-        assert.ok(Math.abs(z - expected) < 1e-4, `variant ${variant}: rest ${z} against ${expected}`);
+        assert.ok(Math.abs(z - expected) < tolerance, `variant ${variant}: rest ${z} against ${expected}`);
     }
     console.log(`variant ${variant}: free fall error ${fall.toExponential(2)}, rest height ${expected.toFixed(6)}, largest deviation ${deviation.toExponential(2)}`);
 }
