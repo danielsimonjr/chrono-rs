@@ -403,6 +403,7 @@ for (const path of [
     "src/chrono_fsi/tdpf/ChFsiTdpfTypes.h",
     "src/chrono_fsi/tdpf/impl/ChFsiFluidSystemTDPF_impl.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
+    "src/chrono_fsi/sph/physics/SphBceManager.cu",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/physics/ChShaftsLoads.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",

@@ -4,7 +4,9 @@
 //! solver settings of its sph_model.yaml and sph_solver.yaml: Tait, cubic spline, h = d0, four
 //! layers, delta-SPH 0.1, artificial viscosity 0.03, XSPH 0.5, RK2, dt 1e-4 s), held at
 //! z = 0.25 m in a 0.4 x 0.4 x 0.5 m tank at d0 = 0.04, 0.02 and 0.01 m. Cases 3 and 4 are a
-//! granular block (mu(I) with RK2, Cam-Clay with Euler).
+//! granular block (mu(I) with RK2, Cam-Clay with Euler); case 5 rolls and slides a wheel (a
+//! cylinder, its axis along Y) through the block with prescribed accelerations, so the body
+//! marker kinematics (UpdateBodyMarkerState_D, CalcRigidBceAcceleration_D) enter the comparison.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-9 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
@@ -12,7 +14,7 @@
 //! let rounding grow through the equation of state (dp/drho = c^2, 2000 m^2/s^2) and the stress
 //! rates (G, 3.8e5 Pa per unit strain). Counts are exact.
 use chrono_rs::{
-    math::Vec3,
+    math::{Quat, Vec3},
     sph::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
@@ -99,7 +101,21 @@ fn config(r: &[f64]) -> Config {
     }
 }
 
-fn build(r: &[f64]) -> (System, usize) {
+/// The body state of row 15 (after the leading fields).
+fn body_state(b: &[f64]) -> BodyState {
+    BodyState {
+        position: vec3(&b[0..3]),
+        orientation: Quat::new(b[3], b[4], b[5], b[6]),
+        velocity: vec3(&b[7..10]),
+        acceleration: vec3(&b[10..13]),
+        angular_velocity: vec3(&b[13..16]),
+        angular_acceleration: vec3(&b[16..19]),
+    }
+}
+
+/// The system of case row `r` (tag 1) with the body shape of row 16 and the first body state of
+/// rows 15 (a held body at the position of row 1 without them).
+fn build(r: &[f64], shape: Option<&Vec<f64>>, first: Option<&Vec<f64>>) -> (System, usize) {
     let c = config(r);
     let (d0, layers) = (r[5], r[7] as usize);
     let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
@@ -115,22 +131,34 @@ fn build(r: &[f64]) -> (System, usize) {
         mcc_spacing: (c.problem == Physics::Crm && c.granular.rheology == Rheology::Mcc)
             .then_some(d0),
     };
-    let radius = r[25];
-    let bodies: Vec<ProblemBody> = if radius > 0. {
-        vec![ProblemBody {
-            // The body position of the generator, off the sphere center at (0, 0, 0.25).
-            shapes: vec![Shape::Sphere {
-                center: Vec3::new(0., 0., 0.25) - vec3(&r[22..25]),
-                radius,
-            }],
-            state: BodyState {
-                position: vec3(&r[22..25]),
-                ..BodyState::default()
-            },
-            check_embedded: true,
-        }]
-    } else {
-        Vec::new()
+    let bodies: Vec<ProblemBody> = match shape {
+        Some(s) => {
+            let center = vec3(&s[3..6]);
+            vec![ProblemBody {
+                shapes: vec![if s[2] == 1. {
+                    Shape::Cylinder {
+                        center,
+                        rot: Quat::IDENTITY,
+                        radius: s[6],
+                        length: s[7],
+                    }
+                } else {
+                    Shape::Sphere {
+                        center,
+                        radius: s[6],
+                    }
+                }],
+                state: first.map_or(
+                    BodyState {
+                        position: vec3(&r[22..25]),
+                        ..BodyState::default()
+                    },
+                    |b| body_state(&b[3..]),
+                ),
+                check_embedded: true,
+            }]
+        }
+        None => Vec::new(),
     };
     let (s, _) = System::from_problem(&mut p, c, &props, &bodies).unwrap();
     (s, r[10] as usize)
@@ -153,7 +181,9 @@ fn state(sys: &System, a: &chrono_rs::sph::run::Arrays, i: usize, v: &[f64], wha
 fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     let mine: Vec<&Vec<f64>> = all.iter().filter(|r| r[1] == case).collect();
     let head = mine.iter().find(|r| r[0] == 1.).unwrap();
-    let (mut sys, steps) = build(head);
+    let shape = mine.iter().find(|r| r[0] == 16.).copied();
+    let motion: Vec<&Vec<f64>> = mine.iter().filter(|r| r[0] == 15.).copied().collect();
+    let (mut sys, steps) = build(head, shape, motion.first().copied());
     let crm = sys.config().problem == Physics::Crm;
     let (nf, nw) = (sys.num_fluid(), sys.num_wall());
     assert_eq!(nf, head[11] as usize, "fluid count");
@@ -183,6 +213,11 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     }
     let dt = head[9];
     for step in 0..steps.min(max_steps) {
+        if step > 0 {
+            if let Some(b) = motion.iter().find(|b| b[2] == step as f64) {
+                assert!(sys.set_body_state(0, body_state(&b[3..])));
+            }
+        }
         let rec = sys.step_recorded(dt).unwrap();
         let at = |tag: f64| {
             mine.iter()
@@ -281,6 +316,15 @@ fn granular_block_mu_of_i_rk2() {
     let n = replay_case(&rows(), 3., usize::MAX);
     println!(
         "case 3: {n} rows, largest relative error {:e}",
+        REPLAY.largest()
+    );
+}
+
+#[test]
+fn granular_block_rolling_wheel() {
+    let n = replay_case(&rows(), 5., usize::MAX);
+    println!(
+        "case 5: {n} rows, largest relative error {:e}",
         REPLAY.largest()
     );
 }

@@ -5749,7 +5749,8 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 // SphFluidDynamics::DoStepDynamics with the Euler or RK2 integrator on a ChFsiProblemCartesian box (box.sides: the
 // wall flags of Construct) holding rigid bodies of primitive shapes (ProcessBody). SI units; body angular velocity and
 // acceleration in body axes. step(dt, { record }) keeps the intermediate results for record(part, stage): "boundary"
-// (state after the boundary kernel), "rates", "half" (RK2 half step) or "loads". At most 64 bodies and 1024 shapes.
+// (state after the boundary kernel), "rates", "half" (RK2 half step) or "loads". A body is { pos, rot, velocity,
+// acceleration, angularVelocity, angularAcceleration, checkEmbedded, shapes }. At most 64 bodies and 1024 shapes.
 export async function createSphRun(source, {
     problem = "cfd", kernel = "cubic", spacing, h = spacing, density = 1000, viscosity = 0.001, soundSpeed = 10, eos = "tait",
     basePressure = 0, viscosityMethod = "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
@@ -5777,7 +5778,10 @@ export async function createSphRun(source, {
     const bodyRows = [], shapeRows = [];
     for (const b of bodies) {
         check(b && Array.isArray(b.shapes) && shapeRows.length + b.shapes.length <= 1024);
-        bodyRows.push([...vector(b.pos), ...(b.rot ?? [1, 0, 0, 0]), Number(b.checkEmbedded ?? true), b.shapes.length]);
+        const rot = b.rot ?? [1, 0, 0, 0];
+        check(rot.length === 4);
+        bodyRows.push([...vector(b.pos), ...rot, ...[b.velocity, b.acceleration, b.angularVelocity, b.angularAcceleration]
+            .flatMap(v => vector(v ?? [0, 0, 0])), Number(b.checkEmbedded ?? true), b.shapes.length]);
         for (const sh of b.shapes) {
             const k = pick(kinds, sh?.kind);
             const dims = k === 1 ? vector(sh.dims) : [sh.radius, k === 2 ? sh.length : 0, 0];

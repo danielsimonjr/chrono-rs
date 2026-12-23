@@ -3,8 +3,8 @@
 # Reference steps of the explicit SPH solver of Chrono::FSI (ChFsiFluidSystemSPH::OnDoStepDynamics with the RK2 and
 # Euler schemes of SphFluidDynamics::DoStepDynamics and SphForceWCSPH::ForceSPH), for the fluid (CFD) and granular
 # (CRM) problems. CUDA cannot run here, so the generator compiles the REAL code on the host in three programs:
-#   1. the marker generator ChFsiFluidSystemSPH::CreatePointsSphereInterior (cut out of ChFsiFluidSystemSPH.cpp, see
-#      sph-bce-prelude.sh) writes the body markers of the sphere;
+#   1. the marker generators ChFsiFluidSystemSPH::CreatePointsSphereInterior and CreatePointsCylinderInterior (cut out
+#      of ChFsiFluidSystemSPH.cpp, see sph-bce-prelude.sh) write the body markers of the sphere and the wheel;
 #   2. ChFsiProblemCartesian::Construct, ChFsiProblemSPH::ProcessBody (InsidePoint with its one-spacing envelope) and
 #      Initialize (cut out of ChFsiProblemSPH.cpp, see sph-problem-prelude.sh) write the particles, the wall markers and
 #      the computational domain; the hash-set order of the C++ is replaced by the grid order of the port;
@@ -13,13 +13,16 @@
 #      neighborSearchNum, neighborSearchID (SphCollisionSystem.cu); CfdAdamiBC_D, CrmAdamiBC_D, CfdCalcRHS_D with
 #      CfdCalcDvDt_D and the consistent operators, CrmCalcRHS_D with CrmCalcDvDt_D, Calc_Shifting_D (SphForceWCSPH.cu);
 #      EulerStep_D with the position, velocity, density and stress steps, CopySortedToOriginalWCSPH_D
-#      (SphFluidDynamics.cu). The kernel launches of the orchestration are transcribed in order, one thread at a time
-#      in index order: per step UpdateActivity (no active domains: every marker is active), ProximitySearch,
-#      ResetData, then for RK2 CopySortedMarkers(y, y_tmp), ForceSPH(y) (BC, RHS, shifting), EulerStep(y_tmp, h / 2),
-#      ForceSPH(y_tmp), EulerStep(y, h), and CopySortedToOriginal(NON_SOLID). The body force is the sum of
+#      (SphFluidDynamics.cu); CalcRigidBceAcceleration_D, UpdateBodyMarkerState_D and UpdateBodyMarkerStateUnsorted_D
+#      (SphBceManager.cu). The kernel launches of the orchestration are transcribed in order, one thread at a time
+#      in index order: UpdateBodyMarkerStateInitial at the start, then per step UpdateActivity (no active domains:
+#      every marker is active), ProximitySearch, ResetData, updateBCEAcc, then for RK2 CopySortedMarkers(y, y_tmp), ForceSPH(y) (BC, RHS, shifting), EulerStep(y_tmp, h / 2),
+#      ForceSPH(y_tmp), EulerStep(y, h), CopySortedToOriginal(NON_SOLID), and with the next body state
+#      OnExchangeSolidStates (UpdateBodyMarkerState, CopySortedToOriginal(SOLID)). The body force is the sum of
 #      markerMass * derivVelRho over the body markers (CalcRigidForces_D, SphBceManager.cu:418), summed in marker order
-#      (the device reduces in a tree), and the torque about the body position, which sits off the sphere center (at
-#      (0.03, -0.02, 0.01) from it). The body is held in place.
+#      (the device reduces in a tree), and the torque about the body position, which sits off the shape center (at
+#      (0.03, -0.02, 0.01) from the sphere center). The sphere is held in place; the wheel follows a prescribed motion
+#      with constant linear and angular accelerations.
 # The particle mass is the kernel sum of ChFsiFluidSystemSPH::Initialize (cut out with sed); the initial state is the
 # DepthPressurePropertiesCallback of ChFsiFluidSystemSPH.h (transcribed) handed to FsiDataManager::AddSphParticle.
 # Rows (first field is the tag, c the case); the CRM rows carry the stress fields that the CFD rows leave out:
@@ -35,6 +38,9 @@
 #   13 c, step, i, pos(3), vel(3), rho, p [, tau diag(3), tau off(3), pcEvSv(3)]   fluid state after the step
 #   14 c, step, stage, force(3), torque(3) about the body position   body load of the rates of each force evaluation
 #      (stage 0 on y, stage 1 on y_tmp)
+#   15 c, step, position(3), quaternion(4), velocity(3), acceleration(3), angular velocity(3), angular acceleration(3)
+#      the state of the moving body during the step (angular quantities in body axes)
+#   16 c, shape (0 sphere, 1 cylinder along the body Z axis), shape center in the body frame(3), radius, length
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -42,13 +48,16 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 
 # The cases: id problem rheology integrator d0 layers dt steps tank(x y z) sphere(z radius, 0 for none) zero_height
 #   init (rows 2: 0 body markers only, 1 every non-wall marker, 2 none) detail (1: rows 10, 11, 12 of step 0 and rows 13 of
-#   the first and last step; 0: none)
+#   the first and last step; 2: rows 10 of the body markers at steps 0, 10 and 19 and rows 13 of the last step; 0: none).
+#   Case 5 (detail 2) replaces the sphere by the wheel: a cylinder of the given radius, 0.04 m long, that rolls and
+#   slides through the granular block.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
 2 0 0 1 0.01 4 1e-4 4 0.4 0.4 0.5 0.25 0.12 0.5 2 0
 3 1 0 1 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 1 1
 4 1 1 0 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 1 1
+5 1 0 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -71,7 +80,9 @@ int main(int, char** argv) {
         ChFsiFluidSystemSPH sys;
         sys.m_paramsH->d0 = d0;
         sys.m_paramsH->num_bce_layers = layers;
-        for (const auto& p : sys.CreatePointsSphereInterior(radius, true)) out << id << ' ' << p.x() << ' ' << p.y() << ' ' << p.z() << '\n';
+        // CreateRigidBodyBce: CreatePointsCylinderInterior(radius, length, true) for a cylinder shape.
+        const auto points = detail == 2 ? sys.CreatePointsCylinderInterior(radius, 0.04, true) : sys.CreatePointsSphereInterior(radius, true);
+        for (const auto& p : points) out << id << ' ' << p.x() << ' ' << p.y() << ' ' << p.z() << '\n';
     }
     return 0;
 }
@@ -103,8 +114,9 @@ static void dump(std::ostream& out, int id, char kind, const ChFsiProblemSPH::Gr
 }
 int main(int, char** argv) {
     std::ifstream in(argv[1]), sph_in(argv[2]);
-    std::ofstream out(argv[3]);
+    std::ofstream out(argv[3]), motion(argv[4]);
     out << std::setprecision(17);
+    motion << std::setprecision(17);
     std::map<int, std::vector<ChVector3d>> sphere;
     int sid;
     double x, y, z;
@@ -116,21 +128,47 @@ int main(int, char** argv) {
         p.m_sysSPH->layers = layers;
         p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), BoxSide::ALL & ~BoxSide::Z_POS);
         if (radius > 0) {
-            // The body reference point sits off the sphere center, so that the torque about it is not zero.
-            const ChVector3d center(0, 0, zc), ref(0.03, -0.02, zc + 0.01), offset = center - ref;
+            const bool wheel = detail == 2;
+            // The body reference point sits off the shape center, so that the torque about it is not zero. The wheel
+            // axis (the cylinder Z axis) lies along Y.
+            const ChVector3d center(0, 0, zc), sphere_ref(0.03, -0.02, zc + 0.01);
+            const ChVector3d ref = wheel ? ChVector3d(-0.04, 0, 0.11) : sphere_ref;
+            const ChVector3d offset = wheel ? ChVector3d(0.004, -0.003, 0.002) : center - ref;
+            const ChQuaterniond q0 = wheel ? QuatFromAngleX(-CH_PI_2) : QUNIT;
             auto g = std::make_shared<utils::ChBodyGeometry>();
-            g->coll_spheres.push_back(utils::ChBodyGeometry::SphereShape(offset, radius));
+            if (wheel)
+                g->coll_cylinders.push_back(utils::ChBodyGeometry::CylinderShape(offset, QUNIT, radius, 0.04));
+            else
+                g->coll_spheres.push_back(utils::ChBodyGeometry::SphereShape(offset, radius));
             auto fb = std::make_shared<FsiBody>();
             fb->body = std::make_shared<ChBody>();
             fb->body->SetPos(ref);
+            fb->body->SetRot(q0);
             fb->geometry = g;
+            // The body states B_0 .. B_steps at t = s dt: position, orientation, velocity and acceleration in absolute
+            // axes, angular velocity and acceleration in body axes (the FsiBodyState of ChFsiInterfaceSPH). The
+            // sphere is held; the wheel moves with constant accelerations, spinning about its axis.
+            for (int step = 0; step <= steps; step++) {
+                const double t = step * dt;
+                ChVector3d v0(0.3, 0, -0.05), a(2, 0.5, -1), w0(0.5, -0.2, 5), alpha(1, 2, 30);
+                if (!wheel) v0 = a = w0 = alpha = VNULL;
+                const ChVector3d pos = ref + v0 * t + a * (0.5 * t * t), vel = v0 + a * t, w = w0 + alpha * t;
+                const ChQuaterniond q = q0 * QuatFromAngleZ(w0.z() * t + 0.5 * alpha.z() * t * t);
+                motion << id << ' ' << step << ' ' << pos.x() << ' ' << pos.y() << ' ' << pos.z() << ' ' << q.e0() << ' ' << q.e1() << ' ' << q.e2() << ' ' << q.e3();
+                for (const auto& u : {vel, a, w, alpha}) motion << ' ' << u.x() << ' ' << u.y() << ' ' << u.z();
+                motion << '\n';
+            }
             ChFsiFluidSystemSPH::FsiSphBody b;
             b.fsi_body = fb;
             // CreateRigidBodyBce: shape position plus marker in the body frame, then the body frame.
-            for (const auto& q : sphere[id]) b.bce.push_back(fb->body->TransformPointLocalToParent(offset + q));
+            for (const auto& q : sphere[id]) {
+                b.bce.push_back(fb->body->TransformPointLocalToParent(offset + q));
+                const ChVector3d l = offset + q;
+                out << id << " l " << l.x() << ' ' << l.y() << ' ' << l.z() << '\n';
+            }
             p.ProcessBody(b);
-            for (const auto& q : b.bce) out << id << " b " << q.x() << ' ' << q.y() << ' ' << q.z() << '\n';
             out << id << " c " << ref.x() << ' ' << ref.y() << ' ' << ref.z() << '\n';
+            out << id << " o " << offset.x() << ' ' << offset.y() << ' ' << offset.z() << '\n';
         }
         p.Initialize();
         auto& s = *p.m_sysSPH;
@@ -143,7 +181,7 @@ int main(int, char** argv) {
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -I"$tmp" -I"$tmp/shim" -I"$root/src" -I"$build" -I"$eigen" "$tmp/problem.cpp" -o "$tmp/problem" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
-"$tmp/problem" "$tmp/cases.txt" "$tmp/sphere.txt" "$tmp/scene.txt"
+"$tmp/problem" "$tmp/cases.txt" "$tmp/sphere.txt" "$tmp/scene.txt" "$tmp/motion.txt"
 
 # 3. The host driver of the kernels.
 {
@@ -158,6 +196,8 @@ cat <<'CPP'
 namespace chrono { namespace fsi { namespace sph {
 static uint sharedHash[2];  // the dynamic shared memory of findCellStartEndD, one thread per block
 static void __syncthreads() {}
+// SphGeneral.cuh declares countersD for device compilers only: a stand-in with the two counts the BCE kernels read.
+static struct { size_t numRigidMarkers, startRigidMarkers; } countersD;
 CPP
 for k in fillActiveListD calcHashD findCellStartEndD OriginalToSortedD reorderDataD neighborSearchNum neighborSearchID; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphCollisionSystem.cu" | sed 's/extern __shared__ uint sharedHash\[\];.*//'
@@ -183,6 +223,9 @@ for f in PositionEulerStep PositionMidpointStep VelocityEulerStep DensityEulerSt
 done
 for k in EulerStep_D CopySortedToOriginalWCSPH_D; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphFluidDynamics.cu"
+done
+for k in CalcRigidBceAcceleration_D UpdateBodyMarkerState_D UpdateBodyMarkerStateUnsorted_D; do
+    sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphBceManager.cu"
 done
 echo '}}}'
 sph_host_epilogue
@@ -231,13 +274,23 @@ static void state_row(int tag, int c, int step, int i, const Markers& m, size_t 
 int main(int, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
-    std::ifstream in(argv[2]), scene_in(argv[3]);
+    std::ifstream in(argv[2]), scene_in(argv[3]), motion_in(argv[4]);
     std::map<int, std::vector<std::pair<char, Real3>>> scene;
     {
         int id;
         std::string kind;
         double x, y, z;
         while (scene_in >> id >> kind >> x >> y >> z) scene[id].push_back({kind[0], mR3(x, y, z)});
+    }
+    // Body states per case and step: position, quaternion, velocity, acceleration, angular velocity and acceleration.
+    std::map<int, std::vector<std::vector<double>>> motion;
+    {
+        int id, step;
+        std::vector<double> b(19);
+        while (motion_in >> id >> step) {
+            for (auto& x : b) motion_in >> x;
+            motion[id].push_back(b);
+        }
     }
     Case k;
     while (in >> k.id >> k.problem >> k.rheology >> k.integrator >> k.d0 >> k.layers >> k.dt >> k.steps >> k.tank[0] >> k.tank[1] >> k.tank[2] >> k.zc >> k.radius >> k.zero >> k.init >>
@@ -310,14 +363,15 @@ cat <<'CPP'
         }
         // Markers: fluid, walls, body (FsiDataManager::AddSphParticle and AddBceMarker).
         std::vector<Real3> fluid, wall, body;
-        Real3 dmin = mR3(0), dmax = mR3(0), center = mR3(0);
+        Real3 dmin = mR3(0), dmax = mR3(0), center = mR3(0), offset = mR3(0);
         for (const auto& e : scene[k.id]) {
             if (e.first == 'f') fluid.push_back(e.second);
             if (e.first == 'w') wall.push_back(e.second);
-            if (e.first == 'b') body.push_back(e.second);
+            if (e.first == 'l') body.push_back(e.second);
             if (e.first == 'd') dmin = e.second;
             if (e.first == 'D') dmax = e.second;
             if (e.first == 'c') center = e.second;
+            if (e.first == 'o') offset = e.second;
         }
         const size_t nf = fluid.size(), nw = wall.size(), nb = body.size(), n = nf + nw + nb;
         Markers orig;
@@ -354,6 +408,26 @@ cat <<'CPP'
             orig.rpm[j] = mR4(paramsD.rho0, paramsD.base_pressure, paramsD.mu0, i < nw ? 0 : 1);
             if (crm && paramsD.rheology_model_crm == RheologyCRM::MCC) orig.pc[j] = mR3(1e3, 0.0, 0.0);
         }
+        // The body state of FsiDataManager (one body) and SphBceManager::Initialize: UpdateBodyMarkerStateInitial
+        // places the body markers from their body-frame coordinates.
+        countersD.numRigidMarkers = nb;
+        countersD.startRigidMarkers = nf + nw;
+        std::vector<uint> bodyIds(nb, 0);
+        Real3 bPos[1], bVel[1], bAcc[1], bW[1], bAlpha[1];
+        Real4 bRot[1];
+        auto set_body = [&](int step) {
+            const auto& b = motion[k.id][step];
+            bPos[0] = mR3(b[0], b[1], b[2]);
+            bRot[0] = mR4(b[3], b[4], b[5], b[6]);
+            bVel[0] = mR3(b[7], b[8], b[9]);
+            bAcc[0] = mR3(b[10], b[11], b[12]);
+            bW[0] = mR3(b[13], b[14], b[15]);
+            bAlpha[0] = mR3(b[16], b[17], b[18]);
+        };
+        if (nb > 0) {
+            set_body(0);
+            launch((uint)nb, [&] { UpdateBodyMarkerStateUnsorted_D(orig.pos.data(), orig.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW); });
+        }
         // SetComputationalDomain and the grid quantities of ChFsiFluidSystemSPH::Initialize.
         paramsD.x_periodic = paramsD.y_periodic = paramsD.z_periodic = false;
         paramsD.boxDims = dmax - dmin;
@@ -370,6 +444,7 @@ cat <<'CPP'
         row(1, {double(k.id), double(k.problem), double(k.rheology), double(k.integrator), k.d0, paramsD.h, double(k.layers), double(int(paramsD.kernel_type)), k.dt,
                 double(k.steps), double(nf), double(nw), double(nb), paramsD.markerMass, paramsD.Cs, paramsD.rho0, paramsD.mu0, k.zero, k.tank[0], k.tank[1], k.tank[2],
                 center.x, center.y, center.z, k.radius, dmin.x, dmin.y, dmin.z, dmax.x, dmax.y, dmax.z});
+        if (nb > 0) row(16, {double(k.id), k.detail == 2 ? 1.0 : 0.0, offset.x, offset.y, offset.z, k.radius, k.detail == 2 ? 0.04 : 0.0});
         for (size_t i = 0; i < n; i++) {
             const bool is_wall = i >= nf && i < nf + nw;
             if (is_wall || k.init == 2 || (k.init == 0 && i < nf)) continue;
@@ -416,7 +491,7 @@ cat <<'CPP'
                 launch(na, [&] { Calc_Shifting_D<ShiftingMethod::XSPH>(xsph.data(), m.pos.data(), m.vel.data(), m.rpm.data(), num.data(), list.data(), na, div.data(), &err); });
             if (err) fail("ForceSPH failed");
             if (dump) {
-                for (size_t i = nf; i < n; i++) {
+                for (size_t i = k.detail == 2 ? nf + nw : nf; i < n; i++) {
                     uint q = toSorted[i];
                     bool fluid_neighbor = false;
                     for (uint e = num[q] + 1; e < num[q + 1]; e++) fluid_neighbor |= IsFluidParticle(m.rpm[list[e]].w);
@@ -426,7 +501,7 @@ cat <<'CPP'
                     if (crm) { put(r, m.td[q]); put(r, m.to[q]); }
                     rowv(10, r);
                 }
-                for (size_t i = 0; i < n; i++) {
+                for (size_t i = 0; i < n && k.detail == 1; i++) {
                     if (i >= nf && i < nf + nw) continue;
                     uint q = toSorted[i];
                     std::vector<double> r = {double(k.id), double(step), double(i), deriv[q].x, deriv[q].y, deriv[q].z, deriv[q].w};
@@ -441,13 +516,20 @@ cat <<'CPP'
                     uint s = toSorted[i];
                     Real3 f = mR3(deriv[s]) * paramsD.markerMass;
                     F += f;
-                    T += cross(mR3(m.pos[s]) - center, f);
+                    T += cross(mR3(m.pos[s]) - bPos[0], f);
                 }
                 row(14, {double(k.id), double(step), double(stage), F.x, F.y, F.z, T.x, T.y, T.z});
             }
         };
         for (int step = 0; step < k.steps; step++) {
-            const bool stages = k.detail == 1 && step == 0;
+            const bool stages = (k.detail == 1 && step == 0) || (k.detail == 2 && (step == 0 || step == 10 || step == k.steps - 1));
+            if (nb > 0) set_body(step);
+            if (nb > 0 && k.detail == 2) {
+                const auto& b = motion[k.id][step];
+                std::vector<double> r = {double(k.id), double(step)};
+                r.insert(r.end(), b.begin(), b.end());
+                rowv(15, r);
+            }
             // ProximitySearch: ArrangeData and NeighborSearch of SphCollisionSystem (every marker active).
             std::exclusive_scan(act.begin(), act.end(), prefix.begin(), 0u);
             launch((uint)n, [&] { fillActiveListD(prefix.data(), act.data(), activeList.data(), (uint)n); });
@@ -472,7 +554,7 @@ cat <<'CPP'
             std::exclusive_scan(num.begin(), num.end(), num.begin(), 0u);
             list.assign(num.back() + 1, 0);
             launch(na, [&] { neighborSearchID(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data(), list.data()); });
-            // ResetData; the body is held, so updateBCEAcc writes zeros.
+            // ResetData, then updateBCEAcc (CalcRigidBodyBceAcceleration with the sorted map).
             std::fill(deriv.begin(), deriv.end(), mR4(0));
             std::fill(xsph.begin(), xsph.end(), mR3(0));
             std::fill(dtd.begin(), dtd.end(), mR3(0));
@@ -480,6 +562,8 @@ cat <<'CPP'
             std::fill(bceAcc.begin(), bceAcc.end(), mR3(0));
             std::fill(fs.begin(), fs.end(), 0u);
             std::fill(div.begin(), div.end(), Real(0));
+            if (nb > 0)
+                launch((uint)nb, [&] { CalcRigidBceAcceleration_D(bceAcc.data(), body.data(), bodyIds.data(), bRot, bW, bAcc, bAlpha, toSorted.data(), 0); });
             if (paramsD.integration_scheme == IntegrationScheme::RK2) {
                 ytmp = y;  // CopySortedMarkers(y, y_tmp)
                 force_sph(y, step, 0, stages);
@@ -488,7 +572,7 @@ cat <<'CPP'
                                 dto.data(), fs.data(), sortedAct.data(), na, Real(k.dt / 2), &err);
                 });
                 if (err) fail("EulerStep_D failed");
-                if (stages)
+                if (stages && k.detail == 1)
                     for (size_t i = 0; i < nf; i++) state_row(12, k.id, step, int(i), ytmp, toSorted[i]);
                 force_sph(ytmp, step, 1, false);
                 launch(na, [&] {
@@ -507,7 +591,17 @@ cat <<'CPP'
                 CopySortedToOriginalWCSPH_D(MarkerGroupImpl::NON_SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), deriv.data(), na,
                                             orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
             });
-            const bool state = k.detail == 1 && (step == 0 || step == k.steps - 1);
+            // The solid system advances to the next body state; OnExchangeSolidStates places the body markers in the
+            // sorted arrays and copies the solid markers back (CopySortedToOriginal(SOLID)).
+            if (nb > 0) {
+                set_body(step + 1);
+                launch((uint)nb, [&] { UpdateBodyMarkerState_D(y.pos.data(), y.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW, toSorted.data()); });
+                launch(na, [&] {
+                    CopySortedToOriginalWCSPH_D(MarkerGroupImpl::SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), deriv.data(), na,
+                                                orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
+                });
+            }
+            const bool state = (k.detail == 1 && step == 0) || (k.detail != 0 && step == k.steps - 1);
             if (state)
                 for (size_t i = 0; i < nf; i++) state_row(13, k.id, step, int(i), orig, i);
         }
@@ -517,4 +611,4 @@ cat <<'CPP'
 CPP
 } > "$tmp/host.cpp"
 "${CXX:-$compiler}" -std=c++17 -O2 -g0 -DNDEBUG -I"$tmp/shim" -I"$root/src" -I"$build" "$tmp/host.cpp" -o "$tmp/host"
-"$tmp/host" "$out/sph-run.csv" "$tmp/cases.txt" "$tmp/scene.txt" > /dev/null
+"$tmp/host" "$out/sph-run.csv" "$tmp/cases.txt" "$tmp/scene.txt" "$tmp/motion.txt" > /dev/null

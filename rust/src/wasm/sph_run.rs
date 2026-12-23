@@ -21,7 +21,7 @@ use std::cell::RefCell;
 /// Values of the configuration block of [sph_run_create].
 pub const CONFIG_VALUES: usize = 41;
 /// Values per body row and per shape row.
-const BODY_WIDTH: usize = 9;
+const BODY_WIDTH: usize = 21;
 const SHAPE_WIDTH: usize = 11;
 /// Most bodies and shapes of one system.
 pub const MAX_BODIES: usize = 64;
@@ -150,8 +150,9 @@ fn create(input: &[f64]) -> Option<System> {
         .map(|r| shape(r));
     let mut bodies = Vec::with_capacity(n_bodies);
     for b in body_rows.as_chunks::<BODY_WIDTH>().0 {
-        // Position (3), quaternion (4), embedded check, shape count.
-        let count = index(b[8])?;
+        // Position (3), quaternion (4), velocity (3), acceleration (3), angular velocity (3) and
+        // acceleration (3) in body axes, embedded check, shape count.
+        let count = index(b[20])?;
         let list = shapes.by_ref().take(count).collect::<Option<Vec<_>>>()?;
         if list.len() != count {
             return None;
@@ -161,9 +162,12 @@ fn create(input: &[f64]) -> Option<System> {
             state: BodyState {
                 position: v3(&b[0..3]),
                 orientation: Quat::new(b[3], b[4], b[5], b[6]),
-                ..BodyState::default()
+                velocity: v3(&b[7..10]),
+                acceleration: v3(&b[10..13]),
+                angular_velocity: v3(&b[13..16]),
+                angular_acceleration: v3(&b[16..19]),
             },
-            check_embedded: b[7] != 0.,
+            check_embedded: b[19] != 0.,
         });
     }
     if shapes.next().is_some() {
@@ -178,7 +182,8 @@ fn create(input: &[f64]) -> Option<System> {
 /// the number of boundary layers, the depth-pressure flag and its zero height (m), the initial
 /// velocity (m/s), the size and position of the fluid box (m) with its wall flags
 /// (`ChFsiProblemCartesian::Construct`), the number of bodies and of shapes, one row per body
-/// (position, quaternion, embedded check, shape count) and one row per shape (kind 0 sphere,
+/// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
+/// embedded check, shape count) and one row per shape (kind 0 sphere,
 /// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the system of the instance and
 /// returns its marker count, or -1 (previous system kept) for rejected input.
 #[no_mangle]

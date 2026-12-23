@@ -7996,7 +7996,9 @@ buoyancy of the sphere. Particle shifting is not handed on.
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
 the port follows them bit for bit over 20 steps (2.9e-13 relative in Wasm), for the sphere of sphere_drop held in a tank
-at three spacings and for a granular block. That sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and 0.01 m
+at three spacings and for a granular block, still and with a wheel driven through it (`setBody` before each step
+sets the body state of SphBceManager: position, quaternion, velocity and acceleration, angular velocity and
+acceleration in body axes). That sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and 0.01 m
 against its 70.9 N of buoyancy, in the C++ as in the port: ProcessBody removes the fluid within one spacing of the body
 (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), and with h = d0 the kernel support of 2h barely bridges the gap
 of one to two spacings, so the load depends on how the lattice meets the sphere. A system holds at most 2^15 markers in
