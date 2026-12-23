@@ -289,7 +289,7 @@ fn return_mode(name: &str, fallback: ReturnMode, compiled: bool) -> ReturnMode {
 /// or radar that rounds in f32 to above one turn, as the 6.28318530718 of
 /// the files in `data/sensor/json`, is one turn. Like Chrono, the lidar
 /// reader does not read `Collection Time`, `Divergence Angle` or a beam
-/// shape, and the radar reader does not read `Lag`.
+/// shape, and the radar reader does not read `Lag`, whatever its type.
 ///
 /// Two branches of the C++ contradict its documented keys and are kept
 /// only with `compiled_quirks`: the camera reader tests `Lens Type` but
@@ -336,7 +336,12 @@ pub fn read_optical_sensor_json(
             f
         }
     };
-    let mut lag = optional(p, "Lag")?;
+    // The radar reader does not read `Lag` (ChSensorUtilsJSON.cpp:245-289).
+    let lag = if name == "Radar" {
+        None
+    } else {
+        optional(p, "Lag")?
+    };
     let collection_window;
     let kind = match name {
         "Camera" => {
@@ -434,7 +439,6 @@ pub fn read_optical_sensor_json(
                 far,
             )
             .ok_or(JsonError::Invalid("Properties"))?;
-            lag = None;
             collection_window = optional(p, "Collection Window")?;
             OpticalKind::Radar(radar)
         }

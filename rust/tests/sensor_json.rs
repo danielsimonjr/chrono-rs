@@ -443,3 +443,19 @@ fn a_camera_whose_ray_count_overflows_is_invalid() {
         );
     }
 }
+
+#[test]
+fn the_radar_reader_ignores_a_lag_of_any_type() {
+    // ReadRadarSensorJSON (ChSensorUtilsJSON.cpp:245-289) never reads `Lag`,
+    // so a mistyped or out-of-range lag cannot reject a radar file.
+    let good = read_optical_sensor_json(RADAR, None, false).unwrap();
+    assert_eq!(good.lag, None);
+    for lag in ["\"x\"", "1e39", "[1]", "null"] {
+        let text = RADAR.replace("\"Lag\": 0.3", &format!("\"Lag\": {lag}"));
+        assert_eq!(
+            read_optical_sensor_json(&text, None, false),
+            Ok(good),
+            "{lag}"
+        );
+    }
+}
