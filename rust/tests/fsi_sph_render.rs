@@ -226,3 +226,27 @@ fn attached_markers_appear_in_the_scene() {
     assert!(m.reconstruct_scenes(&system, Vec::new()).is_none());
     assert_eq!(m.scene().unwrap().objects().len(), 1);
 }
+
+/// An estimate that overflows to infinity (5 markers at 1e300 m drawn at
+/// 1e-30 m): the documented default saturates, so the scene is refused and
+/// the old one kept; with `compiled_quirks` the manager draws the one
+/// sprite of the compiled ChOptixEngine.cpp:82.
+#[test]
+fn an_infinite_estimate_is_refused_unless_compiled_quirks() {
+    let system = System::new(Vec3::ZERO);
+    let mut m = SensorManager::new().unwrap();
+    let options = FsiSphRenderOptions {
+        sprite_shapes: vec![shape()],
+        sprite_position_jitter: [0.; 3],
+        render_particle_spacing: 1e-30,
+    };
+    m.attach_fsi_sph_system(vec![Vec3::ZERO; 5], 1e300, options)
+        .unwrap();
+    assert_eq!(m.fsi_sph_sources()[0].render_count(), usize::MAX);
+    assert_eq!(m.fsi_sph_sources()[0].render_count_with(true), 1);
+    assert!(m.reconstruct_scenes(&system, Vec::new()).is_none());
+    assert!(m.scene().is_none());
+    m.set_compiled_quirks(true);
+    m.reconstruct_scenes(&system, Vec::new()).unwrap();
+    assert_eq!(m.scene().unwrap().objects().len(), 1);
+}
