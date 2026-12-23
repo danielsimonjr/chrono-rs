@@ -14,7 +14,7 @@ const tetra = { density: 16, young: 400, poisson: 0.25 };
 const corners = [[3, 0, 0], [4, 0, 0], [3, 1, 0], [3, 0, 1]];
 function prepare(gravity, secondMass) {
     mesh.reset([0, 0, gravity]);
-    assert.equal(mesh.automaticGravity(), null);
+    assert.equal(mesh.automaticGravity(), true);
     mesh.addNode([0, 0, 0], false, 1);
     mesh.addNode([1, 0, 0], false, secondMass);
     mesh.addBar(0, 1, bar);
@@ -68,4 +68,4 @@ for (const [mode, barAcceleration, tetraAcceleration] of [
 }
 mesh.setAutomaticGravity(false);
 mesh.reset();
-assert.equal(mesh.automaticGravity(), null);
+assert.equal(mesh.automaticGravity(), true);

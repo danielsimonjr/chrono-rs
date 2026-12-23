@@ -609,6 +609,7 @@ fn invalid_impact_parameters_preserve_both_participants() {
 #[test]
 fn free_flight_applies_gravity_and_local_gyroscopic_acceleration() {
     let (mut mesh, mut body) = scene();
+    mesh.use_lumped_gravity(); // The closed form gives weight to the bar mass too; ChMesh gives it none.
     mesh.gravity = Vec3::new(1., 0., -10.);
     body.position = -Vec3::Z * 2.;
     body.velocity = Vec3::new(0.25, -0.5, 0.125);

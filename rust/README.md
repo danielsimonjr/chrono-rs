@@ -4742,17 +4742,20 @@ nonzero velocity therefore changes momentum. Setting the point mass
 to zero leaves all element contributions intact. Nonlinear networks
 already created from the mesh retain their own snapshots.
 
-By default gravity acts on the entire lumped mass. To match Chrono's
-`ChMesh`, call `mesh.setAutomaticGravity(true)` or
-`mesh.set_automatic_gravity(true)` in Rust. Only point masses and
-tetrahedra then contribute weight. Bars still contribute inertia.
-Pass `false` to disable mesh gravity. Both settings preserve applied
-loads and gravity on coupled rigid bodies. Nonlinear networks capture
-the setting at creation.
+Gravity follows Chrono's `ChMesh`, whose automatic gravity is on by
+default (`setAutomaticGravity(true)`): only point masses and tetrahedra
+contribute weight. Bars contribute inertia but no weight, because
+`ChElementBar` is not a `ChLoadableUVW` and its gravity force is zero.
+Pass `false` to `mesh.setAutomaticGravity` or
+`mesh.set_automatic_gravity` to disable mesh gravity. Both settings
+preserve applied loads and gravity on coupled rigid bodies. Nonlinear
+networks capture the setting at creation.
 
-Read the setting with `automaticGravity()` or `automatic_gravity()`.
-The default returns `null` in JavaScript and `None` in Rust. Restore
-that default with `useLumpedGravity()` or `use_lumped_gravity()`.
+Read the setting with `automaticGravity()` or `automatic_gravity()`:
+`true` (`Some(true)`) by default, `null` (`None`) after
+`useLumpedGravity()` or `use_lumped_gravity()`. That lumped mode, which
+ChMesh does not have, applies gravity to the entire lumped mass, bars
+included.
 
 Move a free or fixed node to a world position in metres with
 `mesh.setPosition(id, [x, y, z])` or Rust `Mesh::set_position(id, position)`.
@@ -6354,6 +6357,68 @@ const push = loads.tetraPressure([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], 3
   face whose squared normal overflows (edges above about 1e77 m) is
   rejected where C++ returns NaN.
 
+### Loads on rotating FEA nodes
+
+`fea::node_load` ports ChLoadsNodeXYZRot.h on `ChNodeFEAxyzrot` nodes, whose
+state is `beam::euler::State`: `NodeForce` is `ChLoadNodeXYZRotForceAbs`,
+`node_load` the abstract `ChLoadNodeXYZRot` with a force law, and
+`NodeBushing` the spherical, plastic, mate and generic bushings between two
+nodes (`ChLoadNodeXYZRotNodeXYZRot*`) or between a node and a rigid body
+(`ChLoadNodeXYZRotBody*`). The bushing laws are those of `loads::Bushing`
+(ChLoadsBody.cpp), applied to two rigid frames built from the states.
+
+```js
+import { createNodeLoads } from "./web/chrono.mjs";
+const loads = await createNodeLoads(source);
+const a = { position: [0.6, 0, 0], rotation: [1, 0, 0, 0] };
+const b = { position: [0, 0, 0], rotation: [1, 0, 0, 0] };
+const mount = loads.bushing("plastic", { position: [0, 0, 0], rotation: [1, 0, 0, 0] }, a, b,
+    { stiffness: [100, 80, 60], damping: [1, 2, 3], yield: [3, 4, 5] });
+const { q, force, plastic } = mount.evaluate({ ...a, position: [0.7, 0, 0] }, b);
+```
+
+- `q` holds per node the world force and the torque in node (or body) axes,
+  as `load_Q`. `evaluate` is one `ComputeQ`: a plastic bushing moves its
+  history there, as the C++ class does; `response` leaves it.
+- A plastic law needs positive stiffness and yield force on each axis. The
+  C++ class divides by a zero stiffness when the damping force alone
+  reaches the yield limit; Rust rejects such a law and keeps the bushing.
+- `beam::euler::Motion::add_node_bushing` puts a spherical, plastic, mate or
+  generic bushing between two beam nodes (`addNodeBushing` and `nodeBushing`
+  on `createEulerBeam` and `createEulerFrame` take the spherical and mate
+  laws), as a
+  stiff load in a `ChLoadContainer`: each step of the linearized implicit
+  Euler method adds `Q` and `dt R + dt² K` of the forward differences of
+  1e-8 of `ChLoadCustomMultiple::ComputeJacobian`. A plastic history moves
+  once per step; the compiled class also moves it in the 24 perturbed
+  `ComputeQ` calls of its Jacobian. The compiled load applies the `Q` of the
+  last of those calls (angular velocity of B larger by 1e-8 rad/s), because
+  `ChLoadBase::Update` does not evaluate `Q` again; the port applies `Q` at
+  the state. The bushings between a node and a body still act only on
+  states that the caller passes.
+- [fea_node_bushing_step.rs](tests/fea_node_bushing_step.rs) and
+  [fea_node_bushing_step.mjs](tests/fea_node_bushing_step.mjs) replay 50
+  steps of a cantilever of three Euler beams with a spherical and a mate
+  bushing between nodes 1 and 3, with and without damping. The forward
+  differences make each run sensitive to the last bit of its input: one ulp
+  of the tip force moves the angular velocity by 4e-8 rad/s without damping
+  and by 2e-6 rad/s with it. The largest errors against the compiled table
+  are 3.4e-11 m and 1.4e-7 rad/s without damping, 8.5e-10 m and 4.7e-6 rad/s
+  with it.
+- `Clone()` of a stiff load copies the raw pointer `m_jacobians`
+  (ChLoad.h:145) and the destructor of each copy deletes it (ChLoad.cpp:32):
+  a clone of an updated bushing frees the Jacobian of the original, and the
+  next step crashes in `ChLoadBase::LoadKRMMatrices`.
+- `ComputeQ(nullptr, nullptr)` of `ChLoadNodeXYZRotNodeXYZRot` casts the
+  nodes to `ChBody` (ChLoadsNodeXYZRot.cpp:106) and dereferences the null
+  result: the generator records the crash. Rust always takes the states.
+- [fea_node_loads.rs](tests/fea_node_loads.rs) and
+  [fea_node_loads.mjs](tests/fea_node_loads.mjs) replay 264 compiled
+  `ComputeQ` calls: two modulated forces, a force law, and the four laws on
+  node pairs and on a node and a body, with relative rotations across pi,
+  negated quaternions and yield on both signs of each axis. The largest
+  error is below 1e-11.
+
 ### Corotational ten-node tetrahedron
 
 `createCorotationalTetra10` wraps `ChElementTetraCorot_10` with its
@@ -6384,6 +6449,62 @@ const { q, s, det } = decompose([[1, 2, 0.5], [-0.3, 1.5, 0.2], [0.4, -0.7, 2]],
 - `q` is orthogonal with the sign of `det(M)`, so a reflection keeps `det(q) = -1`. `s = sym(q^T M)`.
 - `det` is the determinant of the last iterate before its update, as Chrono returns it, not exactly ±1.
 - `ChPolarDecomposition::Compute` drops its `tolerance` argument and always iterates to 1e-6. For a singular matrix it prints a warning and returns `Q = M`, `S = sym(M^T M)` and 0. Both are reproduced only with `compiledQuirks: true`; otherwise the tolerance is honored and a singular or non-finite matrix is rejected. The iteration stops after 100 steps.
+
+### Dense LU of ChUtilsFEA
+
+`fea::lu` ports `LU_factor` and `LU_solve` of ChUtilsFEA.h: Crout's LU
+decomposition with implicit row scaling and partial pivoting on a fixed-size
+matrix (`lu_factor::<N>` and `LuFactor::solve`). `luSolve` in
+`web/chrono.mjs` takes orders 1 to 8.
+
+```js
+import { luSolve } from "./web/chrono.mjs";
+const { solution, pivots } = await luSolve(source, [[0, 2, 1], [1, 1, 0], [3, 0, 1]], [3, 2, 4]);
+```
+
+- A zero row gives `None` (`null` in JavaScript), as `LU_factor` returns
+  false. An exact zero pivot (a singular matrix) also gives `None`, as the
+  header documents (ChUtilsFEA.h:33); the compiled function replaces it by
+  1e-20 and returns true, which `lu_factor_with(a, true)` and
+  `compiledQuirks: true` reproduce. The matrix with a zero column of the
+  table is a failing input, and so is `[[1, 1], [1, 1 + 1e-16]]`, whose
+  second pivot cancels to exactly zero: the compiled solution of `[1, 0]` is
+  `[-1e20, 1e20]`. A pivot that is small but not zero (`[[1, 1], [1, 1 +
+  1e-12]]`) is kept, and rows scaled by 1e10 and 1e-10 are solved as
+  compiled: the header gives no threshold for "close to singular".
+- The header does not compile as written: it includes the missing
+  `chrono/core/ChMatrixNM.h` (ChUtilsFEA.h:24), and its `ChMatrixNM<T, N, 1>`
+  arguments are row-major column vectors that Eigen rejects. The generator
+  supplies a shim header and column-major vectors and keeps the algorithms.
+- [fea_lu.rs](tests/fea_lu.rs) and [fea_lu.mjs](tests/fea_lu.mjs) replay 26
+  compiled factorizations and solutions bitwise with the compiled quirks,
+  check the default on each, and test the order limit of the export.
+
+### Finite-rotation utilities
+
+`fea::rotutils` ports `chrono::fea::rotutils` (ChRotUtils.h, adapted from
+MBDyn), which the Reissner shell uses: the coefficients a to f of a rotation
+vector, with a nine-term series below a threshold and the closed form above
+it, the starred coefficients, `Rot`, `DRot`, `RotAndDRot`, `DRot_I`,
+`DRot_IT`, `VecRot` and `Elle`.
+
+```js
+import { createRotationUtils } from "./web/chrono.mjs";
+const utils = await createRotationUtils(source);
+const { rot, drot, elle } = utils.evaluate([0.3, -1.2, 2.0], [0.3, -0.7, 1.1]);
+const phi = utils.vecRot(rot);
+```
+
+- A count outside 1 to 6 is rejected; C++ indexes its threshold table out
+  of bounds.
+- `ChRotUtils.h` does not include the header of `ChStarMatrix33`, so it
+  compiles only after another header has; the generator includes
+  `ChMatrixMBD.h` first.
+- [fea_rotutils.rs](tests/fea_rotutils.rs) and
+  [fea_rotutils.mjs](tests/fea_rotutils.mjs) replay 125 rotation vectors
+  with a largest error of 4.4e-16. The series and the closed form agree to
+  rounding at each threshold, and both branches of `VecRot` agree on the
+  table, so the replay does not show which one ran.
 
 ### Reissner shell
 
@@ -8318,6 +8439,7 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 
 - `beam::solve_sections` and `solveFrameSections(source, nodes, beams)` return static displacements and support reactions. Supply local YZ `centroid` and `shearCenter` pairs and a `rotation` in radians under each JS beam’s `section`. For linear dynamics use `beam::assemble_lumped` and `beam::lumped_reactions` or set `beamMass: "lumped"` in `createDynamics`. Supply each beam’s section, `massPerLength`, `polarInertiaPerLength` and optional `massCenter: [My, Mz]` in the reference YZ plane. Inertias refer to the mass center. Set `transverseInertiaPerLength: [Jyy, Jzz, Jyz]` for Rayleigh sections with Jxx = Jyy + Jzz. Omit it for the Euler approximation. `reactions()` returns forces and torques at stationary supports after initialization.
 - `ffrf::Model::evaluate` and `createFfrf(source, model)` evaluate reduced floating-frame mass, forces and mean-axis constraints for a supplied state. Provide the boundary configuration and reduced matrices from a consistent offline reduction. See [the model layout](tests/modal_ffrf.mjs) for the flat row-major format.
+- `ffrf::skew`, `ffrf::left_coefficients`, `ffrf::inverse_left` and `ffrfRotationMaps(source, theta)` port `ffrf_rotation` of ChFfrfRotation.h, the inverse SO(3) left Jacobian `I - [theta]/2 + a [theta]^2` with a series below 0.1 rad; `ffrf::measured_limit` gives the text of `ffrf_tolerances::MeasuredLimit`. [fea_ffrf_rotation.rs](tests/fea_ffrf_rotation.rs) and [fea_ffrf_rotation.mjs](tests/fea_ffrf_rotation.mjs) replay 42 compiled rotation vectors to 3.5e-16 relative and eight texts exactly. The functions accept any finite vector as C++ does; `Model::evaluate` keeps the rejection of a nodal rotation of pi or more that ChFfrfBody applies first.
 - `driveline::differential_power` and `train.differentialPower(differential, clutch)` report `input`, `outputs` and `lockLoss` in watts for a symmetric planetary link and its locking clutch. Read the powers immediately after stepping. Positive loss means dissipation.
 - `thermal::ThermalMesh` and `createThermalMesh` support changing temperature constraints. Mark a node with `set_fixed` or `setFixed`. Prescribe endpoint values with `step_prescribed`, `step_direct_prescribed` or `stepPrescribed(dt, new Map([[id, temperature]]), {direct: true})`. Omitted fixed nodes hold their temperatures. Released nodes retain their temperatures and applied power. The report includes rates, reservoir reactions in watts and thermal energy in joules.
 - `System::fiala_kinematics(id)` and `world.fialaKinematics(id)` report the mounted Fiala tire’s contact flag, nominal longitudinal slip, slip angle, camber and the internal slip and angle used by its force law. Read the values before stepping to compare with the loads for that step. Clear wheels report zeros. Angles use radians.

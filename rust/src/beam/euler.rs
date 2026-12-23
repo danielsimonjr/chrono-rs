@@ -8,7 +8,10 @@ use super::{
     chain::{self, Equation},
     Basis, Beam, Matrix12, Section as Placement, SectionMass,
 };
-use crate::math::{Frame, Quat, Vec3};
+use crate::{
+    fea::node_load::{NodeBushing, NodeBushingEvaluation, NodeBushingLaw, Partner},
+    math::{Frame, Quat, Vec3},
+};
 use std::array::from_fn;
 
 mod hinge;
@@ -615,10 +618,57 @@ pub struct Motion {
     active: Vec<Option<usize>>,
     dofs: usize,
     hinges: Vec<hinge::Joint>,
+    bushings: Vec<NodeBushingEntry>,
     time: f64,
 }
 
+/// A bushing of ChLoadsNodeXYZRot.h between two nodes of a [`Motion`], in the role of a `ChLoadContainer`.
+#[derive(Clone, Debug)]
+struct NodeBushingEntry {
+    nodes: [usize; 2],
+    bushing: NodeBushing,
+}
+
 impl Motion {
+    /// Add a bushing of ChLoadsNodeXYZRot.h (`ChLoadNodeXYZRotNodeXYZRot*`) between nodes `a` and `b`, as a stiff
+    /// load in a `ChLoadContainer`: each step adds its generalized force and its finite-difference stiffness and
+    /// damping (see [`NodeBushing`]). `frame` is the world application frame, stored in the axes of both nodes at
+    /// their current poses. Returns the index of the bushing, or `None` for unknown or equal nodes, more than
+    /// [`Self::MAX_MEMBERS`] bushings or a law that [`NodeBushing::new`] rejects; the motion is then unchanged.
+    /// A plastic history moves once per step, at the state at the start of the step; the compiled class moves it in
+    /// each of the 24 perturbed `ComputeQ` calls of its Jacobian too.
+    pub fn add_node_bushing(
+        &mut self,
+        a: usize,
+        b: usize,
+        law: NodeBushingLaw,
+        frame: Frame,
+    ) -> Option<usize> {
+        if a == b || self.bushings.len() >= Self::MAX_MEMBERS {
+            return None;
+        }
+        let (na, nb) = (self.nodes.get(a)?, self.nodes.get(b)?);
+        let bushing = NodeBushing::new(law, frame, na, Partner::Node(nb))?;
+        self.bushings.push(NodeBushingEntry {
+            nodes: [a, b],
+            bushing,
+        });
+        Some(self.bushings.len() - 1)
+    }
+
+    /// The bushing `index` with its plastic history.
+    pub fn node_bushing(&self, index: usize) -> Option<&NodeBushing> {
+        Some(&self.bushings.get(index)?.bushing)
+    }
+
+    /// `GetForce`, `GetTorque`, `Q` and the absolute frames of bushing `index` at the current node states.
+    pub fn node_bushing_response(&self, index: usize) -> Option<NodeBushingEvaluation> {
+        let e = self.bushings.get(index)?;
+        let [a, b] = e.nodes;
+        e.bushing
+            .response(&self.nodes[a], Partner::Node(&self.nodes[b]))
+    }
+
     pub const MAX_NODES: usize = 512;
     pub const MAX_MEMBERS: usize = 2048;
 
@@ -852,6 +902,7 @@ impl Motion {
             active,
             dofs,
             hinges: Vec::new(),
+            bushings: Vec::new(),
             time: 0.,
         })
     }
@@ -930,6 +981,22 @@ impl Motion {
                     .iter()
                     .filter_map(|h| h.spring_tangent(&self.nodes, dt)),
             );
+        let mut plastic = Vec::with_capacity(self.bushings.len());
+        let mut bushing_equations = Vec::with_capacity(self.bushings.len());
+        for e in &self.bushings {
+            let [a, b] = e.nodes;
+            let (q, tangent, next) = e.bushing.step_terms(&self.nodes[a], &self.nodes[b], dt)?;
+            let impulse = |k: usize| Vec3::new(q[3 * k], q[3 * k + 1], q[3 * k + 2]) * dt;
+            plastic.push(next);
+            bushing_equations.push((
+                e.nodes,
+                Some(Equation {
+                    tangent,
+                    rhs: from_fn(impulse),
+                }),
+            ));
+        }
+        let equations = equations.chain(bushing_equations);
         let rows = self
             .hinges
             .iter()
@@ -984,6 +1051,9 @@ impl Motion {
             .map(|e| e.response(&next))
             .collect::<Option<_>>()?;
         self.hinges = hinges;
+        for (e, p) in self.bushings.iter_mut().zip(plastic) {
+            e.bushing.commit_plastic(p);
+        }
         self.accel = accel;
         self.nodes = next;
         self.time = time;
