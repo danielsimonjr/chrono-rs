@@ -151,6 +151,17 @@ fn check_patches(scene: f64, t: &Terrain, sys: &System, rows: &[Vec<f64>]) -> us
         assert_eq!(shapes.len() as f64, r[23], "{ctx}");
         if p.kind() == Some(PatchType::Box) {
             assert_eq!(tiles.len(), shapes.len(), "{ctx}");
+            if let Some(g) = p.ground_body() {
+                // The collision box of the body lies half a thickness below
+                // the top face, as the compiled shapes do.
+                let offset = sys.body(g).unwrap().reference_to_com.position;
+                for (x, e) in [offset.x, offset.y, offset.z]
+                    .iter()
+                    .zip([0., 0., shapes[0][6]])
+                {
+                    assert!((x - e).abs() <= TOL, "{ctx} collision box: {x} vs {e}");
+                }
+            }
             for (tile, s) in tiles.iter().zip(&shapes) {
                 let a = [
                     tile.center.x,
