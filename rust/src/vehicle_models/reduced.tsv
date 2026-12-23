@@ -1,0 +1,112 @@
+hmmwv	HMMWV_DoubleWishboneReducedFront	Name	s	HMMWV_DoubleWishboneReducedFront
+hmmwv	HMMWV_DoubleWishboneReducedFront	Type	s	Suspension
+hmmwv	HMMWV_DoubleWishboneReducedFront	Template	s	DoubleWishboneReduced
+hmmwv	HMMWV_DoubleWishboneReducedFront	Camber Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneReducedFront	Toe Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneReducedFront	Spindle|Mass	n	15.875719999999999
+hmmwv	HMMWV_DoubleWishboneReducedFront	Spindle|COM	v	-0.040385999999999998,0.90970099999999987,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneReducedFront	Spindle|Inertia	v	1,1,1
+hmmwv	HMMWV_DoubleWishboneReducedFront	Spindle|Radius	n	0.14999999999999999
+hmmwv	HMMWV_DoubleWishboneReducedFront	Spindle|Width	n	0.059999999999999998
+hmmwv	HMMWV_DoubleWishboneReducedFront	Upright|Mass	n	27.215519999999998
+hmmwv	HMMWV_DoubleWishboneReducedFront	Upright|COM	v	-0.040385999999999998,0.80797399999999997,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneReducedFront	Upright|Inertia	v	5,5,5
+hmmwv	HMMWV_DoubleWishboneReducedFront	Upright|Radius	n	0.02
+hmmwv	HMMWV_DoubleWishboneReducedFront	Upper Control Arm|Location Chassis Front	v	-0.048005999999999993,0.44577,0.24460200000000001
+hmmwv	HMMWV_DoubleWishboneReducedFront	Upper Control Arm|Location Chassis Back	v	-0.26822400000000002,0.47777399999999992,0.195326
+hmmwv	HMMWV_DoubleWishboneReducedFront	Upper Control Arm|Location Upright	v	-0.053085999999999994,0.71526400000000001,0.215392
+hmmwv	HMMWV_DoubleWishboneReducedFront	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneReducedFront	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneReducedFront	Lower Control Arm|Location Upright	v	-0.035559999999999994,0.78638399999999997,-0.11811000000000001
+hmmwv	HMMWV_DoubleWishboneReducedFront	Tierod|Location Chassis	v	-0.25031700000000001,0.44843700000000003,0.054228999999999992
+hmmwv	HMMWV_DoubleWishboneReducedFront	Tierod|Location Upright	v	-0.1758188,0.82110579999999989,-0.016332199999999998
+hmmwv	HMMWV_DoubleWishboneReducedFront	Shock|Location Chassis	v	0.10413999999999998,0.70764399999999994,0.32308799999999999
+hmmwv	HMMWV_DoubleWishboneReducedFront	Shock|Location Upright	v	0.097281999999999993,0.78638399999999997,-0.038607999999999996
+hmmwv	HMMWV_DoubleWishboneReducedFront	Shock|Free Length	n	0.33934399999999998
+hmmwv	HMMWV_DoubleWishboneReducedFront	Shock|Spring Coefficient	n	167070.93857999999
+hmmwv	HMMWV_DoubleWishboneReducedFront	Shock|Damping Coefficient	n	22460.0082525
+hmmwv	HMMWV_DoubleWishboneReducedFront	Axle|Inertia	n	0.40000000000000002
+hmmwv	HMMWV_DoubleWishboneReducedRear	Name	s	HMMWV_DoubleWishboneReducedRear
+hmmwv	HMMWV_DoubleWishboneReducedRear	Type	s	Suspension
+hmmwv	HMMWV_DoubleWishboneReducedRear	Template	s	DoubleWishboneReduced
+hmmwv	HMMWV_DoubleWishboneReducedRear	Camber Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneReducedRear	Toe Angle (deg)	n	0
+hmmwv	HMMWV_DoubleWishboneReducedRear	Spindle|Mass	n	15.875719999999999
+hmmwv	HMMWV_DoubleWishboneReducedRear	Spindle|COM	v	0.035559999999999994,0.90970099999999987,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneReducedRear	Spindle|Inertia	v	1,1,1
+hmmwv	HMMWV_DoubleWishboneReducedRear	Spindle|Radius	n	0.14999999999999999
+hmmwv	HMMWV_DoubleWishboneReducedRear	Spindle|Width	n	0.059999999999999998
+hmmwv	HMMWV_DoubleWishboneReducedRear	Upright|Mass	n	27.215519999999998
+hmmwv	HMMWV_DoubleWishboneReducedRear	Upright|COM	v	0.035559999999999994,0.80797399999999997,-0.026288999999999996
+hmmwv	HMMWV_DoubleWishboneReducedRear	Upright|Inertia	v	5,5,5
+hmmwv	HMMWV_DoubleWishboneReducedRear	Upright|Radius	n	0.02
+hmmwv	HMMWV_DoubleWishboneReducedRear	Upper Control Arm|Location Chassis Front	v	0.35001199999999999,0.46202599999999999,0.225552
+hmmwv	HMMWV_DoubleWishboneReducedRear	Upper Control Arm|Location Chassis Back	v	0.077977999999999992,0.46202599999999999,0.225552
+hmmwv	HMMWV_DoubleWishboneReducedRear	Upper Control Arm|Location Upright	v	0.035559999999999994,0.71526400000000001,0.21589999999999998
+hmmwv	HMMWV_DoubleWishboneReducedRear	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneReducedRear	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+hmmwv	HMMWV_DoubleWishboneReducedRear	Lower Control Arm|Location Upright	v	0.035559999999999994,0.78638399999999997,-0.11811000000000001
+hmmwv	HMMWV_DoubleWishboneReducedRear	Tierod|Location Chassis	v	0.22326599999999996,0.41605199999999998,0.058673999999999997
+hmmwv	HMMWV_DoubleWishboneReducedRear	Tierod|Location Upright	v	0.17028159999999998,0.82110579999999989,-0.0092709999999999997
+hmmwv	HMMWV_DoubleWishboneReducedRear	Shock|Location Chassis	v	-0.10388599999999999,0.71602600000000005,0.32308799999999999
+hmmwv	HMMWV_DoubleWishboneReducedRear	Shock|Location Upright	v	-0.10388599999999999,0.78638399999999997,-0.038353999999999999
+hmmwv	HMMWV_DoubleWishboneReducedRear	Shock|Free Length	n	0.38176199999999999
+hmmwv	HMMWV_DoubleWishboneReducedRear	Shock|Spring Coefficient	n	369167.23115999997
+hmmwv	HMMWV_DoubleWishboneReducedRear	Shock|Damping Coefficient	n	35025.353999999999
+hmmwv	HMMWV_DoubleWishboneReducedRear	Axle|Inertia	n	0.40000000000000002
+mrole	mrole_DoubleWishboneReducedFront	Name	s	mrole_DoubleWishboneReducedFront
+mrole	mrole_DoubleWishboneReducedFront	Type	s	Suspension
+mrole	mrole_DoubleWishboneReducedFront	Template	s	DoubleWishboneReduced
+mrole	mrole_DoubleWishboneReducedFront	Camber Angle (deg)	n	0
+mrole	mrole_DoubleWishboneReducedFront	Toe Angle (deg)	n	0
+mrole	mrole_DoubleWishboneReducedFront	Spindle|Mass	n	15.875719999999999
+mrole	mrole_DoubleWishboneReducedFront	Spindle|COM	v	-0.040385999999999998,0.90970099999999987,-0.026288999999999996
+mrole	mrole_DoubleWishboneReducedFront	Spindle|Inertia	v	1,1,1
+mrole	mrole_DoubleWishboneReducedFront	Spindle|Radius	n	0.14999999999999999
+mrole	mrole_DoubleWishboneReducedFront	Spindle|Width	n	0.059999999999999998
+mrole	mrole_DoubleWishboneReducedFront	Upright|Mass	n	27.215519999999998
+mrole	mrole_DoubleWishboneReducedFront	Upright|COM	v	-0.040385999999999998,0.80797399999999997,-0.026288999999999996
+mrole	mrole_DoubleWishboneReducedFront	Upright|Inertia	v	5,5,5
+mrole	mrole_DoubleWishboneReducedFront	Upright|Radius	n	0.02
+mrole	mrole_DoubleWishboneReducedFront	Upper Control Arm|Location Chassis Front	v	-0.048005999999999993,0.44577,0.24460200000000001
+mrole	mrole_DoubleWishboneReducedFront	Upper Control Arm|Location Chassis Back	v	-0.26822400000000002,0.47777399999999992,0.195326
+mrole	mrole_DoubleWishboneReducedFront	Upper Control Arm|Location Upright	v	-0.053085999999999994,0.71526400000000001,0.215392
+mrole	mrole_DoubleWishboneReducedFront	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+mrole	mrole_DoubleWishboneReducedFront	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+mrole	mrole_DoubleWishboneReducedFront	Lower Control Arm|Location Upright	v	-0.035559999999999994,0.78638399999999997,-0.11811000000000001
+mrole	mrole_DoubleWishboneReducedFront	Tierod|Location Chassis	v	-0.25031700000000001,0.44843700000000003,0.054228999999999992
+mrole	mrole_DoubleWishboneReducedFront	Tierod|Location Upright	v	-0.1758188,0.82110579999999989,-0.016332199999999998
+mrole	mrole_DoubleWishboneReducedFront	Shock|Location Chassis	v	0.10413999999999998,0.70764399999999994,0.32308799999999999
+mrole	mrole_DoubleWishboneReducedFront	Shock|Location Upright	v	0.097281999999999993,0.78638399999999997,-0.038607999999999996
+mrole	mrole_DoubleWishboneReducedFront	Shock|Free Length	n	0.33934399999999998
+mrole	mrole_DoubleWishboneReducedFront	Shock|Spring Coefficient	n	167070.93857999999
+mrole	mrole_DoubleWishboneReducedFront	Shock|Damping Coefficient	n	22460.0082525
+mrole	mrole_DoubleWishboneReducedFront	Axle|Inertia	n	0.40000000000000002
+mrole	mrole_DoubleWishboneReducedRear	Name	s	mrole_DoubleWishboneReducedRear
+mrole	mrole_DoubleWishboneReducedRear	Type	s	Suspension
+mrole	mrole_DoubleWishboneReducedRear	Template	s	DoubleWishboneReduced
+mrole	mrole_DoubleWishboneReducedRear	Camber Angle (deg)	n	0
+mrole	mrole_DoubleWishboneReducedRear	Toe Angle (deg)	n	0
+mrole	mrole_DoubleWishboneReducedRear	Spindle|Mass	n	15.875719999999999
+mrole	mrole_DoubleWishboneReducedRear	Spindle|COM	v	0.035559999999999994,0.90970099999999987,-0.026288999999999996
+mrole	mrole_DoubleWishboneReducedRear	Spindle|Inertia	v	1,1,1
+mrole	mrole_DoubleWishboneReducedRear	Spindle|Radius	n	0.14999999999999999
+mrole	mrole_DoubleWishboneReducedRear	Spindle|Width	n	0.059999999999999998
+mrole	mrole_DoubleWishboneReducedRear	Upright|Mass	n	27.215519999999998
+mrole	mrole_DoubleWishboneReducedRear	Upright|COM	v	0.035559999999999994,0.80797399999999997,-0.026288999999999996
+mrole	mrole_DoubleWishboneReducedRear	Upright|Inertia	v	5,5,5
+mrole	mrole_DoubleWishboneReducedRear	Upright|Radius	n	0.02
+mrole	mrole_DoubleWishboneReducedRear	Upper Control Arm|Location Chassis Front	v	0.35001199999999999,0.46202599999999999,0.225552
+mrole	mrole_DoubleWishboneReducedRear	Upper Control Arm|Location Chassis Back	v	0.077977999999999992,0.46202599999999999,0.225552
+mrole	mrole_DoubleWishboneReducedRear	Upper Control Arm|Location Upright	v	0.035559999999999994,0.71526400000000001,0.21589999999999998
+mrole	mrole_DoubleWishboneReducedRear	Lower Control Arm|Location Chassis Front	v	0.22326599999999996,0.30708599999999997,0
+mrole	mrole_DoubleWishboneReducedRear	Lower Control Arm|Location Chassis Back	v	-0.22326599999999996,0.30708599999999997,0
+mrole	mrole_DoubleWishboneReducedRear	Lower Control Arm|Location Upright	v	0.035559999999999994,0.78638399999999997,-0.11811000000000001
+mrole	mrole_DoubleWishboneReducedRear	Tierod|Location Chassis	v	0.22326599999999996,0.41605199999999998,0.058673999999999997
+mrole	mrole_DoubleWishboneReducedRear	Tierod|Location Upright	v	0.17028159999999998,0.82110579999999989,-0.0092709999999999997
+mrole	mrole_DoubleWishboneReducedRear	Shock|Location Chassis	v	-0.10388599999999999,0.71602600000000005,0.32308799999999999
+mrole	mrole_DoubleWishboneReducedRear	Shock|Location Upright	v	-0.10388599999999999,0.78638399999999997,-0.038353999999999999
+mrole	mrole_DoubleWishboneReducedRear	Shock|Free Length	n	0.38176199999999999
+mrole	mrole_DoubleWishboneReducedRear	Shock|Spring Coefficient	n	369167.23115999997
+mrole	mrole_DoubleWishboneReducedRear	Shock|Damping Coefficient	n	35025.353999999999
+mrole	mrole_DoubleWishboneReducedRear	Axle|Inertia	n	0.40000000000000002

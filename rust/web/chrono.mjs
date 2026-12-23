@@ -22837,8 +22837,10 @@ export async function createVehicleModels(source) {
             return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
         },
         // The description of a class with the values of the compiled C++ class where it contradicts its
-        // documentation when compiledQuirks is set: the driven axles [1, 1] and the 2.3 m wheelbase of
-        // Duro_Vehicle and U401_Vehicle, the converter capacity map of FMTV_AutomaticTransmissionShafts.
+        // documentation when compiledQuirks is set: the driven axles [1, 1] of Duro_Vehicle, U401_Vehicle and
+        // UAZBUS_Vehicle, the 2.3 m wheelbase of Duro_Vehicle and U401_Vehicle and the 4.225 m wheelbase of
+        // mrole_VehicleReduced, the front brake classes on the rear axle of UAZBUS_Vehicle, the converter
+        // capacity map of FMTV_AutomaticTransmissionShafts.
         compiledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
