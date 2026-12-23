@@ -9,6 +9,7 @@
 //! velocity in the world frame (m/s) and the angular velocity in the body
 //! frame (rad/s).
 
+use super::particles::ParticleRows;
 use super::solver::SchurProblem;
 use super::{Contact, ContactBatch, Mode};
 use crate::collision::system::RigidContact;
@@ -60,6 +61,17 @@ pub struct RigidRigid {
     m_inv_d: Vec<(usize, usize, f64)>,
     // Rows of the contacts (`num_unilaterals`).
     unilaterals: usize,
+    // Velocity columns of the bodies.
+    rigid_dof: usize,
+}
+
+/// The particles of a 3-DOF container in one build: their number, the
+/// particle mass (kg) and the rows of the container.
+#[derive(Clone, Copy, Debug)]
+pub struct NodeInput<'a> {
+    pub particles: usize,
+    pub mass: f64,
+    pub rows: &'a ParticleRows,
 }
 
 // Cross and Rotate of multicore_math (real3.h, real4.cpp) round as
@@ -138,6 +150,38 @@ impl RigidRigid {
         recovery_speed: f64,
         full_inertia: bool,
     ) -> Option<Self> {
+        Self::with_nodes(
+            mode,
+            contacts,
+            materials,
+            bilaterals,
+            None,
+            bodies,
+            dt,
+            alpha,
+            recovery_speed,
+            full_inertia,
+        )
+    }
+
+    /// [`Self::with_bilaterals`] with the particles of a 3-DOF container:
+    /// three velocity columns per particle after those of the bodies, with
+    /// the inverse mass `1 / mass` of `ComputeInvMass`, and the rows of the
+    /// container after the bilateral rows. `None` also for a row column
+    /// out of range or a mass whose inverse is not finite.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_nodes(
+        mode: Mode,
+        contacts: &[RigidContact],
+        materials: &[Contact],
+        bilaterals: &[BilateralRow],
+        nodes: Option<NodeInput>,
+        bodies: &[Body],
+        dt: f64,
+        alpha: f64,
+        recovery_speed: f64,
+        full_inertia: bool,
+    ) -> Option<Self> {
         let nb = bodies.len();
         let nc = contacts.len();
         if nb > MAX_BODIES
@@ -146,6 +190,24 @@ impl RigidRigid {
             || bilaterals.len() > MAX_BILATERALS
         {
             return None;
+        }
+        let np = nodes.map_or(0, |n| n.particles);
+        let dof = 6 * nb + 3 * np;
+        if let Some(n) = nodes {
+            let r = n.rows;
+            let rows = r.block.rows();
+            if np > super::particles::MAX_PARTICLES
+                || !(n.mass.is_finite() && n.mass > 0. && (1.0 / n.mass).is_finite())
+                || r.rows.len() != rows
+                || r.bias.len() != rows
+                || r.compliance.len() != rows
+                || r.rows
+                    .iter()
+                    .flatten()
+                    .any(|e| e.0 >= dof || !e.1.is_finite())
+            {
+                return None;
+            }
         }
         for r in bilaterals {
             let [a, b] = r.bodies;
@@ -200,7 +262,8 @@ impl RigidRigid {
         let conj = |q: Quat| Quat::new(q.w, -q.x, -q.y, -q.z);
         let width = mode.width();
         let unilaterals = width * nc;
-        let total = unilaterals + bilaterals.len();
+        let node_rows = nodes.map_or(0, |n| n.rows.rows.len());
+        let total = unilaterals + bilaterals.len() + node_rows;
         let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); total];
         for (i, c) in contacts.iter().enumerate() {
             let (a, b) = c.bodies;
@@ -250,6 +313,10 @@ impl RigidRigid {
                 row.extend(r.jacobian[k].iter().enumerate().map(|(c, &v)| (col + c, v)));
             }
         }
+        if let Some(n) = nodes {
+            let first = unilaterals + bilaterals.len();
+            rows[first..].clone_from_slice(&n.rows.rows);
+        }
         let d_t: Vec<_> = rows
             .iter()
             .enumerate()
@@ -277,9 +344,14 @@ impl RigidRigid {
             }
         }
 
+        if let Some(n) = nodes {
+            let inv = 1.0 / n.mass;
+            m_inv.extend((6 * nb..dof).map(|k| vec![(k, inv)]));
+        }
+
         // M^-1 D: the conservative sparse product (full tensor) or the
         // scaled copy of D (diagonal), in storage order.
-        let mut d_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); 6 * nb];
+        let mut d_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); dof];
         for &(i, c, v) in &d_t {
             d_rows[c].push((i, v));
         }
@@ -310,14 +382,20 @@ impl RigidRigid {
             .map(|m| [m.friction[0], m.friction[1], m.friction[2], m.cohesion])
             .collect();
         let mut e = batch.diagonal().to_vec();
-        e.resize(total, 0.);
+        e.resize(unilaterals + bilaterals.len(), 0.);
         let mut bias = batch.bias().to_vec();
         bias.extend(bilaterals.iter().map(|r| r.rhs));
-        let problem = SchurProblem::with_bilaterals(
+        if let Some(n) = nodes {
+            e.extend_from_slice(&n.rows.compliance);
+            bias.extend_from_slice(&n.rows.bias);
+        }
+        let block = nodes.map(|n| n.rows.block.clone()).unwrap_or_default();
+        let problem = SchurProblem::with_nodes(
             mode,
             &friction,
             bilaterals.len(),
-            6 * nb,
+            block,
+            dof,
             &d_t,
             &m_inv_d,
             &e,
@@ -329,6 +407,7 @@ impl RigidRigid {
             d_t,
             m_inv_d,
             unilaterals,
+            rigid_dof: 6 * nb,
         })
     }
 
@@ -392,6 +471,7 @@ impl RigidRigid {
         for &(k, d, v) in self.d_t.iter().take_while(|e| e.0 < self.unilaterals) {
             sums[d] += v * gamma[k];
         }
+        sums.truncate(self.rigid_dof);
         let out: Vec<f64> = sums.iter().map(|f| f / step).collect();
         out.iter().all(|v| v.is_finite()).then_some(out)
     }

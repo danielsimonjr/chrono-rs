@@ -6,6 +6,7 @@ use crate::collision::system::{ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
 use crate::multicore_contact::links::{LinkLock, LockKind};
+use crate::multicore_contact::particles::{ParticleContainer, ParticleSettings, MAX_PARTICLES};
 use crate::multicore_contact::settings::SolverType;
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
 use crate::multicore_contact::system::{ContactReport, RigidBody, SystemNsc, SystemSmc};
@@ -420,6 +421,99 @@ pub extern "C" fn multicore_nsc_bilateral_impulses() -> i32 {
     SYSTEM
         .with_borrow(|slot| {
             let out = slot.as_ref()?.bilateral_impulses().to_vec();
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
+/// Values of the settings record of [`multicore_nsc_set_particles`].
+const PARTICLE_SETTINGS: usize = 14;
+
+/// `Add3DOFContainer` with a `ChParticleContainer` of `count` particles
+/// ([`SystemNsc::set_particles`]). DATA holds the settings (kernel radius,
+/// collision envelope, contact recovery speed, contact cohesion, contact
+/// compliance, contact friction, maximum velocity, alpha, family group and
+/// mask bits as integers 0 to 32767, mass, friction, cohesion,
+/// compliance), then six values per particle: position and velocity.
+/// False, with the system unchanged, without a system, for more than
+/// [`MAX_PARTICLES`] particles, a DATA length other than 14 + 6 count or
+/// an invalid value.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_particles(count: usize) -> bool {
+    if count > MAX_PARTICLES {
+        return false;
+    }
+    let Some(container) = DATA.with_borrow(|d| {
+        if d.len() != PARTICLE_SETTINGS + 6 * count {
+            return None;
+        }
+        let bits = |v: f64| code(v, 0x8000).map(|b| b as i16);
+        let settings = ParticleSettings {
+            kernel_radius: d[0],
+            collision_envelope: d[1],
+            contact_recovery_speed: d[2],
+            contact_cohesion: d[3],
+            contact_compliance: d[4],
+            contact_mu: d[5],
+            max_velocity: d[6],
+            alpha: d[7],
+            family: (bits(d[8])?, bits(d[9])?),
+            mass: d[10],
+            mu: d[11],
+            cohesion: d[12],
+            compliance: d[13],
+        };
+        let mut c = ParticleContainer::new(settings)?;
+        let records = d[PARTICLE_SETTINGS..].as_chunks::<6>().0;
+        let pos: Vec<Vec3> = records
+            .iter()
+            .map(|r| Vec3::new(r[0], r[1], r[2]))
+            .collect();
+        let vel: Vec<Vec3> = records
+            .iter()
+            .map(|r| Vec3::new(r[3], r[4], r[5]))
+            .collect();
+        c.add(&pos, &vel).then_some(c)
+    }) else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .map(|sys| sys.set_particles(container))
+            .is_some()
+    })
+}
+
+/// The particles: DATA receives six values per particle in insertion
+/// order (position, velocity); returns the DATA length, or -1 without a
+/// system or a particle container.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_particles() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let c = slot.as_ref()?.particles()?;
+            let mut out = Vec::new();
+            out.try_reserve_exact(6 * c.len()).ok()?;
+            for (p, v) in c.positions().iter().zip(c.velocities()) {
+                out.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
+            }
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
+/// The impulses of all rows of the last step (`host_data.gamma`: contact
+/// rows in the packed layout, bilateral rows, 3-DOF rows): DATA receives
+/// one value per row; returns the DATA length, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_impulses() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let out = slot.as_ref()?.impulses().to_vec();
             let n = out.len() as i32;
             DATA.set(out);
             Some(n)

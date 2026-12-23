@@ -19,8 +19,9 @@
 //! start of each step ([`SystemNsc::add_link`], [`super::links`]); other
 //! bilateral rows enter as inputs ([`SystemNsc::set_bilaterals`]).
 
-use super::constraints::{BilateralRow, Body as RowBody, RigidRigid, MAX_BODIES};
+use super::constraints::{BilateralRow, Body as RowBody, NodeInput, RigidRigid, MAX_BODIES};
 use super::links::{link_rows, LinkLock, MAX_LINKS};
+use super::particles::{particle_neighbors, ParticleContainer};
 use super::settings::{SolverSettings, SolverType};
 use super::smc;
 use super::solver::{Outcome, RhsUpdate, SolverMemory};
@@ -278,6 +279,8 @@ pub struct SystemNsc {
     // Step lengths, lambda_max and the power vector between solves.
     memory: SolverMemory,
     last: Option<StepData>,
+    // The 3-DOF container of Add3DOFContainer.
+    particles: Option<ParticleContainer>,
 }
 
 impl Default for SystemNsc {
@@ -316,7 +319,20 @@ impl SystemNsc {
             links: Vec::new(),
             memory: SolverMemory::default(),
             last: None,
+            particles: None,
         }
+    }
+
+    /// `Add3DOFContainer` with a `ChParticleContainer`: the particles take
+    /// part in every later step (see [`super::particles`]), replacing an
+    /// earlier container.
+    pub fn set_particles(&mut self, container: ParticleContainer) {
+        self.particles = Some(container);
+    }
+
+    /// The particle container, if any.
+    pub fn particles(&self) -> Option<&ParticleContainer> {
+        self.particles.as_ref()
     }
 
     /// `AddBody` with the collision model of the body: each shape with its
@@ -550,6 +566,19 @@ impl SystemNsc {
     /// `DoStepDynamics(dt)`: one step of `AdvanceDynamics`. On any error
     /// (invalid step, refused settings, too many contacts, a non-finite
     /// result) the system is left unchanged and `None` is returned.
+    // UpdateMaterialSurfaceData: sliding friction and cohesion of the first
+    // shape of every body, zero without shapes.
+    fn first_shape_friction(&self) -> Vec<(f32, f32)> {
+        let mut out = vec![None; self.bodies.len()];
+        for (shape, m) in self.collision.shapes().iter().zip(&self.materials) {
+            let slot = &mut out[shape.body];
+            if slot.is_none() {
+                *slot = Some((m.friction.sliding_friction, m.cohesion));
+            }
+        }
+        out.into_iter().map(|f| f.unwrap_or((0., 0.))).collect()
+    }
+
     pub fn step(&mut self, dt: f64) -> Option<StepReport> {
         if !(dt.is_finite() && dt > 0.) {
             return None;
@@ -558,11 +587,24 @@ impl SystemNsc {
         // Setup: the tolerance at impulse level.
         solver.tol_speed = dt * solver.tolerance;
 
-        // UpdateRigidBodies.
-        let (v, hf, states) = load(&self.bodies, self.gravity, dt);
+        // UpdateRigidBodies, Update3DOFBodies and ProcessParticles; the
+        // particle velocities follow the sorted order (PostProcess).
+        let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
+        let particles = self.particles.as_ref().filter(|p| !p.is_empty());
+        let neighbors = match particles {
+            Some(p) => {
+                let n = particle_neighbors(p.positions(), p.settings())?;
+                hf.extend(p.gravity_impulse(self.gravity, dt));
+                v.extend(p.sorted_velocities(&n));
+                Some(n)
+            }
+            None => None,
+        };
 
         // Collision and ReportContacts.
-        let outcome = self.collision.run(&states)?;
+        let outcome = self
+            .collision
+            .run_bounded(&states, neighbors.as_ref().map(|n| (n.min, n.max)))?;
         if outcome.contacts.len() > self.contact_limit {
             return None;
         }
@@ -592,11 +634,34 @@ impl SystemNsc {
         let row_bodies = row_bodies(&self.bodies, &outcome.active);
         let mode = solver.solver_mode;
         let bilaterals = step_rows(&self.links, &self.bilaterals, &self.bodies, &solver, dt)?;
-        let rows = RigidRigid::with_bilaterals(
+        let node_rows = match (particles, &neighbors) {
+            (Some(p), Some(n)) => {
+                let s = p.settings();
+                let found = self.collision.rigid_particle(
+                    &outcome,
+                    &n.sorted,
+                    s.kernel_radius,
+                    s.family,
+                )?;
+                let friction = self.first_shape_friction();
+                Some(p.rows(n, &found, &row_bodies, &friction, dt, self.compiled_quirks)?)
+            }
+            _ => None,
+        };
+        let nodes = match (particles, &node_rows) {
+            (Some(p), Some(rows)) => Some(NodeInput {
+                particles: p.len(),
+                mass: p.settings().mass,
+                rows,
+            }),
+            _ => None,
+        };
+        let rows = RigidRigid::with_nodes(
             mode,
             &outcome.contacts,
             &materials,
             &bilaterals,
+            nodes,
             &row_bodies,
             dt,
             solver.alpha,
@@ -662,9 +727,22 @@ impl SystemNsc {
             m_invk
         };
 
-        // AdvanceDynamics.
+        // AdvanceDynamics, then UpdatePosition of the particles.
         let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
+        let moved = match (particles, &neighbors) {
+            (Some(p), Some(n)) => {
+                let mut p = p.clone();
+                if !p.advance(n, &velocity[6 * self.bodies.len()..], dt) {
+                    return None;
+                }
+                Some(p)
+            }
+            _ => None,
+        };
         self.bodies = bodies;
+        if moved.is_some() {
+            self.particles = moved;
+        }
         self.solver.tol_speed = solver.tol_speed;
         self.solver.local_solver_mode = local;
         self.memory = memory;

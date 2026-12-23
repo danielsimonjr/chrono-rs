@@ -1,0 +1,386 @@
+//! Replay of multicore-particles.csv (src/tests/rust/multicore-particles.sh):
+//! three ChSystemMulticoreNSC scenes with a ChParticleContainer, compared
+//! step by step on the state of every body and particle and on the
+//! impulses of all rows.
+
+use chrono_rs::collision::system::{ModelShape, Narrowphase, ShapeInstance};
+use chrono_rs::math::{Quat, Vec3};
+use chrono_rs::multicore_contact::particles::{
+    bounding_box, particle_neighbors, ParticleContainer, ParticleSettings, MAX_NEIGHBORS,
+    MAX_PARTICLES,
+};
+use chrono_rs::multicore_contact::settings::{SolverSettings, SolverType};
+use chrono_rs::multicore_contact::system::{RigidBody, SystemNsc};
+use chrono_rs::multicore_contact::Mode;
+use chrono_rs::physics::contact_material::ContactMaterialNsc;
+
+const TABLE: &str = include_str!("multicore-particles.csv");
+const TOL: f64 = 1e-12;
+
+fn material(mu: f32) -> ContactMaterialNsc {
+    let mut m = ContactMaterialNsc::default();
+    m.friction.set_friction(mu);
+    m
+}
+
+fn shape(shape: ModelShape, position: Vec3) -> ShapeInstance {
+    ShapeInstance {
+        shape,
+        position,
+        rotation: Quat::IDENTITY,
+    }
+}
+
+fn fixed(position: Vec3) -> RigidBody {
+    let mut b = RigidBody::new(
+        1.,
+        Vec3::new(1., 1., 1.),
+        Vec3::ZERO,
+        position,
+        Quat::IDENTITY,
+    )
+    .unwrap();
+    b.set_fixed(true);
+    b.enable_collision(true);
+    b
+}
+
+/// The 27 particles of the generator, read from its first row (positions
+/// and velocities after the one fixed body of scene 0).
+fn lattice() -> (Vec<Vec3>, Vec<Vec3>) {
+    let row: Vec<f64> = TABLE
+        .lines()
+        .next()
+        .unwrap()
+        .split(',')
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let values = &row[8 + 13..];
+    assert_eq!(values.len(), 27 * 6);
+    let at = |i: usize, k: usize| {
+        Vec3::new(
+            values[6 * i + k],
+            values[6 * i + k + 1],
+            values[6 * i + k + 2],
+        )
+    };
+    (
+        (0..27).map(|i| at(i, 0)).collect(),
+        (0..27).map(|i| at(i, 3)).collect(),
+    )
+}
+
+fn settings(scene: usize) -> ParticleSettings {
+    let mut s = ParticleSettings {
+        kernel_radius: 0.1,
+        collision_envelope: 0.001,
+        mass: 0.05,
+        contact_recovery_speed: 0.5,
+        max_velocity: 20.,
+        ..ParticleSettings::default()
+    };
+    match scene {
+        0 => s.max_velocity = 2.5,
+        1 => {
+            s.mu = 0.3;
+            s.cohesion = 0.01;
+            s.compliance = 1e-6;
+            s.alpha = 0.1;
+        }
+        _ => {
+            s.mu = 0.2;
+            s.contact_mu = 0.4;
+        }
+    }
+    s
+}
+
+fn scene(index: usize) -> SystemNsc {
+    scene_with(index, index == 3)
+}
+
+/// Scene `index` of the generator; scene 3 is scene 2 with a normal stage.
+fn scene_with(index: usize, compiled_quirks: bool) -> SystemNsc {
+    let mut sys = SystemNsc::with_quirks(compiled_quirks);
+    assert!(sys.set_gravity(Vec3::new(0., 0., -9.81)));
+    let (mode, normal, sliding) = match index {
+        0 | 1 => (Mode::Normal, 40, 0),
+        2 => (Mode::Sliding, 0, 40),
+        _ => (Mode::Sliding, 10, 40),
+    };
+    sys.set_solver_settings(SolverSettings {
+        solver_mode: mode,
+        max_iteration_normal: normal,
+        max_iteration_sliding: sliding,
+        max_iteration_spinning: 0,
+        max_iteration_bilateral: 0,
+        tolerance: 1e-4,
+        ..SolverSettings::default()
+    });
+    let c = sys.collision_mut();
+    c.set_envelope(0.005).unwrap();
+    c.set_narrowphase(Narrowphase::Hybrid);
+    if index < 2 {
+        let anchor = fixed(Vec3::new(0., 0., -5.));
+        let s = shape(ModelShape::Sphere { radius: 0.01 }, Vec3::ZERO);
+        sys.add_body(anchor, &[(s, material(0.5))]).unwrap();
+    } else {
+        let ground = fixed(Vec3::ZERO);
+        let floor = shape(
+            ModelShape::Box {
+                half: Vec3::new(1., 1., 0.1),
+            },
+            Vec3::new(0., 0., -0.1),
+        );
+        sys.add_body(ground, &[(floor, material(0.5))]).unwrap();
+        let mut ball = RigidBody::new(
+            0.4,
+            Vec3::new(0.0036, 0.0036, 0.0036),
+            Vec3::ZERO,
+            Vec3::new(0.03, -0.02, 0.48),
+            Quat::IDENTITY,
+        )
+        .unwrap();
+        assert!(ball.set_velocity(Vec3::new(0., 0., -1.)));
+        ball.enable_collision(true);
+        let s = shape(ModelShape::Sphere { radius: 0.15 }, Vec3::ZERO);
+        sys.add_body(ball, &[(s, material(0.2))]).unwrap();
+    }
+    let mut p = ParticleContainer::new(settings(index)).unwrap();
+    let (pos, vel) = lattice();
+    assert!(p.add(&pos, &vel));
+    sys.set_particles(p);
+    sys
+}
+
+fn state(sys: &SystemNsc) -> Vec<f64> {
+    let mut out = Vec::new();
+    for b in sys.bodies() {
+        let (p, q, v, w) = (
+            b.position(),
+            b.rotation(),
+            b.velocity(),
+            b.angular_velocity_local(),
+        );
+        out.extend([
+            p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+        ]);
+    }
+    let c = sys.particles().unwrap();
+    for (p, v) in c.positions().iter().zip(c.velocities()) {
+        out.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
+    }
+    out
+}
+
+fn compare(got: &[f64], expected: &[f64], what: &str, worst: &mut f64) {
+    assert_eq!(got.len(), expected.len(), "{what}: column count");
+    for (j, (a, e)) in got.iter().zip(expected).enumerate() {
+        let err = (a - e).abs();
+        *worst = worst.max(err);
+        assert!(err <= TOL, "{what} column {j}: {a} vs {e}");
+    }
+}
+
+#[test]
+fn particle_scenes_follow_the_compiled_steps() {
+    let rows: Vec<Vec<f64>> = TABLE
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let mut worst = 0f64;
+    let mut checked = 0;
+    for index in 0..4 {
+        let mut sys = scene(index);
+        for r in rows.iter().filter(|r| r[0] as usize == index) {
+            let step = r[1] as usize;
+            if r[2] == 0. {
+                if step > 0 {
+                    assert!(sys.step(0.005).is_some(), "scene {index} step {step}");
+                    assert_eq!(
+                        sys.contacts().len(),
+                        r[3] as usize,
+                        "scene {index} step {step}: rigid contacts"
+                    );
+                }
+                compare(
+                    &state(&sys),
+                    &r[8..],
+                    &format!("scene {index} step {step} state"),
+                    &mut worst,
+                );
+                checked += 1;
+            } else {
+                compare(
+                    sys.impulses(),
+                    &r[3..],
+                    &format!("scene {index} step {step} impulses"),
+                    &mut worst,
+                );
+            }
+        }
+    }
+    assert_eq!(checked, 127);
+    println!("127 states, largest error {worst:.1e}");
+}
+
+#[test]
+fn a_staged_solve_keeps_the_particle_rows_unless_compiled() {
+    // The normal stage below SLIDING: the compiled product leaves the
+    // 3-DOF rows out, the documented one keeps them, so the steps differ;
+    // both stay finite and the documented particles stay above the floor.
+    let mut compiled = scene_with(3, true);
+    let mut documented = scene_with(3, false);
+    for _ in 0..3 {
+        assert!(compiled.step(0.005).is_some());
+        assert!(documented.step(0.005).is_some());
+    }
+    assert_ne!(state(&compiled), state(&documented));
+    // The compiled SetR reads past the rows in step 4 (C++ corrupts its
+    // heap there): the step is refused with the state kept.
+    let before = state(&compiled);
+    assert!(compiled.step(0.005).is_none());
+    assert_eq!(state(&compiled), before);
+    for _ in 0..40 {
+        assert!(documented.step(0.005).is_some());
+    }
+    let p = documented.particles().unwrap();
+    assert!(
+        p.positions().iter().all(|p| p.z > 0.04),
+        "{:?}",
+        p.positions()
+    );
+}
+
+#[test]
+fn particles_alone_need_no_rigid_shape() {
+    // C++ crashes here (ChConstraintUtils.cpp:126 reads counts that
+    // ChNarrowphase.cpp:71 cleared); the documented step runs.
+    let mut sys = SystemNsc::new();
+    let mut p = ParticleContainer::new(settings(0)).unwrap();
+    let (pos, vel) = lattice();
+    assert!(p.add(&pos, &vel));
+    sys.set_particles(p);
+    for _ in 0..5 {
+        assert!(sys.step(0.005).is_some());
+    }
+    // The particles fall together: the center of mass follows gravity.
+    let c = sys.particles().unwrap();
+    let z: f64 = c.positions().iter().map(|p| p.z).sum::<f64>() / 27.;
+    let z0: f64 = pos.iter().map(|p| p.z).sum::<f64>() / 27.;
+    assert!(z < z0);
+}
+
+#[test]
+fn particle_momentum_is_kept_without_gravity() {
+    // Contacts between particles only exchange momentum.
+    let mut sys = SystemNsc::new();
+    assert!(sys.set_gravity(Vec3::ZERO));
+    let mut s = settings(1);
+    s.max_velocity = 100.;
+    let mut p = ParticleContainer::new(s).unwrap();
+    let (pos, vel) = lattice();
+    assert!(p.add(&pos, &vel));
+    sys.set_particles(p);
+    let total = |sys: &SystemNsc| {
+        let v = sys.particles().unwrap().velocities();
+        v.iter().fold(Vec3::ZERO, |a, &b| a + b)
+    };
+    let before = total(&sys);
+    for _ in 0..10 {
+        assert!(sys.step(0.005).is_some());
+    }
+    let after = total(&sys);
+    assert!((after - before).norm() < 1e-9, "{before:?} {after:?}");
+}
+
+#[test]
+fn invalid_particles_are_refused() {
+    assert!(ParticleContainer::new(ParticleSettings {
+        kernel_radius: 0.,
+        ..ParticleSettings::default()
+    })
+    .is_none());
+    assert!(ParticleContainer::new(ParticleSettings {
+        mu: f64::NAN,
+        ..ParticleSettings::default()
+    })
+    .is_none());
+    let mut p = ParticleContainer::new(ParticleSettings::default()).unwrap();
+    let one = [Vec3::ZERO];
+    assert!(!p.add(&one, &[Vec3::ZERO, Vec3::ZERO]));
+    assert!(!p.add(&[Vec3::new(f64::NAN, 0., 0.)], &[]));
+    assert!(p.is_empty());
+    let many = vec![Vec3::ZERO; MAX_PARTICLES + 1];
+    assert!(!p.add(&many, &[]));
+    assert!(p.add(&many[..MAX_PARTICLES], &[]));
+    assert_eq!(p.len(), MAX_PARTICLES);
+    assert_eq!(p.velocities()[0], Vec3::ZERO);
+    let before = p.clone();
+    assert!(!p.set_settings(ParticleSettings {
+        mass: -1.,
+        ..ParticleSettings::default()
+    }));
+    assert_eq!(p, before);
+}
+
+#[test]
+fn a_crowded_particle_refuses_the_step_and_keeps_the_state() {
+    // 65 particles within reach of each other: the neighbour list would pass
+    // 64, where C++ cuts it and miscounts its rows.
+    let s = ParticleSettings {
+        kernel_radius: 0.1,
+        ..ParticleSettings::default()
+    };
+    let pos: Vec<Vec3> = (0..MAX_NEIGHBORS + 1)
+        .map(|i| Vec3::new(0.0005 * i as f64, 0., 0.))
+        .collect();
+    assert!(particle_neighbors(&pos, &s).is_none());
+    assert!(particle_neighbors(&pos[..MAX_NEIGHBORS], &s).is_some());
+    let mut sys = SystemNsc::new();
+    let mut p = ParticleContainer::new(s).unwrap();
+    assert!(p.add(&pos, &[]));
+    sys.set_particles(p.clone());
+    assert!(sys.step(0.01).is_none());
+    assert_eq!(sys.particles(), Some(&p));
+    assert_eq!(sys.time(), 0.);
+}
+
+#[test]
+fn neighbours_are_symmetric_and_include_the_particle() {
+    let (pos, _) = lattice();
+    let s = settings(0);
+    let n = particle_neighbors(&pos, &s).unwrap();
+    let reach = s.kernel_radius + 2. * s.collision_envelope;
+    for (a, list) in n.lists.iter().enumerate() {
+        assert!(list.contains(&a));
+        for &b in list {
+            assert!(n.lists[b].contains(&a));
+            assert!((n.sorted[a] - n.sorted[b]).norm() < reach);
+        }
+    }
+    // Every pair within reach is found.
+    for a in 0..27 {
+        for b in 0..27 {
+            if (n.sorted[a] - n.sorted[b]).norm() < reach * 0.999 {
+                assert!(n.lists[a].contains(&b));
+            }
+        }
+    }
+    let (lo, hi) = bounding_box(&pos, s.kernel_radius + s.collision_envelope).unwrap();
+    assert_eq!((lo, hi), (n.min, n.max));
+}
+
+#[test]
+fn jacobi_and_gauss_seidel_refuse_particle_rows() {
+    for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
+        let mut sys = scene(1);
+        sys.change_solver_type(kind);
+        let mut s = *sys.solver_settings();
+        s.solver_type = kind;
+        sys.set_solver_settings(s);
+        let before = state(&sys);
+        assert!(sys.step(0.005).is_none());
+        assert_eq!(state(&sys), before);
+    }
+}

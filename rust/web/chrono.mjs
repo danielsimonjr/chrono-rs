@@ -23925,6 +23925,22 @@ function multicoreRows(wasm, n) {
     });
 }
 
+// Add3DOFContainer with a ChParticleContainer: {positions, velocities,
+// settings} with the fields of Ch3DOFContainer and ChParticleContainer and
+// their C++ defaults; family is [group, mask] bits.
+function setMulticoreParticles(wasm, { positions, velocities = [], ...settings }) {
+    check(Array.isArray(positions) && positions.length <= 4096 && Array.isArray(velocities) && velocities.length <= positions.length);
+    const {
+        kernelRadius = .04, collisionEnvelope = 0, contactRecoverySpeed = 10, contactCohesion = 0, contactCompliance = 0,
+        contactMu = 0, maxVelocity = 20, alpha = 0, family = [1, 0x7fff], mass = .037037, mu = 0, cohesion = 0, compliance = 0,
+    } = settings;
+    check(Array.isArray(family) && family.length === 2);
+    const records = positions.flatMap((p, i) => [...vector(p), ...vector(velocities[i] ?? [0, 0, 0])]);
+    writeVectors(wasm, wasm.mesh_values, [kernelRadius, collisionEnvelope, contactRecoverySpeed, contactCohesion,
+        contactCompliance, contactMu, maxVelocity, alpha, ...family, mass, mu, cohesion, compliance], records);
+    check(wasm.multicore_nsc_set_particles(positions.length));
+}
+
 // ChSystemMulticoreNSC: rigid bodies with primitive collision shapes, the
 // multicore collision system and the staged NSC solve. Settings follow
 // ChSettings.h; `solver` is ChangeSolverType, `settingsSolver` the field
@@ -23933,7 +23949,7 @@ export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
     tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100,
     cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, narrowphase = "hybrid", clampBilaterals = true, bilateralClampSpeed = .6,
-    bodies = [], links = [],
+    bodies = [], links = [], particles,
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
     const narrowphases = ["mpr", "prims", "hybrid"];
@@ -23981,10 +23997,28 @@ export async function createMulticoreSystem(source, {
     }
     check(Array.isArray(links) && links.length <= 4096);
     for (const link of links) addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link);
+    if (particles !== undefined) setMulticoreParticles(wasm, particles);
     const count = bodies.length;
     return {
         // AddLink of a ChLinkLock (see addMulticoreLink); returns its index.
         addLink: link => addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link),
+        // The particle container of the next steps (see setMulticoreParticles).
+        setParticles: container => setMulticoreParticles(wasm, container),
+        // Positions and velocities of the particles in insertion order.
+        particles() {
+            const n = wasm.multicore_nsc_particles();
+            check(n >= 0);
+            const out = n ? geometryResult(wasm, n) : new Float64Array(0);
+            return Array.from({ length: n / 6 }, (_, i) => ({
+                position: Array.from(out.subarray(6 * i, 6 * i + 3)), velocity: Array.from(out.subarray(6 * i + 3, 6 * i + 6)),
+            }));
+        },
+        // The impulses of all rows of the last step (contacts, bilateral rows, particle rows).
+        impulses() {
+            const n = wasm.multicore_nsc_impulses();
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
         // The rows of the links and setBilaterals that a step of dt solves.
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_nsc_bilateral_rows(dt)),
         step(dt) {

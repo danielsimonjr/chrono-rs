@@ -7,6 +7,7 @@
 pub mod constraints;
 pub mod fluid_kernels;
 pub mod links;
+pub mod particles;
 pub mod settings;
 pub mod smc;
 pub mod solver;

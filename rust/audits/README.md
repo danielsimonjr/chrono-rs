@@ -75,7 +75,7 @@ item or a test that never names the item.
 | [ChCollisionSystemMulticore.h](ChCollisionSystemMulticore.h.tsv) | 36 | 13 | 13 | 13 | 1 |
 | [ChCollisionUtils.h](ChCollisionUtils.h.tsv) | 61 | 12 | 12 | 12 | 39 |
 | [ChConvexShape.h](ChConvexShape.h.tsv) | 71 | 26 | 28 | 26 | 31 |
-| [ChNarrowphase.h](ChNarrowphase.h.tsv) | 26 | 4 | 4 | 4 | 3 |
+| [ChNarrowphase.h](ChNarrowphase.h.tsv) | 26 | 0 | 0 | 0 | 5 |
 | [ChRayTest.h](ChRayTest.h.tsv) | 14 | 4 | 4 | 4 | 1 |
 | [ChAlignedAllocator.h](ChAlignedAllocator.h.tsv) | 39 | 39 | 39 | 39 | 0 |
 | [ChApiCE.h](ChApiCE.h.tsv) | 2 | 2 | 2 | 2 | 0 |
@@ -951,9 +951,10 @@ item or a test that never names the item.
 | [ChContactContainerMulticoreSMC.h](ChContactContainerMulticoreSMC.h.tsv) | 6 | 2 | 2 | 2 | 0 |
 | [ChConstraintBilateral.h](ChConstraintBilateral.h.tsv) | 7 | 1 | 1 | 1 | 0 |
 | [ChConstraintRigidRigid.h](ChConstraintRigidRigid.h.tsv) | 20 | 2 | 2 | 2 | 12 |
-| [ChConstraintUtils.h](ChConstraintUtils.h.tsv) | 19 | 14 | 14 | 14 | 2 |
+| [ChConstraintUtils.h](ChConstraintUtils.h.tsv) | 19 | 6 | 6 | 6 | 2 |
+| [Ch3DOFContainer.h](Ch3DOFContainer.h.tsv) | 74 | 30 | 30 | 30 | 36 |
 | [ChFluidKernels.h](ChFluidKernels.h.tsv) | 17 | 0 | 0 | 0 | 1 |
-| [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 22 | 3 | 3 | 3 | 0 |
+| [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 24 | 3 | 3 | 3 | 1 |
 | [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 15 | 4 | 4 | 4 | 4 |
 | [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 18 | 0 | 0 | 0 | 14 |
 | [ChApiMumps.h](ChApiMumps.h.tsv) | 2 | 2 | 2 | 2 | 0 |
@@ -1441,7 +1442,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27701 | 10645 | 12411 | 11920 | 2381 |
+| **All reviewed declarations** | 27777 | 10663 | 12429 | 11938 | 2420 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

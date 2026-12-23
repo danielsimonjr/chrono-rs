@@ -5,12 +5,14 @@
 //! active bounding box and the narrowphase dispatch of ChNarrowphase.cpp
 //! (`PreprocessCount`, `PreprocessLocalToParent`, `DispatchMPR`,
 //! `DispatchPRIMS`, `DispatchHybridMPR` and the compaction of
-//! `ProcessRigidRigid`). The broadphase is [`grid_broadphase`], the pair
+//! `ProcessRigidRigid`). The broadphase is [`grid_broadphase`](super::broadphase::grid_broadphase), the pair
 //! routines [`prims_collision`] and [`mpr_collision`]. Lengths are in meters,
 //! bodies are posed at their centers of mass (plain `ChBody`), shapes are
 //! given in the body frame. Results follow a run with one thread.
 
-use super::broadphase::{grid_broadphase, GridBody, GridOutcome, GridShape, GridType};
+use super::broadphase::{
+    grid_broadphase_bounded, hash_index, hash_min, GridBody, GridOutcome, GridShape, GridType,
+};
 use super::broadphase::{MAX_GRID_BODIES, MAX_GRID_SHAPES};
 use super::mpr::mpr_collision;
 use super::prims::{
@@ -131,6 +133,25 @@ pub struct RigidContact {
     pub point_b: Vec3,
     pub depth: f64,
     pub effective_radius: f64,
+}
+
+/// Most contacts of one particle with rigid shapes
+/// (`ChNarrowphase::max_rigid_neighbors`).
+pub const MAX_RIGID_NEIGHBORS: usize = 32;
+/// Most particle-bin entries of one rigid-particle pass.
+pub const MAX_PARTICLE_BIN_ENTRIES: usize = 1 << 20;
+
+/// One contact of [`CollisionSystem::rigid_particle`]: the particle (sorted
+/// index), the body of the shape (`neighbor_rigid_particle`), the normal
+/// from the shape to the particle, the point on the shape (m) and the
+/// signed distance (m, negative in penetration).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ParticleContact {
+    pub particle: usize,
+    pub body: usize,
+    pub normal: Vec3,
+    pub point: Vec3,
+    pub depth: f64,
 }
 
 /// Results of [`CollisionSystem::run`].
@@ -616,9 +637,19 @@ impl CollisionSystem {
     /// Returns None, with nothing changed, for a body referenced by a shape
     /// but missing from `bodies`, more than [`MAX_GRID_BODIES`] bodies, a
     /// non-finite body position or a rotation that is not a unit quaternion,
-    /// a broadphase that [`grid_broadphase`] rejects, or more than
+    /// a broadphase that [`grid_broadphase`](super::broadphase::grid_broadphase) rejects, or more than
     /// [`MAX_SYSTEM_CONTACTS`] contacts.
     pub fn run(&self, bodies: &[BodyState]) -> Option<CollisionOutcome> {
+        self.run_bounded(bodies, None)
+    }
+
+    /// [`Self::run`] with the box of the 3-DOF particles merged into the
+    /// grid bounds (see [`super::broadphase::grid_broadphase_bounded`]).
+    pub fn run_bounded(
+        &self,
+        bodies: &[BodyState],
+        particles: Option<(Vec3, Vec3)>,
+    ) -> Option<CollisionOutcome> {
         if bodies.len() > MAX_GRID_BODIES
             || self.shapes.iter().any(|s| s.body >= bodies.len())
             || bodies
@@ -678,7 +709,13 @@ impl CollisionSystem {
                 collide: b.collide,
             })
             .collect();
-        let grid = grid_broadphase(&grid_shapes, &grid_bodies, self.grid, self.compiled_quirks)?;
+        let grid = grid_broadphase_bounded(
+            &grid_shapes,
+            &grid_bodies,
+            self.grid,
+            self.compiled_quirks,
+            particles,
+        )?;
         // PreprocessLocalToParent.
         let mut shape_position = Vec::with_capacity(n);
         let mut shape_rotation = Vec::with_capacity(n);
@@ -712,6 +749,150 @@ impl CollisionSystem {
             grid,
             contacts,
         })
+    }
+
+    /// `ChNarrowphase::ProcessRigidParticle`: contacts between the shapes of
+    /// a run and the 3-DOF particles at `positions` (sorted order of
+    /// [`crate::multicore_contact::particles`]), each a sphere of radius
+    /// `kernel_radius / 2` with collision family `family` (group, mask).
+    /// A particle is binned on the grid of the run with the reach
+    /// `kernel_radius + envelope`; for every grid bin that holds shapes,
+    /// in bin order, its particles meet the shapes of the bin in bin
+    /// order, at most [`MAX_RIGID_NEIGHBORS`] contacts per particle. A pair
+    /// counts in the bin of the lower corner of the AABB overlap, when the
+    /// families collide. PRIMS runs first with twice the envelope,
+    /// whatever the configured algorithm, and its result is kept only for
+    /// exactly one contact; a pair PRIMS does not handle goes to MPR with
+    /// the envelope. Contacts come per particle, in the order found.
+    /// Empty without a grid. `None` for a non-finite position or radius,
+    /// a run of another system, more than [`MAX_PARTICLE_BIN_ENTRIES`]
+    /// particle-bin entries, or a particle reach outside the grid (C++
+    /// casts the negative bin coordinate to unsigned).
+    pub fn rigid_particle(
+        &self,
+        outcome: &CollisionOutcome,
+        positions: &[Vec3],
+        kernel_radius: f64,
+        family: (i16, i16),
+    ) -> Option<Vec<ParticleContact>> {
+        if !(kernel_radius.is_finite() && kernel_radius > 0.)
+            || positions.iter().any(|p| !p.is_finite())
+            || outcome.aabb_min.len() != self.shapes.len()
+            || outcome.shape_position.len() != self.shapes.len()
+        {
+            return None;
+        }
+        let Some(grid) = &outcome.grid else {
+            return Some(Vec::new());
+        };
+        let reach = kernel_radius + self.envelope;
+        let origin = super::broadphase::axes(grid.origin);
+        let inv = super::broadphase::axes(grid.bin_size).map(|b| 1.0 / b);
+        let bins = grid.bins_per_axis;
+        let rel = |p: Vec3, s: f64| {
+            [
+                p.x + s - origin[0],
+                p.y + s - origin[1],
+                p.z + s - origin[2],
+            ]
+        };
+        // f_bin_intersections and f_bin_number of the particles.
+        let mut entries: Vec<(u64, usize)> = Vec::new();
+        for (p, &pos) in positions.iter().enumerate() {
+            let lo = rel(pos, -reach);
+            let hi = rel(pos, reach);
+            let gmin = hash_min(lo, inv);
+            let gmax = [0, 1, 2].map(|i| (hi[i] * inv[i]).ceil() as i32 as i64 - 1);
+            if gmin.iter().any(|&g| g < 0) {
+                return None;
+            }
+            let count = (0..3)
+                .map(|i| (gmax[i] - gmin[i] + 1).max(0) as usize)
+                .product::<usize>();
+            if entries.len() + count > MAX_PARTICLE_BIN_ENTRIES {
+                return None;
+            }
+            for x in gmin[0]..=gmax[0] {
+                for y in gmin[1]..=gmax[1] {
+                    for z in gmin[2]..=gmax[2] {
+                        entries.push((hash_index([x, y, z], bins), p));
+                    }
+                }
+            }
+        }
+        // Thrust_Sort_By_Key: stable, particles keep their order in a bin.
+        entries.sort_by_key(|e| e.0);
+        let body = |i: usize| {
+            let t = outcome
+                .triangles
+                .get(outcome.triangle_of[i])
+                .copied()
+                .unwrap_or([Vec3::ZERO; 3]);
+            self.convex_body(i, outcome.shape_position[i], outcome.shape_rotation[i], t)
+        };
+        let options = PrimsOptions {
+            separation: 2. * self.envelope,
+            edge_radius: self.edge_radius,
+            compiled_quirks: self.compiled_quirks,
+        };
+        let offset = |v: Vec3| [v.x - origin[0], v.y - origin[1], v.z - origin[2]];
+        let mut found: Vec<Vec<ParticleContact>> = vec![Vec::new(); positions.len()];
+        let rigid = &grid.entries;
+        for group in entries.chunk_by(|a, b| a.0 == b.0) {
+            let bin = group[0].0;
+            let start = rigid.partition_point(|e| e.0 < bin);
+            let end = rigid.partition_point(|e| e.0 <= bin);
+            if start == end {
+                continue;
+            }
+            for &(_, p) in group {
+                let pos = positions[p];
+                let (bmin, bmax) = (rel(pos, -reach), rel(pos, reach));
+                let sphere = ConvexBody {
+                    shape: ConvexShape::Sphere {
+                        radius: kernel_radius * 0.5,
+                    },
+                    position: pos,
+                    rotation: Quat::IDENTITY,
+                };
+                for &(_, a) in &rigid[start..end] {
+                    if found[p].len() >= MAX_RIGID_NEIGHBORS {
+                        break;
+                    }
+                    let shape = &self.shapes[a];
+                    let (amin, amax) = (offset(outcome.aabb_min[a]), offset(outcome.aabb_max[a]));
+                    let corner = [0, 1, 2].map(|k| amin[k].max(bmin[k]));
+                    if hash_index(hash_min(corner, inv), bins) != bin
+                        || !(0..3).all(|k| amin[k] <= bmax[k] && bmin[k] <= amax[k])
+                        || (family.1 & shape.family) == 0
+                        || (shape.mask & family.0) == 0
+                    {
+                        continue;
+                    }
+                    let sa = body(a)?;
+                    let p_out = prims_collision(&sa, &sphere, &options)?;
+                    let contact = if p_out.handled {
+                        match p_out.contacts.as_slice() {
+                            [c] => Some((c.normal, c.point_a, c.depth)),
+                            _ => None,
+                        }
+                    } else {
+                        mpr_collision(&sa, &sphere, self.envelope, self.compiled_quirks)?
+                            .map(|c| (c.normal, c.point_a, c.depth))
+                    };
+                    if let Some((normal, point, depth)) = contact {
+                        found[p].push(ParticleContact {
+                            particle: p,
+                            body: shape.body,
+                            normal,
+                            point,
+                            depth,
+                        });
+                    }
+                }
+            }
+        }
+        Some(found.into_iter().flatten().collect())
     }
 
     // ProcessRigidRigid with the dispatch of the selected algorithm, in pair

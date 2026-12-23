@@ -2586,8 +2586,8 @@ system is built with `compiled_quirks`, and accepts CG and MINRES, for which
 `ChangeSolverType` creates no solver. A step that fails leaves the system
 unchanged; contact forces of the last step follow `CalculateContactForces`.
 A Wasm step takes at most 8192 contacts: 2048 boxes on a floor use 39.6 MiB.
-Bilateral constraints, shafts, motors and 3-DOF containers are not part of
-the step.
+Shafts and motors are not part of the step; links and particle containers
+are described below.
 
 ### Multicore SMC time step
 
@@ -2654,6 +2654,47 @@ compiled sum of two products in `UpdateState` evaluates rows 0 and 1 of its
 second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). Rows of
 shafts, motors and the other link families are not part of the port. A step
 takes at most 4096 links and 16384 rows.
+
+### Multicore particle containers
+
+`multicore_contact::particles::ParticleContainer` is the
+`ChParticleContainer` of `Add3DOFContainer`: points of one mass with the
+settings of `Ch3DOFContainer` (kernel radius as the contact distance,
+collision envelope, recovery speed, rigid-particle friction, cohesion and
+compliance, speed limit, alpha, collision family) and of the particle
+container (friction, cohesion and compliance between particles).
+`SystemNsc::set_particles` adds it to every later step:
+`particle_neighbors` is `ProcessParticles` (a grid over the particle box of
+`ParticleBoundingBox`, a stable sort by cell, 27-cell neighbour lists with
+the particle itself), `CollisionSystem::rigid_particle` is
+`ProcessRigidParticle` (each particle a sphere of half the kernel radius on
+the rigid grid, which the particle box widens; PRIMS with MPR fallback), and
+`ParticleContainer::rows` builds the rigid-particle rows of
+ChConstraintUtils and the particle-particle rows after the bilateral rows,
+with three velocity columns per particle in sorted order and the projection
+of `ChParticleContainer::Project`. `UpdatePosition` limits the speed and
+moves the particles back in insertion order. The [C++
+comparison](tests/multicore_particles.rs) replays four compiled scenes of 27
+particles (alone without friction and with a speed limit, alone with
+friction, cohesion and compliance, on a floor box under a falling sphere,
+and that scene with a normal stage below SLIDING): every body and particle
+state and the impulses of all rows agree bit for bit natively and through
+the `particles` option, `setParticles`, `particles` and `impulses` of
+`createMulticoreSystem` in Wasm.
+
+Three compiled defects are not reproduced unless `compiled_quirks` is set,
+or are refused: particles without any rigid shape crash the compiled step
+(ChNarrowphase.cpp:71 clears the rigid-particle counts that
+ChConstraintUtils.cpp:126 reads), where the documented step runs; a stage
+below `solver_mode` leaves the particle rows out of its product and keeps
+`3 nfc + particles` of their right-hand side (ChSchurProduct.cpp:81,
+ChIterativeSolverMulticoreNSC.cpp:327-330), which `compiled_quirks` gives
+and the documented step replaces by the whole rows; when that count passes
+the rows, the compiled copy runs past R and corrupts the heap, and the step
+is refused. A neighbour list that would pass 64 entries (C++ cuts it and
+miscounts its rows) refuses the step. Jacobi and Gauss-Seidel refuse
+particle rows; `ChFluidContainer` is not ported yet. A container holds at
+most 4096 particles.
 
 ### Multicore contact reports
 

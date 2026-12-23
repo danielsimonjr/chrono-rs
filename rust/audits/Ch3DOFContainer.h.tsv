@@ -1,0 +1,75 @@
+name	line	rust	js	evidence
+class CH_MULTICORE_API Ch3DOFContainer : public ChPhysicsItem	45	rust/src/multicore_contact/particles.rs ParticleContainer	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — the base of the particle container; the fluid container is not ported.
+Ch3DOFContainer()	47	rust/src/multicore_contact/particles.rs ParticleSettings::default	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — the defaults of the constructor.
+virtual ~Ch3DOFContainer()	48	rust/src/multicore_contact/particles.rs drop	createMulticoreSystem	rust/tests/multicore_particles.rs (not named) — ownership.
+virtual void Update3DOF(double time)	54	rust/src/multicore_contact/particles.rs ParticleContainer::gravity_impulse	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — (h mass) g per particle.
+virtual void Setup3DOF(int start_constraint)	55	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — the rows start after the bilateral rows.
+virtual void Initialize()	56	rust/src/multicore_contact/system.rs SystemNsc::set_particles	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — no visualization.
+virtual void ComputeInvMass(int offset)	57	rust/src/multicore_contact/constraints.rs RigidRigid::with_nodes	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — 1 / mass on three columns per particle.
+virtual void ComputeMass(int offset)	58	missing	missing	missing: M is used only by the CG and MINRES stabilization of rigid rows.
+virtual void GenerateSparsity()	59	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — rows carry their values.
+virtual void Build_D()	60	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — D^T rows of the container.
+virtual void Build_b()	61	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — the bias of the container.
+virtual void Build_E()	62	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — the compliance of the container.
+virtual void PreSolve()	63	rust/src/multicore_contact/system.rs SystemNsc::step	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — empty for particles.
+virtual void ComputeDOF()	64	missing	missing	missing: empty in every container.
+virtual void InnerSolve()	66	missing	missing	missing: empty in every container.
+virtual void Project(real* gamma)	69	rust/src/multicore_contact/solver.rs NodeRows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — after the rigid contact projection, at every stage.
+virtual void UpdateRhs()	70	missing	missing	missing: empty in every container.
+virtual void UpdatePosition(double time)	72	rust/src/multicore_contact/particles.rs ParticleContainer::advance	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — speed limit and position update in insertion order.
+virtual void PostSolve()	73	rust/src/multicore_contact/system.rs SystemNsc::step	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — empty for particles.
+void SetFamily(short family, short mask_no_collision)	74	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles family	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — group and mask bits as the field family.
+uint GetNumParticles() const	77	rust/src/multicore_contact/particles.rs ParticleContainer::len	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — 27 particles.
+virtual unsigned int GetNumConstraints()	78	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — rows of the container.
+virtual unsigned int GetNumNonZeros()	79	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — entries of the rows.
+virtual void CalculateContactForces()	80	missing	missing	missing: the boundary forces on the bodies are not reported.
+virtual real3 GetBodyContactForce(std::shared_ptr<ChBody> body)	81	missing	missing	missing: the boundary forces on the bodies are not reported.
+virtual real3 GetBodyContactTorque(std::shared_ptr<ChBody> body)	82	missing	missing	missing: the boundary forces on the bodies are not reported.
+real3 GetPos(int i)	86	rust/src/multicore_contact/particles.rs ParticleContainer::positions	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — insertion order.
+void SetPos(const int& i, const real3& mpos)	88	missing	missing	missing: a container is replaced as a whole with SystemNsc::set_particles.
+real3 GetPosDt(int i)	91	rust/src/multicore_contact/particles.rs ParticleContainer::velocities	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — insertion order.
+void SetPosDt(const int& i, const real3& mposdt)	93	missing	missing	missing: a container is replaced as a whole with SystemNsc::set_particles.
+real kernel_radius	95	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — contact distance of two particles.
+real collision_envelope	96	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — extra reach of the neighbour search, counted twice.
+real contact_recovery_speed	97	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — bound of the correction.
+real contact_cohesion	98	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — rigid-particle cohesion.
+real contact_compliance	99	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — rigid-particle compliance.
+real contact_mu	100	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — rigid-particle friction.
+real max_velocity	101	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — speed limit of UpdatePosition.
+real alpha	103	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — compliance time scale of the container.
+uint start_row	102	missing	missing	missing: not read by the containers.
+VectorType contact_forces	106	missing	missing	missing: the boundary forces on the bodies are not reported.
+VectorType gamma_old	107	missing	missing	missing: not read by the particle container.
+short2 family	108	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles family	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — (1, 0x7FFF) by default.
+class CH_MULTICORE_API ChFluidContainer : public Ch3DOFContainer	131	missing	missing	missing: the fluid container is not ported yet (density and viscosity rows; the gradient KGSPIKY * xij of ChFluidContainer.cpp:229 and :297 lacks 1/d).
+ChFluidContainer()	133	missing	missing	missing: the fluid container is not ported yet (density and viscosity rows; the gradient KGSPIKY * xij of ChFluidContainer.cpp:229 and :297 lacks 1/d).
+void AddBodies(const std::vector<real3>& positions, const std::vector<real3>& velocities)	136	missing	missing	missing: the fluid container is not ported yet (density and viscosity rows; the gradient KGSPIKY * xij of ChFluidContainer.cpp:229 and :297 lacks 1/d).
+void Density_Fluid()	144	missing	missing	missing: the fluid container is not ported yet (density and viscosity rows; the gradient KGSPIKY * xij of ChFluidContainer.cpp:229 and :297 lacks 1/d).
+void Normalize_Density_Fluid()	145	missing	missing	missing: the fluid container is not ported yet (density and viscosity rows; the gradient KGSPIKY * xij of ChFluidContainer.cpp:229 and :297 lacks 1/d).
+void GetFluidDensity(custom_vector<real>& dens)	157	missing	missing	missing: the fluid container is not ported yet (density and viscosity rows; the gradient KGSPIKY * xij of ChFluidContainer.cpp:229 and :297 lacks 1/d).
+void GetFluidPressure(custom_vector<real>& pres)	158	missing	missing	missing: the fluid container is not ported yet (density and viscosity rows; the gradient KGSPIKY * xij of ChFluidContainer.cpp:229 and :297 lacks 1/d).
+void GetFluidForce(custom_vector<real3>& forc)	159	missing	missing	missing: the fluid container is not ported yet (density and viscosity rows; the gradient KGSPIKY * xij of ChFluidContainer.cpp:229 and :297 lacks 1/d).
+class CH_MULTICORE_API ChParticleContainer : public Ch3DOFContainer	194	rust/src/multicore_contact/particles.rs ParticleContainer	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — four compiled scenes, 127 states and every impulse, error 0.
+ChParticleContainer()	196	rust/src/multicore_contact/particles.rs ParticleContainer::new	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — mass 0.037037 and no friction by default.
+void AddBodies(const std::vector<real3>& positions, const std::vector<real3>& velocities)	199	rust/src/multicore_contact/particles.rs ParticleContainer::add	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — missing velocities are zero; more velocities than positions are refused.
+virtual void Update3DOF(double time) override	200	rust/src/multicore_contact/particles.rs ParticleContainer::gravity_impulse	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — (h mass) g.
+virtual void UpdatePosition(double time) override	201	rust/src/multicore_contact/particles.rs ParticleContainer::advance	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — scene 0 starts a particle above max_velocity.
+virtual void Build_D() override	207	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — the normal -(xi - xj)/|xi - xj| and the tangents of Orthogonalize.
+virtual void Build_b() override	208	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — max((|xij| - kernel_radius) / (h + alpha), -contact_recovery_speed), clamped at zero with cohesion.
+virtual void Build_E() override	209	rust/src/multicore_contact/particles.rs ParticleContainer::rows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs — compliance / (h (h + alpha)) when alpha is not zero (scene 1).
+virtual void Project(real* gamma) override	210	rust/src/multicore_contact/solver.rs NodeRows	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — cohesion shift and the generalized cone.
+virtual void ComputeInvMass(int offset) override	212	rust/src/multicore_contact/constraints.rs RigidRigid::with_nodes	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — 1 / mass.
+void GetPressureForce(custom_vector<real3>& forc)	218	missing	missing	missing: not reported.
+real compliance	222	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — particle-particle compliance.
+real mu	223	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — particle-particle friction (scenes 1 to 3).
+real cohesion	224	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — particle-particle cohesion (scene 1).
+real mass	225	rust/src/multicore_contact/particles.rs ParticleSettings	createMulticoreSystem particles	rust/tests/multicore_particles.rs + rust/tests/multicore_particles.mjs (not named) — 0.05 kg in the scenes.
+real yield_stress	227	missing	missing	missing: set by the constructor, read by no step of the particle container.
+real nu	229	missing	missing	missing: set by the constructor, read by no step of the particle container.
+real youngs_modulus	230	missing	missing	missing: set by the constructor, read by no step of the particle container.
+real hardening_coefficient	231	missing	missing	missing: set by the constructor, read by no step of the particle container.
+real lame_lambda	232	missing	missing	missing: set by the constructor, read by no step of the particle container.
+real lame_mu	233	missing	missing	missing: set by the constructor, read by no step of the particle container.
+real theta_s	234	missing	missing	missing: set by the constructor, read by no step of the particle container.
+real theta_c	235	missing	missing	missing: set by the constructor, read by no step of the particle container.
+real alpha_flip	236	missing	missing	missing: set by the constructor, read by no step of the particle container.
