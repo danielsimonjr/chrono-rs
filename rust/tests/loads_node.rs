@@ -1,6 +1,7 @@
 //! Replay ChLoadNodeXYZNodeXYZSpring and ChLoadNodeXYZNodeXYZBushing ComputeQ and ChLoadNodeXYZForceAbs GetForce
 //! from `loads-node.csv` (src/tests/rust/loads-node.sh): coincident nodes, a length below the smallest normal
-//! double, the bushing defaults, ramp, constant and sine laws, and four modulations at five times.
+//! double, the bushing defaults, ramp, constant and sine laws, and four modulations at five times. A reversed sine
+//! step (x2 < x1), which ChFunctionSineStep evaluates as a jump at x1, is rejected by `functions::sine_step`.
 use chrono_rs::{
     loads::{node_force, node_pair_loads, Modulation, NodeBushing, NodeSpring},
     math::Vec3,
@@ -63,12 +64,26 @@ fn replay_compute_q() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 62);
+    assert_eq!(rows.len(), 67);
     let mut worst = 0f64;
     let mut kinds = [0; 3];
     for r in &rows {
         assert_eq!(r.len(), 32);
         kinds[r[0] as usize] += 1;
+        if r[0] == 2. && r[4] == 3. && r[7] < r[5] {
+            // The compiled jump: y1 = 2 up to x1 = 0.5, y2 = 3 above it. The port rejects the reversed step.
+            let expected = if r[25] <= 0.5 { 2. } else { 3. };
+            assert_eq!([r[26], r[27]], [-4. * expected, expected]);
+            let v = Vec3::new(r[1], r[2], r[3]);
+            let law = Modulation::SineStep {
+                start: r[5],
+                from: r[6],
+                end: r[7],
+                to: r[8],
+            };
+            assert!(node_force(v, law, r[25]).is_none());
+            continue;
+        }
         let [a, b] = evaluate(r);
         for (actual, at) in [(a, 26), (b, 29)] {
             let expected = Vec3::new(r[at], r[at + 1], r[at + 2]);
@@ -77,7 +92,7 @@ fn replay_compute_q() {
             worst = worst.max(error);
         }
     }
-    assert_eq!(kinds, [24, 18, 20]);
+    assert_eq!(kinds, [24, 18, 25]);
     println!(
         "loads-node: {} rows, largest relative error {worst:e}",
         rows.len()

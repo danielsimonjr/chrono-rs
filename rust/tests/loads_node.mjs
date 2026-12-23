@@ -11,10 +11,16 @@ const rows = (await readFile(new URL("loads-node.csv", import.meta.url), "utf8")
 const TOLERANCE = 1e-11;
 const laws = ["constant", "ramp", "sine", "sineStep"];
 const loads = await createNodeLoads(module);
-assert.equal(rows.length, 62);
+assert.equal(rows.length, 67);
 let worst = 0;
 for (const r of rows) {
     const p = r.slice(1, 13), positions = [r.slice(13, 16), r.slice(16, 19)], velocities = [r.slice(19, 22), r.slice(22, 25)];
+    if (r[0] === 2 && r[4] === 3 && r[7] < r[5]) {
+        // A reversed sine step: C++ jumps from 2 to 3 at x = 0.5; the port rejects it.
+        assert.deepEqual(r.slice(26, 28), [-4 * (r[25] <= 0.5 ? 2 : 3), r[25] <= 0.5 ? 2 : 3]);
+        assert.throws(() => loads.force(p.slice(0, 3), { type: "sineStep", values: p.slice(4, 8) }, r[25]));
+        continue;
+    }
     let result;
     if (r[0] === 0) {
         result = loads.spring({ stiffness: p[0], damping: p[1], restLength: p[2] }, positions, velocities);

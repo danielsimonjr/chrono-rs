@@ -5,7 +5,8 @@
 # velocity, time, then the loads on A and B (kind 2: GetForce after Update(time), and zeros).
 # Spring parameters: K, R, d0. Bushing: per axis the law (0 ChFunctionConst(a), 1 ChFunctionRamp(a, b),
 # 2 ChFunctionSine(a, b)) with a and b, then the damping xyz. ForceAbs: base force xyz, then the modulation
-# (0 const(c0), 1 ramp(c0, c1), 2 sine(c0, c1, c2, c3), 3 sine step(c0, c1, c2, c3)) and c0..c3.
+# (0 const(c0), 1 ramp(c0, c1), 2 sine(c0, c1, c2, c3), 3 sine step(c0, c1, c2, c3)) and c0..c3. The last
+# five rows use a reversed sine step, which the port rejects.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -107,7 +108,8 @@ int main() {
     }
     const std::vector<std::array<double, 12>> forces{
         {1, -2, 3, 0, 2.5, 0, 0, 0, 0, 0, 0, 0}, {0.5, 0, -1, 1, 0.25, -0.75, 0, 0, 0, 0, 0, 0},
-        {3, 3, -1, 2, 2, 1.5, 0.3, 0.1, 0, 0, 0, 0}, {-4, 1, 0, 3, 0.5, 2, 2, -1, 0, 0, 0, 0}};
+        {3, 3, -1, 2, 2, 1.5, 0.3, 0.1, 0, 0, 0, 0}, {-4, 1, 0, 3, 0.5, 2, 2, -1, 0, 0, 0, 0},
+        {-4, 1, 0, 3, 0.5, 2, -1, 3, 0, 0, 0, 0}};  // a reversed step (x2 < x1): a jump at 0.5 in C++
     for (const auto& p : forces) {
         auto load = chrono_types::make_shared<ForceAbs>(a, ChVector3d(p[0], p[1], p[2]));
         std::shared_ptr<ChFunction> f;
