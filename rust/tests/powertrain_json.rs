@@ -243,7 +243,8 @@ fn invalid_models_never_form_an_assembly() {
         assert!(ConfiguredPowertrain::from_json(&bad, GEARS).is_none());
     }
     for bad in [
-        GEARS.replace("-0.151", "0.151"),
+        // A zero reverse ratio would divide the motorshaft speed by zero.
+        GEARS.replace("-0.151", "0"),
         GEARS.replace("0.1708", "0"),
         GEARS.replace("[ 1000, 2226 ],", ""),
         CVT.replace("238.0", "100.0"),
@@ -264,4 +265,19 @@ fn json_cvt_clamps_efficiency_before_initializing_the_operating_range() {
         let output = drive.synchronize(0., 0., Forward).unwrap();
         close(output.shaft_torque * output.ratio, 330. * expected);
     }
+}
+
+#[test]
+fn positive_reverse_ratio_is_negated_by_the_gear_box() {
+    // ChTransmission::Initialize negates a positive reverse ratio, so a map
+    // file with "Reverse Gear Ratio": 0.151 drives in reverse at -0.151.
+    let text = GEARS.replace("-0.151", "0.151");
+    assert_ne!(text, GEARS);
+    let mut drive = ConfiguredPowertrain::from_json(SIMPLE, &text).unwrap();
+    assert_eq!(drive.gear_box().map(|g| g.ratios()[0]), Some(-0.151));
+    let reverse = drive.synchronize(-15.1, 1., Reverse).unwrap();
+    assert_eq!(drive.gear(), -1);
+    close(reverse.ratio, -0.151);
+    let gears = drive.gear_box().unwrap();
+    assert_eq!((gears.gear(), gears.ratio()), (-1, -0.151));
 }
