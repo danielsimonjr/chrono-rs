@@ -24773,6 +24773,183 @@ function multicoreRows(wasm, n) {
     });
 }
 
+// The fields of solver_settings (ChSettings.h) in the order of
+// multicore_system_settings, and the names of its enumerations.
+const MULTICORE_SETTINGS = ["tolerance", "tolSpeed", "toleranceObjective", "updateRhs", "testObjective", "alpha", "contactRecoverySpeed",
+    "bilateralClampSpeed", "clampBilaterals", "computeN", "useFullInertiaTensor", "maxIteration", "maxIterationNormal",
+    "maxIterationSliding", "maxIterationSpinning", "maxIterationBilateral", "solverType", "solverMode", "localSolverMode",
+    "contactForceModel", "adhesionForceModel", "tangentialDisplacementMode", "useMaterialProperties", "characteristicVelocity",
+    "minSlipVelocity", "minRollVelocity", "minSpinVelocity", "cacheStepLength", "precondition", "usePowerIteration",
+    "maxPowerIteration", "powerIterationTolerance", "skipResidual"];
+const MULTICORE_ENUMS = {
+    solverType: ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"],
+    solverMode: ["normal", "sliding", "spinning"], localSolverMode: ["normal", "sliding", "spinning"],
+    contactForceModel: ["hooke", "hertz", "coulomb", "flores"], adhesionForceModel: ["constant", "dmt", "perko"],
+    tangentialDisplacementMode: ["none", "onestep", "multistep"],
+};
+const MULTICORE_FLAGS = ["updateRhs", "testObjective", "clampBilaterals", "computeN", "useFullInertiaTensor", "useMaterialProperties",
+    "cacheStepLength", "precondition", "usePowerIteration"];
+
+// The 15 values of a contact of the multicore hooks as an object, and back.
+function multicoreContactInfo(r) {
+    const v = k => Array.from(r.slice(k, k + 3));
+    return { bodies: [r[0], r[1]], shapes: [r[2], r[3]], normal: v(4), pointA: v(7), pointB: v(10), distance: r[13], effectiveRadius: r[14] };
+}
+
+// What both multicore systems share beyond their step. `before` runs the
+// callback of setAddContactCallback on the contacts of the next step;
+// `methods` go into the returned object.
+function multicoreHooks(wasm, smooth) {
+    const composite = smooth ? CONTACT_MATERIAL_FIELDS.smcComposite : CONTACT_MATERIAL_FIELDS.nscComposite;
+    const material = smooth ? multicoreSmcMaterial : multicoreNscMaterial;
+    const list = n => {
+        check(n >= 0);
+        return n ? Array.from(geometryResult(wasm, n)) : [];
+    };
+    let callback;
+    const before = () => {
+        if (!callback) return;
+        const width = 15 + composite.length;
+        const all = list(wasm.multicore_system_candidates(smooth));
+        const values = [];
+        for (let k = 0; k < all.length; k += width) {
+            const m = Object.fromEntries(composite.map((name, i) => [name, all[k + 15 + i]]));
+            const changed = callback(multicoreContactInfo(all.slice(k, k + 15)), m) ?? m;
+            check(composite.every(name => typeof changed[name] === "number"));
+            values.push(...composite.map(name => changed[name]));
+        }
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.multicore_system_set_composites(smooth, values.length / composite.length));
+    };
+    const methods = {
+        // GetSettings: {solver, stepSize, gravity} with the fields of
+        // solver_settings, the step size of the last step (0.01 before it).
+        settings() {
+            const v = list(wasm.multicore_system_settings(smooth));
+            check(v.length === MULTICORE_SETTINGS.length + 4);
+            const solver = Object.fromEntries(MULTICORE_SETTINGS.map((name, i) => [name,
+                name in MULTICORE_ENUMS ? MULTICORE_ENUMS[name][v[i]] : MULTICORE_FLAGS.includes(name) ? v[i] === 1 : v[i]]));
+            return { solver, stepSize: v[33], gravity: v.slice(34) };
+        },
+        // The measures_container after the last step: {collision, solver}
+        // with the fields of ChMeasures.h, and lastResidual of GetResidual.
+        measuresContainer() {
+            const v = list(wasm.multicore_system_measures(smooth));
+            check(v.length >= 43 && v.length % 2 === 1);
+            const p = k => v.slice(3 * k, 3 * k + 3);
+            const n = (v.length - 43) / 2;
+            return {
+                collision: {
+                    minBoundingPoint: p(0), maxBoundingPoint: p(1), globalOrigin: p(2), binSize: p(3), invBinSize: p(4),
+                    rigidMinBoundingPoint: p(5), rigidMaxBoundingPoint: p(6), partMinBoundingPoint: p(7), partMaxBoundingPoint: p(8),
+                    partBinsPerAxis: p(9), numberOfBinsActive: v[30], numberOfBinIntersections: v[31], numberOfContactsPossible: v[32],
+                },
+                solver: {
+                    totalIteration: v[33], residual: v[34], objectiveValue: v[35], oldObjectiveValue: v[36],
+                    stepLengths: { bilateral: v[37], normal: v[38], sliding: v[39], spinning: v[40] }, lambdaMax: v[41],
+                    maxdHist: v.slice(43, 43 + n), maxdeltalambdaHist: v.slice(43 + n),
+                },
+                lastResidual: v[42],
+            };
+        },
+        // ComputeMassMatrix: [row, column, value] of every stored entry.
+        massMatrix() {
+            const v = list(wasm.multicore_system_mass_matrix(smooth));
+            return Array.from({ length: v.length / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3));
+        },
+        // SetMaterialCompositionStrategy: the laws of combineContactMaterials
+        // ("min", "max", "sum" or "mean" per coefficient group; the C++ law
+        // for a group left out).
+        setComposition(laws = {}) {
+            check(laws && typeof laws === "object" && Object.keys(laws).every(k => CONTACT_MATERIAL_FIELDS.laws.includes(k))
+                && Object.values(laws).every(v => COMBINE_LAWS.includes(v)));
+            const plain = ["min", "min", "min", "min", "sum", "min", "mean", "mean"];
+            writeVectors(wasm, wasm.mesh_values, CONTACT_MATERIAL_FIELDS.laws.map((k, i) => COMBINE_LAWS.indexOf(laws[k] ?? plain[i])));
+            check(wasm.multicore_system_set_composition(smooth));
+        },
+        // RegisterAddContactCallback: onAddContact(contact, composite) runs
+        // before each step for every contact of the collision system and
+        // changes the composite material, in place or by returning one; no
+        // argument removes it. addContactCallback returns the one in use.
+        setAddContactCallback(onAddContact) {
+            check(onAddContact === undefined || typeof onAddContact === "function");
+            callback = onAddContact;
+            if (!callback) wasm.multicore_system_clear_callback(smooth);
+        },
+        addContactCallback: () => callback,
+        // The contacts that the next step finds, with their composites.
+        candidateContacts() {
+            const width = 15 + composite.length;
+            const all = list(wasm.multicore_system_candidates(smooth));
+            return Array.from({ length: all.length / width }, (_, i) => {
+                const r = all.slice(width * i, width * (i + 1));
+                return { ...multicoreContactInfo(r), composite: Object.fromEntries(composite.map((name, k) => [name, r[15 + k]])) };
+            });
+        },
+        // AddContact of a custom collision callback, for the next step only:
+        // {bodies, normal, pointA, pointB, distance, effectiveRadius} with
+        // `materials` (two material objects of the shape records) or with the
+        // materials of `shapes`, the stored shape of each body.
+        addContact({ bodies, shapes = [0, 0], normal, pointA, pointB, distance, effectiveRadius, materials }) {
+            for (const pair of [bodies, shapes]) check(Array.isArray(pair) && pair.length === 2 && pair.every(i => Number.isInteger(i) && i >= 0));
+            check(materials === undefined || (Array.isArray(materials) && materials.length === 2));
+            writeVectors(wasm, wasm.mesh_values, [...bodies, ...shapes, ...vector(normal), ...vector(pointA), ...vector(pointB), distance,
+                effectiveRadius], (materials ?? []).flatMap(material));
+            check(wasm.multicore_system_add_contact(smooth));
+        },
+        // SetNumThreads of the collision system: empty in C++, and every run
+        // here uses one thread. ReportProximities reports no pair.
+        setNumThreads(threads) {
+            check(Number.isInteger(threads) && threads > 0 && threads <= 0xffffffff && wasm.multicore_system_set_num_threads(smooth, threads));
+        },
+        proximities: () => list(wasm.multicore_system_proximities(smooth)),
+    };
+    return { before, methods };
+}
+
+// The matrix helpers of ChConstraintUtils.h on a sparse matrix of `rows` x
+// `cols` entries: the append helpers and the column helpers insert new
+// entries, the set and weak helpers write stored or new ones. A refused
+// entry throws and leaves the matrix.
+export async function createConstraintMatrix(source, rows, cols) {
+    const count = v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
+    check(count(rows) && count(cols));
+    const wasm = await instantiate(source);
+    wasm.multicore_matrix_create(rows, cols);
+    const write = (op, row, col, a, b = [0, 0, 0]) => {
+        check(count(row) && count(col));
+        writeVectors(wasm, wasm.mesh_values, [...vector(a), ...vector(b)]);
+        check(wasm.multicore_matrix_write(op, row, col));
+    };
+    return {
+        appendRow6: (row, col, init = 0) => write(0, row, col, [init, 0, 0]),
+        appendRow3: (row, col, init = 0) => write(1, row, col, [init, 0, 0]),
+        setRow6: (row, col, a, b) => write(2, row, col, a, b),
+        setRow3: (row, col, a) => write(3, row, col, a),
+        appendRow6Weak: (row, col, init = 0) => write(4, row, col, [init, 0, 0]),
+        appendRow3Weak: (row, col, init = 0) => write(5, row, col, [init, 0, 0]),
+        setRow3Weak: (row, col, a) => write(6, row, col, a),
+        setCol3: (row, col, a) => write(7, row, col, a),
+        setCol6: (row, col, a, b) => write(8, row, col, a, b),
+        // [row, column, value] of every stored entry, by row, then column.
+        entries() {
+            const n = wasm.multicore_matrix_entries();
+            const v = n ? Array.from(geometryResult(wasm, n)) : [];
+            return Array.from({ length: v.length / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3));
+        },
+    };
+}
+
+// Compute_Jacobian_Rolling: the axes [U, V, W] of a contact in the frame of
+// a body with orientation `rotation` (wxyz).
+export async function multicoreRollingJacobian(source, rotation, axes) {
+    check(Array.isArray(rotation) && rotation.length === 4 && Array.isArray(axes) && axes.length === 3);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, [...rotation, ...axes.flatMap(vector)]);
+    const v = Array.from(geometryResult(wasm, wasm.multicore_jacobian_rolling()));
+    return [0, 3, 6].map(k => v.slice(k, k + 3));
+}
+
 // Add3DOFContainer with a ChParticleContainer: {positions, velocities,
 // settings} with the fields of Ch3DOFContainer and ChParticleContainer and
 // their C++ defaults; family is [group, mask] bits.
@@ -24977,7 +25154,39 @@ export async function createMulticoreSystem(source, {
     for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_nsc_add_shaft_link, link);
     for (const motor of motors) addMulticoreMotor(wasm.multicore_nsc_add_motor, motor);
     const count = bodies.length;
+    const hooks = multicoreHooks(wasm, false);
     return {
+        ...hooks.methods,
+        // SolveSystem: the step without its end. The impulses, contacts and
+        // measures are those of the step, the bodies and the time stay.
+        // Returns {contacts, iterations, residual, velocities}, one value per
+        // velocity column.
+        solveSystem(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            hooks.before();
+            const [contacts, iterations, residual, ...velocities] = geometryResult(wasm, wasm.multicore_nsc_solve_system(dt));
+            return { contacts, iterations, residual, velocities };
+        },
+        // AssembleSystem: the constraint rows of a step of dt, solved by
+        // nothing: {jacobian: [[row, column, value]], rhs, velocity, force}
+        // with the correction of the link rows clamped at maxRecoverySpeed.
+        assembleSystem(dt, maxRecoverySpeed = .6) {
+            check(Number.isFinite(dt) && dt > 0 && Number.isFinite(maxRecoverySpeed));
+            hooks.before();
+            const v = Array.from(geometryResult(wasm, wasm.multicore_nsc_assemble_system(dt, maxRecoverySpeed)));
+            const [nr, nc, nd] = v;
+            const at = 3 + 3 * nd;
+            return {
+                jacobian: Array.from({ length: nd }, (_, i) => v.slice(3 + 3 * i, 6 + 3 * i)), rhs: v.slice(at, at + nr),
+                velocity: v.slice(at + nr, at + nr + nc), force: v.slice(at + nr + nc),
+            };
+        },
+        // Dx of the impulses of the last step (six values per body) and D_Tx
+        // of its velocities (the normal rows, then two sliding rows each).
+        contactProducts() {
+            const v = Array.from(geometryResult(wasm, wasm.multicore_nsc_contact_products()));
+            return { dx: v.slice(0, 6 * count), dTx: v.slice(6 * count) };
+        },
         // AddLink of a ChLinkLock (see addMulticoreLink); returns its index.
         addLink: link => addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link),
         // AddShaft, the state of a shaft between steps, Add of a shaft item
@@ -25053,6 +25262,7 @@ export async function createMulticoreSystem(source, {
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_nsc_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
+            hooks.before();
             const out = geometryResult(wasm, wasm.multicore_nsc_step(dt));
             check(out.length === 4 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {
@@ -25151,7 +25361,16 @@ export async function createMulticoreSmcSystem(source, {
     for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_smc_system_add_shaft_link, link);
     for (const motor of motors) addMulticoreMotor(wasm.multicore_smc_system_add_motor, motor);
     const count = bodies.length;
+    const hooks = multicoreHooks(wasm, true);
     return {
+        ...hooks.methods,
+        // host_SetContactForcesMap: for every body its index among the bodies
+        // in contact after the last step, or -1.
+        contactForcesMap() {
+            const n = wasm.multicore_smc_system_contact_map();
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
         addLink: link => addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link),
         addShaft: shaft => addMulticoreShaft(wasm, wasm.multicore_smc_system_add_shaft, shaft),
         setShaft: (index, shaft) => setMulticoreShaft(wasm, wasm.multicore_smc_system_set_shaft, index, shaft),
@@ -25162,6 +25381,7 @@ export async function createMulticoreSmcSystem(source, {
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_smc_system_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
+            hooks.before();
             const out = geometryResult(wasm, wasm.multicore_smc_system_step(dt));
             check(out.length === 5 + 13 * count);
             const state = Array.from({ length: count }, (_, i) => {

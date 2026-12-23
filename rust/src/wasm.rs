@@ -321,6 +321,7 @@ mod mbs_yaml;
 mod mesh;
 mod motion_profile;
 mod multicore_contact;
+mod multicore_hooks;
 mod multicore_math;
 mod multicore_system;
 mod net;

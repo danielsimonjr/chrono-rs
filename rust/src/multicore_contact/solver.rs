@@ -590,6 +590,16 @@ impl SchurProblem {
         sums
     }
 
+    // Number of contacts.
+    pub(super) fn contact_count(&self) -> usize {
+        self.contacts.len()
+    }
+
+    // D^T v over `rows`.
+    pub(super) fn row_products(&self, rows: std::ops::Range<usize>, v: &[f64]) -> Vec<f64> {
+        rows.map(|i| self.d_t.dot_row(i, v)).collect()
+    }
+
     /// The compliance diagonal E.
     pub fn compliance(&self) -> &[f64] {
         &self.e

@@ -540,9 +540,9 @@ joints-recovery-clamp.csv	joints-recovery-clamp		cpp.csv
 modal-analysis-hz.csv	modal-analysis-hz		cpp.csv
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv
-multicore-assembly.csv	multicore-assembly	?	-
+multicore-assembly.csv	multicore-assembly		cpp.csv
 multicore-balls.csv	multicore-balls	?	-
-multicore-bin.csv	multicore-bin	?	-
+multicore-bin.csv	multicore-bin		cpp.csv
 multicore-smc.csv	multicore-smc		multicore-smc.csv
 multicore-smc-history.csv	multicore-smc-history		multicore-smc-history.csv
 multicore-solvers.csv	multicore-solvers		multicore-solvers.csv
@@ -556,15 +556,18 @@ multicore-settings.csv	multicore-settings		multicore-settings.csv
 multicore-fluid.csv	multicore-fluid		multicore-fluid.csv
 multicore-fluid-kernels.csv	multicore-fluid-kernels		multicore-fluid-kernels.csv
 multicore-mesh-proxy.csv	multicore-mesh-proxy		multicore-mesh-proxy.csv
+multicore-callbacks.csv	multicore-callbacks		multicore-callbacks.csv
+multicore-constraint-utils.csv	multicore-constraint-utils		multicore-constraint-utils.csv
+multicore-measures.csv	multicore-measures		multicore-measures.csv
 multicore-container.csv	multicore-container		multicore-container.csv
 multicore-particles.csv	multicore-particles		multicore-particles.csv
 multicore-cg-restart.csv	multicore-cg-restart		multicore-cg-restart.csv
 multicore-contact.csv	multicore-contact	?	-
-multicore-inertia.csv	multicore-inertia	?	-
+multicore-inertia.csv	multicore-inertia		cpp.csv
 multicore-matrix.csv	multicore-matrix	?	-
 multicore-mixed.csv	multicore-rectangular	?	-
 multicore-rectangular.csv	multicore-rectangular	?	-
-multicore-resistance.csv	multicore-resistance	?	-
+multicore-resistance.csv	multicore-resistance		cpp.csv
 multicore-svd.csv	multicore-svd	?	-
 mumps-engine.csv	mumps-engine	?	-
 mumps-ordered.csv	mumps-ordered	?	-

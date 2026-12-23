@@ -35,11 +35,11 @@ const MAX_SHAPES: usize = 64;
 const WASM_CONTACTS: usize = 8192;
 
 thread_local! {
-    static SYSTEM: RefCell<Option<SystemNsc>> = const { RefCell::new(None) };
-    static SMC: RefCell<Option<SystemSmc>> = const { RefCell::new(None) };
+    pub(super) static SYSTEM: RefCell<Option<SystemNsc>> = const { RefCell::new(None) };
+    pub(super) static SMC: RefCell<Option<SystemSmc>> = const { RefCell::new(None) };
 }
 
-const KINDS: [SolverType; 8] = [
+pub(super) const KINDS: [SolverType; 8] = [
     SolverType::Apgd,
     SolverType::ApgdRef,
     SolverType::Bb,
@@ -50,7 +50,7 @@ const KINDS: [SolverType; 8] = [
     SolverType::MinRes,
 ];
 
-fn code(v: f64, limit: usize) -> Option<usize> {
+pub(super) fn code(v: f64, limit: usize) -> Option<usize> {
     (v >= 0. && v < limit as f64 && v.fract() == 0.).then_some(v as usize)
 }
 
@@ -210,7 +210,7 @@ pub extern "C" fn multicore_nsc_add_body(shapes: usize) -> i32 {
 // The NSC material of a shape record: friction, cohesion, compliance,
 // tangential compliance, rolling and spinning friction, rolling and
 // spinning compliance.
-fn nsc_material(m: &[f64]) -> Option<ContactMaterialNsc> {
+pub(super) fn nsc_material(m: &[f64]) -> Option<ContactMaterialNsc> {
     if m.len() != NSC_MATERIAL || !m.iter().all(|&x| material_value(x)) {
         return None;
     }
@@ -227,7 +227,7 @@ fn nsc_material(m: &[f64]) -> Option<ContactMaterialNsc> {
 }
 
 // The SMC material of a shape record (see multicore_smc_system_add_body).
-fn smc_material(m: &[f64]) -> Option<ContactMaterialSmc> {
+pub(super) fn smc_material(m: &[f64]) -> Option<ContactMaterialSmc> {
     if m.len() != SMC_SHAPE - GEOMETRY || !m.iter().all(|&x| material_value(x)) {
         return None;
     }
@@ -592,7 +592,7 @@ fn shaft_records(set: &ShaftSet) -> Vec<f64> {
     out
 }
 
-fn put(out: Vec<f64>) -> i32 {
+pub(super) fn put(out: Vec<f64>) -> i32 {
     let n = out.len() as i32;
     DATA.set(out);
     n

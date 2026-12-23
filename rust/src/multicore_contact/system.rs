@@ -22,20 +22,22 @@
 use super::constraints::{
     BilateralRow, Body as RowBody, NodeInput, RigidRigid, ShaftColumns, MAX_BODIES,
 };
+use super::contacts::{AddContactCallback, AddedContact, ContactHooks};
 use super::links::{link_rows, LinkLock, MAX_LINKS};
-use super::particles::{particle_neighbors, ParticleContainer};
-use super::settings::{SolverSettings, SolverType};
+use super::particles::{particle_neighbors, ParticleContainer, ParticleNeighbors};
+use super::settings::{CollisionMeasures, MeasuresContainer, Settings, SolverSettings, SolverType};
 use super::shafts::{MotorVariable, Shaft, ShaftLink, ShaftSet};
 use super::smc;
 use super::solver::{Outcome, RhsUpdate, SolverMemory};
 use super::{Contact, Mode};
 use crate::collision::system::{
-    BodyState, CollisionSystem, ModelShape, RigidContact, ShapeInstance,
+    BodyState, CollisionOutcome, CollisionSystem, ModelShape, RigidContact, ShapeInstance,
 };
 use crate::math::{Quat, Vec3};
 use crate::physics::contact_material::{
-    CompositeNsc, CompositeSmc, CompositionLaws, ContactMaterialNsc, ContactMaterialSmc,
+    CompositeNsc, CompositeSmc, CompositionStrategy, ContactMaterialNsc, ContactMaterialSmc,
 };
+use std::sync::Arc;
 
 type Matrix3 = [[f64; 3]; 3];
 
@@ -254,7 +256,7 @@ impl RigidBody {
 }
 
 /// Counters of one step: the rigid contacts that the collision system
-/// reported, the iterations of all stages (`maxd_hist` size, as
+/// reported, the iterations of all stages (the size of `maxd_hist`, as
 /// `GetSolver()->GetIterations()` reads it) and the residual of the last
 /// solve (`measures.solver.residual`, kept from an earlier step when no
 /// solve ran).
@@ -287,6 +289,8 @@ struct StepData {
     step: f64,
     // Entries of the neighbour lists of the particles.
     neighbors: usize,
+    // The velocities of the solve (`host_data.v`).
+    velocity: Vec<f64>,
 }
 
 /// `ChSystemMulticoreNSC` with its `ChCollisionSystemChronoMulticore` and
@@ -319,7 +323,8 @@ pub struct SystemNsc {
     solver: SolverSettings,
     gravity: Vec3,
     time: f64,
-    residual: f64,
+    measures: MeasuresContainer,
+    hooks: ContactHooks<ContactMaterialNsc>,
     contact_limit: usize,
     // The link constraints of the system descriptor for the next steps.
     bilaterals: Vec<BilateralRow>,
@@ -366,7 +371,8 @@ impl SystemNsc {
             solver: SolverSettings::default(),
             gravity: Vec3::new(0., 0., -9.81),
             time: 0.,
-            residual: 0.,
+            measures: MeasuresContainer::default(),
+            hooks: ContactHooks::default(),
             contact_limit: super::solver::MAX_CONTACTS,
             bilaterals: Vec::new(),
             links: Vec::new(),
@@ -375,6 +381,109 @@ impl SystemNsc {
             particles: None,
             shafts: ShaftSet::default(),
         }
+    }
+
+    /// `GetSettings`: the solver settings, the step size and the gravity of
+    /// the last `Setup`, with the defaults of [`Settings`] before the first
+    /// step (`gravity` is that of the system here, zero in C++ until
+    /// `Setup`).
+    pub fn settings(&self) -> Settings {
+        let g = self.gravity;
+        Settings {
+            solver: self.solver,
+            step_size: self
+                .last
+                .as_ref()
+                .map_or(Settings::default().step_size, |d| d.step),
+            gravity: [g.x, g.y, g.z],
+            smooth_contact: false,
+        }
+    }
+
+    /// The choice of [`Self::with_quirks`].
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
+    }
+
+    /// `measures` of the data manager after the last step.
+    pub fn measures(&self) -> &MeasuresContainer {
+        &self.measures
+    }
+
+    /// `ChIterativeSolverMulticore::GetResidual`: the residual of the last
+    /// iteration of the last step that solved a constraint, 0 without one.
+    pub fn solver_residual(&self) -> f64 {
+        self.measures.solver.last_residual()
+    }
+
+    /// `SetMaterialCompositionStrategy`: the laws that combine the materials
+    /// of two shapes in the next steps.
+    pub fn set_material_composition_strategy(
+        &mut self,
+        strategy: impl CompositionStrategy + Send + Sync + 'static,
+    ) {
+        self.hooks.set_strategy(Arc::new(strategy));
+    }
+
+    /// `RegisterAddContactCallback`: `callback` may change the composite
+    /// material of every contact that the collision system reports in the
+    /// next steps; `None` removes it. The contact it receives holds the
+    /// points in the world frame, as `ChCollisionInfo` documents; the
+    /// compiled call adds the position of each body to its point
+    /// (ChContactContainerMulticoreNSC.cpp:149), which `compiled_quirks`
+    /// gives. A composite value that is negative or not finite refuses the
+    /// step.
+    pub fn register_add_contact_callback(
+        &mut self,
+        callback: Option<AddContactCallback<CompositeNsc>>,
+    ) {
+        self.hooks.callback = callback;
+    }
+
+    /// `GetAddContactCallback`.
+    pub fn add_contact_callback(&self) -> Option<&AddContactCallback<CompositeNsc>> {
+        self.hooks.callback.as_ref()
+    }
+
+    /// `AddContact` for the next step only: a contact of the caller, after
+    /// those of the collision system, as a custom collision callback adds
+    /// it. It counts unless both bodies are inactive, with the lower body index first. With
+    /// `materials` it is `AddContact(cinfo, mat1, mat2)`; without them
+    /// `AddContact(cinfo)`, which takes the materials of the two shapes
+    /// here: the compiled overload stores no composite material, so that
+    /// the step reads past the material arrays. The callback of
+    /// [`Self::register_add_contact_callback`] does not see it. False, with
+    /// nothing added, for bodies out of range or equal, shapes that are not
+    /// on the bodies when `materials` is `None`, an invalid material, a
+    /// normal that is not a unit vector, a value that is not finite, an
+    /// effective radius not above zero or more than
+    /// [`super::contacts::MAX_ADDED_CONTACTS`] contacts.
+    pub fn add_contact(&mut self, contact: AddedContact<ContactMaterialNsc>) -> bool {
+        self.hooks
+            .add(contact, self.bodies.len(), self.collision.shapes())
+    }
+
+    /// The contacts that the collision system reports at the current poses
+    /// with their composite materials, before the callback of
+    /// [`Self::register_add_contact_callback`] and without the contacts of
+    /// [`Self::add_contact`]. `None` as a step refuses its collision passes.
+    pub fn candidate_contacts(&self) -> Option<Vec<(RigidContact, CompositeNsc)>> {
+        let (_, _, states) = load(&self.bodies, self.gravity, 1.);
+        let bounds = match self.particles.as_ref().filter(|p| !p.is_empty()) {
+            Some(p) => {
+                let n = particle_neighbors(p.positions(), p.settings())?;
+                Some((n.min, n.max))
+            }
+            None => None,
+        };
+        let outcome = self.collision.run_bounded(&states, bounds)?;
+        self.hooks.candidates(outcome.contacts, &self.materials)
+    }
+
+    /// The velocity of every column after the last solve (`host_data.v`):
+    /// six per body, one per shaft and motor, three per sorted particle.
+    pub fn velocities(&self) -> &[f64] {
+        self.last.as_ref().map_or(&[], |d| &d.velocity)
     }
 
     /// `Add3DOFContainer` with a `ChParticleContainer`: the particles take
@@ -820,9 +929,6 @@ impl SystemNsc {
             .collect()
     }
 
-    /// `DoStepDynamics(dt)`: one step of `AdvanceDynamics`. On any error
-    /// (invalid step, refused settings, too many contacts, a non-finite
-    /// result) the system is left unchanged and `None` is returned.
     // UpdateMaterialSurfaceData: sliding friction and cohesion of the first
     // shape of every body, zero without shapes.
     fn first_shape_friction(&self) -> Vec<(f32, f32)> {
@@ -836,14 +942,12 @@ impl SystemNsc {
         out.into_iter().map(|f| f.unwrap_or((0., 0.))).collect()
     }
 
-    pub fn step(&mut self, dt: f64) -> Option<StepReport> {
+    // Setup, Update, the collision passes, ReportContacts and the matrices
+    // of RunTimeStep, with the solver settings `solver`.
+    fn prepare(&self, dt: f64, solver: &SolverSettings) -> Option<Prepared> {
         if !(dt.is_finite() && dt > 0.) {
             return None;
         }
-        let mut solver = self.solver;
-        // Setup: the tolerance at impulse level.
-        solver.tol_speed = dt * solver.tolerance;
-
         // UpdateRigidBodies, Update3DOFBodies and ProcessParticles; the
         // particle velocities follow the sorted order (PostProcess).
         let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
@@ -861,39 +965,33 @@ impl SystemNsc {
         };
 
         // Collision and ReportContacts.
-        let outcome = self
+        let mut outcome = self
             .collision
             .run_bounded(&states, neighbors.as_ref().map(|n| (n.min, n.max)))?;
+        let measures =
+            self.measures
+                .collision
+                .updated(&outcome, &self.collision, &states, neighbors.as_ref());
+        let position = |b: usize| self.bodies[b].position;
+        let composites = self.hooks.composites(
+            &mut outcome.contacts,
+            &self.materials,
+            &outcome.active,
+            true,
+            self.compiled_quirks.then_some(&position),
+        )?;
         if outcome.contacts.len() > self.contact_limit {
             return None;
         }
-        let laws = CompositionLaws::default();
-        let mut materials = Vec::with_capacity(outcome.contacts.len());
-        for c in &outcome.contacts {
-            let (s1, s2) = c.shapes;
-            let m = CompositeNsc::new(&laws, self.materials.get(s1)?, self.materials.get(s2)?)?;
-            materials.push(Contact {
-                depth: 0.,
-                cohesion: f64::from(m.cohesion),
-                friction: [
-                    f64::from(m.sliding_friction),
-                    f64::from(m.rolling_friction),
-                    f64::from(m.spinning_friction),
-                ],
-                compliance: [
-                    f64::from(m.compliance),
-                    f64::from(m.compliance_t),
-                    f64::from(m.compliance_rolling),
-                    f64::from(m.compliance_spinning),
-                ],
-            });
-        }
+        let materials: Vec<Contact> = composites.iter().map(nsc_contact).collect();
 
-        // RunTimeStep.
+        // The rows of RunTimeStep.
         let row_bodies = row_bodies(&self.bodies, &outcome.active);
-        let mode = solver.solver_mode;
-        let bilaterals = step_rows(&self.links, &self.bilaterals, &self.bodies, &solver, dt)?;
-        let node_rows = match (particles, &neighbors) {
+        let bilaterals = step_rows(&self.links, &self.bilaterals, &self.bodies, solver, dt)?;
+        // The first density row in the block and the densities of a fluid.
+        let mut density_offset = 0;
+        let mut density = Vec::new();
+        let nodes = match (particles, &neighbors) {
             (Some(p), Some(n)) => {
                 let s = p.settings();
                 let found = self.collision.rigid_particle(
@@ -903,29 +1001,20 @@ impl SystemNsc {
                     s.family,
                 )?;
                 let friction = self.first_shape_friction();
-                let extra = self.shafts.columns();
-                Some(p.rows(
+                let mut rows = p.rows(
                     n,
                     &found,
                     &row_bodies,
                     &friction,
-                    extra,
+                    self.shafts.columns(),
                     dt,
                     self.compiled_quirks,
-                )?)
-            }
-            _ => None,
-        };
-        // The first density row in the block and the densities of a fluid.
-        let mut density_offset = 0;
-        let mut density = Vec::new();
-        let nodes = match (particles, node_rows) {
-            (Some(p), Some(mut rows)) => {
+                )?;
                 density_offset = rows.density_start;
                 density = std::mem::take(&mut rows.density);
                 Some(NodeInput {
                     particles: p.len(),
-                    mass: p.settings().mass,
+                    mass: s.mass,
                     rows,
                 })
             }
@@ -939,7 +1028,7 @@ impl SystemNsc {
             rows: &shaft_rows,
         };
         let rows = RigidRigid::with_columns(
-            mode,
+            solver.solver_mode,
             &outcome.contacts,
             &materials,
             &bilaterals,
@@ -951,6 +1040,111 @@ impl SystemNsc {
             solver.contact_recovery_speed,
             solver.use_full_inertia_tensor,
         )?;
+        let CollisionOutcome {
+            active, contacts, ..
+        } = outcome;
+        Some(Prepared {
+            v,
+            hf,
+            active,
+            contacts,
+            materials,
+            neighbors,
+            rows,
+            links: bilaterals.len(),
+            density_offset,
+            density,
+            measures,
+        })
+    }
+
+    /// `DoStepDynamics(dt)`: one step of `AdvanceDynamics`. On any error
+    /// (invalid step, refused settings, too many contacts, a non-finite
+    /// result) the system is left unchanged and `None` is returned.
+    pub fn step(&mut self, dt: f64) -> Option<StepReport> {
+        self.run(dt, true)
+    }
+
+    /// `SolveSystem`: the step without its end. The contacts, rows,
+    /// impulses, velocities ([`Self::velocities`]) and measures are those
+    /// that [`Self::step`] would leave, while the bodies, shafts, particle
+    /// states and the time stay (a fluid keeps the density impulses of
+    /// `PostSolve`). Refused, with the system unchanged, as a step.
+    pub fn solve_system(&mut self, dt: f64) -> Option<StepReport> {
+        self.run(dt, false)
+    }
+
+    /// `AssembleSystem`: the contacts, link and shaft rows of a step of
+    /// `dt` with the velocities and impulses of every column, solved by
+    /// nothing. The link rows clamp their correction at
+    /// `max_recovery_speed` (`SetMaxPenetrationRecoverySpeed`, m/s) in place
+    /// of `bilateral_clamp_speed`, and `force` is `h f + M v`
+    /// (`VariablesFbIncrementMq`). The compiled function never returns once
+    /// the system has a contact: its loop runs to `num_rigid_contacts`
+    /// (ChSystemMulticoreNSC.cpp:157), which `AddContact` increments.
+    /// `None`, with the system unchanged, for a speed that is negative or
+    /// not finite and as a step.
+    pub fn assemble_system(&self, dt: f64, max_recovery_speed: f64) -> Option<AssembledSystem> {
+        if !(max_recovery_speed.is_finite() && max_recovery_speed >= 0.) {
+            return None;
+        }
+        let solver = SolverSettings {
+            bilateral_clamp_speed: max_recovery_speed,
+            clamp_bilaterals: true,
+            ..self.solver
+        };
+        let Prepared {
+            v, mut hf, rows, ..
+        } = self.prepare(dt, &solver)?;
+        for (row, col, m) in self.mass_matrix() {
+            hf[row] += m * v[col];
+        }
+        hf.iter().all(|f| f.is_finite()).then_some(AssembledSystem {
+            rows,
+            velocity: v,
+            force: hf,
+        })
+    }
+
+    /// `ChIterativeSolverMulticore::ComputeMassMatrix`: the entries (row,
+    /// column, value) of M in storage order, one row per velocity column.
+    /// Every body has its entries, the full inertia tensor with
+    /// `use_full_inertia_tensor` and its diagonal without; the entries of a
+    /// fixed body are zero. A fixed shaft is zero too, where the compiled
+    /// matrix (`compiled_quirks`) keeps its inertia.
+    pub fn mass_matrix(&self) -> Vec<(usize, usize, f64)> {
+        let mut out = mass_matrix(
+            &self.bodies,
+            &self.shafts.inverse_inertia(self.compiled_quirks),
+            self.shafts.motors().len(),
+            self.solver.use_full_inertia_tensor,
+        );
+        let first = 6 * self.bodies.len() + self.shafts.columns();
+        let nodes = self.particles.iter().flat_map(|p| p.mass_diagonal());
+        out.extend(nodes.enumerate().map(|(k, m)| (first + k, first + k, m)));
+        out
+    }
+
+    // One step; `advance` false leaves the states as SolveSystem does.
+    fn run(&mut self, dt: f64, advance_states: bool) -> Option<StepReport> {
+        let mut solver = self.solver;
+        // Setup: the tolerance at impulse level.
+        solver.tol_speed = dt * solver.tolerance;
+        let mode = solver.solver_mode;
+        let particles = self.particles.as_ref().filter(|p| !p.is_empty());
+        let Prepared {
+            v,
+            hf,
+            active,
+            contacts,
+            materials,
+            neighbors,
+            rows,
+            links,
+            density_offset,
+            density,
+            measures: collision_measures,
+        } = self.prepare(dt, &solver)?;
         let m_invk = rows.free_velocity(&v, &hf)?;
         let problem = rows.problem();
         let n = problem.size();
@@ -962,20 +1156,20 @@ impl SystemNsc {
         }
         let mut memory = self.memory.clone();
         let mut local = self.solver.local_solver_mode;
-        let mut report = StepReport {
-            contacts: outcome.contacts.len(),
-            iterations: 0,
-            residual: self.residual,
+        let mut measures = MeasuresContainer {
+            collision: collision_measures,
+            solver: self.measures.solver.restarted(),
         };
+        let mut iterations = 0;
         let mut fluid = None;
         let velocity = if n > 0 {
             let r_full = rows.rhs(&m_invk)?;
             // PerformStabilization: MINRES on the bilateral rows alone.
             let limit = solver.max_iteration_bilateral as usize;
             let out = problem.stabilize(limit, &r_full, &mut gamma, &solver)?;
-            report.iterations += out.performed;
+            iterations += out.performed;
             if out.performed > 0 {
-                report.residual = out.residual;
+                measures.solver.add(&out, SolverType::MinRes);
             }
             let stages = [
                 (Mode::Normal, solver.max_iteration_normal),
@@ -1008,8 +1202,8 @@ impl SystemNsc {
                     &mut memory,
                     update,
                 )?;
-                report.iterations += out.performed;
-                report.residual = out.residual;
+                iterations += out.performed;
+                measures.solver.add(&out, kind);
             }
             // PostSolve of a fluid, before ComputeImpulses.
             if let (Some(p), Some(nb)) = (particles, &neighbors) {
@@ -1028,29 +1222,31 @@ impl SystemNsc {
             m_invk
         };
 
-        // AdvanceDynamics, then UpdatePosition of the particles.
         let start_row = u32::try_from(problem.unilaterals() + problem.bilaterals()).ok()?;
-        let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
-        let first = rows.body_columns();
-        let links = problem.unilaterals() + bilaterals.len();
-        let multipliers = gamma.get(links..links + shaft_rows.len()).unwrap_or(&[]);
-        let shafts =
-            self.shafts
-                .advance(&velocity[first..rows.particle_offset()], multipliers, dt)?;
-        let moved = match (fluid.as_ref().or(particles), &neighbors) {
-            (Some(p), Some(n)) => {
+        if advance_states {
+            // AdvanceDynamics, then UpdatePosition of the particles.
+            let bodies = advance(&self.bodies, &active, &velocity, dt)?;
+            let first = rows.body_columns();
+            let from = problem.unilaterals() + links;
+            let to = problem.unilaterals() + problem.bilaterals();
+            let shafts = self.shafts.advance(
+                &velocity[first..rows.particle_offset()],
+                &gamma[from..to],
+                dt,
+            )?;
+            if let (Some(p), Some(n)) = (fluid.as_ref().or(particles), &neighbors) {
                 let mut p = p.clone();
                 if !p.advance(n, &velocity[rows.particle_offset()..], dt) {
                     return None;
                 }
-                Some(p)
+                fluid = Some(p);
             }
-            _ => None,
-        };
-        self.bodies = bodies;
-        self.shafts = shafts;
-        if moved.is_some() {
-            self.particles = moved;
+            self.bodies = bodies;
+            self.shafts = shafts;
+            self.time += dt;
+        }
+        if fluid.is_some() {
+            self.particles = fluid;
         }
         if let Some(p) = self.particles.as_mut() {
             // Setup3DOF.
@@ -1058,19 +1254,125 @@ impl SystemNsc {
         }
         self.solver.tol_speed = solver.tol_speed;
         self.solver.local_solver_mode = local;
+        let [normal, sliding, spinning] = memory.step_lengths;
+        measures.solver.normal_apgd_step_length = normal;
+        measures.solver.sliding_apgd_step_length = sliding;
+        measures.solver.spinning_apgd_step_length = spinning;
+        measures.solver.lambda_max = memory.lambda_max;
+        let report = StepReport {
+            contacts: contacts.len(),
+            iterations,
+            residual: measures.solver.residual,
+        };
         self.memory = memory;
-        self.residual = report.residual;
-        self.time += dt;
+        self.measures = measures;
+        self.hooks.added.clear();
         self.last = Some(StepData {
-            contacts: outcome.contacts,
+            contacts,
             materials,
             rows,
             gamma,
+            velocity,
             step: dt,
             neighbors: neighbors.map_or(0, |n| n.lists.iter().map(Vec::len).sum()),
         });
         Some(report)
     }
+}
+
+// The state of a step before its solve.
+struct Prepared {
+    // The velocities and the impulses of the applied forces.
+    v: Vec<f64>,
+    hf: Vec<f64>,
+    active: Vec<bool>,
+    contacts: Vec<RigidContact>,
+    materials: Vec<Contact>,
+    neighbors: Option<ParticleNeighbors>,
+    rows: RigidRigid,
+    // Bilateral rows before the shaft rows.
+    links: usize,
+    density_offset: usize,
+    density: Vec<f64>,
+    measures: CollisionMeasures,
+}
+
+/// What `AssembleSystem` puts into the system descriptor.
+#[derive(Clone, Debug)]
+pub struct AssembledSystem {
+    /// The constraint rows with their right-hand sides
+    /// ([`RigidRigid::d_t`], [`RigidRigid::bias`]).
+    pub rows: RigidRigid,
+    /// The speed of every velocity column (m/s, rad/s).
+    pub velocity: Vec<f64>,
+    /// `h f + M v` of every velocity column (N·s, N·m·s).
+    pub force: Vec<f64>,
+}
+
+fn smc_contact(m: &CompositeSmc) -> smc::Material {
+    let f = f64::from;
+    smc::Material {
+        friction: [f(m.mu_eff), f(m.mu_roll_eff), f(m.mu_spin_eff)],
+        young: f(m.e_eff),
+        shear: f(m.g_eff),
+        adhesion: [
+            f(m.adhesion_eff),
+            f(m.adhesion_mult_dmt_eff),
+            f(m.adhesion_s_perko_eff),
+        ],
+        restitution: f(m.cr_eff),
+        user: [f(m.kn), f(m.kt), f(m.gn), f(m.gt)],
+    }
+}
+
+fn nsc_contact(m: &CompositeNsc) -> Contact {
+    let f = f64::from;
+    Contact {
+        depth: 0.,
+        cohesion: f(m.cohesion),
+        friction: [
+            f(m.sliding_friction),
+            f(m.rolling_friction),
+            f(m.spinning_friction),
+        ],
+        compliance: [
+            f(m.compliance),
+            f(m.compliance_t),
+            f(m.compliance_rolling),
+            f(m.compliance_spinning),
+        ],
+    }
+}
+
+// ComputeMassMatrix without the particles: the inverse of an inverse
+// inertia of zero is zero.
+fn mass_matrix(
+    bodies: &[RigidBody],
+    inverse_inertia: &[f64],
+    motors: usize,
+    full: bool,
+) -> Vec<(usize, usize, f64)> {
+    let mut out = Vec::new();
+    for (i, b) in bodies.iter().enumerate() {
+        let on = if b.fixed { 0. } else { 1. };
+        let at = 6 * i;
+        out.extend((0..3).map(|k| (at + k, at + k, on * b.mass)));
+        for (r, row) in b.inertia.iter().enumerate() {
+            let columns = if full { 0..3 } else { r..r + 1 };
+            out.extend(columns.map(|c| (at + 3 + r, at + 3 + c, on * row[c])));
+        }
+    }
+    let shaft = |&w: &f64| if w == 0. { 0. } else { 1.0 / w };
+    let first = 6 * bodies.len();
+    let diagonal = inverse_inertia.iter().map(shaft);
+    let motors = std::iter::repeat_n(1., motors);
+    out.extend(
+        diagonal
+            .chain(motors)
+            .enumerate()
+            .map(|(k, m)| (first + k, first + k, m)),
+    );
+    out
 }
 
 /// One contact as `ChContactContainerMulticore::ReportAllContacts` passes
@@ -1152,7 +1454,10 @@ pub struct SystemSmc {
     bilaterals: Vec<BilateralRow>,
     links: Vec<LinkLock>,
     bilateral_impulses: Vec<f64>,
-    residual: f64,
+    measures: MeasuresContainer,
+    hooks: ContactHooks<ContactMaterialSmc>,
+    // `ct_body_map` of the last step.
+    contact_map: Vec<Option<usize>>,
     compiled_quirks: bool,
     // Force and torques of each contact of the last step, and the poses of
     // the bodies at the start of that step.
@@ -1160,6 +1465,8 @@ pub struct SystemSmc {
     poses: Vec<(Vec3, Quat)>,
     // The shafts, their items and the motor variables.
     shafts: ShaftSet,
+    // `settings.step_size`: the step of the last step.
+    step_size: f64,
 }
 
 impl Default for SystemSmc {
@@ -1192,11 +1499,14 @@ impl SystemSmc {
             bilaterals: Vec::new(),
             links: Vec::new(),
             bilateral_impulses: Vec::new(),
-            residual: 0.,
+            measures: MeasuresContainer::default(),
+            hooks: ContactHooks::default(),
+            contact_map: Vec::new(),
             compiled_quirks: false,
             contact_loads: Vec::new(),
             poses: Vec::new(),
             shafts: ShaftSet::default(),
+            step_size: Settings::default().step_size,
         }
     }
 
@@ -1213,6 +1523,110 @@ impl SystemSmc {
             compiled_quirks,
             ..Self::new()
         }
+    }
+
+    /// `GetSettings`: the solver settings, the step size and the gravity of
+    /// the last `Setup`, with the defaults of [`Settings`] before the first
+    /// step (`gravity` is that of the system here, zero in C++ until
+    /// `Setup`).
+    pub fn settings(&self) -> Settings {
+        let g = self.gravity;
+        Settings {
+            solver: self.solver,
+            step_size: self.step_size,
+            gravity: [g.x, g.y, g.z],
+            smooth_contact: true,
+        }
+    }
+
+    /// The choice of [`Self::with_quirks`].
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
+    }
+
+    /// `measures` of the data manager after the last step.
+    pub fn measures(&self) -> &MeasuresContainer {
+        &self.measures
+    }
+
+    /// `ChIterativeSolverMulticore::GetResidual`: the residual of the last
+    /// iteration of the last step that solved a constraint, 0 without one.
+    pub fn solver_residual(&self) -> f64 {
+        self.measures.solver.last_residual()
+    }
+
+    /// `SetMaterialCompositionStrategy`: the laws that combine the materials
+    /// of two shapes in the next steps.
+    pub fn set_material_composition_strategy(
+        &mut self,
+        strategy: impl CompositionStrategy + Send + Sync + 'static,
+    ) {
+        self.hooks.set_strategy(Arc::new(strategy));
+    }
+
+    /// `RegisterAddContactCallback`: `callback` may change the composite
+    /// material of every contact that the collision system reports in the
+    /// next steps; `None` removes it. The contact it receives holds the
+    /// points in the world frame, as `ChCollisionInfo` documents; the
+    /// compiled call adds the position of each body to its point
+    /// (ChContactContainerMulticoreSMC.cpp:143), which `compiled_quirks`
+    /// gives. A composite value that is negative or not finite refuses the
+    /// step.
+    pub fn register_add_contact_callback(
+        &mut self,
+        callback: Option<AddContactCallback<CompositeSmc>>,
+    ) {
+        self.hooks.callback = callback;
+    }
+
+    /// `GetAddContactCallback`.
+    pub fn add_contact_callback(&self) -> Option<&AddContactCallback<CompositeSmc>> {
+        self.hooks.callback.as_ref()
+    }
+
+    /// `AddContact` for the next step only: a contact of the caller, after
+    /// those of the collision system, as a custom collision callback adds
+    /// it. It counts unless both bodies are inactive. With
+    /// `materials` it is `AddContact(cinfo, mat1, mat2)`; without them
+    /// `AddContact(cinfo)`, which takes the materials of the two shapes
+    /// here: the compiled overload stores no composite material, so that
+    /// the step reads past the material arrays. The callback of
+    /// [`Self::register_add_contact_callback`] does not see it. False, with
+    /// nothing added, for bodies out of range or equal, shapes that are not
+    /// on the bodies when `materials` is `None`, an invalid material, a
+    /// normal that is not a unit vector, a value that is not finite, an
+    /// effective radius not above zero or more than
+    /// [`super::contacts::MAX_ADDED_CONTACTS`] contacts.
+    pub fn add_contact(&mut self, contact: AddedContact<ContactMaterialSmc>) -> bool {
+        self.hooks
+            .add(contact, self.bodies.len(), self.collision.shapes())
+    }
+
+    /// The contacts that the collision system reports at the current poses,
+    /// as [`SystemNsc::candidate_contacts`].
+    pub fn candidate_contacts(&self) -> Option<Vec<(RigidContact, CompositeSmc)>> {
+        let (_, _, states) = load(&self.bodies, self.gravity, 1.);
+        let mut collision = self.collision.clone();
+        collision.set_envelope(0.)?;
+        let outcome = collision.run(&states)?;
+        self.hooks.candidates(outcome.contacts, &self.materials)
+    }
+
+    /// `ComputeMassMatrix`, as [`SystemNsc::mass_matrix`].
+    pub fn mass_matrix(&self) -> Vec<(usize, usize, f64)> {
+        mass_matrix(
+            &self.bodies,
+            &self.shafts.inverse_inertia(self.compiled_quirks),
+            self.shafts.motors().len(),
+            self.solver.use_full_inertia_tensor,
+        )
+    }
+
+    /// `ct_body_map` (`host_SetContactForcesMap`): for every body its index
+    /// among the bodies that a contact of the last step touches, in
+    /// ascending body order, or `None` (-1) for a body without contacts.
+    pub fn contact_forces_map(&self) -> &[Option<usize>] {
+        &self.contact_map
     }
 
     /// `AddBody` with the collision model of the body: each shape with its
@@ -1535,29 +1949,26 @@ impl SystemSmc {
         // UpdateRigidBodies, UpdateShafts, collision and ReportContacts.
         let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
         self.shafts.load(dt, &mut v, &mut hf);
-        let outcome = collision.run(&states)?;
+        let mut outcome = collision.run(&states)?;
+        let mut measures = MeasuresContainer {
+            collision: self
+                .measures
+                .collision
+                .updated(&outcome, &collision, &states, None),
+            solver: self.measures.solver.clone(),
+        };
+        let position = |b: usize| self.bodies[b].position;
+        let composites = self.hooks.composites(
+            &mut outcome.contacts,
+            &self.materials,
+            &outcome.active,
+            false,
+            self.compiled_quirks.then_some(&position),
+        )?;
         if outcome.contacts.len() > self.contact_limit {
             return None;
         }
-        let laws = CompositionLaws::default();
-        let mut materials = Vec::with_capacity(outcome.contacts.len());
-        for c in &outcome.contacts {
-            let (s1, s2) = c.shapes;
-            let m = CompositeSmc::new(&laws, self.materials.get(s1)?, self.materials.get(s2)?)?;
-            let f = f64::from;
-            materials.push(smc::Material {
-                friction: [f(m.mu_eff), f(m.mu_roll_eff), f(m.mu_spin_eff)],
-                young: f(m.e_eff),
-                shear: f(m.g_eff),
-                adhesion: [
-                    f(m.adhesion_eff),
-                    f(m.adhesion_mult_dmt_eff),
-                    f(m.adhesion_s_perko_eff),
-                ],
-                restitution: f(m.cr_eff),
-                user: [f(m.kn), f(m.kt), f(m.gn), f(m.gt)],
-            });
-        }
+        let materials: Vec<smc::Material> = composites.iter().map(smc_contact).collect();
 
         // RunTimeStep: ProcessContacts and host_AddContactForces.
         let mut forces = vec![0.; 6 * nb];
@@ -1568,6 +1979,7 @@ impl SystemSmc {
             .map(|b| (b.position, b.rotation))
             .collect();
         let mut overflows = 0;
+        let mut contact_map = vec![None; nb];
         if !outcome.contacts.is_empty() {
             let bodies: Vec<smc::Body> = self
                 .bodies
@@ -1598,7 +2010,11 @@ impl SystemSmc {
             let out = smc::body_forces(&settings, &bodies, &contacts, &mut history)?;
             overflows = out.overflows;
             loads = out.contacts;
-            for ((&b, f), t) in out.body.iter().zip(&out.force).zip(&out.torque) {
+            for (index, ((&b, f), t)) in
+                out.body.iter().zip(&out.force).zip(&out.torque).enumerate()
+            {
+                // host_SetContactForcesMap.
+                contact_map[b] = Some(index);
                 let (hf_f, hf_t) = (*f * dt, *t * dt);
                 for (k, x) in [hf_f.x, hf_f.y, hf_f.z, hf_t.x, hf_t.y, hf_t.z]
                     .into_iter()
@@ -1645,12 +2061,13 @@ impl SystemSmc {
         )?;
         let m_invk = rows.free_velocity(&v, &hf)?;
         let mut gamma = vec![0.; rows.problem().size()];
-        let (mut iterations, mut residual) = (0, self.residual);
+        let mut iterations = 0;
         let velocity = if gamma.is_empty() {
             m_invk
         } else {
             let mut solver = self.solver;
             solver.tol_speed = dt * solver.tolerance;
+            measures.solver = measures.solver.restarted();
             let r_full = rows.rhs(&m_invk)?;
             let limit = solver.max_iteration_bilateral as usize;
             let out = rows
@@ -1658,7 +2075,7 @@ impl SystemSmc {
                 .stabilize(limit, &r_full, &mut gamma, &solver)?;
             iterations = out.performed;
             if out.performed > 0 {
-                residual = out.residual;
+                measures.solver.add(&out, SolverType::MinRes);
             }
             rows.velocity(&m_invk, &gamma)?
         };
@@ -1684,7 +2101,13 @@ impl SystemSmc {
         self.forces = forces;
         self.total_overflows += overflows as u64;
         self.bilateral_impulses = gamma;
-        self.residual = residual;
+        self.contact_map = contact_map;
+        // Setup: the tolerance at impulse level.
+        self.solver.tol_speed = dt * self.solver.tolerance;
+        self.step_size = dt;
+        let residual = measures.solver.residual;
+        self.measures = measures;
+        self.hooks.added.clear();
         self.contact_loads = loads;
         self.poses = poses;
         Some(SmcReport {

@@ -4,7 +4,9 @@
 //! The impulse vector starts with all N normals, then N pairs (U,V) where
 //! present, then N torque triples (spin, roll-U, roll-V) where present.
 
+pub mod constraint_utils;
 pub mod constraints;
+pub mod contacts;
 pub mod fluid_kernels;
 pub mod links;
 pub mod particles;

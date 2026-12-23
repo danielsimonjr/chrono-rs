@@ -603,6 +603,36 @@ impl RigidRigid {
         out.iter().all(|v| v.is_finite()).then_some(out)
     }
 
+    // The rows that Dx and D_Tx cover: the normal and sliding rows of the
+    // contacts, as far as the layout has them.
+    fn dx_rows(&self) -> usize {
+        let nc = self.problem.contact_count();
+        self.unilaterals.min(3 * nc)
+    }
+
+    /// `ChConstraintRigidRigid::Dx`: `D x` over the normal and sliding rows
+    /// of the contacts, six values per body (N·s in the world frame, N·m·s
+    /// in the body frame for impulses `x`). The compiled function forms the
+    /// products contact by contact without a matrix, so the last bits can
+    /// differ, and it reads the sliding impulses in a NORMAL layout too,
+    /// where `x` holds none; here those rows are left out. `None` when `x`
+    /// has fewer values than these rows.
+    pub fn dx(&self, x: &[f64]) -> Option<Vec<f64>> {
+        let rows = self.dx_rows();
+        let mut out = (x.len() >= rows).then(|| self.problem.transposed_product(0..rows, x))?;
+        out.truncate(self.rigid_dof);
+        Some(out)
+    }
+
+    /// `ChConstraintRigidRigid::D_Tx`: `D^T v` over the rows of
+    /// [`Self::dx`] for the velocities `v` of the bodies (six per body):
+    /// the relative velocity at every contact, its normal part first, then
+    /// two sliding parts per contact, m/s. `None` for fewer values than the
+    /// body columns.
+    pub fn d_tx(&self, v: &[f64]) -> Option<Vec<f64>> {
+        (v.len() >= self.rigid_dof).then(|| self.problem.row_products(0..self.dx_rows(), v))
+    }
+
     /// `D.middleCols(rows) γ.segment(rows) / h` of the 3-DOF containers
     /// (`CalculateContactForces`, `GetFluidForce`, `GetPressureForce`):
     /// one value per velocity column, each the sum over the rows in

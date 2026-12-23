@@ -5,8 +5,12 @@
 //! The collision part of `collision_settings` lives in
 //! [`crate::collision::system::CollisionSystem`].
 
+use super::particles::ParticleNeighbors;
 use super::smc;
+use super::solver::Outcome;
 use super::Mode;
+use crate::collision::system::{BodyState, CollisionOutcome, CollisionSystem};
+use crate::math::Vec3;
 
 /// `SolverType` of ChMulticoreDefines.h, restricted to the iterations that
 /// `ChIterativeSolverMulticoreNSC::ChangeSolverType` and the
@@ -161,6 +165,122 @@ impl Default for SolverMeasures {
             maxdeltalambda_hist: Vec::new(),
         }
     }
+}
+
+impl SolverMeasures {
+    // The start of RunTimeStep: the count and the histories are cleared, the
+    // other values stay.
+    pub(super) fn restarted(&self) -> Self {
+        Self {
+            total_iteration: 0,
+            maxd_hist: Vec::new(),
+            maxdeltalambda_hist: Vec::new(),
+            ..self.clone()
+        }
+    }
+
+    // What one solve of a step by `kind` adds. MINRES and CG leave the
+    // objective as it was, and CG the residual.
+    pub(super) fn add(&mut self, out: &Outcome, kind: SolverType) {
+        self.total_iteration += out.iterations as i32;
+        if kind != SolverType::ConjugateGradient {
+            self.residual = out.residual;
+            if kind != SolverType::MinRes {
+                self.objective_value = out.objective;
+            }
+        }
+        self.maxd_hist.extend_from_slice(&out.maxd_hist);
+        self.maxdeltalambda_hist
+            .extend_from_slice(&out.maxdeltalambda_hist);
+    }
+
+    /// `ChIterativeSolverMulticore::GetResidual`: the last entry of
+    /// `maxd_hist`, 0 for an empty history.
+    pub fn last_residual(&self) -> f64 {
+        self.maxd_hist.last().copied().unwrap_or(0.)
+    }
+}
+
+/// `collision_measures` of ChMeasures.h, which `PostProcess` of
+/// ChCollisionSystemChronoMulticore copies from the collision data after
+/// every step. Lengths in m, points in the world frame. A step without a
+/// colliding shape keeps the values, and one without particles those of the
+/// particles; the `tet` values of C++ are never set.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CollisionMeasures {
+    /// The grid: the bounds of the shapes and particles, inflated.
+    pub min_bounding_point: Vec3,
+    pub max_bounding_point: Vec3,
+    pub global_origin: Vec3,
+    pub bin_size: Vec3,
+    pub inv_bin_size: Vec3,
+    /// Bins that hold a shape.
+    pub number_of_bins_active: usize,
+    /// Pairs of a shape and a bin that it touches. Shapes of bodies that do
+    /// not collide count in neither, where C++ bins them.
+    pub number_of_bin_intersections: usize,
+    /// Pairs of shapes that the broadphase passes on.
+    pub number_of_contacts_possible: usize,
+    /// Bounds of the shapes of colliding bodies.
+    pub rigid_min_bounding_point: Vec3,
+    pub rigid_max_bounding_point: Vec3,
+    /// Grid of the 3-DOF particles.
+    pub part_bins_per_axis: [i64; 3],
+    pub part_min_bounding_point: Vec3,
+    pub part_max_bounding_point: Vec3,
+}
+
+impl CollisionMeasures {
+    // PostProcess after a run of `system` on `bodies`.
+    pub(super) fn updated(
+        mut self,
+        outcome: &CollisionOutcome,
+        system: &CollisionSystem,
+        bodies: &[BodyState],
+        particles: Option<&ParticleNeighbors>,
+    ) -> Self {
+        if let Some(grid) = &outcome.grid {
+            let b = grid.bin_size;
+            self.min_bounding_point = grid.origin;
+            self.max_bounding_point = grid.top;
+            self.global_origin = grid.origin;
+            self.bin_size = b;
+            self.inv_bin_size = Vec3::new(1.0 / b.x, 1.0 / b.y, 1.0 / b.z);
+            self.number_of_bins_active = grid.entries.chunk_by(|a, b| a.0 == b.0).count();
+            self.number_of_bin_intersections = grid.entries.len();
+            self.number_of_contacts_possible = grid.pairs.len();
+            let boxes = outcome.aabb_min.iter().zip(&outcome.aabb_max);
+            let bounds = system
+                .shapes()
+                .iter()
+                .zip(boxes)
+                .filter(|(s, _)| bodies[s.body].collide)
+                .map(|(_, (lo, hi))| (*lo, *hi))
+                .reduce(|(a, b), (lo, hi)| {
+                    (
+                        Vec3::new(a.x.min(lo.x), a.y.min(lo.y), a.z.min(lo.z)),
+                        Vec3::new(b.x.max(hi.x), b.y.max(hi.y), b.z.max(hi.z)),
+                    )
+                });
+            if let Some((lo, hi)) = bounds {
+                self.rigid_min_bounding_point = lo;
+                self.rigid_max_bounding_point = hi;
+            }
+        }
+        if let Some(n) = particles {
+            self.part_bins_per_axis = n.bins_per_axis;
+            self.part_min_bounding_point = n.min;
+            self.part_max_bounding_point = n.max;
+        }
+        self
+    }
+}
+
+/// `measures_container` of ChMeasures.h.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MeasuresContainer {
+    pub collision: CollisionMeasures,
+    pub solver: SolverMeasures,
 }
 
 #[cfg(test)]

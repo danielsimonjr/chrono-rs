@@ -2704,6 +2704,42 @@ second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). The rows of
 the other link families enter through `set_bilaterals`. A step takes at most
 4096 links and 16384 rows.
 
+### Multicore settings, measures and contact hooks
+
+`settings()` of `SystemNsc` and `SystemSmc` gives the `settings_container`
+and `measures()` the `measures_container` after the last step: the grid, bin
+and bounding box values of `collision_measures` and the iterations,
+residual, objective, step lengths and histories of `solver_measures`
+(`measuresContainer()` in Wasm). `mass_matrix` is `ComputeMassMatrix`,
+`RigidRigid::dx` and `d_tx` the products of `ChConstraintRigidRigid`, and
+`contact_forces_map` the `ct_body_map` of the smooth-contact step.
+`solve_system` runs a step without moving the bodies (`SolveSystem`), and
+`assemble_system` gives the rows, speeds and forces that `AssembleSystem`
+puts into the descriptor. The compiled `AssembleSystem` never returns once
+the system has a contact: its loop runs to the contact count that
+`AddContact` increments (ChSystemMulticoreNSC.cpp:157). The [C++
+comparison](tests/multicore_measures.rs) replays 20 steps to 8.5e-16.
+
+`set_material_composition_strategy` replaces the laws that combine two
+materials (`setComposition`), `register_add_contact_callback` takes a
+function that changes the composite material of each contact
+(`setAddContactCallback`) and `add_contact` adds a contact of the caller to
+the next step (`addContact`), as a custom collision callback does. In Wasm
+the callback runs before the step on the contacts of `candidateContacts()`.
+Two compiled defects are documented: the callback receives each contact
+point with the body position added to a point already in the world frame
+(ChContactContainerMulticoreNSC.cpp:149, ChContactContainerMulticoreSMC.cpp:143),
+which `compiled_quirks` gives, and `AddContact` without materials stores no
+composite, so that the compiled step reads past its arrays; here it takes
+the materials of the two shapes. The [C++
+comparison](tests/multicore_callbacks.rs) replays 90 steps bit for bit,
+natively and in Wasm.
+
+`constraint_utils::ConstraintMatrix` holds the matrix helpers of
+ChConstraintUtils.h for a caller that builds rows of its own
+(`createConstraintMatrix`), and `compute_jacobian_rolling` the rolling axes
+of a contact (`multicoreRollingJacobian`).
+
 ### Multicore shafts and motor variables
 
 `SystemNsc` and `SystemSmc` hold `ChShaft` elements
