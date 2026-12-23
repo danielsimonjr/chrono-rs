@@ -115,7 +115,7 @@ item or a test that never names the item.
 | [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 29 | 29 | 29 | 0 |
 | [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 7 | 7 | 7 | 3 |
 | [ChContactSurfaceMesh.h](ChContactSurfaceMesh.h.tsv) | 151 | 141 | 147 | 141 | 0 |
-| [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 85 | 86 | 85 | 0 |
+| [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 85 | 86 | 85 | 3 |
 | [ChContactSurfaceSegmentSet.h](ChContactSurfaceSegmentSet.h.tsv) | 69 | 63 | 67 | 63 | 0 |
 | [ChContinuumElectrostatics.h](ChContinuumElectrostatics.h.tsv) | 8 | 0 | 2 | 0 | 0 |
 | [ChContinuumMaterial.h](ChContinuumMaterial.h.tsv) | 82 | 53 | 55 | 53 | 3 |
@@ -1341,7 +1341,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 26375 | 10147 | 11910 | 11455 | 2266 |
+| **All reviewed declarations** | 26375 | 10147 | 11910 | 11455 | 2269 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
