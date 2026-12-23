@@ -112,6 +112,80 @@ pub fn new(
     crate::beam_ancf::assemble(kit, reference, material, alpha, method, 6)
 }
 
+/// The nodes and elements of a beam built by [`build_beam`], in order along the beam.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltBeam {
+    pub nodes: Vec<usize>,
+    pub elements: Vec<usize>,
+}
+
+/// The most elements of one built beam.
+pub const MAX_BUILT_ELEMENTS: usize = 4096;
+
+/// `ChBuilderBeamANCF_3243::BuildBeam`: `n` elements from `a` to `b` (m) in the mixed mesh `mesh`, on `n + 1` new xyzDDD
+/// nodes at `a + (b - a) i / n` whose gradients are the three directions `directions` (u, v, w), each normalized as
+/// `ChVector3::Normalize` does; every element has the length `|b - a| / n`, the cross section `height` x `width` (m),
+/// the material `material`, the structural damping `alpha` (s) and the internal force style `method`. The mesh feels
+/// its own gravity, as `SetAutomaticGravity(true)`; the builder's gravity switch has no counterpart. The node at `a` is
+/// fixed when `fix_first` is set (`GetLastBeamNodes().front()->SetFixed(true)`). A refusal (no element, more than [`MAX_BUILT_ELEMENTS`], non-finite input, a bad section or a full mesh)
+/// leaves the mesh unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn build_beam(
+    mesh: &mut crate::fea::step::Mesh,
+    material: &MaterialBeamAncf,
+    n: usize,
+    a: crate::math::Vec3,
+    b: crate::math::Vec3,
+    [height, width]: [f64; 2],
+    directions: [crate::math::Vec3; 3],
+    alpha: f64,
+    method: Method,
+    fix_first: bool,
+) -> Result<BuiltBeam, Error> {
+    use crate::{ancf_core::chrono_normalized, fea::step::Element as MeshElement};
+    let finite = a.is_finite() && b.is_finite() && directions.iter().all(|d| d.is_finite());
+    if n == 0 || n > MAX_BUILT_ELEMENTS || !finite {
+        return Err(Error::InvalidInput);
+    }
+    let [u, v, w] = directions.map(chrono_normalized);
+    let length = (b - a).norm_squared().sqrt();
+    let mut next = mesh.clone();
+    let mut built = BuiltBeam {
+        nodes: Vec::with_capacity(n + 1),
+        elements: Vec::with_capacity(n),
+    };
+    for i in 0..=n {
+        let p = if i == 0 {
+            a
+        } else {
+            a + (b - a) * (i as f64 / n as f64)
+        };
+        let x = [p, u, v, w]
+            .iter()
+            .flat_map(|q| [q.x, q.y, q.z])
+            .collect::<Vec<_>>();
+        built
+            .nodes
+            .push(next.add_node(&x, &[0.; 12], fix_first && i == 0)?);
+        if i > 0 {
+            let ids = [built.nodes[i - 1], built.nodes[i]];
+            let reference = next.gather(&ids)?;
+            let element = new(
+                &reference,
+                [length / n as f64, height, width],
+                material,
+                alpha,
+                method,
+            )?;
+            built
+                .elements
+                .push(next.add_element(&ids, MeshElement::Solid(Box::new(element)))?);
+        }
+    }
+    *mesh = next;
+    Ok(built)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

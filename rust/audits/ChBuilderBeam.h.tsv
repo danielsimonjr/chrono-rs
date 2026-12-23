@@ -13,10 +13,10 @@ BuildBeam(mesh,sect,N,A,B)	96	missing	missing	missing — No cable builder: ChEl
 BuildBeam(mesh,sect,N,A,B,..)	105	missing	missing	missing — No cable builder: ChElementCableANCF elements (rust/src/beam/ancf.rs) take explicit nodes and directions.
 GetLastBeamElements()	116	missing	missing	missing — No cable builder: ChElementCableANCF elements (rust/src/beam/ancf.rs) take explicit nodes and directions.
 GetLastBeamNodes()	120	missing	missing	missing — No cable builder: ChElementCableANCF elements (rust/src/beam/ancf.rs) take explicit nodes and directions.
-ChBuilderBeamANCF_3243	125	missing	missing	missing — No builder for ChElementBeamANCF_3243; its elements take explicit ChNodeFEAxyzDDD states.
-BuildBeam(mesh,mat,N,A,B,..)	130	missing	missing	missing — No builder for ChElementBeamANCF_3243; its elements take explicit ChNodeFEAxyzDDD states.
-GetLastBeamElements()	146	missing	missing	missing — No builder for ChElementBeamANCF_3243; its elements take explicit ChNodeFEAxyzDDD states.
-GetLastBeamNodes()	150	missing	missing	missing — No builder for ChElementBeamANCF_3243; its elements take explicit ChNodeFEAxyzDDD states.
+ChBuilderBeamANCF_3243	125	rust/src/beam_ancf_3243.rs build_beam	createMixedMesh buildAncfBeam in rust/web/chrono.mjs	rust/tests/fea_builder_ancf.rs and rust/tests/fea_builder_ancf.mjs replay a built four-element beam: nodes exact, 30 steps within 4.3e-13 (src/tests/rust/fea-builder-ancf.sh)
+BuildBeam(mesh,mat,N,A,B,..)	130	rust/src/beam_ancf_3243.rs build_beam: nodes at A + (B - A) i / N, gradients normalized as ChVector3::Normalize, element length |B - A| / N; the gravity switch is the mixed mesh gravity	createMixedMesh buildAncfBeam in rust/web/chrono.mjs	rust/tests/fea_builder_ancf.rs and rust/tests/fea_builder_ancf.mjs replay a built four-element beam: nodes exact, 30 steps within 4.3e-13 (src/tests/rust/fea-builder-ancf.sh)
+GetLastBeamElements()	146	rust/src/beam_ancf_3243.rs BuiltBeam::elements	createMixedMesh buildAncfBeam in rust/web/chrono.mjs	rust/tests/fea_builder_ancf.rs and rust/tests/fea_builder_ancf.mjs replay a built four-element beam: nodes exact, 30 steps within 4.3e-13 (src/tests/rust/fea-builder-ancf.sh)
+GetLastBeamNodes()	150	rust/src/beam_ancf_3243.rs BuiltBeam::nodes	createMixedMesh buildAncfBeam in rust/web/chrono.mjs	rust/tests/fea_builder_ancf.rs and rust/tests/fea_builder_ancf.mjs replay a built four-element beam: nodes exact, 30 steps within 4.3e-13 (src/tests/rust/fea-builder-ancf.sh)
 ChBuilderBeamANCF_3333	159	missing	missing	missing — No builder for ChElementBeamANCF_3333; its elements take explicit ChNodeFEAxyzDD states.
 BuildBeam(mesh,mat,N,A,B,..)	164	missing	missing	missing — No builder for ChElementBeamANCF_3333; its elements take explicit ChNodeFEAxyzDD states.
 GetLastBeamElements()	179	missing	missing	missing — No builder for ChElementBeamANCF_3333; its elements take explicit ChNodeFEAxyzDD states.

@@ -6999,6 +6999,21 @@ const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0
 const { d0, dv } = beam.material(steel);                                          // matrices of the material
 ```
 
+`buildAncfBeam` of `createMixedMesh` (`beam_ancf_3243::build_beam`) is `ChBuilderBeamANCF_3243::BuildBeam`: `count`
+elements from `a` to `b` on new xyzDDD nodes at `a + (b - a) i / count`, with the gradients `u`, `v`, `w` normalized as
+`ChVector3::Normalize` and the element length `|b - a| / count`, and it returns the node and element ids. The mesh
+gravity stands in for the builder's gravity switch. `fea-builder-ancf` builds four elements with the first node fixed
+and steps them 30 times under gravity: the nodes are exact and the states agree within 4.3e-13.
+
+```js
+const mesh = await createMixedMesh(source, { gravity: [0, 0, -9.81] });
+const { nodes, elements } = mesh.buildAncfBeam({ count: 4, a: [0, 0, 0], b: [1, 0.2, 0], height: 0.02, width: 0.03,
+    u: [1, 0.2, 0], v: [-0.2, 1, 0], w: [0, 0, 1], density: 1000, young: 1e7, poisson: 0.3, k1: 0.83, k2: 0.83,
+    alpha: 0.01, fixFirst: true });
+mesh.step(1e-3);
+const { x, v } = mesh.node(nodes[4], "xyzDDD");
+```
+
 ### ANCF bricks
 
 `createAncfHexa3843` wraps `ChElementHexaANCF_3843`: eight nodes (A, B, C, D of the bottom layer and E, F, G, H above

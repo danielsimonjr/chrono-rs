@@ -10,12 +10,13 @@
 //! returns zero. A failed call leaves the mesh unchanged.
 //!
 //! Node kinds: 0 xyz (3 + 3 values), 1 xyzD (6 + 6), 2 xyzDD (9 + 9), 3 xyzrot (position, quaternion w x y z,
-//! velocity, angular velocity in the node frame: 7 + 6). An ANCF layer is thickness, angle, density, Young's
-//! modulus, Poisson's ratio (5 values); a Reissner layer adds the shear factor, the torque factor and the Rayleigh
-//! damping `beta` (8 values). The shells of one mesh hold at most 1024 layers together.
+//! velocity, angular velocity in the node frame: 7 + 6), 4 xyzDDD (12 + 12). An ANCF layer is thickness, angle,
+//! density, Young's modulus, Poisson's ratio (5 values); a Reissner layer adds the shear factor, the torque factor
+//! and the Rayleigh damping `beta` (8 values). The shells of one mesh hold at most 1024 layers together.
 use super::geometry::{DATA, INPUT};
 use crate::{
     ancf_core::{solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver},
+    beam_ancf, beam_ancf_3243,
     fea::step::{CorotTetra, Element, Mesh, ReissnerShell},
     math::{Quat, Vec3},
     physics::{HertzMaterial, Material, Smc},
@@ -146,6 +147,7 @@ pub extern "C" fn fea_step_node(kind: u32, fixed: u32) -> i32 {
             1 => (6, 6),
             2 => (9, 9),
             3 => (7, 6),
+            4 => (12, 12),
             _ => return Err(Error::InvalidInput),
         };
         if v.len() != np + nv || fixed > 1 {
@@ -284,6 +286,45 @@ pub extern "C" fn fea_step_shell_3833(alpha: f64, offset: f64, layer_count: u32)
             mesh.add_element(&ids, Element::Solid(Box::new(shell)))
         })
     }))
+}
+
+/// `ChBuilderBeamANCF_3243::BuildBeam` of `count` elements: the input holds A and B (m), the height and width (m), the
+/// directions u, v and w, then the material density, E, nu, k1 and k2 (`ChMaterialBeamANCF`); `method` 0 is
+/// `ContInt`, 1 `PreInt`, and `fix_first` fixes the node at A. Publishes the node ids, then the element ids, and
+/// returns how many values it published (a negative error code on refusal, the mesh unchanged).
+#[no_mangle]
+pub extern "C" fn fea_step_build_ancf_beam(
+    count: u32,
+    alpha: f64,
+    method: u32,
+    fix_first: u32,
+) -> i32 {
+    let v = input();
+    let built = with_mesh(|mesh| {
+        let method = match method {
+            0 => Method::ContInt,
+            1 => Method::PreInt,
+            _ => return Err(Error::InvalidInput),
+        };
+        if v.len() != 22 {
+            return Err(Error::InvalidInput);
+        }
+        let vec = |k: usize| Vec3::new(v[k], v[k + 1], v[k + 2]);
+        let material = beam_ancf::MaterialBeamAncf::isotropic(v[17], v[18], v[19], v[20], v[21])?;
+        beam_ancf_3243::build_beam(
+            mesh,
+            &material,
+            index(count),
+            vec(0),
+            vec(3),
+            [v[6], v[7]],
+            [vec(8), vec(11), vec(14)],
+            alpha,
+            method,
+            fix_first != 0,
+        )
+    });
+    id_result(built.map(|b| publish(b.nodes.iter().chain(&b.elements).map(|&i| i as f64))))
 }
 
 /// A `ChElementShellReissner4` on four xyzrot nodes, with `layer_count` Reissner layers (isotropic elasticity) in

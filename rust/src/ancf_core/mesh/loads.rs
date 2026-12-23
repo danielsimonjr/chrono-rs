@@ -92,8 +92,9 @@ fn rotate_back(q: Quat, v: Vec3) -> Vec3 {
     q.conjugate().rotate(v)
 }
 
-/// `Vec3::normalized` with the reciprocal scaling and the plain length of `ChVector3::Normalize`.
-fn chrono_normalized(v: Vec3) -> Vec3 {
+/// `ChVector3::Normalize`: the reciprocal of the plain length `sqrt(v . v)` scales the vector, and a vector shorter
+/// than the smallest normal double becomes the x axis.
+pub(crate) fn chrono_normalized(v: Vec3) -> Vec3 {
     let length = v.norm_squared().sqrt();
     if length < f64::MIN_POSITIVE {
         Vec3::X

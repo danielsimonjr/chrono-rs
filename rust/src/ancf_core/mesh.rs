@@ -27,6 +27,7 @@ mod loads;
 pub use contact::{
     ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
 };
+pub(crate) use loads::chrono_normalized;
 pub use loads::MAX_BODY_LOADS;
 
 /// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. A system of

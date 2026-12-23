@@ -12866,7 +12866,7 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
     const triple = v => (check(v?.length === 3 && Array.from(v).every(Number.isFinite)), Array.from(v));
     const ids = (nodes, n) => (check(Array.isArray(nodes) && nodes.length === n && nodes.every(i => Number.isInteger(i) && i >= 0)), nodes);
     const id = value => (check(value >= 0, `mixed mesh error ${-value}`), value);
-    const kinds = { xyz: 0, xyzD: 1, xyzDD: 2, xyzrot: 3 };
+    const kinds = { xyz: 0, xyzD: 1, xyzDD: 2, xyzrot: 3, xyzDDD: 4 };
     const ancfLayers = layers => (check(Array.isArray(layers) && layers.length > 0),
         layers.flatMap(({ thickness, angle = 0, density, young, poisson }) => [thickness, angle, density, young, poisson]));
     check(wasm.fea_step_new(...triple(gravity)));
@@ -12895,6 +12895,15 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         addShell3833(nodes, { alpha = 0, offset = 0, layers }) {
             write([...ids(nodes, 8), ...ancfLayers(layers)]);
             return id(wasm.fea_step_shell_3833(alpha, offset, layers.length));
+        },
+        // ChBuilderBeamANCF_3243::BuildBeam: `count` ANCF 3243 beams from a to b on new xyzDDD nodes with the
+        // gradients u, v, w (normalized), a height x width section and a ChMaterialBeamANCF. Returns { nodes, elements }.
+        buildAncfBeam({ count, a, b, height, width, u, v, w, density, young, poisson, k1 = 1, k2 = 1, alpha = 0, preInt = false, fixFirst = false }) {
+            check(Number.isInteger(count) && count > 0);
+            write([...triple(a), ...triple(b), height, width, ...triple(u), ...triple(v), ...triple(w), density, young, poisson, k1, k2]);
+            const n = id(wasm.fea_step_build_ancf_beam(count, alpha, preInt ? 1 : 0, fixFirst ? 1 : 0));
+            const d = Array.from(read(n));
+            return { nodes: d.slice(0, count + 1), elements: d.slice(count + 1) };
         },
         addReissner(nodes, { layers, compiledQuirks = false }) {
             check(Array.isArray(layers) && layers.length > 0);
@@ -13007,7 +13016,7 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         node(node, kind) {
             check(Number.isInteger(node) && Object.hasOwn(kinds, kind));
             const d = read(wasm.fea_step_state(node));
-            const np = [3, 6, 9, 7][kinds[kind]];
+            const np = [3, 6, 9, 7, 12][kinds[kind]];
             return { time: d[0], x: d.slice(1, 1 + np), v: d.slice(1 + np) };
         },
         // GetReactionOnNode of a link: the force in the link frame of a frame link, the torque of a slope link.
