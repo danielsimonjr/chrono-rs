@@ -1,7 +1,7 @@
 //! WebAssembly access to the mixed mesh of `crate::fea::step`: one `ChMesh` with xyz, xyzD, xyzDD and xyzrot
 //! nodes and rigid bodies, the elements `ChElementTetraCorot_4`, `ChElementShellANCF_3423`,
 //! `ChElementShellANCF_3833` and `ChElementShellReissner4`, the links `ChLinkNodeFrame`, `ChLinkNodeSlopeFrame`
-//! and `ChLinkMateFix`, and `ChLoaderPressure` loads, stepped by `ChTimestepperEulerImplicitLinearized`. One mesh
+//! and `ChLinkMateFix`, `ChLoaderPressure` loads and `ChContactSurfaceNodeCloud` contact with boxes, stepped by `ChTimestepperEulerImplicitLinearized`. One mesh
 //! lives in each instance.
 //!
 //! Arrays cross the boundary as little-endian f64 values in the shared input buffer; results are read from the
@@ -14,9 +14,10 @@
 //! damping `beta` (8 values). The shells of one mesh hold at most 1024 layers together.
 use super::geometry::{DATA, INPUT};
 use crate::{
-    ancf_core::{solid::Method, Error, LinearSolver},
+    ancf_core::{solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver},
     fea::step::{CorotTetra, Element, Mesh, ReissnerShell},
     math::{Quat, Vec3},
+    physics::{HertzMaterial, Material, Smc},
     shell_ancf, shell_ancf_3833, shell_reissner,
     tetra::Rayleigh,
 };
@@ -377,6 +378,96 @@ pub extern "C" fn fea_step_pressure(
             compiled_quirks != 0,
         )
     }))
+}
+
+/// A contact material from friction, restitution, Young's modulus (Pa) and Poisson ratio.
+fn contact_material(v: &[f64]) -> ContactMaterial {
+    ContactMaterial {
+        material: Material {
+            friction: Some(v[0]),
+            restitution: Some(v[1]),
+            ..Material::default()
+        },
+        hertz: HertzMaterial {
+            young: v[2],
+            poisson: v[3],
+        },
+        ..ContactMaterial::default()
+    }
+}
+
+/// Smooth contact (`ChSystemSMC` defaults: Hertz, one step of tangential displacement, material properties) with
+/// the collision envelope and the safe margin of boxes (m).
+#[no_mangle]
+pub extern "C" fn fea_step_contact(envelope: f64, margin: f64) -> bool {
+    with_mesh(|mesh| {
+        mesh.set_contact(ContactSettings {
+            smc: Smc::default(),
+            envelope,
+            margin,
+        })
+        .map(|_| true)
+    })
+    .unwrap_or(false)
+}
+
+/// A contact box of side lengths `lx`, `ly`, `lz` (m) on a rotation node; the input holds friction, restitution,
+/// Young's modulus and Poisson ratio.
+#[no_mangle]
+pub extern "C" fn fea_step_contact_box(node: u32, lx: f64, ly: f64, lz: f64) -> i32 {
+    let v = input();
+    id_result(with_mesh(|mesh| {
+        if v.len() != 4 {
+            return Err(Error::InvalidInput);
+        }
+        mesh.add_contact_box(index(node), [lx, ly, lz], contact_material(&v))
+    }))
+}
+
+/// A `ChContactSurfaceNodeCloud` of point radius `radius` (m); the input holds friction, restitution, Young's
+/// modulus and Poisson ratio, then the distinct node ids (at most the node count).
+#[no_mangle]
+pub extern "C" fn fea_step_node_cloud(radius: f64) -> i32 {
+    let v = input();
+    id_result(with_mesh(|mesh| {
+        if v.len() < 5 || v.len() - 4 > mesh.node_count() {
+            return Err(Error::InvalidInput);
+        }
+        let ids = v[4..]
+            .iter()
+            .map(|&i| (i >= 0. && i.fract() == 0. && i < 1e9).then_some(i as usize))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Error::InvalidInput)?;
+        mesh.add_node_cloud(&ids, radius, contact_material(&v))
+    }))
+}
+
+/// The contacts of the last step, 17 values each: cloud, node, box, the point on the surface and on the box, the
+/// normal from the surface to the box, the distance, the effective radius and the force on the box.
+#[no_mangle]
+pub extern "C" fn fea_step_contacts() -> usize {
+    with_mesh(|mesh| {
+        Ok(publish(mesh.contacts().iter().flat_map(|c| {
+            [c.cloud as f64, c.node as f64, c.contact_box as f64]
+                .into_iter()
+                .chain(c.point_surface)
+                .chain(c.point_box)
+                .chain(c.normal)
+                .chain([c.distance, c.effective_radius])
+                .chain(c.force)
+        })))
+    })
+    .unwrap_or(0)
+}
+
+/// The contact force and torque of a rotation node after the last step (six values, world axes).
+#[no_mangle]
+pub extern "C" fn fea_step_contact_force(node: u32) -> usize {
+    with_mesh(|mesh| {
+        let (f, t) = mesh.contact_force(index(node)).ok_or(Error::InvalidInput)?;
+        Ok(publish(f.into_iter().chain(t)))
+    })
+    .unwrap_or(0)
 }
 
 /// The direct solver of the steps (`Mesh::set_linear_solver`): 0 automatic (dense below `SPARSE_FROM` unknowns,

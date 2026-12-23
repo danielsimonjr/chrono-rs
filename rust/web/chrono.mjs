@@ -12918,6 +12918,43 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             check(Number.isInteger(element) && element >= 0 && Number.isFinite(pressure) && Number.isInteger(points) && points >= 0);
             return id(wasm.fea_step_pressure(element, pressure, points, compiledQuirks ? 1 : 0));
         },
+        // Smooth contact (ChSystemSMC defaults) with the collision envelope and the safe margin of boxes (m).
+        setContact({ envelope, margin }) {
+            check(Number.isFinite(envelope) && Number.isFinite(margin) && wasm.fea_step_contact(envelope, margin));
+        },
+        // A box of side lengths (m) on an xyzrot node; material { friction, restitution, young, poisson }.
+        addContactBox(node, lengths, { friction, restitution, young, poisson }) {
+            check(Number.isInteger(node) && node >= 0);
+            write([friction, restitution, young, poisson]);
+            return id(wasm.fea_step_contact_box(node, ...triple(lengths)));
+        },
+        // A ChContactSurfaceNodeCloud of point radius (m) on distinct nodes.
+        addNodeCloud(nodes, radius, { friction, restitution, young, poisson }) {
+            check(Array.isArray(nodes) && nodes.length > 0 && nodes.every(i => Number.isInteger(i) && i >= 0));
+            write([friction, restitution, young, poisson, ...nodes]);
+            return id(wasm.fea_step_node_cloud(radius));
+        },
+        // The contacts of the last step: { cloud, node, box, pointSurface, pointBox, normal, distance, radius, force }.
+        contacts() {
+            const count = wasm.fea_step_contacts();
+            const d = count > 0 ? Array.from(read(count)) : [];
+            const out = [];
+            for (let k = 0; k < d.length; k += 17) {
+                out.push({
+                    cloud: d[k], node: d[k + 1], box: d[k + 2],
+                    pointSurface: d.slice(k + 3, k + 6), pointBox: d.slice(k + 6, k + 9), normal: d.slice(k + 9, k + 12),
+                    distance: d[k + 12], radius: d[k + 13], force: d.slice(k + 14, k + 17),
+                });
+            }
+            return out;
+        },
+        // ChBody::GetContactForce and GetContactTorque of an xyzrot node: { force, torque } in world axes.
+        contactForce(node) {
+            check(Number.isInteger(node) && node >= 0);
+            const d = Array.from(read(wasm.fea_step_contact_force(node)));
+            check(d.length === 6);
+            return { force: d.slice(0, 3), torque: d.slice(3) };
+        },
         // The direct solver of the steps: "automatic" (dense below 1024 unknowns, the sparse LU from there),
         // "dense" (at most 1536 unknowns) or "sparse" (the LU after its approximate minimum degree order).
         setLinearSolver(solver) {

@@ -111,7 +111,7 @@ test evidence can still have an implementation.
 | [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 37 | 37 | 37 |
 | [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 7 | 7 | 7 |
 | [ChContactSurfaceMesh.h](ChContactSurfaceMesh.h.tsv) | 151 | 141 | 147 | 141 |
-| [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 92 | 97 | 92 |
+| [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 85 | 86 | 85 |
 | [ChContactSurfaceSegmentSet.h](ChContactSurfaceSegmentSet.h.tsv) | 69 | 63 | 67 | 63 |
 | [ChContinuumElectrostatics.h](ChContinuumElectrostatics.h.tsv) | 8 | 0 | 2 | 0 |
 | [ChContinuumMaterial.h](ChContinuumMaterial.h.tsv) | 82 | 53 | 55 | 53 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8782 | 10451 | 9655 |
+| **All reviewed declarations** | 23742 | 8775 | 10440 | 9648 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

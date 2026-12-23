@@ -286,6 +286,7 @@ fea-envelope.csv	fea-bullet		envelope.csv
 fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
 fea-element-load.csv	fea-element-load		cpp.csv
+fea-mesh-contact.csv	fea-mesh-contact		fea-mesh-contact.csv
 fea-mixed-mate.csv	fea-mixed-step	--mate	fea-mixed-mate.csv
 fea-mixed-pressure.csv	fea-mixed-step	--pressure	fea-mixed-pressure.csv
 fea-mixed-rows.csv	fea-mixed-step	--rows	fea-mixed-rows.csv

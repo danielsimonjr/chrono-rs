@@ -6853,6 +6853,37 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   of its kind, in 0.95 s with 55 MiB; 15 × 15 exceeds the matrix budget. The dense solver accepts at most 1536
   unknowns in WebAssembly and 4096 natively.
 
+### Node clouds of a mesh on rigid boxes
+
+`Mesh::set_contact` turns on the smooth contact of `ChSystemSMC` with Bullet collision in the mixed mesh:
+`add_node_cloud` adds a `ChContactSurfaceNodeCloud` (each node a sphere of the point radius, `ChCollisionShapePoint`)
+and `add_contact_box` a `ChCollisionShapeBox` on a rotation node that stands for a `ChBody`, each with a
+`ContactMaterial` (friction, restitution, Young's modulus, Poisson ratio). At the start of each step every pair whose
+broad-phase boxes overlap goes through the single-precision Bullet query of `geometry` with its persistent manifold
+(box first, as the body precedes the mesh), separated pairs are dropped as `ChContactContainerSMC::AddContact` does,
+and the force of `ChContactSMC` (`physics::smc`, contact mass 1 for a cloud node and the body mass for the box)
+enters the step explicitly: on the node translation, and as force and torque on the body.
+
+```js
+mesh.setContact({ envelope: 0.002, margin: 0.001 });
+const material = { friction: 0.3, restitution: 0.8, young: 2e5, poisson: 0.3 };
+mesh.addContactBox(body, [1, 1, 0.1], material);
+mesh.addNodeCloud([0, 1, 2, 3, 4, 5, 6, 7, 8], 0.005, material);
+mesh.step(1e-3);
+const contacts = mesh.contacts(), { force, torque } = mesh.contactForce(body);
+```
+
+- The fixture `fea-mesh-contact` drops a tilted, sliding 2 × 2 grid of ANCF 3423 shells on the box of a fixed body
+  for 100 steps of 1 ms. The number of contacts agrees at every step (none until step 10, up to nine), and before the
+  first contact the states agree to 1.4e-12. From the first contact on, the witness points differ from Bullet's by
+  one or two single-precision ulps: the scalar GJK of the port and `cbtGjkPairDetector` reach the box face through
+  different simplices, with different f32 noise on the normal. Through the Hertz stiffness that changes the forces
+  by about 1e-5 of their size: the largest errors over the 100 steps are 1.8e-7 m on positions, 8.3e-5 m/s on
+  velocities, 1.2e-7 m on the points, 2.5e-5 on the normals, 3.2e-5 N on the contact forces and 8.0e-5 on the force
+  and torque of the box, the same natively and in WebAssembly.
+- A mesh holds at most 64 clouds and 64 boxes; a cloud lists distinct nodes. Invalid settings, surfaces or boxes,
+  and surfaces before `set_contact`, are refused with the mesh unchanged; a failed step keeps the contact history.
+
 ### ANCF shell
 
 `createAncfShell` wraps `ChElementShellANCF_3423`, the four-node layered shell with the position and one

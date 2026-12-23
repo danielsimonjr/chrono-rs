@@ -22,6 +22,11 @@ use crate::math::{Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
+mod contact;
+pub use contact::{
+    ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
+};
+
 /// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. A system of
 /// [`SPARSE_FROM`] unknowns or more is solved by the sparse LU, whose factors [`MAX_FACTOR_ENTRIES`] bounds.
 #[cfg(not(target_arch = "wasm32"))]
@@ -292,6 +297,7 @@ pub struct Mesh<E: Element> {
     gravity: [f64; 3],
     time: f64,
     solver: LinearSolver,
+    contact: Option<contact::Contacts>,
 }
 
 /// The rotation matrix of a quaternion as `ChMatrix33(q)`, rows first.
@@ -361,6 +367,7 @@ impl<E: Element> Mesh<E> {
             gravity,
             time: 0.,
             solver: LinearSolver::Automatic,
+            contact: None,
         })
     }
 
@@ -373,6 +380,68 @@ impl<E: Element> Mesh<E> {
     /// The direct solver of the steps.
     pub fn linear_solver(&self) -> LinearSolver {
         self.solver
+    }
+
+    /// Turn on smooth contact (`ChSystemSMC` with Bullet collision) with `settings`, keeping the surfaces and boxes
+    /// already added and clearing the contact history. Invalid settings leave the mesh unchanged.
+    pub fn set_contact(&mut self, settings: ContactSettings) -> Result<(), Error> {
+        let mut next = contact::Contacts::new(settings)?;
+        if let Some(old) = self.contact.take() {
+            next.keep_shapes(old);
+        }
+        self.contact = Some(next);
+        Ok(())
+    }
+
+    /// The contact settings, once [`Mesh::set_contact`] was called.
+    pub fn contact_settings(&self) -> Option<ContactSettings> {
+        self.contact.as_ref().map(|c| c.settings())
+    }
+
+    /// Add a `ChContactSurfaceNodeCloud` on the distinct nodes `ids` with the point radius `radius` (m) and its
+    /// material; returns its index. It needs [`Mesh::set_contact`] first and at most [`MAX_NODE_CLOUDS`] clouds;
+    /// a refusal leaves the mesh unchanged.
+    pub fn add_node_cloud(
+        &mut self,
+        ids: &[usize],
+        radius: f64,
+        material: ContactMaterial,
+    ) -> Result<usize, Error> {
+        let contact = self.contact.as_mut().ok_or(Error::InvalidInput)?;
+        contact.add_cloud(&self.nodes, ids, radius, material)
+    }
+
+    /// Add a box of side lengths `lengths` (m) centred on rotation node `node` in its frame, the
+    /// `ChCollisionShapeBox` of a `ChBody`, with its material; returns its index. Its contact mass is the node
+    /// mass (`ChBody::GetMass`, also when fixed). It needs [`Mesh::set_contact`] first and at most
+    /// [`MAX_CONTACT_BOXES`] boxes; a refusal leaves the mesh unchanged.
+    pub fn add_contact_box(
+        &mut self,
+        node: usize,
+        lengths: [f64; 3],
+        material: ContactMaterial,
+    ) -> Result<usize, Error> {
+        let contact = self.contact.as_mut().ok_or(Error::InvalidInput)?;
+        contact.add_box(&self.nodes, node, lengths, material)
+    }
+
+    /// The contacts of the last step, found at its start.
+    pub fn contacts(&self) -> &[MeshContact] {
+        self.contact.as_ref().map_or(&[], |c| c.reports())
+    }
+
+    /// `ChBody::GetContactForce` and `GetContactTorque` of rotation node `node` after the last step: the sum of its
+    /// contact forces (N) and of their torques about the node (N m), in world axes.
+    pub fn contact_force(&self, node: usize) -> Option<([f64; 3], [f64; 3])> {
+        let n = self.nodes.get(node)?;
+        if !n.rotates {
+            return None;
+        }
+        Some(
+            self.contact
+                .as_ref()
+                .map_or(([0.; 3], [0.; 3]), |c| c.resultant(&self.nodes, node)),
+        )
     }
 
     /// Whether a system of `unknowns` unknowns is solved sparsely, or `None` when the dense solver is chosen for a
@@ -1283,7 +1352,19 @@ impl<E: Element> Mesh<E> {
         let rows = self.rows();
         let stride = size + rows.len();
         let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
-        let f = self.forces(offsets, size)?;
+        let mut f = self.forces(offsets, size)?;
+        let contact = match &self.contact {
+            Some(c) => Some(c.evaluate(&self.nodes, dt)?),
+            None => None,
+        };
+        for (id, load) in contact.iter().flat_map(|c| &c.loads) {
+            if let Some(o) = offsets[*id] {
+                let len = if self.nodes[*id].rotates { 6 } else { 3 };
+                for (j, l) in load[..len].iter().enumerate() {
+                    f[o + j] += l;
+                }
+            }
+        }
         let mut mass = self.system(offsets, size, &[], sparse)?;
         self.assemble(offsets, [0., 0., 1.], &mut mass)?;
         let mut v0 = vec![0.; size];
@@ -1318,6 +1399,9 @@ impl<E: Element> Mesh<E> {
             }
         }
         self.store_reactions(&rows, &v[size..], dt);
+        if let (Some(c), Some(e)) = (self.contact.as_mut(), contact) {
+            c.commit(e);
+        }
         self.time += dt;
         Ok(())
     }
