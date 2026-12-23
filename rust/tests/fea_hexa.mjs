@@ -3,7 +3,7 @@
 // Tolerances match the native test: 1e-11 scaled by (1 + |expected|) for
 // element values and 1e-9 for the mesh solves. Blocks of twenty-node
 // hexahedra stay below 96 MiB: an 8 x 6 x 6 block (the densest accepted
-// block measured, 80 MiB with the residual check of the static solve)
+// block measured, 73 MiB)
 // solves, and a 16 x 8 x 8 cube at the 1,024-element limit exceeds the
 // sparse matrix limit of the mixed mesh and is refused.
 import assert from "node:assert/strict";
