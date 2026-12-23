@@ -1150,11 +1150,11 @@ item or a test that never names the item.
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 | 5 |
 | [ChSteering.h](ChSteering.h.tsv) | 11 | 2 | 2 | 2 | 2 |
 | [ChSubchassis.h](ChSubchassis.h.tsv) | 8 | 0 | 0 | 1 | 0 |
-| [ChSuspension.h](ChSuspension.h.tsv) | 14 | 7 | 7 | 9 | 0 |
+| [ChSuspension.h](ChSuspension.h.tsv) | 14 | 6 | 6 | 8 | 0 |
 | [ChTire.h](ChTire.h.tsv) | 51 | 14 | 14 | 14 | 6 |
 | [ChWheel.h](ChWheel.h.tsv) | 33 | 14 | 15 | 14 | 3 |
 | [ChWheeledTrailer.h](ChWheeledTrailer.h.tsv) | 16 | 9 | 9 | 9 | 0 |
-| [ChWheeledVehicle.h](ChWheeledVehicle.h.tsv) | 51 | 23 | 43 | 43 | 0 |
+| [ChWheeledVehicle.h](ChWheeledVehicle.h.tsv) | 51 | 21 | 41 | 41 | 0 |
 | [AntirollBarRSD.h](AntirollBarRSD.h.tsv) | 20 | 1 | 1 | 1 | 6 |
 | [ChAntirollBarRSD.h](ChAntirollBarRSD.h.tsv) | 23 | 4 | 4 | 4 | 6 |
 | [BrakeShafts.h](BrakeShafts.h.tsv) | 8 | 1 | 1 | 1 | 0 |
@@ -1261,7 +1261,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25437 | 9913 | 11682 | 11221 | 2266 |
+| **All reviewed declarations** | 25437 | 9910 | 11679 | 11218 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
