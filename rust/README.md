@@ -2347,18 +2347,22 @@ adhesion, restitution, user coefficients, both points, the unit normal, the
 signed depth and the effective radius in SI units. Each result is the force
 on body A in the absolute frame and both torques in body frames. The
 multistep model keeps 20 history slots per body between calls and counts
-contacts that find none, as Chrono does.
+contacts that find none, as the kernel does; slots are freed only by
+`reset()`, since the per-step touch reset and release of
+`ChSystemMulticoreSMC` are not ported.
 
 The [C++ comparison](tests/multicore_smc.rs) calls the exported kernel 508
 times: every force model with each adhesion model, user and material
 coefficients and no or one-step displacement, four multistep histories over
 40 steps with Coulomb clipping of the stored displacement and a separation,
-and a body whose 20 slots overflow. 181 calls need rolling or spinning
-resistance. Native results match exactly and Wasm within a relative 1e-14.
+and a body whose 20 slots overflow; at least 40 calls (181 at present) need
+rolling or spinning resistance. Both replays use a relative tolerance of
+1e-11; native results currently match exactly and Wasm within 1e-14.
 Analytic tests check the Hertz and Hooke closed forms, the Coulomb bound and
 the per-body sums. A request takes at most 16384 bodies and 65536 contacts;
-invalid input is rejected with the history unchanged. The full SMC time
-step and its stack remain.
+invalid input is rejected with the history unchanged. A zero tangential
+stiffness under multistep clipping divides by zero as in Chrono and is not
+yet rejected. The full SMC time step and its stack remain.
 
 ### Blender scene options
 
