@@ -6595,7 +6595,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
     check([density, horizon].every(x => Number.isFinite(x) && x > 0));
-    let properties, constructor, liquidQuirks;
+    let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
@@ -6610,14 +6610,17 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
         check([viscosity, pressureStiffness].every(x => Number.isFinite(x) && x >= 0));
         check(typeof compiledQuirks === "boolean");
-        liquidQuirks = compiledQuirks ? 1 : 0;
+        quirks = compiledQuirks ? 1 : 0;
         constructor = "peri_new_liquid";
         properties = [density, horizon, viscosity, pressureStiffness];
     } else if (springs !== undefined) {
         check(springs && typeof springs === "object" && !Array.isArray(springs));
-        const { stiffness = 100, damping: viscous = 10, maxStretch: limit } = springs;
+        const { stiffness = 100, damping: viscous = 10, maxStretch: limit, compiledQuirks = false } = springs;
         check(Number.isFinite(stiffness) && stiffness > 0 && Number.isFinite(viscous) && viscous >= 0);
         check(limit === undefined || (Number.isFinite(limit) && limit >= 0));
+        // The compiled ChMatterPeriSpringsBreakable needs a stretch limit.
+        check(typeof compiledQuirks === "boolean" && (!compiledQuirks || limit !== undefined));
+        quirks = compiledQuirks ? 1 : 0;
         constructor = "peri_new_springs";
         properties = [density, horizon, stiffness, viscous, limit ?? -1];
     } else if (linear) {
@@ -6636,7 +6639,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         properties = [young, density, horizon, damping, maxStretch];
     }
     properties.push(...vector(gravity));
-    if (fluid) properties.push(liquidQuirks);
+    if (fluid || springs !== undefined) properties.push(quirks);
     if (useImplicit) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
         const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200 } = implicit;

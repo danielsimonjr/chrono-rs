@@ -302,6 +302,8 @@ pub struct System {
     fragment_envelopes: Option<[f64; 3]>,
     impacts: Vec<Impact>,
     obstacles: Vec<Obstacle>,
+    /// ChMatterPeriSpringsBreakable as compiled; see [System::set_compiled_quirks].
+    springs_quirks: bool,
 }
 
 impl System {
@@ -401,6 +403,45 @@ impl System {
         Self::build(nodes, Law::Springs(springs), horizon, gravity, None)
     }
 
+    /// Reproduce ChMatterPeriSpringsBreakable::ComputeForces as compiled in
+    /// a spring network with a stretch limit: each spring force is divided
+    /// by the volume of the node it acts on, although ChNodePeri documents
+    /// F_peridyn as a force and ChPeridynamics applies it as one; and a
+    /// spring that exceeds the limit adds its force, then sets the whole
+    /// force of both endpoints to zero, which also drops the forces that
+    /// springs earlier in bond order put there. The C++ visits springs in
+    /// the order of its hash map, so with several springs per node its
+    /// results depend on node addresses. The C++ then erases the broken
+    /// spring inside its range loop (ChMatterPeriSprings.cpp:71), which is
+    /// undefined behaviour; here the bond stays marked broken.
+    ///
+    /// By default (off) forces are in newtons and a broken spring drops only
+    /// its own force. Rejected, with the system unchanged, for any other law,
+    /// for springs without a limit (the plain ChMatterPeriSprings), or when
+    /// the forces of the current state are not finite.
+    pub fn set_compiled_quirks(&mut self, on: bool) -> Result<(), Error> {
+        if !matches!(
+            self.law,
+            Law::Springs(Springs {
+                max_stretch: Some(_),
+                ..
+            })
+        ) {
+            return Err(Error::InvalidInput);
+        }
+        let previous = std::mem::replace(&mut self.springs_quirks, on);
+        match forces::evaluate(self) {
+            Ok(response) => {
+                self.response = response;
+                Ok(())
+            }
+            Err(error) => {
+                self.springs_quirks = previous;
+                Err(error)
+            }
+        }
+    }
+
     /// Reference density for the current material in kg/m³.
     pub fn density(&self) -> f64 {
         self.law.density()
@@ -460,6 +501,7 @@ impl System {
             fragment_envelopes: None,
             impacts: Vec::new(),
             obstacles: Vec::new(),
+            springs_quirks: false,
             nodes,
             bonds,
             gravity,

@@ -109,14 +109,24 @@ pub extern "C" fn peri_new_springs(
     gx: f64,
     gy: f64,
     gz: f64,
+    compiled_quirks: i32,
 ) -> i32 {
+    if !matches!(compiled_quirks, 0 | 1) {
+        return -1;
+    }
     let material = Springs {
         density,
         stiffness,
         damping,
         max_stretch: (limit != -1.).then_some(limit),
     };
-    create(|nodes| System::new_springs(nodes, material, horizon, Vec3::new(gx, gy, gz)))
+    create(|nodes| {
+        let mut model = System::new_springs(nodes, material, horizon, Vec3::new(gx, gy, gz))?;
+        if compiled_quirks == 1 {
+            model.set_compiled_quirks(true)?;
+        }
+        Ok(model)
+    })
 }
 
 /// Initialize a liquid with the same particle rows as peri_new and no bonds.

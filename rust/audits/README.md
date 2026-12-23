@@ -454,7 +454,7 @@ test evidence can still have an implementation.
 | [ChMatterPeriBBimplicit.h](ChMatterPeriBBimplicit.h.tsv) | 32 | 13 | 17 | 15 |
 | [ChMatterPeriLinearElastic.h](ChMatterPeriLinearElastic.h.tsv) | 24 | 12 | 17 | 13 |
 | [ChMatterPeriLiquid.h](ChMatterPeriLiquid.h.tsv) | 16 | 4 | 5 | 5 |
-| [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 19 | 6 | 8 | 9 |
+| [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 19 | 6 | 8 | 8 |
 | [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 21 | 24 | 24 |
 | [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 20 | 20 | 21 |
 | [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 37 | 39 | 39 |
@@ -718,7 +718,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15581 | 4951 | 5865 | 5265 |
+| **All reviewed declarations** | 15581 | 4951 | 5865 | 5264 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
