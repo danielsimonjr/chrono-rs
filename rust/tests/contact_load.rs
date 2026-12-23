@@ -36,10 +36,10 @@ fn eight_falling_spheres_load_the_fixed_floor() {
         world.contact_stiffness = 2e4;
         world.contact_damping = 500.;
         assert!(world.set_friction(0.4, 0.2));
+        // The material of the C++ test: friction 0.4f, restitution 0, default recovery.
         assert!(world.set_nsc(nsc.then_some(Nsc {
-            friction: 0.4,
+            friction: f64::from(0.4f32),
             restitution: 0.,
-            recovery: 0.2,
             ..Nsc::default()
         })));
         for i in 0..8 {
