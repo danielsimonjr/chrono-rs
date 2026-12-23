@@ -9,7 +9,6 @@ use crate::math::{Frame, Vec3};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MeshContactMode {
     /// Use per-triangle contacts for coupled BB with NSC and patches otherwise.
-    #[default]
     Auto,
     /// Merge shared supports and reduce coplanar patches.
     Patch,
@@ -20,6 +19,7 @@ pub enum MeshContactMode {
     /// on each deformed triangle, with no persistent rigid anchors.
     /// Coupled BB also refreshes direct pairs of spheres, capsules, boxes
     /// and cylinders in scenes without meshes.
+    #[default]
     Scalar,
 }
 

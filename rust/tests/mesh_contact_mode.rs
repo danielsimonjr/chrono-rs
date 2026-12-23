@@ -21,6 +21,8 @@ fn sheet() -> Body {
     let surface =
         TriangleMesh::from_obj("v -4 -4 0\nv 4 -4 0\nv 4 4 0\nv -4 4 0\nf 1 2 3 4").unwrap();
     let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    plate.collision_envelope = 0.;
     plate.mesh = Some(CollisionMesh::new(surface).unwrap());
     plate.mesh_sweep_radius = SWEEP;
     plate.fixed = true;
@@ -29,6 +31,8 @@ fn sheet() -> Body {
 
 fn sphere(center: Vec3) -> Body {
     let mut ball = Body::new(2., center).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    ball.collision_envelope = 0.;
     ball.radius = 0.5;
     ball
 }
@@ -49,7 +53,8 @@ fn grouping_on_a_shared_diagonal_tracks_mode_and_active_solver() {
     ] {
         for reverse in [false, true] {
             let mut world = System::default();
-            assert_eq!(world.mesh_contact_mode, Auto);
+            // A new System takes the Bullet path of ChCollisionSystemBullet.
+            assert_eq!(world.mesh_contact_mode, Scalar);
             let (plate, body) = if reverse {
                 let id = world.add_body(probe.clone());
                 (world.add_body(sheet()), id)
@@ -95,6 +100,8 @@ fn scalar_refresh_preserves_the_dispatch_order_at_zero_threshold() {
     // C++ mesh refresh trials 1921 and 2081. With no margins, a lateral
     // displacement of just one float ulp removes one of the two orderings.
     let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    plate.collision_envelope = 0.;
     plate.fixed = true;
     let face = TriangleMesh::from_obj("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3").unwrap();
     plate.mesh = Some(CollisionMesh::new(face).unwrap());
@@ -110,6 +117,12 @@ fn scalar_refresh_preserves_the_dispatch_order_at_zero_threshold() {
         (block, false, -0.0390625),
         (cylinder, true, -0.03906181454658508),
     ] {
+        // mesh-flight.sh uses no envelope and no margin unless the case sets them.
+        (
+            probe.collision_envelope,
+            probe.mesh_box_margin,
+            probe.mesh_cylinder_margin,
+        ) = (0., 0., 0.);
         probe.orientation = Quat::new(
             0.961845118048074,
             0.12189438920792808,
@@ -234,6 +247,8 @@ fn grouping_preserves_exactly_representable_mesh_tip_and_sphere_pair() {
     let face =
         TriangleMesh::from_obj("v 0 0 0\nv -0.25 0.25 0.5\nv 0.25 0.25 0.5\nf 1 2 3").unwrap();
     let mut tip = Body::new(2., DEPTH * Vec3::Z).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    tip.collision_envelope = 0.;
     tip.mesh = Some(CollisionMesh::new(face).unwrap());
     world.add_body(tip);
     world.add_body(sphere(12. * Vec3::X));
@@ -280,6 +295,8 @@ fn scalar_sweep_keeps_a_rotated_tip_at_the_rounding_boundary() {
     // though the scalar detector produces a small penetration.
     let face = TriangleMesh::from_obj("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3").unwrap();
     let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    plate.collision_envelope = 0.;
     plate.fixed = true;
     plate.mesh = Some(CollisionMesh::new(face).unwrap());
     plate.mesh_sweep_radius = 0.03125;
@@ -289,6 +306,8 @@ fn scalar_sweep_keeps_a_rotated_tip_at_the_rounding_boundary() {
         Vec3::new(0.5, 0.25, 0.375),
     )
     .unwrap();
+    // mesh-flight.sh uses no envelope and no margin unless the case sets them.
+    (block.collision_envelope, block.mesh_box_margin) = (0., 0.);
     block.orientation = Quat::new(
         0.961845118048074,
         0.12189438920792808,
@@ -339,6 +358,8 @@ fn split_floor(y_min: f64, y_max: f64) -> Body {
     )
     .unwrap();
     let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    plate.collision_envelope = 0.;
     plate.mesh = Some(CollisionMesh::new(mesh).unwrap());
     plate.mesh_sweep_radius = 1. / 32.;
     plate.fixed = true;
@@ -353,6 +374,8 @@ fn scalar_frictional_box_impact_on_seam() {
     let plate = seam_floor();
     let mut body =
         Body::cuboid(2., Vec3::new(1., 1., 0.28125), Vec3::new(0.5, 0.25, 0.375)).unwrap();
+    // mesh-flight.sh uses no envelope and no margin unless the case sets them.
+    (body.collision_envelope, body.mesh_box_margin) = (0., 0.);
     body.velocity = Vec3::new(0.25, -0.25, 0.);
     body.inertia = Vec3::new(1., 1., 1.);
     body.collision_envelope = 1. / 64.;
@@ -398,6 +421,8 @@ fn scalar_compound_seam_admits_both_faces_on_the_same_step() {
     ] {
         body.velocity = Vec3::new(0.25, -0.25, 0.);
         body.inertia = Vec3::new(1., 1., 1.);
+        // mesh-flight.sh --seam: envelope 1/64 m and no margin.
+        (body.mesh_box_margin, body.mesh_cylinder_margin) = (0., 0.);
         body.collision_envelope = 1. / 64.;
         for reverse in [false, true] {
             let (mut world, id) = scalar_drop(&plate, &body, reverse, 0.);
@@ -431,10 +456,14 @@ fn scalar_cylinder_drop_matches_chrono_in_both_orders() {
     // switch the support point on the cylinder cap later in the run.
     let face = TriangleMesh::from_obj("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3").unwrap();
     let mut plate = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    plate.collision_envelope = 0.;
     plate.fixed = true;
     plate.mesh = Some(CollisionMesh::new(face).unwrap());
     plate.mesh_sweep_radius = 1. / 32.;
     let mut body = Body::cylinder(2., Vec3::new(0.5, 0.5, 0.34375), 0.1875, 0.5).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    (body.collision_envelope, body.mesh_cylinder_margin) = (0., 0.);
     body.inertia = Vec3::new(1., 1., 1.);
     body.collision_envelope = 1. / 64.;
     body.velocity = 0.25 * Vec3::X;
@@ -508,6 +537,8 @@ fn coupled_box_impact_recovers_best_iterate() {
     let plate = seam_floor();
     let mut body =
         Body::cuboid(2., Vec3::new(1., 1., 0.28125), Vec3::new(0.5, 0.25, 0.375)).unwrap();
+    // mesh-flight.sh uses no envelope and no margin unless the case sets them.
+    (body.collision_envelope, body.mesh_box_margin) = (0., 0.);
     body.velocity = Vec3::new(0.25, -0.25, 0.);
     body.inertia = Vec3::new(1., 1., 1.);
     for reverse in [false, true] {
@@ -536,6 +567,8 @@ fn coupled_box_restarts_from_exported_world_spin() {
         Vec3::new(0.5, 0.25, 0.375),
     )
     .unwrap();
+    // mesh-restart.sh uses no envelope and no margin unless the case sets them.
+    (body.collision_envelope, body.mesh_box_margin) = (0., 0.);
     body.orientation = Quat::new(
         0.9999953624205019,
         -0.003044919959650772,
@@ -573,6 +606,8 @@ fn sliding_seam_resumes_retained_spin_until_public_edit() {
     const DT: f64 = 1. / 256.;
     let mut body =
         Body::cuboid(2., Vec3::new(1., 1., 0.28125), Vec3::new(0.5, 0.25, 0.375)).unwrap();
+    // mesh-flight.sh uses no envelope and no margin unless the case sets them.
+    (body.collision_envelope, body.mesh_box_margin) = (0., 0.);
     body.inertia = Vec3::new(1., 1., 1.);
     body.velocity = Vec3::new(0.25, -0.25, 0.);
     let (mut world, id) = scalar_drop(&seam_floor(), &body, false, 0.5);
@@ -627,6 +662,8 @@ fn moving_triangle(position: Vec3) -> Body {
     ];
     let mesh = TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap();
     let mut moving = Body::new(2., position).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    moving.collision_envelope = 0.;
     moving.mesh = Some(CollisionMesh::new(mesh).unwrap());
     moving.mesh_sweep_radius = 1. / 32.;
     moving.inertia = Vec3::new(1., 1., 1.);
@@ -639,6 +676,8 @@ fn moving_triangle(position: Vec3) -> Body {
 #[test]
 fn moving_triangle_drop_preserves_order_dependent_scalar_gaps() {
     let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    floor.collision_envelope = 0.;
     floor.fixed = true;
     let face = TriangleMesh::new(
         vec![Vec3::ZERO, 4. * Vec3::X, 4. * Vec3::Y],
@@ -756,6 +795,8 @@ fn moving_square(fan: bool) -> Body {
     };
     let surface = TriangleMesh::new(vertices, faces).unwrap();
     let mut moving = Body::new(2., Vec3::new(0.875, 1., 0.125)).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    moving.collision_envelope = 0.;
     moving.mesh = Some(CollisionMesh::new(surface).unwrap());
     moving.mesh_sweep_radius = 1. / 32.;
     moving.inertia = Vec3::new(1., 1., 1.);
@@ -894,6 +935,8 @@ fn fan_floor() -> Body {
     )
     .unwrap();
     let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-primitive-order.sh uses no envelope and no margin.
+    floor.collision_envelope = 0.;
     floor.fixed = true;
     floor.mesh = Some(CollisionMesh::new(surface).unwrap());
     floor.mesh_sweep_radius = 1. / 32.;
@@ -2095,6 +2138,8 @@ fn scalar_fan_witnesses_follow_bullet_tree_order() {
         )
         .unwrap();
         let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+        // mesh-primitive-order.sh uses no envelope and no margin.
+        floor.collision_envelope = 0.;
         floor.fixed = true;
         floor.mesh = Some(CollisionMesh::new(surface).unwrap());
         floor.mesh_sweep_radius = 1. / 32.;
@@ -2106,6 +2151,13 @@ fn scalar_fan_witnesses_follow_bullet_tree_order() {
             Body::cuboid(2., pos, Vec3::new(0.5, 0.25, 0.375))
         }
         .unwrap();
+        // mesh-primitive-order.sh uses no envelope and no margin.
+        let mut shape = shape;
+        (
+            shape.collision_envelope,
+            shape.mesh_box_margin,
+            shape.mesh_cylinder_margin,
+        ) = (0., 0., 0.);
         let mut world = System::new(Vec3::ZERO);
         world.mesh_contact_mode = Scalar;
         world.joint_solver = Solver::BarzilaiBorweinContact;

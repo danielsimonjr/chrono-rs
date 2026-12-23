@@ -23,9 +23,13 @@ fn run(case: &str) {
         ..Nsc::default()
     })));
     let mut floor = Body::cuboid(1., -0.125 * Vec3::Z, Vec3::new(4., 4., 0.25)).unwrap();
+    // nsc-mixed.sh uses no envelope.
+    floor.collision_envelope = 0.;
     floor.fixed = true;
     floor.mesh_box_margin = f64::from(0.01_f32);
     let mut ball = Body::new(2., 0.499 * Vec3::Z).unwrap();
+    // nsc-mixed.sh uses no envelope.
+    ball.collision_envelope = 0.;
     ball.radius = 0.5;
     ball.inertia = Vec3::new(0.2, 0.2, 0.2);
     (ball.velocity, ball.angular_velocity) = if stick {

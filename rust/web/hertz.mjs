@@ -6,6 +6,8 @@ import { createSystem } from "./chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url)));
 const world = await createSystem(source);
+// The closed form uses the radius of the sphere pair, which the analytic path reports, not the Bullet default.
+world.setMeshContactMode("auto");
 const dt = 3e-5, restitution = 0.5;
 const elasticity = { young: 2e5, poisson: Math.fround(0.3) }; // C++ material parameters are floats
 world.setHertz(true);

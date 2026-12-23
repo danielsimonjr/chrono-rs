@@ -28,10 +28,14 @@ fn scene(all_rolling: bool) -> System {
         ..Default::default()
     })));
     let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-power-group.sh uses no envelope unless the case sets one.
+    ground.collision_envelope = 0.;
     ground.fixed = true;
     world.add_body(ground);
     for (id, mass) in [(1, 5.), (2, 3.), (3, 4.)] {
         let mut body = Body::new(mass, Vec3::ZERO).unwrap();
+        // mesh-power-group.sh uses no envelope unless the case sets one.
+        body.collision_envelope = 0.;
         let vertices = if id == 1 {
             vec![
                 Vec3::new(-2., -2., 0.),

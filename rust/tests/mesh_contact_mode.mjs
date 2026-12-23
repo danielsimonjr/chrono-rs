@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem, createShaftCoupledSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope and no margin unless a case sets them.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    if (spec.box !== undefined) world.setMeshBoxMargin(id, 0);
+    if (spec.cylinder !== undefined) world.setMeshCylinderMargin(id, 0);
+    return id;
+}
+
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + " != " + b);
@@ -14,9 +23,13 @@ const sheet = {
 const overlap = 1 / 64;
 
 {
+    // A new world takes the Bullet path; the automatic mode keeps the legacy checkpoint.
     const world = await createSystem(module);
-    assert.equal(world.meshContactMode(), "auto");
+    assert.equal(world.meshContactMode(), "scalar");
+    const initial = world.checkpoint();
+    world.setMeshContactMode("auto");
     const legacy = world.checkpoint();
+    assert.equal(legacy.length + 5, initial.length);
     world.setMeshContactMode("patch");
     const saved = world.checkpoint();
     for (const bad of [undefined, null, 0, 1, 3, true, {}, ["patch"], "Patch", "triangle", "perTriangle", "Scalar"]) {
@@ -27,11 +40,13 @@ const overlap = 1 / 64;
     assert.deepEqual(world.checkpoint(), legacy);
     world.restore(saved);
     assert.equal(world.meshContactMode(), "patch");
+    world.setMeshContactMode("scalar");
+    assert.deepEqual(world.checkpoint(), initial);
     world.reset();
-    assert.equal(world.meshContactMode(), "auto");
+    assert.equal(world.meshContactMode(), "scalar");
 
     const { exports: wasm } = await WebAssembly.instantiate(module);
-    assert.equal(wasm.mesh_contact_mode(), 0);
+    assert.equal(wasm.mesh_contact_mode(), 3);
     for (const i of [1, 0, 2, 3]) {
         assert.equal(wasm.set_mesh_contact_mode(i), 1);
         assert.equal(wasm.mesh_contact_mode(), i);
@@ -49,8 +64,8 @@ for (const [shape, patchCount, patchRadius] of [
     [{ cylinder: [0.25, 1] }, 4, 0.1],
 ]) {
     const world = await createSystem(module);
-    world.addBody({ fixed: true, mesh: sheet });
-    world.addBody({ ...shape, position: [0, 0, 0.5 - overlap] });
+    addSharp(world, { fixed: true, mesh: sheet });
+    addSharp(world, { ...shape, position: [0, 0, 0.5 - overlap] });
     for (const mode of modes) {
         if (mode === "scalar" && (shape.box || shape.cylinder)) continue; // Tested below after refresh.
         world.setMeshContactMode(mode);
@@ -92,7 +107,7 @@ for (const [shape, z, keepMeshFirst, depth] of [
         const world = await createSystem(module);
         const face = { vertices: [[0, 0, 0], [2, 0, 0], [0, 2, 0]], triangles: [[0, 1, 2]] };
         const bodies = [{ fixed: true, mesh: face }, { ...shape, position: [0.5, 0.5, z] }];
-        for (const body of meshFirst ? bodies : bodies.reverse()) world.addBody(body);
+        for (const body of meshFirst ? bodies : bodies.reverse()) addSharp(world, body);
         const probe = meshFirst ? 1 : 0;
         world.setOrientation(probe, [0.961845118048074, 0.12189438920792808, 0.22440840626909309, 0.09816615487263644]);
         world.setMeshContactMode("per-triangle");
@@ -116,8 +131,8 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         const sim = await create(module);
         sim.train?.addShaft({ inertia: 1 });
         const world = sim.world ?? sim;
-        const a = world.addBody({ fixed: true, mesh: sheet });
-        const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.5 - overlap] });
+        const a = addSharp(world, { fixed: true, mesh: sheet });
+        const b = addSharp(world, { mass: 2, radius: 0.5, position: [0, 0, 0.5 - overlap] });
         world.setMeshContactMode(mode);
         world.setJointSolver("bb-contact");
         world.setSmc({ model: "hertz", useMaterialProperties: false });
@@ -141,10 +156,10 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 // swept sheet. Smooth force laws require strict penetration in every mode.
 for (const position of [[0, 0, 0.625], [0, -2 - 0.6 * 0.64, 0.8 * 0.64]]) {
     const world = await createSystem(module);
-    world.addBody({ fixed: true, mesh: {
+    addSharp(world, { fixed: true, mesh: {
         vertices: [[-2, -2, 0], [2, -2, 0], [0, 2, 0]], triangles: [[0, 1, 2]], sweepRadius: 0.125,
     } });
-    const b = world.addBody({ radius: 0.5, position });
+    const b = addSharp(world, { radius: 0.5, position });
     world.setMeshContactMode("per-triangle");
     world.setNsc();
     assert.equal(world.contacts().length, 1);
@@ -172,9 +187,9 @@ async function flight(reverse, friction, probe, seam = false) {
         mesh.vertices.push([2, 2, 0]);
         mesh.triangles.push([1, 3, 2]);
     }
-    if (!reverse) world.addBody({ fixed: true, mesh });
-    const id = world.addBody({ mass: 2, ...probe });
-    if (reverse) world.addBody({ fixed: true, mesh });
+    if (!reverse) addSharp(world, { fixed: true, mesh });
+    const id = addSharp(world, { mass: 2, ...probe });
+    if (reverse) addSharp(world, { fixed: true, mesh });
     world.setCollisionEnvelope(id, 1 / 64);
     world.setInertia(id, [1, 1, 1]);
     world.setVelocity(id, [0.25, seam ? -0.25 : 0, 0]);
@@ -411,14 +426,14 @@ async function meshDrop(reverse, mode = "single") {
     const addFloor = () => {
         if (mode === "split-floor") {
             const [a, b, c, d] = floor.mesh.vertices;
-            world.addBody({ fixed: true, mesh: triangle([a, b, c]) });
-            world.addBody({ fixed: true, mesh: triangle([b, d, c]) });
+            addSharp(world, { fixed: true, mesh: triangle([a, b, c]) });
+            addSharp(world, { fixed: true, mesh: triangle([b, d, c]) });
         } else {
-            world.addBody(floor);
+            addSharp(world, floor);
         }
     };
     if (!reverse) addFloor();
-    const id = world.addBody({
+    const id = addSharp(world, {
         mass: 2, mesh, position: seam ? [crossing ? 0.5 : 0.875, 1, 0.125] : [0.75, 0.75, 0.125],
     });
     if (reverse) addFloor();
@@ -744,7 +759,7 @@ async function proxyScene(heights, firstFixed = heights.length) {
         triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
     };
     heights.forEach((z, i) => {
-        world.addBody({ mesh, position: [0, 0, z], fixed: i >= firstFixed });
+        addSharp(world, { mesh, position: [0, 0, z], fixed: i >= firstFixed });
     });
     world.step(1 / 256);
     return world;
@@ -796,7 +811,7 @@ for (const fixedLast of [false, true]) {
 // Its first neighbors depend on the optimization pass from the previous step.
 {
     const world = await proxyScene([0, 0, 0], 1);
-    world.addBody({ mesh: {
+    addSharp(world, { mesh: {
         vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
         triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
     } });
@@ -820,7 +835,7 @@ for (const fixedLast of [false, true]) {
     const world = await proxyScene([0, 0]);
     assert.ok(Buffer.from(world.checkpoint()).includes("MT01"));
     checkProxyOrder(world, "MP02", [[1, 0]]);
-    world.addBody({ mesh: {
+    addSharp(world, { mesh: {
         vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
         triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
     } });
@@ -838,10 +853,10 @@ for (const shape of [{ box: [0.5, 0.25, 0.5] }, { cylinder: [0.1875, 0.5] }]) {
     world.setMeshContactMode("scalar");
     world.setJointSolver("bb-contact");
     world.setNsc({ friction: 0, restitution: 0, recovery: 0, maxRecoverySpeed: 0 });
-    world.addBody({ fixed: true, mesh: { ...sheet, sweepRadius: 1 / 32 } });
+    addSharp(world, { fixed: true, mesh: { ...sheet, sweepRadius: 1 / 32 } });
     function addMover(system, x) {
         const position = [x, x, 0.25 + 1 / 32 - 1 / 512];
-        const id = system.addBody({ ...shape, mass: 2, position });
+        const id = addSharp(system, { ...shape, mass: 2, position });
         if (shape.box) system.setMeshBoxMargin(id, 1 / 128);
         else system.setMeshCylinderMargin(id, 1 / 128);
     }
@@ -877,7 +892,7 @@ for (const [count, neighbors] of [[2, [0, 1]], [3, [0, 2, 1]]]) {
     const fixed = world.checkpoint();
     assert.ok(Buffer.from(fixed).includes("MT02"));
     world.restore(fixed);
-    world.addBody({ mesh: {
+    addSharp(world, { mesh: {
         vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
         triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
     } });
@@ -924,7 +939,7 @@ for (const count of [2, 3]) {
         triangles: [[0, 1, 2], [1, 3, 2]], sweepRadius: 1 / 32,
     };
     for (let i = 0; i < count; i++) {
-        const id = world.addBody({ mesh, position: [0, 0, i / 64], fixed: true });
+        const id = addSharp(world, { mesh, position: [0, 0, i / 64], fixed: true });
         world.setCollisionEnvelope(id, 0);
     }
     function checkCompoundOrder(pairs, children = [3, 1, 2, 0]) {
@@ -990,7 +1005,7 @@ for (const masked of [false, true]) {
         triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
     };
     function triangle(x, z = 0) {
-        const id = world.addBody({ mesh, position: [x, 0, z], fixed: z === 0 });
+        const id = addSharp(world, { mesh, position: [x, 0, z], fixed: z === 0 });
         world.setCollisionEnvelope(id, 0);
         return id;
     }
@@ -1021,7 +1036,7 @@ for (const masked of [false, true]) {
         triangles: [[0, 1, 2]], sweepRadius: 1 / 32,
     };
     for (let i = 0; i < 3; i++) {
-        const id = world.addBody({ mesh, position: [0, 0, i === 2 ? 1 / 16 : 0], fixed: i < 2 });
+        const id = addSharp(world, { mesh, position: [0, 0, i === 2 ? 1 / 16 : 0], fixed: i < 2 });
         world.setCollisionEnvelope(id, 0);
     }
     function checkPending(tag) {
@@ -1091,7 +1106,7 @@ for (const fan of [0, 1]) {
         if (i === fan) vertices.push([0.5, 0.5, 0]);
         const triangles = i === fan ? [[0, 1, 4], [1, 3, 4], [3, 2, 4], [2, 0, 4]] : [[0, 1, 2], [1, 3, 2]];
         const mesh = { vertices, triangles, sweepRadius: 1 / 32 };
-        const id = world.addBody({ mesh, position: [0, 0, i / 64], fixed: true });
+        const id = addSharp(world, { mesh, position: [0, 0, i / 64], fixed: true });
         world.setCollisionEnvelope(id, 0);
     }
     // C++ dispatcher slots as [fan face, square face], including empty slots.
@@ -1144,7 +1159,7 @@ for (const fan of [0, 1]) {
         world.setMeshContactMode("scalar");
         world.setJointSolver("bb-contact");
         world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
-        for (const body of reverse === "1" ? bodies.reverse() : bodies) world.addBody(body);
+        for (const body of reverse === "1" ? bodies.reverse() : bodies) addSharp(world, body);
         const hits = world.contacts();
         assert.equal(hits.length, 4);
         for (const [i, h] of hits.entries()) {
