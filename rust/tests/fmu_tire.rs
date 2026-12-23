@@ -317,3 +317,29 @@ fn documented_terrain_height_lifts_the_contact_plane() {
         rows.len()
     );
 }
+
+#[test]
+fn degenerate_normals_give_finite_loads_or_a_refusal() {
+    // A vertical terrain normal, one along the axle and one nearly horizontal, in contact
+    // range, in both modes: each step is refused with the time kept, or every output is finite.
+    for quirks in [false, true] {
+        for normal in [[1., 0., 0.], [0., 1., 0.], [1., 0., 1e-300], [0.6, 0., 0.8]] {
+            let mut c = unit(quirks, 1e-3);
+            let values = [
+                0., 0., 0.448, 1., 0., 0., 0., 5., 0., 0., 0., 11., 0., 0.02, normal[0], normal[1],
+                normal[2], 0.8,
+            ];
+            for (name, &v) in INPUTS.iter().zip(&values) {
+                put(&mut c, name, v).unwrap();
+            }
+            let time = c.time();
+            if c.do_step(0., 1e-3).is_some() {
+                for name in OUTPUTS {
+                    assert!(read(&c, name).is_finite(), "{normal:?} {quirks} {name}");
+                }
+            } else {
+                assert_eq!(c.time(), time);
+            }
+        }
+    }
+}
