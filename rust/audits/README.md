@@ -877,8 +877,8 @@ item or a test that never names the item.
 | [ChMatterPeriLiquid.h](ChMatterPeriLiquid.h.tsv) | 16 | 4 | 5 | 5 | 0 |
 | [ChMatterPeriSprings.h](ChMatterPeriSprings.h.tsv) | 19 | 6 | 8 | 8 | 0 |
 | [ChMatterPeridynamics.h](ChMatterPeridynamics.h.tsv) | 44 | 20 | 23 | 23 | 0 |
-| [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 19 | 19 | 20 | 3 |
-| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 33 | 35 | 35 | 2 |
+| [ChNodePeri.h](ChNodePeri.h.tsv) | 38 | 19 | 20 | 20 | 3 |
+| [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 33 | 35 | 36 | 1 |
 | [ChApiPostProcess.h](ChApiPostProcess.h.tsv) | 1 | 1 | 1 | 1 | 0 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 | 0 |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 22 | 0 |
@@ -1341,7 +1341,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 26375 | 10116 | 11887 | 11391 | 2293 |
+| **All reviewed declarations** | 26375 | 10116 | 11888 | 11392 | 2292 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
