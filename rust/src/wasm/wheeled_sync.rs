@@ -10,31 +10,120 @@ use super::{
     WORLD,
 };
 use crate::{
+    archive::{Reader, Writer},
     math::{Frame, Quat, Vec3},
     powertrain::{DriveMode, ShaftPowertrainSpec},
+    shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheeled::{ChassisLoad, VehicleSpec, WheeledVehicle},
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+
+/// The installed vehicle, the number of its world (super::world_source) or
+/// None once a restore without its state left it, and the number of its
+/// installation, which a vehicle checkpoint names.
+struct Installed {
+    car: WheeledVehicle,
+    source: Option<u64>,
+    id: u64,
+}
 
 thread_local! {
-    // The installed vehicle and the number of its world (super::world_source).
-    static VEHICLE: RefCell<Option<(WheeledVehicle, u64)>> = const { RefCell::new(None) };
+    static VEHICLE: RefCell<Option<Installed>> = const { RefCell::new(None) };
+    static INSTALLS: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Values of [wheeled_sync_state].
 const STATE: usize = 18;
 
+/// Tag of a coupled checkpoint that carries the state of the vehicle.
+const VEHICLE_CHECKPOINT: [u8; 4] = *b"WVCP";
+
 /// Call `f` with the installed vehicle while its bodies are in its world: a
 /// new world from `reset` or an importer, or a checkpoint restore without
-/// those bodies, leaves no vehicle.
+/// the state of the vehicle, leaves no vehicle.
 fn with_vehicle<T>(f: impl FnOnce(&mut WheeledVehicle) -> T) -> Option<T> {
-    VEHICLE.with_borrow_mut(|car| {
-        let (car, source) = car.as_mut()?;
-        let present = *source == super::world_source()
-            && WORLD.with_borrow(|w| car.body_range().end <= w.bodies().len());
-        present.then(|| f(car))
+    with_installed(|installed| f(&mut installed.car))
+}
+
+fn with_installed<T>(f: impl FnOnce(&mut Installed) -> T) -> Option<T> {
+    VEHICLE.with_borrow_mut(|slot| {
+        let installed = slot.as_mut()?;
+        let present = installed.source == Some(super::world_source())
+            && WORLD.with_borrow(|w| installed.car.body_range().end <= w.bodies().len());
+        present.then(|| f(installed))
     })
+}
+
+/// A restore that replaced the world or the train without the state of the
+/// vehicle: the vehicle is gone, and a new one can be installed.
+pub(super) fn forget() {
+    VEHICLE.with_borrow_mut(|slot| {
+        if let Some(installed) = slot {
+            installed.source = None;
+        }
+    });
+}
+
+/// The coupled checkpoint `coupled` with the state of the vehicle in the
+/// world ([WheeledVehicle::save_state]) and the number of its installation,
+/// or `coupled` unchanged without a vehicle.
+pub(super) fn wrap_checkpoint(coupled: Vec<u8>) -> Option<Vec<u8>> {
+    let Some((id, state)) = with_installed(|i| (i.id, i.car.save_state())) else {
+        return Some(coupled);
+    };
+    let mut w = Writer::new(VEHICLE_CHECKPOINT);
+    w.bytes(&coupled)?;
+    w.i64(i64::try_from(id).ok()?)?;
+    w.bytes(&state?)?;
+    Some(w.finish())
+}
+
+/// Restore a coupled checkpoint. One of [wrap_checkpoint] with a vehicle
+/// state needs the same installation of the vehicle in this instance, its
+/// bodies in the restored world and a state that matches that world
+/// ([WheeledVehicle::restore_state]); the vehicle then continues as it was.
+/// A checkpoint without the state leaves no vehicle. Returns the body count,
+/// or -1 with everything unchanged.
+pub(super) fn load_coupled(bytes: &[u8]) -> i32 {
+    let Some(mut r) = Reader::new(bytes, VEHICLE_CHECKPOINT) else {
+        let Some((c, world, train)) = crate::coupled::Couplings::restore(bytes) else {
+            return -1;
+        };
+        let count = world.bodies().len();
+        commit(c, world, train);
+        forget();
+        return count as i32;
+    };
+    let restored = (|| {
+        let coupled = r.bytes()?;
+        let id = u64::try_from(r.i64()?).ok()?;
+        let state = r.bytes()?;
+        if !r.done() {
+            return None;
+        }
+        let (c, world, train) = crate::coupled::Couplings::restore(coupled)?;
+        VEHICLE.with_borrow_mut(|slot| {
+            let installed = slot.as_mut().filter(|i| i.id == id)?;
+            if installed.car.body_range().end > world.bodies().len() {
+                return None;
+            }
+            let mut car = installed.car.clone();
+            car.restore_state(state, &world, &train)?;
+            let count = world.bodies().len();
+            commit(c, world, train);
+            installed.car = car;
+            installed.source = Some(super::world_source());
+            Some(count)
+        })
+    })();
+    restored.map_or(-1, |count| count as i32)
+}
+
+fn commit(c: crate::coupled::Couplings, world: crate::physics::System, train: Train) {
+    WORLD.with(|slot| slot.replace(world));
+    TRAIN.with(|slot| slot.replace(train));
+    COUPLINGS.with(|slot| slot.replace(c));
 }
 
 /// The NUL-separated input of [wheeled_sync_add]: manifest, engine file,
@@ -107,7 +196,13 @@ pub extern "C" fn wheeled_sync_add(
         data.extend(car.car.brakes.map(|id| id as f64));
         data.push(car.car.steering.actuator() as f64);
         data.push(f64::from(u8::from(car.power.is_some())));
-        VEHICLE.set(Some((car, source)));
+        let id = INSTALLS.get() + 1;
+        INSTALLS.set(id);
+        VEHICLE.set(Some(Installed {
+            car,
+            source: Some(source),
+            id,
+        }));
         data.len()
     })
 }

@@ -9867,7 +9867,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
         // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
         // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a
-        // checkpoint restore removes the bodies of the first.
+        // restore of a checkpoint without the vehicle removes the first. checkpoint() saves the drive mode, the
+        // parking brake, the chassis loads and the disconnect with the scene, and restore() takes them back.
         // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
         addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
             check(typeof wasm.wheeled_sync_add === "function");

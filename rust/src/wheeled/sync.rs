@@ -10,6 +10,7 @@
 //! step. Advance takes one coupled step of the bodies and the shafts.
 use super::{Vehicle, VehicleSpec};
 use crate::{
+    archive::{Reader, Writer},
     brake::set_braking,
     coupled::Couplings,
     joints::{Joint, Rotation},
@@ -29,6 +30,9 @@ use std::ops::Range;
 /// and [WheeledVehicle::add_external_load] refuse a further one, so that
 /// repeated calls stay bounded. ChChassis has no limit.
 pub const MAX_CHASSIS_LOADS: usize = 256;
+
+/// Tag of [WheeledVehicle::save_state].
+const STATE_TAG: [u8; 4] = *b"WVST";
 
 /// The values that `ChChassis::ExternalForceTorque::Update` returns, in the
 /// chassis COM frame: a force in N at a point in m and a torque in N·m.
@@ -594,6 +598,121 @@ impl WheeledVehicle {
     /// `ChWheeledVehicle::ParkingBrake`.
     pub fn parking_brake(&self) -> bool {
         self.parked
+    }
+
+    /// The vehicle-level state that the world, the shaft train and their
+    /// couplings do not hold: the drive mode, the parking flag, the
+    /// disconnect flag and the chassis loads with the IDs of the system loads
+    /// that carry them. A checkpoint of the coupled scene together with these
+    /// bytes restores a vehicle that continues bit for bit
+    /// ([Self::restore_state]). The C++ vehicle checkpoint
+    /// (`ChVehicle::WriteCheckpoint`) holds component states only.
+    pub fn save_state(&self) -> Option<Vec<u8>> {
+        let mut w = Writer::new(STATE_TAG);
+        w.u8(match self.drive_mode {
+            DriveMode::Forward => 0,
+            DriveMode::Neutral => 1,
+            DriveMode::Reverse => 2,
+        })?;
+        w.bool(self.parked)?;
+        w.bool(self.disconnected)?;
+        w.usize(self.loads.len())?;
+        for entry in &self.loads {
+            match entry.kind {
+                Ok(values) => {
+                    w.u8(0)?;
+                    values.into_iter().try_for_each(|v| w.f64(v))?;
+                }
+                Err(load) => {
+                    w.u8(1)?;
+                    [load.force, load.point, load.torque]
+                        .into_iter()
+                        .try_for_each(|v| w.vec3(v))?;
+                }
+            }
+            entry.ids.into_iter().try_for_each(|id| w.usize(id))?;
+        }
+        Some(w.finish())
+    }
+
+    /// Take the state of [Self::save_state] back after `world` and `train`
+    /// were restored from the checkpoint taken with it. None, with the
+    /// vehicle unchanged, for bytes that do not decode or a state that does
+    /// not match the world and the train: a drive mode other than the gear
+    /// (neutral holds gear 0, reverse gear −1, forward a forward gear), hub
+    /// joints that are not locked as the parking flag says, axle clutches
+    /// that are not disabled as the disconnect flag says, or loads that are
+    /// not the force and torque loads of the chassis.
+    pub fn restore_state(&mut self, bytes: &[u8], world: &System, train: &Train) -> Option<()> {
+        let mut r = Reader::new(bytes, STATE_TAG)?;
+        let drive_mode = match r.u8()? {
+            0 => DriveMode::Forward,
+            1 => DriveMode::Neutral,
+            2 => DriveMode::Reverse,
+            _ => return None,
+        };
+        let (parked, disconnected) = (r.bool()?, r.bool()?);
+        let count = r.count(1 + 3 * 8 + 2 * 4)?;
+        if count > MAX_CHASSIS_LOADS {
+            return None;
+        }
+        let mut loads = Vec::with_capacity(count);
+        for _ in 0..count {
+            let kind = match r.u8()? {
+                0 => Ok([r.f64()?, r.f64()?, r.f64()?]),
+                1 => Err(ChassisLoad {
+                    force: r.vec3()?,
+                    point: r.vec3()?,
+                    torque: r.vec3()?,
+                }),
+                _ => return None,
+            };
+            loads.push(ExternalLoad {
+                kind,
+                ids: [r.usize()?, r.usize()?],
+            });
+        }
+        if !r.done() {
+            return None;
+        }
+        let gear = match &self.power {
+            Some(p) => Some(p.gear(train)?),
+            None => None,
+        };
+        let gear_matches = match (drive_mode, gear) {
+            (DriveMode::Forward, None) => true,
+            (_, None) => false,
+            (DriveMode::Forward, Some(g)) => g >= 1,
+            (DriveMode::Neutral, Some(g)) => g == 0,
+            (DriveMode::Reverse, Some(g)) => g == -1,
+        };
+        let hubs_match = self.parking.iter().all(|&(id, free)| {
+            matches!(world.joints.get(id), Some(Joint::Anchored { rotation, .. })
+                if if parked { matches!(rotation, Rotation::LockFixed { .. }) } else { *rotation == free })
+        });
+        let line = &self.car.line;
+        let first = line.differentials.len().checked_sub(line.carriers.len())?;
+        let clutches_match = line.locks.get(first..)?.iter().all(|&id| {
+            train
+                .clutch_state(id)
+                .is_some_and(|c| c.disabled == disconnected)
+        });
+        let body = self.car.chassis.body;
+        let loads_match = loads.iter().all(|entry| {
+            let [force, torque] = entry.ids;
+            force != torque
+                && matches!((world.loads.get(force), world.loads.get(torque)),
+                    (Some(f), Some(t)) if f.body == body && t.body == body
+                        && f.point.is_some() && t.point.is_none())
+        });
+        if !(gear_matches && hubs_match && clutches_match && loads_match) {
+            return None;
+        }
+        self.drive_mode = drive_mode;
+        self.parked = parked;
+        self.disconnected = disconnected;
+        self.loads = loads;
+        Some(())
     }
 
     /// Current gear of the powertrain: −1, 0 or a forward gear.
