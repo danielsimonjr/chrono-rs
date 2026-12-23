@@ -55,9 +55,11 @@ function options(r, shape, first, patch = false) {
         integrator: ["euler", "rk2", "symplectic", "implicit"][r[4]], layers: r[7], zeroHeight: r[18],
         // Case 14 is a block without walls periodic along x, y and z, case 15 a tank with a floor only periodic along x
         // and y, both in the domain of the case row; they re-initialize the density after 5 evaluations and at once.
-        box: { size: r.slice(19, 22), sides: r[1] === 14 ? 0 : r[1] === 15 ? Z_NEG : SIDES },
-        domain: r[1] === 14 || r[1] === 15 ? { min: r.slice(26, 29), max: r.slice(29, 32), periodic: [true, true, r[1] === 14] } : null,
-        densityReinitSteps: r[1] === 14 ? 5 : r[1] === 15 ? 0 : 2147483647,
+        // Case 16 is the tank of case 15 with the lateral flow (12, -11, 0) m/s across the periodic x and y sides.
+        box: { size: r.slice(19, 22), sides: r[1] === 14 ? 0 : r[1] >= 15 ? Z_NEG : SIDES },
+        domain: r[1] >= 14 ? { min: r.slice(26, 29), max: r.slice(29, 32), periodic: [true, true, r[1] === 14] } : null,
+        densityReinitSteps: r[1] === 14 ? 5 : r[1] >= 15 ? 0 : 2147483647,
+        velocity: r[1] === 16 ? [12, -11, 0] : [0, 0, 0],
         // The implicit cases (row 18): case 10 stops the pressure iteration at 1e-5 Pa s, case 11 after 2 iterations with
         // the compiled self term of the shifting; 9 and 10 take the default without it.
         implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000 },
@@ -220,7 +222,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 await assert.rejects(createSphRun(module, caseOptions(2)));
@@ -316,6 +318,20 @@ for (const [size, accepted] of [[23, true], [31, false]]) {
         assert.equal(run.record("solves").pressure.iterations, 20);
         implicitPeak = memory.buffer.byteLength;
         assert.ok(implicitPeak < 96 * 2 ** 20, `memory ${implicitPeak}`);
+    } else {
+        assert.throws(() => run.step(1e-3));
+        assert.equal(JSON.stringify(run.state()), start);
+    }
+}
+// The work of one implicit step is bounded too (isph::MAX_WORK = 1000 x 2^19 entries times iterations in Wasm): the 24^3 box
+// takes the default 1000 sweeps of the pressure iteration under the default tolerance 0 (about 1.2 s), and 2000 are
+// refused at the step with the state unchanged.
+for (const [maxIter, accepted] of [[1000, true], [2000, false]]) {
+    const run = await createSphRun(module, { ...big, integrator: "implicit", implicit: { maxIter }, box: { size: [23, 23, 23], sides: 0 } });
+    const start = JSON.stringify(run.state());
+    if (accepted) {
+        run.step(1e-3, { record: true });
+        assert.equal(run.record("solves").pressure.iterations, 1000);
     } else {
         assert.throws(() => run.step(1e-3));
         assert.equal(JSON.stringify(run.state()), start);
