@@ -25,7 +25,7 @@ fn publish(values: &[f64]) -> usize {
 /// Build a bed from the GRANULAR_OMP specification text in INPUT (at most
 /// 64 KiB), with terrain step `step_size` (s) and settling time
 /// `settling_time` (s); `compiled_quirks` reproduces the compiled reader.
-/// The bed is constructed at once (at most 16,000 particles). False, with
+/// The bed is constructed at once (at most 3840 particles). False, with
 /// the previous bed kept, for an invalid text or value.
 #[no_mangle]
 pub extern "C" fn granular_omp_open(

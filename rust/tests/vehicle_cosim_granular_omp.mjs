@@ -81,22 +81,30 @@ const fresh = JSON.stringify(long.summary());
 assert.throws(() => long.settle());
 assert.equal(JSON.stringify(long.summary()), fresh);
 
-// The largest bed: 16,000 particles (an upper estimate is checked before sampling), built,
-// settled and stepped within 96 MiB with each tangential model (MultiStep keeps 20 history
-// slots per body and a copy to restore on failure); a slightly wider bed (16,200
-// particles) is refused.
+// The largest bed: 3840 particles, the 4096 bodies of SystemSmc less the container and room
+// for proxies (an upper estimate is checked before sampling), built, settled and stepped
+// within 96 MiB with each tangential model (MultiStep keeps 20 history slots per body); a
+// slightly wider bed is refused, and a second bed in the same instance, after the refused
+// one, takes no more memory than the first.
 const sized = (l, w, t = "OneStep") => spec(1).replace('"Length": 0.36, "Width": 0.16', `"Length": ${l}, "Width": ${w}`).replace('"OneStep"', `"${t}"`);
 let particles = 0, memory = 0;
 for (const t of ["OneStep", "MultiStep"]) {
-    const top = await createGranularTerrain(wasm, sized(4.0, 3.2, t), { stepSize: 5e-4, settlingTime: 5e-4 });
+    const top = await createGranularTerrain(wasm, sized(1.92, 1.6, t), { stepSize: 5e-4, settlingTime: 5e-4 });
     particles = top.summary().particles;
-    assert.equal(particles, 16000);
+    assert.equal(particles, 3840);
     assert.equal(top.settle(), 1);
     top.advance(1e-3);
-    assert.ok(top.summary().contacts > 30000);
-    memory = Math.max(memory, top.memoryBytes());
-    assert.ok(top.memoryBytes() < 96 * MIB, `${t}: ${top.memoryBytes()} bytes`);
-    assert.equal(top.reopen(sized(4.0, 3.25, t)), false);
+    assert.ok(top.summary().contacts > 3000, `${t}: ${top.summary().contacts} contacts`);
+    const first = top.memoryBytes();
+    memory = Math.max(memory, first);
+    assert.ok(first < 96 * MIB, `${t}: ${first} bytes`);
+    assert.equal(top.reopen(sized(1.92, 1.65, t)), false);
     assert.equal(top.summary().particles, particles);
+    for (let k = 0; k < 2; k++) {
+        assert.equal(top.reopen(sized(1.92, 1.6, t)), true);
+        assert.equal(top.settle(), 1);
+        top.advance(1e-3);
+        assert.equal(top.memoryBytes(), first, `${t}: bed ${k + 2} grew the memory`);
+    }
 }
 console.log(`vehicle_cosim_granular_omp.mjs: four beds within tolerance; ${particles} particles in ${(memory / MIB).toFixed(0)} MiB`);
