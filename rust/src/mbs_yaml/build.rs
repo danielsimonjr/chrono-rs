@@ -225,9 +225,44 @@ pub struct BuiltMotor {
     setpoint: f64,
 }
 
+/// Speed of a ChLinkMotor from body 1 relative to body 2: for a linear motor the
+/// Z of the velocity of frame 1 in the turning frame 2, with the velocities of
+/// the frame points (ChLinkMotorLinear::Update), for a rotation motor the
+/// relative spin about the Z axis of frame 1 (ChLinkMotorRotation::Update).
+/// `axis2` is the motor axis in body 2, `frame` the frame origin in body 1 and
+/// body 2 and the axis in body 1.
+fn frame_speed([first, second]: [&Body; 2], linear: bool, axis2: Vec3, frame: [Vec3; 3]) -> f64 {
+    let [local1, local2, axis1] = frame;
+    let spin = |b: &Body| {
+        if b.fixed {
+            Vec3::ZERO
+        } else {
+            b.angular_velocity
+        }
+    };
+    if !linear {
+        return (spin(first) - spin(second)).dot(first.orientation.rotate(axis1));
+    }
+    let p1 = first.position + first.orientation.rotate(local1);
+    let p2 = second.position + second.orientation.rotate(local2);
+    let velocity = |b: &Body, p: Vec3| {
+        if b.fixed {
+            Vec3::ZERO
+        } else {
+            b.velocity + b.angular_velocity.cross(p - b.position)
+        }
+    };
+    let relative = velocity(first, p1) - velocity(second, p2) - spin(second).cross(p1 - p2);
+    relative.dot(second.orientation.rotate(axis2))
+}
+
 fn motor_frame(bodies: &[Body], [b1, b2]: [usize; 2], point: Vec3, axis: Vec3) -> [Vec3; 3] {
     let local = |b: &Body| b.orientation.conjugate().rotate(point - b.position);
-    [local(&bodies[b1]), local(&bodies[b2]), bodies[b1].direction_to_local(axis)]
+    [
+        local(&bodies[b1]),
+        local(&bodies[b2]),
+        bodies[b1].direction_to_local(axis),
+    ]
 }
 
 /// A built external load controller (`ChLoadBodyForce` or `ChLoadBodyTorque` of zero value).
@@ -1024,27 +1059,8 @@ impl Model {
     /// rotation motor, m/s of the motor point for a linear motor.
     pub fn motor_speed(&self, motor: &BuiltMotor) -> f64 {
         let bodies = self.system.bodies();
-        let (first, second) = (&bodies[motor.body1], &bodies[motor.body2]);
-        let [local1, local2, axis1] = motor.frame;
-        let spin = |b: &Body| if b.fixed { Vec3::ZERO } else { b.angular_velocity };
-        if motor.linear {
-            // ChLinkMotorLinear::Update: Z of the velocity of frame 1 in frame 2,
-            // with the velocities of the frame points and the turning frame 2.
-            let p1 = first.position + first.orientation.rotate(local1);
-            let p2 = second.position + second.orientation.rotate(local2);
-            let velocity = |b: &Body, p: Vec3| {
-                if b.fixed {
-                    Vec3::ZERO
-                } else {
-                    b.velocity + b.angular_velocity.cross(p - b.position)
-                }
-            };
-            let relative = velocity(first, p1) - velocity(second, p2) - spin(second).cross(p1 - p2);
-            relative.dot(second.orientation.rotate(motor.axis))
-        } else {
-            // ChLinkMotorRotation::Update: Z of the relative angular velocity in frame 1.
-            (spin(first) - spin(second)).dot(first.orientation.rotate(axis1))
-        }
+        let pair = [&bodies[motor.body1], &bodies[motor.body2]];
+        frame_speed(pair, motor.linear, motor.axis, motor.frame)
     }
     /// Reaction of a drive row: torque in N·m or force in N on body 1; zero before the first step.
     pub fn motor_reaction(&self, motor: &BuiltMotor) -> f64 {
@@ -1125,5 +1141,56 @@ impl Model {
             c.previous = Some(c.value);
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+
+    /// Body 1 spins off the motor axis with the frame point away from its centre
+    /// and body 2 turns; the speeds are the closed forms of ChLinkMotorLinear.cpp:86
+    /// and ChLinkMotorRotation.cpp:96 and differ from the centre velocity and the
+    /// frame-2 projection.
+    #[test]
+    fn motor_speeds_follow_the_motor_frames() {
+        let mut first = Body::new(1., Vec3::new(0.2, 0.1, 0.)).unwrap();
+        first.orientation = Quat::from_axis_angle(Vec3::Y, 0.3);
+        first.velocity = Vec3::new(0.5, -0.2, 0.1);
+        first.angular_velocity = Vec3::new(0., 2., 1.);
+        let mut second = Body::new(1., Vec3::new(-0.1, 0., 0.3)).unwrap();
+        second.orientation = Quat::from_axis_angle(Vec3::Z, 0.4);
+        second.velocity = Vec3::new(0., 0.3, 0.);
+        second.angular_velocity = Vec3::new(1.5, 0., 0.);
+        let (point, axis) = (Vec3::new(0.5, 0.4, -0.2), Vec3::X);
+        let frame = motor_frame(&[first.clone(), second.clone()], [0, 1], point, axis);
+        let axis2 = second.orientation.conjugate().rotate(axis);
+        let linear = frame_speed([&first, &second], true, axis2, frame);
+        // Frame 1 and frame 2 coincide at the point now, so p1 - p2 = 0.
+        let v1 = first.velocity + first.angular_velocity.cross(point - first.position);
+        let v2 = second.velocity + second.angular_velocity.cross(point - second.position);
+        assert!((linear - (v1 - v2).dot(axis)).abs() < 1e-15);
+        assert!((linear - (first.velocity - second.velocity).dot(axis)).abs() > 0.1);
+        // Rotation motor: the axis of frame 1 and of frame 2 differ once body 1 turns.
+        let mut turned = first.clone();
+        turned.orientation = Quat::from_axis_angle(Vec3::Z, 0.5) * first.orientation;
+        let rotation = frame_speed([&turned, &second], false, axis2, frame);
+        let relative = turned.angular_velocity - second.angular_velocity;
+        let axis1 = turned.orientation.rotate(frame[2]);
+        assert!((rotation - relative.dot(axis1)).abs() < 1e-15);
+        assert!((rotation - relative.dot(second.orientation.rotate(axis2))).abs() > 0.1);
+        // A fixed body neither moves nor spins.
+        let mut ground = second.clone();
+        ground.fixed = true;
+        let still = frame_speed([&first, &ground], false, axis2, frame);
+        assert!(
+            (still
+                - first
+                    .angular_velocity
+                    .dot(first.orientation.rotate(frame[2])))
+            .abs()
+                < 1e-15
+        );
     }
 }
