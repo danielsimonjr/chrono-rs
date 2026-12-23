@@ -1,0 +1,31 @@
+name	line	rust	js	evidence
+typedef std::function<double3(float)> GranPositionFunction	27	missing: position function of a moving boundary in time; the Rust planes and meshes take their pose each step from the caller	missing: position function of a moving boundary in time; the Rust planes and meshes take their pose each step from the caller	missing — position function of a moving boundary in time; the Rust planes and meshes take their pose each step from the caller
+const GranPositionFunction GranPosFunction_default	30	missing: the zero position function	missing: the zero position function	missing — the zero position function
+enum class CHDEM_VERBOSITY	33	missing: console verbosity; the port prints nothing	missing: console verbosity; the port prints nothing	missing — console verbosity; the port prints nothing
+enum class CHDEM_MESH_VERBOSITY	36	missing: console verbosity of the mesh solver	missing: console verbosity of the mesh solver	missing — console verbosity of the mesh solver
+enum class CHDEM_OUTPUT_MODE	39	missing: output files	missing: output files	missing — CSV, binary and HDF5 writers of the sphere state; rust/src/dem/checkpoint.rs writes and reads the checkpoint only.
+enum class CHDEM_TIME_INTEGRATOR	42	rust/src/dem/integration.rs Integrator	DEM integrator option	rust/tests/dem_integration.rs + rust/tests/dem_integration.mjs — FORWARD_EULER, CHUNG, CENTERED_DIFFERENCE and EXTENDED_TAYLOR.
+enum class CHDEM_FRICTION_MODE	45	rust/src/dem.rs set_friction, set_multi_step_friction and no friction	DEM friction options	rust/tests/dem_friction.rs — FRICTIONLESS by default, SINGLE_STEP and MULTI_STEP.
+enum class CHDEM_ROLLING_MODE	48	rust/src/dem.rs set_rolling_resistance	DEM rolling option	rust/tests/dem_rolling.rs — NO_RESISTANCE and SCHWARTZ. ELASTIC_PLASTIC is missing: the C++ kernels do not implement it either.
+enum CHDEM_RUN_MODE	51	rust/src/dem.rs friction setters	DEM friction options	rust/tests/dem_friction.rs — Same three modes as CHDEM_FRICTION_MODE.
+enum CHDEM_OUTPUT_FLAGS	54	missing: field selection of the output files	missing: field selection of the output files	missing — field selection of the output files
+GET_OUTPUT_SETTING(setting)	56	missing: macro of the output flags	missing: macro of the output flags	missing — macro of the output flags
+typedef longlong3 int64_t3	61	missing: CUDA vector type; Rust uses i64 arrays	missing: CUDA vector type; Rust uses i64 arrays	missing — CUDA vector type; Rust uses i64 arrays
+MAX_SDs_TOUCHED_BY_SPHERE 8	73	missing: the subdomain broadphase of the CUDA solver; the Rust solver uses a uniform grid of cells	missing: the subdomain broadphase of the CUDA solver; the Rust solver uses a uniform grid of cells	missing — the subdomain broadphase of the CUDA solver; the Rust solver uses a uniform grid of cells
+MAX_SPHERES_TOUCHED_BY_SPHERE 12	75	rust/src/dem/device.rs MAX_PARTNERS	DEM device limits	rust/tests/dem_spheres.rs + rust/tests/dem_spheres.mjs — Twelve shear slots per grain; a grain with more partners fails the step.
+AVERAGE_SPHERES_PER_SD_X_DIR 3.5	77	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Used for the subdomain size of the unit system.
+AVERAGE_SPHERES_PER_SD_Y_DIR 3.5	79	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Same value.
+AVERAGE_SPHERES_PER_SD_Z_DIR 3.5	81	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Same value.
+MAX_COUNT_OF_SPHERES_PER_SD 256	83	rust/src/dem.rs MAX_FIXED_PER_CELL	DEM limits	rust/tests/dem_spheres.rs + rust/tests/dem_spheres.mjs — Bounds the fixed grains of one cell; free grains separate.
+NULL_CHDEM_ID UINT_MAX	85	missing: sentinel of the CUDA arrays; Rust uses Option	missing: sentinel of the CUDA arrays; Rust uses Option	missing — sentinel of the CUDA arrays; Rust uses Option
+PSI_L_DEFAULT 16	87	rust/src/dem/units.rs psi (32, 16, 1)	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Default length scaling.
+PSI_R_DEFAULT 1.f	89	rust/src/dem/units.rs psi (32, 16, 1)	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Default radius scaling.
+PSI_T_DEFAULT 32	91	rust/src/dem/units.rs psi (32, 16, 1)	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Default time scaling.
+MAX_TRIANGLE_COUNT_PER_SD 512u	93	missing: triangle bound of a CUDA subdomain; the Rust mesh contact tests triangles per grain	missing: triangle bound of a CUDA subdomain; the Rust mesh contact tests triangles per grain	missing — triangle bound of a CUDA subdomain; the Rust mesh contact tests triangles per grain
+GPU_THREADS_PER_BLOCK 128	95	missing: CUDA launch size; the WGSL kernels of rust/gpu choose their workgroups	missing: CUDA launch size; the WGSL kernels of rust/gpu choose their workgroups	missing — CUDA launch size; the WGSL kernels of rust/gpu choose their workgroups
+demErrchk(ans)	102	missing: CUDA error check; Rust returns DeviceError	missing: CUDA error check; Rust returns DeviceError	missing — CUDA error check; Rust returns DeviceError
+inline void demAssert	106	missing: CUDA error check	missing: CUDA error check	missing — CUDA error check
+INFO_PRINTF(...)	115	missing: console output	missing: console output	missing — console output
+MESH_INFO_PRINTF(...)	120	missing: console output	missing: console output	missing — console output
+METRICS_PRINTF(...)	125	missing: console output	missing: console output	missing — console output
+CONDITIONAL_PRINTF(do_print, ...)	130	missing: console output	missing: console output	missing — console output

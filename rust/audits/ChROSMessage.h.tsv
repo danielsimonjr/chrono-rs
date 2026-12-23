@@ -1,0 +1,34 @@
+name	line	rust	js	evidence
+class CH_ROS_API ChROSMessage	47	rust/src/ros/message.rs MessageBuilder	createRosHandler messages	rust/tests/ros_handlers.rs — The writer of a message by dot path over a schema.
+void SetBool	51	rust/src/ros/message.rs MessageBuilder::set_bool	missing: internal to the handlers	rust/tests/ros_handlers.rs — Rejects a field of another kind with FieldError.
+void SetInt	53	rust/src/ros/message.rs MessageBuilder::set_i64	missing: internal to the handlers	rust/tests/ros_handlers.rs — Range checked against the field width.
+void SetUInt	55	rust/src/ros/message.rs MessageBuilder::set_u64	missing: internal to the handlers	rust/tests/ros_handlers.rs — Range checked against the field width.
+void SetDouble	57	rust/src/ros/message.rs MessageBuilder::set_f64	missing: internal to the handlers	rust/tests/ros_handlers.rs — Float32 and float64 fields.
+void SetString	59	rust/src/ros/message.rs MessageBuilder::set_string	missing: internal to the handlers	rust/tests/ros_handlers.rs — Bounded strings checked.
+void SetBlob	65	rust/src/ros/message.rs MessageBuilder::set_blob	missing: internal to the handlers	rust/tests/ros_handlers.rs — Copies the bytes: a Rust builder owns its data, so the borrowing SetBlob and SetBlobCopy are one function.
+void SetBlobCopy	67	rust/src/ros/message.rs MessageBuilder::set_blob	missing: internal to the handlers	rust/tests/ros_handlers.rs — Same function as SetBlob.
+void SetBlobBytes	71	rust/src/ros/message.rs MessageBuilder::set_bytes, set_f32_slice, set_f64_slice	missing: internal to the handlers	rust/tests/ros_handlers.rs — The element count follows from the byte count and the field type.
+void SetStringArray	73	rust/src/ros/message.rs MessageBuilder::set_strings	missing: internal to the handlers	rust/tests/ros_handlers.rs — String arrays and sequences.
+ChROSMessage Nested	77	rust/src/ros/message.rs dot paths of every setter	missing: internal to the handlers	rust/tests/ros_handlers.rs — A nested field is addressed as a.b.c instead of a view object.
+ChROSMessage AppendMessage	79	rust/src/ros/message.rs MessageBuilder::append	missing: internal to the handlers	rust/tests/ros_handlers.rs — Returns the appended element builder.
+void SetTime	84	rust/src/ros/message.rs MessageBuilder::set_time	missing: internal to the handlers	rust/tests/ros_handlers.rs — builtin_interfaces/Time from seconds.
+void Clear	87	missing: a builder is made anew per message	missing	missing — MessageBuilder::new gives the cleared state; there is no reset in place.
+std::string DescribeType	90	missing: no schema text writer	missing	missing — Schema::parse reads the text form; writing it back is not ported.
+explicit ChROSMessage(std::shared_ptr<core::MessageBuilder> root)	96	missing: not needed	missing: not needed	missing — private handle constructor.
+ChROSMessage(std::shared_ptr<core::MessageBuilder> root, core::MessageBuilder* node)	97	missing: not needed	missing: not needed	missing — private view constructor.
+core::MessageBuilder& Node	99	missing: not needed	missing: not needed	missing — private accessor.
+class CH_ROS_API ChROSMessageView	111	rust/src/ros/message.rs Decoded	missing: internal to the handlers	rust/tests/ros_handlers.rs — A decoded message read by dot path.
+bool GetBool	114	rust/src/ros/message.rs Decoded::bool	missing: internal to the handlers	rust/tests/ros_handlers.rs — None for a missing or mistyped field instead of an exception.
+int64_t GetInt	116	rust/src/ros/message.rs Decoded::i64	missing: internal to the handlers	rust/tests/ros_handlers.rs — None for a missing field.
+uint64_t GetUInt	118	rust/src/ros/message.rs Decoded::u64	missing: internal to the handlers	rust/tests/ros_handlers.rs — None for a missing field.
+double GetDouble	120	rust/src/ros/message.rs Decoded::f64	missing: internal to the handlers	rust/tests/ros_handlers.rs — None for a missing field.
+std::string GetString	122	rust/src/ros/message.rs Decoded::string	missing: internal to the handlers	rust/tests/ros_handlers.rs — Borrowed text.
+std::vector<std::string> GetStringArray	124	rust/src/ros/message.rs Decoded::get with Val::Strs	missing	missing — The decoded value holds the strings; no typed accessor and no test reads one.
+core::BlobView GetBlob	129	rust/src/ros/message.rs Decoded::blob	missing: internal to the handlers	rust/tests/ros_handlers.rs — Slice of the copied bytes; Decoded::count gives the elements.
+std::vector<uint8_t> CopyBlob	132	rust/src/ros/message.rs Decoded::blob	missing: internal to the handlers	rust/tests/ros_handlers.rs — Call to_vec on the slice.
+size_t GetCount	135	rust/src/ros/message.rs Decoded::count	missing: internal to the handlers	rust/tests/ros_handlers.rs — Elements of an array, sequence or string array.
+ChROSMessageView GetMessage	139	rust/src/ros/message.rs Decoded::message(path, index)	missing: internal to the handlers	rust/tests/ros_handlers.rs — Nested message or element of a message sequence.
+double GetTimeSec	142	missing: read sec and nanosec	missing	missing — Decoded::i64 and Decoded::u64 of path.sec and path.nanosec give the parts; the sum is not a function.
+std::string DescribeType	145	missing: no schema text writer	missing	missing — see the builder entry.
+ChROSMessageView(std::shared_ptr<const core::Schema> schema	150	rust/src/ros/message.rs Schema::decode	missing: internal to the handlers	rust/tests/ros_handlers.rs — Decodes with the schema and the type name.
+ChROSMessageView(std::shared_ptr<const std::vector<uint8_t>> data, core::MessageReader reader)	151	missing: not needed	missing: not needed	missing — private nested view constructor.

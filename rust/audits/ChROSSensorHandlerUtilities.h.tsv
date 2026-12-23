@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+class ChROSSensorHandlerUtilities	36	rust/src/ros/handlers.rs SensorHandler	createRosImu	rust/tests/ros_handlers.rs — Helpers of the sensor handlers.
+static bool CheckSensorHasFilter	41	missing: the Rust handlers take sensor readings, not sensors with filter graphs	missing: the Rust handlers take sensor readings, not sensors with filter graphs	missing — the Rust handlers take sensor readings, not sensors with filter graphs
+static std::array<T, N * N> CalculateCovariance	56	rust/src/ros/handlers.rs SensorHandler covariance (running reading)	createRosImu	rust/tests/ros_imu.rs + rust/tests/ros_imu.mjs — The rolling pseudo-covariance (data - mean)(data - mean) / count of the IMU and magnetometer handlers.

@@ -367,6 +367,7 @@ test evidence can still have an implementation.
 | [ChCascadeTriangulate.h](ChCascadeTriangulate.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChVisualShapeCascade.h](ChVisualShapeCascade.h.tsv) | 5 | 5 | 5 | 5 |
 | [ChApiDem.h](ChApiDem.h.tsv) | 6 | 5 | 5 | 5 |
+| [ChDemDefines.h](ChDemDefines.h.tsv) | 30 | 18 | 18 | 18 |
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 0 |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 |
@@ -452,12 +453,23 @@ test evidence can still have an implementation.
 | [ChPostProcessBase.h](ChPostProcessBase.h.tsv) | 7 | 6 | 7 | 7 |
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 3 | 11 | 3 |
 | [ChApiROS.h](ChApiROS.h.tsv) | 3 | 2 | 2 | 2 |
+| [ChROSBridge.h](ChROSBridge.h.tsv) | 18 | 4 | 13 | 4 |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
+| [ChROSManager.h](ChROSManager.h.tsv) | 8 | 3 | 5 | 3 |
+| [ChROSMessage.h](ChROSMessage.h.tsv) | 33 | 8 | 32 | 9 |
+| [ChROSNodeProcess.h](ChROSNodeProcess.h.tsv) | 1 | 1 | 1 | 1 |
+| [ChROSPublisher.h](ChROSPublisher.h.tsv) | 8 | 2 | 4 | 2 |
 | [ChROSQoS.h](ChROSQoS.h.tsv) | 3 | 0 | 0 | 0 |
+| [ChROSSubscription.h](ChROSSubscription.h.tsv) | 10 | 4 | 6 | 4 |
 | [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 7 | 29 | 17 |
+| [ChROSControl.h](ChROSControl.h.tsv) | 1 | 1 | 1 | 1 |
+| [ChROSFrame.h](ChROSFrame.h.tsv) | 12 | 12 | 12 | 12 |
 | [ChROSMessageCodec.h](ChROSMessageCodec.h.tsv) | 60 | 11 | 30 | 17 |
 | [ChROSQoSSpec.h](ChROSQoSSpec.h.tsv) | 10 | 0 | 0 | 1 |
 | [ChROSSchema.h](ChROSSchema.h.tsv) | 32 | 9 | 30 | 12 |
+| [ChROSChannel.h](ChROSChannel.h.tsv) | 1 | 1 | 1 | 1 |
+| [ChROSRingBuffer.h](ChROSRingBuffer.h.tsv) | 1 | 1 | 1 | 1 |
+| [ChROSSharedMemory.h](ChROSSharedMemory.h.tsv) | 1 | 1 | 1 | 1 |
 | [ChROSBodyHandler.h](ChROSBodyHandler.h.tsv) | 7 | 1 | 1 | 1 |
 | [ChROSClockHandler.h](ChROSClockHandler.h.tsv) | 4 | 1 | 1 | 1 |
 | [ChROSTFHandler.h](ChROSTFHandler.h.tsv) | 11 | 7 | 7 | 7 |
@@ -470,7 +482,9 @@ test evidence can still have an implementation.
 | [ChROSIMUHandler.h](ChROSIMUHandler.h.tsv) | 7 | 2 | 2 | 2 |
 | [ChROSLidarHandler.h](ChROSLidarHandler.h.tsv) | 10 | 3 | 3 | 3 |
 | [ChROSMagnetometerHandler.h](ChROSMagnetometerHandler.h.tsv) | 6 | 1 | 1 | 1 |
+| [ChROSSensorHandlerUtilities.h](ChROSSensorHandlerUtilities.h.tsv) | 3 | 1 | 1 | 1 |
 | [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 1 | 1 |
+| [ChROSNodeTypeSupport.h](ChROSNodeTypeSupport.h.tsv) | 1 | 1 | 1 | 1 |
 | [ChApiSensor.h](ChApiSensor.h.tsv) | 3 | 2 | 2 | 2 |
 | [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 8 | 8 | 8 |
@@ -714,7 +728,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15193 | 4686 | 5542 | 4979 |
+| **All reviewed declarations** | 15321 | 4744 | 5639 | 5038 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
