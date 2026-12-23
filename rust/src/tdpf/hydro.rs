@@ -29,6 +29,9 @@ pub const MAX_BODIES: usize = 64;
 /// radiation history (6N + 4 per sample) and of the two excitation IRF tables
 /// (samples × components each): 16 MB each.
 pub const MAX_TABLE: usize = 2_000_000;
+/// Largest number of additions of the moving-average smoothing of all kernels (steps ×
+/// window values for each kernel series), which costs as much in the C++.
+pub const MAX_SMOOTHING_WORK: usize = 200_000_000;
 
 /// Settings of `ChFsiFluidSystemTDPF` that the model reads at `Initialize`.
 #[derive(Clone, Debug, PartialEq)]
@@ -609,6 +612,15 @@ impl HydroModel {
         let steps = times.len();
         if n6.saturating_mul(n6).saturating_mul(steps) > MAX_TABLE {
             return Err(format!("the radiation kernels exceed {MAX_TABLE} values"));
+        }
+        if options.radiation.smoothing_type == "moving_average" {
+            let window = 2 * (options.radiation.smoothing_window.max(3) / 2) as usize + 1;
+            let work = (n6 * n6).saturating_mul(steps.saturating_mul(window.min(steps)));
+            if work > MAX_SMOOTHING_WORK {
+                return Err(format!(
+                    "the moving-average smoothing exceeds {MAX_SMOOTHING_WORK} additions"
+                ));
+            }
         }
         let process = options.radiation.smoothing_type != "none" || options.radiation.taper_enabled;
         let mut kernel = vec![0.; n6 * n6 * steps];

@@ -500,3 +500,26 @@ fn wave_gravity_follows_the_documentation_unless_compiled() {
         assert_eq!(k(&o), 1.3 * 1.3 / expected, "g {g} quirks {quirks}");
     }
 }
+
+/// Moving-average smoothing costs steps × window per kernel in the C++ and in the port; a
+/// long kernel with a window as long is refused instead of running for minutes.
+#[test]
+fn long_moving_average_is_refused() {
+    let (mut data, mut o) = sphere();
+    let steps = 20_000;
+    let b = &mut data.bodies[0];
+    b.rirf_time = (0..steps).map(|i| 0.01 * i as f64).collect();
+    b.rirf = chrono_rs::tdpf::bemio::Array {
+        dims: [6, 6, steps],
+        values: (0..36 * steps).map(|i| (i % 97) as f64).collect(),
+    };
+    o.radiation.smoothing_type = "moving_average".into();
+    o.radiation.smoothing_window = 40_000;
+    let start = std::time::Instant::now();
+    let e = HydroModel::new(&data, 1, &o).expect_err("refused");
+    assert!(e.contains("moving-average"), "{e}");
+    assert!(start.elapsed().as_secs_f64() < 1.);
+    // A short window on the same kernel is accepted.
+    o.radiation.smoothing_window = 5;
+    assert!(HydroModel::new(&data, 1, &o).is_ok());
+}
