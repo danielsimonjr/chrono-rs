@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChIterativeSolverMulticore	37	missing: the shared multicore solver base is not ported as a type; its NSC pieces live in rust/src/multicore_contact.rs	missing	missing: no fixture of the base class itself.
 RunTimeStep	44	missing: no full multicore time step yet	missing	missing: the settled NSC and SMC stacks are not ported.
-ComputeImpulses	46	rust/src/multicore_contact/constraints.rs RigidRigid::velocity	buildMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — v = M_invk + M^-1 D γ; checked through the shape of the result, the integration is not ported.
+ComputeImpulses	46	rust/src/multicore_contact/constraints.rs RigidRigid::velocity	missing: no export returns the velocity	rust/tests/multicore_solvers.rs — v = M_invk + M^-1 D γ with the built rows of three compiled steps, entry by entry; the integration is not ported.
 ComputeInvMassMatrix	49	rust/src/multicore_contact/constraints.rs RigidRigid::new and free_velocity	buildMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — M^-1 with the full tensor and M_invk = v + M^-1 hf of three compiled steps.
 ComputeMassMatrix	51	missing	missing	missing: not used by the ported paths.
 PerformStabilization	53	missing	missing	missing: bilateral stabilization is not ported.

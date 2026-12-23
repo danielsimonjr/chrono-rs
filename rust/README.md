@@ -2522,7 +2522,8 @@ The sliding APGD scenes call the same APGD, and the sphere step the same Jacobi.
 documented: the APGD and APGDREF step estimates read a product that cleared
 its own input (L = 1), the Armijo test of BB never backtracks below 10e29,
 and CG returns its unset iteration member (0); its convergence norm reads a
-partial last triple, which the port pads with zeros. A problem takes at most
+partial last triple past the end of the vector, which the port pads with
+zeros. APGDREF without iterations returns ones (its gamma_hat), as compiled. A problem takes at most
 65536 contacts (2048 through Wasm), 24576 velocities, 2^20 entries per matrix
 (2^18 through Wasm), 2^21 entries of N and 10000 iterations; invalid input
 leaves the impulses unchanged.
@@ -2541,8 +2542,12 @@ built problem gives the same APGD result as the compiled one;
 `solveMulticoreContacts`; given the impulses it adds the contact forces of
 `ChSystemMulticoreNSC::CalculateContactForces` (Fc = D γ / h, the values of
 `GetBodyContactForce` and `GetBodyContactTorque`), bit for bit on the same
-steps. A build takes at most 2048 contacts and 4096 bodies. Mutations of one sign, factor or branch in the solvers, the sum order
-and the Jacobian each fail a test.
+steps. A build takes at most 65536 contacts (2048 through Wasm) and 4096
+bodies. Of 45 one-line mutations of the solvers, the sum order, the Jacobian
+and the mass terms, 43 fail a test. The two that pass cannot change a result
+of the tables: the restart of CG every 100 iterations lies beyond the longest
+run, and the product has no sub-block of a SPINNING stage below its layout.
+`ComputeImpulses` has no Wasm export.
 
 ### Blender scene options
 

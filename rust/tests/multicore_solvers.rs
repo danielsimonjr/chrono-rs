@@ -455,7 +455,16 @@ fn contact_rows_match_build_d_and_the_mass_terms() {
         assert_eq!(a, b, "problem {p}");
         // ComputeImpulses: the free velocity plus M^-1 D γ.
         let vel = built.velocity(&m_invk, &a).unwrap();
-        assert_eq!(vel.len(), m_invk.len());
+        let mut expect = m_invk.clone();
+        let mut sums = vec![0.; m_invk.len()];
+        for &(j, k, v) in built.m_inv_d() {
+            sums[j] += v * a[k];
+        }
+        for (e, s) in expect.iter_mut().zip(&sums) {
+            *e += s;
+        }
+        assert_eq!(vel, expect, "problem {p}: ComputeImpulses");
+        assert!(vel != m_invk);
     }
 }
 
