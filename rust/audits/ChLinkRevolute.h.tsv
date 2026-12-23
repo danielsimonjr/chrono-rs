@@ -3,22 +3,22 @@ ChLinkRevolute()	30	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemAr
 ChLinkRevolute(copy)	31	rust/src/chrono_archive/simulation.rs Simulation::clone	missing	missing — copied with the whole Rust simulation, no link copy constructor.
 ~ChLinkRevolute()	32	missing — automatic drop	missing	missing — implicit Rust lifetime.
 Clone()	35	missing	missing	missing — no polymorphic Clone entrypoint.
-GetNumConstraintsBilateral()	38	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Fixed XYZ and two orthogonality rows, internal.
+GetNumConstraintsBilateral()	38	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Fixed XYZ and two orthogonality rows, internal.
 GetFrame1Rel()	41	rust/src/chrono_archive.rs Link::endpoints	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Body 1 relative frame consumed by the archive reader, no direct getter.
 GetFrame2Rel()	44	rust/src/chrono_archive.rs Link::endpoints	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Body 2 relative frame consumed by the archive reader, no direct getter.
-GetConstraintViolation()	47	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Constraint residuals computed during row assembly. No public violation getter.
+GetConstraintViolation()	47	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Constraint residuals computed during row assembly. No public violation getter.
 Initialize(world)	51	rust/src/joints.rs Joint::revolute	addRevolute	rust/tests/double_pendulum.rs — absolute axis and point outside the archive reader.
-Initialize(local)	59	rust/src/chrono_archive.rs Link::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Archive path uses local frames only, aligned axes. Rebind C++ variables by Initialize on import.
+Initialize(local)	59	rust/src/chrono_archive.rs Link::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Archive path uses local frames only, aligned axes. Rebind C++ variables by Initialize on import.
 ArchiveOut()	67	rust/src/chrono_archive.rs SystemArchive::to_json, rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	toJson, checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — ChArchiveOutJSON document and live state.
 ArchiveIn()	70	rust/src/chrono_archive.rs SystemArchive::{parse,from_checkpoint}	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — ChArchiveInJSON pointer references and local frames, supported trees only.
-Update(private)	97	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Compute world gap and two dot products from incoming pose.
-IntStateGatherReactions(private)	99	rust/src/chrono_archive/anchor.rs Anchor::solve	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Optional warm multipliers internally, not present in fixture.
-IntStateScatterReactions(private)	100	rust/src/chrono_archive/anchor.rs Anchor::scatter	hingeReaction	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Frame-2 wrench recovered from world multipliers and angular rows.
-IntLoadResidual_CqL(private)	101	rust/src/chrono_archive/anchor.rs Anchor::{append,solve}	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Solver applies the Jacobian transpose internally.
-IntLoadConstraint_C(private)	105	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Signed gap and dot rows including componentwise recovery limit.
-IntToDescriptor(private)	111	rust/src/chrono_archive/anchor.rs Anchor::solve	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Shared compact descriptor collects rows, no ChSystemDescriptor object.
-IntFromDescriptor(private)	117	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Solution scatter in body order.
-InjectConstraints(private)	122	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Add five rows in link order.
+Update(private)	97	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Compute world gap and two dot products from incoming pose.
+IntStateGatherReactions(private)	99	rust/src/chrono_archive/anchor.rs Anchor::solve	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Optional warm multipliers internally, not present in fixture.
+IntStateScatterReactions(private)	100	rust/src/chrono_archive/anchor.rs Anchor::scatter	hingeReaction	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Frame-2 wrench recovered from world multipliers and angular rows.
+IntLoadResidual_CqL(private)	101	rust/src/chrono_archive/anchor.rs Anchor::{append,solve}	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Solver applies the Jacobian transpose internally.
+IntLoadConstraint_C(private)	105	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Signed gap and dot rows including componentwise recovery limit.
+IntToDescriptor(private)	111	rust/src/chrono_archive/anchor.rs Anchor::solve	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Shared compact descriptor collects rows, no ChSystemDescriptor object.
+IntFromDescriptor(private)	117	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Solution scatter in body order.
+InjectConstraints(private)	122	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Add five rows in link order.
 ConstraintsBiReset(private)	123	missing	missing	missing — no legacy reset hook, rows rebuilt each step.
 ConstraintsBiLoad_C(private)	124	missing	missing	missing — no legacy BiLoad_C hook, uses IntLoadConstraint_C equivalent.
 LoadConstraintJacobians(private)	125	missing	missing	missing — Jacobians formed directly at assembly.

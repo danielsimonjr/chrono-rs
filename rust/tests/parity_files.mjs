@@ -36,8 +36,11 @@ assert.throws(() => declarationRows(audit.replace("angle()", ""), undefined, () 
 
 const entry = declarationRows(audit, undefined, () => true);
 const summary = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv", rows: entry }]]));
-assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 0 | 0 | 1 |"));
-assert.ok(summary.includes("| **All reviewed declarations** | 1 | 0 | 0 | 1 |"));
+assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 0 | 0 | 1 | 0 |"));
+assert.ok(summary.includes("| **All reviewed declarations** | 1 | 0 | 0 | 1 | 0 |"));
+const indirect = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv",
+    rows: [["angle()", "1", "missing", "missing", "rust/tests/a.rs (not named) — Through a step."]] }]]));
+assert.ok(indirect.includes("| [ChValue.h](a.tsv) | 1 | 1 | 1 | 0 | 1 |"));
 assert.throws(() => declarationRows(audit.replace("angle()", "}"), "};", () => true), /named declaration/);
 
 assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\n');
@@ -76,6 +79,8 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
     assert.deepEqual(kinds([row("missing", "missing", "rust/tests/absent.rs — No file.")]), ["test-file"]);
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/other.rs — Unrelated.")]), ["test-unnamed"]);
     assert.deepEqual(kinds([row("missing", "createFrameOps.compose", "rust/tests/frame.mjs — Unrelated.")]), ["test-unnamed"]);
+    assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/other.rs (not named) — Runs a step.")]), []);
+    assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/absent.rs (not named) — No file.")]), ["test-file"]);
     // A generic member needs the type in the test too.
     assert.deepEqual(kinds([row("rust/src/other.rs Body::new", "missing", "rust/tests/frame.rs — Other type.")]), ["test-unnamed"]);
     // Evidence that starts with missing claims no test; a destructor may use prose.

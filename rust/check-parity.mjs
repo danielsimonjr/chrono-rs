@@ -1539,9 +1539,28 @@ if (process.argv[2] === "--write") {
 }
 // Rows that name an absent Rust item, JavaScript function or test file, or a
 // test that never names the item. --rows lists them for every audit and
-// fails on any; the default run fails on the reviewed headers below.
-const reviewedAudits = [
-];
+// fails on any; the default run fails on the audits of the reviewed folders,
+// except the pending audits that other work changes at the same time.
+const reviewedFolders = ["src/chrono/core/", "src/chrono/geometry/", "src/chrono/physics/", "src/chrono/functions/",
+    "src/chrono/solver/", "src/chrono/timestepper/", "src/chrono/collision/", "src/chrono/fea/", "src/chrono_modal/"];
+const pendingAudits = new Set([
+    "src/chrono/fea/ChBeamSectionShape.h",
+    "src/chrono/fea/ChContactSurfaceMesh.h",
+    "src/chrono/fea/ChContactSurfaceSegmentSet.h",
+    "src/chrono/fea/ChElementBase.h",
+    "src/chrono/fea/ChLinkNodeFrame.h",
+    "src/chrono/fea/ChLinkNodeSlopeFrame.h",
+    "src/chrono/fea/ChLoaderPressure.h",
+    "src/chrono/fea/ChMaterialFEA.h",
+    "src/chrono/fea/ChMesh.h",
+    "src/chrono/fea/ChNodeFEAxyz.h",
+    "src/chrono/fea/ChNodeFEAxyzrot.h",
+    "src/chrono/physics/ChContactNSC.h",
+    "src/chrono/physics/ChLinkMate.h",
+    "src/chrono/physics/ChSystemSMC.h",
+]);
+const reviewedAudits = [...audits.keys()].filter(path =>
+    reviewedFolders.some(folder => path.startsWith(folder)) && !pendingAudits.has(path));
 {
     const walk = (dir, ext) => readdirSync(file(dir), { withFileTypes: true }).flatMap(entry =>
         entry.isDirectory() ? walk(`${dir}/${entry.name}`, ext) : entry.name.endsWith(ext) ? [`${dir}/${entry.name}`] : []);
@@ -1558,7 +1577,7 @@ const reviewedAudits = [
             `${declarations.length} rows: ${[...kinds].map(([k, n]) => `${k} ${n}`).join(", ")}`);
     }
     assert.equal(listed.length, 0, "Correct the audit rows above");
-    for (const path of reviewed) assert.ok(audits.has(path), `No audit for reviewed header ${path}`);
+    for (const path of pendingAudits) assert.ok(audits.has(path), `No audit for pending header ${path}`);
 }
 const checkout = full && existsSync(file(".git"));
 if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");

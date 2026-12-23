@@ -10,7 +10,7 @@ SetAreaCoords(s2,s3)	92	rust/src/truss/face.rs FaceLink::area	mesh.solveStaticFa
 GetAreaCoords(s2,s3)	99	rust/src/truss/face.rs FaceLink::area	mesh.solveStaticFaces	rust/tests/fea_static_face.rs + rust/tests/fea_static_face.mjs + rust/tests/fea_dynamic_face.rs + rust/tests/fea_dynamic_face.mjs — Public field.
 SetOffset(d)	106	rust/src/truss/face.rs FaceLink::offset	mesh.solveStaticFaces	rust/tests/fea_static_face.rs + rust/tests/fea_static_face.mjs + rust/tests/fea_dynamic_face.rs + rust/tests/fea_dynamic_face.mjs — Signed distance along the current unit normal.
 GetOffset()	109	rust/src/truss/face.rs FaceLink::offset	mesh.solveStaticFaces	rust/tests/fea_static_face.rs + rust/tests/fea_static_face.mjs + rust/tests/fea_dynamic_face.rs + rust/tests/fea_dynamic_face.mjs — Public field.
-GetReactionOnNode()	112	rust/src/truss/equilibrium.rs Mesh::solve_static_faces	mesh.solveStaticFaces	rust/tests/fea_static_face.rs + rust/tests/fea_static_face.mjs + rust/tests/fea_dynamic_face.rs + rust/tests/fea_dynamic_face.mjs — Reactions returned by the solve.
+GetReactionOnNode()	112	rust/src/truss/equilibrium.rs Mesh::solve_static_faces	mesh.solveStaticFaces	rust/tests/fea_static_face.rs + rust/tests/fea_static_face.mjs + rust/tests/fea_dynamic_face.rs (not named) + rust/tests/fea_dynamic_face.mjs — Reactions returned by the solve.
 GetReactionOnTriangle()	115	missing	missing	missing — C++ returns -m_react, the same sign as GetReactionOnNode (ChLinkNodeFace.h:112-115); no Rust query chooses between them.
 GetReaction1()	173	missing	missing	missing — No link-frame reaction query.
 GetReaction2()	178	missing	missing	missing — No link-frame reaction query.

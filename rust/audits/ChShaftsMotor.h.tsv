@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChShaftsMotor()	26	missing	missing	missing — Abstract C++ base. Create a concrete motor with a mode and function.
-ChShaftsMotor(const ChShaftsMotor& other)	27	rust/src/shaft.rs Link::clone	copy.restore(train.checkpoint())	rust/tests/shaft_drive.rs + rust/tests/shaft_drive.mjs — Rust value copy with IDs. JS copies whole train via snapshot. No C++ virtual clone.
+ChShaftsMotor(const ChShaftsMotor& other)	27	rust/src/shaft.rs Link::clone	copy.restore(train.checkpoint())	rust/tests/shaft_drive.rs (not named) + rust/tests/shaft_drive.mjs — Rust value copy with IDs. JS copies whole train via snapshot. No C++ virtual clone.
 ~ChShaftsMotor()	28	missing	missing	missing — Lifetime follows train. No standalone destructor.
 GetMotorPos() const	32	rust/src/shaft/drive.rs Train::driven_motor_state → angle	train.drivenMotorState(id).angle	rust/tests/shaft_drive.rs + rust/tests/shaft_drive.mjs — Compared directly to original Chrono.
 GetMotorPosDt() const	35	rust/src/shaft/drive.rs Train::driven_motor_state → speed	train.drivenMotorState(id).speed	rust/tests/shaft_drive.rs + rust/tests/shaft_drive.mjs — Compared directly to original Chrono.

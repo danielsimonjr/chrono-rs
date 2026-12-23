@@ -10,7 +10,9 @@
 // placeholder receiver such as `world.` whose method rust/web defines. Each
 // test of the evidence column names the item: the member, or the type too
 // for a generic member such as `new`, or the type of an operator trait.
-// Evidence that starts with `missing` claims no test.
+// Evidence that starts with `missing` claims no test, and a test path
+// followed by `(not named)` states that the test does not name the item: it
+// runs the item at most through other calls, which the row does not prove.
 
 // Operators and derived traits: a test uses them through syntax.
 const traitNames = new Set(("Add Sub Mul Div Neg Rem Not BitAnd BitOr BitXor AddAssign SubAssign MulAssign " +
@@ -28,6 +30,8 @@ const generic = new Set("new default clone from into eq fmt len get set update r
 // Built-in JavaScript names that a JavaScript column can use.
 const builtins = new Set(("structuredClone Math Array Object Number JSON Float64Array Uint32Array Int32Array BigInt " +
     "String slice array literal").split(" "));
+
+export const notNamed = /(rust\/tests\/[\w/-]+\.(?:rs|mjs)) \(not named\)/g;
 
 const word = (text, name) => new RegExp(`(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(text);
 
@@ -187,12 +191,15 @@ export function auditFindings(rows, rust, web, read) {
             }
         }
         if (evidence.startsWith("missing")) continue;
+        const unnamed = new Set([...evidence.matchAll(notNamed)].map(m => m[1]));
         for (const t of new Set(evidence.match(/rust\/(?:tests|src)\/[\w/-]+\.(?:rs|mjs)/g) ?? [])) {
             const text = testText(t);
             if (text === undefined) { flag("test-file", t); continue; }
-            if (!t.startsWith("rust/tests/")) continue;
+            if (!t.startsWith("rust/tests/") || unnamed.has(t)) continue;
             if (t.endsWith(".rs") && items.length && !items.some(parts => {
                 const head = parts[0], member = parts.at(-1);
+                // A trait alone, such as Display, is used through syntax.
+                if (parts.length === 1 && traitNames.has(head)) return true;
                 if (parts.length === 1 || traitNames.has(member)) return word(text, head) || ownership.has(head);
                 if (generic.has(member)) return word(text, parts.at(-2)) && word(text, member);
                 return word(text, member);
