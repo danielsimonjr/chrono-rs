@@ -730,15 +730,22 @@ impl PovRay {
         }
         if let Some(c) = item.cameras.last() {
             // `point >> frame`: the rotation matrix times the point, plus the position.
-            let to_parent = |p: Vec3| match parent.and_then(|f| Some((f, f.rotation_matrix()?))) {
+            let frame = parent.and_then(|f| Some((f, f.rotation_matrix()?)));
+            let to_parent = |p: Vec3| match frame {
                 Some((f, m)) => m * p + f.position,
                 None => p,
+            };
+            // The up vector is a direction: it turns with the frame. ChPovRay.cpp:688 transforms it as a point, which
+            // adds the frame position; compiled_quirks keeps that.
+            let up = match frame {
+                Some((_, m)) if !self.compiled_quirks => m * c.up,
+                _ => to_parent(c.up),
             };
             self.camera_found = true;
             self.camera = Camera {
                 location: to_parent(c.location),
                 aim: to_parent(c.aim),
-                up: to_parent(c.up),
+                up,
                 angle: c.angle,
                 orthographic: c.orthographic,
             };

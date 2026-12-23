@@ -29,6 +29,10 @@ pub extern "C" fn turtlebot_init(
     gravity_z: f64,
 ) -> bool {
     let Some(robot) = INPUT.with_borrow(|bytes| {
+        // The eight meshes of the robot take 1.6 MB; 8 MiB bounds the parse.
+        if bytes.len() > 8 << 20 {
+            return None;
+        }
         let text = std::str::from_utf8(bytes).ok()?;
         let parts: Vec<&str> = text.split('\0').collect();
         let [chassis, active_wheel, passive_wheel, rod_short, rod_long, plate_1, plate_2, plate_3] =

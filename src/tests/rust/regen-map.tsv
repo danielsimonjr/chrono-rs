@@ -77,6 +77,7 @@ collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
+pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
@@ -516,6 +517,7 @@ robot-gravity.csv	robot-gravity	?	-
 robot-joints.csv	robot-joints		cpp.csv
 robot-numerical.csv	robot-numerical		cpp.csv
 robot-pose.csv	robot-pose		cpp.csv
+robot-robosimian.csv	robot-robosimian		robot-robosimian.csv
 robot-reversal.csv	robot-reversal		cpp.csv
 robot-scara.csv	robot-scara		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
