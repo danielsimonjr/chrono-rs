@@ -20037,8 +20037,10 @@ export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, 
 // ChVehicleCosimTerrainNodeRigid (spec: the JSON text), `scmTerrain: { spec, length, width,
 // stepSize }` that of ChVehicleCosimTerrainNodeSCM, `granularTerrain: { spec, stepSize,
 // settlingTime, compiledQuirks }` that of ChVehicleCosimTerrainNodeGranularOMP (SMC, settled
-// before the exchange); errors() then measures them against the recording.
-export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, scmTerrain, granularTerrain, ...options } = {}) {
+// before the exchange) and `granularDemTerrain` (same keys) that of
+// ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM; errors() then measures them against the
+// recording.
+export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, scmTerrain, granularTerrain, granularDemTerrain, ...options } = {}) {
     const wasm = await instantiate(source);
     const {
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
@@ -20074,6 +20076,12 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         check(typeof t.spec === "string");
         put(new TextEncoder().encode(t.spec));
         check(wasm.cosim_use_granular_omp_terrain(t.stepSize, t.settlingTime, t.compiledQuirks === true));
+    }
+    if (granularDemTerrain !== undefined) {
+        const t = granularDemTerrain;
+        check(typeof t.spec === "string");
+        put(new TextEncoder().encode(t.spec));
+        check(wasm.cosim_use_granular_dem_terrain(t.stepSize, t.settlingTime, t.compiledQuirks === true));
     }
     const status = code => {
         if (code !== 0) throw Object.assign(new Error(`cosim error ${code}`), { code });
@@ -20123,7 +20131,7 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
 }
 
 // ChVehicleCosimTerrainNodeGranularOMP (SMC): a granular bed from the text of a GRANULAR_OMP
-// specification, constructed at once (at most 16,000 particles), with the terrain step
+// specification, constructed at once (at most 3840 particles), with the terrain step
 // `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
 // body(i) gives { tag, position, rotation [w, x, y, z], velocity, angularVelocity (body
 // frame), force, torque (last step) }.
