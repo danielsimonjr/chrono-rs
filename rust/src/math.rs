@@ -13,6 +13,7 @@ pub use single::{
 };
 pub(crate) mod stream;
 pub(crate) mod sum;
+pub mod utils;
 mod vector;
 pub use planar::{PlanarHull, Vec2};
 

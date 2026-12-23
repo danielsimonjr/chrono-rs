@@ -391,6 +391,8 @@ mod visual_material;
 mod visual_shape;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
+mod color;
+mod math_utils;
 mod mesh_io;
 mod modal_eigen;
 mod models;

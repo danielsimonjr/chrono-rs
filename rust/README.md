@@ -9486,6 +9486,15 @@ before the end of the window. A reset or restore invalidates open scans.
   the arguments of the C++ constructors (`f.ellipsoid(ax, ay, az)` takes
   full axes) and returns objects with `getBoundingBox`, `getRadius` and
   the other C++ getters. The replay assets-shapes checks them.
+- `color::Color` follows ChColor (`to_hsv`, `from_hsv`, `interp`, `mix`)
+  and `color::Colormap` ChColormap (`sample_range`, `type_name`,
+  `data_filename`, `image_filename`). `interp` clamps its fraction as
+  documented and `interp_compiled` extrapolates like the compiled C++;
+  `sample_compiled` drops the first entry of the blue, brown and red-blue
+  tables, as ChColormap::Load reads their first line as a header.
+  `await createColor(source)` exposes the same functions with
+  `{ compiled: true }` for the compiled results. The replay assets-color
+  checks them to the bit.
 - `rays::Material` carries the appearance values of ChVisualMaterial
   with its setters (`set_ambient_color`, `set_fresnel_exp` and the
   others): a value the C++ setter ignores is refused with the material
@@ -9965,6 +9974,13 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   `laws.create("SINE")`, with methods named as in C++ (`getAmplitude`,
   `setFrequency`, `addPoint`, `setOperandFunction`). The replay
   core-function-law checks them against the compiled classes.
+- `math::utils` holds the constants of ChConstants.h (`PI_3` keeps the
+  C++ literal, one unit in the last place below `FRAC_PI_3`) and the
+  helpers of ChUtils.h: `clamp` and `clamp_value` accept an empty range
+  and a NaN like ChClamp, `signum`, `wrap_angle(angle, symmetric)`,
+  `to_upper` and `to_lower`. `await createMathUtils(source)` exposes
+  `constants` and the same helpers. The replay core-utils checks them to
+  the bit.
 - `functions::sample` and `createFunctionLambda(source, f)` compute
   forward differences for a scalar callback. Use a pure function as it
   can be evaluated several times per sample. `function_operator::Operator`

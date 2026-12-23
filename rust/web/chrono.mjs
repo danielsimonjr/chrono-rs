@@ -8669,6 +8669,43 @@ export async function createColormap(source) {
     };
 }
 
+// ChColor conversions and ChColormap with the C++ results. `compiled: true`
+// gives the compiled C++: Interp without its clamp, and the blue, brown and
+// red-blue colormaps without their first entry.
+export const colormapTypes = Object.freeze(["BLACK_BODY", "BLUE", "BROWN", "COPPER", "FAST", "INFERNO", "JET",
+    "KINDLMANN", "PLASMA", "RED_BLUE", "REGOLITH", "VIRIDIS"]);
+
+export async function createColor(source) {
+    const wasm = await instantiate(source);
+    const triple = v => {
+        check(Array.isArray(v) && v.length === 3 && v.every(x => typeof x === "number"));
+        return v;
+    };
+    const op = (code, ...args) => {
+        check(args.every(x => typeof x === "number"));
+        return Array.from(geometryResult(wasm, wasm.color_op(code, ...args, ...Array(7 - args.length).fill(0))));
+    };
+    const type = name => {
+        const index = colormapTypes.indexOf(name);
+        check(index >= 0);
+        return index;
+    };
+    const text = (name, which) => pathString(wasm, wasm.colormap_text(type(name), which));
+    return {
+        default: [1, 1, 1],
+        rgb2hsv(rgb) { return op(0, ...triple(rgb)); },
+        hsv2rgb(hsv) { return op(1, ...triple(hsv)); },
+        interp(a, b, f, { compiled = false } = {}) { return op(compiled ? 3 : 2, ...triple(a), ...triple(b), f); },
+        mix(a, b) { return op(4, ...triple(a), ...triple(b)); },
+        colormap(name, value, vmin = 0, vmax = 1, { compiled = false } = {}) {
+            return op(compiled ? 6 : 5, type(name), value, vmin, vmax);
+        },
+        typeAsString(name) { return text(name, 0); },
+        dataFilename(name) { return text(name, 1); },
+        imageFilename(name) { return text(name, 2); },
+    };
+}
+
 export async function createPid(source, kp = 1, ki = 0, kd = 0) {
     const wasm = await instantiate(source);
     const setGains = (p, i, d) => check([p, i, d].every(Number.isFinite) && wasm.pid_gains(p, i, d));
@@ -15968,6 +16005,34 @@ export async function createSetpoint(source, kind = "scalar") {
                 set(callback(x), x);
             },
         } : {}),
+    };
+}
+
+// ChConstants and the helpers of ChUtils.h with the C++ results.
+export const mathConstantNames = ["PI", "PI_2", "PI_3", "PI_4", "2PI", "RAD_TO_DEG", "DEG_TO_RAD", "RPM_TO_RAD_S",
+    "RAD_S_TO_RPM", "SQRT_2", "1_3", "1_6", "2_3", "4_3"];
+
+export async function createMathUtils(source) {
+    const wasm = await instantiate(source);
+    const values = geometryResult(wasm, wasm.math_constants());
+    const constants = Object.fromEntries(mathConstantNames.map((n, i) => [n, values[i]]));
+    const number = v => { check(typeof v === "number"); return v; };
+    const changeCase = (text, upper) => {
+        check(typeof text === "string" && text.length <= 1 << 20);
+        if (text.length === 0) return "";
+        writeText(wasm, text);
+        const n = wasm.math_change_case(upper) >>> 0;
+        check(n !== 0xffffffff);
+        return n === 0 ? "" : pathString(wasm, n);
+    };
+    return {
+        constants,
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+        wrapAngle(angle, symmetric = true) { return wasm.math_wrap_angle(number(angle), Boolean(symmetric)); },
+        clamp(value, min, max) { return wasm.math_clamp(number(value), number(min), number(max)); },
+        signum(x) { return wasm.math_signum(number(x)); },
+        toUpper(text) { return changeCase(text, true); },
+        toLower(text) { return changeCase(text, false); },
     };
 }
 

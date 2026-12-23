@@ -16,8 +16,8 @@ item or a test that never names the item.
 | Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence | Test does not name it |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [ChCamera.h](ChCamera.h.tsv) | 20 | 9 | 14 | 9 | 0 |
-| [ChColor.h](ChColor.h.tsv) | 14 | 0 | 12 | 3 | 0 |
-| [ChColormap.h](ChColormap.h.tsv) | 13 | 6 | 8 | 6 | 0 |
+| [ChColor.h](ChColor.h.tsv) | 14 | 2 | 2 | 2 | 0 |
+| [ChColormap.h](ChColormap.h.tsv) | 13 | 2 | 2 | 2 | 0 |
 | [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 7 | 7 | 7 | 0 |
 | [ChTexture.h](ChTexture.h.tsv) | 14 | 4 | 4 | 4 | 0 |
 | [ChVisualBSDFType.h](ChVisualBSDFType.h.tsv) | 12 | 7 | 7 | 7 | 0 |
@@ -491,7 +491,7 @@ item or a test that never names the item.
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 6 | 6 | 13 |
 | [ChBenchmark.h](ChBenchmark.h.tsv) | 25 | 25 | 25 | 25 | 0 |
 | [ChBodyGeometry.h](ChBodyGeometry.h.tsv) | 69 | 34 | 69 | 36 | 0 |
-| [ChConstants.h](ChConstants.h.tsv) | 14 | 13 | 14 | 13 | 0 |
+| [ChConstants.h](ChConstants.h.tsv) | 14 | 0 | 0 | 0 | 0 |
 | [ChControllers.h](ChControllers.h.tsv) | 10 | 2 | 3 | 2 | 0 |
 | [ChConvexHull.h](ChConvexHull.h.tsv) | 9 | 2 | 2 | 2 | 0 |
 | [ChFilters.h](ChFilters.h.tsv) | 136 | 8 | 3 | 8 | 0 |
@@ -500,7 +500,7 @@ item or a test that never names the item.
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 | 0 |
 | [ChSocket.h](ChSocket.h.tsv) | 66 | 66 | 66 | 66 | 0 |
 | [ChSocketCommunication.h](ChSocketCommunication.h.tsv) | 6 | 6 | 6 | 6 | 0 |
-| [ChUtils.h](ChUtils.h.tsv) | 9 | 8 | 9 | 9 | 0 |
+| [ChUtils.h](ChUtils.h.tsv) | 9 | 3 | 3 | 3 | 0 |
 | [ChUtilsChaseCamera.h](ChUtilsChaseCamera.h.tsv) | 23 | 0 | 1 | 0 | 0 |
 | [ChUtilsCreators.h](ChUtilsCreators.h.tsv) | 23 | 15 | 23 | 15 | 0 |
 | [ChUtilsGenerators.h](ChUtilsGenerators.h.tsv) | 38 | 38 | 38 | 38 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10564 | 12258 | 11798 | 2381 |
+| **All reviewed declarations** | 27699 | 10544 | 12222 | 11774 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
