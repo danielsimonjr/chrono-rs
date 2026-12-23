@@ -2139,8 +2139,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // { length, rate, force } (the spring of a translational idler, or for a distance idler the distance
         // of the actuator points, its rate and the actuator force, positive when it pushes them apart), the axle speed, the rig mass (ChTrackTestRig::GetMass, 0 as compiled) and per
         // post actuatorMarkerDist in m and actuatorForce in N; the fields of the last step are also at the top level.
+        // compiledQuirks selects the compiled behaviour: the mass 0 of ChTrackTestRig::GetMass and the 0.1 m offset
+        // that ChDistanceIdler leaves on its actuator.
         trackRigStep(json, parts, { rideHeight = -1, limit = 0, delay = 0, maxTorque = 0, dt, axleSpeed = 0,
-            minBounceSpeed = 0.15, setpoint, setpointSpeed, axleLoad = 0, contacts = [], steps } = {}) {
+            minBounceSpeed = 0.15, compiledQuirks = false, setpoint, setpointSpeed, axleLoad = 0, contacts = [],
+            steps } = {}) {
+            check(typeof compiledQuirks === "boolean");
             steps ??= [{ setpoint, setpointSpeed, axleLoad, contacts }];
             check(Array.isArray(steps) && steps.length >= 1 && steps.length <= 64);
             const n = steps[0].setpoint?.length;
@@ -2153,7 +2157,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(total <= 4096);
             writePartCatalog(wasm, json, parts);
             writeVectors(wasm, wasm.mesh_values, [rideHeight, limit, delay, maxTorque, dt, axleSpeed,
-                minBounceSpeed, n, steps.length], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
+                minBounceSpeed, compiledQuirks ? 1 : 0, n, steps.length], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
                 contacts: c = [] }) => [p, r, [load, c.length],
                 c.flatMap(x => [x.a, x.b, ...x.pointA, ...x.pointB, ...x.normal, x.distance, x.radius])]));
             const d = Array.from(geometryResult(wasm, wasm.track_rig_step()));

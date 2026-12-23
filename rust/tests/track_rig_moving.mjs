@@ -46,7 +46,7 @@ const steps = [0, 1, 2, 3].map(s => {
     return { info, setpoint: Array.from({ length: n }, (_, i) => info[12 + 3 * i]),
         setpointSpeed: Array.from({ length: n }, (_, i) => info[13 + 3 * i]), axleLoad: info[4], contacts };
 });
-const options = { rideHeight: 0.55, limit: 0.15, delay: 0.02, maxTorque: 5000, dt: 2e-3, axleSpeed: 0, steps };
+const options = { rideHeight: 0.55, limit: 0.15, delay: 0.02, maxTorque: 5000, dt: 2e-3, axleSpeed: 0, compiledQuirks: true, steps };
 const result = world.trackRigStep(json, parts, options);
 assert.equal(result.steps.length, 4);
 const norm = (a, b) => Math.hypot(...a.map((x, i) => x - b[i]));
@@ -91,6 +91,10 @@ assert.ok(moved > 0.1 && moved < 0.14, `${moved}`);
 // Rejections through JavaScript: an unknown body, a post count that differs between steps, no step, 65
 // steps, 4,097 contacts in all, a negative or non-finite bounce speed.
 const reject = extra => assert.throws(() => world.trackRigStep(json, parts, { ...options, ...extra }));
+// The documented mass is the sum of the assembly parts; the compiled one is 0.
+const documented = world.trackRigStep(json, parts, { ...options, compiledQuirks: false, steps: steps.slice(0, 1) });
+assert.ok(documented.mass > 1700 && result.mass === 0, `${documented.mass}`);
+reject({ compiledQuirks: 1 });
 reject({ minBounceSpeed: -1e-12 });
 reject({ minBounceSpeed: NaN });
 reject({ minBounceSpeed: Infinity });
@@ -112,12 +116,14 @@ const call = values => {
     new Float64Array(raw.memory.buffer, offset, values.length).set(values);
     return raw.track_rig_step();
 };
-const head = [0.55, 0.15, 0.02, 5000, 2e-3, 0, 0.15];
+const head = [0.55, 0.15, 0.02, 5000, 2e-3, 0, 0.15, 1];
 const contact = [0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0];
 const block = (count, rows = count) => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, count,
     ...Array.from({ length: rows }, () => contact).flat()];
 const M = 4294967295;
 assert.notEqual(call([...head, 5, 1, ...block(1)]), 0);
+// A compiled-quirks flag other than 0 or 1 is refused.
+assert.equal(call([...head.slice(0, 7), 2, 5, 1, ...block(1)]), 0);
 for (const values of [
     [...head, M, 1, ...block(1)],
     [...head, 5, M, ...block(1)],

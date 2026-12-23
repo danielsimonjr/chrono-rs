@@ -36,7 +36,7 @@ const steps = [0, 1, 2].map(s => {
     return { info, setpoint: Array.from({ length: n }, (_, i) => info[12 + 3 * i]),
         setpointSpeed: Array.from({ length: n }, (_, i) => info[13 + 3 * i]), axleLoad: info[4], contacts };
 });
-const options = { rideHeight: 0.55, limit: 0.15, delay: 0.02, maxTorque: 5000, dt: 2e-3, axleSpeed: 0, steps };
+const options = { rideHeight: 0.55, limit: 0.15, delay: 0.02, maxTorque: 5000, dt: 2e-3, axleSpeed: 0, compiledQuirks: true, steps };
 const result = world.trackRigStep(json, parts, options);
 assert.equal(result.steps.length, 3);
 const norm = (a, b) => Math.hypot(...a.map((x, i) => x - b[i]));
@@ -59,6 +59,9 @@ for (const s of steps.keys()) {
         assert.ok(Math.abs(got.tensioner.force + info[8]) <= 1e-8 * Math.abs(info[8]), `${got.tensioner.force}`);
     console.log(`step ${s}: dp ${dp} dv ${dv} dw ${dw}`);
 }
+// Without the compiled offset the actuator follows the ramp; the compiled one pushes 0.1 m beyond it.
+const documented = world.trackRigStep(json, parts, { ...options, compiledQuirks: false, steps: steps.slice(0, 1) });
+assert.ok(Math.abs(documented.tensioner.length - result.steps[0].tensioner.length) > 1e-4);
 // The idler file missing from the catalog is refused.
 const { ["M113_RS/idler/M113_DoubleIdler_Distance_Left.json"]: _, ...short } = parts;
 assert.throws(() => world.trackRigStep(json, short, options));

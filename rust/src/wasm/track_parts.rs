@@ -396,21 +396,28 @@ fn rig_step_input<'a>(
 /// its shoes, from the text input of [track_test_rig], and take k steps in a row from its
 /// initial state. The numbers are the ride height, the displacement limit, the delay,
 /// the maximum torque, the step in s, the initial axle shaft speed in rad/s, the minimum
-/// bounce speed in m/s ([track::RigDynamics::set_min_bounce_speed]), the post count n, the step count k (1 to 64), then per step the n setpoints in m, their n rates
+/// bounce speed in m/s ([track::RigDynamics::set_min_bounce_speed]), 1 for the compiled
+/// behaviour or 0 for the documented one ([track::TrackTestRig::compiled_quirks]: the mass,
+/// the actuator offset of a distance idler), the post count n, the step count k (1 to 64),
+/// then per step the n setpoints in m, their n rates
 /// in m/s, the axle load in N·m, the contact count m and per contact the two body indices,
 /// the witness points on A and B, the unit normal from A to B, the signed distance and the
 /// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return per
 /// step, per body its position, rotation (w, x, y, z), velocity and angular velocity in
 /// world axes (13 numbers), then the tensioner length, rate and force
 /// ([track::TensionerLink::state]), the axle speed, the
-/// rig mass ([track::RigDynamics::mass], 0 as compiled), and per post the marker distance
+/// rig mass ([track::RigDynamics::mass], 0 when compiled), and per post the marker distance
 /// and the actuator force. Returns 0 for invalid input or a failed step.
 #[no_mangle]
 pub extern "C" fn track_rig_step() -> usize {
     let input = Input::take();
-    let [ride, limit, delay, torque, dt, speed, bounce, n, k, rest @ ..] = &input[..] else {
+    let [ride, limit, delay, torque, dt, speed, bounce, quirks, n, k, rest @ ..] = &input[..]
+    else {
         return 0;
     };
+    if *quirks != 0. && *quirks != 1. {
+        return 0;
+    }
     let mut rest = rest;
     if n.fract() != 0. || !(1. ..=4096.).contains(n) {
         return 0;
@@ -433,7 +440,7 @@ pub extern "C" fn track_rig_step() -> usize {
     }
     let out = parse(catalog).and_then(|parts| {
         let mut rig = track::TrackTestRig::new(&parts, true)?;
-        rig.compiled_quirks = true;
+        rig.compiled_quirks = *quirks == 1.;
         rig.set_initial_ride_height(*ride)?;
         rig.set_displacement_limit(*limit)?;
         rig.set_displacement_delay(*delay)?;
