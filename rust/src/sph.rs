@@ -15,6 +15,7 @@ pub mod crm;
 pub mod device;
 pub mod dynamics;
 pub mod grid;
+pub mod problem;
 pub mod shifting;
 
 /// `INVPI` of SphGeneral.cuh: 1/pi cut at 14 digits. It differs from the exact

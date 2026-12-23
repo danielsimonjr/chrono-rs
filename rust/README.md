@@ -7560,6 +7560,26 @@ negative number at the pole level and loses both pole markers (an exterior spher
 them as compiled. A polar cone level without radial divisions gives no markers in both (the C++ casts a NaN ring count). One call returns at most
 2^20 markers (2^19 for cables and shells).
 
+`buildSphProblem(source, { grid, spacing, layers, ops })` builds the particle and wall grids of ChFsiProblemCartesian
+(`grid: "cartesian"`) and ChFsiProblemCylindrical (`"cylindrical"`) from operations in the order of the C++ calls: `box`,
+`boxContainer` and `heightMap` (16-bit gray levels in reading order), `cylinder` and `cylindricalContainer`, `domain` and
+`body` (prune the particles within one spacing of its spheres, boxes and cylinders). It returns each particle and wall
+marker with its grid point and position, the offsets, the boxes and the computational domain (`sph::problem::Problem`
+natively; `Problem::from_description` builds the problem of a fluid file of `data/yaml/fsi`). `sph-problem` replays 16
+problems of the real member functions; the C++ keeps its grid points in hash sets, the port sorts them by grid point.
+`AddCylindricalContainer` gives its side-wall rings `round(2 pi ir)` points while `Grid2Point` divides the circle by
+`floor(2 pi ir)`, so for ir = 2, 3, 6, ... the last point sits on the first; the port uses `floor`, and
+`{ compiledQuirks: true }` keeps the coincident markers. The height map reads pixel `ceil(x / dx)` for its last column,
+one past the image when `x / dx` rounds up (length 0.6 m, spacing 0.05 m, 5 columns); the port clamps it. A problem
+holds at most 2^16 grid points in Wasm.
+
+```js
+const tank = await buildSphProblem(wasm, { spacing: 0.05, layers: 3, ops: [
+    { op: "box", size: [1, 0.5, 0.4], pos: [0, 0, 0], sides: 0xffff & ~16 },  // no top wall
+] });
+// tank.sph[i] = { grid: [i, j, k], position: [x, y, z] }
+```
+
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
 sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use

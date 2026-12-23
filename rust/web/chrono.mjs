@@ -5596,6 +5596,77 @@ export async function createSph(source) {
     };
 }
 
+// The particle and boundary-marker grids of ChFsiProblemCartesian ("cartesian") and ChFsiProblemCylindrical
+// ("cylindrical"), built by a list of operations in the order of the C++ calls:
+//   { op: "box", size, pos, sides }, { op: "boxContainer", size, pos, sides },
+//   { op: "heightMap", columns, levels, length, width, heightRange, depth, uniformDepth, pos, sides },
+//   { op: "cylinder", innerRadius, outerRadius, height, pos, sides }, { op: "cylindricalContainer", ... },
+//   { op: "domain", min, max, bc: ["none" | "periodic" | "inletOutlet" per axis] },
+//   { op: "body", pos, rot, shapes: [{ kind: "sphere" | "box" | "cylinder", center, rot, radius, dims, length }], bce }.
+// sides are the BoxSide or CylSide bits; levels are 16-bit gray levels in reading order. Returns { sph, bce, removed,
+// offsets, sphAabb, aabb, domain, bc } with { grid, position } per particle and marker, at most 2^16 in all.
+// compiledQuirks keeps the coincident side-wall markers of AddCylindricalContainer.
+export async function buildSphProblem(source, { grid = "cartesian", spacing, layers = 3, compiledQuirks = false, ops = [] }) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_problem_build === "function");
+    const g = ["cartesian", "cylindrical"].indexOf(grid);
+    check(g >= 0 && Number.isFinite(spacing) && Number.isInteger(layers) && typeof compiledQuirks === "boolean");
+    check(Array.isArray(ops) && ops.length <= 64);
+    const codes = ["box", "boxContainer", "heightMap", "cylinder", "cylindricalContainer", "domain", "body"];
+    const bcs = ["none", "periodic", "inletOutlet"];
+    const kinds = ["sphere", "box", "cylinder"];
+    let levels = [];
+    const shapes = [], bce = [], rows = [];
+    for (const o of ops) {
+        const code = codes.indexOf(o?.op);
+        check(code >= 0);
+        let a;
+        if (code === 0 || code === 1) a = [...vector(o.size), ...vector(o.pos), o.sides ?? 0];
+        else if (code === 2) {
+            check(Array.isArray(o.levels) && o.levels.length <= 2 ** 20 && levels.length === 0);
+            check(Number.isInteger(o.columns) && o.columns > 0 && o.levels.length % o.columns === 0);
+            levels = o.levels;
+            a = [o.columns, o.levels.length / o.columns, o.length, o.width, ...o.heightRange, o.depth, Number(Boolean(o.uniformDepth)),
+                ...vector(o.pos), o.sides ?? 0];
+        } else if (code === 3 || code === 4) a = [o.innerRadius, o.outerRadius, o.height, ...vector(o.pos), o.sides ?? 0];
+        else if (code === 5) {
+            const b = (o.bc ?? ["none", "none", "none"]).map(x => bcs.indexOf(x));
+            check(b.length === 3 && b.every(x => x >= 0));
+            a = [...vector(o.min), ...vector(o.max), ...b];
+        } else {
+            check(Array.isArray(o.shapes) && Array.isArray(o.bce) && shapes.length + o.shapes.length <= 1024);
+            check(o.bce.length <= 2 ** 16 && bce.length + o.bce.length <= 2 ** 16);
+            a = [...vector(o.pos), ...(o.rot ?? [1, 0, 0, 0]), shapes.length, o.shapes.length, bce.length, o.bce.length];
+            for (const s of o.shapes) {
+                const k = kinds.indexOf(s?.kind);
+                check(k >= 0);
+                const dims = k === 1 ? vector(s.dims) : [s.radius, k === 2 ? s.length : 0, 0];
+                shapes.push([k, ...vector(s.center ?? [0, 0, 0]), ...(s.rot ?? [1, 0, 0, 0]), ...dims]);
+            }
+            bce.push(...o.bce.map(vector));
+        }
+        check(a.length <= 12);
+        rows.push([code, ...a, ...Array(12 - a.length).fill(0)]);
+    }
+    writeVectors(wasm, wasm.mesh_values, [g, spacing, layers, Number(compiledQuirks), rows.length, levels.length, shapes.length, bce.length],
+        rows.flat(), levels, shapes.flat(), bce.flat());
+    const n = wasm.sph_problem_build();
+    check(n > 0);
+    const out = geometryResult(wasm, n);
+    const [ns, nb, nr] = out;
+    const removed = Array.from(out.subarray(3, 3 + nr));
+    let at = 3 + nr;
+    const take = k => Array.from(out.subarray(at, (at += k)));
+    const offsets = { sph: take(3), bce: take(3) };
+    const box = () => ({ min: take(3), max: take(3) });
+    const sphAabb = box(), aabb = box(), domain = box();
+    const bc = take(3).map(i => bcs[i]);
+    const point = () => { const r = take(6); return { grid: r.slice(0, 3), position: r.slice(3) }; };
+    const sph = Array.from({ length: ns }, point);
+    const bceOut = Array.from({ length: nb }, point);
+    return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc };
+}
+
 function configureShifting(wasm, shifting) {
     check(shifting && typeof shifting === "object" && !Array.isArray(shifting));
     const { method, spacing, ...parameters } = shifting;
