@@ -1533,7 +1533,19 @@ console.log(command.drive[0], command.steer, rover.parts().length, rover.links()
   Curiosity, 30 for Viper), the Viper lift angles and the shaft loads.
 - Curiosity steers its back wheels through the bogie motors. The C++
   `SetSteering(angle, C_LB)` writes past its four-element array instead.
-- Stepping, terrain contact and collision shapes are not modeled.
+- `step(dt)` advances the Viper as `Update` and `DoStepDynamics` do, with
+  gravity along -Z and a converged Barzilai-Borwein solve. Over 200 steps of
+  1 ms in the air the poses follow the C++ rover to 5e-13 m and the
+  velocities to 4e-10 (`robot_viper_step.rs`).
+  `partMotion(i)` gives the pose, velocity and acceleration of each body;
+  `{ compiled: true }` gives the acceleration of the step before, which the
+  C++ part getters read. `wheelState(id)` gives the wheel contact, applied
+  and traction loads, the drive shaft, the steering and drive motor angles
+  and the suspension spring.
+- Without contacts a new steering or lift angle acts one step late, as the
+  C++ angle motors take their residual from the last `Update`.
+- The wheel collision meshes are not attached, so the contact loads are
+  zero. Curiosity does not step.
 
 Native Rust provides `robot::curiosity::Curiosity` and `robot::viper::Viper`.
 

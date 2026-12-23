@@ -17,10 +17,10 @@ Initialize()	83	rust/src/robot/viper.rs Viper::new	createViper	rust/tests/robot_
 GetBody()	86	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Reference frame of the body at assembly.
 GetPos()	90	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Reference frame of the body at assembly.
 GetRot()	94	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Reference frame of the body at assembly.
-GetLinVel()	98	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetAngVel()	102	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetLinAcc()	106	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetAngAcc()	110	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetLinVel()	98	rust/src/robot/viper.rs Viper::part_motion	partMotion()	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Reference frame velocity of every part over 200 steps in the air with both drivers.
+GetAngVel()	102	rust/src/robot/viper.rs Viper::part_motion	partMotion()	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Reference frame angular velocity of every part over 200 steps.
+GetLinAcc()	106	rust/src/robot/viper.rs Viper::part_motion	partMotion()	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — The acceleration of the last step by default; with set_compiled_quirks the acceleration of the step before, as ChBodyAuxRef composes its frame in StateScatter before StateScatterAcceleration (ChTimestepperImplicit.cpp:594-595). Both are compared.
+GetAngAcc()	110	rust/src/robot/viper.rs Viper::part_motion	partMotion()	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Angular acceleration of the last step, or of the step before with set_compiled_quirks; both compared.
 CalcMassProperties()	114	rust/src/robot/viper.rs Viper::new	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Part masses, frames and inertias and the link frames.
 Construct()	117	rust/src/robot/viper.rs Viper::new	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Part masses, frames and inertias and the link frames.
 class CH_MODELS_API ViperChassis	137	rust/src/robot/part.rs PartState	createViper().parts	rust/tests/robot_viper.rs (not named) + rust/tests/robot_viper.mjs — partial: mass, reference frame, center of mass and world inertia of each body are compared with the C++ fixture; there is no part object with a name, body handle, velocities, visualization or collision switch. Reached through Viper::parts.
@@ -31,7 +31,7 @@ class CH_MODELS_API ViperLowerArm	173	rust/src/robot/part.rs PartState	createVip
 class CH_MODELS_API ViperUpright	186	rust/src/robot/part.rs PartState	createViper().parts	rust/tests/robot_viper.rs (not named) + rust/tests/robot_viper.mjs — partial: mass, reference frame, center of mass and world inertia of each body are compared with the C++ fixture; there is no part object with a name, body handle, velocities, visualization or collision switch. Reached through Viper::parts.
 class CH_MODELS_API Viper	203	rust/src/robot/viper.rs Viper	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Parts, links and driver of the rover.
 Viper()	205	rust/src/robot/viper.rs Viper::new	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Builds the parts and links at the chassis pose with the drive mode.
-GetSystem()	210	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetSystem()	210	rust/src/robot/viper.rs Viper::system	missing	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — The rigid-body system that steps the rover; Viper::in_system builds into a given system.
 SetDriver()	213	rust/src/robot/viper.rs Viper::new	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Part masses, frames and inertias and the link frames.
 SetWheelContactMaterial()	216	missing: collision shapes	missing	missing — Mesh collision is not modeled.
 SetChassisFixed()	219	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
@@ -45,25 +45,25 @@ GetWheel()	240	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_vip
 GetUpright()	243	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Reference frame of the body at assembly.
 GetUpperArm()	246	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Reference frame of the body at assembly.
 GetLowerArm()	249	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Reference frame of the body at assembly.
-GetDriveshaft()	252	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetDriveshaft()	252	rust/src/robot/viper.rs Viper::shaft_speeds, Viper::shaft_load	wheelState().shaftSpeed, shaftLoad	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Drive shaft speed and applied load of every step.
 GetChassisPos()	255	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Reference frame of the body at assembly.
 GetChassisRot()	258	rust/src/robot/viper.rs Viper::parts	parts()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Reference frame of the body at assembly.
-GetChassisVel()	261	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetChassisAcc()	264	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetWheelLinVel()	267	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetWheelAngVel()	270	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetWheelContactForce()	273	missing: collision shapes	missing	missing — Mesh collision is not modeled.
-GetWheelContactTorque()	276	missing: collision shapes	missing	missing — Mesh collision is not modeled.
-GetWheelAppliedForce()	279	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetWheelTracTorque()	282	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetWheelAppliedTorque()	285	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
+GetChassisVel()	261	rust/src/robot/viper.rs Viper::part_motion(Part::Chassis)	partMotion(0)	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Chassis reference frame velocity.
+GetChassisAcc()	264	rust/src/robot/viper.rs Viper::part_motion(Part::Chassis)	partMotion(0)	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Chassis reference frame acceleration, documented and compiled.
+GetWheelLinVel()	267	rust/src/robot/viper.rs Viper::part_motion(Part::Wheel)	partMotion()	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Wheel reference frame velocity.
+GetWheelAngVel()	270	rust/src/robot/viper.rs Viper::part_motion(Part::Wheel)	partMotion()	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Wheel angular velocity.
+GetWheelContactForce()	273	rust/src/robot/viper.rs Viper::wheel_contact_force — partial: the wheel collision meshes are not attached, so the force is zero	wheelState().contactForce	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — partial: zero in the air, as in C++; the rover on a plane is not compared.
+GetWheelContactTorque()	276	rust/src/robot/viper.rs Viper::wheel_contact_torque — partial: the wheel collision meshes are not attached, so the torque is zero	wheelState().contactTorque	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — partial: zero in the air, as in C++; the rover on a plane is not compared.
+GetWheelAppliedForce()	279	rust/src/robot/viper.rs Viper::wheel_applied_force	wheelState().appliedForce	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Gravity on the wheel, every step.
+GetWheelTracTorque()	282	rust/src/robot/viper.rs Viper::wheel_traction_torque	wheelState().tractionTorque	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — GetMotorTorque of the speed motor, zero under DC motor control.
+GetWheelAppliedTorque()	285	rust/src/robot/viper.rs Viper::wheel_applied_torque	wheelState().appliedTorque	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — Gyroscopic torque in the wheel center of mass axes.
 GetRoverMass()	288	rust/src/robot/viper.rs Viper::rover_mass	missing	rust/tests/robot_viper.rs — Sum of the part masses.
 GetWheelMass()	291	rust/src/robot/viper.rs Viper::wheel_mass	missing	rust/tests/robot_viper.rs — Mass of the first wheel.
 GetDriveMotorFunc()	295	rust/src/robot/rover.rs RoverCommand::drive	update()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Value and two derivatives of each setpoint function.
 GetSteerMotorFunc()	298	rust/src/robot/rover.rs RoverCommand::steer	update()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Steering angle after the limit.
-GetDriveMotor()	302	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-GetSteerMotor()	305	missing: rover dynamics	missing	missing — The port builds the assembly and the driver; stepping, contact and body state are not modeled.
-Update()	309	rust/src/robot/viper.rs Viper::update	update()	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Driver update, steering limit and drive setpoints.
+GetDriveMotor()	302	rust/src/robot/viper.rs Viper::drive_motor_angle, drive_motor_rate, wheel_traction_torque	wheelState().driveAngle, driveRate	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — GetMotorAngle, GetMotorAngleDt and GetMotorTorque of each speed motor; None or null under DC motor control.
+GetSteerMotor()	305	rust/src/robot/viper.rs Viper::steer_motor_angle, steer_motor_rate	wheelState().steerAngle	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs — GetMotorAngle of each steering motor, which follows a new command one step late without contacts, as compiled.
+Update()	309	rust/src/robot/viper.rs Viper::step (with DoStepDynamics), Viper::update (driver alone)	step(), update()	rust/tests/robot_viper_step.rs + rust/tests/robot_viper_step.mjs + rust/tests/robot_viper.rs — Update in the loop of 200 steps with both drivers, and the driver calls of robot-viper.csv.
 Create()	313	rust/src/robot/viper.rs Viper::new	createViper	rust/tests/robot_viper.rs + rust/tests/robot_viper.mjs — Part masses, frames and inertias and the link frames.
 class CH_MODELS_API ViperDriver	353	rust/src/robot/rover.rs RoverControl	createViper (drive option)	rust/tests/robot_viper.rs (not named) + rust/tests/robot_viper.mjs — Drive speeds, steering and lift angles of the driver Update calls are compared with the C++ fixture. Reached through Viper::control_mut.
 enum class DriveMotorType	356	rust/src/robot/rover.rs RoverControl::speed_motors	createViper (drive option)	rust/tests/robot_viper.rs (not named) + rust/tests/robot_viper.mjs — Speed motors, or revolute joints and shaft loads under DC motor control: the link kinds and Update commands of both drive variants are compared with the C++ fixture. Reached through Viper::update.

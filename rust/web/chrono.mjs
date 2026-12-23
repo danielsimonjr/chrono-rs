@@ -16479,6 +16479,39 @@ async function createRover(source, kind, names, meshes, options) {
                 shaftLoad: Array.from(r.slice(n + 8)),
             };
         },
+        // Viper: Update with the simulation time and shaft speeds, then one step of `dt` seconds.
+        step(dt) {
+            check(kind === "viper" && Number.isFinite(dt) && dt > 0 && wasm.rover_step(dt));
+        },
+        time() {
+            check(kind === "viper");
+            return wasm.rover_time();
+        },
+        // Viper body `index` (the 21 C++ bodies): reference frame pose and motion in the world.
+        // `compiled` gives the part accelerations of the step before, as the C++ part getters.
+        partMotion(index, { compiled = false } = {}) {
+            check(kind === "viper" && Number.isInteger(index) && index >= 0 && index < 21 && typeof compiled === "boolean");
+            const r = geometryResult(wasm, wasm.rover_part_motion(index, compiled));
+            check(r.length === 19);
+            return {
+                position: Array.from(r.slice(0, 3)), rotation: Array.from(r.slice(3, 7)), velocity: Array.from(r.slice(7, 10)),
+                angularVelocity: Array.from(r.slice(10, 13)), acceleration: Array.from(r.slice(13, 16)),
+                angularAcceleration: Array.from(r.slice(16, 19)),
+            };
+        },
+        // Viper wheel loads, shaft, motor handles and suspension spring; the drive motor is null under DC motor control.
+        wheelState(id) {
+            check(kind === "viper");
+            const r = geometryResult(wasm, wasm.rover_wheel_state(wheel(id)));
+            check(r.length === 20);
+            const nullable = v => Number.isNaN(v) ? null : v;
+            return {
+                contactForce: Array.from(r.slice(0, 3)), contactTorque: Array.from(r.slice(3, 6)),
+                appliedForce: Array.from(r.slice(6, 9)), appliedTorque: Array.from(r.slice(9, 12)),
+                tractionTorque: r[12], shaftSpeed: r[13], shaftLoad: r[14], steerAngle: r[15],
+                driveAngle: nullable(r[16]), driveRate: nullable(r[17]), springLength: r[18], springForce: r[19],
+            };
+        },
     };
 }
 

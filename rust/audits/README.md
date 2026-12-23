@@ -584,7 +584,7 @@ test evidence can still have an implementation.
 | [TrajectoryInterpolator.h](TrajectoryInterpolator.h.tsv) | 34 | 12 | 12 | 12 |
 | [RoboSimian.h](RoboSimian.h.tsv) | 97 | 32 | 42 | 32 |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 35 | 35 | 35 |
-| [Viper.h](Viper.h.tsv) | 109 | 39 | 42 | 39 |
+| [Viper.h](Viper.h.tsv) | 109 | 22 | 26 | 22 |
 | [ARTcar_AutomaticTransmissionSimpleMap.h](ARTcar_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [ARTcar_BrakeShafts.h](ARTcar_BrakeShafts.h.tsv) | 4 | 1 | 1 | 1 |
 | [ARTcar_BrakeSimple.h](ARTcar_BrakeSimple.h.tsv) | 3 | 1 | 1 | 1 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9671 | 11410 | 10967 |
+| **All reviewed declarations** | 25052 | 9654 | 11394 | 10950 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

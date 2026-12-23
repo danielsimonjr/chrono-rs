@@ -5,7 +5,9 @@
 //! Part rows have 17 values and link rows 13: kind, body 1, body 2, frame
 //! position and rotation, and the second spring point. An update returns the value and two derivatives
 //! of each drive motor function (speed motors only), the four steering
-//! angles, the four lift angles and the shaft loads.
+//! angles, the four lift angles and the shaft loads. A Viper steps with
+//! `Update` in the loop (`rover_step`); its part rows have 18 values and its
+//! wheel rows 20.
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::{Quat, Vec3},
@@ -13,7 +15,7 @@ use crate::{
         curiosity::{self, Chassis, Curiosity},
         part::PartState,
         rover::{DriveMode, Link, RoverControl},
-        viper::{self, Viper},
+        viper::{self, Part, Viper},
     },
 };
 use std::cell::RefCell;
@@ -317,6 +319,118 @@ pub extern "C" fn rover_update(time: f64) -> usize {
             out.extend(command.steer);
             out.extend(command.lift);
             out.extend(&command.shaft_load);
+            out.len()
+        })
+    })
+}
+
+/// Viper `Update` and `DoStepDynamics(step)` in seconds. False, with the
+/// state unchanged, for another rover, a step that is not positive and
+/// finite, a motor angle beyond the range or a failed solve.
+#[no_mangle]
+pub extern "C" fn rover_step(step: f64) -> bool {
+    ROVER.with_borrow_mut(|state| match state.as_mut() {
+        Some((Rover::Viper(r), _)) => r.step(step).is_ok(),
+        _ => false,
+    })
+}
+
+/// Simulation time of the Viper in seconds, NaN for another rover.
+#[no_mangle]
+pub extern "C" fn rover_time() -> f64 {
+    ROVER.with_borrow(|state| match state {
+        Some((Rover::Viper(r), _)) => r.time(),
+        _ => f64::NAN,
+    })
+}
+
+/// Reference frame motion of Viper body `index` (0 to 20 in C++ order: the
+/// parts, then the four steering rods): position, rotation wxyz, velocity,
+/// angular velocity, acceleration and angular acceleration in the world, 19
+/// values. `compiled` gives the part accelerations of the step before, as
+/// the C++ getters do. 0 for another rover or an index out of range.
+#[no_mangle]
+pub extern "C" fn rover_part_motion(index: usize, compiled: bool) -> usize {
+    ROVER.with_borrow_mut(|state| {
+        let Some((Rover::Viper(r), _)) = state.as_mut() else {
+            return 0;
+        };
+        let wheels = viper::Wheel::ALL;
+        let motion = if index == 0 {
+            r.set_compiled_quirks(compiled);
+            r.part_motion(Part::Chassis)
+        } else if index < 17 {
+            let wheel = wheels[(index - 1) / 4];
+            let part = [
+                Part::Wheel(wheel),
+                Part::UpperArm(wheel),
+                Part::LowerArm(wheel),
+                Part::Upright(wheel),
+            ][(index - 1) % 4];
+            r.set_compiled_quirks(compiled);
+            r.part_motion(part)
+        } else {
+            wheels
+                .get(index - 17)
+                .and_then(|&w| r.steering_rod_motion(w))
+        };
+        r.set_compiled_quirks(false);
+        let Some(m) = motion else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            let (p, q) = (m.frame.position, m.frame.rotation);
+            out.extend([p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            for v in [
+                m.velocity,
+                m.angular_velocity,
+                m.acceleration,
+                m.angular_acceleration,
+            ] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.len()
+        })
+    })
+}
+
+/// Wheel `wheel` (0 to 3) of the Viper: contact force and torque, applied
+/// force and torque, traction torque, drive shaft speed and load, steering
+/// motor angle, drive motor angle and rate (NaN under DC motor control),
+/// spring length and force; 20 values. 0 for another rover or a wheel out
+/// of range.
+#[no_mangle]
+pub extern "C" fn rover_wheel_state(wheel: usize) -> usize {
+    ROVER.with_borrow(|state| {
+        let Some((Rover::Viper(r), _)) = state else {
+            return 0;
+        };
+        let Some(&w) = viper::Wheel::ALL.get(wheel) else {
+            return 0;
+        };
+        let (Some(af), Some(at), Some(spring)) = (
+            r.wheel_applied_force(w),
+            r.wheel_applied_torque(w),
+            r.spring_state(w),
+        ) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            for v in [r.wheel_contact_force(w), r.wheel_contact_torque(w), af, at] {
+                out.extend([v.x, v.y, v.z]);
+            }
+            out.extend([
+                r.wheel_traction_torque(w),
+                r.shaft_speeds()[wheel],
+                r.shaft_load(w),
+                r.steer_motor_angle(w),
+                r.drive_motor_angle(w).unwrap_or(f64::NAN),
+                r.drive_motor_rate(w).unwrap_or(f64::NAN),
+                spring.length,
+                spring.force,
+            ]);
             out.len()
         })
     })

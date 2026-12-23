@@ -2,6 +2,7 @@
 pub mod actuation;
 pub mod copter;
 pub mod curiosity;
+pub(crate) mod motor;
 pub mod part;
 pub mod robosimian;
 pub mod rover;
