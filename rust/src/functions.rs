@@ -459,6 +459,9 @@ impl Interpolator {
                 0.
             };
         }
+        if x.is_nan() {
+            return f64::NAN;
+        }
         let c = self.segment(x, false);
         edge(c - 1)
     }
@@ -474,6 +477,9 @@ impl Interpolator {
         }
         if x >= p[n - 1].0 {
             return p[n - 1].1 + self.slope(x) * (x - p[n - 1].0);
+        }
+        if x.is_nan() {
+            return f64::NAN;
         }
         let c = self.segment(x, true);
         let (x0, y0) = p[c - 1];

@@ -537,3 +537,15 @@ fn rejections_keep_the_state() {
     // The SQUAD order is 3: the C++ class leaves it indeterminate.
     assert_eq!(Squad::new(rotations(), None, false).unwrap().order(), 3);
 }
+
+#[test]
+fn interpolator_nan_abscissa_gives_nan() {
+    // A NaN abscissa passes neither end test of ChFunctionInterp::GetVal;
+    // the port returns NaN instead of searching the table.
+    let mut t = chrono_rs::functions::Interpolator::default();
+    for (x, y) in [(0., 1.), (1., 3.), (2., 2.)] {
+        t.add_point(x, y, false).unwrap();
+    }
+    assert!(t.get_val(f64::NAN).is_nan());
+    assert_eq!(t.get_val(0.5), 2.);
+}
