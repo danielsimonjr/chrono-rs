@@ -58,13 +58,13 @@ pub struct Return {
     pub point: Vec3,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lidar {
     pub(crate) width: usize,
     pub(crate) height: usize,
-    h_fov: f64,
-    min_elevation: f64,
-    max_elevation: f64,
+    pub(crate) h_fov: f64,
+    pub(crate) min_elevation: f64,
+    pub(crate) max_elevation: f64,
     pub(crate) near: f64,
     pub(crate) far: f64,
 }

@@ -90,6 +90,15 @@ impl Joint {
                         w.quat(marker_a)?;
                         w.quat(marker_b)
                     }
+                    Rotation::LockFixed { marker_a, marker_b } => {
+                        w.u8(5)?;
+                        w.quat(marker_a)?;
+                        w.quat(marker_b)
+                    }
+                    Rotation::LockSpherical { marker_b } => {
+                        w.u8(6)?;
+                        w.quat(marker_b)
+                    }
                 }
             }
             Self::Prismatic {
@@ -405,6 +414,13 @@ impl Joint {
                     },
                     4 => Rotation::LockRevolute {
                         marker_a: relative_rotation(r)?,
+                        marker_b: relative_rotation(r)?,
+                    },
+                    5 => Rotation::LockFixed {
+                        marker_a: relative_rotation(r)?,
+                        marker_b: relative_rotation(r)?,
+                    },
+                    6 => Rotation::LockSpherical {
                         marker_b: relative_rotation(r)?,
                     },
                     _ => return None,

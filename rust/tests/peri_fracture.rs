@@ -33,6 +33,7 @@ fn impact(radius: f64) -> System {
             material: Nsc {
                 friction: 0.,
                 recovery: 0.,
+                restitution: 0.,
                 ..Nsc::default()
             },
         },

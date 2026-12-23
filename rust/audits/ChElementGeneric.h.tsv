@@ -3,7 +3,7 @@ ChElementGeneric	31	missing — no shared element interface; concrete elements i
 ChElementGeneric()	33	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
 ~ChElementGeneric()	34	missing — a destructor	missing — a destructor	missing — a destructor
 SupportsCheckpoint()	37	missing — no checkpoint of FEA elements	missing — no checkpoint	missing — no checkpoint
-Kstiffness()	40	per element family, e.g. rust/src/hexa.rs stiffness	createHexahedra element stiffness	rust/tests/fea_hexa.rs
+Kstiffness()	40	per element family, e.g. rust/src/hexa.rs stiffness	createHexahedra().element().stiffness	rust/tests/fea_hexa.rs
 Update()	44	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
 EleIntLoadResidual_F()	52	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
 EleIntLoadResidual_Mv()	58	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface

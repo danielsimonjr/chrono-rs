@@ -4,7 +4,7 @@
 mod moving;
 
 use crate::{
-    math::{Frame, Vec3},
+    math::{Frame, Quat, Vec3},
     physics::{Body, Error},
 };
 
@@ -107,13 +107,32 @@ fn checked_pose(frame: Frame) -> Result<Frame, Error> {
 }
 
 impl Body {
-    /// World pose used by the body's collision shape.
+    /// World pose used by the body's collision shape. Like
+    /// ChCollisionModelBullet::SyncPosition, which builds the rotation matrix
+    /// of the frame from the stored quaternion, it keeps the orientation
+    /// as set when it is a unit one to roundoff: on a flat patch one unit in
+    /// the last place of a component moves a Bullet witness by millimetres.
     pub fn collision_frame(&self) -> Frame {
-        if self.reference_to_com == Frame::IDENTITY {
+        let rotation = self.collision_rotation();
+        if self.reference_to_com == Frame::IDENTITY && (rotation.norm() - 1.).abs() < 1e-12 {
+            Frame {
+                position: self.position,
+                rotation,
+            }
+        } else if self.reference_to_com == Frame::IDENTITY {
             self.frame()
         } else {
             self.frame() * self.reference_to_com
         }
+    }
+
+    /// Quaternion that the collision uses. ChBody::IntStateIncrement stores
+    /// the product q_old * rel_q without a normalization, and SyncPosition
+    /// builds the Bullet basis from it. After a coupled NSC step that raw
+    /// product is kept beside the normalized orientation, and the collision
+    /// uses it while it stays valid.
+    pub(crate) fn collision_rotation(&self) -> Quat {
+        self.rotation_state().map_or(self.orientation, |(q, _)| q)
     }
 
     /// World motion at the auxiliary reference origin, including centripetal
@@ -155,9 +174,14 @@ impl Body {
     /// and accelerations in world axes.
     pub fn set_reference_to_world(&mut self, pose: Frame) -> Result<(), Error> {
         self.validate()?;
-        let com = checked_pose(pose)? * self.reference_to_com.inverse();
+        let mut com = checked_pose(pose)? * self.reference_to_com.inverse();
         if !com.position.is_finite() {
             return Err(Error::InvalidBody);
+        }
+        // ChBody::SetRot stores a quaternion as given, and the collision
+        // uses it so. Keep one that is a unit to roundoff unchanged.
+        if self.reference_to_com == Frame::IDENTITY && (pose.rotation.norm() - 1.).abs() < 1e-12 {
+            com.rotation = pose.rotation;
         }
         self.position = com.position;
         self.orientation = com.rotation;
@@ -299,7 +323,7 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{math::Quat, physics::System};
+    use crate::physics::System;
 
     fn rotating_body() -> Body {
         let mut body = Body::new(2., Vec3::new(4., 1., -1.)).unwrap();
@@ -312,6 +336,37 @@ mod tests {
 
     fn near(a: Vec3, b: Vec3) {
         assert!((a - b).norm() < 1e-12, "{a:?} vs {b:?}");
+    }
+
+    // ChBody::SetRot stores the quaternion as given and SyncPosition builds the
+    // Bullet basis from it: keep one that is a unit one to roundoff bit for bit.
+    #[test]
+    fn reference_pose_keeps_a_unit_quaternion_as_set() {
+        let set = Quat::new(0.6, 0.8000000000000005, 0., 0.);
+        assert!(set.norm() != 1. && (set.norm() - 1.).abs() < 1e-12);
+        let mut body = rotating_body();
+        body.set_reference_to_world(Frame::new(Vec3::Z, Quat::IDENTITY))
+            .unwrap();
+        let pose = Frame {
+            position: Vec3::Z,
+            rotation: set,
+        };
+        body.set_reference_to_world(pose).unwrap();
+        assert_eq!(body.orientation, set);
+        assert_eq!(body.collision_frame(), pose);
+        // Farther from a unit quaternion than roundoff: normalized.
+        let scaled = Quat::new(set.w * 2., set.x * 2., 0., 0.);
+        body.set_reference_to_world(Frame {
+            position: Vec3::Z,
+            rotation: scaled,
+        })
+        .unwrap();
+        assert_eq!(body.orientation, scaled.normalized());
+        // A reference offset composes the frames, which normalizes.
+        body.set_reference_to_com(Frame::new(Vec3::X, Quat::IDENTITY))
+            .unwrap();
+        body.set_reference_to_world(pose).unwrap();
+        assert_eq!(body.orientation, set.normalized());
     }
 
     #[test]

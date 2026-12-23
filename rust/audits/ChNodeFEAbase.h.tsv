@@ -12,4 +12,4 @@ UpdateActiveCoords()	65	missing — the Rust solvers count fixed nodes from Node
 SupportsCheckpoint()	69	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
 SaveInternalState()	73	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
 LoadInternalState()	76	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
-m_TotalMass	78	rust/src/fea.rs Node::mass: the point mass plus the lumped mass of attached bars and tetrahedra	missing — not returned	rust/tests/fea_point_mass.rs
+m_TotalMass	78	rust/src/fea.rs Node::mass: the point mass plus the lumped mass of attached bars and tetrahedra	createMesh().node(i).mass	rust/tests/fea_point_mass.rs and rust/tests/fea_point_mass.mjs

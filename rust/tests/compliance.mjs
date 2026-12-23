@@ -65,7 +65,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         const world = sim.world ?? sim;
         sim.train?.addShaft({ inertia: 1 });
         world.setJointSolver(solver);
-        world.setNsc({ friction: 0, recovery: 1, maxRecoverySpeed: 1 });
+        world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 1 });
         const a = world.addBody({ fixed: true, radius: 0.5 });
         const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 63 / 64] });
         world.setInertia(b, [0.25, 0.25, 0.25]);
