@@ -12,6 +12,7 @@ mod contact;
 mod curved;
 pub mod decomp;
 pub mod device;
+pub mod files;
 mod integration;
 pub mod json;
 mod material;
@@ -32,7 +33,7 @@ pub use curved::{Cone, Cylinder};
 use integration::Acceleration;
 pub use integration::Integrator;
 pub use material::{restitution_beta, Material};
-pub use mesh::{Mesh, MeshContact};
+pub use mesh::{orient_by_normals, Mesh, MeshContact};
 pub use plane::Plane;
 pub use sphere::Sphere;
 use std::collections::BTreeMap;
@@ -59,6 +60,8 @@ pub enum Error {
     /// A grain has more than [MAX_PARTNERS] contact partners in one step
     /// (`MAX_SPHERES_TOUCHED_BY_SPHERE` of `ChDemDefines.h`).
     TooManyPartners,
+    /// A free grain moves faster than [Dem::set_max_safe_velocity] allows.
+    UnsafeVelocity,
 }
 
 /// `MAX_SPHERES_TOUCHED_BY_SPHERE` of `ChDemDefines.h`: the contact
@@ -189,6 +192,10 @@ pub struct Dem {
     output: output::OutputSettings,
     // SetFixedStepSize (s), stored as f32.
     fixed_step: f32,
+    // SetMaxSafeVelocity (m/s), infinite without a limit.
+    max_safe_velocity: f64,
+    // GetRTF, not part of a checkpoint.
+    rtf: f32,
 }
 
 impl Dem {
@@ -284,6 +291,8 @@ impl Dem {
             mesh_collision: true,
             output: output::OutputSettings::default(),
             fixed_step: 1e-4,
+            max_safe_velocity: f64::INFINITY,
+            rtf: 0.,
         })
     }
 
@@ -595,6 +604,7 @@ impl Dem {
         if self.densest_fixed_cell(Vec3::ZERO, diameter) > MAX_FIXED_PER_CELL {
             return Err(Error::Crowded);
         }
+        self.check_safe_velocity()?;
         let attraction = self.attraction_forces();
         let mask = |kind: fn(usize) -> BoundaryKind, n: usize, f: &dyn Fn(BoundaryKind) -> bool| {
             (0..n).map(|k| f(kind(k))).collect::<Vec<_>>()

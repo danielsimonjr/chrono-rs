@@ -3184,6 +3184,27 @@ coefficient is kept but, as in the compiled SCHWARTZ kernel, has no effect.
 `SetAdhesionRatio_SPH2MESH` (`rust/tests/dem_surfaces.rs`). The WebGPU
 backend refuses these settings.
 
+`meshFile(id)` and `meshesFile()` are the legacy VTK texts of `WriteMesh` and
+`WriteMeshes` at the current poses, and `contactInfoFile()` is the CSV of
+`WriteContactInfoFile` for the grain pairs of the last step.
+`contactHistoryFile()` and `readContactHistory(text)` are
+`WriteContactHistoryFile` and `ReadContactHistoryFile`: the 12 contact slots
+of each grain with the tangential displacements of multi-step friction, so a
+system made from a particle file and a history file continues its shear
+springs to the six digits of the text. The slots ascend by partner, where the
+C++ keeps the order in which the contacts began; a file from either side
+reads the same. `demJsonUsage` is the text of `ShowJSONUsage`
+(`dem::files`, `rust/tests/dem_files.rs`).
+
+`setMaxSafeVelocity(limit)` makes a step fail (`unsafeVelocity`) when a
+velocity component of a free grain reaches the limit in m/s; the C++ takes it
+in simulation units (`units.velocity` of `createDemUnits` converts) and
+misses motion along a negative axis, which `setCompiledQuirks` selects. `rtf`
+is `GetRTF` of the last `advance`. A mesh with `useNormals`, `normals` and
+`normalIndices` corrects its winding as `UseMeshNormals` does.
+`memoryEstimate` of `createDemUnits` is `EstimateMemUsage`: the bytes of the
+C++ solver, not of the port (`rust/tests/dem_settings.rs`).
+
 A grain has at most 12 contact partners in one step
 (`MAX_SPHERES_TOUCHED_BY_SPHERE`, `dem::MAX_PARTNERS`): every touching grain
 counts, and with friction the walls, planes, cylinders, boundary spheres and

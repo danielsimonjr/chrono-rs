@@ -361,6 +361,14 @@ impl Dem {
         if tag.is_some() {
             return None;
         }
+        // Before the first step only a contact history file gives shear
+        // springs (Dem::read_contact_history), and it lists their contacts.
+        if dem.time == 0. && !dem.history.is_empty() {
+            let known: std::collections::BTreeSet<_> = dem.contact_keys.iter().collect();
+            if dem.history.keys().any(|k| !known.contains(k)) {
+                return None;
+            }
+        }
         // Reactions are accumulated across contacts with signed normal
         // damping. Opposing normal terms can cancel while shear remains.
         if dem.friction.is_none() && dem.materials.is_none() {
@@ -893,7 +901,8 @@ impl Dem {
 
     // Flags 1: three surfaces of six coefficients; 2: the mesh material;
     // 4: the mesh adhesion ratio; 8: mesh collision off; 16: verbosity,
-    // mesh verbosity, output mode and output flags; 32: the fixed step size.
+    // mesh verbosity, output mode and output flags; 32: the fixed step size;
+    // 64: the largest safe velocity.
     // Written only when one differs from the default.
     fn write_surfaces(&self, w: &mut Writer) -> Option<()> {
         let flags = u8::from(self.surfaces.is_some())
@@ -901,7 +910,8 @@ impl Dem {
             | u8::from(self.mesh_adhesion.is_some()) << 2
             | u8::from(!self.mesh_collision) << 3
             | u8::from(self.output != super::output::OutputSettings::default()) << 4
-            | u8::from(self.fixed_step != 1e-4) << 5;
+            | u8::from(self.fixed_step != 1e-4) << 5
+            | u8::from(self.max_safe_velocity != f64::INFINITY) << 6;
         if flags == 0 {
             return Some(());
         }
@@ -939,12 +949,15 @@ impl Dem {
         if flags & 32 != 0 {
             w.f64(self.fixed_step_size())?;
         }
+        if flags & 64 != 0 {
+            w.f64(self.max_safe_velocity)?;
+        }
         Some(())
     }
 
     fn read_surfaces(&mut self, r: &mut Reader<'_>) -> Option<()> {
         let flags = r.u8()?;
-        if flags == 0 || flags > 63 {
+        if flags == 0 || flags > 127 {
             return None;
         }
         self.mesh_collision = flags & 8 == 0;
@@ -994,6 +1007,9 @@ impl Dem {
             }
         }
         if flags & 32 != 0 && !self.set_fixed_step_size(r.f64()?) {
+            return None;
+        }
+        if flags & 64 != 0 && !self.set_max_safe_velocity(r.f64()?) {
             return None;
         }
         Some(())
@@ -1122,7 +1138,7 @@ impl Dem {
         let limit = particles * particles.saturating_sub(1) / 2
             + (walls + self.cylinders.len() + self.spheres.len() + self.meshes.len()) as u64
                 * particles;
-        if count as u64 > limit || (self.time == 0. && count != 0) {
+        if count as u64 > limit {
             return None;
         }
         for _ in 0..count {

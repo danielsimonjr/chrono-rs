@@ -492,6 +492,9 @@ impl Dem {
         if self.box_velocity != Vec3::ZERO || (!self.box_fixed && !self.box_motion.is_zero()) {
             return Err(DeviceError::Unsupported("box motion"));
         }
+        if self.max_safe_velocity != f64::INFINITY {
+            return Err(DeviceError::Unsupported("a largest safe velocity"));
+        }
         if self.recording {
             return Err(DeviceError::Unsupported("contact recording"));
         }

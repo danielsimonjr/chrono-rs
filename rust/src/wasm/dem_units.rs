@@ -2,7 +2,7 @@
 use super::geometry::{DATA, INPUT};
 use crate::{
     dem::{
-        units::{LocalPosition, SimulationUnits, UnitSettings},
+        units::{LocalPosition, MemoryCounts, SimulationUnits, UnitSettings},
         Material,
     },
     math::Vec3,
@@ -195,6 +195,34 @@ pub extern "C" fn dem_units_local(x: f64, y: f64, z: f64) -> usize {
         out.extend(back.map(f64::from));
         out.extend(query.map(f64::from));
         out.len()
+    })
+}
+
+/// `EstimateMemUsage` (bytes) for `grains` of the units of [dem_units]:
+/// friction mode 0 to 2, flags 1 recording, 2 rolling, 4 Chung, and the
+/// triangles of a mesh system or -1. Returns -1 for invalid input.
+#[no_mangle]
+pub extern "C" fn dem_units_memory(grains: u32, friction: u32, flags: u32, triangles: i64) -> f64 {
+    use crate::dem::json::FrictionMode as F;
+    let Some(&friction) = [F::Frictionless, F::SingleStep, F::MultiStep].get(friction as usize)
+    else {
+        return -1.;
+    };
+    if flags > 7 || triangles < -1 || triangles > i64::from(u32::MAX) {
+        return -1.;
+    }
+    let counts = MemoryCounts {
+        grains,
+        friction,
+        recording: flags & 1 != 0,
+        rolling: flags & 2 != 0,
+        chung: flags & 4 != 0,
+        triangles: u32::try_from(triangles).ok(),
+    };
+    UNITS.with_borrow(|slot| {
+        (slot.as_ref())
+            .and_then(|units| units.memory_estimate(&counts))
+            .map_or(-1., |bytes| bytes as f64)
     })
 }
 

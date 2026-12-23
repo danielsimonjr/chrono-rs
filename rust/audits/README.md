@@ -43,8 +43,8 @@ item or a test that never names the item.
 | src/chrono_cascade | 7 | 35 | 10 | 11 | 14 | 58.3% |
 | src/chrono_dem | 2 | 44 | 0 | 11 | 33 | 100.0% |
 | src/chrono_dem/gpu | 8 | 73 | 0 | 26 | 47 | 100.0% |
-| src/chrono_dem/physics | 4 | 187 | 9 | 17 | 161 | 94.7% |
-| src/chrono_dem/utils | 3 | 9 | 1 | 0 | 8 | 88.9% |
+| src/chrono_dem/physics | 4 | 187 | 0 | 15 | 172 | 100.0% |
+| src/chrono_dem/utils | 3 | 9 | 0 | 0 | 9 | 100.0% |
 | src/chrono_dem/visualization | 1 | 41 | 41 | 0 | 0 | 0.0% |
 | src/chrono_fmi | 2 | 30 | 10 | 0 | 20 | 66.7% |
 | src/chrono_fmi/fmi2 | 2 | 49 | 18 | 0 | 31 | 63.3% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13700 | 2020 | 14416 | 51.3% |
+| **All folders** | 1523 | 30136 | 13690 | 2018 | 14428 | 51.3% |
 
 ## Entries by header
 
@@ -712,10 +712,10 @@ item or a test that never names the item.
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 0 | 7 | 1 | 0 / 7 / 1 | 0 / 7 / 1 | 0 / 7 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 0 | 0 | 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 100.0% | 100.0% | 100.0% |
-| [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 9 | 11 | 119 | 0 / 11 / 128 | 0 / 11 / 128 | 9 / 11 / 119 | 100.0% | 100.0% | 93.0% |
+| [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 0 | 9 | 130 | 0 / 9 / 130 | 0 / 9 / 130 | 0 / 9 / 130 | 100.0% | 100.0% | 100.0% |
 | [ChSystemDemMesh_impl.h](ChSystemDemMesh_impl.h.tsv) | 16 | 0 | 6 | 10 | 0 / 6 / 10 | 0 / 6 / 10 | 0 / 6 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
-| [ChDemJsonParser.h](ChDemJsonParser.h.tsv) | 6 | 1 | 0 | 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 83.3% | 83.3% | 83.3% |
+| [ChDemJsonParser.h](ChDemJsonParser.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChDemSphereDecomp.h](ChDemSphereDecomp.h.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChDemUtilities.h](ChDemUtilities.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChDemVisualizationVSG.h](ChDemVisualizationVSG.h.tsv) | 41 | 41 | 0 | 0 | 41 / 0 / 0 | 41 / 0 / 0 | 41 / 0 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13700 | 2020 | 14416 | 10708 / 2024 / 17404 | 12551 / 2025 / 15560 | 12578 / 2038 / 15520 | 61.9% | 55.4% | 55.2% |
+| **All reviewed declarations** | 30136 | 13690 | 2018 | 14428 | 10707 / 2022 / 17407 | 12550 / 2023 / 15563 | 12568 / 2036 / 15532 | 61.9% | 55.4% | 55.3% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

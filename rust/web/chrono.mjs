@@ -11506,7 +11506,15 @@ function addDemMeshes(wasm, meshes) {
         check(nv >= 3 && nt >= 1 && vertices <= 12288 && triangles <= 4096);
         const motion = demMeshMotion({ position, rotation, velocity, angularVelocity });
         const xyz = Float64Array.from(positions, x => { check(Number.isFinite(x)); return x; });
-        const faces = Uint32Array.from(indices, i => index(i, nv));
+        let faces = Uint32Array.from(indices, i => index(i, nv));
+        // UseMeshNormals: the winding follows the normal of the first corner.
+        const { useNormals = false, normals = [], normalIndices = [] } = mesh;
+        check(typeof useNormals === "boolean");
+        if (useNormals) {
+            check(normals.length % 3 === 0 && normalIndices.length === 3 * nt);
+            writeVectors(wasm, wasm.mesh_values, xyz, faces, normals, normalIndices);
+            faces = Uint32Array.from(geometryResult(wasm, wasm.dem_orient_faces(nv, nt, normals.length / 3)));
+        }
         writeMeshMotion(wasm, motion, xyz, faces);
         check(wasm.dem_add_mesh?.(nv, nt, mass) === id);
     }
@@ -11561,7 +11569,7 @@ const demOutputModes = ["csv", "binary", "hdf5", "none"];
 // CHDEM_OUTPUT_FLAGS of ChDemDefines.h.
 export const demOutputFlags = Object.freeze({ ABSV: 1, VEL_COMPONENTS: 2, FIXITY: 4, ANG_VEL_COMPONENTS: 8,
     FORCE_COMPONENTS: 16 });
-const demStepErrors = [null, "invalidStep", "nonFinite", "crowded", "tooManyPartners", "noSystem"];
+const demStepErrors = [null, "invalidStep", "nonFinite", "crowded", "tooManyPartners", "noSystem", "unsafeVelocity"];
 const demContactValues = ["normalForce", "slidingFrictionForce", "rollingFrictionTorque", "rollingVelocity",
     "collisionTime"];
 
@@ -11614,6 +11622,12 @@ const demUnitNames = ["mass", "time", "length", "velocity", "force", "torque", "
     "tangentialDamping", "young", "shear", "restitution", "rolling", "subdomainCount", "subdomains",
     "subdomainSize", "frame", "extent", "inertiaByRadius"];
 const demUnitWidths = [1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 3, 3, 3, 3, 1];
+
+// ShowJSONUsage of ChDemJsonParser.h: the text it prints.
+export async function demJsonUsage(source) {
+    const wasm = await instantiate(source);
+    return new TextDecoder().decode(readBytes(wasm, wasm.dem_json_usage()));
+}
 
 // ParseJSON of ChDemJsonParser.h on the text of a settings file such as
 // data/dem/repose.json (at most 1 MiB; comments allowed). Members of another
@@ -11752,6 +11766,19 @@ export async function createDemUnits(source, { radius, density, size, origin = [
         local(position) {
             const [subdomain, ...rest] = geometryResult(wasm, wasm.dem_units_local(...vector(position)));
             return { subdomain, offset: rest.slice(0, 3), position: rest.slice(3, 6), query: rest.slice(6) };
+        },
+        // EstimateMemUsage: the bytes that the C++ solver counts for its
+        // vectors after Initialize. triangles is null for a system without
+        // mesh support.
+        memoryEstimate({ grains, frictionMode = "frictionless", recording = false, rolling = false,
+            integrator = "centeredDifference", triangles = null }) {
+            const mode = demFrictionModes.indexOf(frictionMode);
+            index(grains, 2 ** 32);
+            check(mode >= 0 && demIntegrators.includes(integrator));
+            const flags = flag(recording) + 2 * flag(rolling) + 4 * Number(integrator === "chung");
+            const bytes = wasm.dem_units_memory(grains, mode, flags, BigInt(triangles === null ? -1 : index(triangles, 2 ** 32)));
+            check(bytes >= 0);
+            return bytes;
         },
         // getNumberOfSpheresTouchingEachSD over grains { subdomain, offset }: a
         // Map from subdomain to grain count. Throws, naming the subdomain, when
@@ -11892,6 +11919,13 @@ function demApi(wasm, gpu, data) {
     const sphereCount = wasm.dem_sphere_count?.() ?? 0;
     const meshCount = wasm.dem_mesh_count?.() ?? 0;
     let time = wasm.dem_time(), busy = false, disposed = false;
+    // A text file of the system: meshes, contact info or contact history.
+    function textFile(what, id) {
+        check(!busy && !disposed);
+        const length = wasm.dem_text_file(what, id);
+        check(length >= 0);
+        return length ? new TextDecoder().decode(readBytes(wasm, length)) : "";
+    }
     return {
         backend,
         get integrator() { return integrator; },
@@ -11997,6 +12031,23 @@ function demApi(wasm, gpu, data) {
             check(length >= 0);
             const bytes = length ? readBytes(wasm, length) : new Uint8Array();
             return this.output.mode === "csv" ? new TextDecoder().decode(bytes) : bytes;
+        },
+        // WriteMesh and WriteMeshes: legacy VTK text of one mesh or of all at
+        // their current poses, empty in the output mode "none".
+        meshFile(id) { return textFile(0, index(id, meshCount)); },
+        meshesFile() { return textFile(1, 0); },
+        // WriteContactInfoFile: the grain pairs of the last step as CSV text.
+        contactInfoFile() { return textFile(2, 0); },
+        // WriteContactHistoryFile and ReadContactHistoryFile: the contact
+        // slots of each grain as text, and the contacts of the next step from
+        // it. Returns the number of contacts.
+        contactHistoryFile() { return textFile(3, 0); },
+        readContactHistory(text) {
+            check(!busy && !disposed && !gpu);
+            writeText(wasm, text);
+            const count = wasm.dem_read_contact_history();
+            check(count >= 0);
+            return count;
         },
         // EnableMeshCollision.
         setMeshCollision(on) {
@@ -12244,8 +12295,23 @@ function demApi(wasm, gpu, data) {
             const steps = wasm.dem_advance_steps(duration);
             check(steps >= 0);
             const dt = this.fixedStepSize;
+            const start = performance.now();
             if (steps) await this.step(dt, steps);
+            const elapsed = Math.max(0, performance.now() - start) / 1e3;
+            wasm.dem_rtf(elapsed, steps * dt);
             return steps * dt;
+        },
+        // GetRTF: wall-clock time over simulated time of the last advance.
+        get rtf() { return wasm.dem_rtf(NaN, NaN); },
+        // SetMaxSafeVelocity_SU in m/s: a step fails when a velocity
+        // component of a free grain reaches it. null sets no limit.
+        get maxSafeVelocity() {
+            const limit = wasm.dem_max_safe_velocity(NaN);
+            return limit === Infinity ? null : limit;
+        },
+        setMaxSafeVelocity(limit) {
+            check(!busy && !disposed && !gpu && (limit === null || (Number.isFinite(limit) && limit > 0)));
+            check(wasm.dem_max_safe_velocity(limit ?? Infinity) === (limit ?? Infinity));
         },
         async step(dt, steps = 1) {
             check(!busy && !disposed && Number.isInteger(steps) && steps >= 1 && steps <= 4096);

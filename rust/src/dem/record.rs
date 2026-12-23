@@ -173,9 +173,14 @@ impl Dem {
     /// coefficient is zero, the `NO_RESISTANCE` mode in which the C++
     /// returns 0 (`ChSystemDem_impl.cpp:512`).
     pub fn rolling_collision_time(&self, particle: usize, partner: ContactPartner) -> Option<f64> {
-        let resistance = self.rolling != [0.; 2] || self.mesh_rolling.is_some_and(|c| c != 0.);
+        let resistance = self.rolling_resistance();
         self.record(particle, partner)
             .map(|(r, _)| if resistance { r.collision_time } else { 0. })
+    }
+
+    // CHDEM_ROLLING_MODE other than NO_RESISTANCE.
+    pub(super) fn rolling_resistance(&self) -> bool {
+        self.rolling != [0.; 2] || self.mesh_rolling.is_some_and(|c| c != 0.)
     }
 
     /// `getNeighbors`: the partners of a grain in the last accepted step,

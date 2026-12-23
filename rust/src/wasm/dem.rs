@@ -3,12 +3,13 @@ use crate::{
     dem::{
         boundary::{BoundaryKind, Plate, PositionFunction, MAX_POSITION_SAMPLES},
         device::{largest_transfer, Batch, DeviceError, Setup},
+        orient_by_normals,
         record::{collision_time, rolling_acts, ContactPartner, BOUNDARY_PI, PAIR_PI},
         Cone, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane, Sphere, MAX_MESH_FACES,
         MAX_MESH_VERTICES,
     },
     math::{f32_from_bytes, f32_to_bytes, Frame, Quat, Vec3},
-    surface::TriangleMesh,
+    surface::{ConnectedAsset, TriangleMesh},
 };
 use std::{cell::RefCell, sync::Arc};
 thread_local! {
@@ -22,7 +23,8 @@ thread_local! {
 /// Why the last `dem_run` call failed: 0 it succeeded or none ran, 1 an
 /// invalid step or step count, 2 a value that is not finite, 3 more than
 /// `MAX_FIXED_PER_CELL` fixed grains in one cell, 4 a grain with more than
-/// `MAX_PARTNERS` partners (`MAX_SPHERES_TOUCHED_BY_SPHERE`), 5 no system.
+/// `MAX_PARTNERS` partners (`MAX_SPHERES_TOUCHED_BY_SPHERE`), 5 no system,
+/// 6 a grain at or above the largest safe velocity.
 #[no_mangle]
 pub extern "C" fn dem_step_error() -> u32 {
     STEP_ERROR.get()
@@ -34,6 +36,7 @@ fn step_error(error: crate::dem::Error) -> u32 {
         crate::dem::Error::NonFinite => 2,
         crate::dem::Error::Crowded => 3,
         crate::dem::Error::TooManyPartners => 4,
+        crate::dem::Error::UnsafeVelocity => 6,
     }
 }
 
@@ -296,6 +299,106 @@ pub extern "C" fn dem_particle_file() -> isize {
     let len = bytes.len() as isize;
     INPUT.with(|input| input.replace(bytes));
     len
+}
+
+/// SetMaxSafeVelocity (m/s, infinity for none) for a positive value; another
+/// value only reads. Returns the limit, or NaN without a system.
+#[no_mangle]
+pub extern "C" fn dem_max_safe_velocity(limit: f64) -> f64 {
+    with_dem(f64::NAN, |sim| {
+        sim.set_max_safe_velocity(limit);
+        sim.max_safe_velocity()
+    })
+}
+
+/// GetRTF after an advance of `advanced` seconds of simulation that took
+/// `elapsed` seconds; NaN values only read. Returns NaN without a system.
+#[no_mangle]
+pub extern "C" fn dem_rtf(elapsed: f64, advanced: f64) -> f64 {
+    with_dem(f64::NAN, |sim| {
+        sim.record_advance_time(elapsed, advanced);
+        f64::from(sim.rtf())
+    })
+}
+
+/// UseMeshNormals: vertices, faces, normals and one normal index per face
+/// corner in the mesh buffer. Writes the faces with corrected winding and
+/// returns three per face, or 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn dem_orient_faces(nv: usize, nt: usize, nn: usize) -> usize {
+    DATA.with_borrow_mut(|data| {
+        let faces = orient_faces(data, nv, nt, nn);
+        data.clear();
+        data.extend(faces.iter().flatten().map(|&i| i as f64));
+        data.len()
+    })
+}
+
+fn orient_faces(data: &[f64], nv: usize, nt: usize, nn: usize) -> Option<Vec<usize>> {
+    if nv > MAX_MESH_VERTICES || nt > MAX_MESH_FACES || nn > MAX_MESH_VERTICES {
+        return None;
+    }
+    if data.len() != 3 * (nv + 2 * nt + nn) {
+        return None;
+    }
+    let (rows, _) = data.as_chunks::<3>();
+    let points = |rows: &[[f64; 3]]| rows.iter().map(|r| Vec3::new(r[0], r[1], r[2])).collect();
+    let ids = |rows: &[[f64; 3]], n: usize| -> Option<Vec<[usize; 3]>> {
+        let valid = |v: &f64| v.fract() == 0. && *v >= 0. && *v < n as f64;
+        (rows.iter())
+            .map(|r| r.iter().all(valid).then(|| r.map(|v| v as usize)))
+            .collect()
+    };
+    let (vertices, rows) = rows.split_at(nv);
+    let (faces, rows) = rows.split_at(nt);
+    let (normals, indices) = rows.split_at(nn);
+    let mesh = TriangleMesh::new(points(vertices), ids(faces, nv)?).ok()?;
+    let mut asset = ConnectedAsset::new(mesh);
+    asset.normals = points(normals);
+    asset.normal_indices = (ids(indices, nn)?.iter())
+        .map(|row| row.map(Some))
+        .collect();
+    Some(orient_by_normals(&asset)?.faces().concat())
+}
+
+/// A text file of the system into the input buffer: 0 WriteMesh of mesh
+/// `id`, 1 WriteMeshes, 2 WriteContactInfoFile, 3 WriteContactHistoryFile.
+/// Returns the length, or -1 where the function gives no file.
+#[no_mangle]
+pub extern "C" fn dem_text_file(what: u32, id: usize) -> isize {
+    let text = with_dem(None, |sim| match what {
+        0 => sim.mesh_file(id),
+        1 => sim.meshes_file(),
+        2 => sim.contact_info_file(),
+        3 => sim.contact_history_file(),
+        _ => None,
+    });
+    let Some(text) = text else { return -1 };
+    let len = text.len() as isize;
+    INPUT.with(|input| input.replace(text.into_bytes()));
+    len
+}
+
+/// ReadContactHistoryFile: the text in the input buffer (at most 16 MiB).
+/// Returns the number of contacts, or -1 with the system unchanged.
+#[no_mangle]
+pub extern "C" fn dem_read_contact_history() -> i32 {
+    INPUT
+        .with_borrow(|b| {
+            let text = std::str::from_utf8(b).ok()?;
+            (b.len() <= MAX_TRANSFER).then_some(())?;
+            with_dem(None, |sim| sim.read_contact_history(text))
+        })
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(-1)
+}
+
+/// ShowJSONUsage: the text into the input buffer. Returns its length.
+#[no_mangle]
+pub extern "C" fn dem_json_usage() -> usize {
+    let text = crate::dem::json::JSON_USAGE.as_bytes();
+    INPUT.with(|input| input.replace(text.to_vec()));
+    text.len()
 }
 
 /// EnableMeshCollision (flag 0 or 1); -1 reads. Returns the flag, or -1 for

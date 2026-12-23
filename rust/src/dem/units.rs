@@ -144,7 +144,53 @@ pub struct LocalPosition {
     pub offset: [i32; 3],
 }
 
+/// What decides the size of the vectors of the C++ solver in
+/// [SimulationUnits::memory_estimate].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoryCounts {
+    /// `nSpheres`.
+    pub grains: u32,
+    pub friction: super::json::FrictionMode,
+    /// `SetRecordingContactInfo`.
+    pub recording: bool,
+    /// Rolling mode other than `NO_RESISTANCE`.
+    pub rolling: bool,
+    /// The Chung integrator keeps the accelerations of the last step.
+    pub chung: bool,
+    /// The triangles of a `ChSystemDemMesh`, None for a `ChSystemDem`.
+    pub triangles: Option<u32>,
+}
+
 impl SimulationUnits {
+    /// `EstimateMemUsage` after `Initialize`: the bytes of the vectors that
+    /// `TRACK_VECTOR_RESIZE` counts for a system with this partition. It is
+    /// the memory of the C++ solver; the port holds its state in other
+    /// structures. The C++ counter is one global of the process, so there it
+    /// also holds every system made before.
+    pub fn memory_estimate(&self, counts: &MemoryCounts) -> Option<u64> {
+        use super::json::FrictionMode as F;
+        const SLOTS: u64 = super::MAX_PARTNERS as u64;
+        let when = |on: bool, bytes: u64| if on { bytes } else { 0 };
+        let friction = counts.friction != F::Frictionless;
+        // Owner, position, fixity, velocity and acceleration, two buffers of
+        // the queries and two subdomain entries.
+        let mut grain = 4 + 12 + 1 + 12 + 12 + 8 + 8;
+        // Spin, angular acceleration, contact partners and their marks.
+        grain += when(friction, 24 + SLOTS * (4 + 1));
+        // Tangential displacement and contact duration.
+        grain += when(counts.friction == F::MultiStep, SLOTS * (12 + 4));
+        grain += when(counts.chung, 12 + when(friction, 12));
+        // Normal and tangential force; torque, collision time and v_rot.
+        grain += when(counts.recording, SLOTS * 12);
+        grain += when(counts.recording && friction, SLOTS * 12);
+        grain += when(counts.recording && counts.rolling, SLOTS * (12 + 4 + 12));
+        let mesh = counts.triangles.is_some();
+        let subdomains = u64::from(self.subdomain_count()?) * (12 + when(mesh, 8));
+        // Each query buffer has one element more than there are grains.
+        let total = u64::from(counts.grains) * grain + 8 + subdomains;
+        Some(total + 8 * u64::from(counts.triangles.unwrap_or(0)))
+    }
+
     /// Derive the units as `ChSystemDem::Initialize` does. Returns `None` when
     /// an input is not positive and finite where C++ divides by it, when
     /// gravity vanishes (the length unit is zero), or when a count or a size
