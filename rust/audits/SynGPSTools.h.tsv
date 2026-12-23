@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 GPScoord(double x, double y, double z = 0)	49	rust/src/synchrono/gps.rs GpsCoord::new	createSynGps { lat, lon, alt }	rust/tests/synchrono_gps.rs + rust/tests/synchrono_gps.mjs — Latitude and longitude in degrees, altitude in metres; JS defaults alt to 0 as C++.
 const double lat() const	53	rust/src/synchrono/gps.rs GpsCoord::lat	createSynGps { lat }	rust/tests/synchrono_gps.rs + rust/tests/synchrono_gps.mjs — Public field.
 const double lon() const	54	rust/src/synchrono/gps.rs GpsCoord::lon	createSynGps { lon }	rust/tests/synchrono_gps.rs + rust/tests/synchrono_gps.mjs — Public field.
-const double alt() const	55	rust/src/synchrono/gps.rs GpsCoord::alt	createSynGps { alt }	rust/tests/synchrono_gps.rs + rust/tests/synchrono_gps.mjs — Public field; counts only in the closure test of CurveFromGPS, as C++.
+const double alt() const	55	rust/src/synchrono/gps.rs GpsCoord::alt	createSynGps { alt }	rust/tests/synchrono_gps.rs (not named) + rust/tests/synchrono_gps.mjs — Public field; counts only in the closure test of CurveFromGPS, as C++.
 const double lat_rad() const	58	missing	missing	missing — lat times the degree-to-radian factor; to_cartesian applies it inline.
 const double lon_rad() const	59	missing	missing	missing — lon times the degree-to-radian factor; to_cartesian applies it inline.
 ChVector3d GetVector() const	61	rust/src/synchrono/gps.rs GpsCoord (fields)	createSynGps { lat, lon, alt }	rust/tests/synchrono_gps.rs + rust/tests/synchrono_gps.mjs — The three fields.

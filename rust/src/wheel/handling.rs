@@ -340,6 +340,7 @@ impl HandlingModel {
             radius: self.radius(),
             forward: Vec3::X,
             dpi: 0.,
+            lagged: None,
         }
     }
 
@@ -478,6 +479,7 @@ pub(super) fn read_state(r: &mut Reader<'_>, free_radius: f64) -> Option<TMeasyS
         radius: r.f64()?,
         forward: r.vec3()?,
         dpi: r.f64()?,
+        lagged: None,
     };
     let good = state.bristles.into_iter().all(f64::is_finite)
         && state.radius > 0.

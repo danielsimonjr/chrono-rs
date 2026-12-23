@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
-ChModeSearch(const ChSparseMatrix& M, const ChSparseMatrix& K, const ChSparseMatrix& Cq, bool scale_constraints, double tolerance, int max_iterations)	59	rust/src/modal_eigen/search.rs UndampedSearch::new	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Internal to the solver.
-Setup()	65	rust/src/modal_eigen/search.rs ModeSearch::setup	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs
-FindModes(std::list<std::pair<int, double>> requests, bool with_multipliers, bool verbose)	68	rust/src/modal_eigen/search.rs find_modes	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Requests sorted by frequency; each mode once. No verbose output.
+ChModeSearch(const ChSparseMatrix& M, const ChSparseMatrix& K, const ChSparseMatrix& Cq, bool scale_constraints, double tolerance, int max_iterations)	59	rust/src/modal_eigen/search.rs UndampedSearch::new	missing	rust/tests/modal_krylov.rs (not named) + rust/tests/modal_krylov.mjs — Internal to the solver.
+Setup()	65	rust/src/modal_eigen/search.rs ModeSearch::setup	missing	rust/tests/modal_krylov.rs (not named) + rust/tests/modal_krylov.mjs
+FindModes(std::list<std::pair<int, double>> requests, bool with_multipliers, bool verbose)	68	rust/src/modal_eigen/search.rs find_modes	missing	rust/tests/modal_krylov.rs (not named) + rust/tests/modal_krylov.mjs — Requests sorted by frequency; each mode once. No verbose output.
 GetRigidBodyModes()	93	missing	missing	missing — The rigid-body modes are exposed by RigidBodyModes.
 GetEigenvectorSize(bool positions_only)	96	missing	missing	missing — The length of the returned vectors.
-GetEigenvector(const Mode& mode, bool positions_only)	99	rust/src/modal_eigen/search.rs ModeSearch::eigenvector	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Coordinate and constraint scales undone, then normalized.
-Setup()	202	rust/src/modal_eigen/search.rs ModeSearch::setup	missing	rust/tests/modal_krylov.rs + rust/tests/modal_krylov.mjs — Rigid-body modes orthonormalized in the mass matrix in two passes.
+GetEigenvector(const Mode& mode, bool positions_only)	99	rust/src/modal_eigen/search.rs ModeSearch::eigenvector	missing	rust/tests/modal_krylov.rs (not named) + rust/tests/modal_krylov.mjs — Coordinate and constraint scales undone, then normalized.
+Setup()	202	rust/src/modal_eigen/search.rs ModeSearch::setup	missing	rust/tests/modal_krylov.rs (not named) + rust/tests/modal_krylov.mjs — Rigid-body modes orthonormalized in the mass matrix in two passes.

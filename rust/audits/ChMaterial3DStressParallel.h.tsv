@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChFieldDataParallel	33	missing: no ported material has per-point data	missing	missing: pairs the point data of the two parts
 ChFieldDataParallel(std::unique_ptr<ChFieldData> data_A	38	missing: no ported material has per-point data	missing	missing: see the class row
 GetNthSubData(int n)	40	missing: no ported material has per-point data	missing	missing: see the class row
-class ChMaterial3DStressParallel	58	rust/src/field/stress.rs StressMaterial::Parallel	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Materials 6, 7 and 8.
+class ChMaterial3DStressParallel	58	rust/src/field/stress.rs StressMaterial::Parallel	createFieldStressMaterial	rust/tests/field_materials.rs (not named) + rust/tests/field_materials.mjs — Materials 6, 7 and 8.
 ChMaterial3DStressParallel()	61	rust/src/field/stress.rs StressMaterial::parallel	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Nesting deeper than 8 rejected; the class dereferences unset parts.
 ~ChMaterial3DStressParallel()	63	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
 SetMaterialA(std::shared_ptr<ChMaterial3DStress> mA)	66	rust/src/field/stress.rs StressMaterial::parallel	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — First argument.

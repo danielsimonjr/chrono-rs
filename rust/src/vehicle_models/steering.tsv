@@ -219,3 +219,51 @@ hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Location Link	v	0.129,-0.32
 hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Direction	v	0,0,1
 hmmwv	HMMWV_PitmanArmShafts	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
 hmmwv	HMMWV_PitmanArmShafts	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
+duro	Duro_RotaryArm	Name	s	Duro_RotaryArm
+duro	Duro_RotaryArm	Type	s	Steering
+duro	Duro_RotaryArm	Template	s	RotaryArm
+duro	Duro_RotaryArm	Vehicle-Frame Inertia	b	false
+duro	Duro_RotaryArm	Pitman Arm|Mass	n	1.605
+duro	Duro_RotaryArm	Pitman Arm|Radius	n	0.029999999999999999
+duro	Duro_RotaryArm	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+duro	Duro_RotaryArm	Pitman Arm|Inertia Products	v	0,0,0
+duro	Duro_RotaryArm	Pitman Arm|Point of Rotation	v	0.22,0.58999999999999997,0.29999999999999999
+duro	Duro_RotaryArm	Pitman Arm|Point to Draglink	v	0.22,0.58999999999999997,0.10000000000000001
+duro	Duro_RotaryArm	Pitman Arm|Axis of Rotation	v	-1,0,0
+duro	Duro_RotaryArm	Pitman Arm|Maximum Angle (deg)	n	12.5
+kraz	Kraz_tractor_Steering	Name	s	Kraz_tractor_Steering
+kraz	Kraz_tractor_Steering	Type	s	Steering
+kraz	Kraz_tractor_Steering	Template	s	RotaryArm
+kraz	Kraz_tractor_Steering	Vehicle-Frame Inertia	b	false
+kraz	Kraz_tractor_Steering	Pitman Arm|Mass	n	1.605
+kraz	Kraz_tractor_Steering	Pitman Arm|Radius	n	0.02
+kraz	Kraz_tractor_Steering	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+kraz	Kraz_tractor_Steering	Pitman Arm|Inertia Products	v	0,0,0
+kraz	Kraz_tractor_Steering	Pitman Arm|Point of Rotation	v	1,0.62734139200000005,0.29999999999999999
+kraz	Kraz_tractor_Steering	Pitman Arm|Point to Draglink	v	1,0.62734139200000005,0.10000000000000001
+kraz	Kraz_tractor_Steering	Pitman Arm|Axis of Rotation	v	0,1,0
+kraz	Kraz_tractor_Steering	Pitman Arm|Maximum Angle (deg)	n	22.699999999999999
+mtv	FMTV_RotaryArm	Name	s	FMTV_RotaryArm
+mtv	FMTV_RotaryArm	Type	s	Steering
+mtv	FMTV_RotaryArm	Template	s	RotaryArm
+mtv	FMTV_RotaryArm	Vehicle-Frame Inertia	b	false
+mtv	FMTV_RotaryArm	Pitman Arm|Mass	n	1.605
+mtv	FMTV_RotaryArm	Pitman Arm|Radius	n	0.02
+mtv	FMTV_RotaryArm	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+mtv	FMTV_RotaryArm	Pitman Arm|Inertia Products	v	0,0,0
+mtv	FMTV_RotaryArm	Pitman Arm|Point of Rotation	v	1,0.70834139200000001,0.29999999999999999
+mtv	FMTV_RotaryArm	Pitman Arm|Point to Draglink	v	1,0.70834139200000001,0.10000000000000001
+mtv	FMTV_RotaryArm	Pitman Arm|Axis of Rotation	v	0,1,0
+mtv	FMTV_RotaryArm	Pitman Arm|Maximum Angle (deg)	n	22.699999999999999
+unimog	U401_RotaryArm	Name	s	U401_RotaryArm
+unimog	U401_RotaryArm	Type	s	Steering
+unimog	U401_RotaryArm	Template	s	RotaryArm
+unimog	U401_RotaryArm	Vehicle-Frame Inertia	b	false
+unimog	U401_RotaryArm	Pitman Arm|Mass	n	1.605
+unimog	U401_RotaryArm	Pitman Arm|Radius	n	0.02
+unimog	U401_RotaryArm	Pitman Arm|Inertia	v	0.0063800000000000003,0.0075599999999999999,0.0015
+unimog	U401_RotaryArm	Pitman Arm|Inertia Products	v	0,0,0
+unimog	U401_RotaryArm	Pitman Arm|Point of Rotation	v	0.59999999999999998,0.435,0.40000000000000002
+unimog	U401_RotaryArm	Pitman Arm|Point to Draglink	v	0.59999999999999998,0.435,0.20000000000000001
+unimog	U401_RotaryArm	Pitman Arm|Axis of Rotation	v	0,1,0
+unimog	U401_RotaryArm	Pitman Arm|Maximum Angle (deg)	n	12.5

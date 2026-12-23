@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 HMMWV_DoubleWishboneFront(const std::string& name, bool use_tierod_bodies)	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — The description holds the values of the class constructed without tierod bodies, the HMMWV default.
-~HMMWV_DoubleWishboneFront()	45	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Automatic cleanup.
+~HMMWV_DoubleWishboneFront()	45	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 UseTierodBodies()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
 getCamberAngle()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
 getToeAngle()	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
@@ -29,7 +29,7 @@ getSpringForceFunctor()	77	rust/src/vehicle_models.rs json	createVehicleModels	r
 getShockForceFunctor()	78	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — HMMWV_ShockForce has no key of the C++ JSON template: the description holds its six constructor arguments in the port keys of tsda::Response::Banded, equal to the class at every sample.
 getLocation(PointId which)	81	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
 HMMWV_DoubleWishboneRear(const std::string& name, bool use_tierod_bodies)	121	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — The description holds the values of the class constructed without tierod bodies, the HMMWV default.
-~HMMWV_DoubleWishboneRear()	122	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Automatic cleanup.
+~HMMWV_DoubleWishboneRear()	122	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 UseTierodBodies()	124	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
 getCamberAngle()	126	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
 getToeAngle()	127	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.

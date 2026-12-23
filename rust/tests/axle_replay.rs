@@ -28,7 +28,7 @@ const DT: f64 = 1e-3;
 const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 
 /// Data files with one text replacement, named as in the VARIANT table of axle-assembly.sh: (name, source, old text, new text).
-const VARIANTS: [(&str, &str, &str, &str); 2] = [
+const VARIANTS: [(&str, &str, &str, &str); 4] = [
     (
         "arm-level",
         "gator/json/Gator_SingleWishboneFront.json",
@@ -40,6 +40,18 @@ const VARIANTS: [(&str, &str, &str, &str); 2] = [
         "generic/suspension/MultiLink.json",
         "\"Universal Joint Axis Chassis\": [-0.272, 0.962, 0.0]",
         "\"Universal Joint Axis Chassis\": [-0.28, 0.96, 0.0]",
+    ),
+    (
+        "wishbone-products",
+        "hmmwv/suspension/HMMWV_DoubleWishboneFront.json",
+        "\"Products of Inertia\": [ 0, 0, 0 ]",
+        "\"Products of Inertia\": [ 0.005, -0.004, 0.003 ]",
+    ),
+    (
+        "vehicle-frame",
+        "hmmwv/suspension/HMMWV_DoubleWishboneFront.json",
+        "\"Vehicle-Frame Inertia\": false",
+        "\"Vehicle-Frame Inertia\": true",
     ),
 ];
 
@@ -273,15 +285,41 @@ fn compare_assembly(rows: &[Vec<f64>], stand: &Stand, worst: &mut Worst, file: &
             );
         }
         worst.check("body position", distance, ASSEMBLY);
-        worst.check(
-            "body rotation",
-            rotation_error(body.orientation, q),
-            ASSEMBLY,
-        );
         if row[13..16].iter().all(|v| v.abs() < 1e-12) {
+            worst.check(
+                "body rotation",
+                rotation_error(body.orientation, q),
+                ASSEMBLY,
+            );
             let local = [body.inertia.x, body.inertia.y, body.inertia.z];
             for (a, b) in local.into_iter().zip(&row[10..13]) {
                 worst.check("body inertia", (a - b).abs() / b.abs(), 1e-9);
+            }
+        } else {
+            // A full Chrono tensor is held as its principal frame: compare
+            // the world tensors, relative to the largest moment.
+            let (d, p) = (&row[10..13], &row[13..16]);
+            let chrono = [[d[0], p[0], p[1]], [p[0], d[1], p[2]], [p[1], p[2], d[2]]];
+            let scale = d.iter().fold(0_f64, |m, v| m.max(v.abs()));
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                let local = q.conjugate().rotate(axis);
+                let image = |r: [f64; 3]| r[0] * local.x + r[1] * local.y + r[2] * local.z;
+                let expected = q.rotate(Vec3::new(
+                    image(chrono[0]),
+                    image(chrono[1]),
+                    image(chrono[2]),
+                ));
+                let principal = body
+                    .orientation
+                    .conjugate()
+                    .rotate(axis)
+                    .component_mul(body.inertia);
+                let actual = body.orientation.rotate(principal);
+                worst.check(
+                    "body world inertia",
+                    (actual - expected).norm() / scale,
+                    1e-12,
+                );
             }
         }
     }
@@ -711,7 +749,7 @@ fn generic_suspensions_match_chrono_vehicle() {
     replay("generic", include_str!("axle-generic.csv"), &GENERIC);
 }
 
-const DOUBLE: [&str; 7] = [
+const DOUBLE: [&str; 9] = [
     "generic/suspension/DoubleWishbone.json",
     "generic/suspension/DoubleWishboneCurve.json",
     "hmmwv/suspension/HMMWV_DoubleWishboneFront.json",
@@ -719,6 +757,8 @@ const DOUBLE: [&str; 7] = [
     "hmmwv/suspension/HMMWV_DoubleWishboneRear.json",
     "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json",
     "hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json",
+    "variant:wishbone-products",
+    "variant:vehicle-frame",
 ];
 
 #[test]

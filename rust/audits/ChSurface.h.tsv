@@ -9,6 +9,6 @@ IsClosedU	46	missing	missing	missing — Only open parameter domain supported.
 IsClosedV	49	missing	missing	missing — Only open parameter domain supported.
 GetManifoldDimension	53	missing	missing	missing — No runtime dimension getter.
 IsWireframe	56	rust/src/nurbs_surface.rs NurbsSurface::is_wireframe	createNurbsSurface.isWireframe	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Independent from visual shape.
-SetWireframe	59	rust/src/nurbs_surface.rs NurbsSurface::set_wireframe	createNurbsSurface.setWireframe	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — Independent from visual shape.
+SetWireframe	59	rust/src/nurbs_surface.rs NurbsSurface::set_wireframe	createNurbsSurface.setWireframe	rust/tests/nurbs_archive.rs (not named) + rust/tests/nurbs_archive.mjs — Independent from visual shape.
 ArchiveOut	62	rust/src/nurbs_surface/archive.rs NurbsSurface::to_archive	createNurbsSurface.archive	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — As base of ChSurfaceNurbs.
 ArchiveIn	65	rust/src/nurbs_surface/archive.rs NurbsSurface::from_archive	readNurbsSurfaceArchive	rust/tests/nurbs_archive.rs + rust/tests/nurbs_archive.mjs — As base of ChSurfaceNurbs.

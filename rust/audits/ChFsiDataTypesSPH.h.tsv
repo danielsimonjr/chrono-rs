@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
-Real	38	f64 throughout rust/src/sph.rs — the replays use the 64-bit Real (CHRONO_SPH_USE_DOUBLE)	Float64Array	rust/tests/sph_kernels.rs + rust/tests/sph_kernels.mjs — Host build of the upstream kernels with the 64-bit Real.
+Real	38	missing — no alias; rust/src/sph.rs uses f64 throughout, matching the 64-bit Real (CHRONO_SPH_USE_DOUBLE) of the replays	missing — no alias; JavaScript numbers are doubles	missing — no alias to compare; sph_kernels.rs and sph_kernels.mjs replay a host build of the upstream kernels with the 64-bit Real.
 Real_max	39	missing — f64::MAX where a box starts inverted (rust/src/geometry.rs Aabb::default)	missing	missing
 uint	46	missing — u32 where needed	missing	missing
 ushort	49	u16 (rust/src/sph/problem.rs height-map levels)	buildSphProblem heightMap levels	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 Real2	52	missing — [f64; 2] where needed	missing	missing
-Real3	58	rust/src/math.rs Vec3	arrays of 3 numbers	rust/tests/sph_kernels.rs + rust/tests/sph_kernels.mjs
-Real4	65	rust/src/sph/dynamics.rs Marker (position and rho_pres_mu)	arrays of 4 numbers	rust/tests/sph_dynamics.rs + rust/tests/sph_dynamics.mjs
+Real3	58	rust/src/math.rs Vec3	createSph (positions and velocities as arrays of 3 numbers)	rust/tests/sph_kernels.rs + rust/tests/sph_kernels.mjs
+Real4	65	rust/src/sph/dynamics.rs Marker (position and rho_pres_mu)	createSph (rhoPresMu and other quadruplets as arrays of 4 numbers)	rust/tests/sph_dynamics.rs + rust/tests/sph_dynamics.mjs
 RealAABB	73	rust/src/geometry.rs Aabb	{ min, max }	rust/tests/crm_terrain.rs + rust/tests/crm_terrain.mjs — The source slab of the relocator.
-IntAABB	88	rust/src/geometry.rs IntAabb	{ min, max }	rust/tests/crm_terrain.rs + rust/tests/crm_terrain.mjs — The destination grid box of the relocator.
+IntAABB	88	rust/src/geometry.rs IntAabb; rust/src/terrain/crm.rs front_grid	createCrmTerrain().state frontGrid ({ min, max })	rust/tests/core_solids.rs + rust/tests/crm_terrain.rs + rust/tests/crm_terrain.mjs — IntAabb operations and the inverted default against Chrono; the destination grid box of the relocator against the C++ fixture.
 operator<<(std::ostream& out, const Real2& v)	103	missing — no stream output	missing	missing
 operator<<(std::ostream& out, const Real3& v)	109	missing — no stream output	missing	missing
 operator<<(std::ostream& out, const Real4& v)	115	missing — no stream output	missing	missing

@@ -142,7 +142,7 @@ fn tracked_shaft_powertrains_match_cpp() {
         let ratio = points(t, &mut at);
         assert_eq!(at, t.len());
         // ShaftPowertrainSpec in declaration order.
-        let mut expected = vec![e[1] + t[2], e[0] + t[0], t[1], t[3]];
+        let mut expected = vec![e[1], t[2], e[0], t[0], t[1], t[3]];
         expected.extend(&torque);
         expected.extend(&losses);
         expected.extend(forward);

@@ -78,6 +78,9 @@ async function stand(family, file) {
         : world[adders[family]](chassis, json, MOUNT, mountRotation);
     // Chrono clamps the correction of a constraint error at 0.6 m/s.
     if (family === "rack") world.setRackSpeedLimit(steering.actuator, 0.6);
+    // steering-assembly.sh runs ChSystem::Update between Synchronize and DoStepDynamics: the angle motors load the
+    // residual of the new setpoint, so switch off the residual of the last Update, which is the default.
+    if (family !== "rack" && !column) world.setStaleResidual(steering.actuator, false);
     const ids = steering.arm === undefined ? [steering.link] : [steering.link, steering.arm];
     // The frame of each Rust body differs from the Chrono frame by a constant rotation (principal axes of the inertia).
     const chrono = qmul(orientation, mountRotation);

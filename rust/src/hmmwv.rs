@@ -105,6 +105,9 @@ impl HmmwvReduced {
             driven: vec![0, 1],
             tire: Some(FialaTire::from_json(part!("tire/HMMWV_FialaTire"))?),
             wheelbase: 3.378,
+            // HMMWV_Vehicle.h: GetMinTurningRadius and GetMaxSteeringAngle.
+            turning_radius: 7.62,
+            steering_angle: Some(30.23 * (std::f64::consts::PI / 180.)),
         };
         spec.install_with(
             (world, train, couplings),

@@ -35,6 +35,7 @@ pub mod rover;
 pub mod run;
 pub mod scm_terrain;
 pub mod tracked_vehicle;
+pub mod wheeled_vehicle;
 
 pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
 pub use dbp::{
@@ -54,6 +55,7 @@ pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
 pub use rover::{RoverKind, RoverNode};
 pub use scm_terrain::ScmTerrain;
+pub use wheeled_vehicle::WheeledVehicleNode;
 
 use crate::math::{Quat, Vec3};
 use std::collections::VecDeque;

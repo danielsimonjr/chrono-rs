@@ -10,7 +10,7 @@ void SetFrameCOMToRef(const ChFramed& frame)	63	rust/src/kinematics.rs Body::set
 ChFramed GetFrameCOMToRef() const	66	rust/src/kinematics.rs Body::reference_to_com.inverse()	missing	missing — Derived inverse, no dedicated getter.
 void SetFrameRefToCOM(const ChFramed& frame)	70	rust/src/kinematics.rs Body::set_reference_to_com	setReferenceToCom	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh
 const ChFramed& GetFrameRefToCOM() const	73	rust/src/kinematics.rs Body::reference_to_com	referenceToCom	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs
-virtual void Update(double time, UpdateFlags update_flags)	77	rust/src/chrono_archive/simulation.rs Simulation::step	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — cache refreshed at scatter, no public UpdateFlags API or markers.
+virtual void Update(double time, UpdateFlags update_flags)	77	rust/src/chrono_archive/simulation.rs Simulation::step	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs (not named) — cache refreshed at scatter, no public UpdateFlags API or markers.
 virtual void ArchiveOut(ChArchiveOut& archive_out)	82	rust/src/chrono_archive.rs SystemArchive::to_json, Simulation::checkpoint_json	toJson, checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — JSON only.
 virtual void ArchiveIn(ChArchiveIn& archive_in)	85	rust/src/chrono_archive.rs SystemArchive::{parse,from_checkpoint}	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — JSON only.
 virtual void SetPos(const ChVector3<>& pos)	92	rust/src/kinematics.rs Body::position	missing	rust/tests/moving_frame.rs, src/tests/rust/auxref.sh

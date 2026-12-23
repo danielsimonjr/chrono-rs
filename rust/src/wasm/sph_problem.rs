@@ -32,7 +32,7 @@ fn v3(a: &[f64]) -> Vec3 {
     Vec3::new(a[0], a[1], a[2])
 }
 
-fn shape(v: &[f64]) -> Option<Shape> {
+pub(super) fn shape(v: &[f64]) -> Option<Shape> {
     let (center, rot) = (v3(&v[1..4]), Quat::new(v[4], v[5], v[6], v[7]));
     Some(match index(v[0])? {
         0 => Shape::Sphere {

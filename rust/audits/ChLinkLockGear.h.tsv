@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChLinkLockGear()	52	rust/src/joints/gear.rs Joint::lock_gear	addLockGear	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Ten scenes; markers placed at construction, where the C++ needs a ChSystem::Update call before the first step.
-ChLinkLockGear(const ChLinkLockGear& other)	53	rust/src/joints/gear.rs GearState (Copy)	missing	rust/tests/joint_lock_gear.rs — Value copy compared after a checkpoint round trip.
+ChLinkLockGear(const ChLinkLockGear& other)	53	rust/src/joints/gear.rs GearState (Copy)	missing	rust/tests/joint_lock_gear.rs (not named) — Value copy compared after a checkpoint round trip.
 ~ChLinkLockGear()	54	missing	missing	missing — Rust and Wasm own the system lifetime.
 Clone()	57	rust/src/joints/gear.rs GearState (Copy)	missing	missing — No virtual clone API.
-Update(double time, UpdateFlags update_flags)	60	rust/src/joints/gear.rs GearState::update, Joint::advance_gear	step	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rotations, radii, marker frames, flank, phase and shaft shift after every step, in ten scenes that reach every branch of the update.
+Update(double time, UpdateFlags update_flags)	60	rust/src/joints/gear.rs GearState::update, Joint::advance_gear	step	rust/tests/joint_lock_gear.rs (not named) + rust/tests/joint_lock_gear.mjs (not named) — Rotations, radii, marker frames, flank, phase and shaft shift after every step, in ten scenes that reach every branch of the update.
 GetTransmissionRatio()	64	rust/src/joints/gear.rs GearSpec::ratio	missing	missing — The ratio is an input; no getter on the joint.
 SetTransmissionRatio(double mset)	68	rust/src/joints/gear.rs GearSpec::ratio (absolute value)	addLockGear ratio	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Ratios 0.5, 0.25, 0.8 and 1.5; a negative ratio is stored as its absolute value.
 SetTransmissionRatio(double mz1, double mz2)	72	missing	missing	missing — Pass mz1 / mz2 as the ratio.
@@ -41,10 +41,10 @@ SetTeethDamping(double damping)	192	missing	missing	missing — Compliant teeth 
 GetTeethDamping()	196	missing	missing	missing — Compliant teeth are not ported.
 GetContactForce()	199	rust/src/physics.rs System::link_reaction multipliers	linkMultipliers	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Multiplier of the X row (react_force.x is its opposite), 1e-9: an impulse divided by the 1 ms step.
 IntLoadResidual_F(const unsigned int off,	205	missing	missing	missing — Compliant teeth only.
-IntLoadConstraint_C(const unsigned int off,	212	rust/src/joints/marker.rs append	step	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rigid teeth: the residual of the X row, clamped at the recovery speed.
-IntLoadResidual_CqL(const unsigned int off_L,	220	rust/src/joints/marker.rs append	step	rust/tests/joint_lock_gear.rs + rust/tests/joint_lock_gear.mjs — Rigid teeth: the Jacobian of the X row with rigid markers.
+IntLoadConstraint_C(const unsigned int off,	212	rust/src/joints/marker.rs append	step	rust/tests/joint_lock_gear.rs (not named) + rust/tests/joint_lock_gear.mjs (not named) — Rigid teeth: the residual of the X row, clamped at the recovery speed.
+IntLoadResidual_CqL(const unsigned int off_L,	220	rust/src/joints/marker.rs append	step	rust/tests/joint_lock_gear.rs (not named) + rust/tests/joint_lock_gear.mjs (not named) — Rigid teeth: the Jacobian of the X row with rigid markers.
 LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	226	missing	missing	missing — Compliant teeth only.
-SaveInternalState(ChCheckpointWriter& writer)	233	rust/src/joints/checkpoint.rs marker tag 5	missing	rust/tests/joint_lock_gear.rs — Rotations, radii, moved shaft and reaction kept; the restored system steps as the original.
-LoadInternalState(ChCheckpointReader& reader)	236	rust/src/joints/checkpoint.rs marker tag 5	missing	rust/tests/joint_lock_gear.rs — Rejects an invalid gear record.
+SaveInternalState(ChCheckpointWriter& writer)	233	rust/src/joints/checkpoint.rs Joint::write, marker tag 5	missing	rust/tests/joint_lock_gear.rs (not named) — Rotations, radii, moved shaft and reaction kept; the restored system steps as the original.
+LoadInternalState(ChCheckpointReader& reader)	236	rust/src/joints/checkpoint.rs Joint::read, marker tag 5	missing	rust/tests/joint_lock_gear.rs (not named) — Rejects an invalid gear record.
 ArchiveOut(ChArchiveOut& archive_out)	241	missing	missing	missing — No JSON archive of the gear.
 ArchiveIn(ChArchiveIn& archive_in)	244	missing	missing	missing — No JSON archive of the gear.
