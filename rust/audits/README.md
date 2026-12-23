@@ -133,7 +133,7 @@ item or a test that never names the item.
 | src/chrono_sensor/filters | 28 | 406 | 275 | 0 | 131 | 32.3% |
 | src/chrono_sensor/metal | 13 | 115 | 115 | 0 | 0 | 0.0% |
 | src/chrono_sensor/metal/shaders | 2 | 22 | 22 | 0 | 0 | 0.0% |
-| src/chrono_sensor/optix | 9 | 196 | 195 | 1 | 0 | 0.0% |
+| src/chrono_sensor/optix | 9 | 196 | 42 | 123 | 31 | 42.5% |
 | src/chrono_sensor/optix/shaders | 22 | 111 | 111 | 0 | 0 | 0.0% |
 | src/chrono_sensor/sensors | 18 | 425 | 271 | 0 | 154 | 36.2% |
 | src/chrono_sensor/utils | 7 | 83 | 46 | 0 | 37 | 44.6% |
@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 1 | 24 | 11 | 0 | 13 | 54.2% |
-| **All folders** | 1426 | 27699 | 13815 | 26 | 13858 | 50.1% |
+| **All folders** | 1426 | 27699 | 13662 | 148 | 13889 | 50.4% |
 
 ## Entries by header
 
@@ -1260,15 +1260,15 @@ item or a test that never names the item.
 | [ChOrbitCameraControl.h](ChOrbitCameraControl.h.tsv) | 4 | 4 | 0 | 0 | 0 / 0 / 4 | 0 / 0 / 4 | 4 / 0 / 0 | 100.0% | 100.0% | 0.0% |
 | [ChMetalPhysCamOpsMSL.h](ChMetalPhysCamOpsMSL.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChMetalRTShaderMSL.h](ChMetalRTShaderMSL.h.tsv) | 17 | 17 | 0 | 0 | 17 / 0 / 0 | 17 / 0 / 0 | 17 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFilterOptixRender.h](ChFilterOptixRender.h.tsv) | 7 | 6 | 1 | 0 | 6 / 1 / 0 | 6 / 1 / 0 | 6 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChFilterOptixRender.h](ChFilterOptixRender.h.tsv) | 7 | 3 | 4 | 0 | 3 / 4 / 0 | 3 / 4 / 0 | 3 / 4 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChNVDBVolume.h](ChNVDBVolume.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChOptixDefinitions.h](ChOptixDefinitions.h.tsv) | 32 | 32 | 0 | 0 | 32 / 0 / 0 | 32 / 0 / 0 | 32 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChOptixEngine.h](ChOptixEngine.h.tsv) | 26 | 26 | 0 | 0 | 26 / 0 / 0 | 26 / 0 / 0 | 26 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChOptixGeometry.h](ChOptixGeometry.h.tsv) | 24 | 24 | 0 | 0 | 24 / 0 / 0 | 24 / 0 / 0 | 24 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChOptixPipeline.h](ChOptixPipeline.h.tsv) | 31 | 31 | 0 | 0 | 31 / 0 / 0 | 31 / 0 / 0 | 31 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChOptixScene.h](ChOptixScene.h.tsv) | 47 | 47 | 0 | 0 | 47 / 0 / 0 | 47 / 0 / 0 | 47 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChOptixUtils.h](ChOptixUtils.h.tsv) | 12 | 12 | 0 | 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVisualSystemOptix.h](ChVisualSystemOptix.h.tsv) | 11 | 11 | 0 | 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChOptixDefinitions.h](ChOptixDefinitions.h.tsv) | 32 | 3 | 25 | 4 | 3 / 25 / 4 | 3 / 25 / 4 | 3 / 25 / 4 | 57.1% | 57.1% | 57.1% |
+| [ChOptixEngine.h](ChOptixEngine.h.tsv) | 26 | 7 | 17 | 2 | 7 / 17 / 2 | 7 / 17 / 2 | 7 / 17 / 2 | 22.2% | 22.2% | 22.2% |
+| [ChOptixGeometry.h](ChOptixGeometry.h.tsv) | 24 | 7 | 15 | 2 | 7 / 15 / 2 | 7 / 15 / 2 | 7 / 15 / 2 | 22.2% | 22.2% | 22.2% |
+| [ChOptixPipeline.h](ChOptixPipeline.h.tsv) | 31 | 1 | 30 | 0 | 1 / 30 / 0 | 1 / 30 / 0 | 1 / 30 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChOptixScene.h](ChOptixScene.h.tsv) | 47 | 15 | 11 | 21 | 13 / 11 / 23 | 13 / 11 / 23 | 15 / 11 / 21 | 63.9% | 63.9% | 58.3% |
+| [ChOptixUtils.h](ChOptixUtils.h.tsv) | 12 | 0 | 12 | 0 | 0 / 12 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | — | — | — |
+| [ChVisualSystemOptix.h](ChVisualSystemOptix.h.tsv) | 11 | 0 | 9 | 2 | 0 / 9 / 2 | 0 / 9 / 2 | 0 / 9 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChOptixDirectionalLight.cuh](ChOptixDirectionalLight.cuh.tsv) | 1 | 1 | 0 | 0 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 0 / 0 | 100.0% | 100.0% | 0.0% |
 | [ChOptixDiskLight.cuh](ChOptixDiskLight.cuh.tsv) | 4 | 4 | 0 | 0 | 0 / 0 / 4 | 0 / 0 / 4 | 4 / 0 / 0 | 100.0% | 100.0% | 0.0% |
 | [ChOptixEnvironmentLight.cuh](ChOptixEnvironmentLight.cuh.tsv) | 4 | 4 | 0 | 0 | 0 / 0 / 4 | 0 / 0 / 4 | 4 / 0 / 0 | 100.0% | 100.0% | 0.0% |
@@ -1618,7 +1618,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 11 | 0 | 13 | 1 / 0 / 23 | 2 / 0 / 22 | 11 / 0 / 13 | 95.8% | 91.7% | 54.2% |
-| **All reviewed declarations** | 27699 | 13815 | 26 | 13858 | 10702 / 27 / 16970 | 12380 / 31 / 15288 | 12723 / 44 / 14932 | 61.3% | 55.3% | 54.0% |
+| **All reviewed declarations** | 27699 | 13662 | 148 | 13889 | 10547 / 149 / 17003 | 12225 / 153 / 15321 | 12570 / 166 / 14963 | 61.7% | 55.6% | 54.3% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
